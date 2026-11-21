@@ -73,6 +73,9 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 	}
 	mo, io := loadOpts(nil, 0)
+	// The devices the blocks may run on, as run lists them: a spec without
+	// the CPU composes no block on it that a card takes.
+	io = append(io, engine.WithDevices(perfMapSpec(*dev)))
 	m, err := model.Open(fs.Arg(0), mo...)
 	if err != nil {
 		return err
