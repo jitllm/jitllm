@@ -95,7 +95,14 @@ func (s *Instance) placeLanes() {
 		// that is prepared once the devices have made their offers.
 		s.markUnprepped()
 	default:
+		// The parts' forms compose beside the blocks': neither reads the
+		// other's.
+		wait := func() {}
+		if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
+			wait = f.FormPartsAhead(s.partsPlan())
+		}
 		s.prepFrames()
+		wait()
 	}
 	s.placeParts()
 }

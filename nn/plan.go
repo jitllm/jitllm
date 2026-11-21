@@ -181,6 +181,13 @@ type PartsPlacer interface {
 	PlaceParts(*PartsPlan) PlacedParts
 }
 
+// PartsAheadFormer composes a parts plan's forms beside the rest of a
+// placement's composition, before PlaceParts makes them the parts: the
+// returned func waits for them.
+type PartsAheadFormer interface {
+	FormPartsAhead(*PartsPlan) (wait func())
+}
+
 // TowerPlacer composes a tower's parts on a device, their weights read in
 // dense and each tap's in taps.
 type TowerPlacer interface {
