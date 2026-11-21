@@ -254,5 +254,5 @@ func mainTableArgs() ArgFields {
 
 // mainWorkgroups is main's layout of a range's partitions over workgroups.
 func mainWorkgroups() Workgroups {
-	return Workgroups{MinWarps: 4, MaxWarps: 8, Shared: 32 << 10, GroupDims: 96, Chunk: 2048, SlotThreads: 1280, PerSplit: 8, Pad: 32, Copies: 32}
+	return Workgroups{MinWarps: 4, MaxWarps: 8, Shared: 32 << 10, GroupDims: 128, Chunk: 2048, SlotThreads: 1280, PerSplit: 8, Pad: 32, Copies: 32}
 }
