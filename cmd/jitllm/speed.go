@@ -43,6 +43,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		"sampling, -r times)")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
+	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
 	spec := addSpecFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -196,11 +197,20 @@ func speedCmd(procStart time.Time, args []string) error {
 		// prompt's depth. Speculation starts from the seed
 		// sentence instead: a prediction block's acceptance is a property of
 		// the text, and a one-token prompt has none to speak of.
-		st2, err := attach(*n + len(seed) + 2)
+		st2, err := attach(*n + *depth + len(seed) + 2)
 		if err != nil {
 			return 0, 0, err
 		}
 		defer st2.Close()
+		if *depth > 0 {
+			hist := make([]int32, *depth)
+			for i := range hist {
+				hist[i] = seed[i%len(seed)]
+			}
+			if _, err = st2.Prefill(hist); err != nil {
+				return 0, 0, err
+			}
+		}
 		var sp *engine.Speculator
 		var next int32
 		if specOpts != nil {
