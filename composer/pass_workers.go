@@ -17,7 +17,7 @@ import "github.com/jitllm/jitllm/composer/ir"
 // read from memory once for all the step's rows.
 //
 // A map or reduction reading no weight whose work (its elements times its
-// loops' trips) is at least Least is dealt over the workers too: the
+// loops' trips) gives each worker at least Least is dealt over them too: the
 // outermost axis holding a worker's share cut into calls, so each call
 // covers a contiguous run of the element space; a map's last axis, the one
 // its lanes take, is never cut. A recurrent state's update is such a
@@ -100,9 +100,9 @@ func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	})
 }
 
-// free reports whether k is a map or reduction reading no weight that
-// Least deals over d's workers: one whose calls no pass has set and whose
-// rows, positions and picks are its whole space's.
+// free reports whether k is a map or reduction reading no weight whose
+// work gives each of d's workers at least Least: one whose calls no pass
+// has set and whose rows, positions and picks are its whole space's.
 func (p Workers) free(k *Kernel, d Device) bool {
 	if p.Least <= 0 || d.Slots <= 1 || k.Kind != PrimMap && k.Kind != PrimReduce || k.Calls > 0 || k.readsWeight() {
 		return false
@@ -117,7 +117,7 @@ func (p Workers) free(k *Kernel, d Device) bool {
 		}
 		work *= l.Trip
 	}
-	return work >= p.Least
+	return work >= p.Least*d.Slots
 }
 
 // freeCut is the axis of a free kernel's space cut into calls over slots
