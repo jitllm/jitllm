@@ -345,12 +345,13 @@ lcpp_comp() { ${PIN[@]+"${PIN[@]}"} "$LCPP/llama-completion" -m "$MODEL" "${LCPP
 lcpp_stamp() { python3 -c '
 import re, sys
 pat = re.compile(sys.argv[1])
+found = False
 for l in sys.stdin:
     m = re.match(r"(\d+)\.(\d+)\.(\d+)\.(\d+) ", l)
-    if m and pat.search(l):
+    if not found and m and pat.search(l):
         a, b, c, d = map(int, m.groups())
         print("%.1f" % ((a * 60 + b) * 1e3 + c + d / 1e3))
-        break
+        found = True
 ' "$1"; }
 jitllm_cold() { ${PIN[@]+"${PIN[@]}"} "$JITLLM" speed -devices "$JITLLM_DEV" ${JITLLM_EXTRA[@]+"${JITLLM_EXTRA[@]}"} -ttft -p "$PPTOK" -r 1 "$JITLLM_PATH" 2>&1; }
 per_s() { python3 -c 'import sys; v=sys.stdin.read().split(); print("%.3f" % (float(sys.argv[1])*1e3/float(v[0]))) if v else None' "$1"; }
