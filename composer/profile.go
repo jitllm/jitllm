@@ -212,8 +212,10 @@ func cpuWideProfile() Profile {
 		// Intel's L2 streamer runs up to 20 lines ahead of a load.
 		// Reach and Lines are x86 measurements; arm64 never ran its
 		// prefetches before (the lowering skipped them), and none is
-		// measured there that pays.
-		Ahead{Trips: 2, Min: 2048, Outer: 1, Reach: 20 * 64, Lines: 8, ISA: uint64(x86.ISASSE2)},
+		// measured there that pays. Lines is half an L1 set's eight ways:
+		// a trip's strided streams share the set, so prefetching all eight
+		// ahead evicts lines before their read.
+		Ahead{Trips: 2, Min: 2048, Outer: 1, Reach: 20 * 64, Lines: 4, ISA: uint64(x86.ISASSE2)},
 	}}
 }
 
