@@ -51,11 +51,11 @@ func gpuProfile() Profile {
 			{Rows: 128, Cols: 32, Depth: 32, Warps: [2]int{4, 1}, Resident: 2},
 			{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{2, 2}, Resident: 2},
 			{Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4},
-		}, Latency: 12000, Decode: 16, Launch: 3 << 20, Plane: 384, Vector: [2]int{171, 30},
+		}, Latency: 12000, Decode: 16, Launch: 3 << 20, Plane: 384, Vector: VectorCost{Read: 171, Load: 21, Op: 11, Exposed: 4, Warps: 4},
 			// Fitted on an Apple M4 (128 registers a thread), the one such
 			// device measured: the tiles above spill there.
 			Lean:       []MatrixTile{{Rows: 64, Cols: 64, Depth: 32, Warps: [2]int{2, 2}, Resident: 4}, {Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4}},
-			LeanVector: [2]int{240, 50}},
+			LeanVector: VectorCost{Read: 240, Row: 50}},
 		FloatTiles{Depth: 16, Tiles: []FloatTile{{64, 64, [2]int{4, 4}}, {32, 64, [2]int{4, 4}}, {32, 32, [2]int{4, 4}}, {16, 32, [2]int{2, 4}}, {16, 16, [2]int{2, 2}}}},
 		ContractPairs{},
 		// Before Coarsen and Parts: a gather the matrix unit's halves read

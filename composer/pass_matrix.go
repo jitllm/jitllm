@@ -53,18 +53,27 @@ type Matrix struct {
 	Tiles             []MatrixTile
 	Latency, Decode   int
 	Launch, Plane     int
-	// Vector is a projection's cost beside this form at few rows, sixteen
-	// stored bits of weight on a unit, in the model's units (bands): their
-	// read, and each row's products, of which a tile pays the greater.
-	Vector [2]int
+	// Vector is a projection's cost in its vector form beside this one at
+	// few rows (bands).
+	Vector VectorCost
 	// Lean, where set, is the forms on a device whose thread holds their
 	// registers and not the pass's own (Device.ThreadRegs), the first the
 	// pass's own, and LeanVector the vector form's price beside them.
 	Lean       []MatrixTile
-	LeanVector [2]int
+	LeanVector VectorCost
 	// cut is the most segments a call's rows cut k in at launch (Cut), where
 	// the model chose the split and the form holds the call's rows.
 	cut int
+}
+
+// VectorCost is the model's price of a projection's vector form, in its
+// units (Matrix.vectorCost): Read sixteen stored bits of weight read on a
+// unit, Load a thread's load and Op its other op issued on one, Exposed
+// the sixteenths of the lesser of a pass's read and issue the greater does
+// not hide, Warps the warps a unit issues at its rate from, and Row a
+// row's products a sixteen stored bits, where the counts are not priced.
+type VectorCost struct {
+	Read, Load, Op, Exposed, Warps, Row int
 }
 
 // MatrixTile is one form of Matrix: a workgroup's rows, outputs and warps,
@@ -728,6 +737,9 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 		m.Cut = Cut{Most: cut, Units: m.Space[0], Live: R}
 	}
 	m.price = matrixPrice{p: p, depth: KC, split: S}
+	if w, ok := weightOf(k); ok {
+		m.price.role = w
+	}
 	m.price.p.Tiles = nil
 	m.Work, m.Group = true, 32*WR*WN
 	shared := func(name string, e ir.Type, n int) int {

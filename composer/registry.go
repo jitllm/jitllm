@@ -63,6 +63,9 @@ type Device struct {
 	// sized for (SplitRange): a step of a sequence a row's band of calls of
 	// at most that many rows, beside its form at capacity (raggedBand).
 	SplitRows int
+	// OutTile, where set, is the outputs such a tile holds a thread beside
+	// its rows (RowTiles.outputs).
+	OutTile int
 	// Tile, where set, is the matrix tile every projection takes in place
 	// of the one the model chooses (Matrix.chosen).
 	Tile MatrixTile
