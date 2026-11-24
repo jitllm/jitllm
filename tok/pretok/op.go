@@ -27,37 +27,6 @@ const (
 	// is_punc) it leaves the backtick alone. It is reached only through
 	// DefaultBPE; no tokenizer.json produces it.
 	OpPunctDefault
-	// OpDigitGroups isolates \p{N} in groups of Split.DigitGroup, left to
-	// right: HuggingFace's Split on "\p{N}{1,3}" with behavior Isolated, as a
-	// stage of its own ("12345" -> "123", "45"; what lies between stays
-	// whole). Hunyuan's pipeline opens with it. Read as the alternation
-	// skeleton it became a whole llama3 split, which isolated every digit.
-	OpDigitGroups
-	// OpKanaHanRuns isolates runs of HuggingFace's
-	// "[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+": the CJK unified ideographs
-	// to U+9FA5, hiragana and katakana. Hunyuan's second stage.
-	OpKanaHanRuns
-	// OpHunyuanSplit is Hunyuan's word split, a different alternation from
-	// llama3's (no contractions and no digit alternative, an ASCII mark glued
-	// to the ASCII letters after it, a prefix that may be a digit, and
-	// [\p{P}\p{S}] where llama3 has [^\s\p{L}\p{N}]):
-	//
-	//	[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+
-	//	|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+
-	//	| ?[\p{P}\p{S}]+[\r\n]*
-	//	|\s*[\r\n]+|\s+(?!\S)|\s+
-	//
-	// What no alternative matches is kept as a piece (Isolated).
-	OpHunyuanSplit
-	// OpSparkSplit is Spark-X2.5's variant of OpHunyuanSplit: the
-	// punctuation run takes no newline tail, and a newline is a piece of one
-	// character rather than the end of a whitespace run:
-	//
-	//	[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~][A-Za-z]+
-	//	|[^\r\n\p{L}\p{P}\p{S}]?[\p{L}\p{M}]+
-	//	| ?[\p{P}\p{S}]+
-	//	|[\r\n]|\s+(?!\S)|\s+
-	OpSparkSplit
 	// OpPattern is a Split as the model's tokenizer.json writes it: its
 	// regex (Pattern), its behavior (Behavior, by the tokenizers library's
 	// names) and whether it is inverted. Every Split a tokenizer.json holds
@@ -181,14 +150,6 @@ func (k OpKind) String() string {
 		return "DigitTriples"
 	case OpPunctDefault:
 		return "PunctDefault"
-	case OpDigitGroups:
-		return "DigitGroups"
-	case OpKanaHanRuns:
-		return "KanaHanRuns"
-	case OpHunyuanSplit:
-		return "HunyuanSplit"
-	case OpSparkSplit:
-		return "SparkSplit"
 	case OpPattern:
 		return "Pattern"
 	}

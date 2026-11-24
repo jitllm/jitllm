@@ -50,12 +50,8 @@ func buildPipeline(ops []pretok.Op) (*pipeline, error) {
 			if op.Split.DigitGroup < 1 {
 				return nil, fmt.Errorf("tok: stage %d Split: digit group %d is not a quantifier", i, op.Split.DigitGroup)
 			}
-		case pretok.OpDigitGroups:
-			if op.Split.DigitGroup < 1 {
-				return nil, fmt.Errorf("tok: stage %d DigitGroups: group %d", i, op.Split.DigitGroup)
-			}
 		case pretok.OpByteLevel, pretok.OpDigits, pretok.OpPunctuation, pretok.OpDigitTriples,
-			pretok.OpPunctDefault, pretok.OpKanaHanRuns, pretok.OpHunyuanSplit, pretok.OpSparkSplit:
+			pretok.OpPunctDefault:
 		default:
 			return nil, fmt.Errorf("tok: stage %d: unsupported pre-tokenizer op %q -- "+
 				"refusing rather than routing it to the nearest-looking splitter", i, op.Kind)

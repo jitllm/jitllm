@@ -68,7 +68,10 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 	// generated pretok table is consulted only for a container written before
 	// stages were stored; a name in neither falls through to the legacy family
 	// splitters. A caller-supplied tokenizer.json outranks all of them.
-	ops, ok := opsFromContainer(vc.Pre)
+	ops, ok, err := opsFromContainer(vc.Pre)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		ops, ok = pretok.PreOps(b.pre)
 	}
@@ -540,13 +543,14 @@ func collect(each func(emit func(string))) []string {
 
 // opsFromContainer turns the container's stored pre-tokenizer stages into the
 // pipeline's own op list. ok is false when the container carries none, which is
-// how a caller tells "no stages" from "stages nobody recorded".
-func opsFromContainer(ps []jlm.PreOp) ([]pretok.Op, bool) {
+// how a caller tells "no stages" from "stages nobody recorded". A stage of a
+// kind this build does not read is an error, never a fall back to the name.
+func opsFromContainer(ps []jlm.PreOp) ([]pretok.Op, bool, error) {
 	if len(ps) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	ops := make([]pretok.Op, 0, len(ps))
-	for _, p := range ps {
+	for i, p := range ps {
 		o := pretok.Op{
 			UseRegex: p.UseRegex, AddPrefixSpace: p.AddPrefixSpace,
 			Individual: p.Individual, Behavior: p.Behavior,
@@ -571,20 +575,17 @@ func opsFromContainer(ps []jlm.PreOp) ([]pretok.Op, bool) {
 			o.Kind = pretok.OpDigitTriples
 		case jlm.PrePunctDefault:
 			o.Kind = pretok.OpPunctDefault
-		case jlm.PreDigitGroups:
-			o.Kind = pretok.OpDigitGroups
-		case jlm.PreKanaHanRuns:
-			o.Kind = pretok.OpKanaHanRuns
-		case jlm.PreHunyuanSplit:
-			o.Kind = pretok.OpHunyuanSplit
-		case jlm.PreSparkSplit:
-			o.Kind = pretok.OpSparkSplit
 		case jlm.PrePattern:
 			o.Kind = pretok.OpPattern
 		default:
-			return nil, false
+			if p.Kind >= jlm.PreRetiredLo && p.Kind <= jlm.PreRetiredHi {
+				return nil, false, fmt.Errorf("tok: pre-tokenizer stage %d is kind %d, a split named for its pipeline, "+
+					"which this build reads only as its pattern (containers since v32 store it so).\n"+
+					"  Convert the model again from its source:  jitllm convert", i, p.Kind)
+			}
+			return nil, false, fmt.Errorf("tok: pre-tokenizer stage %d is kind %d, which this build does not read", i, p.Kind)
 		}
 		ops = append(ops, o)
 	}
-	return ops, true
+	return ops, true, nil
 }

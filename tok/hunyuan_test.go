@@ -27,7 +27,7 @@ func TestHunyuanSplitsAsItsTokenizerDoes(t *testing.T) {
 }
 
 // TestSparkSplitsAsItsTokenizerDoes is the same for Spark-X2.5, whose third
-// Split is a variant (pretok.SparkWords: no newline tail on a punctuation
+// Split is a variant (no newline tail on a punctuation
 // run, a newline a piece of its own) followed by individual digits. Read as
 // three llama3 splits it would be wrong; the corpus's newline cases are where
 // the variant parts from Hunyuan's.
@@ -93,4 +93,10 @@ func splitsAsItsTokenizerDoes(t *testing.T, name, goldenFile string, want ...pre
 		t.Errorf("the corpus has %d digit run(s) over three and %d case(s) with CJK or kana", groups, kana)
 	}
 	t.Logf("%d case(s) against tokenizers", len(golden))
+}
+
+// isKanaHan is the class [一-龥぀-ゟ゠-ヿ] Hunyuan's second Split
+// isolates: the ranges as written, not \p{Han}.
+func isKanaHan(r rune) bool {
+	return r >= 0x4e00 && r <= 0x9fa5 || r >= 0x3040 && r <= 0x309f || r >= 0x30a0 && r <= 0x30ff
 }

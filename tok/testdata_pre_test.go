@@ -25,8 +25,7 @@ func TestTestdataPreTokenizersMatchTheGeneratedTable(t *testing.T) {
 	// its difference (o200k) is inside the Split, so it is listed explicitly,
 	// and so is seed-coder (a punctuation run with no newline tail).
 	// deepseek-v3 shares hunyuan-dense's three whole-pattern Splits, and
-	// spark2_5 is the same three with a variant third pattern
-	// (pretok.OpSparkSplit); neither may read as three llama3 splits, which
+	// spark2_5 is the same three with a variant third pattern; neither may read as three llama3 splits, which
 	// would tokenize "12345" one digit at a time.
 	want := []string{"deepseek-v3", "falcon-h1", "falcon3", "gpt-2", "gpt-4o", "hunyuan-dense", "llama-bpe", "qwen2",
 		"seed-coder", "smollm", "spark2_5"}
