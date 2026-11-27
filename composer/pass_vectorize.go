@@ -54,6 +54,7 @@ func (p Vectorize) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				continue
 			}
 			if m.vectorizable(c) {
+				m.iterLast(c)
 				m.vectorize(c, p.Lanes, p.Carry, p.Quads, p.QuadRegs)
 				if l := &m.Loops[c]; p.Keep && l.Parent < 0 && l.Count == 0 && l.Trip == 1 {
 					l.Kept = true
@@ -115,18 +116,91 @@ func (k *Kernel) consecutive(b, ix int, ax []int, it, c int) bool {
 				return false
 			}
 		}
-		last := ax[len(ax)-1]
-		if last == it {
-			return true
-		}
-		nd := k.Nodes[last]
-		return nd.Op == OpAdd && (nd.B == it && !k.Varies(nd.A, c) || nd.A == it && !k.Varies(nd.B, c))
+		return k.iterAdded(b, ax[len(ax)-1], it, c)
 	}
-	if ix == it {
+	return k.iterAdded(b, ix, it, c)
+}
+
+// iterAdded reports whether index x of buffer b adds iteration it to terms
+// that do not vary in loop c: directly, or for a float buffer that is not a
+// weight, in any grouping of the terms (iterLast regroups it).
+func (k *Kernel) iterAdded(b, x, it, c int) bool {
+	if x == it {
 		return true
 	}
-	nd := k.Nodes[ix]
-	return nd.Op == OpAdd && (nd.B == it && !k.Varies(nd.A, c) || nd.A == it && !k.Varies(nd.B, c))
+	if nd := k.Nodes[x]; nd.Op == OpAdd && (nd.B == it && !k.Varies(nd.A, c) || nd.A == it && !k.Varies(nd.B, c)) {
+		return true
+	}
+	return k.Bufs[b].Elem == ir.F32 && k.Bufs[b].Operand.Kind != OperandWeight && k.addsIter(x, it, c)
+}
+
+// addsIter reports whether node x is iteration it plus terms that do not
+// vary in loop c, added in any grouping.
+func (k *Kernel) addsIter(x, it, c int) bool {
+	if x == it {
+		return true
+	}
+	nd := k.Nodes[x]
+	return nd.Op == OpAdd && (!k.Varies(nd.A, c) && k.addsIter(nd.B, it, c) || !k.Varies(nd.B, c) && k.addsIter(nd.A, it, c))
+}
+
+// lessIterOf is node x, iteration it plus terms that do not vary in loop
+// c, less it: the sum of those terms, made outside the loop's iteration.
+func (k *Kernel) lessIterOf(x, it, c int) int {
+	nd := k.Nodes[x]
+	if nd.A == it {
+		return nd.B
+	}
+	if nd.B == it {
+		return nd.A
+	}
+	if !k.Varies(nd.A, c) && k.addsIter(nd.B, it, c) {
+		return k.bin(OpAdd, ir.U32, nd.A, k.lessIterOf(nd.B, it, c))
+	}
+	return k.bin(OpAdd, ir.U32, k.lessIterOf(nd.A, it, c), nd.B)
+}
+
+// iterLast rewrites each access of loop c whose index adds iteration it to
+// invariant terms in a grouping of their own as their sum plus it, the
+// form the lowering reads as consecutive.
+func (k *Kernel) iterLast(c int) {
+	it := k.iterOf(c)
+	flat := func(x int) int {
+		if x == it {
+			return x
+		}
+		if nd := k.Nodes[x]; nd.Op == OpAdd && (nd.A == it && !k.Varies(nd.B, c) || nd.B == it && !k.Varies(nd.A, c)) || !k.addsIter(x, it, c) {
+			return x
+		}
+		return k.bin(OpAdd, ir.U32, k.lessIterOf(x, it, c), it)
+	}
+	for i := range k.Stores {
+		s := &k.Stores[i]
+		if s.At != c || s.Barrier || s.Run {
+			continue
+		}
+		if s.Ax != nil {
+			ax := append([]int(nil), s.Ax...)
+			ax[len(ax)-1] = flat(ax[len(ax)-1])
+			s.Ax = ax
+		} else {
+			s.Ix = flat(s.Ix)
+		}
+	}
+	for i := range k.Nodes {
+		nd := k.Nodes[i]
+		if nd.Op != OpLoad || !k.Varies(i, c) {
+			continue
+		}
+		if nd.Ax != nil {
+			ax := append([]int(nil), nd.Ax...)
+			ax[len(ax)-1] = flat(ax[len(ax)-1])
+			k.Nodes[i].Ax = ax
+		} else {
+			a := flat(nd.A)
+			k.Nodes[i].A = a
+		}
+	}
 }
 
 func (k *Kernel) vectorize(c, L int, carry []int, quads bool, quadRegs []int) {

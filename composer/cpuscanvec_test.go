@@ -31,3 +31,21 @@ func TestComposedCPUScanVectorizes(t *testing.T) {
 		}
 	}
 }
+
+// TestComposedCPUStateStepVectorizes forms the delta rule's one-row step,
+// its state read and written at a row's base plus a head's and a
+// component's offsets, and holds every kernel of it vectorized.
+func TestComposedCPUStateStepVectorizes(t *testing.T) {
+	_, codes, err := Default().Form(Request{Graph: deltaGraph(deltaShape{h: 32, kh: 16, dk: 128, dv: 128}), Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: 1, Page: 64, Keys: 1}, Device: cpuDevice(hostArm())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) == 0 {
+		t.Fatal("no kernel formed")
+	}
+	for _, c := range codes {
+		if !slices.Contains(c.Passes, "vectorize") {
+			t.Errorf("%s took %v, no vectorize", c.Name, c.Passes)
+		}
+	}
+}
