@@ -289,6 +289,10 @@ type Config struct {
 	// blocks are left on the shared bank (nn.CacheFunder). 0 is six
 	// selections; negative streams nothing for a cache.
 	StreamCacheFund int
+	// NoStreamWarm leaves a streamed block's experts to their first
+	// selection, where the warm read behind placement would read every
+	// expert into frames that hold them all (devTier.warmStreams).
+	NoStreamWarm bool
 	// NoAutoStream leaves a mixture block that no device can hold resident
 	// on the host, as before GPU.AutoStream, instead of streaming it.
 	NoAutoStream bool

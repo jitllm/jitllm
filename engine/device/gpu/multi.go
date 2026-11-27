@@ -976,8 +976,12 @@ func (g *GPU) sizeAutoCaches() {
 	}
 }
 
-// warmStreams is devTier.warmStreams on every device.
+// warmStreams is devTier.warmStreams on every device, none with
+// Config.NoStreamWarm.
 func (g *GPU) warmStreams() {
+	if g.NoStreamWarm {
+		return
+	}
 	for _, d := range g.devs {
 		d.warmStreams()
 	}
