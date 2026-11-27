@@ -45,6 +45,9 @@ func gpuOptions() []gpu.Option {
 	if n := num("JITLLM_CUDA_MAXREGS"); n > 0 {
 		o = append(o, gpu.WithCUDAMaxRegs(n))
 	}
+	if set("JITLLM_CUDA_HOST_ANY_NODE") {
+		o = append(o, gpu.WithCUDAHostAnyNode(true))
+	}
 	if set("JITLLM_GPU_VERBOSE") {
 		o = append(o, gpu.WithVerbose(true))
 	}

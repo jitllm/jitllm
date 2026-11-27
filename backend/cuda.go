@@ -90,7 +90,10 @@ type cudaDev struct {
 	// kernel cost (ResourceReporter).
 	maxRegs int
 	lower   []ptx.Option
-	res     resLedger
+	// node is the NUMA node page-locked host memory is taken from
+	// (hostAlloc), -1 for wherever the kernel puts it.
+	node int
+	res  resLedger
 	// reqFree is Session's free list; see Session.
 	reqMu   sync.Mutex
 	reqFree []*sessReq
@@ -325,7 +328,10 @@ func OpenCUDAWith(ord int, opts Opts) (Device, error) {
 		o.d.Target = opts.CUDATarget
 	}
 	c := &cudaDev{ctr: ctr, d: o.d, drv: o.d.Driver(), reqs: reqs, owner: o.tid, posted: opts.CUDAPosted,
-		maxRegs: opts.CUDAMaxRegs, lower: ptxOptions(opts)}
+		maxRegs: opts.CUDAMaxRegs, lower: ptxOptions(opts), node: -1}
+	if !opts.CUDAHostAnyNode {
+		c.node = o.d.NUMANode()
+	}
 	c.writes.New, c.copies.New, c.copyLists.New = newCudaWrite, newCudaCopy, newCudaCopyList
 	c.peerCopies.New, c.reads.New = newCudaPeerCopy, newCudaRead
 	return c, nil
@@ -1014,8 +1020,19 @@ func (c *cudaDev) Alloc(n int) (Buf, error) {
 func (c *cudaDev) PinHost(n int) ([]byte, error) {
 	var b []byte
 	var err error = errCUDAClosed
-	c.do(func() { b, err = c.drv.HostAlloc(n) })
+	c.do(func() { b, err = c.hostAlloc(n) })
 	return b, err
+}
+
+// hostAlloc is cuda.HostAlloc with the pages on the card's node: a copy
+// from memory on the other socket crosses the interconnect too, measured at
+// 5.5 GiB/s against 7.5 from the card's own node on a two-socket V100 box.
+func (c *cudaDev) hostAlloc(n int) ([]byte, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	restore := preferNode(c.node)
+	defer restore()
+	return c.drv.HostAlloc(n)
 }
 
 // ImportAlign and Import are cuda.Device's host-pointer import
@@ -1486,7 +1503,7 @@ func (q *cudaQueue) room(n int) ([]byte, error) {
 		// n is full after one, and every write after it -- the next sheet, or a
 		// decode token's few words -- drained the stream first. A hybrid
 		// expert cache sending 2.9 MB sheets waited on the card at each.
-		b, err := q.c.drv.HostAlloc(max(n*stageWrites, stageMin))
+		b, err := q.c.hostAlloc(max(n*stageWrites, stageMin))
 		if err != nil {
 			return nil, err
 		}

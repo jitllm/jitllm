@@ -417,6 +417,10 @@ type Opts struct {
 	// 0 leaving ptxas its own choice. It exists to force a spill: the
 	// register gate is run against it to show it fires.
 	CUDAMaxRegs int
+	// CUDAHostAnyNode leaves a card's page-locked host memory wherever the
+	// kernel's policy puts it, instead of on the NUMA node the card's link
+	// hangs off.
+	CUDAHostAnyNode bool
 	// BreakGridBarrier and BreakDepWait make the lowering let every grid
 	// barrier waiter, or every dependency-counter wait, through without
 	// waiting: the violations the barrier and dep gates must fail under.
