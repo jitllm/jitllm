@@ -200,6 +200,9 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 			if err = in.roomFor(err); err != nil {
 				return false, err
 			}
+			if err = in.use(sess[i]); err != nil {
+				return false, err
+			}
 		}
 		in.Reset()
 		runs = append(runs, Run{Instance: in, Session: sess[i], Tokens: ids})

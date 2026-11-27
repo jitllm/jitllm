@@ -3630,7 +3630,6 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 	}
 }
 
-// defaultMaxSeq is the KV capacity a session of lm gets when it asks for none.
 // instanceMaxSeq is the positions the model's instances hold: the default
 // capacity, and for an embedding model at most what one input embeds
 // (engine.EmbedMaxTokens), since its sessions hold one input each. The
@@ -3644,6 +3643,7 @@ func (e *Engine) instanceMaxSeq(lm *LoadedModel) int {
 	return n
 }
 
+// defaultMaxSeq is the KV capacity a session of lm gets when it asks for none.
 func (e *Engine) defaultMaxSeq(lm *LoadedModel) int {
 	if e.cfg.DefaultMaxSeq > 0 {
 		return e.cfg.DefaultMaxSeq
