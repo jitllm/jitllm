@@ -23,6 +23,10 @@ type SplitRange struct {
 
 func (SplitRange) Name() string { return "splitrange" }
 
+// raggedRows is the fewest rows a step of a sequence a row carries: two
+// sessions' tokens, the least a joint step steps together.
+const raggedRows = 2
+
 func (s SplitRange) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	var out []*Kernel
 	for i := 0; i < len(ks); i++ {
@@ -65,7 +69,17 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 		l = l / gcd(l, a) * a
 	}
 	g.chunk = max(l, g.chunk/l*l)
-	S := s.Work.splits(g, h, C, d.Slots)
+	// A step of a sequence a row is a joint step's sessions, as few as
+	// raggedRows whatever its capacity: its partitions are sized for those,
+	// so a call of few rows fills the device. Sized for the capacity, a
+	// V100's two sessions over 2k of history each (Llama 3.1 8B) ran one
+	// workgroup a row and head group, in order, 12.3 ms of attention a
+	// step, against 4.8 sized for two.
+	hs := h
+	if h.Seqs == 0 {
+		hs.Rows = min(hs.Rows, raggedRows)
+	}
+	S := s.Work.splits(g, hs, C, d.Slots)
 	if S < 1 {
 		return 0, nil, false
 	}
@@ -83,7 +97,7 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 	// span the first holds leaves the rest empty.
 	var run *RunningSplit
 	slots := S
-	if S > 1 && s.Work.sequential(g, h, d.Slots) {
+	if S > 1 && s.Work.sequential(g, hs, d.Slots) {
 		run, slots = &RunningSplit{Part: part, Stride: stride, Copies: s.Work.Copies}, 1
 	}
 	sp := splitter{S: S, J: J, split: split, chunked: run != nil}
