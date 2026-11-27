@@ -8,10 +8,9 @@ import "time"
 // history alone, so a chunk of k rows at s positions reads about k*s
 // positions. Apart, as its session's own prefill (a one-run engine.StepRuns,
 // as a pipelined chunk runs), it pays a read of the weights of its own and
-// attends as a prompt does, its rows sharing each block of history. On a V100
-// (Llama 3.1 8B, 2k-token prompts) a joint step carried about 50 prompt rows
-// in 65 ms where the prompt alone runs 128 in 47; the joint arm's cost grows
-// with the history and the apart arm's does not, so neither wins everywhere.
+// attends as a prompt does, its rows sharing each block of history. The
+// joint arm's cost grows with the history and the apart arm's does not, so
+// neither wins everywhere.
 //
 // promptChoice measures both in situ: each arm's time a prompt token added to
 // its step, a moving average per arm, the cheaper run and the other measured

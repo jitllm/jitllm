@@ -23,10 +23,6 @@ type SplitRange struct {
 
 func (SplitRange) Name() string { return "splitrange" }
 
-// raggedRows is the fewest rows a step of a sequence a row carries: two
-// sessions' tokens, the least a joint step steps together.
-const raggedRows = 2
-
 func (s SplitRange) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	var out []*Kernel
 	for i := 0; i < len(ks); i++ {
@@ -69,19 +65,24 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 		l = l / gcd(l, a) * a
 	}
 	g.chunk = max(l, g.chunk/l*l)
-	// A step of a sequence a row is a joint step's sessions, as few as
-	// raggedRows whatever its capacity: its partitions are sized for those,
-	// so a call of few rows fills the device. Sized for the capacity, a
-	// V100's two sessions over 2k of history each (Llama 3.1 8B) ran one
-	// workgroup a row and head group, in order, 12.3 ms of attention a
-	// step, against 4.8 sized for two.
-	hs := h
-	if h.Seqs == 0 {
-		hs.Rows = min(hs.Rows, raggedRows)
-	}
-	S := s.Work.splits(g, hs, C, d.Slots)
+	S := s.Work.splits(g, h, C, d.Slots)
 	if S < 1 {
 		return 0, nil, false
+	}
+	run := S > 1 && s.Work.sequential(g, h, d.Slots)
+	rows, slots := h.Rows, S
+	if run {
+		slots = 1
+	}
+	// A band of a step of a sequence a row (Device.SplitRows) takes the
+	// partitions its rows fill the device with, where its partial is no
+	// larger than the capacity's.
+	if r := d.SplitRows; h.Seqs == 0 && r > 0 && r < h.Rows {
+		hs := h
+		hs.Rows = r
+		if b := s.Work.splits(g, hs, C, d.Slots); b > 1 && !s.Work.sequential(g, hs, d.Slots) && r*b <= rows*slots {
+			S, run, rows, slots = b, false, r, b
+		}
 	}
 	J := g.chunk
 	D := h.Dim
@@ -95,12 +96,11 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 	// Partitions one workgroup runs in order leave one partial a row and
 	// head, the running one (Running), and take a chunk each: a row whose
 	// span the first holds leaves the rest empty.
-	var run *RunningSplit
-	slots := S
-	if S > 1 && s.Work.sequential(g, hs, d.Slots) {
-		run, slots = &RunningSplit{Part: part, Stride: stride, Copies: s.Work.Copies}, 1
+	var running *RunningSplit
+	if run {
+		running = &RunningSplit{Part: part, Stride: stride, Copies: s.Work.Copies}
 	}
-	sp := splitter{S: S, J: J, split: split, chunked: run != nil}
+	sp := splitter{S: S, J: J, split: split, chunked: running != nil}
 	var ns []*Kernel
 	for i := range mem {
 		m := &mem[i]
@@ -113,19 +113,19 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 			coords := k.coordNodes()
 			rh := k.bin(OpAdd, ir.U32, k.bin(OpMul, ir.U32, coords[0], k.u32(h.Query)), coords[1])
 			slot := k.bin(OpMul, ir.U32, rh, k.u32(slots))
-			if run == nil {
+			if running == nil {
 				slot = k.bin(OpAdd, ir.U32, slot, coords[3])
 			}
 			st.Ax, st.Ix = nil, k.bin(OpAdd, ir.U32, k.bin(OpMul, ir.U32, slot, k.u32(stride)), coords[2])
-			st.Buf = k.buf(Buf{Kind: BufOut, Elem: ir.F32, Operand: part, Extent: h.Rows * h.Query * slots * stride})
+			st.Buf = k.buf(Buf{Kind: BufOut, Elem: ir.F32, Operand: part, Extent: rows * h.Query * slots * stride})
 		}
-		k.Running = run
+		k.Running = running
 		ns = append(ns, k)
 	}
-	cp, mg := s.copies(h, S, slots, stride, part, mx.out, sm.out), s.merge(last, h, slots, stride, part, vl.out, sm.out, mx.out)
+	cp, mg := s.copies(h, rows, S, slots, stride, part, mx.out, sm.out), s.merge(last, h, rows, slots, stride, part, vl.out, sm.out, mx.out)
 	cp.Part, cp.Of, mg.Of = last.Part, last.Of, last.Of
 	cp.Capacity, mg.Capacity = last.Capacity, last.Capacity
-	cp.Running = run
+	cp.Running = running
 	ns = append(ns, cp, mg)
 	return len(mem) + 1, ns, true
 }
@@ -283,7 +283,7 @@ func (sp splitter) bounds(k *Kernel, pos *Positions, part int) (lo, hi, base int
 // copies is each partition's maximum and sum into the partial, Copies times
 // each: into its own of slots slots a row and head, or where there is one
 // slot (Running) the one its workgroup combines from.
-func (s SplitRange) copies(h Heads, S, slots, stride int, part, maxes, sums Operand) *Kernel {
+func (s SplitRange) copies(h Heads, rows, S, slots, stride int, part, maxes, sums Operand) *Kernel {
 	U := ir.U32
 	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{h.Rows, h.Query, S, s.Work.Copies}, Heads: &h}
 	c := k.coordNodes()
@@ -291,7 +291,7 @@ func (s SplitRange) copies(h Heads, S, slots, stride int, part, maxes, sums Oper
 	heads := []int{h.Rows, h.Query, S}
 	mb := k.buf(Buf{Kind: BufIn, Elem: ir.F32, Operand: maxes, Shape: heads})
 	lb := k.buf(Buf{Kind: BufIn, Elem: ir.F32, Operand: sums, Shape: heads})
-	pb := k.buf(Buf{Kind: BufOut, Elem: ir.F32, Operand: part, Extent: h.Rows * h.Query * slots * stride})
+	pb := k.buf(Buf{Kind: BufOut, Elem: ir.F32, Operand: part, Extent: rows * h.Query * slots * stride})
 	rh := k.bin(OpAdd, U, k.bin(OpMul, U, c[0], k.u32(h.Query)), c[1])
 	slot := k.bin(OpMul, U, rh, k.u32(slots))
 	if slots == S {
@@ -309,12 +309,12 @@ func (s SplitRange) copies(h Heads, S, slots, stride int, part, maxes, sums Oper
 // merge is the normalization last with its reads of the weighted sums and
 // the sums the split's combine, the partitions weighted by exp of their
 // maximum less the greatest, and its reads of the maximum the greatest.
-func (s SplitRange) merge(last *Kernel, h Heads, S, stride int, part, values, sums, maxes Operand) *Kernel {
+func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, values, sums, maxes Operand) *Kernel {
 	U, F := ir.U32, ir.F32
 	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{h.Rows * h.Query * h.Dim}, Heads: &h, Part: last.Part, Apart: last.Apart}
 	e := k.add(Node{Op: OpCoord, A: 0, Type: U})
 	rh, d := k.bin(OpDiv, U, e, k.u32(h.Dim)), k.bin(OpRem, U, e, k.u32(h.Dim))
-	pb := k.buf(Buf{Kind: BufIn, Elem: F, Operand: part, Extent: h.Rows * h.Query * S * stride})
+	pb := k.buf(Buf{Kind: BufIn, Elem: F, Operand: part, Extent: rows * h.Query * S * stride})
 	at := func(p, off int) int {
 		return k.bin(OpAdd, U, k.bin(OpMul, U, k.bin(OpAdd, U, k.bin(OpMul, U, rh, k.u32(S)), k.u32(p)), k.u32(stride)), k.u32(off))
 	}

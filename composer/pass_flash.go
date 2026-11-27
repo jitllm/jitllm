@@ -403,7 +403,7 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	k = b.kernel()
 	hm := *h
 	hm.Rows, hm.Query, hm.Dim = R, H, Dv
-	mg := SplitRange{Work: flashParts()}.merge(c.last, hm, b.NC, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out)
+	mg := SplitRange{Work: flashParts()}.merge(c.last, hm, R, b.NC, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out)
 	mg.Of, mg.Capacity = c.last.Of, c.last.Capacity
 	if past == 0 {
 		return []*Kernel{k, mg}, true

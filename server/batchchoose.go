@@ -182,9 +182,8 @@ func (c *jointChoice) observe(n int, joint bool, d time.Duration) {
 }
 
 // decisive reports a probe whose first quad already has joint the faster by
-// jointDecisive: it settles there, and the separate arm's second half is not
-// paid. On a V100 a separate step of 16 rows at 2k of history cost 150 ms
-// against the joint step's 65, eight such steps a bucket.
+// jointDecisive: it settles there, and the separate arm's second half, the
+// slower by far, is not paid.
 func decisive(a *jointArm) bool {
 	return len(a.j) > 0 && len(a.s) > 0 && float64(median(a.s)) > jointDecisive*float64(median(a.j))
 }
