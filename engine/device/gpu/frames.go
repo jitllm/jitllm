@@ -272,6 +272,13 @@ func (s *pinnedSet) drop(b []byte) {
 	}
 }
 
+// some reports whether any buffer is held: the card's frames are page-locked.
+func (s *pinnedSet) some() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.buf) > 0
+}
+
 // holds reports whether p lies wholly inside one of the buffers.
 func (s *pinnedSet) holds(p []byte) bool {
 	if len(p) == 0 {

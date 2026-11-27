@@ -554,6 +554,10 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	// slots and every plane is sent sheet by sheet.
 	lo, hi := items[0].slot, items[0].slot+len(items)
 	contiguous := !st.cached()
+	// Out of page-locked frames a sheet goes to the card from its frame,
+	// queued with no copy at all, so a gather is a copy for nothing.
+	_, pw := s.(backend.PinnedWriter)
+	fromFrames := pw && g.pinnedFr.some()
 	g.pieces = g.pieces[:0]
 	// Every held sheet is released however put leaves, and the direct ones
 	// are sent first.
@@ -593,7 +597,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
-			direct := (n >= g.directBytes() || !contiguous) && stride == n
+			direct := (n >= g.directBytes() || !contiguous || fromFrames) && stride == n
 			var buf []byte
 			if !direct {
 				buf = g.streamStage(m, pl, n*(hi-lo))
@@ -694,15 +698,34 @@ const copyChunk = 1 << 20
 // transfer out of page-locked memory runs at the link's rate where a
 // pageable one went through the driver's bounce buffer at 5.76 GiB/s
 // (placement.md 16c). Without it each is a pageable transfer from its frame.
-func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) error {
+func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) (err error) {
 	g.staged = g.staged[:0]
+	pw, _ := s.(backend.PinnedWriter)
+	queued := false
+	// A copy queued from a frame reads it after the call returns, and put
+	// releases the frames once this returns: the queue drains first.
+	defer func() {
+		if queued {
+			th := time.Now()
+			if serr := s.Sync(); err == nil {
+				err = serr
+			}
+			g.TStreamH2D += time.Since(th)
+		}
+	}()
 	for i := range ps {
 		if !ps[i].locked {
 			g.staged = append(g.staged, ps[i])
 			continue
 		}
 		th := time.Now()
-		if err := s.WriteAt(ps[i].dst, ps[i].off, ps[i].src); err != nil {
+		if pw != nil {
+			queued = true
+			err = pw.WriteAtPinned(ps[i].dst, ps[i].off, ps[i].src)
+		} else {
+			err = s.WriteAt(ps[i].dst, ps[i].off, ps[i].src)
+		}
+		if err != nil {
 			return err
 		}
 		g.TStreamH2D += time.Since(th)

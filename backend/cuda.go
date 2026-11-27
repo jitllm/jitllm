@@ -430,6 +430,18 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
 
+// WriteAtPinned implements PinnedWriter: on a queue the copy leaves from p
+// itself, where WriteAt copies p into the queue's arena first.
+func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	if s.q != nil {
+		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
+	}
+	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
+}
+
 func (s *cudaSession) Read(b Buf, p []byte) error {
 	if len(p) == 0 {
 		return nil

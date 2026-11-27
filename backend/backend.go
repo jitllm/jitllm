@@ -199,6 +199,15 @@ type HostPinner interface {
 	UnpinHost(p []byte)
 }
 
+// PinnedWriter is an optional Session that copies from page-locked host
+// memory the caller holds (HostPinner's) straight onto the session's queue,
+// with no staging copy: WriteAtPinned returns once the copy is queued, and p
+// must stay unchanged until the session's next Sync or Read. CUDA implements
+// it; elsewhere WriteAt is the path.
+type PinnedWriter interface {
+	WriteAtPinned(b Buf, off int, p []byte) error
+}
+
 // PeerCopier is an optional Device that copies from another device of its own
 // backend without the bytes passing through memory the caller owns: a block
 // moving between two cards takes its history across in one call instead of a
