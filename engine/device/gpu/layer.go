@@ -272,6 +272,14 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	if st.spec != nil {
 		st.spec(nil, st.fr)
 	}
+	// The warm read behind placement waits while a fill reads (warm).
+	g.demanding.Add(1)
+	reading := true
+	defer func() {
+		if reading {
+			g.demanding.Add(-1)
+		}
+	}()
 	if st.pre != nil {
 		if cap(st.rd) < len(grp) {
 			st.rd = make([]streamRead, len(grp))
@@ -307,6 +315,12 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 			g.TStreamRead += time.Since(t2)
 			if err == nil {
 				err = st.rd[gi].err
+			}
+		}
+		if gi == len(grp)-1 || st.pre == nil {
+			if reading {
+				g.demanding.Add(-1)
+				reading = false
 			}
 		}
 		if err == nil {
@@ -4740,6 +4754,7 @@ func (g *devTier) graphBeside(l *layer) bool {
 // releaseBlock frees block li and every session's history on it. Callers
 // hold g.mu and drop the graph.
 func (g *devTier) releaseBlock(li int) {
+	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
 	g.freeRecSnaps(li)

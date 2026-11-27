@@ -976,6 +976,13 @@ func (g *GPU) sizeAutoCaches() {
 	}
 }
 
+// warmStreams is devTier.warmStreams on every device.
+func (g *GPU) warmStreams() {
+	for _, d := range g.devs {
+		d.warmStreams()
+	}
+}
+
 // CacheShort is nn.CacheFunder: the streamed blocks on the shared bank on
 // every device, and the bytes each device lacks to give every one of them a
 // cache of fundSheets. Nothing with a stated cache size: that size is the

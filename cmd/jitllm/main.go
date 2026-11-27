@@ -990,9 +990,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			if ds.TStreamRead > 0 || ds.TStreamPut > 0 || ds.TStreamWait > 0 {
 				fmt.Fprintf(os.Stderr,
 					"stream cost: drain %.2f s, host read %.2f s, upload %.2f s "+
-						"over %d fill(s), %d overlapped read(s)\n",
+						"over %d fill(s), %d overlapped read(s), %d expert(s) warmed\n",
 					sec(ds.TStreamWait), sec(ds.TStreamRead), sec(ds.TStreamPut),
-					ds.StreamFills, ds.StreamOverlaps)
+					ds.StreamFills, ds.StreamOverlaps, ds.StreamWarmed)
 				fmt.Fprintf(os.Stderr,
 					"stream upload: sheet lookup %.2f s, gather %.2f s, host-to-device %.2f s for %.2f GiB (%.2f GiB/s); "+
 						"%d plane(s) direct (%d from page-locked frames, %d through page-locked halves), %d gathered; groups %d\n",

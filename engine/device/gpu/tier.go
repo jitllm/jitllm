@@ -613,7 +613,10 @@ type Stats struct {
 	// flight; zero with StreamGroups at its default.
 	StreamOverlaps int
 	StreamBlocks   int
-	Blocks         int // blocks run entirely on the device
+	// StreamWarmed counts the experts read into a card's frames once
+	// placement ended (warmStreams).
+	StreamWarmed int
+	Blocks       int // blocks run entirely on the device
 	// TPack and TUpload split PrepLayer's cost into the half that is pure host
 	// arithmetic and the half that is a device transfer. They decide whether
 	// preparing a block off the main loop is worth anything: only the first can
@@ -993,6 +996,7 @@ func (s *Stats) add(o Stats) {
 	s.MatrixTiled += o.MatrixTiled
 	s.KVPrewarmPages += o.KVPrewarmPages
 	s.StreamFills += o.StreamFills
+	s.StreamWarmed += o.StreamWarmed
 	s.TableRowsRead += o.TableRowsRead
 	s.StreamRowFills += o.StreamRowFills
 	s.StreamOverlaps += o.StreamOverlaps
@@ -1471,6 +1475,11 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
+	// warmWG and warmStop are the warm read behind placement (warmStreams).
+	warmWG   sync.WaitGroup
+	warmStop atomic.Bool
+	// demanding counts the fills reading their experts now.
+	demanding atomic.Int32
 	// onDev is how many submissions are inside the backend's session on this
 	// device right now, and ranBeside how many began while another was
 	// (Stats.RanBeside); see runSub.
