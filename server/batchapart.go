@@ -15,7 +15,7 @@ import "time"
 //
 // promptChoice measures both in situ: each arm's time a prompt token added to
 // its step, a moving average per arm, the cheaper run and the other measured
-// again every promptReprobe prompt steps, since the histories the chunks
+// again after a run of prompt steps (reprobe), since the histories the chunks
 // attend grow under it. Config.PromptSteps pins an arm.
 type promptChoice struct {
 	mode JointSteps
@@ -29,9 +29,13 @@ type promptChoice struct {
 
 const (
 	// promptReprobe is the prompt steps the cheaper arm runs before the other
-	// runs one: a lost step every eight bounds a wrong arm's cost and follows
-	// the histories' growth within a prompt.
+	// runs one where the two measure alike: a lost step every eight bounds a
+	// wrong arm's cost and follows the histories' growth within a prompt.
 	promptReprobe = 8
+	// promptReprobeMost bounds the steps between two probes: a prompt of
+	// 2k tokens is a few dozen steps, and the arms' costs move with each
+	// history it starts.
+	promptReprobeMost = 48
 	// promptAlpha is how fast an arm's cost forgets.
 	promptAlpha = 0.25
 	// apartStart is the apart budget before anything is measured, against
@@ -57,10 +61,21 @@ func (c *promptChoice) apart() bool {
 		return false
 	}
 	cheap := c.cost[1] < c.cost[0]
-	if c.steps >= promptReprobe {
+	if c.steps >= c.reprobe() {
 		return !cheap
 	}
 	return cheap
+}
+
+// reprobe is the prompt steps the cheaper arm runs before the other runs one:
+// promptReprobe times how many times dearer the other measured, at most
+// promptReprobeMost, so an arm far behind costs as little as one near it.
+func (c *promptChoice) reprobe() int {
+	lo, hi := min(c.cost[0], c.cost[1]), max(c.cost[0], c.cost[1])
+	if lo <= 0 {
+		return promptReprobe
+	}
+	return int(min(promptReprobe*hi/lo, promptReprobeMost))
 }
 
 // observe takes a prompt step's arm and the time its prompt tokens added to it,
