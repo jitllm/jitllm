@@ -219,11 +219,6 @@ func (g *devTier) warmStreams() {
 	if n == 0 {
 		return
 	}
-	g.mu.Lock()
-	for _, w := range ws[:n] {
-		g.StreamWarmed += w.n
-	}
-	g.mu.Unlock()
 	g.warmStop.Store(false)
 	g.warmWG.Add(1)
 	go g.warm(ws[:n])
@@ -263,6 +258,7 @@ func (g *devTier) warm(ws []warmBank) {
 			if w.pre(ids[:hi-lo], w.fr) != nil {
 				return
 			}
+			g.warmed.Add(int64(hi - lo))
 		}
 	}
 }

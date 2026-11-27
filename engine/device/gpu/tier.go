@@ -613,8 +613,8 @@ type Stats struct {
 	// flight; zero with StreamGroups at its default.
 	StreamOverlaps int
 	StreamBlocks   int
-	// StreamWarmed counts the experts read into a card's frames once
-	// placement ended (warmStreams).
+	// StreamWarmed counts the experts the warm read behind placement has
+	// read into a card's frames (warmStreams), counted as each read lands.
 	StreamWarmed int
 	Blocks       int // blocks run entirely on the device
 	// TPack and TUpload split PrepLayer's cost into the half that is pure host
@@ -1478,6 +1478,8 @@ type devShared struct {
 	// warmWG and warmStop are the warm read behind placement (warmStreams).
 	warmWG   sync.WaitGroup
 	warmStop atomic.Bool
+	// warmed counts the experts the warm read has read (Stats.StreamWarmed).
+	warmed atomic.Int64
 	// demanding counts the fills reading their experts now.
 	demanding atomic.Int32
 	// onDev is how many submissions are inside the backend's session on this
@@ -2279,6 +2281,7 @@ func (d *devTier) stats() Stats {
 	d.settleRounding() // see Bytes
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
+	s.StreamWarmed = int(d.warmed.Load())
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil || !l.stream.cached() {
 			continue
