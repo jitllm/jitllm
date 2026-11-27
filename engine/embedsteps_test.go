@@ -14,7 +14,9 @@ import (
 // TestEmbedStepsMatchAlone holds a request's inputs embedded as rows of
 // routed steps across sessions (Embedder.EmbedSteps) to each input embedded
 // alone on the same instance: on a card with every block placed, within the
-// device band, the steps counted (RoutedStepRows) so a run that fell back
+// band its Q8_0 file's device arms are held to (embedDevCosQuant: an input
+// of a few rows alone and the same input among a step's reads 0.99955 on a
+// V100, where its F16 file reads 0.9999993), the steps counted (RoutedStepRows) so a run that fell back
 // to one input after another fails; on the CPU, where no step is taken,
 // bit for bit. The violation is the step's rows pooled at another run's
 // offset (embedRows.pool), which swaps the inputs' vectors.
@@ -104,8 +106,8 @@ func TestEmbedStepsMatchAlone(t *testing.T) {
 			for i := range alone {
 				c := cos32(alone[i], steps[i])
 				worst = min(worst, c)
-				if c < embedDevCos {
-					t.Errorf("input %d: cosine %.8f to its vector alone, below %.8f", i, c, embedDevCos)
+				if c < embedDevCosQuant {
+					t.Errorf("input %d: cosine %.8f to its vector alone, below %.8f", i, c, embedDevCosQuant)
 				}
 			}
 			t.Logf("%d inputs, %d rows stepped across sessions, worst cosine %.8f", len(ids), rows, worst)

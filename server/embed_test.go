@@ -577,7 +577,8 @@ func TestUnloadWaitsForEmbedsInFlight(t *testing.T) {
 	default:
 	}
 	// The held embedder still works: the model under it is open.
-	if v, err := held.embed(context.Background(), lm.m.EmbedIDs(embedTexts()[0]), engine.NormUnit); err != nil || firstDiff(v, want[0]) >= 0 {
+	v := make([][]float32, 1)
+	if err := held.embedAll(context.Background(), lm, [][]int32{lm.m.EmbedIDs(embedTexts()[0])}, engine.NormUnit, v); err != nil || firstDiff(v[0], want[0]) >= 0 {
 		t.Fatalf("the held embedder after the unload began: %v", err)
 	}
 	lm.giveEmbedder(held)
