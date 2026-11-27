@@ -267,6 +267,13 @@ func (s *gpuSession) ReserveKV(pos int) bool {
 	return s.g.reserveKV(s.sid, pos)
 }
 
+// ExpectKV grows the pools of the devices this session's blocks are on; see
+// GPU.ExpectKV.
+func (s *gpuSession) ExpectKV(positions int) {
+	defer s.leave(s.step())
+	s.g.expectKV(s.sid, positions)
+}
+
 // Refused forwards the tier's answer; see GPU.Refused.
 func (s *gpuSession) Refused() []int { return s.g.refusedBlocks(s.sid) }
 
