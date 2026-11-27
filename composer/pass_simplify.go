@@ -85,7 +85,7 @@ func (k *Kernel) cse(weights bool) bool {
 			stored[k.Bufs[s.Buf].Operand] = true
 		}
 	}
-	seen := map[cseKey]int{}
+	seen := make(map[cseKey]int, len(k.Nodes))
 	same := map[int]int{}
 	var buf [3]int
 	var axes []byte
