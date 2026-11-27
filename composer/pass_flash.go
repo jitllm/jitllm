@@ -896,7 +896,12 @@ func (b *flashBuild) stageBlock() {
 			return s.at(m, b.kx)
 		}
 		ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sq/2)), dp)
-		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), b.word(k(0), k(1)), b.P)
+		k0 := k(0)
+		w := b.halfWord(k0, s.inner)
+		if w < 0 {
+			w = b.word(k0, k(1))
+		}
+		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), w, b.P)
 	}
 	vhalf := b.Dv / 2
 	n = g.KB * vhalf
@@ -911,25 +916,132 @@ func (b *flashBuild) stageBlock() {
 		if g.vt {
 			key = m.bin(OpMul, U, key, m.u32(2))
 		}
-		v := func(key, e int) int {
+		// v is the value at key and column 2dp+e, and where e is 0 the word
+		// holding it and the next column (halfWord), -1 where none is shown.
+		v := func(key, e int) (int, int) {
 			kp := m.bin(OpAdd, U, b.k0, key)
 			s := b.side(b.c.vl, b.stageRow(kp), kp, 0, nil)
 			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
-			return s.at(m, b.vx)
+			x := s.at(m, b.vx)
+			if e > 0 {
+				return x, -1
+			}
+			return x, b.halfWord(x, s.inner)
 		}
 		if !g.vt {
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sv/2)), dp)
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.word(v(key, 0), v(key, 1)), b.P)
+			x0, w := v(key, 0)
+			if w < 0 {
+				x1, _ := v(key, 1)
+				w = b.word(x0, x1)
+			}
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), w, b.P)
 			continue
 		}
 		key1 := m.bin(OpAdd, U, key, m.u32(1))
+		a0, wa := v(key, 0)
+		c0, wc := v(key1, 0)
 		for e := range 2 {
 			col := m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, col, m.u32(g.sv/2)), m.bin(OpShr, U, key, m.u32(1)))
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.word(v(key, e), v(key1, e)), b.P)
+			var w int
+			switch {
+			case wa >= 0 && wc >= 0 && e == 0:
+				// The columns' low halves, the key's and the next key's.
+				w = m.bin(OpOr, U, m.bin(OpAnd, U, wa, m.u32(0xFFFF)), m.bin(OpShl, U, wc, m.u32(16)))
+			case wa >= 0 && wc >= 0:
+				w = m.bin(OpOr, U, m.bin(OpShr, U, wa, m.u32(16)), m.bin(OpAnd, U, wc, m.u32(0xFFFF0000)))
+			case e == 0:
+				w = b.word(a0, c0)
+			default:
+				a1, _ := v(key, 1)
+				c1, _ := v(key1, 1)
+				w = b.word(a1, c1)
+			}
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), w, b.P)
 		}
 	}
 	m.Stores = append(m.Stores, Store{Barrier: true, At: b.P})
+}
+
+// halfWord is the word whose low binary16 half x reads, at an inner index
+// of inner, where the half past it is x's at inner plus one -- x the half of
+// a word of halves picked by an index Y, (word[Y>>1] >> ((Y&1)<<4)), Y the
+// sum of inner and terms even and free of it, inner nowhere else in the
+// word's coordinates -- so a pair of a row's values is staged as the word
+// that holds them: -1 where that is not shown.
+func (b *flashBuild) halfWord(x, inner int) int {
+	m := b.m
+	w := m.Nodes[x]
+	if w.Op != OpWidenHalf {
+		return -1
+	}
+	sh := m.Nodes[w.A]
+	if sh.Op != OpShr {
+		return -1
+	}
+	ld := m.Nodes[sh.A]
+	if ld.Op != OpLoad || ld.Type != ir.U32 || len(ld.Ax) == 0 || m.Bufs[ld.Buf].Half {
+		return -1
+	}
+	last := m.Nodes[ld.Ax[len(ld.Ax)-1]]
+	if last.Op != OpShr || !m.isConst(last.B, 1) {
+		return -1
+	}
+	y := last.A
+	if sf := m.Nodes[sh.B]; sf.Op != OpShl || !m.isConst(sf.B, 4) || m.Nodes[sf.A].Op != OpAnd || m.Nodes[sf.A].A != y || !m.isConst(m.Nodes[sf.A].B, 1) {
+		return -1
+	}
+	reads := make([]bool, len(m.Nodes))
+	reads[inner] = true
+	for changed := true; changed; {
+		changed = false
+		for i := range m.Nodes {
+			if reads[i] {
+				continue
+			}
+			nd := m.Nodes[i]
+			for _, a := range m.Operands(&nd) {
+				if *a >= 0 && *a < len(reads) && reads[*a] {
+					reads[i], changed = true, true
+					break
+				}
+			}
+		}
+	}
+	for _, a := range ld.Ax[:len(ld.Ax)-1] {
+		if reads[a] {
+			return -1
+		}
+	}
+	g := newAlg(m)
+	z := g.of(y)
+	in := g.of(inner)
+	z.add(in, -1)
+	atoms := map[int]bool{}
+	for mo := range in {
+		for _, id := range monoIDs(mo) {
+			atoms[id] = true
+		}
+	}
+	for mo, v := range z {
+		if v%2 != 0 {
+			return -1
+		}
+		for _, id := range monoIDs(mo) {
+			if atoms[id] {
+				return -1
+			}
+			a := g.atoms[id]
+			if a.field {
+				a = g.atoms[a.of]
+			}
+			if reads[a.node] {
+				return -1
+			}
+		}
+	}
+	return sh.A
 }
 
 // stageRow is the row whose descriptor addresses position kpos: the
