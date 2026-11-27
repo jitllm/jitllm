@@ -63,11 +63,13 @@ func (p Prologue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // part's input into a kernel that reads no weight and writes a value the
 // part hands back, where none was: the tier writes an output over its input
 // only where every read of the input launches before the output's first
-// write (atTheEdge). A weight's reader takes the prologue all the same: its
-// workgroups each read the producer's elements, which one launch before it
-// would store and they reload.
+// write (atTheEdge). Only a producer of one workgroup is kept apart: Phases
+// runs it in one launch with its readers, a barrier between them, so the
+// order costs no launch. A producer of many workgroups takes the prologue,
+// as does a weight's reader: its workgroups each read the producer's
+// elements, which one launch before it would store and they reload.
 func joinsTheEdge(pr *Kernel, cs []*Kernel, made map[Operand]bool) bool {
-	if r, _ := atTheEdge(pr, made); !r {
+	if r, _ := atTheEdge(pr, made); !r || pr.groups() != 1 {
 		return false
 	}
 	for _, c := range cs {
