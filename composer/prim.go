@@ -226,6 +226,9 @@ type Facts struct {
 	// extent (a bank's experts, a grouping's blocks): every element is
 	// computed at any count of the call's rows.
 	Whole bool
+	// From are the values whose rows the leading axis is, for a primitive
+	// whose operands are scratch made from them (a value's int8 stages).
+	From []graph.ValueID
 }
 
 // Pick is a selection of Rows of a matrix's Of rows, along an element axis.
