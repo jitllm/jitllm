@@ -998,8 +998,7 @@ func (g *GPU) CacheShort() (uncached int, short uint64) {
 		d.mu.Unlock()
 		// A block streamed for a cache moves its bank into the frames: where
 		// they could no longer hold every streamed bank, a token reads the
-		// banks from the disk again (gpt-oss-120b over a 16 GB V100: 6 MB a
-		// token to 137).
+		// banks from the disk again.
 		if s > 0 && !d.framesHold(banks+bank) {
 			s = 0
 		}
@@ -1057,11 +1056,8 @@ func (g *devTier) cacheShort() (int, uint64) {
 }
 
 // fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
-// where it is stated, six selections otherwise. Over one 16 GB V100, decode
-// tok/s by the sheets funded: Qwen3-30B-A3B (k 8) 29 at 12, 39 at 32, 57-62
-// at 48, 50 at 64 and 96; gpt-oss-120b (k 4) 6.6 at 6 and 8.7 at 24;
-// Qwen3-Next-80B-A3B (k 10) 12.0 at 15 and 26.5 at 60. Past six selections
-// the blocks streamed to fund the caches cost more than the hits gain.
+// where it is stated, six selections otherwise: past six, the blocks streamed
+// to fund the caches cost more than the hits gain.
 func (g *devTier) fundSheets(k int) int {
 	if g.StreamCacheFund > 0 {
 		return g.StreamCacheFund

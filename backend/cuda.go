@@ -1025,8 +1025,8 @@ func (c *cudaDev) PinHost(n int) ([]byte, error) {
 }
 
 // hostAlloc is cuda.HostAlloc with the pages on the card's node: a copy
-// from memory on the other socket crosses the interconnect too, measured at
-// 5.5 GiB/s against 7.5 from the card's own node on a two-socket V100 box.
+// from memory on the other socket crosses the interconnect too, measured
+// about a quarter slower than from the card's own node.
 func (c *cudaDev) hostAlloc(n int) ([]byte, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
