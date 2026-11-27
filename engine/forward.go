@@ -494,6 +494,11 @@ type Instance struct {
 	// model: prefill then pools the final residual instead of projecting it
 	// onto the vocabulary. nil for every generation session.
 	emb *embedMode
+	// embStep is set for the length of one routed step of
+	// Embedder.EmbedSteps: the step pools each run's rows (embedRows.pool).
+	// embRuns is that step's runs, reused.
+	embStep embedRows
+	embRuns []Run
 
 	// bidir is set for the length of one PrefillMixed whose spans carry a
 	// bidirectional run (a Gemma 3 image): the positions whose rows see each

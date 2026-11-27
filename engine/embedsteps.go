@@ -1,0 +1,148 @@
+package engine
+
+import (
+	"fmt"
+)
+
+// embedRows is set for the length of one routed step of EmbedSteps: the
+// step's rows are pooled, run by run, into outs before the step hands its
+// scratch back (stepRouted).
+type embedRows struct {
+	outs [][]float32
+	norm float32
+}
+
+// pool reads each run's vector out of the step's final rows, which lead in
+// run order (no run wants logits).
+func (e *embedRows) pool(s *Instance, runs []Run) error {
+	w := s.c.NEmbd
+	at := 0
+	for i := range runs {
+		n := len(runs[i].Tokens)
+		clear(e.outs[i])
+		if s.readout == nil || !s.readout.Pool(s.bx[at*w:(at+n)*w], n, nil, e.outs[i], false, e.norm) {
+			return fmt.Errorf("model: the embedding readout has no composed form on this instance: %v", s.prepErr())
+		}
+		at += n
+	}
+	return nil
+}
+
+// EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
+// asks, through the sessions sess, which all lease one instance
+// (Session.Acquire). Sequences go as rows of routed steps across the
+// sessions (StepRuns), up to len(sess) sequences and MaxStepRows rows a
+// step, so one pass over the weights carries every sequence of the step,
+// each attending inside its own session's history and pooled from its own
+// rows. A sequence that cannot share a step -- a non-causal model's, a
+// placement the routed arm refuses, a sequence wider than a step -- is
+// embedded alone on sess[0], the same answer. out[i] is made as wide as
+// Embed's vector where it is not.
+func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][]float32) error {
+	if len(sess) == 0 || len(out) != len(seqs) {
+		return fmt.Errorf("model: EmbedSteps: %d sessions, %d sequences and %d vectors", len(sess), len(seqs), len(out))
+	}
+	l := sess[0].lease
+	if l == nil {
+		return fmt.Errorf("model: EmbedSteps: the session holds no lease (Session.Acquire)")
+	}
+	in := l.Instance
+	for i, se := range sess {
+		if se.lease == nil || se.lease.Instance != in {
+			return fmt.Errorf("model: EmbedSteps: session %d leases another instance: a step runs on one", i)
+		}
+		se.leave(in)
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	e.Use(in)
+	for i, ids := range seqs {
+		if len(ids) == 0 {
+			return fmt.Errorf("model: EmbedSteps: sequence %d has no tokens", i)
+		}
+		if n := e.MaxTokens(); n > 0 && len(ids) > n {
+			return fmt.Errorf("model: %d tokens, and this model embeds at most %d", len(ids), n)
+		}
+	}
+	width := len(e.pooled)
+	if e.skipDense {
+		width = e.m.Cfg.NEmbd
+	}
+	for i := range out {
+		if len(out[i]) != width {
+			out[i] = make([]float32, width)
+		}
+	}
+	rowsOK := len(sess) > 1 && !e.skipDense && in.embedsAsRows()
+	for a := 0; a < len(seqs); {
+		b, rows := a, 0
+		for rowsOK && b < len(seqs) && b-a < len(sess) && rows+len(seqs[b]) <= MaxStepRows {
+			rows += len(seqs[b])
+			b++
+		}
+		if b-a >= 2 {
+			done, err := e.embedStep(in, sess[:b-a], seqs[a:b], norm, out[a:b], rows)
+			if err != nil {
+				return err
+			}
+			if done {
+				a = b
+				continue
+			}
+			rowsOK = false
+		}
+		if err := in.use(sess[0]); err != nil {
+			return err
+		}
+		v, err := e.EmbedNorm(seqs[a], norm)
+		if err != nil {
+			return err
+		}
+		copy(out[a], v)
+		a++
+	}
+	return nil
+}
+
+// embedStep runs seqs as one routed step on in, sequence i on sess[i] from
+// position zero, and pools each into out[i]. false is a step the routed arm
+// does not take, nothing run.
+func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm int, out [][]float32, rows int) (bool, error) {
+	runs := in.embRuns[:0]
+	defer func() { clear(runs); in.embRuns = runs[:0] }()
+	for i, ids := range seqs {
+		if err := in.use(sess[i]); err != nil {
+			if err = in.roomFor(err); err != nil {
+				return false, err
+			}
+		}
+		in.Reset()
+		runs = append(runs, Run{Instance: in, Session: sess[i], Tokens: ids})
+	}
+	if err := in.use(sess[0]); err != nil {
+		return false, err
+	}
+	if err := reserveRuns(runs); err != nil {
+		return false, err
+	}
+	if err := roomRuns(runs, rows); err != nil {
+		return false, err
+	}
+	if !routedStepper(runs, rows) {
+		return false, nil
+	}
+	in.embStep = embedRows{outs: out, norm: float32(norm)}
+	defer func() { in.embStep = embedRows{} }()
+	if _, err := stepRouted(runs, rows); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// embedsAsRows says the instance's embedding runs can go as rows of a
+// routed step across sessions: a causal model whose readout pools each
+// sequence's rows of one stream, with no tower and no row windows.
+func (s *Instance) embedsAsRows() bool {
+	c := s.c
+	return !c.NonCausal && c.Streams() == 1 && s.m.Tower == nil && s.readout != nil && !s.blocksReadRowWindows()
+}

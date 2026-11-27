@@ -12,13 +12,13 @@ import (
 //
 // It is the engine's Embedder and nothing else: the Connect InferenceService
 // and /v1/embeddings both call Engine.Embed, which tokenizes as `jitllm embed`
-// does and hands each sequence to engine.Embedder.Embed, so a vector served here
-// is the vector the CLI prints for the same model and text.
+// does and hands the sequences to engine.Embedder.EmbedSteps, so a vector
+// served here is the vector the CLI prints for the same model and text.
 //
-// An embedder runs on the host -- an encoder has no device tier, and a decoder
-// embedding model's attention may be bidirectional, which the device does not
-// implement -- so a request queues on the host gate like any host session, and
-// all of its inputs run in that one turn through one embedder.
+// A request queues on the model's gates like any session, and all of its
+// inputs run in that one turn through one embedder: as rows of steps across
+// the embedder's sessions where the model embeds as rows, one after another
+// where it does not.
 
 // EmbedOptions is Embed's input: the Connect RPC and the OpenAI shim both build
 // one.
@@ -130,20 +130,17 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 		QueueDepth: depth,
 	}
 	t0 := time.Now()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	norm := engine.NormUnit
+	if o.Normalize != nil {
+		norm = *o.Normalize
+	}
+	if err := emb.embedAll(ctx, lm, seqs, norm, res.Vectors); err != nil {
+		return nil, err
+	}
 	for i, ids := range seqs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		norm := engine.NormUnit
-		if o.Normalize != nil {
-			norm = *o.Normalize
-		}
-		v, err := emb.embed(ctx, ids, norm)
-		if err != nil {
-			return nil, err
-		}
-		// The embedder's slice is overwritten by its next call.
-		res.Vectors[i] = append([]float32(nil), v...)
 		res.Tokens[i] = len(ids)
 	}
 	res.Took = time.Since(t0)
@@ -151,31 +148,50 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	return res, nil
 }
 
-// embedder is an Embedder and the session it embeds through: a history on
-// the model's instance, which each input leases (Session.Run), so an
-// embedder composes nothing.
+// embedder is an Embedder and the sessions it embeds through: histories on
+// the model's instance, which each input leases, so an embedder composes
+// nothing. ms is its first; rows are the others a request's inputs take as
+// rows of one step (Embedder.EmbedSteps), opened as a request first needs
+// them.
 type embedder struct {
-	ms *engine.Session
-	e  *engine.Embedder
+	ms   *engine.Session
+	rows []*engine.Session
+	sess []*engine.Session
+	e    *engine.Embedder
 }
 
-func (x *embedder) close() { x.ms.Close() }
+// maxEmbedRows is the most of a request's inputs one step carries, each on
+// a session of its own.
+const maxEmbedRows = 64
 
-// embed is ids' vector, normalised as the embd_normalize norm asks,
-// embedded on a lease of x's session: x's own slice, which its next call
-// overwrites.
-func (x *embedder) embed(ctx context.Context, ids []int32, norm int) ([]float32, error) {
-	var v []float32
-	var embedded error
-	err := x.ms.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
-		x.e.Use(in)
-		v, embedded = x.e.EmbedNorm(ids, norm)
-		return embedded
-	})
-	if embedded != nil {
-		return nil, embedded
+func (x *embedder) close() {
+	x.ms.Close()
+	for _, s := range x.rows {
+		s.Close()
 	}
-	return v, err
+}
+
+// embedAll embeds seqs into out, normalised as the embd_normalize norm asks:
+// up to maxEmbedRows inputs a step, each on its own session's lease.
+func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32, norm int, out [][]float32) error {
+	n := min(len(seqs), maxEmbedRows)
+	for len(x.rows) < n-1 {
+		lm.attachMu.RLock()
+		s, err := lm.pool.NewSession(x.e.MaxTokens())
+		lm.attachMu.RUnlock()
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		x.rows = append(x.rows, s)
+	}
+	x.sess = append(append(x.sess[:0], x.ms), x.rows[:n-1]...)
+	defer clear(x.sess)
+	for _, s := range x.sess {
+		if err := s.Acquire(ctx, engine.PhasePrefill); err != nil {
+			return err
+		}
+	}
+	return x.e.EmbedSteps(x.sess, seqs, norm, out)
 }
 
 // embedders is a model's idle embedders. An embedder is one sequence at a
