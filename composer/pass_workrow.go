@@ -15,8 +15,8 @@ import (
 // Where Heads is set, a reduction over the last axis of a space of several
 // -- a row's heads -- and the map reading it run as one workgroup of Heads
 // threads an element of that space, whatever reads the map after it.
-// Where Alone is set, the reduction of a step's single row that no map
-// joins, a row of at least Group, runs as one workgroup by itself.
+// Where Alone is set, a float sum over a row that no map joins, a row of
+// at least Group, runs as one workgroup a row by itself.
 type WorkRow struct {
 	Group, Heads int
 	Alone        bool
@@ -60,9 +60,9 @@ func (w WorkRow) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				break
 			}
 		}
-		// The sum of one row no map joins, a row that fills the workgroup a
+		// The sum of a row no map joins, a row that fills the workgroup a
 		// few trips a thread, runs alone as one: a layer norm's mean.
-		if K := r.Loops[c].Trip; !joined && w.Alone && r.Nodes[f].Type == ir.F32 && len(r.Space) == 1 && r.Space[0] == 1 && K >= group && K <= aloneTrips*group {
+		if K := r.Loops[c].Trip; !joined && w.Alone && r.Nodes[f].Type == ir.F32 && len(r.Space) == 1 && K >= group && K <= aloneTrips*group {
 			j, _ := spreadRow(r, c, f, group, true)
 			j.Passes = append(append([]string(nil), r.Passes...), w.Name())
 			out[ri] = j
