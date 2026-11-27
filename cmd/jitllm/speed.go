@@ -537,6 +537,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 		}
 		tAttach = time.Since(t0)
 		defer st.Close()
+		composeLine(st)
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
 		c0 := ctr.Compiles()
@@ -606,4 +607,24 @@ func readyHonest(compiled int64) error {
 		return fmt.Errorf("speed: %d kernel compile(s) ran after the model was ready", compiled)
 	}
 	return nil
+}
+
+// composeLine prints where composition went on the CPU and the first card so
+// far: the forms asked, their time summed over side-by-side calls, and the
+// passes that took most of it.
+func composeLine(st *engine.Instance) {
+	for _, dev := range []string{nn.CPU, "cuda:0"} {
+		a := st.Account(dev)
+		if a.Asks == 0 {
+			continue
+		}
+		names := slices.Collect(maps.Keys(a.Passes))
+		slices.SortFunc(names, func(x, y string) int { return cmp.Compare(a.Passes[y], a.Passes[x]) })
+		var top []string
+		for _, n := range names[:min(6, len(names))] {
+			top = append(top, fmt.Sprintf("%s %.0f", n, float64(a.Passes[n].Microseconds())/1e3))
+		}
+		fmt.Printf("compose %s: %d asks, %.0f ms summed (ms: %s)\n", dev, a.Asks,
+			float64(a.Composing.Microseconds())/1e3, strings.Join(top, ", "))
+	}
 }
