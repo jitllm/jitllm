@@ -26,6 +26,7 @@ func gpuProfile() Profile {
 		Forward{},
 		DeadStores{},
 		LoopFuse{},
+		AxisJam{Run: 4},
 		Bind{},
 		Stage{},
 		Unroll{Full: 32, Factor: 16, Over: BoundWarps},

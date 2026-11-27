@@ -13,11 +13,12 @@ type vecLoad struct {
 	lane  int
 }
 
-// vecGroup is one access's loads by lane and every other load of one of
+// vecGroup is one access's n loads by lane and every other load of one of
 // their words; a group of loads at coordinates reads at its loads'
 // coordinates with the last one base, past them by off.
 type vecGroup struct {
 	loads [4]int
+	n     int
 	dups  [][2]int
 	base  int
 	off   int64
@@ -58,10 +59,10 @@ func (e *lowerer) vectorGroups() {
 		return v
 	}
 	type at struct {
-		buf, ix int
-		lead    string
-		base    int64
-		typ     ir.Type
+		buf, ix, n int
+		lead       string
+		base       int64
+		typ        ir.Type
 	}
 	groups := map[at]*vecGroup{}
 	have := map[at]int{}
@@ -94,13 +95,19 @@ func (e *lowerer) vectorGroups() {
 			}
 			base = ix
 		}
+		// A history pool's index aligned to two words alone reads its
+		// pairs as one access each.
+		w := 4
 		if !n.alignedTo(ix, 4) {
-			continue
+			if !bf.Operand.pool() || !n.alignedTo(ix, 2) {
+				continue
+			}
+			w = 2
 		}
-		k := at{nd.Buf, id(ix), lead, off &^ 3, nd.Type}
+		k := at{nd.Buf, id(ix), w, lead, off &^ int64(w-1), nd.Type}
 		g := groups[k]
 		if g == nil {
-			g = &vecGroup{loads: [4]int{-1, -1, -1, -1}, base: base, off: k.base}
+			g = &vecGroup{loads: [4]int{-1, -1, -1, -1}, n: w, base: base, off: k.base}
 			groups[k] = g
 		}
 		if g.loads[off-k.base] < 0 {
@@ -112,13 +119,13 @@ func (e *lowerer) vectorGroups() {
 	}
 	e.storeGroups(id)
 	for k, g := range groups {
-		if have[k] != 15 {
+		if have[k] != 1<<k.n-1 {
 			continue
 		}
 		if e.vec == nil {
 			e.vec = map[int]vecLoad{}
 		}
-		for lane, i := range g.loads {
+		for lane, i := range g.loads[:g.n] {
 			e.vec[i] = vecLoad{group: g, lane: lane}
 		}
 		for _, d := range g.dups {
@@ -187,11 +194,11 @@ func (e *lowerer) loadVector(i int, v vecLoad) ir.Value {
 	var lanes []ir.Value
 	if nd.Ax != nil {
 		ax := append(append([]int(nil), nd.Ax[:len(nd.Ax)-1]...), g.base)
-		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.flatten(nd.Buf, ax), g.off, 4)
+		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.flatten(nd.Buf, ax), g.off, g.n)
 	} else {
-		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.get(nd.A), g.off, 4)
+		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.get(nd.A), g.off, g.n)
 	}
-	for lane, j := range g.loads {
+	for lane, j := range g.loads[:g.n] {
 		e.val[j] = lanes[lane]
 	}
 	for _, d := range g.dups {
