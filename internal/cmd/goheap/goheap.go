@@ -91,9 +91,8 @@ func OffHeap(budgets, mapped uint64) {
 
 // loadGOGC is the collector's growth while a model is opened and placed. The
 // start is composition, whose garbage the collector marked at about a quarter
-// of the start's CPU at the default 100; on a V100 box's three pinned cores
-// Llama-3.2-1B's load read 14.8 s at 100, 13.3 at 200, 12.4 at 400 and 12.2 at
-// 800, peak RSS 1.9, 2.3, 3.1 and 3.9 GB.
+// of the start's CPU at the default 100; past 400 the load gains little and
+// the peak resident set keeps growing.
 const loadGOGC = 400
 
 // Loading raises the collector's growth to loadGOGC for a load, and returns
