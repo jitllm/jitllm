@@ -456,20 +456,14 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	if specOpts != nil {
 		stepRows = engine.SpecRows()
 	}
-	dev, closeDev, devName, err := openDevices(devSpec, vram, maxmem, m.StreamGroups(), stepRows)
-	if err != nil {
-		return err
-	}
-	defer closeDev()
-	// A device a block streams through needs the packed arena, or every
-	// page-in repacks, which is slower than the upload it schedules. The
-	// arena gets what the host budget has left after the weights; a model too
-	// big for the host lands on zero and repacks. JITLLM_ARENA, when set, wins.
-	if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
-		if maxmem > m.WeightBytes() {
-			g.SetArena(maxmem - m.WeightBytes())
+	// The devices open beside the instance's composition below, which reads
+	// none of them.
+	devices := openDevicesBeside(devSpec, vram, maxmem, m.StreamGroups(), stepRows)
+	defer func() {
+		if o := devices(); o.err == nil {
+			o.close()
 		}
-	}
+	}()
 
 	// -chat is opt-in. The default stays raw completion because every board
 	// row and the baseline comparisons are completions of a bare prompt.
@@ -628,6 +622,20 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 		}
 	}
 
+	opened := devices()
+	if opened.err != nil {
+		return opened.err
+	}
+	dev, devName := opened.dev, opened.name
+	// A device a block streams through needs the packed arena, or every
+	// page-in repacks, which is slower than the upload it schedules. The
+	// arena gets what the host budget has left after the weights; a model too
+	// big for the host lands on zero and repacks. JITLLM_ARENA, when set, wins.
+	if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
+		if maxmem > m.WeightBytes() {
+			g.SetArena(maxmem - m.WeightBytes())
+		}
+	}
 	if dev != nil {
 		if grow {
 			// Start on the CPU and migrate in while serving: preparing the

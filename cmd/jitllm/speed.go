@@ -98,6 +98,14 @@ func speedCmd(procStart time.Time, args []string) error {
 	// page quota, and a preload is waited for there.
 	cd.HoldModel(m.Id)
 	defer cd.ReleaseModel(m.Id)
+	// The devices open beside the first instance's composition, as run's do;
+	// "devices" is what is left to wait for once it is done.
+	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), 0)
+	defer func() {
+		if o := devices(); o.err == nil {
+			o.close()
+		}
+	}()
 	first, err := engine.NewInstance(m, 1, io...)
 	if err != nil {
 		return err
@@ -108,14 +116,12 @@ func speedCmd(procStart time.Time, args []string) error {
 		return err
 	}
 	tOpen := time.Since(t00)
-	d, closeDev, name, err := openDevices(*dev, *vram, 0, m.StreamGroups(), 0)
-	if err != nil {
-		return err
+	opened := devices()
+	if opened.err != nil {
+		return opened.err
 	}
+	d, name := opened.dev, opened.name
 	tDev := time.Since(t00) - tOpen
-	if closeDev != nil {
-		defer closeDev()
-	}
 	ctr := tierCounters(d)
 	ctr.SetCUDATiming(os.Getenv("JITLLM_CUDA_TIMING") == "1")
 	ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")

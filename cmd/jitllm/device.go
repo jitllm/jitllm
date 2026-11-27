@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
@@ -11,6 +12,27 @@ import (
 // One binary: importing engine/device/gpu costs only libc and libdl, since the CUDA,
 // Vulkan and Metal drivers are dlopen'd. The no-cgo property is untouched:
 // goffi reaches the drivers through dlopen.
+
+// openedDevices is what openDevices returned, handed across a goroutine.
+type openedDevices struct {
+	dev   nn.LayerDevice
+	close func()
+	name  string
+	err   error
+}
+
+// openDevicesBeside starts openDevices on a goroutine of its own and returns
+// the wait for what it opened: a card's driver takes up to seconds to bring
+// it up, and the caller composes meanwhile.
+func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepRows int) func() openedDevices {
+	ch := make(chan openedDevices, 1)
+	go func() {
+		var o openedDevices
+		o.dev, o.close, o.name, o.err = openDevices(spec, vram, hostBudget, streamGroups, stepRows)
+		ch <- o
+	}()
+	return sync.OnceValue(func() openedDevices { return <-ch })
+}
 
 // openDevices resolves -devices. The flag is plural because a host can have
 // several cards and the placement question is "which of them", not "GPU or
