@@ -65,7 +65,7 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 		l = l / gcd(l, a) * a
 	}
 	g.chunk = max(l, g.chunk/l*l)
-	S := s.Work.splits(g, h, C, d.Slots)
+	S := s.Work.splits(g, h, C, d)
 	if S < 1 {
 		return 0, nil, false
 	}
