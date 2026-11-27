@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"time"
 )
 
 // embedRows is set for the length of one routed step of EmbedSteps: the
@@ -80,28 +81,107 @@ func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][
 			rows += len(seqs[b])
 			b++
 		}
-		if b-a >= 2 {
+		if b-a >= 2 && in.embCost.stepWins(b-a, rows) {
+			t0 := time.Now()
 			done, err := e.embedStep(in, sess[:b-a], seqs[a:b], norm, out[a:b], rows)
 			if err != nil {
 				return err
 			}
 			if done {
+				in.embCost.step.add(rows, time.Since(t0).Seconds())
 				a = b
 				continue
 			}
 			rowsOK = false
 		}
-		if err := in.use(sess[0]); err != nil {
-			return err
+		b = max(b, a+1)
+		for ; a < b; a++ {
+			if err := in.use(sess[0]); err != nil {
+				return err
+			}
+			t0 := time.Now()
+			v, err := e.EmbedNorm(seqs[a], norm)
+			if err != nil {
+				return err
+			}
+			in.embCost.alone.add(len(seqs[a]), time.Since(t0).Seconds())
+			copy(out[a], v)
 		}
-		v, err := e.EmbedNorm(seqs[a], norm)
-		if err != nil {
-			return err
-		}
-		copy(out[a], v)
-		a++
 	}
 	return nil
+}
+
+// embedCost is what the instance's embeddings measured each way: alone, a
+// sequence a prefill, and as rows of a step across sessions. n counts the
+// decisions.
+type embedCost struct {
+	alone, step armCost
+	n           int
+}
+
+// stepWins says k sequences of rows rows in all take less time as one step
+// than one after another, by the fits so far. An arm not measured yet is
+// tried, the step first; every embedRetry-th decision takes the arm the
+// fits refuse, so a first call's cold cost does not decide for good.
+func (c *embedCost) stepWins(k, rows int) bool {
+	fs, ps, ok := c.step.fit()
+	if !ok {
+		return true
+	}
+	fa, pa, ok := c.alone.fit()
+	if !ok {
+		return false
+	}
+	r := float64(rows)
+	wins := fs+ps*r < float64(k)*fa+pa*r
+	c.n++
+	if c.n%embedRetry == 0 {
+		return !wins
+	}
+	return wins
+}
+
+// embedRetry is how often stepWins measures the arm it would not take.
+const embedRetry = 64
+
+// armCost is an arm's measured seconds as fixed + perRow*rows, a
+// least-squares fit over its calls with the older ones decayed, so a
+// placement that moves is followed. An arm's first call is not counted: it
+// pays what the arm builds the first time it runs.
+type armCost struct {
+	w, x, y, xx, xy float64
+	seen            bool
+}
+
+func (a *armCost) add(rows int, sec float64) {
+	if !a.seen {
+		a.seen = true
+		return
+	}
+	const keep = 0.8
+	x := float64(rows)
+	a.w = a.w*keep + 1
+	a.x = a.x*keep + x
+	a.y = a.y*keep + sec
+	a.xx = a.xx*keep + x*x
+	a.xy = a.xy*keep + x*sec
+}
+
+// fit is the arm's fixed and per-row seconds: a line once its calls span
+// two sizes, before that its seconds a row; false before any call.
+func (a *armCost) fit() (fixed, perRow float64, ok bool) {
+	if !a.seen {
+		return 0, 0, false
+	}
+	if a.w == 0 || a.x == 0 {
+		return 0, 0, true
+	}
+	d := a.w*a.xx - a.x*a.x
+	if a.w < 2 || d <= 1e-6*a.w*a.xx {
+		return 0, a.y / a.x, true
+	}
+	perRow = (a.w*a.xy - a.x*a.y) / d
+	return (a.y - perRow*a.x) / a.w, perRow, true
 }
 
 // embedStep runs seqs as one routed step on in, sequence i on sess[i] from

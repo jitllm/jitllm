@@ -499,6 +499,9 @@ type Instance struct {
 	// embRuns is that step's runs, reused.
 	embStep embedRows
 	embRuns []Run
+	// embCost is what its embeddings measured alone and as steps
+	// (EmbedSteps), which decides between them.
+	embCost embedCost
 
 	// bidir is set for the length of one PrefillMixed whose spans carry a
 	// bidirectional run (a Gemma 3 image): the positions whose rows see each
