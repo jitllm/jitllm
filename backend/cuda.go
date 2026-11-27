@@ -1067,6 +1067,11 @@ func (c *cudaDev) lowersTile(s TileShape) error {
 	return ptx.LowersTile(c.d.Target, a, b, acc)
 }
 
+// ConcurrentCompile: Compile lowers its kernel to PTX on the calling
+// goroutine, beside the others, and loads the module through do, which runs
+// one call at a time on the context's thread.
+func (c *cudaDev) ConcurrentCompile() bool { return true }
+
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
 	src, err := ptx.Lower(k, c.d.Target, c.lower...)
