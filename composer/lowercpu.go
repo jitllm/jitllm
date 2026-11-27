@@ -44,6 +44,14 @@ func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
 		e.a.VPSRLW(x86.Y0, x86.Y0, 15)
 		e.a.VMOVDQUStore(onesSlot(), x86.Y0)
 	}
+	if !e.sse && k.widensHalves() {
+		e.a.MOVimm32(x86.RAX, lowHalves>>32)
+		e.a.SHLimm(x86.RAX, 32)
+		e.a.ADDimm(x86.RAX, lowHalves&0xFFFFFFFF)
+		for q := range int32(4) {
+			e.a.MOVStore(halvesSlot(8*q), x86.RAX)
+		}
+	}
 	for _, en := range k.Seq {
 		if e.err != nil {
 			break
@@ -126,6 +134,24 @@ func shiftCount() x86.Mem { return x86.At(x86.RSP, -128) }
 // onesSlot is the red zone's vector of ones words below shiftCount, where
 // no register holds the byte dots' (Kernel.Ones).
 func onesSlot() x86.Mem { return x86.At(x86.RSP, -160) }
+
+// halvesSlot is byte off of the red zone's shuffle below onesSlot that
+// gathers each 128-bit half's dwords' low halves into its low quadword.
+func halvesSlot(off int32) x86.Mem { return x86.At(x86.RSP, -192+off) }
+
+// lowHalves is halvesSlot's quadword: bytes 0, 1, 4, 5, 8, 9, 12 and 13.
+const lowHalves = 0x0D0C090805040100
+
+// widensHalves reports whether k widens halves (OpWidenHalf), whose
+// vector form reads halvesSlot.
+func (k *Kernel) widensHalves() bool {
+	for _, nd := range k.Nodes {
+		if nd.Op == OpWidenHalf {
+			return true
+		}
+	}
+	return false
+}
 
 // spillSlot is spill slot s, 1-based, below RSP (spillOffset).
 func spillSlot(s int) x86.Mem { return x86.At(x86.RSP, spillOffset(s)) }
@@ -499,13 +525,11 @@ func (e *x86Lowerer) node(i int) {
 			// conversion's first half.
 			a.VCVTPH2PSReg(e.reg(i), e.reg(nd.A))
 		default:
-			// Each lane's low half: the high halves cleared, the dwords
-			// packed to words within each 128-bit half, the halves' low
-			// quadwords gathered, and the eight halves converted.
+			// Each lane's low half: the halves gathered to each 128-bit
+			// half's low quadword, the quadwords to the low 128 bits, and
+			// the eight halves converted.
 			r := e.reg(i)
-			a.VPSLLD(r, e.reg(nd.A), 16)
-			a.VPSRLD(r, r, 16)
-			a.VPACKUSDW(r, r, r)
+			a.VPSHUFBMem(r, e.reg(nd.A), halvesSlot(0))
 			a.VPERMQ(r, r, 0x08)
 			a.VCVTPH2PSReg(r, r)
 		}
