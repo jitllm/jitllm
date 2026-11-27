@@ -284,6 +284,11 @@ type Config struct {
 	// block's stated cache gives that block the plain bank
 	// (Stats.StreamCacheShort).
 	StreamCacheSlots int
+	// StreamCacheFund is the expert cache, in sheets, that placement streams
+	// resident mixture blocks to make room for when two or more streamed
+	// blocks are left on the shared bank (nn.CacheFunder). 0 is half a
+	// selection over the selection; negative streams nothing for a cache.
+	StreamCacheFund int
 	// NoAutoStream leaves a mixture block that no device can hold resident
 	// on the host, as before GPU.AutoStream, instead of streaming it.
 	NoAutoStream bool

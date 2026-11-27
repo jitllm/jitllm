@@ -1963,6 +1963,42 @@ func (s *Instance) offerRange(lo, hi int) {
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
 	}
+	s.fundCaches(lo, hi)
+}
+
+// fundCaches streams the highest resident mixture block below the streamed
+// ones, one at a time, while two or more streamed blocks are left on the
+// device's shared bank -- which every streamed block overwrites, so they
+// keep nothing of a selection from one token to the next -- and the device
+// lacks the room to give each a cache of its own (nn.CacheFunder): the
+// blocks streamed give their banks' room to those caches once placement
+// ends (gpu sizeAutoCaches). A block streamed sends its misses each token
+// and each block cached stops sending its hits; on Qwen3-30B-A3B a
+// twelve-sheet cache held 46% of a selection, so one block's misses buy
+// two blocks' hits back.
+func (s *Instance) fundCaches(lo, hi int) {
+	cf, ok := s.ldCand.(nn.CacheFunder)
+	if !ok || !s.placing || s.pos > 0 {
+		return
+	}
+	for range hi - lo {
+		if u, short := cf.CacheShort(); u < 2 || short == 0 {
+			return
+		}
+		low := -1
+		for li := lo; li < hi; li++ {
+			if s.devAt(li) && s.streamedAt(li) {
+				low = li
+				break
+			}
+		}
+		if low < 0 {
+			return
+		}
+		if lj := s.residentMixtureBelow(low); lj < 0 || !s.streamResident(lj) {
+			return
+		}
+	}
 }
 
 // prepOffered offers block li to the device MoveBlocks names (offerOn), or to

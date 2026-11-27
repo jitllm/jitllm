@@ -976,6 +976,73 @@ func (g *GPU) sizeAutoCaches() {
 	}
 }
 
+// CacheShort is nn.CacheFunder: the streamed blocks on the shared bank on
+// every device, and the bytes each device lacks to give every one of them a
+// cache of fundSheets. Nothing with a stated cache size: that size is the
+// caller's.
+func (g *GPU) CacheShort() (uncached int, short uint64) {
+	if g.StreamCacheSlots != 0 || g.StreamCacheFund < 0 {
+		return 0, 0
+	}
+	for _, d := range g.devs {
+		d.mu.Lock()
+		u, s := d.cacheShort()
+		d.mu.Unlock()
+		uncached += u
+		short += s
+	}
+	return uncached, short
+}
+
+// cacheShort is CacheShort on one device. Callers hold g.mu.
+func (g *devTier) cacheShort() (int, uint64) {
+	ls, sheet, k := g.uncachedStreams()
+	if len(ls) == 0 || sheet == 0 {
+		return 0, 0
+	}
+	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * sheet
+	if room := g.limit - min(g.used, g.limit); room < need {
+		return len(ls), need - room
+	}
+	return len(ls), 0
+}
+
+// fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
+// where it is stated, half a selection over the selection otherwise. On
+// Qwen3-30B-A3B over a 16 GB V100 the shared bank kept nothing of a
+// selection from one token to the next, and ten sheets a block held 42% of
+// it, twelve 46% and sixteen 55%.
+func (g *devTier) fundSheets(k int) int {
+	if g.StreamCacheFund > 0 {
+		return g.StreamCacheFund
+	}
+	return k + k/2
+}
+
+// uncachedStreams is the streamed blocks on their plain bank, the largest
+// expert sheet among them in device bytes, and their selection. Callers
+// hold g.mu.
+func (g *devTier) uncachedStreams() ([]*layer, uint64, int) {
+	var ls []*layer
+	var sheet uint64
+	k := 0
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
+			continue
+		}
+		var s uint64
+		for m := range l.stream.sh {
+			for pl := range l.stream.sh[m] {
+				s += uint64(l.stream.sh[m][pl])
+			}
+		}
+		sheet = max(sheet, s)
+		k = len(l.stream.sel)
+		ls = append(ls, l)
+	}
+	return ls, sheet, k
+}
+
 // cacheBlock gives block l a cache of n sheets, or reports false and leaves
 // it on its plain bank. Callers hold g.mu.
 func (g *devTier) cacheBlock(l *layer, n, k int) bool {
@@ -1042,23 +1109,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 
 // sizeAutoCaches is GPU.sizeAutoCaches on one device. Callers hold g.mu.
 func (g *devTier) sizeAutoCaches() {
-	var ls []*layer
-	var sheet uint64
-	k := 0
-	for _, l := range g.layers {
-		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
-			continue
-		}
-		var s uint64
-		for m := range l.stream.sh {
-			for pl := range l.stream.sh[m] {
-				s += uint64(l.stream.sh[m][pl])
-			}
-		}
-		sheet = max(sheet, s)
-		k = len(l.stream.sel)
-		ls = append(ls, l)
-	}
+	ls, sheet, k := g.uncachedStreams()
 	// The budget already leaves the driver its headroom.
 	room := g.limit
 	if len(ls) == 0 || sheet == 0 || g.used >= room {

@@ -542,6 +542,10 @@ func (st *streamBank) groups(g *devTier, k int) [][2]int {
 // largest term of the fill, 96 ms of 182 (placement.md 16c).
 const directSheet = 1 << 20
 
+// framePlane is directSheet for a sheet queued from a page-locked frame,
+// where a direct send copies nothing and a gather copies the plane twice.
+const framePlane = 64 << 10
+
 // put uploads one group of sheets into the compact bank. The compact bank is k
 // sheets back to back, so slots [lo, hi) are the byte range [lo*n, hi*n) of
 // every plane. A plane of directSheet or more is sent sheet by sheet from the
@@ -555,7 +559,8 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	lo, hi := items[0].slot, items[0].slot+len(items)
 	contiguous := !st.cached()
 	// Out of page-locked frames a sheet goes to the card from its frame,
-	// queued with no copy at all, so a gather is a copy for nothing.
+	// queued with no copy at all, so only a plane small enough that the call
+	// costs more than copying it is gathered.
 	_, pw := s.(backend.PinnedWriter)
 	fromFrames := pw && g.pinnedFr.some()
 	g.pieces = g.pieces[:0]
@@ -597,7 +602,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
-			direct := (n >= g.directBytes() || !contiguous || fromFrames) && stride == n
+			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte
 			if !direct {
 				buf = g.streamStage(m, pl, n*(hi-lo))
