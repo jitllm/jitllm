@@ -244,13 +244,15 @@ func (q *Quota) Set(bytes, held uint64) uint64 {
 }
 
 // Drop is the quota gone: its instance closed. The frames keep the budget
-// the remaining quotas make, or the one they had when none is left.
+// the remaining quotas make, or the one they had when none is left, and the
+// pages their own view holds under it: the model's weights outlive an
+// instance of it, so the next instance reads none of them again.
 func (q *Quota) Drop() {
 	o := q.o
 	o.framesMu.Lock()
 	defer o.framesMu.Unlock()
 	delete(o.quotas, q)
-	if q.view != nil {
+	if q.view != nil && q.view != o.frames {
 		q.view.Release()
 	}
 	if o.base == q {
