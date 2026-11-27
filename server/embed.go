@@ -107,7 +107,7 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	depth := gs.acquire(e.nextID("emb"))
 	defer gs.release()
 
-	if limit := engine.EmbedMaxTokens(m); limit > 0 {
+	if limit := e.instanceMaxSeq(lm); limit > 0 {
 		for i, ids := range seqs {
 			if len(ids) > limit {
 				return nil, fmt.Errorf("%w: input %d is %d tokens and model %q embeds at most %d; "+
@@ -255,6 +255,8 @@ type embedder struct {
 	rows []*engine.Session
 	sess []*engine.Session
 	e    *engine.Embedder
+	// max is the positions each session holds: an input's most tokens.
+	max int
 }
 
 // maxEmbedRows is the most of a request's inputs one step carries, each on
@@ -274,7 +276,7 @@ func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32
 	n := min(len(seqs), maxEmbedRows)
 	for len(x.rows) < n-1 {
 		lm.attachMu.RLock()
-		s, err := lm.pool.NewSession(x.e.MaxTokens())
+		s, err := lm.pool.NewSession(x.max)
 		lm.attachMu.RUnlock()
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -322,14 +324,18 @@ func (lm *LoadedModel) takeEmbedder() (*embedder, error) {
 		lm.giveEmbedder(nil)
 		return nil, err
 	}
+	max := e.MaxTokens()
+	if lm.embMax > 0 {
+		max = min(max, lm.embMax)
+	}
 	lm.attachMu.RLock()
-	ms, err := lm.pool.NewSession(e.MaxTokens())
+	ms, err := lm.pool.NewSession(max)
 	lm.attachMu.RUnlock()
 	if err != nil {
 		lm.giveEmbedder(nil)
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	return &embedder{ms: ms, e: e}, nil
+	return &embedder{ms: ms, e: e, max: max}, nil
 }
 
 // giveEmbedder returns an embedder to the free list, or closes it when the

@@ -424,6 +424,9 @@ type LoadedModel struct {
 	emb   embedders
 	// embQ is the embedding requests waiting to share a round (embed.go).
 	embQ embedQueue
+	// embMax is the positions an embedder's sessions hold, the instance's
+	// (instanceMaxSeq).
+	embMax int
 	// decMu guards dec, the decision model's idle deciders (decide.go).
 	decMu sync.Mutex
 	dec   deciders
@@ -835,7 +838,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 // serves it to the model's sessions: the one composition a session of the
 // model sees.
 func (e *Engine) makeInstance(lm *LoadedModel) error {
-	in, err := engine.NewInstance(lm.m, e.defaultMaxSeq(lm), lm.io...)
+	in, err := engine.NewInstance(lm.m, e.instanceMaxSeq(lm), lm.io...)
 	if err != nil {
 		return err
 	}
@@ -857,6 +860,7 @@ func (e *Engine) makeInstance(lm *LoadedModel) error {
 		return err
 	}
 	lm.inst, lm.instDev = in, lm.device()
+	lm.embMax = e.instanceMaxSeq(lm)
 	e.applyPageBudget(lm, in)
 	return nil
 }
@@ -877,7 +881,7 @@ func (e *Engine) makeDecodeInstances(lm *LoadedModel, n int) error {
 	var at []string
 	lm.inst.With(func(in *engine.Instance) { at = in.Locations() })
 	for len(lm.decode) < n {
-		in, err := engine.NewInstance(lm.m, e.defaultMaxSeq(lm), lm.io...)
+		in, err := engine.NewInstance(lm.m, e.instanceMaxSeq(lm), lm.io...)
 		if err != nil {
 			return err
 		}
@@ -3627,6 +3631,19 @@ func (e *Engine) applyPageBudget(lm *LoadedModel, newest *engine.Instance) {
 }
 
 // defaultMaxSeq is the KV capacity a session of lm gets when it asks for none.
+// instanceMaxSeq is the positions the model's instances hold: the default
+// capacity, and for an embedding model at most what one input embeds
+// (engine.EmbedMaxTokens), since its sessions hold one input each. The
+// card's attention over rows of several sessions runs a partition for
+// every chunk of that capacity, so a capacity no input reaches is time.
+func (e *Engine) instanceMaxSeq(lm *LoadedModel) int {
+	n := e.defaultMaxSeq(lm)
+	if lm.m.IsEmbedding() {
+		n = min(n, engine.EmbedMaxTokens(lm.m))
+	}
+	return n
+}
+
 func (e *Engine) defaultMaxSeq(lm *LoadedModel) int {
 	if e.cfg.DefaultMaxSeq > 0 {
 		return e.cfg.DefaultMaxSeq
