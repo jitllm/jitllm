@@ -422,6 +422,8 @@ type LoadedModel struct {
 	// embMu guards emb, the idle embedders Embed reuses (embed.go).
 	embMu sync.Mutex
 	emb   embedders
+	// embQ is the embedding requests waiting to share a round (embed.go).
+	embQ embedQueue
 	// decMu guards dec, the decision model's idle deciders (decide.go).
 	decMu sync.Mutex
 	dec   deciders

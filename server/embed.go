@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
@@ -106,12 +107,7 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	depth := gs.acquire(e.nextID("emb"))
 	defer gs.release()
 
-	emb, err := lm.takeEmbedder()
-	if err != nil {
-		return nil, err
-	}
-	defer lm.giveEmbedder(emb)
-	if limit := emb.e.MaxTokens(); limit > 0 {
+	if limit := engine.EmbedMaxTokens(m); limit > 0 {
 		for i, ids := range seqs {
 			if len(ids) > limit {
 				return nil, fmt.Errorf("%w: input %d is %d tokens and model %q embeds at most %d; "+
@@ -137,7 +133,7 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	if o.Normalize != nil {
 		norm = *o.Normalize
 	}
-	if err := emb.embedAll(ctx, lm, seqs, norm, res.Vectors); err != nil {
+	if err := lm.embedQueued(ctx, seqs, norm, res.Vectors); err != nil {
 		return nil, err
 	}
 	for i, ids := range seqs {
@@ -146,6 +142,107 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	res.Took = time.Since(t0)
 	lm.tokensPrefilled.Add(int64(res.TotalTokens()))
 	return res, nil
+}
+
+// embedJob is one request's inputs waiting in the model's embedding queue:
+// done is closed once out holds its vectors or err says why not.
+type embedJob struct {
+	seqs [][]int32
+	norm int
+	out  [][]float32
+	err  error
+	done chan struct{}
+}
+
+// embedQueue is a model's embedding requests waiting to share steps: the
+// requests that arrive while one round runs go together in the next, so
+// concurrent requests' inputs are rows of the same steps.
+type embedQueue struct {
+	mu      sync.Mutex
+	jobs    []*embedJob
+	leading bool
+}
+
+// embedQueued embeds seqs into out as rows of the steps of the model's next
+// round, beside every other request waiting then; the request that finds no
+// round running leads it.
+func (lm *LoadedModel) embedQueued(ctx context.Context, seqs [][]int32, norm int, out [][]float32) error {
+	j := &embedJob{seqs: seqs, norm: norm, out: out, done: make(chan struct{})}
+	q := &lm.embQ
+	q.mu.Lock()
+	q.jobs = append(q.jobs, j)
+	lead := !q.leading
+	q.leading = true
+	q.mu.Unlock()
+	if lead {
+		lm.embedRound()
+	}
+	select {
+	case <-j.done:
+		return j.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// embedRound runs every waiting job on one embedder, the jobs of one norm
+// as one call, and leaves the jobs that arrived meanwhile to a round of
+// their own, led on another goroutine. A combined call that fails runs its
+// jobs one by one, so each request gets its own error.
+func (lm *LoadedModel) embedRound() {
+	q := &lm.embQ
+	q.mu.Lock()
+	jobs := q.jobs
+	q.jobs = nil
+	q.mu.Unlock()
+	finish := func(js []*embedJob, err error) {
+		for _, j := range js {
+			j.err = err
+			close(j.done)
+		}
+	}
+	emb, err := lm.takeEmbedder()
+	if err != nil {
+		finish(jobs, err)
+	} else {
+		for len(jobs) > 0 {
+			norm := jobs[0].norm
+			var same, rest []*embedJob
+			var seqs [][]int32
+			var outs [][]float32
+			for _, j := range jobs {
+				if j.norm != norm {
+					rest = append(rest, j)
+					continue
+				}
+				same = append(same, j)
+				seqs = append(seqs, j.seqs...)
+				outs = append(outs, j.out...)
+			}
+			err := emb.embedAll(context.Background(), lm, seqs, norm, outs)
+			if err != nil && len(same) > 1 {
+				for _, j := range same {
+					finish([]*embedJob{j}, emb.embedAll(context.Background(), lm, j.seqs, norm, j.out))
+				}
+			} else {
+				at := 0
+				for _, j := range same {
+					copy(j.out, outs[at:at+len(j.out)])
+					at += len(j.out)
+				}
+				finish(same, err)
+			}
+			jobs = rest
+		}
+		lm.giveEmbedder(emb)
+	}
+	q.mu.Lock()
+	more := len(q.jobs) > 0
+	q.leading = more
+	q.mu.Unlock()
+	if more {
+		go lm.embedRound()
+	}
 }
 
 // embedder is an Embedder and the sessions it embeds through: histories on
