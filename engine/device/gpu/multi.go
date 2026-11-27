@@ -994,11 +994,53 @@ func (g *GPU) CacheShort() (uncached int, short uint64) {
 	for _, d := range g.devs {
 		d.mu.Lock()
 		u, s := d.cacheShort()
+		banks, bank := d.streamedBanks()
 		d.mu.Unlock()
+		// A block streamed for a cache moves its bank into the frames: where
+		// they could no longer hold every streamed bank, a token reads the
+		// banks from the disk again (gpt-oss-120b over a 16 GB V100: 6 MB a
+		// token to 137).
+		if s > 0 && !d.framesHold(banks+bank) {
+			s = 0
+		}
 		uncached += u
 		short += s
 	}
 	return uncached, short
+}
+
+// streamedBanks is the bytes of every bank this card streams and the largest
+// one. Callers hold g.mu.
+func (g *devTier) streamedBanks() (all, largest uint64) {
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil {
+			continue
+		}
+		st := l.stream
+		var each int
+		for m := range st.sh {
+			for p := range st.sh[m] {
+				each += st.sh[m][p]
+			}
+		}
+		b := uint64(each) * uint64(st.nExpert)
+		all += b
+		largest = max(largest, b)
+	}
+	return all, largest
+}
+
+// framesHold reports whether the card's frames may hold n bytes of banks
+// over every file they read (sizeFrames' cap).
+func (g *devTier) framesHold(n uint64) bool {
+	g.framesMu.Lock()
+	defer g.framesMu.Unlock()
+	for f := range g.frames.by {
+		if c := g.frames.capped[f]; c > 0 && n > c {
+			return false
+		}
+	}
+	return true
 }
 
 // cacheShort is CacheShort on one device. Callers hold g.mu.
@@ -1015,15 +1057,16 @@ func (g *devTier) cacheShort() (int, uint64) {
 }
 
 // fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
-// where it is stated, half a selection over the selection otherwise. On
-// Qwen3-30B-A3B over a 16 GB V100 the shared bank kept nothing of a
-// selection from one token to the next, and ten sheets a block held 42% of
-// it, twelve 46% and sixteen 55%.
+// where it is stated, six selections otherwise. Over one 16 GB V100, decode
+// tok/s by the sheets funded: Qwen3-30B-A3B (k 8) 29 at 12, 39 at 32, 57-62
+// at 48, 50 at 64 and 96; gpt-oss-120b (k 4) 6.6 at 6 and 8.7 at 24;
+// Qwen3-Next-80B-A3B (k 10) 12.0 at 15 and 26.5 at 60. Past six selections
+// the blocks streamed to fund the caches cost more than the hits gain.
 func (g *devTier) fundSheets(k int) int {
 	if g.StreamCacheFund > 0 {
 		return g.StreamCacheFund
 	}
-	return k + k/2
+	return 6 * k
 }
 
 // uncachedStreams is the streamed blocks on their plain bank, the largest

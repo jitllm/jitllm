@@ -1995,7 +1995,10 @@ func (s *Instance) fundCaches(lo, hi int) {
 		if low < 0 {
 			return
 		}
-		if lj := s.residentMixtureBelow(low); lj < 0 || !s.streamResident(lj) {
+		lj := s.residentMixtureBelow(low)
+		// The head is placed after the caches are sized and buys its room by
+		// streaming a resident block (streamForHead): the last is left for it.
+		if lj < 0 || s.head == nil && s.opt.headPlace && s.residentMixtureBelow(lj) < 0 || !s.streamResident(lj) {
 			return
 		}
 	}

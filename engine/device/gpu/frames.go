@@ -166,21 +166,8 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
 	}
-	var need uint64
 	g.mu.Lock()
-	for _, l := range g.layers {
-		st := l.stream
-		if st == nil {
-			continue
-		}
-		var each int
-		for m := range st.sh {
-			for p := range st.sh[m] {
-				each += st.sh[m][p]
-			}
-		}
-		need += uint64(each) * uint64(st.nExpert)
-	}
+	need, _ := g.streamedBanks()
 	g.mu.Unlock()
 	g.framesMu.Lock()
 	fr := g.frames.by[f]
