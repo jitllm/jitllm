@@ -192,6 +192,12 @@ type TableKey struct {
 // Key is the table o is, as the call site binds it.
 func (o Operand) Key() TableKey { return TableKey{o.Table, o.Instance} }
 
+// pool reports whether o is a history's keys or values: a device binds each
+// as an allocation of its own, never at an offset.
+func (o Operand) pool() bool {
+	return o.Kind == OperandTable && (o.Table == TableKeys || o.Table == TableValues)
+}
+
 // of is table t's instance inst as an operand; its name is the table's label,
 // never what it is matched by.
 func (t Table) of(inst int) Operand {

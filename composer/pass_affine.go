@@ -375,7 +375,8 @@ func (k *Kernel) globalIndex() map[int]bool {
 	var walk func(i int)
 	walk = func(i int) {
 		nd := k.Nodes[i]
-		if out[i] || nd.Type != ir.U32 || nd.Op != OpAdd && nd.Op != OpMul && nd.Op != OpDiv && nd.Op != OpRem {
+		shr := nd.Op == OpShr && k.Nodes[nd.B].Op == OpConst
+		if out[i] || nd.Type != ir.U32 || nd.Op != OpAdd && nd.Op != OpMul && nd.Op != OpDiv && nd.Op != OpRem && !shr {
 			return
 		}
 		out[i] = true
@@ -383,8 +384,14 @@ func (k *Kernel) globalIndex() map[int]bool {
 		walk(nd.B)
 	}
 	for _, nd := range k.Nodes {
-		if nd.Op == OpLoad && nd.Ax == nil {
+		if nd.Op != OpLoad {
+			continue
+		}
+		if nd.Ax == nil {
 			walk(nd.A)
+		}
+		for _, a := range nd.Ax {
+			walk(a)
 		}
 	}
 	return out
@@ -434,6 +441,23 @@ func (k *Kernel) constantsOutward() bool {
 				} else {
 					set(i, Node{Op: OpAdd, Type: U, A: q, B: k.u32(int(c / cb))})
 				}
+			}
+			continue
+		}
+		if nd.Op == OpShr && bok && cb > 0 && cb < 32 {
+			// (y+c)>>s is (y>>s) + (c>>s), y a multiple of 2^s and y+c
+			// within the ring: the words of one aligned run differ by a
+			// constant.
+			y, c, ok := k.addConst(a)
+			if !ok || !k.divisibleBy(y, 1<<cb) || k.below(y, map[int]uint64{})+uint64(c) > 1<<32-1 {
+				continue
+			}
+			q := k.bin(OpShr, U, y, b)
+			if c>>cb == 0 {
+				k.redirectAll(i, q)
+				changed = true
+			} else {
+				set(i, Node{Op: OpAdd, Type: U, A: q, B: k.u32(int(c >> cb))})
 			}
 			continue
 		}

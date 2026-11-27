@@ -1,21 +1,36 @@
 package composer
 
-import "github.com/jitllm/jitllm/composer/ir"
+import (
+	"strconv"
+
+	"github.com/jitllm/jitllm/composer/ir"
+)
 
 // vecLoad is a load the lowering reads with three others in one access
-// (ir.OpLoadV): the group's loads by lane, and this one's lane.
+// (ir.OpLoadV): its group and its lane.
 type vecLoad struct {
-	group *[4]int
+	group *vecGroup
 	lane  int
+}
+
+// vecGroup is one access's loads by lane and every other load of one of
+// their words; a group of loads at coordinates reads at its loads'
+// coordinates with the last one base, past them by off.
+type vecGroup struct {
+	loads [4]int
+	dups  [][2]int
+	base  int
+	off   int64
 }
 
 // vectorGroups finds, on a device that reads four consecutive words of a
 // buffer in one access (Device.VectorLoads), the 32-bit loads of a scratch
-// buffer at one index and the four offsets of an aligned run of four: one
-// sixteen-byte access reads them. A scratch buffer is an allocation of its
-// own, never bound at an offset (Binding), so an index a multiple of four
-// is aligned to sixteen bytes. Indices equal by their structure are one
-// index: a load carried a trip ahead (Prefetch) is a copy of its index.
+// buffer or a history pool at one index and the four offsets of an aligned
+// run of four: one sixteen-byte access reads them. A scratch buffer and a
+// history pool are each an allocation of its own, never bound at an offset
+// (Binding), so an index a multiple of four is aligned to sixteen bytes.
+// Indices equal by their structure are one index: a load carried a trip
+// ahead (Prefetch) is a copy of its index.
 func (e *lowerer) vectorGroups() {
 	n := e.n
 	canon := map[int]int{}
@@ -44,28 +59,55 @@ func (e *lowerer) vectorGroups() {
 	}
 	type at struct {
 		buf, ix int
+		lead    string
 		base    int64
 		typ     ir.Type
 	}
-	groups := map[at]*[4]int{}
+	groups := map[at]*vecGroup{}
 	have := map[at]int{}
+	written := map[int]bool{}
+	for _, st := range n.Stores {
+		written[st.Buf] = true
+	}
 	for i, nd := range n.Nodes {
-		if nd.Op != OpLoad || nd.Ax != nil || nd.Imm < 0 || nd.Type != ir.U32 && nd.Type != ir.F32 && nd.Type != ir.I32 {
+		if nd.Op != OpLoad || nd.Imm < 0 || nd.Type != ir.U32 && nd.Type != ir.F32 && nd.Type != ir.I32 {
 			continue
 		}
 		bf := n.Bufs[nd.Buf]
-		if bf.Kind != BufShared && bf.Operand.Kind != OperandScratch || !n.alignedTo(nd.A, 4) {
+		if bf.Kind != BufShared && bf.Operand.Kind != OperandScratch && !bf.Operand.pool() {
 			continue
 		}
-		k := at{nd.Buf, id(nd.A), nd.Imm &^ 3, nd.Type}
+		ix, off, lead, base := nd.A, nd.Imm, "", -1
+		if nd.Ax != nil {
+			// Rows of whole runs of four before the last coordinate: the
+			// flat index is aligned where the last coordinate is.
+			sh := bf.Shape
+			if written[nd.Buf] || len(nd.Ax) != len(sh) || sh[len(sh)-1]%4 != 0 {
+				continue
+			}
+			ix = nd.Ax[len(nd.Ax)-1]
+			if x, c, ok := n.addConst(ix); ok && c < 1<<30 {
+				ix, off = x, off+int64(c)
+			}
+			for _, a := range nd.Ax[:len(nd.Ax)-1] {
+				lead += strconv.Itoa(id(a)) + ","
+			}
+			base = ix
+		}
+		if !n.alignedTo(ix, 4) {
+			continue
+		}
+		k := at{nd.Buf, id(ix), lead, off &^ 3, nd.Type}
 		g := groups[k]
 		if g == nil {
-			g = &[4]int{-1, -1, -1, -1}
+			g = &vecGroup{loads: [4]int{-1, -1, -1, -1}, base: base, off: k.base}
 			groups[k] = g
 		}
-		if g[nd.Imm-k.base] < 0 {
-			g[nd.Imm-k.base] = i
-			have[k] |= 1 << (nd.Imm - k.base)
+		if g.loads[off-k.base] < 0 {
+			g.loads[off-k.base] = i
+			have[k] |= 1 << (off - k.base)
+		} else if !written[nd.Buf] {
+			g.dups = append(g.dups, [2]int{i, int(off - k.base)})
 		}
 	}
 	e.storeGroups(id)
@@ -76,8 +118,11 @@ func (e *lowerer) vectorGroups() {
 		if e.vec == nil {
 			e.vec = map[int]vecLoad{}
 		}
-		for lane, i := range g {
+		for lane, i := range g.loads {
 			e.vec[i] = vecLoad{group: g, lane: lane}
+		}
+		for _, d := range g.dups {
+			e.vec[d[0]] = vecLoad{group: g, lane: d[1]}
 		}
 	}
 }
@@ -137,10 +182,20 @@ func (e *lowerer) storeGroups(id func(int) int) {
 // loadVector reads load i's group in one access and holds each lane's
 // value; it is i's.
 func (e *lowerer) loadVector(i int, v vecLoad) ir.Value {
-	nd := e.n.Nodes[i]
-	lanes := e.b.LoadV(nd.Type, e.params[nd.Buf], e.get(nd.A), nd.Imm-int64(v.lane), 4)
-	for lane, j := range v.group {
+	g := v.group
+	nd := e.n.Nodes[g.loads[0]]
+	var lanes []ir.Value
+	if nd.Ax != nil {
+		ax := append(append([]int(nil), nd.Ax[:len(nd.Ax)-1]...), g.base)
+		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.flatten(nd.Buf, ax), g.off, 4)
+	} else {
+		lanes = e.b.LoadV(nd.Type, e.params[nd.Buf], e.get(nd.A), g.off, 4)
+	}
+	for lane, j := range g.loads {
 		e.val[j] = lanes[lane]
+	}
+	for _, d := range g.dups {
+		e.val[d[0]] = lanes[d[1]]
 	}
 	return lanes[v.lane]
 }
