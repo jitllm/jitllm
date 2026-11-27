@@ -76,8 +76,11 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 	}
 	// A band of a step of a sequence a row (Device.SplitRows) takes the
 	// partitions its rows fill the device with, where its partial is no
-	// larger than the capacity's.
-	if r := d.SplitRows; h.Seqs == 0 && r > 0 && r < h.Rows {
+	// larger than the capacity's -- and where its rows are a call's, held to
+	// them: a split whose rows a call does not reach (a cross attention's
+	// queries, a grid of the step's rows) runs every row at a call of two,
+	// past a partial sized for two.
+	if r := d.SplitRows; h.Seqs == 0 && r > 0 && r < h.Rows && mx.k.Capacity == h.Rows {
 		hs := h
 		hs.Rows = r
 		if b := s.Work.splits(g, hs, C, d.Slots); b > 1 && !s.Work.sequential(g, hs, d.Slots) && r*b <= rows*slots {
