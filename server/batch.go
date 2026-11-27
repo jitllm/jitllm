@@ -956,7 +956,9 @@ func (lp *stepLoop) argmaxRow(r *row) bool {
 // are more prompts than that. They ride in the step the decoding rows take
 // (engine.StepRuns), each chunk as rows of its own session at its next
 // positions, so a new prompt never holds the decoding rows up by more than the
-// rows it adds to one step. A chunk that ends its prompt wants its logits --
+// rows it adds to one step; where the step's prompt arm runs them apart
+// (apart, batchapart.go), each runs as its session's own prefill beside it. A
+// chunk that ends its prompt wants its logits --
 // the row samples from them at the next step; one that does not costs no head
 // projection.
 //
@@ -1042,7 +1044,9 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 // after the oldest, as many as its window (fairWindow), at least a token
 // each, its remainder turning round from step to step; the rest goes oldest
 // first, as at level 0, so a prompt whose rest fits its turn ends at its last
-// row. Prompts past the window wait their turn as at level 0.
+// row. Prompts past the window wait their turn as at level 0. A step whose
+// chunks run apart (apart) feeds as at level 0: each chunk apart reads the
+// weights again.
 func (lp *stepLoop) allot(budget int, apart bool) {
 	var plain int
 	for _, k := range lp.alloc {
@@ -1104,8 +1108,8 @@ func (lp *stepLoop) step(units []unit) {
 			solo = append(solo, u)
 		}
 	}
-	// A pipelined chunk runs first and alone: its prefill is the instance's own
-	// path across the cards, and the decoding rows step after it.
+	// A chunk alone runs first: its prefill is the instance's own path (across
+	// the cards, for a pipelined one), and the decoding rows step after it.
 	ta := time.Now()
 	for _, u := range units {
 		if !u.alone {
@@ -1113,7 +1117,9 @@ func (lp *stepLoop) step(units []unit) {
 		}
 		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits}})
 		if err != nil {
-			lp.finish(u.r, FinishError, "", err)
+			if u.piped || !lp.parkForRoom(u, err) {
+				lp.finish(u.r, FinishError, "", err)
+			}
 			continue
 		}
 		if u.piped {
