@@ -15,6 +15,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/ptx"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
 )
@@ -61,7 +62,9 @@ func BenchmarkComposedFlash(t *testing.B) {
 
 // BenchmarkComposedFlashLatent is BenchmarkComposedFlash at a latent
 // attention's geometry, DeepSeek-V2-Lite's: 16 query heads over one kv head
-// whose binary16 row of 576 is its key and its value.
+// whose binary16 row of 576 is its key and its value. JITLLM_FLASH_SHAPES
+// and JITLLM_FLASH_AT are BenchmarkComposedFlash's, and JITLLM_FLASH_DUMP
+// names a directory each code's sm_70 PTX is written to.
 //
 //	go test ./composer -run '^$' -bench ComposedFlashLatent -benchtime 1x
 func BenchmarkComposedFlashLatent(t *testing.B) {
@@ -77,7 +80,9 @@ func BenchmarkComposedFlashLatent(t *testing.B) {
 		}
 		dev := gpuDevice(d)
 		dev.Matrix = [3]int{16, 16, 16}
-		flashRunWith(t, d, composer.Default(), dev, attendRowsCase{heads: 16, kvh: 1, dim: 576}, p0, 8, true, nil)
+		for _, fl := range flashConfigs(t) {
+			flashRunWith(t, d, flashRegistry(fl), dev, attendRowsCase{heads: 16, kvh: 1, dim: 576}, p0, 8, true, nil)
+		}
 	}
 }
 
@@ -266,6 +271,17 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 		}
 		held[key], bufs = bf, append(bufs, bf)
 		return bf
+	}
+	if dir := os.Getenv("JITLLM_FLASH_DUMP"); dir != "" {
+		for ci, cd := range codes {
+			src, err := ptx.Lower(cd.GPU, "sm_70")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(fmt.Sprintf("%s/%d-%s.ptx", dir, ci, cd.Name), []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	op, err := compileLone(d, codes)
 	if err != nil {

@@ -884,6 +884,7 @@ func (b *flashBuild) stageBlock() {
 	}
 	half := b.Dk / 2
 	n := g.KB * half
+	pair, paired := halfWord(b.dt, b.kx)
 	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
 		dp, key := b.split(u, n, g.KB)
 		if !b.keysAdjacent {
@@ -895,8 +896,15 @@ func (b *flashBuild) stageBlock() {
 			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
 			return s.at(m, b.kx)
 		}
+		var w int
+		if paired {
+			s.inner = m.bin(OpMul, U, dp, m.u32(2))
+			w = s.at(m, pair)
+		} else {
+			w = b.word(k(0), k(1))
+		}
 		ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sq/2)), dp)
-		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), b.word(k(0), k(1)), b.P)
+		b.store(m.bin(OpAdd, U, ix, m.u32(g.kOff)), w, b.P)
 	}
 	vhalf := b.Dv / 2
 	n = g.KB * vhalf
@@ -906,6 +914,7 @@ func (b *flashBuild) stageBlock() {
 	if g.vt {
 		n /= 2
 	}
+	vpair, vpaired := halfWord(b.c.vl, b.vx)
 	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
 		key, dp := b.split(u, n, vhalf)
 		if g.vt {
@@ -917,19 +926,114 @@ func (b *flashBuild) stageBlock() {
 			s.inner = m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
 			return s.at(m, b.vx)
 		}
+		// A position's pair of columns as the word the history holds them in.
+		pairOf := func(key int) int {
+			kp := m.bin(OpAdd, U, b.k0, key)
+			s := b.side(b.c.vl, b.stageRow(kp), kp, 0, nil)
+			s.inner = m.bin(OpMul, U, dp, m.u32(2))
+			return s.at(m, vpair)
+		}
 		if !g.vt {
+			w := 0
+			if vpaired {
+				w = pairOf(key)
+			} else {
+				w = b.word(v(key, 0), v(key, 1))
+			}
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, key, m.u32(g.sv/2)), dp)
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.word(v(key, 0), v(key, 1)), b.P)
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), w, b.P)
 			continue
 		}
 		key1 := m.bin(OpAdd, U, key, m.u32(1))
+		var cols [2]int
+		if vpaired {
+			// Column 2dp is the two positions' low halves, 2dp+1 their high.
+			w0, w1 := pairOf(key), pairOf(key1)
+			cols[0] = m.bin(OpOr, U, m.bin(OpAnd, U, w0, m.u32(0xffff)), m.bin(OpShl, U, w1, m.u32(16)))
+			cols[1] = m.bin(OpOr, U, m.bin(OpShr, U, w0, m.u32(16)), m.bin(OpAnd, U, w1, m.u32(0xffff0000)))
+		} else {
+			cols = [2]int{b.word(v(key, 0), v(key1, 0)), b.word(v(key, 1), v(key1, 1))}
+		}
 		for e := range 2 {
 			col := m.bin(OpAdd, U, m.bin(OpMul, U, dp, m.u32(2)), m.u32(e))
 			ix := m.bin(OpAdd, U, m.bin(OpMul, U, col, m.u32(g.sv/2)), m.bin(OpShr, U, key, m.u32(1)))
-			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), b.word(v(key, e), v(key1, e)), b.P)
+			b.store(m.bin(OpAdd, U, ix, m.u32(g.vOff)), cols[e], b.P)
 		}
 	}
 	m.Stores = append(m.Stores, Store{Barrier: true, At: b.P})
+}
+
+// halfWord is the word node x of member mb widens its binary16 element
+// from: x the half (d&1)<<4 of the word d>>1 of a row of pairs, d the inner
+// coordinate past an even base, read nowhere else. The elements 2i and
+// 2i+1 are then the low and high halves of the word at inner 2i, which is
+// staged as it is: one load a word and no conversion, where widening each
+// half and rounding it back read the word twice.
+func halfWord(mb *member, x int) (int, bool) {
+	k := mb.k
+	is := func(i int, v int64) bool { return k.Nodes[i].Op == OpConst && k.Nodes[i].Imm == v }
+	// The inner coordinate as flashSide.at reads it.
+	inner := func(i int) bool {
+		nd := k.Nodes[i]
+		switch {
+		case nd.Op == OpCoord && (nd.A == 0 || nd.A == 1 || mb.axis >= 0 && nd.A == mb.axis), nd.Op == OpIter && mb.loop >= 0 && nd.At == mb.loop:
+			return false
+		}
+		return nd.Op == OpCoord || nd.Op == OpIter
+	}
+	even := func(i int) bool {
+		nd := k.Nodes[i]
+		switch nd.Op {
+		case OpConst:
+			return nd.Imm%2 == 0
+		case OpMul:
+			return k.Nodes[nd.A].Op == OpConst && k.Nodes[nd.A].Imm%2 == 0 || k.Nodes[nd.B].Op == OpConst && k.Nodes[nd.B].Imm%2 == 0
+		case OpShl:
+			return k.Nodes[nd.B].Op == OpConst && k.Nodes[nd.B].Imm >= 1
+		}
+		return false
+	}
+	wh := k.Nodes[x]
+	if wh.Op != OpWidenHalf {
+		return 0, false
+	}
+	sh := k.Nodes[wh.A]
+	if sh.Op != OpShr || k.Nodes[sh.A].Op != OpLoad || k.Bufs[k.Nodes[sh.A].Buf].Half || k.Bufs[k.Nodes[sh.A].Buf].Elem != ir.U32 {
+		return 0, false
+	}
+	s := k.Nodes[sh.B]
+	if s.Op != OpShl || !is(s.B, 4) || k.Nodes[s.A].Op != OpAnd || !is(k.Nodes[s.A].B, 1) {
+		return 0, false
+	}
+	d := k.Nodes[s.A].A
+	if dn := k.Nodes[d]; !inner(d) && !(dn.Op == OpAdd && (inner(dn.A) && even(dn.B) || inner(dn.B) && even(dn.A))) {
+		return 0, false
+	}
+	ok := true
+	seen := map[int]bool{}
+	var walk func(i int)
+	walk = func(i int) {
+		if seen[i] || !ok {
+			return
+		}
+		seen[i] = true
+		nd := k.Nodes[i]
+		if inner(i) {
+			ok = false
+			return
+		}
+		for _, a := range k.args(i, new([3]int)) {
+			if a == d {
+				if nd.Op != OpShr || nd.A != d || !is(nd.B, 1) {
+					ok = false
+				}
+				continue
+			}
+			walk(a)
+		}
+	}
+	walk(sh.A)
+	return sh.A, ok
 }
 
 // stageRow is the row whose descriptor addresses position kpos: the
