@@ -415,6 +415,9 @@ func (k *Kernel) foldDecided() bool {
 			} else if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && cb.Imm >= 0 && cb.Imm < 32 {
 				k.Nodes[i] = Node{Op: OpConst, Type: nd.Type, Imm: int64(uint32(ca.Imm) << cb.Imm)}
 				changed = true
+			} else if x := k.Nodes[a]; x.Op == OpShl && nd.Type == ir.U32 && x.Type == ir.U32 && k.Nodes[x.B].Op == OpConst && cb.Op == OpConst && k.Nodes[x.B].Imm >= 0 && cb.Imm >= 0 && k.Nodes[x.B].Imm+cb.Imm < 32 {
+				k.Nodes[i] = Node{Op: OpShl, Type: nd.Type, A: x.A, B: k.u32(int(k.Nodes[x.B].Imm + cb.Imm))}
+				changed = true
 			}
 		case OpShr:
 			if k.isConst(b, 0) && nd.Type == ir.U32 {
