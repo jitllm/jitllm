@@ -313,14 +313,20 @@ func segmentAxis(n *Kernel) int {
 	return 0
 }
 
-// readsFloats says n reads a weight of float words.
+// readsFloats says every weight n reads is of float words: its matrix, and
+// not only a bias or a norm's weight beside a quantized one.
 func readsFloats(n *Kernel) bool {
+	float := false
 	for _, b := range n.Bufs {
-		if f := b.Operand.Format; b.Kind == BufIn && b.Operand.Kind == OperandWeight && (f == jlm.TypeF32 || f == jlm.TypeF16 || f == jlm.TypeBF16) {
-			return true
+		if b.Kind != BufIn || b.Operand.Kind != OperandWeight {
+			continue
 		}
+		if f := b.Operand.Format; f != jlm.TypeF32 && f != jlm.TypeF16 && f != jlm.TypeBF16 {
+			return false
+		}
+		float = true
 	}
-	return false
+	return float
 }
 
 // cutElements is the elements a split of n's sums is decided by: its own,
