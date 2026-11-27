@@ -29,7 +29,7 @@ func gpuProfile() Profile {
 		AxisJam{Run: 4},
 		Bind{},
 		Stage{},
-		Unroll{Full: 32, Factor: 16, Over: BoundWarps},
+		Unroll{Full: 32, Factor: 8, Over: BoundWarps},
 		Chains{N: 4},
 		Trips{},
 		Mask{},
