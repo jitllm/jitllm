@@ -101,8 +101,14 @@ func main() {
 	procStart := time.Now()
 	// A Vulkan driver held for the process's life keeps the ICDs loaded while
 	// devices open and close (vulkan.Driver); nil where there is no loader.
-	keep, _ := vulkan.NewDriver()
-	defer keep.Close()
+	// Loading the ICDs brings up every card the driver sees, 0.3 to 5 s on a
+	// V100 box of eight, so it loads beside the start rather than before it.
+	keep := make(chan *vulkan.Driver, 1)
+	go func() {
+		d, _ := vulkan.NewDriver()
+		keep <- d
+	}()
+	defer func() { (<-keep).Close() }()
 	alignGOMAXPROCS()
 	// Page frames and the dense region live off the Go heap; JITLLM_OFFHEAP=0
 	// puts them back on it (gcPlan).
