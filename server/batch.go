@@ -754,12 +754,15 @@ func (lp *stepLoop) iterate() {
 	units := lp.decodeUnits()
 	decoding := len(units)
 	apart := lp.prompting() && lp.promptArm.apart()
-	bud, room := lp.budget, engine.MaxStepRows-decoding
+	budget, room := lp.promptChunk, engine.MaxStepRows-decoding
 	if apart {
-		bud, room = lp.apartBudget, lp.promptChunk
+		room = lp.promptChunk
 	}
-	budget := lp.promptChunk
 	if decoding > 0 {
+		bud := lp.budget
+		if apart {
+			bud = lp.apartBudget
+		}
 		budget = bud.tokens()
 		lp.stats.noteBudget(budget)
 	}
