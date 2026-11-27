@@ -116,6 +116,9 @@ func (lp *stepLoop) prompting() bool {
 // it took past a decode step.
 func (lp *stepLoop) observePrompt(apart bool, decoding, prompt int, d time.Duration) {
 	if apart {
+		if decoding > 0 {
+			lp.apartBudget.noteDecode(d - lp.apartNs)
+		}
 		lp.apartBudget.observe(decoding, prompt, d)
 		lp.budget.observe(decoding, 0, d-lp.apartNs)
 	} else {
