@@ -18,7 +18,7 @@ import (
 // before the code writing the output and some in it, which the tier does
 // not write over x (partForm.inPlace).
 func TestBindingsSayWhatACodeReadsAndWrites(t *testing.T) {
-	form := func(t *testing.T, dev Device, d, k, rows int, ty jlm.Type, mixed bool) (graph.ValueID, graph.ValueID, []Code) {
+	form := func(t *testing.T, dev Device, d, k, rows int, ty jlm.Type, mixed, resid bool) (graph.ValueID, graph.ValueID, []Code) {
 		b := graph.New()
 		x := b.In("x", d)
 		n := x
@@ -26,7 +26,10 @@ func TestBindingsSayWhatACodeReadsAndWrites(t *testing.T) {
 			n = b.Emit(graph.OpMap, []graph.ValueID{b.MatVec(x, jlm.RoleAttnV, k)}, []graph.Result{{Name: "mix", Width: k}}, nil,
 				graph.Attrs{Fn: graph.MapExp}, nil, nil)[0]
 		}
-		y := b.Add(x, b.MatVec(n, jlm.RoleAttnOut, d))
+		y := b.MatVec(n, jlm.RoleAttnOut, d)
+		if resid {
+			y = b.Add(x, y)
+		}
 		b.Out(y)
 		_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnOut: ty, jlm.RoleAttnV: ty},
 			Step: Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
@@ -43,9 +46,10 @@ func TestBindingsSayWhatACodeReadsAndWrites(t *testing.T) {
 					if ty == jlm.TypeQ8 && sh[0]%32 != 0 {
 						continue
 					}
-					for _, mixed := range []bool{true, false} {
-						name := fmt.Sprintf("lanes %d %dx%d rows %d %v mixed %v", dev.Lanes, sh[0], sh[1], rows, ty, mixed)
-						x, y, codes := form(t, dev, sh[0], sh[1], rows, ty, mixed)
+					for _, g := range [][2]bool{{true, true}, {false, true}, {true, false}} {
+						mixed, resid := g[0], g[1]
+						name := fmt.Sprintf("lanes %d %dx%d rows %d %v mixed %v residual %v", dev.Lanes, sh[0], sh[1], rows, ty, mixed, resid)
+						x, y, codes := form(t, dev, sh[0], sh[1], rows, ty, mixed, resid)
 						is := func(o Operand, v graph.ValueID) bool { return o.Kind == OperandValue && o.Value == v }
 						lastRead, firstWrite := -1, len(codes)
 						for i, c := range codes {

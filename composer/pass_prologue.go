@@ -35,10 +35,18 @@ type Prologue struct {
 func (Prologue) Name() string { return "prologue" }
 
 func (p Prologue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+	made := map[Operand]bool{}
+	for _, k := range ks {
+		for _, b := range k.Bufs {
+			if b.Kind == BufOut {
+				made[b.Operand] = true
+			}
+		}
+	}
 	out := append([]*Kernel(nil), ks...)
 	for i := 0; i+1 < len(out); i++ {
 		n := p.readers(out, i, d)
-		if n == 0 {
+		if n == 0 || joinsTheEdge(out[i], out[i+1:i+1+n], made) {
 			continue
 		}
 		for j := i + 1; j <= i+n; j++ {
@@ -49,6 +57,25 @@ func (p Prologue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		out = append(out[:i], out[i+1:]...)
 	}
 	return out, nil
+}
+
+// joinsTheEdge reports whether running pr in cs would put a read of the
+// part's input into a kernel that reads no weight and writes a value the
+// part hands back, where none was: the tier writes an output over its input
+// only where every read of the input launches before the output's first
+// write (atTheEdge). A weight's reader takes the prologue all the same: its
+// workgroups each read the producer's elements, which one launch before it
+// would store and they reload.
+func joinsTheEdge(pr *Kernel, cs []*Kernel, made map[Operand]bool) bool {
+	if r, _ := atTheEdge(pr, made); !r {
+		return false
+	}
+	for _, c := range cs {
+		if r, w := atTheEdge(c, made); w && !r && !c.readsWeight() {
+			return true
+		}
+	}
+	return false
 }
 
 // readers is how many kernels right after producer i read what it writes,
