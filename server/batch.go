@@ -87,8 +87,12 @@ type stepLoop struct {
 	groupChoice *jointChoice
 
 	// budget is how many prompt tokens a step carries beside decoding rows
-	// (stepBudget).
-	budget *stepBudget
+	// (stepBudget), and apartBudget how many its chunks run apart take.
+	budget, apartBudget *stepBudget
+	// promptArm says whether a step's prompt chunks ride in the joint step or
+	// run apart (batchapart.go); apartNs is the last step's time apart.
+	promptArm *promptChoice
+	apartNs   time.Duration
 
 	// post is the helper that turns the tokens a step feeds into text and
 	// events while the step runs.
@@ -247,6 +251,8 @@ func newStepLoop(e *Engine, lm *LoadedModel) *stepLoop {
 		choice:      newJointChoice(e.cfg.JointSteps),
 		groupChoice: newJointChoice(JointMeasured),
 		budget:      newStepBudget(e.cfg.StepPromptTokens, e.cfg.PromptChunk, e.cfg.StepCost),
+		apartBudget: newStepBudget(e.cfg.StepPromptTokens, e.cfg.PromptChunk, e.cfg.StepCost),
+		promptArm:   newPromptChoice(e.cfg.PromptSteps),
 		fair:        fairLevel(e.cfg.Fairness),
 		groupsCfg:   e.cfg.DecodeGroups,
 		groupOf:     map[*engine.Instance]int{},
@@ -257,6 +263,7 @@ func newStepLoop(e *Engine, lm *LoadedModel) *stepLoop {
 		wake:        make(chan struct{}, 1),
 	}
 	lp.post = newStepPost(&lp.stats.postedTokens)
+	lp.apartBudget.cur = max(lp.apartBudget.cur, lp.apartBudget.ceiling/apartStart)
 	lp.chunkOf = func(r *row) int {
 		n := 0
 		r.s.in().With(func(in *engine.Instance) { n = in.PromptChunk() })
@@ -719,9 +726,10 @@ type unit struct {
 	// (stepLoop.argmaxRow): its step may leave the logits on the device.
 	argmax bool
 	prompt bool
-	// alone is a pipelined prompt chunk: it runs as its instance's own prefill,
-	// never as rows of the joint step.
-	alone bool
+	// alone is a prompt chunk that runs as its instance's own prefill, never
+	// as rows of the joint step: a pipelined chunk (piped), or one the step's
+	// prompt arm runs apart.
+	alone, piped bool
 }
 
 // iterate runs one step: every decoding row's next token, and as much of the
@@ -745,12 +753,17 @@ func (lp *stepLoop) iterate() {
 	}
 	units := lp.decodeUnits()
 	decoding := len(units)
+	apart := lp.prompting() && lp.promptArm.apart()
+	bud, room := lp.budget, engine.MaxStepRows-decoding
+	if apart {
+		bud, room = lp.apartBudget, lp.promptChunk
+	}
 	budget := lp.promptChunk
 	if decoding > 0 {
-		budget = lp.budget.tokens()
+		budget = bud.tokens()
 		lp.stats.noteBudget(budget)
 	}
-	units = lp.promptUnits(units, min(budget, engine.MaxStepRows-decoding))
+	units = lp.promptUnits(units, min(budget, room), apart)
 	lp.units = units
 	if len(units) == 0 {
 		return
@@ -775,7 +788,7 @@ func (lp *stepLoop) iterate() {
 	}
 	prompt := 0
 	for _, u := range units[decoding:] {
-		if !u.alone {
+		if !u.piped {
 			prompt += len(u.tokens)
 		}
 	}
@@ -787,7 +800,7 @@ func (lp *stepLoop) iterate() {
 	t0 := time.Now()
 	lp.step(units)
 	d := time.Since(t0)
-	lp.budget.observe(decoding, prompt, d)
+	lp.observePrompt(apart, decoding, prompt, d)
 	if decoding > 0 {
 		lp.stepNs = ewma(lp.stepNs, float64(d))
 	}
@@ -952,7 +965,7 @@ func (lp *stepLoop) argmaxRow(r *row) bool {
 // instead, run alone beside the joint step, so its cards overlap as they
 // would on the prompt alone; the decoding rows wait one pipelined chunk rather than the prompt.
 // One such chunk a step, the oldest.
-func (lp *stepLoop) promptUnits(units []unit, budget int) []unit {
+func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 	piped := false
 	lp.walk = append(lp.walk[:0], lp.rows...)
 	for _, r := range lp.walk {
@@ -989,7 +1002,7 @@ func (lp *stepLoop) promptUnits(units []unit, budget int) []unit {
 		lp.prompts = append(lp.prompts, r)
 		lp.alloc = append(lp.alloc, k)
 	}
-	lp.allot(budget)
+	lp.allot(budget, apart)
 	for i, r := range lp.prompts {
 		k, pipelined := lp.alloc[i], lp.alloc[i] < 0
 		if pipelined {
@@ -1006,7 +1019,7 @@ func (lp *stepLoop) promptUnits(units []unit, budget int) []unit {
 			r.progressed()
 		}
 		units = append(units, unit{r: r, tokens: r.ids[r.fed : r.fed+k], logits: r.fed+k == len(r.ids),
-			prompt: true, alone: pipelined})
+			prompt: true, alone: pipelined || apart, piped: pipelined})
 	}
 	if n := len(lp.prompts); n > 0 {
 		fed := 0
@@ -1030,14 +1043,14 @@ func (lp *stepLoop) promptUnits(units []unit, budget int) []unit {
 // each, its remainder turning round from step to step; the rest goes oldest
 // first, as at level 0, so a prompt whose rest fits its turn ends at its last
 // row. Prompts past the window wait their turn as at level 0.
-func (lp *stepLoop) allot(budget int) {
+func (lp *stepLoop) allot(budget int, apart bool) {
 	var plain int
 	for _, k := range lp.alloc {
 		if k == 0 {
 			plain++
 		}
 	}
-	if win := min(plain-1, fairWindow(lp.fair)); win > 0 {
+	if win := min(plain-1, fairWindow(lp.fair)); win > 0 && !apart {
 		share := min(max(fairShare(lp.fair, budget), win), max(budget, win))
 		budget = max(budget, win)
 		per, rem := share/win, share%win
@@ -1093,6 +1106,7 @@ func (lp *stepLoop) step(units []unit) {
 	}
 	// A pipelined chunk runs first and alone: its prefill is the instance's own
 	// path across the cards, and the decoding rows step after it.
+	ta := time.Now()
 	for _, u := range units {
 		if !u.alone {
 			continue
@@ -1102,10 +1116,13 @@ func (lp *stepLoop) step(units []unit) {
 			lp.finish(u.r, FinishError, "", err)
 			continue
 		}
-		lp.stats.pipelinedChunks.Add(1)
+		if u.piped {
+			lp.stats.pipelinedChunks.Add(1)
+		}
 		lp.stats.soloRows.Add(int64(len(u.tokens)))
 		lp.ran(u, out[0])
 	}
+	lp.apartNs = time.Since(ta)
 	if (lp.refused && lp.refusedFor == lp.shape) || len(joint) < 2 {
 		solo, joint = append(solo, joint...), nil
 	}
