@@ -15,11 +15,18 @@ import (
 // Where Heads is set, a reduction over the last axis of a space of several
 // -- a row's heads -- and the map reading it run as one workgroup of Heads
 // threads an element of that space, whatever reads the map after it.
+// Where Alone is set, the reduction of a step's single row that no map
+// joins, a row of at least Group, runs as one workgroup by itself.
 type WorkRow struct {
 	Group, Heads int
+	Alone        bool
 }
 
 func (WorkRow) Name() string { return "workrow" }
+
+// aloneTrips is the most trips a thread a row's sum alone takes: a longer
+// row, a vocabulary's, fills the device in workgroups of its own.
+const aloneTrips = 16
 
 func (w WorkRow) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	out := append([]*Kernel(nil), ks...)
@@ -36,6 +43,7 @@ func (w WorkRow) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		if group == 0 {
 			continue
 		}
+		joined := false
 		for mi := ri + 1; mi < len(out); mi++ {
 			m := out[mi]
 			if m.Kind == PrimMap && len(m.Loops) == 0 && len(m.Space) == len(r.Space)+1 && slices.Equal(m.Space[:len(r.Space)], r.Space) &&
@@ -45,11 +53,19 @@ func (w WorkRow) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				j.Passes = append(append([]string(nil), r.Passes...), w.Name())
 				out[ri] = j
 				out = append(out[:mi], out[mi+1:]...)
+				joined = true
 				break
 			}
 			if conflicts(r, m) {
 				break
 			}
+		}
+		// The sum of one row no map joins, a row that fills the workgroup a
+		// few trips a thread, runs alone as one: a layer norm's mean.
+		if K := r.Loops[c].Trip; !joined && w.Alone && len(r.Space) == 1 && r.Space[0] == 1 && K >= group && K <= aloneTrips*group {
+			j, _ := spreadRow(r, c, f, group, true)
+			j.Passes = append(append([]string(nil), r.Passes...), w.Name())
+			out[ri] = j
 		}
 	}
 	return out, nil
@@ -128,36 +144,8 @@ func (n *Kernel) largestFold(f int) bool {
 // join is r and m as one workgroup a row, r's store kept where keep is set.
 func (w WorkRow) join(r *Kernel, c, f int, m *Kernel, sum Operand, group int, keep bool) *Kernel {
 	K := r.Loops[c].Trip
-	n := r.clone()
+	n, total := spreadRow(r, c, f, group, keep)
 	n.Name = r.Name + "+" + m.Name
-	n.Work, n.Group = true, group
-	n.Stores = nil
-	n.Loops[c].Spread = true
-	largest := !n.sumFold(f)
-	if it := n.iterOf(c); it >= 0 {
-		at := n.bin(OpMin, ir.U32, it, n.u32(K-1))
-		n.redirect(it, at, at)
-		if !largest {
-			live := n.add(Node{Op: OpLess, Type: ir.Pred, A: it, B: n.u32(K)})
-			step := n.Nodes[n.Nodes[f].A]
-			other := step.B
-			if other == f {
-				other = step.A
-			}
-			masked := n.add(Node{Op: OpSelect, Type: ir.F32, A: live, B: other, C: n.f32(0)})
-			n.Nodes[n.Nodes[f].A].A, n.Nodes[n.Nodes[f].A].B = f, masked
-		}
-	}
-	op := OpGroupSum
-	if largest {
-		op = OpGroupMax
-	}
-	total := n.un(op, ir.F32, f)
-	if keep {
-		st := r.Stores[0]
-		st.Val = total
-		n.Stores = append(n.Stores, st)
-	}
 
 	l := n.loop(K, -1)
 	n.Loops[l].Spread = true
@@ -192,4 +180,42 @@ func (w WorkRow) join(r *Kernel, c, f int, m *Kernel, sum Operand, group int, ke
 		n.Stores = append(n.Stores, ns)
 	}
 	return n
+}
+
+// spreadRow is r's sum over loop c as one workgroup of group threads a
+// row: the loop spread over its threads, a place clamped to the row and a
+// sum masked past it, the sum or the largest combined over the workgroup,
+// and stored where keep is set.
+func spreadRow(r *Kernel, c, f, group int, keep bool) (*Kernel, int) {
+	K := r.Loops[c].Trip
+	n := r.clone()
+	n.Work, n.Group = true, group
+	n.Stores = nil
+	n.Loops[c].Spread = true
+	largest := !n.sumFold(f)
+	if it := n.iterOf(c); it >= 0 {
+		at := n.bin(OpMin, ir.U32, it, n.u32(K-1))
+		n.redirect(it, at, at)
+		if !largest {
+			live := n.add(Node{Op: OpLess, Type: ir.Pred, A: it, B: n.u32(K)})
+			step := n.Nodes[n.Nodes[f].A]
+			other := step.B
+			if other == f {
+				other = step.A
+			}
+			masked := n.add(Node{Op: OpSelect, Type: ir.F32, A: live, B: other, C: n.f32(0)})
+			n.Nodes[n.Nodes[f].A].A, n.Nodes[n.Nodes[f].A].B = f, masked
+		}
+	}
+	op := OpGroupSum
+	if largest {
+		op = OpGroupMax
+	}
+	total := n.un(op, ir.F32, f)
+	if keep {
+		st := r.Stores[0]
+		st.Val = total
+		n.Stores = append(n.Stores, st)
+	}
+	return n, total
 }

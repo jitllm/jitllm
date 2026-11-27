@@ -61,7 +61,7 @@ func gpuProfile() Profile {
 		SpanThreads{},
 		Threads{Group: 128},
 		LiveRows{},
-		WorkRow{Group: 1024, Heads: 32},
+		WorkRow{Group: 1024, Heads: 32, Alone: true},
 		// After the work forms, so a norm's sum stays one row's work: a map
 		// a reduction reads (a softmax's exponentials, read by its sum and
 		// its weighted sum) runs in it and takes no buffer of its own. A map
