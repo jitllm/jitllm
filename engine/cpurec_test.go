@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"strings"
 	"testing"
 
@@ -28,9 +29,12 @@ func cpuRecModels() []string {
 // composed CPU, teacher-forced on one text at several prompt lengths and
 // the decode after each. Every block step is served and none declined, and
 // every linear block's step of several rows ran whole (CPURecSteps), none a
-// row at a time. With the state not carried from one chunk to the next, or
-// every linear block bound to the first's state, the prompts leave the
-// band.
+// row at a time. The prompts run at the default chunk and again in chunks
+// of cpudev.RowsCap, each held to the band, the narrow ones crossing a
+// boundary every RowsCap rows. With the state not carried from one chunk to
+// the next, or every linear block bound to the first's state, the narrow
+// chunks' prompts leave the band: a short state zeroed at the default's one
+// boundary moves the logits too little to see.
 func TestComposedCPURecurrentPromptsServe(t *testing.T) {
 	const page, decode = 32, 4
 	text := strings.Repeat("The river rose every spring until the bridges were islands, "+
@@ -91,19 +95,26 @@ func TestComposedCPURecurrentPromptsServe(t *testing.T) {
 				}
 				return out
 			}
-			var want, got [][]float32
+			narrow := append(append([]Option(nil), cOpts...), WithPrefillChunk(cpudev.RowsCap))
+			var want, got, gotNarrow [][]float32
 			var band []float64
 			for _, n := range lengths {
-				w, g := run(fm, n, cpuFaultNone, fOpts...), run(cm, n, cpuFaultNone, cOpts...)
+				w, g, gn := run(fm, n, cpuFaultNone, fOpts...), run(cm, n, cpuFaultNone, cOpts...), run(cm, n, cpuFaultNone, narrow...)
 				b := lcppBand(t, src, fm.Cfg.NLayer, w, lcppSeq{ids[:n], ids[n : n+decode], nil})
 				med, worst, widest := cpuBandTo(t, w, g, b)
-				t.Logf("a prompt of %d: %.3f of the band at the median, worst NMSE %.3g where the band's widest is %.3g", n, med, worst, widest)
-				want, band, got = append(want, w...), append(band, b...), append(got, g...)
+				nmed, nworst, _ := cpuBandTo(t, w, gn, b)
+				t.Logf("a prompt of %d: %.3f of the band at the median, worst NMSE %.3g where the band's widest is %.3g; in chunks of %d %.3f, worst %.3g",
+					n, med, worst, widest, cpudev.RowsCap, nmed, nworst)
+				want, band, got, gotNarrow = append(want, w...), append(band, b...), append(got, g...), append(gotNarrow, gn...)
 			}
 			med, worst, widest := cpuBandTo(t, want, got, band)
 			if !(med <= bandRatio) || !(worst <= bandWorst*widest) {
 				t.Fatalf("the composed CPU's linear prompts leave the band: median ratio %.3f (bound %.1f), worst %.3g (bound %.1f x %.3g)",
 					med, bandRatio, worst, bandWorst, widest)
+			}
+			if med, worst, _ := cpuBandTo(t, want, gotNarrow, band); !(med <= bandRatio) || !(worst <= bandWorst*widest) {
+				t.Fatalf("the composed CPU's linear prompts in chunks of %d leave the band: median ratio %.3f (bound %.1f), worst %.3g (bound %.1f x %.3g)",
+					cpudev.RowsCap, med, bandRatio, worst, bandWorst, widest)
 			}
 			faults := []cpuFault{cpuFaultChunk}
 			if linear > 1 {
@@ -112,7 +123,7 @@ func TestComposedCPURecurrentPromptsServe(t *testing.T) {
 			for _, f := range faults {
 				var bad [][]float32
 				for _, n := range lengths {
-					bad = append(bad, run(cm, n, f, cOpts...)...)
+					bad = append(bad, run(cm, n, f, narrow...)...)
 				}
 				bm, bw, _ := cpuBandTo(t, want, bad, band)
 				t.Logf("violation %d: median ratio %.3f, worst %.3g", f, bm, bw)
