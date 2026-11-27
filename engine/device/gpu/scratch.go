@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -685,9 +686,44 @@ func (g *devTier) narrowSets(w int) {
 // leaves LastErr as it was. Callers hold g.mu.
 func (g *devTier) rowsHeld() bool {
 	m := g.markErr()
-	ok := g.rowsReserved()
+	ok := g.rowsReserved() || g.rowsReservedAtStep()
 	g.restoreErr(m)
 	return ok
+}
+
+// rowsReservedAtStep reports whether every causal block placed on the
+// device has its ragged rows in the reserved width once a step stages what
+// is its own to stage (errStepCond): the paged history, which no placement
+// builds. Its per-row logits are the reserved width's then, and asked for
+// at placement: at the step a card its blocks filled has no room for them.
+// Callers hold g.mu.
+func (g *devTier) rowsReservedAtStep() bool {
+	if g.reservedFor(nn.ComposedBlock) == nil {
+		return false
+	}
+	n := 0
+	for li, l := range g.layers {
+		if l == nil || !l.ok || l.nonCausal {
+			continue
+		}
+		if !g.servedAtStep(l, li) {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
+// servedAtStep is rowsReservedAtStep's question of one block, in its own
+// set's reserved width.
+func (g *devTier) servedAtStep(l *layer, li int) bool {
+	defer g.useGeom(g.enterGeomOf(li))
+	bb := g.reservedFor(nn.ComposedBlock)
+	if bb == nil {
+		return false
+	}
+	err := g.blockServes(l, li, &bb.p, bb, true)
+	return err == nil && g.composedBlock(li, bb) || errors.Is(err, errStepCond)
 }
 
 // rowsReserved reports whether every block placed on the device that a
