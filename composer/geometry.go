@@ -108,7 +108,9 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 // device states its units, as many more as fill the last wave of the
 // workgroups its units hold at once: each partition takes its share of the
 // live span, so a grid of whole waves leaves no unit idle while the last
-// one runs.
+// one runs. The fill leaves each partition PerSplit keys: a prompt's rows
+// each take a decode's partials, so five partitions of a short history's
+// three keys each cost a card the room of its blocks.
 func (w Workgroups) splits(g workGeom, h Heads, keys int, d Device) int {
 	groups := max(1, h.Rows) * h.Query / g.group
 	floor := (keys + g.chunk - 1) / g.chunk
@@ -116,7 +118,7 @@ func (w Workgroups) splits(g workGeom, h Heads, keys int, d Device) int {
 	sq := 1 << int(math.Round(math.Log2(math.Sqrt(max(1, float64(keys)/float64(w.PerSplit))))))
 	S := max(1, floor, min(sq, capped))
 	if wave := w.wave(g, h, d); wave > 0 && S > 1 && !w.sequential(g, h, d.Slots) {
-		S = max(S, (groups*S+wave-1)/wave*wave/groups)
+		S = max(S, min((groups*S+wave-1)/wave*wave/groups, keys/w.PerSplit))
 	}
 	return S
 }
