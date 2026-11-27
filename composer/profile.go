@@ -71,7 +71,7 @@ func gpuProfile() Profile {
 		Coarsen{Unit: 4},
 		DeadStores{},
 		Parts{Kinds: []PrimKind{PrimMap}},
-		Split{Slots: 30720, Max: 32, Block: 32, Group: true, Matrix: true, Kinds: contract},
+		Split{Slots: 30720, Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
 		Split{Slots: 30720, Max: 32, Block: 32, Kinds: contract},
 		Blocks{Size: 32, Kinds: contract},
 		Split{Slots: 30720, Fill: 0.75, Max: 32, Block: 1, Group: true, Matrix: true, Kinds: []PrimKind{PrimReduce}},
