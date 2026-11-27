@@ -123,7 +123,10 @@ func (k *Kernel) consecutive(b, ix int, ax []int, it, c int) bool {
 
 // iterAdded reports whether index x of buffer b adds iteration it to terms
 // that do not vary in loop c: directly, or for a float buffer that is not a
-// weight, in any grouping of the terms (iterLast regroups it).
+// weight, in any grouping of the terms (iterLast regroups it) where the loop
+// sums no float. A float sum vectorized adds in another order, and a step of
+// several rows, whose rows index the buffer through their own terms, may keep
+// the scalar order: a row's values would then differ by the step it ran in.
 func (k *Kernel) iterAdded(b, x, it, c int) bool {
 	if x == it {
 		return true
@@ -131,7 +134,17 @@ func (k *Kernel) iterAdded(b, x, it, c int) bool {
 	if nd := k.Nodes[x]; nd.Op == OpAdd && (nd.B == it && !k.Varies(nd.A, c) || nd.A == it && !k.Varies(nd.B, c)) {
 		return true
 	}
-	return k.Bufs[b].Elem == ir.F32 && k.Bufs[b].Operand.Kind != OperandWeight && k.addsIter(x, it, c)
+	return k.Bufs[b].Elem == ir.F32 && k.Bufs[b].Operand.Kind != OperandWeight && !k.sumsFloats(c) && k.addsIter(x, it, c)
+}
+
+// sumsFloats reports whether loop c folds a float sum.
+func (k *Kernel) sumsFloats(c int) bool {
+	for _, f := range k.foldsOf(c) {
+		if k.Nodes[f].Type == ir.F32 && k.sumFold(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // addsIter reports whether node x is iteration it plus terms that do not
