@@ -170,7 +170,8 @@ func (a *armCost) add(rows int, sec float64) {
 }
 
 // fit is the arm's fixed and per-row seconds: a line once its calls span
-// two sizes, before that its seconds a row; false before any call.
+// sizes a quarter of their mean apart or more, before that -- or where the
+// line has a cost below zero -- its seconds a row; false before any call.
 func (a *armCost) fit() (fixed, perRow float64, ok bool) {
 	if !a.seen {
 		return 0, 0, false
@@ -178,12 +179,14 @@ func (a *armCost) fit() (fixed, perRow float64, ok bool) {
 	if a.w == 0 || a.x == 0 {
 		return 0, 0, true
 	}
-	d := a.w*a.xx - a.x*a.x
-	if a.w < 2 || d <= 1e-6*a.w*a.xx {
-		return 0, a.y / a.x, true
+	mean, d := a.x/a.w, a.w*a.xx-a.x*a.x
+	if a.w >= 2 && d/(a.w*a.w) >= mean*mean/16 {
+		perRow = (a.w*a.xy - a.x*a.y) / d
+		if fixed = (a.y - perRow*a.x) / a.w; fixed >= 0 && perRow >= 0 {
+			return fixed, perRow, true
+		}
 	}
-	perRow = (a.w*a.xy - a.x*a.y) / d
-	return (a.y - perRow*a.x) / a.w, perRow, true
+	return 0, a.y / a.x, true
 }
 
 // embedStep runs seqs as one routed step on in, sequence i on sess[i] from
