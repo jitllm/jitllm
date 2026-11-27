@@ -324,7 +324,9 @@ func (n *Kernel) cutElements() int {
 // so adjacent threads read adjacent words; each segment's partial to workgroup
 // memory, a barrier, and every thread of an element its segments' sum
 // stored at the element. False where the elements do not fill whole
-// workgroups.
+// workgroups, but for fewer elements than one holds of a lone sum that
+// reads no weight: one workgroup, a surplus thread clamped to the last
+// element.
 func groupSplit(n *Kernel, c, f, term, st, S, G int, drop bool) (*Kernel, bool) {
 	return groupSplitOf(n, c, []int{f}, term, st, S, G, drop)
 }
@@ -332,13 +334,14 @@ func groupSplit(n *Kernel, c, f, term, st, S, G int, drop bool) (*Kernel, bool) 
 // groupSplitOf is groupSplit of a value made of several sums over loop c.
 func groupSplitOf(n *Kernel, c int, folds []int, term, st, S, G int, drop bool) (*Kernel, bool) {
 	E, T := n.Elements(), n.Loops[c].Trip
-	if !groupFits(E, T, S, G) {
+	few := E < G/S && G%S == 0 && T%S == 0 && len(n.Loops) == 1 && !n.readsWeight()
+	if !groupFits(E, T, S, G) && !few {
 		return nil, false
 	}
 	rpg := G / S
 	g := n.clone()
 	g.Name = n.Name + ".group"
-	g.Work, g.Group, g.Space = true, G, []int{E / rpg}
+	g.Work, g.Group, g.Space = true, G, []int{max(E/rpg, 1)}
 	U := ir.U32
 	tid := g.add(Node{Op: OpThread, Type: U})
 	seg := g.bin(OpDiv, U, tid, g.u32(rpg))
@@ -356,6 +359,9 @@ func groupSplitOf(n *Kernel, c int, folds []int, term, st, S, G int, drop bool) 
 		}
 	}
 	e := g.bin(OpAdd, U, g.bin(OpMul, U, g.add(Node{Op: OpCoord, A: 0, Type: U}), g.u32(rpg)), rl)
+	if few {
+		e = g.bin(OpMin, U, e, g.u32(E-1))
+	}
 	coords := g.decode(e, n.Space)
 	for _, i := range old {
 		a := n.Nodes[i].A
