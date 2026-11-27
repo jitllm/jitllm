@@ -62,7 +62,7 @@ func (w WorkRow) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		}
 		// The sum of one row no map joins, a row that fills the workgroup a
 		// few trips a thread, runs alone as one: a layer norm's mean.
-		if K := r.Loops[c].Trip; !joined && w.Alone && len(r.Space) == 1 && r.Space[0] == 1 && K >= group && K <= aloneTrips*group {
+		if K := r.Loops[c].Trip; !joined && w.Alone && r.Nodes[f].Type == ir.F32 && len(r.Space) == 1 && r.Space[0] == 1 && K >= group && K <= aloneTrips*group {
 			j, _ := spreadRow(r, c, f, group, true)
 			j.Passes = append(append([]string(nil), r.Passes...), w.Name())
 			out[ri] = j
