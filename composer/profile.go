@@ -28,7 +28,7 @@ func gpuProfile() Profile {
 		LoopFuse{},
 		Bind{},
 		Stage{},
-		Unroll{Full: 32, Factor: 4, Over: BoundWarps},
+		Unroll{Full: 32, Factor: 16, Over: BoundWarps},
 		Chains{N: 4},
 		Trips{},
 		Mask{},
