@@ -1,0 +1,128 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"testing"
+
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+)
+
+// TestEmbedStepsMatchAlone holds a request's inputs embedded as rows of
+// routed steps across sessions (Embedder.EmbedSteps) to each input embedded
+// alone on the same instance: on a card with every block placed, within the
+// device band, the steps counted (RoutedStepRows) so a run that fell back
+// to one input after another fails; on the CPU, where no step is taken,
+// bit for bit. The violation is the step's rows pooled at another run's
+// offset (embedRows.pool), which swaps the inputs' vectors.
+func TestEmbedStepsMatchAlone(t *testing.T) {
+	path := jlmOf(t, testmodels.Path("embed/qwen3-embedding-0.6b.gguf"))
+	m := openEmbedding(t, path)
+	defer m.Close()
+	var ids [][]int32
+	for k := range 3 {
+		for _, s := range embedPrincipleTexts() {
+			ids = append(ids, m.EmbedIDs(fmt.Sprintf("%d: %s", k, s)))
+		}
+	}
+	arm := func(t *testing.T, g *gpu.GPU) (alone, steps [][]float32, rows int64) {
+		in, err := NewInstance(m, min(m.Cfg.NCtx, model.EmbedMaxSeq), WithKVF16(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g != nil {
+			if err := in.SetDeviceLayers(g, -1); err != nil {
+				t.Fatal(err)
+			}
+			if in.GPULayers() != m.Cfg.NLayer {
+				t.Fatalf("%d of %d blocks on the card", in.GPULayers(), m.Cfg.NLayer)
+			}
+		}
+		pool := NewPool()
+		defer pool.Close()
+		if err := pool.Serve(in, 0); err != nil {
+			in.Close()
+			t.Fatal(err)
+		}
+		e, err := EmbedderFor(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess := make([]*Session, 4)
+		for k := range sess {
+			if sess[k], err = pool.NewSession(e.MaxTokens()); err != nil {
+				t.Fatal(err)
+			}
+			defer sess[k].Close()
+		}
+		if err := sess[0].Run(context.Background(), PhasePrefill, func(in *Instance) error {
+			e.Use(in)
+			for _, x := range ids {
+				alone = append(alone, embedOne(t, e, x))
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range sess {
+			if err := s.Acquire(context.Background(), PhasePrefill); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r0 := in.RoutedStepRows()
+		steps = make([][]float32, len(ids))
+		if err := e.EmbedSteps(sess, ids, NormUnit, steps); err != nil {
+			t.Fatal(err)
+		}
+		return alone, steps, in.RoutedStepRows() - r0
+	}
+	t.Run("cpu", func(t *testing.T) {
+		alone, steps, rows := arm(t, nil)
+		if rows != 0 {
+			t.Fatalf("%d rows stepped across sessions on the CPU, which saves no pass there", rows)
+		}
+		sameVectors(t, "embedded on the CPU", alone, steps)
+	})
+	ran := 0
+	for _, spec := range stepDevices() {
+		g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || g == nil {
+			t.Logf("%s: not present (%v)", spec, err)
+			continue
+		}
+		ran++
+		t.Run(spec, func(t *testing.T) {
+			defer g.Close()
+			alone, steps, rows := arm(t, g)
+			if rows == 0 {
+				t.Fatal("no rows stepped across sessions: every input ran alone, so nothing was compared")
+			}
+			worst := 1.0
+			for i := range alone {
+				c := cos32(alone[i], steps[i])
+				worst = min(worst, c)
+				if c < embedDevCos {
+					t.Errorf("input %d: cosine %.8f to its vector alone, below %.8f", i, c, embedDevCos)
+				}
+			}
+			t.Logf("%d inputs, %d rows stepped across sessions, worst cosine %.8f", len(ids), rows, worst)
+		})
+	}
+	if ran == 0 {
+		t.Log("no card present: the CPU arm alone ran")
+	}
+}
+
+// cos32 is the cosine of a and b.
+func cos32(a, b []float32) float64 {
+	var ab, aa, bb float64
+	for i := range a {
+		ab += float64(a[i]) * float64(b[i])
+		aa += float64(a[i]) * float64(a[i])
+		bb += float64(b[i]) * float64(b[i])
+	}
+	return ab / math.Sqrt(aa*bb)
+}

@@ -36,8 +36,10 @@ func (e *embedRows) pool(s *Instance, runs []Run) error {
 // step, so one pass over the weights carries every sequence of the step,
 // each attending inside its own session's history and pooled from its own
 // rows. A sequence that cannot share a step -- a non-causal model's, a
-// placement the routed arm refuses, a sequence wider than a step -- is
-// embedded alone on sess[0], the same answer. out[i] is made as wide as
+// placement the routed arm refuses or with no block on a device, a
+// sequence wider than a step -- or one whose step the measured costs say
+// is slower (embedCost) is embedded alone on sess[0], the same answer
+// within the reduction-order band. out[i] is made as wide as
 // Embed's vector where it is not.
 func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][]float32) error {
 	if len(sess) == 0 || len(out) != len(seqs) {
@@ -221,8 +223,12 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 
 // embedsAsRows says the instance's embedding runs can go as rows of a
 // routed step across sessions: a causal model whose readout pools each
-// sequence's rows of one stream, with no tower and no row windows.
+// sequence's rows of one stream, with no tower and no row windows, and a
+// block on a device that steps the sessions' rows as one pass over its
+// weights. The CPU device runs a step's sessions one after another
+// (cpudev's sessionRows), which saves no pass.
 func (s *Instance) embedsAsRows() bool {
 	c := s.c
-	return !c.NonCausal && c.Streams() == 1 && s.m.Tower == nil && s.readout != nil && !s.blocksReadRowWindows()
+	return !c.NonCausal && c.Streams() == 1 && s.m.Tower == nil && s.readout != nil && s.devCount() > 0 &&
+		!s.blocksReadRowWindows()
 }
