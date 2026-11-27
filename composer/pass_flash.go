@@ -377,12 +377,13 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 		return nil, false
 	}
 	vik := sameLoad(dt.k, kx, c.vl.k, vx)
+	keysAdjacent := lastAxis(dt.k, kx, keyed)
 	g, G := p.geom(R, H, h.Key, Dk, Dv, vik, d)
 	if g.TR == 0 {
 		return nil, false
 	}
 	b := flashBuild{c: c, dt: dt, sc: sc, g: g, G: G, Dk: Dk, Dv: Dv, R: R, H: H, tm: tm, tn: tn, tk: tk, qx: qx, kx: kx, vx: vx,
-		tq: map[int]int{}, tr: map[int]int{}, scale: d.ScaleRows, scaleAdd: d.ScaleAdd && !d.ScaleRows, rest: p.Remainders, windowed: windowed, NC: 1}
+		tq: map[int]int{}, tr: map[int]int{}, scale: d.ScaleRows, scaleAdd: d.ScaleAdd && !d.ScaleRows, rest: p.Remainders, windowed: windowed, keysAdjacent: keysAdjacent, NC: 1}
 	k := b.kernel()
 	nc, past := p.Split, 0
 	if nc == 0 {
@@ -574,6 +575,24 @@ func sameLoad(a *Kernel, i int, b *Kernel, j int) bool {
 	return ok && oa == ob
 }
 
+// lastAxis reports whether the load node i of k reads, through the ops
+// loadOperand passes, varies its last coordinate with keyed: true where it
+// reads at a flat index.
+func lastAxis(k *Kernel, i int, keyed []bool) bool {
+	for range 8 {
+		nd := k.Nodes[i]
+		switch nd.Op {
+		case OpLoad:
+			return len(nd.Ax) == 0 || keyed[nd.Ax[len(nd.Ax)-1]]
+		case OpWidenHalf, OpBitcast, OpAnd, OpShr, OpCvtF32:
+			i = nd.A
+		default:
+			return true
+		}
+	}
+	return true
+}
+
 func loadOperand(k *Kernel, i int) (Operand, bool) {
 	for range 8 {
 		nd := k.Nodes[i]
@@ -620,7 +639,12 @@ type flashBuild struct {
 	rest     bool
 	sums     []int
 	windowed bool
-	own0     int
+	// keysAdjacent stages the keys a thread a position, adjacent threads
+	// adjacent positions, where the history holds a dimension's positions
+	// adjacent (a pool by dimension); otherwise adjacent threads take a
+	// position's adjacent words.
+	keysAdjacent bool
+	own0         int
 	// NC is the workgroups a tile's blocks are dealt over (Flash.Split),
 	// part their partial, stride a slot's words, and empty, where NC is past
 	// 1, whether the workgroup's share holds no block.
@@ -862,6 +886,9 @@ func (b *flashBuild) stageBlock() {
 	n := g.KB * half
 	for u := 0; u < (n+m.Group-1)/m.Group; u++ {
 		dp, key := b.split(u, n, g.KB)
+		if !b.keysAdjacent {
+			key, dp = b.split(u, n, half)
+		}
 		kp := m.bin(OpAdd, U, b.k0, key)
 		s := b.side(b.dt, b.stageRow(kp), kp, 0, nil)
 		k := func(e int) int {
