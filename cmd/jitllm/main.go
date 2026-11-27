@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/backend/vulkan"
@@ -535,7 +536,40 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	if wp := os.Getenv("JITLLM_WARMUP_PROMPT"); wp != "" {
 		wids = m.Vocab.EncodeSpecial(wp, true)
 	}
-	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, opts...)
+	var dev nn.LayerDevice
+	var devName string
+	device := sync.OnceValue(func() error {
+		o := devices()
+		if o.err != nil {
+			return o.err
+		}
+		dev, devName = o.dev, o.name
+		// A device a block streams through needs the packed arena, or every
+		// page-in repacks, which is slower than the upload it schedules. The
+		// arena gets what the host budget has left after the weights; a model
+		// too big for the host lands on zero and repacks. JITLLM_ARENA, when
+		// set, wins.
+		if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
+			if maxmem > m.WeightBytes() {
+				g.SetArena(maxmem - m.WeightBytes())
+			}
+		}
+		return nil
+	})
+	// The instance places its blocks itself, the devices coming up beside the
+	// CPU's composition (engine.WithAttach), unless a KV store or budget is
+	// to be attached before the device is chosen or the blocks grow in while
+	// serving.
+	attached := !grow && kvCacheDir == "" && kvBudget == 0
+	iopts := opts
+	if attached {
+		open := func() (nn.LayerDevice, error) {
+			err := device()
+			return dev, err
+		}
+		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
+	}
+	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
 	}
@@ -622,19 +656,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 		}
 	}
 
-	opened := devices()
-	if opened.err != nil {
-		return opened.err
-	}
-	dev, devName := opened.dev, opened.name
-	// A device a block streams through needs the packed arena, or every
-	// page-in repacks, which is slower than the upload it schedules. The
-	// arena gets what the host budget has left after the weights; a model too
-	// big for the host lands on zero and repacks. JITLLM_ARENA, when set, wins.
-	if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
-		if maxmem > m.WeightBytes() {
-			g.SetArena(maxmem - m.WeightBytes())
-		}
+	if err := device(); err != nil {
+		return err
 	}
 	if dev != nil {
 		if grow {
@@ -650,8 +673,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			}
 			st.PrewarmGPU(target)
 			st.SetGPUTarget(target)
-		} else if err := st.SetDeviceLayers(dev, gpuLayers); err != nil {
-			return err
+		} else if !attached {
+			if err := st.SetDeviceLayers(dev, gpuLayers); err != nil {
+				return err
+			}
 		}
 		st.SetSeamTuning(tuneSeam)
 		st.SetDeviceFallback(!noFallback)

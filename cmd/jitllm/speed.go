@@ -11,6 +11,7 @@ import (
 	"runtime/pprof"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
@@ -106,25 +107,45 @@ func speedCmd(procStart time.Time, args []string) error {
 			o.close()
 		}
 	}()
-	first, err := engine.NewInstance(m, 1, io...)
-	if err != nil {
-		return err
-	}
-	err = preloadWait(first.FramesOn(nn.CPU))
-	first.Close()
-	if err != nil {
-		return err
+	// -ttft's first request makes the frames and composes the CPU's parts
+	// itself, beside the card's placement (engine.WithAttach), as a request
+	// to a fresh process does.
+	if !*ttft {
+		first, err := engine.NewInstance(m, 1, io...)
+		if err != nil {
+			return err
+		}
+		err = preloadWait(first.FramesOn(nn.CPU))
+		first.Close()
+		if err != nil {
+			return err
+		}
 	}
 	tOpen := time.Since(t00)
-	opened := devices()
-	if opened.err != nil {
-		return opened.err
+	var d nn.LayerDevice
+	var name string
+	var ctr *backend.Counters
+	// device waits for the devices once: -ttft's first request waits inside
+	// its placement, beside the CPU's composition (engine.WithAttach), and its
+	// "devices" is then 0.
+	device := sync.OnceValue(func() error {
+		o := devices()
+		if o.err != nil {
+			return o.err
+		}
+		d, name = o.dev, o.name
+		ctr = tierCounters(d)
+		ctr.SetCUDATiming(os.Getenv("JITLLM_CUDA_TIMING") == "1")
+		ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
+		return nil
+	})
+	var tDev time.Duration
+	if !*ttft {
+		if err := device(); err != nil {
+			return err
+		}
+		tDev = time.Since(t00) - tOpen
 	}
-	d, name := opened.dev, opened.name
-	tDev := time.Since(t00) - tOpen
-	ctr := tierCounters(d)
-	ctr.SetCUDATiming(os.Getenv("JITLLM_CUDA_TIMING") == "1")
-	ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
 	seed := m.Vocab.Encode("The capital of France is", true)
 	prompt := make([]int32, *p)
 	for i := range prompt {
@@ -132,15 +153,13 @@ func speedCmd(procStart time.Time, args []string) error {
 	}
 	// attach puts a fresh instance of n positions on the device.
 	attach := func(n int) (*engine.Instance, error) {
-		st, err := engine.NewInstance(m, n, io...)
+		open := func() (nn.LayerDevice, error) {
+			err := device()
+			return d, err
+		}
+		st, err := engine.NewInstance(m, n, append(slices.Clip(io), engine.WithAttach(open, -1))...)
 		if err != nil {
 			return nil, err
-		}
-		if d != nil {
-			if err := st.SetDevice(d); err != nil {
-				st.Close()
-				return nil, err
-			}
 		}
 		// The first instance placed ends the load.
 		loaded()
@@ -317,7 +336,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *reps, procStart, t00, tOpen, tDev, ctr)
+		return ttftRun(m, attach, *p, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -536,7 +555,7 @@ func ttftText(m *model.Model, p int) string {
 // kernels compiled -- and each after it is a fresh session on the loaded
 // model: tokenize, take pages, prefill, sample.
 func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps int, procStart, t00 time.Time,
-	tOpen, tDev time.Duration, ctr *backend.Counters) error {
+	tOpen, tDev time.Duration, counters func() *backend.Counters) error {
 	text := ttftText(m, p)
 	var tAttach time.Duration
 	var compiled int64
@@ -552,13 +571,13 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 		composeLine(st)
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
-		c0 := ctr.Compiles()
+		c0 := counters().Compiles()
 		lg, err := st.Prefill(ids)
 		if err != nil {
 			return 0, 0, err
 		}
 		st.Sample(nil, lg)
-		compiled = ctr.Compiles() - c0
+		compiled = counters().Compiles() - c0
 		return time.Since(t0), len(ids), nil
 	}
 	el, _, err := first()
