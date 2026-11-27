@@ -162,7 +162,7 @@ type embedder struct {
 
 // maxEmbedRows is the most of a request's inputs one step carries, each on
 // a session of its own.
-const maxEmbedRows = 64
+const maxEmbedRows = 32
 
 func (x *embedder) close() {
 	x.ms.Close()
