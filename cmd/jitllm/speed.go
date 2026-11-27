@@ -16,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -61,6 +62,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		runtime.MemProfileRate = 1
 	}
 	t00 := time.Now() // cold time to first token counts from here
+	loaded := goheap.Loading()
+	defer func() { loaded() }()
 	if *ttft && *cpuProf != "" {
 		// -ttft profiles the cold path, open to the first token; ttftRun stops it.
 		f, err := os.Create(*cpuProf)
@@ -133,6 +136,9 @@ func speedCmd(procStart time.Time, args []string) error {
 				return nil, err
 			}
 		}
+		// The first instance placed ends the load.
+		loaded()
+		loaded = func() {}
 		return st, nil
 	}
 	one := func(timed bool) (pp, tg time.Duration, err error) {

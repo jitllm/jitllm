@@ -89,6 +89,24 @@ func OffHeap(budgets, mapped uint64) {
 	debug.SetMemoryLimit(int64(lim - sched.GCHeadroom - off))
 }
 
+// loadGOGC is the collector's growth while a model is opened and placed. The
+// start is composition, whose garbage the collector marked at about a quarter
+// of the start's CPU at the default 100; on a V100 box's three pinned cores
+// Llama-3.2-1B's load read 14.8 s at 100, 13.3 at 200, 12.4 at 400 and 12.2 at
+// 800, peak RSS 1.9, 2.3, 3.1 and 3.9 GB.
+const loadGOGC = 400
+
+// Loading raises the collector's growth to loadGOGC for a load, and returns
+// what puts back the growth it found. A memory limit Cap set still bounds the
+// heap. A GOGC or JITLLM_GOGC the caller set is left as it is.
+func Loading() (restore func()) {
+	if os.Getenv("GOGC") != "" || os.Getenv("JITLLM_GOGC") != "" {
+		return func() {}
+	}
+	prev := sched.SetGCPercent(loadGOGC)
+	return func() { sched.SetGCPercent(prev) }
+}
+
 // gogc applies JITLLM_GOGC, the ordinary GOGC.
 func gogc() {
 	if v := os.Getenv("JITLLM_GOGC"); v != "" {

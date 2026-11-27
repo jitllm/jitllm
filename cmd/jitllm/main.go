@@ -399,6 +399,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 		maxmem = gcPlan().Budget()
 	}
 	goheap.Cap()
+	loaded := goheap.Loading()
+	defer func() { loaded() }()
 	mo, opts := loadOpts(topts, maxmem)
 	if place != nil {
 		opts = append(opts, engine.WithPlacement(*place))
@@ -687,6 +689,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 
 	phRead(ph, dev, m, cfr)
 	ph.Mark("load")
+	loaded()
+	loaded = func() {}
 	if replying {
 		if err := repl(m, st, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
 			return withDeviceErr(err, dev)
