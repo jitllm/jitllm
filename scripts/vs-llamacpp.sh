@@ -356,15 +356,18 @@ jitllm_cold() { ${PIN[@]+"${PIN[@]}"} "$JITLLM" speed -devices "$JITLLM_DEV" ${J
 per_s() { python3 -c 'import sys; v=sys.stdin.read().split(); print("%.3f" % (float(sys.argv[1])*1e3/float(v[0]))) if v else None' "$1"; }
 
 if [ "$MODE" = load ] || [ "$MODE" = ttft ]; then
-  [ -x "$LCPP/llama-completion" ] || { echo "no llama-completion in $LCPP" >&2; exit 1; }
+  JITLLM_B_ARM="${JITLLM_VS_B:-}${JITLLM_VS_AA:-}"
+  [ -n "$JITLLM_B_ARM" ] || [ -x "$LCPP/llama-completion" ] || { echo "no llama-completion in $LCPP" >&2; exit 1; }
   PP="$(python3 -c 'import sys; print(" ".join(["the quick brown fox jumps over the lazy dog"]*int(sys.argv[1])))' "$PPREPS")"
   PPTOK="$(jitllm_pp_ntok)"
   [ -n "$PPTOK" ] || { echo "could not determine jitllm's prompt token count" >&2; exit 1; }
   probe="$(jitllm_cold)"
   echo "$probe" | grep -q '^load ' || { echo "jitllm speed -ttft gave no load line:" >&2; echo "$probe" >&2; exit 1; }
   echo "  jitllm probe: $(echo "$probe" | grep '^load ')"
-  lprobe="$(lcpp_comp)"
-  echo "  llama.cpp probe: backend init $(echo "$lprobe" | lcpp_stamp 'llama backend init') ms, model and context loaded $(echo "$lprobe" | lcpp_stamp 'threadpool init') ms, ready $(echo "$lprobe" | lcpp_stamp ' generate: ') ms (from its logger's start)"
+  if [ -z "$JITLLM_B_ARM" ]; then
+    lprobe="$(lcpp_comp)"
+    echo "  llama.cpp probe: backend init $(echo "$lprobe" | lcpp_stamp 'llama backend init') ms, model and context loaded $(echo "$lprobe" | lcpp_stamp 'threadpool init') ms, ready $(echo "$lprobe" | lcpp_stamp ' generate: ') ms (from its logger's start)"
+  fi
   echo "  caches: model file in the page cache (llama.cpp mmaps it; jitllm reads O_DIRECT), jitllm tuning cache as found on this host"
   if [ "$MODE" = load ]; then
     echo "  load: process start to model ready, as loads/s (jitllm speed -ttft 'load' vs llama-completion's 'generate:' log stamp)"
