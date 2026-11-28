@@ -76,6 +76,9 @@ type modelOpts struct {
 	place *Placement
 	// noCPU leaves the CPU out of the devices the engine may choose (WithDevices).
 	noCPU bool
+	// partsBeside has the text instance NewInstance makes compose its CPU
+	// parts beside a WithAttach placement (Instance.partsWait).
+	partsBeside bool
 	// elemPool runs the vision tower's elementwise passes on the pool.
 	elemPool bool
 	// towerGPULayers caps how many tower blocks are offered; negative is all.
@@ -159,6 +162,22 @@ type loadOpts struct {
 	devices []string
 	// cpu is WithCPU's.
 	cpu *cpudev.CPU
+	// attach and attachMax are WithAttach's.
+	attach    func() (nn.LayerDevice, error)
+	attachMax int
+}
+
+// WithAttach has NewInstance place the instance's blocks on the device open
+// returns, at most max of them (every one for a negative max), as
+// SetDeviceLayers(d, max) right after it would; a nil device places nothing.
+// open is called once the instance's CPU work has started and may wait for
+// the device to come up. Where the CPU is not one of the devices listed
+// (WithDevices), the CPU's parts -- the head, the samplers, the input rows,
+// the tables -- compose beside the device's opening and placement rather than
+// before them: neither reads the other. An open or a placement that fails
+// fails NewInstance.
+func WithAttach(open func() (nn.LayerDevice, error), max int) Option {
+	return func(l *loadOpts) { l.attach, l.attachMax = open, max }
 }
 
 // WithPool configures the workers of the CPU device an instance opens itself

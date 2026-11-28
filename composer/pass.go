@@ -104,7 +104,7 @@ func (p Profile) counted(ks []*Kernel, d Device, c *formCache) ([]*Kernel, error
 // eachKernel applies f to every kernel, recording the pass on those f
 // changes.
 func eachKernel(name string, ks []*Kernel, f func(k *Kernel) ([]*Kernel, bool, error)) ([]*Kernel, error) {
-	var out []*Kernel
+	out := make([]*Kernel, 0, len(ks))
 	for _, k := range ks {
 		ns, changed, err := f(k)
 		if err != nil {

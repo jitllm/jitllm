@@ -94,8 +94,24 @@ func (s *Instance) placeLanes() {
 		// A CPU the caller did not list runs only what no device takes:
 		// that is prepared once the devices have made their offers.
 		s.markUnprepped()
+		// Taken once: an instance made from this one's settings places its
+		// parts itself.
+		if s.opt.partsBeside {
+			s.opt.partsBeside = false
+			if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
+				s.partsWait = f.FormPartsAhead(s.partsPlan())
+				return
+			}
+		}
 	default:
+		// The parts' forms compose beside the blocks': neither reads the
+		// other's.
+		wait := func() {}
+		if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
+			wait = f.FormPartsAhead(s.partsPlan())
+		}
 		s.prepFrames()
+		wait()
 	}
 	s.placeParts()
 }

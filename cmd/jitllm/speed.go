@@ -11,11 +11,13 @@ import (
 	"runtime/pprof"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/cmd/goheap"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -61,6 +63,8 @@ func speedCmd(procStart time.Time, args []string) error {
 		runtime.MemProfileRate = 1
 	}
 	t00 := time.Now() // cold time to first token counts from here
+	loaded := goheap.Loading()
+	defer func() { loaded() }()
 	if *ttft && *cpuProf != "" {
 		// -ttft profiles the cold path, open to the first token; ttftRun stops it.
 		f, err := os.Create(*cpuProf)
@@ -73,6 +77,9 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 	}
 	mo, io := loadOpts(nil, 0)
+	// The devices the blocks may run on, as run lists them: a spec without
+	// the CPU composes no block on it that a card takes.
+	io = append(io, engine.WithDevices(perfMapSpec(*dev)))
 	m, err := model.Open(fs.Arg(0), mo...)
 	if err != nil {
 		return err
@@ -92,27 +99,53 @@ func speedCmd(procStart time.Time, args []string) error {
 	// page quota, and a preload is waited for there.
 	cd.HoldModel(m.Id)
 	defer cd.ReleaseModel(m.Id)
-	first, err := engine.NewInstance(m, 1, io...)
-	if err != nil {
-		return err
-	}
-	err = preloadWait(first.FramesOn(nn.CPU))
-	first.Close()
-	if err != nil {
-		return err
+	// The devices open beside the first instance's composition, as run's do;
+	// "devices" is what is left to wait for once it is done.
+	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), 0)
+	defer func() {
+		if o := devices(); o.err == nil {
+			o.close()
+		}
+	}()
+	// -ttft's first request makes the frames and composes the CPU's parts
+	// itself, beside the card's placement (engine.WithAttach), as a request
+	// to a fresh process does.
+	if !*ttft {
+		first, err := engine.NewInstance(m, 1, io...)
+		if err != nil {
+			return err
+		}
+		err = preloadWait(first.FramesOn(nn.CPU))
+		first.Close()
+		if err != nil {
+			return err
+		}
 	}
 	tOpen := time.Since(t00)
-	d, closeDev, name, err := openDevices(*dev, *vram, 0, m.StreamGroups(), 0)
-	if err != nil {
-		return err
+	var d nn.LayerDevice
+	var name string
+	var ctr *backend.Counters
+	// device waits for the devices once: -ttft's first request waits inside
+	// its placement, beside the CPU's composition (engine.WithAttach), and its
+	// "devices" is then 0.
+	device := sync.OnceValue(func() error {
+		o := devices()
+		if o.err != nil {
+			return o.err
+		}
+		d, name = o.dev, o.name
+		ctr = tierCounters(d)
+		ctr.SetCUDATiming(os.Getenv("JITLLM_CUDA_TIMING") == "1")
+		ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
+		return nil
+	})
+	var tDev time.Duration
+	if !*ttft {
+		if err := device(); err != nil {
+			return err
+		}
+		tDev = time.Since(t00) - tOpen
 	}
-	tDev := time.Since(t00) - tOpen
-	if closeDev != nil {
-		defer closeDev()
-	}
-	ctr := tierCounters(d)
-	ctr.SetCUDATiming(os.Getenv("JITLLM_CUDA_TIMING") == "1")
-	ctr.SetCUDAKernelTiming(os.Getenv("JITLLM_CUDA_KERNEL_TIMING") == "1")
 	seed := m.Vocab.Encode("The capital of France is", true)
 	prompt := make([]int32, *p)
 	for i := range prompt {
@@ -120,16 +153,17 @@ func speedCmd(procStart time.Time, args []string) error {
 	}
 	// attach puts a fresh instance of n positions on the device.
 	attach := func(n int) (*engine.Instance, error) {
-		st, err := engine.NewInstance(m, n, io...)
+		open := func() (nn.LayerDevice, error) {
+			err := device()
+			return d, err
+		}
+		st, err := engine.NewInstance(m, n, append(slices.Clip(io), engine.WithAttach(open, -1))...)
 		if err != nil {
 			return nil, err
 		}
-		if d != nil {
-			if err := st.SetDevice(d); err != nil {
-				st.Close()
-				return nil, err
-			}
-		}
+		// The first instance placed ends the load.
+		loaded()
+		loaded = func() {}
 		return st, nil
 	}
 	one := func(timed bool) (pp, tg time.Duration, err error) {
@@ -302,7 +336,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *reps, procStart, t00, tOpen, tDev, ctr)
+		return ttftRun(m, attach, *p, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -521,7 +555,7 @@ func ttftText(m *model.Model, p int) string {
 // kernels compiled -- and each after it is a fresh session on the loaded
 // model: tokenize, take pages, prefill, sample.
 func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps int, procStart, t00 time.Time,
-	tOpen, tDev time.Duration, ctr *backend.Counters) error {
+	tOpen, tDev time.Duration, counters func() *backend.Counters) error {
 	text := ttftText(m, p)
 	var tAttach time.Duration
 	var compiled int64
@@ -534,15 +568,16 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 		}
 		tAttach = time.Since(t0)
 		defer st.Close()
+		composeLine(st)
 		// Ready: the blocks are placed, every kernel compiled and the tuners
 		// done. What follows, to the first token, must do none of either.
-		c0 := ctr.Compiles()
+		c0 := counters().Compiles()
 		lg, err := st.Prefill(ids)
 		if err != nil {
 			return 0, 0, err
 		}
 		st.Sample(nil, lg)
-		compiled = ctr.Compiles() - c0
+		compiled = counters().Compiles() - c0
 		return time.Since(t0), len(ids), nil
 	}
 	el, _, err := first()
@@ -603,4 +638,24 @@ func readyHonest(compiled int64) error {
 		return fmt.Errorf("speed: %d kernel compile(s) ran after the model was ready", compiled)
 	}
 	return nil
+}
+
+// composeLine prints where composition went on the CPU and the first card so
+// far: the forms asked, their time summed over side-by-side calls, and the
+// passes that took most of it.
+func composeLine(st *engine.Instance) {
+	for _, dev := range []string{nn.CPU, "cuda:0"} {
+		a := st.Account(dev)
+		if a.Asks == 0 {
+			continue
+		}
+		names := slices.Collect(maps.Keys(a.Passes))
+		slices.SortFunc(names, func(x, y string) int { return cmp.Compare(a.Passes[y], a.Passes[x]) })
+		var top []string
+		for _, n := range names[:min(6, len(names))] {
+			top = append(top, fmt.Sprintf("%s %.0f", n, float64(a.Passes[n].Microseconds())/1e3))
+		}
+		fmt.Printf("compose %s: %d asks, %.0f ms summed (ms: %s)\n", dev, a.Asks,
+			float64(a.Composing.Microseconds())/1e3, strings.Join(top, ", "))
+	}
 }

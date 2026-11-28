@@ -50,6 +50,27 @@ func (e *Exec) formAhead(p *PartsPlan) {
 	})
 }
 
+// FormPartsAhead starts forming every part p names (formAhead) beside the
+// rest of the placement's composition, the blocks' forms among it, and
+// returns the wait for them (nn.PartsAheadFormer).
+func (e *Exec) FormPartsAhead(p *PartsPlan) func() {
+	if e.dev == nil || !e.comp.Lowers() {
+		return func() {}
+	}
+	placed := e.comp.Place()
+	// The target is probed here, before the forms on both sides read it.
+	e.comp.Device()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.formAhead(p)
+	}()
+	return func() {
+		<-done
+		placed()
+	}
+}
+
 // PlaceParts composes every part of p and makes it the part the instance
 // runs, each counted served or declined in the execution's steps. Nothing
 // before the execution's first placement.

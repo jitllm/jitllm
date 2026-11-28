@@ -485,7 +485,7 @@ func (k *Kernel) compact() {
 		return
 	}
 	at := make([]int, len(k.Nodes))
-	var nodes []Node
+	nodes := make([]Node, 0, reached)
 	for i, nd := range k.Nodes {
 		at[i] = -1
 		if live[i] {

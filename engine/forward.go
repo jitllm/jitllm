@@ -482,6 +482,9 @@ type Instance struct {
 	// (placeLanes), until it moves or the offers leave it (prepLeft).
 	prepLater bool
 	unprepped []bool
+	// partsWait, where placeLanes left the CPU's parts forming beside a
+	// WithAttach placement, waits for them; attachBeside places them.
+	partsWait func()
 	// rowsPos is a stream model's speculation step's positions and slots
 	// (stepRowsStreams).
 	rowsPos []int
@@ -575,6 +578,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		return nil, err
 	}
 	lo.opt.noCPU = !listed
+	lo.opt.partsBeside = lo.attach != nil && !listed
 	g := &engineState{fuse: lo.opt.fuse}
 	if g.fuse == nil {
 		g.fuse = &fuseCount{}
@@ -605,7 +609,14 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pageQuota.Store(pq)
-			return s, nil
+			if lo.attach == nil {
+				return s, nil
+			}
+			if err = s.attachBeside(lo.attach, lo.attachMax); err == nil {
+				return s, nil
+			}
+			s.Close()
+			return nil, err
 		}
 	}
 	q.Drop()
@@ -893,6 +904,22 @@ func (s *Instance) Close() error {
 // separate placement policy.
 func (s *Instance) SetDevice(d nn.LayerDevice) error {
 	return s.SetDeviceLayers(d, -1)
+}
+
+// attachBeside is WithAttach's placement: SetDeviceLayers(d, max) on the
+// device open returns, with the CPU's parts placed once the forming
+// placeLanes started beside both is done.
+func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) error {
+	d, err := open()
+	if err == nil && d != nil {
+		err = s.SetDeviceLayers(d, max)
+	}
+	if s.partsWait != nil {
+		s.partsWait()
+		s.partsWait = nil
+		s.placeParts()
+	}
+	return err
 }
 
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
