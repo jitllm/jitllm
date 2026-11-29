@@ -43,6 +43,8 @@ func imagePathAllowed() map[string]string {
 func imagePathCallees() map[string]string {
 	return map[string]string{
 		"prefillstream.go:after":   "the prompt streamer's timing of a chunk, once a chunk (RULE 8b's measurement)",
+		"embedsteps.go:stepWins":   "the embeddings' choice of a step or one sequence at a time from each arm's measured seconds, once a group of sequences (RULE 8b's measurement)",
+		"embedsteps.go:add":        "an embedding arm's fit of its measured seconds, once a call (RULE 8b's measurement)",
 		"seamtune.go:seamStep":     "the seam tuner's timing of a token, once a token after its step (RULE 8b's measurement)",
 		"tower.go:towerEntry":      "a tower's entry stated as a graph, once at open: its constants are the graph's",
 		"tower.go:towerBlock":      "a tower's block stated as a graph, once a block at open: its constants are the graph's",

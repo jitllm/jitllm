@@ -580,6 +580,11 @@ func stepRouted(runs []Run, rows int) ([][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s0.embStep.outs != nil {
+		if err := s0.embStep.pool(s0, runs); err != nil {
+			return nil, err
+		}
+	}
 	atomic.AddInt64(&s0.eng.routedStepRows, int64(rows))
 	out := s0.stepOut(len(runs))
 	at := 0

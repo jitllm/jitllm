@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
@@ -12,13 +13,13 @@ import (
 //
 // It is the engine's Embedder and nothing else: the Connect InferenceService
 // and /v1/embeddings both call Engine.Embed, which tokenizes as `jitllm embed`
-// does and hands each sequence to engine.Embedder.Embed, so a vector served here
-// is the vector the CLI prints for the same model and text.
+// does and hands the sequences to engine.Embedder.EmbedSteps, so a vector
+// served here is the vector the CLI prints for the same model and text.
 //
-// An embedder runs on the host -- an encoder has no device tier, and a decoder
-// embedding model's attention may be bidirectional, which the device does not
-// implement -- so a request queues on the host gate like any host session, and
-// all of its inputs run in that one turn through one embedder.
+// A request queues on the model's gates like any session, and all of its
+// inputs run in that one turn through one embedder: as rows of steps across
+// the embedder's sessions where the model embeds as rows, one after another
+// where it does not.
 
 // EmbedOptions is Embed's input: the Connect RPC and the OpenAI shim both build
 // one.
@@ -106,12 +107,7 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	depth := gs.acquire(e.nextID("emb"))
 	defer gs.release()
 
-	emb, err := lm.takeEmbedder()
-	if err != nil {
-		return nil, err
-	}
-	defer lm.giveEmbedder(emb)
-	if limit := emb.e.MaxTokens(); limit > 0 {
+	if limit := e.instanceMaxSeq(lm); limit > 0 {
 		for i, ids := range seqs {
 			if len(ids) > limit {
 				return nil, fmt.Errorf("%w: input %d is %d tokens and model %q embeds at most %d; "+
@@ -130,20 +126,17 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 		QueueDepth: depth,
 	}
 	t0 := time.Now()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	norm := engine.NormUnit
+	if o.Normalize != nil {
+		norm = *o.Normalize
+	}
+	if err := lm.embedQueued(ctx, seqs, norm, res.Vectors); err != nil {
+		return nil, err
+	}
 	for i, ids := range seqs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		norm := engine.NormUnit
-		if o.Normalize != nil {
-			norm = *o.Normalize
-		}
-		v, err := emb.embed(ctx, ids, norm)
-		if err != nil {
-			return nil, err
-		}
-		// The embedder's slice is overwritten by its next call.
-		res.Vectors[i] = append([]float32(nil), v...)
 		res.Tokens[i] = len(ids)
 	}
 	res.Took = time.Since(t0)
@@ -151,31 +144,153 @@ func (e *Engine) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error
 	return res, nil
 }
 
-// embedder is an Embedder and the session it embeds through: a history on
-// the model's instance, which each input leases (Session.Run), so an
-// embedder composes nothing.
-type embedder struct {
-	ms *engine.Session
-	e  *engine.Embedder
+// embedJob is one request's inputs waiting in the model's embedding queue:
+// done is closed once out holds its vectors or err says why not.
+type embedJob struct {
+	seqs [][]int32
+	norm int
+	out  [][]float32
+	err  error
+	done chan struct{}
 }
 
-func (x *embedder) close() { x.ms.Close() }
+// embedQueue is a model's embedding requests waiting to share steps: the
+// requests that arrive while one round runs go together in the next, so
+// concurrent requests' inputs are rows of the same steps.
+type embedQueue struct {
+	mu      sync.Mutex
+	jobs    []*embedJob
+	leading bool
+}
 
-// embed is ids' vector, normalised as the embd_normalize norm asks,
-// embedded on a lease of x's session: x's own slice, which its next call
-// overwrites.
-func (x *embedder) embed(ctx context.Context, ids []int32, norm int) ([]float32, error) {
-	var v []float32
-	var embedded error
-	err := x.ms.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
-		x.e.Use(in)
-		v, embedded = x.e.EmbedNorm(ids, norm)
-		return embedded
-	})
-	if embedded != nil {
-		return nil, embedded
+// embedQueued embeds seqs into out as rows of the steps of the model's next
+// round, beside every other request waiting then; the request that finds no
+// round running leads it.
+func (lm *LoadedModel) embedQueued(ctx context.Context, seqs [][]int32, norm int, out [][]float32) error {
+	j := &embedJob{seqs: seqs, norm: norm, out: out, done: make(chan struct{})}
+	q := &lm.embQ
+	q.mu.Lock()
+	q.jobs = append(q.jobs, j)
+	lead := !q.leading
+	q.leading = true
+	q.mu.Unlock()
+	if lead {
+		lm.embedRound()
 	}
-	return v, err
+	select {
+	case <-j.done:
+		return j.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// embedRound runs every waiting job on one embedder, the jobs of one norm
+// as one call, and leaves the jobs that arrived meanwhile to a round of
+// their own, led on another goroutine. A combined call that fails runs its
+// jobs one by one, so each request gets its own error.
+func (lm *LoadedModel) embedRound() {
+	q := &lm.embQ
+	q.mu.Lock()
+	jobs := q.jobs
+	q.jobs = nil
+	q.mu.Unlock()
+	finish := func(js []*embedJob, err error) {
+		for _, j := range js {
+			j.err = err
+			close(j.done)
+		}
+	}
+	emb, err := lm.takeEmbedder()
+	if err != nil {
+		finish(jobs, err)
+	} else {
+		for len(jobs) > 0 {
+			norm := jobs[0].norm
+			var same, rest []*embedJob
+			var seqs [][]int32
+			var outs [][]float32
+			for _, j := range jobs {
+				if j.norm != norm {
+					rest = append(rest, j)
+					continue
+				}
+				same = append(same, j)
+				seqs = append(seqs, j.seqs...)
+				outs = append(outs, j.out...)
+			}
+			err := emb.embedAll(context.Background(), lm, seqs, norm, outs)
+			if err != nil && len(same) > 1 {
+				for _, j := range same {
+					finish([]*embedJob{j}, emb.embedAll(context.Background(), lm, j.seqs, norm, j.out))
+				}
+			} else {
+				at := 0
+				for _, j := range same {
+					copy(j.out, outs[at:at+len(j.out)])
+					at += len(j.out)
+				}
+				finish(same, err)
+			}
+			jobs = rest
+		}
+		lm.giveEmbedder(emb)
+	}
+	q.mu.Lock()
+	more := len(q.jobs) > 0
+	q.leading = more
+	q.mu.Unlock()
+	if more {
+		go lm.embedRound()
+	}
+}
+
+// embedder is an Embedder and the sessions it embeds through: histories on
+// the model's instance, which each input leases, so an embedder composes
+// nothing. ms is its first; rows are the others a request's inputs take as
+// rows of one step (Embedder.EmbedSteps), opened as a request first needs
+// them.
+type embedder struct {
+	ms   *engine.Session
+	rows []*engine.Session
+	sess []*engine.Session
+	e    *engine.Embedder
+	// max is the positions each session holds: an input's most tokens.
+	max int
+}
+
+// maxEmbedRows is the most of a request's inputs one step carries, each on
+// a session of its own.
+const maxEmbedRows = 32
+
+func (x *embedder) close() {
+	x.ms.Close()
+	for _, s := range x.rows {
+		s.Close()
+	}
+}
+
+// embedAll embeds seqs into out, normalised as the embd_normalize norm asks:
+// up to maxEmbedRows inputs a step, each on its own session's lease.
+func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32, norm int, out [][]float32) error {
+	n := min(len(seqs), maxEmbedRows)
+	for len(x.rows) < n-1 {
+		lm.attachMu.RLock()
+		s, err := lm.pool.NewSession(x.max)
+		lm.attachMu.RUnlock()
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		x.rows = append(x.rows, s)
+	}
+	x.sess = append(append(x.sess[:0], x.ms), x.rows[:n-1]...)
+	defer clear(x.sess)
+	for _, s := range x.sess {
+		if err := s.Acquire(ctx, engine.PhasePrefill); err != nil {
+			return err
+		}
+	}
+	return x.e.EmbedSteps(x.sess, seqs, norm, out)
 }
 
 // embedders is a model's idle embedders. An embedder is one sequence at a
@@ -209,14 +324,18 @@ func (lm *LoadedModel) takeEmbedder() (*embedder, error) {
 		lm.giveEmbedder(nil)
 		return nil, err
 	}
+	max := e.MaxTokens()
+	if lm.embMax > 0 {
+		max = min(max, lm.embMax)
+	}
 	lm.attachMu.RLock()
-	ms, err := lm.pool.NewSession(e.MaxTokens())
+	ms, err := lm.pool.NewSession(max)
 	lm.attachMu.RUnlock()
 	if err != nil {
 		lm.giveEmbedder(nil)
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	return &embedder{ms: ms, e: e}, nil
+	return &embedder{ms: ms, e: e, max: max}, nil
 }
 
 // giveEmbedder returns an embedder to the free list, or closes it when the
