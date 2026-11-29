@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
@@ -23,6 +24,8 @@ type cardFrames struct {
 	// keeps beyond its staging: the banks of the blocks this card streams,
 	// within cap (sizeFrames).
 	stage, capped, held map[*jlm.File]uint64
+	// whole says held is every streamed bank, uncapped (warmStreams).
+	whole map[*jlm.File]bool
 }
 
 // stagePages is how many of a file's largest pages a card's frames keep
@@ -60,6 +63,7 @@ func (g *devTier) framesOf(f *jlm.File) (*jlm.Frames, error) {
 	fr.SetBudget(stagePages * big)
 	if g.frames.stage == nil {
 		g.frames.stage, g.frames.capped, g.frames.held = map[*jlm.File]uint64{}, map[*jlm.File]uint64{}, map[*jlm.File]uint64{}
+		g.frames.whole = map[*jlm.File]bool{}
 	}
 	g.frames.stage[f] = stagePages * big
 	fr.OnRecycle(func(p unsafe.Pointer, n uintptr) {
@@ -162,21 +166,8 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
 	}
-	var need uint64
 	g.mu.Lock()
-	for _, l := range g.layers {
-		st := l.stream
-		if st == nil {
-			continue
-		}
-		var each int
-		for m := range st.sh {
-			for p := range st.sh[m] {
-				each += st.sh[m][p]
-			}
-		}
-		need += uint64(each) * uint64(st.nExpert)
-	}
+	need, _ := g.streamedBanks()
 	g.mu.Unlock()
 	g.framesMu.Lock()
 	fr := g.frames.by[f]
@@ -189,9 +180,98 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		held = c
 	}
 	g.frames.held[f] = held
+	g.frames.whole[f] = held == need
 	b := g.frames.stage[f] + held
 	g.framesMu.Unlock()
 	fr.SetBudget(b)
+}
+
+// warmStreams reads every expert of every block this card streams into its
+// frames, where they hold every streamed bank (sizeFrames): a block's
+// experts are read on first selection otherwise, from the disk inside a
+// token -- a prompt's first tokens and every expert decode meets first. It
+// reads behind the caller, so placement does not wait for the banks: a
+// demanded read of a page it is reading joins it (jlm.Frames.EnsurePage).
+// The read is the fill's own (streamBank.pre), warmChunk experts at a time,
+// and a page already there costs a check. A warm under way stops first.
+func (g *devTier) warmStreams() {
+	g.stopWarm()
+	var ws []warmBank
+	g.mu.Lock()
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil {
+			continue
+		}
+		if st := l.stream; st.pre != nil && st.fr != nil && st.nExpert > 0 {
+			ws = append(ws, warmBank{st.pre, st.fr, st.nExpert})
+		}
+	}
+	g.mu.Unlock()
+	g.framesMu.Lock()
+	n := 0
+	for _, w := range ws {
+		if g.frames.whole[w.fr.File()] {
+			ws[n] = w
+			n++
+		}
+	}
+	g.framesMu.Unlock()
+	if n == 0 {
+		return
+	}
+	g.warmStop.Store(false)
+	g.warmWG.Add(1)
+	go g.warm(ws[:n])
+}
+
+// warmBank is one streamed bank warmStreams reads in.
+type warmBank struct {
+	pre func([]uint32, *jlm.Frames) error
+	fr  *jlm.Frames
+	n   int
+}
+
+// warmChunk is how many of a bank's experts one warming read asks for: a
+// stop, and a fill's read, wait for one chunk at most.
+const warmChunk = 4
+
+// warm is warmStreams' reader. It takes none of the card's locks, so a
+// release holding them can wait for it (stopWarm), and it starts no read
+// while a fill is reading (devShared.demanding): a guess never queues in
+// front of a demanded read for the disk. A failed read is left to the fill
+// that demands the page.
+func (g *devTier) warm(ws []warmBank) {
+	defer g.warmWG.Done()
+	var ids [warmChunk]uint32
+	for _, w := range ws {
+		for lo := 0; lo < w.n; lo += warmChunk {
+			for g.demanding.Load() > 0 && !g.warmStop.Load() {
+				time.Sleep(warmYield)
+			}
+			if g.warmStop.Load() {
+				return
+			}
+			hi := min(lo+warmChunk, w.n)
+			for e := lo; e < hi; e++ {
+				ids[e-lo] = uint32(e)
+			}
+			if w.pre(ids[:hi-lo], w.fr) != nil {
+				return
+			}
+			g.warmed.Add(int64(hi - lo))
+		}
+	}
+}
+
+// warmYield is how long the warm read waits before looking again for a
+// fill's read to end.
+const warmYield = 200 * time.Microsecond
+
+// stopWarm ends a warm under way and waits for its read in flight, so the
+// banks and frames it reads into can go.
+func (g *devTier) stopWarm() {
+	g.warmStop.Store(true)
+	g.warmWG.Wait()
 }
 
 // framesHeld is what this card's frames keep of the host's memory beyond
@@ -211,6 +291,7 @@ func (g *devTier) framesHeld() uint64 {
 // they paged is gone from the card. Not under g.mu: closing tells the card
 // of every frame it gives back (forget).
 func (g *devTier) closeFrames() {
+	g.stopWarm()
 	g.framesMu.Lock()
 	by := g.frames.by
 	g.frames = cardFrames{}
@@ -270,6 +351,13 @@ func (s *pinnedSet) drop(b []byte) {
 	if i, ok := slices.BinarySearchFunc(s.buf, lo, func(r [2]uintptr, p uintptr) int { return cmp.Compare(r[0], p) }); ok {
 		s.buf = slices.Delete(s.buf, i, i+1)
 	}
+}
+
+// some reports whether any buffer is held: the card's frames are page-locked.
+func (s *pinnedSet) some() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.buf) > 0
 }
 
 // holds reports whether p lies wholly inside one of the buffers.

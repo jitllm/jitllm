@@ -32,8 +32,9 @@ func cpuHeadRefused(why nn.Decline) error {
 	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", nn.DeclineName(int(why)))
 }
 
-// cpuRowsCap is the rows the CPU's form of several rows is composed for
-// (cpudev.RowsCap).
+// cpuRowsCap is the rows the CPU's parts of several rows (the head, the
+// inputs, the conversions) are composed for (cpudev.RowsCap); a block's form
+// of several rows is cpudev.BlockRows wide.
 const cpuRowsCap = cpudev.RowsCap
 
 // CPUForm is how the composer forms this host's CPU device
@@ -94,8 +95,24 @@ func (s *Instance) placeLanes() {
 		// A CPU the caller did not list runs only what no device takes:
 		// that is prepared once the devices have made their offers.
 		s.markUnprepped()
+		// Taken once: an instance made from this one's settings places its
+		// parts itself.
+		if s.opt.partsBeside {
+			s.opt.partsBeside = false
+			if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
+				s.partsWait = f.FormPartsAhead(s.partsPlan())
+				return
+			}
+		}
 	default:
+		// The parts' forms compose beside the blocks': neither reads the
+		// other's.
+		wait := func() {}
+		if f, ok := s.places[routeLanes].(nn.PartsAheadFormer); ok {
+			wait = f.FormPartsAhead(s.partsPlan())
+		}
 		s.prepFrames()
+		wait()
 	}
 	s.placeParts()
 }

@@ -75,6 +75,10 @@ type Operand struct {
 	// weight's Instance is the first stored row it binds (graph.Binding.From).
 	Table    Table
 	Instance int
+	// Past is a history table of a history past its block's rows' (its
+	// index past 0), the block's own or another's it reads: one whose
+	// values are its own every device keeps at f32 (Halves).
+	Past bool
 	// Rows is a weight held as a row table (Request.Tables).
 	Rows bool
 }
@@ -226,6 +230,9 @@ type Facts struct {
 	// extent (a bank's experts, a grouping's blocks): every element is
 	// computed at any count of the call's rows.
 	Whole bool
+	// From are the values whose rows the leading axis is, for a primitive
+	// whose operands are scratch made from them (a value's int8 stages).
+	From []graph.ValueID
 }
 
 // Pick is a selection of Rows of a matrix's Of rows, along an element axis.

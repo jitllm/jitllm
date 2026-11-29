@@ -532,6 +532,8 @@ func (a *Buf) VPSUBD(dst, src1, src2 Reg) { a.vop(0xFA, p66, m0F, 0, dst, src1, 
 
 func (a *Buf) VPSHUFB(dst, src1, src2 Reg) { a.vop(0x00, p66, m0F38, 0, dst, src1, src2) }
 
+func (a *Buf) VPSHUFBMem(dst, src1 Reg, m Mem) { a.vopMem(0x00, p66, m0F38, 0, dst, src1, m) }
+
 func (a *Buf) VCVTPH2PSReg(dst, src Reg) { a.vop(0x13, p66, m0F38, 0, dst, Y0, src) }
 
 // VPACKUSDW packs src1's and src2's dwords into words with unsigned

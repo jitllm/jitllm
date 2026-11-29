@@ -543,26 +543,49 @@ func (g *GPU) BuildLanes(n int) {
 	}
 }
 
-// HoldLane0 holds every device's lane0 until release, so the calls made
-// meanwhile run on the clones BuildLanes made: a session's first step in a
-// lane records its launches there, at a step of the caller's choosing.
-func (g *GPU) HoldLane0() (release func()) {
+// HoldAllBut holds every lane of every device but lane i (0 is lane0, i > 0
+// the i-th clone) until release, so a call made meanwhile runs in lane i: a
+// session's first step in a lane records its launches there, at a step of
+// the caller's choosing. A device with no lane i holds none of its lanes;
+// ok is false when no device has one, and nothing is held then.
+func (g *GPU) HoldAllBut(i int) (release func(), ok bool) {
+	var held []*lane
 	for _, d := range g.devs {
 		d.mu.Lock()
-		for d.lane0.held {
-			d.idle.Wait()
+		d.tidyLanes()
+		if i > len(d.lanes) {
+			d.mu.Unlock()
+			continue
 		}
-		d.lane0.held = true
+		ok = true
+		for j, l := range append([]*lane{d.lane0}, d.lanes...) {
+			if j == i {
+				continue
+			}
+			for l.held {
+				d.idle.Wait()
+			}
+			l.held = true
+			held = append(held, l)
+		}
 		d.mu.Unlock()
 	}
-	return func() {
+	release = func() {
 		for _, d := range g.devs {
 			d.mu.Lock()
-			d.lane0.held = false
+			for _, l := range held {
+				if l == d.lane0 || slices.Contains(d.lanes, l) {
+					l.held = false
+				}
+			}
 			d.idle.Broadcast()
 			d.mu.Unlock()
 		}
 	}
+	if !ok {
+		release()
+	}
+	return release, ok
 }
 
 // freeLane holds a lane for ds if one is free or can be built, nil if not.
@@ -760,8 +783,9 @@ func (g *devTier) cloneLane() (*lane, bool) {
 		}
 		v.promptW, v.stepW = s.promptW, s.stepW
 		// The decode scratch's forms over passes, as the placement holds
-		// lane0's (prewarmComposedBlock): a history the clone's step first
-		// reads in passes allocates nothing. One the budget leaves no room
+		// lane0's (prewarmComposedBlock), at each history type the block is
+		// held as: a history the clone's step first reads in passes
+		// allocates nothing. One the budget leaves no room
 		// for here is left to its step: lane0 holds one for every block it
 		// keeps (passesRoomless).
 		if len(s.bs.prompt) > 0 {
@@ -769,7 +793,7 @@ func (g *devTier) cloneLane() (*lane, bool) {
 			g.prewarming = true
 			for li, l := range v.layers {
 				if l != nil && l.ok && !l.nonCausal && l.geo == k && l.graph != nil && (!l.linear || l.withAttn) {
-					v.streamServed(l, li, v.bs)
+					v.viewTypes(li, func() { v.streamServed(l, li, v.bs) })
 				}
 			}
 			g.prewarming = was

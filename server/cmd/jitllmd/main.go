@@ -195,6 +195,9 @@ func serve(args []string) {
 	jointSteps := fs.String("joint-steps", "auto",
 		"how a batch's decode step runs: auto (time joint against one session after another, "+
 			"per row count, and run the faster), always (one joint step) or never (each session alone)")
+	promptSteps := fs.String("prompt-steps", "auto",
+		"how a batch's prompt chunks run beside its decoding rows: auto (time each way in situ and run "+
+			"the cheaper), always (as rows of the joint step) or never (each its session's own prefill)")
 	decodeGroups := fs.Int("decode-groups", 0,
 		"how many groups a batch splits its decoding rows into on a model over several cards, each "+
 			"group stepping on its own so every card works at once: 0 or 1 one group, -1 one per card "+
@@ -303,6 +306,12 @@ func serve(args []string) {
 	if !ok {
 		fatal("-joint-steps %q: want auto, always or never", *jointSteps)
 	}
+	prompts, ok := map[string]server.JointSteps{
+		"auto": server.JointMeasured, "always": server.JointAlways, "never": server.JointNever,
+	}[*promptSteps]
+	if !ok {
+		fatal("-prompt-steps %q: want auto, always or never", *promptSteps)
+	}
 	var kvWidth *bool
 	if wasSet(fs, "kv-f16") {
 		kvWidth = kvF16
@@ -338,6 +347,7 @@ func serve(args []string) {
 		StepCost:         *stepCost,
 		Fairness:         fairness,
 		JointSteps:       joint,
+		PromptSteps:      prompts,
 		DecodeGroups:     *decodeGroups,
 		DefaultMaxSeq:    *maxSeq,
 		Version:          *version,

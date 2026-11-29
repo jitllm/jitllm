@@ -16,9 +16,14 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// RowsCap is the rows the CPU's form of several rows is composed for: a
+// RowsCap is the rows the CPU's parts of several rows are composed for: a
 // step of more runs in calls of this many, one after another.
 const RowsCap = 64
+
+// BlockRows is the rows a block's form of several rows is composed for, and
+// a prompt chunk's: a weight's tile is read for every row of a call before
+// the next tile, so a wider call reads the weight fewer times.
+const BlockRows = nn.MaxHostPrefillChunk
 
 // Exec is one instance's execution on the CPU device: the launches over its
 // workers, its composer, the forms of each of its blocks, the runner that
@@ -189,9 +194,9 @@ func rowsOf(p nn.BlockSpec) int {
 		// the run's rows (a centred convolution), which a call of fewer rows
 		// than the run cuts: its rows run in one call, as many as a run
 		// holds.
-		return max(RowsCap, p.Run)
+		return max(BlockRows, p.Run)
 	}
-	return RowsCap
+	return BlockRows
 }
 
 // form is p's form for a step of rows.
@@ -427,7 +432,7 @@ func (e *Exec) dropQuota() {
 // ChunkRows is how many prompt rows the CPU takes in one chunk
 // (nn.ChunkLimiter): the pinned width, else the rows its forms are formed
 // for, never past the widest chunk.
-func (e *Exec) ChunkRows() int { return min(cmp.Or(e.chunk, RowsCap), nn.MaxHostPrefillChunk) }
+func (e *Exec) ChunkRows() int { return min(cmp.Or(e.chunk, BlockRows), nn.MaxHostPrefillChunk) }
 
 // DefaultKV is the width the CPU holds a history at where the caller forces
 // none: binary16, half the bytes, wherever it narrows in hardware, f32 where

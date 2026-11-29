@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -539,7 +540,7 @@ func (g *devTier) headReserved() bool {
 // [lo, hi) in the reserved width (composedBlock).
 func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
 	gen := g.placeGen.Load()
-	if c := g.rangeAt; c.set && c.gen == gen && c.lo == lo && c.hi == hi && c.part == part {
+	if c := g.rangeAt; c.set && c.gen == gen && c.lo == lo && c.hi == hi && c.part == part && c.as == g.formAs {
 		return true
 	}
 	bb := g.reservedFor(part)
@@ -554,7 +555,7 @@ func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
 		served = true
 	}
 	if served {
-		g.rangeAt = composedAt{set: true, gen: gen, lo: lo, hi: hi, part: part}
+		g.rangeAt = composedAt{set: true, gen: gen, lo: lo, hi: hi, part: part, as: g.formAs}
 	}
 	return served
 }
@@ -685,9 +686,44 @@ func (g *devTier) narrowSets(w int) {
 // leaves LastErr as it was. Callers hold g.mu.
 func (g *devTier) rowsHeld() bool {
 	m := g.markErr()
-	ok := g.rowsReserved()
+	ok := g.rowsReserved() || g.rowsReservedAtStep()
 	g.restoreErr(m)
 	return ok
+}
+
+// rowsReservedAtStep reports whether every causal block placed on the
+// device has its ragged rows in the reserved width once a step stages what
+// is its own to stage (errStepCond): the paged history, which no placement
+// builds. Its per-row logits are the reserved width's then, and asked for
+// at placement: at the step a card its blocks filled has no room for them.
+// Callers hold g.mu.
+func (g *devTier) rowsReservedAtStep() bool {
+	if g.reservedFor(nn.ComposedBlock) == nil {
+		return false
+	}
+	n := 0
+	for li, l := range g.layers {
+		if l == nil || !l.ok || l.nonCausal {
+			continue
+		}
+		if !g.servedAtStep(l, li) {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
+// servedAtStep is rowsReservedAtStep's question of one block, in its own
+// set's reserved width.
+func (g *devTier) servedAtStep(l *layer, li int) bool {
+	defer g.useGeom(g.enterGeomOf(li))
+	bb := g.reservedFor(nn.ComposedBlock)
+	if bb == nil {
+		return false
+	}
+	err := g.blockServes(l, li, &bb.p, bb, true)
+	return err == nil && g.composedBlock(li, bb) || errors.Is(err, errStepCond)
 }
 
 // rowsReserved reports whether every block placed on the device that a
@@ -720,7 +756,9 @@ func (g *devTier) reservedBlocks() (int, bool) {
 		if l == nil || !l.ok || l.nonCausal {
 			continue
 		}
-		if !g.composedInSet(li) {
+		ok := true
+		g.viewTypes(li, func() { ok = ok && g.composedInSet(li) })
+		if !ok {
 			return n, false
 		}
 		n++
@@ -737,6 +775,8 @@ type composedAt struct {
 	gen       uint64
 	lo, hi, n int
 	part      nn.Parts
+	// as is the history type the answer was asked at (devTier.formAs).
+	as int
 }
 
 // composedInSet is composedBlock asked in block li's own set, at that set's

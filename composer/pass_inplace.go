@@ -15,7 +15,23 @@ func (InPlace) Name() string { return "inplace" }
 
 func (p InPlace) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	out := append([]*Kernel(nil), ks...)
+	// stored is writtenBy(out[:i]) for every o at once, each operand's copy
+	// cleared: a kernel is renamed only from the one at hand on, so what the
+	// kernels before it store stays as it was added.
+	stored := map[Operand]bool{}
+	writtenBefore := func(o Operand) bool {
+		o.Copy = 0
+		return stored[o]
+	}
 	for i := range out {
+		if i > 0 {
+			for _, s := range out[i-1].Stores {
+				if w := out[i-1].Bufs[s.Buf].Operand; !s.Barrier {
+					w.Copy = 0
+					stored[w] = true
+				}
+			}
+		}
 		for si := range out[i].Stores {
 			k := out[i]
 			st := k.Stores[si]
@@ -25,7 +41,7 @@ func (p InPlace) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			ob := k.Bufs[st.Buf]
 			// An earlier kernel writing the output keeps its storage: the
 			// value's elements it stores would be apart from these.
-			if ob.Operand.Kind == OperandTable || k.Apart && ob.Operand.Out || k.readsAt(ob.Operand, st) || writtenBy(out[:i], ob.Operand) {
+			if ob.Operand.Kind == OperandTable || k.Apart && ob.Operand.Out || k.readsAt(ob.Operand, st) || writtenBefore(ob.Operand) {
 				continue
 			}
 			in := -1
@@ -37,7 +53,7 @@ func (p InPlace) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				if b.Elem != ob.Elem || !sameShape(b.Shape, ob.Shape) || b.Operand.Kind == OperandTable || b.Operand.Kind == OperandWeight || b.Operand == ob.Operand {
 					continue
 				}
-				if k.Apart && b.Operand.Kind == OperandValue && !writtenBy(out[:i], b.Operand) && !k.writes(b.Operand) {
+				if k.Apart && b.Operand.Kind == OperandValue && !writtenBefore(b.Operand) && !k.writes(b.Operand) {
 					continue
 				}
 				// Over several residual streams an output takes only its own

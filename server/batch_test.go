@@ -319,13 +319,24 @@ func concurrentGreedy(t *testing.T, name string, n int) {
 // admission -- counted by the loop as steps a chunk rode in beside decoding
 // rows -- and every row still comes out as it does alone. Against a feed that
 // takes the whole prompt in one step, PromptSteps counts one step where the
-// prompt has many chunks.
+// prompt has many chunks. Each prompt arm runs pinned, the chunks as rows of
+// the joint step and apart beside it: a measured arm switching mid-prompt
+// would make the count the measurement's.
 func TestBatchARequestJoinsWhileOthersDecode(t *testing.T) {
+	for _, arm := range []struct {
+		name string
+		mode JointSteps
+	}{{"joint", JointAlways}, {"apart", JointNever}} {
+		t.Run(arm.name, func(t *testing.T) { requestJoinsWhileOthersDecode(t, arm.mode) })
+	}
+}
+
+func requestJoinsWhileOthersDecode(t *testing.T, prompts JointSteps) {
 	eachBatchModel(t, func(t *testing.T, name string) {
 		const chunk = 4
 		// No prompt store: the "alone" pass would store the long prompt and
 		// the joined one restore it, leaving no chunks to count.
-		e, lm, c := batchEngine(t, name, Config{PromptChunk: chunk, NoMemCache: true}, 4, nil)
+		e, lm, c := batchEngine(t, name, Config{PromptChunk: chunk, PromptSteps: prompts, NoMemCache: true}, 4, nil)
 		const gen = 32
 		long := strings.Repeat("The sun was warm and the birds sang in the tall green trees. ", 3)
 		reqs := []*v1.GenerateRequest{

@@ -482,6 +482,9 @@ type Instance struct {
 	// (placeLanes), until it moves or the offers leave it (prepLeft).
 	prepLater bool
 	unprepped []bool
+	// partsWait, where placeLanes left the CPU's parts forming beside a
+	// WithAttach placement, waits for them; attachBeside places them.
+	partsWait func()
 	// rowsPos is a stream model's speculation step's positions and slots
 	// (stepRowsStreams).
 	rowsPos []int
@@ -494,6 +497,14 @@ type Instance struct {
 	// model: prefill then pools the final residual instead of projecting it
 	// onto the vocabulary. nil for every generation session.
 	emb *embedMode
+	// embStep is set for the length of one routed step of
+	// Embedder.EmbedSteps: the step pools each run's rows (embedRows.pool).
+	// embRuns is that step's runs, reused.
+	embStep embedRows
+	embRuns []Run
+	// embCost is what its embeddings measured alone and as steps
+	// (EmbedSteps), which decides between them.
+	embCost embedCost
 
 	// bidir is set for the length of one PrefillMixed whose spans carry a
 	// bidirectional run (a Gemma 3 image): the positions whose rows see each
@@ -575,6 +586,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		return nil, err
 	}
 	lo.opt.noCPU = !listed
+	lo.opt.partsBeside = lo.attach != nil && !listed
 	g := &engineState{fuse: lo.opt.fuse}
 	if g.fuse == nil {
 		g.fuse = &fuseCount{}
@@ -605,7 +617,14 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pageQuota.Store(pq)
-			return s, nil
+			if lo.attach == nil {
+				return s, nil
+			}
+			if err = s.attachBeside(lo.attach, lo.attachMax); err == nil {
+				return s, nil
+			}
+			s.Close()
+			return nil, err
 		}
 	}
 	q.Drop()
@@ -893,6 +912,22 @@ func (s *Instance) Close() error {
 // separate placement policy.
 func (s *Instance) SetDevice(d nn.LayerDevice) error {
 	return s.SetDeviceLayers(d, -1)
+}
+
+// attachBeside is WithAttach's placement: SetDeviceLayers(d, max) on the
+// device open returns, with the CPU's parts placed once the forming
+// placeLanes started beside both is done.
+func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) error {
+	d, err := open()
+	if err == nil && d != nil {
+		err = s.SetDeviceLayers(d, max)
+	}
+	if s.partsWait != nil {
+		s.partsWait()
+		s.partsWait = nil
+		s.placeParts()
+	}
+	return err
 }
 
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
@@ -1962,6 +1997,45 @@ func (s *Instance) offerRange(lo, hi int) {
 		}
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
+	}
+	s.fundCaches(lo, hi)
+}
+
+// fundCaches streams the highest resident mixture block below the streamed
+// ones, one at a time, while two or more streamed blocks are left on the
+// device's shared bank -- which every streamed block overwrites, so they
+// keep nothing of a selection from one token to the next -- and the device
+// lacks the room to give each a cache of its own (nn.CacheFunder): the
+// blocks streamed give their banks' room to those caches once placement
+// ends (gpu sizeAutoCaches). A block streamed sends its misses each token
+// and each block cached stops sending its hits; on Qwen3-30B-A3B a
+// twelve-sheet cache held 46% of a selection, so one block's misses buy
+// two blocks' hits back.
+func (s *Instance) fundCaches(lo, hi int) {
+	cf, ok := s.ldCand.(nn.CacheFunder)
+	if !ok || !s.placing || s.pos > 0 {
+		return
+	}
+	for range hi - lo {
+		if u, short := cf.CacheShort(); u < 2 || short == 0 {
+			return
+		}
+		low := -1
+		for li := lo; li < hi; li++ {
+			if s.devAt(li) && s.streamedAt(li) {
+				low = li
+				break
+			}
+		}
+		if low < 0 {
+			return
+		}
+		lj := s.residentMixtureBelow(low)
+		// The head is placed after the caches are sized and buys its room by
+		// streaming a resident block (streamForHead): the last is left for it.
+		if lj < 0 || s.head == nil && s.opt.headPlace && s.residentMixtureBelow(lj) < 0 || !s.streamResident(lj) {
+			return
+		}
 	}
 }
 

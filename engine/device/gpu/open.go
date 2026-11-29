@@ -42,15 +42,16 @@ type openOpts struct {
 	slots   []Slot
 
 	// The knobs that were environment variables; see knobs.go.
-	kb         knobs
-	vk         vulkan.Config
-	cudaPosted bool
-	cudaRegs   int
-	breakGrid  bool
-	breakDep   bool
-	metal      metal.Opts
-	hip        backend.HIPConfig
-	cfg        []func(*Config)
+	kb          knobs
+	vk          vulkan.Config
+	cudaPosted  bool
+	cudaRegs    int
+	cudaAnyNode bool
+	breakGrid   bool
+	breakDep    bool
+	metal       metal.Opts
+	hip         backend.HIPConfig
+	cfg         []func(*Config)
 	// counters is what the devices count into (WithCounters).
 	counters *backend.Counters
 	// admit is asked before every device the tier reaches (WithAdmit).

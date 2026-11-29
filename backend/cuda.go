@@ -90,7 +90,10 @@ type cudaDev struct {
 	// kernel cost (ResourceReporter).
 	maxRegs int
 	lower   []ptx.Option
-	res     resLedger
+	// node is the NUMA node page-locked host memory is taken from
+	// (hostAlloc), -1 for wherever the kernel puts it.
+	node int
+	res  resLedger
 	// reqFree is Session's free list; see Session.
 	reqMu   sync.Mutex
 	reqFree []*sessReq
@@ -325,7 +328,10 @@ func OpenCUDAWith(ord int, opts Opts) (Device, error) {
 		o.d.Target = opts.CUDATarget
 	}
 	c := &cudaDev{ctr: ctr, d: o.d, drv: o.d.Driver(), reqs: reqs, owner: o.tid, posted: opts.CUDAPosted,
-		maxRegs: opts.CUDAMaxRegs, lower: ptxOptions(opts)}
+		maxRegs: opts.CUDAMaxRegs, lower: ptxOptions(opts), node: -1}
+	if !opts.CUDAHostAnyNode {
+		c.node = o.d.NUMANode()
+	}
 	c.writes.New, c.copies.New, c.copyLists.New = newCudaWrite, newCudaCopy, newCudaCopyList
 	c.peerCopies.New, c.reads.New = newCudaPeerCopy, newCudaRead
 	return c, nil
@@ -426,6 +432,18 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	}
 	if s.q != nil {
 		return s.q.write(b.(*cudaBuf).b, off, p)
+	}
+	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
+}
+
+// WriteAtPinned implements PinnedWriter: on a queue the copy leaves from p
+// itself, where WriteAt copies p into the queue's arena first.
+func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	if s.q != nil {
+		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
 	}
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
@@ -1002,8 +1020,19 @@ func (c *cudaDev) Alloc(n int) (Buf, error) {
 func (c *cudaDev) PinHost(n int) ([]byte, error) {
 	var b []byte
 	var err error = errCUDAClosed
-	c.do(func() { b, err = c.drv.HostAlloc(n) })
+	c.do(func() { b, err = c.hostAlloc(n) })
 	return b, err
+}
+
+// hostAlloc is cuda.HostAlloc with the pages on the card's node: a copy
+// from memory on the other socket crosses the interconnect too, measured
+// about a quarter slower than from the card's own node.
+func (c *cudaDev) hostAlloc(n int) ([]byte, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	restore := preferNode(c.node)
+	defer restore()
+	return c.drv.HostAlloc(n)
 }
 
 // ImportAlign and Import are cuda.Device's host-pointer import
@@ -1066,6 +1095,11 @@ func (c *cudaDev) lowersTile(s TileShape) error {
 	a, b, acc := s.types()
 	return ptx.LowersTile(c.d.Target, a, b, acc)
 }
+
+// ConcurrentCompile: Compile lowers its kernel to PTX on the calling
+// goroutine, beside the others, and loads the module through do, which runs
+// one call at a time on the context's thread.
+func (c *cudaDev) ConcurrentCompile() bool { return true }
 
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
@@ -1474,7 +1508,7 @@ func (q *cudaQueue) room(n int) ([]byte, error) {
 		// n is full after one, and every write after it -- the next sheet, or a
 		// decode token's few words -- drained the stream first. A hybrid
 		// expert cache sending 2.9 MB sheets waited on the card at each.
-		b, err := q.c.drv.HostAlloc(max(n*stageWrites, stageMin))
+		b, err := q.c.hostAlloc(max(n*stageWrites, stageMin))
 		if err != nil {
 			return nil, err
 		}

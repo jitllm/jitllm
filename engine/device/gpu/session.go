@@ -90,6 +90,7 @@ func (s *gpuSession) EndPlacement() {
 	// Auto-streamed blocks get their expert caches from the room placement
 	// left (GPU.sizeAutoCaches), before another session can place.
 	s.g.sizeAutoCaches()
+	s.g.warmStreams()
 	s.g.prewarmPromptWidths()
 	s.g.place.Unlock()
 }
@@ -265,6 +266,13 @@ func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bo
 func (s *gpuSession) ReserveKV(pos int) bool {
 	defer s.leave(s.step())
 	return s.g.reserveKV(s.sid, pos)
+}
+
+// ExpectKV grows the pools of the devices this session's blocks are on; see
+// GPU.ExpectKV.
+func (s *gpuSession) ExpectKV(positions int) {
+	defer s.leave(s.step())
+	s.g.expectKV(s.sid, positions)
 }
 
 // Refused forwards the tier's answer; see GPU.Refused.

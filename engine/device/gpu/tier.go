@@ -284,6 +284,15 @@ type Config struct {
 	// block's stated cache gives that block the plain bank
 	// (Stats.StreamCacheShort).
 	StreamCacheSlots int
+	// StreamCacheFund is the expert cache, in sheets, that placement streams
+	// resident mixture blocks to make room for when two or more streamed
+	// blocks are left on the shared bank (nn.CacheFunder). 0 is six
+	// selections; negative streams nothing for a cache.
+	StreamCacheFund int
+	// NoStreamWarm leaves a streamed block's experts to their first
+	// selection, where the warm read behind placement would read every
+	// expert into frames that hold them all (devTier.warmStreams).
+	NoStreamWarm bool
 	// NoAutoStream leaves a mixture block that no device can hold resident
 	// on the host, as before GPU.AutoStream, instead of streaming it.
 	NoAutoStream bool
@@ -608,7 +617,10 @@ type Stats struct {
 	// flight; zero with StreamGroups at its default.
 	StreamOverlaps int
 	StreamBlocks   int
-	Blocks         int // blocks run entirely on the device
+	// StreamWarmed counts the experts the warm read behind placement has
+	// read into a card's frames (warmStreams), counted as each read lands.
+	StreamWarmed int
+	Blocks       int // blocks run entirely on the device
 	// TPack and TUpload split PrepLayer's cost into the half that is pure host
 	// arithmetic and the half that is a device transfer. They decide whether
 	// preparing a block off the main loop is worth anything: only the first can
@@ -988,6 +1000,7 @@ func (s *Stats) add(o Stats) {
 	s.MatrixTiled += o.MatrixTiled
 	s.KVPrewarmPages += o.KVPrewarmPages
 	s.StreamFills += o.StreamFills
+	s.StreamWarmed += o.StreamWarmed
 	s.TableRowsRead += o.TableRowsRead
 	s.StreamRowFills += o.StreamRowFills
 	s.StreamOverlaps += o.StreamOverlaps
@@ -1466,6 +1479,13 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
+	// warmWG and warmStop are the warm read behind placement (warmStreams).
+	warmWG   sync.WaitGroup
+	warmStop atomic.Bool
+	// warmed counts the experts the warm read has read (Stats.StreamWarmed).
+	warmed atomic.Int64
+	// demanding counts the fills reading their experts now.
+	demanding atomic.Int32
 	// onDev is how many submissions are inside the backend's session on this
 	// device right now, and ranBeside how many began while another was
 	// (Stats.RanBeside); see runSub.
@@ -2265,6 +2285,7 @@ func (d *devTier) stats() Stats {
 	d.settleRounding() // see Bytes
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
+	s.StreamWarmed = int(d.warmed.Load())
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil || !l.stream.cached() {
 			continue

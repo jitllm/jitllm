@@ -1,9 +1,8 @@
 package composer
 
 import (
-	"fmt"
 	"sort"
-	"strings"
+	"strconv"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -44,27 +43,32 @@ type lin map[string]int64
 
 func mono(ids ...int) string {
 	sort.Ints(ids)
-	var b strings.Builder
+	b := make([]byte, 0, 4*len(ids))
 	for j, i := range ids {
 		if j > 0 {
-			b.WriteByte('*')
+			b = append(b, '*')
 		}
-		fmt.Fprint(&b, i)
+		b = strconv.AppendInt(b, int64(i), 10)
 	}
-	return b.String()
+	return string(b)
 }
 
+// monoIDs is the atom ids monomial m joins, which mono wrote.
 func monoIDs(m string) []int {
 	if m == "" {
 		return nil
 	}
-	var out []int
-	for _, s := range strings.Split(m, "*") {
-		var i int
-		fmt.Sscan(s, &i)
-		out = append(out, i)
+	out := make([]int, 0, 1+len(m)/2)
+	i := 0
+	for c := range len(m) {
+		if m[c] == '*' {
+			out = append(out, i)
+			i = 0
+			continue
+		}
+		i = 10*i + int(m[c]-'0')
 	}
-	return out
+	return append(out, i)
 }
 
 func (l lin) add(o lin, f int64) {

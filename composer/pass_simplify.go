@@ -85,7 +85,7 @@ func (k *Kernel) cse(weights bool) bool {
 			stored[k.Bufs[s.Buf].Operand] = true
 		}
 	}
-	seen := map[cseKey]int{}
+	seen := make(map[cseKey]int, len(k.Nodes))
 	same := map[int]int{}
 	var buf [3]int
 	var axes []byte
@@ -414,6 +414,23 @@ func (k *Kernel) foldDecided() bool {
 				to(i, a)
 			} else if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && cb.Imm >= 0 && cb.Imm < 32 {
 				k.Nodes[i] = Node{Op: OpConst, Type: nd.Type, Imm: int64(uint32(ca.Imm) << cb.Imm)}
+				changed = true
+			} else if x := k.Nodes[a]; x.Op == OpShl && nd.Type == ir.U32 && x.Type == ir.U32 && k.Nodes[x.B].Op == OpConst && cb.Op == OpConst && k.Nodes[x.B].Imm >= 0 && cb.Imm >= 0 && k.Nodes[x.B].Imm+cb.Imm < 32 {
+				k.Nodes[i] = Node{Op: OpShl, Type: nd.Type, A: x.A, B: k.u32(int(k.Nodes[x.B].Imm + cb.Imm))}
+				changed = true
+			} else if sh, m, ok := k.maskedShr(a); ok && nd.Type == ir.U32 && cb.Op == OpConst && cb.Imm > 0 && cb.Imm < 32 &&
+				k.uses(a) == 1 && (k.uses(sh) == 1 || k.Nodes[k.Nodes[sh].B].Imm == cb.Imm) {
+				// ((x >> c1) & m) << c2 is x shifted by c1 - c2 under m << c2,
+				// one op fewer where nothing else reads the masked shift.
+				x, c1, c2 := k.Nodes[sh].A, k.Nodes[k.Nodes[sh].B].Imm, cb.Imm
+				v := x
+				switch {
+				case c1 > c2:
+					v = k.bin(OpShr, ir.U32, x, k.u32(int(c1-c2)))
+				case c2 > c1:
+					v = k.bin(OpShl, ir.U32, x, k.u32(int(c2-c1)))
+				}
+				k.Nodes[i] = Node{Op: OpAnd, Type: ir.U32, A: v, B: k.u32(int(m & (math.MaxUint32 >> c1) << c2))}
 				changed = true
 			}
 		case OpShr:
@@ -774,4 +791,20 @@ func (k *Kernel) belowEnd(pos, end int) bool {
 	}
 	cnt := k.Nodes[l.Count-1]
 	return cnt.Op == OpSub && cnt.A == end && cnt.B == p.A
+}
+
+// maskedShr is node a as (x >> c) & m, c and m constants: the shift's node
+// and m.
+func (k *Kernel) maskedShr(a int) (int, uint32, bool) {
+	nd := k.Nodes[a]
+	if nd.Op != OpAnd || nd.Type != ir.U32 {
+		return 0, 0, false
+	}
+	for _, p := range [2][2]int{{nd.A, nd.B}, {nd.B, nd.A}} {
+		sh, c := k.Nodes[p[0]], k.Nodes[p[1]]
+		if sh.Op == OpShr && sh.Type == ir.U32 && c.Op == OpConst && k.Nodes[sh.B].Op == OpConst && k.Nodes[sh.B].Imm > 0 && k.Nodes[sh.B].Imm < 32 {
+			return p[0], uint32(c.Imm), true
+		}
+	}
+	return 0, 0, false
 }

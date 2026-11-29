@@ -1353,6 +1353,12 @@ input	engine/embedrun.go	"model: not an embedding model (its container sets no p
 input	engine/embedstate.go	"model: %d tokens, and this session holds %d"
 bug	engine/embedstate.go	"model: a mean over %d of %d rows, and a mean-pooled run is one chunk"	a mean-pooled run is forced to one chunk
 bug	engine/embedstate.go	"model: the embedding readout has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
+input	engine/embedsteps.go	"model: %d tokens, and this model embeds at most %d"	an embedding's input past the positions the model reaches (its context)
+input	engine/embedsteps.go	"model: EmbedSteps: sequence %d has no tokens"
+bug	engine/embedsteps.go	"model: EmbedSteps: %d sessions, %d sequences and %d vectors"	the caller sizes the sessions, sequences and vectors alike
+bug	engine/embedsteps.go	"model: EmbedSteps: session %d leases another instance: a step runs on one"	the caller leases every session of a step on one instance
+bug	engine/embedsteps.go	"model: EmbedSteps: the session holds no lease (Session.Acquire)"	the caller acquires the lease before a step
+bug	engine/embedsteps.go	"model: the embedding readout has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
 context	engine/embedstate.go	"model: the readout has no composed form on the CPU: %w"
 context	engine/embedstate.go	"model: the readout's graph: %w"
 input	engine/forward.go	"engine: block %d is not one of this instance's [%d, %d)"

@@ -76,6 +76,10 @@ func runGPUGraph(d backend.Device, codes []composer.Code, g *graph.Graph, rowsOf
 		if c.GPU == nil {
 			return nil, fmt.Errorf("%s has no GPU code", c.Name)
 		}
+		// A call at the form's rows runs its capacity's codes (Band).
+		if !c.Band.Runs(0) {
+			continue
+		}
 		k, err := d.Compile(c.GPU)
 		if err != nil {
 			return nil, fmt.Errorf("compiling %s: %w", c.Name, err)

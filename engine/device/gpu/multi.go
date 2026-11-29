@@ -976,6 +976,123 @@ func (g *GPU) sizeAutoCaches() {
 	}
 }
 
+// warmStreams is devTier.warmStreams on every device, none with
+// Config.NoStreamWarm.
+func (g *GPU) warmStreams() {
+	if g.NoStreamWarm {
+		return
+	}
+	for _, d := range g.devs {
+		d.warmStreams()
+	}
+}
+
+// CacheShort is nn.CacheFunder: the streamed blocks on the shared bank on
+// every device, and the bytes each device lacks to give every one of them a
+// cache of fundSheets. Nothing with a stated cache size: that size is the
+// caller's.
+func (g *GPU) CacheShort() (uncached int, short uint64) {
+	if g.StreamCacheSlots != 0 || g.StreamCacheFund < 0 {
+		return 0, 0
+	}
+	for _, d := range g.devs {
+		d.mu.Lock()
+		u, s := d.cacheShort()
+		banks, bank := d.streamedBanks()
+		d.mu.Unlock()
+		// A block streamed for a cache moves its bank into the frames: where
+		// they could no longer hold every streamed bank, a token reads the
+		// banks from the disk again.
+		if s > 0 && !d.framesHold(banks+bank) {
+			s = 0
+		}
+		uncached += u
+		short += s
+	}
+	return uncached, short
+}
+
+// streamedBanks is the bytes of every bank this card streams and the largest
+// one. Callers hold g.mu.
+func (g *devTier) streamedBanks() (all, largest uint64) {
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil {
+			continue
+		}
+		st := l.stream
+		var each int
+		for m := range st.sh {
+			for p := range st.sh[m] {
+				each += st.sh[m][p]
+			}
+		}
+		b := uint64(each) * uint64(st.nExpert)
+		all += b
+		largest = max(largest, b)
+	}
+	return all, largest
+}
+
+// framesHold reports whether the card's frames may hold n bytes of banks
+// over every file they read (sizeFrames' cap).
+func (g *devTier) framesHold(n uint64) bool {
+	g.framesMu.Lock()
+	defer g.framesMu.Unlock()
+	for f := range g.frames.by {
+		if c := g.frames.capped[f]; c > 0 && n > c {
+			return false
+		}
+	}
+	return true
+}
+
+// cacheShort is CacheShort on one device. Callers hold g.mu.
+func (g *devTier) cacheShort() (int, uint64) {
+	ls, sheet, k := g.uncachedStreams()
+	if len(ls) == 0 || sheet == 0 {
+		return 0, 0
+	}
+	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * sheet
+	if room := g.limit - min(g.used, g.limit); room < need {
+		return len(ls), need - room
+	}
+	return len(ls), 0
+}
+
+// fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
+// where it is stated, six selections otherwise: past six, the blocks streamed
+// to fund the caches cost more than the hits gain.
+func (g *devTier) fundSheets(k int) int {
+	if g.StreamCacheFund > 0 {
+		return g.StreamCacheFund
+	}
+	return 6 * k
+}
+
+// uncachedStreams is the streamed blocks on their plain bank, the largest
+// expert sheet among them in device bytes, and their selection. Callers
+// hold g.mu.
+func (g *devTier) uncachedStreams() ([]*layer, uint64, int) {
+	var ls []*layer
+	var sheet uint64
+	k := 0
+	for _, l := range g.layers {
+		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
+			continue
+		}
+		var s uint64
+		for m := range l.stream.sh {
+			for pl := range l.stream.sh[m] {
+				s += uint64(l.stream.sh[m][pl])
+			}
+		}
+		sheet = max(sheet, s)
+		k = len(l.stream.sel)
+		ls = append(ls, l)
+	}
+	return ls, sheet, k
+}
+
 // cacheBlock gives block l a cache of n sheets, or reports false and leaves
 // it on its plain bank. Callers hold g.mu.
 func (g *devTier) cacheBlock(l *layer, n, k int) bool {
@@ -1042,23 +1159,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 
 // sizeAutoCaches is GPU.sizeAutoCaches on one device. Callers hold g.mu.
 func (g *devTier) sizeAutoCaches() {
-	var ls []*layer
-	var sheet uint64
-	k := 0
-	for _, l := range g.layers {
-		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
-			continue
-		}
-		var s uint64
-		for m := range l.stream.sh {
-			for pl := range l.stream.sh[m] {
-				s += uint64(l.stream.sh[m][pl])
-			}
-		}
-		sheet = max(sheet, s)
-		k = len(l.stream.sel)
-		ls = append(ls, l)
-	}
+	ls, sheet, k := g.uncachedStreams()
 	// The budget already leaves the driver its headroom.
 	room := g.limit
 	if len(ls) == 0 || sheet == 0 || g.used >= room {
@@ -1551,8 +1652,10 @@ func (g *GPU) rowsComposedWalk() bool {
 				continue
 			}
 			placed = true
-			if !d.rangeComposed(li, li+1, nn.ComposedBlock) {
-				ok = false
+			// The device's view holds no session: each history type the
+			// block is held as has its forms.
+			d.viewTypes(li, func() { ok = ok && d.rangeComposed(li, li+1, nn.ComposedBlock) })
+			if !ok {
 				break
 			}
 		}

@@ -123,6 +123,11 @@ func WithCUDAInline(on bool) Option { return func(o *openOpts) { o.cudaPosted = 
 // shown to fire.
 func WithCUDAMaxRegs(n int) Option { return func(o *openOpts) { o.cudaRegs = n } }
 
+// WithCUDAHostAnyNode leaves a card's page-locked host memory on whichever
+// NUMA node the kernel's policy gives it (backend.Opts.CUDAHostAnyNode)
+// rather than the card's own.
+func WithCUDAHostAnyNode(on bool) Option { return func(o *openOpts) { o.cudaAnyNode = on } }
+
 // WithBrokenGridBarrier and WithBrokenDepWait make the lowering let every
 // grid-barrier waiter, or every dependency-counter wait, through without
 // waiting (backend.Opts): the violations the persistent-decode gates must fail
@@ -236,7 +241,7 @@ func WithConfig(f func(*Config)) Option { return func(o *openOpts) { o.cfg = app
 
 // devOpts is what every device this option set opens is opened with.
 func (o *openOpts) devOpts() backend.Opts {
-	return backend.Opts{Vulkan: o.vk, CUDAPosted: o.cudaPosted, CUDAMaxRegs: o.cudaRegs, BreakGridBarrier: o.breakGrid,
+	return backend.Opts{Vulkan: o.vk, CUDAPosted: o.cudaPosted, CUDAMaxRegs: o.cudaRegs, CUDAHostAnyNode: o.cudaAnyNode, BreakGridBarrier: o.breakGrid,
 		BreakDepWait: o.breakDep, Metal: o.metal, HIP: o.hip, Counters: o.counters, Verbose: o.kb.verbose,
 		Admit: o.admit}
 }

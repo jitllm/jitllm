@@ -3,28 +3,36 @@ package server
 import (
 	"context"
 	"testing"
+
+	"github.com/jitllm/jitllm/engine"
 )
 
 // TestProgressFollowsThePrompt: a generate that asks for its prompt's
 // progress gets an EventProgress when the prompt begins, one at each chunk's
 // start after it and one when the prompt is in, all before Started: alone,
-// where the CPU device runs a prompt 64 rows a chunk, and as a row of the step
-// loop fed 64 tokens a step. Each names the prompt's positions and what the
+// in the chunks its instance takes (Instance.PromptChunk), and as a row of
+// the step loop fed 64 tokens a step. Each names the prompt's positions and what the
 // memory cache restored, which the first counts done; done rises by at most a
 // chunk to all of them. The prompt run again is restored, and says so from
 // its first event. A generate that does not ask gets none.
 func TestProgressFollowsThePrompt(t *testing.T) {
-	const chunk = 64
+	const pinned = 64
 	for _, c := range []struct {
 		name string
 		cfg  Config
 	}{
 		{"alone", Config{MaxBatchRows: 1}},
-		{"row", Config{PromptChunk: chunk}},
+		{"row", Config{PromptChunk: pinned}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, lm := ttftEngine(t, smallModel, c.cfg, LoadOptions{})
 			p := longPrompt(lm.m)
+			// A prompt run alone goes in the chunks its instance takes; the
+			// step loop feeds a batched one in PromptChunk's.
+			chunk := pinned
+			if c.name == "alone" {
+				lm.inst.With(func(in *engine.Instance) { chunk = in.PromptChunk() })
+			}
 			run := func(progress bool) ([]Progress, *Started) {
 				var got []Progress
 				var st *Started

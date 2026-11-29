@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/backend/vulkan"
@@ -101,8 +102,14 @@ func main() {
 	procStart := time.Now()
 	// A Vulkan driver held for the process's life keeps the ICDs loaded while
 	// devices open and close (vulkan.Driver); nil where there is no loader.
-	keep, _ := vulkan.NewDriver()
-	defer keep.Close()
+	// Loading the ICDs brings up every card the driver sees, 0.3 to 5 s on a
+	// V100 box of eight, so it loads beside the start rather than before it.
+	keep := make(chan *vulkan.Driver, 1)
+	go func() {
+		d, _ := vulkan.NewDriver()
+		keep <- d
+	}()
+	defer func() { (<-keep).Close() }()
 	alignGOMAXPROCS()
 	// Page frames and the dense region live off the Go heap; JITLLM_OFFHEAP=0
 	// puts them back on it (gcPlan).
@@ -393,6 +400,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 		maxmem = gcPlan().Budget()
 	}
 	goheap.Cap()
+	loaded := goheap.Loading()
+	defer func() { loaded() }()
 	mo, opts := loadOpts(topts, maxmem)
 	if place != nil {
 		opts = append(opts, engine.WithPlacement(*place))
@@ -448,20 +457,14 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	if specOpts != nil {
 		stepRows = engine.SpecRows()
 	}
-	dev, closeDev, devName, err := openDevices(devSpec, vram, maxmem, m.StreamGroups(), stepRows)
-	if err != nil {
-		return err
-	}
-	defer closeDev()
-	// A device a block streams through needs the packed arena, or every
-	// page-in repacks, which is slower than the upload it schedules. The
-	// arena gets what the host budget has left after the weights; a model too
-	// big for the host lands on zero and repacks. JITLLM_ARENA, when set, wins.
-	if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
-		if maxmem > m.WeightBytes() {
-			g.SetArena(maxmem - m.WeightBytes())
+	// The devices open beside the instance's composition below, which reads
+	// none of them.
+	devices := openDevicesBeside(devSpec, vram, maxmem, m.StreamGroups(), stepRows)
+	defer func() {
+		if o := devices(); o.err == nil {
+			o.close()
 		}
-	}
+	}()
 
 	// -chat is opt-in. The default stays raw completion because every board
 	// row and the baseline comparisons are completions of a bare prompt.
@@ -533,7 +536,40 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	if wp := os.Getenv("JITLLM_WARMUP_PROMPT"); wp != "" {
 		wids = m.Vocab.EncodeSpecial(wp, true)
 	}
-	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, opts...)
+	var dev nn.LayerDevice
+	var devName string
+	device := sync.OnceValue(func() error {
+		o := devices()
+		if o.err != nil {
+			return o.err
+		}
+		dev, devName = o.dev, o.name
+		// A device a block streams through needs the packed arena, or every
+		// page-in repacks, which is slower than the upload it schedules. The
+		// arena gets what the host budget has left after the weights; a model
+		// too big for the host lands on zero and repacks. JITLLM_ARENA, when
+		// set, wins.
+		if g, ok := dev.(*gpu.GPU); ok && place.Streams() && os.Getenv("JITLLM_ARENA") == "" {
+			if maxmem > m.WeightBytes() {
+				g.SetArena(maxmem - m.WeightBytes())
+			}
+		}
+		return nil
+	})
+	// The instance places its blocks itself, the devices coming up beside the
+	// CPU's composition (engine.WithAttach), unless a KV store or budget is
+	// to be attached before the device is chosen or the blocks grow in while
+	// serving.
+	attached := !grow && kvCacheDir == "" && kvBudget == 0
+	iopts := opts
+	if attached {
+		open := func() (nn.LayerDevice, error) {
+			err := device()
+			return dev, err
+		}
+		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
+	}
+	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
 	}
@@ -620,6 +656,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 		}
 	}
 
+	if err := device(); err != nil {
+		return err
+	}
 	if dev != nil {
 		if grow {
 			// Start on the CPU and migrate in while serving: preparing the
@@ -634,8 +673,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			}
 			st.PrewarmGPU(target)
 			st.SetGPUTarget(target)
-		} else if err := st.SetDeviceLayers(dev, gpuLayers); err != nil {
-			return err
+		} else if !attached {
+			if err := st.SetDeviceLayers(dev, gpuLayers); err != nil {
+				return err
+			}
 		}
 		st.SetSeamTuning(tuneSeam)
 		st.SetDeviceFallback(!noFallback)
@@ -681,6 +722,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 
 	phRead(ph, dev, m, cfr)
 	ph.Mark("load")
+	loaded()
+	loaded = func() {}
 	if replying {
 		if err := repl(m, st, sm, chat.system, replyCap, kvCacheDir != "", os.Stdin, os.Stdout); err != nil {
 			return withDeviceErr(err, dev)
@@ -990,9 +1033,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			if ds.TStreamRead > 0 || ds.TStreamPut > 0 || ds.TStreamWait > 0 {
 				fmt.Fprintf(os.Stderr,
 					"stream cost: drain %.2f s, host read %.2f s, upload %.2f s "+
-						"over %d fill(s), %d overlapped read(s)\n",
+						"over %d fill(s), %d overlapped read(s), %d expert(s) warmed\n",
 					sec(ds.TStreamWait), sec(ds.TStreamRead), sec(ds.TStreamPut),
-					ds.StreamFills, ds.StreamOverlaps)
+					ds.StreamFills, ds.StreamOverlaps, ds.StreamWarmed)
 				fmt.Fprintf(os.Stderr,
 					"stream upload: sheet lookup %.2f s, gather %.2f s, host-to-device %.2f s for %.2f GiB (%.2f GiB/s); "+
 						"%d plane(s) direct (%d from page-locked frames, %d through page-locked halves), %d gathered; groups %d\n",

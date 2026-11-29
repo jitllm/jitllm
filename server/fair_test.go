@@ -46,7 +46,7 @@ func oldAllot(rows []*row, budget int) []int {
 func allotOf(lp *stepLoop, rows []*row, budget int) []int {
 	lp.prompts = append(lp.prompts[:0], rows...)
 	lp.alloc = make([]int, len(rows))
-	lp.allot(budget)
+	lp.allot(budget, false)
 	return slices.Clone(lp.alloc)
 }
 

@@ -277,13 +277,23 @@ func (c *Context) int8(v graph.ValueID) []Prim {
 	ps = append(ps,
 		Prim{Kind: PrimMap, Shape: win, In: pick, Out: inv, Expr: r.e, Facts: facts},
 		Prim{Kind: PrimMap, Shape: cs, In: []Operand{x, inv}, Out: codes, Expr: k.e})
-	return append(ps, c.int8Pack(v, codes, false, nsl)...)
+	return rowsFrom(v, append(ps, c.int8Pack(v, codes, false, nsl)...))
+}
+
+// rowsFrom states v as the values whose rows ps's leading axes are.
+func rowsFrom(v graph.ValueID, ps []Prim) []Prim {
+	for i := range ps {
+		ps[i].Facts.From = append(ps[i].Facts.From, v)
+	}
+	return ps
 }
 
 // int8Codes is the int8 form of value v, a row of codes the graph states
 // (graph.ElemI8, held as floats): its sums a Sums, the scales' only words,
 // and its codes packed into words.
-func (c *Context) int8Codes(v graph.ValueID) []Prim { return c.int8Pack(v, c.value(v), true, 0) }
+func (c *Context) int8Codes(v graph.ValueID) []Prim {
+	return rowsFrom(v, c.int8Pack(v, c.value(v), true, 0))
+}
 
 // int8Pack is the sums of value v's codes a Sums into its scales after each
 // row's nw windows' (a row nw+ns words) and the codes packed Word to a

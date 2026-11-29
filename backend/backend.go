@@ -199,6 +199,15 @@ type HostPinner interface {
 	UnpinHost(p []byte)
 }
 
+// PinnedWriter is an optional Session that copies from page-locked host
+// memory the caller holds (HostPinner's) straight onto the session's queue,
+// with no staging copy: WriteAtPinned returns once the copy is queued, and p
+// must stay unchanged until the session's next Sync or Read. CUDA implements
+// it; elsewhere WriteAt is the path.
+type PinnedWriter interface {
+	WriteAtPinned(b Buf, off int, p []byte) error
+}
+
 // PeerCopier is an optional Device that copies from another device of its own
 // backend without the bytes passing through memory the caller owns: a block
 // moving between two cards takes its history across in one call instead of a
@@ -408,6 +417,10 @@ type Opts struct {
 	// 0 leaving ptxas its own choice. It exists to force a spill: the
 	// register gate is run against it to show it fires.
 	CUDAMaxRegs int
+	// CUDAHostAnyNode leaves a card's page-locked host memory wherever the
+	// kernel's policy puts it, instead of on the NUMA node the card's link
+	// hangs off.
+	CUDAHostAnyNode bool
 	// BreakGridBarrier and BreakDepWait make the lowering let every grid
 	// barrier waiter, or every dependency-counter wait, through without
 	// waiting: the violations the barrier and dep gates must fail under.

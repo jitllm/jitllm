@@ -334,6 +334,12 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		s.growRows(rows)
 	}
 	sizeFor(chunkRows)
+	// The prompt's history at once, and a chunk's past it for the tokens
+	// after, where the room is free: grown a chunk at a time, a pool doubles
+	// several times inside the prompt, each a copy of every layer's history.
+	if e, ok := s.ld.(nn.KVExpecter); ok && total > chunkRows && s.devCount() > 0 && !s.opt.noKVPrewarm {
+		e.ExpectKV(min(total+nn.MaxDevicePrefillChunk, s.maxSeq-s.seqPos(slot)))
+	}
 
 	// A prompt's chunks are placed beside any session decoding (serving.go);
 	// a mixture's are not: its expert GEMMs are a few routed tokens each.

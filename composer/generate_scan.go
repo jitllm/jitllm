@@ -471,7 +471,20 @@ func (e *loopEval) at(i, c int) (int, error) {
 			return 0, err
 		}
 		U := ir.U32
-		v = k.load(e.held, k.bin(OpAdd, U, ix, k.bin(OpMul, U, k.bin(OpSub, U, from, ix), e.first)))
+		// Both slots' indices are a row's base plus the component, so the
+		// component is added past the choice of base: each loop's read then
+		// takes consecutive elements of the state, as Vectorize reads them.
+		var it int
+		if c >= 0 {
+			it = e.comps[c]
+		}
+		ib, iok := k.lessIter(ix, it)
+		fb, fok := k.lessIter(from, it)
+		if c >= 0 && iok && fok {
+			v = k.load(e.held, k.bin(OpAdd, U, k.bin(OpAdd, U, ib, k.bin(OpMul, U, k.bin(OpSub, U, fb, ib), e.first)), it))
+		} else {
+			v = k.load(e.held, k.bin(OpAdd, U, ix, k.bin(OpMul, U, k.bin(OpSub, U, from, ix), e.first)))
+		}
 	case ExprLoad:
 		ix, err := e.at(x.A, c)
 		if err != nil {
@@ -552,4 +565,18 @@ func (e *loopEval) reads(i int) bool {
 	}
 	e.perComp[i] = r
 	return r
+}
+
+// lessIter is node i less iteration it, where i adds it to another value.
+func (k *Kernel) lessIter(i, it int) (int, bool) {
+	nd := k.Nodes[i]
+	switch {
+	case nd.Op != OpAdd:
+		return 0, false
+	case nd.B == it:
+		return nd.A, true
+	case nd.A == it:
+		return nd.B, true
+	}
+	return 0, false
 }

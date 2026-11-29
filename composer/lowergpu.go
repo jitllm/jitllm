@@ -363,12 +363,12 @@ func (e *lowerer) get(i int) ir.Value {
 		v = e.phi[i]
 	case OpLoad:
 		ix := nd.A
-		if nd.Ax != nil {
-			v = b.Load(nd.Type, e.params[nd.Buf], e.flatten(nd.Buf, nd.Ax), nd.Imm)
-			break
-		}
 		if vl, ok := e.vec[i]; ok {
 			v = e.loadVector(i, vl)
+			break
+		}
+		if nd.Ax != nil {
+			v = b.Load(nd.Type, e.params[nd.Buf], e.flatten(nd.Buf, nd.Ax), nd.Imm)
 			break
 		}
 		v = b.Load(nd.Type, e.params[nd.Buf], e.get(ix), nd.Imm)

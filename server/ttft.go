@@ -465,6 +465,15 @@ func (e *Engine) warm(lm *LoadedModel) error {
 	if lm.m.Vocab == nil {
 		return nil
 	}
+	if lm.m.IsEmbedding() {
+		start := time.Now()
+		if _, err := e.Embed(context.Background(), EmbedOptions{Model: lm.id, Inputs: []Prompt{{Kind: PromptText, Text: "Hello"}}}); err != nil {
+			return fmt.Errorf("server: warming %q: %w", lm.id, err)
+		}
+		lm.ttft.warmed.Store(true)
+		lm.warmTook = time.Since(start)
+		return nil
+	}
 	s, err := e.CreateSession(SessionOptions{ModelID: lm.id})
 	if err != nil {
 		return err

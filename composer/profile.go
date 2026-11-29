@@ -26,9 +26,10 @@ func gpuProfile() Profile {
 		Forward{},
 		DeadStores{},
 		LoopFuse{},
+		AxisJam{Run: 4},
 		Bind{},
 		Stage{},
-		Unroll{Full: 32, Factor: 4, Over: BoundWarps},
+		Unroll{Full: 32, Factor: 8, Over: BoundWarps},
 		Chains{N: 4},
 		Trips{},
 		Mask{},
@@ -139,7 +140,10 @@ func cpuWideProfile() Profile {
 		Prescale{},
 		Bounds{},
 		Fuse{Pairs: []Pair{{From: PrimReduce, To: PrimReduce, Unrolled: true}}},
-		Workers{Rows: 16, Tile: 64},
+		// A phase costs a few microseconds (engine.TestFusionCeiling's
+		// 2.70 us a region bounds it); a worker's 16K elements, at a
+		// nanosecond or more each, are several.
+		Workers{Rows: 16, Tile: 64, Least: 1 << 14},
 		RowJam{N: 4},
 		Serial{Coords: len(mainArgs().Coords)},
 		SpanLanes{Lanes: 8},
@@ -212,8 +216,10 @@ func cpuWideProfile() Profile {
 		// Intel's L2 streamer runs up to 20 lines ahead of a load.
 		// Reach and Lines are x86 measurements; arm64 never ran its
 		// prefetches before (the lowering skipped them), and none is
-		// measured there that pays.
-		Ahead{Trips: 2, Min: 2048, Outer: 1, Reach: 20 * 64, Lines: 8, ISA: uint64(x86.ISASSE2)},
+		// measured there that pays. Lines is half an L1 set's eight ways:
+		// a trip's strided streams share the set, so prefetching all eight
+		// ahead evicts lines before their read.
+		Ahead{Trips: 2, Min: 2048, Outer: 1, Reach: 20 * 64, Lines: 4, ISA: uint64(x86.ISASSE2)},
 	}}
 }
 
@@ -254,5 +260,5 @@ func mainTableArgs() ArgFields {
 
 // mainWorkgroups is main's layout of a range's partitions over workgroups.
 func mainWorkgroups() Workgroups {
-	return Workgroups{MinWarps: 4, MaxWarps: 8, Shared: 32 << 10, GroupDims: 96, Chunk: 2048, SlotThreads: 1280, PerSplit: 8, Pad: 32, Copies: 32}
+	return Workgroups{MinWarps: 4, MaxWarps: 8, Shared: 32 << 10, GroupDims: 128, Chunk: 2048, SlotThreads: 1280, PerSplit: 8, Pad: 32, Copies: 32}
 }

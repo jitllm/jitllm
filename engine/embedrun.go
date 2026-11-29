@@ -45,8 +45,12 @@ func EmbedderFor(m *model.Model) (*Embedder, error) {
 	if !m.IsEmbedding() {
 		return nil, fmt.Errorf("model: not an embedding model (its container sets no pooling)")
 	}
-	return &Embedder{m: m, max: min(m.Cfg.NCtx, model.EmbedMaxSeq)}, nil
+	return &Embedder{m: m, max: EmbedMaxTokens(m)}, nil
 }
+
+// EmbedMaxTokens is the most tokens an embedder of m on a session's lease
+// embeds (EmbedderFor's MaxTokens).
+func EmbedMaxTokens(m *model.Model) int { return min(m.Cfg.NCtx, model.EmbedMaxSeq) }
 
 // Use points the embedder at instance in, a lease of its session's
 // (Session.Run).

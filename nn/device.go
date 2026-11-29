@@ -1164,6 +1164,15 @@ type KVPrewarmer interface {
 	PrewarmKV(positions int)
 }
 
+// KVExpecter is a device whose paged KV pool can grow ahead for one prompt.
+// ExpectKV makes room for positions more positions in every pool of a block
+// the caller's history is on, as PrewarmKV does, and keeps none ahead past
+// them: a prompt of many chunks grows each pool once rather than doubling it
+// chunk after chunk.
+type KVExpecter interface {
+	ExpectKV(positions int)
+}
+
 // BlockMover is a NamedDevice that moves a placed block to another of its
 // devices itself, the session's history copied from the source's pages into
 // the target's without a round trip through host memory (gpu.GPU, move.go).
@@ -1540,6 +1549,14 @@ type SizeDecliner interface {
 // block was offered first.
 type AutoStreamer interface {
 	AutoStream(li int, total, bank uint64, nExpert, nUsed, blocks int, meanBase uint64) bool
+}
+
+// CacheFunder is an optional LayerDevice whose streamed blocks run on a
+// shared bank until the room placement leaves gives them expert caches of
+// their own: CacheShort reports how many run on it and how many bytes the
+// device lacks to give each the cache it funds.
+type CacheFunder interface {
+	CacheShort() (uncached int, short uint64)
 }
 
 // ExpertPlacer is an optional LayerDevice that can place a mixture block's

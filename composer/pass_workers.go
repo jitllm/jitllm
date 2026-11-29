@@ -15,8 +15,16 @@ import "github.com/jitllm/jitllm/composer/ir"
 // whatever the workers: the caller runs a tile's calls for every row of the
 // step before the next tile's (Code.TileMajor), so a tile of the weight is
 // read from memory once for all the step's rows.
+//
+// A map or reduction reading no weight whose work (its elements times its
+// loops' trips) gives each worker at least Least is dealt over them too: the
+// outermost axis holding a worker's share cut into calls, so each call
+// covers a contiguous run of the element space; a map's last axis, the one
+// its lanes take, is never cut. A recurrent state's update is such a
+// kernel: its work the state, not a weight.
 type Workers struct {
 	Rows, Tile int
+	Least      int
 }
 
 func (Workers) Name() string { return "workers" }
@@ -24,12 +32,15 @@ func (Workers) Name() string { return "workers" }
 func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		rows := k.RowsHeld && k.Calls == 1 && k.Heads == nil && len(k.Space) >= 2
-		if k.Work || k.Group > 0 || k.Heads != nil || k.Calls > 0 && !rows || len(k.Space) == 0 || len(k.Loops) == 0 || !k.readsWeight() && k.Kind != PrimScan {
+		free := p.free(k, d)
+		if k.Work || k.Group > 0 || k.Heads != nil || k.Calls > 0 && !rows || len(k.Space) == 0 || !free && (len(k.Loops) == 0 || !k.readsWeight() && k.Kind != PrimScan) {
 			return nil, false, nil
 		}
 		a := len(k.Space) - 1
 		var parts int
 		switch {
+		case free:
+			a, parts = p.freeCut(k, d.Slots)
 		case rows:
 			parts = tileParts(k.Space[a], max(p.Rows, 1), p.Tile)
 		case k.Kind == PrimScan:
@@ -40,7 +51,7 @@ func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			parts = workerParts(k.Space[a], d.Slots, max(p.Rows, 1))
 		}
 		chunk, share := 0, 0
-		if d.Slots > 1 && !rows && k.Kind != PrimScan {
+		if d.Slots > 1 && !rows && !free && k.Kind != PrimScan {
 			if c, n := shareParts(k.Space[a], d.Slots, max(p.Rows, 1)); n > 1 && c <= workerCost(k.Space[a], parts, d.Slots) {
 				chunk, parts, share = c, n, k.Space[a]
 			}
@@ -87,6 +98,67 @@ func (p Workers) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		m.TileMajor = rows
 		return []*Kernel{m}, true, nil
 	})
+}
+
+// free reports whether k is a map or reduction reading no weight whose
+// work gives each of d's workers at least Least: one whose calls no pass
+// has set and whose rows, positions and picks are its whole space's.
+func (p Workers) free(k *Kernel, d Device) bool {
+	if p.Least <= 0 || d.Slots <= 1 || k.Kind != PrimMap && k.Kind != PrimReduce || k.Calls > 0 || k.readsWeight() {
+		return false
+	}
+	if k.Positions != nil || k.Pick != nil || k.Quarter != nil || k.Rows > 0 || k.Spans > 0 || k.Capacity > 0 || k.RowsHeld || k.Share > 0 {
+		return false
+	}
+	work := k.Elements()
+	for _, l := range k.Loops {
+		if l.Count > 0 || l.Range || l.Trip <= 0 {
+			return false
+		}
+		work *= l.Trip
+	}
+	return work >= p.Least*d.Slots
+}
+
+// freeCut is the axis of a free kernel's space cut into calls over slots
+// workers and the calls it is cut into: the outermost axis that holds a
+// call a worker, or failing one the widest, each cut into the divisor of
+// at most callsAWorker calls a worker that leaves the busiest worker the
+// fewest elements, the fewest calls among equals. A reduction's last axis
+// is cut in whole units of Rows; a map's last axis is not cut. 1 call
+// where no cut does better.
+func (p Workers) freeCut(k *Kernel, slots int) (int, int) {
+	last := len(k.Space) - 1
+	if len(k.Loops) == 0 {
+		last--
+	}
+	best := -1
+	for a := 0; a <= last; a++ {
+		if best < 0 && k.Space[a] > 1 || best >= 0 && k.Space[best] < slots && k.Space[a] > k.Space[best] {
+			best = a
+		}
+		if best >= 0 && k.Space[best] >= slots {
+			break
+		}
+	}
+	if best < 0 {
+		return 0, 1
+	}
+	unit := 1
+	if best == len(k.Space)-1 {
+		unit = max(p.Rows, 1)
+	}
+	n := k.Space[best]
+	parts, cost := 1, n
+	for c := 2; c*unit <= n && c <= callsAWorker*slots; c++ {
+		if n%c != 0 || (n/c)%unit != 0 {
+			continue
+		}
+		if w := workerCost(n, c, slots); w < cost {
+			parts, cost = c, w
+		}
+	}
+	return best, parts
 }
 
 // tileParts is the tiles rows rows are cut into for a kernel held to a
