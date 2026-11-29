@@ -32,7 +32,11 @@ type Split struct {
 	Fill float64
 	// Width, where set, forces a workgroup split's threads.
 	Width int
-	Kinds []PrimKind
+	// Floats, where above Max, is the most segments of a workgroup split
+	// over a float weight: a word a trip, a router's few rows of float
+	// words leave the device idle at Max.
+	Floats int
+	Kinds  []PrimKind
 	// Drop adds every float sum's segments but the last: a gate's violation.
 	Drop bool
 }
@@ -69,7 +73,11 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 		return 0, 0, false
 	}
 	T, E, limit := n.Loops[c].Trip, n.cutElements(), s.groupThreads(d)
-	for g := s.Max; g > 1; g-- {
+	most := s.Max
+	if s.Floats > most && readsFloats(n) {
+		most = s.Floats
+	}
+	for g := most; g > 1; g-- {
 		if G := groupWidth(g, d); T%g == 0 && E*g < limit && groupFits(n.Elements(), T, g, G) {
 			return g, G, true
 		}
@@ -305,6 +313,22 @@ func segmentAxis(n *Kernel) int {
 	return 0
 }
 
+// readsFloats says every weight n reads is of float words: its matrix, and
+// not only a bias or a norm's weight beside a quantized one.
+func readsFloats(n *Kernel) bool {
+	float := false
+	for _, b := range n.Bufs {
+		if b.Kind != BufIn || b.Operand.Kind != OperandWeight {
+			continue
+		}
+		if f := b.Operand.Format; f != jlm.TypeF32 && f != jlm.TypeF16 && f != jlm.TypeBF16 {
+			return false
+		}
+		float = true
+	}
+	return float
+}
+
 // cutElements is the elements a split of n's sums is decided by: its own,
 // or where its elements are rows a selection picks (Kernel.Pick), the form's
 // over every row, so a picked row's sum is cut as the whole form cuts it and
@@ -324,7 +348,9 @@ func (n *Kernel) cutElements() int {
 // so adjacent threads read adjacent words; each segment's partial to workgroup
 // memory, a barrier, and every thread of an element its segments' sum
 // stored at the element. False where the elements do not fill whole
-// workgroups.
+// workgroups, but for several elements fewer than one holds of a lone sum
+// reading no weight, a row's heads: one workgroup, a surplus thread
+// clamped to the last element.
 func groupSplit(n *Kernel, c, f, term, st, S, G int, drop bool) (*Kernel, bool) {
 	return groupSplitOf(n, c, []int{f}, term, st, S, G, drop)
 }
@@ -332,13 +358,14 @@ func groupSplit(n *Kernel, c, f, term, st, S, G int, drop bool) (*Kernel, bool) 
 // groupSplitOf is groupSplit of a value made of several sums over loop c.
 func groupSplitOf(n *Kernel, c int, folds []int, term, st, S, G int, drop bool) (*Kernel, bool) {
 	E, T := n.Elements(), n.Loops[c].Trip
-	if !groupFits(E, T, S, G) {
+	few := E > 1 && E < G/S && G%S == 0 && T%S == 0 && len(n.Loops) == 1 && !n.readsWeight()
+	if !groupFits(E, T, S, G) && !few {
 		return nil, false
 	}
 	rpg := G / S
 	g := n.clone()
 	g.Name = n.Name + ".group"
-	g.Work, g.Group, g.Space = true, G, []int{E / rpg}
+	g.Work, g.Group, g.Space = true, G, []int{max(E/rpg, 1)}
 	U := ir.U32
 	tid := g.add(Node{Op: OpThread, Type: U})
 	seg := g.bin(OpDiv, U, tid, g.u32(rpg))
@@ -356,6 +383,9 @@ func groupSplitOf(n *Kernel, c int, folds []int, term, st, S, G int, drop bool) 
 		}
 	}
 	e := g.bin(OpAdd, U, g.bin(OpMul, U, g.add(Node{Op: OpCoord, A: 0, Type: U}), g.u32(rpg)), rl)
+	if few {
+		e = g.bin(OpMin, U, e, g.u32(E-1))
+	}
 	coords := g.decode(e, n.Space)
 	for _, i := range old {
 		a := n.Nodes[i].A

@@ -602,7 +602,8 @@ func (n *Kernel) bufsNamed() map[int]bool {
 }
 
 // BufsReached is which of n's buffers its GPU code reaches: those a load,
-// a tile's load or scale, a store, a cursor or a call argument names. A
+// a tile's load or scale, a store, a cursor or a call argument names -- a
+// barrier names none, its Buf only the zero value. A
 // buffer it does not reach is no parameter of the code and no binding of
 // it: a fused chain's intermediate values, one a parameter each, passed
 // CUDA's 4 KiB of parameters at a thousand.
@@ -615,7 +616,9 @@ func (n *Kernel) BufsReached() []bool {
 		}
 	}
 	for _, s := range n.Stores {
-		r[s.Buf] = true
+		if !s.Barrier {
+			r[s.Buf] = true
+		}
 	}
 	for _, a := range n.Args {
 		if a.Buf >= 0 {

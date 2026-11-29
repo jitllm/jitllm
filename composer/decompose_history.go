@@ -66,9 +66,18 @@ func decomposeRope(o graph.Op, c *Context) ([]Prim, error) {
 	U, F := ir.U32, ir.F32
 	sh := c.rows(o.In[0])
 	R, W, hd := sh[0], sh[1], a.HeadDim
-	pairs := a.NRot / 2
+	pairs, kept := a.NRot/2, hd-a.NRot
 	var x exprs
-	r, h, p := x.coord(0), x.coord(1), x.coord(2)
+	r, h, q := x.coord(0), x.coord(1), x.coord(2)
+	// A partial rotary's place q past its pairs is the head's element kept
+	// as the input's, before Offset or after it and the turned ones, its
+	// two stores that element's; its pair is the first, so its reads stay
+	// in the head.
+	p, turned := q, -1
+	if kept > 0 {
+		turned = x.op(OpLess, ir.Pred, q, x.u(uint32(pairs)))
+		p = x.sel(U, turned, q, x.u(0))
+	}
 	first, step := x.op(OpMul, U, p, x.u(2)), 1
 	if a.Layout != graph.RopeNorm {
 		first, step = p, pairs
@@ -110,23 +119,17 @@ func decomposeRope(o graph.Op, c *Context) ([]Prim, error) {
 		}
 		table = c.value(o.In[1])
 	}
-	in := []Operand{c.value(o.In[0]), table}
-	prims := []Prim{{Kind: PrimMap, Shape: []int{R, W / hd, pairs}, In: in, Expr: x.e,
-		Stores: []PrimStore{{Out: out, Ax: []int{r, at}, Ext: sh, Value: y0}, {Out: out, Ax: []int{r, at2}, Ext: sh, Value: y1}}}}
-	// A partial rotary turns NRot of each head from Offset; the rest of
-	// the head, before and after, is the input's.
-	for _, keep := range [][2]int{{0, a.Offset}, {a.Offset + a.NRot, hd - a.Offset - a.NRot}} {
-		if keep[1] <= 0 {
-			continue
-		}
-		var t exprs
-		tr, th, tj := t.coord(0), t.coord(1), t.coord(2)
-		ta := t.op(OpAdd, U, t.op(OpAdd, U, t.op(OpMul, U, th, t.u(uint32(hd))), t.u(uint32(keep[0]))), tj)
-		v := t.at(0, sh, tr, ta)
-		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, W / hd, keep[1]}, In: []Operand{c.value(o.In[0])}, Expr: t.e,
-			Stores: []PrimStore{{Out: out, Ax: []int{tr, ta}, Ext: sh, Value: v}}})
+	if kept > 0 {
+		j := x.sel(U, turned, x.u(0), x.op(OpSub, U, q, x.u(uint32(pairs))))
+		j = x.sel(U, x.op(OpLess, ir.Pred, j, x.u(uint32(a.Offset))), j, x.op(OpAdd, U, j, x.u(uint32(a.NRot))))
+		ka := x.op(OpAdd, U, x.op(OpMul, U, h, x.u(uint32(hd))), j)
+		v := x.at(0, sh, r, ka)
+		at, at2 = x.sel(U, turned, at, ka), x.sel(U, turned, at2, ka)
+		y0, y1 = x.sel(F, turned, y0, v), x.sel(F, turned, y1, v)
 	}
-	return prims, nil
+	in := []Operand{c.value(o.In[0]), table}
+	return []Prim{{Kind: PrimMap, Shape: []int{R, W / hd, pairs + kept}, In: in, Expr: x.e,
+		Stores: []PrimStore{{Out: out, Ax: []int{r, at}, Ext: sh, Value: y0}, {Out: out, Ax: []int{r, at2}, Ext: sh, Value: y1}}}}, nil
 }
 
 // decomposeKVAppend writes each row's key and value into its page of the key

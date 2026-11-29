@@ -62,7 +62,7 @@ func gpuProfile() Profile {
 		SpanThreads{},
 		Threads{Group: 128},
 		LiveRows{},
-		WorkRow{Group: 1024, Heads: 32},
+		WorkRow{Group: 1024, Heads: 32, Alone: true},
 		// After the work forms, so a norm's sum stays one row's work: a map
 		// a reduction reads (a softmax's exponentials, read by its sum and
 		// its weighted sum) runs in it and takes no buffer of its own. A map
@@ -72,7 +72,7 @@ func gpuProfile() Profile {
 		Coarsen{Unit: 4},
 		DeadStores{},
 		Parts{Kinds: []PrimKind{PrimMap}},
-		Split{Slots: 30720, Max: 32, Block: 32, Group: true, Matrix: true, Kinds: contract},
+		Split{Slots: 30720, Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
 		Split{Slots: 30720, Max: 32, Block: 32, Kinds: contract},
 		Blocks{Size: 32, Kinds: contract},
 		Split{Slots: 30720, Fill: 0.75, Max: 32, Block: 1, Group: true, Matrix: true, Kinds: []PrimKind{PrimReduce}},

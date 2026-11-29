@@ -20,7 +20,8 @@ import (
 // each lane storing an element reads it, some after another's store, so
 // the residual is added twice (mamba-130m on the V100 parted from its float
 // reference by 3.3 times the tier's distance and changed under poisoned
-// buffers). A form reading x before its first write is.
+// buffers). A form reading x before its first write is: the block without
+// its residual reads x only in its first projection.
 func TestAKernelReadingXWhereItWritesIsNotInPlace(t *testing.T) {
 	over, before := 0, 0
 	for _, sh := range [][2]int{{768, 1536}, {64, 128}, {2048, 512}, {80, 512}} {
@@ -28,13 +29,21 @@ func TestAKernelReadingXWhereItWritesIsNotInPlace(t *testing.T) {
 			if ty == jlm.TypeQ8 && sh[0]%32 != 0 {
 				continue
 			}
-			for _, rows := range []int{1, 3} {
-				name := fmt.Sprintf("%dx%d %v rows %d", sh[0], sh[1], ty, rows)
+			for _, c := range []struct {
+				rows     int
+				residual bool
+			}{{1, true}, {3, true}, {1, false}} {
+				rows := c.rows
+				name := fmt.Sprintf("%dx%d %v rows %d residual %v", sh[0], sh[1], ty, rows, c.residual)
 				b := graph.New()
 				x := b.In("x", sh[0])
 				mix := b.Emit(graph.OpMap, []graph.ValueID{b.MatVec(x, jlm.RoleAttnV, sh[1])}, []graph.Result{{Name: "mix", Width: sh[1]}}, nil,
 					graph.Attrs{Fn: graph.MapExp}, nil, nil)[0]
-				b.Out(b.Add(x, b.MatVec(mix, jlm.RoleAttnOut, sh[0])))
+				y := b.MatVec(mix, jlm.RoleAttnOut, sh[0])
+				if c.residual {
+					y = b.Add(x, y)
+				}
+				b.Out(y)
 				_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnOut: ty, jlm.RoleAttnV: ty},
 					Step:   composer.Step{Rows: rows, Page: 64, Keys: 1, ActWindow: 32},
 					Device: composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32}})
