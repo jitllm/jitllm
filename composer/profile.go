@@ -139,7 +139,10 @@ func cpuWideProfile() Profile {
 		Prescale{},
 		Bounds{},
 		Fuse{Pairs: []Pair{{From: PrimReduce, To: PrimReduce, Unrolled: true}}},
-		Workers{Rows: 16, Tile: 64},
+		// A phase costs a few microseconds (engine.TestFusionCeiling's
+		// 2.70 us a region bounds it); a worker's 16K elements, at a
+		// nanosecond or more each, are several.
+		Workers{Rows: 16, Tile: 64, Least: 1 << 14},
 		RowJam{N: 4},
 		Serial{Coords: len(mainArgs().Coords)},
 		SpanLanes{Lanes: 8},

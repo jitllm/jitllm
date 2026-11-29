@@ -309,5 +309,10 @@ func rowGrid(p Prim, rows int, g *graph.Graph) bool {
 			return true
 		}
 	}
+	for _, v := range p.Facts.From {
+		if int(v) < len(g.Values) && g.Values[v].Rows == r {
+			return true
+		}
+	}
 	return false
 }
