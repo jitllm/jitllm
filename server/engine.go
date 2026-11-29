@@ -94,6 +94,12 @@ type Config struct {
 	// does run: measured per row count (the default), always joint, or never.
 	JointSteps JointSteps
 
+	// PromptSteps is how a step's prompt chunks run (batchapart.go): measured
+	// in situ (the default), always as rows of the joint step
+	// (JointAlways), or never, each its session's own prefill beside it
+	// (JointNever).
+	PromptSteps JointSteps
+
 	// DecodeGroups is how many groups the step loop splits a model's
 	// decoding rows into when its blocks are on several cards, each group
 	// stepping on its own so the groups fill the cards' pipeline

@@ -741,6 +741,11 @@ func launchKeyed(d backend.Device, codes []composer.Code, vals map[graph.ValueID
 	}
 	scratch := scratchBytes(codes)
 	for ci, c := range codes {
+		// A call at the form's rows runs its capacity's codes, not a band's
+		// of fewer rows (Band), as the tier launches them.
+		if !c.Band.Runs(0) {
+			continue
+		}
 		k, err := d.Compile(c.GPU)
 		if err != nil {
 			return nil, fmt.Errorf("compiling %s: %w", c.Name, err)

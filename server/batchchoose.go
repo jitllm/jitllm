@@ -44,6 +44,9 @@ const (
 	// chosen: engine.SeamTuneMargin's 5%, for the same reason. Joint is the
 	// incumbent because it is what the loop exists for.
 	jointMargin = 1.05
+	// jointDecisive is how much slower running separately must measure in a
+	// probe's first quad for joint to settle on it (decisive).
+	jointDecisive = 1.5
 	// jointReprobe is the steps a choice stands before it is measured again:
 	// the device's load and the sessions' history lengths drift, and a probe
 	// costs 32 steps, under 2% of the steps between two.
@@ -166,7 +169,8 @@ func (c *jointChoice) observe(n int, joint bool, d time.Duration) {
 		return
 	}
 	a.step = 0
-	if a.turn++; a.turn < jointRounds*len(abba()) {
+	a.turn++
+	if a.turn < jointRounds*len(abba()) && !(a.turn == len(abba()) && decisive(a)) {
 		return
 	}
 	a.jMed, a.sMed = median(a.j), median(a.s)
@@ -175,6 +179,13 @@ func (c *jointChoice) observe(n int, joint bool, d time.Duration) {
 	a.joint = len(a.j) == 0 || len(a.s) == 0 || !(float64(a.sMed)*jointMargin < float64(a.jMed))
 	a.settled, a.since, a.turn, a.j, a.s = true, 0, 0, nil, nil
 	a.probes++
+}
+
+// decisive reports a probe whose first quad already has joint the faster by
+// jointDecisive: it settles there, and the separate arm's second half, the
+// slower by far, is not paid.
+func decisive(a *jointArm) bool {
+	return len(a.j) > 0 && len(a.s) > 0 && float64(median(a.s)) > jointDecisive*float64(median(a.j))
 }
 
 func median(v []time.Duration) time.Duration {

@@ -143,40 +143,50 @@ func TestHostBatchConcurrentGeneratesEqualAlone(t *testing.T) {
 					t.Fatalf("alone %d: %v", i, alone[i].err)
 				}
 			}
-			for _, n := range []int{2, 4, 8} {
-				t.Run(fmt.Sprintf("n=%d", n), func(t *testing.T) {
-					reqs := make([]*v1.GenerateRequest, n)
-					for i := range reqs {
-						reqs[i] = reqOf(i)
-					}
-					before, h0 := batchStats(t, c), lm.inst.RoutedStepRows()
-					got := concurrently(t, e, lm, c, reqs)
-					sent, exact := 0, 0
-					for i := range n {
-						if j := parted(t, lm, hostPrompts()[i], got[i].ids, alone[i].ids); j >= 0 {
-							t.Fatalf("row %d parts from its run alone at token %d\nbatched %v\nalone   %v",
-								i, j, got[i].ids, alone[i].ids)
+			for _, arm := range []struct {
+				name string
+				mode JointSteps
+			}{{"joint", JointAlways}, {"apart", JointNever}} {
+				for _, n := range []int{2, 4, 8} {
+					t.Run(fmt.Sprintf("%s/n=%d", arm.name, n), func(t *testing.T) {
+						lm.loop.promptArm = newPromptChoice(arm.mode)
+						reqs := make([]*v1.GenerateRequest, n)
+						for i := range reqs {
+							reqs[i] = reqOf(i)
 						}
-						if slices.Equal(got[i].ids, alone[i].ids) {
-							exact++
+						before, h0 := batchStats(t, c), lm.inst.RoutedStepRows()
+						got := concurrently(t, e, lm, c, reqs)
+						sent, exact := 0, 0
+						for i := range n {
+							if j := parted(t, lm, hostPrompts()[i], got[i].ids, alone[i].ids); j >= 0 {
+								t.Fatalf("row %d parts from its run alone at token %d\nbatched %v\nalone   %v",
+									i, j, got[i].ids, alone[i].ids)
+							}
+							if slices.Equal(got[i].ids, alone[i].ids) {
+								exact++
+							}
+							sent += len(got[i].ids)
 						}
-						sent += len(got[i].ids)
-					}
-					after := batchStats(t, c)
-					rows := lm.inst.RoutedStepRows() - h0
-					if rows == 0 || after.GetJointRows()-before.GetJointRows() != rows {
-						t.Fatalf("no rows shared a host pass: the model ran %d routed step row(s), stats %+v", rows, after)
-					}
-					if after.GetMaxSessionsPerStep() < int32(n) {
-						t.Fatalf("at most %d sessions a step, want %d", after.GetMaxSessionsPerStep(), n)
-					}
-					if posted := lm.loop.stats.postedTokens.Load(); posted < int64(sent) {
-						t.Fatalf("%d token events made beside their step, %d tokens sent", posted, sent)
-					}
-					t.Logf("%d of %d rows token-identical to alone; %d routed step rows, %d joint steps",
-						exact, n, rows, after.GetJointSteps()-before.GetJointSteps())
-				})
+						after := batchStats(t, c)
+						rows := lm.inst.RoutedStepRows() - h0
+						if rows == 0 || after.GetJointRows()-before.GetJointRows() != rows {
+							t.Fatalf("no rows shared a host pass: the model ran %d routed step row(s), stats %+v", rows, after)
+						}
+						if after.GetMaxSessionsPerStep() < int32(n) {
+							t.Fatalf("at most %d sessions a step, want %d", after.GetMaxSessionsPerStep(), n)
+						}
+						if solo := after.GetSoloRows() - before.GetSoloRows(); arm.mode == JointNever && solo < int64(n) {
+							t.Fatalf("%d rows ran apart where every prompt chunk runs apart, fewer than the %d prompts", solo, n)
+						}
+						if posted := lm.loop.stats.postedTokens.Load(); posted < int64(sent) {
+							t.Fatalf("%d token events made beside their step, %d tokens sent", posted, sent)
+						}
+						t.Logf("%d of %d rows token-identical to alone; %d routed step rows, %d joint steps",
+							exact, n, rows, after.GetJointSteps()-before.GetJointSteps())
+					})
+				}
 			}
+			lm.loop.promptArm = newPromptChoice(JointMeasured)
 
 			t.Run("violation-feed-next", func(t *testing.T) {
 				lm.loop.feedNext = true
@@ -227,11 +237,16 @@ func TestHostBatchConcurrentGeneratesEqualAlone(t *testing.T) {
 // forms, which fold apart (RULE 8; model.TestBatchMatchesForward bounds them).
 func TestHostBatchSampledRowsEqualAlone(t *testing.T) {
 	for _, name := range hostBatchModels() {
-		t.Run(name, func(t *testing.T) {
-			if i, got, want := sampledBatchParts(t, name); i >= 0 {
-				t.Fatalf("sampled row %d draws apart with the rows' order\nadmitted first %v\nadmitted last  %v", i, got, want)
-			}
-		})
+		for _, arm := range []struct {
+			name string
+			mode JointSteps
+		}{{"joint", JointAlways}, {"apart", JointNever}} {
+			t.Run(name+"/"+arm.name, func(t *testing.T) {
+				if i, got, want := sampledBatchParts(t, name, arm.mode); i >= 0 {
+					t.Fatalf("sampled row %d draws apart with the rows' order\nadmitted first %v\nadmitted last  %v", i, got, want)
+				}
+			})
+		}
 	}
 }
 
@@ -240,9 +255,9 @@ func TestHostBatchSampledRowsEqualAlone(t *testing.T) {
 // first row whose draws differ between the two, with both sequences, or -1
 // when every row drew the same tokens. The memory cache is off: each run's
 // prompts are its own.
-func sampledBatchParts(t *testing.T, name string) (int, []int32, []int32) {
+func sampledBatchParts(t *testing.T, name string, prompts JointSteps) (int, []int32, []int32) {
 	t.Helper()
-	e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways, NoMemCache: true})
+	e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways, PromptSteps: prompts, NoMemCache: true})
 	temp, topP := float32(0.9), float32(0.95)
 	reqOf := func(i int) *v1.GenerateRequest {
 		seed := uint64(7 + i)

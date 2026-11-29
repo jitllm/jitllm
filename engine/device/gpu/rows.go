@@ -575,10 +575,7 @@ func (g *devTier) prepRowsReserved() {
 	if bb == nil || g.bs == nil || g.bs.head == nil || !g.bs.head.ok {
 		return
 	}
-	m := g.markErr()
-	_, ok := g.reservedBlocks()
-	g.restoreErr(m)
-	if !ok {
+	if !g.rowsHeld() {
 		return
 	}
 	was := g.prewarming

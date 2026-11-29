@@ -129,6 +129,13 @@ func (b *stepBudget) observe(decoding, prompt int, d time.Duration) {
 	b.cur = min(max(min(w, 2*b.cur), budgetFloor), b.ceiling)
 }
 
+// noteDecode takes a decode step's time measured inside a step whose prompt
+// ran apart: the decode step, not a point of the fit.
+func (b *stepBudget) noteDecode(d time.Duration) {
+	k := 1 - budgetAlpha
+	b.dec, b.decN = k*b.dec+float64(d), k*b.decN+1
+}
+
 // want is the budget the fit gives, and whether it gives one: the spread of
 // the widths is wide enough for a slope, and the slope is positive.
 func (b *stepBudget) want() (int, bool) {

@@ -474,7 +474,7 @@ func TestACancelledRowLeavesItsPromptUnrun(t *testing.T) {
 		// Nothing is waiting, so the loop goroutine is parked in awaitWork
 		// and its rows are this goroutine's.
 		lp.rows = append(lp.rows, r)
-		if units := lp.promptUnits(nil, engine.MaxStepRows); len(units) != 0 {
+		if units := lp.promptUnits(nil, engine.MaxStepRows, false); len(units) != 0 {
 			t.Fatalf("begun %v: a cancelled row was fed %d unit(s)", begun, len(units))
 		}
 		select {

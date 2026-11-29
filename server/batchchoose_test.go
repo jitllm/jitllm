@@ -44,7 +44,9 @@ func TestJointChoiceFollowsTheMeasurement(t *testing.T) {
 	if c.pick(2) {
 		t.Fatal("separate steps at half the time did not win")
 	}
-	drive(c, 3, probe, flat(5*ms, 10*ms))
+	if _, s := drive(c, 3, probe, flat(5*ms, 10*ms)); s != probe/4 {
+		t.Fatalf("joint at half the time: the probe ran %d separate steps, want its first quad's %d", s, probe/4)
+	}
 	if !c.pick(3) {
 		t.Fatal("joint steps at half the time did not win")
 	}

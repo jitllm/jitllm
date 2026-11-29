@@ -99,7 +99,7 @@ func (r *Registry) Formed() int64 {
 }
 
 func (r *Registry) form(req Request) ([]Code, error) {
-	ks, codes, err := r.formCodes(req)
+	ks, codes, err := r.formRagged(req)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (r *Registry) form(req Request) ([]Code, error) {
 			} else {
 				br.Device.Tile = b.tile
 			}
-			_, bc, err := r.formCodes(br)
+			_, bc, err := r.formRagged(br)
 			if err != nil {
 				return nil, err
 			}
@@ -128,6 +128,29 @@ func (r *Registry) form(req Request) ([]Code, error) {
 		out[i] = c.Code
 	}
 	return out, nil
+}
+
+// raggedRows is the fewest rows a step of a sequence a row carries: two
+// sessions' tokens, the least a joint step steps together.
+const raggedRows = 2
+
+// formRagged is req's codes formed one way, and on a card at a step of a
+// sequence a row wider than raggedRows, its split ranges' partitions sized
+// for raggedRows at calls of at most that many rows (Device.SplitRows): a
+// joint step of few sessions fills the card rather than running the
+// capacity's partitions in order.
+func (r *Registry) formRagged(req Request) ([]*Kernel, []PartCode, error) {
+	ks, codes, err := r.formCodes(req)
+	if err != nil || req.Device.Kind != DeviceGPU || req.Step.Seqs != 0 || req.Step.Rows <= raggedRows {
+		return ks, codes, err
+	}
+	br := req
+	br.Device.SplitRows = raggedRows
+	_, bc, err := r.formCodes(br)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ks, alternatives(bc, codes, raggedRows), nil
 }
 
 // formCodes is req's codes formed one way, and the kernels they lower.
