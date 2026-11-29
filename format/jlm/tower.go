@@ -99,6 +99,11 @@ const (
 	// FilterPILLanczos is Pillow's LANCZOS, the sinc windowed by the sinc a
 	// third as wide.
 	FilterPILLanczos Filter = 4
+	// FilterVipsLanczos3 is libvips' resize (vips_resize) at its defaults,
+	// kernel lanczos3 and gap 2: on each shrinking axis a box shrink by the
+	// whole part of the shrink over the gap, then lanczos3 at the residual
+	// shrink, vertical first; then bicubic where an axis enlarges.
+	FilterVipsLanczos3 Filter = 5
 )
 
 // Precision is the arithmetic a resample keeps its samples, taps and sums in.
@@ -115,6 +120,9 @@ const (
 	// Pillow's passes and filters, the taps at the widest precision (to 21
 	// bits) at which an axis's largest weight holds in an int16.
 	PrecTorch Precision = 3
+	// PrecVips is libvips' 8-bit resample: masks at 65 phases in 12-bit
+	// fixed point, each pass rounded to 8 bits, its box its own rounding.
+	PrecVips Precision = 4
 )
 
 // PreStep is one step of the picture's preprocessing.
@@ -577,13 +585,15 @@ func (t *Tower) videoReadable() error {
 }
 
 // resizes says filter f is run in arithmetic p: the two-tap filter in float,
-// Pillow's in Pillow's fixed point.
+// Pillow's in Pillow's fixed point, libvips' in its own.
 func resizes(f Filter, p Precision) bool {
 	switch f {
 	case FilterTwoTap:
 		return p == PrecFloat
 	case FilterPILBilinear, FilterPILBicubic, FilterPILLanczos:
 		return p == PrecPIL || p == PrecTorch
+	case FilterVipsLanczos3:
+		return p == PrecVips
 	}
 	return false
 }

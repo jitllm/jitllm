@@ -364,6 +364,8 @@ func Verify(g *Graph, f Facts) error {
 				bad("%s: a picture's pass %d by chain %d", at, a.PicPass, a.Chain)
 			case a.PicColumns && a.PicPass != PicBand:
 				bad("%s: a picture's pass %d reading its column bands' sums", at, a.PicPass)
+			case a.PicRaw && (a.Chain != ChainPIL || !a.PicLive || a.PicTorch):
+				bad("%s: a picture's raw passes by chain %d, its size %v, torch %v", at, a.Chain, a.PicLive, a.PicTorch)
 			case a.PicBytes && (a.Chain != ChainPIL || a.PicCanvas || g.Values[o.Out[0]].Elem != ElemU32):
 				bad("%s: a picture's bytes by chain %d (on a canvas %v) into words %v", at, a.Chain, a.PicCanvas, g.Values[o.Out[0]].Elem == ElemU32)
 			}

@@ -16,12 +16,11 @@ import (
 // TestMoondream2PreparesItsProcessorsPicture holds moondream2's prepared
 // picture, converted beside its publisher's config.json, to its own
 // processor's global crop (scripts/moondream2gold.py): image_crops.py
-// resizes the whole picture to 378x378, its aspect not kept. The reference
-// resizes with libvips and the engine with Pillow's LANCZOS, so the picture
-// is held to Pillow's resize of it to within a level of 255, and Pillow's
-// distance from libvips' is the divergence .notes/divergences.md records
-// ("moondream2's global view"): on this picture's hard edges a mean of 4.2
-// and a worst sample of 135 levels. The violation is the mmproj converted
+// resizes the whole picture to 378x378 by libvips, its aspect not kept, and
+// the engine runs libvips' resize as its passes (composer.VipsPasses), so
+// every sample is the processor's byte. Pillow's LANCZOS parts from it on
+// this picture's hard edges by a mean of 4.2 levels, so the golden sees a
+// Pillow resize in libvips' place. The violation is the mmproj converted
 // alone: the mlp statement's shorter-side resize and centre crop, which
 // keeps the aspect and cuts the sides off.
 func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
@@ -79,11 +78,11 @@ func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
 	pil, ref := levels(jlmWithConfig(t, text, mm, filepath.Join("testdata", "configs", "moondream2")))
 	t.Logf("a %dx%d picture: %.3f levels of 255 from Pillow's resize on average, %.2f at worst; from image_crops.py's (libvips) %.3f and %.2f",
 		g.W, g.H, pil.mean, pil.worst, ref.mean, ref.worst)
-	if pil.mean > 0.05 || pil.worst > 1 {
-		t.Fatalf("the prepared picture is %.3f levels from Pillow's resize on average and %.2f at worst (bounds 0.05 and 1)", pil.mean, pil.worst)
+	if ref.worst > 0.01 {
+		t.Fatalf("the prepared picture is %.3f levels from the processor's on average and %.2f at worst: not its bytes", ref.mean, ref.worst)
 	}
-	if ref.mean > 4.5 || ref.worst > 140 {
-		t.Fatalf("the prepared picture is %.3f levels from the processor's on average and %.2f at worst, past the divergence recorded (4.5 and 140)", ref.mean, ref.worst)
+	if pil.mean < 1 {
+		t.Fatalf("Pillow's resize is %.3f levels from libvips' on this picture: the gate cannot see one in the other's place", pil.mean)
 	}
 	alone := filepath.Join(t.TempDir(), "moondream2-alone"+jlm.Ext)
 	if _, err := convert.FromGGUFs(text, mm, alone, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}); err != nil {
@@ -91,7 +90,7 @@ func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
 	}
 	bad, badRef := levels(alone)
 	t.Logf("violation (the mmproj alone, the mlp statement's crop): %.3f levels from Pillow's, %.3f from the processor's", bad.mean, badRef.mean)
-	if !(bad.mean > 1 && badRef.mean > 2*4.5) {
+	if !(bad.mean > 1 && badRef.mean > 9) {
 		t.Fatalf("VIOLATION: the mlp statement's crop reads %.3f and %.3f levels: the gate cannot see the processor", bad.mean, badRef.mean)
 	}
 }

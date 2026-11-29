@@ -1155,6 +1155,11 @@ type Attrs struct {
 	// reads as the step's (PixRGBA8), as a processor resizing more than once
 	// reads its own uint8 output.
 	PicBytes bool
+	// PicRaw says a Pillow resize's finishes add the request's bias
+	// (composer.RequestPicBias) rather than half its unit, and the
+	// horizontal sums its vertical pass reads are rounded but not clamped:
+	// libvips' resize, a pass of it at a time (composer.VipsPasses).
+	PicRaw bool
 	// PicFrame reads the step's second frame, a video's, from the byte the
 	// request's frame word names (composer.RequestPicFrame): its planes' and
 	// palette's offsets the frame's own, its size and format the first's.

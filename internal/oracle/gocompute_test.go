@@ -39,6 +39,10 @@ func goComputeAllowed() map[string]string {
 		// as Pillow's taps are once a size (the sound op reads it).
 		"composer/swr.go:swrBank": "libswresample's polyphase filter bank, built once a pair of rates as resample.c builds it: a constant table the sound op reads",
 		"composer/swr.go:poly":    "av_bessel_i0's rational approximation, evaluated for the bank's Kaiser window once a tap",
+		// A picture's libvips resize: each pass's taps, once a pass from the
+		// sizes, as Pillow's are once a size (the picture op reads them).
+		"composer/vipstaps.go:VipsTaps":        "libvips' sample position of each output and its masks' table, once a pass of a picture: the taps the picture op reads",
+		"composer/vipstaps.go:vipsLanczosMask": "libvips' lanczos3 mask at one phase, normalised as vips_reduce_make_mask does, once a phase of a pass",
 		// A request's and a picture's geometry, and a graph's attributes.
 		"engine/joint.go:decideJoint": "a question's temperature, 1/T for its type and option count, a scalar the decide kernel reads, once a question",
 		"engine/decide.go:answer":     "a rating question's levels, i/(r-1) for its r answers, once a question: the readout's parameters",
