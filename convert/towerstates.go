@@ -16,18 +16,22 @@ import (
 // the block's attributes and the picture's span in the prompt. Every number
 // is an expression over the tower's facts (towerFacts).
 type mjTower struct {
-	Requires []string     `json:"requires"`
-	Require  []mjRequire  `json:"require"`
-	Pre      []mjPreStep  `json:"pre"`
-	Entry    []mjTowerOp  `json:"entry"`
-	Block    mjTowerBlock `json:"block"`
-	Head     []mjTowerOp  `json:"head"`
-	Span     mjTowerSpan  `json:"span"`
-	Tables   []mjTable    `json:"tables"`
-	Marks    *mjMarks     `json:"marks"`
-	Video    *mjVideo     `json:"video"`
-	Taps     *mjTaps      `json:"taps"`
-	Chain    *mjChain     `json:"chain"`
+	Requires []string    `json:"requires"`
+	Require  []mjRequire `json:"require"`
+	Pre      []mjPreStep `json:"pre"`
+	// Processors is the steps a publisher's processor takes in place of
+	// Pre, by the class its config.json names (WithModelConfig): what a
+	// GGUF of that class does not state.
+	Processors map[string][]mjPreStep `json:"processors"`
+	Entry      []mjTowerOp            `json:"entry"`
+	Block      mjTowerBlock           `json:"block"`
+	Head       []mjTowerOp            `json:"head"`
+	Span       mjTowerSpan            `json:"span"`
+	Tables     []mjTable              `json:"tables"`
+	Marks      *mjMarks               `json:"marks"`
+	Video      *mjVideo               `json:"video"`
+	Taps       *mjTaps                `json:"taps"`
+	Chain      *mjChain               `json:"chain"`
 	// Let is values the rest reads, each named and evaluated in order once
 	// the required tensors are found; Drops the tensors the statement
 	// states, by role name, which then leave the container.
@@ -324,7 +328,13 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 	for _, r := range t.Require {
 		srcs = append(srcs, r.That)
 	}
-	pre, progs := t.Pre, [][]mjTowerOp{t.Entry, t.Head}
+	pre, progs := slices.Clone(t.Pre), [][]mjTowerOp{t.Entry, t.Head}
+	for _, c := range slices.Sorted(maps.Keys(t.Processors)) {
+		if len(t.Processors[c]) == 0 {
+			return fmt.Errorf("processor %q states no steps", c)
+		}
+		pre = append(pre, t.Processors[c]...)
+	}
 	lets := map[string]bool{}
 	for _, l := range t.Let {
 		lets[l[0]] = true

@@ -267,10 +267,11 @@ template does). -chat-template stores another in its place:
       Mistral-7B-Instruct-v0.3-Q4_K_M.gguf
 
 A GGUF can drop what its model's config.json states: MiniCPM-V's text GGUF
-carries no LongRoPE factors, and LFM2-VL's mmproj names no resampling filter.
--config reads them from the publisher's files (config.json and
-the preprocessor_config.json beside it); a GGUF that names LongRoPE and carries no
-factors is refused without it:
+carries no LongRoPE factors, LFM2-VL's mmproj names no resampling filter, and
+moondream2's names nothing of the processor that prepares its pictures.
+-config reads them from the publisher's files (config.json, whose class names
+the processor, and the preprocessor_config.json beside it); a GGUF that names
+LongRoPE and carries no factors is refused without it:
   -config FILE           a config.json or the model directory holding one
 
 It also takes a HuggingFace reference, which is downloaded first:
