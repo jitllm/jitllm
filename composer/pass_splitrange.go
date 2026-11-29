@@ -83,7 +83,7 @@ func (s SplitRange) split(ch []*Kernel, d Device) (int, []*Kernel, bool) {
 	if r := d.SplitRows; h.Seqs == 0 && r > 0 && r < h.Rows && mx.k.Capacity == h.Rows {
 		hs := h
 		hs.Rows = r
-		if b := s.Work.splits(g, hs, C, d.Slots); b > 1 && !s.Work.sequential(g, hs, d.Slots) && r*b <= rows*slots {
+		if b := s.Work.splits(g, hs, C, d); b > 1 && !s.Work.sequential(g, hs, d.Slots) && r*b <= rows*slots {
 			S, run, rows, slots = b, false, r, b
 		}
 	}
