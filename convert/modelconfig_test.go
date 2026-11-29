@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -172,4 +173,66 @@ func TestProcessorConfigStatesTheResample(t *testing.T) {
 		t.Fatalf("a config stating neither filter states %d, the mmproj's %d", other, file)
 	}
 	t.Logf("the mmproj's filter %d; the config's bilinear %d and bicubic %d", file, bilinear, bicubic)
+}
+
+// TestPublisherClassStatesThePictureSteps converts moondream2's mmproj
+// beside its publisher's config.json (WithModelConfig), which names the
+// class HfMoondream: the picture takes that processor's steps
+// (projectors.json's mlp processors), the whole picture resized to the
+// tower's square with its aspect not kept, as image_crops.py's global crop
+// does, where the mlp statement's own steps resize the shorter side and crop
+// the centre. The violations: no config, and a config naming no class the
+// statement states steps for, both keep the statement's own.
+func TestPublisherClassStatesThePictureSteps(t *testing.T) {
+	src := testmodels.Path("moondream2/moondream2-text-model-f16_ct-vicuna.gguf")
+	proj := testmodels.Path("moondream2/moondream2-mmproj-f16-20250414.gguf")
+	for _, p := range []string{src, proj} {
+		if !fileExists(p) {
+			testmodels.Missing(t, "MODEL MISSING: %s (see docs/testing.md) -- this gate proved nothing", p)
+		}
+	}
+	first := func(config string) jlm.PreStep {
+		t.Helper()
+		var o options
+		var pre *jlm.PreStep
+		o.pictureStep = func(s *jlm.PreStep) {
+			if pre == nil {
+				c := *s
+				pre = &c
+			}
+		}
+		if config != "" {
+			o.modelConfig = t.TempDir()
+			if err := os.WriteFile(filepath.Join(o.modelConfig, "config.json"), []byte(config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f, err := gguf.Open(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		vf, err := gguf.Open(proj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vf.Close()
+		if _, err := buildGGUF(f, vf, src, proj, o); err != nil {
+			t.Fatal(err)
+		}
+		if pre == nil {
+			t.Fatal("the tower states no picture step")
+		}
+		return *pre
+	}
+	got := first(`{"architectures": ["HfMoondream"], "model_type": "moondream1"}`)
+	want := []int32{378, 378, int32(jlm.FilterPILLanczos), int32(jlm.PrecPIL)}
+	if got.Kind != jlm.PreResize || !slices.Equal(got.Ints, want) {
+		t.Fatalf("HfMoondream's first step is %+v, not the whole picture resized to %v", got, want)
+	}
+	for name, config := range map[string]string{"no config": "", "another class": `{"architectures": ["LlavaForConditionalGeneration"]}`} {
+		if v := first(config); v.Kind != kindOf(t, "resize_short") {
+			t.Fatalf("VIOLATION: with %s the first step is %+v, not the statement's shorter-side resize", name, v)
+		}
+	}
 }

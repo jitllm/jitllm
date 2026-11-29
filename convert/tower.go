@@ -25,6 +25,9 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 		return nil, err
 	}
 	pics.taken = o.taken
+	if lt, err = o.processorTower(lt); err != nil {
+		return nil, err
+	}
 	t, err := lt.state(by, s, towerTook(o.taken, s.Vision.Projector.String()))
 	if err != nil {
 		return nil, err
@@ -228,4 +231,25 @@ func sincosAxes(s *jlm.Source, d, length int) error {
 	setF32Dims(&e, table, uint64(d), uint64(2*length))
 	s.Tensors = append(s.Tensors, e)
 	return nil
+}
+
+// processorTower is lt with the steps of the publisher's processor in place
+// of its own, where the config WithModelConfig names states a class lt
+// states steps for (mjTower.Processors), and lt where it names none.
+func (o options) processorTower(lt *mjTower) (*mjTower, error) {
+	if o.modelConfig == "" || len(lt.Processors) == 0 {
+		return lt, nil
+	}
+	c, err := modelConfigOf(o.modelConfig)
+	if err != nil {
+		return nil, err
+	}
+	for _, class := range c.Architectures {
+		if pre, ok := lt.Processors[class]; ok {
+			with := *lt
+			with.Pre = pre
+			return &with, nil
+		}
+	}
+	return lt, nil
 }

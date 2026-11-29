@@ -139,6 +139,9 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 			continue
 		}
 		take(name, p.Tower.Pre)
+		for class, pre := range p.Tower.Processors {
+			take(name+"'s "+class, pre)
+		}
 		if v := p.Tower.Video; v != nil && len(v.Pre) > 0 {
 			take(name+"'s video", v.Pre)
 		}

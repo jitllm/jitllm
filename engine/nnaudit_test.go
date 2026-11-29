@@ -1076,11 +1076,15 @@ func modelConfigs() map[string]string {
 }
 
 // keyConfigs are the publisher's config.json files, under testdata, each GGUF
-// by its name converts with because it does not state a key the converter reads
-// (a sliding window) and the GGUF oracle assumes what the config states: the
-// same model as the GGUF oracle's.
+// by its name converts with because it does not state what the converter reads
+// -- a sliding window, the class whose processor prepares its pictures -- and
+// the GGUF oracle's text is what the config states: the same text model as
+// the GGUF oracle's.
 func keyConfigs() map[string]string {
-	return map[string]string{"EXAONE-4.0-1.2B-Q4_K_M.gguf": "testdata/configs/EXAONE-4.0-1.2B/config.json"}
+	return map[string]string{
+		"EXAONE-4.0-1.2B-Q4_K_M.gguf":              "testdata/configs/EXAONE-4.0-1.2B/config.json",
+		"moondream2-text-model-f16_ct-vicuna.gguf": "testdata/configs/moondream2/config.json",
+	}
 }
 
 // auditPicture is the picture a towered model encodes in the census: the
