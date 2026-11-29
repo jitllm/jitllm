@@ -516,7 +516,7 @@ func pageAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, l
 // own distance from them where that is wider, and no such step may be
 // refused: Stats.KVStreamJoint counts the calls that streamed both.
 func TestSessionsEvictAtOnce(t *testing.T) {
-	m, err := model.Open(jlmOf(t, testmodels.Path("stories15M-q8_0.gguf")))
+	m, err := model.Open(jlmOf(t, testmodels.Path("SmolLM2-360M-Instruct-Q8_0.gguf")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,9 +595,18 @@ func (a evictArm) held() bool { return a.worst <= a.bound() }
 // taking turns a step at a time.
 func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, together, joint bool, extra ...gpu.Option) evictArm {
 	t.Helper()
-	const seq, gen = 128, 100
+	const seq, gen, kvPage = 512, 100, 64
+	// Each history spans several pages, so sending its oldest home saves
+	// room past the page each block streams it back through.
+	for k, p := range prompts {
+		long := slices.Clone(p)
+		for len(long) < 3*kvPage {
+			long = append(long, p[1:]...)
+		}
+		prompts[k] = long
+	}
 	g := atOnceTier(t, spec, func(c *gpu.Config) {
-		c.KVPage = 64 // the smallest page: a short history is two
+		c.KVPage = kvPage // the smallest page
 	}, extra...)
 	var alone [2]atOnceRun
 	var first [2]int32
@@ -630,26 +639,16 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 			}
 		}
 	}
-	// In one call the control is the same two stepped in one call with no
-	// budget: a step of two rows sums in another order than one of one.
-	var ref [][][]float32
-	if joint {
-		rs := make([]*Instance, len(prompts))
+	open := func() []*Instance {
+		sts := make([]*Instance, len(prompts))
 		for k := range prompts {
-			rs[k], _ = atOnceState(t, m, g, seq, prompts[k])
+			sts[k], _ = atOnceState(t, m, g, seq, prompts[k])
 		}
-		ref = make([][][]float32, len(rs))
-		jointSteps(rs, 0, gen, ref)
-		for _, st := range rs {
-			st.Close()
-		}
+		return sts
 	}
-	sts := make([]*Instance, len(prompts))
-	for k := range prompts {
-		sts[k], _ = atOnceState(t, m, g, seq, prompts[k])
-	}
-	got := make([][][]float32, len(sts))
-	errs := make([]error, len(sts))
+	var sts []*Instance
+	var got [][][]float32
+	var errs []error
 	// step forces session k through its step i.
 	step := func(k, i int) {
 		if errs[k] != nil {
@@ -696,12 +695,35 @@ func evictAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, 
 			}
 		}
 	}
+	run := func() {
+		sts = open()
+		got = make([][][]float32, len(sts))
+		errs = make([]error, len(sts))
+	}
+	// The same two with no budget first: what they hold at the end, scratch
+	// included, is the budget's measure. In one call it is the control too: a
+	// step of two rows sums in another order than one of one.
+	run()
+	forced(0, gen)
+	peak := g.Stats()
+	var ref [][][]float32
+	if joint {
+		ref = got
+	}
+	for _, st := range sts {
+		st.Close()
+	}
 	// One step before the budget is cut, so a lane the second session runs
-	// in at once is built and charged first; then a little room past what
-	// the histories hold and the slack the card keeps beside every
-	// allocation: they can grow only by sending their oldest pages home.
+	// in at once is built and charged first. Then two pages a block less
+	// than the two held at the end with no budget, and four pages more:
+	// every block sends history home, and what is left holds what the run
+	// still writes and the page each block streams its history back
+	// through. The pools' free pages hold nothing, and the cut gives them
+	// back.
+	run()
 	forced(0, 1)
-	if _, err := g.SetBudget(g.Stats().BudgetUsed + g.Stats().Slack + 256<<10); err != nil {
+	page := uint64(2 * 4 * sts[0].kvl.slots(kvPage*sts[0].kvl.kvDim()))
+	if _, err := g.SetBudget(peak.BudgetUsed - peak.KVFreeBytes - 2*page*uint64(m.Cfg.NLayer) + 4*page + peak.Slack); err != nil {
 		t.Fatal(err)
 	}
 	before := g.Stats()
