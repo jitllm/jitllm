@@ -272,6 +272,14 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	if st.spec != nil {
 		st.spec(nil, st.fr)
 	}
+	// The warm read behind placement waits while a fill reads (warm).
+	g.demanding.Add(1)
+	reading := true
+	defer func() {
+		if reading {
+			g.demanding.Add(-1)
+		}
+	}()
 	if st.pre != nil {
 		if cap(st.rd) < len(grp) {
 			st.rd = make([]streamRead, len(grp))
@@ -307,6 +315,12 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 			g.TStreamRead += time.Since(t2)
 			if err == nil {
 				err = st.rd[gi].err
+			}
+		}
+		if gi == len(grp)-1 || st.pre == nil {
+			if reading {
+				g.demanding.Add(-1)
+				reading = false
 			}
 		}
 		if err == nil {
@@ -542,6 +556,10 @@ func (st *streamBank) groups(g *devTier, k int) [][2]int {
 // largest term of the fill, 96 ms of 182 (placement.md 16c).
 const directSheet = 1 << 20
 
+// framePlane is directSheet for a sheet queued from a page-locked frame,
+// where a direct send copies nothing and a gather copies the plane twice.
+const framePlane = 64 << 10
+
 // put uploads one group of sheets into the compact bank. The compact bank is k
 // sheets back to back, so slots [lo, hi) are the byte range [lo*n, hi*n) of
 // every plane. A plane of directSheet or more is sent sheet by sheet from the
@@ -554,6 +572,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	// slots and every plane is sent sheet by sheet.
 	lo, hi := items[0].slot, items[0].slot+len(items)
 	contiguous := !st.cached()
+	// Out of page-locked frames a sheet goes to the card from its frame,
+	// queued with no copy at all, so only a plane small enough that the call
+	// costs more than copying it is gathered.
+	_, pw := s.(backend.PinnedWriter)
+	fromFrames := pw && g.pinnedFr.some()
 	g.pieces = g.pieces[:0]
 	// Every held sheet is released however put leaves, and the direct ones
 	// are sent first.
@@ -593,7 +616,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
-			direct := (n >= g.directBytes() || !contiguous) && stride == n
+			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte
 			if !direct {
 				buf = g.streamStage(m, pl, n*(hi-lo))
@@ -694,15 +717,34 @@ const copyChunk = 1 << 20
 // transfer out of page-locked memory runs at the link's rate where a
 // pageable one went through the driver's bounce buffer at 5.76 GiB/s
 // (placement.md 16c). Without it each is a pageable transfer from its frame.
-func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) error {
+func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) (err error) {
 	g.staged = g.staged[:0]
+	pw, _ := s.(backend.PinnedWriter)
+	queued := false
+	// A copy queued from a frame reads it after the call returns, and put
+	// releases the frames once this returns: the queue drains first.
+	defer func() {
+		if queued {
+			th := time.Now()
+			if serr := s.Sync(); err == nil {
+				err = serr
+			}
+			g.TStreamH2D += time.Since(th)
+		}
+	}()
 	for i := range ps {
 		if !ps[i].locked {
 			g.staged = append(g.staged, ps[i])
 			continue
 		}
 		th := time.Now()
-		if err := s.WriteAt(ps[i].dst, ps[i].off, ps[i].src); err != nil {
+		if pw != nil {
+			queued = true
+			err = pw.WriteAtPinned(ps[i].dst, ps[i].off, ps[i].src)
+		} else {
+			err = s.WriteAt(ps[i].dst, ps[i].off, ps[i].src)
+		}
+		if err != nil {
 			return err
 		}
 		g.TStreamH2D += time.Since(th)
@@ -4712,6 +4754,7 @@ func (g *devTier) graphBeside(l *layer) bool {
 // releaseBlock frees block li and every session's history on it. Callers
 // hold g.mu and drop the graph.
 func (g *devTier) releaseBlock(li int) {
+	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
 	g.freeRecSnaps(li)

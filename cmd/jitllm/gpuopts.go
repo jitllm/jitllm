@@ -45,6 +45,9 @@ func gpuOptions() []gpu.Option {
 	if n := num("JITLLM_CUDA_MAXREGS"); n > 0 {
 		o = append(o, gpu.WithCUDAMaxRegs(n))
 	}
+	if set("JITLLM_CUDA_HOST_ANY_NODE") {
+		o = append(o, gpu.WithCUDAHostAnyNode(true))
+	}
 	if set("JITLLM_GPU_VERBOSE") {
 		o = append(o, gpu.WithVerbose(true))
 	}
@@ -148,6 +151,8 @@ func gpuOptions() []gpu.Option {
 		{"JITLLM_GPU_STREAM", set("JITLLM_GPU_STREAM"), func(c *gpu.Config) { c.StreamExperts = true }},
 		{"JITLLM_GPU_STREAM_CACHE", num("JITLLM_GPU_STREAM_CACHE") > 0,
 			func(c *gpu.Config) { c.StreamCacheSlots = num("JITLLM_GPU_STREAM_CACHE") }},
+		{"JITLLM_GPU_STREAM_FUND", num("JITLLM_GPU_STREAM_FUND") != 0,
+			func(c *gpu.Config) { c.StreamCacheFund = num("JITLLM_GPU_STREAM_FUND") }},
 		{"JITLLM_GPU_NO_AUTOSTREAM", set("JITLLM_GPU_NO_AUTOSTREAM"), func(c *gpu.Config) { c.NoAutoStream = true }},
 		{"JITLLM_GPU_STREAM_NOPIN", set("JITLLM_GPU_STREAM_NOPIN"), func(c *gpu.Config) { c.StreamNoPin = true }},
 		{"JITLLM_GPU_STREAM_GROUPS", num("JITLLM_GPU_STREAM_GROUPS") > 0,

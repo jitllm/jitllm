@@ -1693,14 +1693,12 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 	if err != nil {
 		return err
 	}
+	// The read waits for the codes before it, so it is the drain too.
 	tw := time.Now()
-	if err := s.Sync(); err != nil {
-		return err
-	}
-	g.TStreamWait += time.Since(tw)
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
 		return err
 	}
+	g.TStreamWait += time.Since(tw)
 	st.count(uses)
 	one := g.kb.pageFault == PageFaultSwap && len(st.sel) == 1 && nExpert > 1
 	var picked uint32

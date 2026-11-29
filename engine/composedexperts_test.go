@@ -100,9 +100,12 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						in := m.PageFaults()
 						return got, st, in
 					}
+					// The arms read each page on demand, no warm read beside
+					// them, so a page-in past the resident arm's is a page read
+					// again.
 					stream := func(slots int) gpu.Option {
 						return gpu.WithConfig(func(c *gpu.Config) {
-							c.StreamExperts, c.StreamCacheSlots = true, slots
+							c.StreamExperts, c.StreamCacheSlots, c.NoStreamWarm = true, slots, true
 						})
 					}
 					// A card that does not hold every bank whole streams the

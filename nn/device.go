@@ -1551,6 +1551,14 @@ type AutoStreamer interface {
 	AutoStream(li int, total, bank uint64, nExpert, nUsed, blocks int, meanBase uint64) bool
 }
 
+// CacheFunder is an optional LayerDevice whose streamed blocks run on a
+// shared bank until the room placement leaves gives them expert caches of
+// their own: CacheShort reports how many run on it and how many bytes the
+// device lacks to give each the cache it funds.
+type CacheFunder interface {
+	CacheShort() (uncached int, short uint64)
+}
+
 // ExpertPlacer is an optional LayerDevice that can place a mixture block's
 // routed experts off the card: "host" runs them on the host (hybrid
 // execution), "card" streams their sheets to the card each token, "" leaves

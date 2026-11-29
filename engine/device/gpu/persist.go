@@ -594,6 +594,16 @@ func (p *persistSession) WriteAt(b backend.Buf, off int, d []byte) error {
 	return p.Session.WriteAt(b, off, d)
 }
 
+func (p *persistSession) WriteAtPinned(b backend.Buf, off int, d []byte) error {
+	if err := p.drain(); err != nil {
+		return err
+	}
+	if pw, ok := p.Session.(backend.PinnedWriter); ok {
+		return pw.WriteAtPinned(b, off, d)
+	}
+	return p.Session.WriteAt(b, off, d)
+}
+
 func (p *persistSession) Read(b backend.Buf, d []byte) error {
 	if err := p.drain(); err != nil {
 		return err

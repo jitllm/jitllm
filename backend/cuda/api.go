@@ -191,6 +191,31 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 	return d, nil
 }
 
+// NUMANode is the host memory node the card's link hangs off, from its PCI
+// address (CU_DEVICE_ATTRIBUTE_PCI_DOMAIN_ID, _BUS_ID, _DEVICE_ID) and the
+// kernel's sysfs, or -1 where either will not say.
+func (d *Device) NUMANode() int {
+	const attrPCIBus, attrPCIDevice, attrPCIDomain = 33, 34, 50
+	var dom, bus, dev int32
+	for _, a := range [3]struct {
+		v    *int32
+		attr int32
+	}{{&dom, attrPCIDomain}, {&bus, attrPCIBus}, {&dev, attrPCIDevice}} {
+		if d.drv.cuDeviceGetAttribute(a.v, a.attr, d.dev) != 0 {
+			return -1
+		}
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/sys/bus/pci/devices/%04x:%02x:%02x.0/numa_node", dom, bus, dev))
+	if err != nil {
+		return -1
+	}
+	var n int
+	if _, err := fmt.Sscan(string(b), &n); err != nil {
+		return -1
+	}
+	return n
+}
+
 // MaxGrid is the most blocks one launch may carry along x, as the driver
 // reports it, or 0 when it would not say.
 func (d *Device) MaxGrid() int { return d.maxGrid }
