@@ -797,6 +797,7 @@ input	composer/swrmix.go	"composer: a clip of %d channels has no layout to mix i
 bug	composer/swrmix.go	"composer: a clip of %d channels"
 input	composer/swrmix.go	"composer: swr does not mix a clip laid out as %#x"	the reference's refusal, matched
 refusal	composer/vipstaps.go	"composer: no weights hold libvips' box of %d samples"	a box past 174 samples has no 22-bit weight and bias that write libvips' multiply-shift mean: a square of 187 or fewer a side asked of a picture over 350 times as wide; the work is a wider fixed point in the finish
+bug	composer/vipstaps.go	"composer: libvips' box of %d samples"	vipsBoxWeights refuses a box past 174 samples first
 bug	composer/vipstaps.go	"composer: libvips' entry of %d taps, past %d"	the class's taps are sized from the passes' largest
 bug	composer/vipstaps.go	"composer: libvips' reduce of %d points, past %d"	the box leaves a residual shrink under 4, whose reduce is at most 25 points
 bug	composer/vipstaps.go	"composer: libvips' taps of outputs %d to %d of %d"
