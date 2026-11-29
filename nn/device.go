@@ -1164,6 +1164,15 @@ type KVPrewarmer interface {
 	PrewarmKV(positions int)
 }
 
+// KVExpecter is a device whose paged KV pool can grow ahead for one prompt.
+// ExpectKV makes room for positions more positions in every pool of a block
+// the caller's history is on, as PrewarmKV does, and keeps none ahead past
+// them: a prompt of many chunks grows each pool once rather than doubling it
+// chunk after chunk.
+type KVExpecter interface {
+	ExpectKV(positions int)
+}
+
 // BlockMover is a NamedDevice that moves a placed block to another of its
 // devices itself, the session's history copied from the source's pages into
 // the target's without a round trip through host memory (gpu.GPU, move.go).

@@ -105,15 +105,66 @@ func (g *GPU) PrewarmKV(positions int) {
 	}
 }
 
-// prewarmKV is PrewarmKV on one device.
-func (g *devTier) prewarmKV(positions int) {
+// ExpectKV is nn.KVExpecter for the zero session: a caller that never
+// attached.
+func (g *GPU) ExpectKV(positions int) { g.expectKV(0, positions) }
+
+// expectKV grows the pools of every device holding a block of session sid
+// as PrewarmKV does, keeping nothing ahead past them.
+func (g *GPU) expectKV(sid uint64, positions int) {
+	var buf [ownersStack]*devTier
+	for _, d := range g.owners(sid, buf[:0]) {
+		d.expectKV(positions)
+	}
+}
+
+// expectKV is ExpectKV on one device: every layer's pool grown, or none
+// where the room does not hold them all -- a prompt that does not fit grows
+// its layers together, chunk by chunk, and is refused where it always was,
+// not where some layers took the room ahead of the others.
+func (g *devTier) expectKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	kp := g.kvp
 	if !g.paged || kp == nil || positions <= 0 || kp.p <= 0 {
 		return
 	}
-	g.kvAhead = max(g.kvAhead, positions)
+	pages := (positions + kp.p - 1) / kp.p
+	var grown, peak uint64
+	for _, l := range kp.layers {
+		if len(l.free) >= pages {
+			continue
+		}
+		want := max(l.n+pages-len(l.free), 2*l.n)
+		if want > kp.maxPages(l) {
+			return
+		}
+		grown += kp.pageBytes(l) * uint64(want-l.n)
+		peak = max(peak, kp.pageBytes(l)*uint64(want))
+	}
+	if grown == 0 || !g.room(grown+peak+g.scratch) || !g.keepsSlot(grown) {
+		return
+	}
+	g.growAhead(positions)
+}
+
+// prewarmKV is PrewarmKV on one device.
+func (g *devTier) prewarmKV(positions int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.growAhead(positions) {
+		g.kvAhead = max(g.kvAhead, positions)
+	}
+}
+
+// growAhead grows each layer's pool to positions positions' worth of free
+// pages where the budget has the room (PrewarmKV's), reporting whether the
+// device holds a paged pool to grow. Callers hold g.mu.
+func (g *devTier) growAhead(positions int) bool {
+	kp := g.kvp
+	if !g.paged || kp == nil || positions <= 0 || kp.p <= 0 {
+		return false
+	}
 	pages := (positions + kp.p - 1) / kp.p
 	for _, l := range kp.layers {
 		if len(l.free) >= pages {
@@ -137,6 +188,7 @@ func (g *devTier) prewarmKV(positions int) {
 		}
 		g.KVPrewarmPages += l.n - before
 	}
+	return true
 }
 
 // promisedBytes is what the promise needs beyond the pool's free pages, at

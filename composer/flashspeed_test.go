@@ -27,7 +27,8 @@ import (
 // kernel's registers, spills and workgroup memory. JITLLM_FLASH_SHAPES, a
 // comma list of ROWS:KEYS:SHARED, times those flash forms in place of the
 // profile's. JITLLM_FLASH_AT puts the chunk at that position in place of
-// 1536. It runs its own rounds:
+// 1536. JITLLM_FLASH_KV=half holds the keys as binary16 rows by position
+// beside the values, as a card's binary16 history does. It runs its own rounds:
 //
 //	go test ./composer -run '^$' -bench ComposedFlash -benchtime 1x
 func BenchmarkComposedFlash(t *testing.B) {
@@ -182,6 +183,10 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 	} else {
 		n = b.KVAppend(b.In("k", c.kvh*c.dim), b.In("v", c.kvh*c.dim), 0)
 	}
+	halfKV := !latent && !c.f32v && os.Getenv("JITLLM_FLASH_KV") == "half"
+	if halfKV {
+		hist = composer.History{Keys: composer.Pool{Half: true}, Values: composer.Pool{Half: true}}
+	}
 	scale := 1 / math.Sqrt(float64(c.dim))
 	b.Out(b.Attend(b.In("q", c.heads*c.dim), n, graph.Attrs{NHead: c.heads, NKVHead: c.kvh, HeadDim: c.dim, Scale: scale}))
 	g := b.G
@@ -225,6 +230,13 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 		edit(vpool)
 	}
 	tables := map[string][]uint32{"rows": rows, "rows.n": {R}, "pages": pages, "kv.k": rnd(keys * w), "kv.v": vpool}
+	if halfKV {
+		kp := rnd(keys * w / 2)
+		for i, x := range kp {
+			kp[i] = x&0xBBFFBBFF | 0x30003000
+		}
+		tables["kv.k"] = kp
+	}
 	if latent {
 		tables["kv.k"] = vpool
 	}

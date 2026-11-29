@@ -110,3 +110,66 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 		}
 	}
 }
+
+// TestALongPromptGrowsEachPoolOnce: a prompt of several chunks on an
+// instance that places every block on a device grows each of the device's KV
+// pools at most once (ExpectKV, at the prompt's start) where the room is free
+// -- Stats.KVGrows across the Prefill is at most the blocks placed -- and
+// answers exactly as the same instance without the prewarm, whose pools
+// double chunk after chunk (the violation arm, which must grow more or the
+// gate proves nothing).
+func TestALongPromptGrowsEachPoolOnce(t *testing.T) {
+	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")
+	if src := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"); fileExists(src) {
+		p = jlmOf(t, src)
+	}
+	if _, err := os.Stat(p); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
+	}
+	type arm struct {
+		logits []float32
+		grows  int
+		placed int
+	}
+	run := func(prewarm bool) arm {
+		m, err := model.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || g == nil {
+			noDevice(t, "device", err)
+		}
+		defer g.Close()
+		in := m.Vocab.Encode(strings.Repeat("The river rose every spring until the bridges were islands. ", 200), true)[:1800]
+		st := testInstance(t, m, len(in)+16, WithKVF16(false), WithKVPrewarm(prewarm))
+		defer st.Close()
+		st.SetDevice(g)
+		before := g.Stats()
+		lg, err := st.Prefill(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return arm{append([]float32(nil), lg...), g.Stats().KVGrows - before.KVGrows, st.GPULayers()}
+	}
+	on, off := run(true), run(false)
+	t.Logf("a 1800-row prompt: %d growth(s) with the prewarm, %d without; %d and %d blocks placed", on.grows, off.grows, on.placed, off.placed)
+	if on.placed == 0 {
+		t.Skip("CARD TOO SMALL: no block placed -- this gate proved nothing on this device")
+	}
+	if off.grows <= on.placed {
+		t.Fatalf("without the prewarm the prompt grew the pools %d time(s) over %d blocks: the gate cannot tell the arms apart", off.grows, off.placed)
+	}
+	if on.grows > on.placed {
+		t.Fatalf("the prompt grew the pools %d time(s) over %d blocks: some grew more than once", on.grows, on.placed)
+	}
+	if on.placed != off.placed {
+		t.Fatalf("%d blocks placed with the prewarm, %d without", on.placed, off.placed)
+	}
+	for i := range on.logits {
+		if on.logits[i] != off.logits[i] && !(math.IsNaN(float64(on.logits[i])) && math.IsNaN(float64(off.logits[i]))) {
+			t.Fatalf("logit %d: %v with the prewarm, %v without: a pool's size changed the answer", i, on.logits[i], off.logits[i])
+		}
+	}
+}
