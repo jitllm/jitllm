@@ -16,7 +16,7 @@ import (
 // the free ids held, and demands the arm fall outside its bound: the band
 // its control widens it to must still see a page read stale.
 func TestSessionsEvictAtOnceDiscriminates(t *testing.T) {
-	m, err := model.Open(jlmOf(t, testmodels.Path("stories15M-q8_0.gguf")))
+	m, err := model.Open(jlmOf(t, testmodels.Path("SmolLM2-360M-Instruct-Q8_0.gguf")))
 	if err != nil {
 		t.Fatal(err)
 	}

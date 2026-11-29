@@ -784,19 +784,35 @@ func (g *devTier) cloneLane() (*lane, bool) {
 		v.promptW, v.stepW = s.promptW, s.stepW
 		// The decode scratch's forms over passes, as the placement holds
 		// lane0's (prewarmComposedBlock), at each history type the block is
-		// held as: a history the clone's step first reads in passes
-		// allocates nothing. One the budget leaves no room
-		// for here is left to its step: lane0 holds one for every block it
-		// keeps (passesRoomless).
+		// held as: a step over evicted history forms nothing and, inside its
+		// submission, makes no room for an instance, so a clone the budget
+		// leaves no room for one of is not built, and lane0, which holds one
+		// of every form, runs the call. Every form lane0's scratch holds an
+		// instance of, the clone holds one of too.
 		if len(s.bs.prompt) > 0 {
 			was := g.prewarming
 			g.prewarming = true
+			ok := true
 			for li, l := range v.layers {
-				if l != nil && l.ok && !l.nonCausal && l.geo == k && l.graph != nil && (!l.linear || l.withAttn) {
-					v.viewTypes(li, func() { v.streamServed(l, li, v.bs) })
+				if !ok || l == nil || !l.ok || l.nonCausal || l.geo != k || l.graph == nil || l.linear && !l.withAttn {
+					continue
+				}
+				v.viewTypes(li, func() {
+					v.bs.instNoRoom = false
+					if ok && !v.streamServed(l, li, v.bs) && v.bs.instNoRoom {
+						ok = false
+					}
+				})
+			}
+			for f := range s.bs.prompt {
+				if ok && v.promptInst(v.bs, f) == nil {
+					ok = false
 				}
 			}
 			g.prewarming = was
+			if !ok {
+				return fail()
+			}
 		}
 	}
 	v.useGeom(geoKey{})
