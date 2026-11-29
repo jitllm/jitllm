@@ -104,13 +104,35 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 
 // splits is how many partitions a step of keys keys takes: about the square
 // root of keys/PerSplit, at most what keeps SlotThreads threads a slot of
-// the device, at least what a partition's chunk holds.
-func (w Workgroups) splits(g workGeom, h Heads, keys, slots int) int {
+// the device, at least what a partition's chunk holds -- and, where the
+// device states its units, as many more as fill the last wave of the
+// workgroups its units hold at once: each partition takes its share of the
+// live span, so a grid of whole waves leaves no unit idle while the last
+// one runs. The fill leaves each partition PerSplit keys: a prompt's rows
+// each take a decode's partials, so five partitions of a short history's
+// three keys each cost a card the room of its blocks.
+func (w Workgroups) splits(g workGeom, h Heads, keys int, d Device) int {
 	groups := max(1, h.Rows) * h.Query / g.group
 	floor := (keys + g.chunk - 1) / g.chunk
-	capped := max(1, (slots+w.SlotThreads*groups-1)/(w.SlotThreads*groups))
+	capped := max(1, (d.Slots+w.SlotThreads*groups-1)/(w.SlotThreads*groups))
 	sq := 1 << int(math.Round(math.Log2(math.Sqrt(max(1, float64(keys)/float64(w.PerSplit))))))
-	return max(1, floor, min(sq, capped))
+	S := max(1, floor, min(sq, capped))
+	if wave := w.wave(g, h, d); wave > 0 && S > 1 && !w.sequential(g, h, d.Slots) {
+		S = max(S, min((groups*S+wave-1)/wave*wave/groups, keys/w.PerSplit))
+	}
+	return S
+}
+
+// wave is the workgroups of geometry g a device's units hold at once, by
+// their threads and the workgroup memory g declares; 0 where the device
+// states neither its units nor its workgroup memory.
+func (w Workgroups) wave(g workGeom, h Heads, d Device) int {
+	bytes := 4 * g.declares(w, h, d.Lanes)
+	if d.Units <= 0 || d.Shared <= 0 || d.Slots <= 0 || bytes <= 0 {
+		return 0
+	}
+	per := min(d.Slots/d.Units/(g.warps*d.Lanes), d.Shared/bytes)
+	return d.Units * per
 }
 
 // sequential reports whether a step's partitions are better one

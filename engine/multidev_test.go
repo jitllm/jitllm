@@ -141,7 +141,12 @@ func TestTheSeamMovesAcrossTwoDevices(t *testing.T) {
 			busy++
 		}
 	}
-	if busy < 2 {
+	switch {
+	case busy < 2 && len(placed) >= 2:
+		// Each device's budget is a third of the model's blocks: two devices
+		// that both have room share them.
+		t.Fatalf("%d devices, only %d took blocks (%v) at a third of the model each", len(placed), busy, placed)
+	case busy < 2:
 		t.Skipf("only %d device took blocks (%v) -- no seam spans two devices here",
 			busy, placed)
 	}

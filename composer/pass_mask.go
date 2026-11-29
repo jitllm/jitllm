@@ -18,6 +18,9 @@ func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		}
 		m := k.clone()
 		changed := false
+		// A load several folds read (one position's weight, read for each
+		// element a lane holds) is masked once.
+		masked := map[int]bool{}
 		for c, l := range m.Loops {
 			if !l.Range || l.Span == 0 {
 				continue
@@ -30,7 +33,7 @@ func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				for _, f := range m.foldsOf(c) {
 					for _, ld := range m.loadsFrom(m.Nodes[f].A, m.Bufs[b].Operand) {
 						nd := m.Nodes[ld]
-						if !m.holds(nd.Buf, b) || len(nd.Ax) < 2 {
+						if masked[ld] || !m.holds(nd.Buf, b) || len(nd.Ax) < 2 {
 							continue
 						}
 						// The position is the last axis, under the clamp a
@@ -41,6 +44,7 @@ func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 						}
 						live := m.add(Node{Op: OpLess, Type: ir.Pred, A: j, B: l.Span - 1})
 						v := m.add(nd)
+						masked[v] = true
 						m.Nodes[ld] = Node{Op: OpSelect, Type: nd.Type, A: live, B: v, C: m.f32(0)}
 						changed = true
 					}
