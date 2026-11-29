@@ -32,8 +32,9 @@ func cpuHeadRefused(why nn.Decline) error {
 	return fmt.Errorf("model: the composer does not serve the head on the CPU: %s", nn.DeclineName(int(why)))
 }
 
-// cpuRowsCap is the rows the CPU's form of several rows is composed for
-// (cpudev.RowsCap).
+// cpuRowsCap is the rows the CPU's parts of several rows (the head, the
+// inputs, the conversions) are composed for (cpudev.RowsCap); a block's form
+// of several rows is cpudev.BlockRows wide.
 const cpuRowsCap = cpudev.RowsCap
 
 // CPUForm is how the composer forms this host's CPU device
