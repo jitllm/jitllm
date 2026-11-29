@@ -109,6 +109,12 @@ type towerRun struct {
 	// (model.TowerGraphs.Stages), a word a pixel, the stages taking turns:
 	// each reads the last one's.
 	stageOut [2][]float32
+	// passes are a picture's passes of libvips' resize
+	// (model.TowerGraphs.Vips), vipsTile a strip's bytes as its entry writes
+	// them, and vipsOut each pass's picture, the passes taking turns.
+	passes   []composer.VipsPass
+	vipsTile []float32
+	vipsOut  [2][]uint32
 }
 
 // newTowerRun is a run of the model's tower tg, stated as t, its blocks the
@@ -137,6 +143,10 @@ func (in *Instance) newTowerRun(tg *model.TowerGraphs, base int, t *jlm.Tower) (
 	// A video class's entry is class len(tg.Classes)+i of the parts', and a
 	// picture stage's past them.
 	classes := append(append(tg.Classes[:len(tg.Classes):len(tg.Classes)], tg.Videos...), tg.Stages...)
+	if tg.Vips != nil {
+		// libvips' passes are the class past the stages'.
+		classes = append(classes, *tg.Vips)
+	}
 	words, stage := 0, 0
 	for _, cl := range classes {
 		words = max(words, composer.PicEntries(cl.Pic)*composer.PILEntryWords(cl.Pic.Taps))
@@ -147,6 +157,9 @@ func (in *Instance) newTowerRun(tg *model.TowerGraphs, base int, t *jlm.Tower) (
 	tr := &towerRun{s: ts, base: base, req: make([]uint32, composer.RequestPicTaps+words)}
 	if stage > 0 {
 		tr.stageOut = [2][]float32{make([]float32, stage), make([]float32, stage)}
+	}
+	if tg.Vips != nil {
+		tr.vipsTile = make([]float32, tg.Vips.Rows*model.StageWidth)
 	}
 	hn := n
 	var chain []nn.PartPlan
@@ -395,6 +408,10 @@ func (s *Instance) encodePicture(img image.Image, whole bool, dst, deep []float3
 	if err := squareFits(sq, tg.Classes[sq.Class].Pic); err != nil {
 		return nil, err
 	}
+	src, spl := words, pl
+	if words, pl, err = tr.resized(tg, src, spl, sq); err != nil {
+		return nil, err
+	}
 	if tg.Chain {
 		tr.squareRequest(pl, sq, tg.Classes[sq.Class].Pic, squares)
 		if err := ts.chainRun(tr, tg, words, pl.Px, dst, tg.Classes[0].Rows, tg.Classes[0].Rows); err != nil {
@@ -405,11 +422,17 @@ func (s *Instance) encodePicture(img image.Image, whole bool, dst, deep []float3
 	at := 0
 	for i := range squares {
 		if i > 0 {
+			last := sq
 			if sq, err = ps.At(i); err != nil {
 				return nil, err
 			}
 			if err := squareFits(sq, tg.Classes[sq.Class].Pic); err != nil {
 				return nil, err
+			}
+			if tg.Vips != nil && (sq.Ow != last.Ow || sq.Oh != last.Oh) {
+				if words, pl, err = tr.resized(tg, src, spl, sq); err != nil {
+					return nil, err
+				}
 			}
 		}
 		tr.squareRequest(pl, sq, tg.Classes[sq.Class].Pic, squares)
@@ -516,7 +539,85 @@ func bandRuns(tg *model.TowerGraphs, class int, px uint8) []uint8 {
 	case class < len(tg.Classes)+len(tg.Videos):
 		return tg.Videos[class-len(tg.Classes)].BandRuns[px]
 	}
-	return tg.Stages[class-len(tg.Classes)-len(tg.Videos)].BandRuns[px]
+	if i := class - len(tg.Classes) - len(tg.Videos); i < len(tg.Stages) {
+		return tg.Stages[i].BandRuns[px]
+	}
+	return tg.Vips.BandRuns[px]
+}
+
+// resized is the picture as square sq's resize reads it: where the tower
+// resizes by libvips' (model.TowerGraphs.Vips), its passes' picture at the
+// square's size, the request laid out for it; the picture itself where it
+// does not.
+func (tr *towerRun) resized(tg *model.TowerGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+	if tg.Vips == nil {
+		return words, pl, nil
+	}
+	words, pl, err := tr.vips(tg, words, pl, sq.Ow, sq.Oh)
+	if err != nil {
+		return nil, pl, err
+	}
+	// The passes wrote their own taps where the square's stood.
+	pl.Request(tr.req)
+	tr.tapsW = 0
+	return words, pl, nil
+}
+
+// vips runs libvips' resize of the picture to ow x oh as its passes
+// (composer.VipsPasses), each the libvips class's entry over the last
+// pass's bytes, in strips of at most its width each to the pass's whole
+// height laid side by side into the pass's picture; it is the last pass's
+// words and layout, the picture's own where it is ow x oh already.
+func (tr *towerRun) vips(tg *model.TowerGraphs, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
+	tr.passes = composer.VipsPasses(pl.W, pl.H, ow, oh, tr.passes[:0])
+	if len(tr.passes) == 0 {
+		return words, pl, nil
+	}
+	if p := tr.passes[len(tr.passes)-1]; p.OW != ow || p.OH != oh {
+		return nil, pl, fmt.Errorf("model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d", pl.W, pl.H, p.OW, p.OH, ow, oh)
+	}
+	cl := tg.Vips
+	a := cl.Pic
+	class := len(tg.Classes) + len(tg.Videos) + len(tg.Stages)
+	K, E := a.Taps, composer.PILEntryWords(a.Taps)
+	tr.cols = false
+	for i, p := range tr.passes {
+		if k := p.VipsTapCount(); k > K || p.OH > a.PicH {
+			return nil, pl, fmt.Errorf("model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d", i, p.OH, k, a.PicH, K)
+		}
+		bias, err := p.VipsBias()
+		if err != nil {
+			return nil, pl, fmt.Errorf("model: %w", err)
+		}
+		n := p.OW * p.OH
+		if cap(tr.vipsOut[i%2]) < n {
+			tr.vipsOut[i%2] = make([]uint32, n)
+		}
+		out := tr.vipsOut[i%2][:n]
+		strip := min(p.OW, a.PicW, a.Area()/p.OH)
+		pl.Request(tr.req)
+		tr.req[composer.RequestPicBias], tr.req[composer.RequestPicOH] = bias, uint32(p.OH)
+		tr.req[composer.RequestPicBandRows] = uint32(composer.PicBandRows(a, strip))
+		for c0 := 0; c0 < p.OW; c0 += strip {
+			sw := min(strip, p.OW-c0)
+			tr.req[composer.RequestPicOW] = uint32(sw)
+			if err := composer.VipsTaps(p, false, c0, sw, K, tr.req[composer.RequestPicTaps:]); err != nil {
+				return nil, pl, fmt.Errorf("model: %w", err)
+			}
+			if err := composer.VipsTaps(p, true, 0, p.OH, K, tr.req[composer.RequestPicTaps+sw*E:]); err != nil {
+				return nil, pl, fmt.Errorf("model: %w", err)
+			}
+			if err := tr.entry(bandRuns(tg, class, pl.Px), class, pl.Px, words, cl.Rows, tr.vipsTile); err != nil {
+				return nil, pl, fmt.Errorf("model: libvips' pass %d: %w", i, err)
+			}
+			tile := unsafe.Slice((*uint32)(unsafe.Pointer(&tr.vipsTile[0])), sw*p.OH)
+			for y := range p.OH {
+				copy(out[y*p.OW+c0:y*p.OW+c0+sw], tile[y*sw:(y+1)*sw])
+			}
+		}
+		words, pl = out, model.RGBA8Layout(p.OW, p.OH)
+	}
+	return words, pl, nil
 }
 
 // squareFits says whether square sq's resized picture fits its class

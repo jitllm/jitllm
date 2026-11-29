@@ -82,6 +82,11 @@ type TowerGraphs struct {
 	// first, each up to its pixels: the picture's bytes at a stage's size,
 	// which the next stage and the squares read.
 	Stages []towerClass
+	// Vips is the entry of the passes of libvips' resize
+	// (composer.VipsPasses) that take a picture to its square's size, which
+	// the square's resize then holds, where the tower resizes by libvips'
+	// (jlm.FilterVipsLanczos3); nil where it does not.
+	Vips *towerClass
 	// table and planes are the blocks' rotary table and its planes, nil for
 	// blocks that turn nothing.
 	Table  *graph.Graph
@@ -543,6 +548,13 @@ func (m *Model) BuildTowerGraphs() (*TowerGraphs, error) {
 		}
 		tg.Stages = append(tg.Stages, cl)
 	}
+	if w, h, ok := vipsResize(t); ok {
+		cl, err := vipsClass(w, h, dense)
+		if err != nil {
+			return nil, fmt.Errorf("model: the tower's libvips passes: %w", err)
+		}
+		tg.Vips = &cl
+	}
 	// What of a video its pictures cannot read the container refuses
 	// (jlm.Tower.Valid).
 	tg.Video = t.Video
@@ -713,6 +725,63 @@ func stageClass(t *jlm.Tower, maxPix int, f graph.Facts) (towerClass, error) {
 	return cl, nil
 }
 
+// VipsStrip is the most columns a pass of libvips' resize writes at once
+// (TowerGraphs.Vips): a wider pass runs in strips of its columns, each to
+// its whole height, laid side by side.
+const VipsStrip = 1024
+
+// vipsResize is the size the tower's resize step takes a picture to by
+// libvips' resize, if it does.
+func vipsResize(t *jlm.Tower) (w, h int, ok bool) {
+	for _, s := range t.Pre {
+		if s.Kind == jlm.PreResize && jlm.Filter(s.Ints[2]) == jlm.FilterVipsLanczos3 {
+			return int(s.Ints[0]), int(s.Ints[1]), true
+		}
+	}
+	return 0, 0, false
+}
+
+// vipsClass is the entry of libvips' passes to a w x h square, for each
+// sample format: a raw Pillow-form resize (graph.Attrs.PicRaw) writing its
+// bytes, in band passes and a finish, live up to VipsStrip columns or the
+// square's width and to the tallest a pass writes -- a box's or reduce's
+// under four times the square's side and one, the affine's the square's --
+// its taps the reduce's or the widest box a side of PictureMaxSide takes.
+func vipsClass(w, h int, f graph.Facts) (towerClass, error) {
+	var a graph.Attrs
+	if err := resizeChain(&a, jlm.FilterPILLanczos); err != nil {
+		return towerClass{}, err
+	}
+	a.Std, a.PicLive, a.PicBytes, a.PicRaw = [3]float64{1, 1, 1}, true, true, true
+	a.PicW, a.PicH = max(VipsStrip, w), 4*h+1
+	a.PicArea = a.PicW * a.PicH
+	a.Taps = max(composer.VipsReduceTaps, composer.PictureMaxSide/(2*min(w, h))+1)
+	cl := towerClass{Entry: map[uint8]*graph.Graph{}, Band: map[uint8]*graph.Graph{}, BandRuns: map[uint8][]uint8{},
+		Rows: (a.PicArea + StageWidth - 1) / StageWidth}
+	for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
+		a.Pixels = px
+		ba := a
+		ba.PicPass, ba.PicBytes = graph.PicBand, false
+		bb := graph.NewBlock(-1)
+		bb.Out(bb.Emit(graph.OpPicture, nil, []graph.Result{{Name: "vips.band", Width: 3}}, nil, ba, nil, nil)[0])
+		if err := graph.Verify(bb.G, f); err != nil {
+			return towerClass{}, err
+		}
+		ea := a
+		ea.PicPass = graph.PicFinish
+		b := graph.NewBlock(-1)
+		b.Out(b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "vips", Width: StageWidth, Elem: graph.ElemU32}}, nil, ea, nil, nil)[0])
+		if err := graph.Verify(b.G, f); err != nil {
+			return towerClass{}, err
+		}
+		key := BandKey(0, px)
+		cl.Entry[px], cl.Band[key], cl.BandRuns[px] = b.G, bb.G, []uint8{key}
+	}
+	cl.Pic = a
+	cl.Pic.PicPass = graph.PicWhole
+	return cl, nil
+}
+
 // towerEntry is the entry for pictures of sample format px: the record's
 // preprocessing as one op (graph.OpPicture), then its entry program over
 // the grid's patch rows and extra rows beside them (a class row's, before
@@ -723,7 +792,13 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 		switch s.Kind {
 		case jlm.PreResize:
 			a.PicW, a.PicH = int(s.Ints[0]), int(s.Ints[1])
-			if err := resizeChain(&a, jlm.Filter(s.Ints[2])); err != nil {
+			f := jlm.Filter(s.Ints[2])
+			if f == jlm.FilterVipsLanczos3 {
+				// libvips' passes bring the picture to the square's size
+				// (TowerGraphs.Vips), and the square's resize holds it there.
+				f = jlm.FilterPILLanczos
+			}
+			if err := resizeChain(&a, f); err != nil {
 				return nil, nil, err
 			}
 			a.PicTorch = jlm.Precision(s.Ints[3]) == jlm.PrecTorch
@@ -887,6 +962,8 @@ func resizeChain(a *graph.Attrs, f jlm.Filter) error {
 		a.Chain, a.Filter, a.PicSide = graph.ChainPIL, graph.FilterCubic, composer.PictureSide
 	case jlm.FilterPILLanczos:
 		a.Chain, a.Filter, a.PicSide = graph.ChainPIL, graph.FilterLanczos, composer.PictureSide
+	case jlm.FilterVipsLanczos3:
+		return fmt.Errorf("libvips' resize takes a picture to a square's stated size (TowerGraphs.Vips), not to a size of its own, a stage's or a frame's")
 	default:
 		return fmt.Errorf("a resize by filter %d, which no picture op runs", f)
 	}

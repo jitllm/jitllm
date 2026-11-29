@@ -79,6 +79,9 @@ const (
 	RequestPicCH
 	RequestPicCX
 	RequestPicCY
+	// RequestPicBias is what a raw resize's finishes add before their
+	// shift (graph.Attrs.PicRaw), in the taps' fixed point.
+	RequestPicBias
 	// RequestPicTaps is where a picture resized by Pillow's filters
 	// (graph.ChainPIL) has its taps: the output's columns' (PILTaps), then
 	// its rows', each entry PILEntryWords(Taps) words.
@@ -319,10 +322,28 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 		oy = x.op(OpMin, U, oy, x.op(OpSub, U, liveH(x), x.u(1)))
 		return x.op(OpAdd, U, x.u(RequestPicTaps), x.op(OpMul, U, x.op(OpAdd, U, liveW(x), oy), x.u(uint32(E))))
 	}
+	// bias is what a finish adds before its shift (I32): half the unit, or
+	// a raw resize's request's.
+	bias := func(x *exprs) int {
+		if a.PicRaw {
+			return x.un(OpBitcast, I, x.load(1, x.u(RequestPicBias)))
+		}
+		return x.i(1 << (pilPrecision - 1))
+	}
 	// finish is a sum of weights times bytes as Pillow's byte (U32).
 	finish := func(x *exprs, acc int) int {
-		v := x.un(OpBitcast, U, x.op(OpMax, I, x.op(OpAdd, I, acc, x.i(1<<(pilPrecision-1))), x.i(0)))
+		v := x.un(OpBitcast, U, x.op(OpMax, I, x.op(OpAdd, I, acc, bias(x)), x.i(0)))
 		return x.op(OpMin, U, x.op(OpShr, U, v, x.u(pilPrecision)), x.u(255))
+	}
+	// hfinish is a horizontal sum as the vertical pass reads it (I32):
+	// Pillow's byte, or a raw resize's sum shifted down, floored, unclamped
+	// -- offset by rawLift units into an unsigned shift, then taken back.
+	hfinish := func(x *exprs, acc int) int {
+		if !a.PicRaw {
+			return x.un(OpBitcast, I, finish(x, acc))
+		}
+		v := x.op(OpAdd, U, x.un(OpBitcast, U, x.op(OpAdd, I, acc, bias(x))), x.u(rawLift<<pilPrecision))
+		return x.op(OpSub, I, x.un(OpBitcast, I, x.op(OpShr, U, v, x.u(pilPrecision))), x.i(rawLift))
 	}
 	// weight is tap t's weight at entry base of the request's taps.
 	weight := func(x *exprs, base, t int) int {
@@ -431,7 +452,7 @@ func decomposePicturePIL(o graph.Op, c *Context) ([]Prim, error) {
 	if a.PicColumns {
 		hs, hv = TablePicHAcc.of(accOf(a)), v.un(OpBitcast, I, hv)
 	}
-	v.op(OpMul, I, weight(&v, vbase, vt), v.un(OpBitcast, I, finish(&v, hv)))
+	v.op(OpMul, I, weight(&v, vbase, vt), hfinish(&v, hv))
 
 	n := A * 3
 	vext := map[int]int{0: PictureWords, 1: reqWords, 2: HC * 3}

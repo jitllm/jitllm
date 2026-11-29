@@ -432,11 +432,10 @@ func newPicEnv(c picContext) *picEnv {
 	} else {
 		e.consts["marks"] = 0
 	}
-	for k, f := range map[string]jlm.Filter{"two_tap": jlm.FilterTwoTap, "pil_bilinear": jlm.FilterPILBilinear,
-		"pil_bicubic": jlm.FilterPILBicubic, "pil_lanczos": jlm.FilterPILLanczos} {
+	for k, f := range filterNames() {
 		e.consts["filter."+k] = float64(f)
 	}
-	for k, p := range map[string]jlm.Precision{"float": jlm.PrecFloat, "pil": jlm.PrecPIL, "torch": jlm.PrecTorch} {
+	for k, p := range precisionNames() {
 		e.consts["prec."+k] = float64(p)
 	}
 	return e

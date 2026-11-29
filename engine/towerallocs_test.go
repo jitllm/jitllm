@@ -2,8 +2,11 @@ package engine
 
 import (
 	"image"
+	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/internal/oracle"
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -12,7 +15,10 @@ import (
 // heap allocation (RULE 2f) -- on a tower of one square (SmolVLM's) and on
 // one of pictures of their own size, its entry formed for classes and its
 // buffers grown to the largest picture yet (synth-qwen2vl), and on every
-// stated tower's fixture over a picture of no tower's square. The counter
+// stated tower's fixture over a picture of no tower's square, and on
+// moondream2's, whose processor resizes by libvips' passes
+// (model.TowerGraphs.Vips) -- a box, a reduce and strips of columns for a
+// picture this size. The counter
 // must see an allocation where there is one: the first encode, which grows
 // the tower's buffers and its forms' own.
 func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
@@ -27,6 +33,21 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			return m, rgbPicture(g.Image.RGB, g.Image.W, g.Image.H), openOpts
 		}},
 	}
+	arms = append(arms, encodeArm{"moondream2", func(t *testing.T) (*model.Model, image.Image, []Option) {
+		text := testmodels.Path("moondream2/moondream2-text-model-f16_ct-vicuna.gguf")
+		mm := testmodels.Path("moondream2/moondream2-mmproj-f16-20250414.gguf")
+		if !sourcePresent(text, mm) {
+			testmodels.Missing(t, "MODEL MISSING: %s and %s (see docs/testing.md) -- this arm proved nothing", text, mm)
+		}
+		m, err := model.Open(jlmWithConfig(t, text, mm, filepath.Join("testdata", "configs", "moondream2")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Tower.Vips == nil {
+			t.Fatal("moondream2's tower resizes by no libvips passes: its config was not read")
+		}
+		return m, rgbPicture(oracle.PILPattern(1600, 1200), 1600, 1200), nil
+	}})
 	for _, src := range towerFixtures(t) {
 		arms = append(arms, encodeArm{src.name, func(t *testing.T) (*model.Model, image.Image, []Option) {
 			m, err := model.Open(pairContainer(t, src))

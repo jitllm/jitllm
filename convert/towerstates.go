@@ -541,11 +541,10 @@ func towerFacts(s *jlm.Source, geom jinja.Value) map[string]jinja.Value {
 		dims.AsDict().Set(t.Role.String(), jinja.NewList(ds))
 	}
 	filter, prec := jinja.NewDict(), jinja.NewDict()
-	for k, f := range map[string]jlm.Filter{"two_tap": jlm.FilterTwoTap, "pil_bilinear": jlm.FilterPILBilinear,
-		"pil_bicubic": jlm.FilterPILBicubic, "pil_lanczos": jlm.FilterPILLanczos} {
+	for k, f := range filterNames() {
 		filter.AsDict().Set(k, jinja.NewInt(int64(f)))
 	}
-	for k, p := range map[string]jlm.Precision{"float": jlm.PrecFloat, "pil": jlm.PrecPIL, "torch": jlm.PrecTorch} {
+	for k, p := range precisionNames() {
 		prec.AsDict().Set(k, jinja.NewInt(int64(p)))
 	}
 	kr := jinja.NewDict()
@@ -1261,4 +1260,15 @@ func chainBlockFacts(s *jlm.Source, b int32) (jinja.Value, map[string]bool) {
 	d.AsDict().Set("kr", kr)
 	d.AsDict().Set("vec", vec)
 	return d, held
+}
+
+// filterNames is the resample filters a statement names (filter.<name>).
+func filterNames() map[string]jlm.Filter {
+	return map[string]jlm.Filter{"two_tap": jlm.FilterTwoTap, "pil_bilinear": jlm.FilterPILBilinear,
+		"pil_bicubic": jlm.FilterPILBicubic, "pil_lanczos": jlm.FilterPILLanczos, "vips_lanczos3": jlm.FilterVipsLanczos3}
+}
+
+// precisionNames is the resample arithmetics a statement names (prec.<name>).
+func precisionNames() map[string]jlm.Precision {
+	return map[string]jlm.Precision{"float": jlm.PrecFloat, "pil": jlm.PrecPIL, "torch": jlm.PrecTorch, "vips": jlm.PrecVips}
 }

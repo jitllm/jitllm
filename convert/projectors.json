@@ -171,7 +171,7 @@
     ],
     "processors": {
      "HfMoondream": [
-      {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.pil_lanczos", "prec.pil"]},
+      {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.vips_lanczos3", "prec.vips"]},
       {"kind": "normalize", "floats": ["v.mean[0]", "v.mean[1]", "v.mean[2]", "v.std[0]", "v.std[1]", "v.std[2]"]}
      ]
     },

@@ -226,7 +226,7 @@ func TestPublisherClassStatesThePictureSteps(t *testing.T) {
 		return *pre
 	}
 	got := first(`{"architectures": ["HfMoondream"], "model_type": "moondream1"}`)
-	want := []int32{378, 378, int32(jlm.FilterPILLanczos), int32(jlm.PrecPIL)}
+	want := []int32{378, 378, int32(jlm.FilterVipsLanczos3), int32(jlm.PrecVips)}
 	if got.Kind != jlm.PreResize || !slices.Equal(got.Ints, want) {
 		t.Fatalf("HfMoondream's first step is %+v, not the whole picture resized to %v", got, want)
 	}
