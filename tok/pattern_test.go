@@ -318,14 +318,10 @@ func stagesOf() []pretok.Op {
 		{Kind: pretok.OpByteLevel, UseRegex: false, AddPrefixSpace: false},
 		{Kind: pretok.OpByteLevel, UseRegex: true, AddPrefixSpace: false},
 		{Kind: pretok.OpByteLevel, UseRegex: true, AddPrefixSpace: true},
-		{Kind: pretok.OpDigitGroups, Split: pretok.SplitParams{DigitGroup: 3}},
 		{Kind: pretok.OpDigits, Individual: false},
 		{Kind: pretok.OpDigits, Individual: true},
 		{Kind: pretok.OpDigitTriples},
-		{Kind: pretok.OpHunyuanSplit},
-		{Kind: pretok.OpKanaHanRuns},
 		{Kind: pretok.OpPunctuation, Behavior: "Contiguous"},
-		{Kind: pretok.OpSparkSplit},
 		{Kind: pretok.OpSplit, Split: pretok.SplitParams{Contractions: false, CaseFold: false, LetterMarks: false, DigitGroup: 1, CaseRuns: false, SuffixContract: false, PunctSlash: false, HanRuns: false}},
 		{Kind: pretok.OpSplit, Split: pretok.SplitParams{Contractions: false, CaseFold: false, LetterMarks: false, DigitGroup: 1, CaseRuns: true, SuffixContract: false, PunctSlash: true, HanRuns: false}},
 		{Kind: pretok.OpSplit, Split: pretok.SplitParams{Contractions: false, CaseFold: false, LetterMarks: false, DigitGroup: 3, CaseRuns: false, SuffixContract: false, PunctSlash: false, HanRuns: false}},
@@ -452,7 +448,7 @@ func TestSplitPatternsMatchTheStages(t *testing.T) {
 		compared++
 	}
 	dumpDiffs(t, diffs)
-	if want := 20; compared < want {
+	if want := 19; compared < want {
 		t.Errorf("compared %d stages, want at least %d: the gate ran over fewer stages than the table holds", compared, want)
 	}
 	t.Logf("%d stages over %d texts: %d splits agree, %d settled by the library", compared, len(corpus), agreed, asked)

@@ -174,20 +174,6 @@ func flattenPreTokenizer(node any) []Op {
 	return nil
 }
 
-// HunyuanWords is the exact pattern of Hunyuan's third Split stage, as its
-// tokenizer.json decodes (the \r and \n are the characters).
-const HunyuanWords = "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+" +
-	"|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+" +
-	"| ?[\\p{P}\\p{S}]+[\r\n]*" +
-	"|\\s*[\r\n]+|\\s+(?!\\S)|\\s+"
-
-// SparkWords is Spark-X2.5's third Split stage (OpSparkSplit), as its
-// tokenizer.json decodes.
-const SparkWords = "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+" +
-	"|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+" +
-	"| ?[\\p{P}\\p{S}]+" +
-	"|[\r\n]|\\s+(?!\\S)|\\s+"
-
 // regexpQuote is a literal String pattern as a regex that matches it: every
 // character the pattern syntax gives a meaning, escaped.
 func regexpQuote(lit string) string {
@@ -231,14 +217,6 @@ func (op Op) GoSource() string {
 		return "{Kind: OpDigitTriples}"
 	case OpPunctDefault:
 		return "{Kind: OpPunctDefault}"
-	case OpDigitGroups:
-		return fmt.Sprintf("{Kind: OpDigitGroups, Split: SplitParams{DigitGroup: %d}}", op.Split.DigitGroup)
-	case OpKanaHanRuns:
-		return "{Kind: OpKanaHanRuns}"
-	case OpHunyuanSplit:
-		return "{Kind: OpHunyuanSplit}"
-	case OpSparkSplit:
-		return "{Kind: OpSparkSplit}"
 	}
 	return "{}"
 }
@@ -261,12 +239,11 @@ func Validate(ops []Op) error {
 			default:
 				return fmt.Errorf("pretok: split behavior %q is not one the tokenizers library defines", o.Behavior)
 			}
-		case OpSplit, OpByteLevel, OpDigits, OpPunctuation, OpDigitTriples, OpPunctDefault,
-			OpDigitGroups, OpKanaHanRuns, OpHunyuanSplit, OpSparkSplit:
+		case OpSplit, OpByteLevel, OpDigits, OpPunctuation, OpDigitTriples, OpPunctDefault:
 		default:
 			return fmt.Errorf("pretok: stage kind %d is not one this model defines", o.Kind)
 		}
-		if (o.Kind == OpSplit || o.Kind == OpDigitGroups) && o.Split.DigitGroup < 1 {
+		if o.Kind == OpSplit && o.Split.DigitGroup < 1 {
 			return fmt.Errorf("pretok: a split stage with digit group %d", o.Split.DigitGroup)
 		}
 	}

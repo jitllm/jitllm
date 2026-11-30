@@ -226,14 +226,6 @@ func containerPreOps(ops []pretok.Op) ([]jlm.PreOp, error) {
 			p.Kind = jlm.PreDigitTriples
 		case pretok.OpPunctDefault:
 			p.Kind = jlm.PrePunctDefault
-		case pretok.OpDigitGroups:
-			p.Kind = jlm.PreDigitGroups
-		case pretok.OpKanaHanRuns:
-			p.Kind = jlm.PreKanaHanRuns
-		case pretok.OpHunyuanSplit:
-			p.Kind = jlm.PreHunyuanSplit
-		case pretok.OpSparkSplit:
-			p.Kind = jlm.PreSparkSplit
 		case pretok.OpPattern:
 			p.Kind = jlm.PrePattern
 		default:

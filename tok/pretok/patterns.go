@@ -15,7 +15,6 @@ const (
 	PunctuationPattern   = `[\p{P}\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]`
 	DigitTriplesPattern  = `[0-9][0-9][0-9]`
 	PunctDefaultPattern  = `[\p{P}\$\+<=>\^~\|]+`
-	KanaHanRunsPattern   = "[一-龥぀-ゟ゠-ヿ]+"
 	contractionAlternate = `(?i:'s|'t|'re|'ve|'m|'ll|'d)`
 )
 
@@ -51,14 +50,6 @@ func (op Op) AsPattern() (pattern, behavior string, ok bool) {
 		return DigitTriplesPattern, "Isolated", true
 	case OpPunctDefault:
 		return PunctDefaultPattern, "Isolated", true
-	case OpDigitGroups:
-		return `\p{N}{1,` + strconv.Itoa(max(op.Split.DigitGroup, 1)) + `}`, "Isolated", true
-	case OpKanaHanRuns:
-		return KanaHanRunsPattern, "Isolated", true
-	case OpHunyuanSplit:
-		return HunyuanWords, "Isolated", true
-	case OpSparkSplit:
-		return SparkWords, "Isolated", true
 	}
 	return "", "", false
 }

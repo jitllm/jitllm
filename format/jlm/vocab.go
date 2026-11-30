@@ -85,17 +85,11 @@ const (
 	// the first stage of the pipeline a vocabulary with no pre name gets
 	// (pretok.DefaultBPE). No parameters; a new code, as above.
 	PrePunctDefault PreOpKind = 7
-	// PreDigitGroups isolates \p{N} in groups of DigitGroup (HuggingFace's
-	// Split on "\p{N}{1,3}", Isolated); PreKanaHanRuns isolates runs of CJK
-	// ideographs, hiragana and katakana; PreHunyuanSplit is Hunyuan's word
-	// split. See the pretok ops of the same names. Hunyuan's pipeline is the
-	// three then ByteLevel; a reader that predates them refuses the arch.
-	PreDigitGroups  PreOpKind = 8
-	PreKanaHanRuns  PreOpKind = 9
-	PreHunyuanSplit PreOpKind = 10
-	// PreSparkSplit is Spark-X2.5's variant of it (pretok.OpSparkSplit); a
-	// reader that predates it refuses the stage.
-	PreSparkSplit PreOpKind = 11
+	// Codes 8 to 11 named a split by the pipeline it came from; since v32
+	// every such split is its pattern (PrePattern). A container carrying one
+	// is refused, naming its conversion again: the numbers are never reused.
+	PreRetiredLo PreOpKind = 8
+	PreRetiredHi PreOpKind = 11
 	// PrePattern is a Split as the model's tokenizer.json writes it: its
 	// regex (Pattern), behavior (Behavior) and Invert, run by the tokenizer's
 	// pattern engine. The pattern and the invert flag travel in the vocab
