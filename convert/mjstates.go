@@ -386,6 +386,15 @@ type mjStatesWindow struct {
 func (mj *modelJSON) checkStates() error {
 	for _, arch := range slices.Sorted(maps.Keys(mj.Container)) {
 		st := mj.Container[arch]
+		if t := st.Tensors; t != nil {
+			for _, table := range []map[string]mjTargets{t.Model, t.Block, t.BlockLinear} {
+				for n, ts := range table {
+					if slices.ContainsFunc(ts, func(t mjTensor) bool { return t.When != "" }) {
+						return fmt.Errorf("convert: %s: %s: %s states a when, which only a class's block table's targets take", mj.name, arch, n)
+					}
+				}
+			}
+		}
 		srcs := []string{st.NormEps, st.EmbdScale, st.AttnSoftcap, st.FinalSoftcap, st.LogitDiv,
 			st.RopeBase, st.ResidualScale, st.MoEStep, st.RopeSections, st.ClampKQV, st.NoRopeEvery,
 			st.LearnedPositions, st.FFNUngated}

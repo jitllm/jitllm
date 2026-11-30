@@ -72,6 +72,12 @@ TEXTS = [
 # (SmolLM3's pad 128004, OLMo 2's eos 50279) lie outside its vocabulary, and
 # nn.Embedding refuses a padding_idx there.
 SPM_IDS = dict(pad_token_id=0, bos_token_id=1, eos_token_id=2)
+GRANITE_SCALES = dict(embedding_multiplier=6.0, attention_multiplier=0.1, residual_multiplier=0.3, logits_scaling=4.0)
+# 64 wide at expand 2 is 128, eight heads of 16, state 16. One group: the
+# class's gated norm spans the whole width where the engine groups it as
+# mamba_ssm does (.notes/divergences.md), and Granite's releases have one.
+GRANITE_MAMBA = dict(mamba_n_heads=8, mamba_d_head=16, mamba_d_state=16, mamba_n_groups=1, mamba_expand=2,
+                     mamba_d_conv=4, mamba_conv_bias=True, mamba_proj_bias=False)
 
 
 # SYNTHETIC FIXTURES, made by the reference's own classes. The downloaded
@@ -319,6 +325,22 @@ SYNTH = {
                          "original_max_position_embeddings": 4, "beta_fast": 32.0, "beta_slow": 1.0,
                          "mscale": 1.0, "mscale_all_dim": 0.5, "llama_4_scaling_beta": 0.5},
     ), "tiny-random-MixtralForCausalLM"),
+    # Granite's four constants, each away from 1 and from the others: the
+    # embedding times 6, the scores times 0.1 in place of 1/sqrt(16), each
+    # residual branch times 0.3, the logits over 4.
+    "synth-hf-granite": ("granite", dict(**SPM_IDS, num_hidden_layers=3, **GRANITE_SCALES), "tiny-random-MixtralForCausalLM"),
+    "synth-hf-granitemoe": ("granitemoe", dict(**SPM_IDS, num_hidden_layers=3, num_local_experts=4,
+                                               num_experts_per_tok=2, **GRANITE_SCALES), "tiny-random-MixtralForCausalLM"),
+    # Granite 4.0's class two ways. A NoPE hybrid with a mixture and its
+    # shared expert, attention between two Mamba-2 blocks; and micro's shape, the shared MLP as the
+    # feed-forward of a dense model with the rotary on, a Mamba-2 block
+    # between two attention ones.
+    "synth-hf-granitehybrid": ("granitemoehybrid", dict(**SPM_IDS, **GRANITE_SCALES, **GRANITE_MAMBA, num_hidden_layers=4,
+        layer_types=["mamba", "attention", "mamba", "mamba"], position_embedding_type=None,
+        num_local_experts=4, num_experts_per_tok=2, intermediate_size=32, shared_intermediate_size=48), "tiny-random-MixtralForCausalLM"),
+    "synth-hf-granitehybrid-dense": ("granitemoehybrid", dict(**SPM_IDS, **GRANITE_SCALES, **GRANITE_MAMBA, num_hidden_layers=3,
+        layer_types=["attention", "mamba", "attention"], position_embedding_type="rope",
+        num_local_experts=0, num_experts_per_tok=0, shared_intermediate_size=96), "tiny-random-MixtralForCausalLM"),
 }
 TOKFILES = ["tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "tokenizer.model"]
 

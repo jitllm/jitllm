@@ -41,9 +41,10 @@ func recurrentFits(s jlm.SSMConfig) error {
 
 // stateLayers sets each layer's kind from what the library states for f's
 // GGUF architecture, where no reader has: a layer takes the last kind whose
-// tensors it all carries, attention where none. A statement no layer meets
-// is refused.
-func stateLayers(f *meta.File, c *Config) error {
+// tensors it all carries, attention where none. A GGUF no layer of which
+// meets the statement is refused; a class's layers stand in as its config
+// lists their kinds, so a list of attention alone is a model of attention.
+func stateLayers(f *meta.File, c *Config, class bool) error {
 	st, by, err := ggufStates(f.Arch())
 	if err != nil || st == nil || len(st.Layers) == 0 || c.LayerKinds != nil {
 		return err
@@ -65,6 +66,9 @@ func stateLayers(f *meta.File, c *Config) error {
 		if kinds[i] != jlm.LayerFullAttn {
 			stated++
 		}
+	}
+	if stated == 0 && class {
+		return nil
 	}
 	if stated == 0 {
 		return fmt.Errorf("%s states the layers' kinds, and no layer carries the tensors of one", by)
