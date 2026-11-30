@@ -49,9 +49,14 @@ func sidesWithTheSessionRun(out, want []int32, i int) bool {
 	return i < len(out) && i < len(want) && slices.Equal(out[:i+1], want[:i+1])
 }
 
-// recordedNearTies are teacher-forced positions where no two engines agree, so
-// a margin there says how one host rounded rather than whether the graph is
-// right. Apertus-8B's token 11 after "The capital of France is Paris, which is
+// recordedNearTies are teacher-forced positions where the GGUF oracle parts
+// from the model's own implementation (transformers), or no two engines agree,
+// so a margin there says how one engine rounded rather than whether the graph
+// is right. granite-4.0-micro's token 8 after "The capital of France is Paris.
+// Paris is located in the northern": the GGUF oracle " part", transformers'
+// GraniteMoeHybridForCausalLM " central" over " part" by 0.18 on the bf16
+// checkpoint and by 0.12 on the GGUF's own weights dequantized, jitllm
+// " central" by 0.94. Apertus-8B's token 11 after "The capital of France is Paris, which is
 // also the country's largest city.": the GGUF oracle " region" on an x86 Xeon
 // and " urban" on the M4, transformers' float32 checkpoint " not" with " Paris"
 // outside its top five, jitllm " thus" at a 0.19 margin on the Xeon (its f16
@@ -62,6 +67,7 @@ func sidesWithTheSessionRun(out, want []int32, i int) bool {
 func recordedNearTies() map[string]map[string]int {
 	return map[string]map[string]int{
 		"swiss-ai_Apertus-8B-Instruct-2509-Q4_K_M.gguf": {"The capital of France is": 11},
+		"granite-4.0-micro-Q4_K_M.gguf":                 {"The capital of France is": 8},
 	}
 }
 
