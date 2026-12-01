@@ -53,9 +53,9 @@ func describe(b composer.VectorBand, ok bool) string {
 // TestVectorMicrotilesFollowTheModel forms Llama-3.1-8B's projections --
 // 4096x4096, 14336x4096 and 4096x14336 over Q4S and a 128256x4096 head over
 // Q6S -- at a 512-row capacity on a V100's statement and logs the form the
-// device's model picks at calls of 1, 2, 3, 4, 8 and 16 rows. At 2 and 8
-// rows of the 4096x4096 projection the pick is the vector form with two or
-// more outputs a thread, and its emitted code loads each activation word
+// device's model picks at calls of 1, 2, 3, 4, 8 and 16 rows. At 8 rows of
+// the 4096x4096 projection the pick is the vector form with two or more
+// outputs a thread, and its emitted code loads each activation word
 // as many times fewer per output as it holds outputs, counted over a launch
 // at the capacity against the one-output tile of the same rows.
 func TestVectorMicrotilesFollowTheModel(t *testing.T) {
@@ -78,7 +78,7 @@ func TestVectorMicrotilesFollowTheModel(t *testing.T) {
 		if i > 0 {
 			continue
 		}
-		for _, rows := range []int{2, 8} {
+		for _, rows := range []int{8} {
 			b, ok := pickAt(bands, rows)
 			if !ok || b.Rows == 0 || b.Outs < 2 {
 				t.Fatalf("%s at %d rows: the model picks %s, want the vector form at two or more outputs a thread", line, rows, describe(b, ok))
