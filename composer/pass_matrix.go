@@ -329,10 +329,17 @@ func (p Matrix) regs(depth int, d Device) int {
 
 // regBudget is the registers a thread of p's workgroup holds on d.
 func (p Matrix) regBudget(d Device) int {
+	return threadRegs(d, 32*p.Warps[0]*p.Warps[1])
+}
+
+// threadRegs is the registers a thread of a workgroup threads wide holds
+// on d: its unit's register file over the workgroup, at most what a thread
+// addresses.
+func threadRegs(d Device, threads int) int {
 	if d.Regs == 0 || d.Units == 0 {
 		return maxThreadRegs
 	}
-	return min(maxThreadRegs, d.Regs*d.Slots/d.Units/(32*p.Warps[0]*p.Warps[1]))
+	return min(maxThreadRegs, d.Regs*d.Slots/d.Units/threads)
 }
 
 // matrixStage is the words of a matrix workgroup's stage: two stages of
