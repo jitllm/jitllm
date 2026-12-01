@@ -30,7 +30,7 @@ func Table() map[string][]Op {
 		// mlx-community/aya-23-8B-8bit
 		"command-r": {{Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// Xenova/dbrx-instruct-tokenizer
-		"dbrx": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		"dbrx": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Removed", Invert: true}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// deepseek-ai/deepseek-coder-6.7b-base
 		"deepseek-coder": {{Kind: OpPattern, Pattern: "[\r\n]", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "\\s?\\p{L}+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "\\s?\\p{P}+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[一-龥ࠀ-一가-\ud7ff]+", Behavior: "Isolated", Invert: false}, {Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// deepseek-ai/deepseek-llm-7b-base
