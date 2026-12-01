@@ -89,10 +89,8 @@ func (l *Loader) readCores(p PhysDevice, apiVer uint32) (cores int, from string,
 		l.vkGetPhysicalDeviceProperties2(p, up(&p2))
 		runtime.KeepAlive(ap)
 		if n := ap.shaderEngineCount * ap.shaderArraysPerEngine * ap.computeUnitsPerShaderArr; n > 0 {
-			if ap.wavefrontsPerSimd > 0 {
-				regs = int(ap.vgprsPerSimd / ap.wavefrontsPerSimd)
-			}
-			return int(n), extAMDCoreProps, regs, int(ap.maxVgprAllocation), int(n * ap.simdPerComputeUnit * ap.wavefrontsPerSimd * ap.wavefrontSize)
+			regs, most := amdRegs(ap.vgprsPerSimd, ap.wavefrontsPerSimd, ap.maxVgprAllocation)
+			return int(n), extAMDCoreProps, regs, most, int(n * ap.simdPerComputeUnit * ap.wavefrontsPerSimd * ap.wavefrontSize)
 		}
 	}
 	return 0, "", 0, 0, 0
@@ -113,3 +111,13 @@ func (c *Ctx) ThreadRegisters() int { return c.threadRegs }
 // MostThreadRegisters is the registers one lane addresses at most, as a
 // vendor extension states them (readCores), 0 where none does.
 func (c *Ctx) MostThreadRegisters() int { return c.mostRegs }
+
+// amdRegs is a lane's share of a SIMD's registers at its most resident waves
+// and the most one lane allocates, both 0 unless all three are stated: a
+// share without its limit would overstate what a unit holds.
+func amdRegs(perSimd, waves, most uint32) (regs, mostRegs int) {
+	if perSimd == 0 || waves == 0 || most == 0 {
+		return 0, 0
+	}
+	return int(perSimd / waves), int(most)
+}

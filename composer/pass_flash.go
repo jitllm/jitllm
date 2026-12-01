@@ -446,12 +446,12 @@ func (p Flash) crossing(whole *Kernel, g flashGeom, nc, out, width int, d Device
 // flashSplit is the workgroups a tile's blocks are dealt over where the
 // form states none: the fewest whose grid fills 95% of the slots its waves
 // span, at the workgroups of k a unit holds (their threads, their workgroup
-// memory, the most registers a thread of the device addresses). None where the launch holds
-// every workgroup at once already (resident) or the unsplit grid fills its
-// waves. On a V100 at a 12800-position chunk of 512 rows: 3 for Llama's
-// 128-wide heads (5121 us to 4475 with the merge; 5 reads 5040) and 256-wide
-// (6178 to 5415), none for 64-wide, whose unsplit grid is one wave of two a
-// unit (2550 against 3138 split).
+// memory, the most registers a thread of the device addresses). None where
+// the launch holds every workgroup at once already (resident) or the
+// unsplit grid fills its waves. On a V100 at a 12800-position chunk of 512
+// rows: 3 for Llama's 128-wide heads (5121 us to 4475 with the merge; 5
+// reads 5040) and 256-wide (6178 to 5415), none for 64-wide, whose unsplit
+// grid is one wave of two a unit (2550 against 3138 split).
 func flashSplit(k *Kernel, d Device) int {
 	if d.Units <= 0 || d.Slots <= 0 || k.Group <= 0 || resident(k, d) > 0 {
 		return 1
@@ -472,7 +472,8 @@ func flashSplit(k *Kernel, d Device) int {
 // flashSlots is the workgroups of k the device holds at once: those a unit
 // holds by their threads, their workgroup memory and their registers, on
 // every unit; 0 where a unit holds none. A flash thread takes the most
-// registers the device lets one address: its grid sets no bound.
+// registers the device lets one address (ThreadRegs): its grid sets no
+// bound. A device stating its registers states that limit too.
 func flashSlots(k *Kernel, d Device) int {
 	per := d.Slots / d.Units / k.Group
 	if sb := sharedBytes(k); d.Shared > 0 && sb > 0 {
@@ -498,7 +499,7 @@ func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 	if d.Shared > 0 {
 		limit = min(limit, d.Shared)
 	}
-	S := p.slices(Dk, Dv, d)
+	S := flashSlices(Dk/tk, Dv/tn)
 	G := flashGroup(H, Hk)
 	held := d.ScaleRows || d.ScaleAdd
 	g := p.layout(R*G, Dk, Dv, limit, tm, tn, tk, S, vik, held)
@@ -544,66 +545,21 @@ func (p Flash) layout(R, Dk, Dv, limit, tm, tn, tk, S int, vik, held bool) flash
 	return flashGeom{}
 }
 
-// slices is the warps a warp's rows are sliced over for heads Dk and Dv
-// wide on d: the fewest, a power of two dividing both, whose share of the
-// tiles a thread holds through the blocks (the row factor's, Dk/tk of them,
-// and the weighted sums', Dv/tn) fits the registers a thread of d addresses
-// beside those a block's trip holds, else the most that divide both. A
-// trip holds the exponentials' tiles of k (twice with their remainders)
-// and one tile of the second factor, or the dots' accumulator and one key
-// tile.
-func (p Flash) slices(Dk, Dv int, d Device) int {
-	tm, tn, tk := d.Matrix[0], d.Matrix[1], d.Matrix[2]
-	a := tileRegs(ir.TileType{Rows: tm, Cols: tk, Elem: ir.TileF16, Use: ir.TileA}, d)
-	bb := tileRegs(ir.TileType{Rows: tk, Cols: tn, Elem: ir.TileF16, Use: ir.TileB}, d)
-	c := tileRegs(ir.TileType{Rows: tm, Cols: tn, Elem: ir.TileF32, Use: ir.TileAcc}, d)
-	exp := p.Keys / tk * a
-	if p.Remainders {
-		exp *= 2
-	}
-	most := d.ThreadRegs
-	if most == 0 {
-		most = maxThreadRegs
-	}
-	budget := most - max(exp+bb, c+bb)
-	steps, jv := Dk/tk, Dv/tn
+// flashRegs is the registers a warp's share of the row factor's tiles
+// (four a tile of k) and of its weighted sums' (eight a tile) may take
+// before the head is sliced (flashSlices): fitted on sm_70's flash forms at
+// 128- and 256-wide heads, and held at 64 and 96 (BenchmarkComposedFlash).
+const flashRegs = 104
+
+// flashSlices is the warps a warp's rows are sliced over at steps tiles of
+// k and jv of the weighted sums: the fewest, a power of two dividing both,
+// whose share fits flashRegs, else the most that divide both.
+func flashSlices(steps, jv int) int {
 	S := 1
-	for steps/S*a+jv/S*c > budget && S < 8 && steps%(2*S) == 0 && jv%(2*S) == 0 {
+	for 4*steps/S+8*jv/S > flashRegs && S < 8 && steps%(2*S) == 0 && jv%(2*S) == 0 {
 		S *= 2
 	}
 	return S
-}
-
-// tileRegs is the 32-bit registers a lane holds of a collective tile of
-// type t on d: its share of the tile over a warp's 32 lanes, binary16 two a
-// register, as ptx and msl lay them. In the quad-pair layout
-// (fragmentForm) a factor's tiles are held by both pairs of each block of
-// 16 and an accumulator's at full width; with a side short of 16 the pairs
-// split k in sixteens instead, every pair holding the whole accumulator.
-func tileRegs(t ir.TileType, d Device) int {
-	per := 1
-	if t.Elem == ir.TileF16 {
-		per = 2
-	}
-	rows, cols := t.Rows, t.Cols
-	if !fragmentForm(d) {
-		return rows * cols / 32 / per
-	}
-	if d.Matrix[0]%16 == 0 && d.Matrix[1]%16 == 0 {
-		if t.Use == ir.TileAcc {
-			return rows * cols / 32 / per
-		}
-		return 2 * rows * cols / 32 / per
-	}
-	switch t.Use {
-	case ir.TileA:
-		cols = (cols + 15) / 16 * 16
-	case ir.TileB:
-		rows = (rows + 15) / 16 * 16
-	default:
-		return 4 * rows * cols / 32 / per
-	}
-	return rows * cols / 32 / per
 }
 
 // sameLoad reports whether node i of a and node j of b read the same

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer/ir"
-	"github.com/jitllm/jitllm/composer/ptx"
 )
 
 // TestFlashSplitFillsTheWaves holds flashSplit to the V100's measured
@@ -78,40 +77,24 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 	}
 }
 
-// TestFlashSlicesFollowTheDevice holds the warps a head is sliced over to the
-// registers its device states: on a V100's quad-pair tiles every head up to
-// 128 wide and a latent 192-wide key runs unsliced, a 256-wide head on two
-// warps and DeepSeek-V2-Lite's 576-wide latent row on four; tiles laid as
-// mma.sync lays them hold a 256-wide head unsliced; a thread held to 128
-// registers slices a 128-wide head. tileRegs is ptx's own count.
-func TestFlashSlicesFollowTheDevice(t *testing.T) {
-	v100 := Device{Kind: DeviceGPU, ThreadRegs: 255, Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta()}
-	mma := Device{Kind: DeviceGPU, ThreadRegs: 255, Matrix: [3]int{16, 16, 16}}
+// TestFlashSlotsFollowTheDevice holds a unit's flash workgroups to the most
+// registers a thread of its device addresses: a V100 at CUDA's 255 and at a
+// .maxnreg of 128, and an AMD unit of 64-lane waves at its maxVgprAllocation.
+func TestFlashSlotsFollowTheDevice(t *testing.T) {
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
 	capped := v100
 	capped.ThreadRegs = 128
-	p := Flash{Rows: 128, Keys: 32}
+	amd := Device{Kind: DeviceGPU, Units: 60, Lanes: 64, Slots: 60 * 4 * 10 * 64, Regs: 512 / 10, ThreadRegs: 256, Shared: 64 << 10}
+	k := &Kernel{Work: true, Group: 128, Bufs: []Buf{{Kind: BufShared, Elem: ir.U32, Size: 1024}}, Nodes: []Node{{Op: OpLoad, Buf: 0}}}
 	for _, c := range []struct {
-		name   string
-		d      Device
-		dk, dv int
-		want   int
+		name string
+		d    Device
+		want int
 	}{
-		{"v100/64", v100, 64, 64, 1}, {"v100/96", v100, 96, 96, 1}, {"v100/128", v100, 128, 128, 1},
-		{"v100/192:128", v100, 192, 128, 1}, {"v100/256", v100, 256, 256, 2}, {"v100/576:512", v100, 576, 512, 4},
-		{"mma/256", mma, 256, 256, 1}, {"capped/128", capped, 128, 128, 2},
+		{"v100", v100, 2 * 80}, {"v100 at 128", capped, 4 * 80}, {"amd", amd, 3 * 60},
 	} {
-		if got := p.slices(c.dk, c.dv, c.d); got != c.want {
-			t.Errorf("%s: %d warps a warp's rows, want %d", c.name, got, c.want)
-		}
-	}
-	for _, d := range []Device{v100, mma, {Matrix: [3]int{8, 8, 8}, Fragment: ir.MMAVolta()}} {
-		tm, tn, tk := d.Matrix[0], d.Matrix[1], d.Matrix[2]
-		volta := fragmentForm(d)
-		pairs := volta && tm%16 == 0 && tn%16 == 0
-		for _, tt := range []ir.TileType{{Rows: tm, Cols: tk, Elem: ir.TileF16, Use: ir.TileA}, {Rows: tk, Cols: tn, Elem: ir.TileF16, Use: ir.TileB}, {Rows: tm, Cols: tn, Elem: ir.TileF32, Use: ir.TileAcc}} {
-			if got, want := tileRegs(tt, d), ptx.LaneRegs(tt, volta, pairs); got != want {
-				t.Errorf("%v on %v: %d registers a lane, ptx lays %d", tt, d.Matrix, got, want)
-			}
+		if got := flashSlots(k, c.d); got != c.want {
+			t.Errorf("%s: %d workgroups resident, want %d", c.name, got, c.want)
 		}
 	}
 }
