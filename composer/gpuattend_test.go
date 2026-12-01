@@ -127,6 +127,8 @@ func TestComposedGPUAttendRows(t *testing.T) {
 		{attendRowsCase{12, 4, 64, 0, true, false}, attendInputs{ctx: 300, split: 3}},
 		{attendRowsCase{16, 8, 128, 0, false, false}, attendInputs{typed: true, ctx: 8192, split: 3}},
 		{attendRowsCase{8, 1, 64, 0, true, false}, attendInputs{latent: true, ctx: 2000, split: 2}},
+		{attendRowsCase{12, 2, 128, 0, false, false}, attendInputs{ctx: 8192}},
+		{attendRowsCase{12, 2, 128, 0, true, true}, attendInputs{}},
 	}
 	matrices, cuda := 0, false
 	for _, d := range devs {
