@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/tok/pretok"
 )
 
 // TestRetiredStagesAreRefused holds a container's stored stages to the kinds
@@ -39,13 +40,17 @@ func TestRetiredStagesAreRefused(t *testing.T) {
 // pre-tokenizer stages is refused naming the conversion, whatever name it
 // carries; stages are never looked up by name.
 func TestAContainerWithNoStagesIsRefused(t *testing.T) {
-	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx"} {
+	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx", "mpt"} {
+		want := "jitllm convert"
+		if _, named := pretok.Table()[name]; !named {
+			want = "-tokenizer"
+		}
 		toks := []string{"a", "b", "ab"}
 		vc := &jlm.Vocab{Kind: jlm.VocabBPE, Tokens: toks, Kinds: make([]jlm.TokenKind, len(toks)),
 			BOS: -1, EOS: -1, Unk: -1, Sep: -1, Pad: -1, Mask: -1, PreName: name,
 			Merges: []jlm.Merge{{Left: "a", Right: "b"}}}
-		if _, err := New(vc); err == nil || !strings.Contains(err.Error(), "jitllm convert") {
-			t.Errorf("%s with no stages: %v, want a refusal naming jitllm convert", name, err)
+		if _, err := New(vc); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s with no stages: %v, want a refusal naming %s", name, err, want)
 		}
 		vc.Pre = []jlm.PreOp{{Kind: jlm.PrePattern, Pattern: `\p{N}{1,3}`, Behavior: "Isolated"}}
 		if _, err := New(vc); err != nil {
