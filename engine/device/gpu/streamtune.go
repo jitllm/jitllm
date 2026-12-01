@@ -17,12 +17,16 @@ import (
 // Each knob is a ladderTuner, run one after another so a run measures one
 // knob: paired duels of the incumbent against
 // the next rung, interleaved in ABBA quads so drift cancels, climbing while
-// the challenger wins by more than the margin and settling otherwise. A run is
-// one token's fills on this device, so both arms see the same blocks.
+// the challenger wins by more than the margin. Where the first rung above the
+// start loses, the ladder descends the same way, so the start is where the
+// search begins and any rung can be reached. A run is one token's fills on
+// this device, so both arms see the same blocks.
 type ladderTuner struct {
 	vals         []int
 	best, chal   int // rungs; chal -1 once settled
 	cur          int
+	step         int  // +1 climbing, -1 descending
+	moved        bool // a challenger has won
 	per, n, turn int
 	t            time.Duration
 	quad         [4]time.Duration
@@ -43,9 +47,9 @@ func newLadder(vals []int, start int) *ladderTuner {
 			b = i
 		}
 	}
-	t := &ladderTuner{vals: vals, best: b, chal: b + 1, cur: b}
+	t := &ladderTuner{vals: vals, best: b, chal: b + 1, cur: b, step: 1}
 	if t.chal >= len(vals) {
-		t.chal = -1
+		t.chal, t.step = b-1, -1
 	}
 	return t
 }
@@ -74,12 +78,15 @@ func (t *ladderTuner) done(d time.Duration) {
 			med, iqr := medianIQRf(t.rat)
 			t.rat = t.rat[:0]
 			switch {
-			case iqr/med > ladderMaxIQR || med >= ladderMargin:
-				t.chal = -1
-			case t.chal+1 >= len(t.vals):
-				t.best, t.chal = t.chal, -1
+			case iqr/med <= ladderMaxIQR && med < ladderMargin:
+				t.best, t.moved = t.chal, true
+				if t.chal += t.step; t.chal < 0 || t.chal >= len(t.vals) {
+					t.chal = -1
+				}
+			case !t.moved && t.step > 0 && t.best > 0:
+				t.chal, t.step = t.best-1, -1
 			default:
-				t.best, t.chal = t.chal, t.chal+1
+				t.chal = -1
 			}
 		}
 	}
