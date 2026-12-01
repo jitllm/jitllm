@@ -54,15 +54,23 @@ type amdCoreProps struct {
 // its residency in (shaderWarpsPerSM; its SubgroupSize builtin is 32).
 const nvWarp = 32
 
+// nvThreadRegs is the 32-bit registers an NVIDIA thread addresses at most,
+// 255 on every compute capability from 3.5 as the CUDA C++ Programming
+// Guide's technical specifications state it; VK_NV_shader_sm_builtins is
+// NVIDIA's.
+const nvThreadRegs = 255
+
 // readCores asks the two vendor extensions for the compute-unit count; 0 and
 // an empty source when neither answers. VK_AMD_shader_core_properties states
 // a SIMD's registers and its most resident waves too, and regs is a lane's
-// share of them at that occupancy; VK_NV_shader_sm_builtins states none.
+// share of them at that occupancy, most the registers a lane allocates at
+// most (maxVgprAllocation); VK_NV_shader_sm_builtins states neither, and
+// most is then NVIDIA's per-thread limit (nvThreadRegs).
 // slots is the threads the device holds resident, each extension's units
 // times its most resident threads a unit, 0 where it does not say.
-func (l *Loader) readCores(p PhysDevice, apiVer uint32) (cores int, from string, regs, slots int) {
+func (l *Loader) readCores(p PhysDevice, apiVer uint32) (cores int, from string, regs, most, slots int) {
 	if apiVer < apiVersionForProps {
-		return 0, "", 0, 0
+		return 0, "", 0, 0, 0
 	}
 	if ok, err := l.hasExtension(p, extSMBuiltins); err == nil && ok {
 		sp := onHeap[smBuiltinsProps]()
@@ -71,7 +79,7 @@ func (l *Loader) readCores(p PhysDevice, apiVer uint32) (cores int, from string,
 		l.vkGetPhysicalDeviceProperties2(p, up(&p2))
 		runtime.KeepAlive(sp)
 		if sp.smCount > 0 {
-			return int(sp.smCount), extSMBuiltins, 0, int(sp.smCount * sp.warpsPerS * nvWarp)
+			return int(sp.smCount), extSMBuiltins, 0, nvThreadRegs, int(sp.smCount * sp.warpsPerS * nvWarp)
 		}
 	}
 	if ok, err := l.hasExtension(p, extAMDCoreProps); err == nil && ok {
@@ -84,10 +92,10 @@ func (l *Loader) readCores(p PhysDevice, apiVer uint32) (cores int, from string,
 			if ap.wavefrontsPerSimd > 0 {
 				regs = int(ap.vgprsPerSimd / ap.wavefrontsPerSimd)
 			}
-			return int(n), extAMDCoreProps, regs, int(n * ap.simdPerComputeUnit * ap.wavefrontsPerSimd * ap.wavefrontSize)
+			return int(n), extAMDCoreProps, regs, int(ap.maxVgprAllocation), int(n * ap.simdPerComputeUnit * ap.wavefrontsPerSimd * ap.wavefrontSize)
 		}
 	}
-	return 0, "", 0, 0
+	return 0, "", 0, 0, 0
 }
 
 // Cores is the device's compute-unit count and the extension that stated it,
@@ -101,3 +109,7 @@ func (c *Ctx) Slots() int { return c.slots }
 // ThreadRegisters is a lane's registers when its SIMD holds the most waves it
 // can, as a vendor extension states them, 0 where none does.
 func (c *Ctx) ThreadRegisters() int { return c.threadRegs }
+
+// MostThreadRegisters is the registers one lane addresses at most, as a
+// vendor extension states them (readCores), 0 where none does.
+func (c *Ctx) MostThreadRegisters() int { return c.mostRegs }

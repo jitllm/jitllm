@@ -28,7 +28,8 @@ import (
 // kernel's registers, spills and workgroup memory. JITLLM_FLASH_SHAPES, a
 // comma list of ROWS:KEYS:SHARED, times those flash forms in place of the
 // profile's. JITLLM_FLASH_AT puts the chunk at that position in place of
-// 1536. JITLLM_FLASH_KV=half holds the keys as binary16 rows by position
+// 1536, and JITLLM_FLASH_ROWS makes the chunk that many rows in place of 512.
+// JITLLM_FLASH_KV=half holds the keys as binary16 rows by position
 // beside the values, as a card's binary16 history does. It runs its own rounds:
 //
 //	go test ./composer -run '^$' -bench ComposedFlash -benchtime 1x
@@ -43,7 +44,7 @@ func BenchmarkComposedFlash(t *testing.B) {
 		if d.API() != "ptx" {
 			continue
 		}
-		for _, c := range []attendRowsCase{{32, 8, 64, 0, false, false}, {32, 8, 128, 0, false, false}, {32, 8, 64, 0, false, true}, {32, 8, 128, 0, false, true}, {16, 8, 256, 0, false, false}} {
+		for _, c := range []attendRowsCase{{32, 8, 64, 0, false, false}, {32, 8, 128, 0, false, false}, {32, 8, 64, 0, false, true}, {32, 8, 128, 0, false, true}, {16, 8, 256, 0, false, false}, {32, 32, 96, 0, false, false}} {
 			for _, fl := range flashConfigs(t) {
 				dev := gpuDevice(d)
 				dev.Matrix = [3]int{16, 16, 16}
@@ -176,7 +177,11 @@ func flashRun(t testing.TB, d backend.Device, reg *composer.Registry, dev compos
 // edit before they are written, where it is set; latent states a history
 // whose values are its keys' rows, one kv head of binary16 rows (MLA's).
 func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev composer.Device, c attendRowsCase, p0, rounds int, latent bool, edit func([]uint32)) []uint32 {
-	const page, R, reps = 64, 512, 5
+	const page, reps = 64, 5
+	R := 512
+	if v, err := strconv.Atoi(os.Getenv("JITLLM_FLASH_ROWS")); err == nil && v > 0 {
+		R = v
+	}
 	keys := (p0+R+page-1)/page*page + 2*page
 	b := graph.New()
 	hist := composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: !c.f32v}}
@@ -234,7 +239,7 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 	if edit != nil {
 		edit(vpool)
 	}
-	tables := map[string][]uint32{"rows": rows, "rows.n": {R}, "pages": pages, "kv.k": rnd(keys * w), "kv.v": vpool}
+	tables := map[string][]uint32{"rows": rows, "rows.n": {uint32(R)}, "pages": pages, "kv.k": rnd(keys * w), "kv.v": vpool}
 	if halfKV {
 		kp := rnd(keys * w / 2)
 		for i, x := range kp {

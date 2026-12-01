@@ -215,9 +215,14 @@ func (tl *tileLower) prologue() {
 func slots(k int) int { return (k + 15) / 16 }
 
 // count is how many registers a lane holds of a tile.
-func (tl *tileLower) count(t ir.TileType) int {
+func (tl *tileLower) count(t ir.TileType) int { return LaneRegs(t, tl.volta, tl.pairs) }
+
+// LaneRegs is how many registers a lane holds of a tile of type t: in
+// Volta's quad-pair layout (volta), its output split by pairs where every
+// tile's outer sides are in sixteens (pairs), else in mma.sync's.
+func LaneRegs(t ir.TileType, volta, pairs bool) int {
 	n := (t.Rows / 8) * (t.Cols / 8)
-	if tl.pairs {
+	if pairs {
 		switch t.Use {
 		case ir.TileA:
 			return 2 * (t.Rows / 16) * (t.Cols / 4)
@@ -226,7 +231,7 @@ func (tl *tileLower) count(t ir.TileType) int {
 		}
 		return 8 * (t.Rows / 16) * (t.Cols / 16)
 	}
-	if tl.volta {
+	if volta {
 		switch t.Use {
 		case ir.TileA:
 			return 2 * (t.Rows / 8) * slots(t.Cols)

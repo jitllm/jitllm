@@ -938,6 +938,15 @@ func (c *cudaDev) SharedPerMultiprocessor() int { return c.d.SharedPerMultiproce
 
 func (c *cudaDev) ThreadRegisters() int { return c.d.ThreadRegisters() }
 
+// MostThreadRegisters is the device's per-thread limit, or the .maxnreg every
+// kernel is compiled under (Opts.CUDAMaxRegs) where that is lower.
+func (c *cudaDev) MostThreadRegisters() int {
+	if c.maxRegs > 0 {
+		return min(c.maxRegs, c.d.MostThreadRegisters())
+	}
+	return c.d.MostThreadRegisters()
+}
+
 func (c *cudaDev) L2Bytes() int { return c.d.L2Bytes() }
 
 // Mem is free and total device memory. It is an optional interface rather than

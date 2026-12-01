@@ -259,6 +259,15 @@ func threadRegs(d backend.Device) int {
 	return 0
 }
 
+// mostThreadRegs is the registers one thread addresses at most where its
+// backend says, else 0.
+func mostThreadRegs(d backend.Device) int {
+	if r, ok := d.(backend.RegisterDevice); ok {
+		return r.MostThreadRegisters()
+	}
+	return 0
+}
+
 // narrowGroups lowers the most threads the composer gives this device's
 // workgroups to the widest power of two a pipeline that refused its form's
 // width allows (backend.GroupTooWide), and says whether it lowered it: the
@@ -308,7 +317,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 	}
 	g.Stats.ComposedLanes = lanes
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
-		Regs: threadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
+		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), Shared: sharedPerUnit(g.dev), Launch: g.launchWords(),
 		Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}

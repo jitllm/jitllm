@@ -38,6 +38,9 @@ type Device struct {
 	// Regs, where known, is the 32-bit registers a thread holds when a
 	// multiprocessor holds the most threads it can.
 	Regs int
+	// ThreadRegs, where known, is the 32-bit registers one thread addresses
+	// at most.
+	ThreadRegs int
 	// Shared, where known, is the bytes of workgroup memory a unit holds for
 	// the workgroups resident on it.
 	Shared int
