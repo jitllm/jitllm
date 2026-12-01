@@ -104,9 +104,10 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 }
 
 // rangeLaneRegs is the registers a range lane holds beside its query
-// values: the stage's register report on sm_70 reads 189 at four heads of
-// 32 values each.
-const rangeLaneRegs = 61
+// values: the stage's register report on sm_70 at 37 rows reads 211 at four
+// heads of 32 values, 241 at five and 209 at four over 64-wide heads, and
+// six heads of 32 spill.
+const rangeLaneRegs = 83
 
 // laneValues is the query values a lane of a workgroup threads wide holds
 // for its group's heads: what a thread's registers leave beside the rest of

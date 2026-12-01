@@ -5,7 +5,7 @@ import "testing"
 // TestGroupFollowsTheLaneRegisters groups the query heads sharing a key head
 // as far as a lane's registers hold their values, on a V100's statement, on
 // one stating a quarter of its registers and on one whose kernels are capped
-// at 128 a thread: a group that leaves a lane more values than its registers
+// at 192 a thread: a group that leaves a lane more values than its registers
 // hold spills, and a smaller one reads the history once a group.
 func TestGroupFollowsTheLaneRegisters(t *testing.T) {
 	w := mainWorkgroups()
@@ -13,7 +13,7 @@ func TestGroupFollowsTheLaneRegisters(t *testing.T) {
 	small := v100
 	small.Regs = 8
 	capped := v100
-	capped.RegCap = 128
+	capped.RegCap = 192
 	cases := []struct {
 		d     Device
 		h     Heads
@@ -21,12 +21,12 @@ func TestGroupFollowsTheLaneRegisters(t *testing.T) {
 	}{
 		{v100, Heads{Rows: 1, Query: 32, Key: 8, Dim: 128, Seqs: 1}, 4},
 		{v100, Heads{Rows: 1, Query: 32, Key: 8, Dim: 64, Seqs: 1}, 4},
-		{v100, Heads{Rows: 1, Query: 12, Key: 2, Dim: 128, Seqs: 1}, 6},
+		{v100, Heads{Rows: 1, Query: 10, Key: 2, Dim: 128, Seqs: 1}, 5},
+		{v100, Heads{Rows: 1, Query: 12, Key: 2, Dim: 128, Seqs: 1}, 3},
 		{v100, Heads{Rows: 1, Query: 64, Key: 8, Dim: 64, Seqs: 1}, 4},
 		{v100, Heads{Rows: 1, Query: 28, Key: 4, Dim: 128, Seqs: 1}, 1},
-		{small, Heads{Rows: 1, Query: 32, Key: 8, Dim: 128, Seqs: 1}, 2},
-		{small, Heads{Rows: 1, Query: 12, Key: 2, Dim: 128, Seqs: 1}, 2},
-		{capped, Heads{Rows: 1, Query: 12, Key: 2, Dim: 128, Seqs: 1}, 2},
+		{small, Heads{Rows: 1, Query: 32, Key: 8, Dim: 128, Seqs: 1}, 1},
+		{capped, Heads{Rows: 1, Query: 12, Key: 2, Dim: 128, Seqs: 1}, 3},
 		{capped, Heads{Rows: 1, Query: 32, Key: 8, Dim: 128, Seqs: 1}, 2},
 	}
 	for _, c := range cases {
