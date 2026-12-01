@@ -40,7 +40,7 @@ func TestRetiredStagesAreRefused(t *testing.T) {
 // pre-tokenizer stages is refused naming the conversion, whatever name it
 // carries; stages are never looked up by name.
 func TestAContainerWithNoStagesIsRefused(t *testing.T) {
-	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx", "mpt"} {
+	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx", "jais"} {
 		want := "jitllm convert"
 		if _, named := pretok.Table()[name]; !named {
 			want = "-tokenizer"

@@ -50,10 +50,15 @@ func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 // databricks/dbrx-base is gated; Xenova/dbrx-instruct-tokenizer is its
 // tokenizer as a tokenizer.json, and microsoft/phi-4 and allenai/OLMo-2-1124-7B,
 // the other models llama.cpp gives the name "dbrx", state the same pre_tokenizer.
+//
+// mosaicml/mpt-7b is not served without a login; MPT reuses EleutherAI's
+// GPT-NeoX-20B tokenizer, which is also what the mamba-130m-hf containers
+// naming "mpt" were trained with.
 func standIns() map[string]string {
 	return map[string]string{
 		"THUDM/glm-4-9b-chat":  "zai-org/glm-4-9b-chat-hf",
 		"databricks/dbrx-base": "Xenova/dbrx-instruct-tokenizer",
+		"mosaicml/mpt-7b":      "EleutherAI/gpt-neox-20b",
 	}
 }
 

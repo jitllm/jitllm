@@ -10,7 +10,7 @@
 package pretok
 
 // Table maps a pre-tokenizer name to the ordered stages it denotes.
-// 74 names resolved.
+// 75 names resolved.
 func Table() map[string][]Op {
 	return map[string][]Op{
 		// skt/A.X-4.0
@@ -115,6 +115,8 @@ func Table() map[string][]Op {
 		"minimax-m2": {{Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Removed", Invert: true}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// answerdotai/ModernBERT-base
 		"modern-bert": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
+		// EleutherAI/gpt-neox-20b
+		"mpt": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// allenai/OLMo-1.7-7B-hf
 		"olmo": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// microsoft/phi-2
@@ -173,5 +175,4 @@ func Table() map[string][]Op {
 //   jais (core42/jais-13b: gated repo: needs HF_TOKEN)
 //   jais-2 (inceptionai/Jais-2-8B-Chat: gated repo: needs HF_TOKEN)
 //   jina-v1-en (jinaai/jina-reranker-v1-tiny-en: tok: pre_tokenizer has no recognised stages)
-//   mpt (mosaicml/mpt-7b: repo not found on HuggingFace)
 //   tiny_aya (CohereLabs/tiny-aya-base: gated repo: needs HF_TOKEN)
