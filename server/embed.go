@@ -259,10 +259,6 @@ type embedder struct {
 	max int
 }
 
-// maxEmbedRows is the most of a request's inputs one step carries, each on
-// a session of its own.
-const maxEmbedRows = 32
-
 func (x *embedder) close() {
 	x.ms.Close()
 	for _, s := range x.rows {
@@ -271,9 +267,10 @@ func (x *embedder) close() {
 }
 
 // embedAll embeds seqs into out, normalised as the embd_normalize norm asks:
-// up to maxEmbedRows inputs a step, each on its own session's lease.
+// as many inputs a step as its rows hold (engine.StepSequences), each on its
+// own session's lease.
 func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32, norm int, out [][]float32) error {
-	n := min(len(seqs), maxEmbedRows)
+	n := engine.StepSequences(seqs)
 	for len(x.rows) < n-1 {
 		lm.attachMu.RLock()
 		s, err := lm.pool.NewSession(x.max)

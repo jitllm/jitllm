@@ -29,6 +29,27 @@ func (e *embedRows) pool(s *Instance, runs []Run) error {
 	return nil
 }
 
+// stepEnd is where the step of EmbedSteps starting at seqs[a] ends, and its
+// rows: as many sequences as fit MaxStepRows rows, at most most of them.
+func stepEnd(seqs [][]int32, a, most int) (b, rows int) {
+	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= MaxStepRows; b++ {
+		rows += len(seqs[b])
+	}
+	return b, rows
+}
+
+// StepSequences is the most of seqs one step of EmbedSteps carries, and so
+// the sessions it can use: the sequences fit a step's MaxStepRows rows.
+func StepSequences(seqs [][]int32) int {
+	most := min(len(seqs), 1)
+	for a := 0; a < len(seqs); {
+		b, _ := stepEnd(seqs, a, len(seqs))
+		most = max(most, b-a)
+		a = max(b, a+1)
+	}
+	return most
+}
+
 // EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
 // asks, through the sessions sess, which all lease one instance
 // (Session.Acquire). Sequences go as rows of routed steps across the
@@ -79,9 +100,8 @@ func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][
 	rowsOK := len(sess) > 1 && !e.skipDense && in.embedsAsRows()
 	for a := 0; a < len(seqs); {
 		b, rows := a, 0
-		for rowsOK && b < len(seqs) && b-a < len(sess) && rows+len(seqs[b]) <= MaxStepRows {
-			rows += len(seqs[b])
-			b++
+		if rowsOK {
+			b, rows = stepEnd(seqs, a, len(sess))
 		}
 		if b-a >= 2 && in.embCost.stepWins(b-a, rows) {
 			t0 := time.Now()

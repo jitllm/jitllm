@@ -297,6 +297,33 @@ func TestEmbedMatchesTheEmbedder(t *testing.T) {
 				}
 			})
 
+			t.Run("rpc, more inputs than a fixed count of sessions", func(t *testing.T) {
+				req := &v1.EmbedRequest{ModelId: "emb"}
+				var ids [][]int32
+				for len(req.Inputs) < 40 {
+					i := len(req.Inputs) % len(wantIDs)
+					req.Inputs = append(req.Inputs, &v1.EmbedInput{Input: &v1.EmbedInput_TokenIds{TokenIds: &v1.TokenIDs{Ids: wantIDs[i]}}})
+					ids = append(ids, wantIDs[i])
+				}
+				resp, err := cl.Embed(context.Background(), connect.NewRequest(req))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i, g := range resp.Msg.Embeddings {
+					requireSame(t, fmt.Sprintf("input %d", i), g.Vector, want[i%len(wantIDs)])
+				}
+				n := engine.StepSequences(ids)
+				lm.embMu.Lock()
+				most := 0
+				for _, x := range lm.emb.free {
+					most = max(most, len(x.rows)+1)
+				}
+				lm.embMu.Unlock()
+				if n <= 32 || most < n {
+					t.Fatalf("a step holds %d of the inputs and the embedders opened %d sessions", n, most)
+				}
+			})
+
 			t.Run("dimensions: the model's own width or a refusal", func(t *testing.T) {
 				code, out := postEmbeddings(t, url, map[string]any{"model": "emb", "input": "a", "dimensions": m.Cfg.NEmbd})
 				if code != http.StatusOK {

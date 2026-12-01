@@ -128,3 +128,32 @@ func cos32(a, b []float32) float64 {
 	}
 	return ab / math.Sqrt(aa*bb)
 }
+
+// TestStepSequencesFollowsTheStepRows: the sessions a request's inputs use
+// are as many as a step's rows hold, the grouping EmbedSteps takes.
+func TestStepSequencesFollowsTheStepRows(t *testing.T) {
+	ones := func(n, w int) [][]int32 {
+		s := make([][]int32, n)
+		for i := range s {
+			s[i] = make([]int32, w)
+		}
+		return s
+	}
+	for _, c := range []struct {
+		name string
+		seqs [][]int32
+		want int
+	}{
+		{"none", nil, 0},
+		{"one", ones(1, 3), 1},
+		{"forty single tokens", ones(40, 1), 40},
+		{"past a step of single tokens", ones(MaxStepRows+3, 1), MaxStepRows},
+		{"each past half a step", ones(4, MaxStepRows/2+1), 1},
+		{"a step's quarters", ones(9, MaxStepRows/4), 4},
+		{"one wider than a step leads", append(ones(1, MaxStepRows+1), ones(2, 1)...), 2},
+	} {
+		if got := StepSequences(c.seqs); got != c.want {
+			t.Errorf("%s: %d sequences a step, want %d", c.name, got, c.want)
+		}
+	}
+}
