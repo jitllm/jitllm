@@ -55,6 +55,22 @@ func TestGroupTunerClimbsToTheKnee(t *testing.T) {
 	if up.bestValue() != 4 {
 		t.Fatalf("the climbing ladder settled on %d, want 4", up.bestValue())
 	}
+	// A flat cost, clean or noisy, settles at the start: noise is not a loss.
+	for _, jit := range []float64{0, 0.4} {
+		flat := newLadder([]int{1, 2, 4, 8}, 2)
+		flat.per = 1
+		x := uint32(7)
+		for i := 0; i < 400 && !flat.settled(); i++ {
+			x = x*1664525 + 1013904223
+			if flat.value() < 2 {
+				t.Fatalf("jitter %v: a flat cost walked down to %d", jit, flat.value())
+			}
+			flat.done(time.Duration(float64(100*time.Millisecond) * (1 + jit*(float64(x>>8)/(1<<24)-0.5))))
+		}
+		if !flat.settled() || flat.bestValue() != 2 {
+			t.Fatalf("jitter %v: a flat cost settled %v on %d, want 2", jit, flat.settled(), flat.bestValue())
+		}
+	}
 	f := newDevice(&devShared{Config: &Config{StreamGroups: 2}})
 	for i := 0; i < 50; i++ {
 		f.fillDone(cost[f.streamGroups(3)] * time.Millisecond)

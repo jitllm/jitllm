@@ -14,13 +14,13 @@ import (
 // (placement.md 16c); where each knee sits is the disk's, the link's and the
 // sheet size's.
 //
-// Each knob is a ladderTuner, run one after another so a run measures one
-// knob: paired duels of the incumbent against
-// the next rung, interleaved in ABBA quads so drift cancels, climbing while
-// the challenger wins by more than the margin. Where the first rung above the
-// start loses, the ladder descends the same way, so the start is where the
-// search begins and any rung can be reached. A run is one token's fills on
-// this device, so both arms see the same blocks.
+// Each knob is a ladderTuner, run one after another so a run measures one knob:
+// paired duels of the incumbent against the next rung, interleaved in ABBA
+// quads so drift cancels, climbing while the challenger wins by more than the
+// margin. Where the first rung above the start loses by more than the margin,
+// the ladder descends the same way, so the start is where the search begins and
+// any rung can be reached. A run is one token's fills on this device, so both
+// arms see the same blocks.
 type ladderTuner struct {
 	vals         []int
 	best, chal   int // rungs; chal -1 once settled
@@ -83,7 +83,7 @@ func (t *ladderTuner) done(d time.Duration) {
 				if t.chal += t.step; t.chal < 0 || t.chal >= len(t.vals) {
 					t.chal = -1
 				}
-			case !t.moved && t.step > 0 && t.best > 0:
+			case !t.moved && t.step > 0 && t.best > 0 && iqr/med <= ladderMaxIQR && med*ladderMargin > 1:
 				t.chal, t.step = t.best-1, -1
 			default:
 				t.chal = -1
