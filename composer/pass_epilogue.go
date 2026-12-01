@@ -18,35 +18,37 @@ func (p Epilogue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	out := append([]*Kernel(nil), ks...)
 	for i := 0; i+1 < len(out); i++ {
 		w, m := out[i], out[i+1]
-		last, ok := epilogueOf(w, m)
+		tail, ok := epilogueOf(w, m)
 		if !ok {
 			continue
 		}
-		o := w.Bufs[last.Buf].Operand
+		o := w.Bufs[tail[0].Buf].Operand
 		f := w.clone()
-		leaf := func(_ int, nd Node) (int, bool) {
-			switch {
-			case nd.Op == OpCoord:
-				return last.Ax[nd.A], true
-			case nd.Op == OpLoad && m.Bufs[nd.Buf].Operand == o:
-				return last.Val, true
-			}
-			return 0, false
-		}
 		var add []Store
-		for _, s := range m.Stores {
-			ns := Store{Buf: f.bufLike(m.Bufs[s.Buf]), At: -1, Val: copyInto(f, m, s.Val, leaf)}
-			if s.Ax != nil {
-				for _, a := range s.Ax {
-					ns.Ax = append(ns.Ax, copyInto(f, m, a, leaf))
+		for _, last := range tail {
+			leaf := func(_ int, nd Node) (int, bool) {
+				switch {
+				case nd.Op == OpCoord:
+					return last.Ax[nd.A], true
+				case nd.Op == OpLoad && m.Bufs[nd.Buf].Operand == o:
+					return last.Val, true
 				}
-			} else {
-				ns.Ix = copyInto(f, m, s.Ix, leaf)
+				return 0, false
 			}
-			add = append(add, ns)
+			for _, s := range m.Stores {
+				ns := Store{Buf: f.bufLike(m.Bufs[s.Buf]), At: -1, Val: copyInto(f, m, s.Val, leaf)}
+				if s.Ax != nil {
+					for _, a := range s.Ax {
+						ns.Ax = append(ns.Ax, copyInto(f, m, a, leaf))
+					}
+				} else {
+					ns.Ix = copyInto(f, m, s.Ix, leaf)
+				}
+				add = append(add, ns)
+			}
 		}
 		if soleReader(out, m, o) {
-			f.Stores = f.Stores[:len(f.Stores)-1]
+			f.Stores = f.Stores[:len(f.Stores)-len(tail)]
 		}
 		f.Stores = append(f.Stores, add...)
 		f.Name = w.Name + "+" + m.Name
@@ -61,17 +63,22 @@ func (p Epilogue) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	return out, nil
 }
 
-// epilogueOf is the store of workgroup kernel w that map m runs on, where m
-// is one the epilogue runs in w.
-func epilogueOf(w, m *Kernel) (Store, bool) {
-	if !w.Work || m.Work || len(w.Stores) == 0 || lastSteps(w) > 1 || !epilogueCandidate(w, m) {
-		return Store{}, false
+// epilogueOf is the stores of workgroup kernel w after its last barrier,
+// each an element of the operand map m reads, where m is one the epilogue
+// runs in w: one a thread, or each of the rows and outputs a thread holds
+// (groupSplitRows), the map run once for each.
+func epilogueOf(w, m *Kernel) ([]Store, bool) {
+	n := lastSteps(w)
+	if !w.Work || m.Work || n == 0 || !epilogueCandidate(w, m) {
+		return nil, false
 	}
-	last := w.Stores[len(w.Stores)-1]
-	if last.Barrier || last.Run || last.At != -1 {
-		return Store{}, false
+	tail := w.Stores[len(w.Stores)-n:]
+	for _, s := range tail {
+		if s.Run || s.At != -1 || s.Ax == nil || w.Bufs[s.Buf].Operand != w.Bufs[tail[0].Buf].Operand {
+			return nil, false
+		}
 	}
-	return last, true
+	return tail, true
 }
 
 // epilogueCandidate says map m reads what kernel w stores last, at its own
@@ -90,8 +97,7 @@ func epilogueCandidate(w, m *Kernel) bool {
 }
 
 // lastSteps is the stores of k after its last barrier: more than one where
-// each of its threads writes several rows (groupSplitRows), of which the map
-// would see only the last.
+// each of its threads writes several rows or outputs (groupSplitRows).
 func lastSteps(k *Kernel) int {
 	n := 0
 	for i := len(k.Stores) - 1; i >= 0 && !k.Stores[i].Barrier; i-- {
