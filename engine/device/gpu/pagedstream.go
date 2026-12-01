@@ -61,7 +61,7 @@ type streamSeq struct {
 }
 
 // streamUp is a pass's upload: sequence seqs[k]'s evicted pages p0 to p1, or
-// for k < 0 none -- a pass over the resident history from position p0.
+// for k < 0 none -- a pass over the resident history, positions p0 to p1.
 type streamUp struct{ k, p0, p1 int }
 
 // writes stages every pass's descriptors with the call's other writes.
@@ -159,8 +159,14 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 			lo0 = min(lo0, kp.evicted[r.s]*kp.p)
 		}
 	}
-	for lo := lo0 / keys * keys; lo <= far; lo += keys {
-		up = append(up, streamUp{k: -1, p0: lo})
+	// A resident pass reads pages where they are and takes no id: it is as
+	// wide as the form over passes, not as the ids an upload has free.
+	rk := far + 1
+	if sk := g.stagedPassKeys(bs); sk > 0 {
+		rk = max(sk, keys)
+	}
+	for lo := lo0 / rk * rk; lo <= far; lo += rk {
+		up = append(up, streamUp{k: -1, p0: lo, p1: lo + rk})
 	}
 	st.g, st.evicted, st.w, st.up, st.passes, st.ids = g, e, w, up, len(up), st.ids[:0]
 	if len(seqs) > 1 {
@@ -192,7 +198,7 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 						hi = lo // another sequence's row attends nothing here
 					}
 				default:
-					lo, hi = uint32(u.p0), uint32(u.p0+keys)
+					lo, hi = uint32(u.p0), uint32(u.p1)
 					if ri < len(rows) && !rows[ri].pad {
 						lo = min(max(lo, uint32(kp.evicted[rows[ri].s]*kp.p)), hi)
 					}

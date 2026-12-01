@@ -453,3 +453,84 @@ func TestMigratedHistoryCanGoHome(t *testing.T) {
 			err, len(l.home[up]), len(l.free))
 	}
 }
+
+// TestExpectKVGrowsEveryLayerOnceNearTheLimit holds ExpectKV to the room a
+// prompt's growth needs: the pools grown and the one old pair live while a
+// layer's new one is filled, not a whole new layer more. At exactly that
+// budget every layer takes the prompt's pages once, on the card, and a
+// windowed layer takes its window rather than the prompt; at a budget a few
+// pages short, every attention layer takes the same most it can, where it
+// otherwise took nothing and grew chunk after chunk.
+func TestExpectKVGrowsEveryLayerOnceNearTheLimit(t *testing.T) {
+	const p, pos, layers, win = 64, 64 * 40, 4, 64 * 3
+	setup := func(short int) (*devTier, *kvPool, func()) {
+		g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := g.devs[0]
+		d.mu.Lock()
+		kp := newKVPool(p, 0)
+		d.kvp, d.paged = kp, true
+		for li := range layers {
+			if err := d.addKVLayer(kp, li, kvGeom{kvRow: 16}, 2); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kp.layers[layers-1].win = win
+		pb := kp.pageBytes(kp.layers[0])
+		pages := pos / p
+		winPages := (win+nn.KVWindowSlack+nn.MaxDevicePrefillChunk+p-1)/p + 2
+		var grown uint64
+		for li, l := range kp.layers {
+			need := pages
+			if li == layers-1 {
+				need = winPages
+			}
+			grown += pb * uint64(need-len(l.free))
+		}
+		d.limit = d.used + grown + pb*2 + d.scratch + d.reserved() + d.slack() - pb*uint64(short)
+		d.mu.Unlock()
+		return d, kp, g.Close
+	}
+
+	d, kp, done := setup(0)
+	d.expectKV(pos)
+	d.mu.Lock()
+	for li, l := range kp.layers {
+		want := pos / p
+		if li == layers-1 {
+			if l.n >= want {
+				t.Fatalf("the windowed layer took %d pages of a %d-page prompt: it holds its window", l.n, want)
+			}
+			continue
+		}
+		if len(l.free) < want {
+			t.Fatalf("layer %d holds %d free page(s) at the budget its growth needs, %d wanted", li, len(l.free), want)
+		}
+	}
+	if d.KVGrows != layers || d.KVHostCopies != 0 {
+		t.Fatalf("%d growth(s), %d through the host, over %d layers", d.KVGrows, d.KVHostCopies, layers)
+	}
+	d.mu.Unlock()
+	done()
+
+	d, kp, done = setup(layers * 3)
+	d.expectKV(pos)
+	d.mu.Lock()
+	defer done()
+	defer d.mu.Unlock()
+	free := -1
+	for li := range layers - 1 {
+		l := kp.layers[li]
+		if free < 0 {
+			free = len(l.free)
+		}
+		if len(l.free) != free || free <= 2 || free >= pos/p {
+			t.Fatalf("a few pages short, layer %d holds %d free page(s), layer 0 %d, of %d wanted", li, len(l.free), free, pos/p)
+		}
+	}
+	if d.KVHostCopies != 0 {
+		t.Fatalf("%d growth(s) through the host", d.KVHostCopies)
+	}
+}
