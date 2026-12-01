@@ -84,7 +84,8 @@ type band struct {
 // order, and past the last the form ks are. At each call's rows the model
 // takes the least costly of the vector form at each tile of rows by outputs
 // whose sums and terms RowTiles' registers hold (vectorCost), ks' form and
-// the profile's matrix tiles (Matrix.cost). The bands run up from one row:
+// the profile's matrix tiles (Matrix.cost), a projection RowTiles does not
+// tile priced in the vector form by its read. The bands run up from one row:
 // the first call ks' own form is the least costly at ends them, and a form
 // met again after another starts none.
 func (r *Registry) bands(ks []*Kernel, req Request) []band {
@@ -140,16 +141,18 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 	if most >= 2 {
 		counts = r.vectorCounts(req)
 	}
-	vectors := len(counts) > 0
+	vectors := false
 	for _, k := range ms {
 		_, ok := counts[k.price.role]
-		vectors = vectors && ok
+		vectors = vectors || ok
 	}
 	for t := 2; vectors && t <= most; t *= 2 {
 		for u := 1; t*u <= most; u *= 2 {
 			fit := true
 			for _, k := range ms {
-				fit = fit && (u == 1 || outputsFit(k.Matrix[0], u, tileLanes(d)))
+				if _, ok := counts[k.price.role]; ok {
+					fit = fit && (u == 1 || outputsFit(k.Matrix[0], u, tileLanes(d)))
+				}
 			}
 			if fit {
 				opts = append(opts, band{vec: t, out: u})
@@ -167,8 +170,14 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 		}
 		c := 0
 		for _, k := range ms {
-			v := counts[k.price.role]
 			x := vectorTile{rows: rows, t: o.vec, u: o.out, n: k.Matrix[0], k: k.Matrix[1], bits: weightBits(k), lanes: tileLanes(d), segments: 1}
+			v, ok := counts[k.price.role]
+			if !ok {
+				// RowTiles does not tile it: priced by its read a pass.
+				x.u = 1
+				c += k.price.p.vectorCost(x, v, d)
+				continue
+			}
 			for _, s := range splits {
 				if s.tiles(v.kind) {
 					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, d)

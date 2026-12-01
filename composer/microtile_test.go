@@ -259,3 +259,31 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 		})
 	}
 }
+
+// TestVectorBandsBesideAnUntiledProjection forms a block of a projection
+// RowTiles takes beside a mixture's down projection it does not (64
+// experts of 2048 outputs over 1024, eight picks a row) on a V100's
+// statement: a call of 4 rows runs the vector form, the experts priced by
+// their read.
+func TestVectorBandsBesideAnUntiledProjection(t *testing.T) {
+	const K, P, N, E = 1024, 8, 2048, 64
+	b := graph.New()
+	x := b.In("x", N)
+	b.Out(b.MatVec(x, jlm.RoleAttnQ, N))
+	h := b.In("h", P*K)
+	sel := b.In("sel", P)
+	b.G.Values[sel].Elem = graph.ElemU32
+	y := b.Emit(graph.OpExpertMatVec, []graph.ValueID{h, sel}, []graph.Result{{Name: "y", Width: P * N}},
+		[]graph.Binding{{Role: jlm.RoleExpDownBank, K: K, Rows: N, Sheets: E}}, graph.Attrs{}, nil, nil)
+	b.Out(y[0])
+	req := composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnQ: jlm.TypeQ4S, jlm.RoleExpDownBank: jlm.TypeQ6S},
+		Step: composer.Step{Rows: 512, Page: 64, Keys: 1, ActWindow: 32}, Device: v100()}
+	bands, err := composer.Bands(composer.Default(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("bands %+v", bands)
+	if bd, ok := pickAt(bands, 4); !ok || bd.Rows == 0 {
+		t.Fatalf("at 4 rows the model picks %s, want the vector form", describe(bd, ok))
+	}
+}
