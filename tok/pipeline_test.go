@@ -87,9 +87,8 @@ func TestGeneratedShapes(t *testing.T) {
 		}
 	}
 	// The digit rule and the letter run, from the models' own artefacts:
-	// qwen35 is [\p{L}\p{M}]+ where qwen2 is \p{L}+ -- a difference the
-	// legacy family map could not express at all, since both were
-	// "qwen2Family".
+	// qwen35 is [\p{L}\p{M}]+ where qwen2 is \p{L}+ -- a difference
+	// a name's family could not express.
 	for name, want := range map[string][2]string{
 		"llama-bpe": {`\p{N}{1,3}`, `\p{L}+`}, "smaug-bpe": {`\p{N}{1,3}`, `\p{L}+`},
 		"qwen2": {`|\p{N}|`, `\p{L}+`}, "qwen35": {`|\p{N}|`, `[\p{L}\p{M}]+`},

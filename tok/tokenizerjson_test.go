@@ -39,7 +39,7 @@ func TestParsePreTokenizerAgreesWithTheGeneratedTable(t *testing.T) {
 		// smollm: Digits before byte encoding.
 		{"smollm", seq(`{"type":"Digits","individual_digits":true}`, `{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":true}`)},
 		// falcon3: Punctuation first and Digits after byte encoding -- three
-		// stages, where the legacy family map gave it one.
+		// stages.
 		{"falcon3", seq(`{"type":"Punctuation","behavior":"Contiguous"}`,
 			`{"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":true}`,
 			`{"type":"Digits","individual_digits":true}`)},

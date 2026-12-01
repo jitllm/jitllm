@@ -130,9 +130,9 @@ func Table() map[string][]Op {
 	}
 	b.WriteString("\t}\n}\n")
 	if len(unresolved) > 0 {
-		b.WriteString("\n// Unresolved at generation time -- these names have NO entry above. One the\n" +
-			"// legacy family splitters cover (tok/bpe.go) still tokenizes, unverified\n" +
-			"// against its model; any other is refused rather than guessed (RULE 7):\n")
+		b.WriteString("\n// Unresolved at generation time -- these names have NO entry above. A\n" +
+			"// container naming one stores no stages and is refused at load, never\n" +
+			"// guessed (RULE 7):\n")
 		for _, u := range unresolved {
 			fmt.Fprintf(&b, "//   %s\n", u)
 		}

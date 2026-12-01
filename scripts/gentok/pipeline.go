@@ -46,9 +46,14 @@ func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 // THUDM/glm-4-9b-chat (zai-org) ships a tiktoken tokenizer.model and
 // Python; zai-org/glm-4-9b-chat-hf is the same organisation's
 // HuggingFace-format conversion of it and does ship a tokenizer.json.
+//
+// databricks/dbrx-base is gated; Xenova/dbrx-instruct-tokenizer is its
+// tokenizer as a tokenizer.json, and microsoft/phi-4 and allenai/OLMo-2-1124-7B,
+// the other models llama.cpp gives the name "dbrx", state the same pre_tokenizer.
 func standIns() map[string]string {
 	return map[string]string{
-		"THUDM/glm-4-9b-chat": "zai-org/glm-4-9b-chat-hf",
+		"THUDM/glm-4-9b-chat":  "zai-org/glm-4-9b-chat-hf",
+		"databricks/dbrx-base": "Xenova/dbrx-instruct-tokenizer",
 	}
 }
 

@@ -156,9 +156,9 @@ func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 			v.PreName = st.PreTokenizer
 		}
 	}
-	// A name with no entry is not an error here (the legacy family splitters
-	// cover several), but it is recorded as an empty pipeline, so the reader
-	// can tell "no stages" from "stages nobody verified".
+	// A name with no entry is not an error here, but it is recorded as an
+	// empty pipeline, which the reader refuses at load, so it can tell
+	// "no stages" from "stages nobody verified".
 	ops, ok := pretok.PreOps(v.PreName)
 	if !ok && v.PreName == "default" {
 		ops, ok = pretok.DefaultBPE(), true

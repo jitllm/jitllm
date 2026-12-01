@@ -10,7 +10,7 @@
 package pretok
 
 // Table maps a pre-tokenizer name to the ordered stages it denotes.
-// 73 names resolved.
+// 74 names resolved.
 func Table() map[string][]Op {
 	return map[string][]Op{
 		// skt/A.X-4.0
@@ -29,6 +29,8 @@ func Table() map[string][]Op {
 		"cohere2moe": {{Kind: OpPattern, Pattern: "\\d{1,3}(?=(?:\\d{3})*\\b)", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// mlx-community/aya-23-8B-8bit
 		"command-r": {{Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
+		// Xenova/dbrx-instruct-tokenizer
+		"dbrx": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// deepseek-ai/deepseek-coder-6.7b-base
 		"deepseek-coder": {{Kind: OpPattern, Pattern: "[\r\n]", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "\\s?\\p{L}+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "\\s?\\p{P}+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[一-龥ࠀ-一가-\ud7ff]+", Behavior: "Isolated", Invert: false}, {Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// deepseek-ai/deepseek-llm-7b-base
@@ -162,12 +164,11 @@ func Table() map[string][]Op {
 	}
 }
 
-// Unresolved at generation time -- these names have NO entry above. One the
-// legacy family splitters cover (tok/bpe.go) still tokenizes, unverified
-// against its model; any other is refused rather than guessed (RULE 7):
+// Unresolved at generation time -- these names have NO entry above. A
+// container naming one stores no stages and is refused at load, never
+// guessed (RULE 7):
 //   bert-bge-large (BAAI/bge-large-zh-v1.5: tok: pre_tokenizer has no recognised stages)
 //   chameleon (facebook/chameleon-7b: gated repo: needs HF_TOKEN)
-//   dbrx (databricks/dbrx-base: repo not found on HuggingFace)
 //   exaone (LGAI-EXAONE/EXAONE-3.0-7.8B-Instruct: gated repo: needs HF_TOKEN)
 //   jais (core42/jais-13b: gated repo: needs HF_TOKEN)
 //   jais-2 (inceptionai/Jais-2-8B-Chat: gated repo: needs HF_TOKEN)
