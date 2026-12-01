@@ -211,12 +211,12 @@ func (g *devTier) evictForRoom(sid uint64, kp *kvPool, l *kvLayerPool, want int)
 
 // evictForBytes sends other layers' spare pages to host memory until layer l
 // can grow by the ids it is short -- count, and one to stream through where
-// it reads what went home -- from the room their pools give back (stateFits'
-// kvCompact): a layer none of whose own pages can leave, its tail holding its
-// oldest resident one, grows into what the rest of the history leaves. The
-// largest pages go first. All or nothing, as evictForRoom: nothing goes home
-// where what the others can spare would not cover the growth. Callers hold
-// g.mu, between submissions.
+// it reads what went home -- from the room their pools give back: a layer
+// none of whose own pages can leave, its tail holding its oldest resident
+// one, grows into what the rest of the history leaves. The largest pages go
+// first, each layer shrunk as its pages leave. All or nothing, as
+// evictForRoom: nothing goes home where what the others can spare would not
+// cover the growth. Callers hold g.mu, between submissions.
 func (g *devTier) evictForBytes(sid uint64, kp *kvPool, l *kvLayerPool, count int) bool {
 	through := 0
 	if kp.readsHome(l, 0) {
@@ -261,6 +261,14 @@ func (g *devTier) evictForBytes(sid uint64, kp *kvPool, l *kvLayerPool, count in
 			return false
 		}
 		if err := g.evictPage(kp, from, s); err != nil {
+			g.fail(err.Error())
+			return false
+		}
+		// The room is what the shrink gives back, through the host where the
+		// card has none for both pairs: a growth compacts the others on the
+		// card only (kvCompact).
+		from.fence()
+		if err := g.shrinkKVLayer(kp, from, true); err != nil {
 			g.fail(err.Error())
 			return false
 		}

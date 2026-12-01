@@ -1,5 +1,7 @@
 package gpu
 
+import "github.com/jitllm/jitllm/nn"
+
 // KVRoom is how many more positions of attention history the devices can take
 // without evicting a page to host memory: in every layer a device's pool holds, the pages
 // it has free (the prefix cache's unheld pages among them, which a sequence
@@ -118,10 +120,11 @@ func (g *GPU) expectKV(sid uint64, positions int) {
 	}
 }
 
-// expectKV is ExpectKV on one device: every layer's pool grown, or none
-// where the room does not hold them all -- a prompt that does not fit grows
-// its layers together, chunk by chunk, and is refused where it always was,
-// not where some layers took the room ahead of the others.
+// expectKV is ExpectKV on one device: every layer's pool grown together.
+// Where the room does not hold them all, every layer grows to the most
+// positions it does hold, so the prompt's last chunks make their room the way
+// a history past the card's does (allocPages), not where some layers took the
+// room ahead of the others.
 func (g *devTier) expectKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -130,22 +133,52 @@ func (g *devTier) expectKV(positions int) {
 		return
 	}
 	pages := (positions + kp.p - 1) / kp.p
-	var grown, peak uint64
-	for _, l := range kp.layers {
-		if len(l.free) >= pages {
-			continue
-		}
-		want := max(l.n+pages-len(l.free), 2*l.n)
-		if want > kp.maxPages(l) {
-			return
-		}
-		grown += kp.pageBytes(l) * uint64(want-l.n)
-		peak = max(peak, kp.pageBytes(l)*uint64(want))
-	}
-	if grown == 0 || !g.room(grown+peak+g.scratch) || !g.keepsSlot(grown) {
+	if g.aheadFits(kp, pages) {
+		g.growAhead(positions)
 		return
 	}
-	g.growAhead(positions)
+	lo, hi := 0, pages
+	for lo+1 < hi {
+		if mid := (lo + hi) / 2; g.aheadFits(kp, mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 {
+		g.growAhead(lo * kp.p)
+	}
+}
+
+// aheadFits reports whether every layer of kp can grow to pages free pages
+// (growAhead) in the room there is: the pages grown with the driver's
+// rounding, and the one old pair live while a layer's new one is filled
+// (growKVLayer), the layers growing one at a time. Callers hold g.mu.
+func (g *devTier) aheadFits(kp *kvPool, pages int) bool {
+	var grown, peak uint64
+	for _, l := range kp.layers {
+		need := g.aheadPages(kp, l, pages)
+		if len(l.free) >= need {
+			continue
+		}
+		want := max(l.n+need-len(l.free), 2*l.n)
+		if want > kp.maxPages(l) {
+			return false
+		}
+		grown += kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
+		peak = max(peak, kp.pageBytes(l)*uint64(l.n)+g.kvRound(kp, l, l.n))
+	}
+	return grown == 0 || g.room(grown+peak+g.scratch) && g.keepsSlot(grown)
+}
+
+// aheadPages is the pages layer l holds for a sequence pages pages long: a
+// windowed layer releases what lies behind its window (windowPages), so it
+// holds the window, the slack kept behind it and a chunk's rows.
+func (g *devTier) aheadPages(kp *kvPool, l *kvLayerPool, pages int) int {
+	if l.win <= 0 || g.KVKeepWindow {
+		return pages
+	}
+	return min(pages, (l.win+nn.KVWindowSlack+nn.MaxDevicePrefillChunk+kp.p-1)/kp.p+2)
 }
 
 // prewarmKV is PrewarmKV on one device.
@@ -167,12 +200,13 @@ func (g *devTier) growAhead(positions int) bool {
 	}
 	pages := (positions + kp.p - 1) / kp.p
 	for _, l := range kp.layers {
-		if len(l.free) >= pages {
+		need := g.aheadPages(kp, l, pages)
+		if len(l.free) >= need {
 			continue
 		}
 		// At least a doubling, so growKVLayer grows to exactly this and asks
 		// for no more room than room() was asked for.
-		want := max(l.n+pages-len(l.free), 2*l.n)
+		want := max(l.n+need-len(l.free), 2*l.n)
 		// The room left must also hold another scratch as large as every
 		// one built so far: a step's batched scratch is built when the rows
 		// arrive, and pages grown ahead and then filled by histories would

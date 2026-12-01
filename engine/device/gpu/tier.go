@@ -479,6 +479,10 @@ type Stats struct {
 	// gave it, and the way to tell "the pool was big enough" from "growth
 	// never ran".
 	KVGrows int
+	// KVHostCopies is how many times a KV pool layer was carried to a new
+	// size through host memory (compactViaHost), the card holding no room
+	// for both buffer pairs.
+	KVHostCopies int
 	// Steps is what the card served, part by part, and the steps it
 	// declined, by reason (nn.Steps): the submissions emitted, not those a
 	// recording replays (PartsReplayed).
@@ -983,6 +987,7 @@ func (s *Stats) add(o Stats) {
 	s.PromptSplits += o.PromptSplits
 	s.RecBytes += o.RecBytes
 	s.KVGrows += o.KVGrows
+	s.KVHostCopies += o.KVHostCopies
 	s.PersistRuns += o.PersistRuns
 	s.PersistLaunches += o.PersistLaunches
 	s.PersistParts += o.PersistParts

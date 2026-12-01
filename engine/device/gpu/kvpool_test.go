@@ -187,7 +187,7 @@ func TestKVPoolPages(t *testing.T) {
 	l0.releasePages(b)
 	l0.fence()
 	cPages := len(l0.owned[c])
-	if err := d.shrinkKVLayer(kp, l0); err != nil {
+	if err := d.shrinkKVLayer(kp, l0, true); err != nil {
 		t.Fatal(err)
 	}
 	if l0.n != 1+cPages {
@@ -200,7 +200,7 @@ func TestKVPoolPages(t *testing.T) {
 	if err := d.growKVLayer(kp, l0, l0.floor); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0); err != nil || l0.n != l0.floor {
+	if err := d.shrinkKVLayer(kp, l0, true); err != nil || l0.n != l0.floor {
 		t.Fatalf("shrunk to %d pages under a floor of %d (%v)", l0.n, l0.floor, err)
 	}
 	charged()
@@ -250,7 +250,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 		if err := d.allocPages(1, kp, l, cur, 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.shrinkKVLayer(kp, l); err != nil {
+		if err := d.shrinkKVLayer(kp, l, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 	if err := d.allocPages(1, kp, l0, other, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0); err != nil {
+	if err := d.shrinkKVLayer(kp, l0, true); err != nil {
 		t.Fatal(err)
 	}
 	kp.wrote([]pagedRow{{s: other, pos: 3*p - 1}})
@@ -403,7 +403,7 @@ func TestKVPoolKeepsPagesAcrossAResize(t *testing.T) {
 				l := kp.layers[li]
 				l.releasePages(c)
 				l.fence()
-				if err := d.shrinkKVLayer(kp, l); err != nil {
+				if err := d.shrinkKVLayer(kp, l, true); err != nil {
 					t.Fatal(err)
 				}
 				if want := 1 + len(l.owned[a]) + len(l.owned[b]); l.n != want {
@@ -444,7 +444,7 @@ func TestMigratedHistoryCanGoHome(t *testing.T) {
 	if err := d.pagedMigrate(up.sid, 0, 0, k, v, 3*p, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l); err != nil {
+	if err := d.shrinkKVLayer(kp, l, true); err != nil {
 		t.Fatal(err)
 	}
 	d.limit = d.used

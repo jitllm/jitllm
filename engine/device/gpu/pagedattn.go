@@ -712,7 +712,9 @@ func (g *devTier) pagedLeave(li int, sid uint64, bl *layer) {
 // stay in the pool -- the pages one request gives back are the next one's, and
 // a pool that shrank on every release grew again on every prompt, an
 // allocation and a copy a layer a request. keep is a layer being grown, whose
-// ids its caller is still counting. Callers hold g.mu, outside any submission.
+// ids its caller is still counting; for it the others compact on the card
+// only: through the host, a layer's round trip bought a few pages its own next
+// growth took back the same way. Callers hold g.mu, outside any submission.
 func (g *devTier) kvCompact(n uint64, keep *kvLayerPool) bool {
 	if g.room(n) {
 		return true
@@ -725,7 +727,7 @@ func (g *devTier) kvCompact(n uint64, keep *kvLayerPool) bool {
 			continue
 		}
 		l.fence()
-		if err := g.shrinkKVLayer(g.kvp, l); err != nil {
+		if err := g.shrinkKVLayer(g.kvp, l, keep == nil); err != nil {
 			g.fail(err.Error())
 		}
 		if g.room(n) {
