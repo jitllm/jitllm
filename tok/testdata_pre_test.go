@@ -27,7 +27,7 @@ func TestTestdataPreTokenizersMatchTheGeneratedTable(t *testing.T) {
 	// deepseek-v3 shares hunyuan-dense's three whole-pattern Splits, and
 	// spark2_5 is the same three with a variant third pattern; neither may read as three llama3 splits, which
 	// would tokenize "12345" one digit at a time.
-	want := []string{"deepseek-v3", "falcon-h1", "falcon3", "gpt-2", "gpt-4o", "hunyuan-dense", "llama-bpe", "qwen2",
+	want := []string{"dbrx", "deepseek-v3", "falcon-h1", "falcon3", "gpt-2", "gpt-4o", "hunyuan-dense", "llama-bpe", "qwen2",
 		"seed-coder", "smollm", "spark2_5"}
 
 	found, err := filepath.Glob("testdata/pre/*.json")
