@@ -34,3 +34,22 @@ func TestRetiredStagesAreRefused(t *testing.T) {
 		t.Errorf("stage kind 200: %v, want a refusal", err)
 	}
 }
+
+// TestAContainerWithNoStagesIsRefused: a BPE vocabulary that stored no
+// pre-tokenizer stages is refused naming the conversion, whatever name it
+// carries; stages are never looked up by name.
+func TestAContainerWithNoStagesIsRefused(t *testing.T) {
+	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx"} {
+		toks := []string{"a", "b", "ab"}
+		vc := &jlm.Vocab{Kind: jlm.VocabBPE, Tokens: toks, Kinds: make([]jlm.TokenKind, len(toks)),
+			BOS: -1, EOS: -1, Unk: -1, Sep: -1, Pad: -1, Mask: -1, PreName: name,
+			Merges: []jlm.Merge{{Left: "a", Right: "b"}}}
+		if _, err := New(vc); err == nil || !strings.Contains(err.Error(), "jitllm convert") {
+			t.Errorf("%s with no stages: %v, want a refusal naming jitllm convert", name, err)
+		}
+		vc.Pre = []jlm.PreOp{{Kind: jlm.PrePattern, Pattern: `\p{N}{1,3}`, Behavior: "Isolated"}}
+		if _, err := New(vc); err != nil {
+			t.Errorf("%s with stages: %v", name, err)
+		}
+	}
+}

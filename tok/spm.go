@@ -75,8 +75,8 @@ type Vocab struct {
 	harmony harmony
 
 	// pipe is the composed pre-tokenizer for this model's tokenizer.ggml.pre,
-	// built once at load from the generated table. nil means no generated
-	// pipeline covers this name, and the legacy family splitters run instead.
+	// built once at load from the container's stored stages or the caller's
+	// override.
 	pipe *pipeline
 
 	// AddBOS and AddSpacePrefix default to true for SPM where the file does not
@@ -119,7 +119,7 @@ type Option func(*loadOpts)
 // tokenizer.ggml.pre is a label a converter wrote, not proof of what the
 // weights were trained against; the GGUF stays the default authority and this
 // is the caller's explicit override (see AGENTS.md RULE 7m). The parsed
-// pipeline wins over the stored stages and the legacy splitters; add_bos and
+// pipeline wins over the stored stages; add_bos and
 // ignore_merges still come from the container.
 func WithTokenizer(r io.Reader) Option {
 	return func(o *loadOpts) { o.tokenizerJSON = r }

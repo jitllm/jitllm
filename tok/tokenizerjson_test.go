@@ -235,7 +235,7 @@ func TestWithTokenizerOverridesTheGGUF(t *testing.T) {
 }
 
 // TestWithTokenizerRescuesARefusedName: a tokenizer.ggml.pre with no entry in
-// the generated table and no legacy family is refused, and an asserted
+// the generated table is refused, and an asserted
 // tokenizer.json makes that model loadable.
 func TestWithTokenizerRescuesARefusedName(t *testing.T) {
 	f, name := gpt2Model(t)
@@ -256,7 +256,7 @@ func TestWithTokenizerRescuesARefusedName(t *testing.T) {
 		t.Fatalf("the asserted tokenizer.json did not rescue the load: %v", err)
 	}
 	if !v.Piped() || len(v.PipeOps()) != 2 {
-		t.Fatalf("loaded, but on the legacy path: %+v", v.PipeOps())
+		t.Fatalf("loaded, but not on the asserted pipeline: %+v", v.PipeOps())
 	}
 	if len(v.Encode("hello 123", false)) == 0 {
 		t.Error("the rescued vocabulary encodes nothing")

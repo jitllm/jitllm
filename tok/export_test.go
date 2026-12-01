@@ -42,13 +42,6 @@ const TypeUnused = typeUnused
 // UcIsNumber reports the pinned tables' Number property.
 func UcIsNumber(r rune) bool { return ucIsNumber(r) }
 
-// Llama3Family, Qwen2Family, GPT2Family and StarcoderFamily report the
-// pre-tokenizer names each split serves.
-func Llama3Family(pre string) bool    { return llama3Family(pre) }
-func Qwen2Family(pre string) bool     { return qwen2Family(pre) }
-func GPT2Family(pre string) bool      { return gpt2Family(pre) }
-func StarcoderFamily(pre string) bool { return starcoderFamily(pre) }
-
 // Pipeline is a composed pre-tokenizer, built from its stages.
 type Pipeline struct{ p *pipeline }
 

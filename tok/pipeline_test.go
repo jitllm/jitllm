@@ -13,7 +13,7 @@ import (
 )
 
 // TestPipelineIsComposedNotHandPicked asserts models load through the generated
-// pipeline (v.pipe non-nil) rather than the legacy family map, which agrees on
+// pipeline (v.pipe non-nil) rather than a name table, which agrees on
 // every model here and so could hide a wiring mistake.
 func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 	checked := 0
@@ -39,7 +39,7 @@ func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 			continue
 		}
 		if _, generated := pretok.Table()[pre]; !generated {
-			t.Logf("%-42s pre=%-12q NO generated pipeline (legacy path)", filepath.Base(p), pre)
+			t.Logf("%-42s pre=%-12q NO generated pipeline", filepath.Base(p), pre)
 			continue
 		}
 		if !v.Piped() {
@@ -55,7 +55,7 @@ func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 	}
 }
 
-// TestGeneratedShapes pins pipelines the legacy family map got wrong.
+// TestGeneratedShapes pins the shapes the generated pipelines state.
 func TestGeneratedShapes(t *testing.T) {
 	for _, c := range []struct {
 		name  string

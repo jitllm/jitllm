@@ -306,7 +306,7 @@ func patternCorpus(t testing.TB) []string {
 // stagesOf is every distinct stage an older container carries -- each stage
 // the generated table held before every Split became its own pattern, and
 // the stated defaults -- with the variants the stages take (Punctuation's two
-// behaviors, both digit forms, ByteLevel's own regex, the legacy families').
+// behaviors, both digit forms, ByteLevel's own regex).
 func stagesOf() []pretok.Op {
 	var ops []pretok.Op
 	add := func(op pretok.Op) {
@@ -340,7 +340,6 @@ func stagesOf() []pretok.Op {
 	for _, op := range pretok.DefaultBPE() {
 		add(op)
 	}
-	// The legacy families' splits, for a container that stored no stages.
 	add(pretok.Op{Kind: pretok.OpSplit, Split: llama3Params(3)})
 	add(pretok.Op{Kind: pretok.OpSplit, Split: llama3Params(1)})
 	add(pretok.Op{Kind: pretok.OpPunctuation, Behavior: "Isolated"})
