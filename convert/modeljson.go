@@ -336,6 +336,10 @@ type mjTensor struct {
 	Block string `json:"block"`
 	Each  string `json:"each"`
 	Where string `json:"where"`
+	// When, a class's block table's, is an expression over the config: the
+	// target is the source's only where it holds (forConfig), so one source
+	// feeds the role its config decides.
+	When string `json:"when"`
 }
 
 // placed reports whether a target is placed in a block.
@@ -462,6 +466,23 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 		var v any
 		if strings.ContainsAny(k, ".$") || json.Unmarshal(raw, &v) != nil {
 			return nil, fmt.Errorf("convert: %s: default %q is not a key of the root and a value", name, k)
+		}
+	}
+	for _, table := range []map[string]mjTargets{mj.Tensors.Model, mj.Tensors.BlockLinear} {
+		for n, ts := range table {
+			if slices.ContainsFunc(ts, func(t mjTensor) bool { return t.When != "" }) {
+				return nil, fmt.Errorf("convert: %s: %s states a when, which only a class's block table's targets take", name, n)
+			}
+		}
+	}
+	for n, ts := range mj.Tensors.Block {
+		for _, t := range ts {
+			if t.When == "" {
+				continue
+			}
+			if _, err := parseExpr(t.When); err != nil {
+				return nil, fmt.Errorf("convert: %s: %s's when: %w", name, n, err)
+			}
 		}
 	}
 	if t := mj.Tensors.Ternary; t != nil {
@@ -712,7 +733,56 @@ func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
 		return nil, fmt.Errorf("convert: %s states %v, and %s's architectures are %v",
 			mj.name, mj.Classes, c.path, c.Architectures)
 	}
+	mj, err = mj.forConfig(c)
+	if err != nil {
+		return nil, err
+	}
 	return mj.hfArch()
+}
+
+// forConfig is the file as config c reads it: a block target whose when does
+// not hold is no target of its source.
+func (mj *modelJSON) forConfig(c *hfConfig) (*modelJSON, error) {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(mj.Tensors.Block)), func(ts mjTargets) bool {
+		return slices.ContainsFunc(ts, func(t mjTensor) bool { return t.When != "" })
+	}) {
+		return mj, nil
+	}
+	env, err := mj.env(c)
+	if err != nil {
+		return nil, err
+	}
+	out := *mj
+	out.Tensors.Block = make(map[string]mjTargets, len(mj.Tensors.Block))
+	for n, ts := range mj.Tensors.Block {
+		var kept mjTargets
+		for _, t := range ts {
+			if t.When != "" {
+				x, err := parseExpr(t.When)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: %s's when: %w", mj.name, n, err)
+				}
+				v, err := evalMJ(x, env)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: %s: %s's when: %w", c.path, mj.name, n, err)
+				}
+				on, ok := v.(bool)
+				if !ok {
+					return nil, fmt.Errorf("convert: %s: %s: %s's when is %s, not a boolean", c.path, mj.name, n, exprKind(v))
+				}
+				if !on {
+					continue
+				}
+				t.When = ""
+			}
+			kept = append(kept, t)
+		}
+		if len(kept) == 0 {
+			return nil, fmt.Errorf("convert: %s: %s: no target of %s holds for this config", c.path, mj.name, n)
+		}
+		out.Tensors.Block[n] = kept
+	}
+	return &out, nil
 }
 
 // hfArch lowers a model.json onto the entry the safetensors path reads.
@@ -1045,6 +1115,10 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 // config reads config.json through the model.json into the GGUF keys and
 // hands them to configOf, so one reader decides what each key means.
 func (mj *modelJSON) config(c *hfConfig, names []string) (*Config, error) {
+	mj, err := mj.forConfig(c)
+	if err != nil {
+		return nil, err
+	}
 	env, err := mj.env(c)
 	if err != nil {
 		return nil, err

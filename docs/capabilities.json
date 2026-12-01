@@ -407,6 +407,18 @@
       "graph": "latent"
     },
     {
+      "name": "GraniteForCausalLM",
+      "graph": "mixtral"
+    },
+    {
+      "name": "GraniteMoeForCausalLM",
+      "graph": "mixtral"
+    },
+    {
+      "name": "GraniteMoeHybridForCausalLM",
+      "graph": "hybrid"
+    },
+    {
       "name": "HunYuanDenseV1ForCausalLM",
       "graph": "mixtral"
     },

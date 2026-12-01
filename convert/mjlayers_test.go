@@ -62,7 +62,7 @@ func TestTheLibraryStatesTheRecurrentLayers(t *testing.T) {
 		if err := stateContainer(f, c); err != nil {
 			t.Fatalf("%s: %v", tc.arch, err)
 		}
-		if err := stateLayers(f, c); err != nil {
+		if err := stateLayers(f, c, false); err != nil {
 			t.Fatalf("%s: %v", tc.arch, err)
 		}
 		if c.Flags != tc.flags || c.SSM != tc.ssm || !slices.Equal(c.LayerKinds, tc.kinds) {
@@ -86,11 +86,21 @@ func TestTheLibraryStatesTheRecurrentLayers(t *testing.T) {
 		c := &Config{Config: &jlm.Config{NLayer: uint32(len(tc.tensors))}}
 		err := stateContainer(f, c)
 		if err == nil {
-			err = stateLayers(f, c)
+			err = stateLayers(f, c, false)
 		}
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s with %v: %v, want an error naming %q", tc.arch, tc.keys, err, want)
 		}
+	}
+	// A class's config lists its layers' kinds, so attention alone is a model
+	// of attention (granite-4.0-micro's), where a GGUF's is refused above.
+	f := layerFile("mamba", ssmKeys, [][]string{{"attn_q.weight"}})
+	c := &Config{Config: &jlm.Config{NLayer: 1}}
+	if err := stateContainer(f, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := stateLayers(f, c, true); err != nil || c.LayerKinds != nil {
+		t.Errorf("a class's layers of attention alone: %v, kinds %v; want no error and no kinds", err, c.LayerKinds)
 	}
 	for _, tc := range []struct{ states, want string }{
 		{`"x": {"recurrent": {"inner": "8"}}`, "convolution's taps"},

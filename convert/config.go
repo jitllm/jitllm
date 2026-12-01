@@ -529,7 +529,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 
 	// The per-layer kinds are read off the tensors each layer carries, as the
 	// library states them, not off an "every fourth layer" rule.
-	if err := stateLayers(f, c); err != nil {
+	if err := stateLayers(f, c, class); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	if err := selectiveNormsFit(f, c); err != nil {
