@@ -158,11 +158,12 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	if c.StreamCacheSlots < 0 && ss.StreamCacheSize != 0 {
 		t.Fatalf("an arm with the cache off has a %d-sheet cache", ss.StreamCacheSize)
 	}
-	if pc.StreamGroups == 0 && ss.StreamTuneChal == 0 {
-		t.Fatalf("the fill tuner timed %d fill(s) and none at a challenger rung: no rung below the start ran", ss.StreamTuneFills)
+	if pc.StreamGroups == 0 && ss.StreamTuneBelow == 0 {
+		t.Fatalf("the fill tuner timed %d fill(s), %d at a challenger rung, none below its ladder's start",
+			ss.StreamTuneFills, ss.StreamTuneChal)
 	}
-	t.Logf("fill tuner: %d fill(s) timed, %d at a challenger rung, %d descent(s); groups %d, half %d B, direct from %d B",
-		ss.StreamTuneFills, ss.StreamTuneChal, ss.StreamTuneDescents, ss.StreamGroupsTuned, ss.StreamPinHalfTuned, ss.StreamDirectTuned)
+	t.Logf("fill tuner: %d fill(s) timed, %d at a challenger rung, %d below a start, %d descent(s); groups %d, half %d B, direct from %d B",
+		ss.StreamTuneFills, ss.StreamTuneChal, ss.StreamTuneBelow, ss.StreamTuneDescents, ss.StreamGroupsTuned, ss.StreamPinHalfTuned, ss.StreamDirectTuned)
 	if overlap != (ss.StreamOverlaps > 0) {
 		t.Fatalf("%d reads issued behind a transfer, want overlap %v", ss.StreamOverlaps, overlap)
 	}

@@ -24,6 +24,7 @@ import (
 type ladderTuner struct {
 	vals         []int
 	best, chal   int // rungs; chal -1 once settled
+	start        int
 	cur          int
 	step         int  // +1 climbing, -1 descending
 	moved        bool // a challenger has won
@@ -47,7 +48,7 @@ func newLadder(vals []int, start int) *ladderTuner {
 			b = i
 		}
 	}
-	t := &ladderTuner{vals: vals, best: b, chal: b + 1, cur: b, step: 1}
+	t := &ladderTuner{vals: vals, best: b, chal: b + 1, start: b, cur: b, step: 1}
 	if t.chal >= len(vals) {
 		t.chal, t.step = b-1, -1
 	}
@@ -174,6 +175,9 @@ func (g *devTier) fillDone(d time.Duration) {
 		g.StreamTuneFills++
 		if l.cur != l.best {
 			g.StreamTuneChal++
+		}
+		if l.cur < l.start {
+			g.StreamTuneBelow++
 		}
 		step := l.step
 		l.done(d)
