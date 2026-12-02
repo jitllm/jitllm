@@ -27,6 +27,17 @@ func fairLoop(level, width int) *stepLoop {
 	return &stepLoop{fair: level, width: width}
 }
 
+// measuredLoop is fairLoop with a 10 ms step and a 100 ms swap measured.
+func measuredLoop(level, width int) *stepLoop {
+	lp := fairLoop(level, width)
+	lp.stepNs, lp.parkNs, lp.resumeNs = 10e6, 60e6, 40e6
+	return lp
+}
+
+// fairGen is the tokens each request of the time-slice gates generates:
+// the first slice is one token, so a waiting request parks a row early.
+const fairGen = 24
+
 func promptRow(n, fed int) *row { return &row{ids: make([]int32, n), fed: fed} }
 
 // oldAllot is promptUnits' allotment before the fairness level: oldest first,
@@ -156,16 +167,19 @@ func TestFairFeedingEndsAShortPromptInOneChunk(t *testing.T) {
 	}
 }
 
-// TestFairnessLevelIsMonotonic: the quantum falls and the even share rises
-// with the level; priority's head start shrinks.
+// TestFairnessLevelIsMonotonic: at the same measured step and swap, the
+// quantum falls and the even share rises with the level; priority's head
+// start shrinks.
 func TestFairnessLevelIsMonotonic(t *testing.T) {
-	if fairQuantum(0) != 0 || fairQuantum(1) != fairQuantumMax || fairQuantum(100) != fairQuantumMin {
-		t.Fatalf("quantum: %d at 0, %d at 1, %d at 100", fairQuantum(0), fairQuantum(1), fairQuantum(100))
+	at := func(f int) *stepLoop { return measuredLoop(f, 4) }
+	if at(0).quantum() != 0 || at(1).quantum() != 80 || at(100).quantum() != 10 {
+		t.Fatalf("quantum: %d at 0, %d at 1, %d at 100", at(0).quantum(), at(1).quantum(), at(100).quantum())
 	}
 	for f := 2; f <= 100; f++ {
-		if fairQuantum(f) > fairQuantum(f-1) || fairShare(f, 512) < fairShare(f-1, 512) || fairBoost(f) > fairBoost(f-1) {
-			t.Fatalf("level %d: quantum %d (%d), share %d (%d), boost %v (%v)", f, fairQuantum(f), fairQuantum(f-1),
-				fairShare(f, 512), fairShare(f-1, 512), fairBoost(f), fairBoost(f-1))
+		a, b := at(f), at(f-1)
+		if a.quantum() > b.quantum() || fairShare(f, 512) < fairShare(f-1, 512) || a.boost() > b.boost() {
+			t.Fatalf("level %d: quantum %d (%d), share %d (%d), boost %v (%v)", f, a.quantum(), b.quantum(),
+				fairShare(f, 512), fairShare(f-1, 512), a.boost(), b.boost())
 		}
 	}
 }
@@ -177,12 +191,12 @@ func TestFairnessLevelIsMonotonic(t *testing.T) {
 // cost anyone. The violation, the queue in arrival order, fails each.
 func TestFairQueueOrder(t *testing.T) {
 	t0 := time.Now()
-	boost := fairBoost(50)
-	early := &row{since: t0.Add(-time.Second)}
+	boost := measuredLoop(50, 4).boost()
+	early := &row{since: t0.Add(-boost / 4)}
 	parked := &row{since: t0, parked: true}
-	late := &row{since: t0.Add(time.Second)}
+	late := &row{since: t0.Add(boost / 4)}
 	oldNormal := &row{since: t0.Add(-2 * boost)}
-	high := &row{since: t0.Add(2 * time.Second), prio: 1}
+	high := &row{since: t0.Add(boost / 2), prio: 1}
 	arrival := []*row{late, parked, high, early, oldNormal}
 	want := []*row{oldNormal, high, early, parked, late}
 	check := func(lp *stepLoop) error {
@@ -193,7 +207,7 @@ func TestFairQueueOrder(t *testing.T) {
 		}
 		return nil
 	}
-	if err := check(fairLoop(50, 4)); err != nil {
+	if err := check(measuredLoop(50, 4)); err != nil {
 		t.Fatal(err)
 	}
 	if err := check(fairLoop(0, 4)); err == nil {
@@ -213,13 +227,14 @@ func names(rs, of []*row) string {
 // the lowest priority and the longest served first, and only as many as the
 // waiting request needs; none when parking every one would not admit it.
 func TestFairVictims(t *testing.T) {
-	q := fairQuantum(100)
+	q := measuredLoop(100, 4).quantum()
 	dec := func(slice, prio int) *row {
 		return &row{ids: []int32{1}, fed: 1, slice: slice, prio: prio, n: 1, maxTokens: 1 << 20}
 	}
 	young, old, older, vip, prompting := dec(q-1, 0), dec(q, 0), dec(3*q, 0), dec(5*q, 1), &row{ids: []int32{1, 2}, slice: 9 * q}
-	lp := fairLoop(100, 4)
+	lp := measuredLoop(100, 4)
 	lp.rows = []*row{young, old, older, vip, prompting}
+	lp.parkNs, lp.resumeNs = 12e6, 8e6 // five rows of 20 ms swaps: q's ten steps
 	lp.width = 5
 	v := lp.victims(&row{}, 0, 0, 0)
 	if len(v) != 1 || v[0] != older {
@@ -312,7 +327,7 @@ func timeSliced(t *testing.T, dev string, violate bool) (parks int64, apart int)
 	level := 100
 	e, lm, c := fairEngine(t, dev, Config{MaxBatchRows: 2, Fairness: &level})
 	lm.loop.parkDropsLogits = violate
-	reqs := fairRequests(6, 3*fairQuantum(level))
+	reqs := fairRequests(6, fairGen)
 	got := concurrently(t, e, lm, c, reqs)
 	parks = lm.loop.stats.parks.Load()
 	if lm.gpu != nil {
@@ -349,7 +364,7 @@ func TestARefusedParkFailsNoRequest(t *testing.T) {
 	level := 100
 	e, lm, c := fairEngine(t, "", Config{MaxBatchRows: 2, Fairness: &level})
 	lm.loop.parkFault = errors.New("injected: the session's history would not come home")
-	gen := 3 * fairQuantum(level)
+	gen := fairGen
 	got := sendTogether(t, e, lm, c, fairRequests(6, gen))
 	refused := lm.loop.stats.parkRefusals.Load()
 	t.Logf("%d park(s) refused, %d parked", refused, lm.loop.stats.parks.Load())
@@ -385,7 +400,12 @@ func TestTimeSlicesBoundTheWait(t *testing.T) {
 		concurrently(t, e, lm, c, fairRequests(n, gen))
 		// The slice the loop ran: the level's, or longer where its swaps
 		// measured dear (stepLoop.quantum).
-		q := int64(max(fairQuantum(100), lm.loop.quantum()))
+		lm.loop.mu.Lock()
+		rows := lm.loop.rows
+		lm.loop.rows = make([]*row, width)
+		q := int64(lm.loop.quantum())
+		lm.loop.rows = rows
+		lm.loop.mu.Unlock()
 		// A wave of width rows runs a quantum before the next wave is in, a
 		// prompt a step or two each: (n/width - 1) waves ahead of the last.
 		bound = int64(n/width-1)*(q+4) + 4
@@ -401,22 +421,26 @@ func TestTimeSlicesBoundTheWait(t *testing.T) {
 	}
 }
 
-// TestQuantumOutlastsItsSwap: a slice is never so short that the rows' swaps
-// take more than the level's share of a decode step -- all of it at 100, an
-// eighth at level 1 -- and with nothing measured it is the level's own.
+// TestQuantumOutlastsItsSwap: a slice is the shortest that keeps the rows'
+// swaps within the level's share of a decode step -- all of it at 100, an
+// eighth at level 1 -- and with nothing measured it is one token.
 func TestQuantumOutlastsItsSwap(t *testing.T) {
 	lp := fairLoop(100, 4)
-	if q := lp.quantum(); q != fairQuantumMin {
-		t.Fatalf("unmeasured: quantum %d, want %d", q, fairQuantumMin)
+	if q := lp.quantum(); q != 1 {
+		t.Fatalf("unmeasured: quantum %d, want 1", q)
 	}
 	lp.stepNs, lp.parkNs, lp.resumeNs = 10e6, 60e6, 40e6 // a swap is ten steps
 	if q := lp.quantum(); q != 10 {
 		t.Fatalf("level 100, a swap of ten steps: quantum %d, want 10", q)
 	}
 	lp.fair = 1
-	if q := lp.quantum(); q != fairQuantumMax {
-		t.Fatalf("level 1, a swap of ten steps: quantum %d, want the level's %d over eight swaps' 80", q, fairQuantumMax)
+	if q := lp.quantum(); q != 80 {
+		t.Fatalf("level 1, a swap of ten steps: quantum %d, want eight swaps' 80", q)
 	}
+	if lp.fair = 0; lp.quantum() != 0 {
+		t.Fatalf("level 0: quantum %d, want none", lp.quantum())
+	}
+	lp.fair = 1
 	lp.parkNs = 600e6 // a swap is 64 steps: eight swaps is 512
 	if q := lp.quantum(); q != 512 {
 		t.Fatalf("level 1, a swap of 64 steps: quantum %d, want 512", q)

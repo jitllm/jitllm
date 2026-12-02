@@ -27,8 +27,9 @@ import (
 //     waiting request is admitted in its place. The parked row waits in the
 //     same queue and resumes byte for byte (Instance.Resume) when its turn comes;
 //     its next token is sampled from the logits it held, so its answer is the
-//     one it would have given unparked. The quantum shrinks with the level,
-//     from fairQuantumMax tokens at 1 to fairQuantumMin at 100.
+//     one it would have given unparked. The quantum is derived from the
+//     measured step and swap times (stepLoop.quantum) and shrinks with the
+//     level.
 //   - Fair prompt feeding. The level's share of a step's prompt budget is
 //     split evenly across the prompts admitted after the oldest, a window of
 //     one to three (fairWindow), the rest fed oldest first as at 0, so the
@@ -36,30 +37,17 @@ import (
 //   - Ordering. The queue -- new requests and parked rows alike -- is served
 //     by the time each began waiting (a parked row's is when it was parked),
 //     a high-priority request (jitllm_priority) counted as having waited
-//     fairBoost longer. Age dominates past that head start, so nothing
-//     starves, and the head start shrinks as the level rises.
+//     one time slice longer (stepLoop.boost). Age dominates past that head
+//     start, so nothing starves, and the head start shrinks as the level
+//     rises.
 //
 // A parked row's history is on the host while it waits, so a swap costs the
 // bus its history twice; that is the throughput the level spends.
 const (
-	// DefaultFairness is Config.Fairness's default: the level that measured
-	// best on a V100 (CUDA, Llama 3.1 8B Q4_K_M, httpbench, prompts of 128
-	// and 512 words, 128 tokens generated). At 64 concurrent requests, level
-	// 100 against 0: 0 errors against 144 of 256, 81.0 tok/s against 20.9,
-	// the first token at 61 s median and 78 s p99 against 102 s and 575 s;
-	// level 50 gave 47-49 tok/s, 80-85 s and 400-414 s. At 16 concurrent
-	// the three were within 4% on tok/s and 100 had the shortest first
-	// token. Its cost is the inter-token tail: a parked row's gap is its
-	// wait, 1.7 s p99 at 64 concurrent against 0.6 s.
+	// DefaultFairness is Config.Fairness's default: every wait bounded by
+	// time slices, their swaps allowed as much of the card as the decoding.
+	// Level 0 is the most tokens a second and, under load, an unbounded wait.
 	DefaultFairness = 100
-	// fairQuantumMax and fairQuantumMin are the time slice at level 1 and at
-	// level 100, in generated tokens; between them it falls geometrically.
-	fairQuantumMax = 256
-	fairQuantumMin = 8
-	// fairBoostMax is a high-priority request's head start at level 1; it
-	// falls linearly to fairBoostMin at 100.
-	fairBoostMax = 60 * time.Second
-	fairBoostMin = time.Second
 	// fairSwapMax is fairSwapRatio at level 1.
 	fairSwapMax = 8.0
 	// fairAlpha is how fast the swap and step averages forget.
@@ -74,15 +62,6 @@ func fairLevel(p *int) int {
 	return min(max(*p, 0), 100)
 }
 
-// fairQuantum is the time slice at level f, in tokens; 0 is none.
-func fairQuantum(f int) int {
-	if f <= 0 {
-		return 0
-	}
-	t := float64(f-1) / 99
-	return int(math.Round(fairQuantumMax * math.Pow(float64(fairQuantumMin)/fairQuantumMax, t)))
-}
-
 // fairSwapRatio is how many times the swaps' share of a step the decoding
 // must outweigh at level f (stepLoop.quantum): fairSwapMax at 1, falling
 // geometrically to 1 at 100.
@@ -91,22 +70,22 @@ func fairSwapRatio(f int) float64 {
 	return math.Pow(fairSwapMax, 1-t)
 }
 
-// quantum is the time slice the loop runs, in tokens: the level's, and no
-// shorter than keeps swapping within its share of the decoding. Each of the
-// rows is parked and resumed about once a quantum, so a step spends
-// rows*swap/quantum on swaps; the quantum keeps that at most the decode
-// step's time over fairSwapRatio -- an eighth of it at level 1, all of it at
-// 100. A slice that ignores its swap spends the card moving histories rather
-// than decoding them: on a V100 at 64 concurrent requests (Llama 3.1 8B) an
-// 8-token slice parked several rows a step, and admission took two thirds of
-// the loop's time at 2.6 s a step.
+// quantum is the time slice the loop runs, in tokens; 0 is none. Each of
+// the rows is parked and resumed about once a quantum, so a step spends
+// rows*swap/quantum on swaps; the quantum is the shortest that keeps that
+// at most the measured decode step over fairSwapRatio -- an eighth of it at
+// level 1, all of it at 100. Until a step and a swap are measured it is one
+// token, and the first park measures the swap. A slice that ignores its swap
+// spends the card moving histories rather than decoding them.
 func (lp *stepLoop) quantum() int {
-	q := fairQuantum(lp.fair)
-	if q == 0 || lp.stepNs <= 0 {
-		return q
+	if lp.fair <= 0 {
+		return 0
+	}
+	if lp.stepNs <= 0 {
+		return 1
 	}
 	swaps := float64(max(len(lp.rows), 1)) * (lp.parkNs + lp.resumeNs)
-	return max(q, int(math.Ceil(fairSwapRatio(lp.fair)*swaps/lp.stepNs)))
+	return max(1, int(math.Ceil(fairSwapRatio(lp.fair)*swaps/lp.stepNs)))
 }
 
 // ewma folds x into the moving average avg.
@@ -117,13 +96,11 @@ func ewma(avg, x float64) float64 {
 	return avg + fairAlpha*(x-avg)
 }
 
-// fairBoost is the head start a priority level is worth at level f.
-func fairBoost(f int) time.Duration {
-	if f <= 0 {
-		return 0
-	}
-	t := float64(f-1) / 99
-	return fairBoostMax - time.Duration(t*float64(fairBoostMax-fairBoostMin))
+// boost is the head start a priority level is worth: one time slice at the
+// measured step, so a high-priority request goes ahead of the requests that
+// began to wait within the last slice.
+func (lp *stepLoop) boost() time.Duration {
+	return time.Duration(float64(lp.quantum()) * lp.stepNs)
 }
 
 // rowPriority is a request's priority in the queue: 1 for PriorityHigh.
@@ -154,9 +131,9 @@ func fairWindow(f int) int {
 }
 
 // key is when r counts as having begun to wait, its priority's head start
-// taken off: the queue is served smallest first.
-func (lp *stepLoop) key(r *row) time.Time {
-	return r.since.Add(-time.Duration(r.prio) * fairBoost(lp.fair))
+// boost taken off: the queue is served smallest first.
+func key(r *row, boost time.Duration) time.Time {
+	return r.since.Add(-time.Duration(r.prio) * boost)
 }
 
 // order sorts the queue for admission. lp.mu held. At level 0 the queue
@@ -165,7 +142,8 @@ func (lp *stepLoop) order() {
 	if lp.fair <= 0 {
 		return
 	}
-	slices.SortStableFunc(lp.waiting, func(a, b *row) int { return lp.key(a).Compare(lp.key(b)) })
+	b := lp.boost()
+	slices.SortStableFunc(lp.waiting, func(x, y *row) int { return key(x, b).Compare(key(y, b)) })
 }
 
 // victims is the decoding rows to park so that r is admitted: those past
