@@ -35,7 +35,9 @@ import (
 // is this code's choice, not a device limit.
 const minKVPage = 64
 
-// maxKVPage is the largest page the pool picks by itself.
+// maxKVPage is the largest page the pool picks by itself: each session's last
+// page per layer is held before it fills, and a 512 page decoded no faster
+// (CUDA, V100, three models; rows in .notes/perf/kv-page.md).
 const maxKVPage = 256
 
 // pagedScratch is one scratch's paged history: the per-call descriptor
