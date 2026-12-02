@@ -47,14 +47,16 @@ func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 	return ops, raw, repo, err
 }
 
-// standIns maps a defining repo that publishes no tokenizer.json at all to
-// another artefact of the same tokenizer, chosen by the user rather than
-// proven byte-identical (there is nothing to compare against). Consulted only
-// when the defining repo fails.
+// standIns maps a defining repo whose tokenizer.json cannot be fetched (none
+// published, gated, or served only after a login) to another artefact of the
+// same tokenizer, not proven byte-identical since there is nothing to compare
+// against; the reason for each is under it. Consulted only when the defining
+// repo fails.
 //
 // THUDM/glm-4-9b-chat (zai-org) ships a tiktoken tokenizer.model and
 // Python; zai-org/glm-4-9b-chat-hf is the same organisation's
-// HuggingFace-format conversion of it and does ship a tokenizer.json.
+// HuggingFace-format conversion of it and does ship a tokenizer.json. The user
+// chose this one.
 //
 // databricks/dbrx-base is gated; Xenova/dbrx-instruct-tokenizer is its
 // tokenizer as a tokenizer.json, and microsoft/phi-4 and allenai/OLMo-2-1124-7B,
