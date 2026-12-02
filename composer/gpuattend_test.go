@@ -129,10 +129,10 @@ func TestComposedGPUAttendRows(t *testing.T) {
 		{attendRowsCase{12, 4, 64, 0, true, false}, attendInputs{ctx: 300, split: 3}},
 		{attendRowsCase{16, 8, 128, 0, false, false}, attendInputs{typed: true, ctx: 8192, split: 3}},
 		{attendRowsCase{8, 1, 64, 0, true, false}, attendInputs{latent: true, ctx: 2000, split: 2}},
-		{attendRowsCase{12, 2, 128, 0, false, false}, attendInputs{ctx: 8192}},
-		{attendRowsCase{12, 2, 128, 0, true, true}, attendInputs{}},
-		{attendRowsCase{10, 2, 128, 0, false, false}, attendInputs{ctx: 8192}},
-		{attendRowsCase{10, 2, 128, 0, true, true}, attendInputs{}},
+		{attendRowsCase{12, 2, 128, 0, false, false}, attendInputs{ctx: 8192, regs: true}},
+		{attendRowsCase{12, 2, 128, 0, true, true}, attendInputs{regs: true}},
+		{attendRowsCase{10, 2, 128, 0, false, false}, attendInputs{ctx: 8192, regs: true}},
+		{attendRowsCase{10, 2, 128, 0, true, true}, attendInputs{regs: true}},
 	}
 	matrices, cuda := 0, false
 	for _, d := range devs {
@@ -207,7 +207,7 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	}
 	dev := gpuDevice(d)
 	if r, ok := d.(backend.RegisterDevice); ok && in.regs {
-		dev.Regs = r.ThreadRegisters()
+		dev.Regs, dev.RangeRegs = r.ThreadRegisters(), composer.RangeRegsOn(d.API())
 	}
 	if matrix {
 		dev.Matrix = [3]int{16, 16, 16}

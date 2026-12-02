@@ -23,3 +23,17 @@ func HalfPairsOn(api string) bool { return api == "ptx" }
 // VectorLoadsOn reports whether a backend's lowering reads several words of
 // a buffer in one access (ir.OpLoadV): PTX's ld.global.v4.
 func VectorLoadsOn(api string) bool { return api == "ptx" }
+
+// RangeRegsOn is the registers a range lane holds beside its query values
+// on the backend of api, 0 where its compiler's report was never read:
+// ptxas's on sm_70, 211 at four heads of 32 values and 241 at five, neither
+// spilling, while six spill. The report is not the values plus a constant
+// (three heads of 32 read 177 to 243 by the key heads), so
+// TestGroupedRangeKeepsItsRegisters holds every group the bound admits to
+// no spill; a later compute capability takes the term ungated.
+func RangeRegsOn(api string) int {
+	if api == "ptx" {
+		return 83
+	}
+	return 0
+}

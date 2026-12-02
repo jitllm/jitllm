@@ -10,7 +10,7 @@ import "testing"
 // reads the history once a group.
 func TestGroupFollowsTheLaneRegisters(t *testing.T) {
 	w := mainWorkgroups()
-	v100 := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, ExactDiv: true, Regs: 32, ThreadRegs: 255}
+	v100 := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, ExactDiv: true, Regs: 32, ThreadRegs: 255, RangeRegs: RangeRegsOn("ptx")}
 	small := v100
 	small.Regs = 8
 	capped := v100
@@ -49,14 +49,20 @@ func TestGroupFollowsTheLaneRegisters(t *testing.T) {
 }
 
 // TestGroupPicksByHeads states the group each head geometry takes on a
-// V100's statement and on a device stating no register file: only a group
-// whose values a lane falls between unstatedLaneValues and what the V100's
-// registers hold moves (five heads of 32 values: 40 query heads over 8).
+// V100's statement, on a device stating no register file and on an AMD
+// card's Vulkan statement, whose compiler's range registers were never
+// read: only a group whose values a lane falls between unstatedLaneValues
+// and what the V100's registers hold moves (five heads of 32 values: 40
+// query heads over 8), and only on the V100.
 func TestGroupPicksByHeads(t *testing.T) {
 	w := mainWorkgroups()
-	v100 := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, ExactDiv: true, Regs: 32, ThreadRegs: 255}
+	v100 := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, ExactDiv: true, Regs: 32, ThreadRegs: 255, RangeRegs: RangeRegsOn("ptx")}
 	unstated := v100
 	unstated.Regs = 0
+	amd := Device{Kind: DeviceGPU, Slots: 60 * 4 * 10 * 64, Lanes: 64, Units: 60, Shared: 64 << 10, Regs: 512 / 10, ThreadRegs: 256,
+		RangeRegs: RangeRegsOn("spirv")}
+	amdUnstated := amd
+	amdUnstated.Regs = 0
 	for _, c := range []struct {
 		q, kv, dim, stated, unstated int
 	}{
@@ -71,5 +77,28 @@ func TestGroupPicksByHeads(t *testing.T) {
 		if g := w.geometry(h, unstated).group; g != c.unstated {
 			t.Errorf("%dq%dkv%dd stating no registers: a group of %d, want %d", c.q, c.kv, c.dim, g, c.unstated)
 		}
+		if g, want := w.geometry(h, amd).group, w.geometry(h, amdUnstated).group; g != want {
+			t.Errorf("%dq%dkv%dd on an AMD card's Vulkan: a group of %d, want the %d it takes stating no registers", c.q, c.kv, c.dim, g, want)
+		}
+	}
+}
+
+// TestMatrixDepthHonoursTheCap holds a matrix tile's registers to the cap
+// its kernels are compiled under: a 128 by 128 tile staging 16 of k a trip
+// takes 208 registers a thread, under a V100's 255 and past a 192 cap,
+// where its depth would spill.
+func TestMatrixDepthHonoursTheCap(t *testing.T) {
+	v100 := Device{Kind: DeviceGPU, Slots: 163840, Lanes: 32, Units: 80, Shared: 98304, Regs: 32, ThreadRegs: 255, Matrix: [3]int{16, 16, 16}}
+	capped := v100
+	capped.ThreadRegs = 192
+	p := Matrix{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{2, 2}}
+	if r := p.regs(16, v100); r != 208 {
+		t.Fatalf("a 128 by 128 tile at 16 of k: %d registers a thread, want 208", r)
+	}
+	if b := p.regBudget(v100); b != 255 {
+		t.Errorf("a V100's budget: %d registers, want 255", b)
+	}
+	if b := p.regBudget(capped); b != 192 {
+		t.Errorf("a budget under a 192 cap: %d registers, want 192", b)
 	}
 }

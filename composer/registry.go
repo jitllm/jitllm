@@ -85,6 +85,9 @@ type Device struct {
 	// VectorLoads is a device whose lowering reads four consecutive words
 	// of a buffer in one access (ir.OpLoadV).
 	VectorLoads bool
+	// RangeRegs, where set, is the registers a range lane holds beside its
+	// query values under this device's compiler (RangeRegsOn).
+	RangeRegs int
 	// Launch is the words its memory serves while one launch holds it, as
 	// its probe measured; 0 where nothing did.
 	Launch int
