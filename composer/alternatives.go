@@ -180,8 +180,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 			v, ok := counts[k.price.role]
 			if !ok {
 				// RowTiles does not tile it: priced by its read a pass.
-				x.u = 1
-				c += k.price.p.vectorCost(x, v, d)
+				c += (rows + x.t - 1) / x.t * k.price.p.vectorRead(x, d)
 				continue
 			}
 			for _, s := range splits {
@@ -239,16 +238,16 @@ func (x vectorTile) elements() int {
 }
 
 // vectorCost is the model's time for x: a pass over the weight each t rows,
-// each pass paying the greater of its read (Vector.Read a sixteen stored
-// bits) and its issue -- every thread's trips, the greater of their loads
-// (Vector.Load each) and their other ops (Vector.Op each), which separate
-// pipes issue -- spread over the device's units; a call launching fewer
-// than Vector.Warps warps a unit pays as many times more as it falls short.
+// each pass paying the greater of its read (vectorRead) and its issue --
+// every thread's trips, the greater of their loads (Vector.Load each) and
+// their other ops (Vector.Op each), which separate pipes issue -- spread
+// over the device's units; a call launching fewer than Vector.Warps warps a
+// unit pays as many times more as it falls short.
 func (p Matrix) vectorCost(x vectorTile, v vectorOps, d Device) int {
 	threads := x.elements()
 	loads, ops := v.at(x.t, x.u)
 	issue := threads * v.trips / d.Units * max(p.Vector.Load*loads, p.Vector.Op*ops)
-	read := x.n * x.k / d.Units * x.bits / 256 * max(p.Vector.Read, p.Vector.Row*x.t)
+	read := p.vectorRead(x, d)
 	passes := (x.rows + x.t - 1) / x.t
 	c := passes * max(read, issue)
 	launched, want := passes*threads*x.segments, p.Vector.Warps*d.Units*x.lanes
@@ -256,6 +255,12 @@ func (p Matrix) vectorCost(x vectorTile, v vectorOps, d Device) int {
 		c = c * want / launched
 	}
 	return c
+}
+
+// vectorRead is a pass of x's read of its weight on a unit: Vector.Read a
+// sixteen stored bits, or Vector.Row a row of them where that is more.
+func (p Matrix) vectorRead(x vectorTile, d Device) int {
+	return x.n * x.k / d.Units * x.bits / 256 * max(p.Vector.Read, p.Vector.Row*x.t)
 }
 
 // vectorOps is what one trip of a projection's vector form issues a

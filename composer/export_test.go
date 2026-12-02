@@ -1,6 +1,10 @@
 package composer
 
 import (
+	"errors"
+	"maps"
+	"slices"
+
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -143,4 +147,33 @@ func VectorCounted(r *Registry, req Request, role jlm.Role) bool {
 	counts, err := r.vectorCounts(req)
 	_, ok := counts[role]
 	return ok && err == nil
+}
+
+// unformedWithoutMatrix fails a form of a device with no matrix unit, as
+// vectorCounts forms its requests.
+type unformedWithoutMatrix struct{}
+
+func (unformedWithoutMatrix) Name() string { return "unformedwithoutmatrix" }
+
+func (unformedWithoutMatrix) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
+	if d.Matrix == [3]int{} {
+		return nil, errors.New("composer: no form without a matrix unit")
+	}
+	return ks, nil
+}
+
+// WithUnformedVectorCounts is r with device kind's vector form failing to
+// form where vectorCounts forms it: a pass before RowTiles that fails a
+// device with no matrix unit.
+func WithUnformedVectorCounts(r *Registry, kind DeviceKind) *Registry {
+	fr := *r
+	fr.Profiles = maps.Clone(r.Profiles)
+	p := fr.Profiles[kind]
+	i := slices.IndexFunc(p.Passes, func(x Pass) bool {
+		_, ok := x.(RowTiles)
+		return ok
+	})
+	p.Passes = slices.Insert(slices.Clone(p.Passes), i, Pass(unformedWithoutMatrix{}))
+	fr.Profiles[kind] = p
+	return &fr
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
@@ -115,8 +116,73 @@ func TestVectorMicrotilesFollowTheModel(t *testing.T) {
 	}
 }
 
+// tileCap is a tile of rows by outputs a gate forms at a capacity.
+type tileCap struct {
+	tile     [2]int
+	capacity int
+}
+
+// tileCaps is each tile at a 512-row capacity, and at a 130-row one where
+// 130 is no multiple of its rows: a call of few rows launches the row tiles
+// its rows fall in, the last one short.
+func tileCaps(tiles [][2]int) []tileCap {
+	var out []tileCap
+	for _, capacity := range []int{512, 130} {
+		for _, t := range tiles {
+			if capacity == 512 || capacity%t[0] != 0 {
+				out = append(out, tileCap{t, capacity})
+			}
+		}
+	}
+	return out
+}
+
+// TestCallOfFewRowsLaunchesItsRowTiles forms a projection on a V100's
+// statement at a 130-row capacity, no multiple of the tile's rows, in the
+// vector form at 4 and 8 rows a thread and in the matrix unit's 16-row
+// tile: a call of r rows launches the ceil(r/t) row tiles its rows fall in,
+// the last one short, and the capacity's at 130 rows.
+func TestCallOfFewRowsLaunchesItsRowTiles(t *testing.T) {
+	const capacity = 130
+	cases := []struct {
+		rows int
+		dev  composer.Device
+	}{
+		{4, v100()}, {8, v100()}, {16, v100()},
+	}
+	cases[0].dev.RowTile, cases[0].dev.OutTile = 4, 1
+	cases[1].dev.RowTile, cases[1].dev.OutTile = 8, 1
+	cases[2].dev.Tile = composer.MatrixTile{Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4}
+	for _, c := range cases {
+		req := projection(4096, 4096, jlm.TypeQ4S, c.dev)
+		req.Step.Rows = capacity
+		_, formed, err := composer.Default().Form(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tiles := (capacity + c.rows - 1) / c.rows
+		seen := 0
+		for _, code := range formed {
+			if code.Live != capacity || code.LiveUnits != tiles {
+				continue
+			}
+			seen++
+			for r := 1; r <= capacity; r++ {
+				want := (r + c.rows - 1) / c.rows
+				if got := code.LiveUnitsOf(r); got != want {
+					t.Fatalf("%s, %d-row tiles: a call of %d rows launches %d row tiles of %d, want %d", code.Name, c.rows, r, got, tiles, want)
+				}
+			}
+		}
+		if seen == 0 {
+			t.Fatalf("%d-row tiles: no code holds %d row tiles of a %d-row capacity", c.rows, tiles, capacity)
+		}
+	}
+}
+
 // TestComposedGPUMicrotiles forms a projection of 4136 outputs -- no
-// multiple of a tile's outputs -- over 2048 at a 512-row capacity, at every
+// multiple of a tile's outputs -- over 2048 at a 512-row capacity and a
+// 130-row one, no multiple of a tile's rows (tileCaps), at every
 // tile of rows by outputs the model weighs and the ones it picks on a
 // V100's statement, over Q4_K and Q6_K with int8 activations, on every
 // device present, and runs each at calls of 1 to 9 rows, the rows past
@@ -130,7 +196,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 	if len(devs) == 0 {
 		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
 	}
-	const n, k, capacity, guard, calls = 4136, 2048, 512, 64, 9
+	const n, k, guard, calls = 4136, 2048, 64, 9
 	tiles := [][2]int{{2, 1}, {2, 2}, {2, 4}, {2, 8}, {4, 2}, {4, 4}, {8, 1}, {8, 2}, {16, 1}}
 	bands, err := composer.Bands(composer.Default(), projection(4096, 4096, jlm.TypeQ4S, v100()))
 	if err != nil {
@@ -174,7 +240,8 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 					x[i] = float32(rng.NormFloat64() * math.Exp2(float64(rng.Intn(9)-4)))
 				}
 				want := int8Projection(t, typ, w, x, n, k, 32, false)
-				for _, tile := range tiles {
+				for _, tc := range tileCaps(tiles) {
+					tile, capacity := tc.tile, tc.capacity
 					for _, alias := range []bool{false, true} {
 						if alias && tile[1] < 2 {
 							continue
@@ -185,7 +252,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 						}
 						f := dev
 						f.RowTile, f.OutTile = tile[0], tile[1]
-						name := fmt.Sprintf("%v %dx%d tile %dx%d alias %v", typ, n, k, tile[0], tile[1], alias)
+						name := fmt.Sprintf("%v %dx%d tile %dx%d at %d rows alias %v", typ, n, k, tile[0], tile[1], capacity, alias)
 						b := graph.New()
 						in := b.In("x", k)
 						out := b.MatVec(in, jlm.RoleAttnQ, n)
@@ -310,5 +377,19 @@ func TestVectorCountsRefuseARepeatedRole(t *testing.T) {
 	two.Graph = b.G
 	if composer.VectorCounted(composer.Default(), two, jlm.RoleAttnQ) {
 		t.Fatal("two projections of one role over 4096 and 1024: the model holds one's vector counts for both")
+	}
+}
+
+// TestUnformedVectorCountsFailTheForm forms a projection on a V100's
+// statement whose vector form fails to form where its counts are taken:
+// the form fails, naming the counts, rather than dropping the vector bands.
+func TestUnformedVectorCountsFailTheForm(t *testing.T) {
+	req := projection(4096, 4096, jlm.TypeQ4S, v100())
+	if _, _, err := composer.Default().Form(req); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := composer.WithUnformedVectorCounts(composer.Default(), composer.DeviceGPU).Form(req)
+	if err == nil || !strings.Contains(err.Error(), "the vector form's counts") {
+		t.Fatalf("a vector form that does not form where its counts are taken: the form's error is %v", err)
 	}
 }

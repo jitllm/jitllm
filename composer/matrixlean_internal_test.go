@@ -30,8 +30,8 @@ func TestMatrixLeanFollowsTheThreadsRegisters(t *testing.T) {
 		{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{2, 2}, Resident: 2},
 		{Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4},
 	}
-	if got := append([]MatrixTile{m.Tile()}, m.Tiles...); !reflect.DeepEqual(got, fitted) || m.Vector != [2]int{171, 30} {
-		t.Fatalf("the matrix pass's forms are %v at vector %v; Lean was measured beside %v at {171 30}: refit it", got, m.Vector, fitted)
+	if got := append([]MatrixTile{m.Tile()}, m.Tiles...); !reflect.DeepEqual(got, fitted) || m.LeanVector != (VectorCost{Read: 240, Row: 50}) {
+		t.Fatalf("the matrix pass's forms are %v at a lean vector %+v; Lean was measured beside %v at {240 50}: refit it", got, m.LeanVector, fitted)
 	}
 	lean := Device{Kind: DeviceGPU, Units: 10, Slots: 10 * 1024, ThreadRegs: 128, Shared: 32 << 10, Matrix: [3]int{16, 16, 16}}
 	fit := 0
