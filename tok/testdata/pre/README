@@ -20,7 +20,7 @@ WHAT IS IN A FILE
   The rest of tokenizer.json is NOT here. It is megabytes of vocabulary and merges
   that the GGUF already carries; WithTokenizer overrides the pre-tokenizer only.
 
-WHY THESE ELEVEN
+WHY THESE FILES
   tok/pipeline.go's header names SEVEN distinct pipeline shapes that occur in the
   wild. One file per shape, plus four that share a shape with one already here,
   three of them differing INSIDE it -- which is the exact difference a shape-only sample set

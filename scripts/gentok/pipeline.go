@@ -27,11 +27,16 @@ import (
 // it -- a mirror or stand-in when the defining repo could not.
 func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 	if m, ok := mirrors()[repo]; ok {
-		if err := sameTokenizer(repo, m); err != nil {
+		same, err := sameTokenizer(repo, m)
+		switch {
+		case same:
+			if ops, raw, err := fetchPipelineFrom(m); err == nil {
+				return ops, raw, m, nil
+			}
+		case err == nil:
+			return nil, nil, repo, fmt.Errorf("mirror %s does not list %s's tokenizer.json blob", m, repo)
+		case os.Getenv("HF_TOKEN") == "":
 			return nil, nil, repo, err
-		}
-		if ops, raw, err := fetchPipelineFrom(m); err == nil {
-			return ops, raw, m, nil
 		}
 	}
 	ops, raw, err := fetchPipelineFrom(repo)
@@ -144,7 +149,9 @@ func fetchPipelineFrom(repo string) ([]pretok.Op, []byte, error) {
 //
 // jais, jais-2, exaone, chameleon and tiny_aya's defining repos are gated; the
 // copies below list the same tokenizer.json blob. sameTokenizer checks every
-// entry against the tree listings before the copy is read.
+// entry against the tree listings before the copy is read; a copy whose blob
+// differs is refused, and a listing that fails falls through to the defining
+// repo only when HF_TOKEN can read it.
 func mirrors() map[string]string {
 	return map[string]string{
 		"meta-llama/Meta-Llama-3-8B":                "NousResearch/Meta-Llama-3-8B",
@@ -158,21 +165,19 @@ func mirrors() map[string]string {
 	}
 }
 
-// sameTokenizer fails unless both repos' tree listings give tokenizer.json the
-// same blob id: a gated repo still lists its tree anonymously.
-func sameTokenizer(repo, mirror string) error {
+// sameTokenizer reports whether both repos' tree listings give tokenizer.json
+// the same blob id (a gated repo still lists its tree anonymously); the error
+// is a listing that could not be read.
+func sameTokenizer(repo, mirror string) (bool, error) {
 	a, err := tokenizerBlob(repo)
 	if err != nil {
-		return fmt.Errorf("%s: %w", repo, err)
+		return false, fmt.Errorf("%s: %w", repo, err)
 	}
 	b, err := tokenizerBlob(mirror)
 	if err != nil {
-		return fmt.Errorf("mirror %s: %w", mirror, err)
+		return false, fmt.Errorf("mirror %s: %w", mirror, err)
 	}
-	if a != b {
-		return fmt.Errorf("mirror %s lists tokenizer.json blob %s, %s lists %s", mirror, b, repo, a)
-	}
-	return nil
+	return a == b, nil
 }
 
 func tokenizerBlob(repo string) (string, error) {
