@@ -560,8 +560,12 @@ func (p Flash) layout(R, Dk, Dv, limit, tm, tn, tk, S int, vik, held bool) flash
 
 // flashRegs is the registers a warp's share of the row factor's tiles
 // (four a tile of k) and of its weighted sums' (eight a tile) may take
-// before the head is sliced (flashSlices): fitted on sm_70's flash forms at
-// 128- and 256-wide heads, and held at 64 and 96 (BenchmarkComposedFlash).
+// before the head is sliced (flashSlices). It is validated, not derived:
+// on sm_70's thread of 255 registers BenchmarkComposedFlashArms' slices
+// arms find an unsliced share of 96 the fastest and unspilled and one of
+// 120 spilling, and no head that can be sliced has a share between them,
+// so any bound there picks alike. Fitted at 128- and 256-wide heads,
+// checked at 64, 96, 160, 192 and the 576-wide latent.
 const flashRegs = 104
 
 // flashSlices is the warps a warp's rows are sliced over at steps tiles of

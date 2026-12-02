@@ -339,7 +339,9 @@ func (c *rowCost) regs(q Matrix, depth int) int {
 	return max(q.Rows*depth*(2*c.along-1)/(2*threads), 0)
 }
 
-// maxThreadRegs is the 32-bit registers a GPU thread addresses at most.
+// maxThreadRegs is the 32-bit registers a thread addresses at most where
+// the device states none of its own: CUDA's 255 from compute capability 3.5
+// on, as the CUDA C++ Programming Guide's technical specifications state it.
 const maxThreadRegs = 255
 
 // regs is a thread's registers at p over depth elements of k a trip: its
