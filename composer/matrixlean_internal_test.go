@@ -6,12 +6,12 @@ import (
 )
 
 // TestMatrixLeanFollowsTheThreadsRegisters holds the matrix pass's lean
-// forms to what keys them: a device stating fewer registers a thread than
-// the forms were fitted under (an Apple GPU's 128) forms by them, one
-// stating the full 255 (CUDA, NVIDIA's Vulkan) or none forms by the pass's
-// own; each lean form holds its sums in 128 registers at its own depth where
-// the pass's own does not. The lean forms were measured beside the pass's
-// own: a change to those leaves them unfitted, and fails here until refitted.
+// forms to what keys them: a device whose thread holds every lean form's
+// registers and not the pass's own (an Apple GPU's 128) forms by them; one
+// holding the pass's own (CUDA's 255), one too few for a lean form (a CUDA
+// card capped at 32) and one stating none form by the pass's own. The lean
+// forms were measured beside the pass's own: a change to those leaves them
+// unfitted, and fails here until refitted.
 func TestMatrixLeanFollowsTheThreadsRegisters(t *testing.T) {
 	var m Matrix
 	for _, p := range gpuProfile().Passes {
@@ -34,23 +34,27 @@ func TestMatrixLeanFollowsTheThreadsRegisters(t *testing.T) {
 		t.Fatalf("the matrix pass's forms are %v at vector %v; Lean was measured beside %v at {171 30}: refit it", got, m.Vector, fitted)
 	}
 	lean := Device{Kind: DeviceGPU, Units: 10, Slots: 10 * 1024, ThreadRegs: 128, Shared: 32 << 10, Matrix: [3]int{16, 16, 16}}
-	for _, regs := range []int{0, maxThreadRegs} {
+	fit := 0
+	for _, tile := range m.Lean {
+		fit = max(fit, m.with(tile).regs(tile.Depth, lean))
+	}
+	own := m.regs(m.Depth, lean)
+	if fit > lean.ThreadRegs || own <= lean.ThreadRegs {
+		t.Fatalf("the lean forms hold %d registers a thread and the pass's own %d: an Apple GPU's %d does not key them", fit, own, lean.ThreadRegs)
+	}
+	for _, regs := range []int{0, 32, fit - 1, own, maxThreadRegs} {
 		d := lean
 		d.ThreadRegs = regs
 		if got := m.on(d); !reflect.DeepEqual(got, m) {
 			t.Errorf("a device stating %d registers a thread forms by %v, not the pass's own", regs, got.Tile())
 		}
 	}
-	got := m.on(lean)
-	if got.Tile() != m.Lean[0] || !reflect.DeepEqual(got.Tiles, m.Lean[1:]) || got.Vector != m.LeanVector || got.Lean != nil {
-		t.Fatalf("a device stating 128 registers a thread forms by %v and %v at %v, not its lean forms", got.Tile(), got.Tiles, got.Vector)
-	}
-	for _, tile := range m.Lean {
-		if r := m.with(tile).regs(tile.Depth, lean); r > lean.ThreadRegs {
-			t.Errorf("lean form %v holds %d registers a thread at its depth, past the %d it is for", tile, r, lean.ThreadRegs)
+	for _, regs := range []int{fit, lean.ThreadRegs, own - 1} {
+		d := lean
+		d.ThreadRegs = regs
+		got := m.on(d)
+		if got.Tile() != m.Lean[0] || !reflect.DeepEqual(got.Tiles, m.Lean[1:]) || got.Vector != m.LeanVector || got.Lean != nil {
+			t.Errorf("a device stating %d registers a thread forms by %v and %v at %v, not its lean forms", regs, got.Tile(), got.Tiles, got.Vector)
 		}
-	}
-	if r := m.regs(m.Depth, lean); r <= lean.ThreadRegs {
-		t.Errorf("the pass's own form holds %d registers a thread at its depth, within the %d the lean forms are for", r, lean.ThreadRegs)
 	}
 }

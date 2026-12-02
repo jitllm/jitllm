@@ -57,8 +57,8 @@ type Matrix struct {
 	// stored bits of weight on a unit, in the model's units (bands): their
 	// read, and each row's products, of which a tile pays the greater.
 	Vector [2]int
-	// Lean, where set, is the forms on a device whose thread addresses
-	// fewer registers than maxThreadRegs (Device.ThreadRegs), the first the
+	// Lean, where set, is the forms on a device whose thread holds their
+	// registers and not the pass's own (Device.ThreadRegs), the first the
 	// pass's own, and LeanVector the vector form's price beside them.
 	Lean       []MatrixTile
 	LeanVector [2]int
@@ -177,11 +177,16 @@ func (p Matrix) resident(depth int, d Device) int {
 
 func (Matrix) Name() string { return "matrix" }
 
-// on is p on d: its lean forms where d's thread addresses fewer registers
-// than the forms were fitted under.
+// on is p on d: its lean forms where d's thread holds every lean form's
+// registers and not p's own.
 func (p Matrix) on(d Device) Matrix {
-	if len(p.Lean) == 0 || d.ThreadRegs <= 0 || d.ThreadRegs >= maxThreadRegs {
+	if len(p.Lean) == 0 || d.ThreadRegs <= 0 || p.regs(p.Depth, d) <= d.ThreadRegs {
 		return p
+	}
+	for _, t := range p.Lean {
+		if p.with(t).regs(t.Depth, d) > d.ThreadRegs {
+			return p
+		}
 	}
 	q := p.with(p.Lean[0])
 	q.Tiles, q.Vector, q.Lean = p.Lean[1:], p.LeanVector, nil
