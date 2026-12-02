@@ -13,7 +13,10 @@ package gpu
 // changes, and a tower whose planes fit runs exactly as before.
 
 // visionPlaneBudget is the most the two score planes of one vision block may
-// take before its attention goes in chunks.
+// take before its attention goes in chunks. It is a ceiling: where the set
+// does not fit the device's room, resizeTower halves it (planeCap) down to
+// minPlaneBudget, so free memory sets the budget below it. Above it a wider
+// plane only saves passes; the ceiling is this code's choice, unmeasured.
 const visionPlaneBudget = 128 << 20
 
 // planeBudget is the score-plane budget this device chunks vision attention
