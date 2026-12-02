@@ -66,3 +66,41 @@ func TestDefaultPreTokenizerIsTheLibrarys(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryNamedPreTokenizerConvertsWithStages holds the converter to the
+// table: every name it has a row for, every name the family splitters once
+// served among them, is stored with its stages, and only a name with no row
+// is stored with none (the reader refuses it naming -tokenizer).
+func TestEveryNamedPreTokenizerConvertsWithStages(t *testing.T) {
+	file := func(pre string) *meta.File {
+		return meta.New(pre+".gguf", map[string]meta.Value{
+			"general.architecture":  meta.MakeString("qwen2"),
+			"tokenizer.ggml.model":  meta.MakeString("gpt2"),
+			"tokenizer.ggml.tokens": meta.MakeStrings([]string{"a", "b", "ab"}),
+			"tokenizer.ggml.merges": meta.MakeStrings([]string{"a b"}),
+			"tokenizer.ggml.pre":    meta.MakeString(pre),
+		}, nil)
+	}
+	names := []string{"default", "llama3", "llama-v3", "llama-bpe", "falcon3", "falcon-h1", "pixtral", "midm-2.0",
+		"lfm2", "jina-v5-nano", "qwen2", "qwen35", "hunyuan", "solar-open", "minicpm5", "deepseek-r1-qwen", "kormo",
+		"f2llmv2", "dbrx", "smaug-bpe", "stablelm2", "gpt-2", "mpt", "olmo", "jais", "trillion", "granite-docling",
+		"phi-2", "gigachat", "mellum", "modern-bert", "a.x-4.0", "jina-es", "jina-de", "jina-v2-es", "jina-v2-de",
+		"starcoder", "refact", "command-r", "smollm", "codeshell", "exaone", "minerva-7b", "mellum2"}
+	for name := range pretok.Table() {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		v, err := VocabOf(file(name))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if len(v.Pre) == 0 {
+			t.Errorf("%s: stored with no pre-tokenizer stages", name)
+		}
+	}
+	v, err := VocabOf(file("no-such-pre"))
+	if err != nil || len(v.Pre) != 0 {
+		t.Errorf("a name with no row: %d stages, %v; want none and no error", len(v.Pre), err)
+	}
+}

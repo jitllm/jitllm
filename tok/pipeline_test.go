@@ -13,7 +13,7 @@ import (
 )
 
 // TestPipelineIsComposedNotHandPicked asserts models load through the generated
-// pipeline (v.pipe non-nil) rather than the legacy family map, which agrees on
+// pipeline (v.pipe non-nil) rather than a name table, which agrees on
 // every model here and so could hide a wiring mistake.
 func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 	checked := 0
@@ -39,7 +39,7 @@ func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 			continue
 		}
 		if _, generated := pretok.Table()[pre]; !generated {
-			t.Logf("%-42s pre=%-12q NO generated pipeline (legacy path)", filepath.Base(p), pre)
+			t.Logf("%-42s pre=%-12q NO generated pipeline", filepath.Base(p), pre)
 			continue
 		}
 		if !v.Piped() {
@@ -55,7 +55,7 @@ func TestPipelineIsComposedNotHandPicked(t *testing.T) {
 	}
 }
 
-// TestGeneratedShapes pins pipelines the legacy family map got wrong.
+// TestGeneratedShapes pins the shapes the generated pipelines state.
 func TestGeneratedShapes(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -87,9 +87,8 @@ func TestGeneratedShapes(t *testing.T) {
 		}
 	}
 	// The digit rule and the letter run, from the models' own artefacts:
-	// qwen35 is [\p{L}\p{M}]+ where qwen2 is \p{L}+ -- a difference the
-	// legacy family map could not express at all, since both were
-	// "qwen2Family".
+	// qwen35 is [\p{L}\p{M}]+ where qwen2 is \p{L}+ -- a difference
+	// a name's family could not express.
 	for name, want := range map[string][2]string{
 		"llama-bpe": {`\p{N}{1,3}`, `\p{L}+`}, "smaug-bpe": {`\p{N}{1,3}`, `\p{L}+`},
 		"qwen2": {`|\p{N}|`, `\p{L}+`}, "qwen35": {`|\p{N}|`, `[\p{L}\p{M}]+`},

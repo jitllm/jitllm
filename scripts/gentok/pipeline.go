@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,8 +27,16 @@ import (
 // it -- a mirror or stand-in when the defining repo could not.
 func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 	if m, ok := mirrors()[repo]; ok {
-		if ops, raw, err := fetchPipelineFrom(m); err == nil {
-			return ops, raw, m, nil
+		same, err := sameTokenizer(repo, m)
+		switch {
+		case same:
+			if ops, raw, err := fetchPipelineFrom(m); err == nil {
+				return ops, raw, m, nil
+			}
+		case err == nil:
+			return nil, nil, repo, fmt.Errorf("mirror %s does not list %s's tokenizer.json blob", m, repo)
+		case os.Getenv("HF_TOKEN") == "":
+			return nil, nil, repo, err
 		}
 	}
 	ops, raw, err := fetchPipelineFrom(repo)
@@ -38,17 +47,29 @@ func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 	return ops, raw, repo, err
 }
 
-// standIns maps a defining repo that publishes no tokenizer.json at all to
-// another artefact of the same tokenizer, chosen by the user rather than
-// proven byte-identical (there is nothing to compare against). Consulted only
-// when the defining repo fails.
+// standIns maps a defining repo whose tokenizer.json cannot be fetched (none
+// published, gated, or served only after a login) to another artefact of the
+// same tokenizer, not proven byte-identical since there is nothing to compare
+// against; the reason for each is under it. Consulted only when the defining
+// repo fails.
 //
 // THUDM/glm-4-9b-chat (zai-org) ships a tiktoken tokenizer.model and
 // Python; zai-org/glm-4-9b-chat-hf is the same organisation's
-// HuggingFace-format conversion of it and does ship a tokenizer.json.
+// HuggingFace-format conversion of it and does ship a tokenizer.json. The user
+// chose this one.
+//
+// databricks/dbrx-base is gated; Xenova/dbrx-instruct-tokenizer is its
+// tokenizer as a tokenizer.json, and microsoft/phi-4 and allenai/OLMo-2-1124-7B,
+// the other models llama.cpp gives the name "dbrx", state the same pre_tokenizer.
+//
+// mosaicml/mpt-7b is not served without a login; MPT reuses EleutherAI's
+// GPT-NeoX-20B tokenizer, which is also what the mamba-130m-hf containers
+// naming "mpt" were trained with.
 func standIns() map[string]string {
 	return map[string]string{
-		"THUDM/glm-4-9b-chat": "zai-org/glm-4-9b-chat-hf",
+		"THUDM/glm-4-9b-chat":  "zai-org/glm-4-9b-chat-hf",
+		"databricks/dbrx-base": "Xenova/dbrx-instruct-tokenizer",
+		"mosaicml/mpt-7b":      "EleutherAI/gpt-neox-20b",
 	}
 }
 
@@ -127,12 +148,66 @@ func fetchPipelineFrom(repo string) ([]pretok.Op, []byte, error) {
 // (not) list the same blob as CohereForAI/c4ai-command-r-v01.
 // Xenova/c4ai-command-r-v01-tokenizer, the obvious "mirror", is not it: its
 // blob differs and is 27 bytes shorter.
+//
+// jais, jais-2, exaone, chameleon and tiny_aya's defining repos are gated; the
+// copies below list the same tokenizer.json blob. sameTokenizer checks every
+// entry against the tree listings before the copy is read; a copy whose blob
+// differs is refused, and a listing that fails falls through to the defining
+// repo only when HF_TOKEN can read it.
 func mirrors() map[string]string {
 	return map[string]string{
 		"meta-llama/Meta-Llama-3-8B":                "NousResearch/Meta-Llama-3-8B",
 		"meta-llama/Llama-4-Scout-17B-16E-Instruct": "unsloth/Llama-4-Scout-17B-16E-Instruct",
 		"CohereForAI/c4ai-command-r-v01":            "mlx-community/aya-23-8B-8bit",
+		"core42/jais-13b":                           "ElmehdiSMILI/jais-13b",
+		"inceptionai/Jais-2-8B-Chat":                "HeshamSA/jais-2-8b-chat-mxfp4-mixed",
+		"LGAI-EXAONE/EXAONE-3.0-7.8B-Instruct":      "heegyu/EXAONE-3.0-7.8B-Instruct-bf16",
+		"facebook/chameleon-7b":                     "FriendliAI/chameleon-7b",
+		"CohereLabs/tiny-aya-base":                  "optimum-intel-internal-testing/tiny-random-aya-base",
 	}
+}
+
+// sameTokenizer reports whether both repos' tree listings give tokenizer.json
+// the same blob id (a gated repo still lists its tree anonymously); the error
+// is a listing that could not be read.
+func sameTokenizer(repo, mirror string) (bool, error) {
+	a, err := tokenizerBlob(repo)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", repo, err)
+	}
+	b, err := tokenizerBlob(mirror)
+	if err != nil {
+		return false, fmt.Errorf("mirror %s: %w", mirror, err)
+	}
+	return a == b, nil
+}
+
+func tokenizerBlob(repo string) (string, error) {
+	req, err := http.NewRequest("GET", "https://huggingface.co/api/models/"+repo+"/tree/main", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := doWithBackoff(&http.Client{Timeout: 45 * time.Second}, req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("http %d listing the tree", resp.StatusCode)
+	}
+	var tree []struct {
+		Path string `json:"path"`
+		OID  string `json:"oid"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
+		return "", err
+	}
+	for _, e := range tree {
+		if e.Path == "tokenizer.json" {
+			return e.OID, nil
+		}
+	}
+	return "", fmt.Errorf("no tokenizer.json in the tree")
 }
 
 // doWithBackoff retries a rate-limited or transiently failed fetch.

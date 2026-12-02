@@ -47,6 +47,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "directory:", err)
 		os.Exit(1)
 	}
+	for alias, name := range aliases() {
+		if _, ok := dir[alias]; !ok {
+			dir[alias] = dir[name]
+		}
+	}
 	names := make([]string, 0, len(dir))
 	for n := range dir {
 		names = append(names, n)
@@ -130,9 +135,9 @@ func Table() map[string][]Op {
 	}
 	b.WriteString("\t}\n}\n")
 	if len(unresolved) > 0 {
-		b.WriteString("\n// Unresolved at generation time -- these names have NO entry above. One the\n" +
-			"// legacy family splitters cover (tok/bpe.go) still tokenizes, unverified\n" +
-			"// against its model; any other is refused rather than guessed (RULE 7):\n")
+		b.WriteString("\n// Unresolved at generation time -- these names have NO entry above. A\n" +
+			"// container naming one stores no stages and is refused at load, never\n" +
+			"// guessed (RULE 7):\n")
 		for _, u := range unresolved {
 			fmt.Fprintf(&b, "//   %s\n", u)
 		}
@@ -169,6 +174,19 @@ func dumpRaw(dir, name string, raw []byte) error {
 	b.Write(raw)
 	b.WriteString("}\n")
 	return os.WriteFile(filepath.Join(dir, name+".json"), []byte(b.String()), 0o644)
+}
+
+// aliases maps a name llama.cpp's loader still accepts, but whose update
+// script no longer lists, to the listed name it reads the same way
+// (src/llama-vocab.cpp gives each pair one pre type), so a GGUF carrying the
+// older name is defined by the same model's tokenizer.json.
+func aliases() map[string]string {
+	return map[string]string{
+		"llama3":   "llama-bpe",
+		"llama-v3": "llama-bpe",
+		"jina-es":  "jina-v2-es",
+		"jina-de":  "jina-v2-de",
+	}
 }
 
 // handWritten is a pre-tokenizer this generator cannot derive, with the ops and

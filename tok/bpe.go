@@ -64,19 +64,11 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 	}
 	b := &bpeState{pairs: make(map[uint64]bpeMerge, len(vc.Merges))}
 	b.pre = vc.PreName
-	// The stages come from the container, resolved at conversion. The
-	// generated pretok table is consulted only for a container written before
-	// stages were stored; a name in neither falls through to the legacy family
-	// splitters. A caller-supplied tokenizer.json outranks all of them.
+	// The stages come from the container, resolved at conversion. A container
+	// that stored none is refused: no table of names stands in for them.
 	ops, ok, err := opsFromContainer(vc.Pre)
 	if err != nil {
 		return err
-	}
-	if !ok {
-		ops, ok = pretok.PreOps(b.pre)
-	}
-	if !ok {
-		ops, ok = legacyOps(b.pre)
 	}
 	if len(override) > 0 {
 		ops, ok = override, true
@@ -87,6 +79,13 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 			return fmt.Errorf("tok: pre-tokenizer %q: %w", b.pre, err)
 		}
 		v.pipe = pipe
+	} else {
+		if _, named := pretok.PreOps(b.pre); !named {
+			return fmt.Errorf("tok: pre-tokenizer %q is not implemented: no table row states it, and converting again cannot add one.\n"+
+				"  Assert the model's own tokenizer.json:  -tokenizer <path>", b.pre)
+		}
+		return fmt.Errorf("tok: pre-tokenizer %q is not implemented: the container stores no pre-tokenizer stages.\n"+
+			"  Convert the model again from its source:  jitllm convert", b.pre)
 	}
 	// The pair is explicit in the container (the GGUF's "left right" string is
 	// ambiguous when a half contains a space). A merge whose halves or result
@@ -399,62 +398,6 @@ func (v *Vocab) decodeBPE(ids []int32) string {
 	return b.String()
 }
 
-// llama3Family is the pre-tokenizer names an older container that stored no
-// stages ran the Llama 3 split for, with add_bos and ignore_merges. It is the
-// legacy path, reached only by such a container.
-//
-// "default" is here only to keep an older container's answer what it was; it
-// is wrong for it ("default" has a pipeline of its own, which the converter
-// now stores as pretok.DefaultBPE). Reconvert to fix.
-func llama3Family(pre string) bool {
-	switch pre {
-	case "default", "llama3", "llama-v3", "llama-bpe", "falcon3", "falcon-h1", "pixtral", "midm-2.0", "lfm2", "jina-v5-nano":
-		return true
-	}
-	return false
-}
-
-// digitGroupFor is the \p{N} quantifier the model's own tokenizer.json asks
-// for. Most of the qwen2-shaped names want one digit at a time (Qwen2's own
-// pattern is `\p{N}`); only dbrx and smaug-bpe want three.
-func digitGroupFor(pre string) int {
-	switch pre {
-	case "dbrx", "smaug-bpe":
-		return 3 // their tokenizer.json split digits in runs of one to three
-	}
-	return 1
-}
-
-// qwen2Family and dbrxFamily share llama3's SHAPE but not its digit rule; see
-// digitGroupFor. They also do not take its ignore_merges or add_bos default.
-func qwen2Family(pre string) bool {
-	switch pre {
-	case "qwen2", "qwen35", "hunyuan", "solar-open", "minicpm5", "deepseek-r1-qwen", "kormo", "f2llmv2", "dbrx", "smaug-bpe", "stablelm2":
-		return true
-	}
-	return false
-}
-
-// gpt2Family gets the original GPT-2 pattern: no case-insensitive
-// contractions, no digit grouping in threes, no newline runs. It is a
-// different split from llama3's, not a simplification of it.
-func gpt2Family(pre string) bool {
-	switch pre {
-	case "gpt-2", "mpt", "olmo", "jais", "trillion", "granite-docling", "phi-2", "gigachat", "mellum", "modern-bert", "a.x-4.0", "jina-es", "jina-de", "jina-v2-es", "jina-v2-de":
-		return true
-	}
-	return false
-}
-
-// starcoderFamily is gpt2's pattern with digits split one at a time first.
-func starcoderFamily(pre string) bool {
-	switch pre {
-	case "starcoder", "refact", "command-r", "smollm", "codeshell", "exaone", "minerva-7b", "mellum2":
-		return true
-	}
-	return false
-}
-
 // preSplit applies the architecture's pre-tokenizer pattern and gathers the
 // pieces; Encode streams them instead (preSplitEach).
 func (v *Vocab) preSplit(text string) []string {
@@ -472,28 +415,6 @@ func (v *Vocab) preSplitEach(text string, sc *bpeScratch, emit func(string)) {
 	if v.pipe != nil {
 		v.pipe.each(text, sc.stages(len(v.pipe.ops)), emit)
 	}
-}
-
-// legacyOps is the pipeline an older container that stored no stages, with a
-// name the generated table lacks, ran under its family's splitter.
-func legacyOps(pre string) ([]pretok.Op, bool) {
-	switch {
-	case llama3Family(pre):
-		return []pretok.Op{{Kind: pretok.OpSplit, Split: llama3Params(3)}}, true
-	case qwen2Family(pre):
-		return []pretok.Op{{Kind: pretok.OpSplit, Split: llama3Params(digitGroupFor(pre))}}, true
-	case gpt2Family(pre):
-		return []pretok.Op{{Kind: pretok.OpByteLevel, UseRegex: true}}, true
-	case starcoderFamily(pre):
-		return []pretok.Op{{Kind: pretok.OpDigits, Individual: true}, {Kind: pretok.OpByteLevel, UseRegex: true}}, true
-	}
-	return nil, false
-}
-
-// llama3Params is the Split the Llama 3 family stated, digits in groups of
-// digitGroup.
-func llama3Params(digitGroup int) pretok.SplitParams {
-	return pretok.SplitParams{Contractions: true, CaseFold: true, DigitGroup: digitGroup}
 }
 
 // runes is one pre-tokenizer stage's decoded view of its input: the code

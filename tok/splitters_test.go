@@ -161,6 +161,12 @@ func splitLlama3(text string, digitGroup int) []string {
 	return splitLlama3Params(text, llama3Params(digitGroup))
 }
 
+// llama3Params is the Split the Llama 3 family stated, digits in groups of
+// digitGroup.
+func llama3Params(digitGroup int) pretok.SplitParams {
+	return pretok.SplitParams{Contractions: true, CaseFold: true, DigitGroup: digitGroup}
+}
+
 // splitLlama3Params is the Split stage. Every pattern in the wild is this
 // skeleton with different parameters; see pretok.SplitParams.
 func splitLlama3Params(text string, sp pretok.SplitParams) []string {
@@ -327,7 +333,7 @@ func splitLlama3Each(text string, sp pretok.SplitParams, sc *runes, emit func(st
 				continue
 			}
 		}
-		// llama3 is \p{N}{1,3} and qwen2 a bare \p{N}; see digitGroupFor.
+		// llama3 is \p{N}{1,3} and qwen2 a bare \p{N}; the stage's DigitGroup.
 		if isNumber(pos) {
 			ini := pos
 			for isNumber(pos) {

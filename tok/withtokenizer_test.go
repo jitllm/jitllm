@@ -346,9 +346,6 @@ func TestWithTokenizerRescuesUnknownPre(t *testing.T) {
 	if _, ok := pretok.Table()[unknown]; ok {
 		t.Fatalf("%q is in the generated table; this gate would rescue nothing", unknown)
 	}
-	if tok.Llama3Family(unknown) || tok.Qwen2Family(unknown) || tok.GPT2Family(unknown) || tok.StarcoderFamily(unknown) {
-		t.Fatalf("%q is in a legacy family map; the refusal this gate rescues would never fire", unknown)
-	}
 	f := openSrc(t, testmodels.Path("SmolLM2-360M-Instruct-Q8_0"))
 	if f == nil {
 		testmodels.Missing(t, "%s", "RULE 11: "+testmodels.Path("SmolLM2-360M-Instruct-Q8_0")+" is neither a GGUF nor a container "+
