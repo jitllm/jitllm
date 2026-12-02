@@ -101,6 +101,9 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 4 }, true, true},
 		{"expert cache sized after placement", func(c *gpu.Config) { c.StreamGroups = 1 }, true, false},
 		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.StreamCacheSlots = -1 }, true, true},
+		// The fill tuner starting at the top of the group ladder runs its first
+		// duel's challenger fills below the start.
+		{"group count tuned down from the top", func(c *gpu.Config) { c.StreamGroupsStart = 16; c.StreamCacheSlots = -1 }, false, true},
 	}
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
@@ -154,6 +157,9 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	}
 	if c.StreamCacheSlots < 0 && ss.StreamCacheSize != 0 {
 		t.Fatalf("an arm with the cache off has a %d-sheet cache", ss.StreamCacheSize)
+	}
+	if pc.StreamGroups == 0 && ss.StreamTuneChal == 0 {
+		t.Fatalf("the fill tuner timed %d fill(s) and none at a challenger rung: no rung below the start ran", ss.StreamTuneFills)
 	}
 	t.Logf("fill tuner: %d fill(s) timed, %d at a challenger rung, %d descent(s); groups %d, half %d B, direct from %d B",
 		ss.StreamTuneFills, ss.StreamTuneChal, ss.StreamTuneDescents, ss.StreamGroupsTuned, ss.StreamPinHalfTuned, ss.StreamDirectTuned)
