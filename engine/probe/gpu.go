@@ -241,7 +241,11 @@ func GPU(d backend.Device) (cost.Device, error) {
 }
 
 // defaultSlots is the resident threads taken for a device whose runtime
-// will not say (Vulkan, Metal): the figure the device tier takes for it.
+// will not say (Metal, Vulkan without a core-count extension): a choice no
+// device states. GPU records it as the profile's Slots and launches every
+// probe with that many threads: the Bandwidth read (cost.Known, what device
+// choice ranks by), the L1 and L2 cache-rate reads and each op class's
+// throughput. ReadRate launches its wall with it too.
 const defaultSlots = 16384
 
 // tlbReach is the largest set a chase measures a cache's latency over: past
