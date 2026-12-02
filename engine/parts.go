@@ -9,7 +9,9 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// kvHalfRow is the floats a row of the binary16 conversions' forms holds.
+// kvHalfRow is the floats one call of the binary16 conversion forms converts
+// per row. The conversion is elementwise and its tail is staged, so it sets the
+// call's width, not the answer; the value is this code's choice, unmeasured.
 const kvHalfRow = 256
 
 // partsPlan is what the instance's parts are placed from (nn.PartsPlan),
