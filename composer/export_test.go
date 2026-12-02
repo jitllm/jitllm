@@ -68,8 +68,12 @@ func Bands(r *Registry, req Request) ([]VectorBand, error) {
 	if err != nil {
 		return nil, err
 	}
+	bs, err := r.bands(ks, req)
+	if err != nil {
+		return nil, err
+	}
 	var out []VectorBand
-	for _, b := range r.bands(ks, req) {
+	for _, b := range bs {
 		out = append(out, VectorBand{Rows: b.vec, Outs: b.out, Tile: b.tile, Upto: b.upto})
 	}
 	return out, nil
@@ -136,6 +140,7 @@ func FlashFits(rows, heads, kvh, dk, dv int, latent bool, d Device) bool {
 // VectorCounted reports whether the model holds vector counts for role in
 // req (vectorCounts).
 func VectorCounted(r *Registry, req Request, role jlm.Role) bool {
-	_, ok := r.vectorCounts(req)[role]
-	return ok
+	counts, err := r.vectorCounts(req)
+	_, ok := counts[role]
+	return ok && err == nil
 }

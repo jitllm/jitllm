@@ -1,8 +1,11 @@
 package composer
 
-import "github.com/jitllm/jitllm/format/jlm"
+import (
+	"fmt"
+	"reflect"
 
-import "reflect"
+	"github.com/jitllm/jitllm/format/jlm"
+)
 
 // Band is the live rows of a call a code runs at: Upto, where set, at most
 // Upto rows; Past, where set, more than Past rows, or a call stating none
@@ -88,7 +91,7 @@ type band struct {
 // tile priced in the vector form by its read. The bands run up from one row:
 // the first call ks' own form is the least costly at ends them, and a form
 // met again after another starts none.
-func (r *Registry) bands(ks []*Kernel, req Request) []band {
+func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 	d, R := req.Device, req.Step.Rows
 	var ms []*Kernel
 	for _, k := range ks {
@@ -110,7 +113,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 		}
 	}
 	if len(ms) == 0 {
-		return nil
+		return nil, nil
 	}
 	own := func(rows int) int {
 		c := 0
@@ -139,7 +142,10 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 	var opts []band
 	var counts map[jlm.Role]vectorOps
 	if most >= 2 {
-		counts = r.vectorCounts(req)
+		var err error
+		if counts, err = r.vectorCounts(req); err != nil {
+			return nil, err
+		}
 	}
 	vectors := false
 	for _, k := range ms {
@@ -213,7 +219,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 	if len(out) > 0 && out[len(out)-1].upto >= R {
 		out = out[:len(out)-1]
 	}
-	return out
+	return out, nil
 }
 
 // vectorTile is a call of rows rows of a projection of n outputs over k,
@@ -341,7 +347,7 @@ func countVector(k *Kernel) (vectorOps, bool) {
 // RowTiles, with no matrix unit, its addresses simplified as the device's
 // Affine does. A role two projections of different counts read has none,
 // and bands prices it as a projection RowTiles does not tile.
-func (r *Registry) vectorCounts(req Request) map[jlm.Role]vectorOps {
+func (r *Registry) vectorCounts(req Request) (map[jlm.Role]vectorOps, error) {
 	req.Device.Matrix, req.Device.Tile, req.Device.RowTile, req.Device.OutTile = [3]int{}, MatrixTile{}, 0, 0
 	prof := r.Profiles[req.Device.Kind].on(req.Device)
 	var affine []Pass
@@ -358,7 +364,7 @@ func (r *Registry) vectorCounts(req Request) map[jlm.Role]vectorOps {
 	}
 	ks, err := r.formWith(req, prof, nil)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("composer: the vector form's counts: %w", err)
 	}
 	out := map[jlm.Role]vectorOps{}
 	twice := map[jlm.Role]bool{}
@@ -375,7 +381,7 @@ func (r *Registry) vectorCounts(req Request) map[jlm.Role]vectorOps {
 		}
 		out[w] = v
 	}
-	return out
+	return out, nil
 }
 
 // weightOf is the role of the weight matrix k reads.
