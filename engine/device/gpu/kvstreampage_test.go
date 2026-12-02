@@ -38,7 +38,7 @@ func TestKVShrinkKeepsTheStreamPage(t *testing.T) {
 			kp.evicted = map[seqID]int{s: 2}
 		}
 		l.fence()
-		if err := d.shrinkKVLayer(kp, l, true); err != nil {
+		if err := d.shrinkKVLayer(kp, l); err != nil {
 			t.Fatal(err)
 		}
 		if got := len(l.free); got != tc.free {

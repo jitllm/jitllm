@@ -187,7 +187,7 @@ func TestKVPoolPages(t *testing.T) {
 	l0.releasePages(b)
 	l0.fence()
 	cPages := len(l0.owned[c])
-	if err := d.shrinkKVLayer(kp, l0, true); err != nil {
+	if err := d.shrinkKVLayer(kp, l0); err != nil {
 		t.Fatal(err)
 	}
 	if l0.n != 1+cPages {
@@ -200,7 +200,7 @@ func TestKVPoolPages(t *testing.T) {
 	if err := d.growKVLayer(kp, l0, l0.floor); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0, true); err != nil || l0.n != l0.floor {
+	if err := d.shrinkKVLayer(kp, l0); err != nil || l0.n != l0.floor {
 		t.Fatalf("shrunk to %d pages under a floor of %d (%v)", l0.n, l0.floor, err)
 	}
 	charged()
@@ -250,7 +250,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 		if err := d.allocPages(1, kp, l, cur, 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.shrinkKVLayer(kp, l, true); err != nil {
+		if err := d.shrinkKVLayer(kp, l); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 	if err := d.allocPages(1, kp, l0, other, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0, true); err != nil {
+	if err := d.shrinkKVLayer(kp, l0); err != nil {
 		t.Fatal(err)
 	}
 	kp.wrote([]pagedRow{{s: other, pos: 3*p - 1}})
@@ -403,7 +403,7 @@ func TestKVPoolKeepsPagesAcrossAResize(t *testing.T) {
 				l := kp.layers[li]
 				l.releasePages(c)
 				l.fence()
-				if err := d.shrinkKVLayer(kp, l, true); err != nil {
+				if err := d.shrinkKVLayer(kp, l); err != nil {
 					t.Fatal(err)
 				}
 				if want := 1 + len(l.owned[a]) + len(l.owned[b]); l.n != want {
@@ -444,7 +444,7 @@ func TestMigratedHistoryCanGoHome(t *testing.T) {
 	if err := d.pagedMigrate(up.sid, 0, 0, k, v, 3*p, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l, true); err != nil {
+	if err := d.shrinkKVLayer(kp, l); err != nil {
 		t.Fatal(err)
 	}
 	d.limit = d.used
@@ -480,7 +480,7 @@ func TestExpectKVGrowsEveryLayerOnceNearTheLimit(t *testing.T) {
 		kp.layers[layers-1].win = win
 		pb := kp.pageBytes(kp.layers[0])
 		pages := pos / p
-		winPages := (win+nn.KVWindowSlack+nn.MaxDevicePrefillChunk+p-1)/p + 2
+		winPages := windowHeld(kp.layers[layers-1], p, nn.MaxDevicePrefillChunk)
 		var grown uint64
 		for li, l := range kp.layers {
 			need := pages
@@ -532,5 +532,66 @@ func TestExpectKVGrowsEveryLayerOnceNearTheLimit(t *testing.T) {
 	}
 	if d.KVHostCopies != 0 {
 		t.Fatalf("%d growth(s) through the host", d.KVHostCopies)
+	}
+}
+
+// TestWindowHeldIsWhatAWindowedLayerHolds writes a sequence chunk by chunk
+// through a windowed layer the way pagedAppend does and holds the most pages
+// it ever held to windowHeld: never above it, and reaching it at some window
+// for every page size and chunk, so ExpectKV asks a windowed layer for what
+// it holds and not a page more or less.
+func TestWindowHeldIsWhatAWindowedLayerHolds(t *testing.T) {
+	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	d := g.devs[0]
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, p := range []int{16, 64} {
+		for _, chunk := range []int{1, 24, nn.MaxDevicePrefillChunk} {
+			for _, chunked := range []bool{false, true} {
+				reached := false
+				for win := 1; win <= 2*p; win++ {
+					kp := newKVPool(p, 0)
+					d.kvp = kp
+					if err := d.addKVLayer(kp, 0, kvGeom{kvRow: 4}, 1); err != nil {
+						t.Fatal(err)
+					}
+					l := kp.layers[0]
+					l.win, l.chunked = win, chunked
+					s := seqID{1, 0}
+					peak := 0
+					for start := 0; start < win+nn.KVWindowSlack+4*chunk+2*p; start += chunk {
+						end := start + chunk
+						if err := d.allocPages(1, kp, l, s, (end+p-1)/p-len(l.owned[s])); err != nil {
+							t.Fatal(err)
+						}
+						held := len(l.fenced)
+						for _, id := range l.owned[s] {
+							if id != 0 {
+								held++
+							}
+						}
+						peak = max(peak, held)
+						if err := d.windowPages(1, kp, 0, l, seqEnd{s: s, start: start, end: end}); err != nil {
+							t.Fatal(err)
+						}
+						l.fence()
+					}
+					want := windowHeld(l, p, chunk)
+					if peak > want {
+						t.Fatalf("page %d, chunk %d, window %d (chunked %v): held %d pages, windowHeld says %d",
+							p, chunk, win, chunked, peak, want)
+					}
+					reached = reached || peak == want
+					d.freeKVPool(kp)
+				}
+				if !reached && !chunked {
+					t.Fatalf("page %d, chunk %d: no window held windowHeld's pages -- it asks for more than a layer holds", p, chunk)
+				}
+			}
+		}
 	}
 }

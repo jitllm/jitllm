@@ -57,7 +57,7 @@ func TestSelectingHistoryPages(t *testing.T) {
 		kp := d.kvPages()
 		l := kp.layers[li]
 		held := l.n
-		if err := d.shrinkKVLayer(kp, l, true); err != nil {
+		if err := d.shrinkKVLayer(kp, l); err != nil {
 			t.Fatal(err)
 		}
 		if l.n != 2 || l.ctx != 0 {

@@ -172,13 +172,23 @@ func (g *devTier) aheadFits(kp *kvPool, pages int) bool {
 }
 
 // aheadPages is the pages layer l holds for a sequence pages pages long: a
-// windowed layer releases what lies behind its window (windowPages), so it
-// holds the window, the slack kept behind it and a chunk's rows.
+// windowed layer releases what lies behind its window (windowPages).
 func (g *devTier) aheadPages(kp *kvPool, l *kvLayerPool, pages int) int {
 	if l.win <= 0 || g.KVKeepWindow {
 		return pages
 	}
-	return min(pages, (l.win+nn.KVWindowSlack+nn.MaxDevicePrefillChunk+kp.p-1)/kp.p+2)
+	return min(pages, windowHeld(l, kp.p, nn.MaxDevicePrefillChunk))
+}
+
+// windowHeld is the most pages windowed layer l holds while a sequence is
+// written chunk rows at a time (pagedAppend): a chunk's pages are taken
+// before windowPages releases those behind the previous chunk's window and
+// its KVWindowSlack, so the span is the window less its own row, the slack
+// and two chunks, and a span of n positions starting anywhere in a page
+// touches (n-1+p-1)/p+1 pages.
+func windowHeld(l *kvLayerPool, p, chunk int) int {
+	n := l.win - 1 + nn.KVWindowSlack + 2*chunk
+	return (n-1+p-1)/p + 1
 }
 
 // prewarmKV is PrewarmKV on one device.

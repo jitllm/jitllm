@@ -1023,7 +1023,7 @@ func (g *devTier) SetBudget(bytes uint64) int {
 				continue
 			}
 			l.fence()
-			if err := g.shrinkKVLayer(g.kvp, l, true); err != nil {
+			if err := g.shrinkKVLayer(g.kvp, l); err != nil {
 				g.fail(err.Error())
 			}
 		}

@@ -908,7 +908,7 @@ func (kp *kvPool) dropRange(s seqID) {
 // outside any submission, with the layer's released pages fenced. The
 // transient peak is both buffer pairs; a card that cannot hold it keeps the
 // larger layer and says so.
-func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, viaHost bool) error {
+func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool) error {
 	if err := g.flushTabs(); err != nil {
 		return err
 	}
@@ -977,7 +977,7 @@ func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, viaHost bool) error 
 		}
 		g.dropGraph()
 		freeKV2(l.k, l.v)
-	} else if viaHost {
+	} else {
 		// No room for both pairs, which is exactly when compaction is asked
 		// for (kvCompact): the live pages go through the host instead, the old
 		// pair is freed before the new one is made, and the peak is the host
@@ -986,8 +986,6 @@ func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, viaHost bool) error 
 		if k, v, err = g.compactViaHost(kp, l, order, n); err != nil {
 			return err
 		}
-	} else {
-		return nil
 	}
 	l.k, l.v = k, v
 	next := uint32(1)
