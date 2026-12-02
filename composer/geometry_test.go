@@ -63,6 +63,9 @@ func TestGroupPicksByHeads(t *testing.T) {
 		RangeRegs: RangeRegsOn("spirv")}
 	amdUnstated := amd
 	amdUnstated.Regs = 0
+	if v := laneValues(amd, 256); v != unstatedLaneValues {
+		t.Errorf("an AMD card's Vulkan lane: %d query values, want main's %d", v, unstatedLaneValues)
+	}
 	for _, c := range []struct {
 		q, kv, dim, stated, unstated int
 	}{
