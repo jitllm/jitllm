@@ -76,6 +76,10 @@ func gpuProfile() Profile {
 		Coarsen{Unit: 4},
 		DeadStores{},
 		Parts{Kinds: []PrimKind{PrimMap}},
+		// Slots 30720 is 20 SMs x 1536 (sm_86's per-SM thread limit, CUDA
+		// programming guide): the segment count every device takes, not its
+		// own. The Fill split's workgroup threads follow the device's Slots
+		// where it states them.
 		Split{Slots: 30720, Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
 		Split{Slots: 30720, Max: 32, Block: 32, Kinds: contract},
 		Blocks{Size: 32, Kinds: contract},
