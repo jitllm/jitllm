@@ -82,7 +82,7 @@ func TestTheStatedTileIsTheOneThatCompiles(t *testing.T) {
 // tiledProjection is a binary16 projection of 256 into 100 at a prompt
 // chunk of 100 rows, formed for dev.
 func tiledProjection(t *testing.T, dev composer.Device) []composer.Code {
-	dev.Tile = splitTiles(gpuMatrixTiles())[0]
+	dev.Tile = splitTiles(gpuMatrixTiles(dev))[0]
 	b := graph.New()
 	in := b.In("x", 256)
 	b.Out(b.MatVec(in, jlm.RoleAttnQ, 100))

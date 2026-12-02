@@ -84,10 +84,23 @@ func openMetal(o Opts) (Device, error) {
 func (m *mtlDev) Name() string { return m.c.Name() }
 func (m *mtlDev) API() string  { return "msl" }
 
-// Slots is unknown on Metal: MTLDevice exposes maxThreadsPerThreadgroup but not
-// a core count, and deriving one from the GPU name is the kind of table this
-// project exists to avoid. 0 means "use the caller's default".
+// Slots is 0: Metal states the cores (Multiprocessors) but not how many
+// threads a core holds. The 1024 a threadgroup may hold (Metal feature set
+// tables) is a floor of it, not the count.
 func (m *mtlDev) Slots() int { return 0 }
+
+// ThreadRegisters is 0: Metal does not state a core's register file.
+func (m *mtlDev) ThreadRegisters() int { return 0 }
+
+// MostThreadRegisters is the 128 32-bit registers an Apple GPU thread
+// addresses, r0 to r127 in its instruction set (dougallj/applegpu), on a
+// device the IORegistry states as one (GPUCores); 0 on any other.
+func (m *mtlDev) MostThreadRegisters() int {
+	if m.c.GPUCores() > 0 {
+		return 128
+	}
+	return 0
+}
 
 func (m *mtlDev) Multiprocessors() int { return m.c.GPUCores() }
 

@@ -19,7 +19,7 @@ import (
 // model's unless it states one.
 func TestMatrixTileFollowsTheModel(t *testing.T) {
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, Shared: 96 << 10, Matrix: [3]int{16, 16, 16}}
-	tiles := gpuMatrixTiles()
+	tiles := gpuMatrixTiles(dev)
 	own, narrow := tiles[0], composer.MatrixTile{Rows: 128, Cols: 32, Depth: 32, Warps: [2]int{4, 1}, Resident: 2}
 	cut := func(t composer.MatrixTile, s int) composer.MatrixTile { t.Split = s; return t }
 	wide := composer.MatrixTile{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{2, 2}, Resident: 2}

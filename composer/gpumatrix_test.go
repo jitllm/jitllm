@@ -133,9 +133,9 @@ func TestComposedGPUMatrix(t *testing.T) {
 					var w []byte
 					var qs, dw, sc []uint32
 					var x, want, big, wantBig, want8 []float32
-					for _, tile := range splitTiles(gpuMatrixTiles()) {
+					for _, tile := range splitTiles(gpuMatrixTiles(dev)) {
 						n, k, capacity, calls := sh.n, sh.k, sh.capacity, sh.calls
-						own := gpuMatrixTiles()[0]
+						own := gpuMatrixTiles(dev)[0]
 						own.Split, own.Convert = 0, -1
 						if capacity != 100 && capacity != 140 && !(capacity == 64 && n == 128) && (tile != own || typ != quant.F16 && typ != quant.Q4_K) {
 							continue
@@ -314,11 +314,12 @@ func TestComposedGPUMatrix(t *testing.T) {
 	}
 }
 
-// gpuMatrixTiles is the GPU profile's matrix tile, then its alternatives.
-func gpuMatrixTiles() []composer.MatrixTile {
+// gpuMatrixTiles is the GPU profile's matrix tile on d, then its
+// alternatives (Matrix.Forms).
+func gpuMatrixTiles(d composer.Device) []composer.MatrixTile {
 	for _, p := range composer.Default().Profiles[composer.DeviceGPU].Passes {
 		if m, ok := p.(composer.Matrix); ok {
-			return append([]composer.MatrixTile{m.Tile()}, m.Tiles...)
+			return m.Forms(d)
 		}
 	}
 	return nil

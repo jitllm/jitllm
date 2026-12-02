@@ -57,6 +57,11 @@ type Matrix struct {
 	// stored bits of weight on a unit, in the model's units (bands): their
 	// read, and each row's products, of which a tile pays the greater.
 	Vector [2]int
+	// Lean, where set, is the forms on a device whose thread addresses
+	// fewer registers than maxThreadRegs (Device.ThreadRegs), the first the
+	// pass's own, and LeanVector the vector form's price beside them.
+	Lean       []MatrixTile
+	LeanVector [2]int
 	// cut is the most segments a call's rows cut k in at launch (Cut), where
 	// the model chose the split and the form holds the call's rows.
 	cut int
@@ -172,10 +177,28 @@ func (p Matrix) resident(depth int, d Device) int {
 
 func (Matrix) Name() string { return "matrix" }
 
+// on is p on d: its lean forms where d's thread addresses fewer registers
+// than the forms were fitted under.
+func (p Matrix) on(d Device) Matrix {
+	if len(p.Lean) == 0 || d.ThreadRegs <= 0 || d.ThreadRegs >= maxThreadRegs {
+		return p
+	}
+	q := p.with(p.Lean[0])
+	q.Tiles, q.Vector, q.Lean = p.Lean[1:], p.LeanVector, nil
+	return q
+}
+
+// Forms is the forms p weighs on d, its own first.
+func (p Matrix) Forms(d Device) []MatrixTile {
+	p = p.on(d)
+	return append([]MatrixTile{p.Tile()}, p.Tiles...)
+}
+
 func (p Matrix) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	if d.Matrix[0] == 0 {
 		return ks, nil
 	}
+	p = p.on(d)
 	// A row factor's cost both ways, by what a halves kernel of it
 	// computes: projections of one row factor (q, k and v of one normed
 	// input) read one.
