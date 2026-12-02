@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestFirstPromptDoesNotGrowTheKVPool: an instance that places every block on a
@@ -171,5 +172,78 @@ func TestALongPromptGrowsEachPoolOnce(t *testing.T) {
 		if on.logits[i] != off.logits[i] && !(math.IsNaN(float64(on.logits[i])) && math.IsNaN(float64(off.logits[i]))) {
 			t.Fatalf("logit %d: %v with the prewarm, %v without: a pool's size changed the answer", i, on.logits[i], off.logits[i])
 		}
+	}
+}
+
+// TestANearLimitPromptCopiesEachPoolOnce: a prompt whose history is past the
+// card's budget grows each KV pool to what the room holds, every layer alike,
+// and then evicts, without carrying the layers through host memory for one
+// another chunk after chunk: Stats.KVHostCopies across the Prefill is at most
+// the blocks placed, and the answer is the unbounded run's. The budget is the
+// unbounded run's less three eighths of its pools, so the prompt must evict or
+// the gate proves nothing.
+func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
+	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")
+	if src := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"); fileExists(src) {
+		p = jlmOf(t, src)
+	}
+	if _, err := os.Stat(p); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
+	}
+	m, err := model.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	in := m.Vocab.Encode(strings.Repeat("The river rose every spring until the bridges were islands. ", 600), true)[:4096+100]
+	type arm struct {
+		logits             []float32
+		placed             int
+		copies, grows, evs int
+		after, pool        uint64
+	}
+	run := func(budget uint64) arm {
+		opts := []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff)}
+		if budget > 0 {
+			opts = append(opts, gpu.WithBudget(budget))
+		}
+		g, err := openGPU(t, opts...)
+		if err != nil || g == nil {
+			noDevice(t, "device", err)
+		}
+		defer g.Close()
+		st := testInstance(t, m, len(in)+2*nn.MaxDevicePrefillChunk, WithKVF16(false))
+		defer st.Close()
+		st.SetDevice(g)
+		s0 := g.Stats()
+		lg, err := st.Prefill(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s1 := g.Stats()
+		return arm{append([]float32(nil), lg...), st.GPULayers(), s1.KVHostCopies - s0.KVHostCopies,
+			s1.KVGrows - s0.KVGrows, s1.KVEvictions - s0.KVEvictions, g.Bytes(), s1.KVPoolBytes}
+	}
+	free := run(0)
+	if free.placed != m.Cfg.NLayer || free.pool == 0 {
+		t.Skipf("CARD TOO SMALL: %d of %d blocks placed, pools %d bytes -- this gate proved nothing", free.placed, m.Cfg.NLayer, free.pool)
+	}
+	tight := run(free.after - free.pool*3/8)
+	t.Logf("a %d-row prompt %d bytes short of the unbounded run (pools %d): %d host copies, %d growths, %d evictions, %d blocks placed (unbounded: %d host copies, %d growths)",
+		len(in), free.pool*3/8, free.pool, tight.copies, tight.grows, tight.evs, tight.placed, free.copies, free.grows)
+	if tight.placed != free.placed {
+		t.Fatalf("%d blocks placed at the tight budget, %d unbounded", tight.placed, free.placed)
+	}
+	if tight.evs == 0 {
+		t.Fatalf("no eviction at the tight budget: the gate cannot see the limit")
+	}
+	if tight.copies > tight.placed {
+		t.Errorf("the prompt carried pools through host memory %d time(s) over %d blocks", tight.copies, tight.placed)
+	}
+	if a, b := argmax(tight.logits), argmax(free.logits); a != b {
+		t.Errorf("the next token is %d, the unbounded run's %d", a, b)
+	}
+	if e, worst := nmseOf(tight.logits, free.logits); !(e < 1e-4) {
+		t.Errorf("logits against the unbounded run's NMSE %.2e (worst %.2e)", e, worst)
 	}
 }
