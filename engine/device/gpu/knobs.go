@@ -53,7 +53,6 @@ const (
 // "take the fitted default"; they exist so `cmd/mvbench` can sweep a shape that
 // is otherwise a constant in the emitter.
 type BatchShape struct {
-	Tok    int // token columns per thread
 	RowT   int // rows per thread
 	QTile  int // attention query tile
 	KTile  int // attention key tile

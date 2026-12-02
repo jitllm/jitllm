@@ -226,12 +226,6 @@ func (g *devTier) buildTowerScratch(p *nn.LayerPlan) bool {
 	if g.bs = g.initScratch(&cp, rows); g.bs == nil {
 		return false
 	}
-	// Token columns per thread, as prepBatch picks for a prompt.
-	tok := BatchTok
-	for tok > 1 && g.bs.rows%tok != 0 {
-		tok /= 2
-	}
-	g.bs.tok = tok
 	return true
 }
 

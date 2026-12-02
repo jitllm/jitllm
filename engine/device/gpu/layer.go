@@ -1287,7 +1287,6 @@ type blockScratch struct {
 	// and the prefill chunk width for the batched arm. Every buffer is sized
 	// rows-wide.
 	rows                int
-	tok                 int
 	qtile, ktile, atile int
 	// bytes is what building this scratch allocated, by the device's count
 	// (0 where it keeps none).
@@ -5302,14 +5301,6 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 	return bk
 }
 
-// BatchTok is how many token columns one thread of a batched matvec carries.
-// A chunk of NTok tokens read one at a time reads the weights NTok times; with
-// Tok columns per thread it reads them NTok/Tok times. Larger runs out of
-// registers and occupancy. 16 won the sweep once attention was tiled; the best
-// width moves with the kernel mix, so re-sweep after changing it.
-// BatchShape.Tok overrides it.
-const BatchTok = 16
-
 // The batched prefill's tile geometry. Each is the fitted default; a tier's
 // WithBatchShape and WithMMATile pins replace it for that tier (tilesFor).
 //
@@ -5395,9 +5386,7 @@ func scoreStride(p *nn.LayerPlan, rows int) int {
 	return p.MaxSeq
 }
 
-// batchWidth is how many token positions one batched submission carries. It has
-// to be a multiple of BatchTok, and larger only amortizes the launches -- the
-// weight traffic is set by Tok alone.
+// batchWidth is how many token positions one batched submission carries.
 const batchWidth = nn.MaxDevicePrefillChunk
 
 // prepBatch builds the batched scratch and the composer's prompt forms at
@@ -5420,13 +5409,6 @@ func (g *devTier) prepBatch(width int) bool {
 		if g.noRoomFor(width) {
 			return false
 		}
-		tok := BatchTok
-		if k := g.kb.batch.Tok; k >= 1 && batchWidth%k == 0 {
-			tok = k
-		}
-		for tok > 1 && width%tok != 0 {
-			tok /= 2
-		}
 		bs := g.initScratch(&g.bs.p, width)
 		if bs == nil {
 			return false
@@ -5436,7 +5418,6 @@ func (g *devTier) prepBatch(width int) bool {
 		} else {
 			g.ScratchBuilds++
 		}
-		bs.tok = tok
 		g.bbs[width] = bs
 		// A width built after placement filled the card must not take what
 		// the blocks were budgeted: it is refused, and the caller runs the
