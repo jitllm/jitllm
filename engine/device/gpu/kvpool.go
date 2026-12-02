@@ -280,8 +280,6 @@ type kvLayerPool struct {
 	// sequence's run and, below the evicted prefix, their host copy is nil.
 	win     int
 	chunked bool
-	// took is the pagedAppend call (kvCall) that last took pages here.
-	took uint64
 	// rel is where windowPages' walk starts for sequence s: every page below
 	// it was released.
 	rel map[seqID]int
@@ -541,8 +539,6 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 		l.reclaimNamed(count - len(l.free))
 	}
 	if len(l.free) < count {
-		defer func(t int) { g.kvTaking = t }(g.kvTaking)
-		g.kvTaking = count
 		// Growth first -- a page-out of streamed weights or more pool -- and
 		// when nothing can grow, cold history goes to host memory (kvevict.go). A
 		// driver's refusal inside the budget is no room either.
@@ -579,7 +575,6 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 		return fmt.Errorf("%w: %d page(s) wanted, %d free once the room was made", ErrKVCapacity, count, len(l.free))
 	}
 	take := l.free[len(l.free)-count:]
-	l.took = g.kvCall
 	l.owned[s] = append(l.owned[s], take...)
 	l.free = l.free[:len(l.free)-count]
 	g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + have, l.owned[s][have:]})
@@ -649,7 +644,6 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 	// writing a row into the old ones would be lost.
 	g.quiesce()
 	pb := kp.pageBytes(l)
-	round := func(n int) uint64 { return g.kvRound(kp, l, n) }
 	var last error
 	// A doubling stops at what a scheduler promised (PromiseKV): the pages in
 	// use and the promise's, with one spare. The budget past it is left to
@@ -668,7 +662,7 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 		// The room is held to the charge: the peak while copying on the
 		// device, both pairs, or the growth through the host.
 		spare := n > want
-		before, why := g.growHold(pb*uint64(n)+round(n), l, spare)
+		before, why := g.growHold(pb*uint64(n)+g.kvRound(kp, l, n), l, spare)
 		if why == nil {
 			// Copied on the device: the old buffers are live until the copy is
 			// done, so the peak is both pairs.
@@ -684,7 +678,7 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 			}
 			g.dropGraph()
 			freeKV2(l.k, l.v)
-		} else if before, why = g.growHold(pb*uint64(n-l.n)+round(n), l, spare); why == nil {
+		} else if before, why = g.growHold(pb*uint64(n-l.n)+g.kvRound(kp, l, n), l, spare); why == nil {
 			// Only the grown layer fits, not both: through the host, the old
 			// pair freed before the new one is made (compactViaHost).
 			order := make([]uint32, l.n)

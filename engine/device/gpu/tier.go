@@ -1658,12 +1658,9 @@ type devShared struct {
 	// A growth that succeeds, or a new budget, clears it.
 	kvTight  bool
 	winDepth int
-	// kvCall counts pagedAppend's calls, and kvTaking is the pages the one
-	// in progress takes in every layer it holds where a layer grows
-	// (allocPages): kvCompact leaves a layer the call has yet to reach that
-	// many free.
-	kvCall   uint64
-	kvTaking int
+	// kvSeqs is the pagedAppend call in progress: kvCompact leaves each layer
+	// the pages the call has yet to take there (kvToTake).
+	kvSeqs []seqEnd
 	// geoUsed says a split plan was ever placed here (geomsets.go).
 	geoUsed bool
 	// reserving is set while reserveScratch probes widths, so prepBatch's

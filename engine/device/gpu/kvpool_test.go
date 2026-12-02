@@ -596,12 +596,10 @@ func TestWindowHeldIsWhatAWindowedLayerHolds(t *testing.T) {
 	}
 }
 
-// TestAGrowthLeavesALayerItHasNotReachedItsPages: a layer growing for a call
-// compacts the others, through the host on a full card, but a layer the same
-// call has yet to take pages in keeps the pages it takes there (kvTaking):
-// stripped, it grew back through the host a moment later, every layer once
-// for every other's growth. A layer the call already took its pages in gives
-// its slack back.
+// A layer the pagedAppend call in progress has yet to take pages in keeps the
+// pages it takes there when another layer grows (kvToTake), for every sequence
+// the call carries: a layer already served for the first keeps the second's.
+// The rest go, through the host when the card cannot hold both pairs.
 func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
 	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
 	if err != nil {
@@ -611,7 +609,7 @@ func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
 	d := g.devs[0]
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	const p, take = 64, 4
+	const p, take, second = 64, 4, 2
 	kp := newKVPool(p, 0)
 	d.kvp = kp
 	for li := range 3 {
@@ -620,9 +618,10 @@ func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
 		}
 	}
 	grow, ahead, behind := kp.layers[0], kp.layers[1], kp.layers[2]
-	s, gone := seqID{1, 0}, seqID{2, 0}
+	s, s2, gone := seqID{1, 0}, seqID{3, 0}, seqID{2, 0}
+	held := map[*kvLayerPool]int{ahead: 1, behind: 1 + take}
 	for _, l := range []*kvLayerPool{ahead, behind} {
-		if err := d.allocPages(1, kp, l, s, 1); err != nil {
+		if err := d.allocPages(1, kp, l, s, held[l]); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.allocPages(1, kp, l, gone, 2*take); err != nil {
@@ -630,16 +629,24 @@ func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
 		}
 		l.releasePages(gone)
 		l.fence()
+		held[l] = l.n - len(l.free)
 	}
-	d.kvCall++
-	behind.took = d.kvCall
-	d.kvTaking = take
+	d.kvSeqs = []seqEnd{{s: s, end: (1 + take) * p, start: p}, {s: s2, end: second * p, start: 0}}
+	defer func() { d.kvSeqs = nil }()
 	d.limit = d.used
 	if d.kvCompact(1<<40, grow) {
 		t.Fatal("a terabyte of room reported")
 	}
-	if ahead.n != 2+take || len(ahead.free) != take || behind.n != 2 || len(behind.free) != 0 || d.KVHostCopies < 1 {
-		t.Fatalf("the layer ahead holds %d pages, %d free (want %d, %d); the one behind %d, %d free (want 2, 0); %d host copies",
-			ahead.n, len(ahead.free), 2+take, take, behind.n, len(behind.free), d.KVHostCopies)
+	for _, c := range []struct {
+		name string
+		l    *kvLayerPool
+		want int
+	}{{"the layer ahead", ahead, take + second}, {"the layer served for the first sequence", behind, second}} {
+		if c.l.n != held[c.l]+c.want || len(c.l.free) != c.want {
+			t.Errorf("%s holds %d pages, %d free (want %d, %d)", c.name, c.l.n, len(c.l.free), held[c.l]+c.want, c.want)
+		}
+	}
+	if d.KVHostCopies < 1 {
+		t.Fatalf("%d host copies: the card could hold both pairs and the gate proves nothing", d.KVHostCopies)
 	}
 }

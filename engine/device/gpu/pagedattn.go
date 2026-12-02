@@ -229,8 +229,9 @@ func (g *devTier) heldLayers(sid uint64, f func(li int, l *kvLayerPool) error) e
 // grow refuses with ErrKVCapacity, and what was already taken stays taken.
 // Callers hold g.mu.
 func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
-	g.kvCall++
 	kp := g.kvPages()
+	g.kvSeqs = seqs
+	defer func() { g.kvSeqs = nil }()
 	for _, se := range seqs {
 		if se.start >= 0 {
 			if err := g.rewind(sid, kp, se.s, se.start); err != nil {
@@ -727,8 +728,8 @@ func (g *devTier) kvCompact(n uint64, keep *kvLayerPool) bool {
 		}
 		l.fence()
 		spare := 0
-		if keep != nil && l.took != g.kvCall {
-			spare = g.kvTaking
+		if keep != nil {
+			spare = g.kvToTake(l)
 		}
 		if err := g.shrinkKVLayer(g.kvp, l, spare); err != nil {
 			g.fail(err.Error())
@@ -738,6 +739,16 @@ func (g *devTier) kvCompact(n uint64, keep *kvLayerPool) bool {
 		}
 	}
 	return false
+}
+
+// kvToTake is the pages the pagedAppend call in progress has yet to take in l,
+// over every sequence it carries. Callers hold g.mu.
+func (g *devTier) kvToTake(l *kvLayerPool) int {
+	n := 0
+	for _, se := range g.kvSeqs {
+		n += max(0, (l.positions(se.end)+g.kvp.p-1)/g.kvp.p-len(l.owned[se.s]))
+	}
+	return n
 }
 
 // trimSeq keeps the pages sequence s needs for pos positions in every layer
