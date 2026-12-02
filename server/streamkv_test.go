@@ -79,10 +79,10 @@ func TestSixtyFourRequestsGateDiscriminates(t *testing.T) {
 // rows are parked for the requests waiting on the card's room, and every
 // request still completes, in both waves, with joint steps.
 //
-// The first wave parks: until a swap has been timed the slice is one token.
-// Past that it is the shortest that keeps the rows' swaps within the decode
-// step's share (stepLoop.quantum), which at 64 rows can outlast the 128
-// tokens a request generates, so a later wave may park none.
+// The first wave parks: until a swap has been timed the slice is the
+// level's. Past that it is no shorter than keeps the rows' swaps within the
+// decode step's share (stepLoop.quantum), which at 64 rows can outlast the
+// 128 tokens a request generates, so a later wave may park none.
 func TestSixtyFourRequestsTimeSliced(t *testing.T) {
 	for wave, w := range sixtyFour(t, 2, false, 100) {
 		t.Logf("wave %d: %d of 64 requests failed; %d joint steps, %d parks, %d resumes parked again, "+
