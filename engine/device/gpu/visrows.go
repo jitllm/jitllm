@@ -36,7 +36,9 @@ import (
 // never out of memory. The last tower block to leave takes the set with it
 // (dropIdleTower), and so does a first block the budget refused.
 
-// visStart is the rows a tower's set is built for at placement.
+// visStart is the rows a tower's set is built for at placement, before a
+// picture's size is known, and the narrowest width widthFor doubles from. It
+// is this code's choice, unmeasured.
 const visStart = 1024
 
 // visShrinkCalls is how many calls in a row must need half the set or less
