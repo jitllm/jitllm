@@ -229,6 +229,7 @@ func (g *devTier) heldLayers(sid uint64, f func(li int, l *kvLayerPool) error) e
 // grow refuses with ErrKVCapacity, and what was already taken stays taken.
 // Callers hold g.mu.
 func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
+	g.kvCall++
 	kp := g.kvPages()
 	for _, se := range seqs {
 		if se.start >= 0 {
@@ -725,7 +726,11 @@ func (g *devTier) kvCompact(n uint64, keep *kvLayerPool) bool {
 			continue
 		}
 		l.fence()
-		if err := g.shrinkKVLayer(g.kvp, l); err != nil {
+		spare := 0
+		if keep != nil && l.took != g.kvCall {
+			spare = g.kvTaking
+		}
+		if err := g.shrinkKVLayer(g.kvp, l, spare); err != nil {
 			g.fail(err.Error())
 		}
 		if g.room(n) {

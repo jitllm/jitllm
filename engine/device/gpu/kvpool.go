@@ -280,6 +280,8 @@ type kvLayerPool struct {
 	// sequence's run and, below the evicted prefix, their host copy is nil.
 	win     int
 	chunked bool
+	// took is the pagedAppend call (kvCall) that last took pages here.
+	took uint64
 	// rel is where windowPages' walk starts for sequence s: every page below
 	// it was released.
 	rel map[seqID]int
@@ -539,6 +541,8 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 		l.reclaimNamed(count - len(l.free))
 	}
 	if len(l.free) < count {
+		defer func(t int) { g.kvTaking = t }(g.kvTaking)
+		g.kvTaking = count
 		// Growth first -- a page-out of streamed weights or more pool -- and
 		// when nothing can grow, cold history goes to host memory (kvevict.go). A
 		// driver's refusal inside the budget is no room either.
@@ -575,6 +579,7 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 		return fmt.Errorf("%w: %d page(s) wanted, %d free once the room was made", ErrKVCapacity, count, len(l.free))
 	}
 	take := l.free[len(l.free)-count:]
+	l.took = g.kvCall
 	l.owned[s] = append(l.owned[s], take...)
 	l.free = l.free[:len(l.free)-count]
 	g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + have, l.owned[s][have:]})
@@ -908,7 +913,7 @@ func (kp *kvPool) dropRange(s seqID) {
 // outside any submission, with the layer's released pages fenced. The
 // transient peak is both buffer pairs; a card that cannot hold it keeps the
 // larger layer and says so.
-func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool) error {
+func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, spare int) error {
 	if err := g.flushTabs(); err != nil {
 		return err
 	}
@@ -930,7 +935,7 @@ func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool) error {
 	// A layer with history in host memory keeps one id free to stream it through.
 	// streamRoom ensured it; a compaction forced by another layer's growth
 	// took it back, and the next call found no page to stream through.
-	want := live
+	want := live + spare
 	if kp.anyEvicted() {
 		want++
 	}

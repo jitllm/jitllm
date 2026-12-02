@@ -187,7 +187,7 @@ func TestKVPoolPages(t *testing.T) {
 	l0.releasePages(b)
 	l0.fence()
 	cPages := len(l0.owned[c])
-	if err := d.shrinkKVLayer(kp, l0); err != nil {
+	if err := d.shrinkKVLayer(kp, l0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if l0.n != 1+cPages {
@@ -200,7 +200,7 @@ func TestKVPoolPages(t *testing.T) {
 	if err := d.growKVLayer(kp, l0, l0.floor); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0); err != nil || l0.n != l0.floor {
+	if err := d.shrinkKVLayer(kp, l0, 0); err != nil || l0.n != l0.floor {
 		t.Fatalf("shrunk to %d pages under a floor of %d (%v)", l0.n, l0.floor, err)
 	}
 	charged()
@@ -250,7 +250,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 		if err := d.allocPages(1, kp, l, cur, 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.shrinkKVLayer(kp, l); err != nil {
+		if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,7 +265,7 @@ func TestEvictionForBytesSendsHomeOnlyWhatFreesBytes(t *testing.T) {
 	if err := d.allocPages(1, kp, l0, other, 3); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l0); err != nil {
+	if err := d.shrinkKVLayer(kp, l0, 0); err != nil {
 		t.Fatal(err)
 	}
 	kp.wrote([]pagedRow{{s: other, pos: 3*p - 1}})
@@ -403,7 +403,7 @@ func TestKVPoolKeepsPagesAcrossAResize(t *testing.T) {
 				l := kp.layers[li]
 				l.releasePages(c)
 				l.fence()
-				if err := d.shrinkKVLayer(kp, l); err != nil {
+				if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 					t.Fatal(err)
 				}
 				if want := 1 + len(l.owned[a]) + len(l.owned[b]); l.n != want {
@@ -444,7 +444,7 @@ func TestMigratedHistoryCanGoHome(t *testing.T) {
 	if err := d.pagedMigrate(up.sid, 0, 0, k, v, 3*p, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.shrinkKVLayer(kp, l); err != nil {
+	if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 		t.Fatal(err)
 	}
 	d.limit = d.used
@@ -593,5 +593,53 @@ func TestWindowHeldIsWhatAWindowedLayerHolds(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestAGrowthLeavesALayerItHasNotReachedItsPages: a layer growing for a call
+// compacts the others, through the host on a full card, but a layer the same
+// call has yet to take pages in keeps the pages it takes there (kvTaking):
+// stripped, it grew back through the host a moment later, every layer once
+// for every other's growth. A layer the call already took its pages in gives
+// its slack back.
+func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
+	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	d := g.devs[0]
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	const p, take = 64, 4
+	kp := newKVPool(p, 0)
+	d.kvp = kp
+	for li := range 3 {
+		if err := d.addKVLayer(kp, li, kvGeom{kvRow: 16}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grow, ahead, behind := kp.layers[0], kp.layers[1], kp.layers[2]
+	s, gone := seqID{1, 0}, seqID{2, 0}
+	for _, l := range []*kvLayerPool{ahead, behind} {
+		if err := d.allocPages(1, kp, l, s, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.allocPages(1, kp, l, gone, 2*take); err != nil {
+			t.Fatal(err)
+		}
+		l.releasePages(gone)
+		l.fence()
+	}
+	d.kvCall++
+	behind.took = d.kvCall
+	d.kvTaking = take
+	d.limit = d.used
+	if d.kvCompact(1<<40, grow) {
+		t.Fatal("a terabyte of room reported")
+	}
+	if ahead.n != 2+take || len(ahead.free) != take || behind.n != 2 || len(behind.free) != 0 || d.KVHostCopies < 1 {
+		t.Fatalf("the layer ahead holds %d pages, %d free (want %d, %d); the one behind %d, %d free (want 2, 0); %d host copies",
+			ahead.n, len(ahead.free), 2+take, take, behind.n, len(behind.free), d.KVHostCopies)
 	}
 }
