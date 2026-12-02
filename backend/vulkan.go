@@ -330,6 +330,10 @@ func (v *vkDev) ConcurrentCompile() bool { return true }
 // vendor extension states them, 0 where none does.
 func (v *vkDev) ThreadRegisters() int { return v.c.ThreadRegisters() }
 
+// MostThreadRegisters is the registers one lane addresses at most, as a
+// vendor extension states them, 0 where none does.
+func (v *vkDev) MostThreadRegisters() int { return v.c.MostThreadRegisters() }
+
 // GridLimit is one workgroup per compute unit, as a vendor extension states
 // the count (vulkan/cores.go); a device none states cannot run a grid barrier.
 func (v *vkDev) GridLimit(k Kernel) (int, error) {

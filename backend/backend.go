@@ -129,9 +129,12 @@ func Bindings(d Device) int {
 type ConcurrentCompiler interface{ ConcurrentCompile() bool }
 
 // RegisterDevice is a Device that can say how many 32-bit registers a
-// thread holds when a multiprocessor holds the most threads it can, 0 where
-// its driver would not.
-type RegisterDevice interface{ ThreadRegisters() int }
+// thread holds when a multiprocessor holds the most threads it can, and the
+// most one thread addresses at all, each 0 where it would not.
+type RegisterDevice interface {
+	ThreadRegisters() int
+	MostThreadRegisters() int
+}
 
 // L2Device is a Device that can say how many bytes its last cache holds, 0
 // where its driver would not.

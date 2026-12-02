@@ -238,6 +238,11 @@ func (d *Device) SharedPerMultiprocessor() int { return d.sharedSM }
 // say.
 func (d *Device) ThreadRegisters() int { return d.threadRegs }
 
+// MostThreadRegisters is the 32-bit registers one thread addresses at most:
+// 255 on every compute capability from 3.5, as the CUDA C++ Programming
+// Guide's technical specifications state it.
+func (d *Device) MostThreadRegisters() int { return 255 }
+
 // L2Bytes is the bytes its L2 cache holds, 0 where the driver would not say.
 func (d *Device) L2Bytes() int { return d.l2 }
 

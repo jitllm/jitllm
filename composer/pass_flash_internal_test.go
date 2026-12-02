@@ -14,7 +14,7 @@ import (
 // 32, under the units, takes 5, one whole wave of 160; a device stating no
 // units takes none.
 func TestFlashSplitFillsTheWaves(t *testing.T) {
-	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, Shared: 96 << 10}
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
 	form := func(group, shared int, space ...int) *Kernel {
 		return &Kernel{Work: true, Group: group, Space: space,
 			Bufs:  []Buf{{Kind: BufShared, Elem: ir.U32, Size: shared / 4}},
@@ -52,7 +52,7 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 			p = f
 		}
 	}
-	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, Shared: 96 << 10}
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
 	whole := &Kernel{Work: true, Group: 128, Space: []int{16, 16},
 		Bufs:  []Buf{{Kind: BufShared, Elem: ir.U32, Size: 47212 / 4}},
 		Nodes: []Node{{Op: OpLoad, Buf: 0}}}
@@ -74,5 +74,27 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 	}
 	if got := p.crossing(whole, g, 2, out, 256, v100); got != -1 {
 		t.Errorf("a split of 2, four waves against two, crosses at %d positions: want never", got)
+	}
+}
+
+// TestFlashSlotsFollowTheDevice holds a unit's flash workgroups to the most
+// registers a thread of its device addresses: a V100 at CUDA's 255 and at a
+// .maxnreg of 128, and an AMD unit of 64-lane waves at its maxVgprAllocation.
+func TestFlashSlotsFollowTheDevice(t *testing.T) {
+	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
+	capped := v100
+	capped.ThreadRegs = 128
+	amd := Device{Kind: DeviceGPU, Units: 60, Lanes: 64, Slots: 60 * 4 * 10 * 64, Regs: 512 / 10, ThreadRegs: 256, Shared: 64 << 10}
+	k := &Kernel{Work: true, Group: 128, Bufs: []Buf{{Kind: BufShared, Elem: ir.U32, Size: 1024}}, Nodes: []Node{{Op: OpLoad, Buf: 0}}}
+	for _, c := range []struct {
+		name string
+		d    Device
+		want int
+	}{
+		{"v100", v100, 2 * 80}, {"v100 at 128", capped, 4 * 80}, {"amd", amd, 3 * 60},
+	} {
+		if got := flashSlots(k, c.d); got != c.want {
+			t.Errorf("%s: %d workgroups resident, want %d", c.name, got, c.want)
+		}
 	}
 }

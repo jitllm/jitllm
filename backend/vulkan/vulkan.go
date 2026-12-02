@@ -185,10 +185,11 @@ type Ctx struct {
 	drv *Driver
 	// cores and coresFrom are the compute-unit count and the extension that
 	// stated it, threadRegs a lane's registers at the most resident waves
-	// (cores.go).
+	// and mostRegs the most it addresses (cores.go).
 	cores      int
 	coresFrom  string
 	threadRegs int
+	mostRegs   int
 	slots      int
 	inst       Instance
 	phys       PhysDevice
@@ -365,7 +366,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 		return nil, err
 	}
 	c.sg = l.readSubgroups(c.phys, pick.apiVer, hasSizeCtl)
-	c.cores, c.coresFrom, c.threadRegs, c.slots = l.readCores(c.phys, pick.apiVer)
+	c.cores, c.coresFrom, c.threadRegs, c.mostRegs, c.slots = l.readCores(c.phys, pick.apiVer)
 	c.sg.Off, c.sg.Forced = subgroupEnv(cfg)
 
 	// The tile features are likewise read before the device is made and
