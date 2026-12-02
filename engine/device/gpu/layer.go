@@ -549,11 +549,11 @@ func (st *streamBank) groups(g *devTier, k int) [][2]int {
 	return st.grp
 }
 
-// directSheet is the plane size from which a sheet is sent straight out of
-// its host frame instead of being gathered first. A gather turns many small
-// transfers into one, which pays below a megabyte; above it the per-call cost
-// is noise and the gather is a second pass over the bytes -- on Kimi-K3 the
-// largest term of the fill, 96 ms of 182 (placement.md 16c).
+// directSheet is where the fill tuner starts the plane size from which a sheet
+// is sent straight out of its host frame instead of being gathered. A gather
+// turns many small transfers into one, which pays below a megabyte; above it
+// the per-call cost is noise and the gather is a second pass over the bytes --
+// on Kimi-K3 the largest term of the fill, 96 ms of 182 (placement.md 16c).
 const directSheet = 1 << 20
 
 // framePlane is directSheet for a sheet queued from a page-locked frame,
@@ -697,10 +697,10 @@ type sheetPiece struct {
 	locked bool
 }
 
-// pinHalf is the size of each page-locked half: two of Kimi-K3's 5.6 MiB
-// planes. The first half of every group is copied before any transfer can
-// start, so a smaller half is less of the group spent waiting; 32 MiB cost
-// 29 s of copy wait over a 32-token run, and a sheet a group 62 s
+// pinHalf is where the fill tuner starts each page-locked half: two of
+// Kimi-K3's 5.6 MiB planes. The first half of every group is copied before any
+// transfer can start, so a smaller half is less of the group spent waiting; 32
+// MiB cost 29 s of copy wait over a 32-token run, and a sheet a group 62 s
 // (placement.md 16c).
 const pinHalf = 12 << 20
 

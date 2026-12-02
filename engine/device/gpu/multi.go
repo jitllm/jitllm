@@ -1061,7 +1061,9 @@ func (g *devTier) cacheShort() (int, uint64) {
 
 // fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
 // where it is stated, six selections otherwise: past six, the blocks streamed
-// to fund the caches cost more than the hits gain.
+// to fund the caches cost more than the hits gain. The factor was fitted on a
+// 16 GB card with three mixtures of four to ten selections; a card of another
+// size has not been measured, and StreamCacheFund overrides it.
 func (g *devTier) fundSheets(k int) int {
 	if g.StreamCacheFund > 0 {
 		return g.StreamCacheFund

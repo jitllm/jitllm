@@ -672,6 +672,11 @@ type Stats struct {
 	// StreamPinHalfTuned and StreamDirectTuned are the page-locked half and
 	// the direct-send threshold the fill tuner holds, in bytes.
 	StreamPinHalfTuned, StreamDirectTuned int
+	// StreamTuneFills is the fills the fill tuner timed, StreamTuneChal those
+	// run at a challenger rung, StreamTuneBelow those at a rung below its
+	// ladder's start, and StreamTuneDescents the ladders that turned below
+	// their start after the rung above it lost.
+	StreamTuneFills, StreamTuneChal, StreamTuneBelow, StreamTuneDescents int
 	// AutoMeanBase is the model's mean mixture base GPU.AutoStream was told.
 	AutoMeanBase uint64
 	// TPrewarm is packing done off the main loop, kept apart from TPack
@@ -1033,6 +1038,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamGroupsTuned = max(s.StreamGroupsTuned, o.StreamGroupsTuned)
 	s.StreamPinHalfTuned = max(s.StreamPinHalfTuned, o.StreamPinHalfTuned)
 	s.StreamDirectTuned = max(s.StreamDirectTuned, o.StreamDirectTuned)
+	s.StreamTuneFills += o.StreamTuneFills
+	s.StreamTuneChal += o.StreamTuneChal
+	s.StreamTuneBelow += o.StreamTuneBelow
+	s.StreamTuneDescents += o.StreamTuneDescents
 	s.AutoMeanBase = max(s.AutoMeanBase, o.AutoMeanBase)
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures

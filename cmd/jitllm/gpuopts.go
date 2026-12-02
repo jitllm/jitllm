@@ -155,6 +155,7 @@ func gpuOptions() []gpu.Option {
 			func(c *gpu.Config) { c.StreamCacheFund = num("JITLLM_GPU_STREAM_FUND") }},
 		{"JITLLM_GPU_NO_AUTOSTREAM", set("JITLLM_GPU_NO_AUTOSTREAM"), func(c *gpu.Config) { c.NoAutoStream = true }},
 		{"JITLLM_GPU_STREAM_NOPIN", set("JITLLM_GPU_STREAM_NOPIN"), func(c *gpu.Config) { c.StreamNoPin = true }},
+		{"JITLLM_GPU_STREAM_PAGEABLE", set("JITLLM_GPU_STREAM_PAGEABLE"), func(c *gpu.Config) { c.StreamPageableFrames = true }},
 		{"JITLLM_GPU_STREAM_GROUPS", num("JITLLM_GPU_STREAM_GROUPS") > 0,
 			func(c *gpu.Config) { c.StreamGroups = num("JITLLM_GPU_STREAM_GROUPS") }},
 	}

@@ -80,37 +80,41 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 		cfg     func(*gpu.Config)
 		direct  bool
 		overlap bool
+		below   bool
 	}{
-		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.StreamCacheSlots = -1 }, false, false},
-		{"gathered, four groups", func(c *gpu.Config) { c.StreamGroups = 4; c.StreamCacheSlots = -1 }, false, true},
+		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.StreamCacheSlots = -1 }, false, false, false},
+		{"gathered, four groups", func(c *gpu.Config) { c.StreamGroups = 4; c.StreamCacheSlots = -1 }, false, true, false},
 		{"direct, pageable", func(c *gpu.Config) {
 			c.StreamDirectBytes = 1
 			c.StreamGroups = 1
 			c.StreamNoPin = true
 			c.StreamCacheSlots = -1
-		}, true, false},
-		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.StreamCacheSlots = -1 }, true, false},
+		}, true, false, false},
+		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.StreamCacheSlots = -1 }, true, false, false},
 		{"direct, a piece a half", func(c *gpu.Config) {
 			c.StreamDirectBytes = 1
 			c.StreamGroups = 1
 			c.StreamPinHalf = 1
 			c.StreamPageableFrames = true
 			c.StreamCacheSlots = -1
-		}, true, false},
-		{"expert cache", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 1 }, true, false},
-		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 4 }, true, true},
-		{"expert cache sized after placement", func(c *gpu.Config) { c.StreamGroups = 1 }, true, false},
-		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.StreamCacheSlots = -1 }, true, true},
+		}, true, false, false},
+		{"expert cache", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 1 }, true, false, false},
+		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 4 }, true, true, false},
+		{"expert cache sized after placement", func(c *gpu.Config) { c.StreamGroups = 1 }, true, false, false},
+		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.StreamCacheSlots = -1 }, true, true, false},
+		// A group ladder started at its top runs its first duel's challenger
+		// fills below the start.
+		{"group count tuned down from the top", func(c *gpu.Config) { c.StreamGroupsStart = 16; c.StreamCacheSlots = -1 }, false, true, true},
 	}
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
-			streamedMatches(t, run, arm.cfg, arm.direct, arm.overlap, ids, want, rs, rp, rb)
+			streamedMatches(t, run, arm.cfg, arm.direct, arm.overlap, arm.below, ids, want, rs, rp, rb)
 		})
 	}
 }
 
 func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu.Stats, int, uint64),
-	cfg func(*gpu.Config), direct, overlap bool, ids []int32, want [][]float32, rs gpu.Stats, rp int, rb uint64) {
+	cfg func(*gpu.Config), direct, overlap, below bool, ids []int32, want [][]float32, rs gpu.Stats, rp int, rb uint64) {
 	got, ss, sp, sb := run(cfg)
 	if direct && (ss.StreamDirect == 0 || ss.StreamGathered != 0) {
 		t.Fatalf("%d planes sent direct and %d gathered: the direct path did not run alone",
@@ -155,6 +159,12 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	if c.StreamCacheSlots < 0 && ss.StreamCacheSize != 0 {
 		t.Fatalf("an arm with the cache off has a %d-sheet cache", ss.StreamCacheSize)
 	}
+	if below && ss.StreamTuneBelow == 0 {
+		t.Fatalf("the fill tuner timed %d fill(s), %d at a challenger rung, none below its ladder's start",
+			ss.StreamTuneFills, ss.StreamTuneChal)
+	}
+	t.Logf("fill tuner: %d fill(s) timed, %d at a challenger rung, %d below a start, %d descent(s); groups %d, half %d B, direct from %d B",
+		ss.StreamTuneFills, ss.StreamTuneChal, ss.StreamTuneBelow, ss.StreamTuneDescents, ss.StreamGroupsTuned, ss.StreamPinHalfTuned, ss.StreamDirectTuned)
 	if overlap != (ss.StreamOverlaps > 0) {
 		t.Fatalf("%d reads issued behind a transfer, want overlap %v", ss.StreamOverlaps, overlap)
 	}
