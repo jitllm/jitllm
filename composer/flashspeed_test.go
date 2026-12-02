@@ -144,12 +144,24 @@ func BenchmarkComposedFlashArms(t *testing.B) {
 						fc.one(ci)
 					}
 				}
+				var live []int
+				for i, a := range arms {
+					if slices.ContainsFunc(run[i], func(ci int) bool { return slices.Contains(calls[i].codes[ci].Passes, "flash") }) {
+						live = append(live, i)
+						continue
+					}
+					t.Logf("%s %dq%dkv%dd latent %v f32 values %v at %d, split %d slices %d: forms no flash, not timed", d.Name(), c.heads, c.kvh, c.dim,
+						c.latent, c.f32v, p0, a.Split, a.Slices)
+				}
+				if len(live) == 0 || live[0] != 0 {
+					live = nil
+				}
 				us := make([][]float64, len(arms))
 				ratio := make([][]float64, len(arms))
 				for r := range rounds {
 					got := make([]float64, len(arms))
-					for j := range arms {
-						i := (j + r) % len(arms)
+					for j := range live {
+						i := live[(j+r)%len(live)]
 						fc := calls[i]
 						got[i] = fc.time(func() {
 							for _, ci := range run[i] {
@@ -157,12 +169,13 @@ func BenchmarkComposedFlashArms(t *testing.B) {
 							}
 						})
 					}
-					for i := range arms {
+					for _, i := range live {
 						us[i] = append(us[i], got[i])
 						ratio[i] = append(ratio[i], got[i]/got[0])
 					}
 				}
-				for i, a := range arms {
+				for _, i := range live {
+					a := arms[i]
 					m, iqr := medianIQR(ratio[i])
 					um, _ := medianIQR(us[i])
 					var form []string
