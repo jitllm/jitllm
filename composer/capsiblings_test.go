@@ -327,8 +327,10 @@ func TestComposedGPUCapacitySiblings(t *testing.T) {
 // capacity) over the inputs ins, the weights' planes by role and region and
 // the vectors by role: each code the call runs (Code.Runs) launched at its
 // workgroups for them (Code.LiveGroups), the call's table its rows, every
-// other buffer poisoned. Each output of sizes is that many words followed by
-// guard poisoned ones, and so is each input; it returns the outputs' words.
+// other buffer poisoned, as long as the most any code reaches of it (a
+// band's form and the capacity form bind one scratch at different extents).
+// Each output of sizes is that many words followed by guard poisoned ones,
+// and so is each input; it returns the outputs' words.
 func runRolesAt(d backend.Device, op *loneOp, ins map[graph.ValueID][]float32, weights map[jlm.Role][3][]uint32,
 	vecs map[jlm.Role][]float32, sizes map[graph.ValueID]int, rows, guard int) (map[graph.ValueID][]uint32, error) {
 	var bufs []backend.Buf
@@ -355,6 +357,12 @@ func runRolesAt(d backend.Device, op *loneOp, ins map[graph.ValueID][]float32, w
 			w[i] = math.Float32bits(f)
 		}
 		return w
+	}
+	reach := map[composer.Operand]int64{}
+	for _, c := range op.codes {
+		for _, bd := range c.Binds {
+			reach[bd.Operand] = max(reach[bd.Operand], bd.Bytes)
+		}
 	}
 	own := map[composer.Operand]backend.Buf{}
 	outBufs := map[graph.ValueID]backend.Buf{}
@@ -389,7 +397,7 @@ func runRolesAt(d backend.Device, op *loneOp, ins map[graph.ValueID][]float32, w
 			case bd.Words != nil:
 				w = bd.Words
 			default:
-				w = poisoned(int(max(bd.Bytes, 4)/4) + guard)
+				w = poisoned(int(max(reach[o], 4)/4) + guard)
 			}
 			b, err := alloc(w)
 			if err != nil {

@@ -37,7 +37,7 @@ func TestComposedGPUMatrixFoldedRows(t *testing.T) {
 			dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 			rng := rand.New(rand.NewSource(59))
 			for _, typ := range []quant.Type{quant.F16, quant.Q8_0} {
-				for _, tile := range splitTiles(gpuMatrixTiles()) {
+				for _, tile := range splitTiles(gpuMatrixTiles(dev)) {
 					what := fmt.Sprintf("%v/%d outputs of %d over %d rows of %d at %v", typ, n, k, rows, capacity, tile)
 					jt, ok := jlm.TypeOf(typ)
 					q, qok := layout.QuantOf(typ)

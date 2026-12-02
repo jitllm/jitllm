@@ -101,7 +101,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) []band {
 		case RowTiles:
 			most = p.most(d)
 		case Matrix:
-			tiles = append([]MatrixTile{p.Tile()}, p.Tiles...)
+			tiles = p.Forms(d)
 		}
 	}
 	if len(ms) == 0 {

@@ -110,7 +110,7 @@ func TestComposedGPUExperts(t *testing.T) {
 					// (Matrix.cost), which a device of few units may not at
 					// every tile: some tile cuts.
 					cut := false
-					for _, tile := range gpuMatrixTiles() {
+					for _, tile := range gpuMatrixTiles(dev) {
 						td := dev
 						td.Tile = tile
 						if tiled {

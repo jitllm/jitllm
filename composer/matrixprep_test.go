@@ -31,7 +31,7 @@ func TestMatrixPrepLaunches(t *testing.T) {
 			b.Out(outs...)
 			d := dev
 			if convert != 0 {
-				d.Tile = gpuMatrixTiles()[0]
+				d.Tile = gpuMatrixTiles(dev)[0]
 				d.Tile.Convert = convert
 			}
 			_, codes, err := composer.Default().Form(composer.Request{Graph: b.G,

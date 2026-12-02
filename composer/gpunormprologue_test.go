@@ -104,13 +104,18 @@ func TestComposedGPUNormPrologueRuns(t *testing.T) {
 			if len(apart) != 2 {
 				t.Fatalf("the norm and its projection formed apart as %d launches, want two", len(apart))
 			}
-			// One launch where the device states its units and holds every
-			// workgroup of the projections at once.
+			// One launch where the device states its units, holds every
+			// workgroup of the projections at once, and a unit's workgroup
+			// memory each one's normed row.
 			want, g := 2, apart[1].Groups
-			if dev.Units > 0 && dev.Slots > 0 && (g+dev.Units-1)/dev.Units*apart[1].GPU.Group[0] < dev.Slots/dev.Units {
-				want = 1
-			} else if dev.Units > 0 && dev.Slots > 0 {
-				t.Fatalf("%d workgroups on %d units: the shape does not run the norm in the projections", g, dev.Units)
+			if dev.Units > 0 && dev.Slots > 0 {
+				per := (g + dev.Units - 1) / dev.Units
+				if per*apart[1].GPU.Group[0] >= dev.Slots/dev.Units {
+					t.Fatalf("%d workgroups on %d units: the shape does not run the norm in the projections", g, dev.Units)
+				}
+				if dev.Shared <= 0 || per*4*K < dev.Shared {
+					want = 1
+				}
 			}
 			if len(codes) != want {
 				t.Fatalf("the norm and its projection formed as %d launches (%d workgroups, %d units): want %d", len(codes), g, dev.Units, want)
