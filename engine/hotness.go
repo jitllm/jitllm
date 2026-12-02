@@ -53,11 +53,10 @@ func (h *Hotness) add(li int, sel []int32) {
 }
 
 // endToken is called once per token, after every layer has routed. Every
-// nn.ExpertUseHalf tokens the counts and the token count are halved together, so a
-// use rate stays a rate (within the halving's rounding) while the old tokens
-// weigh half: the counts follow a
-// shift in what the prompts route to, which a device's expert cache keeps
-// by (nn.LayerWeights.ExpertUses).
+// nn.ExpertUseHalf tokens the counts and the token count are halved together,
+// so a use rate stays a rate (within the halving's rounding) while the old
+// tokens weigh half: the counts follow a shift in what the prompts route to,
+// which a device's expert cache keeps by (nn.LayerWeights.ExpertUses).
 func (h *Hotness) endToken() {
 	if h == nil {
 		return
