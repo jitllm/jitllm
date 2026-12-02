@@ -8,25 +8,34 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
-// TestKVEvictionGateDiscriminates runs the eviction gate's squeezed arm with
+// TestKVEvictionGateDiscriminates runs the eviction gate's squeezed arms with
 // the streamed pass's upload skipped, so each pass reads whatever the free ids
-// held, and demands the comparison fail.
+// held, and demands the gate fail: its composed arm's bound against the
+// unconstrained card, or its float arms' (evictFloatNMSE). A mixture's
+// composed arm can sit inside a bound its near-tie routing widened, which is
+// why the gate holds the float arms to the folding order alone.
 func TestKVEvictionGateDiscriminates(t *testing.T) {
 	for _, name := range []string{evictModels()[0], "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "synth-cohere2.gguf", "synth-exaone4.gguf", "synth-deepseek4-hca.gguf"} {
 		t.Run(name, func(t *testing.T) {
 			eg := newEvictGateOf(t, name)
 			free := eg.run(t, nil, nil)
+			float := func(c *gpu.Config) { c.ComposedFloat = true }
+			freeRef := eg.run(t, nil, float)
 			var f gpu.Faults
 			f.SetPagedFault("stream")
 			got := eg.run(t, &free.squeeze, nil, gpu.WithFaults(&f))
-			if got.st.KVStreamPasses == 0 {
-				t.Fatal("no streamed pass ran: the violation was never exercised")
+			ref := eg.run(t, &freeRef.squeeze, float, gpu.WithFaults(&f))
+			if got.st.KVStreamPasses == 0 || ref.st.KVStreamPasses == 0 {
+				t.Fatalf("%d and %d streamed passes: the violation was never exercised", got.st.KVStreamPasses, ref.st.KVStreamPasses)
 			}
 			p90, dev, at := stepSpread(got.logits, free.logits, eg.mid())
-			t.Logf("violation: worst logit NMSE %.3e at step %d, %.3e at the 90th percentile", dev, at, p90)
 			ctl, _ := worstStep(free.logits, append(append([][]float32(nil), eg.host...), eg.hostTurn...))
-			if evictHeld(eg.m, p90, dev, max(evictNMSE, ctl)) {
-				t.Fatalf("the gate passed a stream that uploaded nothing (NMSE %.3e, %.3e at the 90th percentile, against %.3e)", dev, p90, max(evictNMSE, ctl))
+			fw, fat := worstStep(ref.logits, freeRef.logits)
+			t.Logf("violation: composed worst logit NMSE %.3e at step %d, %.3e at the 90th percentile (bound %.3e); float %.3e at step %d (bound %.0e)",
+				dev, at, p90, max(evictNMSE, ctl), fw, fat, evictFloatNMSE)
+			if evictHeld(eg.m, p90, dev, max(evictNMSE, ctl)) && fw < evictFloatNMSE {
+				t.Fatalf("the gate passed a stream that uploaded nothing: composed NMSE %.3e, %.3e at the 90th percentile, against %.3e; float %.3e against %.0e",
+					dev, p90, max(evictNMSE, ctl), fw, evictFloatNMSE)
 			}
 		})
 	}
