@@ -28,7 +28,16 @@ import (
 // so a windowed layer reads a second descriptor set rather than a second
 // form.
 
-// maxKVPage is the largest page the pool picks by itself.
+// minKVPage is the fewest positions a card's page holds: the pool's smallest
+// page, the floor Config.KVPage is held to, and the stride a composed part
+// lays a shorter history's keys out at (composer.Step.Page). The forms take
+// smaller pages (the CPU device's gates page at eight positions); the floor
+// is this code's choice, not a device limit.
+const minKVPage = 64
+
+// maxKVPage is the largest page the pool picks by itself: each session's last
+// page per layer is held before it fills, and a 512 page decoded no faster
+// (CUDA, V100, three models; rows in .notes/perf/kv-page.md).
 const maxKVPage = 256
 
 // pagedScratch is one scratch's paged history: the per-call descriptor
@@ -72,7 +81,7 @@ type pagedScratch struct {
 }
 
 // kvPage is the pool's page size, decided when the pool is made and fixed for
-// its life: Config.KVPage, or the smallest power of two from 64 that covers
+// its life: Config.KVPage, or the smallest power of two from minKVPage that covers
 // the context, up to maxKVPage -- a page longer than the context would hold
 // history no sequence can reach.
 func (g *devTier) kvPage() int {
@@ -82,7 +91,7 @@ func (g *devTier) kvPage() int {
 	if g.KVPage > 0 {
 		return g.KVPage
 	}
-	p := 64
+	p := minKVPage
 	for p < maxKVPage && p < g.kvCap {
 		p *= 2
 	}

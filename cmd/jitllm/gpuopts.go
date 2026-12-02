@@ -70,7 +70,6 @@ func gpuOptions() []gpu.Option {
 		o = append(o, gpu.WithPoisonKV(true))
 	}
 	b := gpu.BatchShape{
-		Tok:    num("JITLLM_GPU_TOK"),
 		RowT:   num("JITLLM_GPU_ROWT"),
 		QTile:  num("JITLLM_GPU_QTILE"),
 		KTile:  num("JITLLM_GPU_KTILE"),

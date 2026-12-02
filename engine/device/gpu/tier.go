@@ -214,7 +214,7 @@ type Config struct {
 	// Attention history is paged (tier/pagedattn.go,
 	// .notes/design/device-kv-paging.md): a sequence grows by appending pages,
 	// and a page that does not fit is paged out or refused. KVPage is the
-	// positions a page holds, a power of two and a multiple of 64; 0 lets the
+	// positions a page holds, a power of two of at least minKVPage; 0 lets the
 	// pool pick from the context (devTier.kvPage).
 	KVPage int
 	// PerLayerSubmit issues one submission per block instead of one for the
@@ -2114,9 +2114,9 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 	if len(slots) == 0 {
 		return nil, fmt.Errorf("tier: no devices")
 	}
-	if p := cfg.KVPage; p < 0 || p > 0 && (p%64 != 0 || p&(p-1) != 0) {
+	if p := cfg.KVPage; p < 0 || p > 0 && (p < minKVPage || p&(p-1) != 0) {
 		closeAll()
-		return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, a multiple of 64", p)
+		return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, at least %d", p, minKVPage)
 	}
 	g := &GPU{Config: cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: o.counters}
 	if g.counters == nil {

@@ -36,7 +36,9 @@ import (
 // never out of memory. The last tower block to leave takes the set with it
 // (dropIdleTower), and so does a first block the budget refused.
 
-// visStart is the rows a tower's set is built for at placement.
+// visStart is the rows a tower's set is built for at placement, before a
+// picture's size is known, and the narrowest width widthFor doubles from. It
+// is this code's choice, unmeasured.
 const visStart = 1024
 
 // visShrinkCalls is how many calls in a row must need half the set or less
@@ -116,8 +118,11 @@ func (g *devTier) holdsSet(k geoKey) bool {
 	return false
 }
 
-// visGrain is the finest step a tower's rows move in.
-const visGrain = 64
+// visGrain is the finest step a tower's rows move in: a multiple of
+// batchGrain, which every batched kernel the set runs divides. The second
+// factor of two is this code's choice, halving the widths a small picture can
+// take, each its own set of batched twins.
+const visGrain = 2 * batchGrain
 
 // visRowsFor is the rows a tower's set is built for to take a call of n rows:
 // n rounded up to an eighth of the power of two at or above it, at least
@@ -226,12 +231,6 @@ func (g *devTier) buildTowerScratch(p *nn.LayerPlan) bool {
 	if g.bs = g.initScratch(&cp, rows); g.bs == nil {
 		return false
 	}
-	// Token columns per thread, as prepBatch picks for a prompt.
-	tok := BatchTok
-	for tok > 1 && g.bs.rows%tok != 0 {
-		tok /= 2
-	}
-	g.bs.tok = tok
 	return true
 }
 

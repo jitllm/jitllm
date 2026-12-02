@@ -197,7 +197,7 @@ type streamBank struct {
 	// unstarted ones (nn.LayerWeights.SpeculateExperts).
 	spec func(sel []uint32, fr *jlm.Frames)
 	li   int // the block, for the session's host side (hostFor)
-	// heat counts each expert's selections, halved every heatHalf tokens;
+	// heat counts each expert's selections, halved every nn.ExpertUseHalf tokens;
 	// hit marks which of this token's selection the cache holds.
 	heat []uint32
 	own  []uint32
@@ -403,16 +403,11 @@ func (st *streamBank) lookup(g *devTier) {
 	}
 }
 
-// heatHalf is how many tokens a block's own selection counts last at full
-// weight, for a session that hands the tier none (nn.LayerWeights.ExpertUses
-// is the model's, which halves its own).
-const heatHalf = 256
-
 // count adds this token's selection, which the card routed, to uses -- the
 // session's own counts of the block's experts (nn.LayerWeights.ExpertUses,
 // engine.Hotness), one source for the model's measure of its experts and for
 // the expert cache -- or to the block's own counts when the session handed
-// none, halved every heatHalf tokens. The cache keeps by st.heat.
+// none, halved every nn.ExpertUseHalf tokens. The cache keeps by st.heat.
 func (st *streamBank) count(uses []uint32) {
 	if len(uses) == st.nExpert && st.nExpert > 0 {
 		st.heat = uses
@@ -422,7 +417,7 @@ func (st *streamBank) count(uses []uint32) {
 		}
 		st.heat = st.own
 		st.owned++
-		if st.owned%heatHalf == 0 {
+		if st.owned%nn.ExpertUseHalf == 0 {
 			for i := range st.heat {
 				st.heat[i] >>= 1
 			}
@@ -1287,7 +1282,6 @@ type blockScratch struct {
 	// and the prefill chunk width for the batched arm. Every buffer is sized
 	// rows-wide.
 	rows                int
-	tok                 int
 	qtile, ktile, atile int
 	// bytes is what building this scratch allocated, by the device's count
 	// (0 where it keeps none).
@@ -5302,14 +5296,6 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 	return bk
 }
 
-// BatchTok is how many token columns one thread of a batched matvec carries.
-// A chunk of NTok tokens read one at a time reads the weights NTok times; with
-// Tok columns per thread it reads them NTok/Tok times. Larger runs out of
-// registers and occupancy. 16 won the sweep once attention was tiled; the best
-// width moves with the kernel mix, so re-sweep after changing it.
-// BatchShape.Tok overrides it.
-const BatchTok = 16
-
 // The batched prefill's tile geometry. Each is the fitted default; a tier's
 // WithBatchShape and WithMMATile pins replace it for that tier (tilesFor).
 //
@@ -5395,9 +5381,7 @@ func scoreStride(p *nn.LayerPlan, rows int) int {
 	return p.MaxSeq
 }
 
-// batchWidth is how many token positions one batched submission carries. It has
-// to be a multiple of BatchTok, and larger only amortizes the launches -- the
-// weight traffic is set by Tok alone.
+// batchWidth is how many token positions one batched submission carries.
 const batchWidth = nn.MaxDevicePrefillChunk
 
 // prepBatch builds the batched scratch and the composer's prompt forms at
@@ -5420,13 +5404,6 @@ func (g *devTier) prepBatch(width int) bool {
 		if g.noRoomFor(width) {
 			return false
 		}
-		tok := BatchTok
-		if k := g.kb.batch.Tok; k >= 1 && batchWidth%k == 0 {
-			tok = k
-		}
-		for tok > 1 && width%tok != 0 {
-			tok /= 2
-		}
 		bs := g.initScratch(&g.bs.p, width)
 		if bs == nil {
 			return false
@@ -5436,7 +5413,6 @@ func (g *devTier) prepBatch(width int) bool {
 		} else {
 			g.ScratchBuilds++
 		}
-		bs.tok = tok
 		g.bbs[width] = bs
 		// A width built after placement filled the card must not take what
 		// the blocks were budgeted: it is refused, and the caller runs the
@@ -5687,14 +5663,9 @@ func (g *devTier) planConflict(p *nn.LayerPlan) string {
 	return ""
 }
 
-// composedPageMin is the fewest positions a composed part's history page
-// holds (composer.Step.Page): a part lays its keys out at that stride, so a
-// history of fewer positions is allocated for that many.
-const composedPageMin = 64
-
 // kvCacheBytes is one session's K and V cache for one block at capacity c.
 func (g *devTier) kvCacheBytes(p *nn.LayerPlan, c int) (cache, vcache int) {
-	cache = max(c+1, composedPageMin) * p.KVRow() * 4
+	cache = max(c+1, minKVPage) * p.KVRow() * 4
 	// MLA has no V buffer: one row per position, the value its prefix.
 	if p.MLA() {
 		return cache, 0
