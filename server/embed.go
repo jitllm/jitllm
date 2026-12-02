@@ -267,10 +267,13 @@ func (x *embedder) close() {
 }
 
 // embedAll embeds seqs into out, normalised as the embd_normalize norm asks:
-// as many inputs a step as its rows hold (engine.StepSequences), each on its
-// own session's lease.
+// as many inputs a step as its instance steps as rows
+// (Embedder.StepSessions), each on its own session's lease.
 func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32, norm int, out [][]float32) error {
-	n := engine.StepSequences(seqs)
+	if err := x.ms.Acquire(ctx, engine.PhasePrefill); err != nil {
+		return err
+	}
+	n := x.e.StepSessions(x.ms.Lease().Instance, seqs)
 	for len(x.rows) < n-1 {
 		lm.attachMu.RLock()
 		s, err := lm.pool.NewSession(x.max)
@@ -282,7 +285,7 @@ func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32
 	}
 	x.sess = append(append(x.sess[:0], x.ms), x.rows[:n-1]...)
 	defer clear(x.sess)
-	for _, s := range x.sess {
+	for _, s := range x.sess[1:] {
 		if err := s.Acquire(ctx, engine.PhasePrefill); err != nil {
 			return err
 		}

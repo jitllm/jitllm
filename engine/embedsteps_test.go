@@ -30,7 +30,7 @@ func TestEmbedStepsMatchAlone(t *testing.T) {
 			ids = append(ids, m.EmbedIDs(fmt.Sprintf("%d: %s", k, s)))
 		}
 	}
-	arm := func(t *testing.T, g *gpu.GPU) (alone, steps [][]float32, rows int64) {
+	arm := func(t *testing.T, g *gpu.GPU) (alone, steps [][]float32, rows int64, opens int) {
 		in, err := NewInstance(m, min(m.Cfg.NCtx, model.EmbedMaxSeq), WithKVF16(false))
 		if err != nil {
 			t.Fatal(err)
@@ -79,12 +79,15 @@ func TestEmbedStepsMatchAlone(t *testing.T) {
 		if err := e.EmbedSteps(sess, ids, NormUnit, steps); err != nil {
 			t.Fatal(err)
 		}
-		return alone, steps, in.RoutedStepRows() - r0
+		return alone, steps, in.RoutedStepRows() - r0, e.StepSessions(in, ids)
 	}
 	t.Run("cpu", func(t *testing.T) {
-		alone, steps, rows := arm(t, nil)
+		alone, steps, rows, opens := arm(t, nil)
 		if rows != 0 {
 			t.Fatalf("%d rows stepped across sessions on the CPU, which saves no pass there", rows)
+		}
+		if opens != 1 {
+			t.Fatalf("StepSessions asks %d sessions on the CPU, where every input runs alone", opens)
 		}
 		sameVectors(t, "embedded on the CPU", alone, steps)
 	})
@@ -98,9 +101,12 @@ func TestEmbedStepsMatchAlone(t *testing.T) {
 		ran++
 		t.Run(spec, func(t *testing.T) {
 			defer g.Close()
-			alone, steps, rows := arm(t, g)
+			alone, steps, rows, opens := arm(t, g)
 			if rows == 0 {
 				t.Fatal("no rows stepped across sessions: every input ran alone, so nothing was compared")
+			}
+			if n := StepSequences(ids); opens != n || n < 2 {
+				t.Fatalf("StepSessions asks %d sessions on the card, where a step holds %d inputs", opens, n)
 			}
 			worst := 1.0
 			for i := range alone {

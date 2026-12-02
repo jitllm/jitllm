@@ -312,16 +312,19 @@ func TestEmbedMatchesTheEmbedder(t *testing.T) {
 				for i, g := range resp.Msg.Embeddings {
 					requireSame(t, fmt.Sprintf("input %d", i), g.Vector, want[i%len(wantIDs)])
 				}
-				n := engine.StepSequences(ids)
 				lm.embMu.Lock()
-				most := 0
+				most, want := 0, 0
 				for _, x := range lm.emb.free {
 					most = max(most, len(x.rows)+1)
+					if l := x.ms.Lease(); l != nil {
+						want = max(want, x.e.StepSessions(l.Instance, ids))
+					}
 				}
 				lm.embMu.Unlock()
-				if n <= 32 || most < n {
-					t.Fatalf("a step holds %d of the inputs and the embedders opened %d sessions", n, most)
+				if want == 0 || most != want {
+					t.Fatalf("the instance steps %d of the inputs at once and the embedders opened %d sessions", want, most)
 				}
+				t.Logf("%d inputs, %d sessions (a step's rows hold %d)", len(ids), most, engine.StepSequences(ids))
 			})
 
 			t.Run("dimensions: the model's own width or a refusal", func(t *testing.T) {

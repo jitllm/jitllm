@@ -50,6 +50,21 @@ func StepSequences(seqs [][]int32) int {
 	return most
 }
 
+// StepSessions is the sessions EmbedSteps uses for seqs on in: StepSequences
+// where in steps them as rows, one where each sequence runs alone.
+func (e *Embedder) StepSessions(in *Instance, seqs [][]int32) int {
+	if e.skipDense {
+		return 1
+	}
+	in.mu.Lock()
+	rows := in.embedsAsRows()
+	in.mu.Unlock()
+	if !rows {
+		return 1
+	}
+	return max(StepSequences(seqs), 1)
+}
+
 // EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
 // asks, through the sessions sess, which all lease one instance
 // (Session.Acquire). Sequences go as rows of routed steps across the
