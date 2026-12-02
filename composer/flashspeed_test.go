@@ -61,6 +61,211 @@ func BenchmarkComposedFlash(t *testing.B) {
 	}
 }
 
+// BenchmarkComposedFlashArms times the profile's flash form, its picks the
+// composer's own, against the same form with one pick forced, interleaved in
+// one process: each round runs every arm once, the order rotated a round,
+// and each arm's per-round ratio to the composer's pick is reported as a
+// median with its IQR, beside each arm's flash kernels' registers and
+// spills. JITLLM_FLASH_ARMS=split forces the split (1 to 4, which prices
+// the merge's Launch and Plane), slices the warps a warp's rows are sliced
+// over (1, 2, 4 and 8, which tests flashRegs), aa the pick against an
+// identical copy of itself (the self-control); JITLLM_FLASH_AT is a comma
+// list of chunk positions, JITLLM_FLASH_ROUNDS the rounds (24). Llama's,
+// Phi-3's and Gemma 3's geometries, 160- and 192-wide heads (a warp's
+// tiles past flashRegs unsliced), and DeepSeek-V2-Lite's latent one:
+//
+//	JITLLM_FLASH_ARMS=split go test ./composer -run '^$' -bench ComposedFlashArms -benchtime 1x
+func BenchmarkComposedFlashArms(t *testing.B) {
+	testlock.GPU(t)
+	rounds := 24
+	if v, err := strconv.Atoi(os.Getenv("JITLLM_FLASH_ROUNDS")); err == nil && v > 0 {
+		rounds = v
+	}
+	at := []int{1536}
+	if env := os.Getenv("JITLLM_FLASH_AT"); env != "" {
+		at = nil
+		for _, f := range strings.Split(env, ",") {
+			v, err := strconv.Atoi(f)
+			if err != nil || v < 0 {
+				t.Fatalf("JITLLM_FLASH_AT %q", env)
+			}
+			at = append(at, v)
+		}
+	}
+	var pf composer.Flash
+	for _, ps := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+		if fl, ok := ps.(composer.Flash); ok {
+			pf = fl
+		}
+	}
+	arms := []composer.Flash{pf}
+	switch os.Getenv("JITLLM_FLASH_ARMS") {
+	case "aa":
+		arms = append(arms, pf)
+	case "split":
+		for n := 1; n <= 4; n++ {
+			a := pf
+			a.Split = n
+			arms = append(arms, a)
+		}
+	case "slices":
+		for n := 1; n <= 8; n *= 2 {
+			a := pf
+			a.Slices = n
+			arms = append(arms, a)
+		}
+	default:
+		t.Fatalf("JITLLM_FLASH_ARMS %q: want aa, split or slices", os.Getenv("JITLLM_FLASH_ARMS"))
+	}
+	cases := flashArmCases()
+	for _, d := range openDevices() {
+		defer d.Close()
+		if d.API() != "ptx" {
+			continue
+		}
+		dev := gpuDevice(d)
+		dev.Matrix = [3]int{16, 16, 16}
+		for _, c := range cases {
+			for _, p0 := range at {
+				calls := make([]*flashCall, len(arms))
+				for i, a := range arms {
+					calls[i] = newFlashCall(t, d, flashRegistry(a), dev, c.attendRowsCase, p0, c.latent, nil)
+				}
+				run := make([][]int, len(arms))
+				for i, fc := range calls {
+					for ci, cd := range fc.codes {
+						if cd.Keys.Runs(p0 + fc.R) {
+							run[i] = append(run[i], ci)
+						}
+					}
+					for _, ci := range run[i] {
+						fc.one(ci)
+					}
+				}
+				var live []int
+				for i, a := range arms {
+					if slices.ContainsFunc(run[i], func(ci int) bool { return slices.Contains(calls[i].codes[ci].Passes, "flash") }) {
+						live = append(live, i)
+						continue
+					}
+					t.Logf("%s %dq%dkv%dd latent %v f32 values %v at %d, split %d slices %d: forms no flash, not timed", d.Name(), c.heads, c.kvh, c.dim,
+						c.latent, c.f32v, p0, a.Split, a.Slices)
+				}
+				if len(live) == 0 || live[0] != 0 {
+					live = nil
+				}
+				us := make([][]float64, len(arms))
+				ratio := make([][]float64, len(arms))
+				for r := range rounds {
+					got := make([]float64, len(arms))
+					for j := range live {
+						i := live[(j+r)%len(live)]
+						fc := calls[i]
+						got[i] = fc.time(func() {
+							for _, ci := range run[i] {
+								fc.one(ci)
+							}
+						})
+					}
+					for _, i := range live {
+						us[i] = append(us[i], got[i])
+						ratio[i] = append(ratio[i], got[i]/got[0])
+					}
+				}
+				for _, i := range live {
+					a := arms[i]
+					m, iqr := medianIQR(ratio[i])
+					um, _ := medianIQR(us[i])
+					var form []string
+					for _, ci := range run[i] {
+						cd := calls[i].codes[ci]
+						if slices.Contains(cd.Passes, "flash") {
+							form = append(form, fmt.Sprintf("%s %dx%d keys %+v %s", cd.Name, cd.LiveGroups(calls[i].R), cd.GPU.Group[0], cd.Keys, calls[i].resources(ci)))
+						}
+					}
+					t.Logf("%s %dq%dkv%dd latent %v f32 values %v at %d, split %d slices %d: %8.1f us, ratio %.4f IQR/median %.4f n %d; %s", d.Name(), c.heads, c.kvh, c.dim,
+						c.latent, c.f32v, p0, a.Split, a.Slices, um, m, iqr/m, rounds, strings.Join(form, "; "))
+				}
+				for _, fc := range calls {
+					fc.close()
+				}
+			}
+		}
+	}
+}
+
+type flashArmCase struct {
+	attendRowsCase
+	latent bool
+}
+
+// flashArmCases is BenchmarkComposedFlashArms's geometries.
+func flashArmCases() []flashArmCase {
+	return []flashArmCase{{attendRowsCase{32, 8, 64, 0, false, false}, false}, {attendRowsCase{32, 8, 128, 0, false, false}, false},
+		{attendRowsCase{32, 8, 128, 0, false, true}, false}, {attendRowsCase{32, 32, 96, 0, false, false}, false},
+		{attendRowsCase{16, 8, 256, 0, false, false}, false}, {attendRowsCase{16, 8, 160, 0, false, false}, false},
+		{attendRowsCase{16, 8, 192, 0, false, false}, false}, {attendRowsCase{heads: 16, kvh: 1, dim: 576}, true}}
+}
+
+// BenchmarkComposedFlashCrossing logs, for each LAUNCH:PLANE pair of
+// JITLLM_FLASH_PRICES (the profile's where unset), the history position
+// past which each of BenchmarkComposedFlashArms's geometries runs the split
+// form, which those arms' split 1 against the pick measures.
+func BenchmarkComposedFlashCrossing(t *testing.B) {
+	testlock.GPU(t)
+	var pf composer.Flash
+	for _, ps := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+		if fl, ok := ps.(composer.Flash); ok {
+			pf = fl
+		}
+	}
+	prices := []composer.Flash{pf}
+	if env := os.Getenv("JITLLM_FLASH_PRICES"); env != "" {
+		prices = nil
+		for _, f := range strings.Split(env, ",") {
+			a := pf
+			if _, err := fmt.Sscanf(f, "%d:%d", &a.Launch, &a.Plane); err != nil {
+				t.Fatalf("JITLLM_FLASH_PRICES %q: want LAUNCH:PLANE,...", env)
+			}
+			prices = append(prices, a)
+		}
+	}
+	for _, d := range openDevices() {
+		defer d.Close()
+		if d.API() != "ptx" {
+			continue
+		}
+		dev := gpuDevice(d)
+		dev.Matrix = [3]int{16, 16, 16}
+		for _, a := range prices {
+			var line []string
+			for _, c := range flashArmCases() {
+				req, _ := flashRequest(dev, c.attendRowsCase, 12800, c.latent)
+				_, codes, err := flashRegistry(a).Form(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				past := 0
+				for _, cd := range codes {
+					if slices.Contains(cd.Passes, "flash") && cd.Keys.Past > 0 {
+						past = cd.Keys.Past
+					}
+				}
+				line = append(line, fmt.Sprintf("%dq%dkv%dd f32v %v %d", c.heads, c.kvh, c.dim, c.f32v, past))
+			}
+			t.Logf("%s launch %d plane %d: %s", d.Name(), a.Launch, a.Plane, strings.Join(line, "; "))
+		}
+	}
+}
+
+// medianIQR is v's median and interquartile range.
+func medianIQR(v []float64) (float64, float64) {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	n := len(s)
+	return s[n/2], s[3*n/4] - s[n/4]
+}
+
 // BenchmarkComposedFlashLatent is BenchmarkComposedFlash at a latent
 // attention's geometry, DeepSeek-V2-Lite's: 16 query heads over one kv head
 // whose binary16 row of 576 is its key and its value. JITLLM_FLASH_SHAPES
@@ -177,7 +382,100 @@ func flashRun(t testing.TB, d backend.Device, reg *composer.Registry, dev compos
 // edit before they are written, where it is set; latent states a history
 // whose values are its keys' rows, one kv head of binary16 rows (MLA's).
 func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev composer.Device, c attendRowsCase, p0, rounds int, latent bool, edit func([]uint32)) []uint32 {
-	const page, reps = 64, 5
+	fc := newFlashCall(t, d, reg, dev, c, p0, latent, edit)
+	defer fc.close()
+	for ci := range fc.codes {
+		fc.one(ci)
+	}
+	words := fc.result()
+	if rounds == 0 {
+		return words
+	}
+	med := func(v []float64) float64 {
+		s := append([]float64(nil), v...)
+		sort.Float64s(s)
+		return s[len(s)/2]
+	}
+	for ci, cd := range fc.codes {
+		var us []float64
+		for range rounds {
+			us = append(us, fc.time(func() { fc.one(ci) }))
+		}
+		t.Logf("%s %dq%dkv%dd f32 values %v scaleadd %v rows %d at %d: %-24s %v %4d workgroups of %4d, keys %+v: %8.1f us  %s", d.Name(), c.heads, c.kvh, c.dim,
+			c.f32v, dev.ScaleAdd && !dev.ScaleRows, fc.R, p0, cd.Name, cd.Passes[len(cd.Passes)-1], cd.LiveGroups(fc.R), cd.GPU.Group[0], cd.Keys, med(us), fc.resources(ci))
+	}
+	return words
+}
+
+// flashCall is case c's attention formed and bound on d for a chunk at p0,
+// as flashRunWith runs it.
+type flashCall struct {
+	t     testing.TB
+	codes []composer.Code
+	op    *loneOp
+	args  [][]backend.Buf
+	out   backend.Buf
+	R, w  int
+	bufs  []backend.Buf
+}
+
+func (fc *flashCall) close() {
+	if fc.op != nil {
+		fc.op.close()
+	}
+	for _, bf := range fc.bufs {
+		bf.Free()
+	}
+}
+
+func (fc *flashCall) sync() {
+	if err := fc.out.Read(make([]byte, 4)); err != nil {
+		fc.t.Fatal(err)
+	}
+}
+
+func (fc *flashCall) one(ci int) {
+	if err := fc.op.kerns[ci].Launch(fc.codes[ci].LiveGroups(fc.R), fc.codes[ci].GPU.Group[0], fc.args[ci]...); err != nil {
+		fc.t.Fatal(err)
+	}
+}
+
+// time is f's mean microseconds over five runs, the queue drained before
+// and after.
+func (fc *flashCall) time(f func()) float64 {
+	const reps = 5
+	fc.sync()
+	t0 := time.Now()
+	for range reps {
+		f()
+	}
+	fc.sync()
+	return float64(time.Since(t0).Nanoseconds()) / 1e3 / reps
+}
+
+func (fc *flashCall) result() []uint32 {
+	res := make([]byte, 4*fc.w)
+	if err := fc.out.Read(res); err != nil {
+		fc.t.Fatal(err)
+	}
+	words := make([]uint32, len(res)/4)
+	for i := range words {
+		words[i] = binary.LittleEndian.Uint32(res[4*i:])
+	}
+	return words
+}
+
+func (fc *flashCall) resources(ci int) string {
+	if r, ok := backend.KernelResourcesOf(fc.op.kerns[ci]); ok {
+		return fmt.Sprintf("regs %d, spill %d, shared %d, resident %d", r.Regs, r.SpillBytes, r.SharedBytes, r.Resident)
+	}
+	return ""
+}
+
+// flashRequest is the attention newFlashCall forms: a chunk of R rows
+// (512, or JITLLM_FLASH_ROWS) at position p0 over pages of 64.
+func flashRequest(dev composer.Device, c attendRowsCase, p0 int, latent bool) (composer.Request, bool) {
+	const page = 64
 	R := 512
 	if v, err := strconv.Atoi(os.Getenv("JITLLM_FLASH_ROWS")); err == nil && v > 0 {
 		R = v
@@ -199,9 +497,13 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 	}
 	scale := 1 / math.Sqrt(float64(c.dim))
 	b.Out(b.Attend(b.In("q", c.heads*c.dim), n, graph.Attrs{NHead: c.heads, NKVHead: c.kvh, HeadDim: c.dim, Scale: scale}))
-	g := b.G
-	_, codes, err := reg.Form(composer.Request{Graph: g, Step: composer.Step{Rows: R, Page: page, Keys: keys, Seqs: 1},
-		Device: dev, History: hist})
+	return composer.Request{Graph: b.G, Step: composer.Step{Rows: R, Page: page, Keys: keys, Seqs: 1}, Device: dev, History: hist}, halfKV
+}
+
+func newFlashCall(t testing.TB, d backend.Device, reg *composer.Registry, dev composer.Device, c attendRowsCase, p0 int, latent bool, edit func([]uint32)) *flashCall {
+	req, halfKV := flashRequest(dev, c, p0, latent)
+	g, R, page, keys := req.Graph, req.Step.Rows, req.Step.Page, req.Step.Keys
+	_, codes, err := reg.Form(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,10 +552,11 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 	if latent {
 		tables["kv.k"] = vpool
 	}
-	var bufs []backend.Buf
+	fc := &flashCall{t: t, R: R, w: R * c.heads * c.dim}
+	formed := false
 	defer func() {
-		for _, bf := range bufs {
-			bf.Free()
+		if !formed {
+			fc.close()
 		}
 	}()
 	held := map[string]backend.Buf{}
@@ -274,7 +577,7 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 				t.Fatal(err)
 			}
 		}
-		held[key], bufs = bf, append(bufs, bf)
+		held[key], fc.bufs = bf, append(fc.bufs, bf)
 		return bf
 	}
 	if dir := os.Getenv("JITLLM_FLASH_DUMP"); dir != "" {
@@ -292,7 +595,7 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer op.close()
+	fc.op = op
 	args := make([][]backend.Buf, len(codes))
 	scratch := scratchBytes(codes)
 	for ci, cd := range codes {
@@ -316,62 +619,13 @@ func flashRunWith(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 			args[ci] = append(args[ci], get(key, words))
 		}
 	}
-	out := held[fmt.Sprintf("v%d", g.Out[0])]
-	sync := func() {
-		if err := out.Read(make([]byte, 4)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	one := func(ci int) {
-		if err := op.kerns[ci].Launch(codes[ci].LiveGroups(R), codes[ci].GPU.Group[0], args[ci]...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for ci := range codes {
-		one(ci)
-	}
-	res := make([]byte, 4*R*c.heads*c.dim)
-	if err := out.Read(res); err != nil {
-		t.Fatal(err)
-	}
-	words := make([]uint32, len(res)/4)
-	for i := range words {
-		words[i] = binary.LittleEndian.Uint32(res[4*i:])
-	}
-	if rounds == 0 {
-		return words
-	}
-	time1 := func(f func()) float64 {
-		sync()
-		t0 := time.Now()
-		for range reps {
-			f()
-		}
-		sync()
-		return float64(time.Since(t0).Microseconds()) / reps
-	}
-	med := func(v []float64) float64 {
-		s := append([]float64(nil), v...)
-		sort.Float64s(s)
-		return s[len(s)/2]
-	}
-	for ci, cd := range codes {
-		var us []float64
-		for range rounds {
-			us = append(us, time1(func() { one(ci) }))
-		}
-		res := ""
-		if r, ok := backend.KernelResourcesOf(op.kerns[ci]); ok {
-			res = fmt.Sprintf("regs %d, spill %d, shared %d, resident %d", r.Regs, r.SpillBytes, r.SharedBytes, r.Resident)
-		}
-		t.Logf("%s %dq%dkv%dd f32 values %v scaleadd %v rows %d at %d: %-24s %v %4d workgroups of %4d, keys %+v: %8.1f us  %s", d.Name(), c.heads, c.kvh, c.dim,
-			c.f32v, dev.ScaleAdd && !dev.ScaleRows, R, p0, cd.Name, cd.Passes[len(cd.Passes)-1], cd.LiveGroups(R), cd.GPU.Group[0], cd.Keys, med(us), res)
-	}
-	return words
+	fc.codes, fc.args, fc.out = codes, args, held[fmt.Sprintf("v%d", g.Out[0])]
+	formed = true
+	return fc
 }
 
 // flashConfigs is the flash forms the probe times: JITLLM_FLASH_SHAPES, a
-// comma list of ROWS:KEYS:SHARED[:SPLIT], or the profile's alone.
+// comma list of ROWS:KEYS:SHARED[:SPLIT[:SLICES]], or the profile's alone.
 func flashConfigs(t testing.TB) []composer.Flash {
 	env := os.Getenv("JITLLM_FLASH_SHAPES")
 	if env == "" {
@@ -387,12 +641,15 @@ func flashConfigs(t testing.TB) []composer.Flash {
 			}
 			v = append(v, n)
 		}
-		if len(v) != 3 && len(v) != 4 {
-			t.Fatalf("JITLLM_FLASH_SHAPES %q: want ROWS:KEYS:SHARED[:SPLIT]", f)
+		if len(v) < 3 || len(v) > 5 {
+			t.Fatalf("JITLLM_FLASH_SHAPES %q: want ROWS:KEYS:SHARED[:SPLIT[:SLICES]]", f)
 		}
 		fl := composer.Flash{Rows: v[0], Keys: v[1], Shared: v[2], Half: true}
-		if len(v) == 4 {
+		if len(v) >= 4 {
 			fl.Split = v[3]
+		}
+		if len(v) == 5 {
+			fl.Slices = v[4]
 		}
 		out = append(out, fl)
 	}
