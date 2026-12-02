@@ -636,6 +636,14 @@ func (g *devTier) growFree(kp *kvPool, l *kvLayerPool, n int) error {
 // that fits, else exactly want, since a doubling is an amortisation and not a
 // requirement. Nothing changes unless all of it succeeds.
 func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
+	return g.growKVLayerIn(kp, l, want, false)
+}
+
+// growKVLayerIn is growKVLayer; ahead says the growth is ahead of a prompt
+// (growAhead), so it takes only the room there is, the way a spare growth does
+// (growHold): compacting the other layers for it would give back the pages
+// growAhead just grew them.
+func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool) error {
 	limit := kp.maxPages(l)
 	if want > limit {
 		return fmt.Errorf("%w: %d page(s) wanted, the backend's buffer limit allows %d", ErrKVCapacity, want, limit)
@@ -653,7 +661,7 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 	if g.kvPromise > 0 {
 		grow = min(grow, l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1)
 	}
-	for _, n := range []int{min(max(grow, want, 2), limit), want} {
+	for _, n := range []int{g.shareOf(kp, l, want, min(max(grow, want, 2), limit)), want} {
 		if n < want {
 			continue
 		}
@@ -661,7 +669,7 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 		var err error
 		// The room is held to the charge: the peak while copying on the
 		// device, both pairs, or the growth through the host.
-		spare := n > want
+		spare := ahead || n > want
 		before, why := g.growHold(pb*uint64(n)+g.kvRound(kp, l, n), l, spare)
 		if why == nil {
 			// Copied on the device: the old buffers are live until the copy is
@@ -707,6 +715,54 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 		return nil
 	}
 	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), last)
+}
+
+// shareOf is the most pages up to grow that layer l takes where it needs
+// want: the pages past want are an amortisation. Inside a pagedAppend call,
+// every layer the call grows takes the same pages past what it needs, the most
+// the room holds for all of them at once (kvShare), decided at the call's
+// first growth: taken greedily, the first layers' doublings left the last ones
+// only the room compacting them gave back, through the host, chunk after
+// chunk, and a share decided again at each layer left the layers uneven, so
+// the next chunk compacted the larger ones. Outside a call it is grow.
+func (g *devTier) shareOf(kp *kvPool, l *kvLayerPool, want, grow int) int {
+	if grow <= want || len(g.kvSeqs) == 0 {
+		return grow
+	}
+	if g.kvShare < 0 {
+		g.kvShare = g.shareRoom(kp, l, want, grow-want)
+	}
+	return want + min(g.kvShare, grow-want)
+}
+
+// shareRoom is the most pages, up to most, that layer l, growing to want, and
+// every other layer the call has yet to grow can each take past what they need
+// in the room there is.
+func (g *devTier) shareRoom(kp *kvPool, l *kvLayerPool, want, most int) int {
+	cost := func(x int) uint64 {
+		c := kp.pageBytes(l)*uint64(want+x-l.n) + g.kvRound(kp, l, want+x) - g.kvRound(kp, l, l.n)
+		for _, o := range kp.layers {
+			if o == nil || o == l {
+				continue
+			}
+			if need := g.kvToTake(o) - len(o.free); need > 0 {
+				c += kp.pageBytes(o)*uint64(need+x) + g.kvRound(kp, o, o.n+need+x) - g.kvRound(kp, o, o.n)
+			}
+		}
+		return c
+	}
+	if g.room(cost(most)) {
+		return most
+	}
+	lo, hi := 0, most
+	for lo+1 < hi {
+		if mid := (lo + hi) / 2; g.room(cost(mid)) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo
 }
 
 // kvRound is what the driver rounds layer l's pair of n pages up to, beyond

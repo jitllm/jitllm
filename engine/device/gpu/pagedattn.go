@@ -230,7 +230,7 @@ func (g *devTier) heldLayers(sid uint64, f func(li int, l *kvLayerPool) error) e
 // Callers hold g.mu.
 func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
 	kp := g.kvPages()
-	g.kvSeqs = seqs
+	g.kvSeqs, g.kvShare = seqs, -1
 	defer func() { g.kvSeqs = nil }()
 	for _, se := range seqs {
 		if se.start >= 0 {

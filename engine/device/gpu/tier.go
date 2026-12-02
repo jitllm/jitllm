@@ -1661,6 +1661,9 @@ type devShared struct {
 	// kvSeqs is the pagedAppend call in progress: kvCompact leaves each layer
 	// the pages the call has yet to take there (kvToTake).
 	kvSeqs []seqEnd
+	// kvShare is the pages past its need every layer the call grows takes
+	// (shareOf), -1 until the call's first growth decides it.
+	kvShare int
 	// geoUsed says a split plan was ever placed here (geomsets.go).
 	geoUsed bool
 	// reserving is set while reserveScratch probes widths, so prepBatch's

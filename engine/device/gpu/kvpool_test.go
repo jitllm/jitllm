@@ -632,6 +632,7 @@ func TestAGrowthLeavesALayerItHasNotReachedItsPages(t *testing.T) {
 		held[l] = l.n - len(l.free)
 	}
 	d.kvSeqs = []seqEnd{{s: s, end: (1 + take) * p, start: p}, {s: s2, end: second * p, start: 0}}
+	d.kvShare = -1
 	defer func() { d.kvSeqs = nil }()
 	d.limit = d.used
 	if d.kvCompact(1<<40, grow) {

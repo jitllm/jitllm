@@ -124,7 +124,9 @@ func (g *GPU) expectKV(sid uint64, positions int) {
 // Where the room does not hold them all, every layer grows to the most
 // positions it does hold, so the prompt's last chunks make their room the way
 // a history past the card's does (allocPages), not where some layers took the
-// room ahead of the others.
+// room ahead of the others. It holds back no scratch past the pages (growAhead):
+// the prompt's chunks take them all the same, and growing them there instead
+// copies every layer at each step.
 func (g *devTier) expectKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -133,29 +135,30 @@ func (g *devTier) expectKV(positions int) {
 		return
 	}
 	pages := (positions + kp.p - 1) / kp.p
-	if g.aheadFits(kp, pages) {
-		g.growAhead(positions)
+	if g.aheadFits(kp, pages, 0) {
+		g.growAhead(positions, 0)
 		return
 	}
 	lo, hi := 0, pages
 	for lo+1 < hi {
-		if mid := (lo + hi) / 2; g.aheadFits(kp, mid) {
+		if mid := (lo + hi) / 2; g.aheadFits(kp, mid, 0) {
 			lo = mid
 		} else {
 			hi = mid
 		}
 	}
 	if lo > 0 {
-		g.growAhead(lo * kp.p)
+		g.growAhead(lo*kp.p, 0)
 	}
 }
 
 // aheadFits reports whether every layer of kp can grow to pages free pages
 // (growAhead) in the room there is: the pages grown with the driver's
-// rounding, and the one old pair live while a layer's new one is filled
-// (growKVLayer), the layers growing one at a time. Callers hold g.mu.
-func (g *devTier) aheadFits(kp *kvPool, pages int) bool {
-	var grown, peak uint64
+// rounding. A layer whose old pair cannot stay live beside its new one grows
+// through the host (compactViaHost), once, which costs less than the growths
+// chunk by chunk it saves. Callers hold g.mu.
+func (g *devTier) aheadFits(kp *kvPool, pages int, hold uint64) bool {
+	var grown uint64
 	for _, l := range kp.layers {
 		need := g.aheadPages(kp, l, pages)
 		if len(l.free) >= need {
@@ -166,9 +169,8 @@ func (g *devTier) aheadFits(kp *kvPool, pages int) bool {
 			return false
 		}
 		grown += kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
-		peak = max(peak, kp.pageBytes(l)*uint64(l.n)+g.kvRound(kp, l, l.n))
 	}
-	return grown == 0 || g.room(grown+peak+g.scratch) && g.keepsSlot(grown)
+	return grown == 0 || g.room(grown+hold) && g.keepsSlot(grown)
 }
 
 // aheadPages is the pages layer l holds for a sequence pages pages long: a
@@ -195,15 +197,15 @@ func windowHeld(l *kvLayerPool, p, chunk int) int {
 func (g *devTier) prewarmKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.growAhead(positions) {
+	if g.growAhead(positions, g.scratch) {
 		g.kvAhead = max(g.kvAhead, positions)
 	}
 }
 
 // growAhead grows each layer's pool to positions positions' worth of free
-// pages where the budget has the room (PrewarmKV's), reporting whether the
-// device holds a paged pool to grow. Callers hold g.mu.
-func (g *devTier) growAhead(positions int) bool {
+// pages where the budget has the room and hold bytes past them, reporting
+// whether the device holds a paged pool to grow. Callers hold g.mu.
+func (g *devTier) growAhead(positions int, hold uint64) bool {
 	kp := g.kvp
 	if !g.paged || kp == nil || positions <= 0 || kp.p <= 0 {
 		return false
@@ -217,17 +219,17 @@ func (g *devTier) growAhead(positions int) bool {
 		// At least a doubling, so growKVLayer grows to exactly this and asks
 		// for no more room than room() was asked for.
 		want := max(l.n+need-len(l.free), 2*l.n)
-		// The room left must also hold another scratch as large as every
-		// one built so far: a step's batched scratch is built when the rows
-		// arrive, and pages grown ahead and then filled by histories would
-		// refuse it every step (an olmoe step on a 4 GB card did). Where that
-		// is not left, the pools stay at their first frame.
-		if want > kp.maxPages(l) || !g.room(kp.pageBytes(l)*uint64(want)+g.scratch) ||
-			!g.keepsSlot(kp.pageBytes(l)*uint64(want-l.n)) {
+		// PrewarmKV's room left must also hold another scratch as large as
+		// every one built so far (hold): a step's batched scratch is built
+		// when the rows arrive, and pages grown ahead and then filled by
+		// histories would refuse it every step (an olmoe step on a 4 GB card
+		// did). Where that is not left, the pools stay at their first frame.
+		grown := kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
+		if want > kp.maxPages(l) || !g.room(grown+hold) || !g.keepsSlot(grown) {
 			continue
 		}
 		before := l.n
-		if err := g.growKVLayer(kp, l, want); err != nil {
+		if err := g.growKVLayerIn(kp, l, want, true); err != nil {
 			continue
 		}
 		g.KVPrewarmPages += l.n - before
