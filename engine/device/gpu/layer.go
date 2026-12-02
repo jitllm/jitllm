@@ -197,7 +197,7 @@ type streamBank struct {
 	// unstarted ones (nn.LayerWeights.SpeculateExperts).
 	spec func(sel []uint32, fr *jlm.Frames)
 	li   int // the block, for the session's host side (hostFor)
-	// heat counts each expert's selections, halved every heatHalf tokens;
+	// heat counts each expert's selections, halved every nn.ExpertUseHalf tokens;
 	// hit marks which of this token's selection the cache holds.
 	heat []uint32
 	own  []uint32
@@ -403,16 +403,11 @@ func (st *streamBank) lookup(g *devTier) {
 	}
 }
 
-// heatHalf is how many tokens a block's own selection counts last at full
-// weight, for a session that hands the tier none (nn.LayerWeights.ExpertUses
-// is the model's, which halves its own).
-const heatHalf = 256
-
 // count adds this token's selection, which the card routed, to uses -- the
 // session's own counts of the block's experts (nn.LayerWeights.ExpertUses,
 // engine.Hotness), one source for the model's measure of its experts and for
 // the expert cache -- or to the block's own counts when the session handed
-// none, halved every heatHalf tokens. The cache keeps by st.heat.
+// none, halved every nn.ExpertUseHalf tokens. The cache keeps by st.heat.
 func (st *streamBank) count(uses []uint32) {
 	if len(uses) == st.nExpert && st.nExpert > 0 {
 		st.heat = uses
@@ -422,7 +417,7 @@ func (st *streamBank) count(uses []uint32) {
 		}
 		st.heat = st.own
 		st.owned++
-		if st.owned%heatHalf == 0 {
+		if st.owned%nn.ExpertUseHalf == 0 {
 			for i := range st.heat {
 				st.heat[i] >>= 1
 			}

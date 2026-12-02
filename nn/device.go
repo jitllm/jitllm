@@ -132,6 +132,13 @@ type LayerWeights struct {
 	ExpertUses []uint32
 }
 
+// ExpertUseHalf is how many tokens a selection count weighs at full before it
+// is halved, the one window for every counter of ExpertUses: the session's
+// (engine.Hotness) and a device's own when the session hands it none. It is a
+// choice of this code, unmeasured: it bounds how stale the hot set an expert
+// cache keeps by can get after the routing shifts.
+const ExpertUseHalf = 256
+
 // RoleVector is one of a block's vectors and the role the file stores it
 // under.
 type RoleVector struct {
