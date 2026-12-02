@@ -49,6 +49,7 @@ type attendInputs struct {
 	typed    bool
 	latent   bool
 	split    int
+	formRows int
 }
 
 // TestComposedGPUAttendRows forms an appended history and the attention
@@ -160,7 +161,8 @@ func TestComposedGPUAttendRows(t *testing.T) {
 // matrix is: an attention then forms on it (the flash pass), its blocks of
 // positions run in order, and without it the split's running form.
 func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendInputs, matrix bool) {
-	const page, capRows = 64, 64
+	const page = 64
+	capRows := cmp.Or(in.formRows, 64)
 	p0, spread, R := cmp.Or(in.ctx, 2100), cmp.Or(in.spread, 1), 37
 	if in.ctx > 0 {
 		R = 9
@@ -805,29 +807,33 @@ func launchKeyed(d backend.Device, codes []composer.Code, vals map[graph.ValueID
 
 // TestGroupedRangeKeepsItsRegisters runs the attention at head geometries
 // whose groups the lane's registers bound (four, five and six heads of 32
-// values a lane, three of 64, eight of 32 that splits) on each CUDA card
-// opened for the shape alone, and holds every kernel it compiled to no
-// register spill, reading the driver's report.
+// values a lane, three of 64, eight of 32 that splits), formed for 64 rows
+// and for 512, on each CUDA card opened for the shape alone, and holds
+// every kernel it compiled to no register spill, reading the driver's
+// report.
 func TestGroupedRangeKeepsItsRegisters(t *testing.T) {
 	testlock.GPU(t)
-	shapes := []attendRowsCase{{32, 8, 128, 0, false, false}, {10, 2, 128, 0, false, false},
-		{12, 2, 128, 0, false, false}, {6, 2, 256, 0, false, false}, {12, 2, 256, 0, false, false}, {64, 8, 64, 0, true, false}}
+	shapes := []attendRowsCase{{32, 8, 128, 0, false, false}, {10, 2, 128, 0, false, false}, {40, 8, 128, 0, false, false},
+		{12, 2, 128, 0, false, false}, {24, 8, 128, 0, false, false}, {6, 2, 256, 0, false, false}, {12, 2, 256, 0, false, false},
+		{64, 8, 64, 0, true, false}}
 	ran := 0
 	for _, c := range shapes {
-		for _, d := range openDevices() {
-			if r, ok := d.(backend.ResourceReporter); ok && d.API() == "ptx" {
-				t.Run(fmt.Sprintf("%dq%dkv%dd", c.heads, c.kvh, c.dim), func(t *testing.T) {
-					gpuAttendRows(t, d, c, attendInputs{}, false)
-					for _, k := range r.KernelResources() {
-						t.Logf("%s: %d registers, %d bytes spilled, group %d", k.Name, k.Regs, k.SpillBytes, k.Group)
-						if k.SpillBytes > 0 {
-							t.Errorf("%s spills %d bytes at %d registers", k.Name, k.SpillBytes, k.Regs)
+		for _, form := range []int{64, 512} {
+			for _, d := range openDevices() {
+				if r, ok := d.(backend.ResourceReporter); ok && d.API() == "ptx" {
+					t.Run(fmt.Sprintf("%dq%dkv%dd/%drows", c.heads, c.kvh, c.dim, form), func(t *testing.T) {
+						gpuAttendRows(t, d, c, attendInputs{formRows: form}, false)
+						for _, k := range r.KernelResources() {
+							t.Logf("%s: %d registers, %d bytes spilled, group %d", k.Name, k.Regs, k.SpillBytes, k.Group)
+							if k.SpillBytes > 0 {
+								t.Errorf("%s spills %d bytes at %d registers", k.Name, k.SpillBytes, k.Regs)
+							}
 						}
-					}
-				})
-				ran++
+					})
+					ran++
+				}
+				d.Close()
 			}
-			d.Close()
 		}
 	}
 	if ran == 0 {
