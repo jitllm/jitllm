@@ -111,7 +111,7 @@ type waveCounts struct {
 }
 
 // sixtyFour loads Llama 3.2 1B wholly onto gpu:0 with the budget past what
-// placement spent holding half the wave's histories, whatever a position
+// placement spent holding at most half the wave's histories, whatever a position
 // costs in the card's history format, and sends waves of 64 concurrent
 // greedy completions, half of 128 words and half of 512; admitAll is the
 // violation.
@@ -150,9 +150,10 @@ func sixtyFour(t *testing.T, waves int, admitAll bool, level ...int) []waveCount
 		}
 		return fmt.Sprintf("%d.%d ", wave, i) + strings.Join(words[:w], " ")
 	}
-	// The card holds half the wave's histories at their full length, priced
-	// at what a position of history costs on it: room the budget's step
-	// makes, over the positions KVRoom then counts.
+	// The card holds at most half the wave's histories at their full length,
+	// priced at what a position of history costs on it: room the budget's
+	// step makes, over the positions KVRoom then counts, which include the
+	// pool's free pages.
 	need := 0
 	for i := range n {
 		need += len(lm.m.Vocab.Encode(prompt(waves-1, i), true)) + 128

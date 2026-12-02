@@ -260,8 +260,8 @@ type embedder struct {
 }
 
 // maxEmbedRows is the most of a request's inputs one step carries, each on
-// a session of its own: each session holds whole pages of history on the
-// card, and a wider step measured no faster.
+// a session of its own: a choice that bounds the history the card holds for
+// them, each session's whole pages.
 const maxEmbedRows = 32
 
 func (x *embedder) close() {

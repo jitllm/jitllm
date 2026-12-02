@@ -24,6 +24,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/internal/testmodels/fresh"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
@@ -623,4 +624,92 @@ func TestUnloadWaitsForEmbedsInFlight(t *testing.T) {
 	if lm.emb.busy != 0 || len(lm.emb.free) != 0 || !lm.emb.closed {
 		t.Fatalf("after unload: %d busy, %d idle embedders, closed %v", lm.emb.busy, len(lm.emb.free), lm.emb.closed)
 	}
+}
+
+// TestEmbedStepsRowsOnACard holds a request of more inputs than one session
+// to the server's row path: a causal embedding model on a card steps its
+// inputs as rows of several sessions at once, and each vector sits within the
+// device band of the same input embedded alone.
+func TestEmbedStepsRowsOnACard(t *testing.T) {
+	devs := testdevices.Take(t, 1, "cuda:0")
+	path := testmodels.Path(filepath.Join("embed", "qwen3-embedding-0.6b.jlm"))
+	fresh.Must(t, path)
+	if _, err := os.Stat(path); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %s -- this gate proved nothing", path)
+	}
+	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Probe: noProbe}))
+	t.Cleanup(e.Close)
+	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "emb", DeviceIDs: devs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(e.Handler())
+	t.Cleanup(s.Close)
+	cl := jitllmv1connect.NewInferenceServiceClient(http.DefaultClient, s.URL)
+	embed := func(texts ...string) [][]float32 {
+		req := &v1.EmbedRequest{ModelId: "emb"}
+		for _, x := range texts {
+			req.Inputs = append(req.Inputs, &v1.EmbedInput{Input: &v1.EmbedInput_Text{Text: x}})
+		}
+		resp, err := cl.Embed(context.Background(), connect.NewRequest(req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out [][]float32
+		for _, g := range resp.Msg.Embeddings {
+			out = append(out, g.Vector)
+		}
+		return out
+	}
+	var texts []string
+	for k := 0; len(texts) < 40; k++ {
+		for _, x := range embedTexts() {
+			texts = append(texts, fmt.Sprintf("%d: %s", k, x))
+		}
+	}
+	texts = texts[:40]
+	var alone [][]float32
+	for _, x := range texts {
+		alone = append(alone, embed(x)[0])
+	}
+	instance := func() *engine.Instance {
+		lm.embMu.Lock()
+		defer lm.embMu.Unlock()
+		for _, x := range lm.emb.free {
+			if l := x.ms.Lease(); l != nil {
+				return l.Instance
+			}
+		}
+		return nil
+	}
+	in := instance()
+	if in == nil {
+		t.Fatal("no embedder holds an instance after a request")
+	}
+	r0 := in.RoutedStepRows()
+	steps := embed(texts...)
+	rows := in.RoutedStepRows() - r0
+	lm.embMu.Lock()
+	most := 0
+	for _, x := range lm.emb.free {
+		most = max(most, len(x.rows)+1)
+	}
+	lm.embMu.Unlock()
+	if rows == 0 || most < 2 {
+		t.Fatalf("%d rows stepped across sessions and at most %d sessions opened: every input ran alone, so the row path never ran", rows, most)
+	}
+	worst := 1.0
+	for i := range alone {
+		var dot, na, nb float64
+		for j := range alone[i] {
+			a, b := float64(alone[i][j]), float64(steps[i][j])
+			dot, na, nb = dot+a*b, na+a*a, nb+b*b
+		}
+		c := dot / math.Sqrt(na*nb)
+		worst = min(worst, c)
+		if c < 1-1e-3 {
+			t.Errorf("input %d: cosine %.8f to its vector alone", i, c)
+		}
+	}
+	t.Logf("%d inputs: %d sessions, %d rows stepped across them, worst cosine %.8f", len(texts), most, rows, worst)
 }

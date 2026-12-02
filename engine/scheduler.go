@@ -177,8 +177,9 @@ func (pl *Pool) NewSession(maxSeq int) (*Session, error) {
 
 // NewRowSession is NewSession for a session that is only ever a row of a
 // step whose logits nobody reads (Embedder.EmbedSteps' rows past the first):
-// it holds no logits, and every entry point that leaves logits in a session
-// refuses it.
+// it holds no logits, and Run, Hold, a step's runs (StepRuns) and
+// EmbedSteps' first session refuse it. A lease taken by Acquire is not
+// checked: its caller must not read the session's logits.
 func (pl *Pool) NewRowSession(maxSeq int) (*Session, error) {
 	in := pl.first()
 	if in == nil {
