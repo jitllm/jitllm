@@ -183,12 +183,16 @@ func (f Fuse) joinsUnrolled(p, c *Kernel, ks []*Kernel) (Operand, bool) {
 }
 
 // unrolledTrips is the longest reduction joinsUnrolled sums inside another's
-// loop, every trip of it written out.
+// loop, every trip of it written out: the outer loop then recomputes it each
+// trip, its trips' work in place of one store and one load of its output.
+// A choice of this code, not a measured crossover.
 const unrolledTrips = 32
 
 // unrolledNodes bounds a reduction's trips times its nodes, what
 // joinsUnrolled writes out: a head's 2304-column dot written out into its
-// softcap was a 55341-op kernel a V100's Vulkan driver would not build.
+// softcap was a 55341-op kernel a V100's Vulkan driver would not build. The
+// bound sits an order of magnitude below that failure; no driver documents
+// its limit.
 const unrolledNodes = 4096
 
 // unrolled is c with each read of p's output v p's sum at the read's

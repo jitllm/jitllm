@@ -10,6 +10,11 @@ import (
 // selectMin is the group past which a top-k is selected by a threshold
 // rather than by ranking the whole group: ranking compares every pair of
 // the group, the threshold reads it a few times and ranks only the k kept.
+// Ranking is one parallel pass and the selection a dozen dependent ones, so
+// the crossover is not the compare count's (sortPays'); no measurement
+// places it. The bound sits between the groups the two serve: a router's
+// experts (hundreds) ranked, a vocabulary's rows (tens of thousands)
+// selected.
 const selectMin = 1024
 
 // selectBlock is the block the selection's prefix counts run over, for a

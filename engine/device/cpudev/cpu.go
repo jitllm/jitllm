@@ -330,6 +330,7 @@ type Seat struct{ ranAt atomic.Int64 }
 // decodeGrace is how long after its last token a seat still counts as
 // decoding: a streaming client's gaps between tokens are short against it, and
 // a session that has stopped is not held against the next prefill for long.
+// It is a choice; no measurement places it.
 const decodeGrace = 250 * time.Millisecond
 
 // Sit is a new seat on c.

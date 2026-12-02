@@ -44,8 +44,9 @@ type Split struct {
 func (Split) Name() string { return "split" }
 
 // unstatedSlots is the resident threads a split takes on a device that
-// states none (Device.Slots 0, the backend's "use the caller's default"):
-// the profile's own target where an entry states one.
+// states none (Device.Slots 0: Metal, Vulkan without a core-count
+// extension). It is 20 SMs x 1536 threads (sm_86's per-SM thread limit), the
+// profile's target: a choice no device it applies to states.
 const unstatedSlots = 30720
 
 // slots is the resident threads the split sizes its segments against: its
