@@ -383,9 +383,11 @@ func TestTimeSlicesBoundTheWait(t *testing.T) {
 			mu.Unlock()
 		}
 		concurrently(t, e, lm, c, fairRequests(n, gen))
-		// The slice the loop ran: the level's, or longer where its swaps
-		// measured dear (stepLoop.quantum).
-		q := int64(max(fairQuantum(100), lm.loop.quantum()))
+		// The slice the loop ran at width rows: the level's, or longer where
+		// its swaps measured dear (stepLoop.quantumAt).
+		lm.loop.mu.Lock()
+		q := int64(max(fairQuantum(100), lm.loop.quantumAt(width)))
+		lm.loop.mu.Unlock()
 		// A wave of width rows runs a quantum before the next wave is in, a
 		// prompt a step or two each: (n/width - 1) waves ahead of the last.
 		bound = int64(n/width-1)*(q+4) + 4

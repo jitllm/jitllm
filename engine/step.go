@@ -312,6 +312,9 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 		if r.Spans != nil && len(r.Tokens) > 0 {
 			return nil, fmt.Errorf("model: run %d carries tokens and spans; a chunk is one or the other", i)
 		}
+		if err := r.sess().needsLogits(); err != nil {
+			return nil, fmt.Errorf("run %d: %w", i, err)
+		}
 		rows += len(r.Tokens)
 		pictures = pictures || r.Spans != nil
 	}

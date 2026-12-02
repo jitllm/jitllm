@@ -22,7 +22,10 @@ const RowsCap = 64
 
 // BlockRows is the rows a block's form of several rows is composed for, and
 // a prompt chunk's: a weight's tile is read for every row of a call before
-// the next tile, so a wider call reads the weight fewer times.
+// the next tile, so a wider call reads the weight fewer times. A quarter of
+// it measured slower on a prompt; twice it measured no faster, since no
+// chunk runs more rows than MaxHostPrefillChunk, and held more resident
+// bytes. So it does not follow the width.
 const BlockRows = nn.MaxHostPrefillChunk
 
 // Exec is one instance's execution on the CPU device: the launches over its

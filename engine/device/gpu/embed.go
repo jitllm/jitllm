@@ -303,6 +303,33 @@ func (g *devTier) embedBufs(bs *blockScratch) bool {
 	return true
 }
 
+// castBufs allocates the composer's input rows (embCast) and the per-layer
+// inputs beside them, making room as every other buffer does: the head's
+// placement takes them for lane0 (PrepHead), a lane when it is built
+// (shareHead). Callers hold mu.
+func (g *devTier) castBufs(bs *blockScratch) bool {
+	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
+	for _, b := range [...]struct {
+		buf   *backend.Buf
+		words int
+	}{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
+		if *b.buf != nil || b.words == 0 {
+			continue
+		}
+		if need := g.footprint(b.words * 4); !g.kvCompact(need, nil) && !g.roomOrReclaim(need) {
+			g.fail(fmt.Sprintf("the composer's input rows need %d bytes, %d of %d used", need, g.used, g.limit))
+			return false
+		}
+		nb, err := g.alloc(b.words * 4)
+		if err != nil {
+			g.fail(err.Error())
+			return false
+		}
+		*b.buf = nb
+	}
+	return true
+}
+
 // embedWords stages the composer's gather of pe's rows at R rows: each row's
 // token, then the live row count and each row's position, the rows past the
 // promise's repeating its last.
@@ -420,26 +447,11 @@ func (g *devTier) materializeComposed(pe *embPend) bool {
 		g.fail("the composer's input rows were promised and are no longer held")
 		return false
 	}
-	R := g.embedRowsAt(bs, len(pe.ids))
-	for _, b := range [...]struct {
-		buf   *backend.Buf
-		words int
-	}{{&bs.embCast, batchWidth * bs.embW.k * max(bs.embStreams(), 1)}, {&bs.embPLE, bs.embSideWords()}} {
-		if *b.buf != nil || b.words == 0 {
-			continue
-		}
-		if need := g.footprint(b.words * 4); !g.room(need) {
-			g.fail(fmt.Sprintf("the composer's input rows need %d bytes, %d of %d used", need, g.used, g.limit))
-			g.Steps.Decline(pe.kind, partNoRoom)
-			return false
-		}
-		nb, err := g.alloc(b.words * 4)
-		if err != nil {
-			g.fail(err.Error())
-			return false
-		}
-		*b.buf = nb
+	if !g.castBufs(bs) {
+		g.Steps.Decline(pe.kind, partNoRoom)
+		return false
 	}
+	R := g.embedRowsAt(bs, len(pe.ids))
 	sv, err := g.servedEmbed(bs, R)
 	if err != nil {
 		g.fail("the composed input rows: " + err.Error())

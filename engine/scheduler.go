@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -174,6 +175,34 @@ func (pl *Pool) NewSession(maxSeq int) (*Session, error) {
 	return sess, nil
 }
 
+// NewRowSession is NewSession for a session that is only ever a row of a
+// step whose logits nobody reads (Embedder.EmbedSteps' rows past the first):
+// it holds no logits, and Run, Hold, a step's runs (StepRuns) and
+// EmbedSteps' first session refuse it. A lease taken by Acquire is not
+// checked: its caller must not read the session's logits.
+func (pl *Pool) NewRowSession(maxSeq int) (*Session, error) {
+	in := pl.first()
+	if in == nil {
+		return nil, fmt.Errorf("model: no instance is served (Serve)")
+	}
+	in.mu.Lock()
+	sess, err := in.newHistory(min(maxSeq, in.m.Cfg.NCtx), false)
+	in.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	sess.sched = pl
+	return sess, nil
+}
+
+// needsLogits refuses a session that holds no logits (NewRowSession).
+func (s *Session) needsLogits() error {
+	if s.logits == nil {
+		return errors.New("model: the session holds no logits: it runs only as a row of a step whose logits nobody reads")
+	}
+	return nil
+}
+
 // wakeAll tells every Acquire waiting that the instances changed. Called
 // under mu.
 func (pl *Pool) wakeAll() {
@@ -265,7 +294,7 @@ func (s0 *Instance) holds(s *Session) bool {
 func (s *Instance) NewSession(maxSeq int) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sess, err := s.newHistory(min(maxSeq, s.m.Cfg.NCtx))
+	sess, err := s.newHistory(min(maxSeq, s.m.Cfg.NCtx), true)
 	if err != nil {
 		return nil, err
 	}
@@ -274,8 +303,8 @@ func (s *Instance) NewSession(maxSeq int) (*Session, error) {
 }
 
 // newHistory is a session laid out as s's history is, of up to maxSeq
-// positions.
-func (s *Instance) newHistory(maxSeq int) (*Session, error) {
+// positions, holding logits where asked.
+func (s *Instance) newHistory(maxSeq int, logits bool) (*Session, error) {
 	sess := &Session{model: s.m, limit: maxSeq, kvFormat: s.kvFmt, span: [2]int{s.lo, s.hi}}
 	l := s.kvl
 	l.maxSeq = maxSeq
@@ -285,7 +314,9 @@ func (s *Instance) newHistory(maxSeq int) (*Session, error) {
 		return nil, err
 	}
 	sess.bpos = make([]int, 1)
-	sess.logits = make([]float32, s.c.NVocab)
+	if logits {
+		sess.logits = make([]float32, s.c.NVocab)
+	}
 	sess.rmarks = model.RopeMarks{}
 	s.makeRec(sess.kv.view, 1)
 	return sess, nil
@@ -315,6 +346,9 @@ func (s *Session) scheduler() Scheduler { return s.sched }
 // Run is Acquire, then a call of f with the instance running for the
 // session. f must not call StepRuns: the instance is held for the call.
 func (s *Session) Run(ctx context.Context, p Phase, f func(in *Instance) error) error {
+	if err := s.needsLogits(); err != nil {
+		return err
+	}
 	if err := s.Acquire(ctx, p); err != nil {
 		return err
 	}
@@ -332,6 +366,9 @@ func (s *Session) Run(ctx context.Context, p Phase, f func(in *Instance) error) 
 // until Unhold: for a caller that makes several calls on it in a row. It
 // allocates nothing. The caller must not call StepRuns while it holds it.
 func (s *Session) Hold(ctx context.Context, p Phase) (*Instance, error) {
+	if err := s.needsLogits(); err != nil {
+		return nil, err
+	}
 	if err := s.Acquire(ctx, p); err != nil {
 		return nil, err
 	}

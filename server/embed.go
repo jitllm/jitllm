@@ -260,7 +260,8 @@ type embedder struct {
 }
 
 // maxEmbedRows is the most of a request's inputs one step carries, each on
-// a session of its own.
+// a session of its own: a choice that bounds the history the card holds for
+// them, each session's whole pages.
 const maxEmbedRows = 32
 
 func (x *embedder) close() {
@@ -271,12 +272,20 @@ func (x *embedder) close() {
 }
 
 // embedAll embeds seqs into out, normalised as the embd_normalize norm asks:
-// up to maxEmbedRows inputs a step, each on its own session's lease.
+// as many inputs a step as its instance steps as rows and its devices hold
+// the history of (Embedder.StepSessions), up to maxEmbedRows, each on its
+// own session's lease.
+// The sessions past the first only ever hold a step's row, which is no wider
+// than the step: they hold no logits and no more positions than a step's
+// rows.
 func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32, norm int, out [][]float32) error {
-	n := min(len(seqs), maxEmbedRows)
+	if err := x.ms.Acquire(ctx, engine.PhasePrefill); err != nil {
+		return err
+	}
+	n := min(x.e.StepSessions(x.ms.Lease().Instance, seqs), maxEmbedRows)
 	for len(x.rows) < n-1 {
 		lm.attachMu.RLock()
-		s, err := lm.pool.NewSession(x.max)
+		s, err := lm.pool.NewRowSession(min(x.max, engine.MaxStepRows))
 		lm.attachMu.RUnlock()
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -285,7 +294,7 @@ func (x *embedder) embedAll(ctx context.Context, lm *LoadedModel, seqs [][]int32
 	}
 	x.sess = append(append(x.sess[:0], x.ms), x.rows[:n-1]...)
 	defer clear(x.sess)
-	for _, s := range x.sess {
+	for _, s := range x.sess[1:] {
 		if err := s.Acquire(ctx, engine.PhasePrefill); err != nil {
 			return err
 		}

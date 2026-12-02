@@ -100,12 +100,16 @@ func fairSwapRatio(f int) float64 {
 // than decoding them: on a V100 at 64 concurrent requests (Llama 3.1 8B) an
 // 8-token slice parked several rows a step, and admission took two thirds of
 // the loop's time at 2.6 s a step.
-func (lp *stepLoop) quantum() int {
+func (lp *stepLoop) quantum() int { return lp.quantumAt(len(lp.rows)) }
+
+// quantumAt is the time slice at the measured step and swap with rows
+// decoding.
+func (lp *stepLoop) quantumAt(rows int) int {
 	q := fairQuantum(lp.fair)
 	if q == 0 || lp.stepNs <= 0 {
 		return q
 	}
-	swaps := float64(max(len(lp.rows), 1)) * (lp.parkNs + lp.resumeNs)
+	swaps := float64(max(rows, 1)) * (lp.parkNs + lp.resumeNs)
 	return max(q, int(math.Ceil(fairSwapRatio(lp.fair)*swaps/lp.stepNs)))
 }
 

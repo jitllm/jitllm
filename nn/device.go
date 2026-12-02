@@ -1171,6 +1171,13 @@ type KVPrewarmer interface {
 	PrewarmKV(positions int)
 }
 
+// KVRoomer is a device that says how many more positions of attention
+// history it takes without evicting a page, and the positions a page holds:
+// a sequence takes whole pages (gpu.GPU.KVRoom).
+type KVRoomer interface {
+	KVRoom() (positions, page int)
+}
+
 // KVExpecter is a device whose paged KV pool can grow ahead for one prompt.
 // ExpectKV makes room for positions more positions in every pool of a block
 // the caller's history is on, as PrewarmKV does, and keeps none ahead past
