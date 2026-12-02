@@ -161,13 +161,25 @@ func (g *devTier) fillDone(d time.Duration) {
 	if f == nil {
 		return
 	}
+	var l *ladderTuner
 	switch {
 	case g.StreamGroups == 0 && !f.groups.settled():
-		f.groups.done(d)
+		l = f.groups
 	case g.StreamPinHalf == 0 && !f.half.settled():
-		f.half.done(d)
+		l = f.half
 	case g.StreamDirectBytes == 0 && !f.direct.settled():
-		f.direct.done(d)
+		l = f.direct
+	}
+	if l != nil {
+		g.StreamTuneFills++
+		if l.cur != l.best {
+			g.StreamTuneChal++
+		}
+		step := l.step
+		l.done(d)
+		if step > 0 && l.step < 0 {
+			g.StreamTuneDescents++
+		}
 	}
 	if g.StreamGroups == 0 {
 		g.StreamGroupsTuned = f.groups.bestValue()

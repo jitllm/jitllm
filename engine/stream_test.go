@@ -155,6 +155,8 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	if c.StreamCacheSlots < 0 && ss.StreamCacheSize != 0 {
 		t.Fatalf("an arm with the cache off has a %d-sheet cache", ss.StreamCacheSize)
 	}
+	t.Logf("fill tuner: %d fill(s) timed, %d at a challenger rung, %d descent(s); groups %d, half %d B, direct from %d B",
+		ss.StreamTuneFills, ss.StreamTuneChal, ss.StreamTuneDescents, ss.StreamGroupsTuned, ss.StreamPinHalfTuned, ss.StreamDirectTuned)
 	if overlap != (ss.StreamOverlaps > 0) {
 		t.Fatalf("%d reads issued behind a transfer, want overlap %v", ss.StreamOverlaps, overlap)
 	}
