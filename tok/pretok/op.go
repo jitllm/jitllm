@@ -128,10 +128,13 @@ func DefaultBPE() []Op {
 }
 
 // PreOps returns the ordered stages a pre-tokenizer name denotes, from the
-// table generated out of each model's own tokenizer.json. It is for the
-// converter: a container stores the stages, so a name the table lacks is a
-// question at conversion rather than a refusal at load.
+// table generated out of each model's own tokenizer.json, and DefaultBPE for
+// "default". It is for the converter: a container stores the stages, so a name
+// it lacks is a question at conversion rather than a refusal at load.
 func PreOps(name string) ([]Op, bool) {
+	if name == "default" {
+		return DefaultBPE(), true
+	}
 	ops, ok := Table()[name]
 	return ops, ok
 }

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/tok/pretok"
 )
 
 // TestRetiredStagesAreRefused holds a container's stored stages to the kinds
@@ -37,14 +36,16 @@ func TestRetiredStagesAreRefused(t *testing.T) {
 }
 
 // TestAContainerWithNoStagesIsRefused: a BPE vocabulary that stored no
-// pre-tokenizer stages is refused naming the conversion, whatever name it
-// carries; stages are never looked up by name.
+// pre-tokenizer stages is refused, whatever name it carries; stages are never
+// looked up by name. A name the converter now resolves names the conversion;
+// one it cannot names the caller's tokenizer.json.
 func TestAContainerWithNoStagesIsRefused(t *testing.T) {
-	for _, name := range []string{"llama-bpe", "qwen2", "gpt-2", "starcoder", "default", "dbrx", "jais"} {
-		want := "jitllm convert"
-		if _, named := pretok.Table()[name]; !named {
-			want = "-tokenizer"
-		}
+	for _, tc := range []struct{ name, want string }{
+		{"llama-bpe", "jitllm convert"}, {"qwen2", "jitllm convert"}, {"gpt-2", "jitllm convert"},
+		{"starcoder", "jitllm convert"}, {"default", "jitllm convert"}, {"dbrx", "jitllm convert"},
+		{"jais", "jitllm convert"}, {"llama3", "jitllm convert"}, {"no-such-pre", "-tokenizer"},
+	} {
+		name, want := tc.name, tc.want
 		toks := []string{"a", "b", "ab"}
 		vc := &jlm.Vocab{Kind: jlm.VocabBPE, Tokens: toks, Kinds: make([]jlm.TokenKind, len(toks)),
 			BOS: -1, EOS: -1, Unk: -1, Sep: -1, Pad: -1, Mask: -1, PreName: name,

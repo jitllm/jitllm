@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,9 @@ import (
 // it -- a mirror or stand-in when the defining repo could not.
 func fetchPipeline(repo string) ([]pretok.Op, []byte, string, error) {
 	if m, ok := mirrors()[repo]; ok {
+		if err := sameTokenizer(repo, m); err != nil {
+			return nil, nil, repo, err
+		}
 		if ops, raw, err := fetchPipelineFrom(m); err == nil {
 			return ops, raw, m, nil
 		}
@@ -137,12 +141,66 @@ func fetchPipelineFrom(repo string) ([]pretok.Op, []byte, error) {
 // (not) list the same blob as CohereForAI/c4ai-command-r-v01.
 // Xenova/c4ai-command-r-v01-tokenizer, the obvious "mirror", is not it: its
 // blob differs and is 27 bytes shorter.
+//
+// jais, jais-2, exaone, chameleon and tiny_aya's defining repos are gated; the
+// copies below list the same tokenizer.json blob. sameTokenizer checks every
+// entry against the tree listings before the copy is read.
 func mirrors() map[string]string {
 	return map[string]string{
 		"meta-llama/Meta-Llama-3-8B":                "NousResearch/Meta-Llama-3-8B",
 		"meta-llama/Llama-4-Scout-17B-16E-Instruct": "unsloth/Llama-4-Scout-17B-16E-Instruct",
 		"CohereForAI/c4ai-command-r-v01":            "mlx-community/aya-23-8B-8bit",
+		"core42/jais-13b":                           "ElmehdiSMILI/jais-13b",
+		"inceptionai/Jais-2-8B-Chat":                "HeshamSA/jais-2-8b-chat-mxfp4-mixed",
+		"LGAI-EXAONE/EXAONE-3.0-7.8B-Instruct":      "heegyu/EXAONE-3.0-7.8B-Instruct-bf16",
+		"facebook/chameleon-7b":                     "FriendliAI/chameleon-7b",
+		"CohereLabs/tiny-aya-base":                  "optimum-intel-internal-testing/tiny-random-aya-base",
 	}
+}
+
+// sameTokenizer fails unless both repos' tree listings give tokenizer.json the
+// same blob id: a gated repo still lists its tree anonymously.
+func sameTokenizer(repo, mirror string) error {
+	a, err := tokenizerBlob(repo)
+	if err != nil {
+		return fmt.Errorf("%s: %w", repo, err)
+	}
+	b, err := tokenizerBlob(mirror)
+	if err != nil {
+		return fmt.Errorf("mirror %s: %w", mirror, err)
+	}
+	if a != b {
+		return fmt.Errorf("mirror %s lists tokenizer.json blob %s, %s lists %s", mirror, b, repo, a)
+	}
+	return nil
+}
+
+func tokenizerBlob(repo string) (string, error) {
+	req, err := http.NewRequest("GET", "https://huggingface.co/api/models/"+repo+"/tree/main", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := doWithBackoff(&http.Client{Timeout: 45 * time.Second}, req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("http %d listing the tree", resp.StatusCode)
+	}
+	var tree []struct {
+		Path string `json:"path"`
+		OID  string `json:"oid"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
+		return "", err
+	}
+	for _, e := range tree {
+		if e.Path == "tokenizer.json" {
+			return e.OID, nil
+		}
+	}
+	return "", fmt.Errorf("no tokenizer.json in the tree")
 }
 
 // doWithBackoff retries a rate-limited or transiently failed fetch.

@@ -72,6 +72,16 @@ WHY THESE ELEVEN
   became pretok.OpSparkSplit; tok.TestSparkSplitsAsItsTokenizerDoes holds it
   to HuggingFace tokenizers on the shared corpus.
 
+      dbrx.json    Split(Removed, inverted) -> ByteLevel(=false)   Xenova/dbrx-instruct-tokenizer
+      mpt.json     ByteLevel(use_regex=true)                       EleutherAI/gpt-neox-20b
+      jais.json    ByteLevel(use_regex=true)                       ElmehdiSMILI/jais-13b
+      exaone.json  Digits(individual) -> ByteLevel(use_regex=true) heegyu/EXAONE-3.0-7.8B-Instruct-bf16
+
+  These four are names a container once resolved by a family name table
+  rather than by stored stages. Each is its stand-in or mirror's object, as
+  scripts/gentok's standIns and mirrors state; jais's and exaone's mirrors list
+  the gated repo's tokenizer.json blob.
+
   hunyuan-dense.json and spark2_5.json are written by
   scripts/hunyuansplitgold.py, which REFORMATS
   (json.dump) where the generator copies bytes; the pattern strings are the

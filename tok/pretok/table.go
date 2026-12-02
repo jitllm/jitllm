@@ -10,7 +10,7 @@
 package pretok
 
 // Table maps a pre-tokenizer name to the ordered stages it denotes.
-// 75 names resolved.
+// 84 names resolved.
 func Table() map[string][]Op {
 	return map[string][]Op{
 		// skt/A.X-4.0
@@ -21,6 +21,8 @@ func Table() map[string][]Op {
 		"bailingmoe": {{Kind: OpPattern, Pattern: "'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// inclusionAI/Ling-mini-base-2.0
 		"bailingmoe2": {{Kind: OpPattern, Pattern: "'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// FriendliAI/chameleon-7b
+		"chameleon": {{Kind: OpPattern, Pattern: "<sentinel:[0-9]+>", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "(IMGIMG)((A|B|C|D|E|F|G|H|I){1,4})Z", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "([\t\n]|    |  )", Behavior: "Isolated", Invert: false}, {Kind: OpDigits, Individual: true}, {Kind: OpPunctuation, Behavior: "Isolated"}, {Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// zai-org/glm-4-9b-chat-hf
 		"chatglm-bpe": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// WisdomShell/CodeShell-7B
@@ -39,6 +41,8 @@ func Table() map[string][]Op {
 		"deepseek-r1-qwen": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// deepseek-ai/DeepSeek-V3
 		"deepseek-v3": {{Kind: OpPattern, Pattern: "\\p{N}{1,3}", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[一-龥\u3040-ゟ゠-ヿ]+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// heegyu/EXAONE-3.0-7.8B-Instruct-bf16
+		"exaone": {{Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// LGAI-EXAONE/K-EXAONE-236B-A23B
 		"exaone-moe": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?(?:\\p{L}\\p{M}*(?: \\p{L}\\p{M}*)*)+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]?|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// LGAI-EXAONE/EXAONE-4.0-32B
@@ -75,6 +79,14 @@ func Table() map[string][]Op {
 		"hunyuan-dense": {{Kind: OpPattern, Pattern: "\\p{N}{1,3}", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[一-龥\u3040-ゟ゠-ヿ]+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// tencent/Hy4-preview
 		"hy_v4": {{Kind: OpPattern, Pattern: "\\p{N}{1,3}", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[一-龥\u3040-ゟ゠-ヿ]+", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[!\"#$%&'()*+,\\-./:;<=>?@\\[\\\\\\]^_`{|}~][A-Za-z]+|[^\r\n\\p{L}\\p{P}\\p{S}]?[\\p{L}\\p{M}]+| ?[\\p{P}\\p{S}]+[\r\n]*|\\s*[\r\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// ElmehdiSMILI/jais-13b
+		"jais": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
+		// HeshamSA/jais-2-8b-chat-mxfp4-mixed
+		"jais-2": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s{512}(?!\\S)|\\s{256}(?!\\S)|\\s{128}(?!\\S)|\\s{64}(?!\\S)|\\s{32}(?!\\S)|\\s{16}(?!\\S)|\\s{8}(?!\\S)|\\s{4}(?!\\S)|\\s{1,2}(?!\\S)|\\s{1}", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// jinaai/jina-embeddings-v2-base-de
+		"jina-de": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
+		// jinaai/jina-embeddings-v2-base-es
+		"jina-es": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// jinaai/jina-embeddings-v2-base-code
 		"jina-v2-code": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// jinaai/jina-embeddings-v2-base-de
@@ -97,6 +109,10 @@ func Table() map[string][]Op {
 		"lfm2": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// NousResearch/Meta-Llama-3-8B
 		"llama-bpe": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// NousResearch/Meta-Llama-3-8B
+		"llama-v3": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// NousResearch/Meta-Llama-3-8B
+		"llama3": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// unsloth/Llama-4-Scout-17B-16E-Instruct
 		"llama4": {{Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// Infinigence/Megrez-3B-Instruct
@@ -155,6 +171,8 @@ func Table() map[string][]Op {
 		"talkie": {{Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// mistralai/Mistral-Nemo-Base-2407
 		"tekken": {{Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// optimum-intel-internal-testing/tiny-random-aya-base
+		"tiny_aya": {{Kind: OpPattern, Pattern: "\\d{1,3}(?=(?:\\d{3})*\\b)", Behavior: "Isolated", Invert: false}, {Kind: OpPattern, Pattern: "[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]*[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\\r\\n\\p{L}\\p{N}]?[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]+[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// trillionlabs/Trillion-7B-preview
 		"trillion": {{Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// ufakai/ufakzeka-1
@@ -170,9 +188,4 @@ func Table() map[string][]Op {
 // container naming one stores no stages and is refused at load, never
 // guessed (RULE 7):
 //   bert-bge-large (BAAI/bge-large-zh-v1.5: tok: pre_tokenizer has no recognised stages)
-//   chameleon (facebook/chameleon-7b: gated repo: needs HF_TOKEN)
-//   exaone (LGAI-EXAONE/EXAONE-3.0-7.8B-Instruct: gated repo: needs HF_TOKEN)
-//   jais (core42/jais-13b: gated repo: needs HF_TOKEN)
-//   jais-2 (inceptionai/Jais-2-8B-Chat: gated repo: needs HF_TOKEN)
 //   jina-v1-en (jinaai/jina-reranker-v1-tiny-en: tok: pre_tokenizer has no recognised stages)
-//   tiny_aya (CohereLabs/tiny-aya-base: gated repo: needs HF_TOKEN)

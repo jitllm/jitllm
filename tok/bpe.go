@@ -80,7 +80,7 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 		}
 		v.pipe = pipe
 	} else {
-		if _, named := pretok.Table()[b.pre]; !named {
+		if _, named := pretok.PreOps(b.pre); !named {
 			return fmt.Errorf("tok: pre-tokenizer %q is not implemented: no table row states it, and converting again cannot add one.\n"+
 				"  Assert the model's own tokenizer.json:  -tokenizer <path>", b.pre)
 		}
