@@ -116,8 +116,11 @@ func (g *devTier) holdsSet(k geoKey) bool {
 	return false
 }
 
-// visGrain is the finest step a tower's rows move in.
-const visGrain = 64
+// visGrain is the finest step a tower's rows move in: a multiple of
+// batchGrain, which every batched kernel the set runs divides. The second
+// factor of two is this code's choice, halving the widths a small picture can
+// take, each its own set of batched twins.
+const visGrain = 2 * batchGrain
 
 // visRowsFor is the rows a tower's set is built for to take a call of n rows:
 // n rounded up to an eighth of the power of two at or above it, at least
