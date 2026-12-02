@@ -2692,6 +2692,14 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		g.fail("the input rows' tables have no room beside the head and the blocks placed: " + g.LastErr)
 		return false
 	}
+	// So are the rows they gather into, taken here before history fills
+	// the budget rather than at the first call.
+	if bs.embedServes() == nil && (!g.embedBufs(bs) || !g.castBufs(bs)) {
+		g.giveBackHead(bs)
+		g.Declined++
+		g.fail("the input rows have no room beside the head and the blocks placed: " + g.LastErr)
+		return false
+	}
 	// The greedy token on the device (nn.Head.ArgmaxOnly): the word the
 	// composed sample writes. Without it the head still runs and every
 	// caller gets its logits, so a failure is not one.

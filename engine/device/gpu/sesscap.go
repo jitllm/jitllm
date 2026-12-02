@@ -24,6 +24,11 @@ func moveHead(dst, src *blockScratch) {
 	dst.embedGraph = src.embedGraph
 	dst.embSW, dst.embSV = src.embSW, src.embSV
 	dst.embW, dst.posW, dst.embErr = src.embW, src.posW, src.embErr
+	// The input rows' buffers are a batch wide whatever the capacity: they
+	// move with the head, so a rebuild near the budget does not take them
+	// again from a card the history filled.
+	dst.embTok, dst.embPos, dst.embCast, dst.embPLE, dst.castViews = src.embTok, src.embPos, src.embCast, src.embPLE, src.castViews
+	src.embTok, src.embPos, src.embCast, src.embPLE, src.castViews = nil, nil, nil, nil, nil
 	src.head, src.mvHead, src.heads, src.sampleGraph = nil, mv{}, nil, nil
 	src.hVecs, src.hVecBytes, src.logits, src.hRaw, src.hOut = nil, 0, nil, nil, nil
 }

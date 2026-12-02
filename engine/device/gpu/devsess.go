@@ -857,6 +857,11 @@ func (g *devTier) shareHead(dst, src *blockScratch) bool {
 	}
 	dst.hRaw = make([]byte, n*4)
 	dst.hOut = unsafe.Slice((*float32)(unsafe.Pointer(&dst.hRaw[0])), n)
+	// The input rows the lane's calls gather into are its own too: a lane
+	// the budget has no room for them in is not built, as for its forms.
+	if dst.embedServes() == nil && (!g.embedBufs(dst) || !g.castBufs(dst)) {
+		return false
+	}
 	return true
 }
 
