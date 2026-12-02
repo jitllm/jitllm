@@ -213,6 +213,12 @@ func TestFairQueueOrder(t *testing.T) {
 	if err := check(fairLoop(0, 4)); err == nil {
 		t.Fatal("VIOLATION arrival order passed the queue-order gate")
 	}
+	cold := fairLoop(50, 4)
+	cold.waiting = []*row{oldNormal, high}
+	cold.order()
+	if cold.waiting[0] != high {
+		t.Fatal("before a step is measured, a high-priority request waits behind an older normal one")
+	}
 }
 
 func names(rs, of []*row) string {

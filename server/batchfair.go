@@ -98,8 +98,14 @@ func ewma(avg, x float64) float64 {
 
 // boost is the head start a priority level is worth: one time slice at the
 // measured step, so a high-priority request goes ahead of the requests that
-// began to wait within the last slice.
+// began to wait within the last slice and behind any older. The slice is
+// what a waiting row is promised, so the head start is as short as that
+// promise; until a step is measured nothing has waited a slice, and priority
+// goes first.
 func (lp *stepLoop) boost() time.Duration {
+	if lp.stepNs <= 0 {
+		return math.MaxInt64
+	}
 	return time.Duration(float64(lp.quantum()) * lp.stepNs)
 }
 
