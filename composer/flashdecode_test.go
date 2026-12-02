@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
-	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // TestFlashFormsNoDecodeStep holds the flash form off a decode step on a
