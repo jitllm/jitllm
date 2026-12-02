@@ -333,7 +333,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 		Paged:    sl.paged,
 		Tables:   sl.tableRoles(),
 		Apart:    sl.apart,
-		Step:     composer.Step{Rows: rows, Page: max(sl.page, composedPageMin), Keys: max(sl.keys, 1), ActWindow: int(g.actWin.Load()), Seqs: sl.seqs, Marks: sl.marks, Context: sl.context},
+		Step:     composer.Step{Rows: rows, Page: max(sl.page, minKVPage), Keys: max(sl.keys, 1), ActWindow: int(g.actWin.Load()), Seqs: sl.seqs, Marks: sl.marks, Context: sl.context},
 		Rotaries: sl.rotaries,
 		Device:   dev,
 		History:  sl.history,
