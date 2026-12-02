@@ -110,9 +110,11 @@ type waveCounts struct {
 	parks, short int64
 }
 
-// sixtyFour loads Llama 3.2 1B wholly onto gpu:0 with the budget 1 GiB past
-// what placement spent, and sends waves of 64 concurrent greedy completions,
-// half of 128 words and half of 512; admitAll is the violation.
+// sixtyFour loads Llama 3.2 1B wholly onto gpu:0 with the budget past what
+// placement spent holding half the wave's histories, whatever a position
+// costs in the card's history format, and sends waves of 64 concurrent
+// greedy completions, half of 128 words and half of 512; admitAll is the
+// violation.
 //
 // Each request's prompt opens with its own number and wave: prompts that
 // agree on a prefix hold its pages once on the card (Instance.ShareKV), and
@@ -139,11 +141,34 @@ func sixtyFour(t *testing.T, waves int, admitAll bool, level ...int) []waveCount
 	lm.loop.admitAll = admitAll
 	requireWholeOnDevice(t, e, lm)
 	c := serveEngine(t, e)
-	if _, err := lm.gpu.SetBudget(lm.gpu.Stats().BudgetUsed + 1<<30); err != nil {
-		t.Fatal(err)
-	}
 	words := strings.Fields(strings.Repeat("the clerk counted barrels of salt on the upper floor while rain fell ", 50))
 	const n = 64
+	prompt := func(wave, i int) string {
+		w := 128
+		if i%2 == 1 {
+			w = 512
+		}
+		return fmt.Sprintf("%d.%d ", wave, i) + strings.Join(words[:w], " ")
+	}
+	// The card holds half the wave's histories at their full length, priced
+	// at what a position of history costs on it: room the budget's step
+	// makes, over the positions KVRoom then counts.
+	need := 0
+	for i := range n {
+		need += len(lm.m.Vocab.Encode(prompt(waves-1, i), true)) + 128
+	}
+	used := lm.gpu.Stats().BudgetUsed
+	const probe = 1 << 30
+	if _, err := lm.gpu.SetBudget(used + probe); err != nil {
+		t.Fatal(err)
+	}
+	room, _ := lm.gpu.KVRoom()
+	if room <= 0 {
+		t.Fatalf("a budget %d bytes past placement leaves no room for history", probe)
+	}
+	if _, err := lm.gpu.SetBudget(used + uint64(need/2)*probe/uint64(room)); err != nil {
+		t.Fatal(err)
+	}
 	st := &lm.loop.stats
 	var out []waveCounts
 	for wave := range waves {
@@ -156,11 +181,7 @@ func sixtyFour(t *testing.T, waves int, admitAll bool, level ...int) []waveCount
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				w := 128
-				if i%2 == 1 {
-					w = 512
-				}
-				errs[i] = complete64(c.url, fmt.Sprintf("%d.%d ", wave, i)+strings.Join(words[:w], " "))
+				errs[i] = complete64(c.url, prompt(wave, i))
 			}()
 		}
 		wg.Wait()
