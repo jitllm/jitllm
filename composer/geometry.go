@@ -5,7 +5,8 @@ import "math"
 // Workgroups is how a range's partitions are laid over workgroups: warps
 // between MinWarps and MaxWarps, enough to cover a head's width a lane a
 // dimension; the query heads sharing a key head grouped while Shared bytes
-// of workgroup memory hold their planes and GroupDims bounds their width;
+// of workgroup memory hold their planes and a lane's registers their query
+// values (laneValues);
 // a partition at most Chunk positions; about SlotThreads threads a slot of
 // the device; a step of keys split near the square root of keys/PerSplit;
 // a partition's partial its weighted sums padded to Pad, then Copies
@@ -14,7 +15,7 @@ import "math"
 // the workgroup's memory leaves.
 type Workgroups struct {
 	MinWarps, MaxWarps int
-	Shared, GroupDims  int
+	Shared             int
 	Chunk, SlotThreads int
 	PerSplit           int
 	Pad, Copies        int
@@ -92,7 +93,7 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 	g.group = gqa
 	// Each head of the group holds its warps' partial values in a plane of
 	// workgroup memory, and Bind's per-trip sums a second one beside it.
-	for g.group > 1 && (gqa%g.group != 0 || g.group*(2*g.warps*h.Dim+2*lanes*g.warps) > words || g.group*g.ds > w.GroupDims ||
+	for g.group > 1 && (gqa%g.group != 0 || g.group*(2*g.warps*h.Dim+2*lanes*g.warps) > words || g.group*g.ds > laneValues(d, g.warps*lanes) ||
 		g.group*g.warps*h.Dim > plane(g.group)) {
 		g.group--
 	}
@@ -100,6 +101,23 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 	c := min(w.Chunk, (words-2*g.group*g.warps*lanes)/(g.group*g.wd), plane(g.group)/(g.group*g.wd)) / T * T
 	g.chunk = max(c, T, (g.warps*h.Dim/g.wd+T-1)/T*T)
 	return g
+}
+
+// unstatedLaneValues is the query values a lane holds on a device that
+// states no register file, or whose compiler's range registers were never
+// read (RangeRegs), to read a bound from: four heads of 32, the
+// group the range's gates run on every backend.
+const unstatedLaneValues = 128
+
+// laneValues is the query values a lane of a workgroup threads wide holds
+// for its group's heads: what a thread's registers leave beside the rest of
+// its range, where the device states its register file and its compiler's
+// range registers.
+func laneValues(d Device, threads int) int {
+	if d.Regs == 0 || d.Units == 0 || d.RangeRegs == 0 {
+		return unstatedLaneValues
+	}
+	return threadRegs(d, threads) - d.RangeRegs
 }
 
 // splits is how many partitions a step of keys keys takes: about the square
