@@ -185,7 +185,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 			}
 			for _, s := range splits {
 				if s.tiles(v.kind) {
-					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, d)
+					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, max(o.out, 1), d)
 					break
 				}
 			}

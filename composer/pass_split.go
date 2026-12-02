@@ -569,7 +569,7 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	K, U := n.Loops[c].Trip, n.Space[0]
 	E := n.Elements() / U
-	S = s.tileSegments(E, K, T*O, d)
+	S = s.tileSegments(E, K, T*O, O, d)
 	if S == 1 {
 		return 0, 0, false // rows wide enough to fill the device whole
 	}
@@ -600,13 +600,16 @@ func rowSegmentsAt(n *Kernel, S, G int) int {
 }
 
 // tileSegments is the segments groupSplitRows cuts a sum of K trips in,
-// where one unit of the rows is E elements and a thread sums cells sums:
-// doubling while they stay under Max, the unit's threads under twice the
-// slots, the trips divide into Block-wide blocks a segment, and every
-// thread's partials fit the workgroup memory a split holds.
-func (s Split) tileSegments(E, K, cells int, d Device) int {
+// where one unit of the rows is E elements and a thread sums cells sums of
+// outs outputs: doubling while they stay under Max, the unit's threads
+// under twice the slots for each output a thread holds (so a thread of
+// outs outputs sums a segment outs times shorter, its work and live
+// values a trip what one output's are), the trips divide into Block-wide
+// blocks a segment, and every thread's partials fit the workgroup memory a
+// split holds.
+func (s Split) tileSegments(E, K, cells, outs int, d Device) int {
 	S := 1
-	for S < s.Max && E*S < 2*s.slots(d) && K%(s.Block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
+	for S < s.Max && E*S < 2*outs*s.slots(d) && K%(s.Block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
 		S *= 2
 	}
 	return S

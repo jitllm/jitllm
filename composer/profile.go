@@ -44,14 +44,18 @@ func gpuProfile() Profile {
 		Fuse{Pairs: []Pair{{From: PrimMap, To: PrimMap}, {From: PrimMap, To: PrimMap, AtStores: true}, {From: PrimContract, To: PrimMap, Additive: true}}},
 		// Vector is fitted to a V100's timings of the vector form at each
 		// tile of rows by outputs against the matrix unit's tiles, over the
-		// projections and heads of eight models' shapes.
+		// projections and heads of eight models' shapes. Its Warps is
+		// bounded by two of them: a 2560x2048 projection's two-output tile
+		// at 5-8 rows (20480 threads) is slower than one output a thread,
+		// so 8 is too few; at 10 a 3584-wide fused qkv takes the capacity
+		// form at 9-24 rows, twice as slow.
 		Matrix{Rows: 128, Cols: 64, Depth: 32, Warps: [2]int{2, 2}, Resident: 2, Tiles: []MatrixTile{
 			{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{4, 2}, Resident: 1},
 			{Rows: 64, Cols: 64, Depth: 32, Warps: [2]int{2, 2}, Resident: 4},
 			{Rows: 128, Cols: 32, Depth: 32, Warps: [2]int{4, 1}, Resident: 2},
 			{Rows: 128, Cols: 128, Depth: 32, Warps: [2]int{2, 2}, Resident: 2},
 			{Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4},
-		}, Latency: 12000, Decode: 16, Launch: 3 << 20, Plane: 384, Vector: VectorCost{Read: 170, Load: 22, Op: 9, Warps: 8},
+		}, Latency: 12000, Decode: 16, Launch: 3 << 20, Plane: 384, Vector: VectorCost{Read: 170, Load: 22, Op: 9, Warps: 9},
 			// Fitted on an Apple M4 (128 registers a thread), the one such
 			// device measured: the tiles above spill there.
 			Lean:       []MatrixTile{{Rows: 64, Cols: 64, Depth: 32, Warps: [2]int{2, 2}, Resident: 4}, {Rows: 16, Cols: 128, Depth: 32, Warps: [2]int{1, 4}, Resident: 4}},
