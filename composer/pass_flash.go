@@ -59,10 +59,13 @@ import (
 // and Plane a word its partials move on one unit (written, read, and the
 // output written), in the same products. A windowed history
 // is not split.
+//
+// Slices, past 0, is the warps a warp's rows are sliced over in place of
+// flashSlices's pick; a form whose head it does not divide is not formed.
 type Flash struct {
 	Rows, Keys, Shared int
 	Half, Remainders   bool
-	Split              int
+	Split, Slices      int
 	Launch, Plane      int
 }
 
@@ -473,8 +476,12 @@ func flashSplit(k *Kernel, d Device) int {
 // holds by their threads, their workgroup memory and their registers, on
 // every unit; 0 where a unit holds none. A flash thread takes the most
 // registers the device lets one address (ThreadRegs): its grid sets no
-// bound. A device stating its registers states that limit too.
+// bound. A device stating its registers but not that limit holds an unknown
+// number, and none is priced.
 func flashSlots(k *Kernel, d Device) int {
+	if d.Regs > 0 && d.ThreadRegs <= 0 {
+		return 0
+	}
 	per := d.Slots / d.Units / k.Group
 	if sb := sharedBytes(k); d.Shared > 0 && sb > 0 {
 		per = min(per, d.Shared/sb)
@@ -500,6 +507,12 @@ func (p Flash) geom(R, H, Hk, Dk, Dv int, vik bool, d Device) (flashGeom, int) {
 		limit = min(limit, d.Shared)
 	}
 	S := flashSlices(Dk/tk, Dv/tn)
+	if p.Slices > 0 {
+		if (Dk/tk)%p.Slices != 0 || (Dv/tn)%p.Slices != 0 {
+			return flashGeom{}, 0
+		}
+		S = p.Slices
+	}
 	G := flashGroup(H, Hk)
 	held := d.ScaleRows || d.ScaleAdd
 	g := p.layout(R*G, Dk, Dv, limit, tm, tn, tk, S, vik, held)

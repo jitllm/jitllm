@@ -79,11 +79,14 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 
 // TestFlashSlotsFollowTheDevice holds a unit's flash workgroups to the most
 // registers a thread of its device addresses: a V100 at CUDA's 255 and at a
-// .maxnreg of 128, and an AMD unit of 64-lane waves at its maxVgprAllocation.
+// .maxnreg of 128, and an AMD unit of 64-lane waves at its maxVgprAllocation;
+// a device stating its registers but no limit holds none it can price.
 func TestFlashSlotsFollowTheDevice(t *testing.T) {
 	v100 := Device{Kind: DeviceGPU, Units: 80, Slots: 80 * 2048, Regs: 32, ThreadRegs: 255, Shared: 96 << 10}
 	capped := v100
 	capped.ThreadRegs = 128
+	unbounded := v100
+	unbounded.ThreadRegs = 0
 	amd := Device{Kind: DeviceGPU, Units: 60, Lanes: 64, Slots: 60 * 4 * 10 * 64, Regs: 512 / 10, ThreadRegs: 256, Shared: 64 << 10}
 	k := &Kernel{Work: true, Group: 128, Bufs: []Buf{{Kind: BufShared, Elem: ir.U32, Size: 1024}}, Nodes: []Node{{Op: OpLoad, Buf: 0}}}
 	for _, c := range []struct {
@@ -92,6 +95,7 @@ func TestFlashSlotsFollowTheDevice(t *testing.T) {
 		want int
 	}{
 		{"v100", v100, 2 * 80}, {"v100 at 128", capped, 4 * 80}, {"amd", amd, 3 * 60},
+		{"regs without a limit", unbounded, 0},
 	} {
 		if got := flashSlots(k, c.d); got != c.want {
 			t.Errorf("%s: %d workgroups resident, want %d", c.name, got, c.want)
