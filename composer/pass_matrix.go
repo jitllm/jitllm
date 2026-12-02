@@ -68,12 +68,11 @@ type Matrix struct {
 
 // VectorCost is the model's price of a projection's vector form, in its
 // units (Matrix.vectorCost): Read sixteen stored bits of weight read on a
-// unit, Load a thread's load and Op its other op issued on one, Exposed
-// the sixteenths of the lesser of a pass's read and issue the greater does
-// not hide, Warps the warps a unit issues at its rate from, and Row a
-// row's products a sixteen stored bits, where the counts are not priced.
+// unit, Load a thread's load and Op its other op issued on one, Warps the
+// warps a unit issues at its rate from, and Row a row's products a sixteen
+// stored bits, where the counts are not priced.
 type VectorCost struct {
-	Read, Load, Op, Exposed, Warps, Row int
+	Read, Load, Op, Warps, Row int
 }
 
 // MatrixTile is one form of Matrix: a workgroup's rows, outputs and warps,

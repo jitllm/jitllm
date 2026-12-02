@@ -53,9 +53,11 @@ func describe(b composer.VectorBand, ok bool) string {
 // TestVectorMicrotilesFollowTheModel forms Llama-3.1-8B's projections --
 // 4096x4096, 14336x4096 and 4096x14336 over Q4S and a 128256x4096 head over
 // Q6S -- at a 512-row capacity on a V100's statement and logs the form the
-// device's model picks at calls of 1, 2, 3, 4, 8 and 16 rows. At 8 rows of
-// the 4096x4096 projection the pick is the vector form with two or more
-// outputs a thread, and its emitted code loads each activation word
+// device's model picks at calls of 1, 2, 3, 4, 8 and 16 rows. At 2 rows of
+// the 4096x4096 projection the pick is the vector form with one output a
+// thread, which a V100 times fastest there; at 8 rows it is the vector form
+// with two or more outputs a thread, and its emitted code loads each
+// activation word
 // as many times fewer per output as it holds outputs, counted over a launch
 // at the capacity against the one-output tile of the same rows.
 func TestVectorMicrotilesFollowTheModel(t *testing.T) {
@@ -77,6 +79,9 @@ func TestVectorMicrotilesFollowTheModel(t *testing.T) {
 		t.Log(line)
 		if i > 0 {
 			continue
+		}
+		if b, ok := pickAt(bands, 2); !ok || b.Rows == 0 || b.Outs != 1 {
+			t.Fatalf("%s at 2 rows: the model picks %s, want the vector form at one output a thread", line, describe(b, ok))
 		}
 		for _, rows := range []int{8} {
 			b, ok := pickAt(bands, rows)
@@ -285,5 +290,25 @@ func TestVectorBandsBesideAnUntiledProjection(t *testing.T) {
 	t.Logf("bands %+v", bands)
 	if bd, ok := pickAt(bands, 4); !ok || bd.Rows == 0 {
 		t.Fatalf("at 4 rows the model picks %s, want the vector form", describe(bd, ok))
+	}
+}
+
+// TestVectorCountsRefuseARepeatedRole forms a request of two projections
+// reading one role over sums of different trips on a V100's statement: the
+// model holds no vector counts for the role, where one projection alone has
+// them, so neither is priced with the other's counts.
+func TestVectorCountsRefuseARepeatedRole(t *testing.T) {
+	const N = 4096
+	one := projection(N, 4096, jlm.TypeQ4S, v100())
+	if !composer.VectorCounted(composer.Default(), one, jlm.RoleAttnQ) {
+		t.Fatal("one projection: the model holds no vector counts for its role")
+	}
+	b := graph.New()
+	b.Out(b.MatVec(b.In("x", 4096), jlm.RoleAttnQ, N))
+	b.Out(b.MatVec(b.In("y", 1024), jlm.RoleAttnQ, N))
+	two := one
+	two.Graph = b.G
+	if composer.VectorCounted(composer.Default(), two, jlm.RoleAttnQ) {
+		t.Fatal("two projections of one role over 4096 and 1024: the model holds one's vector counts for both")
 	}
 }

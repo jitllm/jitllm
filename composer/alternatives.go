@@ -236,16 +236,15 @@ func (x vectorTile) elements() int {
 // each pass paying the greater of its read (Vector.Read a sixteen stored
 // bits) and its issue -- every thread's trips, the greater of their loads
 // (Vector.Load each) and their other ops (Vector.Op each), which separate
-// pipes issue -- and Vector.Exposed sixteenths of the lesser, spread over
-// the device's units; a call launching fewer than Vector.Warps warps a unit
-// pays as many times more as it falls short.
+// pipes issue -- spread over the device's units; a call launching fewer
+// than Vector.Warps warps a unit pays as many times more as it falls short.
 func (p Matrix) vectorCost(x vectorTile, v vectorOps, d Device) int {
 	threads := x.elements()
 	loads, ops := v.at(x.t, x.u)
 	issue := threads * v.trips / d.Units * max(p.Vector.Load*loads, p.Vector.Op*ops)
 	read := x.n * x.k / d.Units * x.bits / 256 * max(p.Vector.Read, p.Vector.Row*x.t)
 	passes := (x.rows + x.t - 1) / x.t
-	c := passes * (max(read, issue) + min(read, issue)*p.Vector.Exposed/16)
+	c := passes * max(read, issue)
 	launched, want := passes*threads*x.segments, p.Vector.Warps*d.Units*x.lanes
 	if launched < want {
 		c = c * want / launched
@@ -340,7 +339,8 @@ func countVector(k *Kernel) (vectorOps, bool) {
 // vectorCounts is the vectorOps of each projection req forms in its vector
 // form, by its weight's role: req formed through the device's passes before
 // RowTiles, with no matrix unit, its addresses simplified as the device's
-// Affine does.
+// Affine does. A role two projections of different counts read has none,
+// and bands prices it as a projection RowTiles does not tile.
 func (r *Registry) vectorCounts(req Request) map[jlm.Role]vectorOps {
 	req.Device.Matrix, req.Device.Tile, req.Device.RowTile, req.Device.OutTile = [3]int{}, MatrixTile{}, 0, 0
 	prof := r.Profiles[req.Device.Kind].on(req.Device)
@@ -361,12 +361,19 @@ func (r *Registry) vectorCounts(req Request) map[jlm.Role]vectorOps {
 		return nil
 	}
 	out := map[jlm.Role]vectorOps{}
+	twice := map[jlm.Role]bool{}
 	for _, k := range ks {
-		if v, ok := countVector(k); ok {
-			if w, ok := weightOf(k); ok {
-				out[w] = v
-			}
+		v, ok := countVector(k)
+		w, read := weightOf(k)
+		if !ok || !read || twice[w] {
+			continue
 		}
+		if u, seen := out[w]; seen && u != v {
+			delete(out, w)
+			twice[w] = true
+			continue
+		}
+		out[w] = v
 	}
 	return out
 }

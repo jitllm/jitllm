@@ -1,6 +1,9 @@
 package composer
 
-import "github.com/jitllm/jitllm/graph"
+import (
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
+)
 
 // What the external tests reach of the package's internals.
 
@@ -128,4 +131,11 @@ func FlashFits(rows, heads, kvh, dk, dv int, latent bool, d Device) bool {
 		}
 	}
 	return false
+}
+
+// VectorCounted reports whether the model holds vector counts for role in
+// req (vectorCounts).
+func VectorCounted(r *Registry, req Request, role jlm.Role) bool {
+	_, ok := r.vectorCounts(req)[role]
+	return ok
 }
