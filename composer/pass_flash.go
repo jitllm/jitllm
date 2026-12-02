@@ -563,8 +563,8 @@ func (p Flash) layout(R, Dk, Dv, limit, tm, tn, tk, S int, vik, held bool) flash
 // before the head is sliced (flashSlices). It is validated, not derived:
 // on sm_70's thread of 255 registers BenchmarkComposedFlashArms' slices
 // arms find an unsliced share of 96 the fastest and unspilled and one of
-// 120 spilling, and no head that can be sliced has a share between them,
-// so any bound there picks alike. Fitted at 128- and 256-wide heads,
+// 120 spilling, and no head whose keys and values are one width and can be
+// sliced has a share between them, so any bound there picks alike. Fitted at 128- and 256-wide heads,
 // checked at 64, 96, 160, 192 and the 576-wide latent.
 const flashRegs = 104
 

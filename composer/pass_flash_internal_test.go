@@ -40,9 +40,9 @@ func TestFlashSplitFillsTheWaves(t *testing.T) {
 
 // TestFlashCrossingFollowsTheMerge holds the profile's model to the V100's
 // forms at a 512-row chunk, split 3: 128-wide heads (256 workgroups of 64
-// rows, 32 positions a block, two a unit) price the split less past 1696
-// positions and 256-wide (128 of 64 rows, 16 a block, one a unit) past 1664,
-// where BenchmarkComposedFlashArms' split form overtakes the unsplit. A merge
+// rows, 32 positions a block, two a unit) price the split less past 928
+// positions and 256-wide (128 of 64 rows, 16 a block, one a unit) past 896,
+// where the bench measured both losing at 512 and winning at 1536. A merge
 // twice as dear moves the crossing out, and a split whose waves grow no
 // slower than the whole's never prices less.
 func TestFlashCrossingFollowsTheMerge(t *testing.T) {
@@ -58,14 +58,14 @@ func TestFlashCrossingFollowsTheMerge(t *testing.T) {
 		Nodes: []Node{{Op: OpLoad, Buf: 0}}}
 	g := flashGeom{TR: 64, KB: 32}
 	out := 512 * 32 * 128
-	if got := p.crossing(whole, g, 3, out, 256, v100); got != 1696 {
-		t.Errorf("128-wide: the split prices less past %d positions, want 1696", got)
+	if got := p.crossing(whole, g, 3, out, 256, v100); got != 928 {
+		t.Errorf("128-wide: the split prices less past %d positions, want 928", got)
 	}
 	wide := &Kernel{Work: true, Group: 256, Space: []int{8, 16},
 		Bufs:  []Buf{{Kind: BufShared, Elem: ir.U32, Size: 61440 / 4}},
 		Nodes: []Node{{Op: OpLoad, Buf: 0}}}
-	if got := p.crossing(wide, flashGeom{TR: 64, KB: 16}, 3, 512*16*256, 512, v100); got != 1664 {
-		t.Errorf("256-wide: the split prices less past %d positions, want 1664", got)
+	if got := p.crossing(wide, flashGeom{TR: 64, KB: 16}, 3, 512*16*256, 512, v100); got != 896 {
+		t.Errorf("256-wide: the split prices less past %d positions, want 896", got)
 	}
 	dear := p
 	dear.Launch, dear.Plane = 2*p.Launch, 2*p.Plane
