@@ -1,5 +1,7 @@
 package gpu
 
+import "github.com/jitllm/jitllm/nn"
+
 // KVRoom is how many more positions of attention history the devices can take
 // without evicting a page to host memory: in every layer a device's pool holds, the pages
 // it has free (the prefix cache's unheld pages among them, which a sequence
@@ -118,10 +120,13 @@ func (g *GPU) expectKV(sid uint64, positions int) {
 	}
 }
 
-// expectKV is ExpectKV on one device: every layer's pool grown, or none
-// where the room does not hold them all -- a prompt that does not fit grows
-// its layers together, chunk by chunk, and is refused where it always was,
-// not where some layers took the room ahead of the others.
+// expectKV is ExpectKV on one device: every layer's pool grown together.
+// Where the room does not hold them all, every layer grows to the most
+// positions it does hold, so the prompt's last chunks make their room the way
+// a history past the card's does (allocPages), not where some layers took the
+// room ahead of the others. It holds back no scratch past the pages (growAhead):
+// the prompt's chunks take them all the same, and growing them there instead
+// copies every layer at each step.
 func (g *devTier) expectKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -130,60 +135,101 @@ func (g *devTier) expectKV(positions int) {
 		return
 	}
 	pages := (positions + kp.p - 1) / kp.p
-	var grown, peak uint64
-	for _, l := range kp.layers {
-		if len(l.free) >= pages {
-			continue
-		}
-		want := max(l.n+pages-len(l.free), 2*l.n)
-		if want > kp.maxPages(l) {
-			return
-		}
-		grown += kp.pageBytes(l) * uint64(want-l.n)
-		peak = max(peak, kp.pageBytes(l)*uint64(want))
-	}
-	if grown == 0 || !g.room(grown+peak+g.scratch) || !g.keepsSlot(grown) {
+	if g.aheadFits(kp, pages, 0) {
+		g.growAhead(positions, 0)
 		return
 	}
-	g.growAhead(positions)
+	lo, hi := 0, pages
+	for lo+1 < hi {
+		if mid := (lo + hi) / 2; g.aheadFits(kp, mid, 0) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 {
+		g.growAhead(lo*kp.p, 0)
+	}
+}
+
+// aheadFits reports whether every layer of kp can grow to pages free pages
+// (growAhead) in the room there is: the pages grown with the driver's
+// rounding. A layer whose old pair cannot stay live beside its new one grows
+// through the host (compactViaHost), once, which costs less than the growths
+// chunk by chunk it saves. Callers hold g.mu.
+func (g *devTier) aheadFits(kp *kvPool, pages int, hold uint64) bool {
+	var grown uint64
+	for _, l := range kp.layers {
+		need := g.aheadPages(kp, l, pages)
+		if len(l.free) >= need {
+			continue
+		}
+		want := max(l.n+need-len(l.free), 2*l.n)
+		if want > kp.maxPages(l) {
+			return false
+		}
+		grown += kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
+	}
+	return grown == 0 || g.room(grown+hold) && g.keepsSlot(grown)
+}
+
+// aheadPages is the pages layer l holds for a sequence pages pages long: a
+// windowed layer releases what lies behind its window (windowPages).
+func (g *devTier) aheadPages(kp *kvPool, l *kvLayerPool, pages int) int {
+	if l.win <= 0 || g.KVKeepWindow {
+		return pages
+	}
+	return min(pages, windowHeld(l, kp.p, nn.MaxDevicePrefillChunk))
+}
+
+// windowHeld is the most pages windowed layer l holds while a sequence is
+// written chunk rows at a time (pagedAppend): a chunk's pages are taken
+// before windowPages releases those behind the previous chunk's window and
+// its KVWindowSlack, so the span is the window less its own row, the slack
+// and two chunks, and a span of n positions starting anywhere in a page
+// touches (n-1+p-1)/p+1 pages.
+func windowHeld(l *kvLayerPool, p, chunk int) int {
+	n := l.win - 1 + nn.KVWindowSlack + 2*chunk
+	return (n-1+p-1)/p + 1
 }
 
 // prewarmKV is PrewarmKV on one device.
 func (g *devTier) prewarmKV(positions int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.growAhead(positions) {
+	if g.growAhead(positions, g.scratch) {
 		g.kvAhead = max(g.kvAhead, positions)
 	}
 }
 
 // growAhead grows each layer's pool to positions positions' worth of free
-// pages where the budget has the room (PrewarmKV's), reporting whether the
-// device holds a paged pool to grow. Callers hold g.mu.
-func (g *devTier) growAhead(positions int) bool {
+// pages where the budget has the room and hold bytes past them, reporting
+// whether the device holds a paged pool to grow. Callers hold g.mu.
+func (g *devTier) growAhead(positions int, hold uint64) bool {
 	kp := g.kvp
 	if !g.paged || kp == nil || positions <= 0 || kp.p <= 0 {
 		return false
 	}
 	pages := (positions + kp.p - 1) / kp.p
 	for _, l := range kp.layers {
-		if len(l.free) >= pages {
+		need := g.aheadPages(kp, l, pages)
+		if len(l.free) >= need {
 			continue
 		}
 		// At least a doubling, so growKVLayer grows to exactly this and asks
 		// for no more room than room() was asked for.
-		want := max(l.n+pages-len(l.free), 2*l.n)
-		// The room left must also hold another scratch as large as every
-		// one built so far: a step's batched scratch is built when the rows
-		// arrive, and pages grown ahead and then filled by histories would
-		// refuse it every step (an olmoe step on a 4 GB card did). Where that
-		// is not left, the pools stay at their first frame.
-		if want > kp.maxPages(l) || !g.room(kp.pageBytes(l)*uint64(want)+g.scratch) ||
-			!g.keepsSlot(kp.pageBytes(l)*uint64(want-l.n)) {
+		want := max(l.n+need-len(l.free), 2*l.n)
+		// PrewarmKV's room left must also hold another scratch as large as
+		// every one built so far (hold): a step's batched scratch is built
+		// when the rows arrive, and pages grown ahead and then filled by
+		// histories would refuse it every step (an olmoe step on a 4 GB card
+		// did). Where that is not left, the pools stay at their first frame.
+		grown := kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
+		if want > kp.maxPages(l) || !g.room(grown+hold) || !g.keepsSlot(grown) {
 			continue
 		}
 		before := l.n
-		if err := g.growKVLayer(kp, l, want); err != nil {
+		if err := g.growKVLayerIn(kp, l, want, true); err != nil {
 			continue
 		}
 		g.KVPrewarmPages += l.n - before
