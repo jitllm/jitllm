@@ -104,15 +104,24 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 }
 
 // rangeLaneRegs is the registers a range lane holds beside its query
-// values: the stage's register report on sm_70 at 37 rows reads 211 at four
-// heads of 32 values, 241 at five and 209 at four over 64-wide heads, and
-// six heads of 32 spill.
+// values, read from the stage's register report on sm_70 at 37 rows: 211 at
+// four heads of 32 values, 241 at five and 209 at four over 64-wide heads;
+// six heads of 32 spill. Heads 256 wide, at groups of three and six, read
+// 92 and 96: workgroup memory bounds their group first.
 const rangeLaneRegs = 83
+
+// unstatedLaneValues is the query values a lane holds on a device that
+// states no register file to read a bound from: four heads of 32, the
+// group the range's gates run on every backend.
+const unstatedLaneValues = 128
 
 // laneValues is the query values a lane of a workgroup threads wide holds
 // for its group's heads: what a thread's registers leave beside the rest of
-// its range.
+// its range, where the device states its register file.
 func laneValues(d Device, threads int) int {
+	if d.Regs == 0 || d.Units == 0 {
+		return unstatedLaneValues
+	}
 	return threadRegs(d, threads) - rangeLaneRegs
 }
 
