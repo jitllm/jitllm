@@ -428,7 +428,7 @@ func (g *devTier) materializeComposed(pe *embPend) bool {
 		if *b.buf != nil || b.words == 0 {
 			continue
 		}
-		if need := g.footprint(b.words * 4); !g.room(need) {
+		if need := g.footprint(b.words * 4); !g.kvCompact(need, nil) && !g.roomOrReclaim(need) {
 			g.fail(fmt.Sprintf("the composer's input rows need %d bytes, %d of %d used", need, g.used, g.limit))
 			g.Steps.Decline(pe.kind, partNoRoom)
 			return false
