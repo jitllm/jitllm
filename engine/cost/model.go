@@ -814,7 +814,7 @@ func (e *estimator) within(c int) float64 {
 		varies = varies || e.countByElem(d)
 	}
 	var n float64
-	if !varies || elems > 1<<16 {
+	if !varies || elems > walkElements {
 		e.elem = make([]int, len(k.Space))
 		n = product() * float64(elems) * group
 	} else {
@@ -985,11 +985,22 @@ func (e *estimator) loopTrips(c int) float64 {
 	return t
 }
 
+// walkDepth bounds eval's and ival's walks of a kernel's nodes. They do not
+// memoise, so a node reached by several paths is walked once a path, and a
+// walk past the bound takes the node as unknown: the conservative answer, the
+// estimator's whole range rather than a guess.
+const walkDepth = 96
+
+// walkElements bounds the elements whose loop trips the estimator counts one
+// by one (a coordinate slice and a trips map each, at placement); past it
+// every element counts as the first does.
+const walkElements = 1 << 16
+
 // eval is node i's value at the step for the current element and its
 // first thread, where the step decides it.
 func (e *estimator) eval(i, depth int) (float64, bool) {
 	k := e.k
-	if depth > 96 {
+	if depth > walkDepth {
 		return 0, false
 	}
 	nd := k.Nodes[i]
@@ -1143,7 +1154,7 @@ func (e *estimator) hull(ix, ax []int, b int) span {
 // of its start and its steps.
 func (e *estimator) ival(i, depth int) span {
 	k := e.k
-	if depth > 96 {
+	if depth > walkDepth {
 		return anywhere()
 	}
 	nd := k.Nodes[i]
@@ -1320,7 +1331,7 @@ func (e *estimator) folded(i int) bool {
 
 // maxTrips is the most trips loop c makes for any element.
 func (e *estimator) maxTrips(c int) float64 {
-	if !e.countByElem(c) || e.k.Elements() > 1<<16 {
+	if !e.countByElem(c) || e.k.Elements() > walkElements {
 		return e.loopTrips(c)
 	}
 	saved, savedTrips := e.elem, e.trips
