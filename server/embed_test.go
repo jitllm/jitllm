@@ -317,7 +317,7 @@ func TestEmbedMatchesTheEmbedder(t *testing.T) {
 				for _, x := range lm.emb.free {
 					most = max(most, len(x.rows)+1)
 					if l := x.ms.Lease(); l != nil {
-						want = max(want, x.e.StepSessions(l.Instance, ids))
+						want = max(want, min(x.e.StepSessions(l.Instance, ids), maxEmbedRows))
 					}
 				}
 				lm.embMu.Unlock()

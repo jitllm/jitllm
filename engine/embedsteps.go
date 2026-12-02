@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"time"
+
+	"github.com/jitllm/jitllm/nn"
 )
 
 // embedRows is set for the length of one routed step of EmbedSteps: the
@@ -30,9 +32,17 @@ func (e *embedRows) pool(s *Instance, runs []Run) error {
 }
 
 // stepEnd is where the step of EmbedSteps starting at seqs[a] ends, and its
-// rows: as many sequences as fit MaxStepRows rows, at most most of them.
-func stepEnd(seqs [][]int32, a, most int) (b, rows int) {
+// rows: as many sequences as fit MaxStepRows rows, at most most of them, and
+// where page is not 0, as many as the device's room holds whole pages of
+// history for -- each sequence its own session's pages.
+func stepEnd(seqs [][]int32, a, most, room, page int) (b, rows int) {
+	hist := 0
 	for b = a; b < len(seqs) && b-a < most && rows+len(seqs[b]) <= MaxStepRows; b++ {
+		if page > 0 {
+			if hist += (len(seqs[b]) + page - 1) / page * page; b > a && hist > room {
+				break
+			}
+		}
 		rows += len(seqs[b])
 	}
 	return b, rows
@@ -40,29 +50,45 @@ func stepEnd(seqs [][]int32, a, most int) (b, rows int) {
 
 // StepSequences is the most of seqs one step of EmbedSteps carries, and so
 // the sessions it can use: the sequences fit a step's MaxStepRows rows.
-func StepSequences(seqs [][]int32) int {
+func StepSequences(seqs [][]int32) int { return stepSequences(seqs, 0, 0) }
+
+// stepSequences is StepSequences within room positions of history in pages
+// of page positions; a page of 0 bounds nothing.
+func stepSequences(seqs [][]int32, room, page int) int {
 	most := min(len(seqs), 1)
 	for a := 0; a < len(seqs); {
-		b, _ := stepEnd(seqs, a, len(seqs))
+		b, _ := stepEnd(seqs, a, len(seqs), room, page)
 		most = max(most, b-a)
 		a = max(b, a+1)
 	}
 	return most
 }
 
-// StepSessions is the sessions EmbedSteps uses for seqs on in: StepSequences
-// where in steps them as rows, one where each sequence runs alone.
+// histRoom is the history the instance's devices take without evicting a
+// page, and the positions a page holds (nn.KVRoomer); a page of 0 bounds
+// nothing. A step's sessions each hold their own pages, so a step past it
+// would send history home or move blocks off the card. s.mu held.
+func (s *Instance) histRoom() (room, page int) {
+	if kr, ok := s.ldCand.(nn.KVRoomer); ok && s.devCount() > 0 {
+		return kr.KVRoom()
+	}
+	return 0, 0
+}
+
+// StepSessions is the sessions EmbedSteps uses for seqs on in: as many as a
+// step holds where in steps them as rows, one where each sequence runs
+// alone.
 func (e *Embedder) StepSessions(in *Instance, seqs [][]int32) int {
 	if e.skipDense {
 		return 1
 	}
 	in.mu.Lock()
-	rows := in.embedsAsRows()
-	in.mu.Unlock()
-	if !rows {
+	defer in.mu.Unlock()
+	if !in.embedsAsRows() {
 		return 1
 	}
-	return max(StepSequences(seqs), 1)
+	room, page := in.histRoom()
+	return max(stepSequences(seqs, room, page), 1)
 }
 
 // EmbedSteps embeds seqs[i] into out[i], normalised as EmbedNorm's norm
@@ -80,6 +106,9 @@ func (e *Embedder) StepSessions(in *Instance, seqs [][]int32) int {
 func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][]float32) error {
 	if len(sess) == 0 || len(out) != len(seqs) {
 		return fmt.Errorf("model: EmbedSteps: %d sessions, %d sequences and %d vectors", len(sess), len(seqs), len(out))
+	}
+	if err := sess[0].needsLogits(); err != nil {
+		return fmt.Errorf("model: EmbedSteps: the first session embeds alone: %w", err)
 	}
 	l := sess[0].lease
 	if l == nil {
@@ -113,10 +142,11 @@ func (e *Embedder) EmbedSteps(sess []*Session, seqs [][]int32, norm int, out [][
 		}
 	}
 	rowsOK := len(sess) > 1 && !e.skipDense && in.embedsAsRows()
+	room, page := in.histRoom()
 	for a := 0; a < len(seqs); {
 		b, rows := a, 0
 		if rowsOK {
-			b, rows = stepEnd(seqs, a, len(sess))
+			b, rows = stepEnd(seqs, a, len(sess), room, page)
 		}
 		if b-a >= 2 && in.embCost.stepWins(b-a, rows) {
 			t0 := time.Now()
