@@ -50,6 +50,7 @@ type attendInputs struct {
 	latent   bool
 	split    int
 	formRows int
+	regs     bool
 }
 
 // TestComposedGPUAttendRows forms an appended history and the attention
@@ -205,6 +206,9 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 		t.Fatal(err)
 	}
 	dev := gpuDevice(d)
+	if r, ok := d.(backend.RegisterDevice); ok && in.regs {
+		dev.Regs = r.ThreadRegisters()
+	}
 	if matrix {
 		dev.Matrix = [3]int{16, 16, 16}
 	}
@@ -808,9 +812,9 @@ func launchKeyed(d backend.Device, codes []composer.Code, vals map[graph.ValueID
 // TestGroupedRangeKeepsItsRegisters runs the attention at head geometries
 // whose groups the lane's registers bound (four, five and six heads of 32
 // values a lane, three of 64, eight of 32 that splits), formed for 64 rows
-// and for 512, on each CUDA card opened for the shape alone, and holds
-// every kernel it compiled to no register spill, reading the driver's
-// report.
+// and for 512, on each CUDA card opened for the shape alone and stating
+// its register file as a served device does, and holds every kernel it
+// compiled to no register spill, reading the driver's report.
 func TestGroupedRangeKeepsItsRegisters(t *testing.T) {
 	testlock.GPU(t)
 	shapes := []attendRowsCase{{32, 8, 128, 0, false, false}, {10, 2, 128, 0, false, false}, {40, 8, 128, 0, false, false},
@@ -822,7 +826,7 @@ func TestGroupedRangeKeepsItsRegisters(t *testing.T) {
 			for _, d := range openDevices() {
 				if r, ok := d.(backend.ResourceReporter); ok && d.API() == "ptx" {
 					t.Run(fmt.Sprintf("%dq%dkv%dd/%drows", c.heads, c.kvh, c.dim, form), func(t *testing.T) {
-						gpuAttendRows(t, d, c, attendInputs{formRows: form}, false)
+						gpuAttendRows(t, d, c, attendInputs{formRows: form, regs: true}, false)
 						for _, k := range r.KernelResources() {
 							t.Logf("%s: %d registers, %d bytes spilled, group %d", k.Name, k.Regs, k.SpillBytes, k.Group)
 							if k.SpillBytes > 0 {

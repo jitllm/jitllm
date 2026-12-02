@@ -104,10 +104,11 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 }
 
 // rangeLaneRegs is the registers a range lane holds beside its query
-// values, read from the stage's register report on sm_70 at 37 rows: 211 at
-// four heads of 32 values, 241 at five and 209 at four over 64-wide heads;
-// six heads of 32 spill. Heads 256 wide, at groups of three and six, read
-// 92 and 96: workgroup memory bounds their group first.
+// values, read from the stage's register report on sm_70: 211 at four
+// heads of 32 values and 241 at five, neither spilling, while six spill.
+// The report is not the values plus a constant (three heads of 32 read 177
+// to 243 by the key heads), so TestGroupedRangeKeepsItsRegisters holds
+// every group the bound admits to no spill.
 const rangeLaneRegs = 83
 
 // unstatedLaneValues is the query values a lane holds on a device that
