@@ -6,7 +6,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/ir"
+	"github.com/jitllm/jitllm/composer/ir"
 )
 
 // TestFlashFormsNoDecodeStep holds the flash form off a decode step on a
