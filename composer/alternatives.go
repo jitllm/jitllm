@@ -22,11 +22,11 @@ func (b Band) Runs(rows int) bool {
 }
 
 // Cut is a matrix form's k cut at launch by the call's rows: at most Most
-// segments over Units row tiles at a capacity of Live rows. Sums marks the
-// combine, which a call cut in one segment does not run.
+// segments over Units row tiles of Tile rows at a capacity of Live rows.
+// Sums marks the combine, which a call cut in one segment does not run.
 type Cut struct {
-	Most, Units, Live int
-	Sums              bool
+	Most, Units, Live, Tile int
+	Sums                    bool
 }
 
 // Of is the segments a call of rows rows is cut in: the most, as a power
@@ -35,7 +35,7 @@ func (c Cut) Of(rows int) int {
 	if c.Most < 2 || rows <= 0 || rows >= c.Live {
 		return 1
 	}
-	q := c.Units / ((rows*c.Units + c.Live - 1) / c.Live)
+	q := c.Units / liveUnits(rows, c.Units, c.Live, c.Tile)
 	s := 1
 	for s*2 <= c.Most && s*2 <= q {
 		s *= 2

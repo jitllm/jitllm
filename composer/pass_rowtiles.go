@@ -201,6 +201,7 @@ func tileRows(k *Kernel, t, u, lanes int, alias bool) *Kernel {
 	}
 	R := m.Space[0]
 	m.Space[0] = (R + t - 1) / t
+	m.RowsPer = t
 	base := m.bin(OpMul, ir.U32, m.add(Node{Op: OpCoord, A: 0, Type: ir.U32}), m.u32(t))
 	// The last live row is the kernel's own: the call's rows where its rows
 	// are the step's, else the call's share of R -- a quarter of them under a
@@ -210,7 +211,7 @@ func tileRows(k *Kernel, t, u, lanes int, alias bool) *Kernel {
 	case m.Capacity == R:
 		last = m.bin(OpSub, ir.U32, m.liveRows(m.Capacity), m.u32(1))
 	case m.Capacity > 0:
-		last = m.bin(OpSub, ir.U32, m.liveElements([]int{R}, m.Capacity), m.u32(1))
+		last = m.bin(OpSub, ir.U32, m.liveElements([]int{R}, m.Capacity, 0), m.u32(1))
 	case R%t != 0:
 		last = m.u32(R - 1)
 	}

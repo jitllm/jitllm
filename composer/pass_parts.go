@@ -96,7 +96,7 @@ func (p Parts) merge(parts []*Kernel) *Kernel {
 		// own launch would be (CallRows).
 		last := m.u32(n.Elements() - 1)
 		if n.Capacity > 0 {
-			last = m.bin(OpSub, ir.U32, m.liveElements(n.Space, n.Capacity), m.u32(1))
+			last = m.bin(OpSub, ir.U32, m.liveElements(n.Space, n.Capacity, n.RowsPer), m.u32(1))
 		}
 		el := m.bin(OpMin, ir.U32, flat, last)
 		coords := m.decode(el, n.Space)

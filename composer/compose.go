@@ -71,9 +71,10 @@ type Code struct {
 	// Live, where set, is the rows of a step the code holds at its form's
 	// capacity: LiveUnits coordinates of its leading axis, each of
 	// LiveInner elements (workgroups where Work), at LiveGroup threads a
-	// workgroup. A call of fewer rows launches LiveGroups.
-	Live, LiveUnits, LiveInner, LiveGroup int
-	Work                                  bool
+	// workgroup, LiveTile rows a coordinate where a pass tiled the rows
+	// (Kernel.RowsPer). A call of fewer rows launches LiveGroups.
+	Live, LiveUnits, LiveInner, LiveGroup, LiveTile int
+	Work                                            bool
 	// Band is the call rows the code is launched at (Alternatives).
 	Band Band
 	// Cut is the segments a matrix code cuts k in at a call's rows, and
@@ -375,7 +376,7 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 			c.Reach = k.Reach
 		}
 		if k.Capacity > 0 && k.RowsHeld && len(k.Space) > 0 && k.Space[0] > 0 {
-			c.Live, c.LiveUnits, c.LiveInner, c.LiveGroup = k.Capacity, k.Space[0], k.Elements()/k.Space[0], k.Group
+			c.Live, c.LiveUnits, c.LiveInner, c.LiveGroup, c.LiveTile = k.Capacity, k.Space[0], k.Elements()/k.Space[0], k.Group, k.RowsPer
 			c.TileMajor = k.TileMajor
 		}
 		for _, a := range k.Args {

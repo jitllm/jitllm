@@ -121,6 +121,9 @@ type Kernel struct {
 	// stores' row is (the first, held to the last); TileRows is the leading
 	// axis's rows before tiling.
 	Tile, TileOut, TileBase, TileLast, TileFirst, TileRows int
+	// RowsPer is the rows a coordinate of the leading axis holds where a
+	// pass tiled the rows (RowTiles, Matrix, FloatTiles), 0 where none did.
+	RowsPer int
 	// TileMajor is a kernel whose calls over a step's rows and a weight's
 	// tiles (Workers) run every row of a tile before the next tile.
 	TileMajor bool

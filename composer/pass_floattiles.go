@@ -82,6 +82,7 @@ func (p FloatTiles) form(k *Kernel, d Device, f bilinear) *Kernel {
 	m.Name, m.Kind = k.Name+".tiles", PrimMatrix
 	m.Nodes, m.Loops, m.Stores, m.Rows = nil, nil, nil, 0
 	m.Space = []int{(R + TR - 1) / TR, (N + TN - 1) / TN}
+	m.RowsPer = TR
 	m.Work, m.Group = true, TY*TX
 	SK := KC + 1
 	bAt := TR * SK
