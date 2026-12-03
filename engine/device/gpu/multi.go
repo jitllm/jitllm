@@ -1168,6 +1168,13 @@ func (g *devTier) sizeAutoCaches() {
 		return
 	}
 	n := int((room - g.used) / (uint64(len(ls)) * sheet))
+	// On a card that streams blocks the caches are held for good: they leave
+	// the slot the streamed blocks swap through (keepsSlot).
+	for _, l := range ls {
+		n = min(n, l.stream.nExpert)
+	}
+	for ; n > k && !g.keepsSlot(uint64(len(ls))*uint64(n)*sheet); n-- {
+	}
 	// The cache must hold more than a token's selection to keep anything.
 	if n <= k {
 		return

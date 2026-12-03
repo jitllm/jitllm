@@ -1486,6 +1486,10 @@ func (g *devTier) keepFreed(n uint64) uint64 {
 // scratch they run in is a lane (devsess.go); a devTier is the three seen
 // together.
 type devShared struct {
+	// headRowCap lowers HeadRowBytes where the projection and its per-row
+	// logits do not fit beside a block slot on a card that is the
+	// projection's only device (PrepHead); 0 leaves it.
+	headRowCap int
 	// marks is every sequence's rotary marks on the device (markArena).
 	marks markArena
 	// frames is the card's own frames over each file a block placed on it

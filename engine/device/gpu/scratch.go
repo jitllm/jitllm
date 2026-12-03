@@ -344,7 +344,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 			want = max(want, roundUp(min(g.StepRows, batchWidth), 8))
 		}
 	} else if sw := g.stepRows(); sw > 0 && g.stepW != sw {
-		if g.prepBatch(sw) && g.reserveRowsHead(g.bbs[sw], p) && g.room(need) {
+		if g.prepBatch(sw) && g.reserveRowsHead(g.bbs[sw], p) && g.room(need) && g.keepsSlot(0) {
 			g.stepW = sw
 		} else {
 			g.fail(fmt.Sprintf("a %d-row ragged step's scratch does not fit the budget beside the decode scratch (%d of %d bytes charged)",
@@ -352,7 +352,9 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 			g.dropBatch(sw)
 		}
 	}
-	if g.promptW >= want {
+	// A card that pages its blocks keeps the width placement narrowed it to:
+	// a wider one is bought with the slot they swap through.
+	if g.promptW >= want || g.promptW > 0 && len(g.stream) > 0 {
 		return
 	}
 	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {
@@ -397,11 +399,34 @@ func (g *devTier) reserveRowsHead(bs *blockScratch, p *nn.LayerPlan) bool {
 // headRows is the rows of vocab logits a ragged step's per-row head holds on
 // scratch bs: its every row, or as many as HeadRowBytes allows.
 func (g *devTier) headRows(bs *blockScratch, vocab int) int {
+	limit := g.headRowLimit()
+	return max(1, min(bs.rows, limit/(4*max(vocab, 1))))
+}
+
+// headRowLimit is the bytes a ragged step's per-row logits may hold:
+// HeadRowBytes, 64 MiB where it is 0, or less where PrepHead narrowed it.
+func (g *devTier) headRowLimit() int {
 	limit := g.HeadRowBytes
 	if limit <= 0 {
 		limit = 64 << 20
 	}
-	return max(1, min(bs.rows, limit/(4*max(vocab, 1))))
+	if g.headRowCap > 0 {
+		limit = min(limit, g.headRowCap)
+	}
+	return limit
+}
+
+// narrowHeadRows halves the per-row logits a ragged step's head holds, to
+// one row of vocab logits at the least, reporting false where it holds one
+// already. Callers hold g.mu.
+func (g *devTier) narrowHeadRows(vocab int) bool {
+	row := 4 * max(vocab, 1)
+	limit := g.headRowLimit()
+	if limit/row <= 1 {
+		return false
+	}
+	g.headRowCap = max(row, limit/row/2*row)
+	return true
 }
 
 // allocRagOut allocates bs's per-row logits and tokens for a head of vocab

@@ -1730,6 +1730,18 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// hold both takes a block fewer -- or a narrower chunk -- rather than
 	// refusing the prompt later (scratch.go).
 	g.reserveScratch(sp, need)
+	// On a card that streams, a block that would take the slot the streamed
+	// blocks swap through joins them: one coming back from a relocation, or
+	// placed after the projection streamed others for its room.
+	// An offer that may not page leaves it to the pass that may.
+	if len(g.stream) > 0 && !g.stream[li] && !g.pinned[li] && !g.keepsSlot(need) {
+		if !mayPage {
+			g.fail(fmt.Sprintf("block %d needs %d bytes and would take the slot the streamed blocks swap through; "+
+				"another device is asked first", li, need))
+			return false
+		}
+		g.stream[li] = true
+	}
 	// A streamed block is admitted into the swap slot (openSlot).
 	if g.stream[li] {
 		defer g.closeSlot(g.openSlot(need + g.reserved() + g.slack()))
@@ -2596,20 +2608,29 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 				"can be paged out for it", foot+rows))
 			return false
 		}
-	} else if want := foot + rows; len(g.stream) > 0 && h.NoCPU {
-		after := g.slotsIfPerm(want)
-		for after < minSlots && g.promptW > 0 && g.narrowReserved("the output projection and a block slot") {
-			after = g.slotsIfPerm(want)
-		}
-		if after < minSlots {
-			g.fail(fmt.Sprintf("the output projection needs %d bytes and taking them "+
-				"would leave %d block slot(s), below the %d a swap needs", want, after, minSlots))
-			return false
-		}
-		if !g.reclaim(want, -1, 0, 0) {
-			g.fail(fmt.Sprintf("the output projection needs %d bytes and no streamed block "+
-				"can be paged out for it", want))
-			return false
+	} else if want := foot + rows; h.NoCPU && (len(g.stream) > 0 || !g.room(want+g.footprint(h.W.Rows*4))) {
+		// Blocks placed resident before the projection asked stream to make
+		// its room, the highest first: they page through what is left. Where
+		// that leaves no slot, or paging every block out does not make the
+		// room the projection holds with its logits, the reserved width gives
+		// way, then the per-row logits, to a chunk of one row (headChunk
+		// heads the rest). The input rows' tables are charged with it
+		// (prepEmbed).
+		tables := g.embedNeed(h)
+		for {
+			held := want + g.footprint(h.W.Rows*4) + tables
+			after := g.slotsIfPerm(held)
+			if after >= minSlots && (g.keepsSlot(held) && g.reclaim(held, -1, 0, 0) || g.streamForRoom(held)) {
+				break
+			}
+			if !(g.promptW > 0 && g.narrowReserved("the output projection and a block slot") ||
+				rows > 0 && g.narrowHeadRows(h.W.Rows)) {
+				g.fail(fmt.Sprintf("the output projection needs %d bytes and taking them would leave "+
+					"%d block slot(s), %d needed for a swap, or no block can be paged out for them", held, after, minSlots))
+				return false
+			}
+			rows = rowsNeed()
+			want = foot + rows
 		}
 	} else if now, after := g.slots(), g.slotsIfPerm(want); len(g.stream) > 0 && after < now ||
 		!h.NoCPU && g.holdsPages() && after < minSlots {
@@ -2726,6 +2747,15 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		g.giveBackHead(bs)
 		g.Declined++
 		g.fail("the composed head: " + err.Error())
+		return false
+	}
+	// Every charge the projection makes is in but its per-row logits: a card
+	// that pages keeps its streamed blocks a slot to swap through, streaming
+	// more where it does not, or gives the projection back.
+	if !stream && len(g.stream) > 0 && !g.keepsSlot(rows) && !g.streamForRoom(rows) {
+		g.giveBackHead(bs)
+		g.Declined++
+		g.fail(fmt.Sprintf("the output projection and its input rows leave the %d block(s) paged here no slot to swap through", len(g.stream)))
 		return false
 	}
 	if stream {
