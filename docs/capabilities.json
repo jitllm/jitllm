@@ -375,6 +375,10 @@
       "graph": "dots1"
     },
     {
+      "name": "ErgoForCausalLM",
+      "graph": "ergo"
+    },
+    {
       "name": "Ernie4_5ForCausalLM",
       "graph": "mixtral"
     },
