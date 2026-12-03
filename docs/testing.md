@@ -170,6 +170,7 @@ sweep by name and are never resolved.
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
+| `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
 | `JITLLM_DEV_MODEL` | `engine/device/gpu.TestContainerAgreesHostAndDevice` | one file name in the directory | first present of tinyllama, Llama-3.2-1B, Qwen3-MoE, gemma-2b, olmoe |
 | `JITLLM_LABELCOST_MODEL` | `engine.TestRegionLabelCost` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
 | `JITLLM_LABELRATE_MODEL` | `engine.TestRegionLabelRate` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
