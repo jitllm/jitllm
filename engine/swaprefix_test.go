@@ -11,8 +11,9 @@ import (
 )
 
 // prefixWindowFixtures are the models the prefix-cache window gate runs:
-// exaone4's sliding window of 4 beside full layers.
-func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf"} }
+// exaone4's sliding window of 4 beside full layers, and Ergo's window of 8
+// beside unrotated full layers.
+func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf", "synth-hf-ergo"} }
 
 // TestPrefixCacheRestoresAWindowedLayer runs the prefix cache on a model with
 // windowed layers, on the host and with every block on each device: a prompt
