@@ -32,7 +32,7 @@ func registerGlobals(s *scope) {
 	s.set("raise_exception", NewCallable("raise_exception", builtinRaiseException))
 	s.set("range", NewCallable("range", builtinRange))
 	s.set("joiner", NewCallable("joiner", builtinJoiner))
-	s.set("dict", NewCallable("dict", builtinDict))
+	s.set("dict", Value{kind: KindCallable, v: Callable{Name: "dict", Ordered: builtinDict}})
 	s.set("cycler", NewCallable("cycler", builtinCycler))
 	s.set("strftime_now", NewCallable("strftime_now", builtinStrftimeNow))
 }
@@ -111,11 +111,25 @@ func builtinJoiner(args []Value, kwargs map[string]Value) (Value, error) {
 	}), nil
 }
 
-func builtinDict(args []Value, kwargs map[string]Value) (Value, error) {
+// builtinDict is Python's dict: a mapping's entries, then the keyword
+// arguments in the call's order.
+func builtinDict(args []Value, kwargs *Dict) (Value, error) {
+	if len(args) > 1 {
+		return Undefined(), fmt.Errorf("dict expected at most 1 argument, got %d", len(args))
+	}
 	d := NewDict()
 	dict := d.AsDict()
-	for k, v := range kwargs {
-		dict.Set(k, v)
+	if len(args) == 1 && !args[0].IsUndefined() && !args[0].IsNone() {
+		if !args[0].IsDict() {
+			return Undefined(), fmt.Errorf("dict: %s is not a mapping", args[0].String())
+		}
+		src := args[0].AsDict()
+		for _, k := range src.Keys {
+			dict.Set(k, src.Data[k])
+		}
+	}
+	for _, k := range kwargs.Keys {
+		dict.Set(k, kwargs.Data[k])
 	}
 	return d, nil
 }

@@ -811,8 +811,18 @@ func (p *exprParser) parseCallArgs() ([]expr, []kwarg, error) {
 	var kwargs []kwarg
 
 	for p.peek().kind != tokRParen && p.peek().kind != tokEOF {
-		// Check for kwarg: name=value
-		if p.peek().kind == tokName && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].kind == tokOp && p.tokens[p.pos+1].val == "=" {
+		if t := p.peek(); t.kind == tokPower || t.kind == tokOp && t.val == "*" {
+			p.advance()
+			val, err := p.parseExpression()
+			if err != nil {
+				return nil, nil, err
+			}
+			if t.kind == tokPower {
+				kwargs = append(kwargs, kwarg{value: val, spread: true})
+			} else {
+				args = append(args, &starExpr{x: val})
+			}
+		} else if p.peek().kind == tokName && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].kind == tokOp && p.tokens[p.pos+1].val == "=" {
 			name := p.advance().val
 			p.advance() // skip =
 			val, err := p.parseExpression()

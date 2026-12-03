@@ -1,0 +1,30 @@
+{
+ "documents": {
+  "ctx": "9add0b86e2f281b5",
+  "out": "System<ctrl0>You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.<ctrl100>\nUser<ctrl0>How warm does Zürich get in July?<ctrl100>\nAssistant<ctrl0><ctrl1>"
+ },
+ "multiturn-nogen": {
+  "ctx": "cc33fd99504d60d8",
+  "out": "System<ctrl0>You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.<ctrl100>\nUser<ctrl0>Name a prime.<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2>Seven.<ctrl100>\nUser<ctrl0>Another,\nplease.<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2>  Eleven.  <ctrl100>"
+ },
+ "system-multiturn": {
+  "ctx": "3bd6beb2811569b0",
+  "out": "System<ctrl0>You are a terse assistant.<ctrl100>\nUser<ctrl0>What is the capital of France?<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2>Paris.<ctrl100>\nUser<ctrl0>And of Switzerland? Answer in one word, ça va ?<ctrl100>\nAssistant<ctrl0><ctrl1>"
+ },
+ "tools-request": {
+  "ctx": "907a862683dd986f",
+  "out": "System<ctrl0>You can look the weather up.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Get the current weather for a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"City name\"},\"unit\":{\"type\":\"string\",\"enum\":[\"celsius\",\"fahrenheit\"]},\"days\":{\"type\":\"integer\",\"description\":\"Forecast length\"},\"radius_km\":{\"type\":\"number\",\"description\":\"Search radius\",\"default\":5.0}},\"required\":[\"location\"]}}}]\n```<ctrl100>\nUser<ctrl0>What is the weather in Zürich?<ctrl100>\nAssistant<ctrl0><ctrl1>"
+ },
+ "tools-result": {
+  "ctx": "b4d95d9e89f319de",
+  "out": "System<ctrl0>You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.\nThe tool definition is:\n\n```json\n[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Get the current weather for a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"City name\"},\"unit\":{\"type\":\"string\",\"enum\":[\"celsius\",\"fahrenheit\"]},\"days\":{\"type\":\"integer\",\"description\":\"Forecast length\"},\"radius_km\":{\"type\":\"number\",\"description\":\"Search radius\",\"default\":5.0}},\"required\":[\"location\"]}}}]\n```<ctrl100>\nUser<ctrl0>What is the weather in Zürich for the next 3 days?<ctrl100>\nAssistant<ctrl0><ctrl1><ctrl2><ctrl3>{\"name\":\"get_weather\",\"arguments\":{\"location\":\"Zürich\",\"unit\":\"celsius\",\"days\":3,\"radius_km\":10.0}}<ctrl4><ctrl100>\nCodeExecutor<ctrl0>{\"temperature\": 18.5, \"sky\": \"cloudy\"}<ctrl100>\nAssistant<ctrl0><ctrl1>"
+ },
+ "user": {
+  "ctx": "faaa6d3e01d16809",
+  "out": "System<ctrl0>You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.<ctrl100>\nUser<ctrl0>Hello!<ctrl100>\nAssistant<ctrl0><ctrl1>"
+ },
+ "user-nogen": {
+  "ctx": "cfda43dbad4e2016",
+  "out": "System<ctrl0>You are Ergo, a model built by Amazon. You are a helpful agent that is good at everything. Do not present yourself as a real human being; act as a helpful assistant.<ctrl100>\nUser<ctrl0>Hello!<ctrl100>"
+ }
+}

@@ -419,25 +419,15 @@ func (e *evaluator) execCall(n *callNode) error {
 			return fmt.Errorf("call: expression is not callable")
 		}
 
-		var args []Value
-		for _, a := range callEx.args {
-			av, err := e.evalExpr(a)
-			if err != nil {
-				return err
-			}
-			args = append(args, av)
+		args, kwargs, err := e.callArgs(nil, callEx.args, callEx.kwargs)
+		if err != nil {
+			return err
 		}
-
-		kwargs := map[string]Value{"caller": caller}
-		for _, kw := range callEx.kwargs {
-			v, err := e.evalExpr(kw.value)
-			if err != nil {
-				return err
-			}
-			kwargs[kw.name] = v
+		if kwargs == nil {
+			kwargs = NewDict().AsDict()
 		}
-
-		result, err := fn.AsCallable().Fn(args, kwargs)
+		kwargs.Set("caller", caller)
+		result, err := fn.AsCallable().call(args, kwargs)
 		if err != nil {
 			return err
 		}
@@ -968,28 +958,58 @@ func (e *evaluator) evalCallExpr(n *callExpr) (Value, error) {
 		return Undefined(), fmt.Errorf("%s is not callable: %s", callableName(n.fn), fn.String())
 	}
 
-	args := make([]Value, len(n.args))
-	for i, a := range n.args {
+	args, kwargs, err := e.callArgs(nil, n.args, n.kwargs)
+	if err != nil {
+		return Undefined(), err
+	}
+	return fn.AsCallable().call(args, kwargs)
+}
+
+// callArgs evaluates a call's arguments after the given leading ones: *x's
+// items as positional arguments, **m's entries as keyword arguments, the
+// keywords in the call's order. kwargs is nil where the call gives none.
+func (e *evaluator) callArgs(lead []Value, as []expr, kws []kwarg) ([]Value, *Dict, error) {
+	args := lead
+	for _, a := range as {
+		if s, ok := a.(*starExpr); ok {
+			v, err := e.evalExpr(s.x)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !v.IsList() {
+				return nil, nil, fmt.Errorf("argument after * must be a list, not %s", v.String())
+			}
+			args = append(args, v.AsList().Items...)
+			continue
+		}
 		v, err := e.evalExpr(a)
 		if err != nil {
-			return Undefined(), err
+			return nil, nil, err
 		}
-		args[i] = v
+		args = append(args, v)
 	}
-
-	var kwargs map[string]Value
-	if len(n.kwargs) > 0 {
-		kwargs = make(map[string]Value, len(n.kwargs))
-		for _, kw := range n.kwargs {
-			v, err := e.evalExpr(kw.value)
-			if err != nil {
-				return Undefined(), err
-			}
-			kwargs[kw.name] = v
+	if len(kws) == 0 {
+		return args, nil, nil
+	}
+	kwargs := NewDict().AsDict()
+	for _, kw := range kws {
+		v, err := e.evalExpr(kw.value)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !kw.spread {
+			kwargs.Set(kw.name, v)
+			continue
+		}
+		if !v.IsDict() {
+			return nil, nil, fmt.Errorf("argument after ** must be a mapping, not %s", v.String())
+		}
+		m := v.AsDict()
+		for _, k := range m.Keys {
+			kwargs.Set(k, m.Data[k])
 		}
 	}
-
-	return fn.AsCallable().Fn(args, kwargs)
+	return args, kwargs, nil
 }
 
 func callableName(ex expr) string {
@@ -1028,30 +1048,11 @@ func (e *evaluator) evalFilter(n *filterExpr) (Value, error) {
 		return Undefined(), fmt.Errorf("filter %q is not callable", n.name)
 	}
 
-	// Build args: input as first, then additional args.
-	args := make([]Value, 1+len(n.args))
-	args[0] = input
-	for i, a := range n.args {
-		v, err := e.evalExpr(a)
-		if err != nil {
-			return Undefined(), err
-		}
-		args[i+1] = v
+	args, kwargs, err := e.callArgs([]Value{input}, n.args, n.kwargs)
+	if err != nil {
+		return Undefined(), err
 	}
-
-	var kwargs map[string]Value
-	if len(n.kwargs) > 0 {
-		kwargs = make(map[string]Value, len(n.kwargs))
-		for _, kw := range n.kwargs {
-			v, err := e.evalExpr(kw.value)
-			if err != nil {
-				return Undefined(), err
-			}
-			kwargs[kw.name] = v
-		}
-	}
-
-	return filterVal.AsCallable().Fn(args, kwargs)
+	return filterVal.AsCallable().call(args, kwargs)
 }
 
 func (e *evaluator) evalTestExpr(n *testExpr) (Value, error) {

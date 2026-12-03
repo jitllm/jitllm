@@ -363,6 +363,23 @@ func (d *Dict) Len() int { return len(d.Keys) }
 type Callable struct {
 	Name string
 	Fn   func(args []Value, kwargs map[string]Value) (Value, error)
+	// Ordered, where set, is called in place of Fn with the keyword
+	// arguments in the order the call gives them.
+	Ordered func(args []Value, kwargs *Dict) (Value, error)
+}
+
+func (c Callable) call(args []Value, kwargs *Dict) (Value, error) {
+	if c.Ordered != nil {
+		if kwargs == nil {
+			kwargs = NewDict().AsDict()
+		}
+		return c.Ordered(args, kwargs)
+	}
+	var m map[string]Value
+	if kwargs != nil {
+		m = kwargs.Data
+	}
+	return c.Fn(args, m)
 }
 
 // =============================================================================
