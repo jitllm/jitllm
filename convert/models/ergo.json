@@ -34,6 +34,8 @@
       {"that": "(((rope_scaling ?? rope_parameters).sliding_attention ?? rope_scaling ?? rope_parameters).rope_type ?? ((rope_scaling ?? rope_parameters).sliding_attention ?? rope_scaling ?? rope_parameters).type ?? 'default') == 'default'",
        "else": "the sliding layers' rotary is scaled, which this statement does not state"},
       {"that": "(rope_scaling ?? rope_parameters).full_attention == null", "else": "the full layers rotate, and the class runs them without a rotary"},
+      {"that": "rope_theta == null || (((rope_scaling ?? rope_parameters).sliding_attention ?? rope_scaling ?? rope_parameters).rope_theta ?? rope_theta) == rope_theta",
+       "else": "rope_theta and the rotary's rope_theta are one key spelled two ways, and they disagree"},
       {"that": "mlp_layer_types == null || count(mlp_layer_types, 'dense') == leading(mlp_layer_types, 'dense')",
        "else": "a dense block after a mixture block: the dense blocks lead"},
       {"that": "!tie_word_embeddings", "else": "the class's head is its own weight, never the embedding's"},
