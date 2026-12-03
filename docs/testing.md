@@ -151,6 +151,11 @@ Made rather than fetched -- the script's header has the commands:
 - `real-ergo-mxfp4-rows/`: `scripts/mxfp4rows.py`, rows of Ergo's routed
   experts as its MXFP4 release publishes them beside the same rows of its BF16
   release, read by HTTP ranges, for `convert.TestMXFP4PairsReadAReleasedCheckpoint`;
+- `ergo-real/Ergo-cut4/` and `ergo-real/Ergo-cut4.golden/`:
+  `scripts/ergorealgold.py` (then again with `f64`), the MXFP4 release's first
+  four blocks and transformers' rows over its README, for
+  `engine.TestErgoRealCutMatchesTransformers` (about 100 GB with its container;
+  the run converts the cut again into `TMPDIR` for its violation);
 - `split-test/`: `convert.TestSplitGGUFConvertsLikeTheWholeFile` needs
   tinyllama split by llama.cpp's own tool, in the model directory:
 
