@@ -1734,7 +1734,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// blocks swap through joins them: one coming back from a relocation, or
 	// placed after the projection streamed others for its room.
 	// An offer that may not page leaves it to the pass that may.
-	if len(g.stream) > 0 && !g.stream[li] && !g.pinned[li] && !g.keepsSlot(need) {
+	if !g.stream[li] && !g.pinned[li] && !g.keepsSlot(need) {
 		if !mayPage {
 			g.fail(fmt.Sprintf("block %d needs %d bytes and would take the slot the streamed blocks swap through; "+
 				"another device is asked first", li, need))
@@ -2632,7 +2632,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 			rows = rowsNeed()
 			want = foot + rows
 		}
-	} else if now, after := g.slots(), g.slotsIfPerm(want); len(g.stream) > 0 && (after < now || !g.keepsSlot(want)) ||
+	} else if now, after := g.slots(), g.slotsIfPerm(want); len(g.stream) > 0 && after < now || !g.keepsSlot(want) ||
 		!h.NoCPU && g.holdsPages() && after < minSlots {
 		// Paging is always on: a projection that leaves the blocks paged here
 		// no slot to turn over in strands them.
@@ -2752,7 +2752,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// Every charge the projection makes is in but its per-row logits: a card
 	// that pages keeps its streamed blocks a slot to swap through, streaming
 	// more where it does not, or gives the projection back.
-	if !stream && len(g.stream) > 0 && !g.keepsSlot(rows) && !g.streamForRoom(rows) {
+	if !stream && !g.keepsSlot(rows) && !g.streamForRoom(rows) {
 		g.giveBackHead(bs)
 		g.Declined++
 		g.fail(fmt.Sprintf("the output projection and its input rows leave the %d block(s) paged here no slot to swap through", len(g.stream)))

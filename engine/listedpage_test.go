@@ -16,26 +16,29 @@ import (
 
 // TestBlocksPageOnTheListedCard: the CPU is a device the caller lists or does
 // not (WithCPU), never a default where blocks land. With one card listed and a
-// budget that leaves it fewer slots than blocks (cut by two fifths of the
-// blocks from what the card charges, until it does), every block runs on that
-// card, paged through its slots, at every step of a teacher-forced generation (WhereIs over every
-// block after the prompt and after each token), with the output projection on
-// the card and the same greedy token at every step as the card holding the
-// whole model resident. Each block is composed once on the card however often
-// it pages, and once more when a caller moves it to the CPU and back
-// (gpu.Stats.BlockForms). The CPU's frames read and hold no block page,
-// resident or paged: the card reads every block into memory of its own. A
-// budget half the smallest block, below the slots a swap needs, fails SetDevice
-// by name and leaves nothing placed.
+// budget under which its blocks turn over while tokens run, every block runs
+// on that card, paged through its slots, at every step of a teacher-forced
+// generation (WhereIs over every block after the prompt and after each
+// token), with the output projection on the card and the same greedy token at
+// every step as the card holding the whole model resident. The budget is
+// searched on the card's own placement: cut by two fifths of the blocks from
+// what the card charges until the blocks page, then bisected between a budget
+// that refuses the projection and one that holds every block -- a projection
+// that is most of the model leaves a narrow window. Each block is composed at
+// placement and never again however often it pages, and once more when a
+// caller moves it to the CPU and back (gpu.Stats.BlockForms); the move back
+// finds the slot its streamed neighbours swap through. The CPU's frames read
+// and hold no block page, resident or paged: the card reads every block into
+// memory of its own. A budget half the smallest block, below the slots a swap
+// needs, fails SetDevice by name and leaves nothing placed.
 //
-// It runs a dense model and a mixture read from safetensors, whose expert pages
-// the card pages beside its blocks.
+// It runs a dense model and a mixture read from safetensors whose projection
+// and input rows' tables are nearly all of it.
 //
 // VIOLATION SIGNATURE. The same card with the CPU listed, under a budget cut
-// the same way until it does, spills the blocks the card does not hold to the
-// CPU, and the WhereIs check, run on it,
-// must name them; a gate whose check never saw a block on the CPU proves
-// nothing.
+// until it does, spills the blocks the card does not hold to the CPU, and the
+// WhereIs check, run on it, must name them; a gate whose check never saw a
+// block on the CPU proves nothing.
 func TestBlocksPageOnTheListedCard(t *testing.T) {
 	for _, name := range []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "synth-hf-ergo"} {
 		t.Run(name, func(t *testing.T) {

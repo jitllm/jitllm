@@ -354,7 +354,7 @@ func (g *devTier) reserveScratch(p *nn.LayerPlan, need uint64) {
 	}
 	// A card that pages its blocks keeps the width placement narrowed it to:
 	// a wider one is bought with the slot they swap through.
-	if g.promptW >= want || g.promptW > 0 && len(g.stream) > 0 {
+	if g.promptW >= want || g.promptW > 0 && g.streaming() {
 		return
 	}
 	for w := want; w >= batchGrain; w = w / 2 / batchGrain * batchGrain {

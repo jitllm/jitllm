@@ -286,7 +286,7 @@ func (g *devTier) embedTable(f *jlm.File, w nn.Weight) (*resident, error) {
 	// A table already held costs nothing more: a head given back for room
 	// leaves its tables held (PrepHead).
 	held := g.res[adhocKey(w.Entry, w.Data, q, w.Rows, w.K)]
-	if len(g.stream) > 0 && (held == nil || !held.ok) && !g.keepsSlot(g.footprint(len(w.Data))) {
+	if (held == nil || !held.ok) && !g.keepsSlot(g.footprint(len(w.Data))) {
 		return nil, errEmbedRoom
 	}
 	if held == nil || !held.ok {
