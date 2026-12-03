@@ -312,6 +312,7 @@ bug	composer/a64/a64img.go	"a64: DUPs4lane lane %d, want 0..3"
 bug	composer/a64/a64img.go	"a64: SHL2d shift %d, want 0..63"
 bug	composer/a64/a64img.go	"a64: byte lane %d, want 0..15"
 bug	composer/a64/a64ops.go	"a64: A64Access %d is not an access"
+context	composer/alternatives.go	"composer: the vector form's counts: %w"
 limit	composer/amdgpu/lower.go	"amdgpu: a wave of %d lanes"
 bug	composer/amdgpu/lower.go	"amdgpu: no lowering for %s"	an op past the lowering's switch: the AMD profile forms only what it lowers
 refusal	composer/amdgpu/lower.go	"amdgpu: no lowering for the tile ops yet: the matrix units (WMMA, MFMA) are reached through them and are not built"	WMMA and MFMA are not built: an AMD device forms the scalar twins of the tiled forms
