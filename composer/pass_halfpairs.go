@@ -16,9 +16,12 @@ import (
 // word and the one of the second at once, into the low and high half of
 // one word; OR'd into 1024's exponent each half is the binary16 1024+q,
 // exact while q is below 1024, and less 1024 -- and less the code's offset
-// where the bias is the scale times it -- exactly q. One packed multiply
-// and add by the scale and the bias rounds each element once, and the two
-// pairs are dealt back into the words' order.
+// where the bias is the scale times it -- exactly q. The scale is rounded
+// to binary16, and so is a bias that is no whole multiple of it; one
+// packed multiply and add by them then rounds each element once, and the two
+// pairs are dealt back into the words' order. Where scale*q and such a bias
+// nearly cancel, the element's relative error is the two roundings'
+// amplified (composer.TestComposedGPUFormsHoldRealRows measures it).
 type HalfPairs struct {
 	Kinds []PrimKind
 }
