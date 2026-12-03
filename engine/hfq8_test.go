@@ -63,7 +63,7 @@ func TestSafetensorsQ8MatchTransformers(t *testing.T) {
 				switch {
 				case e.Type == jlm.TypeQ8:
 					q8++
-				case e.NDim >= 2 && e.Dims[0]%32 == 0 && e.Role != jlm.RoleRouter && e.Role != jlm.RoleShRouter:
+				case jlm.Verbatim(e.Type) && e.NDim >= 2 && e.Dims[0]%32 == 0 && e.Role != jlm.RoleRouter && e.Role != jlm.RoleShRouter:
 					float++
 				}
 			}
