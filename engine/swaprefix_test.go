@@ -23,9 +23,14 @@ func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf", "sy
 //
 // A windowed layer stores only what its window reached, so its pages are not
 // walked from zero: the coverage is the full layers', and restoreWin faults the
-// window of the restored length. The violation walks a windowed layer from zero
-// as a full layer is walked (kvCache.walkWindow); on a device, where the pages
-// behind the window were never sent home, that restores nothing.
+// window of the restored length. The tokens are compared for equality, so a
+// device runs with its split tuner off and on float tiles: the uncached run
+// prefills the prompt in other chunks than the restored one, and binary16
+// tiles round them differently (on a V100 Ergo's restored run lost the
+// uncached run's 8e-3 lead at its seventh token; on float tiles the two agree
+// bit for bit). The violation walks a windowed layer from zero as a full layer
+// is walked (kvCache.walkWindow); on a device, where the pages behind the
+// window were never sent home, that restores nothing.
 func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 	specs := append([]string{""}, testdevices.Specs("cuda", "vulkan", "metal")...)
 	for _, fx := range prefixWindowFixtures() {
@@ -53,7 +58,8 @@ func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 					var g *gpu.GPU
 					if spec != "" {
 						var err error
-						g, err = openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...)...)
+						g, err = openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+							gpu.WithConfig(func(c *gpu.Config) { c.NoMMA = true })}, testTierOpts(t)...)...)
 						if err != nil || g == nil {
 							noDevice(t, spec, err)
 						}
