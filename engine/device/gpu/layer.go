@@ -2632,7 +2632,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 			rows = rowsNeed()
 			want = foot + rows
 		}
-	} else if now, after := g.slots(), g.slotsIfPerm(want); len(g.stream) > 0 && after < now ||
+	} else if now, after := g.slots(), g.slotsIfPerm(want); len(g.stream) > 0 && (after < now || !g.keepsSlot(want)) ||
 		!h.NoCPU && g.holdsPages() && after < minSlots {
 		// Paging is always on: a projection that leaves the blocks paged here
 		// no slot to turn over in strands them.
