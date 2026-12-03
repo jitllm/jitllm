@@ -53,18 +53,26 @@ type Matrix struct {
 	Tiles             []MatrixTile
 	Latency, Decode   int
 	Launch, Plane     int
-	// Vector is a projection's cost beside this form at few rows, sixteen
-	// stored bits of weight on a unit, in the model's units (bands): their
-	// read, and each row's products, of which a tile pays the greater.
-	Vector [2]int
+	// Vector is a projection's cost in its vector form beside this one at
+	// few rows (bands).
+	Vector VectorCost
 	// Lean, where set, is the forms on a device whose thread holds their
 	// registers and not the pass's own (Device.ThreadRegs), the first the
 	// pass's own, and LeanVector the vector form's price beside them.
 	Lean       []MatrixTile
-	LeanVector [2]int
+	LeanVector VectorCost
 	// cut is the most segments a call's rows cut k in at launch (Cut), where
 	// the model chose the split and the form holds the call's rows.
 	cut int
+}
+
+// VectorCost is the model's price of a projection's vector form, in its
+// units (Matrix.vectorCost): Read sixteen stored bits of weight read on a
+// unit, Load a thread's load and Op its other op issued on one, Warps the
+// warps a unit issues at its rate from, and Row a row's products a sixteen
+// stored bits, where the counts are not priced.
+type VectorCost struct {
+	Read, Load, Op, Warps, Row int
 }
 
 // MatrixTile is one form of Matrix: a workgroup's rows, outputs and warps,
@@ -722,12 +730,16 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 	m.Nodes, m.Loops, m.Stores, m.Rows = nil, nil, nil, 0
 	S, NB := max(p.Split, 1), (N+TN-1)/TN
 	m.Space = []int{(R + TR - 1) / TR, NB * S}
+	m.RowsPer = TR
 	cut := 0
 	if S == 1 && p.cut > 1 {
 		cut = p.cut
-		m.Cut = Cut{Most: cut, Units: m.Space[0], Live: R}
+		m.Cut = Cut{Most: cut, Units: m.Space[0], Live: R, Tile: TR}
 	}
 	m.price = matrixPrice{p: p, depth: KC, split: S}
+	if w, ok := weightOf(k); ok {
+		m.price.role = w
+	}
 	m.price.p.Tiles = nil
 	m.Work, m.Group = true, 32*WR*WN
 	shared := func(name string, e ir.Type, n int) int {
@@ -763,7 +775,7 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 	case k.Capacity == R:
 		last = m.bin(OpSub, U, m.liveRows(k.Capacity), m.u32(1))
 	case k.Capacity > 0:
-		last = m.bin(OpSub, U, m.liveElements([]int{R}, k.Capacity), m.u32(1))
+		last = m.bin(OpSub, U, m.liveElements([]int{R}, k.Capacity, 0), m.u32(1))
 	}
 	lastOut := m.u32(N - 1)
 	r0 := m.bin(OpMul, U, m.add(Node{Op: OpCoord, A: 0, Type: U}), m.u32(TR))
@@ -1165,7 +1177,7 @@ func cutCombine(k *Kernel, planes Operand, cut Cut, rows int) *Kernel {
 // it is cut in at cut (Cut.Of).
 func (k *Kernel) cutOf(cut Cut) (int, int) {
 	U := ir.U32
-	units := k.liveElements([]int{cut.Units}, cut.Live)
+	units := k.liveElements([]int{cut.Units}, cut.Live, cut.Tile)
 	q := k.bin(OpDiv, U, k.u32(cut.Units), units)
 	s := k.u32(1)
 	for x := 2; x <= cut.Most; x *= 2 {

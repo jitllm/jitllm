@@ -62,7 +62,7 @@ func (p CallRows) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 			return []*Kernel{m}, true, nil
 		}
-		lim := m.liveElements(m.Space, m.Capacity)
+		lim := m.liveElements(m.Space, m.Capacity, m.RowsPer)
 		if m.Clamp != 0 {
 			lim = m.bin(OpMin, ir.U32, m.Clamp-1, lim)
 		}
@@ -136,26 +136,59 @@ func (k *Kernel) liveRows(live int) int {
 }
 
 // liveElements is the node of the elements of a space of capacity live the
-// call's rows reach: ceil(rows * space[0] / live) coordinates of its
-// leading axis, each the product of the others. The leading axis's whole
-// rows, rows * (space[0] / live), come apart from its remainder's share,
-// taken in its lowest terms, so no product passes 32 bits where the space's
-// does not: a flattened leading axis of 4096 rows of 1152 times 4096 rows
-// does, and so does 147456 rows times a share of 36864 in 147456.
-func (k *Kernel) liveElements(space []int, live int) int {
+// call's rows reach: the coordinates of its leading axis they reach
+// (liveUnits), each the product of the others. Where the axis holds a row
+// or more a coordinate, its whole rows, rows * (space[0] / live), come apart
+// from its remainder's share, taken in its lowest terms, so no product
+// passes 32 bits where the space's does not: a flattened leading axis of
+// 4096 rows of 1152 times 4096 rows does, and so does 147456 rows times a
+// share of 36864 in 147456.
+func (k *Kernel) liveElements(space []int, live, tile int) int {
 	U := ir.U32
 	rows := k.liveRows(live)
-	units := k.bin(OpMul, U, rows, k.u32(space[0]/live))
-	if r := space[0] % live; r != 0 {
-		g := gcd(r, live)
-		n := k.bin(OpAdd, U, k.bin(OpMul, U, rows, k.u32(r/g)), k.u32(live/g-1))
-		units = k.bin(OpAdd, U, units, k.bin(OpDiv, U, n, k.u32(live/g)))
+	var units int
+	if per := rowsPer(space[0], live, tile); per > 1 {
+		units = k.bin(OpDiv, U, k.bin(OpAdd, U, rows, k.u32(per-1)), k.u32(per))
+	} else {
+		units = k.bin(OpMul, U, rows, k.u32(space[0]/live))
+		if r := space[0] % live; r != 0 {
+			g := gcd(r, live)
+			n := k.bin(OpAdd, U, k.bin(OpMul, U, rows, k.u32(r/g)), k.u32(live/g-1))
+			units = k.bin(OpAdd, U, units, k.bin(OpDiv, U, n, k.u32(live/g)))
+		}
 	}
 	inner := 1
 	for _, x := range space[1:] {
 		inner *= x
 	}
 	return k.bin(OpMul, U, units, k.u32(inner))
+}
+
+// rowsPer is the rows a coordinate of a leading axis of units coordinates
+// holds at a capacity of live rows, where it holds more than one: a tile of
+// rows, the last one short -- tile where the pass that tiled the axis
+// states one units tiles live in, else the fewest rows that tile live in
+// units, never more than the axis's own tile, so no live row is left out;
+// 0 where a coordinate holds a row or less.
+func rowsPer(units, live, tile int) int {
+	if units <= 0 || units >= live {
+		return 0
+	}
+	if tile > 1 && (live+tile-1)/tile == units {
+		return tile
+	}
+	return (live + units - 1) / units
+}
+
+// liveUnits is the coordinates of a leading axis of units coordinates at a
+// capacity of live rows that a call of rows rows reaches: the tiles its rows
+// fall in (rowsPer), else ceil(rows * units / live).
+func liveUnits(rows, units, live, tile int) int {
+	rows = max(rows, 1)
+	if per := rowsPer(units, live, tile); per > 1 {
+		return (rows + per - 1) / per
+	}
+	return (rows*units + live - 1) / live
 }
 
 // LiveUnitsOf is the coordinates of the code's leading axis a call of rows
@@ -166,7 +199,7 @@ func (c *Code) LiveUnitsOf(rows int) int {
 	if c.Live == 0 || rows >= c.Live {
 		return c.LiveUnits
 	}
-	return (max(rows, 1)*c.LiveUnits + c.Live - 1) / c.Live
+	return liveUnits(rows, c.LiveUnits, c.Live, c.LiveTile)
 }
 
 // LiveGroups is the workgroups a launch of the code runs at a call of rows

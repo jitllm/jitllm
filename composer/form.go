@@ -104,7 +104,10 @@ func (r *Registry) form(req Request) ([]Code, error) {
 		return nil, err
 	}
 	if alternated(req) {
-		bs := r.bands(ks, req)
+		bs, err := r.bands(ks, req)
+		if err != nil {
+			return nil, err
+		}
 		for i := len(bs) - 1; i >= 0; i-- {
 			b := bs[i]
 			if b.vec == 0 && req.Device.Tile.Rows > 0 {
@@ -112,7 +115,7 @@ func (r *Registry) form(req Request) ([]Code, error) {
 			}
 			br := req
 			if b.vec > 0 {
-				br.Device.Matrix, br.Device.Tile, br.Device.RowTile = [3]int{}, MatrixTile{}, b.vec
+				br.Device.Matrix, br.Device.Tile, br.Device.RowTile, br.Device.OutTile = [3]int{}, MatrixTile{}, b.vec, b.out
 			} else {
 				br.Device.Tile = b.tile
 			}
