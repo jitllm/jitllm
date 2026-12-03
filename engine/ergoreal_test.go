@@ -18,10 +18,15 @@ import (
 // four blocks (dense, two sliding, one full without a rotary), MXFP4 experts
 // as published, to transformers over 640 tokens of real text, past the
 // 512-token window (scripts/ergorealgold.py). Teacher-forced, every block on
-// the CPU: at an f32 history each row within the synthetic gate's bound
-// (hfNMSE) of transformers' run with the MXFP4 dots on int8 activations, at
-// the shipping binary16 history within ergoF16History, and with the window
-// removed outside the bound.
+// the CPU, against transformers' run with the MXFP4 dots on int8
+// activations. At an f32 history each row is held to that run computed in
+// float64, within twice the distance of the same run in float32 from it:
+// at a hidden size of 8192 float32 rounding alone moves int8 rounding steps,
+// so no float32 implementation reaches the synthetic gate's 1e-9 (the
+// release's measured: transformers 5.35e-7 worst, the engine 5.03e-7). At
+// the shipping binary16 history each row is within ergoF16History of the
+// float32 run. With the window removed the f32 arm must fall outside its
+// bound.
 func TestErgoRealCutMatchesTransformers(t *testing.T) {
 	dir := testmodels.Path("ergo-real/Ergo-cut4")
 	if !fileExists(filepath.Join(dir, "config.json")) {
@@ -65,10 +70,10 @@ func TestErgoRealCutMatchesTransformers(t *testing.T) {
 	if m.Cfg.NVocab != gold.Vocab {
 		t.Fatalf("the container's vocabulary is %d, the golden's %d", m.Cfg.NVocab, gold.Vocab)
 	}
-	var wide [][]float32
-	if fileExists(filepath.Join(dir+".golden", "q8f64.f32")) {
-		wide = ref("q8f64.f32")
+	if !fileExists(filepath.Join(dir+".golden", "q8f64.f32")) {
+		testmodels.Missing(t, "MODEL MISSING: %s.golden/q8f64.f32 -- scripts/ergorealgold.py writes the int8 run in float64", dir)
 	}
+	wide := ref("q8f64.f32")
 	type score struct {
 		worst, median, worstPlain, worstWide, maxAbs float64
 		agree, agreePlain                            int
@@ -89,10 +94,8 @@ func TestErgoRealCutMatchesTransformers(t *testing.T) {
 			s.worst, s.maxAbs = max(s.worst, e), max(s.maxAbs, d)
 			ep, _ := nmseOf(lg, plain[p])
 			s.worstPlain = max(s.worstPlain, ep)
-			if wide != nil {
-				ew, _ := nmseOf(lg, wide[p])
-				s.worstWide = max(s.worstWide, ew)
-			}
+			ew, _ := nmseOf(lg, wide[p])
+			s.worstWide = max(s.worstWide, ew)
 			if argmax(lg) == argmax(rounded[p]) {
 				s.agree++
 			}
@@ -105,15 +108,17 @@ func TestErgoRealCutMatchesTransformers(t *testing.T) {
 		return s
 	}
 	n := len(gold.IDs)
-	if wide != nil {
-		var w []float64
-		for p := range rounded {
-			e, _ := nmseOf(rounded[p], wide[p])
-			w = append(w, e)
-		}
-		slices.Sort(w)
-		t.Logf("the int8 run in float32 against float64: worst NMSE %.3e, median %.3e", w[n-1], w[n/2])
+	var w []float64
+	for p := range rounded {
+		e, _ := nmseOf(rounded[p], wide[p])
+		w = append(w, e)
 	}
+	slices.Sort(w)
+	if !(w[n-1] > 0) {
+		t.Fatal("the int8 run in float32 equals it in float64 at every position: the golden's float64 stage did not run")
+	}
+	f32Bound := 2 * w[n-1]
+	t.Logf("the int8 run in float32 against float64: worst NMSE %.3e, median %.3e; the f32 arm's bound %.3e", w[n-1], w[n/2], f32Bound)
 	if fileExists(filepath.Join(dir+".golden", "bf16.f32")) {
 		bf16 := ref("bf16.f32")
 		var band []float64
@@ -137,8 +142,8 @@ func TestErgoRealCutMatchesTransformers(t *testing.T) {
 	}
 	f32 := run(WithKVF16(false))
 	logf("every block on the CPU, f32 history", f32)
-	if !(f32.worst <= hfNMSE) {
-		t.Errorf("f32 history: worst NMSE %.3e against the int8 run, bound %.0e", f32.worst, hfNMSE)
+	if !(f32.worstWide <= f32Bound) {
+		t.Errorf("f32 history: worst NMSE %.3e against the int8 run in float64, bound %.3e", f32.worstWide, f32Bound)
 	}
 	f16 := run(WithKVF16(true))
 	logf("every block on the CPU, binary16 history", f16)
@@ -149,7 +154,7 @@ func TestErgoRealCutMatchesTransformers(t *testing.T) {
 	nowin := run(WithKVF16(false))
 	undo()
 	logf("VIOLATION no sliding window", nowin)
-	if !(nowin.worst > hfNMSE) {
-		t.Errorf("no sliding window: worst NMSE %.3e, inside the bound: 640 positions do not see the window", nowin.worst)
+	if !(nowin.worstWide > f32Bound) {
+		t.Errorf("no sliding window: worst NMSE %.3e, inside the bound %.3e: 640 positions do not see the window", nowin.worstWide, f32Bound)
 	}
 }
