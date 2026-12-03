@@ -525,18 +525,20 @@ func TestMoEFamiliesPageWithTheSameAnswer(t *testing.T) {
 	}
 	// A loop whose second pass reads the first pass's blocks' and experts'
 	// pages (jlm.Config.WeightsOf): an evicted expert page is read again for
-	// whichever pass's block selects it.
-	name := "synth-qwen2moe.gguf" + loopSuffix
-	t.Run(name, func(t *testing.T) {
-		src := jlmOf(t, testmodels.Path(name))
-		m, err := model.Open(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids := m.Vocab.Encode("The clerk counted barrels of salt on the upper floor, and the river rose", true)
-		m.Close()
-		pagesWithTheSameAnswer(t, ids, src)
-	})
+	// whichever pass's block selects it. And a safetensors mixture whose
+	// experts are MXFP4 pages beside a per-expert norm table in the block's.
+	for _, name := range []string{"synth-qwen2moe.gguf" + loopSuffix, "synth-hf-ergo"} {
+		t.Run(name, func(t *testing.T) {
+			src := jlmOf(t, testmodels.Path(name))
+			m, err := model.Open(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := m.Vocab.Encode("The clerk counted barrels of salt on the upper floor, and the river rose", true)
+			m.Close()
+			pagesWithTheSameAnswer(t, ids, src)
+		})
+	}
 }
 
 // TestHybridMixturesPageWithTheSameAnswer is the mixtures' paging gate on the
