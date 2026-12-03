@@ -18,8 +18,9 @@ func TestOpenHonoursAPageBudget(t *testing.T) {
 	eachEmbedModel(t, embedOpenHonoursAPageBudget)
 	// And a loop's blocks reading pages other blocks read
 	// (jlm.Config.WeightsOf), a mixture's expert bank among them: a budget
-	// below the pages evicts a page every pass's block reads.
-	for _, name := range []string{"synth-olmo2.gguf" + loopSuffix, "synth-qwen2moe.gguf" + loopSuffix} {
+	// below the pages evicts a page every pass's block reads. And a mixture
+	// read from safetensors, its experts MXFP4 pages.
+	for _, name := range []string{"synth-olmo2.gguf" + loopSuffix, "synth-qwen2moe.gguf" + loopSuffix, "synth-hf-ergo"} {
 		t.Run(name, func(t *testing.T) { openHonoursAPageBudget(t, jlmOf(t, testmodels.Path(name))) })
 	}
 	path, ok := models()["stories260K"]

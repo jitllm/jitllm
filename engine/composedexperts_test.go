@@ -380,10 +380,11 @@ func cpuExpertPromptModels() []string {
 // cpuMixtureRowsModels are the mixtures whose prompts TestPrefillMatchesForward
 // and whose batched steps TestBatchMatchesForward hold on the composed CPU:
 // qwen3moe's float fixture and a checkpoint, Gemma 4's mixture beside its
-// dense MLP, phimoe's sparsemixer and gpt-oss's MXFP4 banks.
+// dense MLP, phimoe's sparsemixer, gpt-oss's MXFP4 banks and Ergo's, each
+// expert's output normed by its own row of a table.
 func cpuMixtureRowsModels() []string {
 	return []string{"tiny-qwen3moe-f32.gguf", "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "synth-gemma4-moe.gguf",
-		"synth-phimoe.gguf", "synth-gptoss.gguf"}
+		"synth-phimoe.gguf", "synth-gptoss.gguf", "synth-hf-ergo"}
 }
 
 // TestComposedCPUExpertPromptsServe runs each mixture's prompts and batched

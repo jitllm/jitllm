@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
@@ -11,8 +12,9 @@ import (
 )
 
 // prefixWindowFixtures are the models the prefix-cache window gate runs:
-// exaone4's sliding window of 4 beside full layers.
-func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf"} }
+// exaone4's sliding window of 4 beside full layers, and Ergo's window of 8
+// beside unrotated full layers.
+func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf", "synth-hf-ergo"} }
 
 // TestPrefixCacheRestoresAWindowedLayer runs the prefix cache on a model with
 // windowed layers, on the host and with every block on each device: a prompt
@@ -22,11 +24,26 @@ func prefixWindowFixtures() []string { return []string{"synth-exaone4.gguf"} }
 //
 // A windowed layer stores only what its window reached, so its pages are not
 // walked from zero: the coverage is the full layers', and restoreWin faults the
-// window of the restored length. The violation walks a windowed layer from zero
-// as a full layer is walked (kvCache.walkWindow); on a device, where the pages
-// behind the window were never sent home, that restores nothing.
+// window of the restored length. Each device runs twice. Its pinned arm, split
+// tuner off and float tiles, compares the tokens for equality: the uncached run
+// prefills the prompt in other chunks than the restored one, and binary16
+// tiles round them differently (on a V100 Ergo's restored run lost the
+// uncached run's 8e-3 lead at its seventh token; on float tiles the two agree
+// bit for bit). Its shipping arm, the device's own tiles and tuner, feeds the
+// restored run the uncached run's tokens and holds every step's logits
+// coherent with the uncached run's (RULE 11c). The violation walks a windowed
+// layer from zero as a full layer is walked (kvCache.walkWindow); on a device,
+// where the pages behind the window were never sent home, that restores
+// nothing.
 func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
-	specs := append([]string{""}, testdevices.Specs("cuda", "vulkan", "metal")...)
+	type arm struct {
+		spec   string
+		pinned bool
+	}
+	arms := []arm{{"", true}}
+	for _, spec := range testdevices.Specs("cuda", "vulkan", "metal") {
+		arms = append(arms, arm{spec, true}, arm{spec, false})
+	}
 	for _, fx := range prefixWindowFixtures() {
 		t.Run(fx, func(t *testing.T) {
 			m, err := model.Open(jlmOf(t, testmodels.Path(fx)))
@@ -43,22 +60,31 @@ func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 			}
 			first := append(append([]int32{}, shared...), 41, 42, 43)
 			second := append(append([]int32{}, shared...), 51, 52, 53, 54, 55)
-			for _, spec := range specs {
+			for _, a := range arms {
+				spec := a.spec
 				name := spec
-				if name == "" {
+				switch {
+				case spec == "":
 					name = "host"
+				case a.pinned:
+					name += "-pinned"
 				}
 				t.Run(name, func(t *testing.T) {
 					var g *gpu.GPU
 					if spec != "" {
+						opts := []gpu.Option{gpu.WithDevices(spec)}
+						if a.pinned {
+							opts = append(opts, gpu.WithDeviceTune(gpu.TuneOff),
+								gpu.WithConfig(func(c *gpu.Config) { c.NoMMA = true }))
+						}
 						var err error
-						g, err = openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...)...)
+						g, err = openGPU(t, append(opts, testTierOpts(t)...)...)
 						if err != nil || g == nil {
 							noDevice(t, spec, err)
 						}
 						defer g.Close()
 					}
-					run := func(st KVStore, p []int32, walk bool) ([]int32, int, uint64) {
+					run := func(st KVStore, p []int32, walk bool, forced []int32) ([]int32, [][]float32, int, uint64) {
 						s := testInstance(t, m, maxSeq, WithKVF16(false))
 						defer s.Close()
 						if g != nil {
@@ -84,8 +110,13 @@ func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 							t.Fatal(err)
 						}
 						out := make([]int32, 0, gen)
+						logits := make([][]float32, 0, gen)
 						for i := 0; i < gen; i++ {
+							logits = append(logits, append([]float32(nil), lg...))
 							id := int32(argmax(lg))
+							if forced != nil {
+								id = forced[i]
+							}
 							out = append(out, id)
 							if lg, err = s.Forward(id); err != nil {
 								t.Fatal(err)
@@ -109,14 +140,33 @@ func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 								wb = max(wb, s.kv.layers[li].bytes())
 							}
 						}
-						return out, s.KVRestored(), wb
+						return out, logits, s.KVRestored(), wb
 					}
-					want, _, _ := run(nil, second, false)
+					// held is what a restored run's tokens and logits must keep of the
+					// uncached run's: its tokens on a pinned arm, and on the shipping
+					// arm, fed the uncached run's tokens, logits coherent at every step.
+					held := func(want, got []int32, wantL, gotL [][]float32) (bool, string) {
+						if a.pinned {
+							return equalTokens(want, got), ""
+						}
+						for i := range wantL {
+							if nmse, ok := coherentWithTheHost(wantL[i], gotL[i]); !ok {
+								return false, fmt.Sprintf("step %d: NMSE %.2e, argmax %d against the uncached run's %d",
+									i, nmse, argmaxID(gotL[i]), argmaxID(wantL[i]))
+							}
+						}
+						return true, ""
+					}
+					want, wantL, _, _ := run(nil, second, false, nil)
+					forced := want
+					if a.pinned {
+						forced = nil
+					}
 					st := NewMemStore()
-					if _, n, _ := run(st, first, false); n != 0 {
+					if _, _, n, _ := run(st, first, false, nil); n != 0 {
 						t.Fatalf("the first pass restored %d positions from an empty store", n)
 					}
-					got, reused, wb := run(st, second, false)
+					got, gotL, reused, wb := run(st, second, false, forced)
 					floor := len(shared) / 32 * 32
 					t.Logf("%d of %d shared positions restored; a windowed layer holds %d host bytes after",
 						reused, len(shared), wb)
@@ -124,14 +174,18 @@ func TestPrefixCacheRestoresAWindowedLayer(t *testing.T) {
 						t.Fatalf("restored %d positions of a %d-token shared prefix, want at least %d",
 							reused, len(shared), floor)
 					}
-					sameTokens(t, "windowed prefix", want, got)
-					// The violation, on a fresh store so nothing of the shipping arm's
+					if a.pinned {
+						sameTokens(t, "windowed prefix", want, got)
+					} else if ok, why := held(want, got, wantL, gotL); !ok {
+						t.Fatalf("windowed prefix on the device's own tiles: the restored run is not coherent with the uncached one at %s", why)
+					}
+					// The violation, on a fresh store so nothing of the gated run's
 					// pages is reused.
 					sv := NewMemStore()
-					run(sv, first, true)
-					bad, badN, _ := run(sv, second, true)
+					run(sv, first, true, nil)
+					bad, badL, badN, _ := run(sv, second, true, forced)
 					t.Logf("violation (windowed layers walked from zero): %d restored", badN)
-					if spec != "" && badN >= floor && equalTokens(bad, want) {
+					if ok, _ := held(want, bad, wantL, badL); spec != "" && badN >= floor && ok {
 						t.Fatal("walking a windowed layer from zero restored the prefix on a device that released " +
 							"its pages: the gate cannot tell the window restore from the full walk")
 					}

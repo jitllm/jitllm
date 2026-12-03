@@ -17,10 +17,11 @@ import (
 
 // windowFixtures are the fixtures with windowed layers: exaone4's sliding
 // window of 4, cohere2's sliding layers, llama4's chunked ones, gpt-oss's
-// alternating window and OLMo 3's.
+// alternating window, OLMo 3's, and Ergo's sliding layers beside unrotated
+// full ones.
 func windowFixtures() []string {
 	return []string{"synth-exaone4.gguf", "synth-cohere2.gguf", "synth-llama4.gguf", "synth-gptoss.gguf",
-		"synth-olmo3.gguf", "synth-gemma3n.gguf", "synth-gemma4.gguf"}
+		"synth-olmo3.gguf", "synth-gemma3n.gguf", "synth-gemma4.gguf", "synth-hf-ergo"}
 }
 
 // TestWindowedLayersHoldTheirWindow holds a windowed layer's history to its

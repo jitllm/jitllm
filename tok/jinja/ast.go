@@ -187,7 +187,18 @@ func (n *condExpr) exprNode()        {}
 type kwarg struct {
 	name  string
 	value expr
+	// spread is **value: a mapping whose entries are keyword arguments.
+	spread bool
 }
+
+// starExpr is *x in a call's arguments: a list whose items are positional
+// arguments.
+type starExpr struct {
+	x expr
+}
+
+func (n *starExpr) nodeType() string { return "star" }
+func (n *starExpr) exprNode()        {}
 
 // callExpr represents a function/method call.
 type callExpr struct {

@@ -8,8 +8,8 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 `go run ./scripts/genmodels docs/models.md`.
 
 - **72** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
-- **40** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **27** graphs, **4** of them reached only from safetensors
-- **35** graphs in all (`convert.GraphOf`, each a library file)
+- **41** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **28** graphs, **5** of them reached only from safetensors
+- **36** graphs in all (`convert.GraphOf`, each a library file)
 - **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **4** embedding encoders, and pooling on any decoder
@@ -28,6 +28,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `classic` | `bert`, `cohere2`, `command-r`, `dbrx`, `falcon`, `modern-bert`, `nemotron`, `nomic-bert`, `phi2`, `phimoe`, `stablelm`, `starcoder`, `starcoder2` | `PhiMoEForCausalLM`, `PhimoeForCausalLM` | `bert`: all-MiniLM, mxbai-embed-large, bge-large, snowflake-arctic-embed (embeddings); `cohere2`: Command R7B, Command A; `command-r`: Command-R, Aya, Aya Expanse; `dbrx`: DBRX; `falcon`: Falcon 7B, 40B, 180B; `modern-bert`: Laya (decision model, /v1/systemone); `nemotron`: Nemotron-4 Minitron, Nemotron-Mini; `nomic-bert`: nomic-embed-text (embeddings); `phi2`: Phi-2; `phimoe`: Phi-3.5-MoE, Phi-mini-MoE; `stablelm`: StableLM 2, StableLM 3B; `starcoder`: StarCoder, StarCoderBase, SantaCoder; `starcoder2`: StarCoder2 |
 | `compressed` | `deepseek4` | -- | DeepSeek V4 |
 | `dots1` | `bailingmoe2`, `dots1` | `Dots1ForCausalLM` | `bailingmoe2`: Ling 2.0 and Ring 2.0; `dots1`: dots.llm1 |
+| `ergo` | -- | `ErgoForCausalLM` | Ergo, its experts MXFP4 as published (safetensors only) |
 | `ernie4_5` | `ernie4_5` | -- | ERNIE 4.5 dense models |
 | `ernie4_5_moe` | `ernie4_5-moe` | `Ernie4_5_MoeForCausalLM` | ERNIE 4.5 mixtures (21B-A3B, 300B-A47B) |
 | `exaone4` | `exaone4` | `Exaone4ForCausalLM` | EXAONE 4.0 |
@@ -72,6 +73,7 @@ classes; any other is refused, and `model_type` is not a fallback.
 | `DeepseekV2ForCausalLM` | `latent` | DeepSeek-V2, V2-Lite, Coder-V2 |
 | `DeepseekV3ForCausalLM` | `latent` | DeepSeek-V3, R1, Kimi-K2, Moonlight |
 | `Dots1ForCausalLM` | `dots1` | dots.llm1 |
+| `ErgoForCausalLM` | `ergo` | Ergo, its experts MXFP4 as published (safetensors only) |
 | `Ernie4_5ForCausalLM` | `mixtral` | ERNIE 4.5 dense models |
 | `Ernie4_5_MoeForCausalLM` | `ernie4_5_moe` | ERNIE 4.5 mixtures |
 | `Exaone4ForCausalLM` | `exaone4` | EXAONE 4.0 |

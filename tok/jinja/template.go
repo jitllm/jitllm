@@ -115,6 +115,8 @@ func (x *Expr) Names() []string {
 			for _, a := range n.args {
 				walk(a)
 			}
+		case *starExpr:
+			walk(n.x)
 		case *listExpr:
 			for _, a := range n.items {
 				walk(a)

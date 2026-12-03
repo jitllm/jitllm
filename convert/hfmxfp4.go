@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jitllm/jitllm/convert/safetensors"
@@ -74,36 +75,44 @@ func empty(r json.RawMessage) bool {
 	return s == "" || s == "null" || s == "{}" || s == "[]"
 }
 
-// compressedTensorsOf reads the quantization_config a checkpoint states --
-// at the top of config.json or, as Kimi-K3 states it, under text_config; two
-// that differ are refused -- and answers whether its weights are
-// compressed-tensors MXFP4. A config of another quant_method is not this
+// quantizationConfig is the quantization_config a checkpoint states, at the
+// top of config.json or, as Kimi-K3 states it, under text_config; two that
+// differ are refused.
+func quantizationConfig(c *hfConfig) (json.RawMessage, error) {
+	raw := c.keys["quantization_config"]
+	tc, ok := c.keys["text_config"]
+	if !ok {
+		return raw, nil
+	}
+	var t struct {
+		Q json.RawMessage `json:"quantization_config"`
+	}
+	if err := json.Unmarshal(tc, &t); err != nil {
+		return nil, fmt.Errorf("convert: %s: text_config: %w", c.path, err)
+	}
+	switch {
+	case empty(t.Q):
+	case empty(raw):
+		raw = t.Q
+	default:
+		var a, b any
+		if json.Unmarshal(raw, &a) != nil || json.Unmarshal(t.Q, &b) != nil || !jsonEqual(a, b) {
+			return nil, fmt.Errorf("convert: %s: quantization_config differs between the top "+
+				"level and text_config", c.path)
+		}
+	}
+	return raw, nil
+}
+
+// compressedTensorsOf answers whether the checkpoint's weights are
+// compressed-tensors MXFP4 (quantizationConfig). A config of another quant_method is not this
 // reader's: its tensors' dtypes are refused where they are read. A
 // compressed-tensors config this reader cannot honour is refused here, by
 // name, before any tensor is read.
 func compressedTensorsOf(c *hfConfig) (bool, error) {
-	raw := c.keys["quantization_config"]
-	if tc, ok := c.keys["text_config"]; ok {
-		var t struct {
-			Q json.RawMessage `json:"quantization_config"`
-		}
-		if err := json.Unmarshal(tc, &t); err != nil {
-			return false, fmt.Errorf("convert: %s: text_config: %w", c.path, err)
-		}
-		switch {
-		case empty(t.Q):
-		case empty(raw):
-			raw = t.Q
-		default:
-			var a, b any
-			if json.Unmarshal(raw, &a) != nil || json.Unmarshal(t.Q, &b) != nil || !jsonEqual(a, b) {
-				return false, fmt.Errorf("convert: %s: quantization_config differs between the top "+
-					"level and text_config", c.path)
-			}
-		}
-	}
-	if empty(raw) {
-		return false, nil
+	raw, err := quantizationConfig(c)
+	if err != nil || empty(raw) {
+		return false, err
 	}
 	var q ctQuant
 	if err := json.Unmarshal(raw, &q); err != nil {
@@ -197,6 +206,86 @@ const (
 	ctScale  = ".weight_scale"
 )
 
+// transformers' Mxfp4Config, quant_method "mxfp4", and the layout a
+// checkpoint stating it may hold: a weight X is two uint8 tensors,
+//
+//	X        [..., rows, cols/2]   e2m1 codes, element 2i in the low nibble
+//	                               and 2i+1 in the high one
+//	X_scale  [..., rows, cols/32]  one E8M0 exponent per 32 elements of a
+//	                               row, value 2^(s-127)
+//
+// every axis before the last a row's. It is compressed-tensors' packing
+// under other names, and reads as the container's MXFP4 the same way.
+const mxScaleSuffix = "_scale"
+
+// mxfp4PairsOf answers whether the checkpoint states transformers' MXFP4
+// quantization. Its other keys say how transformers loads the weights
+// (dequantize) and which modules it leaves unquantized
+// (modules_to_not_convert, which the stored dtypes say too); any key past
+// those is refused by name.
+func mxfp4PairsOf(c *hfConfig) (bool, error) {
+	raw, err := quantizationConfig(c)
+	if err != nil || empty(raw) {
+		return false, err
+	}
+	var q map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &q); err != nil {
+		return false, fmt.Errorf("convert: %s: quantization_config: %w", c.path, err)
+	}
+	var method string
+	if err := json.Unmarshal(q["quant_method"], &method); err != nil || method != "mxfp4" {
+		return false, nil
+	}
+	for k, v := range q {
+		switch k {
+		case "quant_method", "dequantize", "modules_to_not_convert":
+		default:
+			if !empty(v) {
+				return false, fmt.Errorf("convert: %s: mxfp4 quantization_config key %s %s: %w",
+					c.path, k, v, ErrNotImplemented)
+			}
+		}
+	}
+	return true, nil
+}
+
+// mergeMXFP4Scales replaces each uint8 X with a uint8 X_scale beside it by
+// one X that reads as MXFP4, its shape checked against both from the
+// headers. Without an MXFP4 config nothing is merged: a uint8 tensor reaches
+// identify as a weight nobody can read and is refused there, and a scale of
+// another kind (BitNet's weight_scale beside its packed weight) is the
+// architecture's.
+func mergeMXFP4Scales(all map[string]hfLoc, mx bool) error {
+	if !mx {
+		return nil
+	}
+	for name, sc := range all {
+		base, ok := strings.CutSuffix(name, mxScaleSuffix)
+		if !ok {
+			continue
+		}
+		loc, paired := all[base]
+		if !paired {
+			continue
+		}
+		p, s := loc.t, sc.t
+		if p.DType != safetensors.U8 || s.DType != safetensors.U8 || len(p.Shape) < 2 || len(s.Shape) != len(p.Shape) {
+			return fmt.Errorf("convert: %s is %s%v and %s %s%v; MXFP4 is codes and scales, uint8 of one rank",
+				base, p.DType, p.Shape, name, s.DType, s.Shape)
+		}
+		n := len(p.Shape) - 1
+		_, cols := mxfp4Rows(p.Shape)
+		if cols%32 != 0 || !slices.Equal(p.Shape[:n], s.Shape[:n]) || s.Shape[n] != uint64(cols/32) {
+			want := append(slices.Clone(p.Shape[:n]), uint64(cols/32))
+			return fmt.Errorf("convert: %s codes rows of %d values, and its scales are %v; MXFP4 wants %v",
+				base, cols, s.Shape, want)
+		}
+		all[base] = hfLoc{f: loc.f, t: loc.t, sf: sc.f, st: sc.t}
+		delete(all, name)
+	}
+	return nil
+}
+
 // mergeMXFP4 replaces each X.weight_packed and X.weight_scale in all with
 // one X.weight that reads as MXFP4, its shape checked against both now, from
 // the headers, so a malformed pair fails before the writer has laid anything
@@ -255,7 +344,26 @@ func (l hfLoc) readMXFP4() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return mxfp4Blocks(p, s, int(l.t.Shape[0]), int(2*l.t.Shape[1]))
+	rows, cols := mxfp4Rows(l.t.Shape)
+	return mxfp4Blocks(p, s, rows, cols)
+}
+
+// mxfp4Rows is the rows and the values a row of a code tensor of the given
+// shape holds: its last axis two codes a byte, every other axis rows.
+func mxfp4Rows(codes []uint64) (rows, cols int) {
+	rows = 1
+	for _, d := range codes[:len(codes)-1] {
+		rows *= int(d)
+	}
+	return rows, int(2 * codes[len(codes)-1])
+}
+
+// mxfp4Shape is the shape of the values a code tensor of the given shape
+// holds.
+func mxfp4Shape(codes []uint64) []uint64 {
+	s := slices.Clone(codes)
+	s[len(s)-1] *= 2
+	return s
 }
 
 // mxfp4Blocks repacks compressed-tensors' rows (codes in element order, two

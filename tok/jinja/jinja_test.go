@@ -206,6 +206,43 @@ func TestDictMethods(t *testing.T) {
 	}
 }
 
+// TestCallsSpreadTheirArguments holds *list and **mapping in a call's
+// arguments, and dict as Python's: its mapping's entries first, then the
+// keywords in the call's order, a later one replacing an earlier.
+func TestCallsSpreadTheirArguments(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`{%- set d = dict(m, **{"z": 3, "a": 9}) -%}{{ d | tojson }}`, `{"b": 1, "a": 9, "z": 3}`},
+		{`{{ dict(y=1, x=2, **{"w": 0}) | tojson }}`, `{"y": 1, "x": 2, "w": 0}`},
+		{`{{ dict(m) | tojson }}`, `{"b": 1, "a": 2}`},
+		{`{{ dict() | tojson }}`, `{}`},
+		{`{{ "{}-{}".format(*["p", "q"]) }}`, `p-q`},
+		{`{{ l | join(**{"d": "+"}) }}`, `1+2`},
+		{`{%- macro f(a, b) -%}{{ a }}{{ b }}{%- endmacro -%}{{ f(*l) }}`, `12`},
+		{`{%- macro f(a, b) -%}{{ a }}{{ b }}{%- endmacro -%}{{ f(**{"b": "x", "a": "y"}) }}`, `yx`},
+	} {
+		tmpl, err := jinja.Compile(`{%- set m = {"b": 1, "a": 2} -%}` + c.src)
+		if err != nil {
+			t.Fatalf("%s: compile: %v", c.src, err)
+		}
+		got, err := tmpl.Render(map[string]any{"l": []any{1, 2}})
+		if err != nil {
+			t.Fatalf("%s: render: %v", c.src, err)
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.src, got, c.want)
+		}
+	}
+	for _, src := range []string{`{{ dict(**l) }}`, `{{ dict(*m) }}`, `{{ dict(l) }}`} {
+		tmpl, err := jinja.Compile(src)
+		if err != nil {
+			t.Fatalf("%s: compile: %v", src, err)
+		}
+		if _, err := tmpl.Render(map[string]any{"m": map[string]any{"a": 1}, "l": []any{1, 2}}); err == nil {
+			t.Errorf("%s rendered: want an error", src)
+		}
+	}
+}
+
 func TestFromJSONWithDictItems(t *testing.T) {
 	source := `{%- set func = tool['function'] -%}
 {%- set args = func['arguments'] -%}
