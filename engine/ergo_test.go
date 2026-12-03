@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -31,10 +33,9 @@ const ergoTiles = 1e-5
 // one chunk on float tiles. On its own tiles the prompt is held to the
 // nearer of the int8 run and transformers' own logits, and half the blocks at a binary16 history (the
 // shipping default on amd64) to the int8 run within the history's band. The
-// device's tuner is off. Each feature the device tier runs for Ergo, removed
-// on the every-block arm, must leave the bound: the routed experts' own
-// norm, the per-expert norm rows, the gains on the attention's output and on
-// the feed-forward's residual, and the full layers' query scale.
+// device's tuner is off. Each of Ergo's graph differences (ergoViolations),
+// removed with every block on the CPU and on each device, must leave the
+// bound.
 func TestErgoOnEveryDevice(t *testing.T) {
 	const name = "synth-hf-ergo"
 	m, err := model.Open(hfContainer(t, name))
@@ -63,6 +64,25 @@ func TestErgoOnEveryDevice(t *testing.T) {
 	t.Logf("every block on the CPU at an f16 history: worst NMSE %.3e against the int8 run", cpu16)
 	if !(cpu16 <= ergoF16History) {
 		t.Errorf("every block on the CPU at an f16 history: worst NMSE %.3e against the int8 run, bound %.0e", cpu16, ergoF16History)
+	}
+	cpu := func() float64 {
+		st := testInstance(t, m, len(ids)+1, WithKVF16(false))
+		defer st.Close()
+		return worst(st)
+	}
+	w := cpu()
+	t.Logf("every block on the CPU: worst NMSE %.3e against the int8 run", w)
+	if !(w <= hfNMSE) {
+		t.Fatalf("every block on the CPU: worst NMSE %.3e against the int8 run, bound %.0e", w, hfNMSE)
+	}
+	for _, v := range ergoViolations() {
+		undo := v.apply(m)
+		w := cpu()
+		undo()
+		t.Logf("%s, every block on the CPU: worst NMSE %.3e", v.name, w)
+		if !(w > hfNMSE) {
+			t.Errorf("%s on the CPU: worst NMSE %.3e, inside the bound: the CPU does not see the feature", v.name, w)
+		}
 	}
 	ran := 0
 	for _, spec := range stepDevices() {
@@ -145,20 +165,49 @@ func TestErgoOnEveryDevice(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Skip("no device listed")
+		t.Log("no device listed: the CPU's arms alone ran")
 	}
 }
 
+// ergoViolations are Ergo's graph differences, each taken out of the stated
+// graph or the container.
 func ergoViolations() []inkling2Violation {
 	skipped := func(name string) func(*model.Model) func() {
 		return func(m *model.Model) func() { return restated(m, skipping(opsNamed(name), 0)) }
+	}
+	// The selection's bias weighing the experts too: their weights taken
+	// from the biased scores.
+	biasWeighs := func(m *model.Model) func() {
+		return restated(m, func(g *graph.Graph) *graph.Graph {
+			biased := written(g, named(g, "router.biased"))
+			if len(biased) == 0 {
+				return g
+			}
+			return editing(opsNamed("router.w"), func(o *graph.Op) { o.In[0] = biased[0] })(g)
+		})
 	}
 	return []inkling2Violation{
 		{"the routed experts not normed", skipped("experts.normed")},
 		{"no per-expert norm rows", skipped("experts.scaled")},
 		{"no gain on the attention's output", skipped("attn.gained")},
+		{"no gain on the attention's residual", skipped("attn.residual")},
+		{"no gain on the feed-forward's output", skipped("ffn.gained")},
 		{"no gain on the feed-forward's residual", skipped("ffn.residual")},
 		{"no query scale on the full layers", skipped("q.global_scale")},
+		{"no bias in the selection", skipped("router.biased")},
+		{"the selection's bias in the experts' weights", biasWeighs},
+		{"the experts' weights not renormalised", skipped("router.wn")},
+		{"the experts' weights not scaled", skipped("router.scaled")},
+		{"no norm on the shared expert's output", func(m *model.Model) func() {
+			return restated(m, skipping(opsBinding(jlm.RolePostFFNNorm1), 0))
+		}},
+		{"SiLU for relu2", actSwap(0)},
+		{"rotary on the full layers", func(m *model.Model) func() {
+			return cfgMut(m, func(c *model.Config) { c.NoPEGlobal = false })
+		}},
+		{"no sliding window", func(m *model.Model) func() {
+			return jlmMut(m, func(c *jlm.Config) { c.SWAWindow = 1 << 20 })
+		}},
 	}
 }
 
