@@ -148,6 +148,9 @@ Made rather than fetched -- the script's header has the commands:
 - `synth-llama4-q8-hf/`: `scripts/llama4hf.py`, `synth-llama4-q8.gguf` read back
   into its transformers class, the directory `scripts/rowsgold.py` takes the
   serving gate's numerical reference from;
+- `real-ergo-mxfp4-rows/`: `scripts/mxfp4rows.py`, rows of Ergo's routed
+  experts as its MXFP4 release publishes them beside the same rows of its BF16
+  release, read by HTTP ranges, for `convert.TestMXFP4PairsReadAReleasedCheckpoint`;
 - `split-test/`: `convert.TestSplitGGUFConvertsLikeTheWholeFile` needs
   tinyllama split by llama.cpp's own tool, in the model directory:
 

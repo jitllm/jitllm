@@ -20,10 +20,11 @@ shared_up_proj and shared_down_proj stored [in, out], ...), its routed experts
 MXFP4 as published: feed_forward.up_proj and down_proj uint8 [experts, out,
 in/2], element 2i in the low nibble and 2i+1 in the high one, and beside each
 an E8M0 <name>_scale uint8 [experts, out, in/32], value 2^(s-127), with
-quantization_config {"quant_method": "mxfp4"}. That layout was read off the
-real checkpoint against its BF16 release: one expert's rows decoded so
-are within MXFP4's rounding of the BF16 columns (relative error 0.11, cosine
-0.994), and with the nibbles swapped they are not (1.48, -0.09).
+quantization_config {"quant_method": "mxfp4"}. That layout is the real
+checkpoint's, held against its BF16 release through the converter's own
+reader (scripts/mxfp4rows.py, convert.TestMXFP4PairsReadAReleasedCheckpoint):
+one expert's rows decoded so are within MXFP4's rounding of the BF16 columns,
+and with the nibbles swapped they are not.
 
 transformers does not read that layout (its MXFP4 path knows only another
 model's expert names; the model card sends transformers users to the BF16
