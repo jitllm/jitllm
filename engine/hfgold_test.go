@@ -118,11 +118,16 @@ func safetensorsMatchTransformers(t *testing.T, opts ...Option) {
 					// adds, where those depart from its post-processor's
 					ClsIDs []int32 `json:"cls_ids"`
 				} `json:"tok"`
-				Pos []struct {
-					Argmax int       `json:"argmax"`
-					Max    float64   `json:"max"`
-					Head   []float64 `json:"head"`
-				} `json:"pos"`
+				Pos []hfGoldRow `json:"pos"`
+				// The reference with every quantized weight's dot on int8
+				// activations, Block to a block, as the engine runs it, where
+				// the fixture stores such a weight; Band is its worst NMSE
+				// against the reference's own rows.
+				Q8 *struct {
+					Block int         `json:"block"`
+					Band  float64     `json:"band"`
+					Pos   []hfGoldRow `json:"pos"`
+				} `json:"q8"`
 			}
 			if err := json.Unmarshal(b, &gold); err != nil {
 				t.Fatal(err)
@@ -183,21 +188,21 @@ func safetensorsMatchTransformers(t *testing.T, opts ...Option) {
 			}
 			st := testInstance(t, m, len(gold.IDs)+1, instOpts...)
 			defer st.Close()
-			worst := 0.0
+			worst, plain := 0.0, 0.0
 			bound := hfNMSE
+			rows := gold.Pos
+			if gold.Q8 != nil {
+				rows = gold.Q8.Pos
+			}
 			for p, id := range gold.IDs {
 				lg, err := st.Forward(id)
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := gold.Pos[p]
-				var num, den float64
-				for i, w := range want.Head {
-					d := float64(lg[i]) - w
-					num, den = num+d*d, den+w*w
-				}
-				nmse := num / den
+				want := rows[p]
+				nmse := hfRowNMSE(lg, want.Head)
 				worst = max(worst, nmse)
+				plain = max(plain, hfRowNMSE(lg, gold.Pos[p].Head))
 				best := 0
 				for i, v := range lg {
 					if v > lg[best] {
@@ -214,11 +219,33 @@ func safetensorsMatchTransformers(t *testing.T, opts ...Option) {
 				}
 			}
 			t.Logf("%d positions, worst NMSE %.2e", len(gold.IDs), worst)
+			if gold.Q8 != nil {
+				t.Logf("held to the reference at int8 activations in blocks of %d; against its own rows "+
+					"the engine reads %.2e, the two references %.2e apart", gold.Q8.Block, plain, gold.Q8.Band)
+			}
 		})
 	}
 	if len(large) > 0 {
 		t.Logf("over 2 GiB, not swept (JITLLM_SLOW=1 admits them): %s", strings.Join(large, ", "))
 	}
+}
+
+// hfGoldRow is one position of a golden: its argmax, its largest logit and
+// the vocabulary's head.
+type hfGoldRow struct {
+	Argmax int       `json:"argmax"`
+	Max    float64   `json:"max"`
+	Head   []float64 `json:"head"`
+}
+
+// hfRowNMSE is lg's NMSE against the head of a golden row.
+func hfRowNMSE(lg []float32, head []float64) float64 {
+	var num, den float64
+	for i, w := range head {
+		d := float64(lg[i]) - w
+		num, den = num+d*d, den+w*w
+	}
+	return num / den
 }
 
 // hfContainer converts a fixture fresh, every run: jlmOfSafetensors' cache is

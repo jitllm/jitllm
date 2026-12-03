@@ -352,6 +352,13 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := mergeMXFP4(all, mx); err != nil {
 		return nil, err
 	}
+	pairs, err := mxfp4PairsOf(hc)
+	if err != nil {
+		return nil, err
+	}
+	if err := mergeMXFP4Scales(all, pairs); err != nil {
+		return nil, err
+	}
 	fp8, err := hfQuantGroupsOf(dir)
 	if err != nil {
 		return nil, err
@@ -477,8 +484,8 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		} else if loc.q != 0 {
 			ty, shape, read = loc.q, loc.fp8Shape(), loc.readFP8
 		} else if loc.mx() {
-			// [rows, cols] of MXFP4 values, read as GGUF's blocks.
-			ty, shape, read = jlm.TypeMX4, []uint64{t.Shape[0], 2 * t.Shape[1]}, loc.readMXFP4
+			// [..., rows, cols] of MXFP4 values, read as GGUF's blocks.
+			ty, shape, read = jlm.TypeMX4, mxfp4Shape(t.Shape), loc.readMXFP4
 		} else {
 			var widen bool
 			if ty, widen, err = hfTypeOf(t.DType); err != nil {
