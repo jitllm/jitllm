@@ -2047,12 +2047,17 @@ type GPU struct {
 	// the model does not fit. See PlanBlocks.
 	planN int
 	share []int
-	// planExtra is what the placement leaves room for besides the blocks'
-	// weights (PlanBlocks), and planBase each device's use when the plan
-	// began, so a fixed cost is measured against it and a device already
-	// holding another model's weights is counted for what it has left.
-	planExtra uint64
-	planBase  []uint64
+	// planHist and planHead are what the placement leaves room for besides
+	// the blocks' weights (PlanBlocks), and planBase each device's use when
+	// the plan began, so a fixed cost is measured against it and a device
+	// already holding another model's weights is counted for what it has left.
+	planHist, planHead uint64
+	planBase           []uint64
+	// left is, by session, the device each block it released was on, until
+	// the block is placed again: a block given back to be offered again
+	// (streamed in place of resident) goes back there rather than to the
+	// cursor's device. Under mu.
+	left map[uint64]map[int]*devTier
 	// pools is every distinct budget, for reporting. Two devices on one heap
 	// share one entry.
 	pools []*Pool

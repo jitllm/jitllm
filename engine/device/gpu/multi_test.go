@@ -813,28 +813,33 @@ func TestAFullTailSendsTheHeadToACardWithRoom(t *testing.T) {
 // TestAPlannedModelThatFitsIsSpreadOverTheDevices is GPU.PlanBlocks: blocks
 // that fit are split in proportion to the budgets over the fewest devices that
 // hold them, rather than filling the first (which left no room for prefill
-// scratch). A model that does not fit keeps fill-first placement.
+// scratch), and the output projection is held whole on one of them. A model
+// that does not fit keeps fill-first placement.
 func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 	p := fakePlan()
 	sc, blk := onceAndBlock(t, p)
 	for _, tc := range []struct {
-		n     int
-		plan  bool
-		extra uint64
-		want  string
+		n          int
+		plan       bool
+		hist, head uint64
+		want       string
 	}{
-		{4, true, 0, "[0 0 1 1]"},  // fits in two: spread over TWO, not three
-		{4, false, 0, "[0 0 0 1]"}, // no plan: fill-first, as before
-		{2, true, 0, "[0 0]"},      // one device holds it with room: stays on one
+		{4, true, 0, 0, "[0 0 1 1]"},  // fits in two: spread over TWO, not three
+		{4, false, 0, 0, "[0 0 0 1]"}, // no plan: fill-first, as before
+		{2, true, 0, 0, "[0 0]"},      // one device holds it with room: stays on one
 		// One device holds the weights to its last byte, which leaves none
 		// for the prompt's scratch: the plan takes a second.
-		{3, true, 0, "[0 0 1]"},
-		{7, true, 0, "[0 0 1 1 1 2 2]"},         // needs all three: spread over three
-		{10, true, 0, "[0 0 0 1 1 1 2 2 2 -1]"}, // does not fit: fill-first, one left over
+		{3, true, 0, 0, "[0 0 1]"},
+		{7, true, 0, 0, "[0 0 1 1 1 2 2]"},         // needs all three: spread over three
+		{10, true, 0, 0, "[0 0 0 1 1 1 2 2 2 -1]"}, // does not fit: fill-first, one left over
 		// Two devices hold the weights (the first case) and not the history
-		// and head beside them: the plan takes a third. The first two blocks
-		// price the plan, so they are on device 0 already.
-		{4, true, 2 * blk, "[0 0 1 2]"},
+		// beside them: the plan takes a third. The first two blocks price
+		// the plan, so they are on device 0 already.
+		{4, true, 2 * blk, 0, "[0 0 1 2]"},
+		// A projection of two and a half blocks is one allocation: the last
+		// device keeps room for it whole. Shared out as history is, the
+		// blocks went [0 0 1 2 2] and no device had the room left.
+		{5, true, 0, 2*blk + blk/2, "[0 0 1 1 1]"},
 	} {
 		// Each device a plan touches adds a crossing, so it spreads over the
 		// fewest that hold the model.
@@ -844,7 +849,7 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 			t.Fatalf("New: %v", err)
 		}
 		if tc.plan {
-			g.PlanBlocks(tc.n, tc.extra)
+			g.PlanBlocks(tc.n, tc.hist, tc.head)
 		}
 		ws := blocks(p, tc.n)
 		for li := range ws {
@@ -855,6 +860,37 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%d blocks, plan %v: placement %s, want %s", tc.n, tc.plan, got, tc.want)
 		}
+	}
+}
+
+// TestABlockGivenBackGoesBackToItsDevice: a block released to be offered
+// again -- a resident mixture block streamed for the projection's room --
+// is placed on the device it left, not the cursor's. The cursor sits on the
+// device of the highest block, and Ergo's blocks streamed for the projection
+// on eight V100s each went onto the last card, filling it one block after
+// another while the cards they left stood empty.
+func TestABlockGivenBackGoesBackToItsDevice(t *testing.T) {
+	p := fakePlan()
+	sc, blk := onceAndBlock(t, p)
+	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: sc + 2*blk + blk/2}, {Dev: &fakeDev{}, Bytes: sc + 2*blk + blk/2}},
+		WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer g.Close()
+	ws := blocks(p, 4)
+	for li := range ws {
+		g.PrepLayer(li, p, ws[li])
+	}
+	if got := fmt.Sprint(placement(g, 4)); got != "[0 0 1 1]" {
+		t.Fatalf("placement %s, want [0 0 1 1]", got)
+	}
+	g.ReleaseLayers(1, 2)
+	if !g.PrepLayer(1, p, ws[1]) {
+		t.Fatalf("block 1 given back was refused: %s", g.Err())
+	}
+	if got := fmt.Sprint(placement(g, 4)); got != "[0 0 1 1]" {
+		t.Fatalf("placement %s after block 1 was given back and offered again, want [0 0 1 1]", got)
 	}
 }
 

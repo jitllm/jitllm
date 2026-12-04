@@ -1082,7 +1082,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		// The router spreads a model that fits over its devices instead of
 		// filling the first to the brim (gpu.GPU.PlanBlocks).
 		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planExtra(hi))
+			pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
 		s.autoStreamed = 0
@@ -2127,12 +2127,12 @@ func (s *Instance) blockWeights(li int) (nn.LayerWeights, error) {
 	return s.offerWeights(li, true), nil
 }
 
-// planExtra is what a placement of blocks [0,hi) must leave room for besides
-// their weights (nn.BlockPlanner): the history this instance's context will hold
-// on its attention blocks, counted as K and V (MLA's latent row) of float32 or
-// of the instance's typed history, which a card holds as the type's bytes,
-// and the output projection. A recurrent block's state is fixed and small.
-func (s *Instance) planExtra(hi int) uint64 {
+// planHistory is the history a placement of blocks [0,hi) must leave room for
+// beside their weights (nn.BlockPlanner): what this instance's context will
+// hold on its attention blocks, counted as K and V (MLA's latent row) of
+// float32 or of the instance's typed history, which a card holds as the
+// type's bytes. A recurrent block's state is fixed and small.
+func (s *Instance) planHistory(hi int) uint64 {
 	c := s.c
 	row := func(w int) uint64 {
 		if f := s.kvFmt; f.Quantized() || f == nn.KVBF16 {
@@ -2151,7 +2151,21 @@ func (s *Instance) planExtra(hi int) uint64 {
 			n++
 		}
 	}
-	return n*perPos*uint64(s.maxSeq) + s.m.HeadReadBytes()
+	return n * perPos * uint64(s.maxSeq)
+}
+
+// planHead is what the output projection takes on the device that holds it
+// (nn.BlockPlanner): its matrix, and the input rows' tables it gathers there
+// where the model gathers them on a device (devTier.embedNeed).
+func (s *Instance) planHead() uint64 {
+	n := s.m.HeadReadBytes()
+	if s.m.FrontGraphs().Embed == nil {
+		return n
+	}
+	if !s.c.TiedEmbd {
+		n += model.TensorBytes(s.dense.Embd)
+	}
+	return n + model.TensorBytes(s.dense.PosEmbd)
 }
 
 // planFor is the block's plan with no weights in it: s.plan adjusted for what
