@@ -73,7 +73,9 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 		return nil, fmt.Errorf("convert: WithHead joins a GGUF head to a GGUF; %s is safetensors", name)
 	}
 	if o.q8 {
-		quantizeMatrices(s.Tensors)
+		if err := quantizeMatrices(s); err != nil {
+			return nil, err
+		}
 	}
 	// FromShards' steps before the write, each of which the header carries.
 	if err := o.applyChatTemplate(s); err != nil {

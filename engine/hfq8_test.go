@@ -13,6 +13,7 @@ import (
 
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -54,16 +55,20 @@ func TestSafetensorsQ8MatchTransformers(t *testing.T) {
 			if _, err := convert.FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}, convert.WithQ8()); err != nil {
 				t.Fatalf("convert %s: %v", dir, err)
 			}
+			values := readAsValues(t, dst)
 			f, err := jlm.Open(dst)
 			if err != nil {
 				t.Fatal(err)
 			}
 			q8, float := 0, 0
 			for _, e := range f.Entries() {
+				asValues := e.Block != jlm.DenseBlock && values[pageRole{int(e.Block), e.Role}]
 				switch {
+				case e.Type == jlm.TypeQ8 && asValues:
+					t.Errorf("%v of page %d is Q8_0, and an op other than a matrix product reads it as its values", e.Role, e.Block)
 				case e.Type == jlm.TypeQ8:
 					q8++
-				case jlm.Verbatim(e.Type) && e.NDim >= 2 && e.Dims[0]%32 == 0 && e.Role != jlm.RoleRouter && e.Role != jlm.RoleShRouter:
+				case jlm.Verbatim(e.Type) && e.NDim >= 2 && e.Dims[0]%32 == 0 && e.Role != jlm.RoleRouter && e.Role != jlm.RoleShRouter && !asValues:
 					float++
 				}
 			}
@@ -171,3 +176,35 @@ func runTraced(t *testing.T, path string, ids []int32) ([][]float32, [][]string)
 // [5 0] -- expert 0's selection score (sigmoid plus bias) led expert 2's by
 // 0.0298 in float and trails it by 0.0021 in Q8_0.
 const hfQ8NMSE = 5e-2
+
+type pageRole struct {
+	page int
+	role jlm.Role
+}
+
+// readAsValues is, by page and role, the block tensors the container at
+// path binds to an op other than a matrix product.
+func readAsValues(t *testing.T, path string) map[pageRole]bool {
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	c, comp := m.Container.Config(), m.Composing()
+	values := map[pageRole]bool{}
+	for li := range c.Blocks.Of {
+		g := comp.BlockGraph(li)
+		if g == nil {
+			t.Fatalf("block %d states no graph", li)
+		}
+		for _, o := range g.Ops {
+			if o.Kind == graph.OpMatVec || o.Kind == graph.OpExpertMatVec {
+				continue
+			}
+			for _, w := range o.Weight {
+				values[pageRole{c.PageOf(li), w.Role}] = true
+			}
+		}
+	}
+	return values
+}

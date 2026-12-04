@@ -16,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/convert/safetensors"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/graph"
 )
 
 // The second input format, producing the same container gguf.go does. A
@@ -98,7 +99,9 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, fmt.Errorf("convert: WithHead joins a GGUF head to a GGUF; %s is safetensors", name)
 	}
 	if o.q8 {
-		quantizeMatrices(s.Tensors)
+		if err := quantizeMatrices(s); err != nil {
+			return nil, err
+		}
 	}
 	if err := o.applyChatTemplate(s); err != nil {
 		return nil, err
@@ -180,15 +183,22 @@ func WithHead(path string) Option { return func(o *options) { o.head = path } }
 func WithQ8() Option { return func(o *options) { o.q8 = true } }
 
 // quantizeMatrices rewrites every float matrix whose rows are whole Q8_0
-// blocks, at the point its bytes are read. Routers stay float: a flipped top-k
+// blocks, at the point its bytes are read. A block's tensor its stated graph
+// binds to an op other than a matrix product is not one: a norm's scale is
+// read as its values, whatever its shape. Routers stay float: a flipped top-k
 // selection is a different model, not a noisier one. Vectors, convolution taps
 // and ragged k are carried as they are.
-func quantizeMatrices(ts []jlm.Tensor) {
-	for i := range ts {
-		t := &ts[i]
+func quantizeMatrices(s *jlm.Source) error {
+	values, err := readAsValues(s)
+	if err != nil {
+		return err
+	}
+	for i := range s.Tensors {
+		t := &s.Tensors[i]
 		switch {
 		case t.NDim < 2, t.Dims[0]%q8Elems != 0,
-			t.Role == jlm.RoleRouter, t.Role == jlm.RoleShRouter:
+			t.Role == jlm.RoleRouter, t.Role == jlm.RoleShRouter,
+			t.Block != jlm.DenseBlock && values[pageRole{int(t.Block), t.Role}]:
 			continue
 		}
 		src, ok := sourceType(t.Type)
@@ -213,6 +223,38 @@ func quantizeMatrices(ts []jlm.Tensor) {
 			return quantizeQ8Rows(vals, k, len(vals)/k), nil
 		}
 	}
+	return nil
+}
+
+type pageRole struct {
+	page int
+	role jlm.Role
+}
+
+// readAsValues is every block tensor s's stated graphs bind to an op other
+// than a matrix product, by its page and role.
+func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
+	c := s.Config
+	names, err := readTensorNames()
+	if err != nil {
+		return nil, err
+	}
+	values := map[pageRole]bool{}
+	for li := range c.Blocks.Of {
+		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+		if err != nil {
+			return nil, fmt.Errorf("convert: block %d's stated graph: %w", li, err)
+		}
+		for _, o := range g.Ops {
+			if o.Kind == graph.OpMatVec || o.Kind == graph.OpExpertMatVec {
+				continue
+			}
+			for _, w := range o.Weight {
+				values[pageRole{c.PageOf(li), w.Role}] = true
+			}
+		}
+	}
+	return values, nil
 }
 
 // IsSafetensors reports whether src names a safetensors model -- a directory
