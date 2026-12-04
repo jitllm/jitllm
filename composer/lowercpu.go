@@ -397,15 +397,23 @@ func (e *x86Lowerer) node(i int) {
 			a.MOVLLoad(e.reg(i), m)
 			return
 		}
-		if k.Bufs[nd.Buf].Half {
-			if e.lanes(home) == 0 {
-				r := e.reg(i)
+		if b := k.Bufs[nd.Buf]; b.Half {
+			r := e.reg(i)
+			switch {
+			case e.lanes(home) == 0:
 				a.VPXOR(r, r, r)
 				a.VPINSRWLoad(r, r, m, 0)
-				a.VCVTPH2PSReg(e.reg(i), e.reg(i))
-				return
+				if !b.BF16 {
+					a.VCVTPH2PSReg(r, r)
+				}
+			case b.BF16:
+				a.VPMOVZXWD(r, m)
+			default:
+				a.VCVTPH2PS(r, m)
 			}
-			a.VCVTPH2PS(e.reg(i), m)
+			if b.BF16 {
+				a.VPSLLD(r, r, 16)
+			}
 			return
 		}
 		switch {

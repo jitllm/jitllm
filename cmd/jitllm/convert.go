@@ -139,7 +139,7 @@ func convertCmd(args []string) error {
 			opts = append(opts, convert.WithModelJSON(*modelJSON))
 		}
 		if *plan {
-			return planConvert(sm, src, dst, *q8, opts)
+			return planConvert(sm, src, dst, opts)
 		}
 		if n, ok := jlm.Resumable(dst); ok {
 			fmt.Fprintf(os.Stderr, "resume   %s.part's journal has %d tensor(s) written: the write "+

@@ -77,18 +77,22 @@ func (e *a64Lowerer) node(i int) {
 			return
 		}
 		r := e.reg(i)
-		if k.Bufs[nd.Buf].Half {
+		if b := k.Bufs[nd.Buf]; b.Half {
+			widen := a.FCVTL
+			if b.BF16 {
+				widen = a.SHLL
+			}
 			if x.lanes(home) == 0 {
 				a.MOVIzero(lo(r))
 				a.LD1h0(lo(r), e.bare(m))
-				a.FCVTL(lo(r), lo(r))
+				widen(lo(r), lo(r))
 				a.MOVIzero(hi(r))
 				return
 			}
 			e.vaccess(a64.A64LdrD, lo(r), m)
 			e.vaccess(a64.A64LdrD, hi(r), m.plus(8))
-			a.FCVTL(lo(r), lo(r))
-			a.FCVTL(hi(r), hi(r))
+			widen(lo(r), lo(r))
+			widen(hi(r), hi(r))
 			return
 		}
 		switch {
