@@ -13,14 +13,22 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestInputRowsAFullHeadCardCannotGather places block 0 on one card and the
-// head on a second, which gathers a chunk's input rows and reads them back for
-// the first (GPU.embedRows), and caps the second at what the placement holds
-// plus a MiB: no room for the rows' buffer. The card must decline the rows,
-// counted, and the host's input rows run in their place, the logits within
-// three times the band the placement with room shows. It answered for rows
-// nothing wrote: the first chunk ran on zeros, every history page of the
-// second card's blocks zero, NMSE 1.46 against the host.
+// TestInputRowsAFullHeadCardCannotGather places blocks 0-2 on one card, the
+// head and the blocks after them on a second, which gathers a chunk's input
+// rows into buffers of its own (GPU.embedRows), and the last block on the CPU.
+// The rows' buffers are taken at the head's placement, beside its tables: the
+// head is placed with them or refused for its own room, and no step charges
+// the cards' scratch for them. So the second card, capped at what the
+// placement with room holds plus a MiB, gathers every chunk's rows itself,
+// none declined for room at a step, and answers within three times the band
+// the placement with room shows. The bug this gate was
+// written for answered for rows nothing wrote: the first chunk ran on zeros,
+// every history page of the second card's blocks zero, NMSE 1.46 against the
+// host.
+//
+// VIOLATION SIGNATURE. Rows' buffers taken at the first call instead, as
+// they were before placement took them, grow the scratch the placement with
+// room charged by the rows' bytes at that call.
 func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 	p := jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm"))
 	if _, err := os.Stat(p); err != nil {
@@ -47,42 +55,57 @@ func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 		noDevice(t, "second device", nil)
 	}
 	testdevices.Require(t, "cuda:0", second[0])
-	// The last block on the CPU, the head on the second card.
-	place := Placement{Blocks: map[int]Place{}, Head: &Place{On: second[0]}, Strict: true}
-	for li := 0; li < m.Cfg.NLayer; li++ {
-		place.Blocks[li] = Place{On: second[0]}
-		if li < 3 {
-			place.Blocks[li] = Place{On: "cuda:0"}
+	placement := func() Placement {
+		place := Placement{Blocks: map[int]Place{}, Head: &Place{On: second[0]}, Strict: true}
+		for li := 0; li < m.Cfg.NLayer; li++ {
+			place.Blocks[li] = Place{On: second[0]}
+			if li < 3 {
+				place.Blocks[li] = Place{On: "cuda:0"}
+			}
 		}
+		place.Blocks[m.Cfg.NLayer-1] = Place{On: nn.CPU}
+		return place
 	}
-	place.Blocks[m.Cfg.NLayer-1] = Place{On: nn.CPU}
-	// What the second card holds placed, measured on a probe.
-	probe, err := openGPU(t, gpu.WithDevices("cuda:0,"+second[0]), gpu.WithDeviceTune(gpu.TuneOff))
-	if err != nil || probe == nil {
-		noDevice(t, "cuda:0,"+second[0], err)
+	open := func(limit uint64) *gpu.GPU {
+		spec := "cuda:0," + second[0]
+		if limit > 0 {
+			spec += "=" + strconv.FormatUint(limit, 10)
+		}
+		g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || g == nil {
+			noDevice(t, spec, err)
+		}
+		return g
 	}
-	pi, err := NewInstance(m, len(prompt)+2, WithPlacement(place))
+	// The placement with room: its rows gathered on the card, and the band.
+	probe := open(0)
+	pi, err := NewInstance(m, len(prompt)+2, WithPlacement(placement()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := pi.SetDevice(probe); err != nil {
 		t.Fatal(err)
 	}
-	held := probe.Budgets()[1].Used + 1<<20
-	// The band: the placement with room, its rows gathered on the card.
+	held, placed := probe.Budgets()[1].Used, probe.Stats().ScratchBytes
 	free, err := pi.Prefill(prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if grown := probe.Stats().ScratchBytes; grown != placed {
+		t.Errorf("the cards' scratch went from %d bytes at placement to %d at the prefill: a step took buffers the placement did not", placed, grown)
+	}
 	band, _ := nmseOf(free, want)
+	served, declined := pi.Account(second[0]).Steps.Of(nn.ComposedEmbed | nn.PromptEmbed)
 	pi.Close()
 	probe.Close()
-	g, err := openGPU(t, gpu.WithDevices("cuda:0,"+second[0]+"="+strconv.FormatUint(held, 10)), gpu.WithDeviceTune(gpu.TuneOff))
-	if err != nil || g == nil {
-		noDevice(t, "capped "+second[0], err)
+	if served == 0 || declined[nn.DeclineNoRoom] > 0 {
+		t.Fatalf("with room %s gathered %d chunk(s)' input rows and declined %d for room: the arm the cap is cut from is not the card's rows",
+			second[0], served, declined[nn.DeclineNoRoom])
 	}
+	limit := held + 1<<20
+	g := open(limit)
 	defer g.Close()
-	in, err := NewInstance(m, len(prompt)+2, WithPlacement(place))
+	in, err := NewInstance(m, len(prompt)+2, WithPlacement(placement()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,15 +118,13 @@ func TestInputRowsAFullHeadCardCannotGather(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The rows were declined for room: a run whose card had room proves
-	// nothing about the decline.
-	_, declined := in.Account(second[0]).Steps.Of(nn.ComposedEmbed | nn.PromptEmbed)
-	if declined[nn.DeclineNoRoom] == 0 {
-		t.Fatalf("%s gathered every chunk's input rows under a cap of %d: the gate did not reach the decline", second[0], held)
+	served, declined = in.Account(second[0]).Steps.Of(nn.ComposedEmbed | nn.PromptEmbed)
+	if served == 0 || declined[nn.DeclineNoRoom] > 0 {
+		t.Errorf("under %d bytes (%d held with room) %s gathered %d chunk(s)' input rows and declined %d for room at a step: "+
+			"the rows' buffers are placement's, taken with the head or refusing it", limit, held, second[0], served, declined[nn.DeclineNoRoom])
 	}
 	nm, _ := nmseOf(got, want)
-	t.Logf("%d chunks' input rows declined on %s; NMSE %.3e against the host, the placement with room %.3e; greedy %d vs %d",
-		declined[nn.DeclineNoRoom], second[0], nm, band, Greedy(got), Greedy(want))
+	t.Logf("NMSE %.3e against the host, the placement with room %.3e; greedy %d vs %d", nm, band, Greedy(got), Greedy(want))
 	if math.IsNaN(nm) || nm > 3*band {
 		t.Errorf("NMSE %.3e against the host, past three times the placement with room's %.3e: the chunks ran on rows nothing wrote", nm, band)
 	}
