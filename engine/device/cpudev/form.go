@@ -262,6 +262,19 @@ func stepsState(gr *graph.Graph) bool {
 	return false
 }
 
+// reachesRows says c's calls each reach only their own run of the step's
+// rows of an operand: its calls' leading axis, times the rows a call reaches
+// there, the step's rows. Calls cutting another axis -- a resampler's
+// learned queries, each reading every row -- hold no rows of a call.
+func reachesRows(c composer.Code, rows int) bool {
+	for _, r := range c.Reach {
+		if len(c.Calls) > 0 && len(r.Per) > 0 && c.Calls[0]*r.Per[0] == rows {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildForm maps codes onto h and plans each call word's source: the
 // graph's input and output the residual, or with apart each an io place of
 // its own; the gathers from row tables of tables read rows a call at a time. A whole form is run at its rows and no fewer (a convolutional
@@ -312,13 +325,14 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 		for _, n := range c.Calls {
 			cc.n *= n
 		}
-		if rows > 1 && !c.Scan && !whole && (c.Live > 0 || len(c.Reach) > 0) {
+		if rows > 1 && !c.Scan && !whole && (c.Live > 0 || reachesRows(c, rows)) {
 			// A form of several rows runs the units of its calls' leading
 			// axis the call's rows reach: a kernel not held to them would
 			// read and write rows past the call's. A scan's calls are its
 			// state's rows, each reading the call's rows its descriptor
 			// names; a kernel that holds no rows of a step (a table over the
-			// history) runs whole (composer.Code.LiveUnitsOf).
+			// history, a resampler's queries over every row) runs whole
+			// (composer.Code.LiveUnitsOf).
 			if c.Live == 0 || len(c.Calls) == 0 || c.Calls[0] != c.LiveUnits {
 				f.Close()
 				var binds []string
