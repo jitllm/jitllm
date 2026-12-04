@@ -1050,6 +1050,7 @@ bug	engine/device/gpu/layer.go	"block %d attends to block %d's history %d, which
 bug	engine/device/gpu/layer.go	"block %d is not on this device"
 bug	engine/device/gpu/layer.go	"block %d is paged out"
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes and nothing can be paged out (%d of %d used)"
+limit	engine/device/gpu/layer.go	"block %d needs %d bytes and would take the slot the streamed blocks swap through; another device is asked first"	the card's memory: the slot its streamed blocks page through is kept, and an offer that may not page leaves the block to another device
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes, %d of %d used (pool %s: %d of %d); %s"
 bug	engine/device/gpu/layer.go	"block %d: %s (%s %dx%d) not resident"
 bug	engine/device/gpu/layer.go	"block %d: %s has %d rows, not a multiple of %d experts"
@@ -1086,9 +1087,11 @@ limit	engine/device/gpu/layer.go	"the input rows have no room beside the head an
 limit	engine/device/gpu/layer.go	"the input rows' tables have no room beside the head and the blocks placed: %v"
 context	engine/device/gpu/layer.go	"the head's vectors: %v"
 context	engine/device/gpu/layer.go	"the output projection and a block slot"
+limit	engine/device/gpu/layer.go	"the output projection and its input rows leave the %d block(s) paged here no slot to swap through"	the card's memory: the head and its rows beside the blocks that stream on it
 limit	engine/device/gpu/layer.go	"the output projection needs %d bytes and its per-row logits %d more, %d of %d used"
 limit	engine/device/gpu/layer.go	"the output projection needs %d bytes and no streamed block can be paged out for it"
 limit	engine/device/gpu/layer.go	"the output projection needs %d bytes and taking them would leave %d block slot(s) instead of %d for %d block(s) the card holds, so it stays on the CPU: a slot turns over every block and the projection runs once a token"
+limit	engine/device/gpu/layer.go	"the output projection needs %d bytes and taking them would leave %d block slot(s), %d needed for a swap, or no block can be paged out for them"	the card's memory: the head would take the slot its streamed blocks swap through
 limit	engine/device/gpu/layer.go	"the output projection needs %d bytes and taking them would leave %d block slot(s), below the %d a swap needs"
 context	engine/device/gpu/layer.go	"the output projection's per-row logits"
 context	engine/device/gpu/layer.go	"the output projection: %v"
