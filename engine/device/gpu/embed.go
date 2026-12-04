@@ -245,6 +245,35 @@ func (g *devTier) prepEmbed(bs *blockScratch, h *nn.Head) {
 	}
 }
 
+// embedNeed is what prepEmbed charges for the input rows' tables the card
+// does not hold yet. Callers hold mu.
+func (g *devTier) embedNeed(h *nn.Head) uint64 {
+	if h.Embed == nil {
+		return 0
+	}
+	var n uint64
+	add := func(w nn.Weight) {
+		if len(w.Data) == 0 {
+			return
+		}
+		q, _ := quantOf(w.T)
+		if r := g.res[adhocKey(w.Entry, w.Data, q, w.Rows, w.K)]; r != nil && r.ok {
+			return
+		}
+		n += g.footprint(len(w.Data))
+	}
+	if !h.Embeds {
+		add(h.TokEmbd)
+	}
+	add(h.PosEmbd)
+	if p := h.Streams; p != nil {
+		for _, w := range p.Weights {
+			n += g.footprint(len(w.Data))
+		}
+	}
+	return n
+}
+
 // embedTable is w resident for the input rows, taken under paging only where
 // it costs no block slot, as the head is (PrepHead).
 func (g *devTier) embedTable(f *jlm.File, w nn.Weight) (*resident, error) {
@@ -257,10 +286,8 @@ func (g *devTier) embedTable(f *jlm.File, w nn.Weight) (*resident, error) {
 	// A table already held costs nothing more: a head given back for room
 	// leaves its tables held (PrepHead).
 	held := g.res[adhocKey(w.Entry, w.Data, q, w.Rows, w.K)]
-	if len(g.stream) > 0 && (held == nil || !held.ok) {
-		if now, after := g.slots(), g.slotsIfPerm(uint64(len(w.Data))); after < now {
-			return nil, errEmbedRoom
-		}
+	if (held == nil || !held.ok) && !g.keepsSlot(g.footprint(len(w.Data))) {
+		return nil, errEmbedRoom
 	}
 	if held == nil || !held.ok {
 		own, release, err := g.ownWeight(f, w)

@@ -644,3 +644,43 @@ func TestASecondSessionsStateTakesAPageOnAFullCard(t *testing.T) {
 		t.Log("violation seen to fail as required: the state does not fit beside the pages")
 	})
 }
+
+// TestABlockThatWouldTakeTheSwapSlotJoinsTheStreamed: on a card whose
+// streamed blocks swap through one slot, a block placed after them that
+// would take that slot is streamed with them rather than declined -- a
+// block coming back from a relocation, or placed after the projection
+// streamed others for its room. Blocks 4 and 5 are placed streamed first,
+// then 0 to 3 on a budget of four: the fourth resident block would leave
+// the streamed ones no slot. The violation is block 3 declined to the host.
+func TestABlockThatWouldTakeTheSwapSlotJoinsTheStreamed(t *testing.T) {
+	const n, fit = 6, 4
+	p := pagePlan()
+	g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: cardFor(t, p, fit)}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(g.Close)
+	g.Stream(4, true)
+	g.Stream(5, true)
+	ws := pageBlocks(p, n)
+	for _, li := range []int{4, 5, 0, 1, 2, 3} {
+		if !g.PrepLayer(li, p, ws[li]) {
+			t.Fatalf("block %d declined: %s", li, g.Err())
+		}
+	}
+	d := g.devs[0]
+	d.mu.Lock()
+	streamed := d.stream[3]
+	d.mu.Unlock()
+	if !streamed {
+		t.Fatal("block 3 was placed resident in the slot blocks 4 and 5 swap through")
+	}
+	for tok := 0; tok < 3; tok++ {
+		if !token(t, g, p, n, tok) {
+			t.Fatalf("token %d: %s", tok, g.Err())
+		}
+	}
+	if st := g.Stats(); st.PageIns == 0 {
+		t.Fatalf("six blocks on a four-block budget and no page-in: the test proved nothing (slots %d)", st.Slots)
+	}
+}

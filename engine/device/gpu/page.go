@@ -487,7 +487,19 @@ func (g *devTier) swapRoom(n uint64) bool {
 // streamed histories took the one slot and nothing ever paged in. Callers hold
 // g.mu.
 func (g *devTier) keepsSlot(n uint64) bool {
-	return len(g.stream) == 0 || g.widest == 0 || g.slotsIfPerm(n+g.reserved()) >= minSlots && g.swapRoom(n)
+	return !g.streaming() || g.widest == 0 || g.slotsIfPerm(n+g.reserved()) >= minSlots && g.swapRoom(n)
+}
+
+// streaming says a block placed here pages through the slots streamed: a
+// mark for a block another device holds asks this one for no slot. Callers
+// hold g.mu.
+func (g *devTier) streaming() bool {
+	for li := range g.stream {
+		if l := g.layers[li]; l != nil && l.pg != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // stateFits makes room for n bytes of state that cannot be re-read -- KV
