@@ -13,6 +13,8 @@ import (
 
 func EntryName(s string) string { return entryName(s) }
 
+func LiveUnits(rows, units, live, tile int) int { return liveUnits(rows, units, live, tile) }
+
 func GPULowering() Lowering { return gpuLowering{} }
 
 func RopePosOracle(p uint32, marks []ropeMark) [4]uint32 { return ropePosOracle(p, marks) }
