@@ -70,7 +70,7 @@ func TestAHeadAloneOnACardIsPlaced(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Fatal("no device ran")
+		testmodels.Missing(t, "no device ran")
 	}
 }
 
