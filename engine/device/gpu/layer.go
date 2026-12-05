@@ -4001,8 +4001,8 @@ func (g *devTier) layersSession(s backend.Session) {
 	pickHeadSrv := a.pickHeadSrv
 	// A call whose last block is a first half reads the cut back, not x.
 	cutW := 0
-	if hi > lo && hi <= len(g.layers) && g.layers[hi-1] != nil {
-		cutW = g.layers[hi-1].cut
+	if l := g.layers[hi-1]; hi > lo && l != nil {
+		cutW = l.cut
 	}
 	var err error
 	direct := false
