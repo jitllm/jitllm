@@ -34,6 +34,13 @@ The indexer has eight heads, as DeepSeek V3.2's and V4's fixtures found: with
 few heads blocks whose every ReLU is zero tie at the selection boundary.
 
 The tokenizer is Qwen3.8-Flash-Next's own ($CV_TOK/qwen4exp).
+
+The converter writes the matrices that read one input as one weight, a's rows
+then b's (_SHARED_INPUT_MERGES: attn_qkv_gate, ssm_beta_alpha and the
+hyper-connections' down_inject). synth-qwen4exp-fused is synth-qwen4exp's
+model written that way, and every other fixture is written with the halves
+apart, so both layouts are gated; each GGUF is checked for the layout it was
+asked for.
 """
 import json
 import os
@@ -107,6 +114,7 @@ def q4e_mtp():
 
 SPECS = {
     "synth-qwen4exp": q4e,
+    "synth-qwen4exp-fused": q4e,
     "synth-qwen4exp-ragged": q4e_ragged,
     "synth-qwen4exp-mtp": q4e_mtp,
 }
@@ -174,7 +182,10 @@ def build(name):
     for f in ("tokenizer.json", "tokenizer_config.json"):
         shutil.copy(os.path.join(TOKDIR, "qwen4exp", f), d)
     dst = os.path.join(MODELS, name + ".gguf")
-    subprocess.run([PY, os.path.abspath(__file__), "--convert", d, dst], check=True)
+    fused = name.endswith("-fused")
+    subprocess.run([PY, os.path.abspath(__file__), "--convert", d, dst, "--no-mtp", *(["--fused"] if fused else [])],
+                   check=True)
+    check_layout(dst, fused)
     ids = [(i * 7919 + 13) % 50000 for i in range(NPOS)]
     ids[EOSPOS] = EOS
     with torch.no_grad():
@@ -187,6 +198,19 @@ def build(name):
     json.dump({"ids": ids, "vocab": cfg.vocab_size, "pos": rows, "texts": texts},
               open(os.path.join(OUT, name + ".json"), "w"))
     print("wrote", dst, "argmax", [r["argmax"] for r in rows])
+
+
+FUSED = ("attn_qkv_gate", "ssm_beta_alpha", "hc_attn_down_inject", "hc_ffn_down_inject")
+
+
+def check_layout(dst, fused):
+    """dst holds the four merged weights where fused, and none of them where not."""
+    sys.path.insert(0, os.path.join(LCPP, "gguf-py"))
+    import gguf
+    names = {t.name.split(".")[2] for t in gguf.GGUFReader(dst).tensors if t.name.startswith("blk.")}
+    found = sorted(n for n in FUSED if n in names)
+    if found != (sorted(FUSED) if fused else []):
+        sys.exit(f"{dst}: merged weights {found}, want {'all of ' + str(FUSED) if fused else 'none'}")
 
 
 def convert(d, dst, *mtp):
@@ -210,8 +234,11 @@ def convert(d, dst, *mtp):
             return json.load(f)
 
     ModelBase.load_hparams = staticmethod(published)
+    if "--fused" not in mtp:
+        from conversion.qwen4exp import Qwen4ExpTextModel
+        Qwen4ExpTextModel._SHARED_INPUT_MERGES = ()
     # --mtp-full: the model with its prediction block, the converter's default.
-    mtp = [a for a in mtp if a != "--mtp-full"]
+    mtp = [a for a in mtp if a not in ("--mtp-full", "--fused")]
     sys.argv = ["convert_hf_to_gguf.py", d, "--outtype", "f32", *mtp, "--outfile", dst]
     lcpp.main()
 

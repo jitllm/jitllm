@@ -188,7 +188,9 @@ func statedGathers(c *Config, s *jlm.Source, f *meta.File, prefix string) error 
 // model-level one by its name, a block's by its name past the blk.N. prefix,
 // a linear-attention block's table first -- into its targets, laid out in its
 // place, env the source's keys; a target of a joined role is held, and each
-// block's joins are laid out after every other tensor, by block and role.
+// block's joins are laid out after every other tensor, by block and role. A
+// tensor stated whole to a joined role and none of its sources is that join
+// already stacked, laid out as the join would be.
 func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 	if c == nil || c.Stated == nil {
 		return nil
@@ -250,6 +252,7 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 		role  jlm.Role
 	}
 	fused := map[slot][]*jlm.Tensor{}
+	stacked := map[slot]*jlm.Tensor{}
 	out := s.Tensors[:0:0]
 	for _, t := range s.Tensors {
 		cuts, ok := st.modelTensors[t.Name]
@@ -334,10 +337,19 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 				continue
 			}
 			i := slices.Index(srcs, rest)
-			if i < 0 {
-				return fmt.Errorf("convert: %s feeds the joined %v and is none of its sources %v", t.Name, p.Role, srcs)
-			}
 			k := slot{p.Block, p.Role}
+			if i < 0 {
+				// Stated whole, it is its sources already stacked in order:
+				// a converter that writes the join itself.
+				if len(cuts) > 1 || len(x.do) > 0 {
+					return fmt.Errorf("convert: %s feeds the joined %v and is none of its sources %v", t.Name, p.Role, srcs)
+				}
+				if stacked[k] != nil {
+					return fmt.Errorf("convert: block %d's %v is stacked twice", p.Block, p.Role)
+				}
+				stacked[k] = &p
+				continue
+			}
 			if fused[k] == nil {
 				fused[k] = make([]*jlm.Tensor, len(srcs))
 			}
@@ -347,8 +359,14 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 			fused[k][i] = &p
 		}
 	}
-	keys := make([]slot, 0, len(fused))
+	keys := make([]slot, 0, len(fused)+len(stacked))
 	for k := range fused {
+		keys = append(keys, k)
+	}
+	for k := range stacked {
+		if fused[k] != nil {
+			return fmt.Errorf("convert: block %d's %v is both joined from its sources and stacked in %s", k.block, k.role, stacked[k].Name)
+		}
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, func(a, b slot) int {
@@ -363,9 +381,18 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 				return fmt.Errorf("convert: block %d's %v lacks its source %s", k.block, k.role, st.fuse[k.role][i])
 			}
 		}
-		e, err := joinRows(fused[k], k.role)
-		if err != nil {
-			return err
+		var e jlm.Tensor
+		if s := stacked[k]; s != nil {
+			b, err := s.Bytes()
+			if err != nil {
+				return err
+			}
+			e = jlm.Tensor{Role: k.role, Block: s.Block, Index: -1, Type: s.Type, NDim: s.NDim, Dims: s.Dims, Name: s.Name, Data: b}
+		} else {
+			var err error
+			if e, err = joinRows(fused[k], k.role); err != nil {
+				return err
+			}
 		}
 		if p := st.joined[k.role]; len(p) > 0 {
 			var fail error
