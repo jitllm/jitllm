@@ -828,14 +828,17 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 		{4, false, 0, 0, "[0 0 0 1]"}, // no plan: fill-first, as before
 		{2, true, 0, 0, "[0 0]"},      // one device holds it with room: stays on one
 		// One device holds the weights to its last byte, which leaves none
-		// for the prompt's scratch: the plan takes a second.
-		{3, true, 0, 0, "[0 0 1]"},
+		// for the prompt's scratch: the plan takes a second, block 1's middle
+		// on the line between them.
+		{3, true, 0, 0, "[0 1 1]"},
 		{7, true, 0, 0, "[0 0 1 1 1 2 2]"},         // needs all three: spread over three
 		{10, true, 0, 0, "[0 0 0 1 1 1 2 2 2 -1]"}, // does not fit: fill-first, one left over
 		// Two devices hold the weights (the first case) and not the history
-		// beside them: the plan takes a third. The first two blocks price
-		// the plan, so they are on device 0 already.
-		{4, true, 2 * blk, 0, "[0 0 1 2]"},
+		// beside them: the plan takes a third, and gives block 1 to device 1.
+		// Block 1 priced the plan on device 0, placed before the plan
+		// existed; left there it held device 1's room on device 0, as
+		// Ergo's block 1 left card 1 of eight empty.
+		{4, true, 2 * blk, 0, "[0 1 1 2]"},
 		// A projection of two and a half blocks is one allocation: the last
 		// device keeps room for it whole. Shared out as history is, the
 		// blocks went [0 0 1 2 2] and no device had the room left.
@@ -859,6 +862,34 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 		g.Close()
 		if got != tc.want {
 			t.Errorf("%d blocks, plan %v: placement %s, want %s", tc.n, tc.plan, got, tc.want)
+		}
+	}
+}
+
+// TestHeadFitsSaysWhetherAnyDeviceCouldHoldIt: a projection with its input
+// tables larger than every device's room is room no block given up makes;
+// Ergo's 17 GB on 16 GB cards streamed every block for it, and put each back.
+func TestHeadFitsSaysWhetherAnyDeviceCouldHoldIt(t *testing.T) {
+	p := fakePlan()
+	sc, blk := onceAndBlock(t, p)
+	for _, tc := range []struct {
+		head uint64
+		want bool
+	}{
+		{0, true},
+		{2 * blk, true},
+		{sc + 3*blk, true},
+		{sc + 3*blk + 1, false},
+	} {
+		g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: sc + 3*blk}, {Dev: &fakeDev{}, Bytes: sc + 3*blk}}, WithDeviceTune(TuneOff))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		g.PlanBlocks(4, 0, tc.head)
+		got := g.HeadFits()
+		g.Close()
+		if got != tc.want {
+			t.Errorf("a head of %d bytes on two devices of %d: HeadFits %v, want %v", tc.head, sc+3*blk, got, tc.want)
 		}
 	}
 }

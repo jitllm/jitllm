@@ -1414,6 +1414,8 @@ type BlockPlanner interface {
 	// session's context will hold on them, and head, the output projection
 	// with the input rows' tables beside it, which one device holds whole.
 	PlanBlocks(n int, history, head uint64)
+	// HeadFits says some device could hold the head with no block on it.
+	HeadFits() bool
 }
 
 // RefusalReporter lists the blocks the caller runs on the device whose last

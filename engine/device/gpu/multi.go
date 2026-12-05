@@ -392,6 +392,22 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			case old != nil:
 				old.ReleaseLayers(li, li+1)
 			}
+			// The block that priced the plan was placed before the plan
+			// existed, where the measuring put it; the plan may give it to
+			// another device, and left where it was measured it took a
+			// second block's room there while its own device stood empty.
+			// Refused there, it stays where it is.
+			if first {
+				g.mu.Lock()
+				to := -1
+				if li < len(g.share) && g.share[li] != i {
+					to = g.share[li]
+				}
+				g.mu.Unlock()
+				if to >= 0 {
+					g.moveLayer(sid, g.devs[to], li, p, w)
+				}
+			}
 			return true
 		}
 	}
@@ -659,6 +675,23 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) {
 		g.planBase = append(g.planBase, d.used)
 		d.mu.Unlock()
 	}
+}
+
+// HeadFits says some device could hold the output projection and the input
+// rows' tables beside it (PlanBlocks' head) with no block on it: where none
+// could, no block given up makes its room. True where no plan was made.
+func (g *GPU) HeadFits() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.planHead == 0 || len(g.planBase) != len(g.devs) {
+		return true
+	}
+	for i, d := range g.devs {
+		if l, b := d.limit, g.planBase[i]; l > b && l-b >= g.planHead {
+			return true
+		}
+	}
+	return false
 }
 
 // planShares turns PlanBlocks' count and one block's measured cost into the
@@ -1298,6 +1331,12 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		return false, nil
 	}
 	defer done()
+	return g.moveLayer(sid, d, li, p, w), nil
+}
+
+// moveLayer places block li on d for session sid, moving it from where it
+// is. Callers hold the tier's admission (admit).
+func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	g.mu.Lock()
 	old := g.at(sid, li)
 	g.mu.Unlock()
@@ -1318,7 +1357,7 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 			d.mu.Lock()
 			d.fail(err.Error())
 			d.mu.Unlock()
-			return false, nil
+			return false
 		}
 		if !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
@@ -1339,9 +1378,9 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		default:
 			old.ReleaseLayers(li, li+1)
 		}
-		return true, nil
+		return true
 	}
-	return false, nil
+	return false
 }
 
 // PrepHeadOn is prepHeadOn for the zero session.

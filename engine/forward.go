@@ -1306,6 +1306,16 @@ func (s *Instance) placeHead() {
 	// budget is in bytes read, while the constraint is VRAM space, and the
 	// loop cannot tell them apart. PrepHead is asked rather than the space
 	// predicted, because the device's accounting has slack and fragmentation.
+	// A projection no device could hold with no block on it is not bought
+	// with blocks: Ergo's 17 GB of projection and input tables on 16 GB
+	// cards streamed every block in turn, and put each back, for room that
+	// was never there. A streamed projection is a page and is not held whole.
+	if pb, ok := s.ld.(nn.BlockPlanner); ok && !h.Stream && !pb.HeadFits() {
+		if s.ld.PrepHead(h) {
+			s.head, s.headReady = h, h
+		}
+		return
+	}
 	was := s.gpuLayers
 	var streamed []int
 	// A block given back mid-sequence takes its history home first, and one
