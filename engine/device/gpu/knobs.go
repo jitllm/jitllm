@@ -197,7 +197,7 @@ const (
 // WithScaleFault drops one of Granite's scales on the device on purpose.
 func WithScaleFault(f ScaleFault) Option { return func(o *openOpts) { o.kb.scaleFault = f } }
 
-// PageFault breaks a composed block's banks held in pages (pagedRun) on
+// PageFault breaks a composed block's banks held in pages (cutRun) on
 // purpose, so the gate holding them to whole banks can be shown to fire.
 type PageFault int
 

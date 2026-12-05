@@ -612,7 +612,7 @@ type Stats struct {
 	// check: a streamed and a resident block compute the same logits.
 	StreamFills int
 	// TableRowsRead counts a row table's rows read in for the card's
-	// gathers (rowsRun): the check that a card gathered a row table's rows.
+	// gathers (cutRun): the check that a card gathered a row table's rows.
 	TableRowsRead int
 	// StreamRowFills counts the fills of a composed call of several rows:
 	// every live row's selection filled at once.
