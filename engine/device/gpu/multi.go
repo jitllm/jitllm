@@ -962,7 +962,7 @@ func (g *GPU) SetExpertMode(where string) int {
 // the head and the shared bank are whatever they came to -- and sized per
 // card, so a card that took the head gives smaller caches than one that did
 // not. The composed form needs nothing new: it reads each expert's sheet
-// through the page table whatever the bank's size (servedPart.pagedRun), and
+// through the page table whatever the bank's size (servedPart.cutRun), and
 // every per-expert vector by the selection the card routed. A cache the card
 // cannot allocate leaves the block on its plain bank.
 func (g *GPU) sizeAutoCaches() {

@@ -204,7 +204,7 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
-	// tab is a composed step's page table (servedPart.pagedRun): each
+	// tab is a composed step's page table (servedPart.cutRun): each
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
@@ -4036,7 +4036,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	streamed := false
 	for li := lo; li < hi && !streamed; li++ {
 		// A batched mixture reads its selection back too, and a block
-		// gathering a row table's rows its ids (rowsRun).
+		// gathering a row table's rows its ids (cutRun).
 		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0 || (R > 1 && l.holds(jlm.RoleRouter))) {
 			streamed = true
 		}
@@ -4177,10 +4177,8 @@ func (g *devTier) layersSession(s backend.Session) {
 				}
 				var serr error
 				switch {
-				case sv.f.rowSplit > 0:
-					serr = sv.rowsRun(g, lc, s, inst, kind, l, in, outs)
-				case sv.f.split > 0:
-					serr = sv.pagedRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
+				case sv.f.rowSplit > 0 || sv.f.split > 0:
+					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
 					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
 				default:
@@ -4340,7 +4338,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		//   allocates the buffers afresh.
 		// - A streamed block: the mid-FFN host readback and upload have no place
 		//   in a replay, nor a row table's ids read back and its rows read in
-		//   (rowsRun), whose wait a capture refuses.
+		//   (cutRun), whose wait a capture refuses.
 		// - History streamed from host memory: its uploads and waits are per call.
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.

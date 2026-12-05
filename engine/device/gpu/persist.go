@@ -399,8 +399,8 @@ func (g *devTier) persistFind(h uint64, ps *persister) *persistPlan {
 // buffers (servedStep, blockIO), and the copy after a part that writes apart
 // -- collected without a session, and a plan built for each run the step
 // will cut them into (a launch the collection cannot hold goes alone). A
-// block whose step makes calls of its own between launches (rowsRun,
-// pagedRun, streamRun) gets none and runs per-op. Callers hold g.mu and
+// block whose step makes calls of its own between launches (cutRun,
+// streamRun) gets none and runs per-op. Callers hold g.mu and
 // prewarming.
 func (g *devTier) persistPlace(bs *blockScratch, l *layer, li int) {
 	if !g.Persist || !persistable(l, bs) {
