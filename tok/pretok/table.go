@@ -10,7 +10,7 @@
 package pretok
 
 // Table maps a pre-tokenizer name to the ordered stages it denotes.
-// 84 names resolved.
+// 85 names resolved.
 func Table() map[string][]Op {
 	return map[string][]Op{
 		// skt/A.X-4.0
@@ -145,6 +145,8 @@ func Table() map[string][]Op {
 		"qwen2": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// openbmb/MiniCPM-V-4_6
 		"qwen35": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
+		// openbmb/MiniCPM-V-4_6
+		"qwen4": {{Kind: OpPattern, Pattern: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+", Behavior: "Isolated", Invert: false}, {Kind: OpByteLevel, UseRegex: false, AddPrefixSpace: false}},
 		// smallcloudai/Refact-1_6-base
 		"refact": {{Kind: OpDigits, Individual: true}, {Kind: OpByteLevel, UseRegex: true, AddPrefixSpace: false}},
 		// sentence-transformers/stsb-roberta-base

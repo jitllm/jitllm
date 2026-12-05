@@ -3,6 +3,7 @@ package convert
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -30,7 +31,12 @@ func stateTable(t *testing.T, arch string, in []jlm.Tensor, keys map[string]any,
 	if err != nil {
 		t.Fatal(err)
 	}
-	stated := &Statement{blockTensors: map[string][]statedCut{}, linearTensors: map[string][]statedCut{}}
+	stated := &Statement{blockTensors: map[string][]statedCut{}, linearTensors: map[string][]statedCut{},
+		fuse: map[jlm.Role][]string{}, joined: map[jlm.Role]mjPipe{}}
+	for r, srcs := range st.Tensors.Fuse {
+		role, _ := names.roleOf(r)
+		stated.fuse[role], stated.joined[role] = srcs, st.Tensors.Joined[r]
+	}
 	for _, x := range []struct {
 		table map[string]mjTargets
 		to    map[string][]statedCut
@@ -303,5 +309,115 @@ func TestFusedExpertBankIsEachExpertsHalves(t *testing.T) {
 		if _, err := stateTable(t, arch, []jlm.Tensor{numbered("blk.0.ffn_gate_up_exps.weight", 0, 64, 14, 3)}, keys, nil); err == nil {
 			t.Errorf("%s: a bank of other widths was cut", arch)
 		}
+	}
+}
+
+// rowsOf is rows [from, from+n) of a numbered 2-D source, under name.
+func rowsOf(t *testing.T, src jlm.Tensor, name string, from, n uint64) jlm.Tensor {
+	t.Helper()
+	vals, err := vecOf(&src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cols := src.Dims[0]
+	e := jlm.Tensor{Name: name, Block: src.Block, Index: -1}
+	setF32Dims(&e, slices.Clone(vals[from*cols:(from+n)*cols]), cols, n)
+	return e
+}
+
+// sameTensors fails t unless a and b are the same roles in the same order,
+// each of the same shape and values.
+func sameTensors(t *testing.T, what string, a, b []jlm.Tensor) {
+	t.Helper()
+	if len(a) != len(b) {
+		t.Fatalf("%s: %d tensors against %d", what, len(a), len(b))
+	}
+	for i := range a {
+		va, err := vecOf(&a[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		vb, err := vecOf(&b[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a[i].Role != b[i].Role || a[i].Block != b[i].Block || a[i].Dims != b[i].Dims || !slices.Equal(va, vb) {
+			t.Fatalf("%s: tensor %d is %v %v block %d against %v %v block %d, or their values differ",
+				what, i, a[i].Role, a[i].Dims[:a[i].NDim], a[i].Block, b[i].Role, b[i].Dims[:b[i].NDim], b[i].Block)
+		}
+	}
+}
+
+// TestSharedInputMergesAreTheirHalves: the gated-delta classes' converter
+// writes the matrices that read one input as one weight, a's rows then
+// b's: a recurrent block's attn_qkv_gate (attn_qkv, attn_gate) and
+// ssm_beta_alpha (ssm_beta, ssm_alpha), and qwen4exp's every block's
+// hc_attn_down_inject and hc_ffn_down_inject (each hyper-connection's down
+// and inject). Each comes out as the tensors its halves would, the joined
+// ssm_ba among them, and one a row short is refused.
+func TestSharedInputMergesAreTheirHalves(t *testing.T) {
+	const groups, state, heads, inner = 2, 8, 4, 32
+	keys := fusedKeys(map[string]any{"ssm.group_count": float64(groups), "ssm.state_size": float64(state),
+		"ssm.time_step_rank": float64(heads), "ssm.inner_size": float64(inner),
+		"hyper_connection.count": 4.0, "hyper_connection.low_rank": 12.0})
+	lin := []jlm.LayerKind{jlm.LayerLinearAttn, jlm.LayerFullAttn}
+	qkv := uint64(2*groups*state + inner)
+	type merge struct {
+		name        string
+		block       int32
+		a, b        string
+		rowsA, rows uint64
+	}
+	merges := map[string][]merge{
+		"qwen35": {
+			{"attn_qkv_gate.weight", 0, "attn_qkv.weight", "attn_gate.weight", qkv, qkv + inner},
+			{"ssm_beta_alpha.weight", 0, "ssm_beta.weight", "ssm_alpha.weight", heads, 2 * heads},
+		},
+	}
+	merges["qwen4exp"] = append(slices.Clone(merges["qwen35"]),
+		merge{"hc_attn_down_inject.weight", 0, "hc_attn_down.weight", "hc_attn_inject.weight", 12, 16},
+		merge{"hc_ffn_down_inject.weight", 1, "hc_ffn_down.weight", "hc_ffn_inject.weight", 12, 16})
+	for _, arch := range slices.Sorted(maps.Keys(merges)) {
+		for _, m := range merges[arch] {
+			t.Run(arch+"/"+m.name, func(t *testing.T) {
+				width := uint64(64)
+				if strings.HasPrefix(m.name, "hc_") {
+					width = 4 * 64
+				}
+				pre := "blk." + itoa(int(m.block)) + "."
+				whole := numbered(pre+m.name, m.block, width, m.rows)
+				merged, err := stateTable(t, arch, []jlm.Tensor{whole}, keys, lin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				halves := []jlm.Tensor{rowsOf(t, whole, pre+m.a, 0, m.rowsA), rowsOf(t, whole, pre+m.b, m.rowsA, m.rows-m.rowsA)}
+				for i := range halves {
+					r, ok := testNames(t).roleOf(strings.TrimPrefix(halves[i].Name, pre))
+					if !ok {
+						t.Fatalf("%s is no tensor name the container knows", halves[i].Name)
+					}
+					halves[i].Role = r
+				}
+				split, err := stateTable(t, arch, halves, keys, lin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sameTensors(t, m.name, merged, split)
+				if len(merged) == 2 {
+					holdsRows(t, merged[0], 0, m.rowsA)
+					holdsRows(t, merged[1], m.rowsA, m.rows-m.rowsA)
+				} else if len(merged) != 1 || merged[0].Role != jlm.RoleSSMBA {
+					t.Fatalf("%s came out as %d tensors", m.name, len(merged))
+				}
+				if out, err := stateTable(t, arch, []jlm.Tensor{numbered(pre+m.name, m.block, width, m.rows-1)}, keys, lin); err == nil {
+					t.Errorf("%s a row short came out as %d tensors", m.name, len(out))
+				}
+			})
+		}
+	}
+	both := []jlm.Tensor{numbered("blk.0.ssm_beta_alpha.weight", 0, 64, 2*heads), numbered("blk.0.ssm_beta.weight", 0, 64, heads)}
+	both[1].Role = jlm.RoleSSMBA
+	if _, err := stateTable(t, "qwen4exp", both, keys, lin); err == nil {
+		t.Error("a block holding ssm_beta_alpha beside ssm_beta was joined")
 	}
 }

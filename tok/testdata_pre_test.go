@@ -28,7 +28,7 @@ func TestTestdataPreTokenizersMatchTheGeneratedTable(t *testing.T) {
 	// spark2_5 is the same three with a variant third pattern; neither may read as three llama3 splits, which
 	// would tokenize "12345" one digit at a time.
 	want := []string{"dbrx", "deepseek-v3", "exaone", "falcon-h1", "falcon3", "gpt-2", "gpt-4o", "hunyuan-dense", "jais", "llama-bpe",
-		"mpt", "qwen2", "seed-coder", "smollm", "spark2_5"}
+		"mpt", "qwen2", "qwen4", "seed-coder", "smollm", "spark2_5"}
 
 	found, err := filepath.Glob("testdata/pre/*.json")
 	if err != nil {

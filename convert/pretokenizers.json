@@ -8,5 +8,6 @@
   "midm-2.0": {"add_bos": true, "ignore_merges": true},
   "lfm2": {"add_bos": true, "ignore_merges": true},
   "jina-v5-nano": {"add_bos": true, "ignore_merges": true},
-  "llama4": {"add_bos": true, "ignore_merges": true}
+  "llama4": {"add_bos": true, "ignore_merges": true},
+  "qwen4": {"ignore_merges": true}
 }
