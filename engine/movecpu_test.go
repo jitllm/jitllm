@@ -37,9 +37,8 @@ func TestBlocksMoveToTheCPUAndBack(t *testing.T) {
 
 // composedMoves holds st's composed CPU census to the moves: on the control
 // the prompt's and every decode step of every block served; on the moved
-// run each block
-// composed at the instance's placement, again at the move to the CPU and once
-// more for the upper half, and the block steps between the moves served.
+// run each block composed once, at the instance (the CPU keeps every block's
+// code, so no move composes), and the block steps between the moves served.
 func composedMoves(t *testing.T, st *Instance, n, half int, devices bool, ntok, toCPU, toB, halfCPU, toA int) {
 	t.Helper()
 	served, declined := st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
@@ -59,12 +58,8 @@ func composedMoves(t *testing.T, st *Instance, n, half int, devices bool, ntok, 
 		t.Errorf("the composed CPU served %d block steps, where the CPU ran %d", served, want)
 	}
 	for li, k := range st.Account(nn.CPU).Forms {
-		w := 2
-		if li >= half {
-			w = 3
-		}
-		if k != w {
-			t.Errorf("block %d was composed for the CPU %d times, where it was placed there %d times", li, k, w)
+		if k != 1 {
+			t.Errorf("block %d was composed for the CPU %d times, where the instance composed it once", li, k)
 		}
 	}
 }

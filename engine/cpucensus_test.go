@@ -204,8 +204,8 @@ func TestCPUComposesOnce(t *testing.T) {
 			}
 
 			// The lower half of a session's CPU blocks to a card and back,
-			// mid-sequence: those composed for the CPU again at their return,
-			// the rest not again, and nothing composed after it.
+			// mid-sequence: the CPU keeps every block's code, so none is
+			// composed for it again at the return or after it.
 			t.Run("relocation", func(t *testing.T) {
 				dev := testdevices.Take(t, 1, "cuda:0")[0]
 				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -257,12 +257,8 @@ func TestCPUComposesOnce(t *testing.T) {
 						}
 					}
 					for li, n := range r.Account(nn.CPU).Forms {
-						w := placed
-						if li < half && what != "the placement" {
-							w++
-						}
-						if n != w {
-							t.Fatalf("%s: block %d composed for the CPU %d time(s), want %d", what, li, n, w)
+						if n != placed {
+							t.Fatalf("%s: block %d composed for the CPU %d time(s), want %d", what, li, n, placed)
 						}
 					}
 					if served-before < want {
