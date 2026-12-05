@@ -101,12 +101,11 @@ WHY THESE FILES
   lookalike.
 
   qwen4.json is Qwen/Qwen4-35B-A3B's tokenizer-compat/tokenizer.json (the
-  repo publishes none at its root), the object's bytes copied. llama.cpp's
-  converter names a tokenizer qwen4 where its hash is qwen35's and its model
-  sets ignore_merges, and its loader reads qwen4 as qwen35's pre type, so the
-  generator resolves the name through qwen35's defining repo (an alias); this
-  file holds that row to Qwen4's own pipeline. ignore_merges is
-  convert/pretokenizers.json's.
+  repo publishes none at its root), the object's bytes copied. A GGUF names
+  this tokenizer qwen4; its pre-tokenizer is qwen35's byte for byte with
+  ignore_merges set, so the generator resolves the name through qwen35's
+  defining repo (an alias), and this file holds that row to Qwen4's own
+  pipeline. ignore_merges is convert/pretokenizers.json's.
 
 RE-DERIVING ONE
   curl -sL https://huggingface.co/<repo>/resolve/main/tokenizer.json \

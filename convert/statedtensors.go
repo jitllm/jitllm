@@ -383,6 +383,9 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 		}
 		var e jlm.Tensor
 		if s := stacked[k]; s != nil {
+			if s.NDim != 2 {
+				return fmt.Errorf("convert: %s is %v, and a stacked %v is rows of one width", s.Name, s.Dims[:s.NDim], k.role)
+			}
 			b, err := s.Bytes()
 			if err != nil {
 				return err
