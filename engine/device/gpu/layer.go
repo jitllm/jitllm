@@ -3576,8 +3576,9 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 
 	// A scratch with more than one rotary table needs each for every row
 	// the first has: short, its blocks would rotate by whatever the buffer
-	// last held -- a table of other positions -- and stay fluent.
-	for i := 1; i < nn.MaxRopeTables; i++ {
+	// last held -- a table of other positions -- and stay fluent. A call of
+	// the head alone rotates nothing.
+	for i := 1; i < nn.MaxRopeTables && hi > lo; i++ {
 		if bs.csAt[i] != nil && len(cs[i]) < len(cs[0]) {
 			return refuse("rotary table %d has %d floats against the first one's %d", i, len(cs[i]), len(cs[0]))
 		}
