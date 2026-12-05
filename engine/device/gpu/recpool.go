@@ -812,7 +812,7 @@ func (g *devTier) keepMarkHalves(sid uint64, lo, hi int) {
 	var list []backend.CopyRange
 	var m *recMarkCopies
 	st := g.recSeats[sid]
-	for li := lo; li < hi && li < len(g.layers); li++ {
+	for li := lo; li < hi; li++ {
 		l := g.layers[li]
 		if l == nil || !l.linear || l.pool == nil {
 			continue
