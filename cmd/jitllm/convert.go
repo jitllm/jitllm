@@ -30,7 +30,7 @@ func convertCmd(args []string) error {
 	fs := flag.NewFlagSet("convert", flag.ContinueOnError)
 	outDir := fs.String("o", "", "directory the converted container (and a downloaded source) lands in")
 	q8 := fs.Bool("q8", false, "safetensors only: store every weight matrix as Q8_0 "+
-		"(lossy; the default carries the float bytes exactly, and bf16 widens to f32)")
+		"(lossy; the default carries the float bytes exactly)")
 	chatTpl := fs.String("chat-template", "", "store this file's chat template(s) in place of "+
 		"the source's: a tokenizer_config.json, a chat_template.json, a .jinja file or a "+
 		"model directory")
