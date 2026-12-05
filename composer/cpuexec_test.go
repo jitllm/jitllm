@@ -36,6 +36,7 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 	const k = 256
 	rng := rand.New(rand.NewSource(5))
 	right, wrong, apart, shared, sized, unformed := 0, 0, 0, 0, 0, map[string]string{}
+	halved := map[quant.Type]int{}
 	// 64 rows at one worker and six; at six, 48 and 80 rows too, which six
 	// workers do not divide; 1024 by 2048 at one worker and one token, a
 	// call of rows Streams cuts apart, and at six, a share whose last call
@@ -45,10 +46,10 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 		if rows == 1024 {
 			k = 2048
 		}
-		for _, typ := range append([]quant.Type{quant.F32}, quant.PackedTypes()...) {
+		for _, typ := range append([]quant.Type{quant.F32, quant.F16, quant.BF16}, quant.PackedTypes()...) {
 			q, ok := layout.QuantOf(typ)
-			if typ == quant.F32 {
-				q, ok = layout.Float32, true
+			if f, isFloat := layout.FloatOf(typ); isFloat {
+				q, ok = f, true
 			}
 			jt, jok := jlm.TypeOf(typ)
 			if !ok || !jok {
@@ -92,7 +93,7 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 						x[i] = float32(rng.NormFloat64())
 					}
 					ref := x
-					if arm.r.Profiles[DeviceCPU].Int8 != nil && typ != quant.F32 {
+					if _, isFloat := layout.FloatOf(typ); arm.r.Profiles[DeviceCPU].Int8 != nil && !isFloat {
 						ref = int8Row(x, win)
 					}
 					want := make([]float32, tokens*rows)
@@ -110,6 +111,11 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 					if err != nil {
 						unformed[name] = err.Error()
 						continue
+					}
+					if typ == quant.F16 || typ == quant.BF16 {
+						if ks, err := arm.r.formKernels(req); err == nil && readsHalves(ks, typ == quant.BF16) {
+							halved[typ]++
+						}
 					}
 					if rows == 1024 {
 						if ks, err := arm.r.formKernels(req); err == nil {
@@ -135,10 +141,14 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 						unformed[name] = err.Error()
 						continue
 					}
-					if e := cpuNMSE(got, want); math.IsNaN(e) || !(e < 1e-9) {
+					e := cpuNMSE(got, want)
+					if math.IsNaN(e) || !(e < 1e-9) {
 						wrong++
 						t.Errorf("%s: NMSE %.3e against the oracle", name, e)
 						continue
+					}
+					if _, isFloat := layout.FloatOf(typ); isFloat {
+						t.Logf("%s: NMSE %.3e against the oracle", name, e)
 					}
 					right++
 					for _, c := range codes {
@@ -182,6 +192,24 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 	if shared == 0 || sized == 0 {
 		t.Fatal("no matvec dealt a worker's share a call (Workers): the gate never ran that form")
 	}
+	for _, typ := range []quant.Type{quant.F16, quant.BF16} {
+		if halved[typ] == 0 {
+			t.Errorf("no %v matvec read its weight as halves (HalfWords): the gate never ran that load", typ)
+		}
+	}
+}
+
+// readsHalves reports whether a kernel reads a buffer as halves of the kind
+// asked: bfloat16 where brain, binary16 otherwise.
+func readsHalves(ks []*Kernel, brain bool) bool {
+	for _, k := range ks {
+		for _, b := range k.Bufs {
+			if b.Half && b.BF16 == brain {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // raggedShare reports whether a kernel's calls are workers' shares.
@@ -496,10 +524,26 @@ func cpuNMSE(got, want []float32) float64 {
 
 // cpuTestWeights is random rows of t with finite scales near one.
 func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []byte {
-	if t == quant.F32 {
-		b := make([]byte, 4*rows*k)
+	// The float formats hold one set of values, each a bfloat16 (and so a
+	// binary16 too, at these magnitudes): the oracle's answer is the same for
+	// all three, and a difference between them is the kernel's.
+	switch t {
+	case quant.F32, quant.F16, quant.BF16:
+		size := map[quant.Type]int{quant.F32: 4, quant.F16: 2, quant.BF16: 2}[t]
+		b := make([]byte, size*rows*k)
 		for i := 0; i < rows*k; i++ {
-			bin.LittleEndian.PutUint32(b[4*i:], math.Float32bits(float32(rng.NormFloat64())))
+			v := math.Float32frombits(math.Float32bits(float32(rng.NormFloat64())) &^ 0xffff)
+			if math.Abs(float64(v)) < 1.0/(1<<14) {
+				v = 0 // below binary16's normals, where it would round
+			}
+			switch t {
+			case quant.F32:
+				bin.LittleEndian.PutUint32(b[4*i:], math.Float32bits(v))
+			case quant.F16:
+				bin.LittleEndian.PutUint16(b[2*i:], quant.EncodeHalf(v))
+			case quant.BF16:
+				bin.LittleEndian.PutUint16(b[2*i:], uint16(math.Float32bits(v)>>16))
+			}
 		}
 		return b
 	}

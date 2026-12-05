@@ -1,10 +1,14 @@
 package composer
 
-import "github.com/jitllm/jitllm/composer/ir"
+import (
+	"sort"
 
-// HalfWords reads a binary16 picked from a word of halves as the half
-// itself where the half's index is one value: the low half of word W
-// shifted right by S, where S is 16 times the low bit of a value whose
+	"github.com/jitllm/jitllm/composer/ir"
+)
+
+// HalfWords reads a binary16 or a bfloat16 picked from a word of halves as
+// the half itself where the half's index is one value: the low half of word
+// W shifted right by S, where S is 16 times the low bit of a value whose
 // upper bits W counts, is the half at that value's index of the same
 // storage read as halves. Rows that share a word their scales are packed
 // in then read their halves side by side; a word whose two halves the
@@ -18,12 +22,8 @@ func (p HalfWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		var m *Kernel
 		var g *alg
 		for i := range k.Nodes {
-			nd := k.Nodes[i]
-			if nd.Op != OpWidenHalf {
-				continue
-			}
-			x := k.Nodes[nd.A]
-			if x.Op != OpShr {
+			x, brain, ok := k.pickedHalf(i)
+			if !ok || x.Op != OpShr {
 				continue
 			}
 			word, shift := x.A, x.B
@@ -51,8 +51,8 @@ func (p HalfWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			if kept {
 				continue
 			}
-			b := m.halfView(ld.Buf)
-			m.Nodes[i] = Node{Op: OpLoad, Type: ir.F32, Buf: b, A: g.build(merged)}
+			b := m.halfView(ld.Buf, brain)
+			m.Nodes[i] = Node{Op: OpLoad, Type: ir.F32, Buf: b, A: g.buildIterLast(merged)}
 		}
 		if m == nil {
 			return nil, false, nil
@@ -60,6 +60,55 @@ func (p HalfWords) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		m.compact()
 		return []*Kernel{m}, true, nil
 	})
+}
+
+// buildIterLast is l built with the iteration of a loop holding no other
+// added last where l adds it once, the form Vectorize reads as consecutive.
+func (g *alg) buildIterLast(l lin) int {
+	ms := make([]string, 0, len(l))
+	for m := range l {
+		ms = append(ms, m)
+	}
+	sort.Strings(ms)
+	for _, m := range ms {
+		ids := monoIDs(m)
+		if l[m] != 1 || len(ids) != 1 || g.atoms[ids[0]].field {
+			continue
+		}
+		it := g.atoms[ids[0]].node
+		if nd := g.k.Nodes[it]; nd.Op != OpIter || len(g.k.innerLoops(nd.At)) > 0 {
+			continue
+		}
+		rest := lin{}
+		for _, r := range ms {
+			if r != m {
+				rest[r] = l[r]
+			}
+		}
+		return g.k.bin(OpAdd, ir.U32, g.build(rest), it)
+	}
+	return g.build(l)
+}
+
+// pickedHalf is the value node i widens to a float from its low sixteen
+// bits: a binary16's, or a bfloat16's bits shifted up sixteen (brain).
+func (k *Kernel) pickedHalf(i int) (x Node, brain, ok bool) {
+	nd := k.Nodes[i]
+	switch {
+	case nd.Op == OpWidenHalf:
+		return k.Nodes[nd.A], false, true
+	case nd.Op == OpBitcast && nd.Type == ir.F32:
+		sh := k.Nodes[nd.A]
+		if sh.Op != OpShl || sh.Type != ir.U32 || !k.isConst(sh.B, 16) {
+			return Node{}, false, false
+		}
+		lo := k.Nodes[sh.A]
+		if lo.Op != OpAnd || lo.Type != ir.U32 || !k.isConst(lo.B, 0xffff) {
+			return Node{}, false, false
+		}
+		return k.Nodes[lo.A], true, true
+	}
+	return Node{}, false, false
 }
 
 // bit16 is s/16 where s is 16 times one bit: a constant 0 or 16, or a
@@ -84,15 +133,16 @@ func (g *alg) bit16(s lin) (lin, bool) {
 	return nil, false
 }
 
-// halfView is buffer b's storage read as binary16 elements.
-func (k *Kernel) halfView(b int) int {
+// halfView is buffer b's storage read as binary16 elements, or bfloat16
+// ones (brain).
+func (k *Kernel) halfView(b int, brain bool) int {
 	src := k.Bufs[b]
 	for i, x := range k.Bufs {
-		if x.Operand == src.Operand && x.Kind == src.Kind && x.Half {
+		if x.Operand == src.Operand && x.Kind == src.Kind && x.Half && x.BF16 == brain {
 			return i
 		}
 	}
 	v := src
-	v.Half, v.Elem, v.Shape = true, ir.F32, nil
+	v.Half, v.BF16, v.Elem, v.Shape = true, brain, ir.F32, nil
 	return k.buf(v)
 }
