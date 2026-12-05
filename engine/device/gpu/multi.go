@@ -306,6 +306,11 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	if o == nil && old == nil && li < len(g.share) && g.share[li] > start {
 		start = g.share[li]
 	}
+	if o == nil && old == nil {
+		if i := slices.Index(g.devs, g.left[sid][li]); i >= 0 && i < start {
+			start = i
+		}
+	}
 	shared := false
 	if old != nil {
 		old.mu.Lock()
@@ -386,6 +391,19 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 				g.leaveCopy(sid, li, old)
 			case old != nil:
 				old.ReleaseLayers(li, li+1)
+			}
+			// The block that priced the plan was placed before the plan
+			// existed; it moves to the device the plan gives it.
+			if first {
+				g.mu.Lock()
+				to := -1
+				if li < len(g.share) && g.share[li] != i {
+					to = g.share[li]
+				}
+				g.mu.Unlock()
+				if to >= 0 {
+					g.moveLayer(sid, g.devs[to], li, p, w)
+				}
 			}
 			return true
 		}
@@ -478,6 +496,7 @@ func (g *GPU) routeHead(sid uint64, src, d *devTier) {
 // takes a route of its own, the block's copy staying for the sessions on it.
 // Callers hold g.mu.
 func (g *GPU) routeTo(sid uint64, li int, src, d *devTier, moved bool) {
+	delete(g.left[sid], li)
 	if o := g.own[li]; o == nil || o == d || moved && o == src {
 		g.own[li] = d
 		delete(g.route[sid], li)
@@ -546,6 +565,7 @@ func (g *GPU) dropRoutes(sid uint64) {
 	r := g.route[sid]
 	delete(g.route, sid)
 	delete(g.refused, sid)
+	delete(g.left, sid)
 	var free []retiree
 	for li, d := range r {
 		if g.own[li] != d && !g.routed(li, d) {
@@ -637,21 +657,30 @@ func (g *GPU) holdsBlock(sid uint64, li int) bool {
 // actually charged) and assumed for the rest; a device that refuses a block it
 // was given still passes it on, so a model whose blocks differ in size
 // degrades to fill-first rather than failing.
-func (g *GPU) PlanBlocks(n int, extra uint64) {
+//
+// It answers whether some device could hold the output projection and the
+// input rows' tables beside it (head) with none of the placement's blocks on
+// it: where none could, no block given up makes its room. The answer is the
+// caller's to keep, since the plan is the tier's and the next placement, of
+// another model or instance, replaces it.
+func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.planN, g.share, g.planExtra = n, nil, extra
+	g.planN, g.share, g.planHist, g.planHead = n, nil, history, head
 	g.spreadAll = g.StreamExperts && g.StreamCacheSlots == 0
 	g.streamPlanned, g.streamSeen = false, 0
 	if g.Config.FillFirst {
 		g.planN = 0
 	}
 	g.planBase = g.planBase[:0]
+	fits := head == 0
 	for _, d := range g.devs {
 		d.mu.Lock()
 		g.planBase = append(g.planBase, d.used)
+		fits = fits || d.limit > d.used && d.limit-d.used >= head
 		d.mu.Unlock()
 	}
+	return fits
 }
 
 // planShares turns PlanBlocks' count and one block's measured cost into the
@@ -663,8 +692,9 @@ func (g *GPU) planShares(per, fixed uint64) {
 	// measured three-way spread lost to two cards that hold the model. What
 	// they must hold is the blocks AND what runs on them: each device's fixed
 	// cost, the history the context will take and the output projection
-	// (planExtra). Counting the weights alone left a device at its budget, so
-	// a long prompt evicted its own history and went a row at a time.
+	// (planHist, planHead). Counting the weights alone left a device at its
+	// budget, so a long prompt evicted its own history and went a row at a
+	// time.
 	avail := func(i int) uint64 {
 		if l, b := g.devs[i].limit, g.planBase[i]; l > b {
 			return l - b
@@ -679,7 +709,7 @@ func (g *GPU) planShares(per, fixed uint64) {
 	// it was reserved at placement and priced in fixed (scratch.go), so the
 	// tenth is not taken of fixed: priced bytes need no margin. Measure the
 	// tenth again before narrowing it.
-	need := func(k int) uint64 { return per*uint64(g.planN) + fixed*uint64(k) + g.planExtra }
+	need := func(k int) uint64 { return per*uint64(g.planN) + fixed*uint64(k) + g.planHist + g.planHead }
 	fits := func(sum uint64, k int) bool {
 		f := fixed * uint64(k)
 		return sum >= f && sum-(sum-f)/10 >= need(k)
@@ -700,18 +730,42 @@ func (g *GPU) planShares(per, fixed uint64) {
 	if per == 0 || sum < need(k) {
 		return // does not fit: fill-first
 	}
+	// The projection is one allocation, held whole on the last device the
+	// plan takes that has room for it (the tail PrepHead asks first); the
+	// blocks share what is left.
+	at := -1
+	for i := k - 1; i >= 0 && g.planHead > 0; i-- {
+		if avail(i) >= g.planHead+fixed {
+			at = i
+			break
+		}
+	}
+	left := func(i int) uint64 {
+		if i == at {
+			return avail(i) - g.planHead
+		}
+		return avail(i)
+	}
+	if at >= 0 {
+		sum -= g.planHead
+	}
 	g.share = make([]int, g.planN)
-	var acc uint64
+	var acc, held uint64
 	dev := 0
 	for li := range g.share {
 		// Block li goes to the device whose cumulative budget share covers
-		// the middle of the block, so the split lands in proportion.
+		// the middle of the block, so the split lands in proportion -- but
+		// never onto a device without room for it, which would refuse it:
+		// past a full one, and not on to one the projection leaves too
+		// little.
 		mid := (2*uint64(li) + 1) * sum / uint64(2*g.planN)
-		for dev < k-1 && mid >= acc+avail(dev) {
-			acc += avail(dev)
+		for dev < k-1 && (held+per+fixed > left(dev) || mid >= acc+left(dev) && per+fixed <= left(dev+1)) {
+			acc += left(dev)
 			dev++
+			held = 0
 		}
 		g.share[li] = dev
+		held += per
 	}
 }
 
@@ -1264,6 +1318,12 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		return false, nil
 	}
 	defer done()
+	return g.moveLayer(sid, d, li, p, w), nil
+}
+
+// moveLayer places block li on d for session sid, moving it from where it
+// is. Callers hold the tier's admission (admit).
+func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	g.mu.Lock()
 	old := g.at(sid, li)
 	g.mu.Unlock()
@@ -1284,7 +1344,7 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 			d.mu.Lock()
 			d.fail(err.Error())
 			d.mu.Unlock()
-			return false, nil
+			return false
 		}
 		if !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
@@ -1305,9 +1365,9 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		default:
 			old.ReleaseLayers(li, li+1)
 		}
-		return true, nil
+		return true
 	}
-	return false, nil
+	return false
 }
 
 // PrepHeadOn is prepHeadOn for the zero session.
@@ -2758,6 +2818,13 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int) {
 	for li := lo; li < hi; li++ {
 		if d := g.at(sid, li); d != nil {
 			touched[d] = true
+			if g.left == nil {
+				g.left = map[uint64]map[int]*devTier{}
+			}
+			if g.left[sid] == nil {
+				g.left[sid] = map[int]*devTier{}
+			}
+			g.left[sid][li] = d
 		}
 	}
 	g.mu.Unlock()

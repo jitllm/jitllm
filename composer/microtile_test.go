@@ -180,6 +180,34 @@ func TestCallOfFewRowsLaunchesItsRowTiles(t *testing.T) {
 	}
 }
 
+// TestALeadingAxisReachesEveryRowsCoordinate holds the coordinates a call
+// of few rows launches of a leading axis to the ones its rows reach: a row
+// tile a pass states (tile) launches the tiles its rows fall in; an axis no
+// pass states a tile for launches its share of the rows, ceil(rows * units /
+// live), which is the most any way of holding the rows reaches. Guessing a
+// tile there (live/units rows a coordinate) launches fewer where the axis
+// holds its rows by share: 7 rows of 8 over 5 coordinates reach 5, not 4.
+func TestALeadingAxisReachesEveryRowsCoordinate(t *testing.T) {
+	for live := 2; live <= 160; live++ {
+		for units := 1; units <= live; units++ {
+			for rows := 1; rows <= live; rows++ {
+				share := (rows*units + live - 1) / live
+				if got := composer.LiveUnits(rows, units, live, 0); got != share {
+					t.Fatalf("%d units of a %d-row capacity, no tile stated: a call of %d rows launches %d, want its share %d", units, live, rows, got, share)
+				}
+			}
+		}
+		for tile := 2; tile < live; tile++ {
+			units := (live + tile - 1) / tile
+			for rows := 1; rows <= live; rows++ {
+				if got, want := composer.LiveUnits(rows, units, live, tile), (rows+tile-1)/tile; got != want {
+					t.Fatalf("%d-row tiles of a %d-row capacity: a call of %d rows launches %d, want %d", tile, live, rows, got, want)
+				}
+			}
+		}
+	}
+}
+
 // TestComposedGPUMicrotiles forms a projection of 4136 outputs -- no
 // multiple of a tile's outputs -- over 2048 at a 512-row capacity and a
 // 130-row one, no multiple of a tile's rows (tileCaps), at every

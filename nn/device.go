@@ -1409,10 +1409,13 @@ type Placer interface {
 // BlockPlanner is told how many blocks a placement will offer, so a model that
 // fits is spread across the devices rather than filling the first.
 type BlockPlanner interface {
-	// PlanBlocks says n blocks are about to be offered, and extra is what the
-	// placement must leave room for besides their weights: the history the
-	// session's context will hold on them, and the output projection.
-	PlanBlocks(n int, extra uint64)
+	// PlanBlocks says n blocks are about to be offered, and what the
+	// placement must leave room for besides their weights: history, what the
+	// session's context will hold on them, and head, the output projection
+	// with the input rows' tables beside it, which one device holds whole.
+	// It answers whether some device could hold the head with none of the
+	// placement's blocks on it.
+	PlanBlocks(n int, history, head uint64) bool
 }
 
 // RefusalReporter lists the blocks the caller runs on the device whose last

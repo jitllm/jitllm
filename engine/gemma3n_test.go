@@ -217,3 +217,26 @@ func uncorrected(p *jlm.Program) *jlm.Program {
 	// then reports a violation it cannot see.
 	return p
 }
+
+// TestThePlanPricesTheInputRowsTables is Instance.planHead: the head a
+// placement plans room for holds every table the input rows read beside it,
+// the per-layer inputs' and the expansion's among them, as the device charges
+// them with the projection (devTier.embedNeed). Left out, the plan gave the
+// blocks the room the device then refused the head for.
+func TestThePlanPricesTheInputRowsTables(t *testing.T) {
+	m, _, openOpts := openGemma3n(t, "synth-gemma3n")
+	defer m.Close()
+	s := testInstance(t, m, 8, openOpts...)
+	h := s.newHead()
+	if h.Embed == nil || h.Streams == nil || len(h.Streams.Weights) == 0 {
+		t.Fatal("the input rows read no stream tables on a device: the gate holds nothing")
+	}
+	want := m.HeadReadBytes() + model.WeightBytes(h.TokEmbd) + model.WeightBytes(h.PosEmbd)
+	for _, w := range h.Streams.Weights {
+		want += model.WeightBytes(w)
+	}
+	if got := s.planHead(); got != want {
+		t.Fatalf("the plan prices the head at %d bytes, want %d: the projection, its input tables and %d stream table(s)",
+			got, want, len(h.Streams.Weights))
+	}
+}
