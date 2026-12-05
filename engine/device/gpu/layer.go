@@ -3309,6 +3309,8 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	if rag != nil || bs.rows > 1 && head != nil && head.RowLogits {
 		hb = g.bs
 	}
+	// A step whose blocks run in another geometry's set folds its row into
+	// the home set's, which holds the head, one row as a chunk's last.
 	// A batched chunk may carry the head, which then runs on the last row:
 	// prefill wants logits for its final position only. The row is copied into
 	// the decode scratch on the card, its norm, quantize and projection run
@@ -3318,7 +3320,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	// speculative verification) runs the ragged step's per-row head over the
 	// chunk instead of folding its last row; prepRowsHead built it.
 	allRows := bs.rows > 1 && head != nil && rag == nil && head.RowLogits
-	fold := bs.rows > 1 && head != nil && rag == nil && !allRows
+	fold := head != nil && rag == nil && !allRows && (bs.rows > 1 || bs != g.homeScratch())
 	if allRows && (!bs.ragBuilt || bs.ragLogits == nil) {
 		return refuse("a %d-row chunk asked for every row's logits with no per-row head built", bs.rows)
 	}
