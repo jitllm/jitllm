@@ -211,37 +211,52 @@ func hostRate(fm former, graphAt func(size int) *graph.Graph, v uint32, short, l
 // of graphAt at two sizes, short and long, as count counts them, and the
 // seconds between the two, each thread on rows of its own (bindRow) and
 // each form timed over calls calls: what a call costs beside its work
-// cancels in the difference. The larger form counts at least least more,
-// else it lost the work it was asked for.
+// cancels in the difference. The two are timed in turn up to workTurns
+// times, each keeping its least: another tenant only adds to a time. The
+// larger form counts at least least more, else it lost the work it was
+// asked for.
 func hostWork(fm former, graphAt func(size int) *graph.Graph, v uint32, short, long, calls, threads int, count func(*formed) float64, least float64) (float64, float64, error) {
 	var issued, secs [2]float64
+	var runs [2][]*bound
 	for i, size := range [2]int{short, long} {
 		g := graphAt(size)
 		f, err := fm.form(g, 1)
 		if err != nil {
 			return 0, 0, err
 		}
+		defer f.close()
 		issued[i] = count(f)
-		runs := make([]*bound, threads)
-		for t := range runs {
-			if runs[t], err = bindRow(f, g, v); err != nil {
-				f.close()
+		runs[i] = make([]*bound, threads)
+		for t := range runs[i] {
+			if runs[i][t], err = bindRow(f, g, v); err != nil {
 				return 0, 0, err
 			}
 		}
-		secs[i] = fm.clk.parallel(threads, func(t int) {
-			for range calls {
-				runs[t].run()
-			}
-		})
-		runtime.KeepAlive(runs)
-		f.close()
 	}
+	for turn := range workTurns {
+		for i := range runs {
+			s := fm.clk.parallel(threads, func(t int) {
+				for range calls {
+					runs[i][t].run()
+				}
+			})
+			if turn == 0 || s < secs[i] {
+				secs[i] = s
+			}
+		}
+		if secs[1] > secs[0] {
+			break
+		}
+	}
+	runtime.KeepAlive(runs)
 	if !(issued[1]-issued[0] >= least) || !(secs[1] > secs[0]) {
 		return 0, 0, fmt.Errorf("probe: forms at %d and %d count %v and took %v seconds", short, long, issued, secs)
 	}
 	return (issued[1] - issued[0]) * float64(calls*threads), secs[1] - secs[0], nil
 }
+
+// workTurns is the most times hostWork times its two forms in turn.
+const workTurns = 3
 
 // bindRow is f, formed from g, bound to its first input holding v, a
 // table of zeros for each input after it, and an output of its own, each on
