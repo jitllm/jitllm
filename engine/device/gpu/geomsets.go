@@ -64,6 +64,9 @@ const (
 // share a submission -- so where the hybrid rule takes a union of two block
 // kinds over one residual, a segment takes a set of its own.
 func geoOf(p *nn.LayerPlan) geoKey {
+	if p.HomeGeom() {
+		return geoKey{}
+	}
 	if p.NonCausal {
 		k := geoKey{flags: geoNonCausal, nh: int32(p.NHead), nkv: int32(p.NKVHead), hd: int32(p.HeadDim),
 			nrot: int32(p.RopeW()), embd: int32(p.NEmbd)}
