@@ -432,7 +432,11 @@ func (g *devTier) streamForRoom(n uint64) bool {
 		g.stream = map[int]bool{}
 	}
 	var marked []int
-	for li := len(g.layers) - 1; li >= 0 && (len(marked) < 2 || !g.swapRoom(n)); li-- {
+	top := -1
+	for li := range g.layers {
+		top = max(top, li)
+	}
+	for li := top; li >= 0 && (len(marked) < 2 || !g.swapRoom(n)); li-- {
 		l := g.layers[li]
 		if l == nil || l.pg == nil || !l.pg.in || l.pg.bytes == 0 || l.pg.uses > 0 || g.pinned[li] || g.stream[li] {
 			continue
