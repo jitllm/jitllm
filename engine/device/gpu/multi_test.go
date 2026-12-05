@@ -836,8 +836,7 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 		// Two devices hold the weights (the first case) and not the history
 		// beside them: the plan takes a third, and gives block 1 to device 1.
 		// Block 1 priced the plan on device 0, placed before the plan
-		// existed; left there it held device 1's room on device 0, as
-		// Ergo's block 1 left card 1 of eight empty.
+		// existed; left there it held device 1's room on device 0.
 		{4, true, 2 * blk, 0, "[0 1 1 2]"},
 		// A projection of two and a half blocks is one allocation: the last
 		// device keeps room for it whole. Shared out as history is, the
@@ -868,8 +867,7 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 
 // TestThePlanSaysWhetherAnyDeviceCouldHoldTheHead is PlanBlocks' answer: a
 // projection with its input tables larger than every device's room is room
-// no block given up makes; Ergo's 17 GB on 16 GB cards streamed every block
-// for it, and put each back.
+// no block given up makes.
 func TestThePlanSaysWhetherAnyDeviceCouldHoldTheHead(t *testing.T) {
 	p := fakePlan()
 	sc, blk := onceAndBlock(t, p)
@@ -896,10 +894,8 @@ func TestThePlanSaysWhetherAnyDeviceCouldHoldTheHead(t *testing.T) {
 
 // TestABlockGivenBackGoesBackToItsDevice: a block released to be offered
 // again -- a resident mixture block streamed for the projection's room --
-// is placed on the device it left, not the cursor's. The cursor sits on the
-// device of the highest block, and Ergo's blocks streamed for the projection
-// on eight V100s each went onto the last card, filling it one block after
-// another while the cards they left stood empty.
+// is placed on the device it left, not the cursor's, which sits on the
+// device of the highest block.
 func TestABlockGivenBackGoesBackToItsDevice(t *testing.T) {
 	p := fakePlan()
 	sc, blk := onceAndBlock(t, p)

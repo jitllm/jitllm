@@ -393,10 +393,7 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 				old.ReleaseLayers(li, li+1)
 			}
 			// The block that priced the plan was placed before the plan
-			// existed, where the measuring put it; the plan may give it to
-			// another device, and left where it was measured it took a
-			// second block's room there while its own device stood empty.
-			// Refused there, it stays where it is.
+			// existed; it moves to the device the plan gives it.
 			if first {
 				g.mu.Lock()
 				to := -1
@@ -733,11 +730,9 @@ func (g *GPU) planShares(per, fixed uint64) {
 	if per == 0 || sum < need(k) {
 		return // does not fit: fill-first
 	}
-	// The projection is one allocation: spread over the devices as a share
-	// of each, it fit on none of them, and Ergo's 8.6 GB of it on eight
-	// V100s streamed every block onto the last card looking for room. It is
-	// held whole on the last device the plan takes that has room for it --
-	// the tail PrepHead asks first -- and the blocks share what is left.
+	// The projection is one allocation, held whole on the last device the
+	// plan takes that has room for it (the tail PrepHead asks first); the
+	// blocks share what is left.
 	at := -1
 	for i := k - 1; i >= 0 && g.planHead > 0; i-- {
 		if avail(i) >= g.planHead+fixed {

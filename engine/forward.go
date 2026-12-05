@@ -1312,9 +1312,7 @@ func (s *Instance) placeHead() {
 	// loop cannot tell them apart. PrepHead is asked rather than the space
 	// predicted, because the device's accounting has slack and fragmentation.
 	// A projection no device could hold with no block on it is not bought
-	// with blocks: Ergo's 17 GB of projection and input tables on 16 GB
-	// cards streamed every block in turn, and put each back, for room that
-	// was never there. A streamed projection is a page and is not held whole.
+	// with blocks. A streamed projection is a page and is not held whole.
 	if s.headNoRoom && !h.Stream {
 		if s.ld.PrepHead(h) {
 			s.head, s.headReady = h, h
