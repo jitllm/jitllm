@@ -36,6 +36,7 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 	const k = 256
 	rng := rand.New(rand.NewSource(5))
 	right, wrong, apart, shared, sized, unformed := 0, 0, 0, 0, 0, map[string]string{}
+	halved := map[quant.Type]int{}
 	// 64 rows at one worker and six; at six, 48 and 80 rows too, which six
 	// workers do not divide; 1024 by 2048 at one worker and one token, a
 	// call of rows Streams cuts apart, and at six, a share whose last call
@@ -110,6 +111,11 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 					if err != nil {
 						unformed[name] = err.Error()
 						continue
+					}
+					if typ == quant.F16 || typ == quant.BF16 {
+						if ks, err := arm.r.formKernels(req); err == nil && readsHalves(ks, typ == quant.BF16) {
+							halved[typ]++
+						}
 					}
 					if rows == 1024 {
 						if ks, err := arm.r.formKernels(req); err == nil {
@@ -186,6 +192,24 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 	if shared == 0 || sized == 0 {
 		t.Fatal("no matvec dealt a worker's share a call (Workers): the gate never ran that form")
 	}
+	for _, typ := range []quant.Type{quant.F16, quant.BF16} {
+		if halved[typ] == 0 {
+			t.Errorf("no %v matvec read its weight as halves (HalfWords): the gate never ran that load", typ)
+		}
+	}
+}
+
+// readsHalves reports whether a kernel reads a buffer as halves of the kind
+// asked: bfloat16 where brain, binary16 otherwise.
+func readsHalves(ks []*Kernel, brain bool) bool {
+	for _, k := range ks {
+		for _, b := range k.Bufs {
+			if b.Half && b.BF16 == brain {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // raggedShare reports whether a kernel's calls are workers' shares.
