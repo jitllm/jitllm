@@ -370,6 +370,10 @@ type Instance struct {
 	// map applies; placeErr is what it could not do.
 	placing  bool
 	placeErr error
+	// headNoRoom is this instance's last plan's answer that no device could
+	// hold its projection with none of its blocks there (nn.BlockPlanner):
+	// its own, as the tier's plan is whichever instance planned last.
+	headNoRoom bool
 	// offerOn is the device MoveBlocks is placing CPU blocks on: offerRange
 	// offers each to it alone ("" lets the tier choose).
 	offerOn string
@@ -1081,8 +1085,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		pl.BeginPlacement()
 		// The router spreads a model that fits over its devices instead of
 		// filling the first to the brim (gpu.GPU.PlanBlocks).
+		s.headNoRoom = false
 		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
+			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
 		s.autoStreamed = 0
@@ -1310,7 +1315,7 @@ func (s *Instance) placeHead() {
 	// with blocks: Ergo's 17 GB of projection and input tables on 16 GB
 	// cards streamed every block in turn, and put each back, for room that
 	// was never there. A streamed projection is a page and is not held whole.
-	if pb, ok := s.ld.(nn.BlockPlanner); ok && !h.Stream && !pb.HeadFits() {
+	if s.headNoRoom && !h.Stream {
 		if s.ld.PrepHead(h) {
 			s.head, s.headReady = h, h
 		}
@@ -2166,14 +2171,21 @@ func (s *Instance) planHistory(hi int) uint64 {
 
 // planHead is what the output projection takes on the device that holds it
 // (nn.BlockPlanner): its matrix, and the input rows' tables it gathers there
-// where the model gathers them on a device (devTier.embedNeed).
+// where the model gathers them on a device (devTier.embedNeed), the streams'
+// expansion and per-layer input tables among them.
 func (s *Instance) planHead() uint64 {
 	n := s.m.HeadReadBytes()
-	if s.m.FrontGraphs().Embed == nil {
+	e := s.m.FrontGraphs().Embed
+	if e == nil {
 		return n
 	}
 	if !s.c.TiedEmbd {
 		n += model.TensorBytes(s.dense.Embd)
+	}
+	if p := s.streamsPart(e, -1); p != nil {
+		for _, w := range p.Weights {
+			n += model.WeightBytes(w)
+		}
 	}
 	return n + model.TensorBytes(s.dense.PosEmbd)
 }

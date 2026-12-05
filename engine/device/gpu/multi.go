@@ -660,7 +660,13 @@ func (g *GPU) holdsBlock(sid uint64, li int) bool {
 // actually charged) and assumed for the rest; a device that refuses a block it
 // was given still passes it on, so a model whose blocks differ in size
 // degrades to fill-first rather than failing.
-func (g *GPU) PlanBlocks(n int, history, head uint64) {
+//
+// It answers whether some device could hold the output projection and the
+// input rows' tables beside it (head) with none of the placement's blocks on
+// it: where none could, no block given up makes its room. The answer is the
+// caller's to keep, since the plan is the tier's and the next placement, of
+// another model or instance, replaces it.
+func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.planN, g.share, g.planHist, g.planHead = n, nil, history, head
@@ -670,28 +676,14 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) {
 		g.planN = 0
 	}
 	g.planBase = g.planBase[:0]
+	fits := head == 0
 	for _, d := range g.devs {
 		d.mu.Lock()
 		g.planBase = append(g.planBase, d.used)
+		fits = fits || d.limit > d.used && d.limit-d.used >= head
 		d.mu.Unlock()
 	}
-}
-
-// HeadFits says some device could hold the output projection and the input
-// rows' tables beside it (PlanBlocks' head) with no block on it: where none
-// could, no block given up makes its room. True where no plan was made.
-func (g *GPU) HeadFits() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.planHead == 0 || len(g.planBase) != len(g.devs) {
-		return true
-	}
-	for i, d := range g.devs {
-		if l, b := d.limit, g.planBase[i]; l > b && l-b >= g.planHead {
-			return true
-		}
-	}
-	return false
+	return fits
 }
 
 // planShares turns PlanBlocks' count and one block's measured cost into the

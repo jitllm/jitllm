@@ -866,10 +866,11 @@ func TestAPlannedModelThatFitsIsSpreadOverTheDevices(t *testing.T) {
 	}
 }
 
-// TestHeadFitsSaysWhetherAnyDeviceCouldHoldIt: a projection with its input
-// tables larger than every device's room is room no block given up makes;
-// Ergo's 17 GB on 16 GB cards streamed every block for it, and put each back.
-func TestHeadFitsSaysWhetherAnyDeviceCouldHoldIt(t *testing.T) {
+// TestThePlanSaysWhetherAnyDeviceCouldHoldTheHead is PlanBlocks' answer: a
+// projection with its input tables larger than every device's room is room
+// no block given up makes; Ergo's 17 GB on 16 GB cards streamed every block
+// for it, and put each back.
+func TestThePlanSaysWhetherAnyDeviceCouldHoldTheHead(t *testing.T) {
 	p := fakePlan()
 	sc, blk := onceAndBlock(t, p)
 	for _, tc := range []struct {
@@ -885,11 +886,10 @@ func TestHeadFitsSaysWhetherAnyDeviceCouldHoldIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		g.PlanBlocks(4, 0, tc.head)
-		got := g.HeadFits()
+		got := g.PlanBlocks(4, 0, tc.head)
 		g.Close()
 		if got != tc.want {
-			t.Errorf("a head of %d bytes on two devices of %d: HeadFits %v, want %v", tc.head, sc+3*blk, got, tc.want)
+			t.Errorf("a head of %d bytes on two devices of %d: PlanBlocks answers %v, want %v", tc.head, sc+3*blk, got, tc.want)
 		}
 	}
 }

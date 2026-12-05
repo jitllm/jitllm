@@ -79,8 +79,9 @@ type gpuSession struct {
 func (s *gpuSession) SetPrompt(on bool) { s.prompt = on }
 
 // PlanBlocks forwards the placement's block count; see GPU.PlanBlocks.
-func (s *gpuSession) PlanBlocks(n int, history, head uint64) { s.g.PlanBlocks(n, history, head) }
-func (s *gpuSession) HeadFits() bool                         { return s.g.HeadFits() }
+func (s *gpuSession) PlanBlocks(n int, history, head uint64) bool {
+	return s.g.PlanBlocks(n, history, head)
+}
 
 // BeginPlacement/EndPlacement bracket a session's whole offer sequence, so two
 // sessions placing at once do not interleave their offers and each see a
