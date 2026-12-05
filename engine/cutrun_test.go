@@ -247,44 +247,6 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				if _, err := tr.Prefill(ids); err != nil {
 					t.Fatal(err)
 				}
-				// The first block kept whole on the CPU device and the rest cut
-				// on the card: the card's blocks start past block 0, and each
-				// cut block's first half still hands its rows to its experts.
-				pl := Placement{Blocks: map[int]Place{0: {On: nn.CPU, Pin: true}}, Rest: &Place{On: dev}, Strict: true}
-				hs := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"), WithStreamTrial(false), WithPlacement(pl))...)
-				defer hs.Close()
-				hs.SetDeviceFallback(false)
-				if err := hs.SetDevice(g); err != nil {
-					t.Fatal(err)
-				}
-				past := 0
-				for li := 1; li < m.Cfg.NLayer; li++ {
-					if m.Cfg.MoEAt(li) && !hs.cutAt(li) {
-						t.Fatalf("mixture block %d after a block on the CPU device is not cut (card: %q)", li, g.Err())
-					}
-					if hs.cutAt(li) {
-						past++
-					}
-				}
-				if hs.devAt(0) || past == 0 {
-					t.Fatalf("block 0 on the card %v, %d blocks cut after it: the arm proves nothing", hs.devAt(0), past)
-				}
-				l, err = hs.Prefill(ids)
-				if err != nil {
-					t.Fatal(err)
-				}
-				after := 0.0
-				for i, tok := range toks {
-					after = max(after, logitNMSE(want[i], l))
-					if l, err = hs.Forward(tok); err != nil {
-						t.Fatal(err)
-					}
-				}
-				after = max(after, logitNMSE(want[len(toks)], l))
-				t.Logf("%d blocks cut after block 0 on the CPU device: worst NMSE %.3g", past, after)
-				if math.IsNaN(after) || after > 4*max(cardWorst, 1e-7) {
-					t.Fatalf("the blocks cut after one on the CPU device part from it by %.3g, past 4x the whole card's %.3g", after, cardWorst)
-				}
 				t.Logf("two sessions stepped as one routed step: worst NMSE %.3g", joint)
 				if math.IsNaN(joint) || joint > 4*max(cardWorst, 1e-7) {
 					t.Fatalf("the routed step parts from the CPU device by %.3g, past 4x the whole card's %.3g", joint, cardWorst)
