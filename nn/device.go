@@ -847,6 +847,13 @@ type BlockPlacer interface {
 // alone, and the frames stay while the block is there.
 type FramesInPlace interface{ RunsFromFrames() bool }
 
+// CodeKeeper is a device that keeps a block's code when the block leaves it,
+// so a block coming back runs on what was composed at the instance: Keeps
+// says the code it holds for block li is plan p's.
+type CodeKeeper interface {
+	Keeps(li int, p *LayerPlan) bool
+}
+
 type LayerDevice interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that

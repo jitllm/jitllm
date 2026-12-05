@@ -3750,6 +3750,12 @@ func (s *Instance) holdFrame(li, r, d int) {
 	}
 }
 
+// keepsCode says device d holds block li's code from plan p (nn.CodeKeeper).
+func keepsCode(d nn.BlockPlacer, li int, p *nn.LayerPlan) bool {
+	k, ok := d.(nn.CodeKeeper)
+	return ok && k.Keeps(li, p)
+}
+
 // handOver records block li's move from route from's device to route to's.
 // A device that runs a block from the frames is handed its plan, lets it go
 // here and holds the frames while it is there; a device with a copy of its
@@ -3762,11 +3768,15 @@ func (s *Instance) handOver(li, from, to int) {
 		s.unprepped[li] = false
 	}
 	if s.fromFrames[from] {
-		s.places[from].ReleaseLayers(li, li+1)
+		if _, keeps := s.places[from].(nn.CodeKeeper); !keeps {
+			s.places[from].ReleaseLayers(li, li+1)
+		}
 		s.holdFrame(li, from, -1)
 	}
 	if s.fromFrames[to] {
-		s.places[to].PrepLayer(li, s.planFor(li), nil)
+		if p := s.planFor(li); !keepsCode(s.places[to], li, p) {
+			s.places[to].PrepLayer(li, p, nil)
+		}
 		s.holdFrame(li, to, 1)
 	}
 }
