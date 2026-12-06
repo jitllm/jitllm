@@ -27,8 +27,9 @@ type expSpace struct {
 	buf    backend.Buf
 	stride int
 	owner  []expertPage
-	used   []uint64
-	tick   uint64
+	// used is each slot's last use, in its block's own calls
+	// (streamBank.calls).
+	used []uint64
 	// prev and next link each slot into its block's list or the free one.
 	prev, next []int32
 	free       slotList
@@ -93,18 +94,20 @@ func (sp *expSpace) listOf(s int32) *slotList {
 	return &sp.free
 }
 
-// touch marks slot s used by the call in progress.
-func (sp *expSpace) touch(s int32) {
-	l := sp.listOf(s)
-	sp.unlink(l, s)
-	sp.push(l, s)
-	sp.used[s] = sp.tick
+// touch marks slot s, one of st's, used by st's call in progress.
+func (sp *expSpace) touch(st *streamBank, s int32) {
+	sp.unlink(&st.pages, s)
+	sp.push(&st.pages, s)
+	sp.used[s] = st.calls
 }
 
 // victim is the slot block st's miss takes: a free slot, else among the
 // least recently used page of each block -- of st's own, one this call has
-// not touched -- the first in the pages' order, the scan's next use of its
-// block counted from the block after st; -1 when every slot is in use.
+// not touched -- the first in the pages' order. A page's recency is counted
+// in its block's own calls, so the block the scan ran longest ago is not the
+// oldest for that alone (global LRU takes the next block's pages, which is
+// pessimal on the scan); a tie goes to the block the scan reaches furthest
+// ahead, counted from the block after st. -1 when every slot is in use.
 func (sp *expSpace) victim(st *streamBank) int32 {
 	if sp.free.head >= 0 {
 		return sp.free.head
@@ -114,10 +117,11 @@ func (sp *expSpace) victim(st *streamBank) int32 {
 	var best jlm.Evictable
 	for _, b := range sp.members {
 		s := b.pages.head
-		if s < 0 || b == st && sp.used[s] == sp.tick {
+		if s < 0 || b == st && sp.used[s] == st.calls {
 			continue
 		}
-		c := jlm.Evictable{Expert: true, Used: sp.used[s], Far: sched.NextUse(b.li, st.li+1, lo, hi), ID: int(s)}
+		age := b.calls - sp.used[s]
+		c := jlm.Evictable{Expert: true, Used: ^uint64(0) - age, Far: sched.NextUse(b.li, st.li+1, lo, hi), ID: int(s)}
 		if v < 0 || jlm.EvictsBefore(c, best) {
 			v, best = s, c
 		}
@@ -133,7 +137,7 @@ func (sp *expSpace) take(v int32, st *streamBank, e uint32) *streamBank {
 	if o.st != nil {
 		o.st.slotOf[o.e] = -1
 	}
-	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, sp.tick
+	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, st.calls
 	sp.push(&st.pages, v)
 	st.slotOf[e] = v
 	return o.st

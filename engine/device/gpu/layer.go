@@ -183,10 +183,12 @@ type streamBank struct {
 	// without one: the model's one space on the device (sizeAutoCaches).
 	// slotOf maps an expert to the space's slot holding it or -1 and pages
 	// is the slots the block holds, oldest use first; bank is the buffer the
-	// map was built over.
+	// map was built over; calls counts the block's lookups, the clock its
+	// pages' recency is read in (expSpace.victim).
 	sp     *expSpace
 	slotOf []int32
 	pages  slotList
+	calls  uint64
 	bank   *resident
 	// plain is the bank a space joined after placement replaced (joinSpace),
 	// kept so dropCaches can give the space back.
@@ -376,10 +378,10 @@ func (st *streamBank) cached() bool { return st.sp != nil }
 // -- and only the misses become items.
 func (st *streamBank) lookup(g *devTier) {
 	sp := st.sp
-	sp.tick++
+	st.calls++
 	for _, e := range st.sel {
 		if s := st.slotOf[e]; s >= 0 {
-			sp.touch(s)
+			sp.touch(st, s)
 		}
 	}
 	for _, e := range st.sel {
