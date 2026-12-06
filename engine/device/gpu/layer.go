@@ -1472,7 +1472,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			formed()
 			if why != "" && !g.sharedBeyond(li, sid) {
 				g.dropGraph()
-				g.releaseBlock(li)
+				g.releaseBlock(li, false)
 				g.afterRelease()
 				g.Declined++
 				g.fail(why)
@@ -4744,7 +4744,7 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 	defer g.mu.Unlock()
 	g.dropGraph()
 	for li := lo; li < hi; li++ {
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 	}
 	g.afterRelease()
 }
@@ -4767,7 +4767,7 @@ func (g *devTier) leaveLayers(sid uint64, lo, hi int) []int {
 			g.dropHistory(li, l, sid)
 			continue
 		}
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 		gone = append(gone, li)
 	}
 	g.afterRelease()
@@ -4784,9 +4784,10 @@ func (g *devTier) graphBeside(l *layer) bool {
 	return false
 }
 
-// releaseBlock frees block li and every session's history on it. Callers
-// hold g.mu and drop the graph.
-func (g *devTier) releaseBlock(li int) {
+// releaseBlock frees block li and every session's history on it. keep
+// leaves its composed parts on the device (CodeKeeper): its weights bind
+// again where it comes back. Callers hold g.mu and drop the graph.
+func (g *devTier) releaseBlock(li int, keep bool) {
 	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
@@ -4795,8 +4796,9 @@ func (g *devTier) releaseBlock(li int) {
 		return
 	}
 	// Its parts go with it, unless another block placed here runs the same
-	// graph: a part is keyed by its graph, not by its block.
-	if l.graph != nil && !g.graphBeside(l) {
+	// graph (a part is keyed by its graph, not by its block) or the device
+	// keeps them.
+	if l.graph != nil && !keep && !g.graphBeside(l) {
 		g.dropServed(l.graph)
 	}
 	// The same free path as a page-out (layer.tensors()); a release also

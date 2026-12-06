@@ -1778,6 +1778,10 @@ type devShared struct {
 	// or PrepHead is forming them (Stats.UnformedAtStep).
 	servedForms map[composer.Key]*partForm
 	prewarming  bool
+	// codeOnly says the block forming holds no weights here (composeCode),
+	// and codeWhy why a block's code did not form from its plan.
+	codeOnly bool
+	codeWhy  map[int]string
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead

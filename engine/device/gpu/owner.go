@@ -221,7 +221,7 @@ func (g *devTier) releaseModel() {
 	}
 	g.dropGraph()
 	for li := range g.layers {
-		g.releaseBlock(li)
+		g.releaseBlock(li, false)
 	}
 	// The composed forms go with the model: a whole block's names the
 	// model's graph, and the recordings that launched any of them are gone.

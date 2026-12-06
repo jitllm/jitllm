@@ -1096,6 +1096,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
 		}
+		if s.placeErr == nil {
+			s.composeOnCards(s.lo, hi)
+		}
 		s.placing = false
 		pl.EndPlacement()
 		// Blocks no card could hold went on streamed by default; whether that
@@ -1108,6 +1111,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		s.offerRange(s.lo, hi)
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
+		}
+		if s.placeErr == nil {
+			s.composeOnCards(s.lo, hi)
 		}
 		s.placing = false
 	}
@@ -3747,6 +3753,19 @@ func (s *Instance) holdFrames() {
 func (s *Instance) holdFrame(li, r, d int) {
 	if s.framesHeld && s.fromFrames[r] && li >= s.lo && li < s.hi {
 		s.keep(li, li+1, d)
+	}
+}
+
+// composeOnCards has the cards compose every block of [lo, hi) they do not
+// hold, from its plan (nn.CodeComposer): a block moved onto one later
+// composes nothing there.
+func (s *Instance) composeOnCards(lo, hi int) {
+	cc, ok := s.ld.(nn.CodeComposer)
+	if !ok {
+		return
+	}
+	for li := lo; li < hi; li++ {
+		cc.ComposeCode(li, s.planFor(li))
 	}
 }
 

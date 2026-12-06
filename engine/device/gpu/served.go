@@ -2938,7 +2938,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
 			return why
 		}
-		g.persistPlace(bs, l, li)
+		if !g.codeOnly {
+			g.persistPlace(bs, l, li)
+		}
 	}
 	// Every prompt width the lane holds a scratch for, and a ragged step's:
 	// its first chunk or step forms and allocates nothing.
