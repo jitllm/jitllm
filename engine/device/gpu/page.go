@@ -211,9 +211,9 @@ func (g *devTier) victim(cur, lo, hi int, streamed bool) int {
 		// The map is walked rather than the range (so this is not
 		// sched.CyclicVictim): a device's blocks need not be contiguous, and
 		// one outside the scan reports sched.Never and goes first.
-		d := sched.NextUse(li, cur, lo, hi)
-		if d > bestD || (d == bestD && li < best) {
-			best, bestD = li, d
+		c := jlm.Evictable{Far: sched.NextUse(li, cur, lo, hi), ID: li}
+		if best < 0 || jlm.EvictsBefore(c, jlm.Evictable{Far: bestD, ID: best}) {
+			best, bestD = li, c.Far
 		}
 	}
 	if g.headVictim(cur, lo, hi, best, bestD) {
@@ -255,7 +255,7 @@ func (g *devTier) dropTensors(l *layer) uint64 {
 		}
 		g.freeResident(r)
 	}
-	// A block given an expert cache after placement (cacheBlock) keeps the
+	// A block that joined a page space after placement (joinSpace) keeps the
 	// bank it was placed on beside it, where no tensor slot names it.
 	if st := l.stream; st != nil && st.cached() {
 		for m, r := range st.plain {
@@ -271,7 +271,7 @@ func (g *devTier) dropTensors(l *layer) uint64 {
 			}
 			st.plain[m] = nil
 		}
-		st.uncache()
+		g.leave(st)
 	}
 	return freed
 }

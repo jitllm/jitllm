@@ -75,6 +75,9 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 	// frame; four groups put reads in flight behind the transfers. Each
 	// must be the resident answer bit for bit, and each must have taken its
 	// path (StreamDirect, StreamGathered, StreamOverlaps).
+	// The cache arms' space is 13 sheets a mixture block: every block's
+	// selection of 10 out of 512 with room to keep some.
+	space := 13 * mixtureBlocks(m)
 	arms := []struct {
 		name    string
 		cfg     func(*gpu.Config)
@@ -98,8 +101,8 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 			c.StreamPageableFrames = true
 			c.StreamCacheSlots = -1
 		}, true, false, false},
-		{"expert cache", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 1 }, true, false, false},
-		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = 13; c.StreamGroups = 4 }, true, true, false},
+		{"expert cache", func(c *gpu.Config) { c.StreamCacheSlots = space; c.StreamGroups = 1 }, true, false, false},
+		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = space; c.StreamGroups = 4 }, true, true, false},
 		{"expert cache sized after placement", func(c *gpu.Config) { c.StreamGroups = 1 }, true, false, false},
 		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.StreamCacheSlots = -1 }, true, true, false},
 		// A group ladder started at its top runs its first duel's challenger
@@ -144,9 +147,9 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 			t.Fatalf("page-locked frames: %d planes from their frames, %d copied through the halves", ss.StreamFromFrame, ss.StreamPinned)
 		}
 	}
-	// A cache of 13 sheets for a selection of 10 out of 512 both hits and
-	// evicts over eight tokens; a cache arm that did neither tested the plain
-	// bank.
+	// A space of 13 sheets a block for a selection of 10 out of 512 both
+	// hits and evicts over eight tokens; a cache arm that did neither tested
+	// the plain bank.
 	var c gpu.Config
 	cfg(&c)
 	if c.StreamCacheSlots >= 0 && (ss.StreamCacheHits == 0 || ss.StreamCacheMisses == 0 || ss.StreamCacheShort != 0) {

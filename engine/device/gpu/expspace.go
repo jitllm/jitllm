@@ -1,0 +1,172 @@
+package gpu
+
+import (
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/sched"
+)
+
+// spaceAlign is where a plane starts in a slot and how a slot's bytes round:
+// 256, the most a Vulkan device's minStorageBufferOffsetAlignment may be, so
+// every plane binds as a view.
+const spaceAlign = 256
+
+// expSpace is a card's page space for a model's expert pages: one buffer of
+// slots stride bytes apart, every slot holding one expert page -- the
+// container's unit, one per (mixture block, expert) -- of whichever block
+// last missed it, laid out by that block's formats (spaceLayout). A block
+// short of a slot takes the one the pages' order gives up first
+// (jlm.EvictsBefore, the host's frames' order), whichever block's page that
+// is: the space is the model's on the card, not a block's.
+//
+// Each block reads it through views of its own planes (joinSpace), each
+// sheet stride bytes from the last, and its page table (servedPart.pagesIn).
+// The slots each block holds are a list in the order they were last used
+// (pages), so a miss weighs one page a block, not every slot.
+type expSpace struct {
+	buf    backend.Buf
+	stride int
+	owner  []expertPage
+	// used is each slot's last use, in its block's own calls
+	// (streamBank.calls).
+	used []uint64
+	// prev and next link each slot into its block's list or the free one.
+	prev, next []int32
+	free       slotList
+	// members is the blocks that joined it (streamBank.join), by block.
+	members []*streamBank
+}
+
+// expertPage is the page a slot holds: expert e of the block st streams;
+// st nil for a free slot.
+type expertPage struct {
+	st *streamBank
+	e  int32
+}
+
+// slotList is a list of a space's slots, oldest use first; -1 ends it.
+type slotList struct{ head, tail int32 }
+
+func newExpSpace(n, stride int) *expSpace {
+	sp := &expSpace{stride: stride, owner: make([]expertPage, n), used: make([]uint64, n),
+		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}}
+	for s := range n {
+		sp.push(&sp.free, int32(s))
+	}
+	return sp
+}
+
+// slots is how many expert pages the space holds at once.
+func (sp *expSpace) slots() int { return len(sp.owner) }
+
+// bytes is what the space holds on the card, charged once whatever number
+// of blocks read it.
+func (sp *expSpace) bytes() uint64 { return uint64(len(sp.owner)) * uint64(sp.stride) }
+
+func (sp *expSpace) push(l *slotList, s int32) {
+	sp.prev[s], sp.next[s] = l.tail, -1
+	if l.tail >= 0 {
+		sp.next[l.tail] = s
+	} else {
+		l.head = s
+	}
+	l.tail = s
+}
+
+func (sp *expSpace) unlink(l *slotList, s int32) {
+	if p := sp.prev[s]; p >= 0 {
+		sp.next[p] = sp.next[s]
+	} else {
+		l.head = sp.next[s]
+	}
+	if n := sp.next[s]; n >= 0 {
+		sp.prev[n] = sp.prev[s]
+	} else {
+		l.tail = sp.prev[s]
+	}
+}
+
+// listOf is the list slot s is on.
+func (sp *expSpace) listOf(s int32) *slotList {
+	if o := sp.owner[s].st; o != nil {
+		return &o.pages
+	}
+	return &sp.free
+}
+
+// touch marks slot s, one of st's, used by st's call in progress.
+func (sp *expSpace) touch(st *streamBank, s int32) {
+	sp.unlink(&st.pages, s)
+	sp.push(&st.pages, s)
+	sp.used[s] = st.calls
+}
+
+// victim is the slot block st's miss takes: a free slot, else among the
+// least recently used page of each block -- of st's own, one this call has
+// not touched -- the first in the pages' order. A page's recency is counted
+// in its block's own calls, so the block the scan ran longest ago is not the
+// oldest for that alone (global LRU takes the next block's pages, which is
+// pessimal on the scan); a tie goes to the block the scan reaches furthest
+// ahead, counted from the block after st. -1 when every slot is in use.
+func (sp *expSpace) victim(st *streamBank) int32 {
+	if sp.free.head >= 0 {
+		return sp.free.head
+	}
+	lo, hi := sp.members[0].li, sp.members[len(sp.members)-1].li+1
+	v := int32(-1)
+	var best jlm.Evictable
+	for _, b := range sp.members {
+		s := b.pages.head
+		if s < 0 || b == st && sp.used[s] == st.calls {
+			continue
+		}
+		age := b.calls - sp.used[s]
+		c := jlm.Evictable{Expert: true, Used: ^uint64(0) - age, Far: sched.NextUse(b.li, st.li+1, lo, hi), ID: int(s)}
+		if v < 0 || jlm.EvictsBefore(c, best) {
+			v, best = s, c
+		}
+	}
+	return v
+}
+
+// take gives slot v to expert e of block st, used by the call in progress,
+// and reports the block whose page it held (nil for a free slot).
+func (sp *expSpace) take(v int32, st *streamBank, e uint32) *streamBank {
+	o := sp.owner[v]
+	sp.unlink(sp.listOf(v), v)
+	if o.st != nil {
+		o.st.slotOf[o.e] = -1
+	}
+	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, st.calls
+	sp.push(&st.pages, v)
+	st.slotOf[e] = v
+	return o.st
+}
+
+// drop frees every slot holding one of st's pages.
+func (sp *expSpace) drop(st *streamBank) {
+	for s := st.pages.head; s >= 0; s = st.pages.head {
+		sp.unlink(&st.pages, s)
+		sp.owner[s], sp.used[s] = expertPage{}, 0
+		sp.push(&sp.free, s)
+	}
+	for i := range st.slotOf {
+		st.slotOf[i] = -1
+	}
+}
+
+// spaceLayout is where a block's planes lie in a slot, sh being each
+// matrix's plane bytes an expert: plane p of matrix m at off[m][p], each at
+// a multiple of spaceAlign, and the bytes its page takes, rounded to one.
+func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
+	for m := range sh {
+		for p, n := range sh[m] {
+			if n == 0 {
+				continue
+			}
+			off[m][p] = size
+			size += (n + spaceAlign - 1) &^ (spaceAlign - 1)
+		}
+	}
+	return off, size
+}
