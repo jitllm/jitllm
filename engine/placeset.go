@@ -91,7 +91,7 @@ func (s *Instance) placeOnto(lo, hi int, to string) ([]int, error) {
 // relocation's. A pinned block refuses the call before anything moves; a
 // block whose history will not come to the CPU stays where it is, and the
 // call reports it.
-func (s *Instance) moveOffCards(lo, hi int) (mv BlockMove, err error) {
+func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, err error) {
 	if s.ld == nil {
 		return mv, nil
 	}
@@ -132,7 +132,14 @@ func (s *Instance) moveOffCards(lo, hi int) (mv BlockMove, err error) {
 	defer s.fixKVGroups()
 	s.moved = nil
 	for _, li := range on {
-		if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
+		var moved bool
+		if from := ahead.histFrom(li); from > 0 {
+			moved = s.migrateTail(li, from, s.pos)
+			mv.KVAhead += s.blockHistoryAt(li, from)
+		} else {
+			moved = s.migrateKV(li, s.pos, false)
+		}
+		if !moved || !s.migrateRec(li, false) {
 			return mv, fmt.Errorf("model: block %d's history would not come home", li)
 		}
 		s.ld.ReleaseLayers(li, li+1)

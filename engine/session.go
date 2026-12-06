@@ -414,6 +414,7 @@ func (s *Instance) retire(sess *Session) {
 		if sess.ld != nil && (sess.parked || sess.away && !slices.Equal(sess.held, in.blockRoutes)) {
 			return
 		}
+		in.rewound(0)
 		in.kv.retireTail(in.pos)
 		in.pos = 0
 	})

@@ -1453,6 +1453,23 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 	return bindPacked(fr, m.Cfg, l)
 }
 
+// EnsureBlock reads block li's own weights into fr and binds nothing: a
+// read ahead of the block's first run there, beside a device still running
+// it. With experts a bank in expert pages is read whole beside them.
+func (m *Model) EnsureBlock(fr *jlm.Frames, li int, experts bool) error {
+	if m.Container == nil || li >= len(m.Layers) || m.Container.PageOf(li) >= m.Container.NPages() {
+		return nil
+	}
+	if e := m.Layers[li].ExpBank().E; experts && e != nil && m.Container.ExpertPaged(e) {
+		sel := make([]uint32, e.Dims[2])
+		for x := range sel {
+			sel[x] = uint32(x)
+		}
+		return m.EnsureBlockSelected(fr, li, sel, true)
+	}
+	return m.ensureBlock(fr, li)
+}
+
 // BindBlock gives block li a frame in fr, claimed and unread, and binds l at
 // it: every span the right length, no byte valid until PageIn (or an expert
 // ensure) reads it. A device deciding whether to take the block reads shapes

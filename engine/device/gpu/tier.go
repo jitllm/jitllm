@@ -2039,6 +2039,9 @@ type GPU struct {
 	staged map[int]*devTier
 	// stagedHead is the device StageHead prepared the projection on.
 	stagedHead *devTier
+	// taken is, per session, the staged blocks a commit took without
+	// preparing them again (TakenStaged).
+	taken map[uint64]int
 	// retire is what a move left on its source -- a block, or a projection
 	// (block -1) -- freed after the route switched (RetireMoved), and
 	// retiring the frees running; every placement call waits for them

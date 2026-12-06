@@ -5159,6 +5159,11 @@ func (g *devTier) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 // paged history here -- a tower, whose keys live for one encode -- has
 // nothing to move.
 func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+}
+
+// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom).
+func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -5172,7 +5177,7 @@ func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevic
 	if kvp == nil || !kvp.paged || pos <= 0 {
 		return l != nil
 	}
-	if err := g.pagedMigrate(sid, li, 0, k, v, pos, toDevice); err != nil {
+	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice); err != nil {
 		g.fail(fmt.Sprintf("MigrateKV: block %d: %v", li, err))
 		return false
 	}
