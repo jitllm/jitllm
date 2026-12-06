@@ -230,10 +230,20 @@ func (g *devTier) victim(cur, lo, hi int, streamed bool) int {
 // page-in a repack. GPU.DropArena is the explicit way to give those host bytes
 // back. Callers hold g.mu.
 func (g *devTier) dropTensors(l *layer) uint64 {
+	return g.dropWeights(l, false)
+}
+
+// dropWeights is dropTensors, or with banks the block's base alone: a block
+// streaming its experts keeps its banks -- the shared compact bank, or its
+// views of the page space and the plain bank beside them -- and its place
+// in the space through a page-out, so its page-in reads the space again
+// and allocates nothing. Callers hold g.mu.
+func (g *devTier) dropWeights(l *layer, banks bool) uint64 {
 	var freed uint64
-	for _, rp := range l.tensors() {
+	keep := banks && l.stream != nil
+	for i, rp := range l.tensors() {
 		r := *rp
-		if r == nil || !r.ok {
+		if r == nil || !r.ok || keep && jlm.ExpertBank(l.mats[i].role) {
 			continue
 		}
 		if r.shared {
@@ -257,7 +267,7 @@ func (g *devTier) dropTensors(l *layer) uint64 {
 	}
 	// A block that joined a page space after placement (joinSpace) keeps the
 	// bank it was placed on beside it, where no tensor slot names it.
-	if st := l.stream; st != nil && st.cached() {
+	if st := l.stream; st != nil && st.cached() && !keep {
 		for m, r := range st.plain {
 			switch {
 			case r == nil || !r.ok:
@@ -327,7 +337,10 @@ func (g *devTier) pageOut(li int) uint64 {
 	// these buffers are freed. See dropGraph.
 	g.dropGraph()
 	g.keepBack = g.keepOf(li)
-	freed := g.dropTensors(l)
+	freed := g.dropWeights(l, true)
+	if l.stream != nil {
+		g.StreamPageOuts++
+	}
 	// A page narrower than the slot leaves it short: the rest is taken from
 	// the pool while it is free.
 	if g.keepBack > 0 && g.pool.claim(g.keepBack) {
@@ -869,6 +882,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 			return false
 		}
 		got := l.pageList(&w)
+		l.baseOnly(got)
 		if len(got) != len(l.pg.ws) {
 			g.fail(fmt.Sprintf("block %d page-in: the refreshed weight list is "+
 				"%d long and the page's is %d", li, len(got), len(l.pg.ws)))
@@ -906,12 +920,15 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 			}
 			// A half-paged block is a block whose kernels would launch against
 			// freed buffers, so it goes all the way back out.
-			g.dropTensors(l)
+			g.dropWeights(l, true)
 			return false
 		}
 		*ts[i] = r
 	}
 	l.pg.in = true
+	if l.stream != nil && l.stream.cached() {
+		g.SpaceRejoins++
+	}
 	g.pagesIn++
 	g.pageBytes += l.pg.bytes + l.pg.round
 	g.PageIns++

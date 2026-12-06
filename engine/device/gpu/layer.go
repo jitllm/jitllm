@@ -2031,22 +2031,14 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			}
 		}
 	}
-	if stream {
-		// A streamed block is pinned (pg == nil, which every pager path reads as
-		// "resident, never a victim"): its base is small and its bank is not
-		// resident, so there is nothing to relocate. Paging it would also be
-		// wrong, since pageIn would refresh the bank at NExpert sheets against an
-		// admitted shape of k.
-		l.pg = nil
-	} else {
-		l.pg = &page{ws: append([]nn.Weight(nil), ws...), bytes: pb, round: pr, in: true,
-			// Kept so a page-in can ask again: ws points into a reused frame.
-			ensure: w.Ensure, fr: fr}
-		g.pagesIn++
-		// Inside the else because ReleaseLayers refunds pageBytes only when
-		// l.pg.in was true.
-		g.pageBytes += pb + pr
-	}
+	// A block streaming its experts pages its base alone: its banks are the
+	// router's sheets, filled per call (dropWeights keeps them).
+	l.pg = &page{ws: append([]nn.Weight(nil), ws...), bytes: pb, round: pr, in: true,
+		// Kept so a page-in can ask again: ws points into a reused frame.
+		ensure: w.Ensure, fr: fr}
+	l.baseOnly(l.pg.ws)
+	g.pagesIn++
+	g.pageBytes += pb + pr
 	// Re-preparing a block frees the layer it replaces. Only the per-layer
 	// buffers go: the weights live in g.res keyed by their bytes and may be
 	// shared with the layer being installed.
@@ -5275,6 +5267,19 @@ func (l *layer) pageList(w *nn.LayerWeights) []nn.Weight {
 		ws[i] = w.Mat(e.role)
 	}
 	return ws
+}
+
+// baseOnly clears the routed banks from ws, block l's weights in l.mats'
+// order, where l streams its experts: a page-in uploads its base alone.
+func (l *layer) baseOnly(ws []nn.Weight) {
+	if l.stream == nil {
+		return
+	}
+	for i := range ws {
+		if jlm.ExpertBank(l.mats[i].role) {
+			ws[i] = nn.Weight{}
+		}
+	}
 }
 
 // banks is where l.mats holds block l's routed banks, by their role's place
