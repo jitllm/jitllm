@@ -129,7 +129,8 @@ func twoInstancesRunABlockOnTwoCards(t *testing.T, path string) {
 	// One history group from the stack's first block up: the move takes
 	// every block, and the projection stays on a reading them there.
 	whole := lo <= first
-	one, onB := g.Bytes(), g.DevStats()[1].BudgetUsed
+	sb := g.DevStats()[1]
+	one, onB := g.Bytes(), sb.BudgetUsed
 	var got [2][][]float32
 	for j := range ntok {
 		got[0] = append(got[0], slices.Clone(lx))
@@ -226,8 +227,11 @@ func twoInstancesRunABlockOnTwoCards(t *testing.T, path string) {
 	// ends at no more than before the move. A copy left behind is past it.
 	// The first card also drops the second's own history and scratch, so it
 	// has no bound.
-	if left := g.DevStats()[1].BudgetUsed; left > onB {
-		t.Fatalf("%s holds %d bytes after the second instance closed, past the %d before its move: the second's copy stayed", b, left, onB)
+	if sa := g.DevStats()[1]; sa.BudgetUsed > onB {
+		t.Fatalf("%s holds %d bytes after the second instance closed, past the %d before its move: the second's copy stayed (scratch %d from %d, composed %d from %d, KV pool %d from %d, head %d from %d, recurrent %d from %d, code %d from %d, arena %d from %d, %d forms asked since, the last %s, reserved %d/%d from %d/%d, lanes %d from %d)",
+			b, sa.BudgetUsed, onB, sa.ScratchBytes, sb.ScratchBytes, sa.ComposedBytes, sb.ComposedBytes, sa.KVPoolBytes, sb.KVPoolBytes,
+			sa.HeadBytes, sb.HeadBytes, sa.RecBytes, sb.RecBytes, sa.CodeBytes, sb.CodeBytes, sa.ComposedArena, sb.ComposedArena,
+			sa.FormAsks-sb.FormAsks, sa.AskedLast, sa.ReservedPrompt, sa.ReservedStep, sb.ReservedPrompt, sb.ReservedStep, sa.ComposedLanes, sb.ComposedLanes)
 	}
 	if _, err := x.Forward(ctl[0][ntok-1]); err != nil {
 		t.Fatal(err)

@@ -1444,7 +1444,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			formed()
 			if why != "" && !g.sharedBeyond(li, sid) {
 				g.dropGraph()
-				g.releaseBlock(li)
+				g.releaseBlock(li, false)
 				g.afterRelease()
 				g.Declined++
 				g.fail(why)
@@ -4703,7 +4703,7 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 	defer g.mu.Unlock()
 	g.dropGraph()
 	for li := lo; li < hi; li++ {
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 	}
 	g.afterRelease()
 }
@@ -4726,7 +4726,7 @@ func (g *devTier) leaveLayers(sid uint64, lo, hi int) []int {
 			g.dropHistory(li, l, sid)
 			continue
 		}
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 		gone = append(gone, li)
 	}
 	g.afterRelease()
@@ -4743,9 +4743,10 @@ func (g *devTier) graphBeside(l *layer) bool {
 	return false
 }
 
-// releaseBlock frees block li and every session's history on it. Callers
-// hold g.mu and drop the graph.
-func (g *devTier) releaseBlock(li int) {
+// releaseBlock frees block li and every session's history on it. keep
+// leaves its composed parts on the device (CodeKeeper): its weights bind
+// again where it comes back. Callers hold g.mu and drop the graph.
+func (g *devTier) releaseBlock(li int, keep bool) {
 	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
@@ -4754,10 +4755,12 @@ func (g *devTier) releaseBlock(li int) {
 		return
 	}
 	// Its parts go with it, unless another block placed here runs the same
-	// graph: a part is keyed by its graph, not by its block.
-	if l.graph != nil && !g.graphBeside(l) {
+	// graph (a part is keyed by its graph, not by its block) or the device
+	// keeps them.
+	if l.graph != nil && !keep && !g.graphBeside(l) {
 		g.dropServed(l.graph)
 	}
+	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
 	// gives up the KV cache and the block itself.
 	freed := g.dropTensors(l)
@@ -4813,16 +4816,24 @@ func (g *devTier) releaseBlock(li int) {
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement forms, builds and
-// reserves them again. Callers hold g.mu.
+// reserves them again. A device keeping the model's code (codeHeld, which
+// the model's release gives back) keeps its parts and the scratches they
+// are formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
 	}
 	g.dropGraph()
-	g.partsClose()
-	g.dropAllScratch()
-	if !g.marks.marksPlaced() {
-		g.freeMarks()
+	if g.codeHeld {
+		// The marks arena stays: the kept rotary tables read it.
+		g.dropServing()
+		g.dropHeadParts()
+	} else {
+		g.partsClose()
+		g.dropAllScratch()
+		if !g.marks.marksPlaced() {
+			g.freeMarks()
+		}
 	}
 	// What it held at no block's slot -- an input table, a picture's rows --
 	// served its blocks and its head, and neither is left: a session that
