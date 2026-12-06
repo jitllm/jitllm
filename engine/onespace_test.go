@@ -261,12 +261,15 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 		t.Fatalf("%d of %d blocks on %s (%s)", s.GPULayers(), m.Cfg.NLayer, spec, declinesOf(g.Stats()))
 	}
 	got := make([][]float32, len(ids))
+	for i := range got {
+		got[i] = make([]float32, len(want[i]))
+	}
 	step := func(i int) {
 		l, err := s.Forward(ids[i])
 		if err != nil {
 			t.Fatalf("Forward: %v (%s)", err, g.Err())
 		}
-		got[i] = append([]float32(nil), l...)
+		copy(got[i], l)
 	}
 	step(0)
 	step(1)
