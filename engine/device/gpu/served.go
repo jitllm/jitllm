@@ -64,6 +64,9 @@ type composedPart struct {
 	// paged is each bank a streamed block holds in pages and the sheets it
 	// holds of it (layer.paged), nil for banks held whole.
 	paged map[jlm.Role]int
+	// strides is each bank in pages read a page space's slot apart
+	// (layer.strides), nil for banks packed back to back.
+	strides map[jlm.Role]int
 	// apart says the graph's inputs and outputs are buffers of their own
 	// (composer.Request.Apart).
 	apart bool
@@ -331,6 +334,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 		Part:     sl.part,
 		Formats:  sl.formats,
 		Paged:    sl.paged,
+		Strides:  sl.strides,
 		Tables:   sl.tableRoles(),
 		Apart:    sl.apart,
 		Step:     composer.Step{Rows: rows, Page: max(sl.page, minKVPage), Keys: max(sl.keys, 1), ActWindow: int(g.actWin.Load()), Seqs: sl.seqs, Marks: sl.marks, Context: sl.context},
@@ -1376,7 +1380,10 @@ type servedKey struct {
 	t          jlm.Type
 	// held is the sheets a streamed block holds of its banks in pages, 0
 	// where they are whole.
-	held   int
+	held int
+	// stride is the words between a space's slots its banks are read at,
+	// 0 for banks packed back to back (layer.spaceStride).
+	stride int
 	seqs   int
 	stream bool
 	// context is the whole history a selecting form over passes ranks.
@@ -2594,6 +2601,29 @@ func (l *layer) paged() map[jlm.Role]int {
 	return pg
 }
 
+// spaceStride is the words from one sheet of block l's banks to the next
+// where they lie in the card's page space, a slot apart; 0 on its own bank.
+func (l *layer) spaceStride() int {
+	if l.stream == nil || !l.stream.cached() {
+		return 0
+	}
+	return l.stream.sp.stride / 4
+}
+
+// strides is each bank block l holds in pages at spaceStride, nil on its
+// own bank.
+func (l *layer) strides() map[jlm.Role]int {
+	w := l.spaceStride()
+	if w == 0 {
+		return nil
+	}
+	st := map[jlm.Role]int{}
+	for r := range l.paged() {
+		st[r] = w
+	}
+	return st
+}
+
 // pagedHeld is the most sheets block l holds of any bank in pages (paged's
 // largest), 0 for a block whose banks are whole: per step, with nothing made.
 func (l *layer) pagedHeld() int {
@@ -3484,7 +3514,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 			tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableAngles): cs, tableKey(composer.TableKeys): kk, tableKey(composer.TableValues): kv, tableKey(composer.TablePages): tab, tableKey(composer.TableRows): rows,
 				tableKey(composer.TableWindows): rowsW, tableKey(composer.TableQOff): qOff, tableKey(composer.TableCall): calls},
 			history: poolHistory(geom), rowTabs: l.rowTabs,
-			keys: keys, page: page, seqs: seqs, paged: l.paged(), context: context}
+			keys: keys, page: page, seqs: seqs, paged: l.paged(), strides: l.strides(), context: context}
 		for h := 1; h < nh; h++ {
 			var eh composer.History
 			if pe := g.kvp.layers[histKey(g.viewKey(l.kvSrc), h)]; pe != nil {
@@ -3631,7 +3661,7 @@ func (g *devTier) blockKey(l *layer, pl *kvLayerPool, maxSeq, page, R, seqs int,
 		bg = k.graphs[l]
 	}
 	return servedKey{kind: kind, graph: bg, rows: R, keys: keyBound(maxSeq), page: page, latent: geom.mla, pool: geom.pool, seqs: seqs,
-		stream: stream, held: l.pagedHeld(), context: context}
+		stream: stream, held: l.pagedHeld(), stride: l.spaceStride(), context: context}
 }
 
 // bindRotaries binds a block's rotary tables into t by instance, as its rope

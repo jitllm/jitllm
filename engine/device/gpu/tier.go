@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,6 +43,9 @@ type resident struct {
 	// why is the decline's reason, given again to whoever asks for the
 	// declined tensor later, so a second offer names it too.
 	why string
+	// view says the three buffers are views of the card's expert page space
+	// (joinSpace), whose bytes the space is charged once.
+	view bool
 	// shared says one buffer serves several blocks: a streamed mixture's
 	// compact expert bank, live only between a block's suspension and its own
 	// FFN. users is the blocks holding it; the per-block free walk drops one,
@@ -65,7 +69,7 @@ type resident struct {
 func (r *resident) bytes() uint64 {
 	// A shared bank costs zero per block: sharedCompact charges its real bytes
 	// once when it is made, and the last block to let it go refunds them.
-	if r == nil || !r.ok || r.imported || r.shared {
+	if r == nil || !r.ok || r.imported || r.shared || r.view {
 		return 0
 	}
 	return r.planes()
@@ -276,13 +280,12 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// StreamCacheSlots is the sheets of each card's expert pages kept across
-	// tokens, a selected expert already there neither read nor sent: one
-	// space for the streamed blocks of a sheet shape, the sheets split among
-	// the spaces by their blocks as the room is. 0 sizes them from the room
+	// StreamCacheSlots is the expert pages each card keeps across tokens, a
+	// selected expert already there neither read nor sent: the model's one
+	// space on the card, every streamed block's. 0 sizes it from the room
 	// the card has left after placement (GPU.sizeAutoCaches, expSpace);
 	// negative, or a space not above the selection, is no cache; a device
-	// without room for the stated sheets makes the spaces as large as the
+	// without room for the stated pages makes the space as large as the
 	// room holds (Stats.StreamCacheShort).
 	StreamCacheSlots int
 	// StreamCacheFund is the expert cache, in sheets, that placement streams
@@ -663,6 +666,11 @@ type Stats struct {
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
+	// Streaming is the blocks streaming their experts now, SpaceBlocks those
+	// of them in the card's page space and SpaceFormats the distinct bank
+	// formats among those; SpacesMade counts the spaces made (newSpace).
+	Streaming, SpaceBlocks, SpaceFormats int
+	SpacesMade                           int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// and CacheBytes is what the caches sized after placement hold now.
 	CachesDropped int
@@ -1041,6 +1049,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
 	s.CrossBlockEvictions += o.CrossBlockEvictions
+	s.Streaming += o.Streaming
+	s.SpaceBlocks += o.SpaceBlocks
+	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
+	s.SpacesMade += o.SpacesMade
 	s.CachesDropped += o.CachesDropped
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
@@ -1891,9 +1903,9 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
-	// spaces is the model's expert page spaces on this card, one per sheet
-	// shape its streamed blocks share (sizeAutoCaches). Guarded by mu.
-	spaces []*expSpace
+	// space is the model's expert page space on this card, nil for none
+	// (sizeAutoCaches). Guarded by mu.
+	space *expSpace
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
@@ -2323,18 +2335,29 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
+	var formats [][3]layout.Quant
 	for _, l := range d.layers {
-		if l == nil || l.stream == nil || !l.stream.cached() {
+		if l == nil || l.stream == nil {
 			continue
 		}
-		for m, b := range l.banks() {
-			if b != nil && *b != nil && l.stream.plain[m] != nil {
-				s.StreamCacheBytes += (*b).bytes()
+		s.Streaming++
+		if !l.stream.cached() {
+			continue
+		}
+		s.SpaceBlocks++
+		var f [3]layout.Quant
+		for m := range f {
+			if r := l.bank(m); r != nil {
+				f[m] = r.t
 			}
 		}
+		if !slices.Contains(formats, f) {
+			formats = append(formats, f)
+		}
 	}
-	for _, sp := range d.spaces {
-		s.StreamCacheBytes += sp.bytes()
+	s.SpaceFormats = len(formats)
+	if d.space != nil {
+		s.StreamCacheBytes += d.space.bytes()
 	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.Formed())
@@ -2373,17 +2396,8 @@ func (d *devTier) stats() Stats {
 			s.SharedBankBytes += r.planes()
 		}
 	}
-	for _, l := range d.layers {
-		if l != nil && l.stream != nil && l.stream.cached() && l.stream.plain[2] != nil {
-			for _, b := range l.banks() {
-				if b != nil && *b != nil {
-					s.CacheBytes += (*b).bytes()
-				}
-			}
-		}
-	}
-	for _, sp := range d.spaces {
-		s.CacheBytes += sp.bytes()
+	if d.space != nil {
+		s.CacheBytes += d.space.bytes()
 	}
 	s.ScratchBytes, s.ReservedPrompt, s.ReservedStep = d.scratch, d.promptW, d.stepW
 	// Where the composer runs a ragged step in the reserved width, the step's

@@ -1107,11 +1107,16 @@ func (g *devTier) framesHold(n uint64) bool {
 
 // cacheShort is CacheShort on one device. Callers hold g.mu.
 func (g *devTier) cacheShort() (int, uint64) {
-	ls, sheet, k := g.uncachedStreams()
-	if len(ls) == 0 || sheet == 0 {
+	ls := g.uncachedStreams()
+	k, page := 0, 0
+	for _, l := range ls {
+		_, size := spaceLayout(l.stream.sh)
+		k, page = max(k, len(l.stream.sel)), max(page, size)
+	}
+	if len(ls) == 0 || page == 0 {
 		return 0, 0
 	}
-	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * sheet
+	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * uint64(page)
 	if room := g.limit - min(g.used, g.limit); room < need {
 		return len(ls), need - room
 	}
@@ -1130,232 +1135,233 @@ func (g *devTier) fundSheets(k int) int {
 	return 6 * k
 }
 
-// uncachedStreams is the streamed blocks on their plain bank, the largest
-// expert sheet among them in device bytes, and their selection. Callers
-// hold g.mu.
-func (g *devTier) uncachedStreams() ([]*layer, uint64, int) {
+// uncachedStreams is the streamed blocks on their plain bank. Callers hold
+// g.mu.
+func (g *devTier) uncachedStreams() []*layer {
 	var ls []*layer
-	var sheet uint64
-	k := 0
 	for _, l := range g.layers {
 		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
 			continue
 		}
-		var s uint64
-		for m := range l.stream.sh {
-			for pl := range l.stream.sh[m] {
-				s += uint64(l.stream.sh[m][pl])
-			}
-		}
-		sheet = max(sheet, s)
-		k = len(l.stream.sel)
 		ls = append(ls, l)
 	}
-	return ls, sheet, k
+	return ls
 }
 
-// newSpace is a page space of n sheets in banks of block l's shape, which
-// every block of that shape can join (joinSpace), or nil and nothing held
-// when the card cannot allocate it. k is the selection, the sheets l's
-// plain bank holds. Callers hold g.mu.
-func (g *devTier) newSpace(l *layer, n, k int) *expSpace {
-	sp := newExpSpace(n)
-	for m, b := range l.banks() {
-		if b == nil || *b == nil {
-			continue // an ungated bank has no gate
-		}
-		r := *b
-		nr, _, ok := g.residentCompact(r.t, r.nrows/k, r.k, n)
-		if !ok {
-			for _, r := range sp.bank {
-				if r != nil {
-					g.refund(r.planes())
-					g.freeResident(r)
-				}
-			}
-			return nil
-		}
-		// Shared, so a block leaving it only lets go (letGo): the last one
-		// frees the banks and refunds them.
-		nr.shared = true
-		sp.bank[m] = nr
+// newSpace is the model's page space on the card: n slots stride bytes
+// apart in one buffer, or nil and nothing held when the card cannot
+// allocate it. Callers hold g.mu.
+func (g *devTier) newSpace(n, stride int) *expSpace {
+	need := uint64(n) * uint64(stride)
+	if !g.room(g.footprint(int(need))) {
+		return nil
 	}
-	g.spaces = append(g.spaces, sp)
+	b, err := g.alloc(int(need))
+	if err != nil {
+		g.NoRoom++
+		return nil
+	}
+	g.charge(need)
+	sp := newExpSpace(n, stride)
+	sp.buf, g.space = b, sp
 	g.StreamCacheSize = max(g.StreamCacheSize, n)
+	g.SpacesMade++
 	return sp
 }
 
-// joinSpace puts block l's experts in space sp: its banks become sp's, its
-// plain bank kept beside them for dropCaches. Callers hold g.mu.
-func (g *devTier) joinSpace(l *layer, sp *expSpace) {
+// joinSpace puts block l's experts in space sp: its banks become views of
+// sp's buffer, each plane where the block's layout puts it in a slot
+// (spaceLayout), its plain bank kept beside them for dropCaches. It reports
+// false, l left on its plain bank, where a view cannot be made. Callers
+// hold g.mu.
+func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
+	st := l.stream
+	k, n := len(st.sel), sp.slots()
+	off, _ := spaceLayout(st.sh)
+	var vs [3]*resident
+	undo := func() {
+		for _, v := range vs {
+			if v != nil {
+				g.freeResident(v)
+			}
+		}
+	}
 	for m, dst := range l.banks() {
-		if dst == nil || sp.bank[m] == nil {
+		if dst == nil || *dst == nil {
 			continue
 		}
-		l.stream.plain[m] = *dst
-		*dst = sp.bank[m]
-		sp.bank[m].users++
+		r := *dst
+		v := &resident{nrows: r.nrows / k * n, k: r.k, t: r.t, view: true}
+		var bufs [3]backend.Buf
+		for p, w := range st.sh[m] {
+			// A format with no such plane still binds a word (residentCompact).
+			at, size := 0, 4
+			if w > 0 {
+				at, size = off[m][p], (n-1)*sp.stride+w
+			}
+			b, err := backend.View(sp.buf, at, size)
+			if err != nil {
+				for _, x := range bufs {
+					if x != nil {
+						x.Free()
+					}
+				}
+				undo()
+				g.fail("expert page space: " + err.Error())
+				return false
+			}
+			bufs[p] = b
+		}
+		v.qs, v.d, v.sc, v.ok = bufs[0], bufs[1], bufs[2], true
+		vs[m] = v
 	}
-	l.stream.join(sp, l.stream.nExpert)
+	for m, dst := range l.banks() {
+		if vs[m] != nil {
+			st.plain[m], *dst = *dst, vs[m]
+		}
+	}
+	st.join(sp, st.nExpert)
+	return true
 }
 
-// leave takes a streamed block out of its page space (streamBank.uncache),
-// and a shared space no block reads any more off the card's list; its banks
-// went with the last block's letGo. Callers hold g.mu.
+// unjoin takes block l out of its page space, back onto the bank it was
+// placed on, whose forms placement made. Callers hold g.mu.
+func (g *devTier) unjoin(l *layer) {
+	for m, dst := range l.banks() {
+		if dst == nil || l.stream.plain[m] == nil {
+			continue
+		}
+		// A view of the space: the space's bytes are charged once.
+		g.freeResident(*dst)
+		*dst, l.stream.plain[m] = l.stream.plain[m], nil
+	}
+	g.leave(l.stream)
+}
+
+// leave takes a streamed block out of its page space (streamBank.uncache);
+// the last block to leave frees the space and refunds it. Callers hold g.mu.
 func (g *devTier) leave(st *streamBank) {
 	sp := st.sp
 	st.uncache()
-	if sp != nil && sp.blocks == 0 {
-		g.spaces = slices.DeleteFunc(g.spaces, func(x *expSpace) bool { return x == sp })
+	if sp != nil && len(sp.members) == 0 {
+		g.refund(sp.bytes())
+		sp.buf.Free()
+		if g.space == sp {
+			g.space = nil
+		}
 	}
 }
 
-// dropCaches gives back the page spaces joined after placement (joinSpace),
-// one block at a time from the last, until n more bytes fit: a space holds
-// copies of host pages and is the first thing to go when history or a block
-// needs the card. A shared space's bytes come back with the last block to
-// leave it. A block out of its space runs on the plain bank it was placed on,
-// whose forms placement made; a space made again at another size would have
-// none, since a step composes nothing. A space is not given back for room it
-// cannot make: where n does not fit with every space gone, nothing goes. It
+// spaceLayers is the blocks in the card's page space.
+func (g *devTier) spaceLayers() []*layer {
+	var ls []*layer
+	for _, l := range g.layers {
+		if l != nil && l.stream != nil && l.stream.cached() {
+			ls = append(ls, l)
+		}
+	}
+	return ls
+}
+
+// dropCaches gives back the page space made after placement (newSpace),
+// whole, where n more bytes do not fit without it: a space holds copies of
+// host pages and is the first thing to go when history or a block needs
+// the card. Its blocks run on the plain banks they were placed on, whose
+// forms placement made; a space made again at another size would have
+// none, since a step composes nothing. A space is not given back for room
+// it cannot make: where n does not fit with it gone, nothing goes. It
 // reports whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
 	if g.room(n) {
 		return true
 	}
-	if n > 0 {
-		var held uint64
-		for _, sp := range g.spaces {
-			held += sp.bytes()
-		}
-		for _, l := range g.layers {
-			if l != nil && l.stream != nil && l.stream.cached() && l.stream.plain[2] != nil {
-				for _, b := range l.banks() {
-					if b != nil && *b != nil {
-						held += (*b).bytes()
-					}
-				}
-			}
-		}
-		if !g.room(n - min(n, held)) {
-			return false
-		}
+	sp := g.space
+	if sp == nil || !g.room(n-min(n, sp.bytes())) {
+		return false
 	}
-	top := -1
-	for li := range g.layers {
-		top = max(top, li)
-	}
-	for li := top; li >= 0 && !g.room(n); li-- {
-		l := g.layers[li]
-		if l == nil || l.stream == nil || !l.stream.cached() || l.stream.plain[2] == nil {
-			continue
-		}
-		g.quiesce()
-		for m, dst := range l.banks() {
-			if dst == nil || l.stream.plain[m] == nil {
-				continue
-			}
-			if r := *dst; r.shared {
-				g.letGo(r)
-			} else {
-				g.refund(r.bytes())
-				g.freeResident(r)
-			}
-			*dst, l.stream.plain[m] = l.stream.plain[m], nil
-		}
-		g.leave(l.stream)
-		g.dropGraph()
+	for _, l := range g.spaceLayers() {
+		g.unjoin(l)
 		g.CachesDropped++
 	}
+	g.dropGraph()
 	return g.room(n)
 }
 
-// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left is one
-// page space for the streamed blocks whose sheets share a shape, every one of
-// them joining it, not a share per block. Callers hold g.mu.
+// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left is the
+// model's one page space on the card, every streamed block joining it, its
+// slots as wide as the widest block's page (spaceLayout) so blocks of any
+// formats share them. A block placed after the space was made joins it
+// where its page fits a slot; where it does not, the space is made again,
+// wider, for every block. Callers hold g.mu.
 func (g *devTier) sizeAutoCaches() {
-	ls, sheet, k := g.uncachedStreams()
+	ls := g.uncachedStreams()
+	if len(ls) == 0 {
+		return
+	}
+	stride := 0
+	for _, l := range ls {
+		_, size := spaceLayout(l.stream.sh)
+		stride = max(stride, size)
+	}
+	if sp := g.space; sp != nil {
+		if stride <= sp.stride {
+			g.joinAll(ls, sp)
+			return
+		}
+		stride = max(stride, sp.stride)
+		in := g.spaceLayers()
+		for _, l := range in {
+			g.unjoin(l)
+		}
+		ls = append(ls, in...)
+	}
+	k, experts := 0, 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+		experts += l.stream.nExpert
+	}
 	// The room as room() counts it. The budget already leaves the driver its
 	// headroom.
 	g.settleRounding()
 	held := g.used + g.slack() + g.reserved()
-	if len(ls) == 0 || sheet == 0 || held >= g.limit {
+	if stride == 0 || held >= g.limit {
 		return
 	}
-	// The blocks by shape, each group a space; the room split among the
-	// groups by their blocks.
-	var groups [][]*layer
-	for _, l := range ls {
-		at := -1
-		for i, gr := range groups {
-			if sameBanks(gr[0], l) {
-				at = i
-				break
-			}
+	// A space past every expert of its blocks holds nothing more.
+	n := min(int((g.limit-held)/uint64(stride)), experts)
+	if g.StreamCacheSlots > 0 {
+		if n < g.StreamCacheSlots {
+			g.StreamCacheShort++
 		}
-		if at < 0 {
-			groups = append(groups, nil)
-			at = len(groups) - 1
-		}
-		groups[at] = append(groups[at], l)
+		n = min(n, g.StreamCacheSlots)
 	}
-	total := int((g.limit - held) / sheet)
-	for _, gr := range groups {
-		n, experts := total*len(gr)/len(ls), 0
-		for _, l := range gr {
-			experts += l.stream.nExpert
+	// On a card that streams blocks the space is held for good: it leaves
+	// the slot the streamed blocks swap through (keepsSlot).
+	for ; n > k && !g.keepsSlot(uint64(n)*uint64(stride)); n-- {
+	}
+	// The space must hold more than a call's selection to keep anything.
+	var sp *expSpace
+	for ; n > k && sp == nil; n-- {
+		// A card's allocations round, so the space can be a slot too many:
+		// it steps down rather than go without.
+		if sp = g.newSpace(n, stride); sp == nil {
+			g.StreamCacheShort++
 		}
-		// A space past every expert of its blocks holds nothing more, and
-		// stated sheets are split among the spaces as the room is.
-		n = min(n, experts)
-		if g.StreamCacheSlots > 0 {
-			stated := g.StreamCacheSlots * len(gr) / len(ls)
-			if n < stated {
-				g.StreamCacheShort++
-			}
-			n = min(n, stated)
-		}
-		// On a card that streams blocks the spaces are held for good: they
-		// leave the slot the streamed blocks swap through (keepsSlot).
-		for ; n > k && !g.keepsSlot(uint64(n)*sheet); n-- {
-		}
-		// The space must hold more than a call's selection to keep anything.
-		var sp *expSpace
-		for ; n > k && sp == nil; n-- {
-			// A card's allocations round, so the space can be a sheet too
-			// many: it steps down rather than go without.
-			if sp = g.newSpace(gr[0], n, k); sp == nil {
-				g.StreamCacheShort++
-			}
-		}
-		if sp == nil {
-			continue
-		}
-		for _, l := range gr {
-			g.joinSpace(l, sp)
-		}
+	}
+	if sp != nil {
+		g.joinAll(ls, sp)
 	}
 }
 
-// sameBanks reports whether blocks a and b hold banks of one shape: the same
-// format, expert rows and width for every matrix, so one space's sheets serve
-// both.
-func sameBanks(a, b *layer) bool {
-	ab, bb := a.banks(), b.banks()
-	for m := range ab {
-		x, y := ab[m] != nil && *ab[m] != nil, bb[m] != nil && *bb[m] != nil
-		if x != y {
-			return false
-		}
-		if x {
-			r, s := *ab[m], *bb[m]
-			ka, kb := len(a.stream.sel), len(b.stream.sel)
-			if r.t != s.t || r.k != s.k || ka == 0 || kb == 0 || r.nrows/ka != s.nrows/kb {
-				return false
-			}
+// joinAll joins blocks ls to space sp, the recordings over their plain
+// banks dropped. Callers hold g.mu.
+func (g *devTier) joinAll(ls []*layer, sp *expSpace) {
+	for _, l := range ls {
+		if !g.joinSpace(l, sp) {
+			g.StreamCacheShort++
 		}
 	}
-	return true
+	g.dropGraph()
 }
 
 // SetBudget retargets every device's weight budget while the model is running,
@@ -3067,7 +3073,7 @@ func (g *GPU) CacheCoverage() (at, twice []float64) {
 			h := append([]uint32(nil), l.stream.heat...)
 			slices.SortFunc(h, func(a, b uint32) int { return int(b) - int(a) })
 			var tot, c1, c2 float64
-			n := l.stream.sp.slots() / max(l.stream.sp.blocks, 1)
+			n := l.stream.sp.slots() / max(len(l.stream.sp.members), 1)
 			for i, v := range h {
 				tot += float64(v)
 				if i < n {

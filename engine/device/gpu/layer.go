@@ -180,11 +180,13 @@ type streamBank struct {
 	items []streamItem
 	want  []uint32
 	// sp is the page space the block's experts are cached in (expSpace), nil
-	// without one: the device's one space for the blocks whose sheets share a
-	// shape (sizeAutoCaches). slotOf maps an expert to the space's slot
-	// holding it or -1; bank is the buffer the map was built over.
+	// without one: the model's one space on the device (sizeAutoCaches).
+	// slotOf maps an expert to the space's slot holding it or -1 and pages
+	// is the slots the block holds, oldest use first; bank is the buffer the
+	// map was built over.
 	sp     *expSpace
 	slotOf []int32
+	pages  slotList
 	bank   *resident
 	// plain is the bank a space joined after placement replaced (joinSpace),
 	// kept so dropCaches can give the space back.
@@ -346,8 +348,9 @@ type streamItem struct {
 // join makes sp the space the block's experts are cached in, holding none
 // of them yet.
 func (st *streamBank) join(sp *expSpace, nExpert int) {
-	st.sp = sp
-	sp.blocks++
+	st.sp, st.pages = sp, slotList{-1, -1}
+	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
+	sp.members = slices.Insert(sp.members, at, st)
 	st.slotOf = make([]int32, nExpert)
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
@@ -356,9 +359,9 @@ func (st *streamBank) join(sp *expSpace, nExpert int) {
 
 // uncache returns a block to its plain bank: no space, nothing held.
 func (st *streamBank) uncache() {
-	if st.sp != nil {
-		st.sp.drop(st)
-		st.sp.blocks--
+	if sp := st.sp; sp != nil {
+		sp.drop(st)
+		sp.members = slices.DeleteFunc(sp.members, func(b *streamBank) bool { return b == st })
 	}
 	st.sp, st.slotOf = nil, nil
 	st.heat, st.own, st.hit, st.bank = nil, nil, nil, nil
@@ -376,7 +379,7 @@ func (st *streamBank) lookup(g *devTier) {
 	sp.tick++
 	for _, e := range st.sel {
 		if s := st.slotOf[e]; s >= 0 {
-			sp.used[s] = sp.tick
+			sp.touch(s)
 		}
 	}
 	for _, e := range st.sel {
@@ -386,15 +389,11 @@ func (st *streamBank) lookup(g *devTier) {
 		}
 		// There always is a victim: the space holds more slots than a call
 		// selects (pagedRows).
-		v := sp.victim()
-		if o := sp.owner[v]; o.st != nil {
-			o.st.slotOf[o.e] = -1
-			if o.st != st {
-				g.CrossBlockEvictions++
-			}
+		v := sp.victim(st)
+		if o := sp.take(v, st, e); o != nil && o != st {
+			g.CrossBlockEvictions++
 		}
-		sp.owner[v], st.slotOf[e], sp.used[v] = expertPage{st: st, e: int32(e)}, int32(v), sp.tick
-		st.items = append(st.items, streamItem{e: e, slot: v})
+		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
 }
@@ -522,7 +521,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	// Without a cache the items are slots lo..hi-1 in order, so a small plane
 	// can be gathered into one transfer; a cache's misses land in scattered
 	// slots and every plane is sent sheet by sheet.
-	lo, hi := items[0].slot, items[0].slot+len(items)
+	lo := items[0].slot
 	contiguous := !st.cached()
 	// Out of page-locked frames a sheet goes to the card from its frame,
 	// queued with no copy at all, so only a plane small enough that the call
@@ -568,12 +567,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
+			// A space's slots are a page apart, in every plane.
+			slot := n
+			if st.cached() {
+				slot = st.sp.stride
+			}
 			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte
 			if !direct {
-				buf = g.streamStage(m, pl, n*(hi-lo))
+				buf = g.streamStage(m, pl, n*len(items))
 			}
-			for _, it := range items {
+			for k, it := range items {
 				e, i := it.e, it.slot
 				// The bound is checked because the index was read back from a device;
 				// a garbage word would otherwise be a panic mid-token.
@@ -615,11 +619,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				g.TStreamSheet += tc.Sub(ts)
 				if direct {
 					// The frame stays held until sendPieces has copied it out.
-					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * n, src: src, release: release,
+					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * slot, src: src, release: release,
 						locked: g.pinnedFr.holds(src)})
 					continue
 				}
-				copy(buf[(i-lo)*n:(i-lo+1)*n], src)
+				copy(buf[k*n:(k+1)*n], src)
 				release()
 				g.TStreamCopy += time.Since(tc)
 			}
@@ -627,8 +631,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				continue
 			}
 			th := time.Now()
-			if err := s.WriteAt(dst, lo*n, buf); err != nil {
-				return err
+			if contiguous {
+				if err := s.WriteAt(dst, lo*n, buf); err != nil {
+					return err
+				}
+			} else {
+				// Scattered slots: each sheet where its slot is.
+				for k, it := range items {
+					if err := s.WriteAt(dst, it.slot*slot, buf[k*n:(k+1)*n]); err != nil {
+						return err
+					}
+				}
 			}
 			g.TStreamH2D += time.Since(th)
 			g.StreamBytes += int64(len(buf))
