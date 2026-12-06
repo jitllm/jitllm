@@ -2817,14 +2817,17 @@ func (m *Model) HeadReadBytes() uint64 { return TensorBytes(m.Output) }
 //
 // It prices the tensor from its entry, not its residency: the spans are empty
 // for a weight whose page is out.
-func TensorBytes(t Tensor) uint64 {
-	if t.E != nil {
-		qs, d, sc := jlm.SpanLenOf(t.E)
+func TensorBytes(t Tensor) uint64 { return WeightBytes(Wt(t)) }
+
+// WeightBytes is TensorBytes of a weight as a device is handed it.
+func WeightBytes(w nn.Weight) uint64 {
+	if w.Entry != nil {
+		qs, d, sc := jlm.SpanLenOf(w.Entry)
 		return qs + d + sc
 	}
-	n := uint64(len(t.Data))
-	if t.Packed != nil {
-		n += uint64(len(t.Packed.D) + len(t.Packed.SC))
+	n := uint64(len(w.Data))
+	if w.Packed != nil {
+		n += uint64(len(w.Packed.D) + len(w.Packed.SC))
 	}
 	return n
 }

@@ -370,6 +370,10 @@ type Instance struct {
 	// map applies; placeErr is what it could not do.
 	placing  bool
 	placeErr error
+	// headNoRoom is this instance's last plan's answer that no device could
+	// hold its projection with none of its blocks there (nn.BlockPlanner):
+	// its own, as the tier's plan is whichever instance planned last.
+	headNoRoom bool
 	// offerOn is the device MoveBlocks is placing CPU blocks on: offerRange
 	// offers each to it alone ("" lets the tier choose).
 	offerOn string
@@ -1081,8 +1085,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		pl.BeginPlacement()
 		// The router spreads a model that fits over its devices instead of
 		// filling the first to the brim (gpu.GPU.PlanBlocks).
+		s.headNoRoom = false
 		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planExtra(hi))
+			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
 		s.autoStreamed = 0
@@ -1308,6 +1313,14 @@ func (s *Instance) placeHead() {
 	// budget is in bytes read, while the constraint is VRAM space, and the
 	// loop cannot tell them apart. PrepHead is asked rather than the space
 	// predicted, because the device's accounting has slack and fragmentation.
+	// A projection no device could hold with no block on it is not bought
+	// with blocks. A streamed projection is a page and is not held whole.
+	if s.headNoRoom && !h.Stream {
+		if s.ld.PrepHead(h) {
+			s.head, s.headReady = h, h
+		}
+		return
+	}
 	was := s.gpuLayers
 	var streamed []int
 	// A block given back mid-sequence takes its history home first, and one
@@ -2135,12 +2148,12 @@ func (s *Instance) blockWeights(li int) (nn.LayerWeights, error) {
 	return s.offerWeights(li, true), nil
 }
 
-// planExtra is what a placement of blocks [0,hi) must leave room for besides
-// their weights (nn.BlockPlanner): the history this instance's context will hold
-// on its attention blocks, counted as K and V (MLA's latent row) of float32 or
-// of the instance's typed history, which a card holds as the type's bytes,
-// and the output projection. A recurrent block's state is fixed and small.
-func (s *Instance) planExtra(hi int) uint64 {
+// planHistory is the history a placement of blocks [0,hi) must leave room for
+// beside their weights (nn.BlockPlanner): what this instance's context will
+// hold on its attention blocks, counted as K and V (MLA's latent row) of
+// float32 or of the instance's typed history, which a card holds as the
+// type's bytes. A recurrent block's state is fixed and small.
+func (s *Instance) planHistory(hi int) uint64 {
 	c := s.c
 	row := func(w int) uint64 {
 		if f := s.kvFmt; f.Quantized() || f == nn.KVBF16 {
@@ -2159,7 +2172,28 @@ func (s *Instance) planExtra(hi int) uint64 {
 			n++
 		}
 	}
-	return n*perPos*uint64(s.maxSeq) + s.m.HeadReadBytes()
+	return n * perPos * uint64(s.maxSeq)
+}
+
+// planHead is what the output projection takes on the device that holds it
+// (nn.BlockPlanner): its matrix, and the input rows' tables it gathers there
+// where the model gathers them on a device (devTier.embedNeed), the streams'
+// expansion and per-layer input tables among them.
+func (s *Instance) planHead() uint64 {
+	n := s.m.HeadReadBytes()
+	e := s.m.FrontGraphs().Embed
+	if e == nil {
+		return n
+	}
+	if !s.c.TiedEmbd {
+		n += model.TensorBytes(s.dense.Embd)
+	}
+	if p := s.streamsPart(e, -1); p != nil {
+		for _, w := range p.Weights {
+			n += model.WeightBytes(w)
+		}
+	}
+	return n + model.TensorBytes(s.dense.PosEmbd)
 }
 
 // planFor is the block's plan with no weights in it: s.plan adjusted for what
