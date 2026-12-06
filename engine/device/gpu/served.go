@@ -1692,8 +1692,12 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, inst *
 			live = min(f.selN, max(sv.rows, 1)*k)
 		}
 		if live > k {
-			if !st.cached() || live > len(st.owner) {
-				return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, max(len(st.owner), k))
+			if !st.cached() || live > st.sp.slots() {
+				n := k
+				if st.cached() {
+					n = max(st.sp.slots(), k)
+				}
+				return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, n)
 			}
 			one := st.sel
 			st.rsel = growU32(st.rsel, live)
@@ -2568,7 +2572,7 @@ func (l *layer) pagedRows() int {
 		return 0
 	}
 	if st.cached() {
-		return len(st.owner) / len(st.sel)
+		return st.sp.slots() / len(st.sel)
 	}
 	return 1
 }

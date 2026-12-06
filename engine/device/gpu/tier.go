@@ -276,12 +276,13 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// StreamCacheSlots makes each streamed block's bank an expert cache of
-	// this many sheets, kept across tokens: a selected expert already there
-	// is neither read nor sent. 0 sizes the cache from the room each card has
-	// left after placement (GPU.sizeAutoCaches); negative, or a stated size
-	// not above the selection, is no cache; a device without room for a
-	// block's stated cache gives that block the plain bank
+	// StreamCacheSlots is the sheets of each card's page space of expert
+	// pages, which every streamed block of a sheet shape shares, kept across
+	// tokens: a selected expert already there is neither read nor sent. 0
+	// sizes the space from the room the card has left after placement
+	// (GPU.sizeAutoCaches, expSpace); negative, or a stated size
+	// not above the selection, is no cache; a device without room for the
+	// stated space makes it as large as the room holds
 	// (Stats.StreamCacheShort).
 	StreamCacheSlots int
 	// StreamCacheFund is the expert cache, in sheets, that placement streams
@@ -659,6 +660,12 @@ type Stats struct {
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
 	StreamCacheHits, StreamCacheMisses, StreamCacheShort int
+	// CrossBlockEvictions counts misses that took a slot holding another
+	// block's expert page: the page space is the model's, not a block's.
+	CrossBlockEvictions int
+	// SpacesResized counts page spaces made again smaller for room
+	// (dropCaches).
+	SpacesResized int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// and CacheBytes is what the caches sized after placement hold now.
 	CachesDropped int
@@ -1036,6 +1043,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
+	s.CrossBlockEvictions += o.CrossBlockEvictions
+	s.SpacesResized += o.SpacesResized
 	s.CachesDropped += o.CachesDropped
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
@@ -1886,6 +1895,9 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
+	// spaces is the model's expert page spaces on this card, one per sheet
+	// shape its streamed blocks share (sizeAutoCaches). Guarded by mu.
+	spaces []*expSpace
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
@@ -2325,6 +2337,9 @@ func (d *devTier) stats() Stats {
 			}
 		}
 	}
+	for _, sp := range d.spaces {
+		s.StreamCacheBytes += sp.bytes()
+	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.Formed())
 	}
@@ -2370,6 +2385,9 @@ func (d *devTier) stats() Stats {
 				}
 			}
 		}
+	}
+	for _, sp := range d.spaces {
+		s.CacheBytes += sp.bytes()
 	}
 	s.ScratchBytes, s.ReservedPrompt, s.ReservedStep = d.scratch, d.promptW, d.stepW
 	// Where the composer runs a ragged step in the reserved width, the step's
