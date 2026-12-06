@@ -549,6 +549,8 @@ type Stats struct {
 	// compiled one's lookup among them.
 	FormAsks int
 	FormTook time.Duration
+	// AskedLast names the last of those forms: its part, block and rows.
+	AskedLast string
 	// FormErr is the first form or lowering the device did not build.
 	FormErr error
 	// ComposerRuns is the times the device's composer formed a request
@@ -943,6 +945,9 @@ func (s *Stats) add(o Stats) {
 	}
 	s.PartsFormed += o.PartsFormed
 	s.FormAsks += o.FormAsks
+	if o.AskedLast != "" {
+		s.AskedLast = o.AskedLast
+	}
 	s.FormTook += o.FormTook
 	if s.FormErr == nil {
 		s.FormErr = o.FormErr

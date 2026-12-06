@@ -135,29 +135,32 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					noAsks := func(st *Instance, from [2]int64, what string) {
 						t.Helper()
 						if d := asks(st); d != from {
-							t.Errorf("%s asked the CPU for %d forms and %s for %d", what, d[0]-from[0], spec, d[1]-from[1])
+							t.Errorf("%s asked the CPU for %d forms and %s for %d, the last %s", what, d[0]-from[0], spec, d[1]-from[1], g.Stats().AskedLast)
 						}
 					}
 					card := func(g *gpu.GPU) gpu.Stats { return g.DevStats()[0] }
 
 					// The lower half on the card, against the card composing no
-					// code from plans.
+					// code from plans. Where block 0 is all of it, the moves
+					// empty the card and the head, which follows the blocks
+					// (MoveBlocks) and is no block, stays on the CPU.
+					headCPU := len(lower) == 1
 					g0 := open(gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
-					st := place(g0, false, lower...)
+					st := place(g0, headCPU, lower...)
 					bare := card(g0)
 					wantRows, wantHead := bare.ReservedRows, st.HeadOnDevice()
 					st.Close()
 					g0.Close()
-					ref := place(g, false, lower[1:]...)
+					ref := place(g, headCPU, lower[1:]...)
 					want := prefill(ref)
 					ref.Close()
 					// Block n-1 on the card from the placement, its code formed
 					// with its weights: the one moved there runs code formed from
 					// its plan alone.
-					ref = place(g, false, append(slices.Clone(lower), n-1)...)
+					ref = place(g, headCPU, append(slices.Clone(lower), n-1)...)
 					wantLast := prefill(ref)
 					ref.Close()
-					st = place(g, false, lower...)
+					st = place(g, headCPU, lower...)
 					made := card(g)
 					if made.ReservedRows != wantRows || st.HeadOnDevice() != wantHead {
 						t.Errorf("the card's reserved width %d and head %v after the instance is made, where it composing no code from plans has %d and %v",
@@ -220,6 +223,11 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					same("blocks moved onto the card holding block 0", wantMoved, gotMoved)
 					same("block 1 moved back onto the emptied card", wantBack, gotBack)
 					if r := g.Stats().CodeReformed; r != 0 {
+						for li := range n {
+							if why := g.CodeWhy(li); why != "" {
+								t.Logf("block %d: %s", li, why)
+							}
+						}
 						t.Errorf("%d parts formed from plans were formed again at their blocks' placement", r)
 					}
 					st.Close()
@@ -231,13 +239,13 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					budget := bare.BudgetUsed + code/2
 					g0 = open(gpu.WithBudget(budget), gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
-					st = place(g0, false, lower...)
+					st = place(g0, headCPU, lower...)
 					wantRows, wantHead = card(g0).ReservedRows, st.HeadOnDevice()
 					st.Close()
 					g0.Close()
 					g0 = open(gpu.WithBudget(budget))
 					defer g0.Close()
-					st = place(g0, false, lower...)
+					st = place(g0, headCPU, lower...)
 					defer st.Close()
 					tight := card(g0)
 					if tight.ReservedRows != wantRows || st.HeadOnDevice() != wantHead {

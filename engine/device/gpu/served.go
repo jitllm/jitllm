@@ -1591,6 +1591,9 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 			return nil, fail(fmt.Errorf("the composed %s: %w", sk.kind, err))
 		}
 		g.FormAsks++
+		if sk.graph != nil {
+			g.AskedLast = fmt.Sprintf("%s of block %d at %d rows", sk.kind, sk.graph.Block, sk.rows)
+		}
 		var ok bool
 		if f, ok = g.servedForms[key]; ok {
 			break
@@ -3579,7 +3582,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 	}
 	sv, err := g.servedFor(sk, build)
 	if err == nil && sv.plan && !g.codeOnly {
-		sv, err = g.boundAsFormed(sk, sv, build)
+		sv, err = g.boundAsFormed(li, sk, sv, build)
 	}
 	if err != nil {
 		return nil, err

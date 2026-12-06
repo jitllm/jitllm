@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
@@ -357,14 +356,20 @@ func (g *devTier) codePools(kp *kvPool, l *layer, p *nn.LayerPlan, geom kvGeom, 
 	}
 }
 
-// boundAsFormed is sv, a part formed from its block's plan (composeCode),
-// now its block is placed here: kept where the block's own bindings, which
+// boundAsFormed is sv, a part formed from block li's plan (composeCode),
+// now the block is placed here: kept where the block's own bindings, which
 // build makes, ask the composer for the form the plan's did, and otherwise
-// formed again at this placement, the plan's parts of the block dropped.
-// Callers hold g.mu.
-func (g *devTier) boundAsFormed(sk servedKey, sv *servedPart, build func() (composedPart, error)) (*servedPart, error) {
+// formed again at this placement, the plan's parts of the block dropped and
+// CodeWhy saying how they differed. Callers hold g.mu.
+func (g *devTier) boundAsFormed(li int, sk servedKey, sv *servedPart, build func() (composedPart, error)) (*servedPart, error) {
 	sl, err := build()
-	if err == nil && sv.formed.asksAs(&sl) {
+	diff := ""
+	if err != nil {
+		diff = err.Error()
+	} else {
+		diff = sv.formed.askDiff(&sl)
+	}
+	if diff == "" {
 		g.eachLane(func(o *lane) {
 			if v := o.served[sk]; v != nil {
 				v.plan = false
@@ -377,35 +382,46 @@ func (g *devTier) boundAsFormed(sk servedKey, sv *servedPart, build func() (comp
 		return nil, fmt.Errorf("%s", g.LastErr)
 	}
 	g.CodeReformed++
+	if g.codeWhy == nil {
+		g.codeWhy = map[int]string{}
+	}
+	g.codeWhy[li] = fmt.Sprintf("its %s formed from its plan formed again at its placement: %s", sk.kind, diff)
 	g.dropServed(sk.graph)
 	return g.servedFor(sk, build)
 }
 
-// asksAs says part o asks the composer for the form sl did: its formats,
-// pages, row tables, histories, step and rotaries, and a table bound
-// wherever sl bound one.
-func (sl *composedPart) asksAs(o *composedPart) bool {
-	return sl.kind == o.kind && sl.part == o.part && sl.marks == o.marks && sl.apart == o.apart &&
-		sl.history == o.history && slices.Equal(sl.more, o.more) && slices.Equal(sl.bound, o.bound) &&
-		sl.keys == o.keys && sl.page == o.page && sl.context == o.context && sl.seqs == o.seqs &&
-		maps.Equal(sl.formats, o.formats) && maps.Equal(sl.paged, o.paged) &&
-		slices.Equal(sl.tableRoles(), o.tableRoles()) && boundAlike(sl.tables, o.tables) &&
-		slices.EqualFunc(sl.rotaries, o.rotaries, sameRotary)
-}
-
-// boundAlike says a and b bind a table at the same keys.
-func boundAlike(a, b map[composer.TableKey]backend.Buf) bool {
-	for k, v := range a {
-		if (v != nil) != (b[k] != nil) {
-			return false
+// askDiff is the first way part o asks the composer for another form than
+// sl did -- its formats, pages, row tables, histories, step, rotaries, or a
+// table bound where sl bound none or none where sl bound one -- "" where it
+// asks for the same.
+func (sl *composedPart) askDiff(o *composedPart) string {
+	switch {
+	case sl.kind != o.kind || sl.part != o.part || sl.marks != o.marks || sl.apart != o.apart:
+		return "its part"
+	case sl.history != o.history:
+		return fmt.Sprintf("its history %+v, the plan's %+v", o.history, sl.history)
+	case !slices.Equal(sl.more, o.more) || !slices.Equal(sl.bound, o.bound):
+		return fmt.Sprintf("the histories it reads %+v %+v, the plan's %+v %+v", o.more, o.bound, sl.more, sl.bound)
+	case sl.keys != o.keys || sl.page != o.page || sl.context != o.context || sl.seqs != o.seqs:
+		return "its step"
+	case !maps.Equal(sl.formats, o.formats):
+		return fmt.Sprintf("its formats %v, the plan's %v", o.formats, sl.formats)
+	case !maps.Equal(sl.paged, o.paged) || !slices.Equal(sl.tableRoles(), o.tableRoles()):
+		return "its pages or row tables"
+	case !slices.EqualFunc(sl.rotaries, o.rotaries, sameRotary):
+		return "its rotaries"
+	}
+	for k, v := range sl.tables {
+		if (v != nil) != (o.tables[k] != nil) {
+			return fmt.Sprintf("table %+v bound %v, by the plan %v", k, o.tables[k] != nil, v != nil)
 		}
 	}
-	for k, v := range b {
-		if (v != nil) != (a[k] != nil) {
-			return false
+	for k, v := range o.tables {
+		if (v != nil) != (sl.tables[k] != nil) {
+			return fmt.Sprintf("table %+v bound %v, by the plan %v", k, v != nil, sl.tables[k] != nil)
 		}
 	}
-	return true
+	return ""
 }
 
 func sameRotary(a, b graph.Rotary) bool {
