@@ -93,7 +93,8 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						return lg
+						// The instance's own buffer, which its next call writes.
+						return slices.Clone(lg)
 					}
 					same := func(what string, want, got []float32) {
 						t.Helper()

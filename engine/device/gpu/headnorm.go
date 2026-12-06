@@ -177,7 +177,8 @@ func (g *devTier) freeAltVecs() {
 
 // dropHead gives back the output projection a device holds once no session
 // runs it there: the projection, its norm and logits, and, where the device
-// holds no block, the scratch they ran in. A head that moved to another
+// holds no block and keeps none of the model's code, the scratch they ran
+// in. A head that moved to another
 // device left this copy behind with nothing to run it -- the model's largest
 // single tensor, charged to a card that serves none of the model -- so the
 // move frees it (GPU.PrepHeadOn), as a release does (GPU.ReleaseHead). A
@@ -192,7 +193,9 @@ func (g *devTier) dropHead() {
 		return
 	}
 	g.giveBackHead(bs)
-	if len(g.layers) == 0 {
+	// A device keeping the model's code keeps the scratch its parts are
+	// formed on (dropIfEmpty).
+	if len(g.layers) == 0 && !g.codeHeld {
 		g.dropAllScratch()
 		g.dropIfEmpty()
 		return

@@ -209,6 +209,9 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 			}
 		}
 	}
+	if g.layers == nil {
+		g.layers = map[int]*layer{}
+	}
 	g.layers[li] = l
 	defer delete(g.layers, li)
 	g.codeOnly = true
