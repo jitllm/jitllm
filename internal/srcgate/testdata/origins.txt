@@ -1114,6 +1114,7 @@ bug	engine/device/gpu/layer.go	"the scratch stages %d rotary floats for %d rows 
 context	engine/device/gpu/move.go	"block %d"
 context	engine/device/gpu/move.go	"output projection"
 context	engine/device/gpu/multi.go	"block %d"
+context	engine/device/gpu/multi.go	"expert page space: %v"
 context	engine/device/gpu/multi.go	"output projection"
 bug	engine/device/gpu/move.go	"tier: block %d has no pages on %s"
 bug	engine/device/gpu/move.go	"tier: block %d is on no device"
