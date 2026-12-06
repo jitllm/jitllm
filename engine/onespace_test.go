@@ -72,6 +72,9 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string) {
 	plain, _ := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(-1), io...)
 	got, st := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(2*k-1), io...)
 	checkOneSpace(t, st, k)
+	if st.CacheBytes == 0 {
+		t.Fatalf("a %d-sheet space holding no bytes on the card", st.StreamCacheSize)
+	}
 	for p := range ids {
 		for i := range plain[p] {
 			if plain[p][i] != got[p][i] {
@@ -85,7 +88,8 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string) {
 }
 
 // checkOneSpace fails a card that did not run its streamed blocks out of one
-// space of 2k-1 sheets, misses taking other blocks' pages.
+// space of 2k-1 sheets, misses taking other blocks' pages. It reads the
+// counters, which outlive the instance.
 func checkOneSpace(t *testing.T, st gpu.Stats, k int) {
 	t.Helper()
 	t.Logf("%d streamed blocks, a %d-sheet space of %d bytes for a selection of %d: %d hits, %d misses, %d of them taking another block's page",
@@ -93,9 +97,9 @@ func checkOneSpace(t *testing.T, st gpu.Stats, k int) {
 	switch {
 	case st.StreamBlocks < 2:
 		t.Fatalf("%d streamed blocks: one space needs two blocks to share it", st.StreamBlocks)
-	case st.StreamCacheSize != 2*k-1 || st.CacheBytes == 0 || st.CachesDropped != 0:
-		t.Fatalf("a %d-sheet space of %d bytes, given back %d time(s): the run did not keep one space of %d sheets",
-			st.StreamCacheSize, st.CacheBytes, st.CachesDropped, 2*k-1)
+	case st.StreamCacheSize != 2*k-1 || st.CachesDropped != 0:
+		t.Fatalf("a %d-sheet space, given back %d time(s): the run did not keep one space of %d sheets",
+			st.StreamCacheSize, st.CachesDropped, 2*k-1)
 	case st.StreamCacheMisses == 0:
 		t.Fatal("no miss: the space was never asked for a slot")
 	case st.CrossBlockEvictions == 0:

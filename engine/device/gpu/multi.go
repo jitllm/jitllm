@@ -1020,18 +1020,15 @@ func (g *GPU) SetExpertMode(where string) int {
 // through the page table whatever the bank's size (servedPart.cutRun), and
 // every per-expert vector by the selection the card routed. A cache the card
 // cannot allocate leaves the block on its plain bank.
-// It reports whether a block joined a space.
-func (g *GPU) sizeAutoCaches() bool {
+func (g *GPU) sizeAutoCaches() {
 	if g.StreamCacheSlots < 0 {
-		return false
+		return
 	}
-	joined := false
 	for _, d := range g.devs {
 		d.mu.Lock()
-		joined = d.sizeAutoCaches(0) || joined
+		d.sizeAutoCaches()
 		d.mu.Unlock()
 	}
-	return joined
 }
 
 // warmStreams is devTier.warmStreams on every device, none with
@@ -1070,8 +1067,8 @@ func (g *GPU) CacheShort() (uncached int, short uint64) {
 	return uncached, short
 }
 
-// streamedBanks is the bytes of every bank this card streams and the largest
-// one. Callers hold g.mu.
+// streamedBanks is the bytes the frames hold for every bank this card
+// streams, and the largest one. Callers hold g.mu.
 func (g *devTier) streamedBanks() (all, largest uint64) {
 	for _, l := range g.layers {
 		if l == nil || l.stream == nil {
@@ -1083,6 +1080,10 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 			for p := range st.sh[m] {
 				each += st.sh[m][p]
 			}
+		}
+		// The frames hold an expert page whole, whatever its sheets.
+		if st.fr != nil {
+			each = max(each, int(st.fr.File().H.ExpPageSize))
 		}
 		b := uint64(each) * uint64(st.nExpert)
 		all += b
@@ -1213,10 +1214,11 @@ func (g *devTier) leave(st *streamBank) {
 // one block at a time from the last, until n more bytes fit: a space holds
 // copies of host pages and is the first thing to go when history or a block
 // needs the card. A shared space's bytes come back with the last block to
-// leave it, and the space is made again from what n leaves. A block out of
-// its space runs on the plain bank it was placed on. A space is not given back for room it cannot make: where n does not
-// fit with every space gone, nothing goes. It reports whether n fits.
-// Callers hold g.mu, outside a submission.
+// leave it. A block out of its space runs on the plain bank it was placed on,
+// whose forms placement made; a space made again at another size would have
+// none, since a step composes nothing. A space is not given back for room it
+// cannot make: where n does not fit with every space gone, nothing goes. It
+// reports whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
 	if g.room(n) {
 		return true
@@ -1239,7 +1241,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 			return false
 		}
 	}
-	top, left := -1, false
+	top := -1
 	for li := range g.layers {
 		top = max(top, li)
 	}
@@ -1264,30 +1266,22 @@ func (g *devTier) dropCaches(n uint64) bool {
 		g.leave(l.stream)
 		g.dropGraph()
 		g.CachesDropped++
-		left = true
-	}
-	// A space is the room the budget leaves, so it gives back what n takes
-	// and keeps the rest: made again past n.
-	if left && g.StreamCacheSlots >= 0 && g.room(n) && g.sizeAutoCaches(n) {
-		g.SpacesResized++
 	}
 	return g.room(n)
 }
 
-// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left, keep
-// bytes of it held back, is one page space for the streamed blocks whose
-// sheets share a shape, every one of them joining it, not a share per block.
-// It reports whether a block joined one. Callers hold g.mu.
-func (g *devTier) sizeAutoCaches(keep uint64) bool {
+// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left is one
+// page space for the streamed blocks whose sheets share a shape, every one of
+// them joining it, not a share per block. Callers hold g.mu.
+func (g *devTier) sizeAutoCaches() {
 	ls, sheet, k := g.uncachedStreams()
 	// The room as room() counts it. The budget already leaves the driver its
 	// headroom.
 	g.settleRounding()
-	held := keep + g.used + g.slack() + g.reserved()
+	held := g.used + g.slack() + g.reserved()
 	if len(ls) == 0 || sheet == 0 || held >= g.limit {
-		return false
+		return
 	}
-	joined := false
 	// The blocks by shape, each group a space; the room split among the
 	// groups by their blocks.
 	var groups [][]*layer
@@ -1339,9 +1333,7 @@ func (g *devTier) sizeAutoCaches(keep uint64) bool {
 		for _, l := range gr {
 			g.joinSpace(l, sp)
 		}
-		joined = true
 	}
-	return joined
 }
 
 // sameBanks reports whether blocks a and b hold banks of one shape: the same

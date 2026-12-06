@@ -663,9 +663,6 @@ type Stats struct {
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
-	// SpacesResized counts page spaces made again smaller for room
-	// (dropCaches).
-	SpacesResized int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// and CacheBytes is what the caches sized after placement hold now.
 	CachesDropped int
@@ -1044,7 +1041,6 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
 	s.CrossBlockEvictions += o.CrossBlockEvictions
-	s.SpacesResized += o.SpacesResized
 	s.CachesDropped += o.CachesDropped
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
