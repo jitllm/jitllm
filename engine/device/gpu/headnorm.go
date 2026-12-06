@@ -201,6 +201,7 @@ func (g *devTier) dropHead() {
 		return
 	}
 	g.dropRowsHead()
+	g.dropIfEmpty()
 }
 
 // giveBackHead frees the head PrepHead placed: the scratch around it and,

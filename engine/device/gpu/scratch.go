@@ -266,6 +266,21 @@ func (g *devTier) dropAllScratch() {
 	defer g.scratchWin().close()
 	g.dropLanes()
 	g.dropLaneScratch()
+	g.dropStaging()
+}
+
+// dropServing frees what served blocks and a head beside the code a device
+// keeps: the sessions' lanes and the staging. lane0's scratches stay, the
+// code's parts formed on them. Callers hold g.mu and drop the graph.
+func (g *devTier) dropServing() {
+	defer g.scratchWin().close()
+	g.dropLanes()
+	g.dropStaging()
+}
+
+// dropStaging frees the staging buffers; the next call that needs them grows
+// them again. Callers hold g.mu inside a scratch window.
+func (g *devTier) dropStaging() {
 	for _, b := range []*backend.Buf{&g.aBuf, &g.axBuf, &g.outBuf, &g.xfBuf, &g.mvPart} {
 		if *b != nil {
 			(*b).Free()

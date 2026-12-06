@@ -4853,19 +4853,24 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.placeGen.Add(1)
 }
 
-// dropIfEmpty empties a device left with no block, no head and none of the
-// model's code (codeHeld, which the model's release gives back): it holds
+// dropIfEmpty empties a device left with no block and no head: it holds
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement forms, builds and
-// reserves them again. Callers hold g.mu.
+// reserves them again. A device keeping the model's code (codeHeld, which
+// the model's release gives back) keeps its parts and the scratches they
+// are formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
-	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil || g.codeHeld {
+	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
 	}
 	g.dropGraph()
-	g.partsClose()
-	g.dropAllScratch()
+	if g.codeHeld {
+		g.dropServing()
+	} else {
+		g.partsClose()
+		g.dropAllScratch()
+	}
 	if !g.marks.marksPlaced() {
 		g.freeMarks()
 	}
