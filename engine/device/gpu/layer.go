@@ -4866,14 +4866,15 @@ func (g *devTier) dropIfEmpty() {
 	}
 	g.dropGraph()
 	if g.codeHeld {
+		// The marks arena stays: the kept rotary tables read it.
 		g.dropServing()
 		g.dropHeadParts()
 	} else {
 		g.partsClose()
 		g.dropAllScratch()
-	}
-	if !g.marks.marksPlaced() {
-		g.freeMarks()
+		if !g.marks.marksPlaced() {
+			g.freeMarks()
+		}
 	}
 	// What it held at no block's slot -- an input table, a picture's rows --
 	// served its blocks and its head, and neither is left: a session that

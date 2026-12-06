@@ -318,7 +318,9 @@ type Instance struct {
 	// demotedBy counts the demotions by the cause the device gave, and
 	// buildRefused and declined the calls a kernel that did not build and a
 	// decline ended (refusal): neither moves anything.
-	demotedBy    [nFailCauses]int
+	demotedBy [nFailCauses]int
+	// demotedWhy is the device's reason for the last demotion (devWhy).
+	demotedWhy   string
 	buildRefused int
 	declined     int
 	// tailRowChunks counts few-row prompt chunks run as one ragged step
@@ -2481,7 +2483,7 @@ func (s *Instance) fallsBack() bool { return s.devFallback && s.listed(routeLane
 // The history moves before the blocks do: releasing first would free the only
 // copy of their keys and values.
 func (s *Instance) demoteAll() bool {
-	cause := s.devCause()
+	cause, why := s.devCause(), s.devWhy()
 	// The set, not the prefix: a hybrid's prefix can be zero with blocks
 	// placed.
 	if s.ld == nil || s.devCount() == 0 {
@@ -2507,6 +2509,7 @@ func (s *Instance) demoteAll() bool {
 	s.gpuTarget, s.seam = 0, nil
 	s.devDemoted++
 	s.demotedBy[cause]++
+	s.demotedWhy = why
 	return true
 }
 
