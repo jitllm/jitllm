@@ -1012,8 +1012,8 @@ func (g *GPU) SetExpertMode(where string) int {
 // once placement has ended: on each card, the budget less what the card holds
 // now is one space of expert pages the blocks of a sheet shape share, a block
 // short of a slot evicting whichever block's page the order gives up first
-// (expSpace). Config.StreamCacheSlots states the space's sheets instead (negative:
-// no cache). Measured rather than estimated -- the scratch,
+// (expSpace). Config.StreamCacheSlots states the sheets instead (negative: no
+// cache). Measured rather than estimated -- the scratch,
 // the head and the shared bank are whatever they came to -- and sized per
 // card, so a card that took the head gives smaller caches than one that did
 // not. The composed form needs nothing new: it reads each expert's sheet
@@ -1306,13 +1306,14 @@ func (g *devTier) sizeAutoCaches() {
 			experts += l.stream.nExpert
 		}
 		// A space past every expert of its blocks holds nothing more, and
-		// one of a stated size holds no more than that.
+		// stated sheets are split among the spaces as the room is.
 		n = min(n, experts)
 		if g.StreamCacheSlots > 0 {
-			if n < g.StreamCacheSlots {
+			stated := g.StreamCacheSlots * len(gr) / len(ls)
+			if n < stated {
 				g.StreamCacheShort++
 			}
-			n = min(n, g.StreamCacheSlots)
+			n = min(n, stated)
 		}
 		// On a card that streams blocks the spaces are held for good: they
 		// leave the slot the streamed blocks swap through (keepsSlot).

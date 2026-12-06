@@ -82,7 +82,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 			if nExp == 0 || used == 0 {
 				t.Fatalf("%s states no routed experts", file)
 			}
-			// The card's one page space, a quarter of each mixture's experts
+			// The card's expert pages, a quarter of each mixture's experts
 			// for every mixture: past a token's selections, short of the banks.
 			slots := max(used+1, nExp/4) * moe
 			for _, dev := range stepDevices() {

@@ -276,14 +276,14 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// StreamCacheSlots is the sheets of each card's page space of expert
-	// pages, which every streamed block of a sheet shape shares, kept across
-	// tokens: a selected expert already there is neither read nor sent. 0
-	// sizes the space from the room the card has left after placement
-	// (GPU.sizeAutoCaches, expSpace); negative, or a stated size
-	// not above the selection, is no cache; a device without room for the
-	// stated space makes it as large as the room holds
-	// (Stats.StreamCacheShort).
+	// StreamCacheSlots is the sheets of each card's expert pages kept across
+	// tokens, a selected expert already there neither read nor sent: one
+	// space for the streamed blocks of a sheet shape, the sheets split among
+	// the spaces by their blocks as the room is. 0 sizes them from the room
+	// the card has left after placement (GPU.sizeAutoCaches, expSpace);
+	// negative, or a space not above the selection, is no cache; a device
+	// without room for the stated sheets makes the spaces as large as the
+	// room holds (Stats.StreamCacheShort).
 	StreamCacheSlots int
 	// StreamCacheFund is the expert cache, in sheets, that placement streams
 	// resident mixture blocks to make room for when two or more streamed
