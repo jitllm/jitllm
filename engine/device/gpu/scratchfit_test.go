@@ -204,8 +204,8 @@ func TestTheScratchIsChargedAndReturned(t *testing.T) {
 		t.Fatalf("the scratch charges %d bytes and the card holds %d", dt.scratch, live)
 	}
 	g.ReleaseLayers(0, 3)
-	if dt.used != dt.scratch+dt.instBytes {
-		t.Fatalf("after releasing every block, used %d where the kept code and its scratch are %d + %d", dt.used, dt.instBytes, dt.scratch)
+	if dt.used != dt.keptForCode() {
+		t.Fatalf("after releasing every block, used %d where the kept code holds %d", dt.used, dt.keptForCode())
 	}
 	dt.releaseModel()
 	if dt.used != 0 || dt.scratch != 0 {

@@ -44,6 +44,17 @@ func (l *layer) held() []*resident {
 	return rs
 }
 
+// keptForCode is what a device keeping the model's code holds with no block
+// and no head: the composed parts, the scratch they are formed on, the rotary
+// marks arena the kept tables read and the every-row word parts bind.
+func (g *devTier) keptForCode() uint64 {
+	n := g.instBytes + g.scratch + uint64(4*g.marks.size)
+	if g.everyRows != nil {
+		n += 4
+	}
+	return n
+}
+
 // TestReleaseReturnsTheBudget is the leak gate on runtime migration: take
 // blocks, give them back, and used must return exactly to what it was. A
 // missed refund shrinks the budget each cycle until PrepLayer declines a
@@ -63,9 +74,9 @@ func TestReleaseReturnsTheBudget(t *testing.T) {
 	}
 
 	g.ReleaseLayers(0, 3)
-	if g.used != g.scratch+g.instBytes {
-		t.Errorf("after releasing every block, used = %d, want only the kept code and its scratch, %d + %d (KV %d, recurrent %d, the next pool %d)",
-			g.used, g.instBytes, g.scratch, g.KVBytes, g.RecBytes, g.recNextBytes)
+	if g.used != g.keptForCode() {
+		t.Errorf("after releasing every block, used = %d, want only what the kept code holds, %d (KV %d, recurrent %d, the next pool %d)",
+			g.used, g.keptForCode(), g.KVBytes, g.RecBytes, g.recNextBytes)
 	}
 	g.releaseModel()
 	if g.used != 0 {
