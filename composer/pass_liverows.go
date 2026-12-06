@@ -165,19 +165,16 @@ func (k *Kernel) liveElements(space []int, live, tile int) int {
 }
 
 // rowsPer is the rows a coordinate of a leading axis of units coordinates
-// holds at a capacity of live rows, where it holds more than one: a tile of
-// rows, the last one short -- tile where the pass that tiled the axis
-// states one units tiles live in, else the fewest rows that tile live in
-// units, never more than the axis's own tile, so no live row is left out;
-// 0 where a coordinate holds a row or less.
+// holds at a capacity of live rows where a pass tiled the axis by rows and
+// states the tile (Kernel.RowsPer), units tiles of it holding live, the last
+// one short; 0 otherwise. An axis no pass states a tile for is read by its
+// share of the rows (liveUnits), which reaches every coordinate a call's rows
+// reach whichever way the axis holds them.
 func rowsPer(units, live, tile int) int {
-	if units <= 0 || units >= live {
+	if units <= 0 || units >= live || tile <= 1 || (live+tile-1)/tile != units {
 		return 0
 	}
-	if tile > 1 && (live+tile-1)/tile == units {
-		return tile
-	}
-	return (live + units - 1) / units
+	return tile
 }
 
 // liveUnits is the coordinates of a leading axis of units coordinates at a
