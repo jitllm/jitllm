@@ -275,10 +275,17 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 		t.Fatal(err)
 	}
 	mid := g.Stats()
-	for i := 2; i < len(ids); i++ {
+	for i := 2; i < 6; i++ {
 		step(i)
 	}
+	warm := g.Stats()
+	w := countAllocs(func() {
+		for i := 6; i < len(ids); i++ {
+			step(i)
+		}
+	})
 	st := g.Stats()
+	t.Logf("%d warm steps, %d page-ins: %d engine allocations", len(ids)-6, st.PageIns-warm.PageIns, w.engine)
 	t.Logf("budget %d: %d page-outs of streamed blocks, %d page-ins reading the space again; %d of %d streamed blocks in %d space(s), %d dropped; hits %d -> %d",
 		full.BudgetUsed-1, st.StreamPageOuts, st.SpaceRejoins, st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped, mid.StreamCacheHits, st.StreamCacheHits)
 	switch {
