@@ -58,7 +58,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 	slow, only := os.Getenv("JITLLM_SLOW") != "", os.Getenv("JITLLM_SLOW") == "only"
 	pick := os.Getenv("JITLLM_AUDIT_MODEL")
 	ran, last, held := 0, "", [2]uint64{}
-	// seen says a relocation has moved an instance's account: the count
+	// seen says making an instance moved its CPU account: the count
 	// composedNothing reads can see a composition.
 	seen := false
 	defer func() { heldAfter(t, g, last, &held) }()
@@ -189,10 +189,11 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			}
 			refusedAtStep(t, g, before)
 			stepsTogetherOnCard(t, st, m, g)
-			// The violation, once: a block moved to the CPU composes there,
-			// and the account composedNothing reads must see it.
+			// The violation, once: the instance composed every block's code
+			// on the CPU, and the account composedNothing reads must have
+			// seen it.
 			if !seen {
-				seen = movedComposes(t, st, m)
+				seen = composedOnTheCPU(st)
 			}
 		})
 	}
@@ -200,41 +201,29 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 		t.Fatalf("no model ran on the card (JITLLM_AUDIT_MODEL %q) -- this gate proved nothing", pick)
 	}
 	if seen {
-		t.Logf("a model moved a block to the CPU: composedNothing saw a composition")
+		t.Logf("making an instance moved its CPU account: composedNothing sees a composition")
 		return
 	}
-	// No model of this run moved a block to the CPU -- a marker head's and
-	// an embedder's return before it, a slice (-run) may hold none -- so
-	// the sweep's own model shows the account composedNothing reads sees
-	// a composition.
+	// No model of this run reached it -- a marker head's and an embedder's
+	// return before it, a slice (-run) may hold none -- so the sweep's own
+	// model shows the account composedNothing reads sees a composition.
 	heldAfter(t, g, last, &held)
 	last = composeWitness
 	cpuSeesAComposition(t, g)
 }
 
-// composeWitness is the model TestEveryModelRunsOnACard moves a block of to
-// the CPU where none of the run did: a small dense model whose every block
-// the card takes beside the CPU.
+// composeWitness is the model TestEveryModelRunsOnACard places on the card
+// beside the CPU where none of the run did: a small dense model whose every
+// block the card takes.
 const composeWitness = "synth-olmo2.gguf"
 
-// movedComposes moves instance st's last block of m to the CPU and fails t
-// where that asked the CPU for no form: composedNothing could not see a
-// composition. False is a move not made (one block, or the card listed
-// alone).
-func movedComposes(t *testing.T, st *Instance, m *model.Model) bool {
-	t.Helper()
-	was := instanceAsks(st)
-	if m.Cfg.NLayer < 2 || st.SetGPULayers(m.Cfg.NLayer-1) != m.Cfg.NLayer-1 {
-		return false
-	}
-	if instanceAsks(st)[nn.CPU] == was[nn.CPU] {
-		t.Fatalf("moving block %d to the CPU asked it for no form: composedNothing cannot see a composition", m.Cfg.NLayer-1)
-	}
-	return true
-}
+// composedOnTheCPU says instance st's account shows forms asked of the CPU:
+// the instance composed every block's code there, and the account read it.
+func composedOnTheCPU(st *Instance) bool { return instanceAsks(st)[nn.CPU] > 0 }
 
-// cpuSeesAComposition places composeWitness's every block on card g beside
-// the CPU, steps it, and moves its last block to the CPU (movedComposes).
+// cpuSeesAComposition makes an instance of composeWitness, places its every
+// block on card g beside the CPU, and fails t where its account shows no form
+// asked of the CPU: composedNothing could not see a composition.
 func cpuSeesAComposition(t *testing.T, g *gpu.GPU) {
 	t.Helper()
 	src, ok := existingModel(testmodels.Path(composeWitness))
@@ -254,13 +243,10 @@ func cpuSeesAComposition(t *testing.T, g *gpu.GPU) {
 	if st.GPULayers() != m.Cfg.NLayer {
 		t.Fatalf("%s: the card took %d of %d blocks: %v (%s)", composeWitness, st.GPULayers(), m.Cfg.NLayer, st.DeviceDeclines(), g.Err())
 	}
-	if _, err := st.Forward(1); err != nil {
-		t.Fatalf("%s: Forward on the card: %v (%s)", composeWitness, err, g.Err())
+	if !composedOnTheCPU(st) {
+		t.Fatalf("%s: the instance asked the CPU for no form: composedNothing cannot see a composition", composeWitness)
 	}
-	if !movedComposes(t, st, m) {
-		t.Fatalf("%s: its block %d did not move to the CPU: composedNothing was never shown to see a composition", composeWitness, m.Cfg.NLayer-1)
-	}
-	t.Logf("no model of the run moved a block to the CPU; %s's did, and composedNothing saw a composition", composeWitness)
+	t.Logf("no model of the run reached the check; %s's instance moved its CPU account, and composedNothing sees a composition", composeWitness)
 }
 
 // instanceAsks is how many forms instance s has asked of each device it runs

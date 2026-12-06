@@ -150,18 +150,33 @@ func (s *Instance) prepLeft() {
 }
 
 // prepFrames prepares each block on its route's device where that device runs
-// it from the frames; one with a copy of its own took it at its offer.
+// it from the frames; one with a copy of its own took it at its offer. A
+// device that keeps a block's code (nn.CodeKeeper) composes every block of
+// the range, wherever it runs, so a block moving there composes nothing.
 func (s *Instance) prepFrames() {
 	n := max(s.c.NLayer, s.hi)
 	var lis [len(s.places)][]int
 	for li := s.lo; li < min(s.hi, n); li++ {
-		if r := s.slotAt(li); r != slotNone && s.fromFrames[r] {
-			lis[r] = append(lis[r], li)
+		r := s.slotAt(li)
+		if r == slotNone {
+			continue
+		}
+		for q := range s.places {
+			if q == int(r) && s.fromFrames[q] || q != int(r) && s.keepsAll(q) {
+				lis[q] = append(lis[q], li)
+			}
 		}
 	}
 	for r := range lis {
 		s.prepOn(r, lis[r])
 	}
+}
+
+// keepsAll says route r's device composes every block of the range: it runs
+// blocks from the frames, keeps their code (nn.CodeKeeper) and is listed.
+func (s *Instance) keepsAll(r int) bool {
+	_, keeps := s.places[r].(nn.CodeKeeper)
+	return keeps && s.fromFrames[r] && s.listed(r)
 }
 
 // prepOn prepares blocks lis on route r's device: in one call where the
