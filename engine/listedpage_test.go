@@ -290,9 +290,10 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		// Composed once, then served: each block's one-row part formed at
 		// placement -- more than once where placement put a block back on
 		// another footing, a mixture's bank streamed to buy the projection
-		// its room -- and never again however often its weights paged, and
-		// once more for a relocation (Stats.BlockForms). In a build whose
-		// composer serves no block, nothing forms.
+		// its room -- and never again however often its weights paged or
+		// the block moved: the card keeps a block's code when it leaves
+		// (Stats.BlockForms). In a build whose composer serves no block,
+		// nothing forms.
 		for li := 0; li < nl; li++ {
 			if composedByDefault && placed[li] < 1 || !composedByDefault && placed[li] != 0 {
 				t.Errorf("block %d formed %d time(s) at placement on %s", li, placed[li], card)
@@ -301,13 +302,9 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 				t.Errorf("block %d formed %d more time(s) on %s over %d page-ins, want none", li, n, card, ps.PageIns)
 			}
 		}
-		once := 0
-		if composedByDefault {
-			once = 1
-		}
 		// A caller's move of the last block to the CPU and back: the check
-		// names the block while it is on the CPU, and coming back forms it
-		// once more.
+		// names the block while it is on the CPU, and coming back forms
+		// nothing.
 		last := nl - 1
 		if mv, err := st.MoveBlocks(last, nl, nn.CPU); err != nil || len(mv.Moved) != 1 {
 			t.Fatalf("block %d to the CPU: %v (%+v)", last, err, mv)
@@ -327,8 +324,8 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		if off := offCard(st); len(off) != 0 {
 			t.Fatalf("blocks off %s after the move back: %v", card, off)
 		}
-		if n := formsOf(last) - placed[last]; n != once {
-			t.Errorf("block %d formed %d time(s) for one relocation, want %d", last, n, once)
+		if n := formsOf(last) - placed[last]; n != 0 {
+			t.Errorf("block %d formed %d time(s) for one relocation, want none", last, n)
 		}
 	})
 

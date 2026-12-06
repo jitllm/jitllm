@@ -15,7 +15,7 @@ func testInstance(tb testing.TB, m *model.Model, maxSeq int, opts ...Option) *In
 	}
 	tb.Cleanup(func() {
 		if d := s.DeviceDemotions(); d > 0 && !faultsInjected {
-			tb.Errorf("the device failed %d time(s) and every block moved to the CPU device: %+v", d, s.Evacuations())
+			tb.Errorf("the device failed %d time(s) and every block moved to the CPU device: %+v%s", d, s.Evacuations(), s.demotedWhy)
 		}
 	})
 	return s

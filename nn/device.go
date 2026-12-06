@@ -854,6 +854,13 @@ type CodeKeeper interface {
 	Keeps(li int, p *LayerPlan) bool
 }
 
+// CodeComposer is a device that composes block li's code from plan p alone,
+// where it does not hold the block: its weights bind when the block is
+// placed there.
+type CodeComposer interface {
+	ComposeCode(li int, p *LayerPlan)
+}
+
 type LayerDevice interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that
