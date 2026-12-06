@@ -4867,6 +4867,7 @@ func (g *devTier) dropIfEmpty() {
 	g.dropGraph()
 	if g.codeHeld {
 		g.dropServing()
+		g.dropHeadParts()
 	} else {
 		g.partsClose()
 		g.dropAllScratch()
