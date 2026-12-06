@@ -233,6 +233,9 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 			bb.instNoRoom = was
 		}
 	}()
+	// A set this composing built has its step's tables formed here, as a
+	// placement forms them, not at the first block moved onto it.
+	g.prewarmComposedTables()
 	return g.prewarmComposedBlock(li, false)
 }
 
@@ -324,7 +327,12 @@ func (g *devTier) codePools(kp *kvPool, l *layer, p *nn.LayerPlan, geom kvGeom, 
 		if kp.layers[key] != nil {
 			return
 		}
-		kp.layers[key] = &kvLayerPool{geom: eg, k: ph, v: ph, tab: ph, n: 1, win: l.win, chunked: l.chunked, tail: historyTail(p.Graph)}
+		pl := &kvLayerPool{geom: eg, k: ph, v: ph, tab: ph, n: 1, win: l.win, chunked: l.chunked, tail: historyTail(p.Graph)}
+		// A latent history holds its values in its keys: no V buffer.
+		if eg.mla {
+			pl.v = nil
+		}
+		kp.layers[key] = pl
 		keys = append(keys, key)
 		if h := keyHist(key); h > 0 {
 			kp.hists[keyBlock(key)] = max(kp.hists[keyBlock(key)], h+1)

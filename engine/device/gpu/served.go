@@ -1592,7 +1592,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 		}
 		g.FormAsks++
 		if sk.graph != nil {
-			g.AskedLast = fmt.Sprintf("%s of block %d at %d rows", sk.kind, sk.graph.Block, sk.rows)
+			g.AskedLast = fmt.Sprintf("the %s part of block %d at %d rows", sk.kind, sk.graph.Block, sk.rows)
 		}
 		var ok bool
 		if f, ok = g.servedForms[key]; ok {

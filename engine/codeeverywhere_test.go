@@ -27,8 +27,8 @@ import (
 //     hybrid) moved onto it, then every block moved off the card, the head
 //     on the CPU, and block 1 moved back, ask for nothing, and read the
 //     logits of the instances placed so.
-//   - A plan the card's code was not formed at (another history type) is
-//     not one the card keeps.
+//   - A plan the card's code was not formed at (another history type of an
+//     attending block) is not one the card keeps.
 //   - On a card whose budget holds half of that code beside the blocks, the
 //     code takes no room the head and the reserved width had: both are what
 //     the card composing no code from plans has.
@@ -167,13 +167,24 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 							made.ReservedRows, st.HeadOnDevice(), wantRows, wantHead)
 					}
 					held(st, "the instance made")
-					// A plan at another history type is formed at another key.
-					p := *st.planFor(n - 1)
-					q := *p.Spec
-					q.F32, q.KVRow, q.KVBF16 = !q.F32, 0, false
-					p.Spec = &q
-					if k := st.ld.(nn.CodeKeeper); k.Keeps(n-1, &p) {
-						t.Errorf("%s keeps block %d's code at a history type nothing formed it at", spec, n-1)
+					// A plan at another history type is formed at another key:
+					// the last block with a history and no recurrent state.
+					kb := -1
+					for li := range n {
+						if !st.planFor(li).Recurrent.Keeps() {
+							kb = li
+						}
+					}
+					if kb < 0 {
+						t.Logf("no block attends without a recurrent state: no history type to change")
+					} else {
+						p := *st.planFor(kb)
+						q := *p.Spec
+						q.F32, q.KVRow, q.KVBF16 = !q.F32, 0, false
+						p.Spec = &q
+						if k := st.ld.(nn.CodeKeeper); k.Keeps(kb, &p) {
+							t.Errorf("%s keeps block %d's code at a history type nothing formed it at", spec, kb)
+						}
 					}
 					a0 := asks(st)
 					move(st, 0, nn.CPU)
