@@ -466,6 +466,7 @@ func (s *Instance) rewind(p int) {
 			}
 		}
 	}
+	s.rewound(p)
 	s.bpos[0], s.pos = p, p
 	s.rewindRope(0, p)
 	s.kv.seal(p)

@@ -129,7 +129,8 @@ func TestKVPageGeometryFollowsTheLayerKind(t *testing.T) {
 // page, which is how a block's history moves to a device and back (migrateKV,
 // driven by SetGPULayers and seamtune). scatter must allocate every page it
 // writes, since a placed block's host pages are all nil on demotion, and gather
-// must refuse a page trim evicted in place.
+// must refuse a page trim evicted in place. A history moved in two parts, cut
+// mid-page, lands and reads back as the whole does.
 func TestRelocationCrossesPages(t *testing.T) {
 	const p, kvDim, n = 8, 4, 20 // 20 positions over 8 per page = 3 pages
 	l := kvLayout{nKV: 1, headDim: kvDim, maxSeq: p}
@@ -141,7 +142,7 @@ func TestRelocationCrossesPages(t *testing.T) {
 	for i := range k {
 		k[i], v[i] = float32(i+1), float32(-(i + 1))
 	}
-	if !pg.scatter(l, 0, n, k, v) {
+	if !pg.scatter(l, 0, 0, n, k, v) {
 		t.Fatal("scatter refused a fresh multi-page history")
 	}
 	if last, _ := pg.page(n - 1); last < 2 {
@@ -157,7 +158,7 @@ func TestRelocationCrossesPages(t *testing.T) {
 	// And it comes back byte for byte.
 	gk := make([]float32, l.slots(n*kvDim))
 	gv := make([]float32, l.slots(n*kvDim))
-	if !pg.gather(l, 0, n, gk, gv) {
+	if !pg.gather(l, 0, 0, n, gk, gv) {
 		t.Fatal("gather refused a fully resident history")
 	}
 	for i := range k {
@@ -167,10 +168,30 @@ func TestRelocationCrossesPages(t *testing.T) {
 		}
 	}
 
+	// In two parts, as a move to the CPU takes a history: what it copied
+	// ahead first, the rest at the commit, cut mid-page; and read back so.
+	cut := p + 3
+	two := kvPages{p: p, pp: pg.pp, mem: heldPages(pg.pp)}
+	o := l.slots(cut * kvDim)
+	if !two.scatter(l, 0, 0, cut, k, v) || !two.scatter(l, 0, cut, n, k[o:], v[o:]) {
+		t.Fatal("scatter refused a history in two parts")
+	}
+	clear(gk)
+	clear(gv)
+	if !two.gather(l, 0, 0, cut, gk, gv) || !two.gather(l, 0, cut, n, gk[o:], gv[o:]) {
+		t.Fatal("gather refused a history in two parts")
+	}
+	for i := range k {
+		if gk[i] != k[i] || gv[i] != v[i] {
+			t.Fatalf("in two parts at %d, position %d differs: k %v vs %v, v %v vs %v",
+				cut, i/kvDim, gk[i], k[i], gv[i], v[i])
+		}
+	}
+
 	// An evicted page is a refusal, not a panic: trim nils a slot in place, so
 	// "addressable" and "resident" are different questions.
 	pg.mem.Set(1, nil, nil)
-	if pg.gather(l, 0, n, gk, gv) {
+	if pg.gather(l, 0, 0, n, gk, gv) {
 		t.Fatal("gather accepted a history with an evicted page: the caller would have " +
 			"migrated whatever the destination buffer already held")
 	}

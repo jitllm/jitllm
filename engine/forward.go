@@ -3135,6 +3135,7 @@ func (s *Instance) lowPos() int {
 // positions: either left behind would give the next sequence the previous
 // one's history.
 func (s *Instance) Reset() {
+	s.rewound(0)
 	s.kv.retireTail(s.pos)
 	s.pos = 0
 	for i := range s.bpos {
@@ -3330,6 +3331,9 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 // the token on the host (Layers may have written part of s.x).
 func (s *Instance) forward(fill func() error) ([]float32, error) {
 	s.touch()
+	if p := s.pending; p != nil {
+		p.ahead()
+	}
 	// The pool spins or parks for the next token by what this one did. A token
 	// that paged weights in waits on reads between its regions, and a spinning
 	// worker would burn a core through each; a token that read nothing runs its

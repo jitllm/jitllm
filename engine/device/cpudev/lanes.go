@@ -782,11 +782,16 @@ func (s *SessionLanes) SetRowWindows(wins []nn.KeyRun) { s.l.SetRowWindows(wins)
 // (nn.KVMigrator): the session's history takes k and v, or gives its rows
 // into them, through the device's conversions.
 func (s *SessionLanes) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
+	return s.MigrateKVRange(li, 0, pos, k, v, toDevice)
+}
+
+// MigrateKVRange is MigrateKV of positions [from, pos) (nn.KVRangeMigrator).
+func (s *SessionLanes) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
 	var conv nn.KVConvDevice
 	if c := s.l.e.kvconv; c != nil {
 		conv = c
 	}
-	return s.of.History().MigrateKV(li, k, v, pos, toDevice, conv)
+	return s.of.History().MigrateKVRange(li, from, pos, k, v, toDevice, conv)
 }
 
 // MigrateHistory is the CPU's half of moving block li's history h past its

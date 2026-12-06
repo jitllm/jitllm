@@ -566,6 +566,7 @@ func (g *GPU) dropRoutes(sid uint64) {
 	delete(g.route, sid)
 	delete(g.refused, sid)
 	delete(g.left, sid)
+	delete(g.taken, sid)
 	var free []retiree
 	for li, d := range r {
 		if g.own[li] != d && !g.routed(li, d) {
@@ -1304,6 +1305,32 @@ func (g *GPU) PrepLayerOn(name string, li int, p *nn.LayerPlan, w *nn.LayerWeigh
 	return g.prepLayerOn(0, name, li, p, w)
 }
 
+// adoptStaged takes the copy of block li a move staged on d for session sid
+// (stageBlock) as the one the offer places: a move from the CPU, prepared
+// while the session ran the block there, commits without preparing it again.
+func (g *GPU) adoptStaged(sid uint64, li int, d *devTier) bool {
+	d.mu.Lock()
+	s, ok := d.stagedFor[li]
+	ok = ok && s == sid && d.layers[li] != nil
+	d.mu.Unlock()
+	if !ok {
+		return false
+	}
+	g.mu.Lock()
+	ok = g.staged[li] == d
+	if ok {
+		delete(g.staged, li)
+		g.tookStaged(sid)
+	}
+	g.mu.Unlock()
+	if ok {
+		d.mu.Lock()
+		delete(d.stagedFor, li)
+		d.mu.Unlock()
+	}
+	return ok
+}
+
 // prepLayerOn offers block li to the named device alone: an explicit placement
 // rather than the router's choice. False means the device declined (its budget,
 // or a graph it does not run); an error means no such device is attached.
@@ -1346,7 +1373,7 @@ func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.L
 			d.mu.Unlock()
 			return false
 		}
-		if !d.prepLayer(sid, li, p, w, mayPage) {
+		if !g.adoptStaged(sid, li, d) && !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
 			continue
 		}
@@ -2581,13 +2608,25 @@ func (g *GPU) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 // migrateKV moves block li's attention history between host and device. Only
 // the device holding that block can answer.
 func (g *GPU) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+}
+
+// MigrateKVRange is migrateKVFrom for the zero session (nn.KVRangeMigrator).
+func (g *GPU) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
+	return g.migrateKVFrom(0, li, from, k, v, pos, toDevice)
+}
+
+// migrateKVFrom is migrateKV of positions [from, pos): a history read back
+// in two parts, the first copied ahead of a move's commit. Sent up, it is the
+// whole history (from 0).
+func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
 	g.mu.Lock()
 	d := g.at(sid, li)
 	g.mu.Unlock()
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
-	if !d.migrateKV(sid, li, k, v, pos, toDevice) {
+	if !d.migrateKVFrom(sid, li, from, k, v, pos, toDevice) {
 		return false
 	}
 	return !toDevice || g.refreshTo(sid, li, 0, pos)
