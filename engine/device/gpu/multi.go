@@ -1016,7 +1016,7 @@ func (g *GPU) SetExpertMode(where string) int {
 // the head and the shared bank are whatever they came to -- and sized per
 // card, so a card that took the head gives smaller caches than one that did
 // not. The composed form needs nothing new: it reads each expert's sheet
-// through the page table whatever the bank's size (servedPart.pagedRun), and
+// through the page table whatever the bank's size (servedPart.cutRun), and
 // every per-expert vector by the selection the card routed. A cache the card
 // cannot allocate leaves the block on its plain bank.
 func (g *GPU) sizeAutoCaches() {
@@ -1392,7 +1392,7 @@ func (g *GPU) prepHeadOn(sid uint64, name string, h *nn.Head) (bool, error) {
 	g.mu.Lock()
 	order := append([]*devTier{g.tail()}, g.devs...)
 	g.mu.Unlock()
-	if plan := homePlan(order); plan == nil || !d.headScratch(plan) {
+	if plan := homePlan(order, h); plan == nil || !d.headScratch(plan) {
 		return false, nil
 	}
 	if !d.PrepHead(h) {
@@ -2330,7 +2330,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		order = append(order, g.devs[:at]...)
 	}
 	g.mu.Unlock()
-	plan := homePlan(order)
+	plan := homePlan(order, h)
 	for _, d := range order {
 		if plan == nil || !d.headScratch(plan) {
 			continue
@@ -2387,9 +2387,10 @@ func (g *GPU) embedRows(sid uint64, ids []int32, pos int, dst []float32) bool {
 }
 
 // homePlan is the plan the projection's scratch is built from: the home
-// geometry set's (geomsets.go) of the first of ds holding one. A device
-// holding only blocks of another set's geometry has none.
-func homePlan(ds []*devTier) *nn.LayerPlan {
+// geometry set's (geomsets.go) of the first of ds holding one, and h's own
+// where none does -- every block on the CPU device, or of another set's
+// geometry.
+func homePlan(ds []*devTier, h *nn.Head) *nn.LayerPlan {
 	for _, d := range ds {
 		if d == nil {
 			continue
@@ -2405,7 +2406,11 @@ func homePlan(ds []*devTier) *nn.LayerPlan {
 			return &p
 		}
 	}
-	return nil
+	if h.Plan == nil || !h.Plan.HomeGeom() {
+		return nil
+	}
+	p := *h.Plan
+	return &p
 }
 
 // tail is the device holding the highest-numbered block. Callers hold g.mu.

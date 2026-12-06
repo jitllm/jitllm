@@ -100,6 +100,13 @@ WHY THESE FILES
   b197f72effb9d5ed16ee0f5663e11e4cfac2ba62, i.e. the same bytes rather than a
   lookalike.
 
+  qwen4.json is Qwen/Qwen4-35B-A3B's tokenizer-compat/tokenizer.json (the
+  repo publishes none at its root), the object's bytes copied. A GGUF names
+  this tokenizer qwen4; its pre-tokenizer is qwen35's byte for byte with
+  ignore_merges set, so the generator resolves the name through qwen35's
+  defining repo (an alias), and this file holds that row to Qwen4's own
+  pipeline. ignore_merges is convert/pretokenizers.json's.
+
 RE-DERIVING ONE
   curl -sL https://huggingface.co/<repo>/resolve/main/tokenizer.json \
     | python3 -c 'import sys,json; print(json.dumps({"pre_tokenizer": json.load(sys.stdin)["pre_tokenizer"]}))'

@@ -272,6 +272,10 @@ type Head struct {
 	// Graph whole, binding each vector it names, or refuses the call.
 	Vectors []RoleVector
 	W       Weight // the lm_head, which is token_embd when the model ties them
+	// Plan is a block's at the model's own geometry (LayerPlan.HomeGeom):
+	// what a device holding none of the model's blocks builds the scratch
+	// the projection runs in from.
+	Plan *LayerPlan
 	// Logits is the destination, NVocab wide. Prefer ArgmaxOnly, which keeps
 	// the logits on the device and reads back one token id.
 	Logits []float32
@@ -446,6 +450,14 @@ func (p *LayerPlan) KVRow() int {
 		return p.KVLoraRank + p.NRot
 	}
 	return p.NKVHead * p.HeadDim
+}
+
+// HomeGeom reports a block at the model's own geometry: causal, attending
+// at the model's heads and rotary, at its feed-forward width and with no
+// key past its kv heads'. A device runs it in the scratch that holds the
+// head.
+func (p *LayerPlan) HomeGeom() bool {
+	return !p.NonCausal && !(p.MixedGeom && p.OwnGeom) && !p.FFNWide && !p.KeyHead()
 }
 
 // KeyHead reports that the block's cached row carries more than its kv

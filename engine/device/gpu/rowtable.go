@@ -20,7 +20,7 @@ import (
 // first row, from) holding its own. A range's slot is an id's place among
 // the call's distinct ids of that range, so it stays inside the range
 // however wide the call; each id is rewritten to its slot past the range's
-// first row before the gathers read it (rowsRun).
+// first row before the gathers read it (cutRun).
 type rowTable struct {
 	role     jlm.Role
 	view     *jlm.RowView
@@ -125,7 +125,7 @@ func tableCols(gr *graph.Graph, t graph.TableRow) ([]int, error) {
 
 // openRowTable opens block l's row tables on the card where its graph
 // gathers them, through fr: what the step's codes read is copied in a call
-// at a time (rowsRun).
+// at a time (cutRun).
 func (g *devTier) openRowTable(l *layer, p *nn.LayerPlan, fr *jlm.Frames) error {
 	if len(l.rowTabs) > 0 || l.graph == nil || p.Spec == nil || len(p.Spec.Tables) == 0 {
 		return nil
@@ -263,25 +263,15 @@ func (f *partForm) rowHalves(gr *graph.Graph, tables []jlm.Role, vals map[graph.
 	return nil
 }
 
-// rowsRun is runAs for a form gathering row tables' rows
-// (partForm.rowSplit): its codes up to the gathers, each table's hashed
-// rows read back and read in from the container through the table's view,
-// each range's distinct ids copied into its slots on the card, each id
-// rewritten to its slot, then the codes that gather.
-func (sv *servedPart) rowsRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, l *layer, in, out []backend.Buf) error {
-	f := sv.f
-	copy(sv.in[:sv.n], in)
-	copy(sv.out[:sv.m], out)
-	m0, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, f.rowSplit)
-	if err != nil {
-		return err
-	}
+// rowsIn is cutRun's cut gathering row tables' rows (partForm.rowSplit):
+// each table's hashed rows read back and read in from the container
+// through the table's view, each range's distinct ids copied into its
+// slots on the card, each id rewritten to its slot.
+func (sv *servedPart) rowsIn(g *devTier, s backend.Session, inst *partInst, l *layer) error {
 	if err := s.Sync(); err != nil {
 		return err
 	}
-	read := 0
-	defer dropTableRows(l.rowTabs)
-	for _, rs := range f.rowSels {
+	for _, rs := range sv.f.rowSels {
 		nt := rowTableOf(l.rowTabs, rs.role)
 		if nt == nil || len(nt.col) != rs.n {
 			return fmt.Errorf("a form gathering the row table %v's rows on a block that holds no table of its columns", rs.role)
@@ -293,18 +283,8 @@ func (sv *servedPart) rowsRun(g *devTier, lc *launcher, s backend.Session, inst 
 		if err := g.tableRowsIn(s, inst.bufs[rs.sel], nt, rs.n, n); err != nil {
 			return err
 		}
-		read += n
+		g.TableRowsRead += n
 	}
-	m1, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], f.rowSplit, len(f.codes))
-	if err != nil {
-		return err
-	}
-	g.Steps.Serve(kind)
-	g.TableRowsRead += read
-	g.MatrixLaunches[kind] += m0.matrix + m1.matrix
-	g.AttendLaunches[kind] += m0.attend + m1.attend
-	g.SplitAttends += m0.split + m1.split
-	g.WholeAttends += m0.whole + m1.whole
 	return nil
 }
 

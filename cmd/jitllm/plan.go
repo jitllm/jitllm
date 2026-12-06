@@ -15,20 +15,19 @@ import (
 // shards' headers only -- a streamed repository by range, nothing stored --
 // and the container it would write described. A model that plans cleanly
 // cannot be refused an hour into its conversion on anything a header says.
-func planConvert(sm *streamed, src, dst string, q8 bool, opts []convert.Option) error {
-	plan := func(o []convert.Option) (*convert.ShardPlan, error) {
-		if sm != nil {
-			return convert.PlanShards(sm.meta, sm.name, sm.shards, o...)
-		}
-		return convert.PlanSafetensors(src, o...)
-	}
+func planConvert(sm *streamed, src, dst string, opts []convert.Option) error {
 	var srcBytes int64
+	var p *convert.ShardPlan
+	var err error
 	if sm != nil {
 		srcBytes = sm.size()
-	} else if n, err := sourceBytes(src); err == nil {
-		srcBytes = n
+		p, err = convert.PlanShards(sm.meta, sm.name, sm.shards, opts...)
+	} else {
+		if n, err := sourceBytes(src); err == nil {
+			srcBytes = n
+		}
+		p, err = convert.PlanSafetensors(src, opts...)
 	}
-	p, err := plan(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "plan     %s would be REFUSED: %v\n", src, err)
 		return err
@@ -56,16 +55,5 @@ func planConvert(sm *streamed, src, dst string, q8 bool, opts []convert.Option) 
 	}
 	fmt.Fprintf(os.Stderr, "         by type: %s; the rest, %s, is page padding (every block page "+
 		"is the largest block's)\n", strings.Join(by, ", "), gb(p.Size-min(tensors, p.Size)))
-	if p.BF16 > 0 && !q8 {
-		// The default carries BF16 as F32 (exact, twice the bytes); say what
-		// that costs and what the two alternatives would write.
-		alt, err := plan(append(slices.Clone(opts), convert.WithQ8()))
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "         BF16 in the source: %s, written as F32: %s; a BF16-preserving "+
-			"store would be under %s (its pages shrink too); -q8 writes %s\n",
-			gb(p.BF16), gb(2*p.BF16), gb(p.Size-p.BF16), gb(alt.Size))
-	}
 	return nil
 }

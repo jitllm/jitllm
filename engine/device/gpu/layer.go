@@ -204,7 +204,7 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
-	// tab is a composed step's page table (servedPart.pagedRun): each
+	// tab is a composed step's page table (servedPart.cutRun): each
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
@@ -3309,6 +3309,8 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	if rag != nil || bs.rows > 1 && head != nil && head.RowLogits {
 		hb = g.bs
 	}
+	// A step whose blocks run in another geometry's set folds its row into
+	// the home set's, which holds the head, one row as a chunk's last.
 	// A batched chunk may carry the head, which then runs on the last row:
 	// prefill wants logits for its final position only. The row is copied into
 	// the decode scratch on the card, its norm, quantize and projection run
@@ -3318,7 +3320,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	// speculative verification) runs the ragged step's per-row head over the
 	// chunk instead of folding its last row; prepRowsHead built it.
 	allRows := bs.rows > 1 && head != nil && rag == nil && head.RowLogits
-	fold := bs.rows > 1 && head != nil && rag == nil && !allRows
+	fold := head != nil && rag == nil && !allRows && (bs.rows > 1 || bs != g.homeScratch())
 	if allRows && (!bs.ragBuilt || bs.ragLogits == nil) {
 		return refuse("a %d-row chunk asked for every row's logits with no per-row head built", bs.rows)
 	}
@@ -3574,8 +3576,9 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 
 	// A scratch with more than one rotary table needs each for every row
 	// the first has: short, its blocks would rotate by whatever the buffer
-	// last held -- a table of other positions -- and stay fluent.
-	for i := 1; i < nn.MaxRopeTables; i++ {
+	// last held -- a table of other positions -- and stay fluent. A call of
+	// the head alone rotates nothing.
+	for i := 1; i < nn.MaxRopeTables && hi > lo; i++ {
 		if bs.csAt[i] != nil && len(cs[i]) < len(cs[0]) {
 			return refuse("rotary table %d has %d floats against the first one's %d", i, len(cs[i]), len(cs[0]))
 		}
@@ -3999,8 +4002,8 @@ func (g *devTier) layersSession(s backend.Session) {
 	pickHeadSrv := a.pickHeadSrv
 	// A call whose last block is a first half reads the cut back, not x.
 	cutW := 0
-	if hi > lo && hi <= len(g.layers) && g.layers[hi-1] != nil {
-		cutW = g.layers[hi-1].cut
+	if l := g.layers[hi-1]; hi > lo && l != nil {
+		cutW = l.cut
 	}
 	var err error
 	direct := false
@@ -4034,7 +4037,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	streamed := false
 	for li := lo; li < hi && !streamed; li++ {
 		// A batched mixture reads its selection back too, and a block
-		// gathering a row table's rows its ids (rowsRun).
+		// gathering a row table's rows its ids (cutRun).
 		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0 || (R > 1 && l.holds(jlm.RoleRouter))) {
 			streamed = true
 		}
@@ -4175,10 +4178,8 @@ func (g *devTier) layersSession(s backend.Session) {
 				}
 				var serr error
 				switch {
-				case sv.f.rowSplit > 0:
-					serr = sv.rowsRun(g, lc, s, inst, kind, l, in, outs)
-				case sv.f.split > 0:
-					serr = sv.pagedRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
+				case sv.f.rowSplit > 0 || sv.f.split > 0:
+					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
 					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
 				default:
@@ -4338,7 +4339,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		//   allocates the buffers afresh.
 		// - A streamed block: the mid-FFN host readback and upload have no place
 		//   in a replay, nor a row table's ids read back and its rows read in
-		//   (rowsRun), whose wait a capture refuses.
+		//   (cutRun), whose wait a capture refuses.
 		// - History streamed from host memory: its uploads and waits are per call.
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.

@@ -1286,9 +1286,11 @@ func (s *Instance) placeHead() {
 		if onCPU(p.Head.On) {
 			return
 		}
-		if s.placeHeadOn(p.Head.On) || p.Strict {
+		if s.placeHeadOn(p.Head.On) || p.Strict || s.placeErr != nil {
 			return
 		}
+		s.noteDecline(fmt.Sprintf("%s declined the head, which the placement names; "+
+			"the engine placed it instead", p.Head.On))
 	}
 	if s.gpuLayers <= s.lo {
 		return
@@ -1593,6 +1595,12 @@ func (s *Instance) newHead() *nn.Head {
 		h.PosEmbd = model.Wt(s.dense.PosEmbd)
 	}
 	h.Streams = s.streamsPart(f.Embed, -1)
+	for li := range c.NLayer {
+		if p := s.planFor(li); p.HomeGeom() {
+			h.Plan = p
+			break
+		}
+	}
 	if c.Streams() > 1 {
 		h.Mix = s.streamsPart(head, li)
 	}

@@ -194,3 +194,59 @@ func cardBlocks(m *model.Model) int {
 	}
 	return n
 }
+
+// TestQwen4ExpPromptsLastRowEndsInTheHead streams the mixtures' experts with
+// no cache, every block on the card: a call holds the rows a streamed block's
+// pages hold, one, so the prompt runs a row a call and the last carries the
+// head. The last block selects its keys and runs in a scratch set of its own
+// geometry, apart from the home set that holds the head, so that row is
+// folded into the home set for the head, as a chunk folds its last. The
+// head on the card is held to the head on the host over the same blocks.
+func TestQwen4ExpPromptsLastRowEndsInTheHead(t *testing.T) {
+	m, g, openOpts := openQ4E(t, "synth-qwen4exp")
+	defer m.Close()
+	if !m.Cfg.SelectAt(m.Cfg.NLayer - 1) {
+		t.Fatalf("the fixture's last block does not select its keys: the gate needs it in a set of its own")
+	}
+	ran := 0
+	for _, spec := range stepDevices() {
+		prefill := func(onCard bool) ([]float32, int) {
+			gpux, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
+				gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts, c.StreamCacheSlots = true, -1 })}, testTierOpts(t)...)...)
+			if err != nil || gpux == nil {
+				return nil, -1
+			}
+			defer gpux.Close()
+			st := testInstance(t, m, len(g.IDs)+2, openOpts...)
+			defer st.Close()
+			st.SetDeviceLayers(gpux, -1)
+			st.SetHeadOnDevice(onCard)
+			if st.GPULayers() != cardBlocks(m) || st.HeadOnDevice() != onCard {
+				t.Fatalf("placed %d of %d blocks, head on the device %v, want %v: %v %v", st.GPULayers(), cardBlocks(m), st.HeadOnDevice(), onCard, st.DeviceDeclines(), gpux.Err())
+			}
+			lg, err := st.Prefill(g.IDs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return append([]float32(nil), lg...), gpux.Stats().PromptSplits
+		}
+		if lg, _ := prefill(false); lg == nil {
+			t.Logf("%s: not present", spec)
+			continue
+		}
+		ran++
+		t.Run(spec, func(t *testing.T) {
+			want, _ := prefill(false)
+			got, splits := prefill(true)
+			if splits == 0 {
+				t.Fatalf("the %d-row prompt ran whole: it was not cut to the streamed blocks' rows", len(g.IDs))
+			}
+			if e, _ := nmse32(want, got); !(e < 1e-5) {
+				t.Errorf("the prompt's logits with the head on the card: NMSE %.3e against the head on the host", e)
+			}
+		})
+	}
+	if ran == 0 {
+		t.Skip("no device on this host")
+	}
+}

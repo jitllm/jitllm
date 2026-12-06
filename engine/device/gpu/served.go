@@ -95,13 +95,13 @@ type partForm struct {
 	key  composer.Key
 	refs int
 	// A form over banks in pages (composedPart.paged) runs in two halves
-	// (pagedRun): its codes before split, up to the selection, then the
+	// (cutRun): its codes before split, up to the selection, then the
 	// rest, which read the bank. sel is the own buffer holding the
 	// selection, of selN words, and table the own buffer the step's table
 	// "experts" is written to.
 	split, sel, selN, table int
 	// A form gathering row tables' rows runs in two halves too
-	// (rowsRun): its codes before rowSplit, up to the hash, then the
+	// (cutRun): its codes before rowSplit, up to the hash, then the
 	// gathers, each table's rows those of rowSels.
 	rowSplit int
 	rowSels  []partRowSel
@@ -481,7 +481,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 				args = append(args, partArg{kind: partTable, table: o.Key()})
 			case o.Kind == composer.OperandTable && o.Table == composer.TableExperts && sl.paged != nil:
 				// The banks' page table, the form's own: written each step
-				// before the codes that read it run (pagedRun).
+				// before the codes that read it run (cutRun).
 				i, ok := own[o]
 				if !ok {
 					i = buf(4, nil)
@@ -1666,42 +1666,89 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 	return nil
 }
 
-// pagedRun is runAs for a form over banks in pages (partForm.split): its
-// codes up to the selection, the selection read back and its experts made
+// cutRun is runAs for a form the host acts in the middle of. Over banks in
+// pages (partForm.split) the selection is read back, its experts made
 // resident in block l's pages on the card by the tier's own fill -- each
 // faulted in from the host's pager where the card does not hold it, a
-// cache's least recently used slot evicted for it -- the page table
-// written, each expert's slot, then the codes that read the banks. uses is
-// the session's counts of the block's experts (streamBank.count).
-func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, l *layer,
+// cache's least recently used slot evicted for it -- and the page table
+// written, each expert's slot (pagesIn). Gathering row tables' rows
+// (partForm.rowSplit), each table's hashed rows are read back and made
+// resident (rowsIn). A form may do both: each cut is taken in code order,
+// the codes between them launched between them. uses is the session's
+// counts of the block's experts (streamBank.count).
+func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, l *layer,
 	uses []uint32, in, out []backend.Buf) error {
-	f, st := sv.f, l.stream
-	if st == nil || len(st.sel) == 0 || f.selN%len(st.sel) != 0 {
-		return fmt.Errorf("a form over banks in pages selects %d experts where the block's pages are filled for its selection", f.selN)
-	}
-	nExpert := st.nExpert
-	// A call of several rows reads every live row's selection, each expert
-	// filled once into the cache: pagedCall holds the call to the rows its
-	// slots hold.
-	k, live := len(st.sel), len(st.sel)
-	if f.selN > k {
-		live = min(f.selN, max(sv.rows, 1)*k)
-	}
-	if live > k {
-		if !st.cached() || live > len(st.owner) {
-			return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, max(len(st.owner), k))
+	f := sv.f
+	if f.split > 0 {
+		st := l.stream
+		if st == nil || len(st.sel) == 0 || f.selN%len(st.sel) != 0 {
+			return fmt.Errorf("a form over banks in pages selects %d experts where the block's pages are filled for its selection", f.selN)
 		}
-		one := st.sel
-		st.rsel = growU32(st.rsel, live)
-		st.sel = st.rsel
-		defer func() { st.sel = one }()
+		// A call of several rows reads every live row's selection, each
+		// expert filled once into the cache: pagedCall holds the call to the
+		// rows its slots hold.
+		k, live := len(st.sel), len(st.sel)
+		if f.selN > k {
+			live = min(f.selN, max(sv.rows, 1)*k)
+		}
+		if live > k {
+			if !st.cached() || live > len(st.owner) {
+				return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, max(len(st.owner), k))
+			}
+			one := st.sel
+			st.rsel = growU32(st.rsel, live)
+			st.sel = st.rsel
+			defer func() { st.sel = one }()
+		}
+	}
+	if f.rowSplit > 0 {
+		defer dropTableRows(l.rowTabs)
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
-	m0, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, f.split)
-	if err != nil {
-		return err
+	first, second := f.rowSplit, f.split
+	if first <= 0 || second > 0 && second < first {
+		first, second = second, first
 	}
+	if second == first {
+		second = 0
+	}
+	var ran unitLaunches
+	at := 0
+	for _, cut := range [3]int{first, second, len(f.codes)} {
+		if cut <= 0 {
+			continue
+		}
+		m, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], at, cut)
+		if err != nil {
+			return err
+		}
+		ran.matrix, ran.attend, ran.split, ran.whole = ran.matrix+m.matrix, ran.attend+m.attend, ran.split+m.split, ran.whole+m.whole
+		at = cut
+		if cut == f.rowSplit {
+			if err := sv.rowsIn(g, s, inst, l); err != nil {
+				return err
+			}
+		}
+		if cut == f.split {
+			if err := sv.pagesIn(g, s, inst, l, uses); err != nil {
+				return err
+			}
+		}
+	}
+	g.Steps.Serve(kind)
+	g.MatrixLaunches[kind] += ran.matrix
+	g.AttendLaunches[kind] += ran.attend
+	g.SplitAttends += ran.split
+	g.WholeAttends += ran.whole
+	return nil
+}
+
+// pagesIn is cutRun's cut over banks in pages: the selection read back,
+// its experts filled into block l's pages and the page table written.
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *layer, uses []uint32) error {
+	f, st := sv.f, l.stream
+	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
 	tw := time.Now()
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
@@ -1715,6 +1762,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 		picked, st.sel[0] = st.sel[0], (st.sel[0]+1)%uint32(nExpert)
 	}
 	tf := time.Now()
+	var err error
 	switch {
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
@@ -1730,7 +1778,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 		return err
 	}
 	g.StreamFills++
-	if live > k {
+	if f.selN > k && sv.rows > 1 {
 		g.StreamRowFills++
 	}
 	st.tab = growU32(st.tab, nExpert)
@@ -1750,19 +1798,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 	case one:
 		st.tab[picked] = st.tab[st.sel[0]]
 	}
-	if err := s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab)); err != nil {
-		return err
-	}
-	m1, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], f.split, len(f.codes))
-	if err != nil {
-		return err
-	}
-	g.Steps.Serve(kind)
-	g.MatrixLaunches[kind] += m0.matrix + m1.matrix
-	g.AttendLaunches[kind] += m0.attend + m1.attend
-	g.SplitAttends += m0.split + m1.split
-	g.WholeAttends += m0.whole + m1.whole
-	return nil
+	return s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
 }
 
 // headSpec is what a head graph binds, whatever its ops compute: its one
@@ -2497,7 +2533,7 @@ func (l *layer) roleWeight(r jlm.Role) *resident {
 // expertsHeld says block l's routed experts are where its form reads them:
 // every bank its graph binds held whole on the card, or a streamed block's
 // in pages -- its cache's slots or its compact bank, each expert reached
-// through the step's table (pagedRun) -- at a call of no more rows than its
+// through the step's table (cutRun) -- at a call of no more rows than its
 // pages hold the selections of (pagedRows), its experts sent to the card
 // rather than run on the host.
 func (l *layer) expertsHeld() bool {

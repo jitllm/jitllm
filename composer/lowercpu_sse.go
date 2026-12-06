@@ -261,7 +261,7 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			a.MOVLLoad(e.reg(i), m)
 			return
 		}
-		if k.Bufs[nd.Buf].Half {
+		if b := k.Bufs[nd.Buf]; b.Half {
 			if e.lanes(home) == 0 {
 				r := e.reg(i)
 				a.PXOR(r, r, r)
@@ -269,7 +269,11 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			} else {
 				a.PMOVZXWDLoad(e.reg(i), m)
 			}
-			e.widenSSE(e.reg(i))
+			if b.BF16 {
+				a.PSLLD(e.reg(i), e.reg(i), 16)
+			} else {
+				e.widenSSE(e.reg(i))
+			}
 			return
 		}
 		switch {

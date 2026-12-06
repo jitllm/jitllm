@@ -53,7 +53,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `qwen2` | `qwen2`, `qwen2vl` | `Qwen2ForCausalLM` | `qwen2`: Qwen2, Qwen2.5, QwQ, DeepSeek-R1-Distill-Qwen; `qwen2vl`: the text model of Qwen2-VL and Qwen2.5-VL |
 | `qwen2moe` | `qwen2moe` | `Qwen2MoeForCausalLM` | Qwen1.5-MoE, Qwen2-57B-A14B |
 | `qwen3` | `qwen3`, `qwen3vl` | `Qwen3ForCausalLM` | `qwen3`: Qwen3 dense; Qwen3-Embedding (pooled); `qwen3vl`: Qwen3-VL dense text models |
-| `qwen3_5` | `clef`, `qwen35`, `qwen35moe`, `qwen3next`, `qwen4exp` | `Qwen3_5ForConditionalGeneration` | `clef`: Clef-Flash (decision model, /v1/systemone); `qwen35`: Qwen3.5 dense; `qwen35moe`: Qwen3.5 and Qwen3.6 mixtures; `qwen3next`: Qwen3-Next 80B-A3B; `qwen4exp`: Qwen3.8-Flash-Next (text) |
+| `qwen3_5` | `clef`, `qwen35`, `qwen35moe`, `qwen3next`, `qwen4exp` | `Qwen3_5ForConditionalGeneration` | `clef`: Clef-Flash (decision model, /v1/systemone); `qwen35`: Qwen3.5 dense; `qwen35moe`: Qwen3.5 and Qwen3.6 mixtures; `qwen3next`: Qwen3-Next 80B-A3B; `qwen4exp`: Qwen3.8-Flash-Next and Qwen4-35B-A3B (text) |
 | `qwen3moe` | `qwen3moe`, `qwen3vlmoe` | `Qwen3MoeForCausalLM` | `qwen3moe`: Qwen3 30B-A3B, 235B-A22B; `qwen3vlmoe`: Qwen3-VL mixtures |
 | `scan` | `jamba`, `mamba` | -- | `jamba`: Jamba (Mamba-1 beside attention); `mamba`: Mamba, FalconMamba |
 | `seed_oss` | `seed_oss` | `SeedOssForCausalLM` | Seed-OSS 36B |

@@ -21,9 +21,6 @@ type ShardPlan struct {
 	// Ignored is how many source tensors are named and not carried (a vision
 	// tower the converter does not build).
 	Ignored int
-	// BF16 is the bytes of BF16 source tensors the container carries, at
-	// their BF16 size: the default path stores each as F32, twice this.
-	BF16 uint64
 }
 
 // PlanSafetensors is PlanShards for a model on the disk, src as
@@ -114,11 +111,8 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 				continue
 			}
 			_, _, _, ignored, err := ha.identify(t.Name, nil)
-			switch {
-			case err == nil && ignored:
+			if err == nil && ignored {
 				p.Ignored++
-			case t.DType == safetensors.BF16:
-				p.BF16 += t.NBytes()
 			}
 		}
 	}
