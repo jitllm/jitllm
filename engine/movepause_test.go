@@ -171,10 +171,10 @@ func TestMovePause(t *testing.T) {
 			}
 			for i, mv := range moves {
 				lo, hi := during[i][0], during[i][1]
-				t.Logf("round %d %s move %d: pause %8.1f ms, %d blocks, KV %d B, copied %d B via %q, head %v, "+
+				t.Logf("round %d %s move %d: pause %8.1f ms (%.1f of it waiting for the preparation), %d blocks, KV %d B, copied %d B via %q, head %v, "+
 					"%d staged in %.1f ms beside %d tokens, %d of them while pages were in flight (%.2f ms/token, unmoved %.2f); first token after %.2f ms "+
 					"(unmoved %.2f); max |dlogit| %g",
-					r, arm, i, float64(mv.Pause.Microseconds())/1000, len(mv.Moved), mv.KVBytes, mv.Copied,
+					r, arm, i, float64(mv.Pause.Microseconds())/1000, float64(mv.Waited.Microseconds())/1000, len(mv.Moved), mv.KVBytes, mv.Copied,
 					mv.Path, mv.Head, mv.Staged, float64(mv.Prepare.Microseconds())/1000, hi-lo, mv.Beside,
 					mean(took, lo, hi), mean(ctlTook, lo, hi), mean(took, hi, hi+1), mean(ctlTook, hi, hi+1), worst)
 			}

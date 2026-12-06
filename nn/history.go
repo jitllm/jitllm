@@ -39,6 +39,9 @@ type History interface {
 	// and v (in), or gives it into them, its rows converted from or to the
 	// history's own format through conv where they are not floats.
 	MigrateKV(li int, k, v []float32, pos int, in bool, conv KVConvDevice) bool
+	// MigrateKVRange is MigrateKV of positions [from, pos), their rows in k
+	// and v from position from.
+	MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv KVConvDevice) bool
 	// MigrateHistory takes block li's history h past its rows -- an entry
 	// each period positions -- from e (in), or gives it into e: the entries
 	// pos positions closed, in order, converted from or to the history's own

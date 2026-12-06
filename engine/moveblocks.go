@@ -30,13 +30,22 @@ type BlockMove struct {
 	// Head is set when the output projection moved: one the engine placed
 	// following the blocks, or a move naming it (MoveHead).
 	Head bool
-	// Staged is the blocks prepared on the target while the sequence kept
-	// generating (PrepareMove), and Prepare how long that took: time the
-	// sequence did not wait.
+	// Staged is the blocks whose copy the target prepared while the sequence
+	// kept generating (PrepareMove) and the commit took as it was: pages read
+	// into the CPU's frames and still there, or a card's staged block routed
+	// or placed without preparing it again. Prepare is how long preparing
+	// took: time the sequence did not wait.
 	Staged  int
 	Prepare time.Duration
+	// KVAhead is the part of KVBytes copied to the CPU's pages ahead of the
+	// commit, the positions no token wrote again: the commit read back the
+	// rest.
+	KVAhead uint64
 	// Pause is the commit: what the sequence waited between two tokens.
-	Pause time.Duration
+	// Waited is the part of it spent waiting for the preparation to finish,
+	// none for a commit made once the move was Ready.
+	Pause  time.Duration
+	Waited time.Duration
 	// Beside is the tokens the sequence generated on the source while the
 	// move's pages were in flight to the target.
 	Beside int
@@ -68,6 +77,15 @@ type PendingMove struct {
 	cpu   []int
 	toCPU bool
 	kept  []int
+	// hist says the history of kept[i] reached the CPU's pages ahead of the
+	// commit as far as at, the session's position at PrepareMove, copied a
+	// block a token from next (copyAhead); stale says the session went back
+	// below at since, or sess is no longer the one bound.
+	hist  []bool
+	at    int
+	next  int
+	sess  *Session
+	stale bool
 	// beside is the tokens the instance ran while the preparation did.
 	beside int
 }
@@ -108,7 +126,7 @@ func (s *Instance) MoveBlocks(lo, hi int, to string) (BlockMove, error) {
 			s.pending.lo, s.pending.hi-1, s.pending.to)
 	}
 	if onCPU(to) {
-		return s.moveOffCards(lo, hi)
+		return s.moveOffCards(lo, hi, nil)
 	}
 	lo, hi = s.groupWhole(lo, hi)
 	if err := s.vacate(lo, hi); err != nil {
@@ -216,16 +234,25 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 			s.pending.lo, s.pending.hi-1, s.pending.to)
 	}
 	p := &PendingMove{s: s, lo: lo, hi: hi, to: to, toCPU: true, done: make(chan struct{})}
-	s.pending = p
-	if s.ld != nil && s.fr != nil {
+	if s.ld != nil {
 		for li := lo; li < hi; li++ {
-			if s.devAt(li) && !s.pinnedOnDev(li) {
+			if !s.devAt(li) {
+				continue
+			}
+			if err := s.movable(li); err != nil {
+				return nil, err
+			}
+			if s.fr != nil {
 				p.kept = append(p.kept, li)
-				s.keep(li, li+1, 1)
 			}
 		}
 	}
-	p.staged = make([]bool, len(p.kept))
+	s.pending = p
+	for _, li := range p.kept {
+		s.keep(li, li+1, 1)
+	}
+	p.staged, p.hist = make([]bool, len(p.kept)), make([]bool, len(p.kept))
+	p.at, p.sess = s.pos, s.Session
 	if len(p.kept) == 0 {
 		close(p.done)
 		return p, nil
@@ -234,11 +261,7 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 		defer close(p.done)
 		t0 := time.Now()
 		for i, li := range p.kept {
-			// A reader per block: frames that evict let a token in between.
-			leave := s.fr.Enter()
-			err := s.m.EnsureBlock(s.fr, li)
-			leave()
-			if err != nil {
+			if !s.readAhead(li) {
 				break
 			}
 			p.staged[i] = true
@@ -248,12 +271,120 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 	return p, nil
 }
 
-// unkeep lets go of the pages a move to the CPU kept for its commit.
+// readAhead reads block li's page, and a mixture's expert pages beside it,
+// into the CPU's frames for a move there. Frames that evict read it only
+// where it fits beside what they hold: a page read over the budget would
+// evict one a token runs, and the cyclic scan would evict it again before
+// the block's first run there. They also let one reader in at a time, so a
+// read holds the instance's next token for one block's read, never for the
+// range's.
+func (s *Instance) readAhead(li int) bool {
+	leave := s.fr.Enter()
+	defer leave()
+	if b := s.fr.Budget(); s.fr.CanEvict() && b > 0 {
+		if s.fr.Held()+s.m.Container.PageBytes(s.m.Container.PageOf(li)) > b {
+			return false
+		}
+		return s.m.EnsureBlock(s.fr, li, false) == nil
+	}
+	return s.m.EnsureBlock(s.fr, li, true) == nil
+}
+
+// unkeep lets go of the pages a move to the CPU kept for its commit, and
+// gives back those of the blocks still on their cards, their weights' and
+// the history copied ahead: they were read for a move that did not take
+// them, and the host keeps no copy of a block a card runs
+// (releasePlacedPage, dropUnread).
 func (p *PendingMove) unkeep() {
-	for _, li := range p.kept {
-		p.s.keep(li, li+1, -1)
+	s := p.s
+	for i, li := range p.kept {
+		s.keep(li, li+1, -1)
+		if !s.devAt(li) {
+			continue
+		}
+		s.releasePlacedPage(s.ld, li)
+		if p.hist[i] {
+			s.dropUnread(li)
+		}
 	}
 	p.kept = nil
+}
+
+// ahead is a pending move's step at the start of each token: the token
+// counts as one run beside the preparation while the pages are in flight,
+// and the next block's history is copied ahead (copyAhead).
+func (p *PendingMove) ahead() {
+	select {
+	case <-p.done:
+	default:
+		p.beside++
+	}
+	if p.toCPU && p.next < len(p.kept) {
+		p.copyAhead()
+	}
+}
+
+// copyAhead copies the history of the next kept block that can take it to
+// the CPU's pages, positions [0, at): those the sequence does not write
+// again. One block a token, at the token's start, so a token waits for one
+// block's copy at most and the commit reads back only what the tokens since
+// wrote. A block reading another's history, with histories past its rows',
+// a window, or read by blocks on the CPU already moves its own way.
+func (p *PendingMove) copyAhead() {
+	s := p.s
+	p.stale = p.stale || s.Session != p.sess || s.pos < p.at
+	for !p.stale && p.next < len(p.kept) {
+		i, li := p.next, p.kept[p.next]
+		p.next++
+		pg := &s.kv.layers[li]
+		if !s.devAt(li) || pg.p == 0 || pg.win > 0 || p.at <= 0 || s.readsOther(li) || s.kv.nHist(li) > 0 || s.lanesRead(li, 0) {
+			continue
+		}
+		from, fok := s.routes[routeView].kvmig.(nn.KVRangeMigrator)
+		to, tok := s.routes[routeLanes].kvmig.(nn.KVRangeMigrator)
+		if !fok || !tok {
+			p.stale = true
+			return
+		}
+		_, _, k, v := kvMigBufs(s.kvlAt(li), p.at)
+		p.hist[i] = from.MigrateKVRange(li, 0, p.at, k, v, false) && to.MigrateKVRange(li, 0, p.at, k, v, true)
+		return
+	}
+}
+
+// histFrom is the position block li's history reached the CPU's pages
+// ahead of the commit, 0 for none.
+func (p *PendingMove) histFrom(li int) int {
+	if p == nil || p.stale || p.s.Session != p.sess || p.s.pos < p.at {
+		return 0
+	}
+	for i, k := range p.kept {
+		if k == li && p.hist[i] {
+			return p.at
+		}
+	}
+	return 0
+}
+
+// rewound marks a pending move's history copied ahead stale once the bound
+// session's position goes back below it.
+func (s *Instance) rewound(pos int) {
+	if p := s.pending; p != nil && s.Session == p.sess && pos < p.at {
+		p.stale = true
+	}
+}
+
+// migrateTail is migrateKV back to the CPU of a block whose positions
+// [0, from) reached its pages ahead of the commit (copyAhead): only
+// [from, pos) are read back.
+func (s *Instance) migrateTail(li, from, pos int) bool {
+	src, sok := s.routes[routeView].kvmig.(nn.KVRangeMigrator)
+	dst, dok := s.routes[routeLanes].kvmig.(nn.KVRangeMigrator)
+	if !sok || !dok || from >= pos {
+		return s.migrateKV(li, pos, false)
+	}
+	_, _, k, v := kvMigBufs(s.kvlAt(li), pos-from)
+	return src.MigrateKVRange(li, from, pos, k, v, false) && dst.MigrateKVRange(li, from, pos, k, v, true)
 }
 
 // prepareMove is PrepareMove to a card. With place the blocks of the range on
@@ -353,11 +484,12 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 }
 
 // Ready reports that the target has finished preparing, so Commit will not
-// wait for it.
+// wait for it, and a move to the CPU has copied every block's history it
+// copies ahead (copyAhead, a block a token).
 func (p *PendingMove) Ready() bool {
 	select {
 	case <-p.done:
-		return true
+		return !p.toCPU || p.stale || p.next >= len(p.kept)
 	default:
 		return false
 	}
@@ -380,29 +512,39 @@ func (p *PendingMove) Cancel() {
 
 // Commit makes the move, between two tokens: each block's history goes to
 // the target and the route switches. It waits for the preparation if it is
-// still running.
+// still running (Waited); a caller that commits once Ready waits none.
 func (p *PendingMove) Commit() (mv BlockMove, err error) {
 	s := p.s
-	defer s.settleHist()
 	if p.closed {
 		return mv, fmt.Errorf("model: the move was already committed or cancelled")
 	}
+	t0 := time.Now()
+	var waited time.Duration
+	staged, took := 0, 0
+	mover, _ := s.ld.(nn.BlockMover)
+	if mover != nil {
+		took = mover.TakenStaged()
+	}
+	defer func() {
+		if mover != nil && !p.toCPU {
+			staged = mover.TakenStaged() - took
+		}
+		mv.Pause, mv.Waited, mv.Beside, mv.Staged, mv.Prepare = time.Since(t0), waited, p.beside, staged, p.prep
+	}()
+	defer s.settleHist()
 	<-p.done
+	waited = time.Since(t0)
 	p.closed = true
 	s.pending = nil
-	t0 := time.Now()
-	mv.Prepare = p.prep
-	for _, st := range p.staged {
-		if st {
-			mv.Staged++
-		}
-	}
-	defer func() { mv.Pause, mv.Beside = time.Since(t0), p.beside }()
 	if p.toCPU {
-		off, err := s.moveOffCards(p.lo, p.hi)
+		for i, li := range p.kept {
+			if p.staged[i] && s.fr.Resident(s.m.Container.PageOf(li)) {
+				staged++
+			}
+		}
+		mv, err = s.moveOffCards(p.lo, p.hi, p)
 		p.unkeep()
-		off.Staged, off.Prepare = mv.Staged, mv.Prepare
-		return off, err
+		return mv, err
 	}
 	if len(p.cpu) > 0 {
 		placed, err := s.placeOnto(p.lo, p.hi, p.to)

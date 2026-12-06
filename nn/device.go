@@ -1231,6 +1231,10 @@ type BlockMover interface {
 	// RetireMoved frees what the MoveBlocks since the last call left on their
 	// sources, after the caller has moved what it is moving.
 	RetireMoved()
+	// TakenStaged counts the blocks StageBlock prepared that the session's
+	// commits took as they were (MoveBlock, or an offer of the block to the
+	// device it was staged on), never preparing them again.
+	TakenStaged() int
 }
 
 // ErrNotDirect is a BlockMover's answer for a move it cannot make itself --
@@ -1361,6 +1365,15 @@ type PrefillPhases interface {
 // k and v into its history, else gives its history into them.
 type KVMigrator interface {
 	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
+}
+
+// KVRangeMigrator is a KVMigrator that moves part of a history: positions
+// [from, pos), their rows in k and v from position from. A move copies the
+// positions a block will not write again ahead of its commit and the rest
+// at it. False is a range the device cannot move on its own; the caller
+// moves the whole history.
+type KVRangeMigrator interface {
+	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
 }
 
 // HistoryMigrator is a device's half of moving block li's history h past
