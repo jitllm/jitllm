@@ -712,26 +712,23 @@ func (f *Frames) FreshFrames() int64 {
 // evictOne drops the most recently used resident block and returns its bytes to
 // the free list. See EnsurePage for why MRU rather than LRU.
 func (f *Frames) evictOne() bool {
-	// An expert page goes first, least recently used: routing is not a cyclic
-	// scan (the next token reuses many of the same experts), and LRU replayed
-	// on real routing hits most of the time. Block pages are the working set
-	// every token scans and are the last thing to give up.
-	victim, oldest := -1, ^uint64(0)
-	for i := int(f.file.H.NBlocks) + int(f.file.H.NVisBlocks); i < len(f.pages); i++ {
-		if f.retains(i) && !f.pinned(i) && f.used[i] < oldest {
-			victim, oldest = i, f.used[i]
+	// The order is EvictsBefore, every pager's: expert pages first, least
+	// recently used, then the most recently used block page.
+	nb := int(f.file.H.NBlocks) + int(f.file.H.NVisBlocks)
+	victim := -1
+	var best Evictable
+	for i := range f.pages {
+		if !f.retains(i) || f.pinned(i) {
+			continue
 		}
-	}
-	if victim < 0 {
-		victim = f.recent
-	}
-	if victim < 0 || victim >= len(f.pages) || !f.retains(victim) || f.pinned(victim) {
-		victim = -1
-		for i := range f.pages {
-			if f.retains(i) && !f.pinned(i) {
-				victim = i
-				break
-			}
+		c := Evictable{Expert: i >= nb, ID: i}
+		if c.Expert {
+			c.Used = f.used[i]
+		} else if i == f.recent {
+			c.Far = 1
+		}
+		if victim < 0 || EvictsBefore(c, best) {
+			victim, best = i, c
 		}
 	}
 	if victim < 0 {

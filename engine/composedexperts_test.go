@@ -82,7 +82,9 @@ func TestComposedExpertPagesServe(t *testing.T) {
 			if nExp == 0 || used == 0 {
 				t.Fatalf("%s states no routed experts", file)
 			}
-			slots := max(used+1, nExp/4)
+			// The card's expert pages, a quarter of each mixture's experts
+			// for every mixture: past a token's selections, short of the banks.
+			slots := max(used+1, nExp/4) * moe
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
 					decode := func(t *testing.T, budget bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
@@ -853,7 +855,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
-			c.StreamExperts, c.StreamCacheSlots = true, min(e, max(2*k, e/2))
+			c.StreamExperts, c.StreamCacheSlots = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
 		})}
 	}
 	return nil

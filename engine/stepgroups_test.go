@@ -44,7 +44,7 @@ func TestStepRunsOverStreamedExperts(t *testing.T) {
 				for _, arm := range []struct {
 					name  string
 					slots int
-				}{{"compact", -1}, {"cache", max(used+1, nExp/4)}, {"cache-groups", 3 * used}} {
+				}{{"compact", -1}, {"cache", max(used+1, nExp/4) * moe}, {"cache-groups", 3 * used * moe}} {
 					// One-row groups over Qwen3-MoE's banks part from each
 					// session alone by 1.15e-2 (an open task); its rows are
 					// held in groups of three.

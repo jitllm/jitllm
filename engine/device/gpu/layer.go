@@ -179,16 +179,19 @@ type streamBank struct {
 	grp   [][2]int
 	items []streamItem
 	want  []uint32
-	// The expert cache (initCache), nil without one: slotOf maps an expert
-	// to the slot holding it or -1, owner a slot to its expert or -1, used a
-	// slot to the tick it was last selected.
+	// sp is the page space the block's experts are cached in (expSpace), nil
+	// without one: the model's one space on the device (sizeAutoCaches).
+	// slotOf maps an expert to the space's slot holding it or -1 and pages
+	// is the slots the block holds, oldest use first; bank is the buffer the
+	// map was built over; calls counts the block's lookups, the clock its
+	// pages' recency is read in (expSpace.victim).
+	sp     *expSpace
 	slotOf []int32
-	owner  []int32
-	used   []uint64
-	tick   uint64
+	pages  slotList
+	calls  uint64
 	bank   *resident
-	// plain is the bank a cache sized after placement replaced (cacheBlock),
-	// kept so dropCaches can give the cache back.
+	// plain is the bank a space joined after placement replaced (joinSpace),
+	// kept so dropCaches can give the space back.
 	plain [3]*resident
 	// nExpert is the bank's expert count, so a cache can be set up after
 	// placement (GPU.sizeAutoCaches).
@@ -344,41 +347,41 @@ type streamItem struct {
 	slot int
 }
 
-// initCache sets a block's bank up as an expert cache of n slots when n is
-// more than the selection; at n == k there is no cache and fill sends every
-// selected expert into slot i.
-func (st *streamBank) initCache(n, nExpert int) {
-	if n <= len(st.sel) {
-		return
-	}
+// join makes sp the space the block's experts are cached in, holding none
+// of them yet.
+func (st *streamBank) join(sp *expSpace, nExpert int) {
+	st.sp, st.pages = sp, slotList{-1, -1}
+	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
+	sp.members = slices.Insert(sp.members, at, st)
 	st.slotOf = make([]int32, nExpert)
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
 	}
-	st.owner = make([]int32, n)
-	for i := range st.owner {
-		st.owner[i] = -1
-	}
-	st.used = make([]uint64, n)
 }
 
-// uncache returns a block to its plain bank: no cache, nothing held.
+// uncache returns a block to its plain bank: no space, nothing held.
 func (st *streamBank) uncache() {
-	st.slotOf, st.owner, st.used = nil, nil, nil
+	if sp := st.sp; sp != nil {
+		sp.drop(st)
+		sp.members = slices.DeleteFunc(sp.members, func(b *streamBank) bool { return b == st })
+	}
+	st.sp, st.slotOf = nil, nil
 	st.heat, st.own, st.hit, st.bank = nil, nil, nil, nil
 }
 
-// cached reports whether this block's bank is an expert cache.
-func (st *streamBank) cached() bool { return st.owner != nil }
+// cached reports whether this block's experts are cached in a page space.
+func (st *streamBank) cached() bool { return st.sp != nil }
 
-// lookup maps this token's selection onto cache slots: a hit keeps its slot,
-// a miss takes the least recently used slot this token does not need, and
-// only the misses become items.
+// lookup maps this token's selection onto the space's slots: a hit keeps its
+// slot, a miss takes the slot the space's order gives up first among those
+// this call does not need (expSpace.victim) -- whichever block's page it holds
+// -- and only the misses become items.
 func (st *streamBank) lookup(g *devTier) {
-	st.tick++
+	sp := st.sp
+	st.calls++
 	for _, e := range st.sel {
 		if s := st.slotOf[e]; s >= 0 {
-			st.used[s] = st.tick
+			sp.touch(st, s)
 		}
 	}
 	for _, e := range st.sel {
@@ -386,19 +389,13 @@ func (st *streamBank) lookup(g *devTier) {
 			g.StreamCacheHits++
 			continue
 		}
-		// The victim: the oldest slot not touched this token. There always is
-		// one, since the cache holds more slots than a token selects.
-		v := -1
-		for s := range st.owner {
-			if st.used[s] != st.tick && (v < 0 || st.used[s] < st.used[v]) {
-				v = s
-			}
+		// There always is a victim: the space holds more slots than a call
+		// selects (pagedRows).
+		v := sp.victim(st)
+		if o := sp.take(v, st, e); o != nil && o != st {
+			g.CrossBlockEvictions++
 		}
-		if o := st.owner[v]; o >= 0 {
-			st.slotOf[o] = -1
-		}
-		st.owner[v], st.slotOf[e], st.used[v] = int32(e), int32(v), st.tick
-		st.items = append(st.items, streamItem{e: e, slot: v})
+		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
 }
@@ -438,15 +435,11 @@ func rawStride(q layout.Quant, n, k int) int {
 	return n / row * row
 }
 
-// forget empties the cache, for when the bank's bytes can no longer be
-// trusted to be the experts the map says (a fill that failed midway).
+// forget gives up the block's pages in its space, for when the bank's bytes
+// can no longer be trusted to be the experts the map says (a fill that failed
+// midway, a bank paged out and back in).
 func (st *streamBank) forget() {
-	for i := range st.slotOf {
-		st.slotOf[i] = -1
-	}
-	for i := range st.owner {
-		st.owner[i] = -1
-	}
+	st.sp.drop(st)
 }
 
 // compactNeed is what a streamed block's banks spend on the card when it is
@@ -472,41 +465,6 @@ func (g *devTier) compactNeed(bk [3]nn.Weight, slots, cslots int) uint64 {
 		}
 		n += g.planeFootprint(pq*sheets) + g.planeFootprint(pd*sheets) + g.planeFootprint(psc*sheets)
 	}
-	return n
-}
-
-// cacheSlotsFor is a streamed block's bank size in sheets: the selection, or
-// want (Config.StreamCacheSlots) when that is bigger and the device has room for
-// the block's own bank of that many beside what it already holds. The
-// composed form reads the banks in pages through the page table and every
-// per-expert vector (the experts' biases, a scale of each expert's output) by
-// the selection the card routed, so a cache serves a biased bank as any other.
-func (g *devTier) cacheSlotsFor(p *nn.LayerPlan, bk [3]nn.Weight, want, slots, bank int) int {
-	var sheet uint64
-	for _, x := range bk {
-		if len(x.Data) == 0 && x.Packed == nil {
-			continue
-		}
-		q, ok := quantOf(x.T)
-		if !ok {
-			return slots
-		}
-		pq, pd, psc, err := layout.PackedWords(q, x.Rows/slots, x.K)
-		if err != nil {
-			return slots
-		}
-		sheet += uint64(pq+pd+psc) * 4
-	}
-	n := min(want, bank)
-	if n <= slots {
-		return slots
-	}
-	need := sheet * uint64(n)
-	if !g.room(need) {
-		g.StreamCacheShort++
-		return slots
-	}
-	g.StreamCacheSize = max(g.StreamCacheSize, n)
 	return n
 }
 
@@ -565,7 +523,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	// Without a cache the items are slots lo..hi-1 in order, so a small plane
 	// can be gathered into one transfer; a cache's misses land in scattered
 	// slots and every plane is sent sheet by sheet.
-	lo, hi := items[0].slot, items[0].slot+len(items)
+	lo := items[0].slot
 	contiguous := !st.cached()
 	// Out of page-locked frames a sheet goes to the card from its frame,
 	// queued with no copy at all, so only a plane small enough that the call
@@ -611,12 +569,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
+			// A space's slots are a page apart, in every plane.
+			slot := n
+			if st.cached() {
+				slot = st.sp.stride
+			}
 			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte
 			if !direct {
-				buf = g.streamStage(m, pl, n*(hi-lo))
+				buf = g.streamStage(m, pl, n*len(items))
 			}
-			for _, it := range items {
+			for k, it := range items {
 				e, i := it.e, it.slot
 				// The bound is checked because the index was read back from a device;
 				// a garbage word would otherwise be a panic mid-token.
@@ -658,11 +621,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				g.TStreamSheet += tc.Sub(ts)
 				if direct {
 					// The frame stays held until sendPieces has copied it out.
-					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * n, src: src, release: release,
+					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * slot, src: src, release: release,
 						locked: g.pinnedFr.holds(src)})
 					continue
 				}
-				copy(buf[(i-lo)*n:(i-lo+1)*n], src)
+				copy(buf[k*n:(k+1)*n], src)
 				release()
 				g.TStreamCopy += time.Since(tc)
 			}
@@ -670,8 +633,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				continue
 			}
 			th := time.Now()
-			if err := s.WriteAt(dst, lo*n, buf); err != nil {
-				return err
+			if contiguous {
+				if err := s.WriteAt(dst, lo*n, buf); err != nil {
+					return err
+				}
+			} else {
+				// Scattered slots: each sheet where its slot is.
+				for k, it := range items {
+					if err := s.WriteAt(dst, it.slot*slot, buf[k*n:(k+1)*n]); err != nil {
+						return err
+					}
+				}
 			}
 			g.TStreamH2D += time.Since(th)
 			g.StreamBytes += int64(len(buf))
@@ -1711,19 +1683,14 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// pushed the card over budget and made trim() page every token.
 	perm := g.permBytes(p, w)
 	need += perm
-	// A streamed bank is spent with the block: its own of cslots sheets, or
-	// the device's shared one where this block is the first to make it.
-	// Priced apart from the block, the room the block was admitted for went
-	// to the bank and its own tensors no longer fit.
+	// A streamed bank is spent with the block: the device's shared one
+	// where this block is the first to make it; its page space comes after
+	// placement (sizeAutoCaches). Priced apart from the block, the room the
+	// block was admitted for went to the bank and its own tensors no longer
+	// fit.
 	if stream {
-		bk := l.bankWeights(ws)
-		cslots = g.cacheSlotsFor(p, bk, g.StreamCacheSlots, slots, bank)
-		bankNeed := g.compactNeed(bk, slots, cslots)
-		if cslots > slots && !g.room(need+bankNeed) {
-			cslots = slots
-			bankNeed = g.compactNeed(bk, slots, cslots)
-		}
-		need += bankNeed
+		cslots = slots
+		need += g.compactNeed(l.bankWeights(ws), slots, cslots)
 	}
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
@@ -1843,8 +1810,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				// cache it is told the cache's size and indexed by slot.
 				if cslots < 0 {
 					// An auto-streamed block is placed on the plain bank;
-					// its cache comes after placement (sizeAutoCaches).
-					cslots = g.cacheSlotsFor(p, l.bankWeights(ws), g.StreamCacheSlots, slots, bank)
+					// its page space comes after placement (sizeAutoCaches).
+					cslots = slots
 				}
 				e = cslots
 			}
@@ -1871,14 +1838,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			j := int(role - jlm.RoleExpGateBank)
 			var sh [3]int
 			var ok bool
-			if cslots > slots {
-				// The block's own bank of cslots sheets, kept across tokens:
-				// it is the expert cache, so it cannot be the device's one
-				// shared compact bank. Its charge is the block's.
-				r, sh, ok = g.residentCompact(q, x.Rows/slots, x.K, cslots)
-			} else {
-				r, sh, ok = g.sharedCompact(j, q, x.Rows/slots, x.K, slots)
-			}
+			r, sh, ok = g.sharedCompact(j, q, x.Rows/slots, x.K, slots)
 			if !ok {
 				return false
 			}
@@ -1890,7 +1850,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 					ensure: w.Ensure, sel2: w.EnsureExperts,
 					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
 				l.stream.nExpert = bank
-				l.stream.initCache(cslots, bank)
 				g.StreamBlocks++
 			}
 			l.stream.sh[j] = sh

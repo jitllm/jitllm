@@ -21,8 +21,9 @@ import (
 // order, each expert reached through the step's table "experts". Every
 // format, at one and two tokens, with and without the int8 form and with a
 // bias row an expert, must give the whole bank's answer to the bit, the
-// whole bank's held to the oracle; with two held experts' words of the table
-// swapped, it must not.
+// whole bank's held to the oracle, and so must the bank's pages in a space of
+// more sheets than its experts, others' pages before them; with two held
+// experts' words of the table swapped, it must not.
 func TestComposedCPUExpertPages(t *testing.T) { gateComposedCPUExpertPages(t, hostArm()) }
 func gateComposedCPUExpertPages(
 
@@ -93,6 +94,15 @@ func gateComposedCPUExpertPages(
 			}
 			whole := bank([]int{0, 1, 2, 3, 4, 5, 6, 7})
 			pages := bank(slotExpert)
+			// A page space other blocks share: more sheets than the bank's
+			// experts, another bank's first and this one's held pages after.
+			space := bank(append([]int{7, 6, 5, 4, 3, 2, 1, 0}, slotExpert...))
+			spaceTable := append([]uint32(nil), table...)
+			for e, s := range spaceTable {
+				if s != math.MaxUint32 {
+					spaceTable[e] = s + E
+				}
+			}
 			// The bank as the host's expert pages hold it: each sheet's planes
 			// a page apart, the words between them garbage.
 			stride := 7
@@ -232,6 +242,14 @@ func gateComposedCPUExpertPages(
 							if math.Float32bits(paged[i]) != math.Float32bits(got[i]) {
 								t.Errorf("%s: the paged bank's element %d is %v, the whole bank's %v", name, i, paged[i], got[i])
 								break
+							}
+						}
+						if sp := run(map[jlm.Role]int{jlm.RoleExpGateBank: E + held}, nil, space, spaceTable); sp != nil {
+							for i := range got {
+								if math.Float32bits(sp[i]) != math.Float32bits(got[i]) {
+									t.Errorf("%s: in a shared space of %d sheets, element %d is %v, the whole bank's %v", name, E+held, i, sp[i], got[i])
+									break
+								}
 							}
 						}
 						bad := run(pg, nil, pages, swapped)
