@@ -181,6 +181,27 @@ func (g *GPU) Unstage(lo, hi int) {
 	}
 }
 
+// TakenStaged is takenStaged for the zero session.
+func (g *GPU) TakenStaged() int { return g.takenStaged(0) }
+
+// takenStaged is how many blocks StageBlock prepared that session sid's
+// commits then took as they were: routed there by MoveBlock, or placed there
+// by an offer (adoptStaged).
+func (g *GPU) takenStaged(sid uint64) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.taken[sid]
+}
+
+// tookStaged counts one staged block session sid's commit took. Callers hold
+// g.mu.
+func (g *GPU) tookStaged(sid uint64) {
+	if g.taken == nil {
+		g.taken = map[uint64]int{}
+	}
+	g.taken[sid]++
+}
+
 // MoveBlock is moveBlock for the zero session.
 func (g *GPU) MoveBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, pos int) (nn.BlockMoved, error) {
 	return g.moveBlock(0, li, to, p, w, pos)
@@ -275,6 +296,9 @@ func (g *GPU) moveBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.La
 	g.geo[li] = geoOf(p)
 	g.split = g.split || p.MixedGeom
 	delete(g.staged, li)
+	if staged {
+		g.tookStaged(sid)
+	}
 	// The source's copy is freed once the caller has moved what it is
 	// moving (RetireMoved), outside the pause.
 	if !shared {
