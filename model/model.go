@@ -1453,6 +1453,16 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 	return bindPacked(fr, m.Cfg, l)
 }
 
+// EnsureBlock reads block li's own weights into fr and binds nothing: a
+// read ahead of the block's first run there, beside a device still running
+// it.
+func (m *Model) EnsureBlock(fr *jlm.Frames, li int) error {
+	if m.Container == nil || li >= len(m.Layers) || m.Container.PageOf(li) >= m.Container.NPages() {
+		return nil
+	}
+	return m.ensureBlock(fr, li)
+}
+
 // BindBlock gives block li a frame in fr, claimed and unread, and binds l at
 // it: every span the right length, no byte valid until PageIn (or an expert
 // ensure) reads it. A device deciding whether to take the block reads shapes

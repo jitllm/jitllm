@@ -37,13 +37,17 @@ type BlockMove struct {
 	Prepare time.Duration
 	// Pause is the commit: what the sequence waited between two tokens.
 	Pause time.Duration
+	// Beside is the tokens the sequence generated on the source while the
+	// move's pages were in flight to the target.
+	Beside int
 }
 
 // PendingMove is a move between devices being prepared while the instance keeps
-// generating: the target takes each block's weights and builds its kernels
-// on another goroutine (nn.BlockMover.StageBlock), and Commit, at a token
-// boundary, copies the history and switches the route. Ready says the
-// preparation is done, so a caller that commits only then never waits on it.
+// generating: on another goroutine a card takes each block's weights
+// (nn.BlockMover.StageBlock) and the CPU device reads each block's page into
+// its frames, and Commit, at a token boundary, copies the history and
+// switches the route. Ready says the preparation is done, so a caller that
+// commits only then never waits on it.
 type PendingMove struct {
 	s      *Instance
 	lo, hi int
@@ -58,10 +62,14 @@ type PendingMove struct {
 	closed bool
 	// headStaged is the projection prepared on the target as well.
 	headStaged bool
-	// cpu is the blocks of the range on the CPU, placed on the target at the
-	// commit; toCPU is a move to the CPU, made whole there.
+	// cpu is the blocks of the range on the CPU, staged on the target with
+	// the card's blocks and placed on it at the commit; toCPU is a move to
+	// the CPU, whose pages kept are read ahead and kept until the commit.
 	cpu   []int
 	toCPU bool
+	kept  []int
+	// beside is the tokens the instance ran while the preparation did.
+	beside int
 }
 
 // MoveBlocks moves blocks [lo, hi) to the device named to, the CPU (nn.CPU)
@@ -191,10 +199,10 @@ func (s *Instance) movable(li int) error {
 // PrepareMove starts a move of blocks [lo, hi) to the device named to (see
 // MoveBlocks) and returns at once: a card prepares the placed blocks while the
 // instance keeps generating on the source, and nothing the instance runs
-// changes until Commit. What has nothing to prepare ahead moves at the commit,
-// as MoveBlocks moves it: a block on the CPU is placed on the card there, and a
-// move to the CPU, which holds every block's composed form and pages their
-// weights as it runs them, is made there whole. Call it, Commit and Cancel
+// changes until Commit. A block on the CPU is staged on the card with them
+// where the card stages it, and placed on it at the commit. A move to the CPU,
+// which keeps every block's code (nn.CodeKeeper), reads the blocks' pages into
+// its frames meanwhile and is made at the commit. Call it, Commit and Cancel
 // between tokens; an instance holds one pending move at a time.
 func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 	if !onCPU(to) {
@@ -208,9 +216,44 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 			s.pending.lo, s.pending.hi-1, s.pending.to)
 	}
 	p := &PendingMove{s: s, lo: lo, hi: hi, to: to, toCPU: true, done: make(chan struct{})}
-	close(p.done)
 	s.pending = p
+	if s.ld != nil && s.fr != nil {
+		for li := lo; li < hi; li++ {
+			if s.devAt(li) && !s.pinnedOnDev(li) {
+				p.kept = append(p.kept, li)
+				s.keep(li, li+1, 1)
+			}
+		}
+	}
+	p.staged = make([]bool, len(p.kept))
+	if len(p.kept) == 0 {
+		close(p.done)
+		return p, nil
+	}
+	go func() {
+		defer close(p.done)
+		t0 := time.Now()
+		for i, li := range p.kept {
+			// A reader per block: frames that evict let a token in between.
+			leave := s.fr.Enter()
+			err := s.m.EnsureBlock(s.fr, li)
+			leave()
+			if err != nil {
+				break
+			}
+			p.staged[i] = true
+		}
+		p.prep = time.Since(t0)
+	}()
 	return p, nil
+}
+
+// unkeep lets go of the pages a move to the CPU kept for its commit.
+func (p *PendingMove) unkeep() {
+	for _, li := range p.kept {
+		p.s.keep(li, li+1, -1)
+	}
+	p.kept = nil
 }
 
 // prepareMove is PrepareMove to a card. With place the blocks of the range on
@@ -256,14 +299,18 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		p.blocks = append(p.blocks, li)
 		p.plans = append(p.plans, *s.planFor(li))
 	}
-	p.staged = make([]bool, len(p.blocks))
+	for _, li := range cpu {
+		p.plans = append(p.plans, *s.planFor(li))
+	}
+	stage := append(slices.Clone(p.blocks), cpu...)
+	p.staged = make([]bool, len(stage))
 	s.pending = p
 	mover, ok := s.ld.(nn.BlockMover)
 	// Staging reads the block's page and hands the tier its weights while the
 	// Instance runs: the instance's own vision and encoder segments, and a mixture's
 	// expert placement, are decided by the offer path, so they are prepared at
 	// the commit instead.
-	if !ok || s.opt.hostMoves || s.c.MoE() || len(p.blocks) == 0 {
+	if !ok || s.opt.hostMoves || s.c.MoE() || len(stage) == 0 {
 		close(p.done)
 		return p, nil
 	}
@@ -288,7 +335,7 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		defer close(p.done)
 		t0 := time.Now()
 		all := true
-		for i, li := range p.blocks {
+		for i, li := range stage {
 			w, err := s.blockWeights(li)
 			if err != nil {
 				all = false
@@ -325,6 +372,7 @@ func (p *PendingMove) Cancel() {
 	<-p.done
 	p.closed = true
 	p.s.pending = nil
+	p.unkeep()
 	if mover, ok := p.s.ld.(nn.BlockMover); ok {
 		mover.Unstage(p.lo, p.hi)
 	}
@@ -349,9 +397,12 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 			mv.Staged++
 		}
 	}
-	defer func() { mv.Pause = time.Since(t0) }()
+	defer func() { mv.Pause, mv.Beside = time.Since(t0), p.beside }()
 	if p.toCPU {
-		return s.moveOffCards(p.lo, p.hi)
+		off, err := s.moveOffCards(p.lo, p.hi)
+		p.unkeep()
+		off.Staged, off.Prepare = mv.Staged, mv.Prepare
+		return off, err
 	}
 	if len(p.cpu) > 0 {
 		placed, err := s.placeOnto(p.lo, p.hi, p.to)

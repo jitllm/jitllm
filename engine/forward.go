@@ -3330,6 +3330,9 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 // the token on the host (Layers may have written part of s.x).
 func (s *Instance) forward(fill func() error) ([]float32, error) {
 	s.touch()
+	if p := s.pending; p != nil && !p.Ready() {
+		p.beside++
+	}
 	// The pool spins or parks for the next token by what this one did. A token
 	// that paged weights in waits on reads between its regions, and a spinning
 	// worker would burn a core through each; a token that read nothing runs its

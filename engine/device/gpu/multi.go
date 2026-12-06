@@ -1304,6 +1304,31 @@ func (g *GPU) PrepLayerOn(name string, li int, p *nn.LayerPlan, w *nn.LayerWeigh
 	return g.prepLayerOn(0, name, li, p, w)
 }
 
+// adoptStaged takes the copy of block li a move staged on d for session sid
+// (stageBlock) as the one the offer places: a move from the CPU, prepared
+// while the session ran the block there, commits without preparing it again.
+func (g *GPU) adoptStaged(sid uint64, li int, d *devTier) bool {
+	d.mu.Lock()
+	s, ok := d.stagedFor[li]
+	ok = ok && s == sid && d.layers[li] != nil
+	d.mu.Unlock()
+	if !ok {
+		return false
+	}
+	g.mu.Lock()
+	ok = g.staged[li] == d
+	if ok {
+		delete(g.staged, li)
+	}
+	g.mu.Unlock()
+	if ok {
+		d.mu.Lock()
+		delete(d.stagedFor, li)
+		d.mu.Unlock()
+	}
+	return ok
+}
+
 // prepLayerOn offers block li to the named device alone: an explicit placement
 // rather than the router's choice. False means the device declined (its budget,
 // or a graph it does not run); an error means no such device is attached.
@@ -1346,7 +1371,7 @@ func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.L
 			d.mu.Unlock()
 			return false
 		}
-		if !d.prepLayer(sid, li, p, w, mayPage) {
+		if !g.adoptStaged(sid, li, d) && !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
 			continue
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -21,7 +22,8 @@ import (
 // the host path (WithDirectMoves(false): the history home and up again, the
 // target prepared inside the pause), alternated in one process. A measurement,
 // not a gate (RULE 4): JITLLM_MOVE_PAUSE_MODEL names the model and opts in,
-// JITLLM_TEST_DEVICES the two devices, JITLLM_MOVE_ROUNDS the rounds (3).
+// JITLLM_TEST_DEVICES the two devices, JITLLM_MOVE_ROUNDS the rounds (3);
+// JITLLM_MOVE_PAUSE_TO=cpu moves between the first device and the CPU instead.
 //
 // Every arm is teacher-forced on an unmoved control's tokens in the same
 // round and held to it: no prompt row computed again, and the logits bit for
@@ -32,6 +34,10 @@ func TestMovePause(t *testing.T) {
 		t.Skip("JITLLM_MOVE_PAUSE_MODEL is unset: a measurement, run on request")
 	}
 	a, b := moveDevices(t)
+	devs := a + "," + b
+	if onCPU(os.Getenv("JITLLM_MOVE_PAUSE_TO")) {
+		b, devs = nn.CPU, a
+	}
 	rounds := 3
 	if v, err := strconv.Atoi(os.Getenv("JITLLM_MOVE_ROUNDS")); err == nil && v > 0 {
 		rounds = v
@@ -56,12 +62,14 @@ func TestMovePause(t *testing.T) {
 	// run is one arm on a fresh tier: direct or not, moving when move is set,
 	// teacher-forced on ids when given.
 	run := func(direct, move bool, ids []int32) ([]int32, [][]float32, []BlockMove, [][2]int, []time.Duration) {
-		g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
+		g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff))
 		if err != nil || g == nil {
-			noDevice(t, a+","+b, err)
+			noDevice(t, devs, err)
 		}
 		defer g.Close()
-		distinctCards(t, g)
+		if !onCPU(b) {
+			distinctCards(t, g)
+		}
 		instOpts := []Option{WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}}), WithDirectMoves(direct)}
 		m, err := model.Open(path)
 		if err != nil {
@@ -164,10 +172,10 @@ func TestMovePause(t *testing.T) {
 			for i, mv := range moves {
 				lo, hi := during[i][0], during[i][1]
 				t.Logf("round %d %s move %d: pause %8.1f ms, %d blocks, KV %d B, copied %d B via %q, head %v, "+
-					"%d staged in %.1f ms beside %d tokens (%.2f ms/token, unmoved %.2f); first token after %.2f ms "+
+					"%d staged in %.1f ms beside %d tokens, %d of them while pages were in flight (%.2f ms/token, unmoved %.2f); first token after %.2f ms "+
 					"(unmoved %.2f); max |dlogit| %g",
 					r, arm, i, float64(mv.Pause.Microseconds())/1000, len(mv.Moved), mv.KVBytes, mv.Copied,
-					mv.Path, mv.Head, mv.Staged, float64(mv.Prepare.Microseconds())/1000, hi-lo,
+					mv.Path, mv.Head, mv.Staged, float64(mv.Prepare.Microseconds())/1000, hi-lo, mv.Beside,
 					mean(took, lo, hi), mean(ctlTook, lo, hi), mean(took, hi, hi+1), mean(ctlTook, hi, hi+1), worst)
 			}
 			t.Logf("round %d %s: ms/token %.2f before, %.2f between, %.2f after the moves (unmoved %.2f, %.2f, %.2f)",
