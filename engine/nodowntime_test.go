@@ -22,9 +22,10 @@ import (
 // is the call's whole time; the commit took every block's prepared copy as it
 // was (Staged: a card's staged block routed or placed with no preparation, a
 // page the CPU read ahead still resident, and the CPU's first token after the
-// move faulting in none of them); a move to the CPU copied the history
-// ahead and read back at the commit only what the tokens since wrote
-// (KVAhead); the source formed nothing for the move and
+// move faulting in none of them); a move between the CPU and a card copied
+// the history ahead and moved at the commit only the positions the tokens
+// since wrote (KVAhead, and the card's count of positions migrated inside
+// the commit); the source formed nothing for the move and
 // neither did a target that keeps the blocks' code (nn.CodeKeeper; the CPU
 // device does); the logits are an unmoved control's bit for bit up to the
 // commit and after it where both ends run the same kernels; and the ids are
@@ -151,6 +152,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		faults int64
 		evict  int64
 		held   [2]uint64
+		// tail is the positions of history the card migrated inside the
+		// commit, want those the tokens since the move was prepared wrote
+		// over the blocks that hold a history.
+		tail, want int
 		// tok is the time of the tokens before the move was prepared and of
 		// those that ran while it was in flight.
 		tok [2]time.Duration
@@ -217,11 +222,18 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				} else {
 					rows := st.PrefillRows()
 					faulted, _ = st.fr.Faults()
+					for li := lo; li < n; li++ {
+						if st.kv.layers[li].p != 0 && !st.readsOther(li) {
+							r.want += st.pos - pm.at
+						}
+					}
+					migrated := g.Stats().KVPositionsMigrated
 					t0 := time.Now()
 					if r.mv, err = pm.Commit(); err != nil {
 						t.Fatalf("%s -> %s: %v (%s)", from, to, err, g.Err())
 					}
 					r.wall = time.Since(t0)
+					r.tail = g.Stats().KVPositionsMigrated - migrated
 					if got := st.PrefillRows() - rows; got != 0 {
 						t.Fatalf("the move computed %d prompt rows again", got)
 					}
@@ -257,10 +269,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	ctl := run(got.ids, false)
 	mv := got.mv
 	t.Logf("%s -> %s: %d of %d blocks, %d taken staged after %v of preparing beside %d tokens; pause %v (call %v, "+
-		"waited %v), KV %d B (%d B of it ahead), path %q, head %v; the move asked %s for %d forms and %s for %d (the target keeps "+
+		"waited %v), KV %d B (%d B of it ahead, %d positions at the commit), path %q, head %v; the move asked %s for %d forms and %s for %d (the target keeps "+
 		"every block's code: %v); %d page faults on the first token after, %d evictions while reading ahead",
 		from, to, len(mv.Moved), moved, mv.Staged, mv.Prepare, mv.Beside, mv.Pause, got.wall, mv.Waited,
-		mv.KVBytes, mv.KVAhead, mv.Path, mv.Head, src, got.formed[0], dst, got.formed[1], got.keeps, got.faults, got.evict)
+		mv.KVBytes, mv.KVAhead, got.tail, mv.Path, mv.Head, src, got.formed[0], dst, got.formed[1], got.keeps, got.faults, got.evict)
 	switch {
 	case arm.cancel && got.held[1] != got.held[0]:
 		t.Fatalf("the cancelled move left the CPU's frames holding %d B, %d B before it", got.held[1], got.held[0])
@@ -279,8 +291,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		t.Fatalf("the commit took %d of %d blocks as they were prepared", mv.Staged, moved)
 	case onCPU(to) && got.evict != 0:
 		t.Fatalf("reading ahead evicted %d pages", got.evict)
-	case onCPU(to) && mv.KVAhead == 0:
-		t.Fatalf("the commit read every position of the history back: none was copied ahead")
+	case (onCPU(from) || onCPU(to)) && mv.KVAhead == 0:
+		t.Fatalf("the commit moved every position of the history: none was copied ahead")
+	case (onCPU(from) || onCPU(to)) && got.tail != got.want:
+		t.Fatalf("the commit migrated %d positions of history, the tokens since the move was prepared wrote %d", got.tail, got.want)
 	case onCPU(to) && got.faults > int64(moved-mv.Staged):
 		t.Fatalf("the first token on the CPU faulted in %d pages, %d of %d blocks read ahead", got.faults, mv.Staged, moved)
 	case got.formed[0] != 0:
