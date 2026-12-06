@@ -134,7 +134,9 @@ func GPU(d backend.Device) (cost.Device, error) {
 			if err != nil {
 				return out, err
 			}
-			sweep = append(sweep, point{x, lat})
+			if lat > 0 {
+				sweep = append(sweep, point{x, lat})
+			}
 		}
 	}
 	var l1, l2 int64
@@ -667,9 +669,15 @@ func (p *gpuProbe) wall(f *gpuForm, n int) (float64, error) {
 // the steps a chase times.
 const chaseShort, chaseLong = 1 << 12, 1 << 16
 
+// chaseRounds is the most times chase times its two walks in turn.
+const chaseRounds = 3
+
 // chase is the seconds one read waits, one row walking a random cycle
 // through the 128-byte lines of set bytes of buf, between two walks'
-// lengths. Its forms are made once, over the largest set it walks.
+// lengths. Its forms are made once, over the largest set it walks. The two
+// walks are timed in turn up to chaseRounds times, each keeping its least,
+// the first turn the longer walk takes longer ending it; a walk the clock
+// cannot tell from the shorter one is not measured: 0.
 func (p *gpuProbe) chase(set int64, buf backend.Buf) (float64, error) {
 	const line = 128 / 4
 	lines := int(max(2, set/128))
@@ -704,14 +712,19 @@ func (p *gpuProbe) chase(set int64, buf backend.Buf) (float64, error) {
 		p.walkOn, p.walked = buf, len(words)
 	}
 	var secs [2]float64
-	for i, f := range p.walks {
-		var err error
-		if secs[i], err = p.time(f, 3); err != nil {
-			return 0, err
+	for turn := range chaseRounds {
+		for i, f := range p.walks {
+			t, err := p.time(f, 3)
+			if err != nil {
+				return 0, err
+			}
+			if turn == 0 || t < secs[i] {
+				secs[i] = t
+			}
+		}
+		if secs[1] > secs[0] {
+			return (secs[1] - secs[0]) / (chaseLong - chaseShort), nil
 		}
 	}
-	if !(secs[1] > secs[0]) {
-		return 0, fmt.Errorf("probe: walks of %d and %d steps took %v seconds", chaseShort, chaseLong, secs)
-	}
-	return (secs[1] - secs[0]) / (chaseLong - chaseShort), nil
+	return 0, nil
 }

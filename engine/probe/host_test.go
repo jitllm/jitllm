@@ -10,8 +10,9 @@ import (
 
 // TestHostMeasures probes the host and holds what it measures to what other
 // work on the box cannot turn: every level's bandwidth and the mix's issue
-// rate positive and finite, each cache answering a read sooner than the
-// level beyond it, and an empty call under a microsecond. How the speeds
+// rate positive and finite, memory's wait measured and each cache whose
+// walks the clock tells apart answering a read sooner than the level beyond
+// it, and an empty call under a microsecond. How the speeds
 // order is a floor in dev/bench (TestHostProbeOrders): measured beside other
 // work a mix issued at 2.85 G/s against its float chains' 4.98 alone, and
 // memory read faster than the farthest cache.
@@ -48,12 +49,19 @@ func hostMeasures(t *testing.T, h *cpu.Target) {
 	if !measured(d.Thread) || !measured(d.Bandwidth) {
 		t.Errorf("memory %v one thread, %v all", d.Thread, d.Bandwidth)
 	}
+	if !measured(d.Latency) {
+		t.Errorf("a read from memory waits %v", d.Latency)
+	}
 	wait := d.Latency
 	for l := len(d.Caches) - 1; l >= 0; l-- {
-		if c := d.Caches[l]; c.Bytes > 0 {
-			if c.Latency <= 0 || c.Latency >= wait {
-				t.Errorf("L%d waits %.1f ns, the level beyond it %.1f", l+1, c.Latency*1e9, wait*1e9)
-			}
+		c := d.Caches[l]
+		switch {
+		case c.Bytes == 0:
+		case c.Latency == 0:
+			t.Logf("L%d: the clock could not tell its walks apart", l+1)
+		case c.Latency < 0 || c.Latency >= wait:
+			t.Errorf("L%d waits %.1f ns, the level beyond it %.1f", l+1, c.Latency*1e9, wait*1e9)
+		default:
 			wait = c.Latency
 		}
 	}

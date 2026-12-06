@@ -51,7 +51,8 @@ func (r Rate) at(threads float64) float64 {
 }
 
 // Cache is one level of a device's caches: its capacity, the bytes a
-// second it serves, the seconds a read it serves waits, the seconds a
+// second it serves, the seconds a read it serves waits (0 where nothing
+// measured it), the seconds a
 // short stream of reads from it waits beyond its bytes at its rate while
 // the prefetchers start, and the fraction of a buffer it keeps after reads
 // of twice its size since the buffer's last use: 0 for a cache that keeps
