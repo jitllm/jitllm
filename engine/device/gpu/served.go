@@ -1269,7 +1269,7 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 			nl.served = map[servedKey]*servedPart{}
 		}
 		nl.served[sk] = &servedPart{sl: sv.formed.clone(), formed: sv.formed, f: sv.f, inst: in, args: sv.f.launchArgs(),
-			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m}
+			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan}
 	}
 	return nil
 }
@@ -1404,6 +1404,10 @@ type servedPart struct {
 	// reads, as its recording's key holds them: a form running another way
 	// past some (composer.Code.Keys) launches the way they take.
 	keys int
+	// plan says the part was formed from its block's plan, the block not
+	// placed here (composeCode), and its bindings not yet the block's own
+	// (boundAsFormed).
+	plan bool
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -1625,7 +1629,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
-	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m}
+	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
 	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
 		if b := sk.graph.Block; b >= len(g.blockForms) {
@@ -2947,7 +2951,17 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	for _, bb := range g.bbs {
 		g.prewarmPromptBlock(bb, li)
 	}
-	g.fitReserved()
+	// A block formed from its plan narrows nothing: its prompt part that
+	// does not fit is its reason to hold no code here.
+	if g.codeOnly {
+		for _, bb := range g.bbs {
+			if bb.instNoRoom {
+				return fmt.Sprintf("block %d: its composed prompt part at %d rows does not fit beside the blocks placed", li, bb.rows)
+			}
+		}
+	} else {
+		g.fitReserved()
+	}
 	// Every other lane's instance too: a session's first step after a move
 	// forms nothing.
 	g.eachLane(func(o *lane) {
@@ -3471,7 +3485,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 	if g.kvp != nil {
 		nh = g.kvp.blockHists(l.kvSrc)
 	}
-	sv, err := g.servedFor(sk, func() (composedPart, error) {
+	build := func() (composedPart, error) {
 		// The request names no block: blocks of one structure and formats
 		// share a form, each launched on its own bindings, one after
 		// another on the device's queue.
@@ -3562,7 +3576,11 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 			}
 		}
 		return sl, nil
-	})
+	}
+	sv, err := g.servedFor(sk, build)
+	if err == nil && sv.plan && !g.codeOnly {
+		sv, err = g.boundAsFormed(sk, sv, build)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -1096,9 +1096,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
 		}
-		if s.placeErr == nil {
-			s.composeOnCards(s.lo, hi)
-		}
 		s.placing = false
 		pl.EndPlacement()
 		// Blocks no card could hold went on streamed by default; whether that
@@ -1111,9 +1108,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		s.offerRange(s.lo, hi)
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
-		}
-		if s.placeErr == nil {
-			s.composeOnCards(s.lo, hi)
 		}
 		s.placing = false
 	}
@@ -1155,6 +1149,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	if err := s.finishPlacement(); err != nil {
 		return err
 	}
+	// After the blocks and the head have taken their room: the code of the
+	// blocks a card does not hold takes what they leave.
+	s.composeOnCards(s.lo, hi)
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.

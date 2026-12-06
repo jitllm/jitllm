@@ -190,6 +190,10 @@ type Config struct {
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
 	// gate that a placed model's prompts compile nothing.
 	NoPromptPrewarm bool
+	// PlacedCode has a card compose a block only where the block is placed,
+	// never from its plan when the instance is made (ComposeCode): what a
+	// card's code costs is measured against it.
+	PlacedCode bool
 	// Sessions is how many concurrent sessions each placed linear block
 	// reserves a recurrent pair for; 0 and 1 are one. See devTier.reserved.
 	// Without it the first instance fills the card and a second finds no room for
@@ -511,6 +515,12 @@ type Stats struct {
 	// width and the device's workgroups were narrowed under it
 	// (narrowGroups).
 	NarrowedGroups int
+	// CodeReformed counts the parts formed from a block's plan (composeCode)
+	// that its placement formed again, its bindings asking for another form.
+	CodeReformed int
+	// CodeBytes is the part of BudgetUsed composing blocks the device does
+	// not hold, from their plans, charged when the instance was made.
+	CodeBytes uint64
 	// UnformedAtStep counts the parts a step asked for that no placement or
 	// PrepHead formed, each declined unformed (servedFor): a step composes
 	// nothing.
@@ -918,6 +928,8 @@ func (s *Stats) add(o Stats) {
 		s.PartsReplayed[i] += o.PartsReplayed[i]
 	}
 	s.UnformedAtStep += o.UnformedAtStep
+	s.CodeReformed += o.CodeReformed
+	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends
 	s.WholeAttends += o.WholeAttends
 	for i := range s.UnformedAtStepParts {
@@ -1779,9 +1791,14 @@ type devShared struct {
 	servedForms map[composer.Key]*partForm
 	prewarming  bool
 	// codeOnly says the block forming holds no weights here (composeCode),
-	// and codeWhy why a block's code did not form from its plan.
-	codeOnly bool
-	codeWhy  map[int]string
+	// and codeWhy why a block's code did not form from its plan. codeHeld
+	// says the device keeps the model's code of a block it does not hold,
+	// which a device left with no block keeps too (dropIfEmpty), and
+	// codeBytes what composing it charged (Stats.CodeBytes).
+	codeOnly  bool
+	codeWhy   map[int]string
+	codeHeld  bool
+	codeBytes uint64
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead
@@ -2356,6 +2373,7 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack = d.used, d.slack()
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	s.CodeBytes = d.codeBytes
 	s.PassesUnheld = d.passesUnheld()
 	if bs := d.bs; d.headPlaced(bs) {
 		s.HeadBytes = bs.head.bytes() + bs.hVecBytes + uint64(bs.mvHead.rows*4)

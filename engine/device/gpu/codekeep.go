@@ -2,7 +2,11 @@ package gpu
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
@@ -10,27 +14,29 @@ import (
 )
 
 // A card keeps the code of every block of an instance's range: the blocks it
-// holds compose at their placement, the others from their plan when the
-// instance is made (ComposeCode), and a block leaving keeps its composed
-// parts (releaseBlock). A block arriving binds its weights to the parts
-// already here and asks the composer for nothing.
+// holds compose at their placement, the others from their plan alone when
+// the instance is made (ComposeCode), and a block leaving keeps its composed
+// parts (releaseBlock), as does a card left with no block (dropIfEmpty),
+// until the model is released. A block arriving binds its weights to the
+// parts already here and asks the composer for nothing, unless its bindings
+// ask for another form than its plan did (boundAsFormed).
 
 // ComposeCode is nn.CodeComposer: every card composes block li from plan p
 // where it holds neither the block nor its code.
 func (s *gpuSession) ComposeCode(li int, p *nn.LayerPlan) {
-	defer s.leave(s.offer())
-	s.g.composeCode(s.sid, li, p)
+	defer s.leave(s.enter())
+	s.g.composeCode(li, p)
 }
 
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
 func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
 
-func (g *GPU) composeCode(sid uint64, li int, p *nn.LayerPlan) {
+func (g *GPU) composeCode(li int, p *nn.LayerPlan) {
 	if p == nil || g.foreign(p.Model) {
 		return
 	}
 	for _, d := range g.devices() {
-		d.composeCode(sid, li, p)
+		d.composeCode(li, p)
 	}
 }
 
@@ -50,91 +56,6 @@ func (g *GPU) devices() []*devTier {
 	return append([]*devTier(nil), g.devs...)
 }
 
-// keeps says the device holds block li's code from plan p: the block placed
-// here with p's graph, or its composed parts.
-func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
-	if p == nil || p.Graph == nil {
-		return false
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if l := g.layers[li]; l != nil && l.ok && l.graph == p.Graph {
-		return true
-	}
-	return g.keptCode(p.Graph)
-}
-
-// keptCode says lane0 holds a composed block part of graph gr, and no part
-// of it that failed to form. Callers hold g.mu.
-func (g *devTier) keptCode(gr *graph.Graph) bool {
-	if g.lane0 == nil {
-		return false
-	}
-	block := false
-	for sk, sv := range g.lane0.served {
-		if sk.graph != gr {
-			continue
-		}
-		if sv == nil {
-			return false
-		}
-		block = block || sk.kind == nn.PartBlock
-	}
-	return block
-}
-
-// composeCode forms block li's parts from plan p on this device without its
-// weights: on the bindings of a block placed here that binds what p's graph
-// binds, at the same history geometry, in the formats p states: a part's
-// form is its graph's, formats' and geometry's, never its buffers'. Its weights bind when the block is placed here. A block with no
-// such block placed here forms at its placement, as before, and CodeWhy
-// says why.
-func (g *devTier) composeCode(sid uint64, li int, p *nn.LayerPlan) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.closed || g.layers[li] != nil || g.keptCode(p.Graph) {
-		return
-	}
-	if g.codeWhy == nil {
-		g.codeWhy = map[int]string{}
-	}
-	d, why := g.bindingsFor(sid, p)
-	if d == nil {
-		g.codeWhy[li] = why
-		return
-	}
-	sh := *d
-	sh.graph = p.Graph
-	sh.mats = make([]roleRes, len(d.mats))
-	for i, m := range d.mats {
-		sh.mats[i] = m
-		if q, ok := planQuant(p, m.role); ok && m.r != nil && m.r.t != q {
-			r := *m.r
-			r.t = q
-			sh.mats[i].r = &r
-		}
-	}
-	g.layers[li] = &sh
-	g.codeOnly = true
-	formed := g.formingAs(sid, li)
-	was := g.LastErr
-	why = g.prewarmComposedBlock(li, false)
-	formed()
-	g.codeOnly = false
-	delete(g.layers, li)
-	switch {
-	case why == "" && g.keptCode(p.Graph):
-		delete(g.codeWhy, li)
-		return
-	case why == "" && g.LastErr != was:
-		why = g.LastErr
-	case why == "":
-		why = "no block part formed"
-	}
-	g.codeWhy[li] = fmt.Sprintf("on block %d's bindings: %s", d.kvSrc, why)
-	g.dropServed(p.Graph)
-}
-
 // CodeWhy is why a card holds no code of block li composed from its plan
 // (composeCode), "" where every card that tried holds it.
 func (g *GPU) CodeWhy(li int) string {
@@ -149,85 +70,344 @@ func (g *GPU) CodeWhy(li int) string {
 	return ""
 }
 
-// bindingsFor is a block placed here whose parts bind what plan p's graph
-// binds: the same kind of block and history geometry, its history its own; or nil and why none is. Callers hold g.mu.
-func (g *devTier) bindingsFor(sid uint64, p *nn.LayerPlan) (*layer, string) {
+// keeps says the device holds block li's code from plan p: the block placed
+// here with p's graph, or its part as p's block would be served here.
+func (g *devTier) keeps(li int, p *nn.LayerPlan) bool {
+	if p == nil || p.Graph == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if l := g.layers[li]; l != nil && l.ok && l.graph == p.Graph {
+		return true
+	}
+	return g.keptCode(li, p)
+}
+
+// keptCode says lane0 holds the part block li of plan p is served under
+// here at a step: at the key its geometry's scratch, its history's type
+// and geometry give it, formed. Callers hold g.mu.
+func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
+	l, _ := g.codeLayer(li, p, nil)
+	if l == nil || g.lane0 == nil || g.kvp == nil {
+		return false
+	}
+	if k := geoOf(p); k != g.geoCur {
+		if _, ok := g.geoSets[k]; !ok {
+			return false
+		}
+		defer g.useGeom(g.geoCur)
+		g.useGeom(k)
+	}
+	bs := g.bs
+	if bs == nil {
+		return false
+	}
+	geom := g.kvGeomOf(p)
+	if pl := g.kvp.layers[typedKey(l.kvSrc, poolCode(geom.pool))]; pl != nil {
+		geom = pl.geom
+	}
+	sk := g.blockKey(l, &kvLayerPool{geom: geom}, bs.p.MaxSeq, g.kvp.p, 1, 0, false, bs)
+	return g.lane0.served[sk] != nil
+}
+
+// composeCode forms block li's parts from plan p on this device, holding no
+// weights of it: on a block laid out from p alone (codeLayer) and, where the
+// device holds none, its pools at p's geometry (codePools), since a part's
+// form is its graph's, formats' and geometry's and never its buffers'. Its
+// weights bind when the block is placed here. A form that fails or does not
+// fit is the reason CodeWhy gives, and leaves the device's errors and its
+// reserved width as they were.
+func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.PlacedCode || g.layers[li] != nil || p.Graph == nil {
+		return
+	}
+	if g.codeWhy == nil {
+		g.codeWhy = map[int]string{}
+	}
+	if g.keptCode(li, p) {
+		delete(g.codeWhy, li)
+		return
+	}
+	fs := g.failSess()
+	formErr, last, own, cause, sessCause := g.FormErr, g.LastErr, fs.ownErr(), g.cause.Load(), g.devSess.sessCause.Load()
+	used := g.used
+	why := g.composePlan(li, p)
+	if why == "" && !g.keptCode(li, p) {
+		why = "no block part formed"
+	}
+	g.FormErr, g.LastErr = formErr, last
+	fs.setOwn(own)
+	g.cause.Store(cause)
+	g.devSess.sessCause.Store(sessCause)
+	if why != "" {
+		g.codeWhy[li] = why
+		g.dropServed(p.Graph)
+		return
+	}
+	delete(g.codeWhy, li)
+	g.codeHeld = true
+	if g.used > used {
+		g.codeBytes += g.used - used
+	}
+}
+
+// composePlan is composeCode's forming, "" where it formed. Callers hold
+// g.mu.
+func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
+	ph, err := g.everyRow()
+	if err != nil {
+		return err.Error()
+	}
+	l, why := g.codeLayer(li, p, ph)
+	if l == nil {
+		return why
+	}
+	// The block's own geometry's scratch set, as its placement takes it.
+	sp := scratchPlanOf(p)
+	if k := geoOf(p); k != (geoKey{}) {
+		g.geoUsed = true
+		g.useGeom(k)
+		defer g.useGeom(geoKey{})
+	}
+	if r := g.planConflict(sp); r != "" {
+		return r
+	}
+	if g.bs == nil {
+		g.initKVCap(p)
+		g.shapeChanged()
+		if g.bs = g.initScratch(sp, 1); g.bs == nil {
+			return "its scratch does not build here: " + g.LastErr
+		}
+		g.reserveScratch(sp, 0)
+	} else if want := g.bs.p; planUnion(&want, sp) {
+		g.dropGraph()
+		if !g.rebuildScratch(&want) {
+			return "its scratch does not build here: " + g.LastErr
+		}
+	}
+	kp := g.kvPages()
+	geom := g.kvGeomOf(p)
+	was := g.formAs
+	g.formAs = 1 + poolCode(geom.pool)
+	defer func() { g.formAs = was }()
+	defer g.codePools(kp, l, p, geom, ph)()
+	if l.kvSrc == li && (!l.linear || l.withAttn) {
+		if l.win > 0 {
+			kp.chunked = l.chunked
+		}
+		if c, ok := geom.convOf(kp.p); ok {
+			if err := g.formConv(c); err != nil {
+				return err.Error()
+			}
+		}
+		for _, k := range p.Graph.KeptHistories() {
+			if err := g.formGeomConv(keptGeom(k, geom.pool), kp.p); err != nil {
+				return err.Error()
+			}
+		}
+	}
+	g.layers[li] = l
+	defer delete(g.layers, li)
+	g.codeOnly = true
+	defer func() { g.codeOnly = false }()
+	if err := g.blockServes(l, li, &g.bs.p, g.bs, false); err != nil {
+		return fmt.Sprintf("the composer does not serve it here (%v)", err)
+	}
+	for _, w := range []int{g.promptW, g.stepW} {
+		if w > 0 && g.bbs[w] == nil {
+			g.prepBatch(w)
+		}
+	}
+	room := map[*blockScratch]bool{}
+	for _, bb := range g.bbs {
+		room[bb] = bb.instNoRoom
+		bb.instNoRoom = false
+	}
+	defer func() {
+		for bb, was := range room {
+			bb.instNoRoom = was
+		}
+	}()
+	return g.prewarmComposedBlock(li, false)
+}
+
+// codeLayer is block li as plan p states it, holding none of its weights:
+// each matrix its graph binds in the format p states, each vector and pool
+// on buffer ph, which nothing launches. nil and why where p states no block
+// formed so here: a tower's, whose set is built for its pictures' rows when
+// it is placed. Callers hold g.mu.
+func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, string) {
 	s := p.Spec
 	switch {
 	case s == nil || p.Graph == nil:
 		return nil, "no stated block"
-	case p.NonCausal || p.Graph.ReadsHistoryOf() >= 0 || len(p.Graph.ReadsMore()) != 0 ||
-		len(s.Tables) != 0 || len(s.Hists) != 0 || len(s.Bound) != 0:
-		return nil, "a block reading other histories or row tables"
+	case p.NonCausal:
+		return nil, "a tower's block: its set is built for its pictures' rows when it is placed"
 	}
-	why := "no block placed here"
-	best := -1
-	for di, l := range g.layers {
-		if best >= 0 && di > best || l == nil {
-			continue
+	l := &layer{windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut, ok: true, kvSrc: li}
+	l.win, l.chunked = p.Graph.AttendWindow()
+	l.linear = p.Recurrent.Keeps()
+	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState
+	l.withAttn = l.linear && graphAttends(p.Graph)
+	l.noRuns = p.Graph.AttendNoRuns()
+	l.rowWins = p.Graph.ReadsRowWindows()
+	l.noFFN = p.NoFFN
+	l.mla = p.MLA()
+	l.wide = p.NStreams > 1 || expertsOwnWidth(p.Graph, p.NEmbd)
+	l.kvMore = p.Graph.ReadsMore()
+	if h := p.Graph.ReadsHistoryOf(); h >= 0 {
+		l.kvSrc = h
+		l.rgeom, l.rtail = g.kvGeomOf(p), historyTail(p.Graph)
+	}
+	l.rkept, l.rbound = s.Hists, s.Bound
+	if len(s.Tables) > 0 {
+		gs, err := rowTableGathers(p.Graph, nn.RowTableRoles(s.Tables))
+		if err != nil {
+			return nil, err.Error()
 		}
-		if w := g.unlike(sid, di, l, p); w != "" {
-			if why == "no block placed here" {
-				why = ""
+		for _, tg := range gs {
+			i := slices.IndexFunc(s.Tables, func(t nn.RowTable) bool { return t.Entry.Role == tg.role })
+			if i < 0 {
+				continue
 			}
-			why += fmt.Sprintf("; block %d: %s", di, w)
-			continue
-		}
-		best = di
-	}
-	if best < 0 {
-		return nil, why
-	}
-	return g.layers[best], ""
-}
-
-// unlike is the first way block l, at di, binds otherwise than plan p's
-// graph would for session sid, "" where it binds alike. Callers hold g.mu.
-func (g *devTier) unlike(sid uint64, di int, l *layer, p *nn.LayerPlan) string {
-	linear := p.Recurrent.Keeps()
-	withAttn := linear && graphAttends(p.Graph)
-	win, chunked := p.Graph.AttendWindow()
-	switch {
-	case !l.ok || l.nonCausal || l.kvSrc != di || len(l.kvMore) != 0 || len(l.rowTabs) != 0 || len(l.rkept) != 0 || len(l.rbound) != 0:
-		return "reads other histories or row tables"
-	case l.stream != nil:
-		return "streams its experts"
-	case l.linear != linear || l.withAttn != withAttn || l.recS != p.Recurrent.StateLen || l.recC != p.Recurrent.ConvState:
-		return "another mixer"
-	case l.windowed != p.Windowed || l.win != win || l.chunked != chunked || l.noRuns != p.Graph.AttendNoRuns() || l.rowWins != p.Graph.ReadsRowWindows():
-		return "another window"
-	case l.geo != geoOf(p) || l.vFromK != p.VFromK || l.cut != p.Cut || l.noFFN != p.NoFFN || l.mla != p.MLA():
-		return "another geometry"
-	}
-	if !linear || withAttn {
-		pl := g.kvp.layerOf(g.sessKey(sid, di))
-		switch {
-		case pl == nil:
-			return "no history pool"
-		case pl.geom != g.kvGeomOf(p):
-			return fmt.Sprintf("history geometry %+v, the plan's %+v", pl.geom, g.kvGeomOf(p))
-		case g.kvp.blockHists(di) != 1:
-			return "keeps several histories"
+			typ, ok := s.Formats[tg.role]
+			if !ok {
+				return nil, fmt.Sprintf("the row table %v stated in no format", tg.role)
+			}
+			nt := &rowTable{role: tg.role, typ: typ, rowBytes: s.Tables[i].RowBytes, col: make([]int, len(tg.cols))}
+			for c, f := range tg.cols {
+				j := slices.IndexFunc(nt.ranges, func(r rowRange) bool { return r.from == f })
+				if j < 0 {
+					nt.ranges = append(nt.ranges, rowRange{from: f})
+					j = len(nt.ranges) - 1
+				}
+				nt.col[c] = j
+			}
+			l.rowTabs = append(l.rowTabs, nt)
 		}
 	}
 	for _, o := range p.Graph.Ops {
 		for _, w := range o.Weight {
-			if w.Rows > 0 && (l.roleVector(w.Role) == nil || l.roleWeight(w.Role) != nil) {
-				r := l.roleWeight(w.Role)
-				if r == nil {
-					return fmt.Sprintf("holds no %v", w.Role)
-				}
-				if _, ok := planQuant(p, w.Role); !ok {
-					return fmt.Sprintf("no format of %v the device holds", w.Role)
-				}
+			if rowTableOf(l.rowTabs, w.Role) != nil || l.roleWeight(w.Role) != nil || l.roleVector(w.Role) != nil {
 				continue
 			}
-			if l.roleVector(w.Role) == nil {
-				return fmt.Sprintf("holds no vector %v", w.Role)
+			if q, ok := planQuant(p, w.Role); ok && w.Rows > 0 {
+				n := w.Rows
+				if jlm.ExpertBank(w.Role) {
+					n *= max(p.NExpert, 1)
+				}
+				l.mats = append(l.mats, roleRes{role: w.Role, r: &resident{t: q, nrows: n, k: w.K, ok: true}})
+				continue
 			}
+			l.vecs = append(l.vecs, roleBuf{role: w.Role, buf: ph})
 		}
 	}
-	return ""
+	if l.linear {
+		l.pool = &recPool{s: [2]backend.Buf{ph, ph}, c: [2]backend.Buf{ph, ph}}
+	}
+	return l, ""
+}
+
+// codePools lays on kp the pools block l binds that the device holds none
+// of, at the geometry plan p states and on buffer ph: its history and the
+// histories kept past its rows, and the other blocks' it reads. The func it
+// returns takes them away. Callers hold g.mu.
+func (g *devTier) codePools(kp *kvPool, l *layer, p *nn.LayerPlan, geom kvGeom, ph backend.Buf) func() {
+	var keys []int
+	hists := maps.Clone(kp.hists)
+	add := func(key int, eg kvGeom) {
+		if kp.layers[key] != nil {
+			return
+		}
+		kp.layers[key] = &kvLayerPool{geom: eg, k: ph, v: ph, tab: ph, n: 1, win: l.win, chunked: l.chunked, tail: historyTail(p.Graph)}
+		keys = append(keys, key)
+		if h := keyHist(key); h > 0 {
+			kp.hists[keyBlock(key)] = max(kp.hists[keyBlock(key)], h+1)
+		}
+	}
+	if !l.linear || l.withAttn {
+		key0 := g.viewKey(l.kvSrc)
+		add(key0, geom)
+		for _, k := range p.Spec.Hists {
+			add(histKey(key0, k.Hist), keptGeom(k, geom.pool))
+		}
+		for j, r := range l.kvMore {
+			if j >= len(p.Spec.Bound) {
+				break
+			}
+			b := p.Spec.Bound[j]
+			eg := keptGeom(b, geom.pool)
+			if r.Hist == 0 {
+				eg = kvGeom{kvRow: b.Width, mla: b.ValuesInKeys, pool: geom.pool}
+			}
+			add(histKey(g.viewKey(r.Block), r.Hist), eg)
+		}
+	}
+	return func() {
+		for _, k := range keys {
+			delete(kp.layers, k)
+		}
+		kp.hists = hists
+	}
+}
+
+// boundAsFormed is sv, a part formed from its block's plan (composeCode),
+// now its block is placed here: kept where the block's own bindings, which
+// build makes, ask the composer for the form the plan's did, and otherwise
+// formed again at this placement, the plan's parts of the block dropped.
+// Callers hold g.mu.
+func (g *devTier) boundAsFormed(sk servedKey, sv *servedPart, build func() (composedPart, error)) (*servedPart, error) {
+	sl, err := build()
+	if err == nil && sv.formed.asksAs(&sl) {
+		g.eachLane(func(o *lane) {
+			if v := o.served[sk]; v != nil {
+				v.plan = false
+			}
+		})
+		return sv, nil
+	}
+	if !g.prewarming {
+		g.fail(fmt.Sprintf("the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing", sk.kind))
+		return nil, fmt.Errorf("%s", g.LastErr)
+	}
+	g.CodeReformed++
+	g.dropServed(sk.graph)
+	return g.servedFor(sk, build)
+}
+
+// asksAs says part o asks the composer for the form sl did: its formats,
+// pages, row tables, histories, step and rotaries, and a table bound
+// wherever sl bound one.
+func (sl *composedPart) asksAs(o *composedPart) bool {
+	return sl.kind == o.kind && sl.part == o.part && sl.marks == o.marks && sl.apart == o.apart &&
+		sl.history == o.history && slices.Equal(sl.more, o.more) && slices.Equal(sl.bound, o.bound) &&
+		sl.keys == o.keys && sl.page == o.page && sl.context == o.context && sl.seqs == o.seqs &&
+		maps.Equal(sl.formats, o.formats) && maps.Equal(sl.paged, o.paged) &&
+		slices.Equal(sl.tableRoles(), o.tableRoles()) && boundAlike(sl.tables, o.tables) &&
+		slices.EqualFunc(sl.rotaries, o.rotaries, sameRotary)
+}
+
+// boundAlike says a and b bind a table at the same keys.
+func boundAlike(a, b map[composer.TableKey]backend.Buf) bool {
+	for k, v := range a {
+		if (v != nil) != (b[k] != nil) {
+			return false
+		}
+	}
+	for k, v := range b {
+		if (v != nil) != (a[k] != nil) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameRotary(a, b graph.Rotary) bool {
+	return a.NRot == b.NRot && a.Base == b.Base && a.Freqs == b.Freqs && a.Grid == b.Grid && a.Merge == b.Merge &&
+		a.Window == b.Window && a.Lead == b.Lead && a.Origin == b.Origin && slices.Equal(a.Axes, b.Axes)
 }
 
 // planQuant is the format the device holds role r of plan p's block in, as

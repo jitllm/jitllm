@@ -4801,6 +4801,7 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	if l.graph != nil && !keep && !g.graphBeside(l) {
 		g.dropServed(l.graph)
 	}
+	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
 	// gives up the KV cache and the block itself.
 	freed := g.dropTensors(l)
@@ -4852,13 +4853,14 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.placeGen.Add(1)
 }
 
-// dropIfEmpty empties a device left with no block and no head: it holds
+// dropIfEmpty empties a device left with no block, no head and none of the
+// model's code (codeHeld, which the model's release gives back): it holds
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement forms, builds and
 // reserves them again. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
-	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
+	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil || g.codeHeld {
 		return
 	}
 	g.dropGraph()
