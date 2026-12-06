@@ -288,7 +288,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						}
 						defer gs.Close()
 						decodeAllocs(t, m, gs, instOpts2...)
-						checkOneSpace(t, gs.Stats(), k)
+						checkOneSpace(t, gs.Stats(), k, false)
 					})
 				}
 				// The head streamed (head=DEV~) on a card with room: a page no

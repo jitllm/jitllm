@@ -86,7 +86,7 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string, mixed bool) {
 	}()
 	plain, _ := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(-1), io...)
 	got, st := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(2*k-1), io...)
-	checkOneSpace(t, st, k)
+	checkOneSpace(t, st, k, true)
 	if mixed && st.SpaceFormats < 2 {
 		t.Fatalf("one space holding %d bank format(s): the mixed model's blocks were not all in it", st.SpaceFormats)
 	}
@@ -112,16 +112,17 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string, mixed bool) {
 }
 
 // checkOneSpace fails a card that did not run its streamed blocks out of one
-// space of 2k-1 sheets, misses taking other blocks' pages. It reads the
-// counters, which outlive the instance.
-func checkOneSpace(t *testing.T, st gpu.Stats, k int) {
+// space of 2k-1 sheets, misses taking other blocks' pages. live says the
+// instance is still open: the blocks in the space are read off the card
+// then, and only the counters, which outlive it, after.
+func checkOneSpace(t *testing.T, st gpu.Stats, k int, live bool) {
 	t.Helper()
 	t.Logf("%d streamed blocks, %d of them in %d space(s) of %d sheets, %d bytes, %d format(s), for a selection of %d: %d hits, %d misses, %d of them taking another block's page",
 		st.Streaming, st.SpaceBlocks, st.SpacesMade, st.StreamCacheSize, st.CacheBytes, st.SpaceFormats, k, st.StreamCacheHits, st.StreamCacheMisses, st.CrossBlockEvictions)
 	switch {
-	case st.Streaming < 2:
-		t.Fatalf("%d streamed blocks: one space needs two blocks to share it", st.Streaming)
-	case st.SpacesMade != 1 || st.SpaceBlocks != st.Streaming:
+	case st.StreamBlocks < 2 || live && st.Streaming < 2:
+		t.Fatalf("%d streamed blocks (%d now): one space needs two blocks to share it", st.StreamBlocks, st.Streaming)
+	case st.SpacesMade != 1 || live && st.SpaceBlocks != st.Streaming:
 		t.Fatalf("%d space(s) made, %d of %d streamed blocks in one: not one space every block shares", st.SpacesMade, st.SpaceBlocks, st.Streaming)
 	case st.StreamCacheSize != 2*k-1 || st.CachesDropped != 0:
 		t.Fatalf("a %d-sheet space, given back %d time(s): the run did not keep one space of %d sheets",
