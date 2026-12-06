@@ -275,6 +275,22 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					t.Run("step-chunk", func(t *testing.T) { stepAllocs(t, m, g, stepChunk, instOpts2...) })
 					t.Run("step-solo", func(t *testing.T) { stepAllocs(t, m, g, stepSolo, instOpts2...) })
 				})
+				// The mixture's experts streamed into one page space of the
+				// card (TestCardPagesShareOneSpace), smaller than two blocks'
+				// selections, so a warm token's misses take other blocks'
+				// pages: the lookups and the fills allocate nothing either.
+				if slices.Contains(oneSpaceModels(), name) {
+					t.Run(spec+"/one-expert-space", func(t *testing.T) {
+						k := m.Cfg.NExpertUsed
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...), streamedSpace(2*k-1)...)...)
+						if err != nil || gs == nil {
+							noDevice(t, spec, err)
+						}
+						defer gs.Close()
+						decodeAllocs(t, m, gs, instOpts2...)
+						checkOneSpace(t, gs.Stats(), k, false)
+					})
+				}
 				// The head streamed (head=DEV~) on a card with room: a page no
 				// page-in wants, so a warm token pages nothing and allocates
 				// nothing. A card of its own: a head another arm placed there
