@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 
@@ -292,20 +293,36 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					})
 					// The same fill in four groups: every group past the
 					// first is read on one of the card's readers, so a warm
-					// token starts no goroutine of its own.
+					// token starts no goroutine of its own, and the readers
+					// end with the card.
 					t.Run(spec+"/one-expert-space-groups", func(t *testing.T) {
 						k := m.Cfg.NExpertUsed
+						g0 := runtime.NumGoroutine()
 						o := append(append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...), streamedSpace(2*k-1)...)
 						gs, err := openGPU(t, append(o, gpu.WithConfig(func(c *gpu.Config) { c.StreamGroups = 4 }))...)
 						if err != nil || gs == nil {
 							noDevice(t, spec, err)
 						}
-						defer gs.Close()
+						closed := false
+						defer func() {
+							if !closed {
+								gs.Close()
+							}
+						}()
 						decodeAllocs(t, m, gs, instOpts2...)
 						st := gs.Stats()
 						checkOneSpace(t, st, k, false)
 						if st.StreamOverlaps == 0 {
 							t.Fatal("no group was read on a reader: the fill never ran in groups")
+						}
+						gs.Close()
+						closed = true
+						deadline := time.Now().Add(5 * time.Second)
+						for runtime.NumGoroutine() > g0+2 && time.Now().Before(deadline) {
+							time.Sleep(10 * time.Millisecond)
+						}
+						if n := runtime.NumGoroutine(); n > g0+2 {
+							t.Fatalf("goroutines %d -> %d after the card closed: its readers did not end", g0, n)
 						}
 					})
 				}
