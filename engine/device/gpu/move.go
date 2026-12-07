@@ -66,12 +66,13 @@ func (g *GPU) settle() { g.retiring.Wait() }
 // its kernels built, this session's history structures made -- without
 // routing the block there, so a move's commit (moveBlock) has only the
 // history left to copy. It runs while the session keeps stepping on the
-// block's current device, which is why it takes no call lock: it is refused
-// unless the target routes no block at all, and the session's steps there --
-// a projection the target runs for it -- leave the staged block out until the
-// commit routes it (devShared.stagedFor), so no step reads anything it
-// changes. False means it was not staged; the commit then prepares the block
-// itself.
+// block's current device, and the steps there leave the staged block out
+// until the commit routes it (devShared.stagedFor): a target running no
+// block, at most a projection in its own scratch, takes no call lock, and one
+// running blocks is held between its steps for the block's preparation
+// (holdBetweenSteps), since that changes the scratch, graphs and pools those
+// steps read. False means it was not staged; the commit then prepares the
+// block itself.
 func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, positions int) bool {
 	g.settle()
 	d, err := g.device(to)
@@ -80,15 +81,16 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 	}
 	g.mu.Lock()
 	src := g.at(sid, li)
-	busy := src == d || g.staged[li] == d || g.holdsCopy(d)
+	refused := src == d || g.staged[li] == d
 	g.mu.Unlock()
-	if busy {
+	if refused {
 		return false
 	}
-	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
+	done, release, ok := g.holdBetweenSteps(d, p.Model, fmt.Sprintf("block %d", li))
 	if !ok {
 		return false
 	}
+	defer release()
 	defer done()
 	d.mu.Lock()
 	if d.stagedFor == nil {
@@ -120,8 +122,9 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 
 // stageHead prepares the output projection on the named device as
 // stageBlock prepares a block: uploaded beside the session's steps, on a
-// device that routes nothing, so the commit's PrepHeadOn finds it there
-// (devTier.adoptHead) instead of uploading inside the pause.
+// device that runs no projection, held between its steps where it runs
+// blocks (holdBetweenSteps), so the commit's PrepHeadOn finds it there (devTier.adoptHead)
+// instead of uploading inside the pause.
 func (g *GPU) stageHead(to string, h *nn.Head) bool {
 	g.settle()
 	d, err := g.device(to)
@@ -129,15 +132,16 @@ func (g *GPU) stageHead(to string, h *nn.Head) bool {
 		return false
 	}
 	g.mu.Lock()
-	busy := g.head == d || g.headRouted(d) || g.holdsCopy(d)
+	refused := g.head == d || g.headRouted(d)
 	g.mu.Unlock()
-	if busy {
+	if refused {
 		return false
 	}
-	done, ok := g.admit(h.Model, "output projection")
+	done, release, ok := g.holdBetweenSteps(d, h.Model, "output projection")
 	if !ok {
 		return false
 	}
+	defer release()
 	defer done()
 	if !d.PrepHead(h) {
 		return false
@@ -146,6 +150,35 @@ func (g *GPU) stageHead(to string, h *nn.Head) bool {
 	g.stagedHead = d
 	g.mu.Unlock()
 	return true
+}
+
+// holdBetweenSteps admits model's offer what to the tier (admit) for a
+// staging on d, holding d's call lock exclusively where d runs a block: a
+// step there runs before or after the staging, never through it. The call lock is taken before the admission, the order every placement
+// call takes them in, and a device that came to run something between the
+// look and the admission is looked at again under the lock. release lets the
+// call lock go, done the admission.
+func (g *GPU) holdBetweenSteps(d *devTier, model uint64, what string) (done, release func(), ok bool) {
+	stepped := func() bool {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.holdsCopy(d)
+	}
+	release = func() {}
+	for locked := false; ; locked = true {
+		if locked {
+			d.busy.Lock()
+			release = d.busy.Unlock
+		}
+		if done, ok = g.admit(model, what); !ok {
+			release()
+			return nil, nil, false
+		}
+		if locked || !stepped() {
+			return done, release, true
+		}
+		done()
+	}
 }
 
 // StageHead is stageHead; it carries no session.

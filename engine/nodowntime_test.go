@@ -4,6 +4,7 @@ import (
 	"hash/fnv"
 	"math"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,11 +31,13 @@ import (
 // commit and after it where both ends run the same kernels; and the ids are
 // the control's, across the CPU and a card inside the reduction-order band
 // (RULE 11c). The arms: every block card to CPU, CPU to card and card to
-// card; half the blocks to the CPU already running the other half; under a
+// card, a mixture's among them, its expert pages read or staged with its
+// blocks; half the blocks to the CPU already running the other half; half
+// the blocks to a card stepping another instance's blocks all the while, each
+// staged beside its steps and that instance's tokens its run alone's; under a
 // page budget of half the blocks, the CPU reading ahead only what fits and
-// evicting nothing; a move cancelled once ready, which leaves the CPU's
-// frames as they were; and a mixture to the CPU, its expert pages read with
-// its blocks.
+// evicting nothing; and a move cancelled once ready, which leaves the CPU's
+// frames as they were.
 func TestRelocationHasNoDowntime(t *testing.T) {
 	a, b := moveDevices(t)
 	ran := 0
@@ -46,11 +49,13 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 				testmodels.Missing(t, "MODEL MISSING: %s", name)
 			}
 			path = jlmOf(t, path)
-			arms := []moveArm{{name: "card-cpu", from: a, to: nn.CPU}}
+			arms := []moveArm{{name: "card-cpu", from: a, to: nn.CPU},
+				{name: "cpu-card", from: nn.CPU, to: a},
+				{name: "card-card", from: a, to: b}}
 			if i < len(dense) {
 				arms = append(arms,
-					moveArm{name: "cpu-card", from: nn.CPU, to: a},
-					moveArm{name: "card-card", from: a, to: b},
+					moveArm{name: "card-card-busy", from: a, to: b, busy: true},
+					moveArm{name: "cpu-card-busy", from: nn.CPU, to: a, busy: true},
 					moveArm{name: "card-cpu-half", from: a, to: nn.CPU, half: true},
 					moveArm{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
 					moveArm{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true},
@@ -71,11 +76,13 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 
 // moveArm is one move TestRelocationHasNoDowntime makes: blocks from one
 // device to another; with half, the lower half of the blocks already on the
-// target and the upper half moving; with budget, the CPU's frames holding
-// half the blocks' pages; with cancel, the move abandoned once ready.
+// target and the upper half moving; with busy, the upper half moving to a
+// card that steps another instance's lower half while it stages them; with
+// budget, the CPU's frames holding half the blocks' pages; with cancel, the
+// move abandoned once ready.
 type moveArm struct {
-	name, from, to       string
-	half, budget, cancel bool
+	name, from, to             string
+	half, busy, budget, cancel bool
 }
 
 // devName is the name Account and DeviceOf know device d by.
@@ -113,7 +120,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	defer m.Close()
 	n := m.Cfg.NLayer
 	lo := 0
-	if arm.half {
+	if arm.half || arm.busy {
 		lo = n / 2
 	}
 	moved := n - lo
@@ -154,6 +161,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		// tok is the time of the tokens before the move was prepared and of
 		// those that ran while it was in flight.
 		tok [2]time.Duration
+		// other is the busy target's other instance: its logits'
+		// fingerprints, and the tokens it ran while the pages were in flight.
+		other       []uint64
+		otherBeside int
 	}
 	run := func(ids []int32, move bool) result {
 		r := result{at: -1}
@@ -177,6 +188,11 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 			on(to, 0, lo)
 		}
 		on(from, lo, n)
+		var other *busyInstance
+		if move && arm.busy {
+			other = openBusy(t, m, g, to, n, prompt)
+			defer other.close(t)
+		}
 		logits, err := st.Prefill(prompt)
 		if err != nil {
 			t.Fatal(err)
@@ -203,11 +219,17 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				r.keeps = keepsEvery(st, to, n)
 				r.held[0] = st.fr.Held()
 				_, r.evict = st.fr.Faults()
+				if other != nil {
+					other.start()
+				}
 				if pm, err = st.PrepareMove(lo, n, to); err != nil {
 					t.Fatalf("%s -> %s: %v", from, to, err)
 				}
 			}
 			if pm != nil && pm.Ready() {
+				if other != nil {
+					other.flight.Store(false)
+				}
 				_, out := st.fr.Faults()
 				r.evict = out - r.evict
 				if arm.cancel {
@@ -225,7 +247,12 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 					if got := st.PrefillRows() - rows; got != 0 {
 						t.Fatalf("the move computed %d prompt rows again", got)
 					}
-					on(to, 0, n)
+					if arm.busy {
+						on(from, 0, lo)
+						on(to, lo, n)
+					} else {
+						on(to, 0, n)
+					}
 				}
 				pm, r.at, total = nil, i, i+1+after
 			}
@@ -250,12 +277,30 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		if move {
 			r.formed = [2]int64{st.Account(src).Asks - r.asks[0], st.Account(dst).Asks - r.asks[1]}
 		}
+		if other != nil {
+			r.other, r.otherBeside = other.finish(t)
+		}
 		return r
 	}
 
 	got := run(nil, true)
 	ctl := run(got.ids, false)
 	mv := got.mv
+	if arm.busy {
+		if got.otherBeside == 0 {
+			t.Fatalf("the target stepped none of the other instance's tokens while the pages were in flight")
+		}
+		alone := openBusy(t, m, g, to, n, prompt)
+		want := alone.decode(t, len(got.other))
+		alone.close(t)
+		for i, s := range got.other {
+			if want[i] != s {
+				t.Fatalf("the other instance's token %d differs from its run alone: the staging changed what its card computed", i)
+			}
+		}
+		t.Logf("the target stepped %d of the other instance's tokens while the pages were in flight, %d in all, each its run alone's",
+			got.otherBeside, len(got.other))
+	}
 	t.Logf("%s -> %s: %d of %d blocks, %d taken staged after %v of preparing beside %d tokens; pause %v (call %v, "+
 		"waited %v), KV %d B (%d B of it ahead), path %q, head %v; the move asked %s for %d forms and %s for %d (the target keeps "+
 		"every block's code: %v); %d page faults on the first token after, %d evictions while reading ahead",
@@ -359,4 +404,108 @@ func topTwoMargin(l []float32) float32 {
 		}
 	}
 	return a - b
+}
+
+// busyInstance is another instance of the model on a move's target: its
+// lower half and the projection there, the rest on the CPU, decoding on its
+// own goroutine while the move stages its blocks beside it.
+type busyInstance struct {
+	st     *Instance
+	logits []float32
+	stop   atomic.Bool
+	flight atomic.Bool
+	done   chan struct{}
+	sums   []uint64
+	beside int
+	err    error
+	limit  int
+	// started is set once start has run.
+	started bool
+}
+
+func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt []int32) *busyInstance {
+	t.Helper()
+	const limit = 4096
+	blocks := map[int]Place{}
+	for li := range n / 2 {
+		blocks[li] = Place{On: on}
+	}
+	st := testInstance(t, m, len(prompt)+limit+1,
+		WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU}, Head: &Place{On: on}, Strict: true}))
+	if err := st.SetDevice(g); err != nil {
+		st.Close()
+		t.Fatalf("the other instance: %v (%s)", err, g.Err())
+	}
+	for li := range n / 2 {
+		if at, card := st.DeviceOf(li); !card || at != devName(on) {
+			st.Close()
+			t.Fatalf("the other instance's block %d is on %q, wanted on %s", li, at, on)
+		}
+	}
+	lg, err := st.Prefill(prompt)
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	return &busyInstance{st: st, logits: lg, limit: limit, done: make(chan struct{})}
+}
+
+// start decodes on another goroutine until finish, counting the tokens that
+// began and ended while flight was set.
+func (b *busyInstance) start() {
+	b.started = true
+	b.flight.Store(true)
+	go func() {
+		defer close(b.done)
+		lg := b.logits
+		for i := 0; i < b.limit && !b.stop.Load(); i++ {
+			b.sums = append(b.sums, logitSum(lg))
+			in := b.flight.Load()
+			var err error
+			if lg, err = b.st.Forward(Greedy(lg)); err != nil {
+				b.err = err
+				return
+			}
+			if in && b.flight.Load() {
+				b.beside++
+			}
+		}
+	}()
+}
+
+func (b *busyInstance) finish(t *testing.T) ([]uint64, int) {
+	t.Helper()
+	b.stop.Store(true)
+	<-b.done
+	if b.err != nil {
+		t.Fatalf("the other instance: %v", b.err)
+	}
+	return b.sums, b.beside
+}
+
+// decode is the instance alone: n tokens on its own greedy ids.
+func (b *busyInstance) decode(t *testing.T, n int) []uint64 {
+	t.Helper()
+	var sums []uint64
+	lg := b.logits
+	for range n {
+		sums = append(sums, logitSum(lg))
+		var err error
+		if lg, err = b.st.Forward(Greedy(lg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return sums
+}
+
+func (b *busyInstance) close(t *testing.T) {
+	if b.st == nil {
+		return
+	}
+	b.stop.Store(true)
+	if b.started {
+		<-b.done
+	}
+	b.st.Close()
+	b.st = nil
 }

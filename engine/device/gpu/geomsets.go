@@ -1,6 +1,8 @@
 package gpu
 
 import (
+	"slices"
+
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -252,10 +254,17 @@ func (g *devTier) SetCut(cut []float32) {
 // are.
 func (s *gpuSession) SetRequest(req []uint32) { s.req = req }
 
-// inputsTo hands the session's per-layer inputs to the devices enter took.
+// inputsTo hands the session's per-layer inputs to the devices enter took
+// that its calls run on (GPU.callDevs). The others read none of them, and
+// handing them over would wait for whatever holds such a device: a move
+// staging a block there holds it for the block's read and upload.
 func (s *gpuSession) inputsTo(ds []*devTier) []*devTier {
+	var buf [ownersStack]*devTier
+	run := s.g.callDevs(s.sid, buf[:0])
 	for _, d := range ds {
-		s.inputsOn(d)
+		if slices.Contains(run, d) {
+			s.inputsOn(d)
+		}
 	}
 	return ds
 }
