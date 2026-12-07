@@ -2843,6 +2843,18 @@ func (g *GPU) owners(sid uint64, buf []*devTier) []*devTier {
 	return buf
 }
 
+// callDevs is owners and the device running session sid's projection: the
+// devices a call of sid's runs on.
+func (g *GPU) callDevs(sid uint64, buf []*devTier) []*devTier {
+	buf = g.owners(sid, buf)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if h := g.headOf(sid); h != nil && !slices.Contains(buf, h) {
+		buf = append(buf, h)
+	}
+	return buf
+}
+
 // holders appends to buf every distinct device holding a copy of a block:
 // the blocks' own and every session's routes. Callers hold g.mu.
 func (g *GPU) holders(buf []*devTier) []*devTier {

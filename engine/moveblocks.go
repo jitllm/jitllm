@@ -494,10 +494,9 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 	s.pending = p
 	mover, ok := s.ld.(nn.BlockMover)
 	// Staging reads the block's page and hands the tier its weights while the
-	// Instance runs: the instance's own vision and encoder segments, and a mixture's
-	// expert placement, are decided by the offer path, so they are prepared at
-	// the commit instead.
-	if !ok || s.opt.hostMoves || s.c.MoE() || len(stage) == 0 {
+	// Instance runs, a mixture block's every expert page with it: what the
+	// commit would place (stagesWhole).
+	if !ok || s.opt.hostMoves || len(stage) == 0 {
 		close(p.done)
 		return p, nil
 	}
@@ -523,6 +522,10 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		t0 := time.Now()
 		all := true
 		for i, li := range stage {
+			if !s.stagesWhole(li) {
+				all = false
+				continue
+			}
 			w, err := s.blockWeights(li)
 			if err != nil {
 				all = false
@@ -537,6 +540,21 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		p.prep = time.Since(t0)
 	}()
 	return p, nil
+}
+
+// stagesWhole says the commit places block li on a card whole, so staging
+// it whole ahead is what the commit takes: every block but a mixture block
+// whose routed experts the placement keeps on the CPU device, which goes to
+// the card cut at them (offerCut).
+func (s *Instance) stagesWhole(li int) bool {
+	if !s.c.MoEAt(li) {
+		return true
+	}
+	where := s.opt.experts
+	if pl, named := s.placeOf(li); named && pl.Experts != "" {
+		where = pl.Experts
+	}
+	return !expertsOnCPU(where)
 }
 
 // Ready reports that the target has finished preparing, so Commit will not
