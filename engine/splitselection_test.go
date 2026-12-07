@@ -123,6 +123,12 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	if hits == 0 || misses == 0 {
 		t.Fatalf("%d experts ran on the card and %d on the host: the selection never split both ways", hits, misses)
 	}
+	// Every routed expert resident on the host, as a long decode reaches by
+	// itself: a cold expert page is a read, an allocation per page-in rather
+	// than per token.
+	if err := prefaultExperts(s); err != nil {
+		t.Fatal(err)
+	}
 	b := g.Stats()
 	allocs := testing.AllocsPerRun(4, func() {
 		if _, err := s.Forward(ids[0]); err != nil {

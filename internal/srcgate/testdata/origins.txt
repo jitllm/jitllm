@@ -2026,10 +2026,12 @@ input	graph/lower.go	"upsamples %d rows %d wide by %d"
 input	graph/lower.go	"wraps rows of a grid over %d"
 skip	graph/split.go	"a graph stating no routed experts"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"no later op reads the routed experts' sum"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed banks state no count of experts"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts make the block's output"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts make two values later ops read"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts read %s, a %v row of %d rows"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts read the block's input %s"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts weigh their picks by no value a mask can scale"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts' op %d (%v) touches a state"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 skip	graph/split.go	"the routed experts' sum is %d wide beside a residual of %d"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 input	graph/stated.go	"an expression of %d operands over %d"
