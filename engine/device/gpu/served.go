@@ -104,13 +104,12 @@ type partForm struct {
 	// "experts" is written to.
 	split, sel, selN, table int
 	// A form over banks in pages whose step may be split by where its
-	// pages are (splits, nn.SplitOut) holds, written before split, the
-	// weights its banks' outputs are multiplied by (wsel) and what its
-	// routed experts read (hin, each hinW floats a row, in
-	// graph.RoutedInputs' order).
-	splits     bool
-	wsel       int
-	hin, hinW  []int
+	// pages are (splits, nn.SplitOut) holds what its routed experts read,
+	// written before split (hin, each hinW floats a row, in
+	// graph.RoutedInputs' order), and adds the split's vectors
+	// (graph.SplitAdd).
+	splits    bool
+	hin, hinW []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
 	// gathers, each table's rows those of rowSels.
@@ -884,15 +883,14 @@ func (f *partForm) pagedHalves(gr *graph.Graph, vals map[graph.ValueID]int, own 
 }
 
 // splitOuts finds what a form over banks in pages reads back to split a
-// step by where its pages are (partForm.splits): the weights and what the
-// routed experts read, each its own buffer written before split, the
-// weights and the selection by no code after it. A form without them
+// step by where its pages are (partForm.splits): what the routed experts
+// read, each its own buffer written before split, the selection written by
+// no code after it, and the split's vectors bound. A form without them
 // fills every miss.
 func (f *partForm) splitOuts(gr *graph.Graph, vals map[graph.ValueID]int) {
-	f.splits, f.wsel, f.hin, f.hinW = false, -1, nil, nil
-	ws := graph.ExpertWeights(gr)
+	f.splits, f.hin, f.hinW = false, nil, nil
 	in, _, err := graph.RoutedInputs(gr)
-	if err != nil || len(ws) == 0 {
+	if mk, sk := splitVecs(gr); err != nil || mk == 0 || sk == 0 {
 		return
 	}
 	writes := func(i int, args [][]partArg) bool {
@@ -906,8 +904,7 @@ func (f *partForm) splitOuts(gr *graph.Graph, vals map[graph.ValueID]int) {
 		return false
 	}
 	pre, post := f.args[:f.split], f.args[f.split:]
-	w, ok := vals[ws[0]]
-	if !ok || !writes(w, pre) || writes(w, post) || writes(f.sel, post) {
+	if writes(f.sel, post) {
 		return
 	}
 	var hin, hinW []int
@@ -919,7 +916,7 @@ func (f *partForm) splitOuts(gr *graph.Graph, vals map[graph.ValueID]int) {
 		}
 		hin, hinW = append(hin, i), append(hinW, n)
 	}
-	f.splits, f.wsel, f.hin, f.hinW = true, w, hin, hinW
+	f.splits, f.hin, f.hinW = true, hin, hinW
 }
 
 // instance is a lane's instance of form f: its own buffers, poisoned where
@@ -1822,11 +1819,14 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 	}
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
-	if out := g.split; out != nil && out.Block == st.li && f.splits && st.cached() && sv.rows <= 1 {
-		split, err := sv.splitIn(g, s, inst, st, out)
+	if out := g.split; out != nil && f.splits && st.cached() && sv.rows <= 1 {
+		split, err := sv.splitIn(g, s, inst, l, out)
 		if split || err != nil {
 			return err
 		}
+	}
+	if err := clearSplit(s, l); err != nil {
+		return err
 	}
 	one := g.kb.pageFault == PageFaultSwap && len(st.sel) == 1 && nExpert > 1
 	var picked uint32
@@ -1874,21 +1874,24 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 }
 
 // splitIn is pagesIn's split of a one-row step by where its pages are
-// (nn.SplitOut): the selected experts the space holds run here, the rest
-// are left to the host -- their weights read back and zeroed here, and each
-// pointed at a page the space holds, so its pair reads finite bytes and adds
-// nothing -- with what the routed experts read read back for the host. No
-// page is read or sent. The stand-in is one of the block's own pages, laid
-// out by its formats: another block's bytes read by this block's layout
-// need not be finite. false, having done nothing, where the space holds
-// none of the block's pages: the step fills as an unsplit one.
-func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st *streamBank, out *nn.SplitOut) (bool, error) {
-	f, sp, k := sv.f, st.sp, len(st.sel)
-	stand := int32(-1)
+// (nn.SplitOut): the selected experts the space holds run here, the rest on
+// the host, over what the routed experts read, read back. Each miss is
+// pointed at a page the space holds, so its pair reads finite bytes, and
+// masked to nothing; the host's sum of the misses is added to the card's
+// (graph.SplitAdd). No page is read or sent. The stand-in is one of the
+// block's own pages, laid out by its formats: another block's bytes read by
+// this block's layout need not be finite. false, having done nothing,
+// where the space holds none of the block's pages or the host made another
+// selection: the step fills as an unsplit one.
+func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *layer, out *nn.SplitOut) (bool, error) {
+	f, st := sv.f, l.stream
+	sp, k := st.sp, len(st.sel)
+	stand, miss := int32(-1), int32(-1)
 	for _, e := range st.sel {
-		if at := st.slotOf[e]; at >= 0 {
+		if at := st.slotOf[e]; at >= 0 && stand < 0 {
 			stand = at
-			break
+		} else if at < 0 && miss < 0 {
+			miss = int32(e)
 		}
 	}
 	if stand < 0 {
@@ -1898,52 +1901,66 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st 
 		g.SplitFills++
 		return false, nil
 	}
+	mk, sk := splitVecs(l.graph)
+	mask, sum := l.roleVector(jlm.RoleSplitMask), l.roleVector(jlm.RoleSplitSum)
 	n := 0
 	for _, w := range f.hinW {
 		n += w
 	}
-	if len(out.Picks) != k || len(out.W) != k || len(out.Row) < n {
-		return false, fmt.Errorf("tier: a split of %d picks reading %d floats, handed %d picks, %d weights and %d floats",
-			k, n, len(out.Picks), len(out.W), len(out.Row))
+	if mask == nil || sum == nil || mk != k || out.Host == nil || len(out.Sel) != k || len(out.Picks) != k || len(out.Row) < n+k || len(out.Sum) < sk {
+		return false, fmt.Errorf("tier: a split of %d picks reading %d floats into a sum of %d, handed %d picks, %d and %d floats",
+			k, n, sk, len(out.Picks), len(out.Row), len(out.Sum))
 	}
-	st.cw = growF32(st.cw, k)
-	if err := s.Read(inst.bufs[f.wsel], f32b(st.cw)); err != nil {
-		return false, err
-	}
-	at := 0
-	for j, i := range f.hin {
-		if err := s.Read(inst.bufs[i], f32b(out.Row[at:at+f.hinW[j]])); err != nil {
+	hits := 0
+	if miss >= 0 {
+		at := 0
+		for j, i := range f.hin {
+			if err := s.Read(inst.bufs[i], f32b(out.Row[at:at+f.hinW[j]])); err != nil {
+				return false, err
+			}
+			at += f.hinW[j]
+		}
+		st.cw = growF32(st.cw, k)
+		hm := out.Row[n : n+k]
+		for j, e := range st.sel {
+			out.Sel[j], out.Picks[j], hm[j], st.cw[j] = e, e, 1, 0
+			if st.slotOf[e] >= 0 {
+				out.Picks[j], hm[j], st.cw[j] = uint32(miss), 0, 1
+				hits++
+			}
+		}
+		out.Hits, out.Misses = hits, k-hits
+		agreed, err := out.Host.SplitRest(st.li, out)
+		if err != nil {
 			return false, err
 		}
-		at += f.hinW[j]
+		if !agreed {
+			g.SplitFills++
+			return false, nil
+		}
+		if err := s.WriteAt(mask, 0, f32b(st.cw)); err != nil {
+			return false, err
+		}
+		if err := s.WriteAt(sum, 0, f32b(out.Sum[:sk])); err != nil {
+			return false, err
+		}
+		st.splitSet = true
+	} else {
+		hits = k
+		if err := clearSplit(s, l); err != nil {
+			return false, err
+		}
 	}
 	st.calls++
-	hits, miss := 0, uint32(0)
-	for j := k - 1; j >= 0; j-- {
-		if e := st.sel[j]; st.slotOf[e] < 0 {
-			miss = e
-		}
-	}
-	for j, e := range st.sel {
+	for _, e := range st.sel {
 		if slot := st.slotOf[e]; slot >= 0 {
 			sp.touch(st, slot)
-			out.Picks[j], out.W[j] = miss, 0
-			hits++
-			continue
 		}
-		out.Picks[j], out.W[j] = e, st.cw[j]
-		st.cw[j] = 0
 	}
-	out.Hits, out.Misses = hits, k-hits
 	g.SplitSteps++
 	g.StreamCacheHits += hits
 	g.SplitHits += hits
 	g.SplitMisses += k - hits
-	if hits < k {
-		if err := s.WriteAt(inst.bufs[f.wsel], 0, f32b(st.cw)); err != nil {
-			return false, err
-		}
-	}
 	st.tab = growU32(st.tab, st.nExpert)
 	for e, slot := range st.slotOf {
 		if slot < 0 {
@@ -1952,6 +1969,55 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st 
 		st.tab[e] = uint32(slot)
 	}
 	return true, s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
+}
+
+// clearSplit puts block l's split vectors back where a split step left
+// them -- the mask at 1, the sum at 0 -- for a step the card runs whole.
+// The read pagesIn waits on is past every code of the step before, so
+// none still reads them.
+func clearSplit(s backend.Session, l *layer) error {
+	st := l.stream
+	if !st.splitSet {
+		return nil
+	}
+	mk, sk := splitVecs(l.graph)
+	mask, sum := l.roleVector(jlm.RoleSplitMask), l.roleVector(jlm.RoleSplitSum)
+	if mask == nil || sum == nil {
+		return fmt.Errorf("tier: block %d holds no split vectors to clear", st.li)
+	}
+	st.zero = growF32(st.zero, max(mk, sk))
+	for i := range st.zero[:mk] {
+		st.zero[i] = 1
+	}
+	if err := s.WriteAt(mask, 0, f32b(st.zero[:mk])); err != nil {
+		return err
+	}
+	clear(st.zero[:sk])
+	if err := s.WriteAt(sum, 0, f32b(st.zero[:sk])); err != nil {
+		return err
+	}
+	st.splitSet = false
+	return nil
+}
+
+// splitVecs is the widths of the mask and the sum graph g's split binds
+// (graph.SplitAdd), 0 where it binds none.
+func splitVecs(g *graph.Graph) (mask, sum int) {
+	if g == nil {
+		return 0, 0
+	}
+	for _, o := range g.Ops {
+		for _, w := range o.Weight {
+			switch {
+			case w.Rows != 0:
+			case w.Role == jlm.RoleSplitMask:
+				mask = w.K
+			case w.Role == jlm.RoleSplitSum:
+				sum = w.K
+			}
+		}
+	}
+	return mask, sum
 }
 
 // headSpec is what a head graph binds, whatever its ops compute: its one

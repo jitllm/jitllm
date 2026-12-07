@@ -240,27 +240,10 @@ func (s *gpuSession) SetLayerInputs(in []float32) { s.ple = in }
 // (nn.CutDevice), handed to every device it holds as its inputs are.
 func (s *gpuSession) SetCut(cut []float32) { s.cut = cut }
 
-// SetSplit keeps the block this session's next call splits by where its
-// pages are, and what the split fills (nn.SplitDevice), handed to every
-// device it holds as its inputs are.
+// SetSplit keeps what this session's one-row calls fill as they split a
+// streamed mixture block's step by where its pages are (nn.SplitDevice),
+// handed to every device it holds as its inputs are.
 func (s *gpuSession) SetSplit(out *nn.SplitOut) { s.split = out }
-
-// SplitsAt says block li, on the device this session runs it on, streams
-// its experts through the card's page space, which a step of it splits by
-// (nn.SplitDevice).
-func (s *gpuSession) SplitsAt(li int) bool {
-	g := s.g
-	g.mu.Lock()
-	d := g.at(s.sid, li)
-	g.mu.Unlock()
-	if d == nil {
-		return false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	l := d.layers[li]
-	return l != nil && l.ok && l.stream != nil && l.stream.cached()
-}
 
 // SetCut is the cut rows the next call's first half writes (nn.CutDevice).
 func (g *devTier) SetCut(cut []float32) {

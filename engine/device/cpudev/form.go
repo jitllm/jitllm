@@ -210,14 +210,13 @@ type Form struct {
 	// codes before Split, up to the selection, then the rest, which read
 	// the banks once the selected experts' pages are resident and held.
 	// Sel is the own buffer holding the selection, of SelN words, and WSel
-	// the picks' weights' (graph.ExpertWeights), -1 where none holds them, read by
-	// the codes WReads.
+	// the picks' weights' (graph.ExpertWeights), -1 where none holds them,
+	// read by the codes WReads.
 	Split, Sel, SelN, WSel int
 	WReads                 []int
-	// Picks says a call's selection and weights may be given in place of
-	// the form's own once its codes before Split ran (Runner.Picks): WSel
-	// is the weights the banks' outputs are multiplied by, and no code from
-	// Split on writes it or the selection.
+	// Picks says a call's selection may be given in place of the form's
+	// own once its codes before Split ran (Runner.Picks): no code from Split
+	// on writes it.
 	Picks bool
 	// Toks says a code reads the rows' tokens (SrcTokens).
 	Toks bool
@@ -580,12 +579,11 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 		f.Codes = append(f.Codes, cc)
 	}
 	// The weights as the first of their values a kernel reads.
-	wFirst := graph.ValueID(-1)
 	for _, v := range wsV {
 		own, ok := wOwn[v]
 		for _, r := range read {
 			if ok && r.buf == own && !slices.Contains(f.WReads, r.code) {
-				f.WSel, f.WReads, wFirst = own, append(f.WReads, r.code), v
+				f.WSel, f.WReads = own, append(f.WReads, r.code)
 			}
 		}
 		if f.WSel >= 0 {
@@ -610,7 +608,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 		f.Close()
 		return nil, fmt.Errorf("the block reads its residual after writing its output over it")
 	}
-	if err := f.bankHalves(gr, rows, wFirst); err != nil {
+	if err := f.bankHalves(gr, rows); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -975,7 +973,7 @@ func apart(gs []Code, c *Code) bool {
 // bankHalves finds where a form over banks is cut (Form.Split): at
 // its first code that binds a bank, with the selection written by a code
 // before it.
-func (f *Form) bankHalves(gr *graph.Graph, rows int, wFirst graph.ValueID) error {
+func (f *Form) bankHalves(gr *graph.Graph, rows int) error {
 	sel := graph.ExpertSelection(gr)
 	if sel < 0 {
 		return nil
@@ -992,11 +990,10 @@ func (f *Form) bankHalves(gr *graph.Graph, rows int, wFirst graph.ValueID) error
 		return fmt.Errorf("a form over banks with no selection of its own (%d) or no code before its banks (%d)", f.Sel, f.Split)
 	}
 	f.SelN = rows * gr.Values[sel].Width
-	ws := graph.ExpertWeights(gr)
-	f.Picks = f.WSel >= 0 && len(ws) > 0 && wFirst == ws[0]
+	f.Picks = true
 	for _, c := range f.Codes[f.Split:] {
 		for _, b := range c.wr {
-			f.Picks = f.Picks && !(b.src == SrcOwn && (b.i == f.WSel || b.i == f.Sel))
+			f.Picks = f.Picks && !(b.src == SrcOwn && b.i == f.Sel)
 		}
 	}
 	return nil

@@ -73,7 +73,7 @@ type gpuSession struct {
 	req []uint32
 	// cut is the cut rows the next call's first half writes (SetCut).
 	cut []float32
-	// split is the next call's block to split (SetSplit).
+	// split is what a split step fills (SetSplit).
 	split *nn.SplitOut
 }
 

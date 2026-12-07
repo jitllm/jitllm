@@ -308,6 +308,15 @@ const (
 	RoleShExpGate Role = 56
 	RoleShExpUp   Role = 57
 	RoleShExpDown Role = 58
+	// RoleSplitSum is no tensor and never on disk: the sum of the routed
+	// experts another device ran of a block's selection, a vector a card
+	// holds zero and writes for a step it splits (graph.SplitAdd).
+	RoleSplitSum Role = 0xff00
+	// RoleSplitMask is no tensor and never on disk either: the factor each
+	// pick's weight of a split step is multiplied by on the device running
+	// it, 1 where that device runs the pick and 0 where another does, a
+	// vector a card holds at 1 (graph.SplitAdd).
+	RoleSplitMask Role = 0xff01
 
 	// Rotary tables a model ships rather than derives.
 	RoleRopeFactorsLong  Role = 59
@@ -498,6 +507,10 @@ const (
 // coreRoleName is for diagnostics only. Nothing resolves a tensor through it.
 func coreRoleName(r Role) (string, bool) {
 	switch r {
+	case RoleSplitSum:
+		return "split_sum", true
+	case RoleSplitMask:
+		return "split_mask", true
 	case RoleTokenEmbd:
 		return "token_embd", true
 	case RoleOutput:

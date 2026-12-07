@@ -427,17 +427,13 @@ type Instance struct {
 	// cutPlans[li-lo], where set, is what cut block li's second half reads
 	// of its page (cut.go), read through the block lease.
 	cutPlans [][]jlm.Range
-	// splitW[li], where set, is the width of what block li's routed experts
-	// read, which the CPU device holds composed apart (split.go); splitRW is
-	// the residual's width after it, splitPlans[li-lo] what they read of the
-	// block's page, and split a decode step's split of one block's
-	// selection. splitExperts counts the experts the CPU device ran of
-	// splits.
-	splitW       []int
-	splitRW      int
-	splitPlans   [][]jlm.Range
-	split        nn.SplitOut
-	splitExperts int
+	// splits[li] is block li's routed experts as the CPU device holds them
+	// composed apart (split.go), the zero value for a block it does not;
+	// split is what a card's split step fills and splitHost the CPU
+	// device's side of it.
+	splits    []splitBlock
+	split     nn.SplitOut
+	splitHost splitHost
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -2237,6 +2233,10 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// forms (front.go), nil where the front end states none. Its history's
 	// type is the pool's (Spec's KVRow, KVBlock and KVBF16), not the graph's.
 	plan.Graph = s.m.Composing().BlockGraph(li)
+	// A mixture block takes on a card the host's share of a step it splits.
+	if g := s.splitGraph(li); g != nil {
+		plan.Graph = g
+	}
 	// A marker head's blocks run in a set of their own at their geometry;
 	// the trunk's are of mixed geometry only where its blocks state their
 	// own.
@@ -3387,7 +3387,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// With the last block on the device the projection rides the same
 	// submission (folded); otherwise it is its own call below. Device runs sit
 	// inside the block loop, and the residual crosses the seam once per run.
-	folded := s.head != nil && s.routeAt(s.hi-1).run == nn.LayerRunner(s.ld) && !s.wantsResidual() && !s.cutAt(s.hi-1) && !s.splitOn(s.hi-1)
+	folded := s.head != nil && s.routeAt(s.hi-1).run == nn.LayerRunner(s.ld) && !s.wantsResidual() && !s.cutAt(s.hi-1)
 	// Not a defer inside the loop: one there takes every defer in this
 	// function off the open-coded path, and a heap defer record costs a decode
 	// token an allocation whenever the runtime's per-P pool runs dry.
@@ -3407,10 +3407,6 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			hi++
 		}
 		hi = s.runEnd(li, hi)
-		split := -1
-		if r.run == nn.LayerRunner(s.ld) && len(s.splitW) > 0 {
-			hi, split = s.splitEnd(li, hi)
-		}
 		var fold *nn.Head
 		if folded && hi == s.hi {
 			fold = s.head
@@ -3423,14 +3419,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			return nil, err
 		}
 		s.cutFor(r, hi-1, 1)
-		if split >= 0 {
-			s.armSplit(split)
-		}
-		ran := r.run.Layers(li, hi, s.pos, 1, s.resid(), s.cs, fold)
-		if split >= 0 {
-			s.armSplit(-1)
-		}
-		if !ran {
+		if !r.run.Layers(li, hi, s.pos, 1, s.resid(), s.cs, fold) {
 			if err := s.runRefusal(r, li); err != nil {
 				return nil, err
 			}
@@ -3467,11 +3456,6 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 				return nil, err
 			}
 			if err := s.cutRest(hi-1, s.pos, 1, s.resid(), s.cs); err != nil {
-				return nil, err
-			}
-		}
-		if split >= 0 {
-			if err := s.splitRest(split); err != nil {
 				return nil, err
 			}
 		}

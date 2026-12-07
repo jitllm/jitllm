@@ -211,8 +211,11 @@ type streamBank struct {
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
-	// cw is a split step's weights as the card reads them back (splitIn).
-	cw []float32
+	// cw is a split step's mask as the card writes it (splitIn); splitSet
+	// says the block's split vectors hold the last split step's, and zero
+	// is what puts them back.
+	cw, zero []float32
+	splitSet bool
 }
 
 // growF32 returns s resized to n, reusing its array when it is big enough.
@@ -1910,6 +1913,21 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		if b != nil {
 			l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
 			l.auxBytes += uint64(4 * len(v.V))
+		}
+	}
+	// A split's vectors start as a step the card runs whole reads them.
+	if mk, sk := splitVecs(p.Graph); mk > 0 && sk > 0 {
+		one := make([]float32, mk)
+		for i := range one {
+			one[i] = 1
+		}
+		for _, v := range []nn.RoleVector{{Role: jlm.RoleSplitMask, V: one}, {Role: jlm.RoleSplitSum, V: make([]float32, sk)}} {
+			var b backend.Buf
+			up(&b, v.V)
+			if b != nil {
+				l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
+				l.auxBytes += uint64(4 * len(v.V))
+			}
 		}
 	}
 	if err == nil {

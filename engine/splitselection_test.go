@@ -18,8 +18,10 @@ func splitSlots(m *model.Model) int { return m.Cfg.NExpertUsed * mixtureBlocks(m
 // TestSplitSelectionRunsWhereItsPagesAre: a decode step of a mixture block
 // streaming its experts through the card's page space runs where the pages
 // are -- the selected experts the space holds on the card, the rest on the
-// CPU device from the host's pages, summed into the residual before the
-// next block reads it (nn.SplitOut). synth-hf-ergo, every block on the card,
+// CPU device from the host's pages, their sum added to the card's before
+// the rest of the block reads it (nn.SplitOut, graph.SplitAdd: Ergo's
+// post norm reads the routed and shared experts' sum, so the host's share
+// cannot wait for the block's end). synth-hf-ergo, every block on the card,
 // its experts in a space of K pages, one block's selection each: per token,
 // each streamed block either splits or, holding none of its own pages,
 // fills; the experts run on the card are the space's hits (Stats.SplitHits,

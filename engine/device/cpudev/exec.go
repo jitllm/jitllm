@@ -63,7 +63,7 @@ type Exec struct {
 	// splits is each block's routed experts composed apart (PrepSplit), nil
 	// for a block with none.
 	splits []*Block
-	steps    nn.Steps
+	steps  nn.Steps
 	// fused is whether a fused run is open: a decode token's blocks one pool
 	// region from the first to where the caller ends the run (Unfuse) or a
 	// block's page has to be read. fuseOff runs a region an op (SetFusion),
@@ -389,9 +389,10 @@ func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
 }
 
 // RunSplit runs block li's routed experts apart (PrepSplit) over one row:
-// st.Cut the row graph.SplitRouted reads, st.X the residual it adds them
-// to, picks and w the selection and its weights in place of the form's.
-func (e *Exec) RunSplit(li int, st *Step, b *Bindings, picks []uint32, w []float32) error {
+// st.Cut the row graph.SplitRouted reads, st.X what it writes their sum
+// to, picks the selection in place of the form's, which must be want
+// (Runner.Picks).
+func (e *Exec) RunSplit(li int, st *Step, b *Bindings, want, picks []uint32) error {
 	if li < 0 || li >= len(e.splits) || e.splits[li] == nil {
 		return fmt.Errorf("cpudev: block %d's routed experts are not composed apart", li)
 	}
@@ -401,9 +402,9 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, picks []uint32, w []float
 		return fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
 	}
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Pos: st.Pos, Weights: wt, Faults: st.Faults, Req: st.Req, Cut: st.Cut}
-	e.run.Picks, e.run.PickW = picks, w
+	e.run.Picks, e.run.Want = picks, want
 	err := e.rows.Row(li, cb, &r)
-	e.run.Picks, e.run.PickW = nil, nil
+	e.run.Picks, e.run.Want = nil, nil
 	return err
 }
 

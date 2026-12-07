@@ -141,8 +141,9 @@ type devSess struct {
 	pleHost, pleStage []float32
 	// cutHost is the cut rows the next call's first half writes (SetCut).
 	cutHost []float32
-	// split is the next call's block to split by where its pages are and
-	// what the split fills (nn.SplitDevice), nil for none.
+	// split is what the session's one-row calls fill as they split a
+	// streamed block's step by where its pages are (nn.SplitDevice), nil
+	// for no split.
 	split *nn.SplitOut
 	// reqHost is the request words the next call's blocks read
 	// (nn.RequestDevice), reqStage them padded to the call's rows.
