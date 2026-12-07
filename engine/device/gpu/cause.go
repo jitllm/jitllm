@@ -163,11 +163,9 @@ func (g *GPU) errCause(sid uint64) nn.FailCause {
 			return c
 		}
 		c = max(c, nn.FailCause(d.cause.Load()))
-		d.mu.Lock()
-		if ds := d.sess[sid]; ds != nil {
+		if ds := d.sessFor(sid); ds != nil {
 			c = max(c, nn.FailCause(ds.sessCause.Load()))
 		}
-		d.mu.Unlock()
 	}
 }
 
@@ -185,11 +183,9 @@ func (g *GPU) resetCause(sid uint64, shared bool) {
 		if shared {
 			d.cause.Store(0)
 		}
-		d.mu.Lock()
-		if ds := d.sess[sid]; ds != nil {
+		if ds := d.sessFor(sid); ds != nil {
 			ds.sessCause.Store(0)
 		}
-		d.mu.Unlock()
 	}
 }
 

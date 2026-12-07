@@ -1670,8 +1670,11 @@ type devShared struct {
 	// placement builds and lanes its clones, one more for each call that
 	// found every lane taken (takeLane); laneGen moves whenever lane0 changes
 	// shape, retiring the clones of the old one (devsess.go). dv is the
-	// device's own view: lane0's and the zero session's. Under mu.
+	// device's own view: lane0's and the zero session's. Under mu; a change
+	// of the map holds sessMu as well, so a call's bookkeeping finds its
+	// session's state under sessMu alone (sessFor), never waiting on mu.
 	sess    map[uint64]*devSess
+	sessMu  sync.RWMutex
 	lane0   *lane
 	lanes   []*lane
 	laneGen uint64
