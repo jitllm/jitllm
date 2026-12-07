@@ -41,4 +41,7 @@ func (c clock) mark() int64 {
 }
 
 // since is the seconds from mark m to now.
-func (c clock) since(m int64) float64 { return float64(c.mark()-m) / c.hz }
+func (c clock) since(m int64) float64 { return c.between(m, c.mark()) }
+
+// between is the seconds from mark a to mark b.
+func (c clock) between(a, b int64) float64 { return float64(b-a) / c.hz }
