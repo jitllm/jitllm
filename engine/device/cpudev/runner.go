@@ -283,7 +283,7 @@ func (r *Runner) experts(b *Bound, f *Form, li, n int, count bool) error {
 	if len(r.picked) < ne {
 		r.picked = make([]bool, ne)
 	}
-	r.sel = r.sel[:0]
+	r.sel = slices.Grow(r.sel[:0], len(picks))
 	for _, x := range picks {
 		if int(x) >= ne {
 			// No page: the pager names it.
