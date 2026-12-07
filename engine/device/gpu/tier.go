@@ -1967,6 +1967,12 @@ type devShared struct {
 	// respace last cleared it. Guarded by mu.
 	space              *expSpace
 	spaceOwe, dropNeed uint64
+	// reads hands a streamed fill's groups to the card's readers, started
+	// once by the first streamed block placed (streamReaders); readsQuit
+	// stops them at Close.
+	readsOnce sync.Once
+	reads     chan streamJob
+	readsQuit chan struct{}
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
@@ -2638,6 +2644,7 @@ func (g *devTier) Close() {
 	// Every session's queue, before the device that owns them, once nothing
 	// runs on one.
 	g.quiesce()
+	g.stopReaders()
 	g.partsClose()
 	g.freeMarks()
 	for _, ds := range g.sess {

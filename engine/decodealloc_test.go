@@ -290,6 +290,24 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						decodeAllocs(t, m, gs, instOpts2...)
 						checkOneSpace(t, gs.Stats(), k, false)
 					})
+					// The same fill in four groups: every group past the
+					// first is read on one of the card's readers, so a warm
+					// token starts no goroutine of its own.
+					t.Run(spec+"/one-expert-space-groups", func(t *testing.T) {
+						k := m.Cfg.NExpertUsed
+						o := append(append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...), streamedSpace(2*k-1)...)
+						gs, err := openGPU(t, append(o, gpu.WithConfig(func(c *gpu.Config) { c.StreamGroups = 4 }))...)
+						if err != nil || gs == nil {
+							noDevice(t, spec, err)
+						}
+						defer gs.Close()
+						decodeAllocs(t, m, gs, instOpts2...)
+						st := gs.Stats()
+						checkOneSpace(t, st, k, false)
+						if st.StreamOverlaps == 0 {
+							t.Fatal("no group was read on a reader: the fill never ran in groups")
+						}
+					})
 				}
 				// The head streamed (head=DEV~) on a card with room: a page no
 				// page-in wants, so a warm token pages nothing and allocates

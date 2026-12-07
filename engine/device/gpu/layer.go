@@ -172,6 +172,9 @@ type streamBank struct {
 	// non-nil fill pipelines: group g uploads while group g+1 reads. See
 	// nn.LayerWeights.PrefetchExperts.
 	pre func([]uint32, *jlm.Frames) error
+	// reads is the card's readers a group other than the first is read on
+	// (streamReaders), nil without pre.
+	reads chan streamJob
 	// rd and grp are fill's reads in flight and its groups, kept so a token
 	// allocates neither; items and want are its work list and the experts
 	// it reads.
@@ -297,8 +300,12 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 		st.rd = st.rd[:len(grp)]
 		for gi := 1; gi < len(grp); gi++ {
 			st.rd[gi].wg.Add(1)
-			g.StreamOverlaps++
-			go st.read(gi, grp[gi])
+			select {
+			case st.reads <- streamJob{st: st, gi: gi, gr: grp[gi]}:
+				g.StreamOverlaps++
+			default:
+				st.read(gi, grp[gi])
+			}
 		}
 	}
 	var err error
@@ -481,11 +488,54 @@ type streamRead struct {
 	err error
 }
 
-// read is group gi's read, run on its own goroutine. A method rather than a
-// closure, so issuing it allocates nothing on the heap.
+// read is group gi's read, on a reader of the card's or, with none idle, on
+// the fill's own goroutine.
 func (st *streamBank) read(gi int, gr [2]int) {
 	defer st.rd[gi].wg.Done()
 	st.rd[gi].err = st.pre(st.want[gr[0]:gr[1]], st.fr)
+}
+
+// streamJob is group gi's read of st's selection, handed to a reader.
+type streamJob struct {
+	st *streamBank
+	gi int
+	gr [2]int
+}
+
+// streamReaders starts the card's readers once and returns their channel. A
+// go statement carrying arguments allocates its closure, so a fill hands its
+// groups to readers already running rather than starting one per group: one
+// fewer than the stream tuner's widest rung, or than Config.StreamGroups.
+// The channel is unbuffered, so a group no reader is idle for is read by the
+// fill itself and never waits behind another fill's.
+func (g *devTier) streamReaders() chan streamJob {
+	g.readsOnce.Do(func() {
+		g.reads, g.readsQuit = make(chan streamJob), make(chan struct{})
+		for range max(streamGroupsTop, g.StreamGroups) - 1 {
+			go streamReader(g.reads, g.readsQuit)
+		}
+	})
+	return g.reads
+}
+
+func streamReader(reads chan streamJob, quit chan struct{}) {
+	for {
+		select {
+		case j := <-reads:
+			j.st.read(j.gi, j.gr)
+		case <-quit:
+			return
+		}
+	}
+}
+
+// stopReaders ends the card's readers; a fill after it reads every group
+// itself. Callers hold g.mu and call it once, at Close.
+func (g *devTier) stopReaders() {
+	g.readsOnce.Do(func() {})
+	if g.readsQuit != nil {
+		close(g.readsQuit)
+	}
 }
 
 // groups splits the selection into contiguous runs so a read can overlap an
@@ -1857,6 +1907,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				l.stream = &streamBank{sel: make([]uint32, slots), fr: fr,
 					ensure: w.Ensure, sel2: w.EnsureExperts,
 					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
+				if w.PrefetchExperts != nil {
+					l.stream.reads = g.streamReaders()
+				}
 				l.stream.nExpert = bank
 				g.StreamBlocks++
 			}
