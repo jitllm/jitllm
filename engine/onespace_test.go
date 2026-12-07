@@ -42,7 +42,7 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // (spaceTakesABlockBack): one space is made, every streamed block in it.
 //
 // A block paged out at a step, under a budget one byte short of what the
-// card holds, pages its base alone and keeps its place in the space: its
+// card holds (the mixed model, whose blocks page past the card's slack), pages its base alone and keeps its place in the space: its
 // page-in reads the space at once, with no placement in between
 // (spaceKeepsAPagedBlock). Pinning a streamed block pages nothing
 // (StreamPageOuts 0); a page-out that leaves the space leaves the block on
@@ -61,7 +61,12 @@ func TestCardPagesShareOneSpace(t *testing.T) {
 			for _, spec := range testdevices.Specs("cuda:0") {
 				t.Run(spec, func(t *testing.T) { cardPagesShareOneSpace(t, path, spec, name == mixedSpaceModel) })
 				t.Run(spec+"/back", func(t *testing.T) { spaceTakesABlockBack(t, path, spec) })
-				t.Run(spec+"/page-out", func(t *testing.T) { spaceKeepsAPagedBlock(t, path, spec) })
+				// synth-hf-ergo's blocks are 60 KB a base beside the card's
+				// slack (Stats.Slack): a page-in's room is never made by
+				// paging the others out, at any budget.
+				if name == mixedSpaceModel {
+					t.Run(spec+"/page-out", func(t *testing.T) { spaceKeepsAPagedBlock(t, path, spec) })
+				}
 			}
 		})
 	}
