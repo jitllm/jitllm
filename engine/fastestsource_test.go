@@ -308,6 +308,10 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 	if len(mv.Moved) != m.Cfg.NLayer {
 		t.Fatalf("%d of %d blocks moved to %s: %s", len(mv.Moved), m.Cfg.NLayer, b, g.Err())
 	}
+	// A card's page space is sized at a placement's end, and a move is not
+	// one: a third instance's placement gives b the space y's blocks join.
+	z := open()
+	defer z.Close()
 	for _, id := range r.ids {
 		r.logits = append(r.logits, slices.Clone(lg))
 		if lg, err = y.Forward(id); err != nil {
