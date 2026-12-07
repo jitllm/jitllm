@@ -294,8 +294,8 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 	})
 	st := g.Stats()
 	t.Logf("%d warm steps, %d page-ins: %d engine allocations", len(ids)-6, st.PageIns-warm.PageIns, w.engine)
-	t.Logf("budget %d: %d page-outs of streamed blocks, %d page-ins reading the space again; %d of %d streamed blocks in %d space(s), %d dropped; hits %d -> %d",
-		full.BudgetUsed-1, st.StreamPageOuts, st.SpaceRejoins, st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped, mid.StreamCacheHits, st.StreamCacheHits)
+	t.Logf("slack %d; budget %d: %d page-outs of streamed blocks, %d page-ins reading the space again; %d of %d streamed blocks in %d space(s), %d dropped; hits %d -> %d",
+		full.Slack, full.BudgetUsed-1, st.StreamPageOuts, st.SpaceRejoins, st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped, mid.StreamCacheHits, st.StreamCacheHits)
 	switch {
 	case st.StreamPageOuts-mid.StreamPageOuts < len(ids)-2:
 		t.Fatalf("%d page-outs of streamed blocks over %d steps: the budget paged no streamed block at a step", st.StreamPageOuts-mid.StreamPageOuts, len(ids)-2)
