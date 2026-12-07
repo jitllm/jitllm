@@ -485,8 +485,19 @@ func (g *devTier) sessOf(sid uint64) *devSess {
 		return ds
 	}
 	ds := &devSess{sid: sid}
+	g.sessMu.Lock()
 	g.sess[sid] = ds
+	g.sessMu.Unlock()
 	return ds
+}
+
+// sessFor is session sid's state here, nil before its first call, found
+// under sessMu: a caller holding none of the device's locks reads it while
+// another call holds mu for as long as it takes (a move staging a block).
+func (g *devTier) sessFor(sid uint64) *devSess {
+	g.sessMu.RLock()
+	defer g.sessMu.RUnlock()
+	return g.sess[sid]
 }
 
 // takeLane holds a lane for one of ds's calls: the lane it ran in last, if
@@ -934,7 +945,9 @@ func (g *devTier) forgetSess(sid uint64) {
 		ds.closeQueue()
 	}
 	if sid != 0 {
+		g.sessMu.Lock()
 		delete(g.sess, sid)
+		g.sessMu.Unlock()
 	}
 	// A clone exists for sessions stepping at once; with one fewer session it
 	// may be one too many, and a free one goes back to the budget. The next
