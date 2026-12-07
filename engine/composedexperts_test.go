@@ -241,7 +241,7 @@ func TestComposedExpertPagesMove(t *testing.T) {
 						t.Fatalf("%d streamed placements and %d fills: the banks were not in pages", st.StreamBlocks, st.StreamFills)
 					}
 					t.Logf("%d streamed placements, %d fills from pages", st.StreamBlocks, st.StreamFills)
-				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16))
+				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false))
 			})
 		}
 	}
