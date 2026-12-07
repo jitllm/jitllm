@@ -454,7 +454,8 @@ func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt
 }
 
 // start decodes on another goroutine until finish, counting the tokens that
-// began and ended while flight was set.
+// ran while flight was set, wholly or in part: a token slower than the
+// staging still runs beside it.
 func (b *busyInstance) start() {
 	b.started = true
 	b.flight.Store(true)
@@ -469,7 +470,7 @@ func (b *busyInstance) start() {
 				b.err = err
 				return
 			}
-			if in && b.flight.Load() {
+			if in || b.flight.Load() {
 				b.beside++
 			}
 		}
