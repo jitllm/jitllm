@@ -10,12 +10,12 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// hostMisses and uploadMisses price a step's missed expert pages so the
-// host runs them, or the card is sent them, whatever the step's rows.
-var (
-	hostMisses   = gpu.WithMissRates(1e3, 1e12)
-	uploadMisses = gpu.WithMissRates(1e12, 1e3)
-)
+// hostMisses prices a step's missed expert pages so the host runs them,
+// whatever the step's rows.
+func hostMisses() gpu.Option { return gpu.WithMissRates(1e3, 1e12) }
+
+// uploadMisses prices them so the card is sent them.
+func uploadMisses() gpu.Option { return gpu.WithMissRates(1e12, 1e3) }
 
 // TestMissesFollowTheMeasuredCost: a step whose selection misses the card's
 // page space uploads the missed pages or runs them on the host where they
@@ -59,7 +59,7 @@ func missesFollowTheCost(t *testing.T, path, spec string) {
 		defer s.Close()
 		return costRun(t, s, prompt, ids, nil)
 	}()
-	up, host := uploadMisses, hostMisses
+	up, host := uploadMisses(), hostMisses()
 	if os.Getenv("JITLLM_COST_VIOLATION") == "1" {
 		up, host = host, up
 	}

@@ -296,7 +296,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					// nothing either.
 					t.Run(spec+"/split-selection", func(t *testing.T) {
 						k := m.Cfg.NExpertUsed
-						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), hostMisses}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
 						if err != nil || gs == nil {
 							noDevice(t, spec, err)
 						}
@@ -312,7 +312,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					// miss to the card (TestMissesFollowTheMeasuredCost): the
 					// choice allocates nothing either.
 					t.Run(spec+"/misses-uploaded-by-cost", func(t *testing.T) {
-						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), uploadMisses}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), uploadMisses()}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
 						if err != nil || gs == nil {
 							noDevice(t, spec, err)
 						}

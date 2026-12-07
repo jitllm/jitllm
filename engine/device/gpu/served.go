@@ -1907,10 +1907,10 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 // byCost is pagesIn's choice for a step whose selection misses the page
 // space: its missed pages uploaded or run on the host where they are,
 // whichever costs less (missUploads), counted by phase. A step whose form
-// or session does not split (partForm.splits, nn.SplitHost) uploads,
+// or session does not split (partForm.splits, nn.MissRunner) uploads,
 // counted where the cost would have run its misses on the host
 // (MissUnoffered). true where the step split: the rest of pagesIn is done.
-func (sv *servedPart) byCost(g *devTier, s backend.Session, inst *partInst, st *streamBank, host nn.SplitHost) (bool, error) {
+func (sv *servedPart) byCost(g *devTier, s backend.Session, inst *partInst, st *streamBank, host nn.MissRunner) (bool, error) {
 	union, rows := st.missed()
 	if union == 0 {
 		return false, nil
@@ -1979,7 +1979,7 @@ func (sv *servedPart) unsplit(g *devTier, s backend.Session, inst *partInst) err
 // block's layout need not be finite. false, having changed nothing on the
 // card, where the space holds none of the block's pages or the host runs
 // nothing of the block: the step uploads as an unsplit one.
-func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st *streamBank, host nn.SplitHost) (bool, error) {
+func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st *streamBank, host nn.MissRunner) (bool, error) {
 	f, sp := sv.f, st.sp
 	stand := int32(-1)
 	for _, e := range st.sel {
@@ -2044,7 +2044,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, st 
 		}
 	}
 	th := time.Now()
-	ran, err := host.HostSplit(out)
+	ran, err := host.RunMisses(out)
 	if err != nil || !ran {
 		return false, err
 	}

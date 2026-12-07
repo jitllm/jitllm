@@ -13,7 +13,7 @@ import (
 // splits (graph.SplitRouted), once, as a device is attached: a one-row step
 // of a block a card streams the experts of may run the selected experts the
 // card's page space holds there and the rest here, from the host's pages
-// (HostSplit). A block already composed so keeps its form; a move composes
+// (RunMisses). A block already composed so keeps its form; a move composes
 // nothing.
 func (s *Instance) composeSplits(lo, hi int) {
 	sp, cpu := s.places[routeLanes].(nn.SplitPlacer)
@@ -49,14 +49,14 @@ func (s *Instance) composeSplits(lo, hi int) {
 	}
 }
 
-// HostSplit runs on the CPU device what a card left to the host of a
-// split step of block out.Block (nn.SplitHost), from the host's pages, a
+// RunMisses runs on the CPU device what a card left to the host of a
+// split step of block out.Block (nn.MissRunner), from the host's pages, a
 // row at a time: the row the card read back, what the experts read and the
 // mask of those the host runs, over a zero residual, so the row's Sum is
 // their weighted sum alone, which the card adds to its own. A row the card
 // ran every pick of sums zero and runs nothing here. false where the
 // block's routed experts are not composed apart.
-func (s *Instance) HostSplit(out *nn.SplitOut) (bool, error) {
+func (s *Instance) RunMisses(out *nn.SplitOut) (bool, error) {
 	li := out.Block
 	if li < s.lo || li >= s.hi || li >= len(s.splitW) || s.splitW[li] == 0 || out.Rows < 1 {
 		return false, nil
@@ -80,7 +80,7 @@ func (s *Instance) HostSplit(out *nn.SplitOut) (bool, error) {
 	return err == nil, err
 }
 
-// splitRows is HostSplit's rows, each run on the CPU device through sr.
+// splitRows is RunMisses' rows, each run on the CPU device through sr.
 func (s *Instance) splitRows(sr nn.SplitRunner, r *route, li int, out *nn.SplitOut) error {
 	w, rw := s.splitW[li], s.splitRW
 	for i := range out.Rows {

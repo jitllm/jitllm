@@ -356,7 +356,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 // block's experts (nn.LayerWeights.ExpertUses).
 type hostSide struct {
 	uses  []uint32
-	split nn.SplitHost
+	split nn.MissRunner
 }
 
 // streamItem is one sheet set a fill sends: expert e into compact slot slot.

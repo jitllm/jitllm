@@ -70,7 +70,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 		}
 		return out
 	}()
-	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses}, streamedSpace(splitSlots(m))...)...)
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, streamedSpace(splitSlots(m))...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}

@@ -133,7 +133,7 @@ type LayerWeights struct {
 	// Split runs on the host what a device streaming this block's experts
 	// leaves of a step it splits by where its pages are (SplitOut). nil
 	// where the session splits no step: every miss goes to the device.
-	Split SplitHost
+	Split MissRunner
 }
 
 // ExpertUseHalf is how many tokens a selection count weighs at full before it
@@ -1352,11 +1352,11 @@ type SplitOut struct {
 	Misses      []int
 }
 
-// SplitHost runs on the host what a card left of a split step (SplitOut).
-// false, having run nothing, where it holds the block's routed experts
-// composed apart for no split.
-type SplitHost interface {
-	HostSplit(out *SplitOut) (bool, error)
+// MissRunner runs, from the host's pages, the missed experts a card left
+// of a split step (SplitOut). false, having run nothing, where it holds the
+// block's routed experts composed apart for no split.
+type MissRunner interface {
+	RunMisses(out *SplitOut) (bool, error)
 }
 
 // SplitPlacer composes a block's routed experts apart, the graph
