@@ -1337,7 +1337,7 @@ type CutDevice interface{ SetCut(cut []float32) }
 // where its pages are: the selected experts its page space holds run there,
 // the rest on the host (graph.SplitRouted), whose sum the card adds to its
 // own before the rest of the block reads it (graph.SplitAdd). The engine
-// owns the buffers: the card fills Sel, Picks and Row and asks Host for
+// owns the buffers: the card fills Sel, Picks and Row and asks Rest for
 // Sum. Sel is the card's selection, Picks the experts the host runs in its
 // place, a pick the card runs given one the host runs; Row is what the
 // experts read, then the host's mask over the picks (1 where the host runs
@@ -1346,14 +1346,14 @@ type SplitOut struct {
 	Sel, Picks   []uint32
 	Row, Sum     []float32
 	Hits, Misses int
-	Host         SplitHost
+	Rest         SplitOther
 }
 
-// SplitHost runs on the host the experts a card left to it of block li's
-// split step, writing their sum to out.Sum. agreed is false, having written
-// nothing, where the host's own selection differs from the card's: the
-// card then runs the step whole.
-type SplitHost interface {
+// SplitOther runs on another device the experts a card left to it of
+// block li's split step, writing their sum to out.Sum. agreed is false,
+// having written nothing, where that device's own selection differs from
+// the card's: the card then runs the step whole.
+type SplitOther interface {
 	SplitRest(li int, out *SplitOut) (agreed bool, err error)
 }
 

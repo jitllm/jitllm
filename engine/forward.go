@@ -429,11 +429,11 @@ type Instance struct {
 	cutPlans [][]jlm.Range
 	// splits[li] is block li's routed experts as the CPU device holds them
 	// composed apart (split.go), the zero value for a block it does not;
-	// split is what a card's split step fills and splitHost the CPU
+	// split is what a card's split step fills and splitRest the CPU
 	// device's side of it.
 	splits    []splitBlock
 	split     nn.SplitOut
-	splitHost splitHost
+	splitRest splitRest
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer

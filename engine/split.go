@@ -20,8 +20,8 @@ type splitBlock struct {
 	plan    []jlm.Range
 }
 
-// splitHost is the CPU device's side of a card's split step (nn.SplitHost).
-type splitHost struct{ s *Instance }
+// splitRest is the CPU device's side of a card's split step (nn.SplitOther).
+type splitRest struct{ s *Instance }
 
 // splitGraph is mixture block li's graph as a card runs it with its step
 // split by where its pages are: each pick's weight masked to the card's
@@ -47,7 +47,7 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 // split (splitGraph), once, and hands the card what a split step fills: a
 // one-row step of a block streaming its experts runs the selected experts
 // the card's page space holds there and the rest here, from the host's
-// pages (splitHost.SplitRest), their sum added on the card. A block
+// pages (splitRest.SplitRest), their sum added on the card. A block
 // already composed so keeps its form; a move composes nothing.
 func (s *Instance) composeSplits(lo, hi int) {
 	sd, card := s.ld.(nn.SplitDevice)
@@ -86,17 +86,17 @@ func (s *Instance) composeSplits(lo, hi int) {
 		held = true
 	}
 	if held {
-		s.splitHost.s = s
-		s.split.Host = &s.splitHost
+		s.splitRest.s = s
+		s.split.Rest = &s.splitRest
 		sd.SetSplit(&s.split)
 	}
 }
 
 // SplitRest runs on the CPU device the experts a card left to the host of
 // block li's split step, from the host's pages, over the row the card read
-// back, writing their sum (nn.SplitHost); a block whose experts it holds
+// back, writing their sum (nn.SplitOther); a block whose experts it holds
 // no composition of apart runs whole on the card.
-func (h *splitHost) SplitRest(li int, out *nn.SplitOut) (bool, error) {
+func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	s := h.s
 	if li >= len(s.splits) || s.splits[li].in == 0 {
 		return false, nil

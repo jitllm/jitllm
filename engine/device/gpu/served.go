@@ -1907,7 +1907,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *
 	for _, w := range f.hinW {
 		n += w
 	}
-	if mask == nil || sum == nil || mk != k || out.Host == nil || len(out.Sel) != k || len(out.Picks) != k || len(out.Row) < n+k || len(out.Sum) < sk {
+	if mask == nil || sum == nil || mk != k || out.Rest == nil || len(out.Sel) != k || len(out.Picks) != k || len(out.Row) < n+k || len(out.Sum) < sk {
 		return false, fmt.Errorf("tier: a split of %d picks reading %d floats into a sum of %d, handed %d picks, %d and %d floats",
 			k, n, sk, len(out.Picks), len(out.Row), len(out.Sum))
 	}
@@ -1930,7 +1930,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *
 			}
 		}
 		out.Hits, out.Misses = hits, k-hits
-		agreed, err := out.Host.SplitRest(st.li, out)
+		agreed, err := out.Rest.SplitRest(st.li, out)
 		if err != nil {
 			return false, err
 		}
