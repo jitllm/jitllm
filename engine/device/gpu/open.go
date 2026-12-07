@@ -61,6 +61,8 @@ type openOpts struct {
 	pools *PoolRegistry
 	// back is the device constructors; nil, the real backends'.
 	back *hostBackends
+	// links is WithLinkRates' statement.
+	links LinkRates
 	// faults is WithFaults' set, jitllmfault builds only.
 	faults *tierFaults
 }

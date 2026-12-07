@@ -122,7 +122,10 @@ type Driver struct {
 	// Driver API reference, cuMemcpyPeer and cuCtxEnablePeerAccess).
 	cuMemcpyPeer          func(CUdevptr, CUctx, CUdevptr, CUctx, uint64) CUresult
 	cuDeviceCanAccessPeer func(*int32, CUdevice, CUdevice) CUresult
-	cuCtxEnablePeerAccess func(CUctx, uint32) CUresult
+	// cuDeviceGetP2PAttribute is optional: without it no pair is taken for
+	// one joined by a link (Device.Linked).
+	cuDeviceGetP2PAttribute func(*int32, uint32, CUdevice, CUdevice) CUresult
+	cuCtxEnablePeerAccess   func(CUctx, uint32) CUresult
 	// cuCtxDisablePeerAccess is optional: a driver without it keeps a pair
 	// it enabled.
 	cuCtxDisablePeerAccess func(CUctx) CUresult
