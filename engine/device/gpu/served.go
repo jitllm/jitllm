@@ -1920,7 +1920,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *
 			}
 			at += f.hinW[j]
 		}
-		st.cw = growF32(st.cw, k)
+		st.cw, st.zero = growF32(st.cw, k), growF32(st.zero, max(mk, sk))
 		hm := out.Row[n : n+k]
 		for j, e := range st.sel {
 			out.Sel[j], out.Picks[j], hm[j], st.cw[j] = e, e, 1, 0

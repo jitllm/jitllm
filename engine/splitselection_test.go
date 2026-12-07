@@ -122,6 +122,13 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	if hits == 0 || misses == 0 {
 		t.Fatalf("%d experts ran on the card and %d on the host: the selection never split both ways", hits, misses)
 	}
+	// Warm: the host reads an expert page the first time a split leaves
+	// it there, a read a later token of the same selections does not make.
+	for range 8 {
+		if _, err := s.Forward(ids[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	b := g.Stats()
 	allocs := testing.AllocsPerRun(4, func() {
 		if _, err := s.Forward(ids[0]); err != nil {
