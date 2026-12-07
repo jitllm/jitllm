@@ -2581,11 +2581,17 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 	return ok
 }
 
-// respace makes the card's expert page space again once the head has taken
-// its room, where the head's placement gave the space back (its buffers
-// make their room as every buffer does, dropCaches): the streamed blocks
-// join the space what is left makes, and their parts are formed over it as
-// the placement's close forms them.
+// SizeSpaces is nn.SpaceSizer: respace on every device.
+func (g *GPU) SizeSpaces() {
+	for _, d := range g.devs {
+		d.respace()
+	}
+}
+
+// respace makes the card's expert page space again where a charge after it
+// gave it back (a buffer makes its room as every buffer does, dropCaches):
+// the streamed blocks join the space what is left makes, and their parts
+// are formed over it as the placement's close forms them.
 func (d *devTier) respace() {
 	d.mu.Lock()
 	if d.space != nil || d.StreamCacheSlots < 0 || len(d.uncachedStreams()) == 0 {

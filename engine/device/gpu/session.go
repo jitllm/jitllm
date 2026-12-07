@@ -86,6 +86,9 @@ func (s *gpuSession) PlanBlocks(n int, history, head uint64) bool {
 // PlanPages forwards the placement's blocks; see GPU.PlanPages.
 func (s *gpuSession) PlanPages(blocks []uint64) bool { return s.g.PlanPages(blocks) }
 
+// SizeSpaces forwards to GPU.SizeSpaces.
+func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
+
 // BeginPlacement/EndPlacement bracket a session's whole offer sequence, so two
 // sessions placing at once do not interleave their offers and each see a
 // budget the other is spending. The lock is on the router, not a device,
