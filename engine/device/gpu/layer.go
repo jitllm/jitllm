@@ -1681,9 +1681,16 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.fail(fmt.Sprintf("block %d: %s", li, why))
 		return false
 	}
-	// The slot width is the widest block, not this one; see slots().
-	if full > g.widest {
+	// The slot width is the widest block, not this one; see slots(). A block
+	// declined here leaves it as it was: a mixture refused resident and
+	// offered again streamed does not keep its resident width.
+	if was := g.widest; full > was {
 		g.widest = full
+		defer func() {
+			if !placed {
+				g.widest = was
+			}
+		}()
 	}
 	need, _ := g.blockBytes(price)
 	// Include what admitting it charges for as long as it is resident: its KV
