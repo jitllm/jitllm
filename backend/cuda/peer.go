@@ -19,6 +19,9 @@ func (drv *Driver) loadPeer(lib *ffi.Lib) {
 	drv.cuMemcpyPeer = ffi.Fn5[CUresult, CUdevptr, CUctx, CUdevptr, CUctx, uint64](lib, "cuMemcpyPeer")
 	drv.cuDeviceCanAccessPeer = ffi.Fn3[CUresult, *int32, CUdevice, CUdevice](lib, "cuDeviceCanAccessPeer")
 	drv.cuCtxEnablePeerAccess = ffi.Fn2[CUresult, CUctx, uint32](lib, "cuCtxEnablePeerAccess")
+	if lib.Has("cuDeviceGetP2PAttribute") {
+		drv.cuDeviceGetP2PAttribute = ffi.Fn4[CUresult, *int32, uint32, CUdevice, CUdevice](lib, "cuDeviceGetP2PAttribute")
+	}
 	if lib.Has("cuCtxDisablePeerAccess") {
 		drv.cuCtxDisablePeerAccess = ffi.Fn1[CUresult, CUctx](lib, "cuCtxDisablePeerAccess")
 	}
@@ -38,6 +41,26 @@ func (d *Device) CanAccessPeer(peer *Device) bool {
 		return false
 	}
 	return can != 0
+}
+
+// p2pNativeAtomics is CU_DEVICE_P2P_ATTRIBUTE_NATIVE_ATOMIC_SUPPORTED.
+const p2pNativeAtomics = 0x03
+
+// Linked reports whether the driver says the link from d to peer carries
+// native atomics (CU_DEVICE_P2P_ATTRIBUTE_NATIVE_ATOMIC_SUPPORTED), which
+// NVLink does and peer-to-peer across PCIe does not. A pair joined only
+// through PCIe switches can be granted peer access and still have its
+// direct reads refused by the host's IOMMU: on a V100 box that refusal was
+// an MMU fault (Xid 31) that left every card of the node needing a reboot.
+func (d *Device) Linked(peer *Device) bool {
+	if d.drv.cuDeviceGetP2PAttribute == nil || d == peer {
+		return false
+	}
+	var v int32
+	if d.drv.cuDeviceGetP2PAttribute(&v, p2pNativeAtomics, d.dev, peer.dev) != 0 {
+		return false
+	}
+	return v != 0
 }
 
 // EnablePeerAccess lets the context current on the calling thread -- d's,
