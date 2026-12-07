@@ -320,8 +320,8 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						decodeAllocs(t, m, gs, instOpts2...)
 						st := gs.Stats()
 						t.Logf("%d steps uploaded by cost, %d run on the host", st.MissUploads[0], st.MissHosted[0])
-						if st.MissUploads[0] == 0 || st.MissHosted[0] != 0 || st.SplitSteps != 0 {
-							t.Fatalf("%d decode steps uploaded and %d split: the cost did not send the misses to the card", st.MissUploads[0], st.SplitSteps)
+						if st.MissUploads[0] == 0 || st.MissHosted[0] != 0 || st.SplitMisses != 0 {
+							t.Fatalf("%d decode steps uploaded, %d experts run on the host: the cost did not send the misses to the card", st.MissUploads[0], st.SplitMisses)
 						}
 					})
 				}
