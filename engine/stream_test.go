@@ -49,7 +49,9 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, openOpts2...)
+		// Every miss filled: a split step's misses run on the host, whose
+		// sum is not the card's bit for bit (TestSplitSelectionRunsWhereItsPagesAre).
+		s := testInstance(t, m, 16, append(append([]Option(nil), openOpts2...), WithSplitSelection(false))...)
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
 		placed := s.GPULayers()

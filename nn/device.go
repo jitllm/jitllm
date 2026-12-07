@@ -1333,6 +1333,51 @@ type LayerRunner interface {
 // read by the call whose first block is a second half.
 type CutDevice interface{ SetCut(cut []float32) }
 
+// SplitOut is a card's split of a streamed mixture block's one-row step
+// where its pages are: the selected experts its page space holds run there,
+// the rest on the host (graph.SplitRouted), whose sum the card adds to its
+// own before the rest of the block reads it (graph.SplitAdd). The engine
+// owns the buffers: the card fills Sel, Picks and Row and asks Rest for
+// Sum. Sel is the card's selection, Picks the experts the host runs in its
+// place, a pick the card runs given one the host runs; Row is what the
+// experts read, then the host's mask over the picks (1 where the host runs
+// the pick). Hits and Misses count the experts each side runs of the step.
+type SplitOut struct {
+	Sel, Picks   []uint32
+	Row, Sum     []float32
+	Hits, Misses int
+	Rest         SplitOther
+}
+
+// SplitOther runs on another device the experts a card left to it of
+// block li's split step, writing their sum to out.Sum. agreed is false,
+// having written nothing, where that device's own selection differs from
+// the card's: the card then runs the step whole.
+type SplitOther interface {
+	SplitRest(li int, out *SplitOut) (agreed bool, err error)
+}
+
+// SplitDevice is a card that splits a streamed mixture block's one-row
+// step by where its pages are: SetSplit hands it what a split fills, nil
+// for no split.
+type SplitDevice interface {
+	SetSplit(out *SplitOut)
+}
+
+// SplitPlacer composes a block's routed experts apart, the graph
+// graph.SplitRouted makes, beside the block's own form.
+type SplitPlacer interface {
+	PrepSplit(li int, p *LayerPlan) bool
+}
+
+// SplitRunner runs a block's routed experts apart over one row: row what
+// they read, sum what it writes their weighted sum to, picks the experts
+// it runs in place of the selection the block makes, which must be want:
+// agreed is false, having written nothing, where it is not.
+type SplitRunner interface {
+	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
+}
+
 // TokenReader takes the tokens of the rows the next call runs, for the
 // blocks that read them (an n-gram block's hash).
 type TokenReader interface{ SetTokens(toks []int32) }

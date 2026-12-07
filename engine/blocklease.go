@@ -33,6 +33,8 @@ type blockLease struct {
 	// a block with one pages in only those ranges, the rest of its page its
 	// card's.
 	cut *[][]jlm.Range
+	// made counts the experts calls made resident, each once a call.
+	made int
 }
 
 // Held is nn.Source's: block li's page is in.
@@ -67,6 +69,7 @@ func (l *blockLease) Experts(li int, sel []int32, count bool) error {
 	if err != nil {
 		return err
 	}
+	l.made += len(sel)
 	l.res.Touch(li, l.m.Cfg.NExpert, sel)
 	if count {
 		l.hot.add(li, sel)

@@ -2732,20 +2732,33 @@ func (g *GPU) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) b
 	return g.migrateKVFrom(0, li, from, k, v, pos, toDevice)
 }
 
-// migrateKVFrom is migrateKV of positions [from, pos): a history read back
-// in two parts, the first copied ahead of a move's commit. Sent up, it is the
-// whole history (from 0).
+// migrateKVFrom is migrateKV of positions [from, pos): a history moved in
+// two parts, the first copied ahead of a move's commit. A block on the CPU
+// that a move staged on a card for session sid (stageBlock) takes its
+// history there while the session still runs it on the CPU.
 func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
 	g.mu.Lock()
 	d := g.at(sid, li)
+	staged := d == nil && toDevice && g.staged[li] != nil
+	if staged {
+		d = g.staged[li]
+	}
 	g.mu.Unlock()
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
-	if !d.migrateKVFrom(sid, li, from, k, v, pos, toDevice) {
+	if staged {
+		d.mu.Lock()
+		s, ok := d.stagedFor[li]
+		d.mu.Unlock()
+		if !ok || s != sid {
+			return false
+		}
+	}
+	if !d.migrateKVFrom(sid, li, from, k, v, pos, toDevice, staged) {
 		return false
 	}
-	return !toDevice || g.refreshTo(sid, li, 0, pos)
+	return !toDevice || staged || g.refreshTo(sid, li, 0, pos)
 }
 
 // refreshTo brings session sid's copies of block li's history to the pos

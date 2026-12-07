@@ -83,7 +83,7 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string, mixed bool) {
 		t.Fatalf("the fixture routes %d of %d experts; the gate needs 2 <= k and 2k-1 experts", k, m.Cfg.NExpert)
 	}
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61}
-	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	io := []Option{WithKVF16(false), WithStreamTrial(false), WithSplitSelection(false)}
 	cpu := func() [][]float32 {
 		s := testInstance(t, m, len(ids)+8, io...)
 		defer s.Close()
@@ -202,7 +202,7 @@ func spaceTakesABlockBack(t *testing.T, path, spec string) {
 		noDevice(t, spec, err)
 	}
 	defer g.Close()
-	s := testInstance(t, m, 24, WithKVF16(false), WithStreamTrial(false))
+	s := testInstance(t, m, 24, WithKVF16(false), WithStreamTrial(false), WithSplitSelection(false))
 	defer s.Close()
 	if err := s.SetDevice(g); err != nil {
 		t.Fatal(err)

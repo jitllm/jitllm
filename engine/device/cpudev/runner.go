@@ -1,6 +1,7 @@
 package cpudev
 
 import (
+	"fmt"
 	"slices"
 	"unsafe"
 
@@ -97,6 +98,12 @@ type Runner struct {
 	// makes another expert resident than the first the kernels read, and
 	// FaultWeight weighs each row's first pick by zero: a gate's violations.
 	FaultPicks, FaultExpert, FaultWeight bool
+	// Picks is the next decode call's selection, given in place of the one
+	// its codes before the banks compute (Form.Picks), which must be Want:
+	// a device that ran some of the selection elsewhere hands the rest
+	// here, and a selection of the form's own that differs from the one
+	// the other device made is ErrPicksDiffer.
+	Picks, Want []uint32
 }
 
 // NewRunner is a runner of forms on dev, paging through res, its rotary
@@ -187,6 +194,16 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 		return nil
 	}
 	r.dev.Calls(c, f.Codes[lo:f.Split])
+	if r.Picks != nil {
+		k := f.SelN / max(f.Rows, 1)
+		if !f.Picks || len(r.Picks) != k || len(r.Want) != k {
+			return fmt.Errorf("cpudev: block %d's form takes no selection of %d given in place of its own", li, len(r.Picks))
+		}
+		if !slices.Equal(b.Own[f.Sel][:k], r.Want) {
+			return ErrPicksDiffer
+		}
+		copy(b.Own[f.Sel][:k], r.Picks)
+	}
 	err := r.experts(b, f, li, 1, true)
 	defer r.res.ReleaseExperts()
 	if err != nil {
@@ -266,7 +283,7 @@ func (r *Runner) experts(b *Bound, f *Form, li, n int, count bool) error {
 	if len(r.picked) < ne {
 		r.picked = make([]bool, ne)
 	}
-	r.sel = r.sel[:0]
+	r.sel = slices.Grow(r.sel[:0], len(picks))
 	for _, x := range picks {
 		if int(x) >= ne {
 			// No page: the pager names it.
@@ -334,3 +351,14 @@ func containsInt(s []int, v int) bool {
 	}
 	return false
 }
+
+// picksDiffer is ErrPicksDiffer's type.
+type picksDiffer string
+
+func (e picksDiffer) Error() string { return string(e) }
+
+// ErrPicksDiffer is Runner.Form's error where the selection a block's codes
+// make differs from Runner.Want: the selection given in its place was made
+// over other numbers, and splitting it would count an expert twice or not
+// at all.
+const ErrPicksDiffer picksDiffer = "cpudev: the block's selection differs from the one given in place of it"

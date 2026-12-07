@@ -37,8 +37,8 @@ type BlockMove struct {
 	// took: time the sequence did not wait.
 	Staged  int
 	Prepare time.Duration
-	// KVAhead is the part of KVBytes copied to the CPU's pages ahead of the
-	// commit, the positions no token wrote again: the commit read back the
+	// KVAhead is the part of KVBytes copied to the target's pages ahead of
+	// the commit, the positions no token wrote again: the commit moved the
 	// rest.
 	KVAhead uint64
 	// Pause is the commit: what the sequence waited between two tokens.
@@ -79,13 +79,16 @@ type PendingMove struct {
 	kept  []int
 	// hist says the history of kept[i] reached the CPU's pages ahead of the
 	// commit as far as at, the session's position at PrepareMove, copied a
-	// block a token from next (copyAhead); stale says the session went back
-	// below at since, or sess is no longer the one bound.
-	hist  []bool
-	at    int
-	next  int
-	sess  *Session
-	stale bool
+	// block a token from next (copyAhead); up says the same of cpu[i] and
+	// the card's staged copy of it, from nextUp. stale says the session went
+	// back below at since, or sess is no longer the one bound.
+	hist   []bool
+	up     []bool
+	at     int
+	next   int
+	nextUp int
+	sess   *Session
+	stale  bool
 	// beside is the tokens the instance ran while the preparation did.
 	beside int
 }
@@ -145,7 +148,7 @@ func (s *Instance) MoveBlocks(lo, hi int, to string) (BlockMove, error) {
 	var mv BlockMove
 	t0 := time.Now()
 	if len(cpu) > 0 {
-		placed, err := s.placeOnto(lo, hi, to)
+		placed, err := s.placeOnto(lo, hi, to, nil)
 		for _, li := range placed {
 			mv.KVBytes += s.blockHistoryAt(li, s.pos)
 			mv.RecBytes += s.recBytesOf(li)
@@ -312,15 +315,45 @@ func (p *PendingMove) unkeep() {
 
 // ahead is a pending move's step at the start of each token: the token
 // counts as one run beside the preparation while the pages are in flight,
-// and the next block's history is copied ahead (copyAhead).
+// and the next block's history is copied ahead (copyAhead, copyUp).
 func (p *PendingMove) ahead() {
 	select {
 	case <-p.done:
+		if !p.toCPU && p.nextUp < len(p.cpu) {
+			p.copyUp()
+		}
 	default:
 		p.beside++
 	}
 	if p.toCPU && p.next < len(p.kept) {
 		p.copyAhead()
+	}
+}
+
+// copyUp is copyAhead from the CPU: the history of the next block of the
+// range on the CPU that the card staged goes to the staged copy's pages,
+// positions [0, at), so the commit sends up only what the tokens since
+// wrote. It runs once the staging has finished, the session still running
+// the block on the CPU.
+func (p *PendingMove) copyUp() {
+	s := p.s
+	p.stale = p.stale || s.Session != p.sess || s.pos < p.at
+	for !p.stale && p.nextUp < len(p.cpu) {
+		i, li := p.nextUp, p.cpu[p.nextUp]
+		p.nextUp++
+		pg := &s.kv.layers[li]
+		if !p.staged[len(p.blocks)+i] || s.devAt(li) || pg.p == 0 || pg.win > 0 || p.at <= 0 || s.readsOther(li) || s.kv.nHist(li) > 0 || s.kv.share != nil {
+			continue
+		}
+		from, fok := s.routes[routeLanes].kvmig.(nn.KVRangeMigrator)
+		to, tok := s.routes[routeView].kvmig.(nn.KVRangeMigrator)
+		if !fok || !tok {
+			p.stale = true
+			return
+		}
+		_, _, k, v := kvMigBufs(s.kvlAt(li), p.at)
+		p.up[i] = from.MigrateKVRange(li, 0, p.at, k, v, false) && to.MigrateKVRange(li, 0, p.at, k, v, true)
+		return
 	}
 }
 
@@ -352,7 +385,7 @@ func (p *PendingMove) copyAhead() {
 	}
 }
 
-// histFrom is the position block li's history reached the CPU's pages
+// histFrom is the position block li's history reached the target's pages
 // ahead of the commit, 0 for none.
 func (p *PendingMove) histFrom(li int) int {
 	if p == nil || p.stale || p.s.Session != p.sess || p.s.pos < p.at {
@@ -360,6 +393,11 @@ func (p *PendingMove) histFrom(li int) int {
 	}
 	for i, k := range p.kept {
 		if k == li && p.hist[i] {
+			return p.at
+		}
+	}
+	for i, k := range p.cpu {
+		if k == li && p.up[i] {
 			return p.at
 		}
 	}
@@ -385,6 +423,23 @@ func (s *Instance) migrateTail(li, from, pos int) bool {
 	}
 	_, _, k, v := kvMigBufs(s.kvlAt(li), pos-from)
 	return src.MigrateKVRange(li, from, pos, k, v, false) && dst.MigrateKVRange(li, from, pos, k, v, true)
+}
+
+// migrateUp is migrateKV to the card of a block whose positions [0, from)
+// reached its staged copy ahead of the commit (copyUp): only [from, pos)
+// are sent up, and all of them where the card holds none of the first part.
+func (s *Instance) migrateUp(li, from, pos int) bool {
+	src, sok := s.routes[routeLanes].kvmig.(nn.KVRangeMigrator)
+	dst, dok := s.routes[routeView].kvmig.(nn.KVRangeMigrator)
+	if !sok || !dok || from <= 0 || from >= pos {
+		return s.migrateKV(li, pos, true)
+	}
+	_, _, k, v := kvMigBufs(s.kvlAt(li), pos-from)
+	if !src.MigrateKVRange(li, from, pos, k, v, false) || !dst.MigrateKVRange(li, from, pos, k, v, true) {
+		return s.migrateKV(li, pos, true)
+	}
+	s.migrated(li, pos, true)
+	return true
 }
 
 // prepareMove is PrepareMove to a card. With place the blocks of the range on
@@ -434,7 +489,8 @@ func (s *Instance) prepareMove(lo, hi int, to string, place bool) (*PendingMove,
 		p.plans = append(p.plans, *s.planFor(li))
 	}
 	stage := append(slices.Clone(p.blocks), cpu...)
-	p.staged = make([]bool, len(stage))
+	p.staged, p.up = make([]bool, len(stage)), make([]bool, len(cpu))
+	p.at, p.sess = s.pos, s.Session
 	s.pending = p
 	mover, ok := s.ld.(nn.BlockMover)
 	// Staging reads the block's page and hands the tier its weights while the
@@ -503,11 +559,15 @@ func (s *Instance) stagesWhole(li int) bool {
 
 // Ready reports that the target has finished preparing, so Commit will not
 // wait for it, and a move to the CPU has copied every block's history it
-// copies ahead (copyAhead, a block a token).
+// copies ahead (copyAhead, a block a token), and a move from the CPU has
+// copied up every staged block's history it copies up (copyUp).
 func (p *PendingMove) Ready() bool {
 	select {
 	case <-p.done:
-		return !p.toCPU || p.stale || p.next >= len(p.kept)
+		if p.toCPU {
+			return p.stale || p.next >= len(p.kept)
+		}
+		return p.stale || p.nextUp >= len(p.cpu)
 	default:
 		return false
 	}
@@ -565,8 +625,11 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 		return mv, err
 	}
 	if len(p.cpu) > 0 {
-		placed, err := s.placeOnto(p.lo, p.hi, p.to)
+		placed, err := s.placeOnto(p.lo, p.hi, p.to, p)
 		for _, li := range placed {
+			if from := p.histFrom(li); from > 0 {
+				mv.KVAhead += s.blockHistoryAt(li, from)
+			}
 			mv.KVBytes += s.blockHistoryAt(li, s.pos)
 			mv.RecBytes += s.recBytesOf(li)
 		}

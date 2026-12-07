@@ -211,6 +211,19 @@ type streamBank struct {
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
+	// cw is a split step's mask as the card writes it (splitIn); splitSet
+	// says the block's split vectors hold the last split step's, and zero
+	// is what puts them back.
+	cw, zero []float32
+	splitSet bool
+}
+
+// growF32 returns s resized to n, reusing its array when it is big enough.
+func growF32(s []float32, n int) []float32 {
+	if cap(s) < n {
+		return make([]float32, n)
+	}
+	return s[:n]
 }
 
 // growU32 returns s resized to n, reusing its array when it is big enough.
@@ -1907,6 +1920,21 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		if b != nil {
 			l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
 			l.auxBytes += uint64(4 * len(v.V))
+		}
+	}
+	// A split's vectors start as a step the card runs whole reads them.
+	if mk, sk := splitVecs(p.Graph); mk > 0 && sk > 0 {
+		one := make([]float32, mk)
+		for i := range one {
+			one[i] = 1
+		}
+		for _, v := range []nn.RoleVector{{Role: jlm.RoleSplitMask, V: one}, {Role: jlm.RoleSplitSum, V: make([]float32, sk)}} {
+			var b backend.Buf
+			up(&b, v.V)
+			if b != nil {
+				l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
+				l.auxBytes += uint64(4 * len(v.V))
+			}
 		}
 	}
 	if err == nil {
@@ -5166,11 +5194,12 @@ func (g *devTier) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 // paged history here -- a tower, whose keys live for one encode -- has
 // nothing to move.
 func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
-	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice, false)
 }
 
-// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom).
-func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
+// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom);
+// ahead is a history sent up ahead of a move's commit.
+func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice, ahead bool) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -5184,7 +5213,15 @@ func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos in
 	if kvp == nil || !kvp.paged || pos <= 0 {
 		return l != nil
 	}
-	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice); err != nil {
+	if toDevice && from > 0 {
+		// Sent up in two parts, the second needs the first here: a block
+		// prepared anew since holds none of it, and the caller sends it all.
+		pl, ok := g.kvPages().layers[g.sessKey(sid, li)]
+		if !ok || !g.holdsBelow(pl, seqID{sid, 0}, from) {
+			return false
+		}
+	}
+	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice, ahead); err != nil {
 		g.fail(fmt.Sprintf("MigrateKV: block %d: %v", li, err))
 		return false
 	}
