@@ -118,7 +118,7 @@ func TestRecipeRunnerFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a block that meets its expectations failed: %v", err)
 	}
-	if strings.Contains(out, ":4242") || ports["4242"] == "" {
+	if loopbackRE().MatchString(out) || ports["4242"] == "" || !strings.Contains(out, "127.0.0.1:"+ports["4242"]) {
 		t.Fatalf("127.0.0.1:4242 was not rewritten to a free port: %q, %v", out, ports)
 	}
 }
