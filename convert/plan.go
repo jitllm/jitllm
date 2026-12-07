@@ -14,6 +14,9 @@ import (
 // the shards' headers alone (PlanShards).
 type ShardPlan struct {
 	Header *jlm.Header
+	// Config is the container's config, its blocks' and front's graphs as
+	// the conversion states them.
+	Config *jlm.Config
 	// Size is the container's length in bytes.
 	Size uint64
 	// ByType is the container's tensor bytes by type, planes aligned.
@@ -84,7 +87,7 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 	if err != nil {
 		return nil, err
 	}
-	p := &ShardPlan{Header: h, Size: size, ByType: map[jlm.Type]uint64{}}
+	p := &ShardPlan{Header: h, Config: s.Config, Size: size, ByType: map[jlm.Type]uint64{}}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		n, err := jlm.StoredBytes(t.Type, t.Dims, t.NDim)

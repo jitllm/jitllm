@@ -79,7 +79,10 @@ func withCfg(m *model.Model, c *model.Config) func() {
 // reads in place of the container's (restate). Each changed field must read
 // back from the restated container as the violation set it. edit, where not
 // nil, is made to the container's config after them. The parts outside the
-// blocks the converter states over the same come with them.
+// blocks the converter states over the same come with them. A HuggingFace
+// directory with no changed field to read back is stated from its headers
+// (convert.PlanSafetensors): a released checkpoint's tensors are tens of
+// gigabytes the graphs do not read.
 func restatedBlocks(m *model.Model, edit func(*jlm.Config)) (jlm.BlockGraphs, jlm.FrontGraphs, error) {
 	src, err := convertedFrom(m)
 	if err != nil {
@@ -96,24 +99,36 @@ func restatedBlocks(m *model.Model, edit func(*jlm.Config)) (jlm.BlockGraphs, jl
 	hook := m.Front.Restate
 	m.Front.Mu.Unlock()
 	fields := statedFields()
+	var stated []string
+	for _, f := range changed {
+		if _, ok := fields[f]; ok {
+			stated = append(stated, f)
+		}
+	}
+	restate := func(s *jlm.Source) {
+		*s.Config = *jc
+		for _, f := range stated {
+			fields[f](s.Config, m.Cfg)
+		}
+		if edit != nil {
+			edit(s.Config)
+		}
+		restatedTensors(s, hook)
+	}
+	if dir, q8 := strings.CutSuffix(src, q8Suffix); isDir(dir) && len(stated) == 0 {
+		p, err := convert.PlanSafetensors(dir, append(dirOptions(q8), convert.WithStatedSource(restate))...)
+		if err != nil {
+			return jlm.BlockGraphs{}, jlm.FrontGraphs{}, fmt.Errorf("restating %s: %w", src, err)
+		}
+		return p.Config.Blocks, p.Config.Front, nil
+	}
 	dir, err := os.MkdirTemp("", "restated")
 	if err != nil {
 		return jlm.BlockGraphs{}, jlm.FrontGraphs{}, err
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "restated"+model.Ext)
-	if err := convertStated(src, path, func(s *jlm.Source) {
-		*s.Config = *jc
-		for _, f := range changed {
-			if state, ok := fields[f]; ok {
-				state(s.Config, m.Cfg)
-			}
-		}
-		if edit != nil {
-			edit(s.Config)
-		}
-		restatedTensors(s, hook)
-	}); err != nil {
+	if err := convertStated(src, path, restate); err != nil {
 		return jlm.BlockGraphs{}, jlm.FrontGraphs{}, fmt.Errorf("restating %s: %w", src, err)
 	}
 	cf, err := jlm.Open(path)
@@ -129,10 +144,7 @@ func restatedBlocks(m *model.Model, edit func(*jlm.Config)) (jlm.BlockGraphs, jl
 		return blocks, front, nil
 	}
 	defer r.Close()
-	for _, f := range changed {
-		if _, ok := fields[f]; !ok {
-			continue
-		}
+	for _, f := range stated {
 		if got, want := reflect.ValueOf(*r.Cfg).FieldByName(f).Interface(), reflect.ValueOf(*m.Cfg).FieldByName(f).Interface(); !sameStated(got, want) {
 			return jlm.BlockGraphs{}, jlm.FrontGraphs{}, fmt.Errorf("restating %s: the container states %s %v where the violation set %v", src, f, got, want)
 		}
@@ -443,12 +455,14 @@ func statedModel(t testing.TB, src string, edit func(*jlm.Source)) *model.Model 
 // TestAnUnviolatedModelIsStatedAgainAsItWas holds statedAgain to the
 // converter: a model no violation has touched is stated again graph for
 // graph as its container states it, and one with a feature switched off
-// is not.
+// is not. A HuggingFace directory is stated again from its headers, and a
+// window it widens there states other graphs.
 func TestAnUnviolatedModelIsStatedAgainAsItWas(t *testing.T) {
-	for _, name := range []string{"synth-phi2.gguf", "synth-llama4.gguf", "synth-gemma3n.gguf", "synth-gemma4-e.gguf", "synth-olmo2.gguf"} {
+	for _, name := range []string{"synth-phi2.gguf", "synth-llama4.gguf", "synth-gemma3n.gguf", "synth-gemma4-e.gguf", "synth-olmo2.gguf",
+		"synth-hf-ergo", "synth-hf-ergo" + q8Suffix} {
 		t.Run(name, func(t *testing.T) {
 			src, ok := existingModel(testmodels.Path(name))
-			if !ok || !strings.HasSuffix(src, ".gguf") {
+			if !ok {
 				testmodels.Missing(t, "MODEL MISSING: %s (see docs/testing.md) -- this gate proved nothing", testmodels.Path(name))
 			}
 			m, err := model.Open(jlmOf(t, src))
@@ -457,17 +471,30 @@ func TestAnUnviolatedModelIsStatedAgainAsItWas(t *testing.T) {
 			}
 			defer m.Close()
 			jc := m.Container.Config()
-			was := jc.Blocks
+			was, wasFront := jc.Blocks, jc.Front
 			same := func() bool {
 				return slices.Equal(jc.Blocks.Of, was.Of) && slices.Equal(jc.Blocks.Graphs, was.Graphs)
 			}
-			got, _, err := restatedBlocks(m, nil)
+			got, front, err := restatedBlocks(m, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(got.Of, was.Of) || !slices.Equal(got.Graphs, was.Graphs) {
 				t.Fatalf("stated again untouched, %d graphs for %d blocks where the container states %d for %d",
 					len(got.Graphs), len(got.Of), len(was.Graphs), len(was.Of))
+			}
+			if !slices.Equal(front.Names, wasFront.Names) || !slices.Equal(front.Graphs, wasFront.Graphs) {
+				t.Fatalf("stated again untouched, the front states %v where the container states %v", front.Names, wasFront.Names)
+			}
+			if !strings.HasSuffix(src, ".gguf") {
+				if windowOf(m) == 0 {
+					t.Fatal("no block slides: the window edit below would prove nothing")
+				}
+				undo := jlmMut(m, func(c *jlm.Config) { c.SWAWindow = 1 << 20 })
+				if same() {
+					t.Fatal("the window widened states the same graphs: statedWith reads no edit")
+				}
+				undo()
 			}
 			undo := cfgMut(m, func(c *model.Config) { c.RopeNeox = !c.RopeNeox })
 			if same() {
