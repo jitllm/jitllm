@@ -1467,15 +1467,6 @@ type PagePlanner interface {
 	PlanPages(blocks []uint64) bool
 }
 
-// SpaceSizer is a device whose expert page spaces take what a placement
-// leaves once everything that outranks them has its room: the head, the
-// code composed beside the blocks, the history grown ahead. SizeSpaces
-// makes a space the placement's later charges gave back again from what is
-// left.
-type SpaceSizer interface {
-	SizeSpaces()
-}
-
 // RefusalReporter lists the blocks the caller runs on the device whose last
 // reservation for it refused, so room is made there.
 type RefusalReporter interface{ Refused() []int }

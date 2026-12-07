@@ -1166,11 +1166,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm {
 		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
 	}
-	// The experts' pages have the lowest use rate a byte: their space takes
-	// what all of that left.
-	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 {
-		ss.SizeSpaces()
-	}
 	return nil
 }
 

@@ -2582,13 +2582,6 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 	return ok
 }
 
-// SizeSpaces is nn.SpaceSizer: respace on every device.
-func (g *GPU) SizeSpaces() {
-	for _, d := range g.devs {
-		d.respace()
-	}
-}
-
 // respace makes the card's expert page space again where a charge after it
 // gave it back (a buffer makes its room as every buffer does, dropCaches):
 // the streamed blocks join the space what is left makes, and their parts
