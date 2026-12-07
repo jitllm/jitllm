@@ -1932,10 +1932,11 @@ type devShared struct {
 	// Guarded by mu.
 	stream map[int]bool
 	// space is the model's expert page space on this card, nil for none
-	// (sizeAutoCaches), and spaceOwe the room its last sizing kept out of it
-	// for the history. Guarded by mu.
-	space    *expSpace
-	spaceOwe uint64
+	// (sizeAutoCaches), spaceOwe the room its last sizing kept out of it for
+	// the history, and dropNeed the most room a charge gave it back for since
+	// respace last cleared it. Guarded by mu.
+	space              *expSpace
+	spaceOwe, dropNeed uint64
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close

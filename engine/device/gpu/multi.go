@@ -1337,6 +1337,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 	if sp == nil || !g.room(n-min(n, sp.bytes())) {
 		return false
 	}
+	g.dropNeed = max(g.dropNeed, n)
 	for _, l := range g.spaceLayers() {
 		g.unjoin(l)
 		g.CachesDropped++
@@ -2592,14 +2593,27 @@ func (g *GPU) SizeSpaces() {
 // gave it back (a buffer makes its room as every buffer does, dropCaches):
 // the streamed blocks join the space what is left makes, and their parts
 // are formed over it as the placement's close forms them.
+//
+// Forming the parts over the space takes room of its own (their instances,
+// the arena they grow), which a space sized to the last byte leaves none
+// of: the space goes back and is made again, smaller by what the forming
+// asked for each block, at most a few times.
 func (d *devTier) respace() {
 	d.mu.Lock()
-	if d.space != nil || d.StreamCacheSlots < 0 || len(d.uncachedStreams()) == 0 {
-		d.mu.Unlock()
-		return
+	var keep uint64
+	for range 4 {
+		ls := d.uncachedStreams()
+		if d.space != nil || d.StreamCacheSlots < 0 || len(ls) == 0 {
+			break
+		}
+		d.dropNeed = 0
+		d.sizeAutoCaches(d.spaceOwe + keep)
+		d.prewarmPromptWidths()
+		if d.space != nil || d.dropNeed == 0 {
+			break
+		}
+		keep = 2*keep + d.dropNeed*uint64(len(ls))
 	}
-	d.sizeAutoCaches(d.spaceOwe)
-	d.prewarmPromptWidths()
 	d.mu.Unlock()
 	if !d.NoStreamWarm {
 		d.warmStreams()
