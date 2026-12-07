@@ -2536,7 +2536,13 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		if plan == nil || !d.headScratch(plan) {
 			continue
 		}
-		if d.PrepHead(h) || d.headFromSpace(h) {
+		ok := d.PrepHead(h)
+		if ok {
+			d.respace()
+		} else {
+			ok = d.headFromSpace(h)
+		}
+		if ok {
 			g.mu.Lock()
 			g.head = d
 			delete(g.headRoute, sid)
@@ -2551,8 +2557,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 // headFromSpace places the head where it did not fit beside the card's
 // expert page space: the head is read every token, an expert page at its
 // selection rate, so the space gives its room back and is made again from
-// what the head leaves (sizeAutoCaches), its blocks' parts formed over it
-// as the placement's close forms them.
+// what the head leaves (respace).
 func (d *devTier) headFromSpace(h *nn.Head) bool {
 	d.mu.Lock()
 	sp := d.space
@@ -2567,9 +2572,25 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 		return false
 	}
 	ok := d.PrepHead(h)
-	d.mu.Lock()
 	if ok {
+		d.mu.Lock()
 		d.SpaceYields++
+		d.mu.Unlock()
+	}
+	d.respace()
+	return ok
+}
+
+// respace makes the card's expert page space again once the head has taken
+// its room, where the head's placement gave the space back (its buffers
+// make their room as every buffer does, dropCaches): the streamed blocks
+// join the space what is left makes, and their parts are formed over it as
+// the placement's close forms them.
+func (d *devTier) respace() {
+	d.mu.Lock()
+	if d.space != nil || d.StreamCacheSlots < 0 || len(d.uncachedStreams()) == 0 {
+		d.mu.Unlock()
+		return
 	}
 	d.sizeAutoCaches(d.spaceOwe)
 	d.prewarmPromptWidths()
@@ -2577,7 +2598,6 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 	if !d.NoStreamWarm {
 		d.warmStreams()
 	}
-	return ok
 }
 
 // EmbedRows gathers the input rows on the device that holds the head
