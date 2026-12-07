@@ -188,14 +188,17 @@ func (c *cudaDev) PeerAccess(from Device) bool {
 }
 
 // peerTo enables peer access between c and f once, both ways, and reports
-// whether the driver granted it.
+// whether the driver granted it: only for a pair joined by a link
+// (cuda.Device.Linked). A pair the driver would let address each other
+// across PCIe switches copies through the host instead, since a direct read
+// the host's IOMMU refuses faults the node rather than failing the copy.
 func (c *cudaDev) peerTo(f *cudaDev) bool {
 	c.peerMu.Lock()
 	defer c.peerMu.Unlock()
 	if v, ok := c.peers[f]; ok {
 		return v
 	}
-	ok := c.d.CanAccessPeer(f.d) && f.d.CanAccessPeer(c.d)
+	ok := c.d.CanAccessPeer(f.d) && f.d.CanAccessPeer(c.d) && c.d.Linked(f.d) && f.d.Linked(c.d)
 	if ok {
 		var err error = errCUDAClosed
 		c.do(func() { err = c.d.EnablePeerAccess(f.d) })
