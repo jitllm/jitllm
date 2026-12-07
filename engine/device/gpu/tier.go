@@ -680,9 +680,10 @@ type Stats struct {
 	CrossBlockEvictions int
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
-	// formats among those; SpacesMade counts the spaces made (newSpace).
+	// formats among those; SpacesMade counts the spaces made (newSpace), and
+	// SpaceYields the heads that took their room from a space (prepHead).
 	Streaming, SpaceBlocks, SpaceFormats int
-	SpacesMade                           int
+	SpacesMade, SpaceYields              int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// and CacheBytes is what the caches sized after placement hold now.
 	CachesDropped int
@@ -1070,6 +1071,7 @@ func (s *Stats) add(o Stats) {
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
 	s.SpacesMade += o.SpacesMade
+	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
@@ -1930,8 +1932,10 @@ type devShared struct {
 	// Guarded by mu.
 	stream map[int]bool
 	// space is the model's expert page space on this card, nil for none
-	// (sizeAutoCaches). Guarded by mu.
-	space *expSpace
+	// (sizeAutoCaches), and spaceOwe the room its last sizing kept out of it
+	// for the history. Guarded by mu.
+	space    *expSpace
+	spaceOwe uint64
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close

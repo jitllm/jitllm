@@ -177,6 +177,7 @@ sweep by name and are never resolved.
 | `JITLLM_BENCH_MODEL` | `model` gates that call `benchModel` (e.g. `TestPrefillMatchesForward`) | one model file | the smallest quantized language model in the directory |
 | | `engine.BenchmarkGemmaDecode` | one model file | `gemma-2b.gguf` |
 | `JITLLM_ROUTE_MODEL` | `engine.TestRoutingLocality`, `TestHotnessIsAProbability` | a mixture-of-experts model file | test skips |
+| `JITLLM_PAGES_MODEL` | `engine.TestPagesPlacedByUseRate`'s `real` arm, over every CUDA card in `JITLLM_TEST_DEVICES` | a container path: Ergo's first eight blocks in BF16 | `Ergo-cut8-bf16.jlm` in the model directory |
 | `JITLLM_MLA_MODEL` | `engine.TestMLAPrefillMatchesDecode`, `TestMLABatchMatchesDecode` | a real MLA model (name or path) | the synth-deepseek fixtures |
 | `JITLLM_REPLAY_MODEL` | `composer.TestComposedGPUFormsHoldRealRows` | a GGUF name or path; its captured rows sit beside it as `<name>.rows`, written from its container by `go run ./scripts/replayrows -model M.jlm -out <name>.rows` | `Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf` |
 | `JITLLM_DEV_MODEL` | `engine/device/gpu.TestContainerAgreesHostAndDevice` | one file name in the directory | first present of tinyllama, Llama-3.2-1B, Qwen3-MoE, gemma-2b, olmoe |

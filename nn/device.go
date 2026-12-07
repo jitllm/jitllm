@@ -1457,6 +1457,16 @@ type BlockPlanner interface {
 	PlanBlocks(n int, history, head uint64) bool
 }
 
+// PagePlanner is told the whole bytes of each block a placement will offer,
+// in order, after PlanBlocks, and answers whether its devices hold every one
+// whole beside the history and the head PlanBlocks named. Where they do
+// not, the pages every token reads -- the head, the dense blocks, the
+// mixtures' bases -- take the room first, and the routed experts' pages
+// share what is left: the caller streams every mixture block.
+type PagePlanner interface {
+	PlanPages(blocks []uint64) bool
+}
+
 // RefusalReporter lists the blocks the caller runs on the device whose last
 // reservation for it refused, so room is made there.
 type RefusalReporter interface{ Refused() []int }

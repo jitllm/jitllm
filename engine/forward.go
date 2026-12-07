@@ -1094,7 +1094,13 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		s.placing, s.placeErr = true, nil
 		s.autoStreamed = 0
 		clear(s.streamedOn)
+		if pp, ok := ld.(nn.PagePlanner); ok {
+			s.streamByRate(pp, s.lo, hi)
+		}
 		s.offerRange(s.lo, hi)
+		if s.placeErr == nil {
+			s.rateFirst(hi)
+		}
 		if s.placeErr == nil {
 			s.placeErr = s.pageOnCards(s.lo, hi)
 		}
@@ -1526,6 +1532,77 @@ func (s *Instance) restream(li int) bool {
 	}
 	s.unstream(li)
 	return false
+}
+
+// streamByRate places the range's pages by use rate. Where the devices
+// cannot hold every block whole (nn.PagePlanner), the pages every token
+// reads take the room first -- the dense blocks, the mixtures' bases, the
+// head -- and every mixture block streams its routed experts through the
+// card's one page space, which takes what they leave: a block resident
+// whole holds its experts as a static set, and the experts' order among
+// themselves is the space's, least recently used. A placement that names
+// devices or where experts run keeps its own; a block another instance
+// already holds is where it is.
+func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
+	as, ok := s.ldCand.(nn.AutoStreamer)
+	if !ok || s.opt.place != nil || s.opt.experts != "" || s.pos > 0 {
+		return
+	}
+	bh, _ := s.ldCand.(nn.BlockHolder)
+	held := func(li int) bool { return s.devAt(li) || bh != nil && bh.HoldsBlock(li) }
+	var blocks []uint64
+	var experts uint64
+	for li := lo; li < hi; li++ {
+		if held(li) {
+			continue
+		}
+		total, bank := s.m.BlockBytes(li)
+		blocks = append(blocks, total)
+		experts += bank
+	}
+	if experts == 0 || pp.PlanPages(blocks) {
+		return
+	}
+	c := s.c
+	for li := lo; li < hi; li++ {
+		if held(li) || !c.MoEAt(li) {
+			continue
+		}
+		total, bank := s.m.BlockBytes(li)
+		if bank > 0 && as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) {
+			s.autoStreamed++
+			s.markStreamed(li, true)
+		}
+	}
+}
+
+// rateFirst is streamByRate where the room was misjudged: once a block of
+// the range streams, the devices did not hold every block whole, so every
+// mixture block still resident whole streams too, the highest first, and a
+// block left off them is offered again in the room that made.
+func (s *Instance) rateFirst(hi int) {
+	if s.opt.place != nil || s.opt.experts != "" || s.pos > 0 {
+		return
+	}
+	streams, off := false, false
+	for li := s.lo; li < hi; li++ {
+		streams = streams || s.devAt(li) && s.streamedAt(li)
+		off = off || !s.devAt(li)
+	}
+	if !streams {
+		return
+	}
+	moved := false
+	for {
+		lj := s.residentMixtureBelow(hi)
+		if lj < 0 || !s.streamResident(lj) {
+			break
+		}
+		moved = true
+	}
+	if moved && off {
+		s.offerRange(s.lo, hi)
+	}
 }
 
 // residentAgain puts the blocks streamResident streamed back resident, what
