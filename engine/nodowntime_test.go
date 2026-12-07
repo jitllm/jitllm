@@ -132,6 +132,14 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	if !onCPU(from) {
 		place.Head = &Place{On: from}
 	}
+	// The busy arms' lower half stays where it is: unpinned, the engine
+	// would take the other instance's copies of it on the target.
+	if arm.busy {
+		place.Blocks = map[int]Place{}
+		for li := range lo {
+			place.Blocks[li] = Place{On: from, Pin: true}
+		}
+	}
 	opts := []Option{WithPlacement(place)}
 	if arm.budget {
 		var half uint64
@@ -407,8 +415,9 @@ func topTwoMargin(l []float32) float32 {
 }
 
 // busyInstance is another instance of the model on a move's target: its
-// lower half and the projection there, the rest on the CPU, decoding on its
-// own goroutine while the move stages its blocks beside it.
+// lower half and the projection there, the rest on the CPU, every block
+// pinned, decoding on its own goroutine while the move stages its blocks
+// beside it.
 type busyInstance struct {
 	st     *Instance
 	logits []float32
@@ -428,10 +437,10 @@ func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt
 	const limit = 4096
 	blocks := map[int]Place{}
 	for li := range n / 2 {
-		blocks[li] = Place{On: on}
+		blocks[li] = Place{On: on, Pin: true}
 	}
 	st := testInstance(t, m, len(prompt)+limit+1,
-		WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU}, Head: &Place{On: on}, Strict: true}))
+		WithPlacement(Placement{Blocks: blocks, Rest: &Place{On: nn.CPU, Pin: true}, Head: &Place{On: on}, Strict: true}))
 	if err := st.SetDevice(g); err != nil {
 		st.Close()
 		t.Fatalf("the other instance: %v (%s)", err, g.Err())
