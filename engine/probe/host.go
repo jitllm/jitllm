@@ -4,6 +4,7 @@ package probe
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -182,8 +183,8 @@ func (w *walk) close() {
 	}
 }
 
-// chaseCalls is the calls each walk length is timed over.
-const chaseCalls = 16
+// chaseTurns is the calls each walk length is timed over.
+const chaseTurns = 16 * rounds
 
 // chaseLatency is the seconds one read waits walking a random cycle
 // through the cache lines of set bytes, so the prefetchers cannot run
@@ -192,7 +193,10 @@ const chaseCalls = 16
 // prefix. A cache's set is twice the level before it, past that level and
 // within the TLB's reach, and the set is on huge pages where the kernel
 // grants them, as the engine's frames ask, so the walk waits for the cache
-// and not for page walks.
+// and not for page walks. The two lengths are called in turn on one
+// thread, each call timed alone and each length keeping its least: another
+// tenant, and the wait for a thread to wake, only add to a time. A walk
+// the clock cannot tell from the shorter one is not measured: 0.
 func chaseLatency(w *walk, set int64) (float64, error) {
 	const line = 64
 	lines := int(max(2, set/line))
@@ -212,24 +216,28 @@ func chaseLatency(w *walk, set int64) (float64, error) {
 	// A line of its own: the word a walk starts at and stops on.
 	at := make([]uint32, 16)
 	at[0] = uint32(order[0] * line / 4)
-	var secs [2]float64
+	var runs [2]*bound
 	for i, f := range w.forms {
-		b, err := f.bind(map[graph.ValueID]unsafe.Pointer{w.at: unsafe.Pointer(&at[0]), w.tab: unsafe.Pointer(&raw[0]), w.next: unsafe.Pointer(&at[0])})
-		if err != nil {
+		if runs[i], err = f.bind(map[graph.ValueID]unsafe.Pointer{w.at: unsafe.Pointer(&at[0]), w.tab: unsafe.Pointer(&raw[0]), w.next: unsafe.Pointer(&at[0])}); err != nil {
 			return 0, err
 		}
-		secs[i] = w.clk.parallel(1, func(int) {
-			for range chaseCalls {
-				b.run()
-			}
-		})
-		runtime.KeepAlive(b)
 	}
+	least := [2]float64{math.Inf(1), math.Inf(1)}
+	runtime.LockOSThread()
+	for range chaseTurns {
+		for i, b := range runs {
+			t0 := w.clk.mark()
+			b.run()
+			least[i] = min(least[i], w.clk.since(t0))
+		}
+	}
+	runtime.UnlockOSThread()
+	runtime.KeepAlive(runs)
 	runtime.KeepAlive(at)
-	if !(secs[1] > secs[0]) {
-		return 0, fmt.Errorf("probe: walks of %d and %d steps took %v seconds", chaseShort, chaseLong, secs)
+	if !(least[1] > least[0]) {
+		return 0, nil
 	}
-	return (secs[1] - secs[0]) / (chaseCalls * (chaseLong - chaseShort)), nil
+	return (least[1] - least[0]) / (chaseLong - chaseShort), nil
 }
 
 // retention is the fraction of a buffer an eighth of cache c's size that
@@ -376,9 +384,13 @@ func readRate(r *reader, set int64, threads int) (float64, error) {
 // each on an OS thread of its own, after one round that warms them; for one
 // thread the fastest round, since an operating system may place a lone
 // thread on a slower core for some rounds (macOS does, at default
-// priority), and a thread's capability is its fastest placement.
+// priority), and a thread's capability is its fastest placement. A round is
+// timed by the threads that run it, from the first one's start to the last
+// one's end: the thread that started them may wait to run again for longer
+// than the round took, on a busy host, and that wait is not the work.
 func (c clock) parallel(threads int, run func(t int)) float64 {
 	var times []float64
+	starts, ends := make([]int64, threads), make([]int64, threads)
 	for r := range rounds + 1 {
 		var wg sync.WaitGroup
 		start := make(chan struct{})
@@ -389,14 +401,15 @@ func (c clock) parallel(threads int, run func(t int)) float64 {
 				runtime.LockOSThread()
 				defer runtime.UnlockOSThread()
 				<-start
+				starts[t] = c.mark()
 				run(t)
+				ends[t] = c.mark()
 			}()
 		}
-		t0 := c.mark()
 		close(start)
 		wg.Wait()
 		if r > 0 {
-			times = append(times, c.since(t0))
+			times = append(times, c.between(slices.Min(starts), slices.Max(ends)))
 		}
 	}
 	slices.Sort(times)
