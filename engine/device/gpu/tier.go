@@ -2945,6 +2945,13 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 		return r
 	}
 
+	// Another card holding the packed planes copies them, and nothing here
+	// packs: a pack's planes are a pure function of the bytes and the shape.
+	packed := [3]int{max(pq*4, 4), max(pd*4, 4), max(psc*4, 4)}
+	if block >= 0 && pk == nil && g.peerResident(r, key, packed) {
+		g.charge(need)
+		return r
+	}
 	// The arena: a tensor it holds is a map lookup and a DMA of bytes
 	// already in the device layout, and one it does not hold is packed into it
 	// when it has budget, so the next page-in is that lookup. nil is not an
@@ -3014,6 +3021,10 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 		return r
 	}
 	r.qs, r.d, r.sc, r.ok = bq, bd, bs, true
+	if len(qs) == pq && len(dw) == pd && len(scw) == psc {
+		r.lens = packed
+	}
+	g.tookFromHost(block, packed)
 	g.charge(need)
 	return r
 }
