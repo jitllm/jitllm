@@ -25,10 +25,11 @@ func uploadMisses() gpu.Option { return gpu.WithMissRates(1e12, 1e3) }
 // space of one selection a block, the rates handed in by option: with a
 // high upload rate every step that misses uploads, the prompt's (several
 // rows a call) and the decode's (one row) alike, and none runs on the
-// host; with a low one every such step runs its misses on the host, but
-// those of a block whose space holds no page to stand in for a miss
-// (Stats.MissUnoffered). Each count is per phase (Stats.MissUploads,
-// MissHosted). The prompt's logits and each teacher-forced token's are
+// host; with a low one every decode step that misses runs its misses on
+// the host, but those of a block whose space holds no page to stand in for
+// a miss, and every prompt step that misses uploads, counted as not
+// offered: a split is of one row (Stats.MissUnoffered). Each count is per
+// phase (Stats.MissUploads, MissHosted). The prompt's logits and each teacher-forced token's are
 // within the card's band of the CPU's and their greedy ids equal, both
 // ways.
 //
@@ -98,8 +99,10 @@ func missesFollowTheCost(t *testing.T, path, spec string) {
 				switch {
 				case arm.up && (ups == 0 || hosted != 0 || unoff != 0):
 					t.Fatalf("%s, the upload the cheaper: %d steps uploaded, %d ran on the host", name, ups, hosted)
-				case !arm.up && (hosted == 0 || ups != unoff):
+				case !arm.up && p == 0 && (hosted == 0 || ups != unoff):
 					t.Fatalf("%s, the host the cheaper: %d steps ran on the host, %d uploaded of which %d for want of a page to stand in", name, hosted, ups, unoff)
+				case !arm.up && p == 1 && (ups == 0 || hosted != 0 || ups != unoff):
+					t.Fatalf("%s, the host the cheaper: %d steps ran on the host, %d uploaded of which %d not offered the host", name, hosted, ups, unoff)
 				}
 			}
 			upRate, hostRate := a.MissRates()

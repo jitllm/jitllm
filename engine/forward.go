@@ -427,15 +427,13 @@ type Instance struct {
 	// cutPlans[li-lo], where set, is what cut block li's second half reads
 	// of its page (cut.go), read through the block lease.
 	cutPlans [][]jlm.Range
-	// splitW[li], where set, is the width of what block li's routed experts
-	// read, which the CPU device holds composed apart (split.go); splitRW is
-	// the residual's width after it and splitPlans[li-lo] what they read of
-	// the block's page. splitExperts counts the experts the CPU device ran
-	// of splits.
-	splitW       []int
-	splitRW      int
-	splitPlans   [][]jlm.Range
-	splitExperts int
+	// splits[li] is block li's routed experts as the CPU device holds them
+	// composed apart (split.go), the zero value for a block it does not;
+	// split is what a card's split step fills and splitRest the CPU
+	// device's side of it.
+	splits    []splitBlock
+	split     nn.SplitOut
+	splitRest splitRest
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -1710,9 +1708,6 @@ func (s *Instance) offerWeights(li int, bind bool) nn.LayerWeights {
 	o := &offer{s: s, li: li}
 	w := nn.LayerWeights{Ensure: o.ensure, EnsureExperts: o.ensureSelected,
 		PrefetchExperts: o.prefetch, SpeculateExperts: o.speculate, ExpertUses: s.hot.layer(li)}
-	if !s.opt.noSplit && s.c.MoEAt(li) {
-		w.Split = s
-	}
 	if bind {
 		w.Bind = o.bind
 	}
@@ -1749,7 +1744,7 @@ func (o *offer) gather(dst *nn.LayerWeights, fr *jlm.Frames) {
 	w := layerWeightsAt(&o.l, &o.banks, o.half, &o.vecs, &o.mats)
 	w.Bind, w.Ensure, w.EnsureExperts = dst.Bind, dst.Ensure, dst.EnsureExperts
 	w.PrefetchExperts, w.SpeculateExperts = dst.PrefetchExperts, dst.SpeculateExperts
-	w.ExpertUses, w.Split = dst.ExpertUses, dst.Split
+	w.ExpertUses = dst.ExpertUses
 	*dst = w
 }
 
@@ -2238,6 +2233,10 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// forms (front.go), nil where the front end states none. Its history's
 	// type is the pool's (Spec's KVRow, KVBlock and KVBF16), not the graph's.
 	plan.Graph = s.m.Composing().BlockGraph(li)
+	// A mixture block takes on a card the host's share of a step it splits.
+	if g := s.splitGraph(li); g != nil {
+		plan.Graph = g
+	}
 	// A marker head's blocks run in a set of their own at their geometry;
 	// the trunk's are of mixed geometry only where its blocks state their
 	// own.
@@ -2973,7 +2972,7 @@ func (s *Instance) PrewarmGPU(n int) <-chan struct{} {
 				ow := s.offerWeights(li, false)
 				w.Ensure, w.EnsureExperts = ow.Ensure, ow.EnsureExperts
 				w.PrefetchExperts, w.SpeculateExperts = ow.PrefetchExperts, ow.SpeculateExperts
-				w.ExpertUses, w.Split = ow.ExpertUses, ow.Split
+				w.ExpertUses = ow.ExpertUses
 			}
 			s.ldCand.PrewarmLayer(li, &s.plan, &w)
 		}

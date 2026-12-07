@@ -1661,11 +1661,6 @@ type devShared struct {
 	// hostFns is each session's host side for its hybrid blocks, by block
 	// (hostFor); a session's go when it detaches. Under mu.
 	hostFns map[uint64]map[int]hostSide
-	// splitOut is what a split step hands the host, splitRows one value's
-	// rows read back for it and splitMask the card's mask; zeros and ones
-	// what an addend and a mask read at a step the host runs nothing of.
-	splitOut                          nn.SplitOut
-	splitRows, splitMask, zeros, ones []float32
 	// ftune measures the streamed fill's knobs (streamtune.go).
 	ftune *fillTune
 	// sheetStage is the streamed fill's gather buffer per (matrix, plane);
@@ -1699,8 +1694,11 @@ type devShared struct {
 	// placement builds and lanes its clones, one more for each call that
 	// found every lane taken (takeLane); laneGen moves whenever lane0 changes
 	// shape, retiring the clones of the old one (devsess.go). dv is the
-	// device's own view: lane0's and the zero session's. Under mu.
+	// device's own view: lane0's and the zero session's. Under mu; a change
+	// of the map holds sessMu as well, so a call's bookkeeping finds its
+	// session's state under sessMu alone (sessFor), never waiting on mu.
 	sess    map[uint64]*devSess
+	sessMu  sync.RWMutex
 	lane0   *lane
 	lanes   []*lane
 	laneGen uint64
@@ -2639,10 +2637,10 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
-func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32) {
+func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut) {
 	g.mu.Lock()
 	ds := g.sessOf(sid)
-	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost = ple, prompt, req, cut
+	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split = ple, prompt, req, cut, split
 	ds.stepToks = append(ds.stepToks[:0], toks...)
 	g.mu.Unlock()
 }

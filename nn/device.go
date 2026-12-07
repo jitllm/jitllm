@@ -130,10 +130,6 @@ type LayerWeights struct {
 	// routing the block adds its own selections, and a device's expert cache
 	// keeps what it counts most. nil where nothing is counted.
 	ExpertUses []uint32
-	// Split runs on the host what a device streaming this block's experts
-	// leaves of a step it splits by where its pages are (SplitOut). nil
-	// where the session splits no step: every miss goes to the device.
-	Split MissRunner
 }
 
 // ExpertUseHalf is how many tokens a selection count weighs at full before it
@@ -1337,26 +1333,35 @@ type LayerRunner interface {
 // read by the call whose first block is a second half.
 type CutDevice interface{ SetCut(cut []float32) }
 
-// SplitOut is a step of a streamed mixture block whose selection a card
-// split by where its pages are: the selected experts its page space holds
-// ran there, the rest are the host's (graph.SplitRouted). The card fills
-// Block, Rows and, a row after another, Row -- what the experts read, the
-// mask of the experts the host runs (graph.MaskRouted), then a residual's
-// width of room -- and Misses, how many of the row's picks the host runs;
-// the host writes its share's weighted sum, a row each, into Sum, which
-// the card adds to its own before any op reads the block's sum
-// (graph.SplitAddend).
+// SplitOut is a card's split of a streamed mixture block's one-row step
+// where its pages are: the selected experts its page space holds run there,
+// the rest on the host (graph.SplitRouted), whose sum the card adds to its
+// own before the rest of the block reads it (graph.SplitAdd). The engine
+// owns the buffers: the card fills Sel, Picks and Row and asks Rest for
+// Sum. Sel is the card's selection, Picks the experts the host runs in its
+// place, a pick the card runs given one the host runs; Row is what the
+// experts read, then the host's mask over the picks (1 where the host runs
+// the pick). Hits and Misses count the experts each side runs of the step.
 type SplitOut struct {
-	Block, Rows int
-	Row, Sum    []float32
-	Misses      []int
+	Sel, Picks   []uint32
+	Row, Sum     []float32
+	Hits, Misses int
+	Rest         SplitOther
 }
 
-// MissRunner runs, from the host's pages, the missed experts a card left
-// of a split step (SplitOut). false, having run nothing, where it holds the
-// block's routed experts composed apart for no split.
-type MissRunner interface {
-	RunMisses(out *SplitOut) (bool, error)
+// SplitOther runs on another device the experts a card left to it of
+// block li's split step, writing their sum to out.Sum. agreed is false,
+// having written nothing, where that device's own selection differs from
+// the card's: the card then runs the step whole.
+type SplitOther interface {
+	SplitRest(li int, out *SplitOut) (agreed bool, err error)
+}
+
+// SplitDevice is a card that splits a streamed mixture block's one-row
+// step by where its pages are: SetSplit hands it what a split fills, nil
+// for no split.
+type SplitDevice interface {
+	SetSplit(out *SplitOut)
 }
 
 // SplitPlacer composes a block's routed experts apart, the graph
@@ -1366,10 +1371,11 @@ type SplitPlacer interface {
 }
 
 // SplitRunner runs a block's routed experts apart over one row: row what
-// they read and their mask, then the residual x, which it writes with
-// their sum added.
+// they read, sum what it writes their weighted sum to, picks the experts
+// it runs in place of the selection the block makes, which must be want:
+// agreed is false, having written nothing, where it is not.
 type SplitRunner interface {
-	RunSplit(li, pos int, x, row []float32) bool
+	RunSplit(li, pos int, sum, row []float32, want, picks []uint32) (agreed, ok bool)
 }
 
 // TokenReader takes the tokens of the rows the next call runs, for the

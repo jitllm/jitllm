@@ -795,19 +795,22 @@ func (kp *kvPool) trimSeq(s seqID, pos int) bool {
 // written at its offset; from the device the sequence's pages are gathered
 // into one buffer by a generated kernel and read back. Callers hold g.mu.
 func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) error {
-	return g.pagedMigrateFrom(sid, li, base, 0, k, v, pos, toDevice)
+	return g.pagedMigrateFrom(sid, li, base, 0, k, v, pos, toDevice, false)
 }
 
 // pagedMigrateFrom is pagedMigrate of positions [from, pos), k and v holding
-// their rows from position from: read back, the part of a history a move did
-// not copy ahead. Sent up, from is 0.
-func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float32, pos int, toDevice bool) error {
+// their rows from position from: the part of a history a move did not copy
+// ahead. Sent up, the positions below from must be on the card already
+// (holdsBelow); the page holding from is read back and sent up whole. A
+// history sent up ahead of a move's commit (ahead) is below the session's
+// position, so it rewinds nothing.
+func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float32, pos int, toDevice, ahead bool) error {
 	kp := g.kvPages()
 	pl, ok := kp.layers[g.sessKey(sid, li)]
 	if !ok {
 		return fmt.Errorf("block %d has no pages on this device", li)
 	}
-	if toDevice && from != 0 || from < 0 || from > pos {
+	if from < 0 || from > pos || toDevice && from > 0 && !g.holdsBelow(pl, seqID{sid, base}, from) {
 		return fmt.Errorf("positions %d..%d of block %d cannot move on their own", from, pos, li)
 	}
 	s := seqID{sid, base}
@@ -816,6 +819,16 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 	if (pos-from)*kvRow > len(k) || (pos-from)*kvRow > len(v) {
 		return fmt.Errorf("%d positions of %d floats do not fit the host's %d/%d", pos-from, kvRow, len(k), len(v))
 	}
+	if lo := from / P * P; toDevice && lo < from {
+		hk, hv := make([]float32, (pos-lo)*kvRow), make([]float32, (pos-lo)*kvRow)
+		if err := g.pagedMigrateFrom(sid, li, base, lo, hk, hv, from, false, false); err != nil {
+			return err
+		}
+		g.KVPositionsMigrated -= from - lo
+		copy(hk[(from-lo)*kvRow:], k[:(pos-from)*kvRow])
+		copy(hv[(from-lo)*kvRow:], v[:(pos-from)*kvRow])
+		k, v, from = hk, hv, lo
+	}
 	npages := (pos + P - 1) / P
 	// The sequence's oldest pages may be in host memory (kvevict.go): the same count
 	// in every layer, so a layer joining keeps them there too.
@@ -823,7 +836,7 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 	// record is a sequence that has since restarted lower. Read back, pos is
 	// only how much of the history is wanted (a prefix a store saves), and the
 	// device keeps the rest.
-	if toDevice {
+	if toDevice && !ahead {
 		if err := g.rewind(sid, kp, s, pos); err != nil {
 			return err
 		}
@@ -871,21 +884,22 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 	if toDevice {
 		kPage := make([]float32, kf)
 		vPage := make([]float32, P*kvRow)
-		for j := 0; j < npages; j++ {
+		for j := from / P; j < npages; j++ {
 			clear(kPage)
 			clear(vPage)
 			for t := j * P; t < min(pos, (j+1)*P); t++ {
+				r := t - from
 				if byPos {
 					// MLA's row is row-major: the latent and its key, as the
 					// host holds them.
-					copy(kPage[(t%P)*kvRow:], k[t*kvRow:(t+1)*kvRow])
+					copy(kPage[(t%P)*kvRow:], k[r*kvRow:(r+1)*kvRow])
 				} else {
 					for e := 0; e < kvRow; e++ {
-						kPage[e*P+t%P] = k[t*kvRow+e]
+						kPage[e*P+t%P] = k[r*kvRow+e]
 					}
 				}
 				if !pl.geom.mla {
-					copy(vPage[(t%P)*kvRow:], v[t*kvRow:(t+1)*kvRow])
+					copy(vPage[(t%P)*kvRow:], v[r*kvRow:(r+1)*kvRow])
 				}
 			}
 			if ids[j] == 0 {
@@ -943,26 +957,27 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 	}
 	// The pages read back are j0 onwards, the one holding from first.
 	j0 := from / P
-	// widened is one of the pools' pages widened on the card a page at a
-	// time, those in host memory too: the words of a page held at home from
-	// lo of it.
+	// widened is one of the pools' pages widened on the card, those in host
+	// memory a page at a time (the words of a page held at home from lo of
+	// it), those on the card in one submission.
 	widened := func(pool backend.Buf, words, lo int) ([]float32, error) {
 		all := make([]float32, (npages-j0)*P*kvRow)
-		for j := j0; j < npages; j++ {
-			out := all[(j-j0)*P*kvRow : (j-j0+1)*P*kvRow]
-			if j < e {
-				if page := pl.home[s][j]; page != nil {
-					if err := hv.widenPage(nil, 0, page[lo:lo+words], out); err != nil {
-						return nil, err
-					}
+		for j := j0; j < min(e, npages); j++ {
+			if page := pl.home[s][j]; page != nil {
+				if err := hv.widenPage(nil, 0, page[lo:lo+words], all[(j-j0)*P*kvRow:(j-j0+1)*P*kvRow]); err != nil {
+					return nil, err
 				}
-				continue
-			}
-			if err := hv.widenPage(pool, int(ids[j])*words*4, nil, out); err != nil {
-				return nil, err
 			}
 		}
-		return all, nil
+		first := max(e, j0)
+		offs := make([]int, 0, max(npages-first, 0))
+		for j := first; j < npages; j++ {
+			offs = append(offs, int(ids[j])*words*4)
+		}
+		if len(offs) == 0 {
+			return all, nil
+		}
+		return all, hv.widenPages(pool, offs, all[(first-j0)*P*kvRow:], P*kvRow)
 	}
 	var kAll []float32
 	var err error
@@ -1022,6 +1037,12 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 		copy(v[r*kvRow:(r+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
 	}
 	return nil
+}
+
+// holdsBelow says sequence s holds layer l's pages of every position below
+// from: on the card, or in host memory (kvevict.go). Callers hold g.mu.
+func (g *devTier) holdsBelow(l *kvLayerPool, s seqID, from int) bool {
+	return len(l.owned[s]) >= (from+g.kvp.p-1)/g.kvp.p
 }
 
 // readPages gathers pages ids of one of layer l's buffers, words each, into

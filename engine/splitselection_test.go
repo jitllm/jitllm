@@ -19,17 +19,18 @@ func splitSlots(m *model.Model) int { return m.Cfg.NExpertUsed * mixtureBlocks(m
 // streaming its experts through the card's page space runs where the pages
 // are -- the selected experts the space holds on the card, the rest on the
 // CPU device from the host's pages, their sum added to the card's before
-// the block reads it (nn.SplitOut, graph.SplitAddend): Ergo normalises the
-// experts' sum before its residual. synth-hf-ergo, every block on the card,
+// the rest of the block reads it (nn.SplitOut, graph.SplitAdd: Ergo's
+// post norm reads the routed and shared experts' sum, so the host's share
+// cannot wait for the block's end). synth-hf-ergo, every block on the card,
 // its experts in a space of K pages, one block's selection each, the miss
-// rates set so the host is the cheaper (hostMisses): per token, each
-// streamed block whose selection misses splits or, holding none of its own
-// pages, uploads; the experts run on the card are the space's hits
-// (Stats.SplitHits) and those run on the host its misses, each run by the
-// CPU device (Instance.splitExperts), none uploaded (StreamCacheMisses only
-// at the uploads); both are above zero. The logits are within the card's
-// band of the CPU's and the greedy ids equal, teacher-forced, and a warm
-// split token allocates nothing.
+// rates set so the host is the cheaper (hostMisses): per token,
+// each streamed block either splits or, holding none of its own pages,
+// fills; the experts run on the card are the space's hits (Stats.SplitHits,
+// StreamCacheHits) and those run on the host its misses, counted where the
+// host's pager made them resident (blockLease.made), no miss uploaded
+// (StreamCacheMisses only at the fills); both are above zero. The logits
+// are within the card's band of the CPU's and the greedy ids equal,
+// teacher-forced, and a warm split token allocates nothing.
 //
 // VIOLATION SIGNATURE. Every expert forced to the card
 // (JITLLM_SPLIT_VIOLATION=1, WithSplitSelection(false)): the misses upload,
@@ -89,28 +90,27 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	}
 	var hits, misses int
 	for p, id := range ids {
-		b, ran := g.Stats(), s.splitExperts
+		b, made := g.Stats(), s.lease.made
 		l, err := s.Forward(id)
 		if err != nil {
 			t.Fatalf("pos %d: %v (%s)", p, err, g.Err())
 		}
 		a := g.Stats()
-		steps, ups := a.SplitSteps-b.SplitSteps, a.MissUploads[0]-b.MissUploads[0]
-		dh, dm, host := a.SplitHits-b.SplitHits, a.SplitMisses-b.SplitMisses, s.splitExperts-ran
-		sent := a.StreamCacheMisses - b.StreamCacheMisses
-		t.Logf("pos %d: %d blocks split, %d uploaded: %d experts on the card, %d on the host (%d run there), %d uploaded",
-			p, steps, ups, dh, dm, host, sent)
+		steps, fills := a.SplitSteps-b.SplitSteps, a.SplitFills-b.SplitFills
+		dh, dm, host := a.SplitHits-b.SplitHits, a.SplitMisses-b.SplitMisses, s.lease.made-made
+		t.Logf("pos %d: %d blocks split, %d filled: %d experts on the card, %d on the host (%d made resident there), %d uploaded",
+			p, steps, fills, dh, dm, host, a.StreamCacheMisses-b.StreamCacheMisses)
 		switch {
-		case steps+ups > mix || steps != a.MissHosted[0]-b.MissHosted[0]:
-			t.Fatalf("pos %d: %d blocks split and %d uploaded of %d streamed, %d counted run on the host", p, steps, ups, mix, a.MissHosted[0]-b.MissHosted[0])
+		case steps+fills != mix:
+			t.Fatalf("pos %d: %d blocks split and %d filled of %d streamed", p, steps, fills, mix)
 		case dh+dm != k*steps:
 			t.Fatalf("pos %d: %d experts on the card and %d on the host over %d split steps of %d", p, dh, dm, steps, k)
-		case a.StreamCacheHits-b.StreamCacheHits < dh:
+		case a.StreamCacheHits-b.StreamCacheHits != dh:
 			t.Fatalf("pos %d: the space hit %d experts and the card ran %d of them", p, a.StreamCacheHits-b.StreamCacheHits, dh)
 		case host != dm:
-			t.Fatalf("pos %d: %d experts left to the host and %d run there", p, dm, host)
-		case ups != a.SplitFills-b.SplitFills || ups == 0 && sent != 0:
-			t.Fatalf("pos %d: %d steps uploaded, %d of them for want of a page to stand in, %d experts sent: a split step's miss went to the card", p, ups, a.SplitFills-b.SplitFills, sent)
+			t.Fatalf("pos %d: %d experts left to the host and %d made resident there", p, dm, host)
+		case a.StreamCacheMisses-b.StreamCacheMisses != k*fills:
+			t.Fatalf("pos %d: %d experts uploaded over %d fills of %d: a split step's miss went to the card", p, a.StreamCacheMisses-b.StreamCacheMisses, fills, k)
 		}
 		hits, misses = hits+dh, misses+dm
 		if gid, cid := Greedy(l), Greedy(cpu[p]); gid != cid {
@@ -123,11 +123,12 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	if hits == 0 || misses == 0 {
 		t.Fatalf("%d experts ran on the card and %d on the host: the selection never split both ways", hits, misses)
 	}
-	// Every routed expert resident on the host, as a long decode reaches by
-	// itself: a cold expert page is a read, an allocation per page-in rather
-	// than per token.
-	if err := prefaultExperts(s); err != nil {
-		t.Fatal(err)
+	// Warm: the host reads an expert page the first time a split leaves
+	// it there, a read a later token of the same selections does not make.
+	for range 8 {
+		if _, err := s.Forward(ids[0]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b := g.Stats()
 	allocs := testing.AllocsPerRun(4, func() {

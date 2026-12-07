@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 )
@@ -17,56 +18,78 @@ func ExpertSelection(g *Graph) ValueID {
 	return -1
 }
 
-// routedWeights is the picks' weights g's routed banks' outputs are
-// multiplied by and the op multiplying them, -1 for a graph weighting none:
-// a bank's output may pass through ops of its own width first (a norm of
-// each pick's row, a scale a pick reads) before the product with a value
-// one word a pick.
-func routedWeights(g *Graph) (w ValueID, at int) {
-	sel := ExpertSelection(g)
-	if sel < 0 {
-		return -1, -1
-	}
-	k := g.Values[sel].Width
+// ExpertWeights is the picks' weights g's banks' outputs are multiplied by,
+// then the values of their width each is an elementwise map of, back to the
+// first that is not: nil for a graph that weights none.
+func ExpertWeights(g *Graph) []ValueID {
 	bank := map[ValueID]bool{}
+	made := map[ValueID]int{}
+	w := ValueID(-1)
 	for i, o := range g.Ops {
+		for _, v := range o.Out {
+			made[v] = i
+		}
 		if o.Kind == OpExpertMatVec && len(o.In) == 2 && len(o.Weight) > 0 && jlm.ExpertBank(o.Weight[0].Role) {
 			bank[o.Out[0]] = true
+		}
+		if w >= 0 || o.Kind != OpMap || o.Attr.Fn != MapMul || len(o.In) != 2 {
 			continue
 		}
-		if len(o.Out) != 1 {
-			continue
+		switch {
+		case bank[o.In[0]]:
+			w = o.In[1]
+		case bank[o.In[1]]:
+			w = o.In[0]
 		}
-		from := ValueID(-1)
-		for _, v := range o.In {
-			if bank[v] {
-				from = v
-			}
+	}
+	var ws []ValueID
+	for w >= 0 && len(ws) < len(g.Ops) {
+		ws = append(ws, w)
+		i, ok := made[w]
+		if o := g.Ops[i]; !ok || o.Kind != OpMap || len(o.In) == 0 || g.Values[o.In[0]].Width != g.Values[w].Width {
+			break
 		}
-		if from < 0 {
+		w = g.Ops[i].In[0]
+	}
+	return ws
+}
+
+// PickWeights is the value of one weight a pick that g's banks' outputs
+// are multiplied by, -1 for none: the first value as wide as the selection
+// that multiplies what a bank made -- its output, or what ops over it made
+// (a norm per expert, a scale per expert).
+func PickWeights(g *Graph) ValueID {
+	sel := ExpertSelection(g)
+	if sel < 0 {
+		return -1
+	}
+	k := g.Values[sel].Width
+	from := map[ValueID]bool{}
+	for _, o := range g.Ops {
+		if o.Kind == OpExpertMatVec && len(o.In) == 2 && len(o.Weight) > 0 && jlm.ExpertBank(o.Weight[0].Role) {
+			from[o.Out[0]] = true
 			continue
 		}
 		if o.Kind == OpMap && o.Attr.Fn == MapMul && len(o.In) == 2 {
-			other := o.In[0]
-			if other == from {
-				other = o.In[1]
-			}
-			if g.Values[other].Width == k && g.Values[from].Width > k {
-				return other, i
+			for j, x := range o.In {
+				if y := o.In[1-j]; from[x] && !from[y] && g.Values[y].Width == k {
+					return y
+				}
 			}
 		}
-		if g.Values[o.Out[0]].Width == g.Values[from].Width && (o.Kind == OpMap || o.Kind == OpHeadNorm) {
-			bank[o.Out[0]] = true
+		if slices.ContainsFunc(o.In, func(v ValueID) bool { return from[v] }) {
+			for _, v := range o.Out {
+				from[v] = true
+			}
 		}
 	}
-	return -1, -1
+	return -1
 }
 
 // RoutedInputs is what g's routed experts (g.Routed) read from the ops
 // before them, in the order they first read it, and their weighted sum: the
-// one value they make that a later op reads, as wide as the residual. It
-// refuses a region reading a state, or one of the block's inputs but its
-// mask (RoutedMask).
+// one value they make that a later op reads. It refuses a region reading
+// the block's inputs or a state, or making the block's output.
 func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 	r := g.Routed
 	if r == (Region{}) || r.Lo < 0 || r.Hi > len(g.Ops) || r.Lo >= r.Hi {
@@ -77,7 +100,6 @@ func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 	for _, v := range g.In {
 		seen[v] = true
 	}
-	mask := RoutedMask(g)
 	for i := r.Lo; i < r.Hi; i++ {
 		o := g.Ops[i]
 		if len(o.Reads) != 0 || len(o.Writes) != 0 {
@@ -85,7 +107,7 @@ func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 		}
 		for _, v := range o.In {
 			switch {
-			case made[v], v == mask:
+			case made[v]:
 			case seen[v] && !inList(in, v):
 				return nil, -1, fmt.Errorf("the routed experts read the block's input %s", g.Values[v].Name)
 			case !seen[v]:
@@ -101,8 +123,8 @@ func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 		}
 	}
 	sum = -1
-	for i := r.Hi; i < len(g.Ops); i++ {
-		for _, v := range g.Ops[i].In {
+	for _, o := range g.Ops[r.Hi:] {
+		for _, v := range o.In {
 			if made[v] && v != sum {
 				if sum >= 0 {
 					return nil, -1, fmt.Errorf("the routed experts make two values later ops read")
@@ -119,9 +141,8 @@ func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 	if sum < 0 {
 		return nil, -1, fmt.Errorf("no later op reads the routed experts' sum")
 	}
-	out := g.Values[g.Out[0]].Width
-	if g.Values[sum].Width != out || len(g.Out) != 1 {
-		return nil, -1, fmt.Errorf("the routed experts' sum is %d wide beside a residual of %d", g.Values[sum].Width, out)
+	if x := g.Values[sum]; x.Elem != ElemF32 || x.Rows != 0 {
+		return nil, -1, fmt.Errorf("the routed experts' sum is a %v row of %d rows", x.Elem, x.Rows)
 	}
 	return in, sum, nil
 }
@@ -135,184 +156,112 @@ func inList(vs []ValueID, v ValueID) bool {
 	return false
 }
 
-// SplitRouted is g's routed experts, masked (MaskRouted), as a graph of
-// their own that adds them to a residual, for a device running some of a
-// selection's experts while another runs the rest: it reads one row, what
-// the experts read (RoutedInputs' in, end to end), the mask, then the
-// residual, and writes the residual plus their weighted sum. w is the
-// row's width before the residual.
-func SplitRouted(g *Graph) (part *Graph, w int, err error) {
-	g, err = MaskRouted(g)
-	if err != nil {
-		return nil, 0, err
-	}
+// SplitRouted is g's routed experts as a graph of their own, for a device
+// running some of a selection's experts while another runs the rest: it
+// reads one row, what the experts read (RoutedInputs' in, end to end) then
+// a mask over the picks their weights are multiplied by (PickWeights), and
+// writes their weighted sum. w is the row's width before the mask, k the
+// mask's.
+func SplitRouted(g *Graph) (part *Graph, w, k int, err error) {
 	in, sum, err := RoutedInputs(g)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	mask := RoutedMask(g)
-	in = append(in, mask)
+	pw := PickWeights(g)
+	if pw < 0 {
+		return nil, 0, 0, fmt.Errorf("the routed experts weight no pick")
+	}
+	k = g.Values[pw].Width
 	for _, v := range in {
 		w += g.Values[v].Width
 	}
-	rw := g.Values[g.Out[0]].Width
 	part = &Graph{Version: g.Version, Block: g.Block}
 	m := remap{g: g, to: part, ids: map[ValueID]ValueID{}}
-	row := part.value("split", w+rw)
+	row := part.value("split", w+k)
 	part.In = []ValueID{row}
+	slice := func(name string, off, n int) ValueID {
+		s := part.value(name, n)
+		part.op(Op{Kind: OpSlice, In: []ValueID{row}, Out: []ValueID{s}, Attr: Attrs{Offset: off, Width: n}})
+		return s
+	}
+	mask := slice(jlm.RoleSplitMask.String(), w, k)
+	masked := func() {
+		v := part.value(g.Values[pw].Name, k)
+		part.op(Op{Kind: OpMap, In: []ValueID{m.id(pw), mask}, Out: []ValueID{v}, Attr: Attrs{Fn: MapMul}})
+		m.ids[pw] = v
+	}
 	off := 0
 	for _, v := range in {
-		x := g.Values[v]
-		s := part.value(x.Name, x.Width)
-		part.op(Op{Kind: OpSlice, In: []ValueID{row}, Out: []ValueID{s}, Attr: Attrs{Offset: off, Width: x.Width}})
-		m.ids[v] = s
-		off += x.Width
+		m.ids[v] = slice(g.Values[v].Name, off, g.Values[v].Width)
+		off += g.Values[v].Width
+		if v == pw {
+			masked()
+		}
 	}
-	resid := part.value("resid", rw)
-	part.op(Op{Kind: OpSlice, In: []ValueID{row}, Out: []ValueID{resid}, Attr: Attrs{Offset: w, Width: rw}})
 	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
 		m.op(g.Ops[i])
+		if slices.Contains(g.Ops[i].Out, pw) {
+			masked()
+		}
 	}
-	out := part.value(g.Values[g.Out[0]].Name, rw)
-	part.op(Op{Kind: OpAdd, In: []ValueID{resid, m.id(sum)}, Out: []ValueID{out}})
-	part.Out = []ValueID{out}
-	return part, w, nil
+	if _, ok := m.ids[pw]; !ok {
+		return nil, 0, 0, fmt.Errorf("the routed experts' pick weights are made outside them")
+	}
+	part.Out = []ValueID{m.id(sum)}
+	return part, w, k, nil
 }
 
-// MaskRouted is g with one more input, its last, a word an expert: each
-// pick's weight multiplied by its expert's word before the banks' outputs
-// are weighted by it, so a device runs of a selection only the experts its
-// mask holds at one, every other weighed zero. The routed region grows by
-// the two ops.
-func MaskRouted(g *Graph) (*Graph, error) {
-	if RoutedMask(g) >= 0 {
-		return g, nil
-	}
-	sel := ExpertSelection(g)
-	wv, at := routedWeights(g)
-	if sel < 0 || wv < 0 || at < g.Routed.Lo || at >= g.Routed.Hi {
-		return nil, fmt.Errorf("the routed experts weigh their picks by no value a mask can scale")
-	}
-	n := 0
-	for _, o := range g.Ops {
-		if o.Kind == OpExpertMatVec && len(o.Weight) > 0 && jlm.ExpertBank(o.Weight[0].Role) && o.Weight[0].Sheets > 0 {
-			n = o.Weight[0].Sheets
-		}
-	}
-	if n <= 0 {
-		return nil, fmt.Errorf("the routed banks state no count of experts")
-	}
-	d := *g
-	d.Values = append([]Value(nil), g.Values...)
-	d.In = append([]ValueID(nil), g.In...)
-	mask := d.value("routed_mask", n)
-	d.In = append(d.In, mask)
-	picked := d.value("routed_mask.picked", g.Values[wv].Width)
-	kept := d.value(g.Values[wv].Name+"_masked", g.Values[wv].Width)
-	d.Ops = make([]Op, 0, len(g.Ops)+2)
-	d.Ops = append(d.Ops, g.Ops[:at]...)
-	d.Ops = append(d.Ops,
-		Op{Kind: OpTake, In: []ValueID{mask, sel}, Out: []ValueID{picked}},
-		Op{Kind: OpMap, In: []ValueID{wv, picked}, Out: []ValueID{kept}, Attr: Attrs{Fn: MapMul}})
-	o := g.Ops[at]
-	in := append([]ValueID(nil), o.In...)
-	for k, v := range in {
-		if v == wv {
-			in[k] = kept
-		}
-	}
-	o.In = in
-	d.Ops = append(d.Ops, o)
-	d.Ops = append(d.Ops, g.Ops[at+1:]...)
-	d.Routed.Hi += 2
-	return &d, nil
-}
-
-// RoutedMask is the input MaskRouted added to g, -1 for a graph without
-// one: an input one op reads, an OpTake by the routed selection.
-func RoutedMask(g *Graph) ValueID {
-	sel := ExpertSelection(g)
-	if sel < 0 || len(g.In) < 2 {
-		return -1
-	}
-	for _, v := range g.In[1:] {
-		n, take := 0, false
-		for _, o := range g.Ops {
-			for _, x := range o.In {
-				if x == v {
-					n++
-				}
-			}
-			take = take || o.Kind == OpTake && len(o.In) == 2 && o.In[0] == v && o.In[1] == sel
-		}
-		if n == 1 && take {
-			return v
-		}
-	}
-	return -1
-}
-
-// SplitAddend is g with one more input, its last, added to the routed
-// experts' weighted sum before any later op reads it: what another device
-// ran of a selection (SplitRouted), summed where the block sums its own
-// experts, ahead of whatever the block does with the sum (a norm, a
-// scale). The addition is placed right after the routed region, which
-// stays where it was.
-func SplitAddend(g *Graph) (*Graph, error) {
-	_, sum, err := RoutedInputs(g)
+// SplitAdd is g as a device runs it with a selection split between it and
+// another (SplitRouted): each pick's weight (PickWeights) multiplied by a
+// vector of role mask, and a vector of role sum added to the routed
+// experts' weighted sum before any later op reads it. The device holds
+// the mask at 1 and the sum at 0 for a step it runs whole, and for a split
+// one writes 0 at the picks the other runs and their sum there. The sum
+// enters the rest of the block as the graph states it -- a shared expert
+// added to it, a norm over both -- so the split is exact whatever follows.
+func SplitAdd(g *Graph, mask, sum jlm.Role) (*Graph, error) {
+	_, rs, err := RoutedInputs(g)
 	if err != nil {
 		return nil, err
 	}
+	pw := PickWeights(g)
+	if pw < 0 {
+		return nil, fmt.Errorf("the routed experts weight no pick")
+	}
 	d := *g
-	d.Values = append([]Value(nil), g.Values...)
-	d.In = append([]ValueID(nil), g.In...)
-	rest := d.value("routed_rest", g.Values[sum].Width)
-	d.In = append(d.In, rest)
-	both := d.value(g.Values[sum].Name+"_split", g.Values[sum].Width)
-	at := g.Routed.Hi
-	d.Ops = make([]Op, 0, len(g.Ops)+1)
-	d.Ops = append(d.Ops, g.Ops[:at]...)
-	d.Ops = append(d.Ops, Op{Kind: OpAdd, In: []ValueID{sum, rest}, Out: []ValueID{both}})
-	for _, o := range g.Ops[at:] {
-		if inList(o.In, sum) {
-			in := append([]ValueID(nil), o.In...)
-			for k, v := range in {
-				if v == sum {
-					in[k] = both
+	d.Values = slices.Clip(g.Values)
+	add := func(name string, w int) ValueID {
+		d.Values = append(d.Values, Value{Name: name, Width: w})
+		return ValueID(len(d.Values) - 1)
+	}
+	pm, sm := add(mask.String(), g.Values[pw].Width), add(sum.String(), g.Values[rs].Width)
+	repl := map[ValueID]ValueID{}
+	d.Ops = make([]Op, 0, len(g.Ops)+2)
+	for i, o := range g.Ops {
+		if i == g.Routed.Lo {
+			d.Routed.Lo = len(d.Ops)
+		}
+		if slices.ContainsFunc(o.In, func(v ValueID) bool { _, ok := repl[v]; return ok }) {
+			o.In = slices.Clone(o.In)
+			for j, v := range o.In {
+				if r, ok := repl[v]; ok {
+					o.In[j] = r
 				}
 			}
-			o.In = in
 		}
 		d.Ops = append(d.Ops, o)
+		if slices.Contains(o.Out, pw) {
+			d.Ops = append(d.Ops, Op{Kind: OpMap, In: []ValueID{pw}, Out: []ValueID{pm}, Weight: []Binding{{Role: mask, K: g.Values[pw].Width}}, Attr: Attrs{Fn: MapMul}})
+			repl[pw] = pm
+		}
+		if i == g.Routed.Hi-1 {
+			d.Routed.Hi = len(d.Ops)
+			d.Ops = append(d.Ops, Op{Kind: OpMap, In: []ValueID{rs}, Out: []ValueID{sm}, Weight: []Binding{{Role: sum, K: g.Values[rs].Width}}, Attr: Attrs{Fn: MapAdd}})
+			repl[rs] = sm
+		}
+	}
+	if _, ok := repl[pw]; !ok {
+		return nil, fmt.Errorf("the routed experts' pick weights are made by no op")
 	}
 	return &d, nil
-}
-
-// RoutedAddend is the input SplitAddend added to g's routed experts' sum,
-// -1 for a graph without one: an input of g that one op reads, the
-// addition of that sum and it.
-func RoutedAddend(g *Graph) ValueID {
-	if len(g.In) < 2 {
-		return -1
-	}
-	_, sum, err := RoutedInputs(g)
-	if err != nil {
-		return -1
-	}
-	v := g.In[len(g.In)-1]
-	n, adds := 0, false
-	for _, o := range g.Ops {
-		for _, x := range o.In {
-			if x == v {
-				n++
-			}
-		}
-		if o.Kind == OpAdd && len(o.In) == 2 && (o.In[0] == sum && o.In[1] == v || o.In[1] == sum && o.In[0] == v) {
-			adds = true
-		}
-	}
-	if n != 1 || !adds {
-		return -1
-	}
-	return v
 }

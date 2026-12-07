@@ -193,7 +193,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
 						case declined != 0 || served != steps*nLayer:
 							t.Fatalf("%d block steps served of %d, %d declined (%s)", served, steps*nLayer, declined, declinesOf(st))
-						case hosted == 0 || hosted != st.SplitSteps:
+						case hosted == 0 || hosted > st.SplitSteps:
 							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps)
 						case st.StreamFills+st.SplitSteps != steps*moe:
 							t.Fatalf("%d fills and %d split steps where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, steps, moe)

@@ -239,6 +239,75 @@ func (c *pageConv) widenPage(pool backend.Buf, off int, words, out []float32) er
 	return c.f.Read(f32b(out))
 }
 
+// widenPages is widenPage of pool's pages at byte offsets offs into out,
+// stride floats a page: every page widened in one submission into a
+// buffer of their own and read back once, where a page at a time was a
+// round trip each. A card that refuses the buffer or a view at a page's
+// offset widens a page at a time.
+func (c *pageConv) widenPages(pool backend.Buf, offs []int, out []float32, stride int) error {
+	n := len(offs)
+	if n == 0 {
+		return nil
+	}
+	if n > 1 {
+		if all, err := c.g.alloc(n * c.fBytes); err == nil {
+			defer all.Free()
+			ins, outs := make([]backend.Buf, n), make([]backend.Buf, n)
+			for i, off := range offs {
+				if ins[i], err = backend.View(pool, off, c.hBytes); err != nil {
+					break
+				}
+				if outs[i], err = backend.View(all, i*c.fBytes, c.fBytes); err != nil {
+					break
+				}
+			}
+			if err == nil {
+				return c.widenAll(ins, outs, all, out, stride)
+			}
+		}
+	}
+	for i, off := range offs {
+		if err := c.widenPage(pool, off, nil, out[i*stride:(i+1)*stride]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// widenAll runs the widening from each of ins into the matching outs, views
+// of all, in one submission, and reads all back into out, stride floats a
+// page.
+func (c *pageConv) widenAll(ins, outs []backend.Buf, all backend.Buf, out []float32, stride int) error {
+	g := c.g
+	c.err = nil
+	g.dev.Session(func(s backend.Session) {
+		g.convTo.s = s
+		defer g.convTo.leave()
+		lc := launcher{to: &g.convTo, err: &c.err, g: g}
+		for i := range ins {
+			c.in[0], c.out[0] = ins[i], outs[i]
+			if e := c.widen.run(g, &lc, c.widen.inst, c.in[:], c.out[:]); e != nil && c.err == nil {
+				c.err = e
+			}
+		}
+	})
+	c.in[0], c.out[0] = nil, nil
+	if c.err != nil {
+		return c.err
+	}
+	if c.fBytes == stride*4 {
+		return all.Read(f32b(out[:len(ins)*stride]))
+	}
+	wide := make([]float32, len(ins)*c.fBytes/4)
+	if err := all.Read(f32b(wide)); err != nil {
+		return err
+	}
+	for i := range ins {
+		copy(out[i*stride:(i+1)*stride], wide[i*c.fBytes/4:])
+	}
+	return nil
+}
+
 // entryConv is the conversion an entries plane's pages of p positions take
 // (convOf), nil where they hold floats. Callers hold g.mu.
 func (g *devTier) entryConv(pl *kvLayerPool, p int) (*pageConv, error) {

@@ -42,12 +42,6 @@ type layer struct {
 	graph   *graph.Graph
 	win     int
 	chunked bool
-	// splits says a session offering the block splits a streamed step by
-	// where its pages are (nn.LayerWeights.Split); splitGraph is then the
-	// graph its streamed forms are made from (layer.splitForm): the experts
-	// the host runs masked out here and their sum added to the sum here.
-	splits     bool
-	splitGraph *graph.Graph
 	// vecs is every vector the block holds, by role (nn.LayerWeights.Vectors),
 	// and mats every matrix of it the card holds, by role
 	// (nn.LayerWeights.Mats), each uploaded as the file stores it: a routed
@@ -217,6 +211,11 @@ type streamBank struct {
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
+	// cw is a split step's mask as the card writes it (splitIn); splitSet
+	// says the block's split vectors hold the last split step's, and zero
+	// is what puts them back.
+	cw, zero []float32
+	splitSet bool
 	// seen marks the experts a step's misses counted (missed), at mark.
 	seen []uint32
 	mark uint32
@@ -362,8 +361,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 // hostSide is a session's own side of a streamed block: its counts of the
 // block's experts (nn.LayerWeights.ExpertUses).
 type hostSide struct {
-	uses  []uint32
-	split nn.MissRunner
+	uses []uint32
 }
 
 // streamItem is one sheet set a fill sends: expert e into compact slot slot.
@@ -1499,7 +1497,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		if g.hostFns[sid] == nil {
 			g.hostFns[sid] = map[int]hostSide{}
 		}
-		g.hostFns[sid][li] = hostSide{uses: w.ExpertUses, split: w.Split}
+		g.hostFns[sid][li] = hostSide{uses: w.ExpertUses}
 		g.mu.Unlock()
 	}
 	g.mu.Lock()
@@ -1542,7 +1540,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// weights, norms and biases are the model's. Rebuilding would
 	// re-upload them and replace the layer the first session is running against.
 	if l := g.layers[li]; l != nil && l.ok {
-		l.splits = l.splits || w != nil && w.Split != nil
 		// Sharing is of one block: a model's block is the graph it was
 		// placed with, and a session offering another at this index offers
 		// another model's.
@@ -1632,7 +1629,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.layers = map[int]*layer{}
 	}
 	l := &layer{nonCausal: p.NonCausal, windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut}
-	l.splits = w != nil && w.Split != nil
 	l.win, l.chunked = p.Graph.AttendWindow()
 	mkw := func(slot int, x nn.Weight) *resident {
 		q, ok := quantOf(x.T)
@@ -1920,6 +1916,21 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		if b != nil {
 			l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
 			l.auxBytes += uint64(4 * len(v.V))
+		}
+	}
+	// A split's vectors start as a step the card runs whole reads them.
+	if mk, sk := splitVecs(p.Graph); mk > 0 && sk > 0 {
+		one := make([]float32, mk)
+		for i := range one {
+			one[i] = 1
+		}
+		for _, v := range []nn.RoleVector{{Role: jlm.RoleSplitMask, V: one}, {Role: jlm.RoleSplitSum, V: make([]float32, sk)}} {
+			var b backend.Buf
+			up(&b, v.V)
+			if b != nil {
+				l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
+				l.auxBytes += uint64(4 * len(v.V))
+			}
 		}
 	}
 	if err == nil {
@@ -4166,7 +4177,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				var serr error
 				switch {
 				case sv.f.rowSplit > 0 || sv.f.split > 0:
-					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li], in, outs)
+					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
 					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
 				default:
@@ -5187,11 +5198,12 @@ func (g *devTier) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 // paged history here -- a tower, whose keys live for one encode -- has
 // nothing to move.
 func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
-	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice, false)
 }
 
-// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom).
-func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
+// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom);
+// ahead is a history sent up ahead of a move's commit.
+func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice, ahead bool) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -5205,7 +5217,15 @@ func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos in
 	if kvp == nil || !kvp.paged || pos <= 0 {
 		return l != nil
 	}
-	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice); err != nil {
+	if toDevice && from > 0 {
+		// Sent up in two parts, the second needs the first here: a block
+		// prepared anew since holds none of it, and the caller sends it all.
+		pl, ok := g.kvPages().layers[g.sessKey(sid, li)]
+		if !ok || !g.holdsBelow(pl, seqID{sid, 0}, from) {
+			return false
+		}
+	}
+	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice, ahead); err != nil {
 		g.fail(fmt.Sprintf("MigrateKV: block %d: %v", li, err))
 		return false
 	}

@@ -8,95 +8,123 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
+// splitSum is the model.Model.DerivedBlockGraph key of a mixture block's
+// graph adding the host's share of a split step to its routed experts' sum.
+const splitSum = 1 << 9
+
+// splitBlock is a block's routed experts as the CPU device holds them
+// composed apart: the width of the row they read (graph.SplitRouted's, its
+// mask included) and of their sum, and what they read of the block's page.
+type splitBlock struct {
+	in, sum int
+	plan    []jlm.Range
+}
+
+// splitRest is the CPU device's side of a card's split step (nn.SplitOther).
+type splitRest struct{ s *Instance }
+
+// splitGraph is mixture block li's graph as a card runs it with its step
+// split by where its pages are: each pick's weight masked to the card's
+// picks and the host's share added to the routed experts' sum before the
+// rest of the block reads it (graph.SplitAdd).
+// Nil where the instance splits nothing or the block's experts cannot be
+// run apart.
+func (s *Instance) splitGraph(li int) *graph.Graph {
+	if s.opt.noSplit || !s.c.MoEAt(li) {
+		return nil
+	}
+	return s.m.DerivedBlockGraph(li, splitSum, func(g *graph.Graph) *graph.Graph {
+		d, err := graph.SplitAdd(g, jlm.RoleSplitMask, jlm.RoleSplitSum)
+		if err != nil {
+			return nil
+		}
+		return d
+	})
+}
+
 // composeSplits has the CPU device compose, apart from each block's own
-// form, the routed experts of every mixture block of [lo, hi) whose graph
-// splits (graph.SplitRouted), once, as a device is attached: a one-row step
-// of a block a card streams the experts of may run the selected experts the
-// card's page space holds there and the rest here, from the host's pages
-// (RunMisses). A block already composed so keeps its form; a move composes
-// nothing.
+// form, the routed experts of every mixture block of [lo, hi) a card runs
+// split (splitGraph), once, and hands the card what a split step fills: a
+// one-row step of a block streaming its experts runs the selected experts
+// the card's page space holds there and the rest here, from the host's
+// pages (splitRest.SplitRest), their sum added on the card. A block
+// already composed so keeps its form; a move composes nothing.
 func (s *Instance) composeSplits(lo, hi int) {
+	sd, card := s.ld.(nn.SplitDevice)
 	sp, cpu := s.places[routeLanes].(nn.SplitPlacer)
-	if !cpu || s.opt.noSplit || !s.c.MoE() {
+	if !card || !cpu || s.opt.noSplit || !s.c.MoE() {
 		return
 	}
+	held := false
 	for li := lo; li < hi; li++ {
-		if !s.c.MoEAt(li) || li < len(s.splitW) && s.splitW[li] > 0 {
+		if li < len(s.splits) && s.splits[li].in > 0 {
+			held = true
 			continue
 		}
-		g := s.m.Composing().BlockGraph(li)
-		if g == nil {
+		if s.splitGraph(li) == nil {
 			continue
 		}
-		part, w, err := graph.SplitRouted(g)
-		if err != nil {
+		part, w, k, err := graph.SplitRouted(s.m.Composing().BlockGraph(li))
+		if err != nil || k != s.c.NExpertUsed {
 			continue
 		}
-		rw := g.Values[g.Out[0]].Width
 		spec := s.specOf(li, part)
-		spec.Cut = w + rw
+		spec.Cut = w + k
 		if spec.Why != nn.DeclineServes || !sp.PrepSplit(li, &nn.LayerPlan{Spec: &spec}) {
 			continue
 		}
-		if len(s.splitW) < len(s.m.Layers) {
-			s.splitW = append(s.splitW, make([]int, len(s.m.Layers)-len(s.splitW))...)
+		if len(s.splits) < len(s.m.Layers) {
+			s.splits = append(s.splits, make([]splitBlock, len(s.m.Layers)-len(s.splits))...)
 		}
-		if len(s.splitPlans) < s.hi-s.lo {
-			s.splitPlans = append(s.splitPlans, make([][]jlm.Range, s.hi-s.lo-len(s.splitPlans))...)
+		n := part.Values[part.Out[0]].Width
+		s.splits[li] = splitBlock{in: w + k, sum: n, plan: s.m.RolesPlan(li, boundRoles(part))}
+		if len(s.split.Picks) != k {
+			s.split.Sel, s.split.Picks = make([]uint32, k), make([]uint32, k)
 		}
-		s.splitW[li], s.splitRW = w, rw
-		s.splitPlans[li-s.lo] = s.m.RolesPlan(li, boundRoles(part))
+		s.split.Row = grow32(s.split.Row, w+k)
+		s.split.Sum = grow32(s.split.Sum, n)
+		held = true
+	}
+	if held {
+		s.splitRest.s = s
+		s.split.Rest = &s.splitRest
+		sd.SetSplit(&s.split)
 	}
 }
 
-// RunMisses runs on the CPU device what a card left to the host of a
-// split step of block out.Block (nn.MissRunner), from the host's pages, a
-// row at a time: the row the card read back, what the experts read and the
-// mask of those the host runs, over a zero residual, so the row's Sum is
-// their weighted sum alone, which the card adds to its own. A row the card
-// ran every pick of sums zero and runs nothing here. false where the
-// block's routed experts are not composed apart.
-func (s *Instance) RunMisses(out *nn.SplitOut) (bool, error) {
-	li := out.Block
-	if li < s.lo || li >= s.hi || li >= len(s.splitW) || s.splitW[li] == 0 || out.Rows < 1 {
+// SplitRest runs on the CPU device the experts a card left to the host of
+// block li's split step, from the host's pages, over the row the card read
+// back, writing their sum (nn.SplitOther); a block whose experts it holds
+// no composition of apart runs whole on the card.
+func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
+	s := h.s
+	if li >= len(s.splits) || s.splits[li].in == 0 {
 		return false, nil
 	}
-	w, rw, rows := s.splitW[li], s.splitRW, out.Rows
-	if len(out.Row) < rows*(w+rw) || len(out.Sum) < rows*rw || len(out.Misses) < rows {
-		return false, fmt.Errorf("engine: block %d's split of %d rows reads %d floats and sums %d a row, handed %d, %d and %d rows' misses",
-			li, rows, w+rw, rw, len(out.Row), len(out.Sum), len(out.Misses))
+	b := s.splits[li]
+	if len(out.Row) < b.in || len(out.Sum) < b.sum {
+		return false, fmt.Errorf("engine: block %d's split reads %d floats into a sum of %d, handed %d and %d", li, b.in, b.sum, len(out.Row), len(out.Sum))
 	}
 	r := &s.routes[routeLanes]
 	sr, ok := r.run.(nn.SplitRunner)
 	if !ok {
-		return false, nil
+		return false, fmt.Errorf("engine: the CPU device runs no block's routed experts apart")
+	}
+	if err := s.openRun(r); err != nil {
+		return false, err
 	}
 	if len(s.cutPlans) < s.hi-s.lo {
 		s.cutPlans = append(s.cutPlans, make([][]jlm.Range, s.hi-s.lo-len(s.cutPlans))...)
 	}
-	s.cutPlans[li-s.lo] = s.splitPlans[li-s.lo]
-	err := s.splitRows(sr, r, li, out)
-	s.cutPlans[li-s.lo] = nil
-	return err == nil, err
-}
-
-// splitRows is RunMisses' rows, each run on the CPU device through sr.
-func (s *Instance) splitRows(sr nn.SplitRunner, r *route, li int, out *nn.SplitOut) error {
-	w, rw := s.splitW[li], s.splitRW
-	for i := range out.Rows {
-		row, sum := out.Row[i*(w+rw):(i+1)*(w+rw)], out.Sum[i*rw:(i+1)*rw]
-		if out.Misses[i] == 0 {
-			clear(sum)
-			continue
+	was := s.cutPlans[li-s.lo]
+	s.cutPlans[li-s.lo] = b.plan
+	agreed, ran := sr.RunSplit(li, s.pos, out.Sum[:b.sum], out.Row[:b.in], out.Sel, out.Picks)
+	s.cutPlans[li-s.lo] = was
+	if !ran {
+		if err := s.runRefusal(r, li); err != nil {
+			return false, err
 		}
-		clear(row[w:])
-		if !sr.RunSplit(li, s.pos, sum, row) {
-			if err := s.runRefusal(r, li); err != nil {
-				return err
-			}
-			return fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
-		}
-		s.splitExperts += out.Misses[i]
+		return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
 	}
-	return nil
+	return agreed, nil
 }

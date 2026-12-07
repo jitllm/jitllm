@@ -292,13 +292,13 @@ func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMove
 // (Instance.initStreamTrial) and the faster kept. On by default.
 func WithStreamTrial(on bool) Option { return func(l *loadOpts) { l.opt.noStreamTrial = !on } }
 
-// WithSplitSelection sets whether a step of a mixture block that streams
-// its experts through a card's page space may run where the pages are: the
-// selected experts the card holds there, the rest on the CPU device from the
-// host's pages, their sum added to the card's before the block reads it
-// (nn.SplitOut) -- where the card's measured cost says the misses run
-// cheaper there than uploaded (gpu.WithMissRates). Off, every miss is sent
-// to the card. On by default.
+// WithSplitSelection sets whether a decode step of a mixture block that
+// streams its experts through a card's page space may run where the pages
+// are: the selected experts the card holds there, the rest on the CPU
+// device from the host's pages, their sum added to the card's before the
+// block reads it (nn.SplitOut) -- where the card's measured cost says the
+// misses run cheaper there than uploaded (gpu.WithMissRates). Off, every
+// miss is sent to the card. On by default.
 func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSplit = !on } }
 
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
