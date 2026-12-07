@@ -204,8 +204,12 @@ func TestTheScratchIsChargedAndReturned(t *testing.T) {
 		t.Fatalf("the scratch charges %d bytes and the card holds %d", dt.scratch, live)
 	}
 	g.ReleaseLayers(0, 3)
+	if dt.used != dt.keptForCode() {
+		t.Fatalf("after releasing every block, used %d where the kept code holds %d", dt.used, dt.keptForCode())
+	}
+	dt.releaseModel()
 	if dt.used != 0 || dt.scratch != 0 {
-		t.Fatalf("after releasing every block, used %d and scratch %d: the scratch was not refunded", dt.used, dt.scratch)
+		t.Fatalf("after releasing the model, used %d and scratch %d: the scratch was not refunded", dt.used, dt.scratch)
 	}
 	if live := d.allocBytes - d.freedBytes; live > 4096 {
 		t.Fatalf("a card holding nothing still holds %d bytes", live)
@@ -270,8 +274,9 @@ func TestTheDriversRoundingIsCharged(t *testing.T) {
 			dt.used, d.Footprint(), d.Allocated(), dt.rounding)
 	}
 	g.ReleaseLayers(0, 3)
+	dt.releaseModel()
 	if dt.used != dt.rounding || dt.rounding != d.Footprint()-d.Allocated() {
-		t.Fatalf("after releasing every block: %d charged, %d of it rounding, the card %d over %d asked",
+		t.Fatalf("after releasing the model: %d charged, %d of it rounding, the card %d over %d asked",
 			dt.used, dt.rounding, d.Footprint(), d.Allocated())
 	}
 }

@@ -563,13 +563,20 @@ func (s *kvCache) View() *history.View {
 // returns its halves bit for bit; a q8 one each element's code, and each
 // scale within an ulp (the block's amax widens to 127*d).
 func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv nn.KVConvDevice) bool {
+	return kv.MigrateKVRange(li, 0, pos, k, v, in, conv)
+}
+
+// MigrateKVRange is MigrateKV of positions [from, pos), their rows in k and
+// v from position from: a history moved in two parts, the first ahead of a
+// move's commit.
+func (kv *kvCache) MigrateKVRange(li, from, pos int, k, v []float32, in bool, conv nn.KVConvDevice) bool {
 	pg := &kv.layers[li]
-	if pg.p == 0 || pos <= 0 {
+	if pg.p == 0 || pos <= from {
 		return true
 	}
 	l := kv.kvl.atLayer(kv.cfg, li)
-	hk, hv, _, _ := kvMigBufs(l, pos)
-	rows := pos * l.nKV
+	hk, hv, _, _ := kvMigBufs(l, pos-from)
+	rows := (pos - from) * l.nKV
 	own := func(x []float32) []byte {
 		return unsafe.Slice((*byte)(unsafe.Pointer(&x[0])), rows*nn.KVRowBytes(l.fmt, l.headDim))
 	}
@@ -580,7 +587,7 @@ func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv nn.K
 		return false
 	}
 	if !in {
-		if !pg.gather(l, 0, pos, hk, hv) {
+		if !pg.gather(l, 0, from, pos, hk, hv) {
 			return false
 		}
 		return !widened || conv.Convert(false, l.headDim, k[:rows*l.headDim], own(hk)) && conv.Convert(false, l.headDim, v[:rows*l.headDim], own(hv))
@@ -588,7 +595,7 @@ func (kv *kvCache) MigrateKV(li int, k, v []float32, pos int, in bool, conv nn.K
 	if widened && (!conv.Convert(true, l.headDim, k[:rows*l.headDim], own(hk)) || !conv.Convert(true, l.headDim, v[:rows*l.headDim], own(hv))) {
 		return false
 	}
-	if !pg.scatter(l, 0, pos, hk, hv) {
+	if !pg.scatter(l, 0, from, pos, hk, hv) {
 		return false
 	}
 	pg.gone = max(pg.gone, pg.liveFrom(pos))
@@ -730,14 +737,14 @@ func (kc *kvCache) Bytes() uint64 {
 // and its bytes are the flat cache, element for element.
 func (s *kvPages) layout(l kvLayout) kvLayout { l.maxSeq = s.p; return l }
 
-// gather copies positions [0, n) of one slot into a flat contiguous buffer, and
-// scatter puts them back.
+// gather copies positions [from, n) of one slot into a flat contiguous
+// buffer, position from first, and scatter puts them back.
 //
 // They exist for relocation: nn.LayerDevice.MigrateKV takes a layer's history
 // as one contiguous run (backend.Buf has no offset on Write), so the seam
 // converts between tokens rather than pushing pages onto the tier.
-func (s *kvPages) gather(l kvLayout, slot, n int, k, v []float32) bool {
-	if s.p == 0 || n <= 0 {
+func (s *kvPages) gather(l kvLayout, slot, from, n int, k, v []float32) bool {
+	if s.p == 0 || n <= from {
 		return true
 	}
 	pl := s.layout(l)
@@ -745,10 +752,10 @@ func (s *kvPages) gather(l kvLayout, slot, n int, k, v []float32) bool {
 	// A windowed layer's pages below what its window still reaches were
 	// released: nothing reads those positions again, so they travel as zeros.
 	live := s.liveFrom(n)
-	for pos := 0; pos < n; pos++ {
+	for pos := from; pos < n; pos++ {
 		pg, off := s.page(pos)
 		if pg < max(live, s.gone) && !s.resident(pg) {
-			o, w := l.slots(pos*kvDim), l.slots(kvDim)
+			o, w := l.slots((pos-from)*kvDim), l.slots(kvDim)
 			clear(k[o : o+w])
 			clear(v[o : o+w])
 			continue
@@ -760,7 +767,7 @@ func (s *kvPages) gather(l kvLayout, slot, n int, k, v []float32) bool {
 			return false
 		}
 		i := pl.At(slot, off, 0)
-		o := l.slots(pos * kvDim)
+		o := l.slots((pos - from) * kvDim)
 		w := l.slots(kvDim)
 		copy(k[o:o+w], s.mem.K(pg)[i:i+w])
 		copy(v[o:o+w], s.mem.V(pg)[i:i+w])
@@ -768,8 +775,8 @@ func (s *kvPages) gather(l kvLayout, slot, n int, k, v []float32) bool {
 	return true
 }
 
-func (s *kvPages) scatter(l kvLayout, slot, n int, k, v []float32) bool {
-	if s.p == 0 || n <= 0 {
+func (s *kvPages) scatter(l kvLayout, slot, from, n int, k, v []float32) bool {
+	if s.p == 0 || n <= from {
 		return true
 	}
 	// Grow every page, not only the last: grow(last) allocates only `last`,
@@ -779,7 +786,7 @@ func (s *kvPages) scatter(l kvLayout, slot, n int, k, v []float32) bool {
 	// nothing.
 	last, _ := s.page(n - 1)
 	live := s.liveFrom(n)
-	for pg := live; pg <= last; pg++ {
+	for pg := max(live, from/s.p); pg <= last; pg++ {
 		s.grow(pg)
 	}
 	if s.win > 0 {
@@ -789,11 +796,11 @@ func (s *kvPages) scatter(l kvLayout, slot, n int, k, v []float32) bool {
 	}
 	pl := s.layout(l)
 	kvDim := l.kvDim()
-	for pos := live * s.p; pos < n; pos++ {
+	for pos := max(live*s.p, from); pos < n; pos++ {
 		pg, off := s.page(pos)
 		s.cow(pg)
 		i := pl.At(slot, off, 0)
-		o := l.slots(pos * kvDim)
+		o := l.slots((pos - from) * kvDim)
 		w := l.slots(kvDim)
 		copy(s.mem.K(pg)[i:i+w], k[o:o+w])
 		copy(s.mem.V(pg)[i:i+w], v[o:o+w])

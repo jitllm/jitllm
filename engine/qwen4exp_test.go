@@ -24,24 +24,28 @@ func openQ4E(t *testing.T, name string) (*model.Model, *c6Golden, []Option) {
 // QSA on both attention blocks (budget 8 at a ratio of 4, so from position 12
 // a query reads a subset of its keys); the n-gram block on block 2 (3-grams,
 // two heads each, rows of 16); the delta rule's gate a sigmoid.
+// synth-qwen4exp-fused is synth-qwen4exp's model in the converter's merged
+// layout (attn_qkv_gate, ssm_beta_alpha, hc_*_down_inject).
 func q4eFixtures() []struct {
 	name string
 	sel  func(m *model.Model) bool
 } {
+	whole := func(m *model.Model) bool {
+		c, jc := m.Cfg, m.Container.Config()
+		s := c.Selection()
+		return c.HCMult == 4 && jc.HCLowRank == 32 && s != nil && s.Rank == jlm.RankPooled &&
+			s.Block == 4 && s.Keep == 2 && s.Heads == 8 && s.HeadDim == 32 && jc.NGramBlock == 3 &&
+			jc.NGram == 3 && jc.NGramHeadsPer == 2 && jc.NGramRowDim == 16 && jc.NGramConv == 4 &&
+			reflect.DeepEqual(c.DeltaGate, jlm.DeltaGateSigmoid()) && c.NRot == 16 && c.RopeNeox && c.AttnOutGate &&
+			c.LayerKind(0).Recurrent() && !c.LayerKind(1).Recurrent() &&
+			c.LayerKind(2).Recurrent() && !c.LayerKind(3).Recurrent() && m.Ngram != nil
+	}
 	return []struct {
 		name string
 		sel  func(m *model.Model) bool
 	}{
-		{"synth-qwen4exp", func(m *model.Model) bool {
-			c, jc := m.Cfg, m.Container.Config()
-			s := c.Selection()
-			return c.HCMult == 4 && jc.HCLowRank == 32 && s != nil && s.Rank == jlm.RankPooled &&
-				s.Block == 4 && s.Keep == 2 && s.Heads == 8 && s.HeadDim == 32 && jc.NGramBlock == 3 &&
-				jc.NGram == 3 && jc.NGramHeadsPer == 2 && jc.NGramRowDim == 16 && jc.NGramConv == 4 &&
-				reflect.DeepEqual(c.DeltaGate, jlm.DeltaGateSigmoid()) && c.NRot == 16 && c.RopeNeox && c.AttnOutGate &&
-				c.LayerKind(0).Recurrent() && !c.LayerKind(1).Recurrent() &&
-				c.LayerKind(2).Recurrent() && !c.LayerKind(3).Recurrent() && m.Ngram != nil
-		}},
+		{"synth-qwen4exp", whole},
+		{"synth-qwen4exp-fused", whole},
 		// The hyper-connections' rank 40: not a whole number of the activation
 		// quantizer's blocks, so every tier quantizes it with a ragged tail.
 		{"synth-qwen4exp-ragged", func(m *model.Model) bool {

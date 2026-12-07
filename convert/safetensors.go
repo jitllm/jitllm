@@ -178,8 +178,7 @@ func WithHead(path string) Option { return func(o *options) { o.head = path } }
 
 // WithQ8 stores every weight matrix as Q8_0 instead of carrying its float
 // bytes. It is the only lossy step this path takes and it is opt-in: the
-// default stays exact, which the transformers goldens are held to. A bf16
-// checkpoint otherwise widens to f32 (about 4x the Q8_0 size).
+// default stays exact, which the transformers goldens are held to.
 func WithQ8() Option { return func(o *options) { o.q8 = true } }
 
 // quantizeMatrices rewrites every float matrix whose rows are whole Q8_0
@@ -456,7 +455,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 				return nil, fmt.Errorf("convert: %s is block-quantized, and its values are folded at conversion: %w",
 					name, ErrNotImplemented)
 			}
-			ty, widen, err := hfTypeOf(loc.t.DType)
+			ty, err := hfTypeOf(loc.t.DType)
 			if err != nil {
 				return nil, fmt.Errorf("convert: %s: %w", name, err)
 			}
@@ -464,7 +463,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 			if err != nil {
 				return nil, err
 			}
-			if widen {
+			if ty == jlm.TypeBF16 {
 				data = widenBF16(data)
 			}
 			var out []float32
@@ -529,22 +528,21 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 			// [..., rows, cols] of MXFP4 values, read as GGUF's blocks.
 			ty, shape, read = jlm.TypeMX4, mxfp4Shape(t.Shape), loc.readMXFP4
 		} else {
-			var widen bool
-			if ty, widen, err = hfTypeOf(t.DType); err != nil {
+			if ty, err = hfTypeOf(t.DType); err != nil {
 				return nil, fmt.Errorf("convert: %s: %w", name, err)
 			}
 			// A vector is read in f32 by every kernel that takes it.
-			half := ty == jlm.TypeF16 && len(shape) == 1
-			if half {
+			from := ty
+			if len(shape) == 1 {
 				ty = jlm.TypeF32
 			}
 			read = func() ([]byte, error) {
 				data, err := loc.f.ReadTensor(t)
 				switch {
-				case err != nil:
-				case widen:
+				case err != nil, ty == from:
+				case from == jlm.TypeBF16:
 					data = widenBF16(data)
-				case half:
+				case from == jlm.TypeF16:
 					data, err = widenF16(data)
 				}
 				return data, err
@@ -903,21 +901,17 @@ func all2names[T any](m map[string]T) []string {
 // hfTypeOf maps a safetensors dtype onto a container type.
 //
 // A dtype with no path is refused by name: there is no quantiser here, so an
-// unquantised checkpoint stays unquantised.
-//
-// BF16 is widened to F32 on purpose: engine/device/cpu emits native matvecs for F32 and
-// F16 only (cpu.SupportedNative), and widening is exact (bf16 is f32's top 16
-// bits) at 2x the bytes. A native BF16 kernel would remove both.
-func hfTypeOf(d safetensors.DType) (t jlm.Type, widen bool, err error) {
+// unquantised checkpoint stays unquantised, and a BF16 one stays BF16.
+func hfTypeOf(d safetensors.DType) (jlm.Type, error) {
 	switch d {
 	case safetensors.F32:
-		return jlm.TypeF32, false, nil
+		return jlm.TypeF32, nil
 	case safetensors.F16:
-		return jlm.TypeF16, false, nil
+		return jlm.TypeF16, nil
 	case safetensors.BF16:
-		return jlm.TypeF32, true, nil
+		return jlm.TypeBF16, nil
 	}
-	return 0, false, fmt.Errorf("dtype %s has no path into this container "+
+	return 0, fmt.Errorf("dtype %s has no path into this container "+
 		"(F32, F16 and BF16 are carried; there is no quantiser here)", d)
 }
 

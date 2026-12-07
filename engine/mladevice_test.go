@@ -307,11 +307,11 @@ func mlaSeamMoves(t *testing.T, m *model.Model, gpux *gpu.GPU, ids []int32, want
 		if served-before != (b-a)*m.Cfg.NLayer {
 			t.Fatalf("the CPU served %d block steps of the %d its third runs", served-before, (b-a)*m.Cfg.NLayer)
 		}
-		// Composed at the instance's placement and once more on the move
-		// back, never at a step.
+		// Composed once, at the instance: the CPU keeps every block's code,
+		// so the move composes nothing and no step does.
 		for li, n := range st.Account(nn.CPU).Forms {
-			if n != 2 {
-				t.Fatalf("block %d was composed for the CPU %d times, where it was placed there twice", li, n)
+			if n != 1 {
+				t.Fatalf("block %d was composed for the CPU %d times, where the instance composed it once", li, n)
 			}
 		}
 	}

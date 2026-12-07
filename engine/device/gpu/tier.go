@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,12 +43,18 @@ type resident struct {
 	// why is the decline's reason, given again to whoever asks for the
 	// declined tensor later, so a second offer names it too.
 	why string
+	// view says the three buffers are views of the card's expert page space
+	// (joinSpace), whose bytes the space is charged once.
+	view bool
 	// shared says one buffer serves several blocks: a streamed mixture's
 	// compact expert bank, live only between a block's suspension and its own
 	// FFN. users is the blocks holding it; the per-block free walk drops one,
 	// and the last frees it and refunds its bytes (sharedCompact).
 	shared bool
 	users  int
+	// lens is the bytes of each plane's buffer, a page's layout another card
+	// copies (pageSource); zero where the tensor was not uploaded as a page.
+	lens [3]int
 	// imported says these three buffers alias the packed arena's host memory
 	// instead of holding a copy (a unified device; see backend.HostImport). It
 	// is what makes bytes() zero. pk is that arena entry, which the arena
@@ -65,7 +72,7 @@ type resident struct {
 func (r *resident) bytes() uint64 {
 	// A shared bank costs zero per block: sharedCompact charges its real bytes
 	// once when it is made, and the last block to let it go refunds them.
-	if r == nil || !r.ok || r.imported || r.shared {
+	if r == nil || !r.ok || r.imported || r.shared || r.view {
 		return 0
 	}
 	return r.planes()
@@ -190,6 +197,10 @@ type Config struct {
 	// prompt of each width (prewarmPromptWidths): the violation arm of the
 	// gate that a placed model's prompts compile nothing.
 	NoPromptPrewarm bool
+	// PlacedCode has a card compose a block only where the block is placed,
+	// never from its plan when the instance is made (ComposeCode): what a
+	// card's code costs is measured against it.
+	PlacedCode bool
 	// Sessions is how many concurrent sessions each placed linear block
 	// reserves a recurrent pair for; 0 and 1 are one. See devTier.reserved.
 	// Without it the first instance fills the card and a second finds no room for
@@ -276,13 +287,13 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// StreamCacheSlots makes each streamed block's bank an expert cache of
-	// this many sheets, kept across tokens: a selected expert already there
-	// is neither read nor sent. 0 sizes the cache from the room each card has
-	// left after placement (GPU.sizeAutoCaches); negative, or a stated size
-	// not above the selection, is no cache; a device without room for a
-	// block's stated cache gives that block the plain bank
-	// (Stats.StreamCacheShort).
+	// StreamCacheSlots is the expert pages each card keeps across tokens, a
+	// selected expert already there neither read nor sent: the model's one
+	// space on the card, every streamed block's. 0 sizes it from the room
+	// the card has left after placement (GPU.sizeAutoCaches, expSpace);
+	// negative, or a space not above the selection, is no cache; a device
+	// without room for the stated pages makes the space as large as the
+	// room holds (Stats.StreamCacheShort).
 	StreamCacheSlots int
 	// StreamCacheFund is the expert cache, in sheets, that placement streams
 	// resident mixture blocks to make room for when two or more streamed
@@ -366,6 +377,11 @@ type Config struct {
 	// unbounded, because StageLimit is settable after Open; Prewarm compares
 	// Used() against whatever it says now.
 	stage *Pool
+	// links is the rate of every link a page can come over (links.go),
+	// shared with the sibling tiers over the same devices; cards is this
+	// tier's devices, the holders a page can be copied from.
+	links *linkTable
+	cards *cardList
 }
 
 // Stats is one device's reporting, or the sum over a tier's devices. It is
@@ -511,6 +527,12 @@ type Stats struct {
 	// width and the device's workgroups were narrowed under it
 	// (narrowGroups).
 	NarrowedGroups int
+	// CodeReformed counts the parts formed from a block's plan (composeCode)
+	// that its placement formed again, its bindings asking for another form.
+	CodeReformed int
+	// CodeBytes is the part of BudgetUsed composing blocks the device does
+	// not hold, from their plans, charged when the instance was made.
+	CodeBytes uint64
 	// UnformedAtStep counts the parts a step asked for that no placement or
 	// PrepHead formed, each declined unformed (servedFor): a step composes
 	// nothing.
@@ -539,6 +561,8 @@ type Stats struct {
 	// compiled one's lookup among them.
 	FormAsks int
 	FormTook time.Duration
+	// AskedLast names the last of those forms: its part, block and rows.
+	AskedLast string
 	// FormErr is the first form or lowering the device did not build.
 	FormErr error
 	// ComposerRuns is the times the device's composer formed a request
@@ -612,7 +636,7 @@ type Stats struct {
 	// check: a streamed and a resident block compute the same logits.
 	StreamFills int
 	// TableRowsRead counts a row table's rows read in for the card's
-	// gathers (rowsRun): the check that a card gathered a row table's rows.
+	// gathers (cutRun): the check that a card gathered a row table's rows.
 	TableRowsRead int
 	// StreamRowFills counts the fills of a composed call of several rows:
 	// every live row's selection filled at once.
@@ -659,6 +683,14 @@ type Stats struct {
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
 	StreamCacheHits, StreamCacheMisses, StreamCacheShort int
+	// CrossBlockEvictions counts misses that took a slot holding another
+	// block's expert page: the page space is the model's, not a block's.
+	CrossBlockEvictions int
+	// Streaming is the blocks streaming their experts now, SpaceBlocks those
+	// of them in the card's page space and SpaceFormats the distinct bank
+	// formats among those; SpacesMade counts the spaces made (newSpace).
+	Streaming, SpaceBlocks, SpaceFormats int
+	SpacesMade                           int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// and CacheBytes is what the caches sized after placement hold now.
 	CachesDropped int
@@ -854,6 +886,20 @@ type Stats struct {
 	// something were still rebuilding the layout.
 	Prepacked      int
 	PrepackedBytes uint64
+	// HostPages and PeerPages are a block's weight tensors this device took
+	// from the host's frame and from another card of the tier holding them
+	// (pageSource), with the bytes each moved: a block moved card to card
+	// over a link faster than the host's is all PeerPageBytes.
+	HostPages, PeerPages         int
+	HostPageBytes, PeerPageBytes uint64
+	// HostExpertPages and PeerExpertPages are the expert pages a miss in
+	// this device's page space took from the host and from another card
+	// holding the page, PeerExpertBytes the bytes of those.
+	HostExpertPages, PeerExpertPages int
+	PeerExpertBytes                  uint64
+	// PeerBusy is a faster holder passed over, its lock held past the wait
+	// (lockSoon): the page came from the next source.
+	PeerBusy int
 	// RopeTableUploads is the rotary table rows taken from the caller rather
 	// than computed on the device: a picture's rows, whose table is the
 	// caller's of its grid.
@@ -918,6 +964,8 @@ func (s *Stats) add(o Stats) {
 		s.PartsReplayed[i] += o.PartsReplayed[i]
 	}
 	s.UnformedAtStep += o.UnformedAtStep
+	s.CodeReformed += o.CodeReformed
+	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends
 	s.WholeAttends += o.WholeAttends
 	for i := range s.UnformedAtStepParts {
@@ -931,6 +979,9 @@ func (s *Stats) add(o Stats) {
 	}
 	s.PartsFormed += o.PartsFormed
 	s.FormAsks += o.FormAsks
+	if o.AskedLast != "" {
+		s.AskedLast = o.AskedLast
+	}
 	s.FormTook += o.FormTook
 	if s.FormErr == nil {
 		s.FormErr = o.FormErr
@@ -964,6 +1015,14 @@ func (s *Stats) add(o Stats) {
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
 	s.PrepackedBytes += o.PrepackedBytes
+	s.HostPages += o.HostPages
+	s.PeerPages += o.PeerPages
+	s.HostPageBytes += o.HostPageBytes
+	s.PeerPageBytes += o.PeerPageBytes
+	s.HostExpertPages += o.HostExpertPages
+	s.PeerExpertPages += o.PeerExpertPages
+	s.PeerExpertBytes += o.PeerExpertBytes
+	s.PeerBusy += o.PeerBusy
 	s.KVBytes += o.KVBytes
 	s.KVPoolBytes += o.KVPoolBytes
 	s.KVFreeBytes += o.KVFreeBytes
@@ -1036,6 +1095,11 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
+	s.CrossBlockEvictions += o.CrossBlockEvictions
+	s.Streaming += o.Streaming
+	s.SpaceBlocks += o.SpaceBlocks
+	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
+	s.SpacesMade += o.SpacesMade
 	s.CachesDropped += o.CachesDropped
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
@@ -1778,6 +1842,15 @@ type devShared struct {
 	// or PrepHead is forming them (Stats.UnformedAtStep).
 	servedForms map[composer.Key]*partForm
 	prewarming  bool
+	// codeOnly says the block forming holds no weights here (composeCode),
+	// and codeWhy why a block's code did not form from its plan. codeHeld
+	// says the device keeps the model's code of a block it does not hold,
+	// which a device left with no block keeps too (dropIfEmpty), and
+	// codeBytes what composing it charged (Stats.CodeBytes).
+	codeOnly  bool
+	codeWhy   map[int]string
+	codeHeld  bool
+	codeBytes uint64
 	// ahead, where set, is a walk asking the composer for its parts' forms
 	// side by side and holding nothing (formAhead).
 	ahead *formsAhead
@@ -1886,6 +1959,9 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
+	// space is the model's expert page space on this card, nil for none
+	// (sizeAutoCaches). Guarded by mu.
+	space *expSpace
 	// name is Slot.Name.
 	name string
 	// borrowed says dev is another tier's (a sibling's, owner.go): Close
@@ -1993,6 +2069,9 @@ type GPU struct {
 	staged map[int]*devTier
 	// stagedHead is the device StageHead prepared the projection on.
 	stagedHead *devTier
+	// taken is, per session, the staged blocks a commit took without
+	// preparing them again (TakenStaged).
+	taken map[uint64]int
 	// retire is what a move left on its source -- a block, or a projection
 	// (block -1) -- freed after the route switched (RetireMoved), and
 	// retiring the frees running; every placement call waits for them
@@ -2047,12 +2126,17 @@ type GPU struct {
 	// the model does not fit. See PlanBlocks.
 	planN int
 	share []int
-	// planExtra is what the placement leaves room for besides the blocks'
-	// weights (PlanBlocks), and planBase each device's use when the plan
-	// began, so a fixed cost is measured against it and a device already
-	// holding another model's weights is counted for what it has left.
-	planExtra uint64
-	planBase  []uint64
+	// planHist and planHead are what the placement leaves room for besides
+	// the blocks' weights (PlanBlocks), and planBase each device's use when
+	// the plan began, so a fixed cost is measured against it and a device
+	// already holding another model's weights is counted for what it has left.
+	planHist, planHead uint64
+	planBase           []uint64
+	// left is, by session, the device each block it released was on, until
+	// the block is placed again: a block given back to be offered again
+	// (streamed in place of resident) goes back there rather than to the
+	// cursor's device. Under mu.
+	left map[uint64]map[int]*devTier
 	// pools is every distinct budget, for reporting. Two devices on one heap
 	// share one entry.
 	pools []*Pool
@@ -2114,6 +2198,8 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		// the budget decides whether anything is retained. At zero (the
 		// default) Pack declines immediately.
 		arena: NewArena(o.kb.arena),
+		links: newLinkTable(o.links),
+		cards: &cardList{},
 	}
 	cfg.Profile = func(d backend.Device) (cost.Profile, bool) { return cost.Known(hw.GPUName(d), d.API()) }
 	for _, f := range o.cfg {
@@ -2195,6 +2281,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		g.hostPool = pool
 	}
 	d := g.devs[len(g.devs)-1]
+	cfg.cards.devs = append(cfg.cards.devs, d.devShared)
 	for _, o := range g.devs[:len(g.devs)-1] {
 		if o.pool == pool {
 			o.peers = append(o.peers, d.devShared)
@@ -2310,15 +2397,29 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
+	var formats [][3]layout.Quant
 	for _, l := range d.layers {
-		if l == nil || l.stream == nil || !l.stream.cached() {
+		if l == nil || l.stream == nil {
 			continue
 		}
-		for m, b := range l.banks() {
-			if b != nil && *b != nil && l.stream.plain[m] != nil {
-				s.StreamCacheBytes += (*b).bytes()
+		s.Streaming++
+		if !l.stream.cached() {
+			continue
+		}
+		s.SpaceBlocks++
+		var f [3]layout.Quant
+		for m := range f {
+			if r := l.bank(m); r != nil {
+				f[m] = r.t
 			}
 		}
+		if !slices.Contains(formats, f) {
+			formats = append(formats, f)
+		}
+	}
+	s.SpaceFormats = len(formats)
+	if d.space != nil {
+		s.StreamCacheBytes += d.space.bytes()
 	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.Formed())
@@ -2347,6 +2448,7 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack = d.used, d.slack()
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	s.CodeBytes = d.codeBytes
 	s.PassesUnheld = d.passesUnheld()
 	if bs := d.bs; d.headPlaced(bs) {
 		s.HeadBytes = bs.head.bytes() + bs.hVecBytes + uint64(bs.mvHead.rows*4)
@@ -2357,14 +2459,8 @@ func (d *devTier) stats() Stats {
 			s.SharedBankBytes += r.planes()
 		}
 	}
-	for _, l := range d.layers {
-		if l != nil && l.stream != nil && l.stream.cached() && l.stream.plain[2] != nil {
-			for _, b := range l.banks() {
-				if b != nil && *b != nil {
-					s.CacheBytes += (*b).bytes()
-				}
-			}
-		}
+	if d.space != nil {
+		s.CacheBytes += d.space.bytes()
 	}
 	s.ScratchBytes, s.ReservedPrompt, s.ReservedStep = d.scratch, d.promptW, d.stepW
 	// Where the composer runs a ragged step in the reserved width, the step's
@@ -2739,13 +2835,30 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 			return r
 		}
 		defer g.unclaim(before)
+		per, err := sheetPlanes(q, nrows, k, pre)
+		if err != nil {
+			g.fail(err.Error())
+			return r
+		}
+		var lens [3]int
+		for i, n := range per {
+			lens[i] = max((n*pre.Sheets+3)/4*4, 4)
+		}
+		if block >= 0 && g.peerResident(r, key, lens) {
+			g.Prepacked++
+			g.PrepackedBytes += need
+			g.charge(need)
+			return r
+		}
 		tu := time.Now()
-		ok := g.residentSheets(r, q, nrows, k, pre)
+		ok := g.residentSheets(r, per, lens, pre)
 		g.TUpload += time.Since(tu)
 		if !ok {
 			g.NoRoom++
 			return r
 		}
+		r.lens = lens
+		g.tookFromHost(block, lens)
 		g.Prepacked++
 		g.PrepackedBytes += need
 		g.charge(need)
@@ -2799,6 +2912,13 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 				q, nrows, k, len(pre.QS), len(pre.D), len(pre.SC), 4*pq, 4*pd, 4*psc))
 			return r
 		}
+		lens := planeLens([3][]byte{pre.QS, pre.D, pre.SC})
+		if block >= 0 && g.peerResident(r, key, lens) {
+			g.Prepacked++
+			g.PrepackedBytes += need
+			g.charge(need)
+			return r
+		}
 		tu := time.Now()
 		bq, eq := g.allocBytes(pre.QS)
 		bd, ed := g.allocBytes(pre.D)
@@ -2817,13 +2937,21 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 				q, nrows, k, len(pre.QS), len(pre.D), len(pre.SC), errors.Join(eq, ed, es)))
 			return r
 		}
-		r.qs, r.d, r.sc, r.ok = bq, bd, bs, true
+		r.qs, r.d, r.sc, r.ok, r.lens = bq, bd, bs, true, lens
+		g.tookFromHost(block, lens)
 		g.Prepacked++
 		g.PrepackedBytes += need
 		g.charge(need)
 		return r
 	}
 
+	// Another card holding the packed planes copies them, and nothing here
+	// packs: a pack's planes are a pure function of the bytes and the shape.
+	packed := [3]int{max(pq*4, 4), max(pd*4, 4), max(psc*4, 4)}
+	if block >= 0 && pk == nil && g.peerResident(r, key, packed) {
+		g.charge(need)
+		return r
+	}
 	// The arena: a tensor it holds is a map lookup and a DMA of bytes
 	// already in the device layout, and one it does not hold is packed into it
 	// when it has budget, so the next page-in is that lookup. nil is not an
@@ -2893,6 +3021,10 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 		return r
 	}
 	r.qs, r.d, r.sc, r.ok = bq, bd, bs, true
+	if len(qs) == pq && len(dw) == pd && len(scw) == psc {
+		r.lens = packed
+	}
+	g.tookFromHost(block, packed)
 	g.charge(need)
 	return r
 }
@@ -2900,22 +3032,7 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 // residentSheets allocates a bank's three planes and fills them from its
 // expert pages: sheet x of each plane at x times one sheet's bytes, which is
 // exactly the buffer a contiguous bank would have uploaded.
-func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre *nn.Packed) bool {
-	if pre.Sheets <= 0 || nrows%pre.Sheets != 0 {
-		g.fail(fmt.Sprintf("tier: %d rows do not split into %d sheets", nrows, pre.Sheets))
-		return false
-	}
-	// A raw bank's sheets are its rows, expert-major and end to end at their
-	// own bytes: the one span the kernels index, as it stood in the file.
-	per := [3]int{layout.RawRowBytes(q, k) * (nrows / pre.Sheets)}
-	if !layout.IsRaw(q) {
-		sq, sd, ssc, err := layout.PackedWords(q, nrows/pre.Sheets, k)
-		if err != nil {
-			g.fail(err.Error())
-			return false
-		}
-		per = [3]int{sq * 4, sd * 4, ssc * 4}
-	}
+func (g *devTier) residentSheets(r *resident, per, lens [3]int, pre *nn.Packed) bool {
 	var bufs [3]backend.Buf
 	free := func() {
 		for _, b := range bufs {
@@ -2924,8 +3041,8 @@ func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre 
 			}
 		}
 	}
-	for i, n := range per {
-		b, err := g.alloc(max((n*pre.Sheets+3)/4*4, 4))
+	for i := range per {
+		b, err := g.alloc(lens[i])
 		if err != nil {
 			free()
 			return false
@@ -2968,6 +3085,24 @@ func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre 
 	}
 	r.qs, r.d, r.sc, r.ok = bufs[0], bufs[1], bufs[2], true
 	return true
+}
+
+// sheetPlanes is the bytes of one sheet of each plane of a bank of nrows
+// rows k wide in pre.Sheets sheets: a raw bank's sheets are its rows,
+// expert-major and end to end at their own bytes -- the one span the kernels
+// index, as it stood in the file.
+func sheetPlanes(q layout.Quant, nrows, k int, pre *nn.Packed) ([3]int, error) {
+	if pre.Sheets <= 0 || nrows%pre.Sheets != 0 {
+		return [3]int{}, fmt.Errorf("tier: %d rows do not split into %d sheets", nrows, pre.Sheets)
+	}
+	if layout.IsRaw(q) {
+		return [3]int{layout.RawRowBytes(q, k) * (nrows / pre.Sheets)}, nil
+	}
+	sq, sd, ssc, err := layout.PackedWords(q, nrows/pre.Sheets, k)
+	if err != nil {
+		return [3]int{}, err
+	}
+	return [3]int{sq * 4, sd * 4, ssc * 4}, nil
 }
 
 // sheetsAhead is how many of a bank's sheets are read ahead of its upload:

@@ -186,6 +186,7 @@ func aliases() map[string]string {
 		"llama-v3": "llama-bpe",
 		"jina-es":  "jina-v2-es",
 		"jina-de":  "jina-v2-de",
+		"qwen4":    "qwen35",
 	}
 }
 

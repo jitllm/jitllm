@@ -79,7 +79,9 @@ type gpuSession struct {
 func (s *gpuSession) SetPrompt(on bool) { s.prompt = on }
 
 // PlanBlocks forwards the placement's block count; see GPU.PlanBlocks.
-func (s *gpuSession) PlanBlocks(n int, extra uint64) { s.g.PlanBlocks(n, extra) }
+func (s *gpuSession) PlanBlocks(n int, history, head uint64) bool {
+	return s.g.PlanBlocks(n, history, head)
+}
 
 // BeginPlacement/EndPlacement bracket a session's whole offer sequence, so two
 // sessions placing at once do not interleave their offers and each see a
@@ -222,6 +224,12 @@ func (s *gpuSession) LoadRec(li int, key string) bool {
 func (s *gpuSession) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 	defer s.leave(s.enter())
 	return s.g.migrateKV(s.sid, li, k, v, pos, toDevice)
+}
+
+// MigrateKVRange is nn.KVRangeMigrator's; see GPU.migrateKVFrom.
+func (s *gpuSession) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
+	defer s.leave(s.enter())
+	return s.g.migrateKVFrom(s.sid, li, from, k, v, pos, toDevice)
 }
 
 func (s *gpuSession) MigrateHistory(li, h int, e []float32, pos int, toDevice bool) bool {
@@ -408,6 +416,9 @@ func (s *gpuSession) StageBlock(li int, to string, p *nn.LayerPlan, w *nn.LayerW
 
 // RetireMoved is nn.BlockMover's; see GPU.RetireMoved.
 func (s *gpuSession) RetireMoved() { s.g.RetireMoved() }
+
+// TakenStaged is nn.BlockMover's; see GPU.takenStaged.
+func (s *gpuSession) TakenStaged() int { return s.g.takenStaged(s.sid) }
 
 func (s *gpuSession) StageHead(to string, h *nn.Head) bool { return s.g.stageHead(to, h) }
 

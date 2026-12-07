@@ -318,7 +318,9 @@ type Instance struct {
 	// demotedBy counts the demotions by the cause the device gave, and
 	// buildRefused and declined the calls a kernel that did not build and a
 	// decline ended (refusal): neither moves anything.
-	demotedBy    [nFailCauses]int
+	demotedBy [nFailCauses]int
+	// demotedWhy is the device's reason for the last demotion (devWhy).
+	demotedWhy   string
 	buildRefused int
 	declined     int
 	// tailRowChunks counts few-row prompt chunks run as one ragged step
@@ -370,6 +372,10 @@ type Instance struct {
 	// map applies; placeErr is what it could not do.
 	placing  bool
 	placeErr error
+	// headNoRoom is this instance's last plan's answer that no device could
+	// hold its projection with none of its blocks there (nn.BlockPlanner):
+	// its own, as the tier's plan is whichever instance planned last.
+	headNoRoom bool
 	// offerOn is the device MoveBlocks is placing CPU blocks on: offerRange
 	// offers each to it alone ("" lets the tier choose).
 	offerOn string
@@ -1081,8 +1087,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		pl.BeginPlacement()
 		// The router spreads a model that fits over its devices instead of
 		// filling the first to the brim (gpu.GPU.PlanBlocks).
+		s.headNoRoom = false
 		if pb, ok := ld.(nn.BlockPlanner); ok {
-			pb.PlanBlocks(hi, s.planExtra(hi))
+			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
 		s.autoStreamed = 0
@@ -1144,6 +1151,9 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	if err := s.finishPlacement(); err != nil {
 		return err
 	}
+	// After the blocks and the head have taken their room: the code of the
+	// blocks a card does not hold takes what they leave.
+	s.composeOnCards(s.lo, hi)
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.
@@ -1281,9 +1291,11 @@ func (s *Instance) placeHead() {
 		if onCPU(p.Head.On) {
 			return
 		}
-		if s.placeHeadOn(p.Head.On) || p.Strict {
+		if s.placeHeadOn(p.Head.On) || p.Strict || s.placeErr != nil {
 			return
 		}
+		s.noteDecline(fmt.Sprintf("%s declined the head, which the placement names; "+
+			"the engine placed it instead", p.Head.On))
 	}
 	if s.gpuLayers <= s.lo {
 		return
@@ -1306,6 +1318,14 @@ func (s *Instance) placeHead() {
 	// budget is in bytes read, while the constraint is VRAM space, and the
 	// loop cannot tell them apart. PrepHead is asked rather than the space
 	// predicted, because the device's accounting has slack and fragmentation.
+	// A projection no device could hold with no block on it is not bought
+	// with blocks. A streamed projection is a page and is not held whole.
+	if s.headNoRoom && !h.Stream {
+		if s.ld.PrepHead(h) {
+			s.head, s.headReady = h, h
+		}
+		return
+	}
 	was := s.gpuLayers
 	var streamed []int
 	// A block given back mid-sequence takes its history home first, and one
@@ -1580,6 +1600,12 @@ func (s *Instance) newHead() *nn.Head {
 		h.PosEmbd = model.Wt(s.dense.PosEmbd)
 	}
 	h.Streams = s.streamsPart(f.Embed, -1)
+	for li := range c.NLayer {
+		if p := s.planFor(li); p.HomeGeom() {
+			h.Plan = p
+			break
+		}
+	}
 	if c.Streams() > 1 {
 		h.Mix = s.streamsPart(head, li)
 	}
@@ -2127,12 +2153,12 @@ func (s *Instance) blockWeights(li int) (nn.LayerWeights, error) {
 	return s.offerWeights(li, true), nil
 }
 
-// planExtra is what a placement of blocks [0,hi) must leave room for besides
-// their weights (nn.BlockPlanner): the history this instance's context will hold
-// on its attention blocks, counted as K and V (MLA's latent row) of float32 or
-// of the instance's typed history, which a card holds as the type's bytes,
-// and the output projection. A recurrent block's state is fixed and small.
-func (s *Instance) planExtra(hi int) uint64 {
+// planHistory is the history a placement of blocks [0,hi) must leave room for
+// beside their weights (nn.BlockPlanner): what this instance's context will
+// hold on its attention blocks, counted as K and V (MLA's latent row) of
+// float32 or of the instance's typed history, which a card holds as the
+// type's bytes. A recurrent block's state is fixed and small.
+func (s *Instance) planHistory(hi int) uint64 {
 	c := s.c
 	row := func(w int) uint64 {
 		if f := s.kvFmt; f.Quantized() || f == nn.KVBF16 {
@@ -2151,7 +2177,28 @@ func (s *Instance) planExtra(hi int) uint64 {
 			n++
 		}
 	}
-	return n*perPos*uint64(s.maxSeq) + s.m.HeadReadBytes()
+	return n * perPos * uint64(s.maxSeq)
+}
+
+// planHead is what the output projection takes on the device that holds it
+// (nn.BlockPlanner): its matrix, and the input rows' tables it gathers there
+// where the model gathers them on a device (devTier.embedNeed), the streams'
+// expansion and per-layer input tables among them.
+func (s *Instance) planHead() uint64 {
+	n := s.m.HeadReadBytes()
+	e := s.m.FrontGraphs().Embed
+	if e == nil {
+		return n
+	}
+	if !s.c.TiedEmbd {
+		n += model.TensorBytes(s.dense.Embd)
+	}
+	if p := s.streamsPart(e, -1); p != nil {
+		for _, w := range p.Weights {
+			n += model.WeightBytes(w)
+		}
+	}
+	return n + model.TensorBytes(s.dense.PosEmbd)
 }
 
 // planFor is the block's plan with no weights in it: s.plan adjusted for what
@@ -2436,7 +2483,7 @@ func (s *Instance) fallsBack() bool { return s.devFallback && s.listed(routeLane
 // The history moves before the blocks do: releasing first would free the only
 // copy of their keys and values.
 func (s *Instance) demoteAll() bool {
-	cause := s.devCause()
+	cause, why := s.devCause(), s.devWhy()
 	// The set, not the prefix: a hybrid's prefix can be zero with blocks
 	// placed.
 	if s.ld == nil || s.devCount() == 0 {
@@ -2462,6 +2509,7 @@ func (s *Instance) demoteAll() bool {
 	s.gpuTarget, s.seam = 0, nil
 	s.devDemoted++
 	s.demotedBy[cause]++
+	s.demotedWhy = why
 	return true
 }
 
@@ -3093,6 +3141,7 @@ func (s *Instance) lowPos() int {
 // positions: either left behind would give the next sequence the previous
 // one's history.
 func (s *Instance) Reset() {
+	s.rewound(0)
 	s.kv.retireTail(s.pos)
 	s.pos = 0
 	for i := range s.bpos {
@@ -3288,6 +3337,9 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 // the token on the host (Layers may have written part of s.x).
 func (s *Instance) forward(fill func() error) ([]float32, error) {
 	s.touch()
+	if p := s.pending; p != nil {
+		p.ahead()
+	}
 	// The pool spins or parks for the next token by what this one did. A token
 	// that paged weights in waits on reads between its regions, and a spinning
 	// worker would burn a core through each; a token that read nothing runs its
@@ -3708,6 +3760,25 @@ func (s *Instance) holdFrame(li, r, d int) {
 	}
 }
 
+// composeOnCards has the cards compose every block of [lo, hi) they do not
+// hold, from its plan (nn.CodeComposer): a block moved onto one later
+// composes nothing there.
+func (s *Instance) composeOnCards(lo, hi int) {
+	cc, ok := s.ld.(nn.CodeComposer)
+	if !ok {
+		return
+	}
+	for li := lo; li < hi; li++ {
+		cc.ComposeCode(li, s.planFor(li))
+	}
+}
+
+// keepsCode says device d holds block li's code from plan p (nn.CodeKeeper).
+func keepsCode(d nn.BlockPlacer, li int, p *nn.LayerPlan) bool {
+	k, ok := d.(nn.CodeKeeper)
+	return ok && k.Keeps(li, p)
+}
+
 // handOver records block li's move from route from's device to route to's.
 // A device that runs a block from the frames is handed its plan, lets it go
 // here and holds the frames while it is there; a device with a copy of its
@@ -3720,11 +3791,15 @@ func (s *Instance) handOver(li, from, to int) {
 		s.unprepped[li] = false
 	}
 	if s.fromFrames[from] {
-		s.places[from].ReleaseLayers(li, li+1)
+		if _, keeps := s.places[from].(nn.CodeKeeper); !keeps {
+			s.places[from].ReleaseLayers(li, li+1)
+		}
 		s.holdFrame(li, from, -1)
 	}
 	if s.fromFrames[to] {
-		s.places[to].PrepLayer(li, s.planFor(li), nil)
+		if p := s.planFor(li); !keepsCode(s.places[to], li, p) {
+			s.places[to].PrepLayer(li, p, nil)
+		}
 		s.holdFrame(li, to, 1)
 	}
 }

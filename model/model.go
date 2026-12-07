@@ -1453,6 +1453,23 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 	return bindPacked(fr, m.Cfg, l)
 }
 
+// EnsureBlock reads block li's own weights into fr and binds nothing: a
+// read ahead of the block's first run there, beside a device still running
+// it. With experts a bank in expert pages is read whole beside them.
+func (m *Model) EnsureBlock(fr *jlm.Frames, li int, experts bool) error {
+	if m.Container == nil || li >= len(m.Layers) || m.Container.PageOf(li) >= m.Container.NPages() {
+		return nil
+	}
+	if e := m.Layers[li].ExpBank().E; experts && e != nil && m.Container.ExpertPaged(e) {
+		sel := make([]uint32, e.Dims[2])
+		for x := range sel {
+			sel[x] = uint32(x)
+		}
+		return m.EnsureBlockSelected(fr, li, sel, true)
+	}
+	return m.ensureBlock(fr, li)
+}
+
 // BindBlock gives block li a frame in fr, claimed and unread, and binds l at
 // it: every span the right length, no byte valid until PageIn (or an expert
 // ensure) reads it. A device deciding whether to take the block reads shapes
@@ -2817,14 +2834,17 @@ func (m *Model) HeadReadBytes() uint64 { return TensorBytes(m.Output) }
 //
 // It prices the tensor from its entry, not its residency: the spans are empty
 // for a weight whose page is out.
-func TensorBytes(t Tensor) uint64 {
-	if t.E != nil {
-		qs, d, sc := jlm.SpanLenOf(t.E)
+func TensorBytes(t Tensor) uint64 { return WeightBytes(Wt(t)) }
+
+// WeightBytes is TensorBytes of a weight as a device is handed it.
+func WeightBytes(w nn.Weight) uint64 {
+	if w.Entry != nil {
+		qs, d, sc := jlm.SpanLenOf(w.Entry)
 		return qs + d + sc
 	}
-	n := uint64(len(t.Data))
-	if t.Packed != nil {
-		n += uint64(len(t.Packed.D) + len(t.Packed.SC))
+	n := uint64(len(w.Data))
+	if w.Packed != nil {
+		n += uint64(len(w.Packed.D) + len(w.Packed.SC))
 	}
 	return n
 }

@@ -64,6 +64,9 @@ type composedPart struct {
 	// paged is each bank a streamed block holds in pages and the sheets it
 	// holds of it (layer.paged), nil for banks held whole.
 	paged map[jlm.Role]int
+	// strides is each bank in pages read a page space's slot apart
+	// (layer.strides), nil for banks packed back to back.
+	strides map[jlm.Role]int
 	// apart says the graph's inputs and outputs are buffers of their own
 	// (composer.Request.Apart).
 	apart bool
@@ -95,13 +98,13 @@ type partForm struct {
 	key  composer.Key
 	refs int
 	// A form over banks in pages (composedPart.paged) runs in two halves
-	// (pagedRun): its codes before split, up to the selection, then the
+	// (cutRun): its codes before split, up to the selection, then the
 	// rest, which read the bank. sel is the own buffer holding the
 	// selection, of selN words, and table the own buffer the step's table
 	// "experts" is written to.
 	split, sel, selN, table int
 	// A form gathering row tables' rows runs in two halves too
-	// (rowsRun): its codes before rowSplit, up to the hash, then the
+	// (cutRun): its codes before rowSplit, up to the hash, then the
 	// gathers, each table's rows those of rowSels.
 	rowSplit int
 	rowSels  []partRowSel
@@ -331,6 +334,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 		Part:     sl.part,
 		Formats:  sl.formats,
 		Paged:    sl.paged,
+		Strides:  sl.strides,
 		Tables:   sl.tableRoles(),
 		Apart:    sl.apart,
 		Step:     composer.Step{Rows: rows, Page: max(sl.page, minKVPage), Keys: max(sl.keys, 1), ActWindow: int(g.actWin.Load()), Seqs: sl.seqs, Marks: sl.marks, Context: sl.context},
@@ -481,7 +485,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 				args = append(args, partArg{kind: partTable, table: o.Key()})
 			case o.Kind == composer.OperandTable && o.Table == composer.TableExperts && sl.paged != nil:
 				// The banks' page table, the form's own: written each step
-				// before the codes that read it run (pagedRun).
+				// before the codes that read it run (cutRun).
 				i, ok := own[o]
 				if !ok {
 					i = buf(4, nil)
@@ -1269,7 +1273,7 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 			nl.served = map[servedKey]*servedPart{}
 		}
 		nl.served[sk] = &servedPart{sl: sv.formed.clone(), formed: sv.formed, f: sv.f, inst: in, args: sv.f.launchArgs(),
-			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m}
+			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan}
 	}
 	return nil
 }
@@ -1376,7 +1380,10 @@ type servedKey struct {
 	t          jlm.Type
 	// held is the sheets a streamed block holds of its banks in pages, 0
 	// where they are whole.
-	held   int
+	held int
+	// stride is the words between a space's slots its banks are read at,
+	// 0 for banks packed back to back (layer.spaceStride).
+	stride int
 	seqs   int
 	stream bool
 	// context is the whole history a selecting form over passes ranks.
@@ -1404,6 +1411,10 @@ type servedPart struct {
 	// reads, as its recording's key holds them: a form running another way
 	// past some (composer.Code.Keys) launches the way they take.
 	keys int
+	// plan says the part was formed from its block's plan, the block not
+	// placed here (composeCode), and its bindings not yet the block's own
+	// (boundAsFormed).
+	plan bool
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -1587,6 +1598,9 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 			return nil, fail(fmt.Errorf("the composed %s: %w", sk.kind, err))
 		}
 		g.FormAsks++
+		if sk.graph != nil {
+			g.AskedLast = fmt.Sprintf("the %s part of block %d at %d rows", sk.kind, sk.graph.Block, sk.rows)
+		}
 		var ok bool
 		if f, ok = g.servedForms[key]; ok {
 			break
@@ -1625,7 +1639,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
-	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m}
+	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
 	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
 		if b := sk.graph.Block; b >= len(g.blockForms) {
@@ -1666,42 +1680,93 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 	return nil
 }
 
-// pagedRun is runAs for a form over banks in pages (partForm.split): its
-// codes up to the selection, the selection read back and its experts made
+// cutRun is runAs for a form the host acts in the middle of. Over banks in
+// pages (partForm.split) the selection is read back, its experts made
 // resident in block l's pages on the card by the tier's own fill -- each
 // faulted in from the host's pager where the card does not hold it, a
-// cache's least recently used slot evicted for it -- the page table
-// written, each expert's slot, then the codes that read the banks. uses is
-// the session's counts of the block's experts (streamBank.count).
-func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, l *layer,
+// cache's least recently used slot evicted for it -- and the page table
+// written, each expert's slot (pagesIn). Gathering row tables' rows
+// (partForm.rowSplit), each table's hashed rows are read back and made
+// resident (rowsIn). A form may do both: each cut is taken in code order,
+// the codes between them launched between them. uses is the session's
+// counts of the block's experts (streamBank.count).
+func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, l *layer,
 	uses []uint32, in, out []backend.Buf) error {
-	f, st := sv.f, l.stream
-	if st == nil || len(st.sel) == 0 || f.selN%len(st.sel) != 0 {
-		return fmt.Errorf("a form over banks in pages selects %d experts where the block's pages are filled for its selection", f.selN)
-	}
-	nExpert := st.nExpert
-	// A call of several rows reads every live row's selection, each expert
-	// filled once into the cache: pagedCall holds the call to the rows its
-	// slots hold.
-	k, live := len(st.sel), len(st.sel)
-	if f.selN > k {
-		live = min(f.selN, max(sv.rows, 1)*k)
-	}
-	if live > k {
-		if !st.cached() || live > len(st.owner) {
-			return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, max(len(st.owner), k))
+	f := sv.f
+	if f.split > 0 {
+		st := l.stream
+		if st == nil || len(st.sel) == 0 || f.selN%len(st.sel) != 0 {
+			return fmt.Errorf("a form over banks in pages selects %d experts where the block's pages are filled for its selection", f.selN)
 		}
-		one := st.sel
-		st.rsel = growU32(st.rsel, live)
-		st.sel = st.rsel
-		defer func() { st.sel = one }()
+		// A call of several rows reads every live row's selection, each
+		// expert filled once into the cache: pagedCall holds the call to the
+		// rows its slots hold.
+		k, live := len(st.sel), len(st.sel)
+		if f.selN > k {
+			live = min(f.selN, max(sv.rows, 1)*k)
+		}
+		if live > k {
+			if !st.cached() || live > st.sp.slots() {
+				n := k
+				if st.cached() {
+					n = max(st.sp.slots(), k)
+				}
+				return fmt.Errorf("%d rows select %d experts, more than the block's %d pages hold", live/k, live, n)
+			}
+			one := st.sel
+			st.rsel = growU32(st.rsel, live)
+			st.sel = st.rsel
+			defer func() { st.sel = one }()
+		}
+	}
+	if f.rowSplit > 0 {
+		defer dropTableRows(l.rowTabs)
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
-	m0, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], 0, f.split)
-	if err != nil {
-		return err
+	first, second := f.rowSplit, f.split
+	if first <= 0 || second > 0 && second < first {
+		first, second = second, first
 	}
+	if second == first {
+		second = 0
+	}
+	var ran unitLaunches
+	at := 0
+	for _, cut := range [3]int{first, second, len(f.codes)} {
+		if cut <= 0 {
+			continue
+		}
+		m, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], at, cut)
+		if err != nil {
+			return err
+		}
+		ran.matrix, ran.attend, ran.split, ran.whole = ran.matrix+m.matrix, ran.attend+m.attend, ran.split+m.split, ran.whole+m.whole
+		at = cut
+		if cut == f.rowSplit {
+			if err := sv.rowsIn(g, s, inst, l); err != nil {
+				return err
+			}
+		}
+		if cut == f.split {
+			if err := sv.pagesIn(g, s, inst, l, uses); err != nil {
+				return err
+			}
+		}
+	}
+	g.Steps.Serve(kind)
+	g.MatrixLaunches[kind] += ran.matrix
+	g.AttendLaunches[kind] += ran.attend
+	g.SplitAttends += ran.split
+	g.WholeAttends += ran.whole
+	return nil
+}
+
+// pagesIn is cutRun's cut over banks in pages: the selection read back,
+// its experts filled into block l's pages and the page table written.
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *layer, uses []uint32) error {
+	f, st := sv.f, l.stream
+	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
 	tw := time.Now()
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
@@ -1715,6 +1780,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 		picked, st.sel[0] = st.sel[0], (st.sel[0]+1)%uint32(nExpert)
 	}
 	tf := time.Now()
+	var err error
 	switch {
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
@@ -1730,7 +1796,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 		return err
 	}
 	g.StreamFills++
-	if live > k {
+	if f.selN > k && sv.rows > 1 {
 		g.StreamRowFills++
 	}
 	st.tab = growU32(st.tab, nExpert)
@@ -1750,19 +1816,7 @@ func (sv *servedPart) pagedRun(g *devTier, lc *launcher, s backend.Session, inst
 	case one:
 		st.tab[picked] = st.tab[st.sel[0]]
 	}
-	if err := s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab)); err != nil {
-		return err
-	}
-	m1, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], f.split, len(f.codes))
-	if err != nil {
-		return err
-	}
-	g.Steps.Serve(kind)
-	g.MatrixLaunches[kind] += m0.matrix + m1.matrix
-	g.AttendLaunches[kind] += m0.attend + m1.attend
-	g.SplitAttends += m0.split + m1.split
-	g.WholeAttends += m0.whole + m1.whole
-	return nil
+	return s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
 }
 
 // headSpec is what a head graph binds, whatever its ops compute: its one
@@ -2497,7 +2551,7 @@ func (l *layer) roleWeight(r jlm.Role) *resident {
 // expertsHeld says block l's routed experts are where its form reads them:
 // every bank its graph binds held whole on the card, or a streamed block's
 // in pages -- its cache's slots or its compact bank, each expert reached
-// through the step's table (pagedRun) -- at a call of no more rows than its
+// through the step's table (cutRun) -- at a call of no more rows than its
 // pages hold the selections of (pagedRows), its experts sent to the card
 // rather than run on the host.
 func (l *layer) expertsHeld() bool {
@@ -2532,7 +2586,7 @@ func (l *layer) pagedRows() int {
 		return 0
 	}
 	if st.cached() {
-		return len(st.owner) / len(st.sel)
+		return st.sp.slots() / len(st.sel)
 	}
 	return 1
 }
@@ -2552,6 +2606,29 @@ func (l *layer) paged() map[jlm.Role]int {
 		}
 	}
 	return pg
+}
+
+// spaceStride is the words from one sheet of block l's banks to the next
+// where they lie in the card's page space, a slot apart; 0 on its own bank.
+func (l *layer) spaceStride() int {
+	if l.stream == nil || !l.stream.cached() {
+		return 0
+	}
+	return l.stream.sp.stride / 4
+}
+
+// strides is each bank block l holds in pages at spaceStride, nil on its
+// own bank.
+func (l *layer) strides() map[jlm.Role]int {
+	w := l.spaceStride()
+	if w == 0 {
+		return nil
+	}
+	st := map[jlm.Role]int{}
+	for r := range l.paged() {
+		st[r] = w
+	}
+	return st
 }
 
 // pagedHeld is the most sheets block l holds of any bank in pages (paged's
@@ -2902,14 +2979,26 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
 			return why
 		}
-		g.persistPlace(bs, l, li)
+		if !g.codeOnly {
+			g.persistPlace(bs, l, li)
+		}
 	}
 	// Every prompt width the lane holds a scratch for, and a ragged step's:
 	// its first chunk or step forms and allocates nothing.
 	for _, bb := range g.bbs {
 		g.prewarmPromptBlock(bb, li)
 	}
-	g.fitReserved()
+	// A block formed from its plan narrows nothing: its prompt part that
+	// does not fit is its reason to hold no code here.
+	if g.codeOnly {
+		for _, bb := range g.bbs {
+			if bb.instNoRoom {
+				return fmt.Sprintf("block %d: its composed prompt part at %d rows does not fit beside the blocks placed", li, bb.rows)
+			}
+		}
+	} else {
+		g.fitReserved()
+	}
 	// Every other lane's instance too: a session's first step after a move
 	// forms nothing.
 	g.eachLane(func(o *lane) {
@@ -3433,7 +3522,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 	if g.kvp != nil {
 		nh = g.kvp.blockHists(l.kvSrc)
 	}
-	sv, err := g.servedFor(sk, func() (composedPart, error) {
+	build := func() (composedPart, error) {
 		// The request names no block: blocks of one structure and formats
 		// share a form, each launched on its own bindings, one after
 		// another on the device's queue.
@@ -3444,7 +3533,7 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 			tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableAngles): cs, tableKey(composer.TableKeys): kk, tableKey(composer.TableValues): kv, tableKey(composer.TablePages): tab, tableKey(composer.TableRows): rows,
 				tableKey(composer.TableWindows): rowsW, tableKey(composer.TableQOff): qOff, tableKey(composer.TableCall): calls},
 			history: poolHistory(geom), rowTabs: l.rowTabs,
-			keys: keys, page: page, seqs: seqs, paged: l.paged(), context: context}
+			keys: keys, page: page, seqs: seqs, paged: l.paged(), strides: l.strides(), context: context}
 		for h := 1; h < nh; h++ {
 			var eh composer.History
 			if pe := g.kvp.layers[histKey(g.viewKey(l.kvSrc), h)]; pe != nil {
@@ -3524,7 +3613,11 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 			}
 		}
 		return sl, nil
-	})
+	}
+	sv, err := g.servedFor(sk, build)
+	if err == nil && sv.plan && !g.codeOnly {
+		sv, err = g.boundAsFormed(li, sk, sv, build)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -3591,7 +3684,7 @@ func (g *devTier) blockKey(l *layer, pl *kvLayerPool, maxSeq, page, R, seqs int,
 		bg = k.graphs[l]
 	}
 	return servedKey{kind: kind, graph: bg, rows: R, keys: keyBound(maxSeq), page: page, latent: geom.mla, pool: geom.pool, seqs: seqs,
-		stream: stream, held: l.pagedHeld(), context: context}
+		stream: stream, held: l.pagedHeld(), stride: l.spaceStride(), context: context}
 }
 
 // bindRotaries binds a block's rotary tables into t by instance, as its rope

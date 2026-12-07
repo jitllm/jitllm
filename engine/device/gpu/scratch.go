@@ -266,6 +266,65 @@ func (g *devTier) dropAllScratch() {
 	defer g.scratchWin().close()
 	g.dropLanes()
 	g.dropLaneScratch()
+	g.dropStaging()
+}
+
+// dropServing frees what served blocks and a head beside the code a device
+// keeps: the sessions' lanes and the staging. lane0's scratches stay, the
+// code's parts formed on them. Callers hold g.mu and drop the graph.
+func (g *devTier) dropServing() {
+	defer g.scratchWin().close()
+	g.dropLanes()
+	g.dropStaging()
+	sets := []*blockScratch{g.bs}
+	for _, bb := range g.bbs {
+		sets = append(sets, bb)
+	}
+	for _, s := range g.geoSets {
+		sets = append(sets, s.bs)
+		for _, bb := range s.bbs {
+			sets = append(sets, bb)
+		}
+	}
+	for _, bs := range sets {
+		dropHeadInputs(bs)
+	}
+}
+
+// dropHeadInputs frees bs's input rows' buffers, which move with the head
+// (moveHead) and are made again where it is placed.
+func dropHeadInputs(bs *blockScratch) {
+	if bs == nil {
+		return
+	}
+	for _, b := range []*backend.Buf{&bs.embTok, &bs.embPos, &bs.embCast, &bs.embPLE} {
+		if *b != nil {
+			(*b).Free()
+			*b = nil
+		}
+	}
+	bs.castViews = nil
+}
+
+// dropHeadParts forgets the head's parts, which no block's code reads: its
+// projection's, its sampling's, its input rows', a prediction entry's and a
+// readout's. Callers hold g.mu and drop the graph.
+func (g *devTier) dropHeadParts() {
+	g.eachLane(func(l *lane) {
+		for sk, sv := range l.served {
+			switch sk.kind {
+			case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+				delete(l.served, sk)
+				delete(l.formErr, sk)
+				g.dropPart(sv)
+			}
+		}
+	})
+}
+
+// dropStaging frees the staging buffers; the next call that needs them grows
+// them again. Callers hold g.mu inside a scratch window.
+func (g *devTier) dropStaging() {
 	for _, b := range []*backend.Buf{&g.aBuf, &g.axBuf, &g.outBuf, &g.xfBuf, &g.mvPart} {
 		if *b != nil {
 			(*b).Free()
@@ -875,11 +934,12 @@ func (g *devTier) prewarmHeadKernels() {
 	was := g.prewarming
 	g.prewarming = true
 	defer func() { g.prewarming = was }()
-	// Every width a chunk folds its last row at: the reserved prompt width
+	// Every width a chunk folds its last row at: one row, a step run in
+	// another geometry's set; the reserved prompt width
 	// and its grains, the ragged step's, and every batched scratch held --
 	// where no prompt width fits beside the blocks, a scratch of another
 	// width still runs the chunks.
-	widths := []int{g.promptW, g.stepW}
+	widths := []int{1, g.promptW, g.stepW}
 	if grain := g.promptGrain(); !g.NoExactPrompt && grain > 0 {
 		for w := grain; w < g.promptW; w += grain {
 			widths = append(widths, w)
@@ -890,7 +950,7 @@ func (g *devTier) prewarmHeadKernels() {
 	}
 	slices.Sort(widths)
 	for i, w := range widths {
-		if w < 2 || i > 0 && w == widths[i-1] {
+		if w < 1 || i > 0 && w == widths[i-1] {
 			continue
 		}
 		if _, err := g.servedRowTake(hb, hb.p.NEmbd, w); err != nil {

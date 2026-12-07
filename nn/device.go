@@ -272,6 +272,10 @@ type Head struct {
 	// Graph whole, binding each vector it names, or refuses the call.
 	Vectors []RoleVector
 	W       Weight // the lm_head, which is token_embd when the model ties them
+	// Plan is a block's at the model's own geometry (LayerPlan.HomeGeom):
+	// what a device holding none of the model's blocks builds the scratch
+	// the projection runs in from.
+	Plan *LayerPlan
 	// Logits is the destination, NVocab wide. Prefer ArgmaxOnly, which keeps
 	// the logits on the device and reads back one token id.
 	Logits []float32
@@ -446,6 +450,14 @@ func (p *LayerPlan) KVRow() int {
 		return p.KVLoraRank + p.NRot
 	}
 	return p.NKVHead * p.HeadDim
+}
+
+// HomeGeom reports a block at the model's own geometry: causal, attending
+// at the model's heads and rotary, at its feed-forward width and with no
+// key past its kv heads'. A device runs it in the scratch that holds the
+// head.
+func (p *LayerPlan) HomeGeom() bool {
+	return !p.NonCausal && !(p.MixedGeom && p.OwnGeom) && !p.FFNWide && !p.KeyHead()
 }
 
 // KeyHead reports that the block's cached row carries more than its kv
@@ -835,6 +847,20 @@ type BlockPlacer interface {
 // alone, and the frames stay while the block is there.
 type FramesInPlace interface{ RunsFromFrames() bool }
 
+// CodeKeeper is a device that keeps a block's code when the block leaves it,
+// so a block coming back runs on what was composed at the instance: Keeps
+// says the code it holds for block li is plan p's.
+type CodeKeeper interface {
+	Keeps(li int, p *LayerPlan) bool
+}
+
+// CodeComposer is a device that composes block li's code from plan p alone,
+// where it does not hold the block: its weights bind when the block is
+// placed there.
+type CodeComposer interface {
+	ComposeCode(li int, p *LayerPlan)
+}
+
 type LayerDevice interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that
@@ -1212,6 +1238,10 @@ type BlockMover interface {
 	// RetireMoved frees what the MoveBlocks since the last call left on their
 	// sources, after the caller has moved what it is moving.
 	RetireMoved()
+	// TakenStaged counts the blocks StageBlock prepared that the session's
+	// commits took as they were (MoveBlock, or an offer of the block to the
+	// device it was staged on), never preparing them again.
+	TakenStaged() int
 }
 
 // ErrNotDirect is a BlockMover's answer for a move it cannot make itself --
@@ -1344,6 +1374,15 @@ type KVMigrator interface {
 	MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 }
 
+// KVRangeMigrator is a KVMigrator that moves part of a history: positions
+// [from, pos), their rows in k and v from position from. A move copies the
+// positions a block will not write again ahead of its commit and the rest
+// at it. False is a range the device cannot move on its own; the caller
+// moves the whole history.
+type KVRangeMigrator interface {
+	MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool
+}
+
 // HistoryMigrator is a device's half of moving block li's history h past
 // its rows' (history 0, KVMigrator's) with them: e holds the entries pos
 // positions closed, in order, one each period positions the block's graph
@@ -1409,10 +1448,13 @@ type Placer interface {
 // BlockPlanner is told how many blocks a placement will offer, so a model that
 // fits is spread across the devices rather than filling the first.
 type BlockPlanner interface {
-	// PlanBlocks says n blocks are about to be offered, and extra is what the
-	// placement must leave room for besides their weights: the history the
-	// session's context will hold on them, and the output projection.
-	PlanBlocks(n int, extra uint64)
+	// PlanBlocks says n blocks are about to be offered, and what the
+	// placement must leave room for besides their weights: history, what the
+	// session's context will hold on them, and head, the output projection
+	// with the input rows' tables beside it, which one device holds whole.
+	// It answers whether some device could hold the head with none of the
+	// placement's blocks on it.
+	PlanBlocks(n int, history, head uint64) bool
 }
 
 // RefusalReporter lists the blocks the caller runs on the device whose last

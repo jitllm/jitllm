@@ -214,7 +214,9 @@ func decomposeExpertMatVec(o graph.Op, c *Context) ([]Prim, error) {
 	if E < 1 || len(o.In) == 1 && P != E || c.width(o.In[0]) != P*K || c.width(o.Out[0]) != P*rows {
 		return nil, fmt.Errorf("an expert matvec of %d pairs of %d over %d", P, K, c.width(o.In[0]))
 	}
-	if n, ok := c.Paged[w.Role]; ok && (n < 1 || n > E) {
+	// A card's page space may hold more sheets than one bank's experts:
+	// other blocks' pages share it (gpu expSpace).
+	if n, ok := c.Paged[w.Role]; ok && n < 1 {
 		return nil, fmt.Errorf("a bank of %d experts held in %d sheets", E, n)
 	}
 	wo, err := c.weight(w)

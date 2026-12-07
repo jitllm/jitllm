@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -330,9 +331,11 @@ func TestSafetensorsRefusals(t *testing.T) {
 }
 
 // TestBF16IsWidenedExactly checks the one place a weight's bytes change on the
-// way in for a reason other than the rotary. bf16 is the top 16 bits of a
-// binary32, so widening is a shift and every value, infinities and NaNs
-// included, survives; the gate reads the pattern back out of the f32 written.
+// way in for a reason other than the rotary: a BF16 vector, which every kernel
+// reads in f32. bf16 is the top 16 bits of a binary32, so widening is a shift
+// and every value, infinities and NaNs included, survives; the gate reads the
+// pattern back out of the f32 written. A BF16 matrix is carried as it is, its
+// bytes the file's.
 func TestBF16IsWidenedExactly(t *testing.T) {
 	// Every interesting bit pattern: zero, denormal, one, the largest finite,
 	// infinity, a NaN, and the negatives.
@@ -351,10 +354,9 @@ func TestBF16IsWidenedExactly(t *testing.T) {
 			t.Errorf("bf16 %04x -> f32 %08x, want %08x", p, w, uint32(p)<<16)
 		}
 	}
-	// And it is selected: a BF16 model must arrive as TypeF32, because engine/device/cpu
-	// emits a native matvec for F32 and F16 only and a BF16 weight would reach
-	// the oracle. See hfTypeOf.
+	// And it is selected: the norm arrives as f32, the matrix as BF16.
 	m := newSynth()
+	halves := map[string][]byte{}
 	for _, n := range []string{"model.norm.weight", "model.layers.0.mlp.down_proj.weight"} {
 		tt := m.tensors[n]
 		half := make([]byte, len(tt.data)/2)
@@ -363,26 +365,39 @@ func TestBF16IsWidenedExactly(t *testing.T) {
 			copy(half[i:i+2], tt.data[i*2+2:i*2+4])
 		}
 		tt.dtype, tt.data = safetensors.BF16, half
+		halves[n] = half
 	}
 	s, err := m.source(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := 0
+	seen := 0
 	for i := range s.Tensors {
 		e := &s.Tensors[i]
-		if e.Type != jlm.TypeF32 {
-			t.Fatalf("%s is %v; a container of bf16 weights runs on the oracle", e.Name, e.Type)
+		half, ok := halves[e.Name]
+		if !ok {
+			continue
 		}
-		if e.Name == "model.layers.0.mlp.down_proj.weight" {
-			n++
-			if uint64(len(e.Data)) != e.Dims[0]*e.Dims[1]*4 {
-				t.Errorf("%s: %d bytes for %v", e.Name, len(e.Data), e.Dims[:e.NDim])
+		seen++
+		data := e.Data
+		if e.Load != nil {
+			if data, err = e.Load(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		switch e.NDim {
+		case 1:
+			if e.Type != jlm.TypeF32 || !bytes.Equal(data, widenBF16(half)) {
+				t.Errorf("%s is %v, %d bytes: a BF16 vector arrives as its exact f32", e.Name, e.Type, len(data))
+			}
+		default:
+			if e.Type != jlm.TypeBF16 || !bytes.Equal(data, half) {
+				t.Errorf("%s is %v, %d bytes: a BF16 matrix arrives as the file's BF16", e.Name, e.Type, len(data))
 			}
 		}
 	}
-	if n != 1 {
-		t.Fatal("the widened tensor was not examined -- this gate proved nothing")
+	if seen != len(halves) {
+		t.Fatalf("%d of %d BF16 tensors examined -- this gate proved nothing", seen, len(halves))
 	}
 }
 

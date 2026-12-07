@@ -58,10 +58,12 @@ func (g *GPU) claimFree() bool {
 func (g *GPU) sibling() *GPU {
 	cfg := *g.Config
 	cfg.arena = NewArena(g.Config.arena.Limit())
+	cfg.cards = &cardList{}
 	s := &GPU{Config: &cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: g.counters,
 		parent: g, pools: g.pools, hostPool: g.hostPool}
 	for i, d := range g.devs {
 		s.devs = append(s.devs, s.borrow(d, i))
+		cfg.cards.devs = append(cfg.cards.devs, s.devs[i].devShared)
 	}
 	return s
 }
@@ -221,11 +223,13 @@ func (g *devTier) releaseModel() {
 	}
 	g.dropGraph()
 	for li := range g.layers {
-		g.releaseBlock(li)
+		g.releaseBlock(li, false)
 	}
 	// The composed forms go with the model: a whole block's names the
 	// model's graph, and the recordings that launched any of them are gone.
 	g.partsClose()
+	g.codeHeld, g.codeBytes = false, 0
+	clear(g.codeWhy)
 	g.releaseRows()
 	// The head's projection is keyed on its address like a lone matvec's, and
 	// goes with its scratch -- the home set's, whichever set is in use: a

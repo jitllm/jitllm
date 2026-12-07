@@ -306,6 +306,11 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	if o == nil && old == nil && li < len(g.share) && g.share[li] > start {
 		start = g.share[li]
 	}
+	if o == nil && old == nil {
+		if i := slices.Index(g.devs, g.left[sid][li]); i >= 0 && i < start {
+			start = i
+		}
+	}
 	shared := false
 	if old != nil {
 		old.mu.Lock()
@@ -386,6 +391,19 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 				g.leaveCopy(sid, li, old)
 			case old != nil:
 				old.ReleaseLayers(li, li+1)
+			}
+			// The block that priced the plan was placed before the plan
+			// existed; it moves to the device the plan gives it.
+			if first {
+				g.mu.Lock()
+				to := -1
+				if li < len(g.share) && g.share[li] != i {
+					to = g.share[li]
+				}
+				g.mu.Unlock()
+				if to >= 0 {
+					g.moveLayer(sid, g.devs[to], li, p, w)
+				}
 			}
 			return true
 		}
@@ -478,6 +496,7 @@ func (g *GPU) routeHead(sid uint64, src, d *devTier) {
 // takes a route of its own, the block's copy staying for the sessions on it.
 // Callers hold g.mu.
 func (g *GPU) routeTo(sid uint64, li int, src, d *devTier, moved bool) {
+	delete(g.left[sid], li)
 	if o := g.own[li]; o == nil || o == d || moved && o == src {
 		g.own[li] = d
 		delete(g.route[sid], li)
@@ -546,6 +565,8 @@ func (g *GPU) dropRoutes(sid uint64) {
 	r := g.route[sid]
 	delete(g.route, sid)
 	delete(g.refused, sid)
+	delete(g.left, sid)
+	delete(g.taken, sid)
 	var free []retiree
 	for li, d := range r {
 		if g.own[li] != d && !g.routed(li, d) {
@@ -637,21 +658,30 @@ func (g *GPU) holdsBlock(sid uint64, li int) bool {
 // actually charged) and assumed for the rest; a device that refuses a block it
 // was given still passes it on, so a model whose blocks differ in size
 // degrades to fill-first rather than failing.
-func (g *GPU) PlanBlocks(n int, extra uint64) {
+//
+// It answers whether some device could hold the output projection and the
+// input rows' tables beside it (head) with none of the placement's blocks on
+// it: where none could, no block given up makes its room. The answer is the
+// caller's to keep, since the plan is the tier's and the next placement, of
+// another model or instance, replaces it.
+func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.planN, g.share, g.planExtra = n, nil, extra
+	g.planN, g.share, g.planHist, g.planHead = n, nil, history, head
 	g.spreadAll = g.StreamExperts && g.StreamCacheSlots == 0
 	g.streamPlanned, g.streamSeen = false, 0
 	if g.Config.FillFirst {
 		g.planN = 0
 	}
 	g.planBase = g.planBase[:0]
+	fits := head == 0
 	for _, d := range g.devs {
 		d.mu.Lock()
 		g.planBase = append(g.planBase, d.used)
+		fits = fits || d.limit > d.used && d.limit-d.used >= head
 		d.mu.Unlock()
 	}
+	return fits
 }
 
 // planShares turns PlanBlocks' count and one block's measured cost into the
@@ -663,8 +693,9 @@ func (g *GPU) planShares(per, fixed uint64) {
 	// measured three-way spread lost to two cards that hold the model. What
 	// they must hold is the blocks AND what runs on them: each device's fixed
 	// cost, the history the context will take and the output projection
-	// (planExtra). Counting the weights alone left a device at its budget, so
-	// a long prompt evicted its own history and went a row at a time.
+	// (planHist, planHead). Counting the weights alone left a device at its
+	// budget, so a long prompt evicted its own history and went a row at a
+	// time.
 	avail := func(i int) uint64 {
 		if l, b := g.devs[i].limit, g.planBase[i]; l > b {
 			return l - b
@@ -679,7 +710,7 @@ func (g *GPU) planShares(per, fixed uint64) {
 	// it was reserved at placement and priced in fixed (scratch.go), so the
 	// tenth is not taken of fixed: priced bytes need no margin. Measure the
 	// tenth again before narrowing it.
-	need := func(k int) uint64 { return per*uint64(g.planN) + fixed*uint64(k) + g.planExtra }
+	need := func(k int) uint64 { return per*uint64(g.planN) + fixed*uint64(k) + g.planHist + g.planHead }
 	fits := func(sum uint64, k int) bool {
 		f := fixed * uint64(k)
 		return sum >= f && sum-(sum-f)/10 >= need(k)
@@ -700,18 +731,42 @@ func (g *GPU) planShares(per, fixed uint64) {
 	if per == 0 || sum < need(k) {
 		return // does not fit: fill-first
 	}
+	// The projection is one allocation, held whole on the last device the
+	// plan takes that has room for it (the tail PrepHead asks first); the
+	// blocks share what is left.
+	at := -1
+	for i := k - 1; i >= 0 && g.planHead > 0; i-- {
+		if avail(i) >= g.planHead+fixed {
+			at = i
+			break
+		}
+	}
+	left := func(i int) uint64 {
+		if i == at {
+			return avail(i) - g.planHead
+		}
+		return avail(i)
+	}
+	if at >= 0 {
+		sum -= g.planHead
+	}
 	g.share = make([]int, g.planN)
-	var acc uint64
+	var acc, held uint64
 	dev := 0
 	for li := range g.share {
 		// Block li goes to the device whose cumulative budget share covers
-		// the middle of the block, so the split lands in proportion.
+		// the middle of the block, so the split lands in proportion -- but
+		// never onto a device without room for it, which would refuse it:
+		// past a full one, and not on to one the projection leaves too
+		// little.
 		mid := (2*uint64(li) + 1) * sum / uint64(2*g.planN)
-		for dev < k-1 && mid >= acc+avail(dev) {
-			acc += avail(dev)
+		for dev < k-1 && (held+per+fixed > left(dev) || mid >= acc+left(dev) && per+fixed <= left(dev+1)) {
+			acc += left(dev)
 			dev++
+			held = 0
 		}
 		g.share[li] = dev
+		held += per
 	}
 }
 
@@ -954,19 +1009,20 @@ func (g *GPU) SetExpertMode(where string) int {
 	return n
 }
 
-// sizeAutoCaches gives every streamed block on its plain bank an expert
-// cache once placement has ended: on each card, the budget less what the
-// card holds now, split evenly among the card's streamed blocks in device
-// sheet bytes. Config.StreamCacheSlots states the size instead (negative:
-// no cache). Measured rather than estimated -- the scratch,
+// sizeAutoCaches puts every streamed block on its plain bank in a page space
+// once placement has ended: on each card, the budget less what the card holds
+// now is one space of expert pages the blocks of a sheet shape share, a block
+// short of a slot evicting whichever block's page the order gives up first
+// (expSpace). Config.StreamCacheSlots states the sheets instead (negative: no
+// cache). Measured rather than estimated -- the scratch,
 // the head and the shared bank are whatever they came to -- and sized per
 // card, so a card that took the head gives smaller caches than one that did
 // not. The composed form needs nothing new: it reads each expert's sheet
-// through the page table whatever the bank's size (servedPart.pagedRun), and
+// through the page table whatever the bank's size (servedPart.cutRun), and
 // every per-expert vector by the selection the card routed. A cache the card
 // cannot allocate leaves the block on its plain bank.
 func (g *GPU) sizeAutoCaches() {
-	if g.StreamCacheSlots != 0 {
+	if g.StreamCacheSlots < 0 {
 		return
 	}
 	for _, d := range g.devs {
@@ -1012,8 +1068,8 @@ func (g *GPU) CacheShort() (uncached int, short uint64) {
 	return uncached, short
 }
 
-// streamedBanks is the bytes of every bank this card streams and the largest
-// one. Callers hold g.mu.
+// streamedBanks is the bytes the frames hold for every bank this card
+// streams, and the largest one. Callers hold g.mu.
 func (g *devTier) streamedBanks() (all, largest uint64) {
 	for _, l := range g.layers {
 		if l == nil || l.stream == nil {
@@ -1025,6 +1081,10 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 			for p := range st.sh[m] {
 				each += st.sh[m][p]
 			}
+		}
+		// The frames hold an expert page whole, whatever its sheets.
+		if st.fr != nil {
+			each = max(each, int(st.fr.File().H.ExpPageSize))
 		}
 		b := uint64(each) * uint64(st.nExpert)
 		all += b
@@ -1048,11 +1108,16 @@ func (g *devTier) framesHold(n uint64) bool {
 
 // cacheShort is CacheShort on one device. Callers hold g.mu.
 func (g *devTier) cacheShort() (int, uint64) {
-	ls, sheet, k := g.uncachedStreams()
-	if len(ls) == 0 || sheet == 0 {
+	ls := g.uncachedStreams()
+	k, page := 0, 0
+	for _, l := range ls {
+		_, size := spaceLayout(l.stream.sh)
+		k, page = max(k, len(l.stream.sel)), max(page, size)
+	}
+	if len(ls) == 0 || page == 0 {
 		return 0, 0
 	}
-	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * sheet
+	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * uint64(page)
 	if room := g.limit - min(g.used, g.limit); room < need {
 		return len(ls), need - room
 	}
@@ -1071,127 +1136,233 @@ func (g *devTier) fundSheets(k int) int {
 	return 6 * k
 }
 
-// uncachedStreams is the streamed blocks on their plain bank, the largest
-// expert sheet among them in device bytes, and their selection. Callers
-// hold g.mu.
-func (g *devTier) uncachedStreams() ([]*layer, uint64, int) {
+// uncachedStreams is the streamed blocks on their plain bank. Callers hold
+// g.mu.
+func (g *devTier) uncachedStreams() []*layer {
 	var ls []*layer
-	var sheet uint64
-	k := 0
 	for _, l := range g.layers {
 		if l == nil || l.stream == nil || l.stream.cached() || l.bank(2) == nil {
 			continue
 		}
-		var s uint64
-		for m := range l.stream.sh {
-			for pl := range l.stream.sh[m] {
-				s += uint64(l.stream.sh[m][pl])
-			}
-		}
-		sheet = max(sheet, s)
-		k = len(l.stream.sel)
 		ls = append(ls, l)
 	}
-	return ls, sheet, k
+	return ls
 }
 
-// cacheBlock gives block l a cache of n sheets, or reports false and leaves
-// it on its plain bank. Callers hold g.mu.
-func (g *devTier) cacheBlock(l *layer, n, k int) bool {
-	var got [3]*resident
-	for m, b := range l.banks() {
-		if b == nil || *b == nil {
-			continue // an ungated bank has no gate
-		}
-		r := *b
-		nr, _, ok := g.residentCompact(r.t, r.nrows/k, r.k, n)
-		if !ok {
-			for _, r := range got {
-				if r != nil {
-					g.refund(r.bytes())
-					g.freeResident(r)
-				}
+// newSpace is the model's page space on the card: n slots stride bytes
+// apart in one buffer, or nil and nothing held when the card cannot
+// allocate it. Callers hold g.mu.
+func (g *devTier) newSpace(n, stride int) *expSpace {
+	need := uint64(n) * uint64(stride)
+	if !g.room(g.footprint(int(need))) {
+		return nil
+	}
+	b, err := g.alloc(int(need))
+	if err != nil {
+		g.NoRoom++
+		return nil
+	}
+	g.charge(need)
+	sp := newExpSpace(n, stride)
+	sp.buf, g.space = b, sp
+	g.StreamCacheSize = max(g.StreamCacheSize, n)
+	g.SpacesMade++
+	return sp
+}
+
+// joinSpace puts block l's experts in space sp: its banks become views of
+// sp's buffer, each plane where the block's layout puts it in a slot
+// (spaceLayout), its plain bank kept beside them for dropCaches. It reports
+// false, l left on its plain bank, where a view cannot be made. Callers
+// hold g.mu.
+func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
+	st := l.stream
+	k, n := len(st.sel), sp.slots()
+	off, _ := spaceLayout(st.sh)
+	var vs [3]*resident
+	undo := func() {
+		for _, v := range vs {
+			if v != nil {
+				g.freeResident(v)
 			}
-			return false
 		}
-		got[m] = nr
 	}
 	for m, dst := range l.banks() {
-		if got[m] != nil {
-			l.stream.plain[m] = *dst
-			*dst = got[m]
+		if dst == nil || *dst == nil {
+			continue
+		}
+		r := *dst
+		v := &resident{nrows: r.nrows / k * n, k: r.k, t: r.t, view: true}
+		var bufs [3]backend.Buf
+		for p, w := range st.sh[m] {
+			// A format with no such plane still binds a word (residentCompact).
+			at, size := 0, 4
+			if w > 0 {
+				at, size = off[m][p], (n-1)*sp.stride+w
+			}
+			b, err := backend.View(sp.buf, at, size)
+			if err != nil {
+				for _, x := range bufs {
+					if x != nil {
+						x.Free()
+					}
+				}
+				undo()
+				g.fail("expert page space: " + err.Error())
+				return false
+			}
+			bufs[p] = b
+		}
+		v.qs, v.d, v.sc, v.ok = bufs[0], bufs[1], bufs[2], true
+		vs[m] = v
+	}
+	for m, dst := range l.banks() {
+		if vs[m] != nil {
+			st.plain[m], *dst = *dst, vs[m]
 		}
 	}
-	l.stream.initCache(n, l.stream.nExpert)
-	g.StreamCacheSize = max(g.StreamCacheSize, n)
+	st.join(sp, st.nExpert)
 	return true
 }
 
-// dropCaches gives back expert caches sized after placement (cacheBlock),
-// one block at a time from the last, until n more bytes fit: a cache holds
-// copies of host pages and is the first thing to go when history or a block
-// needs the card. A block without its cache runs on the plain bank it was
-// placed on. It reports whether n fits. Callers hold g.mu, outside a
-// submission.
-func (g *devTier) dropCaches(n uint64) bool {
-	top := -1
-	for li := range g.layers {
-		top = max(top, li)
-	}
-	for li := top; li >= 0 && !g.room(n); li-- {
-		l := g.layers[li]
-		if l == nil || l.stream == nil || !l.stream.cached() || l.stream.plain[2] == nil {
+// unjoin takes block l out of its page space, back onto the bank it was
+// placed on, whose forms placement made. Callers hold g.mu.
+func (g *devTier) unjoin(l *layer) {
+	for m, dst := range l.banks() {
+		if dst == nil || l.stream.plain[m] == nil {
 			continue
 		}
-		g.quiesce()
-		for m, dst := range l.banks() {
-			if dst == nil || l.stream.plain[m] == nil {
-				continue
-			}
-			g.refund((*dst).bytes())
-			g.freeResident(*dst)
-			*dst, l.stream.plain[m] = l.stream.plain[m], nil
+		// A view of the space: the space's bytes are charged once.
+		g.freeResident(*dst)
+		*dst, l.stream.plain[m] = l.stream.plain[m], nil
+	}
+	g.leave(l.stream)
+}
+
+// leave takes a streamed block out of its page space (streamBank.uncache);
+// the last block to leave frees the space and refunds it. Callers hold g.mu.
+func (g *devTier) leave(st *streamBank) {
+	sp := st.sp
+	st.uncache()
+	if sp != nil && len(sp.members) == 0 {
+		g.refund(sp.bytes())
+		sp.buf.Free()
+		if g.space == sp {
+			g.space = nil
 		}
-		l.stream.uncache()
-		g.dropGraph()
+	}
+}
+
+// spaceLayers is the blocks in the card's page space.
+func (g *devTier) spaceLayers() []*layer {
+	var ls []*layer
+	for _, l := range g.layers {
+		if l != nil && l.stream != nil && l.stream.cached() {
+			ls = append(ls, l)
+		}
+	}
+	return ls
+}
+
+// dropCaches gives back the page space made after placement (newSpace),
+// whole, where n more bytes do not fit without it: a space holds copies of
+// host pages and is the first thing to go when history or a block needs
+// the card. Its blocks run on the plain banks they were placed on, whose
+// forms placement made; a space made again at another size would have
+// none, since a step composes nothing. A space is not given back for room
+// it cannot make: where n does not fit with it gone, nothing goes. It
+// reports whether n fits. Callers hold g.mu, outside a submission.
+func (g *devTier) dropCaches(n uint64) bool {
+	if g.room(n) {
+		return true
+	}
+	sp := g.space
+	if sp == nil || !g.room(n-min(n, sp.bytes())) {
+		return false
+	}
+	for _, l := range g.spaceLayers() {
+		g.unjoin(l)
 		g.CachesDropped++
 	}
+	g.dropGraph()
 	return g.room(n)
 }
 
-// sizeAutoCaches is GPU.sizeAutoCaches on one device. Callers hold g.mu.
+// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left is the
+// model's one page space on the card, every streamed block joining it, its
+// slots as wide as the widest block's page (spaceLayout) so blocks of any
+// formats share them. A block placed after the space was made joins it
+// where its page fits a slot; where it does not, the space is made again,
+// wider, for every block. Callers hold g.mu.
 func (g *devTier) sizeAutoCaches() {
-	ls, sheet, k := g.uncachedStreams()
-	// The budget already leaves the driver its headroom.
-	room := g.limit
-	if len(ls) == 0 || sheet == 0 || g.used >= room {
+	ls := g.uncachedStreams()
+	if len(ls) == 0 {
 		return
 	}
-	n := int((room - g.used) / (uint64(len(ls)) * sheet))
-	// On a card that streams blocks the caches are held for good: they leave
-	// the slot the streamed blocks swap through (keepsSlot).
+	stride := 0
 	for _, l := range ls {
-		n = min(n, l.stream.nExpert)
+		_, size := spaceLayout(l.stream.sh)
+		stride = max(stride, size)
 	}
-	for ; n > k && !g.keepsSlot(uint64(len(ls))*uint64(n)*sheet); n-- {
-	}
-	// The cache must hold more than a token's selection to keep anything.
-	if n <= k {
-		return
-	}
-	for _, l := range ls {
-		// A card's allocations round, so the even share can be a sheet too
-		// many for the last blocks: those step down rather than go without.
-		for ; n > k; n-- {
-			if g.cacheBlock(l, min(n, l.stream.nExpert), k) {
-				break
-			}
-			g.StreamCacheShort++
-		}
-		if n <= k {
+	if sp := g.space; sp != nil {
+		if stride <= sp.stride {
+			g.joinAll(ls, sp)
 			return
 		}
+		stride = max(stride, sp.stride)
+		in := g.spaceLayers()
+		for _, l := range in {
+			g.unjoin(l)
+		}
+		ls = append(ls, in...)
 	}
+	k, experts := 0, 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+		experts += l.stream.nExpert
+	}
+	// The room as room() counts it. The budget already leaves the driver its
+	// headroom.
+	g.settleRounding()
+	held := g.used + g.slack() + g.reserved()
+	if stride == 0 || held >= g.limit {
+		return
+	}
+	// A space past every expert of its blocks holds nothing more.
+	n := min(int((g.limit-held)/uint64(stride)), experts)
+	if g.StreamCacheSlots > 0 {
+		if n < g.StreamCacheSlots {
+			g.StreamCacheShort++
+		}
+		n = min(n, g.StreamCacheSlots)
+	}
+	// On a card that streams blocks the space is held for good: it leaves
+	// the slot the streamed blocks swap through (keepsSlot).
+	for ; n > k && !g.keepsSlot(uint64(n)*uint64(stride)); n-- {
+	}
+	// The space must hold more than a call's selection to keep anything.
+	var sp *expSpace
+	for ; n > k && sp == nil; n-- {
+		// A card's allocations round, so the space can be a slot too many:
+		// it steps down rather than go without.
+		if sp = g.newSpace(n, stride); sp == nil {
+			g.StreamCacheShort++
+		}
+	}
+	if sp != nil {
+		g.joinAll(ls, sp)
+	}
+}
+
+// joinAll joins blocks ls to space sp, the recordings over their plain
+// banks dropped. Callers hold g.mu.
+func (g *devTier) joinAll(ls []*layer, sp *expSpace) {
+	for _, l := range ls {
+		if !g.joinSpace(l, sp) {
+			g.StreamCacheShort++
+		}
+	}
+	g.dropGraph()
 }
 
 // SetBudget retargets every device's weight budget while the model is running,
@@ -1250,6 +1421,32 @@ func (g *GPU) PrepLayerOn(name string, li int, p *nn.LayerPlan, w *nn.LayerWeigh
 	return g.prepLayerOn(0, name, li, p, w)
 }
 
+// adoptStaged takes the copy of block li a move staged on d for session sid
+// (stageBlock) as the one the offer places: a move from the CPU, prepared
+// while the session ran the block there, commits without preparing it again.
+func (g *GPU) adoptStaged(sid uint64, li int, d *devTier) bool {
+	d.mu.Lock()
+	s, ok := d.stagedFor[li]
+	ok = ok && s == sid && d.layers[li] != nil
+	d.mu.Unlock()
+	if !ok {
+		return false
+	}
+	g.mu.Lock()
+	ok = g.staged[li] == d
+	if ok {
+		delete(g.staged, li)
+		g.tookStaged(sid)
+	}
+	g.mu.Unlock()
+	if ok {
+		d.mu.Lock()
+		delete(d.stagedFor, li)
+		d.mu.Unlock()
+	}
+	return ok
+}
+
 // prepLayerOn offers block li to the named device alone: an explicit placement
 // rather than the router's choice. False means the device declined (its budget,
 // or a graph it does not run); an error means no such device is attached.
@@ -1264,6 +1461,12 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		return false, nil
 	}
 	defer done()
+	return g.moveLayer(sid, d, li, p, w), nil
+}
+
+// moveLayer places block li on d for session sid, moving it from where it
+// is. Callers hold the tier's admission (admit).
+func (g *GPU) moveLayer(sid uint64, d *devTier, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	g.mu.Lock()
 	old := g.at(sid, li)
 	g.mu.Unlock()
@@ -1284,9 +1487,9 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 			d.mu.Lock()
 			d.fail(err.Error())
 			d.mu.Unlock()
-			return false, nil
+			return false
 		}
-		if !d.prepLayer(sid, li, p, w, mayPage) {
+		if !g.adoptStaged(sid, li, d) && !d.prepLayer(sid, li, p, w, mayPage) {
 			g.dropCopies(sid, d, made)
 			continue
 		}
@@ -1305,9 +1508,9 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		default:
 			old.ReleaseLayers(li, li+1)
 		}
-		return true, nil
+		return true
 	}
-	return false, nil
+	return false
 }
 
 // PrepHeadOn is prepHeadOn for the zero session.
@@ -1332,7 +1535,7 @@ func (g *GPU) prepHeadOn(sid uint64, name string, h *nn.Head) (bool, error) {
 	g.mu.Lock()
 	order := append([]*devTier{g.tail()}, g.devs...)
 	g.mu.Unlock()
-	if plan := homePlan(order); plan == nil || !d.headScratch(plan) {
+	if plan := homePlan(order, h); plan == nil || !d.headScratch(plan) {
 		return false, nil
 	}
 	if !d.PrepHead(h) {
@@ -2270,7 +2473,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		order = append(order, g.devs[:at]...)
 	}
 	g.mu.Unlock()
-	plan := homePlan(order)
+	plan := homePlan(order, h)
 	for _, d := range order {
 		if plan == nil || !d.headScratch(plan) {
 			continue
@@ -2327,9 +2530,10 @@ func (g *GPU) embedRows(sid uint64, ids []int32, pos int, dst []float32) bool {
 }
 
 // homePlan is the plan the projection's scratch is built from: the home
-// geometry set's (geomsets.go) of the first of ds holding one. A device
-// holding only blocks of another set's geometry has none.
-func homePlan(ds []*devTier) *nn.LayerPlan {
+// geometry set's (geomsets.go) of the first of ds holding one, and h's own
+// where none does -- every block on the CPU device, or of another set's
+// geometry.
+func homePlan(ds []*devTier, h *nn.Head) *nn.LayerPlan {
 	for _, d := range ds {
 		if d == nil {
 			continue
@@ -2345,7 +2549,11 @@ func homePlan(ds []*devTier) *nn.LayerPlan {
 			return &p
 		}
 	}
-	return nil
+	if h.Plan == nil || !h.Plan.HomeGeom() {
+		return nil
+	}
+	p := *h.Plan
+	return &p
 }
 
 // tail is the device holding the highest-numbered block. Callers hold g.mu.
@@ -2516,13 +2724,25 @@ func (g *GPU) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
 // migrateKV moves block li's attention history between host and device. Only
 // the device holding that block can answer.
 func (g *GPU) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+}
+
+// MigrateKVRange is migrateKVFrom for the zero session (nn.KVRangeMigrator).
+func (g *GPU) MigrateKVRange(li, from, pos int, k, v []float32, toDevice bool) bool {
+	return g.migrateKVFrom(0, li, from, k, v, pos, toDevice)
+}
+
+// migrateKVFrom is migrateKV of positions [from, pos): a history read back
+// in two parts, the first copied ahead of a move's commit. Sent up, it is the
+// whole history (from 0).
+func (g *GPU) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
 	g.mu.Lock()
 	d := g.at(sid, li)
 	g.mu.Unlock()
 	if d == nil {
 		return false // the block is on the CPU; there is nothing to move
 	}
-	if !d.migrateKV(sid, li, k, v, pos, toDevice) {
+	if !d.migrateKVFrom(sid, li, from, k, v, pos, toDevice) {
 		return false
 	}
 	return !toDevice || g.refreshTo(sid, li, 0, pos)
@@ -2758,6 +2978,13 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int) {
 	for li := lo; li < hi; li++ {
 		if d := g.at(sid, li); d != nil {
 			touched[d] = true
+			if g.left == nil {
+				g.left = map[uint64]map[int]*devTier{}
+			}
+			if g.left[sid] == nil {
+				g.left[sid] = map[int]*devTier{}
+			}
+			g.left[sid][li] = d
 		}
 	}
 	g.mu.Unlock()
@@ -2885,7 +3112,7 @@ func (g *GPU) CacheCoverage() (at, twice []float64) {
 			h := append([]uint32(nil), l.stream.heat...)
 			slices.SortFunc(h, func(a, b uint32) int { return int(b) - int(a) })
 			var tot, c1, c2 float64
-			n := len(l.stream.owner)
+			n := l.stream.sp.slots() / max(len(l.stream.sp.members), 1)
 			for i, v := range h {
 				tot += float64(v)
 				if i < n {

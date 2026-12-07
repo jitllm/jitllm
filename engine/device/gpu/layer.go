@@ -179,16 +179,19 @@ type streamBank struct {
 	grp   [][2]int
 	items []streamItem
 	want  []uint32
-	// The expert cache (initCache), nil without one: slotOf maps an expert
-	// to the slot holding it or -1, owner a slot to its expert or -1, used a
-	// slot to the tick it was last selected.
+	// sp is the page space the block's experts are cached in (expSpace), nil
+	// without one: the model's one space on the device (sizeAutoCaches).
+	// slotOf maps an expert to the space's slot holding it or -1 and pages
+	// is the slots the block holds, oldest use first; bank is the buffer the
+	// map was built over; calls counts the block's lookups, the clock its
+	// pages' recency is read in (expSpace.victim).
+	sp     *expSpace
 	slotOf []int32
-	owner  []int32
-	used   []uint64
-	tick   uint64
+	pages  slotList
+	calls  uint64
 	bank   *resident
-	// plain is the bank a cache sized after placement replaced (cacheBlock),
-	// kept so dropCaches can give the cache back.
+	// plain is the bank a space joined after placement replaced (joinSpace),
+	// kept so dropCaches can give the space back.
 	plain [3]*resident
 	// nExpert is the bank's expert count, so a cache can be set up after
 	// placement (GPU.sizeAutoCaches).
@@ -204,7 +207,7 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
-	// tab is a composed step's page table (servedPart.pagedRun): each
+	// tab is a composed step's page table (servedPart.cutRun): each
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
@@ -258,6 +261,13 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	}
 	if len(st.items) == 0 {
 		return nil
+	}
+	st.peerPages(g, l)
+	if len(st.items) == 0 {
+		return nil
+	}
+	if st.cached() {
+		g.HostExpertPages += len(st.items)
 	}
 	st.want = st.want[:0]
 	for _, it := range st.items {
@@ -344,41 +354,41 @@ type streamItem struct {
 	slot int
 }
 
-// initCache sets a block's bank up as an expert cache of n slots when n is
-// more than the selection; at n == k there is no cache and fill sends every
-// selected expert into slot i.
-func (st *streamBank) initCache(n, nExpert int) {
-	if n <= len(st.sel) {
-		return
-	}
+// join makes sp the space the block's experts are cached in, holding none
+// of them yet.
+func (st *streamBank) join(sp *expSpace, nExpert int) {
+	st.sp, st.pages = sp, slotList{-1, -1}
+	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
+	sp.members = slices.Insert(sp.members, at, st)
 	st.slotOf = make([]int32, nExpert)
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
 	}
-	st.owner = make([]int32, n)
-	for i := range st.owner {
-		st.owner[i] = -1
-	}
-	st.used = make([]uint64, n)
 }
 
-// uncache returns a block to its plain bank: no cache, nothing held.
+// uncache returns a block to its plain bank: no space, nothing held.
 func (st *streamBank) uncache() {
-	st.slotOf, st.owner, st.used = nil, nil, nil
+	if sp := st.sp; sp != nil {
+		sp.drop(st)
+		sp.members = slices.DeleteFunc(sp.members, func(b *streamBank) bool { return b == st })
+	}
+	st.sp, st.slotOf = nil, nil
 	st.heat, st.own, st.hit, st.bank = nil, nil, nil, nil
 }
 
-// cached reports whether this block's bank is an expert cache.
-func (st *streamBank) cached() bool { return st.owner != nil }
+// cached reports whether this block's experts are cached in a page space.
+func (st *streamBank) cached() bool { return st.sp != nil }
 
-// lookup maps this token's selection onto cache slots: a hit keeps its slot,
-// a miss takes the least recently used slot this token does not need, and
-// only the misses become items.
+// lookup maps this token's selection onto the space's slots: a hit keeps its
+// slot, a miss takes the slot the space's order gives up first among those
+// this call does not need (expSpace.victim) -- whichever block's page it holds
+// -- and only the misses become items.
 func (st *streamBank) lookup(g *devTier) {
-	st.tick++
+	sp := st.sp
+	st.calls++
 	for _, e := range st.sel {
 		if s := st.slotOf[e]; s >= 0 {
-			st.used[s] = st.tick
+			sp.touch(st, s)
 		}
 	}
 	for _, e := range st.sel {
@@ -386,19 +396,13 @@ func (st *streamBank) lookup(g *devTier) {
 			g.StreamCacheHits++
 			continue
 		}
-		// The victim: the oldest slot not touched this token. There always is
-		// one, since the cache holds more slots than a token selects.
-		v := -1
-		for s := range st.owner {
-			if st.used[s] != st.tick && (v < 0 || st.used[s] < st.used[v]) {
-				v = s
-			}
+		// There always is a victim: the space holds more slots than a call
+		// selects (pagedRows).
+		v := sp.victim(st)
+		if o := sp.take(v, st, e); o != nil && o != st {
+			g.CrossBlockEvictions++
 		}
-		if o := st.owner[v]; o >= 0 {
-			st.slotOf[o] = -1
-		}
-		st.owner[v], st.slotOf[e], st.used[v] = int32(e), int32(v), st.tick
-		st.items = append(st.items, streamItem{e: e, slot: v})
+		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
 }
@@ -438,15 +442,11 @@ func rawStride(q layout.Quant, n, k int) int {
 	return n / row * row
 }
 
-// forget empties the cache, for when the bank's bytes can no longer be
-// trusted to be the experts the map says (a fill that failed midway).
+// forget gives up the block's pages in its space, for when the bank's bytes
+// can no longer be trusted to be the experts the map says (a fill that failed
+// midway, a bank paged out and back in).
 func (st *streamBank) forget() {
-	for i := range st.slotOf {
-		st.slotOf[i] = -1
-	}
-	for i := range st.owner {
-		st.owner[i] = -1
-	}
+	st.sp.drop(st)
 }
 
 // compactNeed is what a streamed block's banks spend on the card when it is
@@ -472,41 +472,6 @@ func (g *devTier) compactNeed(bk [3]nn.Weight, slots, cslots int) uint64 {
 		}
 		n += g.planeFootprint(pq*sheets) + g.planeFootprint(pd*sheets) + g.planeFootprint(psc*sheets)
 	}
-	return n
-}
-
-// cacheSlotsFor is a streamed block's bank size in sheets: the selection, or
-// want (Config.StreamCacheSlots) when that is bigger and the device has room for
-// the block's own bank of that many beside what it already holds. The
-// composed form reads the banks in pages through the page table and every
-// per-expert vector (the experts' biases, a scale of each expert's output) by
-// the selection the card routed, so a cache serves a biased bank as any other.
-func (g *devTier) cacheSlotsFor(p *nn.LayerPlan, bk [3]nn.Weight, want, slots, bank int) int {
-	var sheet uint64
-	for _, x := range bk {
-		if len(x.Data) == 0 && x.Packed == nil {
-			continue
-		}
-		q, ok := quantOf(x.T)
-		if !ok {
-			return slots
-		}
-		pq, pd, psc, err := layout.PackedWords(q, x.Rows/slots, x.K)
-		if err != nil {
-			return slots
-		}
-		sheet += uint64(pq+pd+psc) * 4
-	}
-	n := min(want, bank)
-	if n <= slots {
-		return slots
-	}
-	need := sheet * uint64(n)
-	if !g.room(need) {
-		g.StreamCacheShort++
-		return slots
-	}
-	g.StreamCacheSize = max(g.StreamCacheSize, n)
 	return n
 }
 
@@ -565,7 +530,7 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 	// Without a cache the items are slots lo..hi-1 in order, so a small plane
 	// can be gathered into one transfer; a cache's misses land in scattered
 	// slots and every plane is sent sheet by sheet.
-	lo, hi := items[0].slot, items[0].slot+len(items)
+	lo := items[0].slot
 	contiguous := !st.cached()
 	// Out of page-locked frames a sheet goes to the card from its frame,
 	// queued with no copy at all, so only a plane small enough that the call
@@ -611,12 +576,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				stride = rawStride(pair.r.t, n, pair.r.k)
 			}
 			dst := [3]backend.Buf{pair.r.qs, pair.r.d, pair.r.sc}[pl]
+			// A space's slots are a page apart, in every plane.
+			slot := n
+			if st.cached() {
+				slot = st.sp.stride
+			}
 			direct := (n >= g.directBytes() || !contiguous || fromFrames && n >= framePlane) && stride == n
 			var buf []byte
 			if !direct {
-				buf = g.streamStage(m, pl, n*(hi-lo))
+				buf = g.streamStage(m, pl, n*len(items))
 			}
-			for _, it := range items {
+			for k, it := range items {
 				e, i := it.e, it.slot
 				// The bound is checked because the index was read back from a device;
 				// a garbage word would otherwise be a panic mid-token.
@@ -658,11 +628,11 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				g.TStreamSheet += tc.Sub(ts)
 				if direct {
 					// The frame stays held until sendPieces has copied it out.
-					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * n, src: src, release: release,
+					g.pieces = append(g.pieces, sheetPiece{dst: dst, off: i * slot, src: src, release: release,
 						locked: g.pinnedFr.holds(src)})
 					continue
 				}
-				copy(buf[(i-lo)*n:(i-lo+1)*n], src)
+				copy(buf[k*n:(k+1)*n], src)
 				release()
 				g.TStreamCopy += time.Since(tc)
 			}
@@ -670,8 +640,17 @@ func (st *streamBank) put(g *devTier, s backend.Session, l *layer, nExpert int, 
 				continue
 			}
 			th := time.Now()
-			if err := s.WriteAt(dst, lo*n, buf); err != nil {
-				return err
+			if contiguous {
+				if err := s.WriteAt(dst, lo*n, buf); err != nil {
+					return err
+				}
+			} else {
+				// Scattered slots: each sheet where its slot is.
+				for k, it := range items {
+					if err := s.WriteAt(dst, it.slot*slot, buf[k*n:(k+1)*n]); err != nil {
+						return err
+					}
+				}
 			}
 			g.TStreamH2D += time.Since(th)
 			g.StreamBytes += int64(len(buf))
@@ -1428,6 +1407,7 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // card with room still gets the block and only when no device has room does
 // anybody swap.
 func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
 		pin.Release()
@@ -1472,7 +1452,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			formed()
 			if why != "" && !g.sharedBeyond(li, sid) {
 				g.dropGraph()
-				g.releaseBlock(li)
+				g.releaseBlock(li, false)
 				g.afterRelease()
 				g.Declined++
 				g.fail(why)
@@ -1711,19 +1691,14 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// pushed the card over budget and made trim() page every token.
 	perm := g.permBytes(p, w)
 	need += perm
-	// A streamed bank is spent with the block: its own of cslots sheets, or
-	// the device's shared one where this block is the first to make it.
-	// Priced apart from the block, the room the block was admitted for went
-	// to the bank and its own tensors no longer fit.
+	// A streamed bank is spent with the block: the device's shared one
+	// where this block is the first to make it; its page space comes after
+	// placement (sizeAutoCaches). Priced apart from the block, the room the
+	// block was admitted for went to the bank and its own tensors no longer
+	// fit.
 	if stream {
-		bk := l.bankWeights(ws)
-		cslots = g.cacheSlotsFor(p, bk, g.StreamCacheSlots, slots, bank)
-		bankNeed := g.compactNeed(bk, slots, cslots)
-		if cslots > slots && !g.room(need+bankNeed) {
-			cslots = slots
-			bankNeed = g.compactNeed(bk, slots, cslots)
-		}
-		need += bankNeed
+		cslots = slots
+		need += g.compactNeed(l.bankWeights(ws), slots, cslots)
 	}
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
@@ -1843,8 +1818,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				// cache it is told the cache's size and indexed by slot.
 				if cslots < 0 {
 					// An auto-streamed block is placed on the plain bank;
-					// its cache comes after placement (sizeAutoCaches).
-					cslots = g.cacheSlotsFor(p, l.bankWeights(ws), g.StreamCacheSlots, slots, bank)
+					// its page space comes after placement (sizeAutoCaches).
+					cslots = slots
 				}
 				e = cslots
 			}
@@ -1871,14 +1846,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			j := int(role - jlm.RoleExpGateBank)
 			var sh [3]int
 			var ok bool
-			if cslots > slots {
-				// The block's own bank of cslots sheets, kept across tokens:
-				// it is the expert cache, so it cannot be the device's one
-				// shared compact bank. Its charge is the block's.
-				r, sh, ok = g.residentCompact(q, x.Rows/slots, x.K, cslots)
-			} else {
-				r, sh, ok = g.sharedCompact(j, q, x.Rows/slots, x.K, slots)
-			}
+			r, sh, ok = g.sharedCompact(j, q, x.Rows/slots, x.K, slots)
 			if !ok {
 				return false
 			}
@@ -1890,7 +1858,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 					ensure: w.Ensure, sel2: w.EnsureExperts,
 					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
 				l.stream.nExpert = bank
-				l.stream.initCache(cslots, bank)
 				g.StreamBlocks++
 			}
 			l.stream.sh[j] = sh
@@ -3309,6 +3276,8 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	if rag != nil || bs.rows > 1 && head != nil && head.RowLogits {
 		hb = g.bs
 	}
+	// A step whose blocks run in another geometry's set folds its row into
+	// the home set's, which holds the head, one row as a chunk's last.
 	// A batched chunk may carry the head, which then runs on the last row:
 	// prefill wants logits for its final position only. The row is copied into
 	// the decode scratch on the card, its norm, quantize and projection run
@@ -3318,7 +3287,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	// speculative verification) runs the ragged step's per-row head over the
 	// chunk instead of folding its last row; prepRowsHead built it.
 	allRows := bs.rows > 1 && head != nil && rag == nil && head.RowLogits
-	fold := bs.rows > 1 && head != nil && rag == nil && !allRows
+	fold := head != nil && rag == nil && !allRows && (bs.rows > 1 || bs != g.homeScratch())
 	if allRows && (!bs.ragBuilt || bs.ragLogits == nil) {
 		return refuse("a %d-row chunk asked for every row's logits with no per-row head built", bs.rows)
 	}
@@ -3574,8 +3543,9 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 
 	// A scratch with more than one rotary table needs each for every row
 	// the first has: short, its blocks would rotate by whatever the buffer
-	// last held -- a table of other positions -- and stay fluent.
-	for i := 1; i < nn.MaxRopeTables; i++ {
+	// last held -- a table of other positions -- and stay fluent. A call of
+	// the head alone rotates nothing.
+	for i := 1; i < nn.MaxRopeTables && hi > lo; i++ {
 		if bs.csAt[i] != nil && len(cs[i]) < len(cs[0]) {
 			return refuse("rotary table %d has %d floats against the first one's %d", i, len(cs[i]), len(cs[0]))
 		}
@@ -3999,8 +3969,8 @@ func (g *devTier) layersSession(s backend.Session) {
 	pickHeadSrv := a.pickHeadSrv
 	// A call whose last block is a first half reads the cut back, not x.
 	cutW := 0
-	if hi > lo && hi <= len(g.layers) && g.layers[hi-1] != nil {
-		cutW = g.layers[hi-1].cut
+	if l := g.layers[hi-1]; hi > lo && l != nil {
+		cutW = l.cut
 	}
 	var err error
 	direct := false
@@ -4034,7 +4004,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	streamed := false
 	for li := lo; li < hi && !streamed; li++ {
 		// A batched mixture reads its selection back too, and a block
-		// gathering a row table's rows its ids (rowsRun).
+		// gathering a row table's rows its ids (cutRun).
 		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0 || (R > 1 && l.holds(jlm.RoleRouter))) {
 			streamed = true
 		}
@@ -4175,10 +4145,8 @@ func (g *devTier) layersSession(s backend.Session) {
 				}
 				var serr error
 				switch {
-				case sv.f.rowSplit > 0:
-					serr = sv.rowsRun(g, lc, s, inst, kind, l, in, outs)
-				case sv.f.split > 0:
-					serr = sv.pagedRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
+				case sv.f.rowSplit > 0 || sv.f.split > 0:
+					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
 					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
 				default:
@@ -4338,7 +4306,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		//   allocates the buffers afresh.
 		// - A streamed block: the mid-FFN host readback and upload have no place
 		//   in a replay, nor a row table's ids read back and its rows read in
-		//   (rowsRun), whose wait a capture refuses.
+		//   (cutRun), whose wait a capture refuses.
 		// - History streamed from host memory: its uploads and waits are per call.
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.
@@ -4743,7 +4711,7 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 	defer g.mu.Unlock()
 	g.dropGraph()
 	for li := lo; li < hi; li++ {
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 	}
 	g.afterRelease()
 }
@@ -4766,7 +4734,7 @@ func (g *devTier) leaveLayers(sid uint64, lo, hi int) []int {
 			g.dropHistory(li, l, sid)
 			continue
 		}
-		g.releaseBlock(li)
+		g.releaseBlock(li, true)
 		gone = append(gone, li)
 	}
 	g.afterRelease()
@@ -4783,9 +4751,10 @@ func (g *devTier) graphBeside(l *layer) bool {
 	return false
 }
 
-// releaseBlock frees block li and every session's history on it. Callers
-// hold g.mu and drop the graph.
-func (g *devTier) releaseBlock(li int) {
+// releaseBlock frees block li and every session's history on it. keep
+// leaves its composed parts on the device (CodeKeeper): its weights bind
+// again where it comes back. Callers hold g.mu and drop the graph.
+func (g *devTier) releaseBlock(li int, keep bool) {
 	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
@@ -4794,10 +4763,12 @@ func (g *devTier) releaseBlock(li int) {
 		return
 	}
 	// Its parts go with it, unless another block placed here runs the same
-	// graph: a part is keyed by its graph, not by its block.
-	if l.graph != nil && !g.graphBeside(l) {
+	// graph (a part is keyed by its graph, not by its block) or the device
+	// keeps them.
+	if l.graph != nil && !keep && !g.graphBeside(l) {
 		g.dropServed(l.graph)
 	}
+	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
 	// gives up the KV cache and the block itself.
 	freed := g.dropTensors(l)
@@ -4853,16 +4824,24 @@ func (g *devTier) releaseBlock(li int) {
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
 // a session's marks are in it. The next placement forms, builds and
-// reserves them again. Callers hold g.mu.
+// reserves them again. A device keeping the model's code (codeHeld, which
+// the model's release gives back) keeps its parts and the scratches they
+// are formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
 	}
 	g.dropGraph()
-	g.partsClose()
-	g.dropAllScratch()
-	if !g.marks.marksPlaced() {
-		g.freeMarks()
+	if g.codeHeld {
+		// The marks arena stays: the kept rotary tables read it.
+		g.dropServing()
+		g.dropHeadParts()
+	} else {
+		g.partsClose()
+		g.dropAllScratch()
+		if !g.marks.marksPlaced() {
+			g.freeMarks()
+		}
 	}
 	// What it held at no block's slot -- an input table, a picture's rows --
 	// served its blocks and its head, and neither is left: a session that
@@ -5188,6 +5167,11 @@ func (g *devTier) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 // paged history here -- a tower, whose keys live for one encode -- has
 // nothing to move.
 func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
+	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice)
+}
+
+// migrateKVFrom is migrateKV of positions [from, pos) (pagedMigrateFrom).
+func (g *devTier) migrateKVFrom(sid uint64, li, from int, k, v []float32, pos int, toDevice bool) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -5201,7 +5185,7 @@ func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevic
 	if kvp == nil || !kvp.paged || pos <= 0 {
 		return l != nil
 	}
-	if err := g.pagedMigrate(sid, li, 0, k, v, pos, toDevice); err != nil {
+	if err := g.pagedMigrateFrom(sid, li, 0, from, k, v, pos, toDevice); err != nil {
 		g.fail(fmt.Sprintf("MigrateKV: block %d: %v", li, err))
 		return false
 	}

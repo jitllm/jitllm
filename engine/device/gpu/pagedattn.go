@@ -795,16 +795,26 @@ func (kp *kvPool) trimSeq(s seqID, pos int) bool {
 // written at its offset; from the device the sequence's pages are gathered
 // into one buffer by a generated kernel and read back. Callers hold g.mu.
 func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int, toDevice bool) error {
+	return g.pagedMigrateFrom(sid, li, base, 0, k, v, pos, toDevice)
+}
+
+// pagedMigrateFrom is pagedMigrate of positions [from, pos), k and v holding
+// their rows from position from: read back, the part of a history a move did
+// not copy ahead. Sent up, from is 0.
+func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float32, pos int, toDevice bool) error {
 	kp := g.kvPages()
 	pl, ok := kp.layers[g.sessKey(sid, li)]
 	if !ok {
 		return fmt.Errorf("block %d has no pages on this device", li)
 	}
+	if toDevice && from != 0 || from < 0 || from > pos {
+		return fmt.Errorf("positions %d..%d of block %d cannot move on their own", from, pos, li)
+	}
 	s := seqID{sid, base}
 	kvRow, P := pl.geom.kvRow, kp.p
-	g.KVPositionsMigrated += pos
-	if pos*kvRow > len(k) || pos*kvRow > len(v) {
-		return fmt.Errorf("%d positions of %d floats do not fit the host's %d/%d", pos, kvRow, len(k), len(v))
+	g.KVPositionsMigrated += pos - from
+	if (pos-from)*kvRow > len(k) || (pos-from)*kvRow > len(v) {
+		return fmt.Errorf("%d positions of %d floats do not fit the host's %d/%d", pos-from, kvRow, len(k), len(v))
 	}
 	npages := (pos + P - 1) / P
 	// The sequence's oldest pages may be in host memory (kvevict.go): the same count
@@ -931,13 +941,15 @@ func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int
 		kp.written[s] = max(kp.written[s], pos)
 		return nil
 	}
+	// The pages read back are j0 onwards, the one holding from first.
+	j0 := from / P
 	// widened is one of the pools' pages widened on the card a page at a
 	// time, those in host memory too: the words of a page held at home from
 	// lo of it.
 	widened := func(pool backend.Buf, words, lo int) ([]float32, error) {
-		all := make([]float32, npages*P*kvRow)
-		for j := 0; j < npages; j++ {
-			out := all[j*P*kvRow : (j+1)*P*kvRow]
+		all := make([]float32, (npages-j0)*P*kvRow)
+		for j := j0; j < npages; j++ {
+			out := all[(j-j0)*P*kvRow : (j-j0+1)*P*kvRow]
 			if j < e {
 				if page := pl.home[s][j]; page != nil {
 					if err := hv.widenPage(nil, 0, page[lo:lo+words], out); err != nil {
@@ -957,7 +969,7 @@ func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int
 	if keys {
 		kAll, err = widened(pl.k, kw, 0)
 	} else {
-		kAll, err = g.readPages(pl, pl.k, ids[e:npages], kw)
+		kAll, err = g.readPages(pl, pl.k, ids[max(e, j0):npages], kw)
 	}
 	if err != nil {
 		return err
@@ -969,16 +981,16 @@ func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int
 			return err
 		}
 	case vw > 0:
-		if vAll, err = g.readPages(pl, pl.v, ids[e:npages], vw); err != nil {
+		if vAll, err = g.readPages(pl, pl.v, ids[max(e, j0):npages], vw); err != nil {
 			return err
 		}
 	}
-	if e > 0 && hv == nil {
+	if e > j0 && hv == nil {
 		// The pages in host memory ahead of the ones read from the card. A windowed
 		// layer's page released behind its window has no copy: zeros, which
 		// nothing reads (the host trusts this history only from its window).
 		hk, hvs := make([]float32, 0, npages*kw), make([]float32, 0, npages*vw)
-		for _, page := range pl.home[s][:e] {
+		for _, page := range pl.home[s][j0:e] {
 			if page == nil {
 				hk, hvs = append(hk, make([]float32, kw)...), append(hvs, make([]float32, vw)...)
 				continue
@@ -987,27 +999,27 @@ func (g *devTier) pagedMigrate(sid uint64, li, base int, k, v []float32, pos int
 		}
 		kAll, vAll = append(hk, kAll...), append(hvs, vAll...)
 	}
-	for t := 0; t < pos; t++ {
-		j, o := t/P, t%P
+	for t := from; t < pos; t++ {
+		j, o, r := t/P-j0, t%P, t-from
 		if byPos {
 			// Row-major, and the value is the row's prefix. The host's latent
 			// pages alias k and v and are written from both, so both carry
 			// the row: a v left zero overwrites the k just restored.
 			row := kAll[j*kf+o*kvRow : j*kf+(o+1)*kvRow]
-			copy(k[t*kvRow:(t+1)*kvRow], row)
+			copy(k[r*kvRow:(r+1)*kvRow], row)
 			if !pl.geom.mla {
-				copy(v[t*kvRow:(t+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
+				copy(v[r*kvRow:(r+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
 				continue
 			}
-			copy(k[t*kvRow:(t+1)*kvRow], row)
-			copy(v[t*kvRow:(t+1)*kvRow], row)
+			copy(k[r*kvRow:(r+1)*kvRow], row)
+			copy(v[r*kvRow:(r+1)*kvRow], row)
 			continue
 		}
 		for e := 0; e < kvRow; e++ {
-			k[t*kvRow+e] = kAll[j*kw+e*P+o]
+			k[r*kvRow+e] = kAll[j*kw+e*P+o]
 		}
 		// Widened, a binary16 page's floats are a float page's.
-		copy(v[t*kvRow:(t+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
+		copy(v[r*kvRow:(r+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
 	}
 	return nil
 }

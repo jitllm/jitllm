@@ -349,8 +349,19 @@ func (e *Exec) Workers() int { return e.workers.Workers() }
 // Holds says li is one of the placement's blocks.
 func (e *Exec) Holds(li int) bool { return li >= 0 && li < len(e.blocks) }
 
-// ReleaseLayers lets the compositions of blocks [lo, hi) go: they are off
-// the CPU.
+// Keeps says the execution holds block li's composition from plan p, the
+// block's own graph whole or cut as p states (nn.CodeKeeper).
+func (e *Exec) Keeps(li int, p *nn.LayerPlan) bool {
+	if !e.Holds(li) || e.blocks[li] == nil || p.Spec == nil {
+		return false
+	}
+	cb := e.blocks[li]
+	return cb.Why == nn.DeclineServes && p.Spec.Why == nn.DeclineServes && cb.Graph == p.Spec.Source && cb.Cut == p.Spec.Cut
+}
+
+// ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole
+// block's code stays when the block leaves the CPU (nn.CodeKeeper); what is
+// released here is a cut block's half, as its cut is cleared.
 func (e *Exec) ReleaseLayers(lo, hi int) {
 	for li := lo; li < hi; li++ {
 		if e.Holds(li) {

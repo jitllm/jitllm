@@ -211,9 +211,9 @@ func (g *devTier) victim(cur, lo, hi int, streamed bool) int {
 		// The map is walked rather than the range (so this is not
 		// sched.CyclicVictim): a device's blocks need not be contiguous, and
 		// one outside the scan reports sched.Never and goes first.
-		d := sched.NextUse(li, cur, lo, hi)
-		if d > bestD || (d == bestD && li < best) {
-			best, bestD = li, d
+		c := jlm.Evictable{Far: sched.NextUse(li, cur, lo, hi), ID: li}
+		if best < 0 || jlm.EvictsBefore(c, jlm.Evictable{Far: bestD, ID: best}) {
+			best, bestD = li, c.Far
 		}
 	}
 	if g.headVictim(cur, lo, hi, best, bestD) {
@@ -255,7 +255,7 @@ func (g *devTier) dropTensors(l *layer) uint64 {
 		}
 		g.freeResident(r)
 	}
-	// A block given an expert cache after placement (cacheBlock) keeps the
+	// A block that joined a page space after placement (joinSpace) keeps the
 	// bank it was placed on beside it, where no tensor slot names it.
 	if st := l.stream; st != nil && st.cached() {
 		for m, r := range st.plain {
@@ -271,7 +271,7 @@ func (g *devTier) dropTensors(l *layer) uint64 {
 			}
 			st.plain[m] = nil
 		}
-		st.uncache()
+		g.leave(st)
 	}
 	return freed
 }
@@ -432,7 +432,11 @@ func (g *devTier) streamForRoom(n uint64) bool {
 		g.stream = map[int]bool{}
 	}
 	var marked []int
-	for li := len(g.layers) - 1; li >= 0 && (len(marked) < 2 || !g.swapRoom(n)); li-- {
+	top := -1
+	for li := range g.layers {
+		top = max(top, li)
+	}
+	for li := top; li >= 0 && (len(marked) < 2 || !g.swapRoom(n)); li-- {
 		l := g.layers[li]
 		if l == nil || l.pg == nil || !l.pg.in || l.pg.bytes == 0 || l.pg.uses > 0 || g.pinned[li] || g.stream[li] {
 			continue

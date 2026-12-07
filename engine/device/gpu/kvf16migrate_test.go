@@ -15,7 +15,7 @@ import (
 // binary16 rows by position), and home again, at rows of 32 floats, of 64
 // and of 256, one position and several pages' worth: K and V each come back
 // as quant.EncodeHalf then DecodeHalf round it, bit for bit, through the
-// card's own conversions.
+// card's own conversions, whole and read back in two parts.
 //
 // The tier closes the device it is given, so each case opens its own.
 func TestTypedHistoryTravelsRounded(t *testing.T) {
@@ -75,6 +75,20 @@ func typedHistoryTravelsRounded(t *testing.T, dv backend.Device, kvh, dim, pos i
 	for i := range k {
 		if math.Float32bits(k[i]) != math.Float32bits(wantK[i]) || math.Float32bits(v[i]) != math.Float32bits(wantV[i]) {
 			t.Fatalf("position %d element %d came home k %v v %v, want %v and %v", i/kvDim, i%kvDim, k[i], v[i], wantK[i], wantV[i])
+		}
+	}
+	// And in two parts, as a move reads back the history it copied ahead
+	// and then the positions written since (MigrateKVRange).
+	if cut := pos / 2; cut > 0 {
+		pk, pv := make([]float32, pos*kvDim), make([]float32, pos*kvDim)
+		if !g.MigrateKVRange(0, 0, cut, pk, pv, false) || !g.MigrateKVRange(0, cut, pos, pk[cut*kvDim:], pv[cut*kvDim:], false) {
+			t.Fatalf("the history did not come home in two parts: %s", g.Err())
+		}
+		for i := range pk {
+			if math.Float32bits(pk[i]) != math.Float32bits(wantK[i]) || math.Float32bits(pv[i]) != math.Float32bits(wantV[i]) {
+				t.Fatalf("read in two parts at %d, position %d element %d came home k %v v %v, want %v and %v",
+					cut, i/kvDim, i%kvDim, pk[i], pv[i], wantK[i], wantV[i])
+			}
 		}
 	}
 	if n, _ := g.Stats().ServedPart(nn.ConvertedHalves); n == 0 {

@@ -1,0 +1,362 @@
+package engine
+
+import (
+	"hash/fnv"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
+)
+
+// TestRelocationHasNoDowntime holds a move to the shape of weights are
+// pages: relocation copies pages while the block keeps running at the
+// source and switches at a step boundary. A session decodes through a move
+// (PrepareMove), committed only once the target is ready, and every arm
+// asserts: tokens ran at the source while the pages were in flight
+// (BlockMove.Beside); the commit waited for nothing and the pause it reports
+// is the call's whole time; the commit took every block's prepared copy as it
+// was (Staged: a card's staged block routed or placed with no preparation, a
+// page the CPU read ahead still resident, and the CPU's first token after the
+// move faulting in none of them); a move to the CPU copied the history
+// ahead and read back at the commit only what the tokens since wrote
+// (KVAhead); the source formed nothing for the move and
+// neither did a target that keeps the blocks' code (nn.CodeKeeper; the CPU
+// device does); the logits are an unmoved control's bit for bit up to the
+// commit and after it where both ends run the same kernels; and the ids are
+// the control's, across the CPU and a card inside the reduction-order band
+// (RULE 11c). The arms: every block card to CPU, CPU to card and card to
+// card; half the blocks to the CPU already running the other half; under a
+// page budget of half the blocks, the CPU reading ahead only what fits and
+// evicting nothing; a move cancelled once ready, which leaves the CPU's
+// frames as they were; and a mixture to the CPU, its expert pages read with
+// its blocks.
+func TestRelocationHasNoDowntime(t *testing.T) {
+	a, b := moveDevices(t)
+	ran := 0
+	dense := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf"}
+	for i, name := range append(dense, "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf") {
+		t.Run(name, func(t *testing.T) {
+			path, ok := existingModel(testmodels.Path(name))
+			if !ok {
+				testmodels.Missing(t, "MODEL MISSING: %s", name)
+			}
+			path = jlmOf(t, path)
+			arms := []moveArm{{name: "card-cpu", from: a, to: nn.CPU}}
+			if i < len(dense) {
+				arms = append(arms,
+					moveArm{name: "cpu-card", from: nn.CPU, to: a},
+					moveArm{name: "card-card", from: a, to: b},
+					moveArm{name: "card-cpu-half", from: a, to: nn.CPU, half: true},
+					moveArm{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
+					moveArm{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true},
+					moveArm{name: "card-cpu-cancel", from: a, to: nn.CPU, cancel: true})
+			}
+			for _, arm := range arms {
+				t.Run(arm.name, func(t *testing.T) {
+					noDowntime(t, path, a, b, arm)
+					ran++
+				})
+			}
+		})
+	}
+	if ran == 0 {
+		testmodels.Missing(t, "no arm ran")
+	}
+}
+
+// moveArm is one move TestRelocationHasNoDowntime makes: blocks from one
+// device to another; with half, the lower half of the blocks already on the
+// target and the upper half moving; with budget, the CPU's frames holding
+// half the blocks' pages; with cancel, the move abandoned once ready.
+type moveArm struct {
+	name, from, to       string
+	half, budget, cancel bool
+}
+
+// devName is the name Account and DeviceOf know device d by.
+func devName(d string) string {
+	if onCPU(d) {
+		return nn.CPU
+	}
+	return nn.DeviceName(d)
+}
+
+// logitSum is a fingerprint of a token's logits, bit for bit.
+func logitSum(l []float32) uint64 {
+	h := fnv.New64a()
+	var b [4]byte
+	for _, v := range l {
+		x := math.Float32bits(v)
+		b[0], b[1], b[2], b[3] = byte(x), byte(x>>8), byte(x>>16), byte(x>>24)
+		h.Write(b[:])
+	}
+	return h.Sum64()
+}
+
+func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
+	from, to := arm.from, arm.to
+	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
+	if err != nil || g == nil {
+		noDevice(t, a+","+b, err)
+	}
+	defer g.Close()
+	distinctCards(t, g)
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	n := m.Cfg.NLayer
+	lo := 0
+	if arm.half {
+		lo = n / 2
+	}
+	moved := n - lo
+	prompt := m.Vocab.Encode("The river rose every spring until the bridges were islands, and the clerk counted", true)
+	// The preparation runs as long as it runs: the session decodes until it
+	// is ready, up to maxTok tokens, and after more past the commit.
+	const maxTok, after, moveAt = 16384, 16, 6
+	place := Placement{Rest: &Place{On: from}, Strict: true}
+	if !onCPU(from) {
+		place.Head = &Place{On: from}
+	}
+	opts := []Option{WithPlacement(place)}
+	if arm.budget {
+		var half uint64
+		for li := range n / 2 {
+			half += m.Container.PageBytes(m.Container.PageOf(li))
+		}
+		opts = append(opts, WithPageBudget(half))
+	}
+	src, dst := devName(from), devName(to)
+
+	// The moved run decodes on its own greedy ids and the control is then
+	// teacher-forced on them: up to the commit the two are compared by a
+	// fingerprint of each token's logits, after it value by value.
+	type result struct {
+		ids    []int32
+		sums   []uint64
+		lg     [][]float32
+		mv     BlockMove
+		at     int
+		wall   time.Duration
+		asks   [2]int64
+		keeps  bool
+		formed [2]int64
+		faults int64
+		evict  int64
+		held   [2]uint64
+		// tok is the time of the tokens before the move was prepared and of
+		// those that ran while it was in flight.
+		tok [2]time.Duration
+	}
+	run := func(ids []int32, move bool) result {
+		r := result{at: -1}
+		st := testInstance(t, m, len(prompt)+maxTok+after+1, opts...)
+		defer st.Close()
+		if err := st.SetDevice(g); err != nil {
+			t.Fatalf("%v (%s)", err, g.Err())
+		}
+		on := func(d string, lo, hi int) {
+			t.Helper()
+			for li := lo; li < hi; li++ {
+				if at, card := st.DeviceOf(li); card == onCPU(d) || card && at != devName(d) {
+					t.Fatalf("block %d is on %q, wanted on %s (%s)", li, at, d, g.Err())
+				}
+			}
+		}
+		if lo > 0 {
+			if _, err := st.MoveBlocks(0, lo, to); err != nil {
+				t.Fatal(err)
+			}
+			on(to, 0, lo)
+		}
+		on(from, lo, n)
+		logits, err := st.Prefill(prompt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pm *PendingMove
+		var faulted int64
+		total := maxTok + after
+		if ids != nil {
+			total = len(ids)
+		}
+		for i := 0; i < total; i++ {
+			next := Greedy(logits)
+			if ids != nil {
+				next = ids[i]
+			}
+			r.ids = append(r.ids, next)
+			if ids == nil && r.at < 0 || ids != nil && i < len(ids)-after {
+				r.sums = append(r.sums, logitSum(logits))
+			} else {
+				r.lg = append(r.lg, append([]float32(nil), logits...))
+			}
+			if move && i == moveAt {
+				r.asks = [2]int64{st.Account(src).Asks, st.Account(dst).Asks}
+				r.keeps = keepsEvery(st, to, n)
+				r.held[0] = st.fr.Held()
+				_, r.evict = st.fr.Faults()
+				if pm, err = st.PrepareMove(lo, n, to); err != nil {
+					t.Fatalf("%s -> %s: %v", from, to, err)
+				}
+			}
+			if pm != nil && pm.Ready() {
+				_, out := st.fr.Faults()
+				r.evict = out - r.evict
+				if arm.cancel {
+					pm.Cancel()
+					r.held[1] = st.fr.Held()
+					on(from, lo, n)
+				} else {
+					rows := st.PrefillRows()
+					faulted, _ = st.fr.Faults()
+					t0 := time.Now()
+					if r.mv, err = pm.Commit(); err != nil {
+						t.Fatalf("%s -> %s: %v (%s)", from, to, err, g.Err())
+					}
+					r.wall = time.Since(t0)
+					if got := st.PrefillRows() - rows; got != 0 {
+						t.Fatalf("the move computed %d prompt rows again", got)
+					}
+					on(to, 0, n)
+				}
+				pm, r.at, total = nil, i, i+1+after
+			}
+			if ids == nil && r.at < 0 && i >= maxTok {
+				t.Fatalf("%s -> %s: the preparation had not landed after %d tokens", from, to, i+1)
+			}
+			t0 := time.Now()
+			if logits, err = st.Forward(next); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case i < moveAt:
+				r.tok[0] += time.Since(t0)
+			case pm != nil:
+				r.tok[1] += time.Since(t0)
+			}
+			if move && r.at == i && !arm.cancel {
+				in, _ := st.fr.Faults()
+				r.faults = in - faulted
+			}
+		}
+		if move {
+			r.formed = [2]int64{st.Account(src).Asks - r.asks[0], st.Account(dst).Asks - r.asks[1]}
+		}
+		return r
+	}
+
+	got := run(nil, true)
+	ctl := run(got.ids, false)
+	mv := got.mv
+	t.Logf("%s -> %s: %d of %d blocks, %d taken staged after %v of preparing beside %d tokens; pause %v (call %v, "+
+		"waited %v), KV %d B (%d B of it ahead), path %q, head %v; the move asked %s for %d forms and %s for %d (the target keeps "+
+		"every block's code: %v); %d page faults on the first token after, %d evictions while reading ahead",
+		from, to, len(mv.Moved), moved, mv.Staged, mv.Prepare, mv.Beside, mv.Pause, got.wall, mv.Waited,
+		mv.KVBytes, mv.KVAhead, mv.Path, mv.Head, src, got.formed[0], dst, got.formed[1], got.keeps, got.faults, got.evict)
+	switch {
+	case arm.cancel && got.held[1] != got.held[0]:
+		t.Fatalf("the cancelled move left the CPU's frames holding %d B, %d B before it", got.held[1], got.held[0])
+	case arm.cancel:
+	case len(mv.Moved) != moved || len(mv.Declined) != 0:
+		t.Fatalf("%d of %d blocks moved, %v declined", len(mv.Moved), moved, mv.Declined)
+	case mv.Beside == 0:
+		t.Fatalf("no token ran at the source while the pages were in flight: the move waited on its copy")
+	case mv.Waited > time.Millisecond:
+		t.Fatalf("a commit made once the move was ready waited %v for its preparation", mv.Waited)
+	case got.wall-mv.Pause > time.Millisecond:
+		t.Fatalf("the commit took %v and reported a pause of %v", got.wall, mv.Pause)
+	case arm.budget && onCPU(to) && (mv.Staged == 0 || mv.Staged == moved):
+		t.Fatalf("under a budget of half the blocks the CPU read %d of %d ahead", mv.Staged, moved)
+	case !(arm.budget && onCPU(to)) && mv.Staged != moved:
+		t.Fatalf("the commit took %d of %d blocks as they were prepared", mv.Staged, moved)
+	case onCPU(to) && got.evict != 0:
+		t.Fatalf("reading ahead evicted %d pages", got.evict)
+	case onCPU(to) && mv.KVAhead == 0:
+		t.Fatalf("the commit read every position of the history back: none was copied ahead")
+	case onCPU(to) && got.faults > int64(moved-mv.Staged):
+		t.Fatalf("the first token on the CPU faulted in %d pages, %d of %d blocks read ahead", got.faults, mv.Staged, moved)
+	case got.formed[0] != 0:
+		t.Fatalf("the move asked the source %s for %d forms", src, got.formed[0])
+	case got.keeps && got.formed[1] != 0:
+		t.Fatalf("the move asked %s, which keeps every block's code, for %d forms", dst, got.formed[1])
+	case onCPU(to) && !got.keeps:
+		t.Fatalf("the CPU device keeps no code of the blocks it is sent")
+	}
+	if len(ctl.sums) != len(got.sums) || len(ctl.lg) != len(got.lg) {
+		t.Fatalf("the control ran %d+%d tokens, the move %d+%d", len(ctl.sums), len(ctl.lg), len(got.sums), len(got.lg))
+	}
+	for i, s := range got.sums {
+		if ctl.sums[i] != s {
+			t.Fatalf("token %d ran at the source and its logits differ from the control's", i)
+		}
+	}
+	same := arm.cancel || !onCPU(from) && !onCPU(to) && strings.SplitN(from, ":", 2)[0] == strings.SplitN(to, ":", 2)[0]
+	var band float64
+	flips := 0
+	for k := range got.lg {
+		i := len(got.sums) + k
+		var worst float64
+		for j, v := range ctl.lg[k] {
+			worst = max(worst, math.Abs(float64(v-got.lg[k][j])))
+		}
+		if math.IsNaN(worst) {
+			t.Fatalf("token %d: a non-finite logit", i)
+		}
+		band = max(band, worst)
+		switch {
+		case same && worst != 0:
+			t.Fatalf("token %d: two devices running the same kernels differ by %g after the move", i, worst)
+		case worst > 2.5:
+			t.Fatalf("token %d: the moved logits are %g from the control's, outside the band", i, worst)
+		}
+		if id, want := Greedy(got.lg[k]), Greedy(ctl.lg[k]); id != want {
+			if margin := topTwoMargin(ctl.lg[k]); float64(margin) > 2*worst {
+				t.Fatalf("token %d: id %d against the control's %d, a margin of %g the band (%g) does not cover", i, id, want, margin, worst)
+			}
+			flips++
+		}
+	}
+	t.Logf("%d tokens, committed at %d; largest logit difference %g, %d ids inside the band's margin; "+
+		"%.2f ms a token before the move, %.2f while it was in flight", len(got.ids), got.at, band, flips,
+		float64(got.tok[0].Microseconds())/1000/moveAt, float64(got.tok[1].Microseconds())/1000/float64(max(got.at-moveAt, 1)))
+}
+
+// keepsEvery says the device named to keeps every block's code (nn.CodeKeeper):
+// the CPU device's execution, or the card view.
+func keepsEvery(st *Instance, to string, n int) bool {
+	var d any = st.ld
+	if onCPU(to) {
+		d = st.places[routeLanes]
+	}
+	k, ok := d.(nn.CodeKeeper)
+	if !ok {
+		return false
+	}
+	for li := range n {
+		if !k.Keeps(li, st.planFor(li)) {
+			return false
+		}
+	}
+	return true
+}
+
+// topTwoMargin is the gap between the two largest logits.
+func topTwoMargin(l []float32) float32 {
+	a, b := float32(math.Inf(-1)), float32(math.Inf(-1))
+	for _, v := range l {
+		if v > a {
+			a, b = v, a
+		} else if v > b {
+			b = v
+		}
+	}
+	return a - b
+}
