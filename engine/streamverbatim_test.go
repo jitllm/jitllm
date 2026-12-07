@@ -49,7 +49,7 @@ func TestStreamedVerbatimBankMatchesTheResidentOne(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, WithPageBudget(budget))
+		s := testInstance(t, m, 16, WithPageBudget(budget), WithSplitSelection(false))
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
 		placed := s.GPULayers()
