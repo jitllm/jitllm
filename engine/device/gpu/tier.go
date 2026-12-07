@@ -678,6 +678,12 @@ type Stats struct {
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
+	// SplitSteps counts a streamed block's decode steps split by where its
+	// pages are (nn.SplitOut), SplitHits the selected experts those steps
+	// ran on the card from its page space and SplitMisses those they left to
+	// the host; SplitFills counts the steps that would have split and filled
+	// instead, the space holding no page to stand in for a miss.
+	SplitSteps, SplitHits, SplitMisses, SplitFills int
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
 	// formats among those; SpacesMade counts the spaces made (newSpace).
@@ -1066,6 +1072,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
 	s.CrossBlockEvictions += o.CrossBlockEvictions
+	s.SplitSteps += o.SplitSteps
+	s.SplitHits += o.SplitHits
+	s.SplitMisses += o.SplitMisses
+	s.SplitFills += o.SplitFills
 	s.Streaming += o.Streaming
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
@@ -2571,10 +2581,10 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
-func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32) {
+func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut) {
 	g.mu.Lock()
 	ds := g.sessOf(sid)
-	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost = ple, prompt, req, cut
+	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split = ple, prompt, req, cut, split
 	ds.stepToks = append(ds.stepToks[:0], toks...)
 	g.mu.Unlock()
 }

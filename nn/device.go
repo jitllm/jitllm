@@ -1333,6 +1333,44 @@ type LayerRunner interface {
 // read by the call whose first block is a second half.
 type CutDevice interface{ SetCut(cut []float32) }
 
+// SplitOut is a decode step's selection of one streamed mixture block split
+// where its pages are: the experts the card holds run there, the rest on the
+// host (graph.SplitRouted). The engine names the block and owns the
+// buffers; the card fills them. Picks and W are the selection and weights
+// the host runs, a pick the card ran given one the host runs and weight
+// zero; Row is what the experts read, graph.SplitRouted's row before its
+// residual. Hits and Misses count the experts each side runs; Misses is -1
+// where the card did not split the block's step.
+type SplitOut struct {
+	Block        int
+	Picks        []uint32
+	W            []float32
+	Row          []float32
+	Hits, Misses int
+}
+
+// SplitDevice is a card that splits a streamed mixture block's selection by
+// where its pages are: SetSplit hands it the next call's block to split (nil
+// for none), and SplitsAt says block li streams its experts through a page
+// space it would split.
+type SplitDevice interface {
+	SetSplit(out *SplitOut)
+	SplitsAt(li int) bool
+}
+
+// SplitPlacer composes a block's routed experts apart, the graph
+// graph.SplitRouted makes, beside the block's own form.
+type SplitPlacer interface {
+	PrepSplit(li int, p *LayerPlan) bool
+}
+
+// SplitRunner runs a block's routed experts apart over one row: row what
+// they read, then the residual x, which it writes with their sum added;
+// picks and w the selection and its weights.
+type SplitRunner interface {
+	RunSplit(li, pos int, x, row []float32, picks []uint32, w []float32) bool
+}
+
 // TokenReader takes the tokens of the rows the next call runs, for the
 // blocks that read them (an n-gram block's hash).
 type TokenReader interface{ SetTokens(toks []int32) }

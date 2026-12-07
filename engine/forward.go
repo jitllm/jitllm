@@ -427,6 +427,17 @@ type Instance struct {
 	// cutPlans[li-lo], where set, is what cut block li's second half reads
 	// of its page (cut.go), read through the block lease.
 	cutPlans [][]jlm.Range
+	// splitW[li], where set, is the width of what block li's routed experts
+	// read, which the CPU device holds composed apart (split.go); splitRW is
+	// the residual's width after it, splitPlans[li-lo] what they read of the
+	// block's page, and split a decode step's split of one block's
+	// selection. splitExperts counts the experts the CPU device ran of
+	// splits.
+	splitW       []int
+	splitRW      int
+	splitPlans   [][]jlm.Range
+	split        nn.SplitOut
+	splitExperts int
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -1154,6 +1165,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	// After the blocks and the head have taken their room: the code of the
 	// blocks a card does not hold takes what they leave.
 	s.composeOnCards(s.lo, hi)
+	s.composeSplits(s.lo, hi)
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.
@@ -3375,7 +3387,7 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// With the last block on the device the projection rides the same
 	// submission (folded); otherwise it is its own call below. Device runs sit
 	// inside the block loop, and the residual crosses the seam once per run.
-	folded := s.head != nil && s.routeAt(s.hi-1).run == nn.LayerRunner(s.ld) && !s.wantsResidual() && !s.cutAt(s.hi-1)
+	folded := s.head != nil && s.routeAt(s.hi-1).run == nn.LayerRunner(s.ld) && !s.wantsResidual() && !s.cutAt(s.hi-1) && !s.splitOn(s.hi-1)
 	// Not a defer inside the loop: one there takes every defer in this
 	// function off the open-coded path, and a heap defer record costs a decode
 	// token an allocation whenever the runtime's per-P pool runs dry.
@@ -3395,6 +3407,10 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			hi++
 		}
 		hi = s.runEnd(li, hi)
+		split := -1
+		if r.run == nn.LayerRunner(s.ld) && len(s.splitW) > 0 {
+			hi, split = s.splitEnd(li, hi)
+		}
 		var fold *nn.Head
 		if folded && hi == s.hi {
 			fold = s.head
@@ -3407,7 +3423,14 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 			return nil, err
 		}
 		s.cutFor(r, hi-1, 1)
-		if !r.run.Layers(li, hi, s.pos, 1, s.resid(), s.cs, fold) {
+		if split >= 0 {
+			s.armSplit(split)
+		}
+		ran := r.run.Layers(li, hi, s.pos, 1, s.resid(), s.cs, fold)
+		if split >= 0 {
+			s.armSplit(-1)
+		}
+		if !ran {
 			if err := s.runRefusal(r, li); err != nil {
 				return nil, err
 			}
@@ -3444,6 +3467,11 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 				return nil, err
 			}
 			if err := s.cutRest(hi-1, s.pos, 1, s.resid(), s.cs); err != nil {
+				return nil, err
+			}
+		}
+		if split >= 0 {
+			if err := s.splitRest(split); err != nil {
 				return nil, err
 			}
 		}

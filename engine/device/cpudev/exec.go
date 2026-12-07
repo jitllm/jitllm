@@ -2,6 +2,7 @@ package cpudev
 
 import (
 	"cmp"
+	"fmt"
 	"runtime"
 	"slices"
 	"sync"
@@ -59,6 +60,9 @@ type Exec struct {
 	rows     *Blocks
 	blocks   []*Block
 	composed []int
+	// splits is each block's routed experts composed apart (PrepSplit), nil
+	// for a block with none.
+	splits []*Block
 	steps    nn.Steps
 	// fused is whether a fused run is open: a decode token's blocks one pool
 	// region from the first to where the caller ends the run (Unfuse) or a
@@ -357,6 +361,50 @@ func (e *Exec) Keeps(li int, p *nn.LayerPlan) bool {
 	}
 	cb := e.blocks[li]
 	return cb.Why == nn.DeclineServes && p.Spec.Why == nn.DeclineServes && cb.Graph == p.Spec.Source && cb.Cut == p.Spec.Cut
+}
+
+// PrepSplit composes block li's routed experts apart from plan p, the
+// graph graph.SplitRouted makes: what runs here of a selection a card ran
+// the rest of (RunSplit). The block's own form is left as it is.
+func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
+	defer e.comp.Place()()
+	s, ok := e.specOf(li, p)
+	if !ok {
+		return false
+	}
+	cb, errs := e.formBlock(s)
+	for _, err := range errs {
+		if err != nil {
+			e.comp.Note(err)
+		}
+	}
+	if cb.F == nil || cb.Why != nn.DeclineServes || !cb.F.Picks {
+		return false
+	}
+	if len(e.splits) < len(e.blocks) {
+		e.splits = append(e.splits, make([]*Block, len(e.blocks)-len(e.splits))...)
+	}
+	e.splits[li] = cb
+	return true
+}
+
+// RunSplit runs block li's routed experts apart (PrepSplit) over one row:
+// st.Cut the row graph.SplitRouted reads, st.X the residual it adds them
+// to, picks and w the selection and its weights in place of the form's.
+func (e *Exec) RunSplit(li int, st *Step, b *Bindings, picks []uint32, w []float32) error {
+	if li < 0 || li >= len(e.splits) || e.splits[li] == nil {
+		return fmt.Errorf("cpudev: block %d's routed experts are not composed apart", li)
+	}
+	cb := e.splits[li]
+	wt, why := b.Bind(cb.F, li, st.Tensors)
+	if why != nn.DeclineServes {
+		return fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
+	}
+	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Pos: st.Pos, Weights: wt, Faults: st.Faults, Req: st.Req, Cut: st.Cut}
+	e.run.Picks, e.run.PickW = picks, w
+	err := e.rows.Row(li, cb, &r)
+	e.run.Picks, e.run.PickW = nil, nil
+	return err
 }
 
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole

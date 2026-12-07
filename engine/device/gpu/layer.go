@@ -211,6 +211,16 @@ type streamBank struct {
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
+	// cw is a split step's weights as the card reads them back (splitIn).
+	cw []float32
+}
+
+// growF32 returns s resized to n, reusing its array when it is big enough.
+func growF32(s []float32, n int) []float32 {
+	if cap(s) < n {
+		return make([]float32, n)
+	}
+	return s[:n]
 }
 
 // growU32 returns s resized to n, reusing its array when it is big enough.

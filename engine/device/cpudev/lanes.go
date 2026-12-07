@@ -315,6 +315,25 @@ func (l *Lanes) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *
 	return true
 }
 
+// RunSplit runs block li's routed experts apart over the row at pos
+// (nn.SplitRunner): row what they read then the residual x, which it
+// writes with their sum added, picks and w the selection and its weights.
+func (l *Lanes) RunSplit(li, pos int, x, row []float32, picks []uint32, w []float32) bool {
+	l.why, l.at, l.err = nn.DeclineServes, -1, nil
+	t, err := l.src.Ensure(li)
+	if err != nil {
+		l.err = err
+		return false
+	}
+	st := Step{X: x, Stride: l.stride, Pos: pos, Faults: true, Req: l.req, Tensors: t, Cut: row}
+	if err := l.e.RunSplit(li, &st, l.b, picks, w); err != nil {
+		l.err = err
+		return false
+	}
+	l.e.steps.Serve(nn.PartBlock)
+	return true
+}
+
 // Row runs block li's form of one row over st on the session the lanes are
 // attached to: its history and recurrent state the session's.
 func (l *Lanes) Row(li int, st *Step) (nn.Decline, error) {
@@ -414,6 +433,11 @@ func (s *SessionLanes) SetLayerInputs(in []float32) { s.l.SetLayerInputs(in) }
 // SetCut is the cut rows the next call's block cut in two reads
 // (nn.CutDevice).
 func (s *SessionLanes) SetCut(cut []float32) { s.l.SetCut(cut) }
+
+// RunSplit is Lanes.RunSplit on the session's lanes (nn.SplitRunner).
+func (s *SessionLanes) RunSplit(li, pos int, x, row []float32, picks []uint32, w []float32) bool {
+	return s.l.RunSplit(li, pos, x, row, picks, w)
+}
 
 // SetRequest is the request words the next calls' blocks read
 // (nn.RequestDevice).
