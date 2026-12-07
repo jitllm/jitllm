@@ -63,7 +63,7 @@ type Exec struct {
 	// splits is each block's routed experts composed apart (PrepSplit), nil
 	// for a block with none.
 	splits []*Block
-	steps    nn.Steps
+	steps  nn.Steps
 	// fused is whether a fused run is open: a decode token's blocks one pool
 	// region from the first to where the caller ends the run (Unfuse) or a
 	// block's page has to be read. fuseOff runs a region an op (SetFusion),
