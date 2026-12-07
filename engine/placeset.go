@@ -24,16 +24,17 @@ func (s *Instance) PlaceBlocks(lo, hi int) (int, error) {
 	if lo >= hi {
 		return 0, nil
 	}
-	placed, err := s.placeOnto(lo, hi, "")
+	placed, err := s.placeOnto(lo, hi, "", nil)
 	return len(placed), err
 }
 
 // placeOnto puts the CPU blocks of [lo, hi) on the device named to ("" the
 // tier's choice) through the offer path, and their history after them: the
 // card holds it, and the CPU device's pages of it go, but where a block on
-// the CPU device reads it, whose copy they are now (histcross.go). It
-// reports the blocks placed.
-func (s *Instance) placeOnto(lo, hi int, to string) ([]int, error) {
+// the CPU device reads it, whose copy they are now (histcross.go). A block
+// whose history a pending move copied ahead (ahead, nil for none) is sent
+// only the rest. It reports the blocks placed.
+func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, error) {
 	if s.ld == nil {
 		return nil, fmt.Errorf("model: no device attached (SetDevice first)")
 	}
@@ -68,7 +69,7 @@ func (s *Instance) placeOnto(lo, hi int, to string) ([]int, error) {
 		if !s.devAt(li) {
 			continue
 		}
-		if !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
+		if !s.migrateUp(li, ahead.histFrom(li), s.pos) || !s.migrateRec(li, true) {
 			// Resident without its history: it would attend over nothing.
 			// Give it back, and every block placed after it.
 			for _, lj := range fresh[i:] {

@@ -41,6 +41,7 @@ func (g *GPU) Attach() nn.LayerDevice {
 		_ nn.ModelOwner    = g
 		_ nn.Ledger        = g
 		_ nn.NamedDevice   = s
+		_ nn.SplitDevice   = s
 		_ nn.Session       = s
 		_ nn.RecRowsDevice = s
 		_ nn.ModelOwner    = s
@@ -72,6 +73,8 @@ type gpuSession struct {
 	req []uint32
 	// cut is the cut rows the next call's first half writes (SetCut).
 	cut []float32
+	// split is what a split step fills (SetSplit).
+	split *nn.SplitOut
 }
 
 // SetPrompt says whether the session's calls that follow are a prompt's

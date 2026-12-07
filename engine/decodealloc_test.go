@@ -288,7 +288,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 							noDevice(t, spec, err)
 						}
 						defer gs.Close()
-						decodeAllocs(t, m, gs, instOpts2...)
+						decodeAllocs(t, m, gs, append(append([]Option(nil), instOpts2...), WithSplitSelection(false))...)
 						checkOneSpace(t, gs.Stats(), k, false)
 					})
 					// The same fill in four groups: every group past the
@@ -309,7 +309,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 								gs.Close()
 							}
 						}()
-						decodeAllocs(t, m, gs, instOpts2...)
+						decodeAllocs(t, m, gs, append(append([]Option(nil), instOpts2...), WithSplitSelection(false))...)
 						st := gs.Stats()
 						checkOneSpace(t, st, k, false)
 						if st.StreamOverlaps == 0 {
@@ -323,6 +323,24 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						}
 						if n := runtime.NumGoroutine(); n > g0+2 {
 							t.Fatalf("goroutines %d -> %d after the card closed: its readers did not end", g0, n)
+						}
+					})
+					// The same space with each warm token's selection split
+					// where its pages are (TestSplitSelectionRunsWhereItsPagesAre):
+					// the misses run on the CPU device, which allocates
+					// nothing either.
+					t.Run(spec+"/split-selection", func(t *testing.T) {
+						k := m.Cfg.NExpertUsed
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
+						if err != nil || gs == nil {
+							noDevice(t, spec, err)
+						}
+						defer gs.Close()
+						decodeAllocs(t, m, gs, instOpts2...)
+						st := gs.Stats()
+						t.Logf("%d split steps, %d experts on the card, %d on the host, %d fills", st.SplitSteps, st.SplitHits, st.SplitMisses, st.SplitFills)
+						if st.SplitSteps == 0 || st.SplitHits == 0 || st.SplitMisses == 0 || st.SplitHits+st.SplitMisses != k*st.SplitSteps {
+							t.Fatalf("%d split steps of %d experts on the card and %d on the host: the warm tokens did not split", st.SplitSteps, st.SplitHits, st.SplitMisses)
 						}
 					})
 				}

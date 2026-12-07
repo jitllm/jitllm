@@ -1842,6 +1842,10 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	// own page included: with every expert page pinned the victim rule falls
 	// back to the most recently used block page, which is this layer's own. And
 	// one selected expert's fault must not take another's page.
+	// Sized once for the widest one-row selection: a selection split with
+	// another device hands this fewer experts some tokens than others.
+	k := max(len(sel), cfg.NExpertUsed)
+	h.leases = slices.Grow(h.leases, k+1)
 	if li < c.TextSpace() {
 		// Only when it is in: a block whose base runs on a device gave its
 		// page back, and claiming a frame for it here would hold a block's
@@ -1853,7 +1857,7 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	// One read per expert page, all in flight at once. Every page is resolved
 	// before any read starts, so a bad id cannot leave reads in flight holding
 	// pins nobody releases.
-	h.pages = h.pages[:0]
+	h.pages = slices.Grow(h.pages[:0], k)
 	for _, x := range sel {
 		p := c.ExpertPage(bank, int(x))
 		if p < 0 {
@@ -1865,8 +1869,8 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	// read of its own: on a model whose experts stay resident that is none of
 	// them, and a goroutine per selected expert per layer was most of a
 	// mixture token's allocations.
-	h.held = slices.Grow(h.held[:0], len(sel))[:len(sel)]
-	h.errs = slices.Grow(h.errs[:0], len(sel))[:len(sel)]
+	h.held = slices.Grow(h.held[:0], k)[:len(sel)]
+	h.errs = slices.Grow(h.errs[:0], k)[:len(sel)]
 	for i, p := range h.pages {
 		h.errs[i] = nil
 		if lp, ok := cf.HoldFilled(p); ok {

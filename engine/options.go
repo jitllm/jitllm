@@ -57,6 +57,9 @@ type modelOpts struct {
 	// noStreamTrial keeps an auto-streamed placement without measuring it
 	// against the host; see WithStreamTrial.
 	noStreamTrial bool
+	// noSplit sends every expert a streamed block's step selects to the
+	// card, the misses uploaded (WithSplitSelection).
+	noSplit bool
 	// hostMoves sends every move between devices through the session's cache
 	// and stages nothing ahead (WithDirectMoves).
 	hostMoves bool
@@ -288,6 +291,13 @@ func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMove
 // card could hold resident is measured against running them on the host
 // (Instance.initStreamTrial) and the faster kept. On by default.
 func WithStreamTrial(on bool) Option { return func(l *loadOpts) { l.opt.noStreamTrial = !on } }
+
+// WithSplitSelection sets whether a decode step of a mixture block that
+// streams its experts through a card's page space runs where the pages are:
+// the selected experts the card holds there, the rest on the CPU device
+// from the host's pages, summed into the residual (nn.SplitOut). Off, every
+// miss is sent to the card. On by default.
+func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSplit = !on } }
 
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
 // device's KV pools ahead, by one prompt chunk, into the room placement left

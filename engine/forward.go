@@ -427,6 +427,13 @@ type Instance struct {
 	// cutPlans[li-lo], where set, is what cut block li's second half reads
 	// of its page (cut.go), read through the block lease.
 	cutPlans [][]jlm.Range
+	// splits[li] is block li's routed experts as the CPU device holds them
+	// composed apart (split.go), the zero value for a block it does not;
+	// split is what a card's split step fills and splitRest the CPU
+	// device's side of it.
+	splits    []splitBlock
+	split     nn.SplitOut
+	splitRest splitRest
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer
@@ -1160,6 +1167,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	// After the blocks and the head have taken their room: the code of the
 	// blocks a card does not hold takes what they leave.
 	s.composeOnCards(s.lo, hi)
+	s.composeSplits(s.lo, hi)
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.
@@ -2307,6 +2315,10 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// forms (front.go), nil where the front end states none. Its history's
 	// type is the pool's (Spec's KVRow, KVBlock and KVBF16), not the graph's.
 	plan.Graph = s.m.Composing().BlockGraph(li)
+	// A mixture block takes on a card the host's share of a step it splits.
+	if g := s.splitGraph(li); g != nil {
+		plan.Graph = g
+	}
 	// A marker head's blocks run in a set of their own at their geometry;
 	// the trunk's are of mixed geometry only where its blocks state their
 	// own.
