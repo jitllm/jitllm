@@ -314,8 +314,8 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		switch {
 		case same && worst != 0:
 			t.Fatalf("token %d: two devices running the same kernels differ by %g after the move", i, worst)
-		case worst > 2.5:
-			t.Fatalf("token %d: the moved logits are %g from the control's, outside the band", i, worst)
+		case worst > moveBand(moved):
+			t.Fatalf("token %d: the moved logits are %g from the control's, outside the %g band of %d blocks", i, worst, moveBand(moved), moved)
 		}
 		if id, want := Greedy(got.lg[k]), Greedy(ctl.lg[k]); id != want {
 			if margin := topTwoMargin(ctl.lg[k]); float64(margin) > 2*worst {

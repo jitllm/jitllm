@@ -25,8 +25,9 @@ import (
 //     same at every depth, amplification tracks the blocks below it. The last
 //     block, with nothing below it, must sit inside mixtureLastBand, and the first
 //     must read several times the last.
-//   - every block on the card must sit inside moveBand(n): the band a move of
-//     n blocks is held to.
+//   - each depth, and every block on the card, must sit inside moveBand of the
+//     blocks from the first one on the card to the last: the band a move of
+//     that many blocks is held to.
 //
 // The violation scales the last block's FFN norm by 1.05 on the CPU arm
 // alone, a defect in that block's device wiring at the depth where nothing
@@ -126,9 +127,13 @@ func TestMixtureDeviceErrorIsAmplification(t *testing.T) {
 						return decode(g, 1, WithPlacement(pl))
 					}
 					var at []float64
-					depths := []int{0, nl / 4, nl / 2, 3 * nl / 4, nl - 1}
+					depths := []int{0, nl / 4, nl / 2, 3 * nl / 4, nl - 3, nl - 2, nl - 1}
 					for _, d := range depths {
-						at = append(at, report(fmt.Sprintf("%s block %d of %d alone vs CPU", spec, d, nl), one(d), host))
+						v := report(fmt.Sprintf("%s block %d of %d alone vs CPU", spec, d, nl), one(d), host)
+						if b := moveBand(nl - d); v > b {
+							t.Errorf("block %d alone reads %.3f from the CPU, past the %.2f band of %d blocks", d, v, b, nl-d)
+						}
+						at = append(at, v)
 					}
 					every := Placement{Strict: true, Rest: &Place{On: spec}, Head: onHost}
 					whole := report(fmt.Sprintf("%s every block vs CPU", spec), decode(g, 1, WithPlacement(every)), host)
@@ -159,6 +164,11 @@ func TestMixtureDeviceErrorIsAmplification(t *testing.T) {
 // mixture's logits by with nothing below it to amplify.
 const mixtureLastBand = 0.25
 
-// moveBand is the logit band a card and the CPU are held to with n blocks
-// below the seam.
-func moveBand(n int) float64 { return 2.5 }
+// moveBand is the logit band a card and the CPU are held to when they differ
+// from one block to the last, n blocks. A block with nothing below it moves
+// a mixture's logits by its reduction order alone; each block below
+// amplifies that about threefold until it saturates, within four blocks
+// (TestMixtureDeviceErrorIsAmplification).
+func moveBand(n int) float64 {
+	return min(2.5, mixtureLastBand*math.Pow(3, float64(n-1)))
+}
