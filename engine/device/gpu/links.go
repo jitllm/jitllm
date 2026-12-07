@@ -117,7 +117,14 @@ func (g *devTier) knowLinks() {
 			if !lt.known(FromHost, to.ord) {
 				lt.measure(FromHost, to.ord, func() float64 { return hostRate(to.dev) })
 			}
-			if pc, ok := to.dev.(backend.PeerCopier); ok && !lt.known(from.ord, to.ord) {
+			pc, ok := to.dev.(backend.PeerCopier)
+			if !ok {
+				continue
+			}
+			// Asked even where the rate is stated: a step reads the answer
+			// (fastestHolder) and must find it settled.
+			pc.PeerAccess(from.dev)
+			if !lt.known(from.ord, to.ord) {
 				lt.measure(from.ord, to.ord, func() float64 { return peerRate(pc, to.dev, from.dev) })
 			}
 		}
@@ -157,10 +164,15 @@ func hostRate(d backend.Device) float64 {
 	return linkProbe / best.Seconds()
 }
 
-// peerRate times a copy of linkProbe bytes from device from to device to,
-// peer access asked for first, as a page's copy finds it.
+// peerRate times a copy of linkProbe bytes from device from to device to.
+// A pair the backend copies between only through the host (no peer access:
+// not joined by a link) is no page source at all and is held at zero: the
+// host's own upload is the same bytes over the same bus, without the
+// driver's second hop.
 func peerRate(pc backend.PeerCopier, to, from backend.Device) float64 {
-	pc.PeerAccess(from)
+	if !pc.PeerAccess(from) {
+		return 0
+	}
 	sb, err := from.Alloc(linkProbe)
 	if err != nil {
 		return 0
@@ -204,12 +216,18 @@ func lockSoon(mu *sync.Mutex) bool {
 }
 
 // fastestHolder is the device of the tier whose link to this one is the
-// fastest of those beating the host's and which holds the page (holds,
+// fastest of those beating the host's, joined to it card to card (a pair the
+// backend copies between only through the host is never faster than the
+// host's own upload), and which holds the page (holds,
 // asked under that device's lock). It comes back with that lock held, for
 // the copy; nil is the host. A holder's page is read, never pinned or
 // charged: its budget and its eviction order are its own. Callers hold g.mu.
 func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 	if g.links == nil || g.cards == nil {
+		return nil
+	}
+	pc, ok := g.dev.(backend.PeerCopier)
+	if !ok {
 		return nil
 	}
 	var best *devShared
@@ -219,7 +237,7 @@ func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 			continue
 		}
 		r := g.links.of(p.ord, g.ord)
-		if r <= rate {
+		if r <= rate || !pc.PeerAccess(p.dev) {
 			continue
 		}
 		if !lockSoon(&p.mu) {

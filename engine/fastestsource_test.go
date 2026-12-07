@@ -14,7 +14,10 @@ import (
 // TestPagesComeFromTheFastestSource: a page a card takes in comes from the
 // fastest of its holders -- the host's frame, or another card of the tier
 // holding it resident, copied card to card -- priced by each link's rate,
-// measured once a pair or stated (gpu.WithLinkRates).
+// measured once a pair or stated (gpu.WithLinkRates). Only a pair joined
+// card to card (peer access, which a CUDA pair is granted only over a link)
+// is a source: a pair whose copies the driver stages through the host is
+// held at zero and never chosen, whatever is stated.
 //
 // move: every block of an instance moved from card a to card b. Over a link
 // faster than the host's, b takes every weight tensor a uploaded from the
@@ -194,13 +197,16 @@ func sameSource(t *testing.T, arm string, got, want sourceRun) {
 func blockPagesFromTheFastest(t *testing.T, path, a, b string) {
 	measured := moveRun(t, path, a, b, nil, nil)
 	logPages(t, "measured", measured)
-	if measured.hostIn == 0 || measured.peerIn == 0 {
-		t.Fatalf("the links into %s were not measured: host %v, %s %v", b, measured.hostIn, a, measured.peerIn)
+	if measured.hostIn == 0 {
+		t.Fatalf("the host's link into %s was not measured", b)
 	}
+	// A pair with no link is held at zero: its copies go through the host.
+	linked := measured.peerIn > 0
+	t.Logf("%s and %s joined by a link: %v", a, b, linked)
 	samePages(t, "measured", measured, measured.peerIn > measured.hostIn)
 	peers := moveRun(t, path, a, b, statedPeers, measured.ids)
 	logPages(t, "peers stated faster", peers)
-	samePages(t, "peers stated faster", peers, true)
+	samePages(t, "peers stated faster", peers, linked)
 	sameSource(t, "peers stated faster", peers, measured)
 	host := moveRun(t, path, a, b, statedHost, measured.ids)
 	logPages(t, "host stated faster", host)
@@ -337,7 +343,7 @@ func expertPagesFromTheFastest(t *testing.T, path, a, b string) {
 	measured := expertRun(t, path, a, b, nil)
 	check("measured", measured, measured.peerIn > measured.hostIn)
 	peers := expertRun(t, path, a, b, statedPeers)
-	check("peers stated faster", peers, true)
+	check("peers stated faster", peers, measured.peerIn > 0)
 	sameSource(t, "peers stated faster", peers, measured)
 	host := expertRun(t, path, a, b, statedHost)
 	check("host stated faster", host, false)
