@@ -279,6 +279,13 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	if len(st.items) == 0 {
 		return nil
 	}
+	st.peerPages(g, l)
+	if len(st.items) == 0 {
+		return nil
+	}
+	if st.cached() {
+		g.HostExpertPages += len(st.items)
+	}
 	st.want = st.want[:0]
 	for _, it := range st.items {
 		st.want = append(st.want, it.e)
@@ -1418,6 +1425,7 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // card with room still gets the block and only when no device has room does
 // anybody swap.
 func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
 		pin.Release()

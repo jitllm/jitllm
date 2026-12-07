@@ -52,6 +52,9 @@ type resident struct {
 	// and the last frees it and refunds its bytes (sharedCompact).
 	shared bool
 	users  int
+	// lens is the bytes of each plane's buffer, a page's layout another card
+	// copies (pageSource); zero where the tensor was not uploaded as a page.
+	lens [3]int
 	// imported says these three buffers alias the packed arena's host memory
 	// instead of holding a copy (a unified device; see backend.HostImport). It
 	// is what makes bytes() zero. pk is that arena entry, which the arena
@@ -374,6 +377,11 @@ type Config struct {
 	// unbounded, because StageLimit is settable after Open; Prewarm compares
 	// Used() against whatever it says now.
 	stage *Pool
+	// links is the rate of every link a page can come over (links.go),
+	// shared with the sibling tiers over the same devices; cards is this
+	// tier's devices, the holders a page can be copied from.
+	links *linkTable
+	cards *cardList
 }
 
 // Stats is one device's reporting, or the sum over a tier's devices. It is
@@ -895,6 +903,20 @@ type Stats struct {
 	// something were still rebuilding the layout.
 	Prepacked      int
 	PrepackedBytes uint64
+	// HostPages and PeerPages are a block's weight tensors this device took
+	// from the host's frame and from another card of the tier holding them
+	// (pageSource), with the bytes each moved: a block moved card to card
+	// over a link faster than the host's is all PeerPageBytes.
+	HostPages, PeerPages         int
+	HostPageBytes, PeerPageBytes uint64
+	// HostExpertPages and PeerExpertPages are the expert pages a miss in
+	// this device's page space took from the host and from another card
+	// holding the page, PeerExpertBytes the bytes of those.
+	HostExpertPages, PeerExpertPages int
+	PeerExpertBytes                  uint64
+	// PeerBusy is a faster holder passed over, its lock held past the wait
+	// (lockSoon): the page came from the next source.
+	PeerBusy int
 	// RopeTableUploads is the rotary table rows taken from the caller rather
 	// than computed on the device: a picture's rows, whose table is the
 	// caller's of its grid.
@@ -1010,6 +1032,14 @@ func (s *Stats) add(o Stats) {
 	s.RopeTableUploads += o.RopeTableUploads
 	s.Prepacked += o.Prepacked
 	s.PrepackedBytes += o.PrepackedBytes
+	s.HostPages += o.HostPages
+	s.PeerPages += o.PeerPages
+	s.HostPageBytes += o.HostPageBytes
+	s.PeerPageBytes += o.PeerPageBytes
+	s.HostExpertPages += o.HostExpertPages
+	s.PeerExpertPages += o.PeerExpertPages
+	s.PeerExpertBytes += o.PeerExpertBytes
+	s.PeerBusy += o.PeerBusy
 	s.KVBytes += o.KVBytes
 	s.KVPoolBytes += o.KVPoolBytes
 	s.KVFreeBytes += o.KVFreeBytes
@@ -2203,6 +2233,8 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		// the budget decides whether anything is retained. At zero (the
 		// default) Pack declines immediately.
 		arena: NewArena(o.kb.arena),
+		links: newLinkTable(o.links),
+		cards: &cardList{},
 	}
 	cfg.Profile = func(d backend.Device) (cost.Profile, bool) { return cost.Known(hw.GPUName(d), d.API()) }
 	for _, f := range o.cfg {
@@ -2284,6 +2316,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		g.hostPool = pool
 	}
 	d := g.devs[len(g.devs)-1]
+	cfg.cards.devs = append(cfg.cards.devs, d.devShared)
 	for _, o := range g.devs[:len(g.devs)-1] {
 		if o.pool == pool {
 			o.peers = append(o.peers, d.devShared)
@@ -2837,13 +2870,30 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 			return r
 		}
 		defer g.unclaim(before)
+		per, err := sheetPlanes(q, nrows, k, pre)
+		if err != nil {
+			g.fail(err.Error())
+			return r
+		}
+		var lens [3]int
+		for i, n := range per {
+			lens[i] = max((n*pre.Sheets+3)/4*4, 4)
+		}
+		if block >= 0 && g.peerResident(r, key, lens) {
+			g.Prepacked++
+			g.PrepackedBytes += need
+			g.charge(need)
+			return r
+		}
 		tu := time.Now()
-		ok := g.residentSheets(r, q, nrows, k, pre)
+		ok := g.residentSheets(r, per, lens, pre)
 		g.TUpload += time.Since(tu)
 		if !ok {
 			g.NoRoom++
 			return r
 		}
+		r.lens = lens
+		g.tookFromHost(block, lens)
 		g.Prepacked++
 		g.PrepackedBytes += need
 		g.charge(need)
@@ -2897,6 +2947,13 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 				q, nrows, k, len(pre.QS), len(pre.D), len(pre.SC), 4*pq, 4*pd, 4*psc))
 			return r
 		}
+		lens := planeLens([3][]byte{pre.QS, pre.D, pre.SC})
+		if block >= 0 && g.peerResident(r, key, lens) {
+			g.Prepacked++
+			g.PrepackedBytes += need
+			g.charge(need)
+			return r
+		}
 		tu := time.Now()
 		bq, eq := g.allocBytes(pre.QS)
 		bd, ed := g.allocBytes(pre.D)
@@ -2915,13 +2972,21 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 				q, nrows, k, len(pre.QS), len(pre.D), len(pre.SC), errors.Join(eq, ed, es)))
 			return r
 		}
-		r.qs, r.d, r.sc, r.ok = bq, bd, bs, true
+		r.qs, r.d, r.sc, r.ok, r.lens = bq, bd, bs, true, lens
+		g.tookFromHost(block, lens)
 		g.Prepacked++
 		g.PrepackedBytes += need
 		g.charge(need)
 		return r
 	}
 
+	// Another card holding the packed planes copies them, and nothing here
+	// packs: a pack's planes are a pure function of the bytes and the shape.
+	packed := [3]int{max(pq*4, 4), max(pd*4, 4), max(psc*4, 4)}
+	if block >= 0 && pk == nil && g.peerResident(r, key, packed) {
+		g.charge(need)
+		return r
+	}
 	// The arena: a tensor it holds is a map lookup and a DMA of bytes
 	// already in the device layout, and one it does not hold is packed into it
 	// when it has budget, so the next page-in is that lookup. nil is not an
@@ -2991,6 +3056,10 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 		return r
 	}
 	r.qs, r.d, r.sc, r.ok = bq, bd, bs, true
+	if len(qs) == pq && len(dw) == pd && len(scw) == psc {
+		r.lens = packed
+	}
+	g.tookFromHost(block, packed)
 	g.charge(need)
 	return r
 }
@@ -2998,22 +3067,7 @@ func (g *devTier) resident(block, slot int, e *jlm.Entry, q layout.Quant, w []by
 // residentSheets allocates a bank's three planes and fills them from its
 // expert pages: sheet x of each plane at x times one sheet's bytes, which is
 // exactly the buffer a contiguous bank would have uploaded.
-func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre *nn.Packed) bool {
-	if pre.Sheets <= 0 || nrows%pre.Sheets != 0 {
-		g.fail(fmt.Sprintf("tier: %d rows do not split into %d sheets", nrows, pre.Sheets))
-		return false
-	}
-	// A raw bank's sheets are its rows, expert-major and end to end at their
-	// own bytes: the one span the kernels index, as it stood in the file.
-	per := [3]int{layout.RawRowBytes(q, k) * (nrows / pre.Sheets)}
-	if !layout.IsRaw(q) {
-		sq, sd, ssc, err := layout.PackedWords(q, nrows/pre.Sheets, k)
-		if err != nil {
-			g.fail(err.Error())
-			return false
-		}
-		per = [3]int{sq * 4, sd * 4, ssc * 4}
-	}
+func (g *devTier) residentSheets(r *resident, per, lens [3]int, pre *nn.Packed) bool {
 	var bufs [3]backend.Buf
 	free := func() {
 		for _, b := range bufs {
@@ -3022,8 +3076,8 @@ func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre 
 			}
 		}
 	}
-	for i, n := range per {
-		b, err := g.alloc(max((n*pre.Sheets+3)/4*4, 4))
+	for i := range per {
+		b, err := g.alloc(lens[i])
 		if err != nil {
 			free()
 			return false
@@ -3066,6 +3120,24 @@ func (g *devTier) residentSheets(r *resident, q layout.Quant, nrows, k int, pre 
 	}
 	r.qs, r.d, r.sc, r.ok = bufs[0], bufs[1], bufs[2], true
 	return true
+}
+
+// sheetPlanes is the bytes of one sheet of each plane of a bank of nrows
+// rows k wide in pre.Sheets sheets: a raw bank's sheets are its rows,
+// expert-major and end to end at their own bytes -- the one span the kernels
+// index, as it stood in the file.
+func sheetPlanes(q layout.Quant, nrows, k int, pre *nn.Packed) ([3]int, error) {
+	if pre.Sheets <= 0 || nrows%pre.Sheets != 0 {
+		return [3]int{}, fmt.Errorf("tier: %d rows do not split into %d sheets", nrows, pre.Sheets)
+	}
+	if layout.IsRaw(q) {
+		return [3]int{layout.RawRowBytes(q, k) * (nrows / pre.Sheets)}, nil
+	}
+	sq, sd, ssc, err := layout.PackedWords(q, nrows/pre.Sheets, k)
+	if err != nil {
+		return [3]int{}, err
+	}
+	return [3]int{sq * 4, sd * 4, ssc * 4}, nil
 }
 
 // sheetsAhead is how many of a bank's sheets are read ahead of its upload:
