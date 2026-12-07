@@ -296,7 +296,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					// nothing either.
 					t.Run(spec+"/split-selection", func(t *testing.T) {
 						k := m.Cfg.NExpertUsed
-						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), hostMisses}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
 						if err != nil || gs == nil {
 							noDevice(t, spec, err)
 						}
@@ -306,6 +306,22 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						t.Logf("%d split steps, %d experts on the card, %d on the host, %d fills", st.SplitSteps, st.SplitHits, st.SplitMisses, st.SplitFills)
 						if st.SplitSteps == 0 || st.SplitHits == 0 || st.SplitMisses == 0 || st.SplitHits+st.SplitMisses != k*st.SplitSteps {
 							t.Fatalf("%d split steps of %d experts on the card and %d on the host: the warm tokens did not split", st.SplitSteps, st.SplitHits, st.SplitMisses)
+						}
+					})
+					// The same space, the split on and the cost sending every
+					// miss to the card (TestMissesFollowTheMeasuredCost): the
+					// choice allocates nothing either.
+					t.Run(spec+"/misses-uploaded-by-cost", func(t *testing.T) {
+						gs, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec), uploadMisses}, testTierOpts(t)...), streamedSpace(splitSlots(m))...)...)
+						if err != nil || gs == nil {
+							noDevice(t, spec, err)
+						}
+						defer gs.Close()
+						decodeAllocs(t, m, gs, instOpts2...)
+						st := gs.Stats()
+						t.Logf("%d steps uploaded by cost, %d run on the host", st.MissUploads[0], st.MissHosted[0])
+						if st.MissUploads[0] == 0 || st.MissHosted[0] != 0 || st.SplitSteps != 0 {
+							t.Fatalf("%d decode steps uploaded and %d split: the cost did not send the misses to the card", st.MissUploads[0], st.SplitSteps)
 						}
 					})
 				}

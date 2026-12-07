@@ -684,6 +684,17 @@ type Stats struct {
 	// the host; SplitFills counts the steps that would have split and filled
 	// instead, the space holding no page to stand in for a miss.
 	SplitSteps, SplitHits, SplitMisses, SplitFills int
+	// MissUploads and MissHosted count the steps whose selection missed the
+	// page space and whose misses were uploaded or run on the host, by phase
+	// (0 a one-row step, 1 a step of several rows), as the measured cost
+	// chose (missUploads); MissUnoffered counts those of the uploads the cost
+	// would have run on the host where the step cannot split.
+	MissUploads, MissHosted, MissUnoffered [2]int
+	// MissUpBytes and MissUpSecs are the missed expert pages the fills
+	// brought to the card and the time they took, MissHostBytes and
+	// MissHostSecs those the host ran of split steps: the rates the cost
+	// is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
 	// formats among those; SpacesMade counts the spaces made (newSpace).
@@ -1076,6 +1087,15 @@ func (s *Stats) add(o Stats) {
 	s.SplitHits += o.SplitHits
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
+	s.MissUpBytes += o.MissUpBytes
+	s.MissUpSecs += o.MissUpSecs
+	s.MissHostBytes += o.MissHostBytes
+	s.MissHostSecs += o.MissHostSecs
+	for p := range s.MissUploads {
+		s.MissUploads[p] += o.MissUploads[p]
+		s.MissHosted[p] += o.MissHosted[p]
+		s.MissUnoffered[p] += o.MissUnoffered[p]
+	}
 	s.Streaming += o.Streaming
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
@@ -1611,6 +1631,11 @@ type devShared struct {
 	// hostFns is each session's host side for its hybrid blocks, by block
 	// (hostFor); a session's go when it detaches. Under mu.
 	hostFns map[uint64]map[int]hostSide
+	// splitOut is what a split step hands the host, splitRows one value's
+	// rows read back for it and splitMask the card's mask; zeros and ones
+	// what an addend and a mask read at a step the host runs nothing of.
+	splitOut                          nn.SplitOut
+	splitRows, splitMask, zeros, ones []float32
 	// ftune measures the streamed fill's knobs (streamtune.go).
 	ftune *fillTune
 	// sheetStage is the streamed fill's gather buffer per (matrix, plane);
@@ -2581,10 +2606,10 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
-func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut) {
+func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32) {
 	g.mu.Lock()
 	ds := g.sessOf(sid)
-	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split = ple, prompt, req, cut, split
+	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost = ple, prompt, req, cut
 	ds.stepToks = append(ds.stepToks[:0], toks...)
 	g.mu.Unlock()
 }

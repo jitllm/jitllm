@@ -240,28 +240,6 @@ func (s *gpuSession) SetLayerInputs(in []float32) { s.ple = in }
 // (nn.CutDevice), handed to every device it holds as its inputs are.
 func (s *gpuSession) SetCut(cut []float32) { s.cut = cut }
 
-// SetSplit keeps the block this session's next call splits by where its
-// pages are, and what the split fills (nn.SplitDevice), handed to every
-// device it holds as its inputs are.
-func (s *gpuSession) SetSplit(out *nn.SplitOut) { s.split = out }
-
-// SplitsAt says block li, on the device this session runs it on, streams
-// its experts through the card's page space, which a step of it splits by
-// (nn.SplitDevice).
-func (s *gpuSession) SplitsAt(li int) bool {
-	g := s.g
-	g.mu.Lock()
-	d := g.at(s.sid, li)
-	g.mu.Unlock()
-	if d == nil {
-		return false
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	l := d.layers[li]
-	return l != nil && l.ok && l.stream != nil && l.stream.cached()
-}
-
 // SetCut is the cut rows the next call's first half writes (nn.CutDevice).
 func (g *devTier) SetCut(cut []float32) {
 	g.mu.Lock()
@@ -284,7 +262,7 @@ func (s *gpuSession) inputsTo(ds []*devTier) []*devTier {
 
 // inputsOn hands the session's inputs to d alone.
 func (s *gpuSession) inputsOn(d *devTier) {
-	d.setInputs(s.sid, s.ple, s.prompt, s.toks, s.req, s.cut, s.split)
+	d.setInputs(s.sid, s.ple, s.prompt, s.toks, s.req, s.cut)
 }
 
 // pleRows is the staged per-layer inputs, n floats: the caller's rows, then

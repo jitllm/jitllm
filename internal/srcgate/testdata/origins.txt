@@ -908,6 +908,8 @@ bug	engine/device/cpudev/bind.go	"block %d: its form binds the vector %v, which 
 bug	engine/device/cpudev/compose.go	"the CPU device composes only inside a placement: a step composes nothing"
 context	engine/device/cpudev/cpu.go	"cpudev: %w"
 bug	engine/device/cpudev/cpu.go	"cpudev: the composer lowers no code for %s/%s"
+bug	engine/device/cpudev/exec.go	"cpudev: block %d's routed experts are not bound: %v"
+bug	engine/device/cpudev/exec.go	"cpudev: block %d's routed experts are not composed apart"
 bug	engine/device/cpudev/form.go	"%s at %d rows: its calls %v hold no rows of a call (live %d of %d units; passes %v; binds %v)"
 bug	engine/device/cpudev/form.go	"%s binds %+v, which the CPU's call site does not provide"
 bug	engine/device/cpudev/form.go	"%s has no CPU code"
@@ -1561,6 +1563,8 @@ bug	engine/specrows.go	"model: a speculation step's destinations hold fewer than
 bug	engine/specrows.go	"model: rewind forward from %d to %d"
 bug	engine/specrows.go	"model: rewind from %d to %d reaches block %d's page %d, released behind its window"
 context	engine/specrows.go	"model: the device refused a %d-row speculation step: %s"	the device's reason, recorded where it declines
+fault	engine/split.go	"engine: block %d's missed experts failed on the CPU device"
+bug	engine/split.go	"engine: block %d's split of %d rows reads %d floats and sums %d a row, handed %d, %d and %d rows' misses"
 context	engine/step.go	"%w: run %d's %d positions"
 skip	engine/step.go	"model: %d states and %d tokens"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: a block runs cut, its routed experts on the CPU device: its rows take the routed step"	the instance runs alone: the same answer, a pass over the weights per session
@@ -2020,6 +2024,14 @@ input	graph/lower.go	"breaks rows of a grid over %d"
 input	graph/lower.go	"drops %d rows"
 input	graph/lower.go	"upsamples %d rows %d wide by %d"
 input	graph/lower.go	"wraps rows of a grid over %d"
+skip	graph/split.go	"a graph stating no routed experts"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"no later op reads the routed experts' sum"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts make the block's output"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts make two values later ops read"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts read %s, a %v row of %d rows"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts read the block's input %s"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts' op %d (%v) touches a state"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
+skip	graph/split.go	"the routed experts' sum is %d wide beside a residual of %d"	a block whose routed experts do not split runs whole where it is placed, its misses uploaded
 input	graph/stated.go	"an expression of %d operands over %d"
 input	graph/stated.go	"no expression stated for %s"
 input	graph/stated.go	"the expression holds an exact constant, which only the host evaluates"

@@ -210,15 +210,10 @@ type Form struct {
 	// codes before Split, up to the selection, then the rest, which read
 	// the banks once the selected experts' pages are resident and held.
 	// Sel is the own buffer holding the selection, of SelN words, and WSel
-	// the picks' weights' (graph.ExpertWeights), -1 where none holds them, read by
+	// the picks' weights' (weightsOf), -1 where none holds them, read by
 	// the codes WReads.
 	Split, Sel, SelN, WSel int
 	WReads                 []int
-	// Picks says a call's selection and weights may be given in place of
-	// the form's own once its codes before Split ran (Runner.Picks): WSel
-	// is the weights the banks' outputs are multiplied by, and no code from
-	// Split on writes it or the selection.
-	Picks bool
 	// Toks says a code reads the rows' tokens (SrcTokens).
 	Toks bool
 	// A form gathering row tables' rows likewise runs to RowSplit, its
@@ -287,7 +282,7 @@ func reachesRows(c composer.Code, rows int) bool {
 func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []composer.Code, rows int, apart, whole bool) (*Form, error) {
 	f := &Form{Consts: map[int][]uint32{}, Rows: rows, Sel: -1, WSel: -1, Rec: stepsState(gr),
 		Places: len(gr.In) + len(gr.Out)}
-	selV, wsV, rowVs := graph.ExpertSelection(gr), graph.ExpertWeights(gr), gr.TableRows(tables)
+	selV, wsV, rowVs := selOf(gr), weightsOf(gr), gr.TableRows(tables)
 	for _, t := range rowVs {
 		f.RowSels = append(f.RowSels, RowSel{Role: t.Role, Own: -1, N: gr.Values[t.Rows].Width})
 	}
@@ -580,12 +575,11 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 		f.Codes = append(f.Codes, cc)
 	}
 	// The weights as the first of their values a kernel reads.
-	wFirst := graph.ValueID(-1)
 	for _, v := range wsV {
 		own, ok := wOwn[v]
 		for _, r := range read {
 			if ok && r.buf == own && !slices.Contains(f.WReads, r.code) {
-				f.WSel, f.WReads, wFirst = own, append(f.WReads, r.code), v
+				f.WSel, f.WReads = own, append(f.WReads, r.code)
 			}
 		}
 		if f.WSel >= 0 {
@@ -610,7 +604,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 		f.Close()
 		return nil, fmt.Errorf("the block reads its residual after writing its output over it")
 	}
-	if err := f.bankHalves(gr, rows, wFirst); err != nil {
+	if err := f.bankHalves(gr, rows); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -972,11 +966,58 @@ func apart(gs []Code, c *Code) bool {
 	return true
 }
 
+// selOf is the selection gr's banks are read at, -1 for a graph that reads
+// none.
+func selOf(gr *graph.Graph) graph.ValueID {
+	for _, o := range gr.Ops {
+		if o.Kind == graph.OpExpertMatVec && len(o.In) == 2 && len(o.Weight) > 0 && jlm.ExpertBank(o.Weight[0].Role) {
+			return o.In[1]
+		}
+	}
+	return -1
+}
+
+// weightsOf is the picks' weights gr's banks' outputs are multiplied by,
+// then the values of their width each is an elementwise map of, back to the
+// first that is not: nil for a graph that weights none.
+func weightsOf(gr *graph.Graph) []graph.ValueID {
+	bank := map[graph.ValueID]bool{}
+	made := map[graph.ValueID]int{}
+	w := graph.ValueID(-1)
+	for i, o := range gr.Ops {
+		for _, v := range o.Out {
+			made[v] = i
+		}
+		if o.Kind == graph.OpExpertMatVec && len(o.In) == 2 && len(o.Weight) > 0 && jlm.ExpertBank(o.Weight[0].Role) {
+			bank[o.Out[0]] = true
+		}
+		if w >= 0 || o.Kind != graph.OpMap || o.Attr.Fn != graph.MapMul || len(o.In) != 2 {
+			continue
+		}
+		switch {
+		case bank[o.In[0]]:
+			w = o.In[1]
+		case bank[o.In[1]]:
+			w = o.In[0]
+		}
+	}
+	var ws []graph.ValueID
+	for w >= 0 && len(ws) < len(gr.Ops) {
+		ws = append(ws, w)
+		i, ok := made[w]
+		if o := gr.Ops[i]; !ok || o.Kind != graph.OpMap || len(o.In) == 0 || gr.Values[o.In[0]].Width != gr.Values[w].Width {
+			break
+		}
+		w = gr.Ops[i].In[0]
+	}
+	return ws
+}
+
 // bankHalves finds where a form over banks is cut (Form.Split): at
 // its first code that binds a bank, with the selection written by a code
 // before it.
-func (f *Form) bankHalves(gr *graph.Graph, rows int, wFirst graph.ValueID) error {
-	sel := graph.ExpertSelection(gr)
+func (f *Form) bankHalves(gr *graph.Graph, rows int) error {
+	sel := selOf(gr)
 	if sel < 0 {
 		return nil
 	}
@@ -992,13 +1033,6 @@ func (f *Form) bankHalves(gr *graph.Graph, rows int, wFirst graph.ValueID) error
 		return fmt.Errorf("a form over banks with no selection of its own (%d) or no code before its banks (%d)", f.Sel, f.Split)
 	}
 	f.SelN = rows * gr.Values[sel].Width
-	ws := graph.ExpertWeights(gr)
-	f.Picks = f.WSel >= 0 && len(ws) > 0 && wFirst == ws[0]
-	for _, c := range f.Codes[f.Split:] {
-		for _, b := range c.wr {
-			f.Picks = f.Picks && !(b.src == SrcOwn && (b.i == f.WSel || b.i == f.Sel))
-		}
-	}
 	return nil
 }
 

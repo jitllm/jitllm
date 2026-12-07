@@ -1,7 +1,6 @@
 package cpudev
 
 import (
-	"fmt"
 	"slices"
 	"unsafe"
 
@@ -98,11 +97,6 @@ type Runner struct {
 	// makes another expert resident than the first the kernels read, and
 	// FaultWeight weighs each row's first pick by zero: a gate's violations.
 	FaultPicks, FaultExpert, FaultWeight bool
-	// Picks and PickW are the next decode call's selection and weights, given
-	// in place of what its codes before the banks compute (Form.Picks): a
-	// device that ran some of the selection elsewhere hands the rest here.
-	Picks []uint32
-	PickW []float32
 }
 
 // NewRunner is a runner of forms on dev, paging through res, its rotary
@@ -193,14 +187,6 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 		return nil
 	}
 	r.dev.Calls(c, f.Codes[lo:f.Split])
-	if r.Picks != nil {
-		k := f.SelN / max(f.Rows, 1)
-		if !f.Picks || len(r.Picks) != k || len(r.PickW) != k {
-			return fmt.Errorf("cpudev: block %d's form takes no selection of %d given in place of its own", li, len(r.Picks))
-		}
-		copy(b.Own[f.Sel][:k], r.Picks)
-		copy(b.Own[f.WSel][:k], unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(r.PickW))), k))
-	}
 	err := r.experts(b, f, li, 1, true)
 	defer r.res.ReleaseExperts()
 	if err != nil {

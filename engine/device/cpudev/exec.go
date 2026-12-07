@@ -378,7 +378,7 @@ func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
 			e.comp.Note(err)
 		}
 	}
-	if cb.F == nil || cb.Why != nn.DeclineServes || !cb.F.Picks {
+	if cb.F == nil || cb.Why != nn.DeclineServes {
 		return false
 	}
 	if len(e.splits) < len(e.blocks) {
@@ -390,8 +390,8 @@ func (e *Exec) PrepSplit(li int, p *nn.LayerPlan) bool {
 
 // RunSplit runs block li's routed experts apart (PrepSplit) over one row:
 // st.Cut the row graph.SplitRouted reads, st.X the residual it adds them
-// to, picks and w the selection and its weights in place of the form's.
-func (e *Exec) RunSplit(li int, st *Step, b *Bindings, picks []uint32, w []float32) error {
+// to.
+func (e *Exec) RunSplit(li int, st *Step, b *Bindings) error {
 	if li < 0 || li >= len(e.splits) || e.splits[li] == nil {
 		return fmt.Errorf("cpudev: block %d's routed experts are not composed apart", li)
 	}
@@ -401,10 +401,7 @@ func (e *Exec) RunSplit(li int, st *Step, b *Bindings, picks []uint32, w []float
 		return fmt.Errorf("cpudev: block %d's routed experts are not bound: %v", li, why)
 	}
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Pos: st.Pos, Weights: wt, Faults: st.Faults, Req: st.Req, Cut: st.Cut}
-	e.run.Picks, e.run.PickW = picks, w
-	err := e.rows.Row(li, cb, &r)
-	e.run.Picks, e.run.PickW = nil, nil
-	return err
+	return e.rows.Row(li, cb, &r)
 }
 
 // ReleaseLayers lets the compositions of blocks [lo, hi) go. A whole
