@@ -154,10 +154,11 @@ func (g *GPU) stageHead(to string, h *nn.Head) bool {
 
 // holdBetweenSteps admits model's offer what to the tier (admit) for a
 // staging on d, holding d's call lock exclusively where d runs a block: a
-// step there runs before or after the staging, never through it. The call lock is taken before the admission, the order every placement
-// call takes them in, and a device that came to run something between the
-// look and the admission is looked at again under the lock. release lets the
-// call lock go, done the admission.
+// step there runs before or after the staging, never through it. The call
+// lock is taken before the admission, the order every placement call takes
+// them in, and a device that came to run something between the look and the
+// admission is looked at again under the lock. release lets the call lock go,
+// done the admission.
 func (g *GPU) holdBetweenSteps(d *devTier, model uint64, what string) (done, release func(), ok bool) {
 	stepped := func() bool {
 		g.mu.Lock()
