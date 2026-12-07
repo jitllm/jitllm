@@ -132,14 +132,6 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	if !onCPU(from) {
 		place.Head = &Place{On: from}
 	}
-	// The busy arms' lower half stays where it is: unpinned, the engine
-	// would take the other instance's copies of it on the target.
-	if arm.busy {
-		place.Blocks = map[int]Place{}
-		for li := range lo {
-			place.Blocks[li] = Place{On: from, Pin: true}
-		}
-	}
 	opts := []Option{WithPlacement(place)}
 	if arm.budget {
 		var half uint64
@@ -189,11 +181,13 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				}
 			}
 		}
-		if lo > 0 {
+		if arm.half {
 			if _, err := st.MoveBlocks(0, lo, to); err != nil {
 				t.Fatal(err)
 			}
 			on(to, 0, lo)
+		} else {
+			on(from, 0, lo)
 		}
 		on(from, lo, n)
 		var other *busyInstance
