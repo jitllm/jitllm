@@ -11,6 +11,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jitllm/jitllm/convert/meta"
@@ -100,6 +101,9 @@ type mjConfig struct {
 	// Require holds the config to what the class's reference computes and
 	// the container does not vary.
 	Require []mjRequire `json:"require"`
+	// Labels is a token classifier's labels, an object of each label by its
+	// id (id2label): the container's TokenLabels, in id order.
+	Labels string `json:"labels"`
 }
 
 // mjRequire is a statement about the config the file depends on: That is a
@@ -1317,6 +1321,32 @@ func mjWindowSlides(l *mjWindowLayers, eval func(what, src string) (any, error),
 	return slides, nil
 }
 
+// mjLabels is a token classifier's labels in id order, from an object of
+// each label by its id (id2label): every id from 0 to the last, each once.
+func mjLabels(v any) ([]string, error) {
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil, fmt.Errorf("the labels are %s, not an object of each label by its id", exprKind(v))
+	}
+	out := make([]string, len(m))
+	seen := make([]bool, len(m))
+	for k, x := range m {
+		id, err := strconv.Atoi(k)
+		if err != nil || id < 0 || id >= len(m) {
+			return nil, fmt.Errorf("label id %q is not one of 0 to %d: the ids leave a gap", k, len(m)-1)
+		}
+		name, ok := x.(string)
+		if !ok || name == "" {
+			return nil, fmt.Errorf("label %d is %s, not a name", id, exprKind(x))
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("label id %d twice", id)
+		}
+		out[id], seen[id] = name, true
+	}
+	return out, nil
+}
+
 // windowPeriod is the container's statement of which layers slide: the
 // period whose last layer (or, with first, whose first) attends to every
 // position, a period past the last layer where every layer slides, and 0
@@ -1602,6 +1632,7 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 			c.path, window, mj.Config.Arch, ErrNotImplemented)
 	}
 	var af jlm.Flags
+	named := ""
 	if mj.Config.Activation != "" {
 		av, err := eval("activation", mj.Config.Activation)
 		if err != nil {
@@ -1610,10 +1641,27 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 		act, _ := av.(string)
 		var ok bool
 		if af, ok = mjActivations()[act]; !ok {
-			return nil, fmt.Errorf("convert: %s: activation %v is not implemented: %w", c.path, av, ErrNotImplemented)
+			if !slices.Contains(mjNamedActivations(), act) || cfg.Stated == nil {
+				return nil, fmt.Errorf("convert: %s: activation %v is not implemented: %w", c.path, av, ErrNotImplemented)
+			}
+			named = act
 		}
 	}
 	cfg.Flags = cfg.Flags&^mjActivationFlags | af
+	// A class naming an activation no flag carries states it over the
+	// container's (BERT's erf GELU over the tanh form its GGUF states).
+	if named != "" {
+		cfg.Stated.activation = named
+	}
+	if mj.Config.Labels != "" {
+		v, err := eval("labels", mj.Config.Labels)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.TokenLabels, err = mjLabels(v); err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", c.path, err)
+		}
+	}
 	fnames := make([]string, 0, len(mj.Config.Flags))
 	for f := range mj.Config.Flags {
 		fnames = append(fnames, f)

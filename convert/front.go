@@ -146,7 +146,8 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 	}
 	c.Front = jlm.FrontGraphs{}
 	streams := max(int(c.HCMult), int(c.Streams.N), 1)
-	if c.Flags.Pooling() == jlm.PoolNone && !c.Flags2.Has(jlm.Flag2HeadBlocks) && streams == 1 {
+	reads := c.Flags.Pooling() == jlm.PoolNone && !c.Flags2.Has(jlm.Flag2HeadBlocks) && len(c.TokenLabels) == 0
+	if reads && streams == 1 {
 		if err := state("head", jlm.FrontHead, frontPart{}, -1); err != nil {
 			return err
 		}
@@ -154,7 +155,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return err
 		}
 	}
-	if c.Flags.Pooling() == jlm.PoolNone && !c.Flags2.Has(jlm.Flag2HeadBlocks) && streams > 1 {
+	if reads && streams > 1 {
 		if err := state("head", jlm.FrontCollapsed, frontPart{collapsed: true}, -1); err != nil {
 			return err
 		}
@@ -175,6 +176,10 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 		}
 	}
 	switch {
+	case len(c.TokenLabels) != 0:
+		if err := state("tag", jlm.FrontPool, frontPart{}, int(jlm.DenseBlock)); err != nil {
+			return err
+		}
 	case c.JointHead != nil:
 		if err := state("joint", jlm.FrontPool, frontPart{}, int(jlm.DenseBlock)); err != nil {
 			return err

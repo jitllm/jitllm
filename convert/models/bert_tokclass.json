@@ -1,0 +1,56 @@
+{
+  "describe": {"BertForTokenClassification": "BERT token classifiers (named entities, PII tags), a label a token"},
+  "classes": ["BertForTokenClassification"],
+  "config": {
+    "arch": "bert",
+    "keys": {
+      "block_count":                  {"uint": "num_hidden_layers ?? 12"},
+      "context_length":               {"uint": "max_position_embeddings ?? 512"},
+      "embedding_length":             {"uint": "hidden_size ?? 768"},
+      "feed_forward_length":          {"uint": "intermediate_size ?? 3072"},
+      "attention.head_count":         {"uint": "num_attention_heads ?? 12"},
+      "attention.layer_norm_epsilon": {"float": "layer_norm_eps ?? 1e-12"},
+      "pooling_type":                 {"uint": "0"}
+    },
+    "vocab": "vocab_size ?? 30522",
+    "head": {"tensor": "lm_head.weight", "tied": "true"},
+    "activation": "hidden_act ?? 'gelu'",
+    "labels": "id2label",
+    "require": [
+      {"that": "(position_embedding_type ?? 'absolute') == 'absolute'", "else": "position_embedding_type is not absolute, the position table the class adds"},
+      {"that": "(is_decoder ?? false) == false", "else": "is_decoder is set, and the class is an encoder"},
+      {"that": "(type_vocab_size ?? 2) > 0", "else": "type_vocab_size is 0, and the class adds token type 0's row"}
+    ]
+  },
+  "tensors": {
+    "block_prefix": "bert.encoder.layer.",
+    "model": {
+      "bert.embeddings.word_embeddings.weight":       "token_embd.weight",
+      "bert.embeddings.position_embeddings.weight":   "position_embd.weight",
+      "bert.embeddings.token_type_embeddings.weight": "token_types.weight",
+      "bert.embeddings.LayerNorm.weight":             "token_embd_norm.weight",
+      "bert.embeddings.LayerNorm.bias":               "token_embd_norm.bias",
+      "classifier.weight":                            "cls.output.weight",
+      "classifier.bias":                              "cls.output.bias"
+    },
+    "block": {
+      "attention.self.query.weight":        "attn_q.weight",
+      "attention.self.query.bias":          "attn_q.bias",
+      "attention.self.key.weight":          "attn_k.weight",
+      "attention.self.key.bias":            "attn_k.bias",
+      "attention.self.value.weight":        "attn_v.weight",
+      "attention.self.value.bias":          "attn_v.bias",
+      "attention.output.dense.weight":      "attn_output.weight",
+      "attention.output.dense.bias":        "attn_output.bias",
+      "attention.output.LayerNorm.weight":  "attn_output_norm.weight",
+      "attention.output.LayerNorm.bias":    "attn_output_norm.bias",
+      "intermediate.dense.weight":          "ffn_up.weight",
+      "intermediate.dense.bias":            "ffn_up.bias",
+      "output.dense.weight":                "ffn_down.weight",
+      "output.dense.bias":                  "ffn_down.bias",
+      "output.LayerNorm.weight":            "layer_output_norm.weight",
+      "output.LayerNorm.bias":              "layer_output_norm.bias"
+    },
+    "ignore": ["bert.embeddings.position_ids", "bert.embeddings.token_type_ids"]
+  }
+}

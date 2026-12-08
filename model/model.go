@@ -108,6 +108,9 @@ type Config struct {
 	MarkPointer bool
 	// Joint is a joint head's readout (jlm.JointHead).
 	Joint bool
+	// Labels are a token classifier's labels by id (jlm.Config.TokenLabels):
+	// its readout is a label a row.
+	Labels []string
 
 	// Logit softcapping: x = c*tanh(x/c). gemma2 caps the attention scores at
 	// 50 and the output logits at 30. Zero means none. Omitting it gives fluent
@@ -587,6 +590,7 @@ func configFrom(c *jlm.Config, stores func(jlm.Role) bool) (*Config, error) {
 
 		MarkPointer:      c.Flags2.Has(jlm.Flag2MarkerPointer),
 		Joint:            c.JointHead != nil,
+		Labels:           c.TokenLabels,
 		KVLoraRank:       int(c.KVLoraRank),
 		HeadDimV:         int(c.HeadDimV),
 		ExpertSigmoid:    c.Flags.Has(jlm.FlagExpertSigmoid),

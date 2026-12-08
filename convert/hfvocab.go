@@ -57,6 +57,7 @@ type hfTokenizerConfig struct {
 	Pad          json.RawMessage `json:"pad_token"`
 	Sep          json.RawMessage `json:"sep_token"`
 	Mask         json.RawMessage `json:"mask_token"`
+	Cls          json.RawMessage `json:"cls_token"`
 	AddBOS       *bool           `json:"add_bos_token"`
 	AddEOS       *bool           `json:"add_eos_token"`
 	ChatTemplate json.RawMessage `json:"chat_template"`
@@ -95,9 +96,12 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	}
 	// BPE only, refused by name: a Unigram vocabulary loaded as BPE
 	// tokenizes every word differently while looking ordinary.
+	if tj.Model.Type == "WordPiece" {
+		return hfWordPiece(dir, p, b, &tj, nvocab)
+	}
 	if tj.Model.Type != "BPE" {
 		return nil, fmt.Errorf("convert: %s: tokenizer model %q is not implemented "+
-			"from a tokenizer.json (BPE is)", p, tj.Model.Type)
+			"from a tokenizer.json (BPE and WordPiece are)", p, tj.Model.Type)
 	}
 	var shape struct {
 		Normalizer   json.RawMessage `json:"normalizer"`
@@ -217,6 +221,15 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	// "add_bos_token": true adds no BOS under transformers, and
 	// obeying the key put one in front of every prompt.
 	v.AddBOS, v.AddEOS = hfTemplateAdds(tj.PostProcessor)
+	// A post-processor that adds a special names it (BERT-style [CLS] and
+	// [SEP]), where the config names no BOS or EOS.
+	_, _, first, last := hfTemplateIDs(tj.PostProcessor)
+	if v.AddBOS && v.BOS < 0 {
+		v.BOS = first
+	}
+	if v.AddEOS && v.EOS < 0 {
+		v.EOS = last
+	}
 	generic := tc.TokenizerClass == "PreTrainedTokenizerFast"
 	if tc.AddBOS != nil && !generic {
 		v.AddBOS = *tc.AddBOS
@@ -509,6 +522,73 @@ func hfTemplateAdds(raw json.RawMessage) (bos, eos bool) {
 		return false, false
 	}
 	return walk(node)
+}
+
+// hfTemplateIDs reads a post_processor's single sequence: whether it opens
+// and closes with a special token, and each one's id (-1 where it adds none
+// or names no id). TemplateProcessing names them in its special_tokens,
+// BertProcessing and RobertaProcessing as their cls and sep pairs.
+func hfTemplateIDs(raw json.RawMessage) (open, close bool, first, last int32) {
+	first, last = -1, -1
+	var node any
+	if len(raw) == 0 || json.Unmarshal(raw, &node) != nil {
+		return
+	}
+	pairID := func(v any) int32 {
+		pr, ok := v.([]any)
+		if !ok || len(pr) != 2 {
+			return -1
+		}
+		if id, ok := pr[1].(float64); ok && id >= 0 && id == float64(int32(id)) {
+			return int32(id)
+		}
+		return -1
+	}
+	var walk func(any)
+	walk = func(n any) {
+		m, ok := n.(map[string]any)
+		if !ok {
+			return
+		}
+		switch m["type"] {
+		case "Sequence":
+			lst, _ := m["processors"].([]any)
+			for _, x := range lst {
+				walk(x)
+			}
+		case "BertProcessing", "RobertaProcessing":
+			open, close, first, last = true, true, pairID(m["cls"]), pairID(m["sep"])
+		case "TemplateProcessing":
+			single, _ := m["single"].([]any)
+			specials, _ := m["special_tokens"].(map[string]any)
+			idOf := func(v any) (bool, int32) {
+				e, _ := v.(map[string]any)
+				st, ok := e["SpecialToken"].(map[string]any)
+				if !ok {
+					return false, -1
+				}
+				name, _ := st["id"].(string)
+				sp, _ := specials[name].(map[string]any)
+				ids, _ := sp["ids"].([]any)
+				if len(ids) != 1 {
+					return true, -1
+				}
+				if id, ok := ids[0].(float64); ok && id >= 0 && id == float64(int32(id)) {
+					return true, int32(id)
+				}
+				return true, -1
+			}
+			if len(single) == 0 {
+				return
+			}
+			open, first = idOf(single[0])
+			if len(single) > 1 {
+				close, last = idOf(single[len(single)-1])
+			}
+		}
+	}
+	walk(node)
+	return
 }
 
 // hfTemplates reads chat_template, which is a string in most files and a list
