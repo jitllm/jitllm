@@ -205,10 +205,11 @@ func (r shareResult) String() string {
 		return r.ttft[min(len(r.ttft)-1, int(q*float64(len(r.ttft))))]
 	}
 	return fmt.Sprintf("%d tokens, attainment %.4f (gap %.4f), TTFT p50 %v p99 %v, wall %v; %d turns, %d preempts, "+
-		"%d moves on and %d off (%d blocks, %.1f MB history, %v moving), %d declined",
+		"%d moves on and %d off (%d blocks, %.1f MB history, %v moving, %v of it off), %d declined",
 		r.tokens, r.cum(), r.gap(), p(0.5).Round(time.Millisecond), p(0.99).Round(time.Millisecond),
 		r.wall.Round(time.Millisecond), r.turns.Turns, r.turns.Preempts, r.turns.Placed, r.turns.Evicted,
-		r.turns.Blocks, float64(r.turns.KVBytes)/1e6, r.turns.Moving.Round(time.Millisecond), r.turns.Declined)
+		r.turns.Blocks, float64(r.turns.KVBytes)/1e6, r.turns.Moving.Round(time.Millisecond),
+		r.turns.Evicting.Round(time.Millisecond), r.turns.Declined)
 }
 
 // shareTrace draws n requests over models models.

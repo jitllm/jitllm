@@ -93,10 +93,11 @@ type TurnStats struct {
 	Placed, Evicted, Blocks int
 	KVBytes                 uint64
 	Stranded                int
-	// Moving is the time the moves took; Declined the blocks the device
-	// refused even once every other instance had left it.
-	Moving   time.Duration
-	Declined int
+	// Moving is the time the moves took, Evicting the part of it moving
+	// instances off; Declined the blocks the device refused even once every
+	// other instance had left it.
+	Moving, Evicting time.Duration
+	Declined         int
 }
 
 // TurnOption configures Turns.
@@ -372,13 +373,15 @@ func (t *Turns) forget(s *Session) {
 func (t *Turns) place(ti *turnInst) {
 	start := time.Now()
 	moved, kv, stranded, declined := t.moveOn(ti.in)
-	evicted := 0
+	evicted, evicting := 0, time.Duration(0)
 	for declined > 0 {
 		v := t.victim(ti)
 		if v == nil {
 			break
 		}
+		t0 := time.Now()
 		n, b, st := t.evict(v.in)
+		evicting += time.Since(t0)
 		evicted++
 		moved, kv, stranded = moved+n, kv+b, stranded+st
 		m2, kv2, st2, d2 := t.moveOn(ti.in)
@@ -396,6 +399,7 @@ func (t *Turns) place(ti *turnInst) {
 	t.stats.Stranded += stranded
 	t.stats.Declined += declined
 	t.stats.Moving += took
+	t.stats.Evicting += evicting
 	t.moveCost = took
 }
 
