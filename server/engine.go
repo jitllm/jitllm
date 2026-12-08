@@ -60,6 +60,19 @@ type Config struct {
 	// the engine's own relocation leave it.
 	NoOrchestrate bool
 
+	// TurnLeases shares a card among the models loaded on it alone a turn at
+	// a time (engine.Turns): n > 0 leases n tokens and hands a lease back
+	// between tokens when another model's request nears its deadline, -1
+	// leases a whole phase (request-level sharing). The turn moves the
+	// models' instances onto the card and off it to the CPU where it does
+	// not hold them all; the orchestrator leaves such a model to its turns.
+	// 0, the default, takes no turns.
+	TurnLeases int
+	// TurnTTFT and TurnTBT are the deadlines a waiting request's urgency is
+	// measured by: its first token and each next one. Zero takes 10 s and
+	// 100 ms.
+	TurnTTFT, TurnTBT time.Duration
+
 	// PromptChunk is how many prompt tokens the step loop feeds into one step
 	// beside the rows already decoding, which bounds how much admitting a
 	// prompt holds each of their tokens up. Zero takes a device prefill chunk
@@ -234,8 +247,10 @@ type Engine struct {
 	caps     capabilities.Manifest
 	capsErr  error
 
-	mu       sync.RWMutex
-	models   map[string]*LoadedModel
+	mu     sync.RWMutex
+	models map[string]*LoadedModel
+	// turns is each card's turns (Config.TurnLeases), by device name.
+	turns    map[string]*engine.Turns
 	sessions map[string]*Session
 
 	// gateMu is separate from mu on purpose. Generate holds a session's own
@@ -355,6 +370,9 @@ type LoadedModel struct {
 	// placement the load states, served to every session by pool.
 	inst *engine.Instance
 	pool *engine.Pool
+	// turns is the card the model takes turns on with the other models
+	// loaded on it alone (Config.TurnLeases), nil when it takes none.
+	turns *engine.Turns
 	// decode is the instances the model's decode groups step on beside inst
 	// (makeDecodeInstances), guarded by decodeMu: of inst's placement, so
 	// groups on several cards each take an instance of their own and overlap
@@ -819,6 +837,10 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 			closeDev()
 			return nil, err
 		}
+	}
+	if card := turnCard(devIDs); e.cfg.TurnLeases != 0 && card != "" {
+		lm.turns = e.turnsOn(card)
+		lm.pool.TakeTurns(lm.turns)
 	}
 	if e.cfg.MaxBatchRows != 1 {
 		lm.loop = newStepLoop(e, lm)

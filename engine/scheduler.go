@@ -77,7 +77,7 @@ type Pool struct {
 // TakeTurns makes the pool's leases turns on t's device, shared with the
 // other models whose pools take turns on it: a session is leased an instance
 // only on its model's turn, and its lease may end between tokens (Due).
-// Call it before the pool leases anything.
+// Call it while the pool leases nothing; nil takes no turns.
 func (pl *Pool) TakeTurns(t *Turns) {
 	pl.mu.Lock()
 	pl.turns.Store(t)
@@ -86,6 +86,9 @@ func (pl *Pool) TakeTurns(t *Turns) {
 		ins = append(ins, sv.in)
 	}
 	pl.mu.Unlock()
+	if t == nil {
+		return
+	}
 	for _, in := range ins {
 		t.join(in)
 	}
@@ -120,7 +123,11 @@ func NewPool() *Pool { return &Pool{} }
 
 // Close closes every instance pl serves, which it serves no longer.
 func (pl *Pool) Close() {
+	t := pl.turns.Load()
 	for _, in := range pl.take() {
+		if t != nil {
+			t.leave(in)
+		}
 		in.Close()
 	}
 }
@@ -405,13 +412,21 @@ func (s *Session) Acquire(ctx context.Context, p Phase) error {
 			return nil
 		}
 	}
-	s.Release()
+	s.drop()
 	l, err := s.scheduler().Acquire(ctx, s, p)
 	if err != nil {
 		return err
 	}
 	s.lease = l
 	return nil
+}
+
+// drop hands the session's lease back, if it holds one.
+func (s *Session) drop() {
+	if s.lease != nil {
+		s.scheduler().Release(s.lease)
+		s.lease = nil
+	}
 }
 
 // scheduler is the session's: the one that leases it, nil for a session no
@@ -464,6 +479,10 @@ func (s *Session) Unhold(in *Instance) { in.mu.Unlock() }
 // stays where it is.
 func (s *Session) Release() {
 	if s.lease == nil {
+		// A session that asked and was refused waits no longer.
+		if f, ok := s.sched.(forgetter); ok {
+			f.forget(s)
+		}
 		return
 	}
 	s.scheduler().Release(s.lease)

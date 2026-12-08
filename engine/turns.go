@@ -71,12 +71,14 @@ type turnInst struct {
 
 // turnMark is a session's state under Turns: when it asked for its prompt
 // (at), the tokens it has had since (toks), whether its generation started
-// (gen), and the turn it last held a lease in.
+// (gen), the turn it last held a lease in, and its position when a token
+// was last counted: a lease asked for again between two tokens counts one.
 type turnMark struct {
 	at   time.Time
 	toks int
 	gen  bool
 	turn uint64
+	pos  int
 }
 
 // TurnStats is what a device's turns have done.
@@ -200,7 +202,7 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 				s.tw.gen = true
 				s.tw.toks++
 			}
-			s.tw.turn = t.id
+			s.tw.turn, s.tw.pos = t.id, s.pos
 			t.clock++
 			if place == nil {
 				t.mu.Unlock()
@@ -234,6 +236,7 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 		select {
 		case <-w:
 		case <-ctx.Done():
+			t.forget(s)
 			return ctx.Err()
 		}
 	}
@@ -266,7 +269,7 @@ func (t *Turns) grant(s *Session, p Phase, in *Instance) (*turnInst, bool) {
 	case t.holder != nil:
 		return nil, false
 	default:
-		if w := t.urgent(nil); w != nil && w.model != m {
+		if w := t.urgent(m); w != nil && t.deadline(w).Before(t.deadline(s)) {
 			return nil, false
 		}
 		if t.prev != nil && t.prev != m {
@@ -320,8 +323,8 @@ func (t *Turns) give(l *Lease) {
 
 // due says l, a generation lease of the turn, should be handed back before
 // its next token: the turn is passing, or l has run its quantum and another
-// model's waiter nears its deadline. It counts the token, and allocates
-// nothing.
+// model's waiter nears its deadline. It counts the token -- once however
+// often the lease is asked for between two -- and allocates nothing.
 func (t *Turns) due(l *Lease) bool {
 	if l.Phase != PhaseGenerate {
 		return false
@@ -329,8 +332,11 @@ func (t *Turns) due(l *Lease) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := l.Session
-	s.tw.toks++
-	l.ran++
+	if s.pos != s.tw.pos {
+		s.tw.pos = s.pos
+		s.tw.toks++
+		l.ran++
+	}
 	if t.quantum < 1 {
 		return false
 	}
