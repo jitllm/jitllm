@@ -447,6 +447,10 @@
       "graph": "latent_delta"
     },
     {
+      "name": "LlamaEncoderModel",
+      "graph": "mixtral"
+    },
+    {
       "name": "LlamaForCausalLM",
       "graph": "mixtral"
     },
