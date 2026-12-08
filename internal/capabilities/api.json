@@ -324,6 +324,106 @@
       ]
     },
     {
+      "path": "/v1/tag",
+      "methods": [
+        "POST"
+      ],
+      "surface": "jitllm",
+      "note": "a token classifier only: each input's labelled spans, by their bytes of its UTF-8",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a loaded token classifier's id or name"
+        },
+        {
+          "name": "input",
+          "type": "array",
+          "note": "a string or an array of strings, none empty; a text longer than the model reads at once is read in overlapping windows"
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "note": "keep only these entities (a label's B-/I- prefix dropped)"
+        },
+        {
+          "name": "ignore_labels",
+          "type": "array",
+          "note": "drop these entities; absent drops O"
+        },
+        {
+          "name": "min_score",
+          "type": "number",
+          "note": "drop a span whose score is below it"
+        },
+        {
+          "name": "aggregation",
+          "type": "string",
+          "note": "simple (default: consecutive tokens of one entity are one span) or none (a span a token)"
+        },
+        {
+          "name": "form",
+          "type": "string",
+          "note": "accepted and ignored"
+        },
+        {
+          "name": "mask",
+          "type": "string",
+          "note": "accepted and ignored"
+        }
+      ]
+    },
+    {
+      "path": "/v1/redact",
+      "methods": [
+        "POST"
+      ],
+      "surface": "jitllm",
+      "note": "a token classifier only: each input with its spans written as form ([{label}]) or masked",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a loaded token classifier's id or name"
+        },
+        {
+          "name": "input",
+          "type": "array",
+          "note": "a string or an array of strings, none empty; a text longer than the model reads at once is read in overlapping windows"
+        },
+        {
+          "name": "labels",
+          "type": "array",
+          "note": "keep only these entities (a label's B-/I- prefix dropped)"
+        },
+        {
+          "name": "ignore_labels",
+          "type": "array",
+          "note": "drop these entities; absent drops O"
+        },
+        {
+          "name": "min_score",
+          "type": "number",
+          "note": "drop a span whose score is below it"
+        },
+        {
+          "name": "aggregation",
+          "type": "string",
+          "note": "simple (default: consecutive tokens of one entity are one span) or none (a span a token)"
+        },
+        {
+          "name": "form",
+          "type": "string",
+          "note": "what a span is written as, {label} its entity; default [{label}]"
+        },
+        {
+          "name": "mask",
+          "type": "string",
+          "note": "one character each of a span's characters is written as, in place of form"
+        }
+      ]
+    },
+    {
       "path": "/v1/systemone",
       "methods": [
         "POST"

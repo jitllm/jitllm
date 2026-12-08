@@ -65,6 +65,13 @@ func TestEveryVocabularyGivesTheBytesBack(t *testing.T) {
 		checked++
 		for _, in := range inputs {
 			got := v.Decode(v.Encode(in, false))
+			// A tokenizer whose normalizer is NFC gives the composed text
+			// back, as the reference does.
+			if v.nfc {
+				var n normText
+				n.normalize(in, 0, true)
+				in = string(n.out)
+			}
 			// SentencePiece's AddSpacePrefix puts a real space in front.
 			if got != in && strings.TrimPrefix(got, " ") != in {
 				t.Errorf("%s: %q came back as %q", filepath.Base(p), in, got)

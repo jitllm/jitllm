@@ -93,12 +93,20 @@ func (v *Vocab) encodeWPM(text string, addSpecial, control bool) []int32 {
 // wordPieces segments one run of ordinary text.
 func (v *Vocab) wordPieces(text string, out []int32) []int32 {
 	for _, word := range v.wpm.words(text) {
-		if utf8.RuneCountInString(word) > maxWordChars {
-			out = append(out, v.Unk)
-			continue
-		}
+		out = v.wordSplit(word, out, nil)
+	}
+	return out
+}
+
+// wordSplit appends one word's pieces, longest match first, or one [UNK].
+// ends, when not nil, takes the end of each piece in bytes of word.
+func (v *Vocab) wordSplit(word string, out []int32, ends *[]int32) []int32 {
+	start := len(out)
+	if ends != nil {
+		*ends = (*ends)[:0]
+	}
+	if utf8.RuneCountInString(word) <= maxWordChars {
 		w := spaceMark + word
-		start := len(out)
 		for i := 0; i < len(w); {
 			hi := min(len(w), i+v.wpm.maxLen)
 			j := hi
@@ -112,10 +120,16 @@ func (v *Vocab) wordPieces(text string, out []int32) []int32 {
 				out = out[:start]
 				break
 			}
+			if ends != nil {
+				*ends = append(*ends, int32(j-len(spaceMark)))
+			}
 			i = j
 		}
-		if len(out) == start {
-			out = append(out, v.Unk)
+	}
+	if len(out) == start {
+		out = append(out, v.Unk)
+		if ends != nil {
+			*ends = append((*ends)[:0], int32(len(word)))
 		}
 	}
 	return out
@@ -135,32 +149,52 @@ func (w *wpmState) words(text string) []string {
 		}
 	}
 	for _, r := range text {
-		if w.strip {
-			r = ucNFDBase(r)
-		}
-		fl := ucFlags(r)
-		if ucIsSpace(r) {
+		r, act := w.norm(r)
+		switch act {
+		case wpmSpace:
 			flush()
-			continue
-		}
-		if r == 0 || r == utf8.RuneError || fl&ucFlagControl != 0 {
-			continue
-		}
-		if w.strip && fl&ucFlagAccentMark != 0 {
-			continue
-		}
-		if w.lower {
-			r = ucToLower(r)
-		}
-		if fl&ucFlagPunctuation != 0 || (r < 0x7F && fl&ucFlagSymbol != 0) || isCJK(r) {
+		case wpmAlone:
 			flush()
 			out = append(out, string(r))
-			continue
+		case wpmKeep:
+			cur.WriteRune(r)
 		}
-		cur.WriteRune(r)
 	}
 	flush()
 	return out
+}
+
+// What BertNormalizer and BertPreTokenizer do with one rune.
+const (
+	wpmDrop  = iota // removed: a control character, or a stripped accent
+	wpmSpace        // ends a word
+	wpmAlone        // a word of its own
+	wpmKeep         // part of the current word
+)
+
+// norm is one rune as words sees it: accent stripped and case folded as the
+// vocabulary says, and what it does to the word around it.
+func (w *wpmState) norm(r rune) (rune, int) {
+	if w.strip {
+		r = ucNFDBase(r)
+	}
+	fl := ucFlags(r)
+	if ucIsSpace(r) {
+		return r, wpmSpace
+	}
+	if r == 0 || r == utf8.RuneError || fl&ucFlagControl != 0 {
+		return r, wpmDrop
+	}
+	if w.strip && fl&ucFlagAccentMark != 0 {
+		return r, wpmDrop
+	}
+	if w.lower {
+		r = ucToLower(r)
+	}
+	if fl&ucFlagPunctuation != 0 || (r < 0x7F && fl&ucFlagSymbol != 0) || isCJK(r) {
+		return r, wpmAlone
+	}
+	return r, wpmKeep
 }
 
 // ucNFDBase is the first codepoint of r's canonical decomposition, or r.

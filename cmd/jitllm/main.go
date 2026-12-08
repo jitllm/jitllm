@@ -156,6 +156,10 @@ func main() {
 		err = embedCmd(os.Args[2:])
 	case "decide":
 		err = decideCmd(os.Args[2:])
+	case "tag":
+		err = tagCmd(os.Args[2:], false)
+	case "redact":
+		err = tagCmd(os.Args[2:], true)
 	default:
 		usage()
 	}
@@ -176,6 +180,8 @@ func usage() {
   jitllm run [flags] <model.jlm> <prompt...>
   jitllm embed [-ids] [-lines] <model.jlm> <text...>   an embedding model's normalised vector
   jitllm decide [-lines] <model.jlm> <request.json|->       a decision model's answers to a /v1/systemone body
+  jitllm tag [-lines] [-labels L] [-none] <model.jlm> <text...>   a token classifier's labelled spans, JSON
+  jitllm redact [-form F|-mask C] <model.jlm> <text...>      the text with those spans redacted
   jitllm bench [-tokenizer FILE] <model.jlm>
   jitllm speed [-devices SPEC] [-p N] [-n N] [-r N] <model.jlm>   prompt and decode rates (pp/tg), warmed
   jitllm batch [-devices SPEC] [-batch N] [-n N] <model.jlm> <prompt...>

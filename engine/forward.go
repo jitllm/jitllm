@@ -2389,12 +2389,12 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 }
 
 // runsWhole says block li runs as a non-causal block (nn.LayerPlan.NonCausal):
-// an encoder's, a bidirectional decoder's read out by a head of its own and
-// a tower's, each sequence one call. Another non-causal model's blocks keep
+// an encoder's, a token classifier's, a bidirectional decoder's read out by a
+// head of its own and a tower's, each sequence one call. Another non-causal model's blocks keep
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || s.m.Tower != nil && li >= s.m.TowerBase)
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.m.Tower != nil && li >= s.m.TowerBase)
 }
 
 // place puts block li on route to, handing it over from the route it was on,

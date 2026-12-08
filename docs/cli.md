@@ -12,6 +12,7 @@
 | `jitllm run` | generate, with `-chat`, `-image`, sampling, devices and placement; with no prompt an interactive chat, or the prompt from piped stdin |
 | `jitllm embed` | an embedding model's normalised vector |
 | `jitllm decide` | a decision model's answers to a `/v1/systemone` request |
+| `jitllm tag` / `redact` | a token classifier's labelled spans as JSON / the text with them written as `-form` or `-mask` |
 | `jitllm tokenize` / `info` | the token ids of a text / a GGUF's metadata |
 | `jitllm speed` / `batch` | prompt and decode rates, and batched decode |
 | `jitllm verify` | compare a device run with the host, position by position |

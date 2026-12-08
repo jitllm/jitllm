@@ -355,7 +355,7 @@ func embedDoesNotAllocate(t *testing.T, path string, specs []string) {
 // read out through a marker head (its paging and allocation gates are
 // TestLayaPagesWithTheSameAnswer and TestMarkerDoesNotAllocate).
 func encoderRelocModels() []string {
-	return append(embedPrincipleModels(), "laya/fixture/laya-fixture.gguf")
+	return append(append(embedPrincipleModels(), "laya/fixture/laya-fixture.gguf"), tagModels()...)
 }
 
 // eachEncoder runs fn on every encoder relocation model, as the subtest named
@@ -390,6 +390,9 @@ const markTol = 2e-4
 // where it reads out at markers.
 func encoderOf(t *testing.T, m *model.Model) *encoderRun {
 	t.Helper()
+	if len(m.Cfg.Labels) != 0 {
+		return taggerEncoder(t, m)
+	}
 	if m.IsEmbedding() {
 		e, err := EmbedderFor(m)
 		if err != nil {

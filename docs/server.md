@@ -11,7 +11,7 @@
 | OpenAI-compatible | `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `POST /v1/embeddings` (floats or base64), `/v1/files`, `/v1/batches` |
 | Anthropic-compatible | `POST /v1/messages` (named SSE events) |
 | Connect RPC | `ModelService`, `InferenceService` (`Generate`, `Complete`, `Cancel`, `Embed`), `SessionService`, `PlacementService`, `DeviceService`, `TelemetryService` |
-| jitllm | `POST /v1/systemone` (a decision model's answers), `GET /v1/capabilities` (the manifest, [capabilities.md](capabilities.md)), `GET /metrics` (Prometheus) |
+| jitllm | `POST /v1/systemone` (a decision model's answers), `POST /v1/tag` and `POST /v1/redact` (a token classifier's labelled spans, by their bytes, and the text with them redacted), `GET /v1/capabilities` (the manifest, [capabilities.md](capabilities.md)), `GET /metrics` (Prometheus) |
 | llama.cpp-compatible | `POST /completion`, `/infill`, `/tokenize`, `/detokenize`, `/apply-template`, `/embedding`; `GET /props`, `/slots` (see below) |
 | Health | `GET /healthz` (plain text), `GET /health` and `GET /v1/health` (`{"status": "ok"}`, as llama-server answers) |
 
