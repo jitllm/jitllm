@@ -235,6 +235,9 @@ type Instance struct {
 	// them, with those streamed to make room for the head (streamForHead).
 	autoStreamed int
 	streamedOn   []bool
+	// byRate says the last placement streamed its mixture blocks by use rate
+	// (streamByRate, rateFirst).
+	byRate bool
 	// ShOverlaps counts mixture layers whose shared expert ran behind the
 	// routed read: the selection check for WithSharedOverlap.
 	// sideIn says the input rows write each row's side inputs (readSide).
@@ -1099,7 +1102,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
-		s.autoStreamed = 0
+		s.autoStreamed, s.byRate = 0, false
 		clear(s.streamedOn)
 		if pp, ok := ld.(nn.PagePlanner); ok {
 			s.streamByRate(pp, s.lo, hi)
@@ -1114,8 +1117,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		s.placing = false
 		pl.EndPlacement()
 		// Blocks no card could hold went on streamed by default; whether that
-		// beats the host is measured, not assumed (initStreamTrial).
-		if s.autoStreamed > 0 && s.seam == nil && !s.opt.noStreamTrial {
+		// beats the host is measured, not assumed (initStreamTrial). A
+		// placement by use rate streams every mixture block by design, and
+		// each step's misses already run where their measured cost is lower
+		// (the card's missUploads), so the trial does not move it.
+		if s.autoStreamed > 0 && !s.byRate && s.seam == nil && !s.opt.noStreamTrial {
 			s.initStreamTrial()
 		}
 	} else {
@@ -1584,6 +1590,7 @@ func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
 		total, bank := s.m.BlockBytes(li)
 		if bank > 0 && as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) {
 			s.autoStreamed++
+			s.byRate = true
 			s.markStreamed(li, true)
 		}
 	}
@@ -1605,6 +1612,7 @@ func (s *Instance) rateFirst(hi int) {
 	if !streams {
 		return
 	}
+	s.byRate = true
 	moved := false
 	for {
 		lj := s.residentMixtureBelow(hi)

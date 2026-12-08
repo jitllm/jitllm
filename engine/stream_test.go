@@ -276,10 +276,11 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 		s := testInstance(t, m, 16, openOpts2...)
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
-		// An auto-streamed placement arms the trial against the host; a
-		// forced or resident one does not.
-		if trial := s.seam != nil; trial != (s.autoStreamed > 0) {
-			t.Fatalf("%d blocks auto-streamed and the stream trial armed is %v", s.autoStreamed, trial)
+		// A placement that auto-streamed for want of room arms the trial
+		// against the host; one placed by use rate, forced or resident does
+		// not.
+		if trial := s.seam != nil; trial != (s.autoStreamed > 0 && !s.byRate) {
+			t.Fatalf("%d blocks auto-streamed (by rate %v) and the stream trial armed is %v", s.autoStreamed, s.byRate, trial)
 		}
 		trials += s.autoStreamed
 		out := make([][]float32, len(ids))
@@ -346,6 +347,11 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 		}
 		s := testInstance(t, m, 64, openOpts2...)
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
+		// A placement by use rate arms none; the trial's own runs are held
+		// to a decision all the same.
+		if s.seam == nil && s.byRate {
+			s.initStreamTrial()
+		}
 		// The CLI turns seam tuning off after placement; that must not
 		// disarm the trial.
 		s.SetSeamTuning(false)
