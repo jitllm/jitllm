@@ -359,6 +359,10 @@
       "graph": "arcee"
     },
     {
+      "name": "BertForTokenClassification",
+      "graph": "classic"
+    },
+    {
       "name": "BitNetForCausalLM",
       "graph": "mixtral"
     },
@@ -453,6 +457,10 @@
     {
       "name": "MixtralForCausalLM",
       "graph": "mixtral"
+    },
+    {
+      "name": "ModernBertForTokenClassification",
+      "graph": "classic"
     },
     {
       "name": "OPTForCausalLM",

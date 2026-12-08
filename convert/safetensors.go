@@ -653,6 +653,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if len(s.Tensors) == 0 {
 		return nil, fmt.Errorf("convert: %s: no tensor in this model has a role", dir)
 	}
+	if err := labelsFit(cfg, s); err != nil {
+		return nil, err
+	}
 	if err := StateActivations(cfg, s); err != nil {
 		return nil, err
 	}
@@ -701,6 +704,24 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		}
 	}
 	return s, nil
+}
+
+// labelsFit holds a token classifier's labels to its classifier: a label a
+// row of it.
+func labelsFit(c *Config, s *jlm.Source) error {
+	if len(c.TokenLabels) == 0 {
+		return nil
+	}
+	for _, t := range s.Tensors {
+		if t.Role != jlm.RoleScorerOut || t.Block != jlm.DenseBlock {
+			continue
+		}
+		if t.NDim != 2 || t.Dims[1] != uint64(len(c.TokenLabels)) {
+			return fmt.Errorf("convert: %d labels, and the classifier is %v", len(c.TokenLabels), t.Dims[:t.NDim])
+		}
+		return nil
+	}
+	return fmt.Errorf("convert: %d labels, and no classifier", len(c.TokenLabels))
 }
 
 // lazyFixup is setData deferred to the writer: read the bytes, run the

@@ -435,6 +435,11 @@ type Config struct {
 	// (SWAPeriod is zero then, and SWAWindow the widest window). Nil is
 	// SWAPeriod's statement. The thirty-third optional tail.
 	Windows []uint32
+	// TokenLabels names a token classifier's labels by their id, the
+	// readout's rows in order: a model that reads one label a token out of
+	// its last rows (the stated tag readout). Nil for none. The
+	// thirty-fourth optional tail.
+	TokenLabels []string
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:

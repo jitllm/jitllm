@@ -104,6 +104,9 @@ func (p *Pool) Pool(x []float32, n int, req []uint32, out []float32, raw bool, n
 	}
 	c.At[SrcCall], c.At[SrcPoolPos], c.At[SrcZero] = unsafe.Pointer(&p.call[0]), unsafe.Pointer(&p.pos[0]),
 		unsafe.Pointer(&p.zero[0])
+	// A readout of a row each (a token classifier's) pools nothing and reads
+	// the call's live count where any other graph reads its positions.
+	c.At[SrcPos] = unsafe.Pointer(&p.pos[0])
 	c.At[SrcRequest] = ptr(req)
 	for i := range f.Codes {
 		p.dev.Call(c, &f.Codes[i])

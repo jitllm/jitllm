@@ -3329,5 +3329,283 @@
    "op": "out",
    "in": "logit"
   }
+ ],
+ "tag": [
+  {
+   "op": "in",
+   "out": "x",
+   "width": "embd"
+  },
+  {
+   "op": "layer_norm",
+   "if": "stored('output_norm') and layer_norm",
+   "in": "x",
+   "w": [
+    "output_norm",
+    "output_norm.bias?"
+   ],
+   "out": "x"
+  },
+  {
+   "op": "norm",
+   "if": "stored('output_norm') and not layer_norm",
+   "in": "x",
+   "w": "output_norm",
+   "out": "x"
+  },
+  {
+   "op": "matvec",
+   "if": "stored('scorer')",
+   "in": "x",
+   "w": [
+    "scorer",
+    "scorer.bias?"
+   ],
+   "rows": "rows('scorer')",
+   "out": "h"
+  },
+  {
+   "op": "expr",
+   "if": "stored('scorer')",
+   "in": "h",
+   "name": "tag.act",
+   "width": "rows('scorer')",
+   "terms": [
+    {
+     "fn": "mul",
+     "args": [
+      {
+       "in": 0
+      },
+      {
+       "const": "0.7071067690849304"
+      }
+     ]
+    },
+    {
+     "fn": "erf",
+     "args": [
+      {
+       "term": 0
+      }
+     ]
+    },
+    {
+     "fn": "mul",
+     "args": [
+      {
+       "const": "0.5"
+      },
+      {
+       "in": 0
+      }
+     ]
+    },
+    {
+     "fn": "add",
+     "args": [
+      {
+       "const": "1"
+      },
+      {
+       "term": 1
+      }
+     ]
+    },
+    {
+     "fn": "mul",
+     "args": [
+      {
+       "term": 2
+      },
+      {
+       "term": 3
+      }
+     ]
+    }
+   ],
+   "out": "g"
+  },
+  {
+   "op": "layer_norm",
+   "if": "stored('scorer') and stored('scorer_norm')",
+   "in": "g",
+   "w": [
+    "scorer_norm",
+    "scorer_norm.bias?"
+   ],
+   "out": "x"
+  },
+  {
+   "op": "let",
+   "if": "stored('scorer') and not stored('scorer_norm')",
+   "in": "g",
+   "out": "x"
+  },
+  {
+   "op": "matvec",
+   "in": "x",
+   "w": [
+    "scorer_out",
+    "scorer_out.bias?"
+   ],
+   "rows": "rows('scorer_out')",
+   "out": "l"
+  },
+  {
+   "op": "emit",
+   "kind": "reduce",
+   "in": "l",
+   "attr": {
+    "Fn": "'max'"
+   },
+   "outs": [
+    {
+     "name": "tag.max",
+     "width": "1"
+    }
+   ],
+   "out": "m"
+  },
+  {
+   "op": "emit",
+   "kind": "map",
+   "in": [
+    "l",
+    "m"
+   ],
+   "attr": {
+    "Fn": "'sub'"
+   },
+   "outs": [
+    {
+     "name": "tag.shift",
+     "width": "rows('scorer_out')"
+    }
+   ],
+   "out": "d"
+  },
+  {
+   "op": "emit",
+   "kind": "map",
+   "in": "d",
+   "attr": {
+    "Fn": "'exp'"
+   },
+   "outs": [
+    {
+     "name": "tag.exp",
+     "width": "rows('scorer_out')"
+    }
+   ],
+   "out": "e"
+  },
+  {
+   "op": "emit",
+   "kind": "reduce",
+   "in": "e",
+   "attr": {
+    "Fn": "'add'"
+   },
+   "outs": [
+    {
+     "name": "tag.sum",
+     "width": "1"
+    }
+   ],
+   "out": "s"
+  },
+  {
+   "op": "emit",
+   "kind": "map",
+   "in": [
+    "e",
+    "s"
+   ],
+   "attr": {
+    "Fn": "'div'"
+   },
+   "outs": [
+    {
+     "name": "tag.probs",
+     "width": "rows('scorer_out')"
+    }
+   ],
+   "out": "p"
+  },
+  {
+   "op": "emit",
+   "kind": "top_k",
+   "in": "p",
+   "attr": {
+    "TopK": "1"
+   },
+   "outs": [
+    {
+     "name": "tag.index",
+     "width": "1",
+     "elem": "u32",
+     "as": "idx"
+    },
+    {
+     "name": "tag.score",
+     "width": "1",
+     "as": "val"
+    }
+   ]
+  },
+  {
+   "op": "emit",
+   "kind": "map",
+   "in": "idx",
+   "attr": {
+    "Fn": "'add'",
+    "Const": "0"
+   },
+   "outs": [
+    {
+     "name": "tag.label",
+     "width": "1"
+    }
+   ],
+   "out": "id"
+  },
+  {
+   "op": "emit",
+   "kind": "span_pool",
+   "in": "val",
+   "attr": {
+    "Offset": "1"
+   },
+   "outs": [
+    {
+     "name": "tag.mean",
+     "width": "1"
+    }
+   ],
+   "out": "mean"
+  },
+  {
+   "op": "emit",
+   "kind": "concat",
+   "in": [
+    "id",
+    "val",
+    "mean",
+    "p",
+    "l"
+   ],
+   "outs": [
+    {
+     "name": "tag",
+     "width": "3 + 2 * rows('scorer_out')"
+    }
+   ],
+   "out": "t"
+  },
+  {
+   "op": "out",
+   "in": "t"
+  }
  ]
 }

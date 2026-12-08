@@ -1,0 +1,75 @@
+{
+  "describe": {"ModernBertForTokenClassification": "ModernBERT token classifiers (named entities, PII tags), a label a token"},
+  "classes": ["ModernBertForTokenClassification"],
+  "config": {
+    "arch": "modern-bert",
+    "keys": {
+      "block_count":                  {"uint": "num_hidden_layers ?? 22"},
+      "context_length":               {"uint": "max_position_embeddings ?? 8192"},
+      "embedding_length":             {"uint": "hidden_size ?? 768"},
+      "feed_forward_length":          {"uint": "intermediate_size ?? 1152"},
+      "attention.head_count":         {"uint": "num_attention_heads ?? 12"},
+      "attention.layer_norm_epsilon": {"float": "norm_eps ?? 1e-5"},
+      "rope.dimension_count":         {"uint": "(hidden_size ?? 768) / (num_attention_heads ?? 12)"},
+      "rope.freq_base":               {"float": "rope_parameters.full_attention.rope_theta ?? (global_rope_theta ?? 160000)"},
+      "rope.freq_base_swa":           {"float": "rope_parameters.sliding_attention.rope_theta ?? (local_rope_theta ?? 10000)"},
+      "pooling_type":                 {"uint": "0"}
+    },
+    "vocab": "vocab_size ?? 50368",
+    "head": {"tensor": "lm_head.weight", "tied": "true"},
+    "activation": "hidden_activation ?? 'gelu'",
+    "named_activations": ["gelu"],
+    "labels": "id2label",
+    "window": {
+      "size": "local_attention ?? ((sliding_window ?? 64) * 2)",
+      "used": "true",
+      "layers": {
+        "list": "layer_types ?? every(num_hidden_layers ?? 22, global_attn_every_n_layers ?? 3, 0, 'full_attention', 'sliding_attention')",
+        "slides": "sliding_attention",
+        "full": "full_attention"
+      }
+    },
+    "require": [
+      {"that": "(hidden_activation ?? 'gelu') == 'gelu'", "else": "hidden_activation is not gelu, the erf GELU the blocks run"},
+      {"that": "(classifier_activation ?? 'gelu') == 'gelu'", "else": "classifier_activation is not gelu, the erf GELU the head runs"},
+      {"that": "(mlp_bias ?? false) == false", "else": "mlp_bias is set, and the blocks' feed-forward carries no bias"},
+      {"that": "sliding_window == null || local_attention == null || sliding_window * 2 == local_attention", "else": "sliding_window and local_attention state two windows"}
+    ]
+  },
+  "tensors": {
+    "block_prefix": "model.layers.",
+    "model": {
+      "model.embeddings.tok_embeddings.weight": "token_embd.weight",
+      "model.embeddings.norm.weight":           "token_embd_norm.weight",
+      "model.embeddings.norm.bias":             "token_embd_norm.bias",
+      "model.final_norm.weight":                "output_norm.weight",
+      "model.final_norm.bias":                  "output_norm.bias",
+      "head.dense.weight":                      "cls.weight",
+      "head.dense.bias":                        "cls.bias",
+      "head.norm.weight":                       "cls.norm.weight",
+      "head.norm.bias":                         "cls.norm.bias",
+      "classifier.weight":                      "cls.output.weight",
+      "classifier.bias":                        "cls.output.bias"
+    },
+    "block": {
+      "attn_norm.weight": "attn_norm.weight",
+      "attn_norm.bias":   "attn_norm.bias",
+      "attn.Wqkv.weight": [
+        {"role": "attn_q.weight", "do": [{"reshape": ["3 * (hidden_size ?? 768)", "(hidden_size ?? 768)"]}, {"slice": [0, "0", "(hidden_size ?? 768)"]}]},
+        {"role": "attn_k.weight", "do": [{"reshape": ["3 * (hidden_size ?? 768)", "(hidden_size ?? 768)"]}, {"slice": [0, "(hidden_size ?? 768)", "(hidden_size ?? 768)"]}]},
+        {"role": "attn_v.weight", "do": [{"reshape": ["3 * (hidden_size ?? 768)", "(hidden_size ?? 768)"]}, {"slice": [0, "2 * (hidden_size ?? 768)", "(hidden_size ?? 768)"]}]}],
+      "attn.Wqkv.bias": [
+        {"role": "attn_q.bias", "do": [{"reshape": ["3 * (hidden_size ?? 768)"]}, {"slice": [0, "0", "(hidden_size ?? 768)"]}]},
+        {"role": "attn_k.bias", "do": [{"reshape": ["3 * (hidden_size ?? 768)"]}, {"slice": [0, "(hidden_size ?? 768)", "(hidden_size ?? 768)"]}]},
+        {"role": "attn_v.bias", "do": [{"reshape": ["3 * (hidden_size ?? 768)"]}, {"slice": [0, "2 * (hidden_size ?? 768)", "(hidden_size ?? 768)"]}]}],
+      "attn.Wo.weight":   "attn_output.weight",
+      "attn.Wo.bias":     "attn_output.bias",
+      "mlp_norm.weight":  "ffn_norm.weight",
+      "mlp_norm.bias":    "ffn_norm.bias",
+      "mlp.Wi.weight": [
+        {"role": "ffn_gate.weight", "do": [{"reshape": ["2 * (intermediate_size ?? 1152)", "(hidden_size ?? 768)"]}, {"slice": [0, "0", "(intermediate_size ?? 1152)"]}]},
+        {"role": "ffn_up.weight", "do": [{"reshape": ["2 * (intermediate_size ?? 1152)", "(hidden_size ?? 768)"]}, {"slice": [0, "(intermediate_size ?? 1152)", "(intermediate_size ?? 1152)"]}]}],
+      "mlp.Wo.weight":    "ffn_down.weight"
+    }
+  }
+}

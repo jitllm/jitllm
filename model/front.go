@@ -780,7 +780,7 @@ func (m *Model) headGraph(hidden bool) (*graph.Graph, Uncovered, error) {
 func (m *Model) headGraphOf(hidden, collapsed bool) (*graph.Graph, Uncovered, error) {
 	c := m.Cfg
 	switch {
-	case c.Pooling != jlm.PoolNone || c.Head != nil:
+	case c.Pooling != jlm.PoolNone || c.Head != nil || len(c.Labels) != 0:
 		return nil, UncoveredPooling, nil
 	case c.Streams() > 1 && !collapsed:
 		return nil, UncoveredStreams, nil
@@ -810,11 +810,11 @@ func (m *Model) mtpHeadGraph(hidden bool, li int) (*graph.Graph, error) {
 }
 
 // poolGraph is the readout the container states in place of a head: an
-// embedding model's pool, a pointer's, a marker head's or a joint head's;
-// nil for a model that reads none out.
+// embedding model's pool, a pointer's, a marker head's, a joint head's or a
+// token classifier's; nil for a model that reads none out.
 func (m *Model) poolGraph() (*graph.Graph, Uncovered, error) {
 	c := m.Cfg
-	if c.Pooling == jlm.PoolNone && !c.Joint && !c.MarkPointer && c.Head == nil {
+	if c.Pooling == jlm.PoolNone && !c.Joint && !c.MarkPointer && c.Head == nil && len(c.Labels) == 0 {
 		return nil, Covered, nil
 	}
 	all, _ := m.Inventory(jlm.DenseBlock)

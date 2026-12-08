@@ -241,7 +241,11 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	// which its Open refuses. The thirty-third, each block's window,
 	// implies the first thirty-two, no shared pages standing for none; an
 	// older reader drops it and reads the windows its blocks' graphs state.
-	windows := len(c.Windows) != 0
+	// The thirty-fourth, a token classifier's labels, implies the first
+	// thirty-three, no windows standing for none; an older reader drops it
+	// and opens the model as the encoder it is.
+	tokenLabels := len(c.TokenLabels) != 0
+	windows := tokenLabels || len(c.Windows) != 0
 	shared := windows || len(c.WeightsOf) != 0
 	front := shared || c.Front.Stated()
 	gen := front || c.Generation != nil
@@ -474,6 +478,9 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		for _, n := range c.Windows {
 			w.u32(n)
 		}
+	}
+	if tokenLabels {
+		encodeStrs(w, c.TokenLabels)
 	}
 	return w.b
 }
@@ -722,6 +729,9 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 		for range r.count(4) {
 			c.Windows = append(c.Windows, r.u32())
 		}
+	}
+	if r.err == nil && len(r.b) > 0 {
+		c.TokenLabels = decodeStrs(r)
 	}
 	if r.err != nil {
 		return nil, r.err
