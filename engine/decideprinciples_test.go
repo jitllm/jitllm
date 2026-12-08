@@ -94,14 +94,22 @@ func TestDecisionPagesWithTheSameAnswer(t *testing.T) {
 // TestDecisionDoesNotAllocate is the allocation principle on the label
 // readouts: a warm question's engine half -- the prompt's prefill, the label
 // pick and the composed readout -- makes zero heap allocations, on the CPU
-// and with every block on each card present. Writing the prompt (the
+// and with every block on each card present, with and without a prefix
+// cache to restore from. Writing the prompt (the
 // template, the tokenizer) is the request's text work, outside the window.
 func TestDecisionDoesNotAllocate(t *testing.T) {
 	for _, c := range decisionCases() {
 		t.Run(c.name, func(t *testing.T) {
 			m := openDecision(t, c)
 			defer m.Close()
-			t.Run("cpu", func(t *testing.T) { decisionAllocs(t, m, nil) })
+			// A causal prompt goes through the prefix cache where the session
+			// holds a store, as the server's and the CLI's deciders do: the
+			// warm questions restore their preamble from it.
+			causal := !m.Cfg.NonCausal
+			t.Run("cpu", func(t *testing.T) { decisionAllocs(t, m, nil, false) })
+			if causal {
+				t.Run("cpu-cached", func(t *testing.T) { decisionAllocs(t, m, nil, true) })
+			}
 			for _, spec := range stepDevices() {
 				t.Run(spec, func(t *testing.T) {
 					g, err := openGPU(t, gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff))
@@ -109,14 +117,17 @@ func TestDecisionDoesNotAllocate(t *testing.T) {
 						noDevice(t, spec, err)
 					}
 					defer g.Close()
-					decisionAllocs(t, m, g)
+					decisionAllocs(t, m, g, false)
+					if causal {
+						t.Run("cached", func(t *testing.T) { decisionAllocs(t, m, g, true) })
+					}
 				})
 			}
 		})
 	}
 }
 
-func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
+func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU, cached bool) {
 	in, err := NewInstance(m, 4096, WithKVF16(false))
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +144,12 @@ func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
 	d, err := NewDecider(in)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cached {
+		mustKey(t, in, "decide/allocs")
+		if err := in.ShareKV(NewSharedStore()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	state, qs := decisionRequest(t, "support")
 	if _, err := d.Decide(state, qs); err != nil {
@@ -151,8 +168,15 @@ func decisionAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
 	}
 	one()
 	one()
+	d.restored = 0
 	if w := countAllocs(one); w.engine != 0 {
 		t.Errorf("%d engine allocations over %d warm prompts:\n%s", w.engine, len(prompts), w.where)
+	}
+	if cached && d.restored == 0 {
+		t.Fatalf("%d warm prompts restored nothing from the store: the cached path was not run", len(prompts))
+	}
+	if cached {
+		t.Logf("%d warm prompts restored %d tokens", len(prompts), d.restored)
 	}
 }
 

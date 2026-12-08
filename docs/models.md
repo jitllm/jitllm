@@ -8,7 +8,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 `go run ./scripts/genmodels docs/models.md`.
 
 - **72** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
-- **41** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **28** graphs, **5** of them reached only from safetensors
+- **43** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **28** graphs, **5** of them reached only from safetensors
 - **36** graphs in all (`convert.GraphOf`, each a library file)
 - **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
@@ -25,7 +25,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 |---|---|---|---|
 | `apertus` | `apertus` | `ApertusForCausalLM` | Apertus 8B, 70B |
 | `arcee` | `arcee` | `ArceeForCausalLM` | AFM-4.5B |
-| `classic` | `bert`, `cohere2`, `command-r`, `dbrx`, `falcon`, `modern-bert`, `nemotron`, `nomic-bert`, `phi2`, `phimoe`, `stablelm`, `starcoder`, `starcoder2` | `PhiMoEForCausalLM`, `PhimoeForCausalLM` | `bert`: all-MiniLM, mxbai-embed-large, bge-large, snowflake-arctic-embed (embeddings); `cohere2`: Command R7B, Command A; `command-r`: Command-R, Aya, Aya Expanse; `dbrx`: DBRX; `falcon`: Falcon 7B, 40B, 180B; `modern-bert`: Laya (decision model, /v1/systemone); `nemotron`: Nemotron-4 Minitron, Nemotron-Mini; `nomic-bert`: nomic-embed-text (embeddings); `phi2`: Phi-2; `phimoe`: Phi-3.5-MoE, Phi-mini-MoE; `stablelm`: StableLM 2, StableLM 3B; `starcoder`: StarCoder, StarCoderBase, SantaCoder; `starcoder2`: StarCoder2 |
+| `classic` | `bert`, `cohere2`, `command-r`, `dbrx`, `falcon`, `modern-bert`, `nemotron`, `nomic-bert`, `phi2`, `phimoe`, `stablelm`, `starcoder`, `starcoder2` | `BertForTokenClassification`, `ModernBertForTokenClassification`, `PhiMoEForCausalLM`, `PhimoeForCausalLM` | `bert`: all-MiniLM, mxbai-embed-large, bge-large, snowflake-arctic-embed (embeddings); `cohere2`: Command R7B, Command A; `command-r`: Command-R, Aya, Aya Expanse; `dbrx`: DBRX; `falcon`: Falcon 7B, 40B, 180B; `modern-bert`: Laya (decision model, /v1/systemone); `nemotron`: Nemotron-4 Minitron, Nemotron-Mini; `nomic-bert`: nomic-embed-text (embeddings); `phi2`: Phi-2; `phimoe`: Phi-3.5-MoE, Phi-mini-MoE; `stablelm`: StableLM 2, StableLM 3B; `starcoder`: StarCoder, StarCoderBase, SantaCoder; `starcoder2`: StarCoder2 |
 | `compressed` | `deepseek4` | -- | DeepSeek V4 |
 | `dots1` | `bailingmoe2`, `dots1` | `Dots1ForCausalLM` | `bailingmoe2`: Ling 2.0 and Ring 2.0; `dots1`: dots.llm1 |
 | `ergo` | -- | `ErgoForCausalLM` | Ergo, its experts MXFP4 as published (safetensors only) |
@@ -69,6 +69,7 @@ classes; any other is refused, and `model_type` is not a fallback.
 |---|---|---|
 | `ApertusForCausalLM` | `apertus` | Apertus |
 | `ArceeForCausalLM` | `arcee` | AFM-4.5B |
+| `BertForTokenClassification` | `classic` | BERT token classifiers (named entities, PII tags), a label a token |
 | `BitNetForCausalLM` | `mixtral` | BitNet b1.58 2B-4T: the release, and its bf16 master weights |
 | `DeepseekV2ForCausalLM` | `latent` | DeepSeek-V2, V2-Lite, Coder-V2 |
 | `DeepseekV3ForCausalLM` | `latent` | DeepSeek-V3, R1, Kimi-K2, Moonlight |
@@ -93,6 +94,7 @@ classes; any other is refused, and `model_type` is not a fallback.
 | `LlamaForCausalLM` | `mixtral` | Llama 2 and 3, Mistral 7B, SmolLM2, TinyLlama |
 | `Ministral3ForCausalLM` | `mixtral` | Ministral 3's text model |
 | `MixtralForCausalLM` | `mixtral` | Mixtral 8x7B, 8x22B |
+| `ModernBertForTokenClassification` | `classic` | ModernBERT token classifiers (named entities, PII tags), a label a token |
 | `OPTForCausalLM` | `opt` | OPT 125M to 66B with pre-norm blocks (safetensors only) |
 | `Olmo2ForCausalLM` | `olmo2` | OLMo 2 |
 | `Olmo3ForCausalLM` | `olmo2` | OLMo 3 (its sliding window makes it the olmo3 graph) |

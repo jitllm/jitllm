@@ -270,8 +270,10 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	s.relocateFresh(total)
 	// One token is decode; the batched path would allocate megabytes to beat
 	// it by nothing. Single-sequence only, because Forward writes row 0; a
-	// batch slot takes the chunked path at any length.
-	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil {
+	// batch slot takes the chunked path at any length, and so does a prompt
+	// that picks labels, whose pick is the chunked path's last row: a
+	// restored prompt's tail may be a row or two.
+	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() {
 		var lg []float32
 		var err error
 		s.forwardPrompts++
@@ -406,6 +408,14 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		// in one ends where it does, past the chunk's width if it must.
 		if len(s.bidir) > 0 && !s.bidirCutFault {
 			n = min(s.bidirChunk(s.seqPos(slot), n), total-base)
+		}
+		// A placed linear block's summary is a restore point only where a
+		// chunk ends (recChunkPoint), so on a device a chunk that would step
+		// over the mark ends at it: the prompt after this one resumes where
+		// the two part, as a host block's row loop lets it (recRowPoint).
+		if m := s.recMark - s.seqPos(slot); m > 0 && m < n && slot == 0 && s.devCount() > 0 &&
+			len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn() {
+			n = m
 		}
 		// A block an earlier chunk moved (relocateFor) can widen the
 		// device's chunk past what the prompt was sized for -- a second card

@@ -99,6 +99,31 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			if len(m.Cfg.Labels) != 0 {
+				tg, err := NewTagger(m, WithKVF16(false))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tg.Close()
+				if err := tg.SetDeviceLayers(g, -1); err != nil {
+					t.Fatal(err)
+				}
+				if n := tg.DeviceBlocks(); n != m.Cfg.NLayer {
+					t.Fatalf("the card took %d of %d blocks: %v (%s)", n, m.Cfg.NLayer, tg.DeviceDeclines(), g.Err())
+				}
+				formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
+				out := make([]TokenTag, 3)
+				for i := range 3 {
+					if err := tg.TagIDs([]int32{1, int32(2 + i), 3}, out); err != nil {
+						t.Fatalf("TagIDs on the card: %v (%s)", err, g.Err())
+					}
+				}
+				if s := g.Stats(); s.UnformedAtStep != formed {
+					t.Fatalf("the card formed %d part(s) at a step after placement: %s", s.UnformedAtStep-formed, g.Err())
+				}
+				refusedAtStep(t, g, before)
+				return
+			}
 			if m.IsEmbedding() {
 				// An embedding model runs through its embedder, every block on
 				// the card.
@@ -654,6 +679,23 @@ func markerScores(t *testing.T, s *Instance, i int) []float32 {
 func auditRun(t *testing.T, m *model.Model, io ...Option) {
 	t.Helper()
 	ids := []int32{1, 2, 3, 4, 5}
+	if len(m.Cfg.Labels) != 0 {
+		tg, err := NewTagger(m, io...)
+		if err != nil {
+			t.Fatalf("NewTagger: %v", err)
+		}
+		defer tg.Close()
+		out := make([]TokenTag, len(ids))
+		if err := tg.TagIDs(ids, out); err != nil {
+			t.Fatalf("TagIDs: %v", err)
+		}
+		for _, o := range out {
+			if o.Label < 0 || int(o.Label) >= len(m.Cfg.Labels) || !(o.Score >= 0 && o.Score <= 1) {
+				t.Fatalf("TagIDs read %+v", o)
+			}
+		}
+		return
+	}
 	if m.IsEmbedding() {
 		e, err := NewEmbedder(m, io...)
 		if err != nil {
@@ -729,6 +771,36 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 		return
 	}
 	const steps = 3
+	if len(m.Cfg.Labels) != 0 {
+		tg, err := NewTagger(m, instOpts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tg.Close()
+		asked := tg.st.Account(nn.CPU).Asks
+		out := make([]TokenTag, 3)
+		for i := range steps {
+			if err := tg.TagIDs([]int32{1, int32(2 + i), 3}, out); err != nil {
+				t.Fatalf("TagIDs: %v", err)
+			}
+		}
+		if n := tg.st.Account(nn.CPU).Asks - asked; n != 0 {
+			t.Fatalf("the taggings asked the composer for %d form(s) after the instance was made", n)
+		}
+		served, declined := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedBlock)
+		for i, n := range declined {
+			if n > 0 {
+				t.Fatalf("%d block steps declined on the composed CPU: %s (%v)", n, nn.DeclineName(i), tg.st.Account(nn.CPU).FormErr)
+			}
+		}
+		if served == 0 {
+			t.Fatal("the taggings served no block step on the composed CPU")
+		}
+		if ps, _ := tg.st.Account(nn.CPU).Steps.Of(nn.ComposedPool); ps == 0 {
+			t.Fatal("the taggings served no readout on the composed CPU")
+		}
+		return
+	}
 	if m.IsEmbedding() {
 		e, err := NewEmbedder(m, instOpts...)
 		if err != nil {
@@ -983,6 +1055,21 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			t.Logf("%s: over 2 GiB and not on this box, not swept (JITLLM_SLOW=1 admits it)", name)
 		case !towers:
 			missing("%s: MODEL MISSING: its safetensors fixture %s is not on this box", name, dir)
+		}
+	}
+	// The token classifiers' fixtures and checkpoints, named by their
+	// goldens (scripts/tokclassgold.py).
+	tagGoldens, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "tokclass", "*.json"))
+	for _, g := range tagGoldens {
+		rel := tagGoldDir(g)
+		dir := testmodels.Path(rel)
+		switch {
+		case rel == "":
+			t.Errorf("%s: names no model directory", g)
+		case fileExists(filepath.Join(dir, "config.json")):
+			add(rel+" (safetensors)", dir, true)
+		case !towers:
+			missing("%s: MODEL MISSING: its safetensors directory %s is not on this box", rel, dir)
 		}
 	}
 	// The decision models' files, which sit deeper than one directory down

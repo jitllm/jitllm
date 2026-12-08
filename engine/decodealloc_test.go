@@ -169,6 +169,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 	resident := WithPageBudget(1 << 40)
 	// Every embedding model's warm call (embedprinciples_test.go).
 	eachEmbedModel(t, func(t *testing.T, path string) { embedDoesNotAllocate(t, path, specs) })
+	eachTagModel(t, func(t *testing.T, path string) { tagDoesNotAllocate(t, path, specs) })
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			// jlmOf skips naming the model when neither it nor its container

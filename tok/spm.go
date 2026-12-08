@@ -78,6 +78,9 @@ type Vocab struct {
 	// built once at load from the container's stored stages or the caller's
 	// override.
 	pipe *pipeline
+	// nfc composes each run of text to NFC before the pipeline, as the
+	// tokenizer.json's normalizer states (jlm.PreNFC).
+	nfc bool
 
 	// AddBOS and AddSpacePrefix default to true for SPM where the file does not
 	// say: sentencepiece's add_dummy_prefix and a LlamaTokenizer's

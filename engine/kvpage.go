@@ -1470,10 +1470,12 @@ func (s *Instance) appendSpanKey(key []int32, p0 int, spans []model.Span) []int3
 // the id per row the pages are named by: the tokens for a text prompt, and for
 // a mixed one (PrefillCachedMixed) a token's id or an image row's name. A key
 // shorter than the prompt restores no further than it reaches. run prefills
-// the rows from n on, after the restore.
+// the rows from n on, after the restore. A prompt that picks labels
+// (PickIDs, nn.Head.Pick) takes no whole-prompt hit: the pick is its last
+// row's work, which no stored logits stand for.
 func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]float32, error)) ([]float32, error) {
 	s.markParting(key)
-	n, full, err := s.restoreKey(key, rows, true)
+	n, full, err := s.restoreKey(key, rows, !s.picks())
 	if err != nil {
 		return nil, err
 	}
@@ -1491,6 +1493,12 @@ func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]fl
 		return nil, err
 	}
 	return lg, nil
+}
+
+// picks says the prompt in flight picks labels at its last row (PickIDs,
+// nn.Head.Pick) rather than projecting its logits.
+func (s *Instance) picks() bool {
+	return len(s.PickIDs) > 0 || (s.head != nil && len(s.head.Pick) > 0)
 }
 
 // RestorePrefix is the restore half of PrefillCached: it restores the
