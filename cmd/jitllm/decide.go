@@ -56,6 +56,20 @@ func decideCmd(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", fs.Arg(0), err)
 	}
+	// The questions' prompts share the template's preamble and the state, and
+	// requests their preamble: each restores what the store holds of it, held
+	// once (Instance.ShareKV), or copied where a device names no pages. Past
+	// a request the store keeps what the last prompt holds and no more.
+	var store *engine.SharedStore
+	if d.Caches() {
+		store = engine.NewSharedStore()
+		if err := in.SetCacheKey("decide"); err != nil {
+			return err
+		}
+		if err := in.ShareKV(store); err != nil {
+			in.SetKVStore(store)
+		}
+	}
 	fmt.Fprintf(os.Stderr, "%s: %d blocks on %s, loaded in %v\n",
 		fs.Arg(0), in.GPULayers(), devName, time.Since(t0).Round(time.Millisecond))
 	out := bufio.NewWriter(os.Stdout)
@@ -70,7 +84,11 @@ func decideCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "%d questions, %d tokens in %v\n", len(qs), d.InputTokens(), time.Since(t).Round(time.Microsecond))
+		took := time.Since(t)
+		if store != nil {
+			store.Trim(0)
+		}
+		fmt.Fprintf(os.Stderr, "%d questions, %d tokens (%d restored) in %v\n", len(qs), d.InputTokens(), d.RestoredTokens(), took.Round(time.Microsecond))
 		if _, err := out.Write(d.DecisionResponse(fs.Arg(0), qs, ans)); err != nil {
 			return err
 		}

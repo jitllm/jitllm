@@ -119,6 +119,9 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 			if d.d, asked = engine.NewDecider(in); asked != nil {
 				return asked
 			}
+			if err := lm.ttft.attachDecider(in, d.d); err != nil {
+				return err
+			}
 		}
 		d.d.Use(in)
 		ans, asked = d.d.DecideMedia(o.State, o.Questions, pics, videos)
@@ -130,7 +133,15 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 	if err != nil {
 		return nil, err
 	}
-	lm.tokensPrefilled.Add(int64(d.d.InputTokens()))
+	prompted, restored := d.d.InputTokens(), d.d.RestoredTokens()
+	lm.ttft.restored.Add(int64(restored))
+	lm.ttft.computed.Add(int64(prompted - restored))
+	lm.tokensPrefilled.Add(int64(prompted))
+	if lm.ttft.kv != nil && d.d.Caches() {
+		// The store grew by what the prompts sealed: its bound follows, as
+		// after a generate.
+		e.applyPageBudget(lm, nil)
+	}
 	return &DecideResult{ModelID: lm.id, Answers: ans, Body: d.d.DecisionResponse(lm.id, o.Questions, ans),
 		InputTokens: d.d.InputTokens(), QueuedFor: t1.Sub(t0), Took: time.Since(t1)}, nil
 }
