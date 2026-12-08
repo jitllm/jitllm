@@ -686,6 +686,10 @@ type Stats struct {
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
+	// StreamPageOuts counts page-outs of blocks streaming their experts,
+	// their banks and place in the page space kept, and SpaceRejoins the
+	// page-ins of those in the space: each reads it again at once.
+	StreamPageOuts, SpaceRejoins int
 	// SplitSteps counts a streamed block's decode steps split by where its
 	// pages are (nn.SplitOut), SplitHits the selected experts those steps
 	// ran on the card from its page space and SplitMisses those they left to
@@ -1113,6 +1117,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
 	s.CrossBlockEvictions += o.CrossBlockEvictions
+	s.StreamPageOuts += o.StreamPageOuts
+	s.SpaceRejoins += o.SpaceRejoins
 	s.SplitSteps += o.SplitSteps
 	s.SplitHits += o.SplitHits
 	s.SplitMisses += o.SplitMisses

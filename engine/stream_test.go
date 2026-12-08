@@ -264,6 +264,7 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 		t.Fatal("the fixture has no mixture block")
 	}
 	trials := 0
+	var heads []bool
 	run := func(opts ...gpu.Option) ([][]float32, gpu.Stats, int) {
 		t.Helper()
 		opts = append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}, opts...)
@@ -289,6 +290,7 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 			}
 			out[i] = append([]float32(nil), l...)
 		}
+		heads = append(heads, s.HeadOnDevice())
 		return out, g.Stats(), s.GPULayers()
 	}
 	_, rs, rp := run()
@@ -315,6 +317,11 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 	want, fs, fp := run(budget, gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true; c.NoAutoStream = true }))
 	if fp != sp || fs.StreamBlocks != ss.StreamBlocks {
 		t.Fatalf("auto placed %d blocks (%d streamed), forced streaming %d (%d)", sp, ss.StreamBlocks, fp, fs.StreamBlocks)
+	}
+	// A mixture refused resident before it streamed leaves the card's slot
+	// width at its base: the projection is placed as the forced arm's is.
+	if heads[1] != heads[2] {
+		t.Fatalf("the projection on the card: auto %v, forced streaming %v", heads[1], heads[2])
 	}
 	if ss.StreamBlocks == 0 || ss.StreamFills == 0 {
 		t.Fatalf("auto: %d blocks placed, %d streamed, %d fills: the block was not streamed (%s)",

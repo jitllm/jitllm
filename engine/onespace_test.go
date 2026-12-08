@@ -41,6 +41,13 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // A block that leaves the card and comes back joins the space it left
 // (spaceTakesABlockBack): one space is made, every streamed block in it.
 //
+// A block paged out at a step, under a budget one byte short of what the
+// card holds (the mixed model, whose blocks page past the card's slack), pages its base alone and keeps its place in the space: its
+// page-in reads the space at once, with no placement in between
+// (spaceKeepsAPagedBlock). Pinning a streamed block pages nothing
+// (StreamPageOuts 0); a page-out that leaves the space leaves the block on
+// its plain bank (SpaceBlocks below Streaming) until a placement ends.
+//
 // VIOLATION SIGNATURE. A space per block (sizeAutoCaches giving each block a
 // space of its own) leaves each block's misses to its own pages: the
 // counter stays 0. A space per bank format leaves the mixed model's blocks
@@ -54,6 +61,12 @@ func TestCardPagesShareOneSpace(t *testing.T) {
 			for _, spec := range testdevices.Specs("cuda:0") {
 				t.Run(spec, func(t *testing.T) { cardPagesShareOneSpace(t, path, spec, name == mixedSpaceModel) })
 				t.Run(spec+"/back", func(t *testing.T) { spaceTakesABlockBack(t, path, spec) })
+				// synth-hf-ergo's blocks are 60 KB a base beside the card's
+				// slack (Stats.Slack): a page-in's room is never made by
+				// paging the others out, at any budget.
+				if name == mixedSpaceModel {
+					t.Run(spec+"/page-out", func(t *testing.T) { spaceKeepsAPagedBlock(t, path, spec) })
+				}
 			}
 		})
 	}
@@ -222,5 +235,83 @@ func spaceTakesABlockBack(t *testing.T, path, spec string) {
 	if st.SpacesMade != 1 || st.SpaceBlocks != st.Streaming || st.SpaceBlocks != before.SpaceBlocks {
 		t.Fatalf("%d space(s) made, %d of %d streamed blocks in one (%d before the move): the block that came back did not join the space",
 			st.SpacesMade, st.SpaceBlocks, st.Streaming, before.SpaceBlocks)
+	}
+}
+
+// spaceKeepsAPagedBlock runs a model whose every block streams into one
+// space under a budget that pages blocks out at every step: each block paged
+// out and in reads the space again at its page-in, the logits the space's
+// without a budget bit for bit.
+func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	k := m.Cfg.NExpertUsed
+	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
+	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	want, _ := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(2*k-1), io...)
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, streamedSpace(2*k-1)...)...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	s := testInstance(t, m, len(ids)+8, io...)
+	defer s.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.GPULayers() != m.Cfg.NLayer {
+		t.Fatalf("%d of %d blocks on %s (%s)", s.GPULayers(), m.Cfg.NLayer, spec, declinesOf(g.Stats()))
+	}
+	got := make([][]float32, len(ids))
+	for i := range got {
+		got[i] = make([]float32, len(want[i]))
+	}
+	step := func(i int) {
+		l, err := s.Forward(ids[i])
+		if err != nil {
+			t.Fatalf("Forward: %v (%s)", err, g.Err())
+		}
+		copy(got[i], l)
+	}
+	step(0)
+	step(1)
+	full := g.Stats()
+	if _, err := g.SetBudget(full.BudgetUsed - 1); err != nil {
+		t.Fatal(err)
+	}
+	mid := g.Stats()
+	for i := 2; i < 6; i++ {
+		step(i)
+	}
+	warm := g.Stats()
+	w := countAllocs(func() {
+		for i := 6; i < len(ids); i++ {
+			step(i)
+		}
+	})
+	st := g.Stats()
+	t.Logf("%d warm steps, %d page-ins: %d engine allocations", len(ids)-6, st.PageIns-warm.PageIns, w.engine)
+	t.Logf("slack %d; budget %d: %d page-outs of streamed blocks, %d page-ins reading the space again; %d of %d streamed blocks in %d space(s), %d dropped; hits %d -> %d",
+		full.Slack, full.BudgetUsed-1, st.StreamPageOuts, st.SpaceRejoins, st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped, mid.StreamCacheHits, st.StreamCacheHits)
+	switch {
+	case st.StreamPageOuts-mid.StreamPageOuts < len(ids)-2:
+		t.Fatalf("%d page-outs of streamed blocks over %d steps: the budget paged no streamed block at a step", st.StreamPageOuts-mid.StreamPageOuts, len(ids)-2)
+	case st.SpaceRejoins == 0:
+		t.Fatalf("%d page-outs and no page-in read the space again", st.StreamPageOuts)
+	case st.SpacesMade != 1 || st.CachesDropped != 0 || st.Streaming < 2 || st.SpaceBlocks != st.Streaming:
+		t.Fatalf("%d of %d streamed blocks in the space, %d space(s) made, %d dropped: a paged block left the space",
+			st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped)
+	case st.StreamCacheHits == mid.StreamCacheHits:
+		t.Fatalf("no hit after the budget: the paged blocks did not read the space")
+	}
+	for p := range ids {
+		for i := range want[p] {
+			if want[p][i] != got[p][i] {
+				t.Fatalf("pos %d logit %d: %v paged, %v in the space unpaged", p, i, got[p][i], want[p][i])
+			}
+		}
 	}
 }
