@@ -96,6 +96,12 @@ func evalExpr(t *testing.T, e *jlm.Expr, in [][]float64, stored map[jlm.Role][]f
 				}
 			case jlm.FnAbs:
 				out[i] = math.Abs(a)
+			case jlm.FnSin:
+				out[i] = math.Sin(a)
+			case jlm.FnCos:
+				out[i] = math.Cos(a)
+			case jlm.FnAtan2:
+				out[i] = math.Atan2(a, b)
 			case jlm.FnLess:
 				out[i] = 0
 				if a < b {

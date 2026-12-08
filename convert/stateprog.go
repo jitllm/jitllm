@@ -497,7 +497,8 @@ func inName(i int) string {
 // container's.
 func exprFns() map[string]jlm.Fn {
 	return map[string]jlm.Fn{"exp": jlm.FnExp, "log": jlm.FnLog, "sqrt": jlm.FnSqrt, "tanh": jlm.FnTanh,
-		"sigmoid": jlm.FnSigmoid, "max": jlm.FnMax, "min": jlm.FnMin, "abs": jlm.FnAbs}
+		"sigmoid": jlm.FnSigmoid, "max": jlm.FnMax, "min": jlm.FnMin, "abs": jlm.FnAbs,
+		"sin": jlm.FnSin, "cos": jlm.FnCos, "atan2": jlm.FnAtan2}
 }
 
 // exprPaths are the names of x's paths that are not among operands: the
@@ -666,7 +667,9 @@ func exprFolds() map[string]func([]float64) float64 {
 		"exp": func(a []float64) float64 { return math.Exp(a[0]) }, "log": func(a []float64) float64 { return math.Log(a[0]) },
 		"sqrt": func(a []float64) float64 { return math.Sqrt(a[0]) }, "tanh": func(a []float64) float64 { return math.Tanh(a[0]) },
 		"abs": func(a []float64) float64 { return math.Abs(a[0]) },
-		"max": func(a []float64) float64 { return math.Max(a[0], a[len(a)-1]) },
-		"min": func(a []float64) float64 { return math.Min(a[0], a[len(a)-1]) },
+		"sin": func(a []float64) float64 { return math.Sin(a[0]) }, "cos": func(a []float64) float64 { return math.Cos(a[0]) },
+		"atan2": func(a []float64) float64 { return math.Atan2(a[0], a[len(a)-1]) },
+		"max":   func(a []float64) float64 { return math.Max(a[0], a[len(a)-1]) },
+		"min":   func(a []float64) float64 { return math.Min(a[0], a[len(a)-1]) },
 	}
 }
