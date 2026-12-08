@@ -97,6 +97,10 @@ const (
 	// written, empty when the model has none. A reader that predates the kind
 	// refuses the container by its version (v32).
 	PrePattern PreOpKind = 12
+	// PreNFC is the tokenizer.json's NFC normalizer: the text is composed to
+	// Unicode Normalization Form C before the stages after it run. No
+	// parameters; a reader that predates the code refuses the vocabulary.
+	PreNFC PreOpKind = 13
 )
 
 // PreOp is one stage, with every parameter the stage takes. A reader runs these
