@@ -87,12 +87,12 @@ func kimodoContainer(t *testing.T, name, motion string) string {
 }
 
 // TestKimodoEncoderMatchesThePublisher embeds each golden text, wrapped in
-// the encoder's instruction, through the container's tokenizer and blocks
-// on the CPU device and on the card, and holds the raw pooled feature --
-// the mean over the rows past the instruction -- to the publisher's
-// pipeline over the same merged weights. The ids are the golden's. The
-// publisher's own bf16 run is reported beside it, the band its arithmetic
-// moves the feature by.
+// the instruction the container states (jlm.Config.EmbedWrap), through the
+// container's tokenizer and blocks on the CPU device and on the card, and
+// holds the raw pooled feature -- the mean over the rows past the
+// instruction -- to the publisher's pipeline over the same merged weights.
+// The ids are the golden's. The publisher's own bf16 run is reported beside
+// it, the band its arithmetic moves the feature by.
 func TestKimodoEncoderMatchesThePublisher(t *testing.T) {
 	gp := testmodels.Path("kimodo/goldens/enc.json")
 	b, err := os.ReadFile(gp)
@@ -121,7 +121,7 @@ func TestKimodoEncoderMatchesThePublisher(t *testing.T) {
 	}
 	arm := func(t *testing.T, e *Embedder) {
 		for _, c := range g.Texts {
-			ids := m.EmbedIDs("<|start_header_id|>user<|end_header_id|>\n\n" + c.Text + "<|eot_id|>")
+			ids := m.EmbedIDs(c.Text)
 			if !slices.Equal(ids, c.IDs) {
 				t.Fatalf("%q: ids %v, the publisher's %v", c.Text, ids, c.IDs)
 			}

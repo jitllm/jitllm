@@ -16,7 +16,9 @@
       "rope.freq_base":                   {"float": "rope_parameters.rope_theta ?? rope_theta ?? 10000"},
       "attention.causal":                 {"uint": "0"},
       "pooling_type":                     {"uint": "1"},
-      "pooling_from":                     {"uint": "5"}
+      "pooling_from":                     {"uint": "5"},
+      "prompt_prefix":                    {"string": "'<|start_header_id|>user<|end_header_id|>\n\n'"},
+      "prompt_suffix":                    {"string": "'<|eot_id|>'"}
     },
     "vocab": "vocab_size ?? 32000",
     "head": {"tensor": "lm_head.weight", "tied": "false"},

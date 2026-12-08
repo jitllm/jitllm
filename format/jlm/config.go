@@ -444,6 +444,11 @@ type Config struct {
 	// an instruction the prompt carries before its text. The thirty-fifth
 	// optional tail.
 	PoolFrom uint32
+	// EmbedWrap is the instruction an embedding model's text is wrapped
+	// in before it is tokenized: the text, its surrounding white space
+	// removed, between EmbedWrap[0] and EmbedWrap[1]. The thirty-sixth
+	// optional tail.
+	EmbedWrap [2]string
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:

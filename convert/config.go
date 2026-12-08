@@ -515,6 +515,17 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 		}
 		c.PoolFrom = uint32(v)
 	}
+	// prompt_prefix and prompt_suffix are the instruction an embedding
+	// model's text is wrapped in.
+	for i, k := range [2]string{"prompt_prefix", "prompt_suffix"} {
+		if kv, ok := f.Key(k); ok {
+			s, ok := kv.String()
+			if !ok || pooling == 0 {
+				return nil, fmt.Errorf("convert: %s: %s is not a string, or the model embeds nothing", name, k)
+			}
+			c.EmbedWrap[i] = s
+		}
+	}
 	if err := denseHeadsFit(f); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
