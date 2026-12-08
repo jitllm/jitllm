@@ -330,7 +330,7 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if err != nil {
 				return nil, err
 			}
-			out = b.Emit(OpGatherRows, nil, []Result{{Name: "table", Width: s.K, Rows: s.Rows}},
+			out = b.Emit(OpGatherRows, nil, []Result{{Name: "table", Width: s.K, Rows: max(s.Rows, 1)}},
 				[]Binding{{Role: op.Bind[0], K: s.K, Rows: s.Rows}}, TableRows(), nil, nil)[0]
 		case jlm.TOpRowsAttend:
 			w, h, g := width(ins[0]), int(op.Span), int(op.Width)

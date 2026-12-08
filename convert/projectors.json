@@ -1984,38 +1984,38 @@
      {"op": "slice", "in": "xu", "offset": "5 + 3 * v.joints", "width": "6 * v.joints", "out": "rd"},
      {"op": "slice", "in": "xu", "offset": "5 + 12 * v.joints", "width": "4"},
      {"op": "stated", "expr": "where(0.5 < x, 1, 0)", "out": "fc"},
-     {"op": "gather_elems", "in": "rd", "expr": "6 * (col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "xr"},
-     {"op": "gather_elems", "in": "rd", "expr": "6 * (col / 3) + 3 + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "yr"},
+     {"op": "gather_elems", "in": "rd", "expr": "row * 6 * v.joints + 6 * (col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "xr"},
+     {"op": "gather_elems", "in": "rd", "expr": "row * 6 * v.joints + 6 * (col / 3) + 3 + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "yr"},
      {"op": "stated", "in": "xr", "expr": "x * x"},
      {"op": "sum", "span": "3", "out": "xn_ss"},
      {"op": "stated", "expr": "sqrt(x)"},
-     {"op": "gather_elems", "expr": "col / 3", "width": "3 * v.joints", "out": "xn_n"},
+     {"op": "gather_elems", "expr": "row * v.joints + col / 3", "width": "3 * v.joints", "out": "xn_n"},
      {"op": "stated", "in": ["xr", "xn_n"], "expr": "x / y", "out": "xn"},
      {
       "op": "gather_elems",
       "in": "xn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
       "width": "3 * v.joints",
       "out": "zr_a1"
      },
      {
       "op": "gather_elems",
       "in": "xn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
       "width": "3 * v.joints",
       "out": "zr_a2"
      },
      {
       "op": "gather_elems",
       "in": "yr",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
       "width": "3 * v.joints",
       "out": "zr_b1"
      },
      {
       "op": "gather_elems",
       "in": "yr",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
       "width": "3 * v.joints",
       "out": "zr_b2"
      },
@@ -2025,33 +2025,33 @@
      {"op": "stated", "in": "zr", "expr": "x * x"},
      {"op": "sum", "span": "3", "out": "zn_ss"},
      {"op": "stated", "expr": "sqrt(x)"},
-     {"op": "gather_elems", "expr": "col / 3", "width": "3 * v.joints", "out": "zn_n"},
+     {"op": "gather_elems", "expr": "row * v.joints + col / 3", "width": "3 * v.joints", "out": "zn_n"},
      {"op": "stated", "in": ["zr", "zn_n"], "expr": "x / y", "out": "zn"},
      {
       "op": "gather_elems",
       "in": "zn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
       "width": "3 * v.joints",
       "out": "yn_a1"
      },
      {
       "op": "gather_elems",
       "in": "zn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
       "width": "3 * v.joints",
       "out": "yn_a2"
      },
      {
       "op": "gather_elems",
       "in": "xn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 2, (col - 3 * (col / 3)) + 1, 0)",
       "width": "3 * v.joints",
       "out": "yn_b1"
      },
      {
       "op": "gather_elems",
       "in": "xn",
-      "expr": "3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
+      "expr": "row * 3 * v.joints + 3 * (col / 3) + where((col - 3 * (col / 3)) < 1, (col - 3 * (col / 3)) + 2, (col - 3 * (col / 3)) - 1)",
       "width": "3 * v.joints",
       "out": "yn_b2"
      },
@@ -2062,21 +2062,21 @@
      {
       "op": "gather_elems",
       "in": "cols",
-      "expr": "((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3)) * 3 * v.joints + 3 * (col / 9) + ((col - 9 * (col / 9)) / 3)",
+      "expr": "row * 9 * v.joints + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3)) * 3 * v.joints + 3 * (col / 9) + ((col - 9 * (col / 9)) / 3)",
       "width": "9 * v.joints",
       "out": "g"
      },
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * pick(v.parents, (col / 9)) + 0 + ((col - 9 * (col / 9)) / 3)",
+      "expr": "row * 9 * v.joints + 9 * pick(v.parents, (col / 9)) + 0 + ((col - 9 * (col / 9)) / 3)",
       "width": "9 * v.joints",
       "out": "pk0"
      },
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * (col / 9) + 0 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
+      "expr": "row * 9 * v.joints + 9 * (col / 9) + 0 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
       "width": "9 * v.joints",
       "out": "gk0"
      },
@@ -2084,14 +2084,14 @@
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * pick(v.parents, (col / 9)) + 3 + ((col - 9 * (col / 9)) / 3)",
+      "expr": "row * 9 * v.joints + 9 * pick(v.parents, (col / 9)) + 3 + ((col - 9 * (col / 9)) / 3)",
       "width": "9 * v.joints",
       "out": "pk1"
      },
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * (col / 9) + 3 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
+      "expr": "row * 9 * v.joints + 9 * (col / 9) + 3 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
       "width": "9 * v.joints",
       "out": "gk1"
      },
@@ -2099,14 +2099,14 @@
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * pick(v.parents, (col / 9)) + 6 + ((col - 9 * (col / 9)) / 3)",
+      "expr": "row * 9 * v.joints + 9 * pick(v.parents, (col / 9)) + 6 + ((col - 9 * (col / 9)) / 3)",
       "width": "9 * v.joints",
       "out": "pk2"
      },
      {
       "op": "gather_elems",
       "in": "g",
-      "expr": "9 * (col / 9) + 6 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
+      "expr": "row * 9 * v.joints + 9 * (col / 9) + 6 + ((col - 9 * (col / 9)) - 3 * ((col - 9 * (col / 9)) / 3))",
       "width": "9 * v.joints",
       "out": "gk2"
      },
@@ -2116,11 +2116,11 @@
      {"op": "concat", "in": ["lall", "g"]},
      {
       "op": "gather_elems",
-      "expr": "where((col / 9) < v.root, col, where((col / 9) < v.root + 1, 9 * v.joints + col, col))",
+      "expr": "row * 18 * v.joints + where((col / 9) < v.root, col, where((col / 9) < v.root + 1, 9 * v.joints + col, col))",
       "width": "9 * v.joints",
       "out": "l"
      },
-     {"op": "gather_elems", "in": "g", "expr": "9 * pick(v.parents, (col / 9)) + (col - 9 * (col / 9))", "width": "9 * v.joints"},
+     {"op": "gather_elems", "in": "g", "expr": "row * 9 * v.joints + 9 * pick(v.parents, (col / 9)) + (col - 9 * (col / 9))", "width": "9 * v.joints"},
      {"op": "scale", "w": "m.bones"},
      {"op": "sum", "span": "3", "out": "step"},
      {"op": "gather_elems", "in": "step", "expr": "none", "width": "3 * v.joints", "out": "pos"},
@@ -2129,14 +2129,14 @@
       "var": "d",
       "count": "v.depth",
       "ops": [
-       {"op": "gather_elems", "in": "pos", "expr": "3 * pick(v.parents, col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "pp"},
+       {"op": "gather_elems", "in": "pos", "expr": "row * 3 * v.joints + 3 * pick(v.parents, col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "pp"},
        {"op": "add", "in": ["pp", "step"], "out": "pos"}
       ]
      },
      {"op": "slice", "in": "lj", "offset": "3 * v.root", "width": "3", "out": "ljr"},
-     {"op": "gather_elems", "in": "sr", "expr": "where(col < 1, 0, where(col < 2, none, 2))", "width": "3", "out": "srxz"},
+     {"op": "gather_elems", "in": "sr", "expr": "where(col < 1, row * 3, where(col < 2, none, row * 3 + 2))", "width": "3", "out": "srxz"},
      {"op": "add", "in": ["ljr", "srxz"], "out": "rp"},
-     {"op": "gather_elems", "in": "rp", "expr": "(col - 3 * (col / 3))", "width": "3 * v.joints", "out": "rpb"},
+     {"op": "gather_elems", "in": "rp", "expr": "row * 3 + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "rpb"},
      {"op": "add", "in": ["pos", "rpb"], "out": "posed"},
      {"op": "concat", "in": ["sr", "hd", "fc", "g", "l", "posed", "rp"]}
     ]

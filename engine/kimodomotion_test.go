@@ -219,6 +219,27 @@ func motionAgainst(t *testing.T, what string, r MotionRows, c *kimodoMotionCase,
 		worst = max(worst, e)
 		if !(e <= bound) {
 			t.Errorf("%s: %s at NMSE %.3e from the publisher's (bound %.0e)", what, name, e, bound)
+			w := len(want) / r.Frames
+			col := make([]float64, w)
+			for i := range want {
+				col[i%w] = max(col[i%w], math.Abs(float64(got[i]-want[i])))
+			}
+			t.Logf("%s: %s the first three values a frame off by %.3e, %.3e, %.3e at worst", what, name, col[0], col[1], col[2])
+			for range 6 {
+				at := 0
+				for c := range col {
+					if col[c] > col[at] {
+						at = c
+					}
+				}
+				var fs []float32
+				for f := range r.Frames {
+					fs = append(fs, got[f*w+at]-want[f*w+at])
+				}
+				t.Logf("%s: %s value %d, each frame off by %v", what, name, at, fs)
+				t.Logf("%s: %s value %d of %d a frame off by %.3e at worst", what, name, at, w, col[at])
+				col[at] = -1
+			}
 		}
 	}
 	return worst

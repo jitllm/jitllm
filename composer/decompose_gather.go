@@ -224,6 +224,7 @@ func decomposeGatherRows(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
+	s = pastClamp(&x, s, nIn+tables)
 	// The sources end to end: each its rows' value where s falls in them,
 	// the next's past, zero past the last.
 	type source struct {
@@ -304,6 +305,7 @@ func decomposeGatherElems(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
+	s = pastClamp(&x, s, n)
 	v := x.load(0, x.op(OpMin, U, s, x.u(uint32(n-1))))
 	x.sel(F, x.op(OpLess, ir.Pred, s, x.u(uint32(n))), v, x.f(0))
 	return []Prim{{Kind: PrimMap, Shape: sh, In: in, Out: c.value(o.Out[0]), Expr: x.e, Facts: facts}}, nil
@@ -355,4 +357,11 @@ func decomposeMeanRows(o graph.Op, c *Context) ([]Prim, error) {
 		{Kind: PrimReduce, Shape: []int{W, R}, In: sin, Out: sum, Combine: OpAdd, Expr: sx.e, Facts: factsOf(sf)},
 		{Kind: PrimMap, Shape: []int{1, W}, In: mIn, Out: c.value(o.Out[0]), Expr: mx.e, Facts: factsOf(mf)},
 	}, nil
+}
+
+// pastClamp is index s, an index past n made n: GatherNone, the top of the
+// word's range, is past every source as an unsigned word and not as a
+// signed one, and the CPU devices compare words signed.
+func pastClamp(x *exprs, s, n int) int {
+	return x.op(OpMin, ir.U32, s, x.u(uint32(n)))
 }
