@@ -84,7 +84,7 @@ TEXTS = [
     "My name is José García and I live at 42 Rue de Rivoli, 75001 Paris.",
     "Contact Sarah O'Connor at sarah.oconnor@example.com or call +1 (415) 555-0132.",
     "Wire €2,500 to IBAN DE89 3704 0044 0532 0130 00 before 14 March 2025, says Dr. Wei Zhang of Acme Corp.",
-    "Phone: 555-867-5309, email: j.doe+test@mail.co.uk, SSN 123-45-6789, IP 192.168.1.10, card 4111 1111 1111 1111.",
+    "Phone: 555-867-5309, email: j.doe+test@mail.co.uk, SSN 123-45-6789, IP 203.0.113.10, card 4111 1111 1111 1111.",
     "東京都渋谷区の田中太郎さんに連絡してください。北京的王小明也在。",
     "Meet Ana Souza at the café ☕🙂 tomorrow at 9am, born 03/07/1988.",
     "René Descartes wrote to Amélie at 7 Café Lane, Montréal.",

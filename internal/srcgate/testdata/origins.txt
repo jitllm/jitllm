@@ -1587,6 +1587,28 @@ skip	engine/step.go	"model: the instance runs part of the model (a prediction bl
 skip	engine/step.go	"model: the instance's device does not step rows of different sessions (no nn.SessionStepper)"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: the instance's device runs no ragged rows (no nn.RowsDevice)"	the instance runs alone: the same answer, a pass over the weights per session
 context	engine/step.go	"run %d: %w"
+input	engine/tagger.go	"model: %d tokens and %d spans"
+bug	engine/tagger.go	"model: %d tokens into %d tags"	the caller sizes out to the ids
+input	engine/tagger.go	"model: %d tokens, and this tagger reads at most %d"	a sequence past the positions the model reaches (its context): the input's check, as an embedding's
+input	engine/tagger.go	"model: TagIDs called with no tokens"
+bug	engine/tagger.go	"model: a row reads label %d of %d"	the readout's argmax reads one of the container's labels
+input	engine/tagger.go	"model: a stride of %d tokens in a window of %d"
+input	engine/tagger.go	"model: a window of %d tokens holds no text"
+bug	engine/tagger.go	"model: an entity of more than %d tokens, and a readout pools %d rows at once"	an entity lies inside one window, and a window is at most the rows a readout pools
+input	engine/tagger.go	"model: no tokenizer: %v"
+input	engine/tagger.go	"model: not a token classifier (its container states no labels)"
+bug	engine/tagger.go	"model: the tagger runs on no instance"	the caller points a TaggerFor tagger at its lease (Use) before tagging
+bug	engine/tagger.go	"model: window [%d,%d) owns tokens [%d,%d)"	the windows' strides own every token once, in order
+bug	engine/tagrun.go	"model: %d request words for %d rows"	the caller sizes the request by TagRequestWords
+bug	engine/tagrun.go	"model: %d rows of %d into %d"	the caller sizes rows to the ids
+bug	engine/tagrun.go	"model: %d rows of %d into %d, out %d"	the caller sizes rows and out to the rows it pools
+input	engine/tagrun.go	"model: %d rows, and this instance holds %d"
+input	engine/tagrun.go	"model: %d tokens, and this instance holds %d"
+bug	engine/tagrun.go	"model: a readout %d wide over %d labels"	placement forms the readout at the container's labels
+context	engine/tagrun.go	"model: the readout has no composed form on the CPU: %w"
+context	engine/tagrun.go	"model: the readout's graph: %w"
+input	engine/tagrun.go	"model: the container states no token labels"
+bug	engine/tagrun.go	"model: the tag readout has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
 bug	engine/towerrun.go	"model: %d of a tower's %d chained blocks (chained %v)"
 bug	engine/towerrun.go	"model: %d values and %d for its taps' for a picture's %d rows of %d"
 input	engine/towerrun.go	"model: %d values for a video pair's %d"
