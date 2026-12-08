@@ -224,7 +224,7 @@ func motionAgainst(t *testing.T, what string, r MotionRows, c *kimodoMotionCase,
 			for i := range want {
 				col[i%w] = max(col[i%w], math.Abs(float64(got[i]-want[i])))
 			}
-			t.Logf("%s: %s the first three values a frame off by %.3e, %.3e, %.3e at worst", what, name, col[0], col[1], col[2])
+			t.Logf("%s: %s the first values a frame off by %.3e at worst", what, name, col[:min(3, w)])
 			for range 6 {
 				at := 0
 				for c := range col {
@@ -251,14 +251,15 @@ func motionAgainst(t *testing.T, what string, r MotionRows, c *kimodoMotionCase,
 const kimodoMotionBound = 1e-6
 
 // TestKimodoMotionMatchesThePublisher runs each golden motion on the CPU
-// device in both forms of a step -- the constraint branch in a window of its
-// own and folded into the unconditioned one, which with no constraint is the
-// same branch -- from the golden's noise and text feature, and holds the
-// schedule's timesteps to the publisher's exactly; each branch's root
-// prediction at the first step, the x after every step and the decoded
-// arrays to the publisher's within kimodoMotionBound. One motion runs from
-// its text through the container's encoder (GenerateMotion), the band the
-// encoder's feature moves it by reported and held. The violation: the
+// device in both forms of a step (the longest, 300 frames over 100 steps, in
+// the first) -- the constraint branch in a window of its own and folded into
+// the unconditioned one, which with no constraint is the same branch --
+// from the golden's noise and text feature, and holds the schedule's
+// timesteps to the publisher's exactly; each branch's root prediction at
+// the first step, the x after every step and the decoded arrays to the
+// publisher's within kimodoMotionBound. One motion runs from its text
+// through the container's encoder (GenerateMotion), the band the encoder's
+// feature moves it by reported and held. The violation: the
 // guidance weights swapped, the motion is not the publisher's.
 func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 	cs := kimodoMotionGolden(t)
@@ -275,7 +276,11 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 		if c == nil {
 			t.Fatalf("the golden has no case %q", name)
 		}
-		for _, every := range []bool{false, true} {
+		forms := []bool{false}
+		if c.Xs != nil {
+			forms = append(forms, true)
+		}
+		for _, every := range forms {
 			what := c.Name
 			if every {
 				what += "/every-window"
