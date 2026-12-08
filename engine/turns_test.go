@@ -287,3 +287,94 @@ func turnAllocs(t *testing.T, m *model.Model, g *gpu.GPU, dev string, io ...Opti
 	}
 	allocVerdict(t, "two sessions' tokens under turns", w, n, m.Container.Reads()-r0, g.Stats().Captures-c0.Captures)
 }
+
+// TestATurnStepsItsModelsPromptsTogether: prompts of one model that queue
+// while another model holds the card run as rows of one step at their
+// model's turn: one pass over its weights serves every session's prompt.
+// Model 0 decodes on the card, holding a generation lease; three of model
+// 1's prompts are submitted meanwhile and refused; once the turn passes, model 1's first step carries
+// all three. The violation: a batcher one sequence wide steps them one at a
+// time, which the count sees.
+func TestATurnStepsItsModelsPromptsTogether(t *testing.T) {
+	var ms []*model.Model
+	for _, name := range turnModels() {
+		p, ok := existingModel(testmodels.Path(name))
+		if !ok {
+			testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS) -- this gate proved nothing", name)
+		}
+		m, err := model.Open(jlmOf(t, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		ms = append(ms, m)
+	}
+	dev := testdevices.Take(t, 1, "cuda:0")[0]
+	g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+	if err != nil || g == nil {
+		noDevice(t, dev, err)
+	}
+	defer g.Close()
+	prompts := []string{"The capital of France is", "Water boils at a temperature of", "Once upon a time, in a small village"}
+	const gen, maxSeq = 8, 64
+	grouped := func(width int) int {
+		t.Helper()
+		tn := NewTurns(dev, 1, WithTurnDeadlines(0, time.Hour), WithTurnLead(1000*time.Hour))
+		bs := make([]*Batcher, len(ms))
+		for i, m := range ms {
+			in := testInstance(t, m, maxSeq, WithPlacement(Placement{Rest: &Place{On: dev}}))
+			if err := in.SetDevice(g); err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			pool := NewPool()
+			pool.TakeTurns(tn)
+			if err := pool.Serve(in, 0); err != nil {
+				t.Fatal(err)
+			}
+			w := 1
+			if i == 1 {
+				w = width
+			}
+			bs[i] = NewBatcher(m, pool, w, maxSeq)
+			defer bs[i].Close()
+		}
+		first := &Seq{Prompt: ms[0].Vocab.Encode(prompts[0], true), MaxTokens: gen}
+		bs[0].Submit(first)
+		for len(first.Out) < 2 {
+			if _, err := bs[0].Step(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var seqs []*Seq
+		for _, p := range prompts {
+			s := &Seq{Prompt: ms[1].Vocab.Encode(p, true), MaxTokens: gen}
+			seqs = append(seqs, s)
+			bs[1].Submit(s)
+		}
+		if _, err := bs[1].Step(); err != nil {
+			t.Fatal(err)
+		}
+		if st := bs[1].Stats(); st.Steps > 0 {
+			t.Fatalf("model 1 stepped %d time(s) while model 0 held the card", st.Steps)
+		}
+		deadline := time.Now().Add(5 * time.Minute)
+		for bs[1].Stats().Steps == 0 {
+			for i, b := range bs {
+				if _, err := b.Step(); err != nil {
+					t.Fatalf("model %d: %v", i, err)
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the turn never passed to model 1")
+			}
+		}
+		return bs[1].Stats().MaxSeqs
+	}
+	if n := grouped(len(prompts)); n != len(prompts) {
+		t.Errorf("model 1's first step at its turn carried %d of its %d queued prompts", n, len(prompts))
+	}
+	if n := grouped(1); n != 1 {
+		t.Errorf("a batcher one sequence wide stepped %d sequences at once: the count cannot see grouping", n)
+	}
+}
