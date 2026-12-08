@@ -219,6 +219,9 @@ type streamBank struct {
 	// is what puts them back.
 	cw, zero []float32
 	splitSet bool
+	// seen marks the experts a step's misses counted (missed), at mark.
+	seen []uint32
+	mark uint32
 }
 
 // growF32 returns s resized to n, reusing its array when it is big enough.

@@ -170,3 +170,73 @@ func spaceLayout(sh [3][3]int) (off [3][3]int, size int) {
 	}
 	return off, size
 }
+
+// MissRates is the rates the steps measured their missed expert pages at,
+// in bytes a second: brought to the card by its fills, and run by the
+// host of split steps; 0 for one nothing measured.
+func (s Stats) MissRates() (upload, host float64) {
+	if s.MissUpSecs > 0 {
+		upload = s.MissUpBytes / s.MissUpSecs
+	}
+	if s.MissHostSecs > 0 {
+		host = s.MissHostBytes / s.MissHostSecs
+	}
+	return upload, host
+}
+
+// missUploads says a step whose selection misses union pages of the space,
+// rows of them counted once a row, uploads them rather than running them on
+// the host: union pages at the upload rate cost no more than rows pages at
+// the host's. A prompt chunk's upload serves every row and a decode token's
+// serves one. The rates are WithMissRates' where set, else what the steps
+// measured; a rate nothing measured yet is tried first, the upload's before
+// the host's.
+func (g *devTier) missUploads(union, rows int) bool {
+	up, host := g.Stats.MissRates()
+	if r := g.kb.missRates[0]; r > 0 {
+		up = r
+	}
+	if r := g.kb.missRates[1]; r > 0 {
+		host = r
+	}
+	switch {
+	case up <= 0:
+		return true
+	case host <= 0:
+		return false
+	}
+	return float64(union)/up <= float64(rows)/host
+}
+
+// missed is the pages the step's selection misses of the space: union
+// distinct experts, rows once each row selects them.
+func (st *streamBank) missed() (union, rows int) {
+	st.seen = growU32(st.seen, st.nExpert)
+	st.mark++
+	if st.mark == 0 {
+		clear(st.seen)
+		st.mark = 1
+	}
+	for _, e := range st.sel {
+		if st.slotOf[e] >= 0 {
+			continue
+		}
+		rows++
+		if st.seen[e] != st.mark {
+			st.seen[e] = st.mark
+			union++
+		}
+	}
+	return union, rows
+}
+
+// pageBytes is one expert's page of the bank: its sheets of every plane.
+func (st *streamBank) pageBytes() int {
+	n := 0
+	for _, m := range st.sh {
+		for _, b := range m {
+			n += b
+		}
+	}
+	return n
+}

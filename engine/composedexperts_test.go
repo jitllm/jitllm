@@ -42,6 +42,9 @@ func pagedExpertModels() []string {
 // whole banks' composed logits, every block served and none declined, the
 // fills, the cache's misses and the host's page-ins counted. With a page
 // read from the wrong expert, or an eviction not re-read, it must not.
+// Those arms send every miss; the cache once more with the split on and the
+// measured cost choosing (the default) runs some on the host, each step
+// filled or split, in the card's band.
 func TestComposedExpertPagesServe(t *testing.T) {
 	models := pagedExpertModels()
 	// JITLLM_PAGED_EXPERTS adds checkpoints past one card of 16 GiB,
@@ -87,9 +90,11 @@ func TestComposedExpertPagesServe(t *testing.T) {
 			slots := max(used+1, nExp/4) * moe
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
-					decode := func(t *testing.T, budget bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
+					// The arms are the upload's own: a step that misses sends
+					// its pages, none runs them on the host, unless byCost.
+					decode := func(t *testing.T, budget, byCost bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
 						t.Helper()
-						instOpts := []Option{WithStreamTrial(false)}
+						instOpts := []Option{WithStreamTrial(false), WithSplitSelection(byCost)}
 						if budget {
 							instOpts = append(instOpts, WithPageBudget(1))
 						}
@@ -113,7 +118,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// A card that does not hold every bank whole streams the
 					// rest by default: the reference is then those blocks' banks
 					// in pages, served like the whole ones.
-					want, whole, _ := decode(t, false)
+					want, whole, _ := decode(t, false, false)
 					if n, d := whole.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
 						t.Fatalf("the default placement served %d block steps and declined %d (%s)", n, d, declinesOf(whole))
 					}
@@ -127,7 +132,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						budget bool
 					}{{"compact", -1, false}, {"compact under one page", -1, true}, {"cache", slots, false}, {"cache under one page", slots, true}} {
 						t.Run(arm.name, func(t *testing.T) {
-							got, st, pageIns := decode(t, arm.budget, stream(arm.slots))
+							got, st, pageIns := decode(t, arm.budget, false, stream(arm.slots))
 							served, declined := st.ServedPart(nn.ComposedBlock)
 							switch {
 							case st.StreamBlocks < moe:
@@ -163,7 +168,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 								return
 							}
 							for _, f := range []gpu.PageFault{gpu.PageFaultSwap, gpu.PageFaultStale} {
-								bad, _, _ := decode(t, false, stream(arm.slots), gpu.WithPageFault(f))
+								bad, _, _ := decode(t, false, false, stream(arm.slots), gpu.WithPageFault(f))
 								far := 0.0
 								for i := range want {
 									far = max(far, logitNMSE(want[i], bad[i]))
@@ -174,6 +179,40 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							}
 						})
 					}
+					// The cache with the split on, the measured cost
+					// choosing (the shipping default): a step that misses
+					// fills its pages or runs its misses on the host, at
+					// least one does the second (a rate nothing measured is
+					// tried), and the logits stay in the card's band.
+					t.Run("cache by cost", func(t *testing.T) {
+						got, st, _ := decode(t, false, true, stream(slots))
+						served, declined := st.ServedPart(nn.ComposedBlock)
+						hosted := st.MissHosted[0] + st.MissHosted[1]
+						switch {
+						case st.StreamBlocks < moe:
+							t.Fatalf("%d blocks placed streamed of the %d mixtures: the configuration under test was not selected", st.StreamBlocks, moe)
+						case declined != 0 || served != steps*nLayer:
+							t.Fatalf("%d block steps served of %d, %d declined (%s)", served, steps*nLayer, declined, declinesOf(st))
+						case hosted == 0 || hosted > st.SplitSteps:
+							t.Fatalf("%d steps counted run on the host, %d split: the measured cost never ran a miss on the host", hosted, st.SplitSteps)
+						case st.StreamFills+st.SplitSteps != steps*moe:
+							t.Fatalf("%d fills and %d split steps where %d steps of %d streamed blocks read their selection", st.StreamFills, st.SplitSteps, steps, moe)
+						}
+						worst := 0.0
+						for i := range want {
+							e := logitNMSE(want[i], got[i])
+							if math.IsNaN(e) {
+								t.Fatalf("step %d: NaN logits", i)
+							}
+							worst = max(worst, e)
+						}
+						up, host := st.MissRates()
+						t.Logf("%d fills, %d steps split (%d experts on the host), measured upload %.3g B/s, host %.3g B/s: worst NMSE %.3e against the whole banks",
+							st.StreamFills, st.SplitSteps, st.SplitMisses, up, host, worst)
+						if worst > cardBand {
+							t.Fatalf("the split steps' logits are %.3e from the whole banks' (bound %.0e)", worst, cardBand)
+						}
+					})
 					ran++
 				})
 			}
@@ -202,7 +241,7 @@ func TestComposedExpertPagesMove(t *testing.T) {
 						t.Fatalf("%d streamed placements and %d fills: the banks were not in pages", st.StreamBlocks, st.StreamFills)
 					}
 					t.Logf("%d streamed placements, %d fills from pages", st.StreamBlocks, st.StreamFills)
-				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16))
+				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false))
 			})
 		}
 	}
@@ -543,7 +582,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false)}
+				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)
@@ -646,7 +685,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16)}
+				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)

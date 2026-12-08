@@ -692,6 +692,17 @@ type Stats struct {
 	// the host; SplitFills counts the steps that would have split and filled
 	// instead, the space holding no page to stand in for a miss.
 	SplitSteps, SplitHits, SplitMisses, SplitFills int
+	// MissUploads and MissHosted count the steps whose selection missed the
+	// page space and whose misses were uploaded or run on the host, by phase
+	// (0 a one-row step, 1 a step of several rows), as the measured cost
+	// chose (missUploads); MissUnoffered counts those of the uploads the cost
+	// would have run on the host where the step cannot split.
+	MissUploads, MissHosted, MissUnoffered [2]int
+	// MissUpBytes and MissUpSecs are the missed expert pages the fills
+	// brought to the card and the time they took, MissHostBytes and
+	// MissHostSecs those the host ran of split steps: the rates the cost
+	// is measured at (missUploads).
+	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
 	// formats among those; SpacesMade counts the spaces made (newSpace), and
@@ -1107,6 +1118,15 @@ func (s *Stats) add(o Stats) {
 	s.SplitHits += o.SplitHits
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
+	s.MissUpBytes += o.MissUpBytes
+	s.MissUpSecs += o.MissUpSecs
+	s.MissHostBytes += o.MissHostBytes
+	s.MissHostSecs += o.MissHostSecs
+	for p := range s.MissUploads {
+		s.MissUploads[p] += o.MissUploads[p]
+		s.MissHosted[p] += o.MissHosted[p]
+		s.MissUnoffered[p] += o.MissUnoffered[p]
+	}
 	s.Streaming += o.Streaming
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
