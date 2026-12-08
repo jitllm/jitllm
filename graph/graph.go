@@ -180,7 +180,8 @@ const (
 	OpStateConv
 	// OpPool is the step's live rows of In[0] pooled into one row, Out[0]
 	// it in every row: their mean, the first's or the last's (Pooling, a
-	// jlm.Pooling). A primitive: an encoder's sequence into its embedding.
+	// jlm.Pooling), a mean over the rows past the first Offset where it is
+	// set. A primitive: an encoder's sequence into its embedding.
 	OpPool
 	// OpTakeRows is the rows of In[0] the step's request names, in its
 	// order, Out[0]'s first rows (a decision's option markers); the rows

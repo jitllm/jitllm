@@ -440,6 +440,10 @@ type Config struct {
 	// its last rows (the stated tag readout). Nil for none. The
 	// thirty-fourth optional tail.
 	TokenLabels []string
+	// PoolFrom is the rows before a mean pool's: a pool over the rows past
+	// an instruction the prompt carries before its text. The thirty-fifth
+	// optional tail.
+	PoolFrom uint32
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:

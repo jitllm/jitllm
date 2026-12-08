@@ -2044,6 +2044,7 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 		"hidden":                 jinja.NewBool(bf.part != nil && bf.part.hidden),
 		"pooling":                jinja.NewInt(int64(c.Flags.Pooling())),
 		"pool_last":              jinja.NewInt(int64(jlm.PoolLast)),
+		"pool_from":              i(c.PoolFrom),
 		"expands":                jinja.NewBool(len(c.Streams.Expand) != 0),
 		"collapsed":              jinja.NewBool(bf.part != nil && bf.part.collapsed),
 		"marker_eps":             jinja.NewFloat(bf.markerEps()),

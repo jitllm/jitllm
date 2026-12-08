@@ -243,8 +243,11 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	// older reader drops it and reads the windows its blocks' graphs state.
 	// The thirty-fourth, a token classifier's labels, implies the first
 	// thirty-three, no windows standing for none; an older reader drops it
-	// and opens the model as the encoder it is.
-	tokenLabels := len(c.TokenLabels) != 0
+	// and opens the model as the encoder it is. The thirty-fifth, the rows a
+	// mean pool skips, implies the first thirty-four, no labels standing for
+	// none; an older reader drops it and pools every row.
+	poolFrom := c.PoolFrom != 0
+	tokenLabels := poolFrom || len(c.TokenLabels) != 0
 	windows := tokenLabels || len(c.Windows) != 0
 	shared := windows || len(c.WeightsOf) != 0
 	front := shared || c.Front.Stated()
@@ -481,6 +484,9 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	}
 	if tokenLabels {
 		encodeStrs(w, c.TokenLabels)
+	}
+	if poolFrom {
+		w.u32(c.PoolFrom)
 	}
 	return w.b
 }
@@ -732,6 +738,9 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	}
 	if r.err == nil && len(r.b) > 0 {
 		c.TokenLabels = decodeStrs(r)
+	}
+	if r.err == nil && len(r.b) > 0 {
+		c.PoolFrom = r.u32()
 	}
 	if r.err != nil {
 		return nil, r.err
