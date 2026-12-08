@@ -684,6 +684,39 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	return fits
 }
 
+// PlanPages is nn.PagePlanner: whether the devices hold every block of
+// blocks whole, each with its share of the plan's history, the blocks in
+// one contiguous run per device as the cursor places them, and the head on
+// any device with room after them. Nothing is reserved: a placement it
+// passes that a device then refuses takes the refusal's path.
+func (g *GPU) PlanPages(blocks []uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(blocks) == 0 || len(g.devs) == 0 {
+		return true
+	}
+	hist := g.planHist / uint64(len(blocks))
+	free := make([]uint64, len(g.devs))
+	for i, d := range g.devs {
+		d.mu.Lock()
+		if d.limit > d.used {
+			free[i] = d.limit - d.used
+		}
+		d.mu.Unlock()
+	}
+	i := 0
+	for _, b := range blocks {
+		for i < len(free) && free[i] < b+hist {
+			i++
+		}
+		if i == len(free) {
+			return false
+		}
+		free[i] -= b + hist
+	}
+	return slices.Max(free) >= g.planHead
+}
+
 // planShares turns PlanBlocks' count and one block's measured cost into the
 // device each block is steered to. per is one block's charge and fixed what
 // a device pays once (scratch, the session's seat). Callers hold g.mu.
@@ -1021,13 +1054,37 @@ func (g *GPU) SetExpertMode(where string) int {
 // through the page table whatever the bank's size (servedPart.cutRun), and
 // every per-expert vector by the selection the card routed. A cache the card
 // cannot allocate leaves the block on its plain bank.
+//
+// The pages every token reads come first: each card leaves room for its
+// blocks' share of the plan's history, which cannot be re-read, and a head
+// that does not fit beside the space takes its room from it (prepHead).
 func (g *GPU) sizeAutoCaches() {
 	if g.StreamCacheSlots < 0 {
 		return
 	}
-	for _, d := range g.devs {
+	held := make([]int, len(g.devs))
+	all := 0
+	for i, d := range g.devs {
 		d.mu.Lock()
-		d.sizeAutoCaches()
+		for _, l := range d.layers {
+			if l != nil {
+				held[i]++
+			}
+		}
+		d.mu.Unlock()
+		all += held[i]
+	}
+	g.mu.Lock()
+	hist := g.planHist
+	g.mu.Unlock()
+	for i, d := range g.devs {
+		var owe uint64
+		if all > 0 {
+			owe = hist / uint64(all) * uint64(held[i])
+		}
+		d.mu.Lock()
+		d.spaceOwe = owe
+		d.sizeAutoCaches(owe)
 		d.mu.Unlock()
 	}
 }
@@ -1280,6 +1337,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 	if sp == nil || !g.room(n-min(n, sp.bytes())) {
 		return false
 	}
+	g.dropNeed = max(g.dropNeed, n)
 	for _, l := range g.spaceLayers() {
 		g.unjoin(l)
 		g.CachesDropped++
@@ -1293,8 +1351,9 @@ func (g *devTier) dropCaches(n uint64) bool {
 // slots as wide as the widest block's page (spaceLayout) so blocks of any
 // formats share them. A block placed after the space was made joins it
 // where its page fits a slot; where it does not, the space is made again,
-// wider, for every block. Callers hold g.mu.
-func (g *devTier) sizeAutoCaches() {
+// wider, for every block. owe is room the card keeps out of the space for
+// what outranks it. Callers hold g.mu.
+func (g *devTier) sizeAutoCaches(owe uint64) {
 	ls := g.uncachedStreams()
 	if len(ls) == 0 {
 		return
@@ -1324,7 +1383,7 @@ func (g *devTier) sizeAutoCaches() {
 	// The room as room() counts it. The budget already leaves the driver its
 	// headroom.
 	g.settleRounding()
-	held := g.used + g.slack() + g.reserved()
+	held := g.used + g.slack() + g.reserved() + owe
 	if stride == 0 || held >= g.limit {
 		return
 	}
@@ -2478,7 +2537,13 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		if plan == nil || !d.headScratch(plan) {
 			continue
 		}
-		if d.PrepHead(h) {
+		ok := d.PrepHead(h)
+		if ok {
+			d.respace()
+		} else {
+			ok = d.headFromSpace(h)
+		}
+		if ok {
 			g.mu.Lock()
 			g.head = d
 			delete(g.headRoute, sid)
@@ -2488,6 +2553,71 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 		}
 	}
 	return false
+}
+
+// headFromSpace places the head where it did not fit beside the card's
+// expert page space: the head is read every token, an expert page at its
+// selection rate, so the space gives its room back and is made again from
+// what the head leaves (respace).
+func (d *devTier) headFromSpace(h *nn.Head) bool {
+	d.mu.Lock()
+	sp := d.space
+	if sp != nil {
+		for _, l := range d.spaceLayers() {
+			d.unjoin(l)
+		}
+		d.dropGraph()
+	}
+	d.mu.Unlock()
+	if sp == nil {
+		return false
+	}
+	ok := d.PrepHead(h)
+	if ok {
+		d.mu.Lock()
+		d.SpaceYields++
+		d.mu.Unlock()
+	}
+	d.respace()
+	return ok
+}
+
+// SizeSpaces is nn.SpaceSizer: respace on every device.
+func (g *GPU) SizeSpaces() {
+	for _, d := range g.devs {
+		d.respace()
+	}
+}
+
+// respace makes the card's expert page space again where a charge after it
+// gave it back (a buffer makes its room as every buffer does, dropCaches):
+// the streamed blocks join the space what is left makes, and their parts
+// are formed over it as the placement's close forms them.
+//
+// Forming the parts over the space takes room of its own (their instances,
+// the arena they grow), which a space sized to the last byte leaves none
+// of: the space goes back and is made again, smaller by what the forming
+// asked for each block, at most a few times.
+func (d *devTier) respace() {
+	d.mu.Lock()
+	var keep uint64
+	for range 4 {
+		ls := d.uncachedStreams()
+		if d.space != nil || d.StreamCacheSlots < 0 || len(ls) == 0 {
+			break
+		}
+		d.dropNeed = 0
+		d.sizeAutoCaches(d.spaceOwe + keep)
+		d.prewarmPromptWidths()
+		if d.space != nil || d.dropNeed == 0 {
+			break
+		}
+		keep = 2*keep + d.dropNeed*uint64(len(ls))
+	}
+	d.mu.Unlock()
+	if !d.NoStreamWarm {
+		d.warmStreams()
+	}
 }
 
 // EmbedRows gathers the input rows on the device that holds the head
