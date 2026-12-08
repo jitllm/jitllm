@@ -534,6 +534,16 @@ func AudioProjectors() []string {
 	return slices.Sorted(maps.Keys(lib.Audio))
 }
 
+// MotionDenoisers is the motion denoisers projectors.json lists, by the
+// name it states each under.
+func MotionDenoisers() []string {
+	var lib projectorFile
+	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(lib.Motion))
+}
+
 // audioStates is an audio tower as the projector library states it: its
 // projector's code, its geometry (each field an expression over the
 // mmproj's keys, src), what the geometry must satisfy, its tensors' names

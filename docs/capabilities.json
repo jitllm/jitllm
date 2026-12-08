@@ -548,6 +548,9 @@
     "qwen3vl_merger",
     "resampler"
   ],
+  "motion_denoisers": [
+    "kimodo"
+  ],
   "quantization": {
     "dequantable": [
       "F32",

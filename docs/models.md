@@ -12,6 +12,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 - **36** graphs in all (`convert.GraphOf`, each a library file)
 - **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
+- **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
 - **15** weight types read (`quant.Dequantable`), **11** of them packed quantizations (`quant.PackedTypes()`)
 - **88** models in the download catalogue (`jitllm library`), **9** of them with a vision tower
@@ -148,6 +149,15 @@ projector is the mmproj's `clip.audio.projector_type`.
 | Projector | Models |
 |---|---|
 | `d1omni_a` | d1-omni-600M's audio half (a log-mel front end, FastConformer blocks; its rows a prefix of the decision prompt) |
+
+## Motion denoisers
+
+A text-to-motion denoiser converts as the second input of its text encoder's safetensors
+conversion, one container; its checkpoint's `config.yaml` names it by `_target_`.
+
+| Denoiser | Models |
+|---|---|
+| `kimodo` | Kimodo's two-stage motion denoiser (a root stage and a body stage of post-norm encoder layers over the text, timestep and heading rows and the frames; separated guidance; DDIM), its prompts encoded by the container's text model |
 
 ## Embedding models
 

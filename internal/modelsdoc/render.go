@@ -29,7 +29,7 @@ const Command = "go run ./scripts/genmodels " + Path
 // lines is the human half of the page, each name's describe in the library
 // (convert.Descriptions), passed in so a test can take one away.
 type lines struct {
-	gguf, hf, projector, audio map[string]string
+	gguf, hf, projector, audio, motion map[string]string
 }
 
 // Render is docs/models.md as the code makes it now. It fails when a name in
@@ -39,7 +39,7 @@ func Render() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return render(lines{gguf: d.GGUF, hf: d.Classes, projector: d.Projectors, audio: d.Audio})
+	return render(lines{gguf: d.GGUF, hf: d.Classes, projector: d.Projectors, audio: d.Audio, motion: d.Motion})
 }
 
 // covered checks that the keys of have are exactly names.
@@ -97,6 +97,10 @@ func render(d lines) ([]byte, error) {
 	}
 	audio := convert.AudioProjectors()
 	if err := covered("audio projector", audio, d.audio); err != nil {
+		return nil, err
+	}
+	motion := convert.MotionDenoisers()
+	if err := covered("motion denoiser", motion, d.motion); err != nil {
 		return nil, err
 	}
 
@@ -190,6 +194,7 @@ func render(d lines) ([]byte, error) {
 	p("- **%d** graphs in all (`convert.GraphOf`, each a library file)\n", len(graphs))
 	p("- **%d** vision projectors (`clip.projector_type`, `convert.Projectors`)\n", len(projectors))
 	p("- **%d** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)\n", len(audio))
+	p("- **%d** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)\n", len(motion))
 	p("- **%d** embedding encoders, and pooling on any decoder\n", len(encoders))
 	p("- **%d** weight types read (`quant.Dequantable`), **%d** of them packed quantizations (`quant.PackedTypes()`)\n",
 		len(read), len(quant.PackedTypes()))
@@ -250,6 +255,14 @@ func render(d lines) ([]byte, error) {
 	p("| Projector | Models |\n|---|---|\n")
 	for _, n := range audio {
 		p("| %s | %s |\n", code(n), d.audio[n])
+	}
+
+	p("\n## Motion denoisers\n\n")
+	p("A text-to-motion denoiser converts as the second input of its text encoder's safetensors\n")
+	p("conversion, one container; its checkpoint's `config.yaml` names it by `_target_`.\n\n")
+	p("| Denoiser | Models |\n|---|---|\n")
+	for _, n := range motion {
+		p("| %s | %s |\n", code(n), d.motion[n])
 	}
 
 	p("\n## Embedding models\n\n")
