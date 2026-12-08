@@ -48,7 +48,7 @@ func TestAStreamedBlockGatheringRowsFillsItsExperts(t *testing.T) {
 			defer g.Close()
 			var r result
 			for _, prompt := range []bool{false, true} {
-				st := testInstance(t, m, len(ids)+2, openOpts...)
+				st := testInstance(t, m, len(ids)+2, append(append([]Option(nil), openOpts...), WithSplitSelection(false))...)
 				st.SetDeviceLayers(g, -1)
 				if st.GPULayers() != cardBlocks(m) {
 					st.Close()

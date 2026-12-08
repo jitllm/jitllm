@@ -32,6 +32,7 @@ type knobs struct {
 	arena         uint64     // packed-arena retention budget
 	scaleFault    ScaleFault // drop one of Granite's scales on purpose
 	pageFault     PageFault  // read a routed expert's wrong page on purpose
+	missRates     [2]float64 // a miss's upload and host rates, bytes a second, in place of the measured
 }
 
 // TuneMode is whether the tier measures the devices it was given.
@@ -215,6 +216,14 @@ const (
 
 // WithPageFault breaks the composed path's expert pages on purpose.
 func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFault = f } }
+
+// WithMissRates sets the rates a step's missed expert pages are priced at,
+// in place of what the tier measures (devTier.missUploads): upload the bytes
+// a second a fill brings missed pages to the card at, host those the host
+// runs a missed expert's page at. A rate of zero keeps the measured one.
+func WithMissRates(upload, host float64) Option {
+	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
+}
 
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }

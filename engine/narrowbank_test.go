@@ -36,7 +36,7 @@ func TestANarrowStreamedBankMatchesTheResidentOne(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, opts...)
+		s := testInstance(t, m, 16, append(append([]Option(nil), opts...), WithSplitSelection(false))...)
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
 		if s.GPULayers() != m.Cfg.NLayer {

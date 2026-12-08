@@ -22,7 +22,8 @@ func splitSlots(m *model.Model) int { return m.Cfg.NExpertUsed * mixtureBlocks(m
 // the rest of the block reads it (nn.SplitOut, graph.SplitAdd: Ergo's
 // post norm reads the routed and shared experts' sum, so the host's share
 // cannot wait for the block's end). synth-hf-ergo, every block on the card,
-// its experts in a space of K pages, one block's selection each: per token,
+// its experts in a space of K pages, one block's selection each, the miss
+// rates set so the host is the cheaper (hostMisses): per token,
 // each streamed block either splits or, holding none of its own pages,
 // fills; the experts run on the card are the space's hits (Stats.SplitHits,
 // StreamCacheHits) and those run on the host its misses, counted where the
@@ -70,7 +71,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 		}
 		return out
 	}()
-	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, streamedSpace(splitSlots(m))...)...)
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, streamedSpace(splitSlots(m))...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
