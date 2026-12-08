@@ -45,10 +45,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "testdata", "golden", "tokclass")
 TOKFILES = ("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "vocab.txt")
 
-REAL = {
-    "bert-small-pii-detection": "gravitee-io/bert-small-pii-detection",
-    "pii_classifier_modernbert-base_presidio_token_model": "vllm-sr/pii_classifier_modernbert-base_presidio_token_model",
-}
+# The real checkpoints, each downloaded into $JITLLM_MODELS/tokclass/<name>.
+REAL = ("bert-small-pii-detection", "pii_classifier_modernbert-base_presidio_token_model")
 LABELS = ["O", "B-PER", "I-PER", "B-LOC", "I-LOC", "B-ORG", "I-ORG", "B-MISC", "I-MISC"]
 
 SYNTH = {
@@ -96,7 +94,7 @@ TEXTS = [
 
 
 def randomise(m):
-    torch.manual_seed(20261208)
+    torch.manual_seed(7331)
     with torch.no_grad():
         for n, p in m.named_parameters():
             if n.startswith("classifier."):
@@ -107,6 +105,10 @@ def randomise(m):
                 p.copy_(torch.randn_like(p) * 0.1)
             elif "embeddings" in n:
                 p.copy_(torch.randn_like(p))
+            elif "intermediate.dense" in n or "mlp.Wi" in n:
+                # Feed-forward inputs of a few units, where erf GELU and its
+                # tanh form part by more than the gates' bound.
+                p.copy_(torch.randn_like(p) * 2.0 / p.shape[1] ** 0.5)
             else:
                 p.copy_(torch.randn_like(p) * 0.3 / p.shape[1] ** 0.5)
     unknown = sorted(n for n, _ in m.named_buffers() if n not in BUFFERS)
@@ -161,11 +163,20 @@ def entity(text, e, key):
 
 
 def redact(text, ents):
+    # A span keeps its white space: a byte-level token holds the space before
+    # its word.
     out, at = [], 0
     for e in sorted(ents, key=lambda e: e["start"]):
-        out.append(text[at:e["start"]])
+        s, end = e["start"], e["end"]
+        while s < end and text[s].isspace():
+            s += 1
+        while end > s and text[end - 1].isspace():
+            end -= 1
+        if s == end:
+            continue
+        out.append(text[at:max(s, at)])
         out.append("[%s]" % e["entity_group"])
-        at = e["end"]
+        at = max(at, end)
     out.append(text[at:])
     return "".join(out)
 
