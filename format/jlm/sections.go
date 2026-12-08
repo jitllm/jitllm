@@ -915,7 +915,7 @@ func encodeVision(v *Vision) []byte {
 	// after it is set, so every earlier tower's section is byte-identical.
 	// The pixel bounds of a tower read at its own size come third, and
 	// LFM2-VL's tile size and tolerance fourth.
-	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil
+	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil
 	pix := v.MinPixels != 0 || v.MaxPixels != 0 || tile
 	if v.MinTiles != 0 || v.MaxTiles != 0 || v.WinPattern != 0 || v.WinSize != 0 || pix {
 		w.u32(v.MinTiles)
@@ -936,8 +936,13 @@ func encodeVision(v *Vision) []byte {
 	switch {
 	case v.Audio != nil:
 		encodeAudio(w, v.Audio)
-	case v.Tower != nil:
+	case v.Tower != nil || v.Motion != nil:
 		encodeAudio(w, &Audio{})
+	}
+	// The motion denoiser before the vision tower's record, opened by its
+	// tag: a container with no motion is the bytes it was.
+	if v.Motion != nil {
+		encodeMotion(w, v.Motion)
 	}
 	if v.Tower != nil {
 		encodeTower(w, v.Tower)
@@ -1001,6 +1006,9 @@ func decodeVision(b []byte) (*Vision, error) {
 			v.Audio = nil
 		}
 	}
+	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionTag {
+		v.Motion = decodeMotion(r)
+	}
 	if r.err == nil && len(r.b) > 0 {
 		v.Tower = decodeTower(r)
 	}
@@ -1031,6 +1039,11 @@ func decodeVision(b []byte) (*Vision, error) {
 	if v.Audio != nil && v.Audio.Tower != nil {
 		if err := v.Audio.Tower.Valid(); err != nil {
 			return nil, fmt.Errorf("jlm: the audio tower: %w", err)
+		}
+	}
+	if v.Motion != nil {
+		if err := v.Motion.Valid(); err != nil {
+			return nil, err
 		}
 	}
 	return v, nil

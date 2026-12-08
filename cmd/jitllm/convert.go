@@ -96,6 +96,10 @@ func convertCmd(args []string) error {
 	st := sm != nil || convert.IsSafetensors(src)
 	// An mmproj is a GGUF-only contract, refused rather than ignored: a
 	// HuggingFace vision model carries its tower in the same directory.
+	motion := ""
+	if st && mmproj != "" && convert.IsMotion(mmproj) {
+		motion, mmproj = mmproj, ""
+	}
 	if st && mmproj != "" {
 		return fmt.Errorf("jitllm convert: %s is a safetensors model and %s is an "+
 			"mmproj: the two-file contract is GGUF's, and a HuggingFace tower "+
@@ -151,6 +155,9 @@ func convertCmd(args []string) error {
 		}
 		if len(adapters) != 0 {
 			opts = append(opts, convert.WithAdapters(adapters...))
+		}
+		if motion != "" {
+			opts = append(opts, convert.WithMotion(motion))
 		}
 		if *plan {
 			return planConvert(sm, src, dst, opts)

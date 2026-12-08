@@ -227,9 +227,10 @@ func projResizes() map[string]jlm.Flags {
 type projectorFile struct {
 	// Describe is docs/models.md's line for the vision tower's own name
 	// (towerArch).
-	Describe   string                  `json:"describe"`
-	Audio      map[string]*audioStates `json:"audio"`
-	Projectors map[string]*projStates  `json:"projectors"`
+	Describe   string                   `json:"describe"`
+	Audio      map[string]*audioStates  `json:"audio"`
+	Motion     map[string]*motionStates `json:"motion"`
+	Projectors map[string]*projStates   `json:"projectors"`
 }
 
 // projectorLibrary is projectors.json's vision projectors, each entry checked and its

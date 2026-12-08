@@ -33,11 +33,22 @@ type kimodoEncoderGolden struct {
 // converted from its base and adapters (convert.WithWeights,
 // convert.WithAdapters) to a container beside them, reconverted when this
 // build or a source is newer.
-func kimodoEncoder(t *testing.T) string {
+func kimodoEncoder(t *testing.T) string { return kimodoContainer(t, "llm2vec-kimodo-test", "") }
+
+// kimodoContainer is the encoder converted into dir/name.jlm, with the
+// motion checkpoint motion (under the kimodo directory) as its tower where
+// that is not "".
+func kimodoContainer(t *testing.T, name, motion string) string {
 	dir := testmodels.Path("kimodo")
 	base, mntp, sup := filepath.Join(dir, "Meta-Llama-3-8B-Instruct"), filepath.Join(dir, "llm2vec-mntp"), filepath.Join(dir, "llm2vec-supervised")
-	dst := filepath.Join(dir, "llm2vec-kimodo-test"+jlm.Ext)
-	if !sourcePresent(base, mntp, sup) {
+	dst := filepath.Join(dir, name+jlm.Ext)
+	srcs := []string{base, mntp, sup}
+	opts := []convert.Option{convert.WithWeights(base), convert.WithAdapters(mntp, sup)}
+	if motion != "" {
+		srcs = append(srcs, filepath.Join(dir, motion))
+		opts = append(opts, convert.WithMotion(filepath.Join(dir, motion)))
+	}
+	if !sourcePresent(srcs...) {
 		p, err := containerAlone(dst, base)
 		if err != nil {
 			testmodels.Missing(t, "%v (RULE 11)", err)
@@ -45,7 +56,7 @@ func kimodoEncoder(t *testing.T) string {
 		return p
 	}
 	var newest time.Time
-	for _, d := range []string{base, mntp, sup} {
+	for _, d := range srcs {
 		ents, err := os.ReadDir(d)
 		if err != nil {
 			t.Fatal(err)
@@ -64,8 +75,7 @@ func kimodoEncoder(t *testing.T) string {
 		t.Fatal(err)
 	}
 	sweepServedCopies(dst)
-	if _, err := convert.FromSafetensors(mntp, tmp, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()},
-		convert.WithWeights(base), convert.WithAdapters(mntp, sup)); err != nil {
+	if _, err := convert.FromSafetensors(mntp, tmp, jlm.Fingerprint{Host: "test", Writer: BuildIDForTest()}, opts...); err != nil {
 		os.Remove(tmp)
 		t.Fatal(err)
 	}

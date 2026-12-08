@@ -2,6 +2,7 @@ package jlm
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -114,7 +115,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 		{"a clip mask an older build stated", "convert the model again", func(t *Tower) { t.Head.Ops[5].Code = 39 }},
 		{"a gather by a function no index takes", "not a function of row indices", func(t *Tower) { t.Head.Ops[5].Expr.Terms[0].Fn = FnEqual }},
 		{"a gather bound past its index", "bounds its rows at term 4", func(t *Tower) { t.Head.Ops[5].Span = 4 }},
-		{"a gather reading no operand of its own", "reads operand 13", func(t *Tower) {
+		{"a gather reading no operand of its own", "reads operand " + strconv.Itoa(GatherOperands), func(t *Tower) {
 			t.Head.Ops[5].Expr.Terms[1].Args[0].Index = GatherOperands
 		}},
 		{"a gather of no index", "states no index", func(t *Tower) { t.Head.Ops[5].Expr = nil }},

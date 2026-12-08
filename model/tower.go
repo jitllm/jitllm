@@ -133,10 +133,14 @@ type holderKey struct {
 // audioBlocks is how many audio blocks follow the vision blocks in v's
 // page array (jlm.Audio).
 func audioBlocks(v *jlm.Vision) int {
-	if v.Audio == nil {
-		return 0
+	n := 0
+	if v.Audio != nil {
+		n += int(v.Audio.NLayer)
 	}
-	return int(v.Audio.NLayer)
+	if v.Motion != nil {
+		n += v.Motion.MotionBlocks()
+	}
+	return n
 }
 
 // bindTower makes the tower's blocks layers of the model from towerBase on,
@@ -460,6 +464,54 @@ func (m *Model) BuildAudioGraphs() (*TowerGraphs, error) {
 		return nil, fmt.Errorf("model: the audio %w", err)
 	}
 	return tg, nil
+}
+
+// MotionGraphs is the container's motion denoiser (jlm.Motion) lowered:
+// one denoising step as a chained tower -- its entry over the step's
+// floats, a block for each layer of both stages, its head the guided
+// update -- and the readout of the last step's frames.
+type MotionGraphs struct {
+	*TowerGraphs
+	Readout *graph.Graph
+}
+
+// BuildMotionGraphs lowers the container's motion denoiser, its blocks
+// after the vision tower's and the audio tower's in the tower's block
+// space, each graph verified against the tensors it binds.
+func (m *Model) BuildMotionGraphs() (*MotionGraphs, error) {
+	v := m.Container.Vision()
+	mo := v.Motion
+	t := mo.Tower
+	dense := m.TowerFacts(jlm.DenseBlock)
+	rows := int(t.Chain[0].Rows)
+	tg := &TowerGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
+	b := graph.NewBlock(-1)
+	out, err := graph.LowerProgram(b, t, &t.Entry, nil, rows, dense)
+	if err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
+	}
+	b.Out(out)
+	if err := graph.Verify(b.G, dense); err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
+	}
+	tg.Classes[0].Entry[0] = b.G
+	base := int(v.NLayer)
+	if v.Audio != nil {
+		base += int(v.Audio.NLayer)
+	}
+	if err := m.chainGraphs(tg, t, mo.MotionBlocks(), base, b.G, dense); err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's %w", err)
+	}
+	rb := graph.NewBlock(-1)
+	ro, err := graph.LowerProgram(rb, t, &mo.Readout, nil, int(mo.MaxFrames), dense)
+	if err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
+	}
+	rb.Out(ro)
+	if err := graph.Verify(rb.G, dense); err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
+	}
+	return &MotionGraphs{TowerGraphs: tg, Readout: rb.G}, nil
 }
 
 // buildTowerGraphs lowers the container's stated tower, verifying each graph

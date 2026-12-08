@@ -113,6 +113,11 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	if o.head != "" {
 		return nil, fmt.Errorf("convert: WithHead joins a GGUF head to a GGUF; %s is safetensors", name)
 	}
+	if o.motion != "" {
+		if err := attachMotion(s, o.motion, o.taken); err != nil {
+			return nil, err
+		}
+	}
 	if o.q8 {
 		if err := quantizeMatrices(s); err != nil {
 			return nil, err
@@ -159,6 +164,7 @@ type options struct {
 	modelJSON    string             // WithModelJSON, safetensors only
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
 	adapters     []string           // WithAdapters, safetensors only
+	motion       string             // WithMotion, safetensors only
 	weights      string             // WithWeights, safetensors only
 }
 

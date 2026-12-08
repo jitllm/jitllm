@@ -425,6 +425,11 @@ const (
 	// of two dividing In[0]'s width. Its operands past In[0] are tables, read
 	// whole and only by a MapTake term's first operand. A primitive.
 	OpIterate
+	// OpPicFloats is the step's picture table's words read as floats:
+	// Out[0]'s row r element e the word Offset + r*W + e, W its width. It
+	// reads no value: a step's input the caller wrote as numbers (a motion
+	// denoiser's noisy frames and its conditions). A primitive.
+	OpPicFloats
 	numOps
 )
 
@@ -532,6 +537,8 @@ func (k OpKind) String() string {
 		return "pad"
 	case OpIterate:
 		return "iterate"
+	case OpPicFloats:
+		return "pic_floats"
 	case OpUniform:
 		return "uniform"
 	case OpPut:

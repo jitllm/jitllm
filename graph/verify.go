@@ -319,6 +319,10 @@ func Verify(g *Graph, f Facts) error {
 				a.Taps < 1 || g.Values[o.Out[0]].Width < 1 {
 				bad("%s: a sound of sample format %d and %d taps into %%%s", at, a.Sound, a.Taps, g.Values[o.Out[0]].Name)
 			}
+		case OpPicFloats:
+			if len(o.In) != 0 || len(o.Out) != 1 || len(o.Weight) != 0 || o.Attr.Offset < 0 || width(o.Out[0]) < 1 {
+				bad("%s: the picture's floats from word %d into %%%s", at, o.Attr.Offset, g.Values[o.Out[0]].Name)
+			}
 		case OpIterate:
 			n := o.Attr.Taps
 			named := len(o.Attr.Words) == n && !slices.ContainsFunc(o.Attr.Words, func(w uint64) bool { return w < uint64(n) || w >= uint64(len(o.Attr.Expr)) })

@@ -921,6 +921,10 @@ type Vision struct {
 	// as zeros, which reads back as none.
 	Audio *Audio
 
+	// Motion is the container's motion denoiser, nil for none: its blocks
+	// follow the audio blocks in the tower's page array (see Motion).
+	Motion *Motion
+
 	// Tower is the tower as the converter states it (Tower), nil for a
 	// container converted before towers were stated, which must be
 	// converted again. The last optional tail of the record.

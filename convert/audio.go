@@ -142,7 +142,7 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 		return nil, nil, err
 	}
 	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
-		towerTook(taken, proj)); err != nil {
+		towerTook(taken, proj), nil); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
 	if err := a.Tower.Valid(); err != nil {
