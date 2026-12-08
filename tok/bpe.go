@@ -66,7 +66,11 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 	b.pre = vc.PreName
 	// The stages come from the container, resolved at conversion. A container
 	// that stored none is refused: no table of names stands in for them.
-	ops, ok, err := opsFromContainer(vc.Pre)
+	pre := vc.Pre
+	if len(pre) > 0 && pre[0].Kind == jlm.PreNFC {
+		pre, v.nfc = pre[1:], true
+	}
+	ops, ok, err := opsFromContainer(pre)
 	if err != nil {
 		return err
 	}
@@ -130,6 +134,9 @@ func (v *Vocab) encodeBPE(text string, addSpecial, control bool) []int32 {
 		if run.id >= 0 {
 			out = append(out, run.id)
 			continue
+		}
+		if v.nfc {
+			run.text = v.nfcText(run.text, sc)
 		}
 		v.preSplitEach(run.text, sc, word)
 	}
@@ -228,6 +235,7 @@ type bpeScratch struct {
 	q    bpeQ
 	buf  []byte
 	pre  []runes // one per pre-tokenizer stage; see runes
+	norm normText
 }
 
 const maxPooledRunes = 1 << 20
@@ -267,13 +275,31 @@ func (v *Vocab) mergeWord(word string, out []int32, sc *bpeScratch) []int32 {
 	if word == "" {
 		return out
 	}
+	if id, whole := v.mergeSyms(word, sc); whole {
+		return append(out, id)
+	}
+	// A symbol that is still -1 is a byte whose rune the vocabulary lacks;
+	// byte-level vocabularies carry all 256, and one that did not emits
+	// nothing for it.
+	for i := int32(0); i != -1; i = sc.syms[i].next {
+		if id := sc.syms[i].id; id >= 0 {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// mergeSyms merges a non-empty word into sc.syms, symbol i covering the
+// word's bytes from i to its next. whole is the ignoreMerges hit: the word is
+// the one token id, and sc.syms is not written.
+func (v *Vocab) mergeSyms(word string, sc *bpeScratch) (id int32, whole bool) {
 	if v.bpe.ignoreMerges {
 		sc.buf = sc.buf[:0]
 		for i := 0; i < len(word); i++ {
 			sc.buf = utf8.AppendRune(sc.buf, pretok.ByteToRune(word[i]))
 		}
 		if id, ok := v.ids[string(sc.buf)]; ok {
-			return append(out, id)
+			return id, true
 		}
 	}
 	syms := sc.syms[:0]
@@ -317,15 +343,7 @@ func (v *Vocab) mergeWord(word string, out []int32, sc *bpeScratch) []int32 {
 		push(l.prev, bg.left)
 		push(bg.left, l.next)
 	}
-	// A symbol that is still -1 is a byte whose rune the vocabulary lacks;
-	// byte-level vocabularies carry all 256, and one that did not emits
-	// nothing for it.
-	for i := int32(0); i != -1; i = syms[i].next {
-		if id := syms[i].id; id >= 0 {
-			out = append(out, id)
-		}
-	}
-	return out
+	return 0, false
 }
 
 type bpeBigram struct {

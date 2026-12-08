@@ -44,6 +44,9 @@ type hfTokenizer struct {
 		IgnoreMerges bool              `json:"ignore_merges"`
 		ByteFallback bool              `json:"byte_fallback"`
 		UnkToken     *string           `json:"unk_token"`
+		// WordPiece's two parameters.
+		ContinuingSubwordPrefix string `json:"continuing_subword_prefix"`
+		MaxInputCharsPerWord    int    `json:"max_input_chars_per_word"`
 	} `json:"model"`
 }
 
@@ -93,11 +96,12 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	if err := json.Unmarshal(b, &tj); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", p, err)
 	}
-	// BPE only, refused by name: a Unigram vocabulary loaded as BPE
-	// tokenizes every word differently while looking ordinary.
-	if tj.Model.Type != "BPE" {
+	// BPE and WordPiece only, refused by name: a Unigram vocabulary loaded as
+	// BPE tokenizes every word differently while looking ordinary.
+	wpm := tj.Model.Type == "WordPiece"
+	if tj.Model.Type != "BPE" && !wpm {
 		return nil, fmt.Errorf("convert: %s: tokenizer model %q is not implemented "+
-			"from a tokenizer.json (BPE is)", p, tj.Model.Type)
+			"from a tokenizer.json (BPE and WordPiece are)", p, tj.Model.Type)
 	}
 	var shape struct {
 		Normalizer   json.RawMessage `json:"normalizer"`
@@ -106,20 +110,32 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	if err := json.Unmarshal(b, &shape); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", p, err)
 	}
-	spm, prefix, err := hfSPMShape(tj.Model.ByteFallback, shape.Normalizer, shape.PreTokenizer)
-	if err != nil {
-		return nil, fmt.Errorf("convert: %s: %w", p, err)
-	}
 	v := &jlm.Vocab{Kind: jlm.VocabBPE, BOS: -1, EOS: -1, Unk: -1, Pad: -1, Sep: -1, Mask: -1}
-	v.IgnoreMerges = tj.Model.IgnoreMerges
-	v.ByteFallback = tj.Model.ByteFallback
-	if spm {
-		v.Kind, v.AddSpacePrefix = jlm.VocabSPM, prefix
+	spm := false
+	if wpm {
+		bert, err := hfBertShape(&tj, shape.Normalizer, shape.PreTokenizer)
+		if err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", p, err)
+		}
+		v.Kind, v.Pre = jlm.VocabWPM, []jlm.PreOp{bert}
+	} else {
+		var prefix bool
+		if spm, prefix, err = hfSPMShape(tj.Model.ByteFallback, shape.Normalizer, shape.PreTokenizer); err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", p, err)
+		}
+		v.IgnoreMerges = tj.Model.IgnoreMerges
+		v.ByteFallback = tj.Model.ByteFallback
+		if spm {
+			v.Kind, v.AddSpacePrefix = jlm.VocabSPM, prefix
+		}
 	}
 
 	toks, err := hfTokenTable(p, &tj, nvocab)
 	if err != nil {
 		return nil, err
+	}
+	if wpm {
+		wordPieceText(toks[:len(tj.Model.Vocab)])
 	}
 	v.Tokens = toks
 	v.Kinds = make([]jlm.TokenKind, len(toks))
@@ -137,7 +153,7 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		// An added token past the model's vocabulary (qwen's <|im_end|>)
 		// lands in a pad slot, and the slot takes its name so Text(id) and an
 		// SPM encoder can find it.
-		if int(a.ID) >= len(tj.Model.Vocab) {
+		if int(a.ID) >= len(tj.Model.Vocab) || wpm {
 			v.Tokens[a.ID] = a.Content
 		}
 		// Control is matched literally and never merged, which is what an added
@@ -155,14 +171,20 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		})
 	}
 
-	merges, err := hfMerges(p, tj.Model.Merges)
-	if err != nil {
-		return nil, err
-	}
-	if spm {
+	switch {
+	case wpm:
+	case spm:
+		merges, err := hfMerges(p, tj.Model.Merges)
+		if err != nil {
+			return nil, err
+		}
 		hfSPMKinds(v, int(len(tj.Model.Vocab)))
 		v.Scores = hfSPMScores(v.Tokens, merges)
-	} else {
+	default:
+		merges, err := hfMerges(p, tj.Model.Merges)
+		if err != nil {
+			return nil, err
+		}
 		v.Merges = merges
 		// The pipeline comes from the artefact through the same parser
 		// scripts/gentok runs; an op it cannot build is a refusal naming it.
@@ -172,6 +194,13 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		}
 		if v.Pre, err = containerPreOps(ops); err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
+		}
+		nfc, err := hfByteLevelNormalizer(shape.Normalizer)
+		if err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", p, err)
+		}
+		if nfc {
+			v.Pre = append([]jlm.PreOp{{Kind: jlm.PreNFC}}, v.Pre...)
 		}
 	}
 	// PreName records provenance only (see format/jlm/vocab.go): here it says the
@@ -217,6 +246,16 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	// "add_bos_token": true adds no BOS under transformers, and
 	// obeying the key put one in front of every prompt.
 	v.AddBOS, v.AddEOS = hfTemplateAdds(tj.PostProcessor)
+	// An encoder's tokenizer_config names no bos or eos: the template's own
+	// specials ([CLS] and [SEP]) are what it adds.
+	if first, last, ok := hfTemplateIDs(tj.PostProcessor, len(v.Tokens)); ok {
+		if v.AddBOS && v.BOS < 0 {
+			v.BOS = first
+		}
+		if v.AddEOS && v.EOS < 0 {
+			v.EOS = last
+		}
+	}
 	generic := tc.TokenizerClass == "PreTrainedTokenizerFast"
 	if tc.AddBOS != nil && !generic {
 		v.AddBOS = *tc.AddBOS
@@ -229,6 +268,91 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		return nil, err
 	}
 	return v, nil
+}
+
+// hfBertShape reads a WordPiece tokenizer.json's normalizer and
+// pre-tokenizer as the one stage tok runs for them (jlm.PreBert): a
+// BertNormalizer that cleans the text and splits CJK ideographs, then a
+// BertPreTokenizer. strip_accents absent or null follows lowercase, as in the
+// tokenizers library. Anything else is refused by name.
+func hfBertShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, error) {
+	if tj.Model.ContinuingSubwordPrefix != "##" {
+		return jlm.PreOp{}, fmt.Errorf("WordPiece continuing_subword_prefix %q is not implemented (\"##\" is)",
+			tj.Model.ContinuingSubwordPrefix)
+	}
+	if n := tj.Model.MaxInputCharsPerWord; n != 0 && n != 100 {
+		return jlm.PreOp{}, fmt.Errorf("WordPiece max_input_chars_per_word %d is not implemented (100 is)", n)
+	}
+	var p struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(pre, &p); err != nil || p.Type != "BertPreTokenizer" {
+		return jlm.PreOp{}, fmt.Errorf("a WordPiece pre-tokenizer %s is not implemented (BertPreTokenizer is)", pre)
+	}
+	var n struct {
+		Type         string `json:"type"`
+		CleanText    *bool  `json:"clean_text"`
+		ChineseChars *bool  `json:"handle_chinese_chars"`
+		StripAccents *bool  `json:"strip_accents"`
+		Lowercase    *bool  `json:"lowercase"`
+	}
+	if err := json.Unmarshal(norm, &n); err != nil || n.Type != "BertNormalizer" {
+		return jlm.PreOp{}, fmt.Errorf("a WordPiece normalizer %s is not implemented (BertNormalizer is)", norm)
+	}
+	if (n.CleanText != nil && !*n.CleanText) || (n.ChineseChars != nil && !*n.ChineseChars) {
+		return jlm.PreOp{}, fmt.Errorf("a BertNormalizer without clean_text or handle_chinese_chars is not implemented")
+	}
+	lower := n.Lowercase == nil || *n.Lowercase
+	strip := lower
+	if n.StripAccents != nil {
+		strip = *n.StripAccents
+	}
+	return jlm.PreOp{Kind: jlm.PreBert, CaseFold: lower, LetterMarks: !strip}, nil
+}
+
+// wordPieceText writes WordPiece's pieces as tok matches them: a
+// continuation "##ing" as "ing", and a word-initial piece "the" as "▁the".
+func wordPieceText(toks []string) {
+	for i, t := range toks {
+		if len(t) > 2 && strings.HasPrefix(t, "##") {
+			toks[i] = t[2:]
+		} else {
+			toks[i] = "\u2581" + t
+		}
+	}
+}
+
+// hfByteLevelNormalizer reads a byte-level BPE tokenizer's normalizer: none,
+// or NFC (alone or the one entry of a Sequence). Any other is refused, since
+// it would tokenize a different string.
+func hfByteLevelNormalizer(norm json.RawMessage) (nfc bool, err error) {
+	if len(norm) == 0 || string(norm) == "null" {
+		return false, nil
+	}
+	var n struct {
+		Type        string            `json:"type"`
+		Normalizers []json.RawMessage `json:"normalizers"`
+	}
+	if err := json.Unmarshal(norm, &n); err != nil {
+		return false, err
+	}
+	nodes := []json.RawMessage{norm}
+	if n.Type == "Sequence" {
+		nodes = n.Normalizers
+	}
+	for _, raw := range nodes {
+		var x struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &x); err != nil {
+			return false, err
+		}
+		if x.Type != "NFC" {
+			return false, fmt.Errorf("a byte-level tokenizer with a %q normalizer is not implemented (NFC is)", x.Type)
+		}
+		nfc = true
+	}
+	return nfc, nil
 }
 
 // hfSPMShape reports whether a tokenizer.json is sentencepiece BPE in
@@ -511,6 +635,54 @@ func hfTemplateAdds(raw json.RawMessage) (bos, eos bool) {
 	return walk(node)
 }
 
+// hfTemplateIDs reads the ids of the specials a TemplateProcessing puts
+// first and last around a single sequence, ok when both name one id inside
+// the table. A Sequence of processors is searched for it.
+func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return -1, -1, false
+	}
+	type piece struct {
+		SpecialToken *struct {
+			ID string `json:"id"`
+		} `json:"SpecialToken"`
+	}
+	var node struct {
+		Type          string            `json:"type"`
+		Processors    []json.RawMessage `json:"processors"`
+		Single        []piece           `json:"single"`
+		SpecialTokens map[string]struct {
+			IDs []int32 `json:"ids"`
+		} `json:"special_tokens"`
+	}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return -1, -1, false
+	}
+	if node.Type == "Sequence" {
+		for _, p := range node.Processors {
+			if f, l, ok := hfTemplateIDs(p, ntok); ok {
+				return f, l, true
+			}
+		}
+		return -1, -1, false
+	}
+	if node.Type != "TemplateProcessing" || len(node.Single) < 2 {
+		return -1, -1, false
+	}
+	id := func(p piece) int32 {
+		if p.SpecialToken == nil {
+			return -1
+		}
+		ids := node.SpecialTokens[p.SpecialToken.ID].IDs
+		if len(ids) != 1 || ids[0] < 0 || int(ids[0]) >= ntok {
+			return -1
+		}
+		return ids[0]
+	}
+	first, last = id(node.Single[0]), id(node.Single[len(node.Single)-1])
+	return first, last, first >= 0 && last >= 0
+}
+
 // hfTemplates reads chat_template, which is a string in most files and a list
 // of named templates in the rest.
 //
@@ -598,4 +770,25 @@ func hfStops(dir hfDir, v *jlm.Vocab) ([]int32, error) {
 		stop = addStop(stop, v.EOS, int32(id))
 	}
 	return stop, nil
+}
+
+// TokenizerOf is the container's tokenizer section for the model directory
+// dir, read from its tokenizer.json and tokenizer_config.json as a conversion
+// reads them. The table holds every added token, the rows a model's embedding
+// would pad it to past them left out.
+func TokenizerOf(dir string) (*jlm.Vocab, error) {
+	d := dirFiles(dir)
+	b, err := d.read("tokenizer.json")
+	if err != nil {
+		return nil, fmt.Errorf("convert: %w", err)
+	}
+	var tj hfTokenizer
+	if err := json.Unmarshal(b, &tj); err != nil {
+		return nil, fmt.Errorf("convert: %s: %w", d.path("tokenizer.json"), err)
+	}
+	n := len(tj.Model.Vocab)
+	for _, a := range tj.AddedTokens {
+		n = max(n, int(a.ID)+1)
+	}
+	return hfVocabOf(d, uint32(n))
 }
