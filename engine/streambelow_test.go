@@ -42,7 +42,7 @@ func TestAMixtureBlockStreamsTheBlocksBelowIt(t *testing.T) {
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
-				s := testInstance(t, m, len(ids)+8, WithStreamTrial(false), WithHeadPlacement(false), WithKVPrewarm(false))
+				s := testInstance(t, m, len(ids)+8, WithHeadPlacement(false), WithKVPrewarm(false))
 				s.SetDeviceFallback(false)
 				if err := s.SetDevice(g); err != nil {
 					t.Fatal(err)

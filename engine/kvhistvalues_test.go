@@ -206,7 +206,7 @@ func historyPastTheRowsHoldsItsValues(t *testing.T, c valuesCase) {
 			noDevice(t, "device", err)
 		}
 		t.Cleanup(g.Close)
-		decodeAllocs(t, open(t, true), g, WithStreamTrial(false), WithPageBudget(1<<40))
+		decodeAllocs(t, open(t, true), g, WithPageBudget(1<<40))
 	})
 	t.Run("card/evicted", func(t *testing.T) {
 		eg := evictGateOn(t, open(t, true))

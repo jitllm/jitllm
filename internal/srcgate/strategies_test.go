@@ -17,7 +17,9 @@ import (
 // (nn.LayerPlan.PageExperts), the instance deciding it from one
 // page-placement decision; the card's one page space is made from the room
 // placement leaves (makeSpace) or the pages a caller states
-// (Config.SpacePages).
+// (Config.SpacePages). The stream trial, which measured a placement that
+// paged experts against the host, went with them: each step's misses run
+// where their measured cost is lower (the card's missUploads).
 func strategyNames() map[string]bool {
 	return map[string]bool{
 		"AutoStream": true, "AutoStreamer": true, "autoStreams": true, "NoAutoStream": true, "WithAutoStream": true,
@@ -27,6 +29,7 @@ func strategyNames() map[string]bool {
 		"sizeAutoCaches":   true,
 		"StreamCacheSlots": true, "StreamCacheFund": true, "CacheFunder": true, "CacheShort": true,
 		"fundCaches": true, "fundSheets": true,
+		"initStreamTrial": true, "WithStreamTrial": true, "WithStreamTrialAA": true, "trialArm": true,
 	}
 }
 

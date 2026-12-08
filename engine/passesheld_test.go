@@ -49,7 +49,7 @@ func TestAPlacedBlockHoldsItsFormOverPasses(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				s := testInstance(t, m, passesCtx, WithStreamTrial(false), WithHeadPlacement(false), WithKVPrewarm(false))
+				s := testInstance(t, m, passesCtx, WithHeadPlacement(false), WithKVPrewarm(false))
 				defer s.Close()
 				if err := s.SetDevice(g); err != nil {
 					t.Fatal(err)

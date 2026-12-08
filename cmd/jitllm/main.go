@@ -1669,13 +1669,6 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_NO_EXPERT_PAGES") == "1" {
 		o = append(o, engine.WithExpertPages(false))
 	}
-	// JITLLM_STREAM_TRIAL=0 keeps a placement that paged experts unmeasured.
-	if os.Getenv("JITLLM_STREAM_TRIAL") == "aa" {
-		o = append(o, engine.WithStreamTrialAA(true))
-	}
-	if os.Getenv("JITLLM_STREAM_TRIAL") == "0" {
-		o = append(o, engine.WithStreamTrial(false))
-	}
 	// JITLLM_FUSE=0 runs decode one pool region per op (engine.WithBlockFusion).
 	if os.Getenv("JITLLM_FUSE") == "0" {
 		o = append(o, engine.WithBlockFusion(false))

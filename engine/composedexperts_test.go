@@ -94,7 +94,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// its pages, none runs them on the host, unless byCost.
 					decode := func(t *testing.T, budget, byCost bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
 						t.Helper()
-						instOpts := []Option{WithStreamTrial(false), WithSplitSelection(byCost)}
+						instOpts := []Option{WithSplitSelection(byCost)}
 						if budget {
 							instOpts = append(instOpts, WithPageBudget(1))
 						}
@@ -241,7 +241,7 @@ func TestComposedExpertPagesMove(t *testing.T) {
 						t.Fatalf("%d streamed placements and %d fills: the banks were not in pages", st.StreamBlocks, st.StreamFills)
 					}
 					t.Logf("%d streamed placements, %d fills from pages", st.StreamBlocks, st.StreamFills)
-				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false))
+				}, WithExperts("card"), WithPrefillForwardRows(16), WithSplitSelection(false))
 			})
 		}
 	}
@@ -582,7 +582,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithSplitSelection(false)}
+				instOpts := []Option{WithExperts("card"), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)
@@ -685,7 +685,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false)}
+				instOpts := []Option{WithExperts("card"), WithPrefillForwardRows(16), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)

@@ -4801,8 +4801,9 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 // leaveLayers is ReleaseLayers for one session: session sid's history
 // on blocks [lo, hi) goes, and a block goes with it only when no other
 // session has history there -- the weights are the model's, and another
-// session is still running against them. It returns the blocks it released.
-func (g *devTier) leaveLayers(sid uint64, lo, hi int) []int {
+// session is still running against them. It returns the blocks it released,
+// their code kept where keep is set (releaseBlock).
+func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool) []int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.dropGraph()
@@ -4816,7 +4817,7 @@ func (g *devTier) leaveLayers(sid uint64, lo, hi int) []int {
 			g.dropHistory(li, l, sid)
 			continue
 		}
-		g.releaseBlock(li, true)
+		g.releaseBlock(li, keep)
 		gone = append(gone, li)
 	}
 	g.afterRelease()

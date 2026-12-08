@@ -33,7 +33,7 @@ func TestCutBlocksKeepATypedHistory(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				s := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(io), WithExperts("cpu"), WithStreamTrial(false))...)
+				s := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(io), WithExperts("cpu"))...)
 				defer s.Close()
 				s.SetDeviceFallback(false)
 				if err := s.SetDevice(g); err != nil {

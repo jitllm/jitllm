@@ -159,9 +159,9 @@ func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 }
 
 // sizeFrames sizes this card's frames over f to their staging and the banks
-// of the blocks it streams -- a streamed block's experts are read every
-// token, and frames that keep them are what keeps that read off the disk --
-// capped at the plan's page budget.
+// of the blocks it streams or has streamed -- a streamed block's experts are
+// read every token, and frames that keep them are what keeps that read off
+// the disk -- capped at the plan's page budget.
 func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
@@ -175,12 +175,14 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		g.framesMu.Unlock()
 		return
 	}
-	held := need
+	// A bank no block streams now keeps its frames while the cap allows: the
+	// next instance to stream it would read it from the disk again.
+	held := max(need, g.frames.held[f])
 	if c := g.frames.capped[f]; c > 0 && held > c {
 		held = c
 	}
 	g.frames.held[f] = held
-	g.frames.whole[f] = held == need
+	g.frames.whole[f] = held >= need
 	b := g.frames.stage[f] + held
 	g.framesMu.Unlock()
 	fr.SetBudget(b)
@@ -284,7 +286,9 @@ func (g *devTier) framesHeld() uint64 {
 	for _, h := range g.frames.held {
 		n += h
 	}
-	return n
+	// The spare page-locked buffers are what the next frames over the model
+	// take up as they read (closeFrames): held again, not on top.
+	return max(n, g.pinnedFr.spareBytes())
 }
 
 // closeFrames closes every frames this card holds: the model whose blocks
@@ -296,8 +300,19 @@ func (g *devTier) closeFrames() {
 	by := g.frames.by
 	g.frames = cardFrames{}
 	g.framesMu.Unlock()
+	// The model's next instance on the card reads the same pages: their
+	// page-locked buffers stay for it (pinnedSet.park).
+	g.pinnedFr.park(true)
 	for _, fr := range by {
 		fr.Close()
+	}
+	g.pinnedFr.park(false)
+}
+
+// releasePinned unlocks the page-locked buffers closed frames left spare.
+func (g *devTier) releasePinned() {
+	if hp, ok := g.dev.(backend.HostPinner); ok {
+		g.pinnedFr.release(hp)
 	}
 }
 
@@ -309,7 +324,13 @@ type pinnedFrames struct {
 	set *pinnedSet
 }
 
+// Map takes a buffer a closed frames gave back where one of n bytes is kept
+// (pinnedSet.park): locking pages costs the driver about as long as reading
+// them from the disk, and it runs where the card's launches wait.
 func (p pinnedFrames) Map(n int) ([]byte, error) {
+	if b := p.set.reuse(n); b != nil {
+		return b, nil
+	}
 	b, err := p.hp.PinHost(n)
 	if err == nil {
 		p.set.add(b)
@@ -319,15 +340,83 @@ func (p pinnedFrames) Map(n int) ([]byte, error) {
 
 func (p pinnedFrames) Unmap(b []byte) {
 	p.set.drop(b)
-	p.hp.UnpinHost(b)
+	if !p.set.keep(b) {
+		p.hp.UnpinHost(b)
+	}
 }
 
 // pinnedSet is the page-locked buffers a card's frames hold, by address, in
-// order. The frames map and give back buffers on whichever goroutine paged,
-// so it has a lock of its own.
+// order, and spare those frames closed while parking gave back, by size,
+// still locked for the next frames over the model (closeFrames). The frames
+// map and give back buffers on whichever goroutine paged, so it has a lock
+// of its own.
 type pinnedSet struct {
-	mu  sync.Mutex
-	buf [][2]uintptr
+	mu      sync.Mutex
+	buf     [][2]uintptr
+	parking bool
+	spare   map[int][][]byte
+}
+
+// park keeps what the frames give back while on is set.
+func (s *pinnedSet) park(on bool) {
+	s.mu.Lock()
+	s.parking = on
+	s.mu.Unlock()
+}
+
+// keep holds b spare while parking, and reports whether it did.
+func (s *pinnedSet) keep(b []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.parking || len(b) == 0 {
+		return false
+	}
+	if s.spare == nil {
+		s.spare = map[int][][]byte{}
+	}
+	s.spare[len(b)] = append(s.spare[len(b)], b)
+	return true
+}
+
+// reuse is a spare buffer of n bytes, held again, or nil.
+func (s *pinnedSet) reuse(n int) []byte {
+	s.mu.Lock()
+	l := s.spare[n]
+	if len(l) == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	b := l[len(l)-1]
+	l[len(l)-1] = nil
+	s.spare[n] = l[:len(l)-1]
+	s.mu.Unlock()
+	s.add(b)
+	return b
+}
+
+// spareBytes is what the spare buffers hold.
+func (s *pinnedSet) spareBytes() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n uint64
+	for size, l := range s.spare {
+		n += uint64(size) * uint64(len(l))
+	}
+	return n
+}
+
+// release unlocks every spare buffer: the card closes, or another model
+// takes it.
+func (s *pinnedSet) release(hp backend.HostPinner) {
+	s.mu.Lock()
+	spare := s.spare
+	s.spare = nil
+	s.mu.Unlock()
+	for _, l := range spare {
+		for _, b := range l {
+			hp.UnpinHost(b)
+		}
+	}
 }
 
 func (s *pinnedSet) add(b []byte) {

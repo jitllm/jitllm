@@ -56,9 +56,6 @@ type modelOpts struct {
 	forwardRowsSet bool
 	// noExpertPages holds every mixture block whole (WithExpertPages).
 	noExpertPages bool
-	// noStreamTrial keeps a placement that paged experts without measuring it
-	// against the host; see WithStreamTrial.
-	noStreamTrial bool
 	// noSplit sends every expert a streamed block's step selects to the
 	// card, the misses uploaded (WithSplitSelection).
 	noSplit bool
@@ -73,8 +70,6 @@ type modelOpts struct {
 	noTailRows bool
 	// experts is WithExperts' choice.
 	experts string
-	// trialAA makes the stream trial an A/A self-control (WithStreamTrialAA).
-	trialAA bool
 	// headPlace allows the output projection onto the device.
 	headPlace bool
 	// place is WithPlacement's map, nil when the engine decides everything.
@@ -284,11 +279,6 @@ func WithExperts(where string) Option {
 // placement's %card still pages its experts. On by default.
 func WithExpertPages(on bool) Option { return func(l *loadOpts) { l.opt.noExpertPages = !on } }
 
-// WithStreamTrialAA turns the stream trial into its own self-control: the
-// placement made against itself, through the same migrations, so a paired
-// comparison can be checked against the harness's bias and spread first.
-func WithStreamTrialAA(on bool) Option { return func(l *loadOpts) { l.opt.trialAA = on } }
-
 // WithDirectMoves sets whether a block moving between two devices
 // (Instance.MoveBlocks, PrepareMove) is prepared on its target while the
 // sequence keeps generating and has its history copied device to device. Off,
@@ -296,11 +286,6 @@ func WithStreamTrialAA(on bool) Option { return func(l *loadOpts) { l.opt.trialA
 // the target prepared inside the pause: the arm the direct path is measured
 // against. On by default.
 func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMoves = !on } }
-
-// WithStreamTrial sets whether a placement that streamed mixture blocks no
-// card could hold resident is measured against running them on the host
-// (Instance.initStreamTrial) and the faster kept. On by default.
-func WithStreamTrial(on bool) Option { return func(l *loadOpts) { l.opt.noStreamTrial = !on } }
 
 // WithSplitSelection sets whether a decode step of a mixture block that
 // streams its experts through a card's page space may run where the pages
@@ -366,9 +351,9 @@ type Place struct {
 	// Experts places a mixture block's routed experts off the card: "cpu"
 	// runs them on the CPU device while the rest of the block runs on device
 	// On (hybrid), "card" streams their sheets to it every token. "" leaves
-	// it to the engine: resident when the block fits, otherwise streamed with
-	// the experts on the CPU and measured against the CPU
-	// (WithStreamTrial). Written "N=DEV%cpu" or "N=DEV%card".
+	// it to the engine: resident when the block fits, otherwise its experts
+	// paged by use rate, each step's misses uploaded or run on the CPU by
+	// their measured cost. Written "N=DEV%cpu" or "N=DEV%card".
 	Experts string
 }
 

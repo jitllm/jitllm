@@ -49,7 +49,7 @@ func TestDecodeDoesNotAllocateAcrossCards(t *testing.T) {
 				up[li] = Place{On: d[1]}
 			}
 			r0 := g.Stats()
-			decodeAllocs(t, m, g, WithStreamTrial(false), resident,
+			decodeAllocs(t, m, g, resident,
 				WithPlacement(Placement{Blocks: up, Rest: &Place{On: d[0]}, Head: &Place{On: d[0]}, Strict: true}))
 			if n := g.Stats().HistoryCopyPages - r0.HistoryCopyPages; n == 0 {
 				t.Fatalf("no page reached a history copy: the arm read no history across the cards")
@@ -100,7 +100,7 @@ func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
 						lower, upper = nn.CPU, d
 					}
 					r0 := g.Stats()
-					decodeAllocs(t, m, g, WithStreamTrial(false), WithKVF16(c.f16), resident, crossPlace(m.Cfg.NLayer, cut, lower, upper))
+					decodeAllocs(t, m, g, WithKVF16(c.f16), resident, crossPlace(m.Cfg.NLayer, cut, lower, upper))
 					s := g.Stats()
 					if readersUp && s.HostCopyPages == r0.HostCopyPages || !readersUp && s.HostReadPages == r0.HostReadPages {
 						t.Fatalf("no page crossed to a copy (%d to the card's, %d to the CPU's): the arm read no history across the CPU and the card",
@@ -196,7 +196,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						noDevice(t, d[0]+","+d[1], err)
 					}
 					defer g.Close()
-					instOpts := []Option{WithStreamTrial(false), resident, WithPlacement(Placement{Rest: &Place{On: d[1]}, Head: &Place{On: d[0]}})}
+					instOpts := []Option{resident, WithPlacement(Placement{Rest: &Place{On: d[1]}, Head: &Place{On: d[0]}})}
 					m2, err := model.Open(jlmOf(t, p))
 					if err != nil {
 						t.Fatal(err)
@@ -221,8 +221,6 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				"qwen35/Qwen3.5-0.8B-Q4_K_M.gguf":
 				t.Run("two-device-groups", func(t *testing.T) { groupedStepAllocs(t, p, resident) })
 			}
-			// The stream trial pinned off with the tuners: it migrates blocks
-			// between its runs, and a migration's page-ins are not a decode.
 			// One CPU device for every arm's instance below, as a front end
 			// holds one: its parts are composed once, not again for each
 			// arm's device.
@@ -231,7 +229,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer cd.Close()
-			instOpts2 := []Option{WithStreamTrial(false), resident, WithCPU(cd)}
+			instOpts2 := []Option{resident, WithCPU(cd)}
 			m, err := model.Open(jlmOf(t, p))
 			if err != nil {
 				t.Fatal(err)
@@ -952,7 +950,7 @@ func TestOffCardDecodeDoesNotAllocate(t *testing.T) {
 					continue
 				}
 				t.Run(where, func(t *testing.T) {
-					instOpts := []Option{WithExperts(where), WithStreamTrial(false)}
+					instOpts := []Option{WithExperts(where)}
 					m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 					if err != nil {
 						t.Fatal(err)
@@ -998,7 +996,6 @@ func TestOffCardDecodeDoesNotAllocate(t *testing.T) {
 // is bytes on a particular device, so on another card an arm may land
 // elsewhere: CARD TOO SMALL, or a placement with room to spare.
 func TestStepAllocsUnderABudget(t *testing.T) {
-	instOpts := []Option{WithStreamTrial(false)}
 	m, err := model.Open(jlmOf(t, testmodels.Path("synth-gemma4-moe.gguf")))
 	if err != nil {
 		t.Fatal(err)
@@ -1013,7 +1010,7 @@ func TestStepAllocsUnderABudget(t *testing.T) {
 				noDevice(t, spec, err)
 			}
 			defer g.Close()
-			stepAllocs(t, m, g, stepAll, instOpts...)
+			stepAllocs(t, m, g, stepAll)
 		})
 	}
 }
@@ -1033,7 +1030,7 @@ func TestPagedDecodeDoesNotAllocate(t *testing.T) {
 			}
 			page, nb := probe.PageSize(), uint64(probe.Cfg.NLayer)
 			probe.Close()
-			instOpts := []Option{WithStreamTrial(false), WithPageBudget(page * max(nb/3, 2))}
+			instOpts := []Option{WithPageBudget(page * max(nb/3, 2))}
 			m, err := model.Open(src)
 			if err != nil {
 				t.Fatal(err)

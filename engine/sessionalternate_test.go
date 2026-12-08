@@ -56,7 +56,7 @@ func TestASessionStepsOnEitherInstanceOfOnePlacement(t *testing.T) {
 				noDevice(t, d[0]+","+d[1], err)
 			}
 			return g
-		}, []Option{WithStreamTrial(false), WithPlacement(Placement{Blocks: first, Rest: &Place{On: d[1]}, Strict: true})}},
+		}, []Option{WithPlacement(Placement{Blocks: first, Rest: &Place{On: d[1]}, Strict: true})}},
 	}
 	for _, a := range arms {
 		t.Run(a.name, func(t *testing.T) {

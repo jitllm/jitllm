@@ -230,10 +230,9 @@ type Instance struct {
 	reqSeq    int      // what the caller asked for; > maxSeq when the model is shorter
 	kvFmt     nn.KVFmt // the KV cache's element format
 
-	// streamedN counts the blocks the last placement offered with their
-	// experts paged (nn.LayerPlan.PageExperts) by use rate, and streamedOn
-	// marks them, with those paged to make room for the head (streamForHead).
-	streamedN  int
+	// streamedOn marks the blocks the last placement offered with their
+	// experts paged (nn.LayerPlan.PageExperts) by use rate, with those paged
+	// to make room for the head (streamForHead).
 	streamedOn []bool
 	// ShOverlaps counts mixture layers whose shared expert ran behind the
 	// routed read: the selection check for WithSharedOverlap.
@@ -1099,7 +1098,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
-		s.streamedN = 0
 		clear(s.streamedOn)
 		if pp, ok := ld.(nn.PagePlanner); ok {
 			s.streamByRate(pp, s.lo, hi)
@@ -1113,12 +1111,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		}
 		s.placing = false
 		pl.EndPlacement()
-		// Blocks no card could hold whole went on with their experts paged;
-		// whether that beats the host is measured, not assumed
-		// (initStreamTrial).
-		if s.streamedN > 0 && s.seam == nil && !s.opt.noStreamTrial {
-			s.initStreamTrial()
-		}
 	} else {
 		s.placing, s.placeErr = true, nil
 		s.offerRange(s.lo, hi)
@@ -1523,11 +1515,10 @@ func (s *Instance) restream(li int) bool {
 	if !s.pageable(li) {
 		return false
 	}
-	s.ld.ReleaseLayers(li, li+1)
+	s.releaseForm(li)
 	s.unmarkOnDev(li)
 	s.markStreamed(li, true)
 	if s.offerAgain(li) {
-		s.streamedN++
 		return true
 	}
 	s.unstream(li)
@@ -1605,7 +1596,6 @@ func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
 	}
 	for li := lo; li < hi; li++ {
 		if !held(li) && s.pageable(li) {
-			s.streamedN++
 			s.markStreamed(li, true)
 		}
 	}
@@ -1657,7 +1647,6 @@ func (s *Instance) offerPaged(hi int, again bool) {
 		off = true
 		if s.pageable(li) && !s.streamedAt(li) {
 			marked = append(marked, li)
-			s.streamedN++
 			s.markStreamed(li, true)
 		}
 	}
@@ -1666,7 +1655,6 @@ func (s *Instance) offerPaged(hi int, again bool) {
 	}
 	for _, li := range marked {
 		if !s.devAt(li) {
-			s.streamedN--
 			s.markStreamed(li, false)
 		}
 	}
@@ -1676,11 +1664,21 @@ func (s *Instance) offerPaged(hi int, again bool) {
 // they were streamed for not having fitted.
 func (s *Instance) residentAgain(streamed []int) {
 	for _, li := range slices.Backward(streamed) {
-		s.ld.ReleaseLayers(li, li+1)
+		s.releaseForm(li)
 		s.unmarkOnDev(li)
-		s.streamedN--
 		s.unstream(li)
 	}
+}
+
+// releaseForm gives block li back to be offered again at once in another
+// form, its code going with it (nn.FormReleaser): kept, the form it leaves
+// holds room beside the one it takes (TestAMixtureBlockStreamsTheBlocksBelowIt).
+func (s *Instance) releaseForm(li int) {
+	if fr, ok := s.ld.(nn.FormReleaser); ok {
+		fr.ReleaseForms(li, li+1)
+		return
+	}
+	s.ld.ReleaseLayers(li, li+1)
 }
 
 // unstream takes block li's stream mark off and offers it resident.
@@ -2035,7 +2033,6 @@ func (s *Instance) offerRange(lo, hi int) {
 					s.noteDecline(why)
 					continue
 				}
-				s.streamedN++
 				s.markStreamed(li, true)
 			}
 		}

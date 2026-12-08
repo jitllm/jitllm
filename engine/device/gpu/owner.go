@@ -96,6 +96,9 @@ func (g *GPU) admit(model uint64, what string) (func(), bool) {
 	g.ownMu.Lock()
 	if g.held && g.model != model && g.holdsOf[g.model] == 0 {
 		g.releaseHeld()
+		for _, d := range g.devs {
+			d.releasePinned()
+		}
 	}
 	if g.held && g.model != model && g.holds() {
 		other := g.model

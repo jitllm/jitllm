@@ -265,7 +265,6 @@ func TestRatePagesWhatCannotFit(t *testing.T) {
 	if biggest == 0 {
 		t.Fatal("the fixture has no mixture block")
 	}
-	trials := 0
 	var heads []bool
 	whole := false
 	run := func(opts ...gpu.Option) ([][]float32, gpu.Stats, int) {
@@ -283,12 +282,6 @@ func TestRatePagesWhatCannotFit(t *testing.T) {
 		s := testInstance(t, m, 16, eo...)
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
-		// A placement that paged experts by rate arms the trial against the
-		// host; a forced or resident one does not.
-		if trial := s.seam != nil; trial != (s.streamedN > 0) {
-			t.Fatalf("%d blocks paged by rate and the stream trial armed is %v", s.streamedN, trial)
-		}
-		trials += s.streamedN
 		out := make([][]float32, len(ids))
 		for i, id := range ids {
 			l, err := s.Forward(id)
@@ -342,43 +335,6 @@ func TestRatePagesWhatCannotFit(t *testing.T) {
 				t.Fatalf("pos %d logit %d: paged by rate %v, forced %v", p, i, got[p][i], want[p][i])
 			}
 		}
-	}
-	if trials == 0 {
-		t.Fatal("no placement paged experts by rate, so the stream trial was never armed")
-	}
-	// The trial runs through to a decision: the blocks go home and come back
-	// streamed between its runs, and every token stays finite.
-	{
-		g, err := openGPU(t, gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff), budget)
-		if err != nil || g == nil {
-			noDevice(t, "device", err)
-		}
-		s := testInstance(t, m, 64, openOpts2...)
-		s.SetDeviceLayers(g, m.Cfg.NLayer)
-		// The CLI turns seam tuning off after placement; that must not
-		// disarm the trial.
-		s.SetSeamTuning(false)
-		if s.seam == nil {
-			t.Fatal("the stream trial was not armed, or seam tuning off disarmed it")
-		}
-		s.seam.warmup, s.seam.perRun, s.seam.rounds = 1, 2, 1
-		for i := 0; i < 60 && !s.seam.settled; i++ {
-			l, err := s.Forward(int32(1 + i%8))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, v := range l {
-				if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
-					t.Fatalf("token %d of the trial is not finite", i)
-				}
-			}
-		}
-		if !s.seam.settled {
-			t.Fatal("the stream trial did not settle in 60 tokens")
-		}
-		t.Logf("stream trial settled on %s: %s", s.seam.name(s.seam.best), s.seam.why)
-		s.Close()
-		g.Close()
 	}
 	// A budget that holds one mixture block resident but not every one: the
 	// rest are refused for room, and stream instead of going home. Its room
