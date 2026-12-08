@@ -51,9 +51,6 @@ func TestPagesPlacedByUseRate(t *testing.T) {
 	t.Run("real", pagesByRateOnTheCards)
 }
 
-// pagesIDs is what the gate teacher-forces.
-var pagesIDs = []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
-
 func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 	m, err := model.Open(path)
 	if err != nil {
@@ -64,6 +61,7 @@ func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 	if mix < 2 {
 		t.Fatalf("the fixture has %d mixture blocks; the gate needs two", mix)
 	}
+	pagesIDs := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
 	io := []Option{WithKVF16(false), WithStreamTrial(false)}
 	maxSeq := len(pagesIDs) + 8
 	cpu := pagesCPU(t, m, maxSeq, pagesIDs, io...)
