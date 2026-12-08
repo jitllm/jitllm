@@ -550,7 +550,7 @@ func (g *GPU) dropCopy(li int, d *devTier) {
 // leaveCopy lets session sid's history on d's copy of block li go, and the
 // copy with it where no other session's history is left there.
 func (g *GPU) leaveCopy(sid uint64, li int, d *devTier) {
-	if len(d.leaveLayers(sid, li, li+1)) == 0 {
+	if len(d.leaveLayers(sid, li, li+1, true)) == 0 {
 		return
 	}
 	g.mu.Lock()
@@ -2982,7 +2982,12 @@ func (g *GPU) refusedBlocks(sid uint64) []int {
 
 // ReleaseLayers is releaseLayers for the zero session: a caller that never attached.
 func (g *GPU) ReleaseLayers(lo, hi int) {
-	g.releaseLayers(0, lo, hi)
+	g.releaseLayers(0, lo, hi, true)
+}
+
+// ReleaseForms is nn.FormReleaser: ReleaseLayers with the blocks' code let go.
+func (g *GPU) ReleaseForms(lo, hi int) {
+	g.releaseLayers(0, lo, hi, false)
 }
 
 // releaseLayers hands blocks [lo, hi) back to the host for the calling
@@ -2993,7 +2998,8 @@ func (g *GPU) ReleaseLayers(lo, hi int) {
 // release drops the captured recording and an untouched device would pay a
 // re-capture for nothing. The cursor goes back to the device holding the
 // highest remaining block (or the fastest), since the release freed room.
-func (g *GPU) releaseLayers(sid uint64, lo, hi int) {
+// keep leaves a released block's code on its device (devTier.releaseBlock).
+func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool) {
 	g.settle()
 	g.mu.Lock()
 	if g.spillFrom != nil && g.spillLi >= lo && g.spillLi < hi {
@@ -3015,7 +3021,7 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int) {
 	g.mu.Unlock()
 	gone := map[*devTier][]int{}
 	for d := range touched {
-		gone[d] = d.leaveLayers(sid, lo, hi)
+		gone[d] = d.leaveLayers(sid, lo, hi, keep)
 		d.framesMu.Lock()
 		fs := make([]*jlm.File, 0, len(d.frames.by))
 		for f := range d.frames.by {
