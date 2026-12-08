@@ -51,9 +51,9 @@ type tagGoldEnt struct {
 // rounds it to 7 places from transformers' f32.
 const tagScoreTol = 2e-5
 
-// tagCardNMSE bounds a card's logits against the host's: the card's binary16
-// history and its reduction order.
-const tagCardNMSE = 1e-4
+// tagCardNMSE bounds a card's logits against the host's: the cards read
+// 1.8e-10 at worst (the real ModernBERT, 22 blocks on a V100 under CUDA).
+const tagCardNMSE = 1e-8
 
 // tagTol bounds a card's readout row against the host's, value by value,
 // for the relocation gates.
