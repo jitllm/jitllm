@@ -137,10 +137,10 @@ type BandScratch struct{ Acc, HAcc, BandOut int }
 // TowerChain is a chained tower's blocks on a device: block i over the rows
 // in into out, its weights block li's tensors w as the instance's pager
 // holds them; and the head over the last block's rows and the earlier
-// blocks' it reads beside them, into out.
+// blocks' it reads beside them, into out, its picture's words pic.
 type TowerChain interface {
 	ChainBlock(i, li int, w Tensors, req, pos []uint32, in, out []float32) error
-	ChainHead(req, pos []uint32, out []float32, in ...[]float32) error
+	ChainHead(req, pos, pic []uint32, out []float32, in ...[]float32) error
 }
 
 // PartWeights is where a part's form reads its weights: block Block's

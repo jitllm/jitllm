@@ -383,7 +383,7 @@ const (
 	// OpGatherRows is each row of Out[0] a row of its sources -- each In's
 	// rows in order, then each of Weight's rows, end to end -- the one an
 	// integer expression of the row names (Expr, its last term; Index builds
-	// one, over the operands GatherRow to GatherStepPrev but GatherCol), zero for one past
+	// one, over the operands GatherRow to GatherWindow but GatherCol), zero for one past
 	// them all. Where Span is set, term Span-1 is the last row written: a row
 	// past it is that row, recomputed and written again, and no row after
 	// it is touched. A primitive.

@@ -19,6 +19,7 @@ const (
 	GatherCol             // the output element's column
 	GatherStep            // a diffusion step's request: its first word
 	GatherStepPrev        // and its second
+	GatherWindow          // and its third: the rows of one of its windows
 	GatherOperands
 )
 

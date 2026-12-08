@@ -102,7 +102,8 @@ type motionTable struct {
 func motionFields(m *jlm.Motion) map[string]*uint32 {
 	return map[string]*uint32{"layers": &m.NLayer, "embd": &m.NEmbd, "heads": &m.NHead, "ffn": &m.NFFN,
 		"text_width": &m.TextWidth, "text_rows": &m.TextRows, "dim": &m.Dim, "root_dim": &m.RootDim, "local_dim": &m.LocalDim,
-		"fps": &m.FPS, "max_frames": &m.MaxFrames, "steps": &m.Steps, "default_steps": &m.DefaultSteps}
+		"fps": &m.FPS, "max_frames": &m.MaxFrames, "steps": &m.Steps, "default_steps": &m.DefaultSteps,
+		"windows": &m.Windows, "free_windows": &m.FreeWindows}
 }
 
 // libraryMotion is the motion statement whose target is target, and its

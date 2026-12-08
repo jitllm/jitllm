@@ -12,7 +12,7 @@ func sampleMotion() *Motion {
 	attend := Program{NIn: 1, Out: 1, Ops: []TowerOp{{Code: TOpRowsAttend, In: []uint16{0, 0, 0}, Span: 2, Offset: 1}}}
 	return &Motion{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, Eps: 1e-5, TextWidth: 16, TextRows: 4,
 		Dim: 45, RootDim: 5, LocalDim: 4, Joints: 3, FPS: 30, MaxFrames: 6, Steps: 10, DefaultSteps: 4,
-		CFG: [2]float32{2, 1.5}, Parents: []int32{0, 0, 1},
+		CFG: [2]float32{2, 1.5}, Windows: 3, FreeWindows: 2, Parents: []int32{0, 0, 1},
 		Tower: &Tower{Version: TowerVersion,
 			Entry: Program{NIn: 0, Out: 0, Ops: []TowerOp{{Code: TOpPicFloats, Span: 30, Width: 8}}},
 			Chain: []ChainBlock{{Rows: 30, Width: 8, Prog: attend}, {Rows: 30, Width: 8, Prog: attend}},
@@ -29,8 +29,9 @@ func sampleMotion() *Motion {
 
 // TestMotionRoundTrips: a motion denoiser comes back from the vision record
 // as it went in, alone (no vision tower, no audio) and beside a vision
-// tower; one whose joints name a later joint as a parent, or whose chain
-// is not one block a layer of each stage, is refused.
+// tower; one whose joints name a later joint as a parent, whose chain is
+// not one block a layer of each stage, or which runs more windows with no
+// constraint than with one, is refused.
 func TestMotionRoundTrips(t *testing.T) {
 	m := sampleMotion()
 	if err := m.Valid(); err != nil {
@@ -56,5 +57,10 @@ func TestMotionRoundTrips(t *testing.T) {
 	bad.Tower.Chain = bad.Tower.Chain[:1]
 	if err := bad.Valid(); err == nil {
 		t.Fatal("a chain of one block for two stages of one layer is valid")
+	}
+	bad = sampleMotion()
+	bad.FreeWindows = 4
+	if err := bad.Valid(); err == nil {
+		t.Fatal("more windows with no constraint than with one is valid")
 	}
 }

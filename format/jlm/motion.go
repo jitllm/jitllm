@@ -9,16 +9,16 @@ import "fmt"
 // the vision and audio blocks in the tower's page array -- motion block j is
 // tower block Vision.NLayer + Audio.NLayer + j.
 //
-// A step runs the denoiser over three windows of rows, one for each
-// guidance branch (the text's, the constraint's, the unconditioned), each
-// window TextRows text rows, a timestep row, a heading row and a row a
-// frame: the entry builds them from the step's input (the noisy motion, the
-// pooled text feature, the first heading and the guidance weights, the
-// picture table's words), the root stage's NLayer blocks run, the body
-// stage's NLayer blocks after them (the first converting the root's
-// prediction to its local form), and the head combines the branches and
-// takes the sampler's step. Readout is the motion of the last step's
-// result: one row a frame, MotionOutputs' arrays side by side.
+// A step runs the denoiser over windows of rows, one for each guidance
+// branch (Windows), each window TextRows text rows, a timestep row, a
+// heading row and a row a frame: the entry builds them from the step's
+// input (the noisy motion, the pooled text feature, the first heading and
+// the guidance weights, the picture table's words), the root stage's
+// NLayer blocks run, the body stage's NLayer blocks after them (the first
+// converting the root's prediction to its local form), and the head
+// combines the branches and takes the sampler's step. Readout is the
+// motion of the last step's result: one row a frame, MotionOutputs' arrays
+// side by side.
 type Motion struct {
 	NLayer, NEmbd, NHead, NFFN uint32
 	Eps                        float32
@@ -29,6 +29,13 @@ type Motion struct {
 	// unless the call says; CFG the guidance weights, text then constraint.
 	Steps, DefaultSteps uint32
 	CFG                 [2]float32
+	// Windows is the guidance branches a step runs, a window each: the
+	// text's, the constraint's and the unconditioned. FreeWindows is the
+	// windows a step with no constraint runs: its constraint branch is then
+	// the unconditioned one, which it runs once. The head reads the text's
+	// branch from the first window, the constraint's from the second and
+	// the unconditioned from the last.
+	Windows, FreeWindows uint32
 	// Parents is each joint's parent, the root its own.
 	Parents []int32
 	Tower   *Tower
@@ -286,7 +293,7 @@ func motionExpanded(r Role) bool {
 func encodeMotion(w *wbuf, m *Motion) {
 	w.u32(motionTag)
 	for _, x := range []uint32{m.NLayer, m.NEmbd, m.NHead, m.NFFN, m.TextWidth, m.TextRows, m.Dim, m.RootDim, m.LocalDim,
-		m.Joints, m.FPS, m.MaxFrames, m.Steps, m.DefaultSteps} {
+		m.Joints, m.FPS, m.MaxFrames, m.Steps, m.DefaultSteps, m.Windows, m.FreeWindows} {
 		w.u32(x)
 	}
 	w.f32(m.Eps)
@@ -304,7 +311,7 @@ func decodeMotion(r *rbuf) *Motion {
 	r.u32()
 	m := &Motion{}
 	for _, p := range []*uint32{&m.NLayer, &m.NEmbd, &m.NHead, &m.NFFN, &m.TextWidth, &m.TextRows, &m.Dim, &m.RootDim, &m.LocalDim,
-		&m.Joints, &m.FPS, &m.MaxFrames, &m.Steps, &m.DefaultSteps} {
+		&m.Joints, &m.FPS, &m.MaxFrames, &m.Steps, &m.DefaultSteps, &m.Windows, &m.FreeWindows} {
 		*p = r.u32()
 	}
 	m.Eps = r.f32()
@@ -332,6 +339,8 @@ func (m *Motion) Valid() error {
 		m.DefaultSteps == 0 || m.DefaultSteps > m.Steps:
 		return fmt.Errorf("jlm: a motion of %d joints (%d parents) at %d fps, at most %d frames, %d steps of %d",
 			m.Joints, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
+	case m.FreeWindows < 2 || m.FreeWindows > m.Windows:
+		return fmt.Errorf("jlm: a motion denoiser of %d guidance windows, %d with no constraint", m.Windows, m.FreeWindows)
 	case m.Tower == nil || len(m.Tower.Chain) != m.MotionBlocks():
 		return fmt.Errorf("jlm: a motion denoiser of %d blocks states no chained tower of them", m.MotionBlocks())
 	}

@@ -1520,14 +1520,8 @@
    "describe": "Kimodo's two-stage motion denoiser (a root stage and a body stage of post-norm encoder layers over the text, timestep and heading rows and the frames; separated guidance; DDIM), its prompts encoded by the container's text model",
    "target": "kimodo.model.Kimodo",
    "require": [
-    {
-     "that": "src.cfg_type == 'separated'",
-     "else": "guides other than by separated text and constraint guidance"
-    },
-    {
-     "that": "src.denoiser._target_ == 'kimodo.model.twostage_denoiser.TwostageDenoiser'",
-     "else": "is not the two-stage denoiser"
-    },
+    {"that": "src.cfg_type == 'separated'", "else": "guides other than by separated text and constraint guidance"},
+    {"that": "src.denoiser._target_ == 'kimodo.model.twostage_denoiser.TwostageDenoiser'", "else": "is not the two-stage denoiser"},
     {
      "that": "src.denoiser.motion_rep._target_ == 'kimodo.motion_rep.KimodoMotionRep'",
      "else": "states a motion representation other than KimodoMotionRep"
@@ -1540,408 +1534,83 @@
      "that": "not src.denoiser.norm_first and src.denoiser.activation == 'gelu'",
      "else": "runs pre-norm layers or an activation other than the exact GELU"
     },
-    {
-     "that": "src.denoiser.llm_shape | length == 2 and src.denoiser.llm_shape[0] == 1",
-     "else": "reads a text feature of more than one row"
-    }
+    {"that": "src.denoiser.llm_shape | length == 2 and src.denoiser.llm_shape[0] == 1", "else": "reads a text feature of more than one row"}
    ],
    "skeleton": "src.denoiser.motion_rep.skeleton._target_",
    "skeletons": {
     "kimodo.skeleton.SOMASkeleton30": {
-     "parents": [
-      -1,
-      0,
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      6,
-      6,
-      3,
-      10,
-      11,
-      12,
-      13,
-      13,
-      3,
-      16,
-      17,
-      18,
-      19,
-      19,
-      0,
-      22,
-      23,
-      24,
-      0,
-      26,
-      27,
-      28
-     ],
+     "parents": [-1, 0, 1, 2, 3, 4, 5, 6, 6, 6, 3, 10, 11, 12, 13, 13, 3, 16, 17, 18, 19, 19, 0, 22, 23, 24, 0, 26, 27, 28],
      "neutral": [
-      [
-       0.0,
-       0.0,
-       0.0
-      ],
-      [
-       -0.00013727,
-       0.050037625614476805,
-       -0.0005372666896067667
-      ],
-      [
-       -0.0001372718657410332,
-       0.12129063954139997,
-       -0.0008355152355377963
-      ],
-      [
-       -0.00013727761762501813,
-       0.1967912700564727,
-       -0.008995225155501886
-      ],
-      [
-       -0.0019540427867038484,
-       0.4599042226354765,
-       -0.014528708071751368
-      ],
-      [
-       -0.0019540712969269023,
-       0.5369981890296605,
-       0.008497146545268624
-      ],
-      [
-       -0.001954117272363899,
-       0.5982873484938002,
-       0.028034232672422055
-      ],
-      [
-       -0.0019277484822367277,
-       0.6030432709895506,
-       0.058983638828969565
-      ],
-      [
-       0.030109690604831763,
-       0.6520893997438825,
-       0.10390306342712236
-      ],
-      [
-       -0.034178519000127305,
-       0.6519060385068142,
-       0.10361656855762064
-      ],
-      [
-       0.01607923993055881,
-       0.4291629107203992,
-       0.042138907203654985
-      ],
-      [
-       0.16527769707014453,
-       0.4291629326601865,
-       -0.012884350363538723
-      ],
-      [
-       0.45267077496913155,
-       0.4291629351628704,
-       -0.012910229137203669
-      ],
-      [
-       0.7236105869695353,
-       0.4291629280966193,
-       -0.012884139412386048
-      ],
-      [
-       0.8462968538220182,
-       0.3969611707658267,
-       0.03544654816497489
-      ],
-      [
-       0.9137301823506718,
-       0.4260341442265542,
-       -0.013223709784954364
-      ],
-      [
-       -0.013938460017330671,
-       0.4285943555688572,
-       0.0431463534221722
-      ],
-      [
-       -0.16431042209226962,
-       0.4285944729567586,
-       -0.012309690281098538
-      ],
-      [
-       -0.4516768153138865,
-       0.4285944917195668,
-       -0.012335661216969626
-      ],
-      [
-       -0.7230130129348666,
-       0.4285944905518928,
-       -0.012309534280184555
-      ],
-      [
-       -0.8456554961253705,
-       0.3964799457936264,
-       0.035730856145115834
-      ],
-      [
-       -0.9130189577071391,
-       0.42552833512719335,
-       -0.012625268579889144
-      ],
-      [
-       0.10043214000000002,
-       -0.08434526713056027,
-       0.025956547303516146
-      ],
-      [
-       0.10043213000000002,
-       -0.5165628043006026,
-       0.0179274192554877
-      ],
-      [
-       0.10043214000000002,
-       -0.9381137633633632,
-       -0.016887810498092126
-      ],
-      [
-       0.10043214000000002,
-       -0.9887084839474641,
-       0.11542748332002076
-      ],
-      [
-       -0.10047278,
-       -0.08295259954688608,
-       0.02620316950258045
-      ],
-      [
-       -0.10047277,
-       -0.5165746585218344,
-       0.018147611223746023
-      ],
-      [
-       -0.10047275000000001,
-       -0.9377486017875474,
-       -0.01663636725033444
-      ],
-      [
-       -0.1004727534290767,
-       -0.9885446949531935,
-       0.116205588256801
-      ]
+      [0.0, 0.0, 0.0],
+      [-0.00013727, 0.050037625614476805, -0.0005372666896067667],
+      [-0.0001372718657410332, 0.12129063954139997, -0.0008355152355377963],
+      [-0.00013727761762501813, 0.1967912700564727, -0.008995225155501886],
+      [-0.0019540427867038484, 0.4599042226354765, -0.014528708071751368],
+      [-0.0019540712969269023, 0.5369981890296605, 0.008497146545268624],
+      [-0.001954117272363899, 0.5982873484938002, 0.028034232672422055],
+      [-0.0019277484822367277, 0.6030432709895506, 0.058983638828969565],
+      [0.030109690604831763, 0.6520893997438825, 0.10390306342712236],
+      [-0.034178519000127305, 0.6519060385068142, 0.10361656855762064],
+      [0.01607923993055881, 0.4291629107203992, 0.042138907203654985],
+      [0.16527769707014453, 0.4291629326601865, -0.012884350363538723],
+      [0.45267077496913155, 0.4291629351628704, -0.012910229137203669],
+      [0.7236105869695353, 0.4291629280966193, -0.012884139412386048],
+      [0.8462968538220182, 0.3969611707658267, 0.03544654816497489],
+      [0.9137301823506718, 0.4260341442265542, -0.013223709784954364],
+      [-0.013938460017330671, 0.4285943555688572, 0.0431463534221722],
+      [-0.16431042209226962, 0.4285944729567586, -0.012309690281098538],
+      [-0.4516768153138865, 0.4285944917195668, -0.012335661216969626],
+      [-0.7230130129348666, 0.4285944905518928, -0.012309534280184555],
+      [-0.8456554961253705, 0.3964799457936264, 0.035730856145115834],
+      [-0.9130189577071391, 0.42552833512719335, -0.012625268579889144],
+      [0.10043214000000002, -0.08434526713056027, 0.025956547303516146],
+      [0.10043213000000002, -0.5165628043006026, 0.0179274192554877],
+      [0.10043214000000002, -0.9381137633633632, -0.016887810498092126],
+      [0.10043214000000002, -0.9887084839474641, 0.11542748332002076],
+      [-0.10047278, -0.08295259954688608, 0.02620316950258045],
+      [-0.10047277, -0.5165746585218344, 0.018147611223746023],
+      [-0.10047275000000001, -0.9377486017875474, -0.01663636725033444],
+      [-0.1004727534290767, -0.9885446949531935, 0.116205588256801]
      ],
      "root": 0
     },
     "kimodo.skeleton.G1Skeleton34": {
-     "parents": [
-      -1,
-      0,
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      0,
-      8,
-      9,
-      10,
-      11,
-      12,
-      13,
-      0,
-      15,
-      16,
-      17,
-      18,
-      19,
-      20,
-      21,
-      22,
-      23,
-      24,
-      17,
-      26,
-      27,
-      28,
-      29,
-      30,
-      31,
-      32
-     ],
+     "parents": [-1, 0, 1, 2, 3, 4, 5, 6, 0, 8, 9, 10, 11, 12, 13, 0, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 17, 26, 27, 28, 29, 30, 31, 32],
      "neutral": [
-      [
-       0.0,
-       0.0,
-       0.0
-      ],
-      [
-       0.064452,
-       -0.10270000000000001,
-       -3.7115199802428826e-17
-      ],
-      [
-       0.116452,
-       -0.13316499999999998,
-       -5.5426108147571535e-17
-      ],
-      [
-       0.116452,
-       -0.257285,
-       0.025000999999999916
-      ],
-      [
-       0.11860089999999998,
-       -0.434625,
-       -0.05327200000000012
-      ],
-      [
-       0.11850645499999997,
-       -0.734635,
-       -0.05327200000000018
-      ],
-      [
-       0.11850645499999997,
-       -0.752193,
-       -0.05327200000000018
-      ],
-      [
-       0.11850645499999997,
-       -0.787193,
-       0.0867279999999998
-      ],
-      [
-       -0.064452,
-       -0.10270000000000001,
-       -8.49276204917261e-18
-      ],
-      [
-       -0.116452,
-       -0.13316499999999998,
-       -3.711031482112068e-18
-      ],
-      [
-       -0.116452,
-       -0.257285,
-       0.025000999999999968
-      ],
-      [
-       -0.11860090000000001,
-       -0.434625,
-       -0.05327200000000006
-      ],
-      [
-       -0.11850645500000001,
-       -0.734635,
-       -0.05327200000000013
-      ],
-      [
-       -0.11850645500000001,
-       -0.752193,
-       -0.05327200000000013
-      ],
-      [
-       -0.11850645500000001,
-       -0.787193,
-       0.08672799999999986
-      ],
-      [
-       0.0,
-       0.0,
-       0.0
-      ],
-      [
-       -8.800737916203616e-19,
-       0.04400000000000004,
-       -0.00396349999999999
-      ],
-      [
-       -8.800737916203616e-19,
-       0.04400000000000004,
-       -0.00396349999999999
-      ],
-      [
-       0.10022,
-       0.29178000000000004,
-       -7.199999999956797e-06
-      ],
-      [
-       0.13821999999999998,
-       0.2779490000000001,
-       -7.199999999968305e-06
-      ],
-      [
-       0.14446,
-       0.17474900000000004,
-       -7.199999999992606e-06
-      ],
-      [
-       0.14446,
-       0.09423099999999995,
-       0.01577579999999999
-      ],
-      [
-       0.14634791000000003,
-       0.08423100000000006,
-       0.1157758
-      ],
-      [
-       0.14634791000000003,
-       0.08423100000000006,
-       0.1537758
-      ],
-      [
-       0.14634791000000003,
-       0.08423100000000006,
-       0.1997758
-      ],
-      [
-       0.14634791000000003,
-       0.08423100000000006,
-       0.29977580000000004
-      ],
-      [
-       -0.10021,
-       0.29178000000000004,
-       -7.199999999912388e-06
-      ],
-      [
-       -0.13820999999999997,
-       0.2779490000000001,
-       -7.199999999907021e-06
-      ],
-      [
-       -0.14445,
-       0.17474900000000004,
-       -7.19999999992855e-06
-      ],
-      [
-       -0.14445,
-       0.09423099999999995,
-       0.01577580000000005
-      ],
-      [
-       -0.14633790999999996,
-       0.08423100000000006,
-       0.11577580000000004
-      ],
-      [
-       -0.14633790999999996,
-       0.08423100000000006,
-       0.15377580000000007
-      ],
-      [
-       -0.14633790999999996,
-       0.08423100000000006,
-       0.1997758000000001
-      ],
-      [
-       -0.14633790999999996,
-       0.08423100000000006,
-       0.2997758000000001
-      ]
+      [0.0, 0.0, 0.0],
+      [0.064452, -0.10270000000000001, -3.7115199802428826e-17],
+      [0.116452, -0.13316499999999998, -5.5426108147571535e-17],
+      [0.116452, -0.257285, 0.025000999999999916],
+      [0.11860089999999998, -0.434625, -0.05327200000000012],
+      [0.11850645499999997, -0.734635, -0.05327200000000018],
+      [0.11850645499999997, -0.752193, -0.05327200000000018],
+      [0.11850645499999997, -0.787193, 0.0867279999999998],
+      [-0.064452, -0.10270000000000001, -8.49276204917261e-18],
+      [-0.116452, -0.13316499999999998, -3.711031482112068e-18],
+      [-0.116452, -0.257285, 0.025000999999999968],
+      [-0.11860090000000001, -0.434625, -0.05327200000000006],
+      [-0.11850645500000001, -0.734635, -0.05327200000000013],
+      [-0.11850645500000001, -0.752193, -0.05327200000000013],
+      [-0.11850645500000001, -0.787193, 0.08672799999999986],
+      [0.0, 0.0, 0.0],
+      [-8.800737916203616e-19, 0.04400000000000004, -0.00396349999999999],
+      [-8.800737916203616e-19, 0.04400000000000004, -0.00396349999999999],
+      [0.10022, 0.29178000000000004, -7.199999999956797e-06],
+      [0.13821999999999998, 0.2779490000000001, -7.199999999968305e-06],
+      [0.14446, 0.17474900000000004, -7.199999999992606e-06],
+      [0.14446, 0.09423099999999995, 0.01577579999999999],
+      [0.14634791000000003, 0.08423100000000006, 0.1157758],
+      [0.14634791000000003, 0.08423100000000006, 0.1537758],
+      [0.14634791000000003, 0.08423100000000006, 0.1997758],
+      [0.14634791000000003, 0.08423100000000006, 0.29977580000000004],
+      [-0.10021, 0.29178000000000004, -7.199999999912388e-06],
+      [-0.13820999999999997, 0.2779490000000001, -7.199999999907021e-06],
+      [-0.14445, 0.17474900000000004, -7.19999999992855e-06],
+      [-0.14445, 0.09423099999999995, 0.01577580000000005],
+      [-0.14633790999999996, 0.08423100000000006, 0.11577580000000004],
+      [-0.14633790999999996, 0.08423100000000006, 0.15377580000000007],
+      [-0.14633790999999996, 0.08423100000000006, 0.1997758000000001],
+      [-0.14633790999999996, 0.08423100000000006, 0.2997758000000001]
      ],
      "root": 0
     }
@@ -1962,52 +1631,22 @@
     "steps": "src.num_base_steps",
     "default_steps": "100",
     "cfg_text": "2",
-    "cfg_constraint": "2"
+    "cfg_constraint": "2",
+    "windows": "3",
+    "free_windows": "2"
    },
    "tensors": [
     {
      "each": "v.layers",
      "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.self_attn.in_proj_weight",
      "block": "{i}",
-     "rows": [
-      [
-       "m.attn_q",
-       "0",
-       "v.embd"
-      ],
-      [
-       "m.attn_k",
-       "v.embd",
-       "2 * v.embd"
-      ],
-      [
-       "m.attn_v",
-       "2 * v.embd",
-       "3 * v.embd"
-      ]
-     ]
+     "rows": [["m.attn_q", "0", "v.embd"], ["m.attn_k", "v.embd", "2 * v.embd"], ["m.attn_v", "2 * v.embd", "3 * v.embd"]]
     },
     {
      "each": "v.layers",
      "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.self_attn.in_proj_bias",
      "block": "{i}",
-     "rows": [
-      [
-       "m.attn_q.bias",
-       "0",
-       "v.embd"
-      ],
-      [
-       "m.attn_k.bias",
-       "v.embd",
-       "2 * v.embd"
-      ],
-      [
-       "m.attn_v.bias",
-       "2 * v.embd",
-       "3 * v.embd"
-      ]
-     ]
+     "rows": [["m.attn_q.bias", "0", "v.embd"], ["m.attn_k.bias", "v.embd", "2 * v.embd"], ["m.attn_v.bias", "2 * v.embd", "3 * v.embd"]]
     },
     {
      "each": "v.layers",
@@ -2021,97 +1660,25 @@
      "role": "m.attn_out.bias",
      "block": "{i}"
     },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear1.weight",
-     "role": "m.ffn_up",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear1.bias",
-     "role": "m.ffn_up.bias",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear2.weight",
-     "role": "m.ffn_down",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear2.bias",
-     "role": "m.ffn_down.bias",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm1.weight",
-     "role": "m.norm1",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm1.bias",
-     "role": "m.norm1.bias",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm2.weight",
-     "role": "m.norm2",
-     "block": "{i}"
-    },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm2.bias",
-     "role": "m.norm2.bias",
-     "block": "{i}"
-    },
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear1.weight", "role": "m.ffn_up", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear1.bias", "role": "m.ffn_up.bias", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear2.weight", "role": "m.ffn_down", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.linear2.bias", "role": "m.ffn_down.bias", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm1.weight", "role": "m.norm1", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm1.bias", "role": "m.norm1.bias", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm2.weight", "role": "m.norm2", "block": "{i}"},
+    {"each": "v.layers", "name": "denoiser.backbone.root_model.seqTransEncoder.layers.{i}.norm2.bias", "role": "m.norm2.bias", "block": "{i}"},
     {
      "each": "v.layers",
      "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.self_attn.in_proj_weight",
      "block": "v.layers + {i}",
-     "rows": [
-      [
-       "m.attn_q",
-       "0",
-       "v.embd"
-      ],
-      [
-       "m.attn_k",
-       "v.embd",
-       "2 * v.embd"
-      ],
-      [
-       "m.attn_v",
-       "2 * v.embd",
-       "3 * v.embd"
-      ]
-     ]
+     "rows": [["m.attn_q", "0", "v.embd"], ["m.attn_k", "v.embd", "2 * v.embd"], ["m.attn_v", "2 * v.embd", "3 * v.embd"]]
     },
     {
      "each": "v.layers",
      "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.self_attn.in_proj_bias",
      "block": "v.layers + {i}",
-     "rows": [
-      [
-       "m.attn_q.bias",
-       "0",
-       "v.embd"
-      ],
-      [
-       "m.attn_k.bias",
-       "v.embd",
-       "2 * v.embd"
-      ],
-      [
-       "m.attn_v.bias",
-       "2 * v.embd",
-       "3 * v.embd"
-      ]
-     ]
+     "rows": [["m.attn_q.bias", "0", "v.embd"], ["m.attn_k.bias", "v.embd", "2 * v.embd"], ["m.attn_v.bias", "2 * v.embd", "3 * v.embd"]]
     },
     {
      "each": "v.layers",
@@ -2149,1472 +1716,281 @@
      "role": "m.ffn_down.bias",
      "block": "v.layers + {i}"
     },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm1.weight",
-     "role": "m.norm1",
-     "block": "v.layers + {i}"
-    },
+    {"each": "v.layers", "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm1.weight", "role": "m.norm1", "block": "v.layers + {i}"},
     {
      "each": "v.layers",
      "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm1.bias",
      "role": "m.norm1.bias",
      "block": "v.layers + {i}"
     },
-    {
-     "each": "v.layers",
-     "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm2.weight",
-     "role": "m.norm2",
-     "block": "v.layers + {i}"
-    },
+    {"each": "v.layers", "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm2.weight", "role": "m.norm2", "block": "v.layers + {i}"},
     {
      "each": "v.layers",
      "name": "denoiser.backbone.body_model.seqTransEncoder.layers.{i}.norm2.bias",
      "role": "m.norm2.bias",
      "block": "v.layers + {i}"
     },
-    {
-     "name": "denoiser.backbone.root_model.embed_text.weight",
-     "role": "m.root.text"
-    },
-    {
-     "name": "denoiser.backbone.root_model.embed_text.bias",
-     "role": "m.root.text.bias"
-    },
-    {
-     "name": "denoiser.backbone.root_model.embed_timestep.time_embed.0.weight",
-     "role": "m.root.time1"
-    },
-    {
-     "name": "denoiser.backbone.root_model.embed_timestep.time_embed.0.bias",
-     "role": "m.root.time1.bias"
-    },
-    {
-     "name": "denoiser.backbone.root_model.embed_timestep.time_embed.2.weight",
-     "role": "m.root.time2"
-    },
-    {
-     "name": "denoiser.backbone.root_model.embed_timestep.time_embed.2.bias",
-     "role": "m.root.time2.bias"
-    },
-    {
-     "name": "denoiser.backbone.root_model.linear_first_heading_angle.weight",
-     "role": "m.root.heading"
-    },
-    {
-     "name": "denoiser.backbone.root_model.linear_first_heading_angle.bias",
-     "role": "m.root.heading.bias"
-    },
-    {
-     "name": "denoiser.backbone.root_model.input_linear.bias",
-     "role": "m.root.in.bias"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_text.weight",
-     "role": "m.body.text"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_text.bias",
-     "role": "m.body.text.bias"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_timestep.time_embed.0.weight",
-     "role": "m.body.time1"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_timestep.time_embed.0.bias",
-     "role": "m.body.time1.bias"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_timestep.time_embed.2.weight",
-     "role": "m.body.time2"
-    },
-    {
-     "name": "denoiser.backbone.body_model.embed_timestep.time_embed.2.bias",
-     "role": "m.body.time2.bias"
-    },
-    {
-     "name": "denoiser.backbone.body_model.linear_first_heading_angle.weight",
-     "role": "m.body.heading"
-    },
-    {
-     "name": "denoiser.backbone.body_model.linear_first_heading_angle.bias",
-     "role": "m.body.heading.bias"
-    },
-    {
-     "name": "denoiser.backbone.body_model.input_linear.bias",
-     "role": "m.body.in.bias"
-    },
+    {"name": "denoiser.backbone.root_model.embed_text.weight", "role": "m.root.text"},
+    {"name": "denoiser.backbone.root_model.embed_text.bias", "role": "m.root.text.bias"},
+    {"name": "denoiser.backbone.root_model.embed_timestep.time_embed.0.weight", "role": "m.root.time1"},
+    {"name": "denoiser.backbone.root_model.embed_timestep.time_embed.0.bias", "role": "m.root.time1.bias"},
+    {"name": "denoiser.backbone.root_model.embed_timestep.time_embed.2.weight", "role": "m.root.time2"},
+    {"name": "denoiser.backbone.root_model.embed_timestep.time_embed.2.bias", "role": "m.root.time2.bias"},
+    {"name": "denoiser.backbone.root_model.linear_first_heading_angle.weight", "role": "m.root.heading"},
+    {"name": "denoiser.backbone.root_model.linear_first_heading_angle.bias", "role": "m.root.heading.bias"},
+    {"name": "denoiser.backbone.root_model.input_linear.bias", "role": "m.root.in.bias"},
+    {"name": "denoiser.backbone.body_model.embed_text.weight", "role": "m.body.text"},
+    {"name": "denoiser.backbone.body_model.embed_text.bias", "role": "m.body.text.bias"},
+    {"name": "denoiser.backbone.body_model.embed_timestep.time_embed.0.weight", "role": "m.body.time1"},
+    {"name": "denoiser.backbone.body_model.embed_timestep.time_embed.0.bias", "role": "m.body.time1.bias"},
+    {"name": "denoiser.backbone.body_model.embed_timestep.time_embed.2.weight", "role": "m.body.time2"},
+    {"name": "denoiser.backbone.body_model.embed_timestep.time_embed.2.bias", "role": "m.body.time2.bias"},
+    {"name": "denoiser.backbone.body_model.linear_first_heading_angle.weight", "role": "m.body.heading"},
+    {"name": "denoiser.backbone.body_model.linear_first_heading_angle.bias", "role": "m.body.heading.bias"},
+    {"name": "denoiser.backbone.body_model.input_linear.bias", "role": "m.body.in.bias"},
     {
      "name": "denoiser.backbone.root_model.input_linear.weight",
-     "cols": [
-      [
-       "m.root.in",
-       "0",
-       "v.dim"
-      ],
-      [
-       "",
-       "v.dim",
-       "2 * v.dim"
-      ]
-     ],
+     "cols": [["m.root.in", "0", "v.dim"], ["", "v.dim", "2 * v.dim"]],
      "drop": "the constraint mask's columns, which multiply zero: a request states no constraints"
     },
     {
      "name": "denoiser.backbone.body_model.input_linear.weight",
      "cols": [
-      [
-       "m.local_in",
-       "0",
-       "v.local_dim",
-       "v.layers"
-      ],
-      [
-       "m.body.in",
-       "v.local_dim",
-       "v.local_dim + v.dim - v.root_dim"
-      ],
-      [
-       "",
-       "v.local_dim + v.dim - v.root_dim",
-       "v.local_dim + 2 * v.dim - v.root_dim"
-      ]
+      ["m.local_in", "0", "v.local_dim", "v.layers"],
+      ["m.body.in", "v.local_dim", "v.local_dim + v.dim - v.root_dim"],
+      ["", "v.local_dim + v.dim - v.root_dim", "v.local_dim + 2 * v.dim - v.root_dim"]
      ],
      "drop": "the constraint mask's columns, which multiply zero: a request states no constraints"
     },
-    {
-     "name": "denoiser.backbone.root_model.output_linear.weight",
-     "role": "m.root_out",
-     "block": "v.layers"
-    },
-    {
-     "name": "denoiser.backbone.root_model.output_linear.bias",
-     "role": "m.root_out.bias",
-     "block": "v.layers"
-    },
-    {
-     "name": "denoiser.backbone.body_model.output_linear.weight",
-     "role": "m.body.out"
-    },
-    {
-     "name": "denoiser.backbone.body_model.output_linear.bias",
-     "role": "m.body.out.bias"
-    }
+    {"name": "denoiser.backbone.root_model.output_linear.weight", "role": "m.root_out", "block": "v.layers"},
+    {"name": "denoiser.backbone.root_model.output_linear.bias", "role": "m.root_out.bias", "block": "v.layers"},
+    {"name": "denoiser.backbone.body_model.output_linear.weight", "role": "m.body.out"},
+    {"name": "denoiser.backbone.body_model.output_linear.bias", "role": "m.body.out.bias"}
    ],
    "tables": [
-    {
-     "kind": "sinusoids",
-     "role": "m.pos",
-     "rows": "5000",
-     "width": "v.embd"
-    },
-    {
-     "kind": "schedule",
-     "role": "m.schedule",
-     "rows": "v.steps"
-    },
-    {
-     "kind": "stats",
-     "role": "m.root_mean",
-     "role2": "m.root_std",
-     "block": "v.layers",
-     "files": [
-      "stats/motion/global_root"
-     ],
-     "eps": "1e-5"
-    },
+    {"kind": "sinusoids", "role": "m.pos", "rows": "5000", "width": "v.embd"},
+    {"kind": "schedule", "role": "m.schedule", "rows": "v.steps"},
+    {"kind": "stats", "role": "m.root_mean", "role2": "m.root_std", "block": "v.layers", "files": ["stats/motion/global_root"], "eps": "1e-5"},
     {
      "kind": "stats",
      "role": "m.local_mean",
      "role2": "m.local_std",
      "block": "v.layers",
-     "files": [
-      "stats/motion/local_root"
-     ],
+     "files": ["stats/motion/local_root"],
      "eps": "1e-5",
      "inverse": true
     },
-    {
-     "kind": "stats",
-     "role": "m.mean",
-     "role2": "m.std",
-     "files": [
-      "stats/motion/global_root",
-      "stats/motion/body"
-     ],
-     "eps": "1e-5"
-    },
-    {
-     "kind": "bones",
-     "role": "m.bones"
-    }
+    {"kind": "stats", "role": "m.mean", "role2": "m.std", "files": ["stats/motion/global_root", "stats/motion/body"], "eps": "1e-5"},
+    {"kind": "bones", "role": "m.bones"}
    ],
    "tower": {
     "entry": [
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "v.max_frames",
-      "width": "v.dim",
-      "offset": "0",
-      "out": "x"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "1",
-      "width": "v.text_width",
-      "offset": "v.max_frames * v.dim",
-      "out": "feat"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "1",
-      "width": "1",
-      "offset": "v.max_frames * v.dim + v.text_width",
-      "out": "ang"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "1",
-      "width": "2",
-      "offset": "v.max_frames * v.dim + v.text_width + 1",
-      "out": "w"
-     },
-     {
-      "op": "stated",
-      "in": "ang",
-      "expr": "cos(x)",
-      "out": "ca"
-     },
-     {
-      "op": "stated",
-      "in": "ang",
-      "expr": "sin(x)",
-      "out": "sa"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "ca",
-       "sa"
-      ],
-      "out": "cs"
-     },
-     {
-      "op": "slice",
-      "in": "x",
-      "offset": "v.root_dim",
-      "width": "v.dim - v.root_dim",
-      "out": "xbody"
-     },
-     {
-      "op": "linear",
-      "in": "feat",
-      "w": [
-       "m.root.text",
-       "m.root.text.bias"
-      ],
-      "out": "root_text"
-     },
-     {
-      "op": "table_rows",
-      "in": [],
-      "w": "m.root.text.bias",
-      "out": "root_bias"
-     },
+     {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0", "out": "x"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "v.text_width", "offset": "v.max_frames * v.dim", "out": "feat"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "1", "offset": "v.max_frames * v.dim + v.text_width", "out": "ang"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w"},
+     {"op": "stated", "in": "ang", "expr": "cos(x)", "out": "ca"},
+     {"op": "stated", "in": "ang", "expr": "sin(x)", "out": "sa"},
+     {"op": "concat", "in": ["ca", "sa"], "out": "cs"},
+     {"op": "slice", "in": "x", "offset": "v.root_dim", "width": "v.dim - v.root_dim", "out": "xbody"},
+     {"op": "linear", "in": "feat", "w": ["m.root.text", "m.root.text.bias"], "out": "root_text"},
+     {"op": "table_rows", "in": [], "w": "m.root.text.bias", "out": "root_bias"},
+     {"op": "gather", "in": ["root_text"], "w": "m.pos", "expr": "step", "width": "1", "out": "root_pe_t"},
+     {"op": "linear", "in": "root_pe_t", "w": ["m.root.time1", "m.root.time1.bias"]},
+     {"op": "stated", "fn": "silu"},
+     {"op": "linear", "w": ["m.root.time2", "m.root.time2.bias"], "out": "root_time"},
+     {"op": "linear", "in": "cs", "w": ["m.root.heading", "m.root.heading.bias"], "out": "root_head"},
+     {"op": "linear", "in": "x", "w": ["m.root.in", "m.root.in.bias"], "out": "root_x"},
      {
       "op": "gather",
-      "in": [
-       "root_text"
-      ],
-      "w": "m.pos",
-      "expr": "step",
-      "width": "1",
-      "out": "root_pe_t"
-     },
-     {
-      "op": "linear",
-      "in": "root_pe_t",
-      "w": [
-       "m.root.time1",
-       "m.root.time1.bias"
-      ]
-     },
-     {
-      "op": "stated",
-      "fn": "silu"
-     },
-     {
-      "op": "linear",
-      "w": [
-       "m.root.time2",
-       "m.root.time2.bias"
-      ],
-      "out": "root_time"
-     },
-     {
-      "op": "linear",
-      "in": "cs",
-      "w": [
-       "m.root.heading",
-       "m.root.heading.bias"
-      ],
-      "out": "root_head"
-     },
-     {
-      "op": "linear",
-      "in": "x",
-      "w": [
-       "m.root.in",
-       "m.root.in.bias"
-      ],
-      "out": "root_x"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "root_text",
-       "root_bias",
-       "root_time",
-       "root_head",
-       "root_x"
-      ],
+      "in": ["root_text", "root_bias", "root_time", "root_head", "root_x"],
       "expr": "where(pos < v.text_rows, where(row + pos < 1, 0, 1), where(pos < v.text_rows + 1, 2, where(pos < v.text_rows + 2, 3, pos + 2 - v.text_rows)))",
-      "width": "3 * (v.text_rows + 2 + v.max_frames)",
+      "width": "v.windows * (v.text_rows + 2 + v.max_frames)",
       "out": "root_rows"
      },
+     {"op": "gather", "in": ["root_text"], "w": "m.pos", "expr": "pos + 1", "width": "v.windows * (v.text_rows + 2 + v.max_frames)", "out": "root_pe"},
+     {"op": "add", "in": ["root_rows", "root_pe"], "out": "root_h"},
+     {"op": "linear", "in": "feat", "w": ["m.body.text", "m.body.text.bias"], "out": "body_text"},
+     {"op": "table_rows", "in": [], "w": "m.body.text.bias", "out": "body_bias"},
+     {"op": "gather", "in": ["body_text"], "w": "m.pos", "expr": "step", "width": "1", "out": "body_pe_t"},
+     {"op": "linear", "in": "body_pe_t", "w": ["m.body.time1", "m.body.time1.bias"]},
+     {"op": "stated", "fn": "silu"},
+     {"op": "linear", "w": ["m.body.time2", "m.body.time2.bias"], "out": "body_time"},
+     {"op": "linear", "in": "cs", "w": ["m.body.heading", "m.body.heading.bias"], "out": "body_head"},
+     {"op": "linear", "in": "xbody", "w": ["m.body.in", "m.body.in.bias"], "out": "body_x"},
      {
       "op": "gather",
-      "in": [
-       "root_text"
-      ],
-      "w": "m.pos",
-      "expr": "pos + 1",
-      "width": "3 * (v.text_rows + 2 + v.max_frames)",
-      "out": "root_pe"
-     },
-     {
-      "op": "add",
-      "in": [
-       "root_rows",
-       "root_pe"
-      ],
-      "out": "root_h"
-     },
-     {
-      "op": "linear",
-      "in": "feat",
-      "w": [
-       "m.body.text",
-       "m.body.text.bias"
-      ],
-      "out": "body_text"
-     },
-     {
-      "op": "table_rows",
-      "in": [],
-      "w": "m.body.text.bias",
-      "out": "body_bias"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "body_text"
-      ],
-      "w": "m.pos",
-      "expr": "step",
-      "width": "1",
-      "out": "body_pe_t"
-     },
-     {
-      "op": "linear",
-      "in": "body_pe_t",
-      "w": [
-       "m.body.time1",
-       "m.body.time1.bias"
-      ]
-     },
-     {
-      "op": "stated",
-      "fn": "silu"
-     },
-     {
-      "op": "linear",
-      "w": [
-       "m.body.time2",
-       "m.body.time2.bias"
-      ],
-      "out": "body_time"
-     },
-     {
-      "op": "linear",
-      "in": "cs",
-      "w": [
-       "m.body.heading",
-       "m.body.heading.bias"
-      ],
-      "out": "body_head"
-     },
-     {
-      "op": "linear",
-      "in": "xbody",
-      "w": [
-       "m.body.in",
-       "m.body.in.bias"
-      ],
-      "out": "body_x"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "body_text",
-       "body_bias",
-       "body_time",
-       "body_head",
-       "body_x"
-      ],
+      "in": ["body_text", "body_bias", "body_time", "body_head", "body_x"],
       "expr": "where(pos < v.text_rows, where(row + pos < 1, 0, 1), where(pos < v.text_rows + 1, 2, where(pos < v.text_rows + 2, 3, pos + 2 - v.text_rows)))",
-      "width": "3 * (v.text_rows + 2 + v.max_frames)",
+      "width": "v.windows * (v.text_rows + 2 + v.max_frames)",
       "out": "body_rows"
      },
-     {
-      "op": "gather",
-      "in": [
-       "body_text"
-      ],
-      "w": "m.pos",
-      "expr": "pos + 1",
-      "width": "3 * (v.text_rows + 2 + v.max_frames)",
-      "out": "body_pe"
-     },
-     {
-      "op": "add",
-      "in": [
-       "body_rows",
-       "body_pe"
-      ],
-      "out": "body_h"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "root_h",
-       "body_h"
-      ]
-     }
+     {"op": "gather", "in": ["body_text"], "w": "m.pos", "expr": "pos + 1", "width": "v.windows * (v.text_rows + 2 + v.max_frames)", "out": "body_pe"},
+     {"op": "add", "in": ["body_rows", "body_pe"], "out": "body_h"},
+     {"op": "concat", "in": ["root_h", "body_h"]}
     ],
     "chain": {
      "count": "2 * v.layers",
-     "start": {
-      "h": "3 * (v.text_rows + 2 + v.max_frames)",
-      "w": "1",
-      "c": "2 * v.embd"
-     },
+     "start": {"h": "v.windows * (v.text_rows + 2 + v.max_frames)", "w": "1", "c": "2 * v.embd"},
      "kinds": [
       {
        "if": "i < v.layers",
-       "next": {
-        "h": "h",
-        "w": "w",
-        "c": "2 * v.embd"
-       },
+       "next": {"h": "h", "w": "w", "c": "2 * v.embd"},
        "ops": [
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "0",
-         "width": "v.embd",
-         "out": "h"
-        },
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "v.embd",
-         "width": "c - v.embd",
-         "out": "rest"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_q",
-          "m.attn_q.bias"
-         ],
-         "out": "q"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_k",
-          "m.attn_k.bias"
-         ],
-         "out": "k"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_v",
-          "m.attn_v.bias"
-         ],
-         "out": "vv"
-        },
-        {
-         "op": "rows_attend",
-         "in": [
-          "q",
-          "k",
-          "vv"
-         ],
-         "span": "v.heads",
-         "offset": "1"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.attn_out",
-          "m.attn_out.bias"
-         ],
-         "out": "o"
-        },
-        {
-         "op": "add",
-         "in": [
-          "h",
-          "o"
-         ],
-         "out": "x1"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x1",
-         "w": [
-          "m.norm1",
-          "m.norm1.bias"
-         ],
-         "eps": "v.eps",
-         "out": "n1"
-        },
-        {
-         "op": "linear",
-         "in": "n1",
-         "w": [
-          "m.ffn_up",
-          "m.ffn_up.bias"
-         ]
-        },
-        {
-         "op": "stated",
-         "fn": "gelu_erf"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.ffn_down",
-          "m.ffn_down.bias"
-         ],
-         "out": "d"
-        },
-        {
-         "op": "add",
-         "in": [
-          "n1",
-          "d"
-         ],
-         "out": "x2"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x2",
-         "w": [
-          "m.norm2",
-          "m.norm2.bias"
-         ],
-         "eps": "v.eps",
-         "out": "y"
-        },
-        {
-         "op": "concat",
-         "in": [
-          "y",
-          "rest"
-         ]
-        }
+        {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
+        {"op": "slice", "in": "in", "offset": "v.embd", "width": "c - v.embd", "out": "rest"},
+        {"op": "linear", "in": "h", "w": ["m.attn_q", "m.attn_q.bias"], "out": "q"},
+        {"op": "linear", "in": "h", "w": ["m.attn_k", "m.attn_k.bias"], "out": "k"},
+        {"op": "linear", "in": "h", "w": ["m.attn_v", "m.attn_v.bias"], "out": "vv"},
+        {"op": "rows_attend", "in": ["q", "k", "vv"], "span": "v.heads", "offset": "1"},
+        {"op": "linear", "w": ["m.attn_out", "m.attn_out.bias"], "out": "o"},
+        {"op": "add", "in": ["h", "o"], "out": "x1"},
+        {"op": "layer_norm", "in": "x1", "w": ["m.norm1", "m.norm1.bias"], "eps": "v.eps", "out": "n1"},
+        {"op": "linear", "in": "n1", "w": ["m.ffn_up", "m.ffn_up.bias"]},
+        {"op": "stated", "fn": "gelu_erf"},
+        {"op": "linear", "w": ["m.ffn_down", "m.ffn_down.bias"], "out": "d"},
+        {"op": "add", "in": ["n1", "d"], "out": "x2"},
+        {"op": "layer_norm", "in": "x2", "w": ["m.norm2", "m.norm2.bias"], "eps": "v.eps", "out": "y"},
+        {"op": "concat", "in": ["y", "rest"]}
        ]
       },
       {
        "if": "i == v.layers",
-       "next": {
-        "h": "h",
-        "w": "w",
-        "c": "v.embd + v.root_dim"
-       },
+       "next": {"h": "h", "w": "w", "c": "v.embd + v.root_dim"},
        "ops": [
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "0",
-         "width": "v.embd",
-         "out": "h"
-        },
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "v.embd",
-         "width": "v.embd",
-         "out": "bp"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.root_out",
-          "m.root_out.bias"
-         ],
-         "out": "r5"
-        },
-        {
-         "op": "scale",
-         "in": "r5",
-         "w": "m.root_std"
-        },
-        {
-         "op": "shift",
-         "w": "m.root_mean",
-         "out": "ru"
-        },
-        {
-         "op": "slice",
-         "in": "ru",
-         "offset": "0",
-         "width": "3",
-         "out": "p3"
-        },
-        {
-         "op": "slice",
-         "in": "ru",
-         "offset": "3",
-         "width": "1",
-         "out": "hc"
-        },
-        {
-         "op": "slice",
-         "in": "ru",
-         "offset": "4",
-         "width": "1",
-         "out": "hs"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "hs",
-          "hc"
-         ],
-         "expr": "atan2(x, y)",
-         "out": "th"
-        },
-        {
-         "op": "stated",
-         "in": "th",
-         "expr": "cos(x)",
-         "out": "tc"
-        },
-        {
-         "op": "stated",
-         "in": "th",
-         "expr": "sin(x)",
-         "out": "ts"
-        },
-        {
-         "op": "concat",
-         "in": [
-          "tc",
-          "ts",
-          "p3"
-         ],
-         "out": "g"
-        },
-        {
-         "op": "gather",
-         "in": [
-          "g"
-         ],
-         "expr": "where(pos + 1 < live / 3, row, where(pos < v.text_rows + 2 + 1, row, row - 1))",
-         "out": "ga"
-        },
-        {
-         "op": "gather",
-         "in": [
-          "g"
-         ],
-         "expr": "where(pos + 1 < live / 3, row + 1, row)",
-         "out": "gb"
-        },
-        {
-         "op": "slice",
-         "in": "ga",
-         "offset": "0",
-         "width": "1",
-         "out": "ca"
-        },
-        {
-         "op": "slice",
-         "in": "ga",
-         "offset": "1",
-         "width": "1",
-         "out": "sa"
-        },
-        {
-         "op": "slice",
-         "in": "gb",
-         "offset": "0",
-         "width": "1",
-         "out": "cb"
-        },
-        {
-         "op": "slice",
-         "in": "gb",
-         "offset": "1",
-         "width": "1",
-         "out": "sb"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "sb",
-          "ca"
-         ],
-         "expr": "x * y",
-         "out": "m1"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "cb",
-          "sa"
-         ],
-         "expr": "x * y",
-         "out": "m2"
-        },
-        {
-         "op": "sub",
-         "in": [
-          "m1",
-          "m2"
-         ],
-         "out": "sd"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "cb",
-          "ca"
-         ],
-         "expr": "x * y",
-         "out": "n1"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "sb",
-          "sa"
-         ],
-         "expr": "x * y",
-         "out": "n2"
-        },
-        {
-         "op": "add",
-         "in": [
-          "n1",
-          "n2"
-         ],
-         "out": "cd"
-        },
-        {
-         "op": "stated",
-         "in": [
-          "sd",
-          "cd"
-         ],
-         "expr": "v.fps * atan2(x, y)",
-         "out": "rv"
-        },
-        {
-         "op": "slice",
-         "in": "ga",
-         "offset": "2",
-         "width": "3",
-         "out": "pa"
-        },
-        {
-         "op": "slice",
-         "in": "gb",
-         "offset": "2",
-         "width": "3",
-         "out": "pb"
-        },
-        {
-         "op": "sub",
-         "in": [
-          "pb",
-          "pa"
-         ]
-        },
-        {
-         "op": "stated",
-         "expr": "v.fps * x",
-         "out": "vel"
-        },
-        {
-         "op": "slice",
-         "in": "vel",
-         "offset": "0",
-         "width": "1",
-         "out": "vx"
-        },
-        {
-         "op": "slice",
-         "in": "vel",
-         "offset": "2",
-         "width": "1",
-         "out": "vz"
-        },
-        {
-         "op": "slice",
-         "in": "p3",
-         "offset": "1",
-         "width": "1",
-         "out": "py"
-        },
-        {
-         "op": "concat",
-         "in": [
-          "rv",
-          "vx",
-          "vz",
-          "py"
-         ]
-        },
-        {
-         "op": "shift",
-         "w": "m.local_mean"
-        },
-        {
-         "op": "scale",
-         "w": "m.local_std",
-         "out": "ln"
-        },
-        {
-         "op": "gather",
-         "in": [
-          "ln"
-         ],
-         "expr": "where(pos < v.text_rows + 2, none, row)"
-        },
-        {
-         "op": "linear",
-         "w": "m.local_in",
-         "out": "li"
-        },
-        {
-         "op": "add",
-         "in": [
-          "bp",
-          "li"
-         ],
-         "out": "h2"
-        },
-        {
-         "op": "linear",
-         "in": "h2",
-         "w": [
-          "m.attn_q",
-          "m.attn_q.bias"
-         ],
-         "out": "q"
-        },
-        {
-         "op": "linear",
-         "in": "h2",
-         "w": [
-          "m.attn_k",
-          "m.attn_k.bias"
-         ],
-         "out": "k"
-        },
-        {
-         "op": "linear",
-         "in": "h2",
-         "w": [
-          "m.attn_v",
-          "m.attn_v.bias"
-         ],
-         "out": "vv"
-        },
-        {
-         "op": "rows_attend",
-         "in": [
-          "q",
-          "k",
-          "vv"
-         ],
-         "span": "v.heads",
-         "offset": "1"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.attn_out",
-          "m.attn_out.bias"
-         ],
-         "out": "o"
-        },
-        {
-         "op": "add",
-         "in": [
-          "h2",
-          "o"
-         ],
-         "out": "x1"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x1",
-         "w": [
-          "m.norm1",
-          "m.norm1.bias"
-         ],
-         "eps": "v.eps",
-         "out": "n1"
-        },
-        {
-         "op": "linear",
-         "in": "n1",
-         "w": [
-          "m.ffn_up",
-          "m.ffn_up.bias"
-         ]
-        },
-        {
-         "op": "stated",
-         "fn": "gelu_erf"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.ffn_down",
-          "m.ffn_down.bias"
-         ],
-         "out": "d"
-        },
-        {
-         "op": "add",
-         "in": [
-          "n1",
-          "d"
-         ],
-         "out": "x2"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x2",
-         "w": [
-          "m.norm2",
-          "m.norm2.bias"
-         ],
-         "eps": "v.eps",
-         "out": "y"
-        },
-        {
-         "op": "concat",
-         "in": [
-          "y",
-          "r5"
-         ]
-        }
+        {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
+        {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.embd", "out": "bp"},
+        {"op": "linear", "in": "h", "w": ["m.root_out", "m.root_out.bias"], "out": "r5"},
+        {"op": "scale", "in": "r5", "w": "m.root_std"},
+        {"op": "shift", "w": "m.root_mean", "out": "ru"},
+        {"op": "slice", "in": "ru", "offset": "0", "width": "3", "out": "p3"},
+        {"op": "slice", "in": "ru", "offset": "3", "width": "1", "out": "hc"},
+        {"op": "slice", "in": "ru", "offset": "4", "width": "1", "out": "hs"},
+        {"op": "stated", "in": ["hs", "hc"], "expr": "atan2(x, y)", "out": "th"},
+        {"op": "stated", "in": "th", "expr": "cos(x)", "out": "tc"},
+        {"op": "stated", "in": "th", "expr": "sin(x)", "out": "ts"},
+        {"op": "concat", "in": ["tc", "ts", "p3"], "out": "g"},
+        {"op": "gather", "in": ["g"], "expr": "where(pos + 1 < window, row, where(pos < v.text_rows + 2 + 1, row, row - 1))", "out": "ga"},
+        {"op": "gather", "in": ["g"], "expr": "where(pos + 1 < window, row + 1, row)", "out": "gb"},
+        {"op": "slice", "in": "ga", "offset": "0", "width": "1", "out": "ca"},
+        {"op": "slice", "in": "ga", "offset": "1", "width": "1", "out": "sa"},
+        {"op": "slice", "in": "gb", "offset": "0", "width": "1", "out": "cb"},
+        {"op": "slice", "in": "gb", "offset": "1", "width": "1", "out": "sb"},
+        {"op": "stated", "in": ["sb", "ca"], "expr": "x * y", "out": "m1"},
+        {"op": "stated", "in": ["cb", "sa"], "expr": "x * y", "out": "m2"},
+        {"op": "sub", "in": ["m1", "m2"], "out": "sd"},
+        {"op": "stated", "in": ["cb", "ca"], "expr": "x * y", "out": "n1"},
+        {"op": "stated", "in": ["sb", "sa"], "expr": "x * y", "out": "n2"},
+        {"op": "add", "in": ["n1", "n2"], "out": "cd"},
+        {"op": "stated", "in": ["sd", "cd"], "expr": "v.fps * atan2(x, y)", "out": "rv"},
+        {"op": "slice", "in": "ga", "offset": "2", "width": "3", "out": "pa"},
+        {"op": "slice", "in": "gb", "offset": "2", "width": "3", "out": "pb"},
+        {"op": "sub", "in": ["pb", "pa"]},
+        {"op": "stated", "expr": "v.fps * x", "out": "vel"},
+        {"op": "slice", "in": "vel", "offset": "0", "width": "1", "out": "vx"},
+        {"op": "slice", "in": "vel", "offset": "2", "width": "1", "out": "vz"},
+        {"op": "slice", "in": "p3", "offset": "1", "width": "1", "out": "py"},
+        {"op": "concat", "in": ["rv", "vx", "vz", "py"]},
+        {"op": "shift", "w": "m.local_mean"},
+        {"op": "scale", "w": "m.local_std", "out": "ln"},
+        {"op": "gather", "in": ["ln"], "expr": "where(pos < v.text_rows + 2, none, row)"},
+        {"op": "linear", "w": "m.local_in", "out": "li"},
+        {"op": "add", "in": ["bp", "li"], "out": "h2"},
+        {"op": "linear", "in": "h2", "w": ["m.attn_q", "m.attn_q.bias"], "out": "q"},
+        {"op": "linear", "in": "h2", "w": ["m.attn_k", "m.attn_k.bias"], "out": "k"},
+        {"op": "linear", "in": "h2", "w": ["m.attn_v", "m.attn_v.bias"], "out": "vv"},
+        {"op": "rows_attend", "in": ["q", "k", "vv"], "span": "v.heads", "offset": "1"},
+        {"op": "linear", "w": ["m.attn_out", "m.attn_out.bias"], "out": "o"},
+        {"op": "add", "in": ["h2", "o"], "out": "x1"},
+        {"op": "layer_norm", "in": "x1", "w": ["m.norm1", "m.norm1.bias"], "eps": "v.eps", "out": "n1"},
+        {"op": "linear", "in": "n1", "w": ["m.ffn_up", "m.ffn_up.bias"]},
+        {"op": "stated", "fn": "gelu_erf"},
+        {"op": "linear", "w": ["m.ffn_down", "m.ffn_down.bias"], "out": "d"},
+        {"op": "add", "in": ["n1", "d"], "out": "x2"},
+        {"op": "layer_norm", "in": "x2", "w": ["m.norm2", "m.norm2.bias"], "eps": "v.eps", "out": "y"},
+        {"op": "concat", "in": ["y", "r5"]}
        ]
       },
       {
-       "next": {
-        "h": "h",
-        "w": "w",
-        "c": "v.embd + v.root_dim"
-       },
+       "next": {"h": "h", "w": "w", "c": "v.embd + v.root_dim"},
        "ops": [
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "0",
-         "width": "v.embd",
-         "out": "h"
-        },
-        {
-         "op": "slice",
-         "in": "in",
-         "offset": "v.embd",
-         "width": "c - v.embd",
-         "out": "rest"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_q",
-          "m.attn_q.bias"
-         ],
-         "out": "q"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_k",
-          "m.attn_k.bias"
-         ],
-         "out": "k"
-        },
-        {
-         "op": "linear",
-         "in": "h",
-         "w": [
-          "m.attn_v",
-          "m.attn_v.bias"
-         ],
-         "out": "vv"
-        },
-        {
-         "op": "rows_attend",
-         "in": [
-          "q",
-          "k",
-          "vv"
-         ],
-         "span": "v.heads",
-         "offset": "1"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.attn_out",
-          "m.attn_out.bias"
-         ],
-         "out": "o"
-        },
-        {
-         "op": "add",
-         "in": [
-          "h",
-          "o"
-         ],
-         "out": "x1"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x1",
-         "w": [
-          "m.norm1",
-          "m.norm1.bias"
-         ],
-         "eps": "v.eps",
-         "out": "n1"
-        },
-        {
-         "op": "linear",
-         "in": "n1",
-         "w": [
-          "m.ffn_up",
-          "m.ffn_up.bias"
-         ]
-        },
-        {
-         "op": "stated",
-         "fn": "gelu_erf"
-        },
-        {
-         "op": "linear",
-         "w": [
-          "m.ffn_down",
-          "m.ffn_down.bias"
-         ],
-         "out": "d"
-        },
-        {
-         "op": "add",
-         "in": [
-          "n1",
-          "d"
-         ],
-         "out": "x2"
-        },
-        {
-         "op": "layer_norm",
-         "in": "x2",
-         "w": [
-          "m.norm2",
-          "m.norm2.bias"
-         ],
-         "eps": "v.eps",
-         "out": "y"
-        },
-        {
-         "op": "concat",
-         "in": [
-          "y",
-          "rest"
-         ]
-        }
+        {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
+        {"op": "slice", "in": "in", "offset": "v.embd", "width": "c - v.embd", "out": "rest"},
+        {"op": "linear", "in": "h", "w": ["m.attn_q", "m.attn_q.bias"], "out": "q"},
+        {"op": "linear", "in": "h", "w": ["m.attn_k", "m.attn_k.bias"], "out": "k"},
+        {"op": "linear", "in": "h", "w": ["m.attn_v", "m.attn_v.bias"], "out": "vv"},
+        {"op": "rows_attend", "in": ["q", "k", "vv"], "span": "v.heads", "offset": "1"},
+        {"op": "linear", "w": ["m.attn_out", "m.attn_out.bias"], "out": "o"},
+        {"op": "add", "in": ["h", "o"], "out": "x1"},
+        {"op": "layer_norm", "in": "x1", "w": ["m.norm1", "m.norm1.bias"], "eps": "v.eps", "out": "n1"},
+        {"op": "linear", "in": "n1", "w": ["m.ffn_up", "m.ffn_up.bias"]},
+        {"op": "stated", "fn": "gelu_erf"},
+        {"op": "linear", "w": ["m.ffn_down", "m.ffn_down.bias"], "out": "d"},
+        {"op": "add", "in": ["n1", "d"], "out": "x2"},
+        {"op": "layer_norm", "in": "x2", "w": ["m.norm2", "m.norm2.bias"], "eps": "v.eps", "out": "y"},
+        {"op": "concat", "in": ["y", "rest"]}
        ]
       }
      ]
     },
     "head": [
-     {
-      "op": "slice",
-      "in": "in",
-      "offset": "0",
-      "width": "v.embd",
-      "out": "h"
-     },
-     {
-      "op": "slice",
-      "in": "in",
-      "offset": "v.embd",
-      "width": "v.root_dim",
-      "out": "r5"
-     },
-     {
-      "op": "linear",
-      "in": "h",
-      "w": [
-       "m.body.out",
-       "m.body.out.bias"
-      ],
-      "out": "bo"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "r5",
-       "bo"
-      ],
-      "out": "o"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "v.max_frames",
-      "width": "v.dim",
-      "offset": "0",
-      "out": "x"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "1",
-      "width": "1",
-      "offset": "v.max_frames * v.dim + v.text_width",
-      "out": "ang"
-     },
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "1",
-      "width": "2",
-      "offset": "v.max_frames * v.dim + v.text_width + 1",
-      "out": "w"
-     },
+     {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
+     {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.root_dim", "out": "r5"},
+     {"op": "linear", "in": "h", "w": ["m.body.out", "m.body.out.bias"], "out": "bo"},
+     {"op": "concat", "in": ["r5", "bo"], "out": "o"},
+     {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0", "out": "x"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "1", "offset": "v.max_frames * v.dim + v.text_width", "out": "ang"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w"},
+     {"op": "gather", "in": ["x", "o"], "expr": "where(row + v.text_rows + 2 < window, v.max_frames + row + v.text_rows + 2, none)", "out": "t"},
      {
       "op": "gather",
-      "in": [
-       "x",
-       "o"
-      ],
-      "expr": "where(row + v.text_rows + 2 < live / 3, v.max_frames + row + v.text_rows + 2, none)",
-      "out": "t"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "x",
-       "o"
-      ],
-      "expr": "where(row + v.text_rows + 2 < live / 3, v.max_frames + row + v.text_rows + 2 + live / 3, none)",
+      "in": ["x", "o"],
+      "expr": "where(row + v.text_rows + 2 < window, v.max_frames + row + v.text_rows + 2 + window, none)",
       "out": "cc"
      },
      {
       "op": "gather",
-      "in": [
-       "x",
-       "o"
-      ],
-      "expr": "where(row + v.text_rows + 2 < live / 3, v.max_frames + row + v.text_rows + 2 + 2 * live / 3, none)",
+      "in": ["x", "o"],
+      "expr": "where(row + v.text_rows + 2 < window, v.max_frames + row + v.text_rows + 2 + live - window, none)",
       "out": "u"
      },
-     {
-      "op": "gather",
-      "in": [
-       "x"
-      ],
-      "expr": "where(row + v.text_rows + 2 < live / 3, row, none)",
-      "out": "x0"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "w"
-      ],
-      "expr": "0 * row",
-      "width": "v.max_frames",
-      "out": "wr"
-     },
-     {
-      "op": "slice",
-      "in": "wr",
-      "offset": "0",
-      "width": "1",
-      "out": "w0"
-     },
-     {
-      "op": "slice",
-      "in": "wr",
-      "offset": "1",
-      "width": "1",
-      "out": "w1"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "ang"
-      ],
-      "w": "m.schedule",
-      "expr": "step + 1",
-      "width": "v.max_frames",
-      "out": "ac"
-     },
-     {
-      "op": "gather",
-      "in": [
-       "ang"
-      ],
-      "w": "m.schedule",
-      "expr": "step_prev + 1",
-      "width": "v.max_frames",
-      "out": "prev"
-     },
-     {
-      "op": "sub",
-      "in": [
-       "t",
-       "u"
-      ],
-      "out": "d1"
-     },
-     {
-      "op": "sub",
-      "in": [
-       "cc",
-       "u"
-      ],
-      "out": "d2"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "d1",
-       "w0"
-      ],
-      "expr": "x * y",
-      "out": "e1"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "d2",
-       "w1"
-      ],
-      "expr": "x * y",
-      "out": "e2"
-     },
-     {
-      "op": "add",
-      "in": [
-       "u",
-       "e1"
-      ],
-      "out": "p1"
-     },
-     {
-      "op": "add",
-      "in": [
-       "p1",
-       "e2"
-      ],
-      "out": "pred"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "x0",
-       "ac"
-      ],
-      "expr": "x / sqrt(y)",
-      "out": "a1"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "ac"
-      ],
-      "expr": "sqrt(x / (1 - x))",
-      "out": "q"
-     },
-     {
-      "op": "sub",
-      "in": [
-       "a1",
-       "pred"
-      ],
-      "out": "dd"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "dd",
-       "q"
-      ],
-      "expr": "x * y",
-      "out": "eps"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "pred",
-       "prev"
-      ],
-      "expr": "x * sqrt(y)",
-      "out": "s1"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "eps",
-       "prev"
-      ],
-      "expr": "sqrt(1 - y) * x",
-      "out": "s2"
-     },
-     {
-      "op": "add",
-      "in": [
-       "s1",
-       "s2"
-      ]
-     }
+     {"op": "gather", "in": ["x"], "expr": "where(row + v.text_rows + 2 < window, row, none)", "out": "x0"},
+     {"op": "gather", "in": ["w"], "expr": "0 * row", "width": "v.max_frames", "out": "wr"},
+     {"op": "slice", "in": "wr", "offset": "0", "width": "1", "out": "w0"},
+     {"op": "slice", "in": "wr", "offset": "1", "width": "1", "out": "w1"},
+     {"op": "gather", "in": ["ang"], "w": "m.schedule", "expr": "step + 1", "width": "v.max_frames", "out": "ac"},
+     {"op": "gather", "in": ["ang"], "w": "m.schedule", "expr": "step_prev + 1", "width": "v.max_frames", "out": "prev"},
+     {"op": "sub", "in": ["t", "u"], "out": "d1"},
+     {"op": "sub", "in": ["cc", "u"], "out": "d2"},
+     {"op": "stated", "in": ["d1", "w0"], "expr": "x * y", "out": "e1"},
+     {"op": "stated", "in": ["d2", "w1"], "expr": "x * y", "out": "e2"},
+     {"op": "add", "in": ["u", "e1"], "out": "p1"},
+     {"op": "add", "in": ["p1", "e2"], "out": "pred"},
+     {"op": "stated", "in": ["x0", "ac"], "expr": "x / sqrt(y)", "out": "a1"},
+     {"op": "stated", "in": ["ac"], "expr": "sqrt(x / (1 - x))", "out": "q"},
+     {"op": "sub", "in": ["a1", "pred"], "out": "dd"},
+     {"op": "stated", "in": ["dd", "q"], "expr": "x * y", "out": "eps"},
+     {"op": "stated", "in": ["pred", "prev"], "expr": "x * sqrt(y)", "out": "s1"},
+     {"op": "stated", "in": ["eps", "prev"], "expr": "sqrt(1 - y) * x", "out": "s2"},
+     {"op": "add", "in": ["s1", "s2"]}
     ],
     "readout": [
-     {
-      "op": "pic_floats",
-      "in": [],
-      "span": "v.max_frames",
-      "width": "v.dim",
-      "offset": "0"
-     },
-     {
-      "op": "scale",
-      "w": "m.std"
-     },
-     {
-      "op": "shift",
-      "w": "m.mean",
-      "out": "xu"
-     },
-     {
-      "op": "slice",
-      "in": "xu",
-      "offset": "0",
-      "width": "3",
-      "out": "sr"
-     },
-     {
-      "op": "slice",
-      "in": "xu",
-      "offset": "3",
-      "width": "2",
-      "out": "hd"
-     },
-     {
-      "op": "slice",
-      "in": "xu",
-      "offset": "5",
-      "width": "3 * v.joints",
-      "out": "lj"
-     },
-     {
-      "op": "slice",
-      "in": "xu",
-      "offset": "5 + 3 * v.joints",
-      "width": "6 * v.joints",
-      "out": "rd"
-     },
-     {
-      "op": "slice",
-      "in": "xu",
-      "offset": "5 + 12 * v.joints",
-      "width": "4"
-     },
-     {
-      "op": "stated",
-      "expr": "where(0.5 < x, 1, 0)",
-      "out": "fc"
-     },
-     {
-      "op": "gather_elems",
-      "in": "rd",
-      "expr": "6 * (col / 3) + (col - 3 * (col / 3))",
-      "width": "3 * v.joints",
-      "out": "xr"
-     },
-     {
-      "op": "gather_elems",
-      "in": "rd",
-      "expr": "6 * (col / 3) + 3 + (col - 3 * (col / 3))",
-      "width": "3 * v.joints",
-      "out": "yr"
-     },
-     {
-      "op": "stated",
-      "in": "xr",
-      "expr": "x * x"
-     },
-     {
-      "op": "sum",
-      "span": "3",
-      "out": "xn_ss"
-     },
-     {
-      "op": "stated",
-      "expr": "sqrt(x)"
-     },
-     {
-      "op": "gather_elems",
-      "expr": "col / 3",
-      "width": "3 * v.joints",
-      "out": "xn_n"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "xr",
-       "xn_n"
-      ],
-      "expr": "x / y",
-      "out": "xn"
-     },
+     {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0"},
+     {"op": "scale", "w": "m.std"},
+     {"op": "shift", "w": "m.mean", "out": "xu"},
+     {"op": "slice", "in": "xu", "offset": "0", "width": "3", "out": "sr"},
+     {"op": "slice", "in": "xu", "offset": "3", "width": "2", "out": "hd"},
+     {"op": "slice", "in": "xu", "offset": "5", "width": "3 * v.joints", "out": "lj"},
+     {"op": "slice", "in": "xu", "offset": "5 + 3 * v.joints", "width": "6 * v.joints", "out": "rd"},
+     {"op": "slice", "in": "xu", "offset": "5 + 12 * v.joints", "width": "4"},
+     {"op": "stated", "expr": "where(0.5 < x, 1, 0)", "out": "fc"},
+     {"op": "gather_elems", "in": "rd", "expr": "6 * (col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "xr"},
+     {"op": "gather_elems", "in": "rd", "expr": "6 * (col / 3) + 3 + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "yr"},
+     {"op": "stated", "in": "xr", "expr": "x * x"},
+     {"op": "sum", "span": "3", "out": "xn_ss"},
+     {"op": "stated", "expr": "sqrt(x)"},
+     {"op": "gather_elems", "expr": "col / 3", "width": "3 * v.joints", "out": "xn_n"},
+     {"op": "stated", "in": ["xr", "xn_n"], "expr": "x / y", "out": "xn"},
      {
       "op": "gather_elems",
       "in": "xn",
@@ -3643,61 +2019,14 @@
       "width": "3 * v.joints",
       "out": "zr_b2"
      },
-     {
-      "op": "stated",
-      "in": [
-       "zr_a1",
-       "zr_b2"
-      ],
-      "expr": "x * y",
-      "out": "zr_p"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "zr_a2",
-       "zr_b1"
-      ],
-      "expr": "x * y",
-      "out": "zr_q"
-     },
-     {
-      "op": "sub",
-      "in": [
-       "zr_p",
-       "zr_q"
-      ],
-      "out": "zr"
-     },
-     {
-      "op": "stated",
-      "in": "zr",
-      "expr": "x * x"
-     },
-     {
-      "op": "sum",
-      "span": "3",
-      "out": "zn_ss"
-     },
-     {
-      "op": "stated",
-      "expr": "sqrt(x)"
-     },
-     {
-      "op": "gather_elems",
-      "expr": "col / 3",
-      "width": "3 * v.joints",
-      "out": "zn_n"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "zr",
-       "zn_n"
-      ],
-      "expr": "x / y",
-      "out": "zn"
-     },
+     {"op": "stated", "in": ["zr_a1", "zr_b2"], "expr": "x * y", "out": "zr_p"},
+     {"op": "stated", "in": ["zr_a2", "zr_b1"], "expr": "x * y", "out": "zr_q"},
+     {"op": "sub", "in": ["zr_p", "zr_q"], "out": "zr"},
+     {"op": "stated", "in": "zr", "expr": "x * x"},
+     {"op": "sum", "span": "3", "out": "zn_ss"},
+     {"op": "stated", "expr": "sqrt(x)"},
+     {"op": "gather_elems", "expr": "col / 3", "width": "3 * v.joints", "out": "zn_n"},
+     {"op": "stated", "in": ["zr", "zn_n"], "expr": "x / y", "out": "zn"},
      {
       "op": "gather_elems",
       "in": "zn",
@@ -3726,41 +2055,10 @@
       "width": "3 * v.joints",
       "out": "yn_b2"
      },
-     {
-      "op": "stated",
-      "in": [
-       "yn_a1",
-       "yn_b2"
-      ],
-      "expr": "x * y",
-      "out": "yn_p"
-     },
-     {
-      "op": "stated",
-      "in": [
-       "yn_a2",
-       "yn_b1"
-      ],
-      "expr": "x * y",
-      "out": "yn_q"
-     },
-     {
-      "op": "sub",
-      "in": [
-       "yn_p",
-       "yn_q"
-      ],
-      "out": "yn"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "xn",
-       "yn",
-       "zn"
-      ],
-      "out": "cols"
-     },
+     {"op": "stated", "in": ["yn_a1", "yn_b2"], "expr": "x * y", "out": "yn_p"},
+     {"op": "stated", "in": ["yn_a2", "yn_b1"], "expr": "x * y", "out": "yn_q"},
+     {"op": "sub", "in": ["yn_p", "yn_q"], "out": "yn"},
+     {"op": "concat", "in": ["xn", "yn", "zn"], "out": "cols"},
      {
       "op": "gather_elems",
       "in": "cols",
@@ -3782,15 +2080,7 @@
       "width": "9 * v.joints",
       "out": "gk0"
      },
-     {
-      "op": "stated",
-      "in": [
-       "pk0",
-       "gk0"
-      ],
-      "expr": "x * y",
-      "out": "lk0"
-     },
+     {"op": "stated", "in": ["pk0", "gk0"], "expr": "x * y", "out": "lk0"},
      {
       "op": "gather_elems",
       "in": "g",
@@ -3805,15 +2095,7 @@
       "width": "9 * v.joints",
       "out": "gk1"
      },
-     {
-      "op": "stated",
-      "in": [
-       "pk1",
-       "gk1"
-      ],
-      "expr": "x * y",
-      "out": "lk1"
-     },
+     {"op": "stated", "in": ["pk1", "gk1"], "expr": "x * y", "out": "lk1"},
      {
       "op": "gather_elems",
       "in": "g",
@@ -3828,137 +2110,35 @@
       "width": "9 * v.joints",
       "out": "gk2"
      },
-     {
-      "op": "stated",
-      "in": [
-       "pk2",
-       "gk2"
-      ],
-      "expr": "x * y",
-      "out": "lk2"
-     },
-     {
-      "op": "add",
-      "in": [
-       "lk0",
-       "lk1"
-      ],
-      "out": "l01"
-     },
-     {
-      "op": "add",
-      "in": [
-       "l01",
-       "lk2"
-      ],
-      "out": "lall"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "lall",
-       "g"
-      ]
-     },
+     {"op": "stated", "in": ["pk2", "gk2"], "expr": "x * y", "out": "lk2"},
+     {"op": "add", "in": ["lk0", "lk1"], "out": "l01"},
+     {"op": "add", "in": ["l01", "lk2"], "out": "lall"},
+     {"op": "concat", "in": ["lall", "g"]},
      {
       "op": "gather_elems",
       "expr": "where((col / 9) < v.root, col, where((col / 9) < v.root + 1, 9 * v.joints + col, col))",
       "width": "9 * v.joints",
       "out": "l"
      },
-     {
-      "op": "gather_elems",
-      "in": "g",
-      "expr": "9 * pick(v.parents, (col / 9)) + (col - 9 * (col / 9))",
-      "width": "9 * v.joints"
-     },
-     {
-      "op": "scale",
-      "w": "m.bones"
-     },
-     {
-      "op": "sum",
-      "span": "3",
-      "out": "step"
-     },
-     {
-      "op": "gather_elems",
-      "in": "step",
-      "expr": "none",
-      "width": "3 * v.joints",
-      "out": "pos"
-     },
+     {"op": "gather_elems", "in": "g", "expr": "9 * pick(v.parents, (col / 9)) + (col - 9 * (col / 9))", "width": "9 * v.joints"},
+     {"op": "scale", "w": "m.bones"},
+     {"op": "sum", "span": "3", "out": "step"},
+     {"op": "gather_elems", "in": "step", "expr": "none", "width": "3 * v.joints", "out": "pos"},
      {
       "op": "each",
       "var": "d",
       "count": "v.depth",
       "ops": [
-       {
-        "op": "gather_elems",
-        "in": "pos",
-        "expr": "3 * pick(v.parents, col / 3) + (col - 3 * (col / 3))",
-        "width": "3 * v.joints",
-        "out": "pp"
-       },
-       {
-        "op": "add",
-        "in": [
-         "pp",
-         "step"
-        ],
-        "out": "pos"
-       }
+       {"op": "gather_elems", "in": "pos", "expr": "3 * pick(v.parents, col / 3) + (col - 3 * (col / 3))", "width": "3 * v.joints", "out": "pp"},
+       {"op": "add", "in": ["pp", "step"], "out": "pos"}
       ]
      },
-     {
-      "op": "slice",
-      "in": "lj",
-      "offset": "3 * v.root",
-      "width": "3",
-      "out": "ljr"
-     },
-     {
-      "op": "gather_elems",
-      "in": "sr",
-      "expr": "where(col < 1, 0, where(col < 2, none, 2))",
-      "width": "3",
-      "out": "srxz"
-     },
-     {
-      "op": "add",
-      "in": [
-       "ljr",
-       "srxz"
-      ],
-      "out": "rp"
-     },
-     {
-      "op": "gather_elems",
-      "in": "rp",
-      "expr": "(col - 3 * (col / 3))",
-      "width": "3 * v.joints",
-      "out": "rpb"
-     },
-     {
-      "op": "add",
-      "in": [
-       "pos",
-       "rpb"
-      ],
-      "out": "posed"
-     },
-     {
-      "op": "concat",
-      "in": [
-       "sr",
-       "hd",
-       "fc",
-       "g",
-       "l",
-       "posed",
-       "rp"
-      ]
-     }
+     {"op": "slice", "in": "lj", "offset": "3 * v.root", "width": "3", "out": "ljr"},
+     {"op": "gather_elems", "in": "sr", "expr": "where(col < 1, 0, where(col < 2, none, 2))", "width": "3", "out": "srxz"},
+     {"op": "add", "in": ["ljr", "srxz"], "out": "rp"},
+     {"op": "gather_elems", "in": "rp", "expr": "(col - 3 * (col / 3))", "width": "3 * v.joints", "out": "rpb"},
+     {"op": "add", "in": ["pos", "rpb"], "out": "posed"},
+     {"op": "concat", "in": ["sr", "hd", "fc", "g", "l", "posed", "rp"]}
     ]
    }
   }

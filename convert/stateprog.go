@@ -590,7 +590,8 @@ func statedIndex(src string, num func(string) (float64, error), list func(string
 // name (jlm.GatherRow...).
 func gatherOperandNames() map[string]uint32 {
 	return map[string]uint32{"row": jlm.GatherRow, "out_rows": jlm.GatherOutRows, "in_rows": jlm.GatherInRows,
-		"live": jlm.GatherLive, "pos": jlm.GatherPos, "step": jlm.GatherStep, "step_prev": jlm.GatherStepPrev, "col": jlm.GatherCol}
+		"live": jlm.GatherLive, "pos": jlm.GatherPos, "step": jlm.GatherStep, "step_prev": jlm.GatherStepPrev,
+		"window": jlm.GatherWindow, "col": jlm.GatherCol}
 }
 
 func statedExprFixed(src string, with [][2]string, operands map[string]uint32, fixed map[string]jlm.Arg,

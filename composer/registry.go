@@ -417,7 +417,7 @@ func gridRowWise(o graph.Op) bool {
 	case graph.OpNorm, graph.OpLayerNorm, graph.OpHeadNorm, graph.OpAdd, graph.OpExpr, graph.OpMap, graph.OpKVAppend,
 		graph.OpConcat:
 		return true
-	case graph.OpMatVec:
+	case graph.OpMatVec, graph.OpSlice:
 		return len(o.In) == 1
 	}
 	return false

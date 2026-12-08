@@ -35,7 +35,8 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 	}
 	m := s.Vision.Motion
 	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.Joints != 30 || m.MaxFrames != 300 ||
-		m.Steps != 1000 || m.DefaultSteps != 100 || m.TextWidth != 4096 || m.TextRows != 50 || m.CFG != [2]float32{2, 2} {
+		m.Steps != 1000 || m.DefaultSteps != 100 || m.TextWidth != 4096 || m.TextRows != 50 || m.CFG != [2]float32{2, 2} ||
+		m.Windows != 3 || m.FreeWindows != 2 {
 		t.Fatalf("the motion record is %+v", m)
 	}
 	ch := m.Tower.Chain

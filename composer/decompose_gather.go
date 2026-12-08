@@ -28,6 +28,8 @@ func gatherWord(k int) (uint32, bool) {
 		return RequestStep, true
 	case graph.GatherStepPrev:
 		return RequestStepPrev, true
+	case graph.GatherWindow:
+		return RequestWindow, true
 	}
 	return 0, false
 }

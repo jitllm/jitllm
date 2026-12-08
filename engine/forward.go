@@ -130,6 +130,10 @@ type Instance struct {
 	// as tower is of its vision tower.
 	audio    *towerRun
 	audioErr error
+	// motion is the instance's run of its model's motion denoiser
+	// (motionrun.go), as tower is of its vision tower.
+	motion    *motionRun
+	motionErr error
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -790,6 +794,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 			s.audio = nil
 		}
 	}
+	if c == m.Cfg && m.Motion != nil && s.prepErr() == nil {
+		if s.motion, s.motionErr = s.newMotionRun(); s.motionErr != nil {
+			s.motion = nil
+		}
+	}
 	// Read at construction too, because an embedded caller may never call
 	// SetMemBudget; it overrides this with the caller's number.
 	s.memBudget = s.m.Gc.Budget()
@@ -872,7 +881,8 @@ func (s *Instance) Close() error {
 	}
 	s.tower.close()
 	s.audio.close()
-	s.tower, s.audio = nil, nil
+	s.motion.close()
+	s.tower, s.audio, s.motion = nil, nil, nil
 	if s.root {
 		defer func() {
 			if s.owners[routeLanes] != nil {
@@ -2314,7 +2324,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		// (nn.RowWindowDevice). The causal window (SWAWindow) is off: with
 		// both, a 600-row sequence read NaN past the causal window's 512 rows.
 		plan.NonCausal = true
-		plan.Tower = s.m.Tower != nil && li >= s.m.TowerBase
+		plan.Tower = s.towerBlock(li)
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}
@@ -2332,7 +2342,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.m.Tower != nil && li >= s.m.TowerBase)
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.towerBlock(li))
 }
 
 // place puts block li on route to, handing it over from the route it was on,

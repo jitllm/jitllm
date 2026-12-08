@@ -25,6 +25,7 @@ const (
 	GatherCol      = jlm.GatherCol
 	GatherStep     = jlm.GatherStep
 	GatherStepPrev = jlm.GatherStepPrev
+	GatherWindow   = jlm.GatherWindow
 	GatherOperands = jlm.GatherOperands
 )
 

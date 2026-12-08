@@ -469,11 +469,16 @@ func (m *Model) BuildAudioGraphs() (*TowerGraphs, error) {
 // MotionGraphs is the container's motion denoiser (jlm.Motion) lowered:
 // one denoising step as a chained tower -- its entry over the step's
 // floats, a block for each layer of both stages, its head the guided
-// update -- and the readout of the last step's frames.
+// update -- and the readout of the last step's frames, which is also the
+// tower's entry of class MotionReadout: it reads the step's floats as the
+// step's entry does.
 type MotionGraphs struct {
 	*TowerGraphs
 	Readout *graph.Graph
 }
+
+// MotionReadout is the readout's class among a motion's tower classes.
+const MotionReadout = 1
 
 // BuildMotionGraphs lowers the container's motion denoiser, its blocks
 // after the vision tower's and the audio tower's in the tower's block
@@ -511,6 +516,7 @@ func (m *Model) BuildMotionGraphs() (*MotionGraphs, error) {
 	if err := graph.Verify(rb.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
+	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(mo.MaxFrames)})
 	return &MotionGraphs{TowerGraphs: tg, Readout: rb.G}, nil
 }
 

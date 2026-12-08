@@ -17,10 +17,13 @@ const (
 
 // RequestStep and RequestStepPrev are a diffusion step's request words
 // (graph.GatherStep, graph.GatherStepPrev), which a picture's grid words
-// are in a picture's step.
+// are in a picture's step, and RequestWindow the rows of each of its
+// windows (graph.GatherWindow), its first request slot's first row: a
+// step's row slots past it start at slot 1.
 const (
 	RequestStep     = RequestGrid
 	RequestStepPrev = RequestGridH
+	RequestWindow   = RequestRows
 )
 
 // A picture's own request words (graph.OpPicture): its width and height in

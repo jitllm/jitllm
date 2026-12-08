@@ -14,7 +14,7 @@ import (
 // primitives, over Frames rows: Kind "step" is the guided update of a
 // denoising step (Dim features), "time" a step's sinusoidal embedding (Dim
 // wide), "fk" forward kinematics down Parents, "rows" a step's rows gathered
-// from two inputs end to end, "steps" rows named by a step's request words
+// from two inputs end to end, "steps" rows named by a step's three request words
 // (Words' "request"), "input" a step's input read from its picture table
 // (Words' "picture") added to the rows.
 type DiffusionCase struct {
@@ -93,9 +93,9 @@ func DiffusionCases() []DiffusionCase {
 	for _, s := range [][2]int{{1, 3}, {4, 5}, {9, 17}} {
 		cs = append(cs, DiffusionCase{Kind: "rows", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1)})
 	}
-	for _, s := range [][4]int{{2, 3, 1, 0}, {5, 7, 4, 1}, {9, 2, 3, 8}} {
-		req := make([]uint32, RequestRows+s[0])
-		req[RequestStep], req[RequestStepPrev] = uint32(s[2]), uint32(s[3])
+	for _, s := range [][5]int{{2, 3, 1, 0, 1}, {5, 7, 4, 1, 2}, {9, 2, 3, 8, 6}} {
+		req := make([]uint32, RequestRows+1)
+		req[RequestStep], req[RequestStepPrev], req[RequestWindow] = uint32(s[2]), uint32(s[3]), uint32(s[4])
 		cs = append(cs, DiffusionCase{Kind: "steps", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1), Words: map[string][]uint32{"request": req}})
 	}
 	for _, s := range [][2]int{{1, 1}, {3, 7}, {9, 33}} {
@@ -211,8 +211,8 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 		x := b.In("x", d)
 		var ix graph.Index
 		row := ix.In(graph.GatherRow)
-		odd := ix.Rem(row, ix.K(2), ix.Div(row, ix.K(2)))
-		at := ix.Where(ix.Less(odd, ix.K(1)), ix.In(graph.GatherStep), ix.In(graph.GatherStepPrev))
+		k := ix.Rem(row, ix.K(3), ix.Div(row, ix.K(3)))
+		at := ix.Where(ix.Less(k, ix.K(1)), ix.In(graph.GatherStep), ix.Where(ix.Less(k, ix.K(2)), ix.In(graph.GatherStepPrev), ix.In(graph.GatherWindow)))
 		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "rows", Width: d}}, nil, ix.Attrs(at), nil, nil)[0])
 	case "input":
 		x := b.In("x", d)
@@ -227,7 +227,7 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 // PositionalEncoding's table at the step, joints_from_global_rots), in
 // float32 where it is float32. Where wrong, the violation: the guidance
 // weights swapped, sin and cos swapped, every joint hung from the root, the
-// rows gathered from the first input alone, the step's two words swapped and the input read a word early.
+// rows gathered from the first input alone, the step's three words rotated and the input read a word early.
 func DiffusionWant(c DiffusionCase, wrong bool) []float32 {
 	d := c.Dim
 	switch c.Kind {
@@ -258,16 +258,13 @@ func DiffusionWant(c DiffusionCase, wrong bool) []float32 {
 		return out
 	case "steps":
 		req := c.Words["request"]
-		st, pr := int(req[RequestStep]), int(req[RequestStepPrev])
+		st, pr, wn := int(req[RequestStep]), int(req[RequestStepPrev]), int(req[RequestWindow])
 		if wrong {
-			st, pr = pr, st
+			st, pr, wn = pr, wn, st
 		}
 		out := make([]float32, c.Frames*d)
 		for r := range c.Frames {
-			s := st
-			if r%2 == 1 {
-				s = pr
-			}
+			s := [3]int{st, pr, wn}[r%3]
 			copy(out[r*d:(r+1)*d], c.X[s*d:])
 		}
 		return out
