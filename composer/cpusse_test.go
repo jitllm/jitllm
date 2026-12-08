@@ -60,6 +60,7 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"JamStoresAtAFlatIndex", gateCPUJamStoresAtAFlatIndex},
 		{"JamLooksUpByAWeightWord", gateCPUJamLooksUpByAWeightWord},
 		{"Trig", gateComposedCPUTrig},
+		{"Diffusion", gateComposedCPUDiffusion},
 	}
 	for _, g := range gates {
 		t.Run(g.name, func(t *testing.T) {
