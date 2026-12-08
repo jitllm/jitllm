@@ -12,23 +12,25 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// strategyNames is what .notes/design/weights-are-pages.md's step 7 deleted:
-// the placement strategies pages by use rate made redundant. A mixture's
-// experts page because its offer says so (nn.LayerPlan.PageExperts), the
-// instance deciding it from one page-placement decision; the card's one
-// page space is made from the room placement leaves (makeSpace) or the
-// pages a caller states (Config.SpacePages).
-var strategyNames = map[string]bool{
-	"AutoStream": true, "AutoStreamer": true, "autoStreams": true, "NoAutoStream": true, "WithAutoStream": true,
-	"streamsInstead": true,
-	"expertMode":     true, "expAuto": true, "expCard": true,
-	"PlaceExperts": true, "SetExpertMode": true, "ExpertPlacer": true, "ExpertModer": true,
-	"sizeAutoCaches":   true,
-	"StreamCacheSlots": true, "StreamCacheFund": true, "CacheFunder": true, "CacheShort": true,
-	"fundCaches": true, "fundSheets": true,
+// strategyNames are the placement strategies pages by use rate made
+// redundant. A mixture's experts page because its offer says so
+// (nn.LayerPlan.PageExperts), the instance deciding it from one
+// page-placement decision; the card's one page space is made from the room
+// placement leaves (makeSpace) or the pages a caller states
+// (Config.SpacePages).
+func strategyNames() map[string]bool {
+	return map[string]bool{
+		"AutoStream": true, "AutoStreamer": true, "autoStreams": true, "NoAutoStream": true, "WithAutoStream": true,
+		"streamsInstead": true,
+		"expertMode":     true, "expAuto": true, "expCard": true,
+		"PlaceExperts": true, "SetExpertMode": true, "ExpertPlacer": true, "ExpertModer": true,
+		"sizeAutoCaches":   true,
+		"StreamCacheSlots": true, "StreamCacheFund": true, "CacheFunder": true, "CacheShort": true,
+		"fundCaches": true, "fundSheets": true,
+	}
 }
 
-// TestTheStrategiesAreGone holds the tree to step 7: no Go file of the
+// TestTheStrategiesAreGone holds the tree to pages by use rate: no Go file of the
 // module, a test's included, declares or uses a name of strategyNames, and
 // the GPU tier holds no forward-only cursor (a field cur on gpu.GPU): a
 // block is offered first to the device holding the block below it. The
@@ -39,6 +41,7 @@ func TestTheStrategiesAreGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	names := strategyNames()
 	fset := token.NewFileSet()
 	files := 0
 	sawGPU := false
@@ -62,7 +65,7 @@ func TestTheStrategiesAreGone(t *testing.T) {
 		}
 		files++
 		rel, _ := filepath.Rel(root, path)
-		for _, at := range strategyUses(fset, f) {
+		for _, at := range strategyUses(fset, f, names) {
 			t.Errorf("%s: a deleted placement strategy is back", at)
 		}
 		if filepath.ToSlash(filepath.Dir(rel)) == "engine/device/gpu" {
@@ -86,7 +89,7 @@ func TestTheStrategiesAreGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(strategyUses(fset, f)) == 0 {
+	if len(strategyUses(fset, f, names)) == 0 {
 		t.Error("a method named AutoStream was not seen: the gate cannot fail")
 	}
 	if got, _ := gpuCursor(fset, f); len(got) == 0 {
@@ -94,11 +97,11 @@ func TestTheStrategiesAreGone(t *testing.T) {
 	}
 }
 
-// strategyUses is where f declares or uses a name of strategyNames.
-func strategyUses(fset *token.FileSet, f *ast.File) []string {
+// strategyUses is where f declares or uses one of names.
+func strategyUses(fset *token.FileSet, f *ast.File, names map[string]bool) []string {
 	var out []string
 	ast.Inspect(f, func(x ast.Node) bool {
-		if id, ok := x.(*ast.Ident); ok && strategyNames[id.Name] {
+		if id, ok := x.(*ast.Ident); ok && names[id.Name] {
 			out = append(out, fset.Position(id.Pos()).String()+" "+id.Name)
 		}
 		return true
