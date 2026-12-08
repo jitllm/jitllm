@@ -1808,7 +1808,9 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, inst *
 }
 
 // pagesIn is cutRun's cut over banks in pages: the selection read back,
-// its experts filled into block l's pages and the page table written.
+// its experts filled into block l's pages and the page table written -- or,
+// where the step's misses cost less run on the host than uploaded
+// (missUploads), the step split by where its pages are (splitIn).
 func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *layer, uses []uint32) error {
 	f, st := sv.f, l.stream
 	nExpert, k := st.nExpert, len(st.sel)
@@ -1819,8 +1821,8 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 	}
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
-	if out := g.split; out != nil && f.splits && st.cached() && sv.rows <= 1 {
-		split, err := sv.splitIn(g, s, inst, l, out)
+	if st.cached() {
+		split, err := sv.byCost(g, s, inst, l)
 		if split || err != nil {
 			return err
 		}
@@ -1838,6 +1840,10 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 	switch {
 	case g.kb.pageFault != PageFaultStale:
 		err = st.fill(g, s, l, nExpert)
+		if n := len(st.items); err == nil && n > 0 {
+			g.MissUpBytes += float64(n * st.pageBytes())
+			g.MissUpSecs += time.Since(tf).Seconds()
+		}
 	case st.cached():
 		st.items = st.items[:0]
 		st.lookup(g)
@@ -1871,6 +1877,48 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, inst *partInst, l *
 		st.tab[picked] = st.tab[st.sel[0]]
 	}
 	return s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
+}
+
+// byCost is pagesIn's choice for a step of block l: its missed pages
+// uploaded or run on the host where they are, whichever costs less
+// (missUploads), counted by phase. A step whose form or session does not
+// split (partForm.splits, nn.SplitOut), a step of several rows, and one the
+// split hands back (splitIn) upload, counted where the cost would have run
+// their misses on the host (MissUnoffered). A step missing nothing splits
+// where it may, as one the card runs whole. true where the step split: the
+// rest of pagesIn is done.
+func (sv *servedPart) byCost(g *devTier, s backend.Session, inst *partInst, l *layer) (bool, error) {
+	out := g.split
+	offered := out != nil && sv.f.splits && sv.rows <= 1
+	union, rows := l.stream.missed()
+	if union == 0 {
+		if offered {
+			return sv.splitIn(g, s, inst, l, out)
+		}
+		return false, nil
+	}
+	ph := 0
+	if sv.rows > 1 {
+		ph = 1
+	}
+	if g.missUploads(union, rows) {
+		g.MissUploads[ph]++
+		return false, nil
+	}
+	split := false
+	var err error
+	if offered {
+		split, err = sv.splitIn(g, s, inst, l, out)
+	}
+	switch {
+	case err != nil:
+	case split:
+		g.MissHosted[ph]++
+	default:
+		g.MissUnoffered[ph]++
+		g.MissUploads[ph]++
+	}
+	return split, err
 }
 
 // splitIn is pagesIn's split of a one-row step by where its pages are
@@ -1930,6 +1978,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *
 			}
 		}
 		out.Hits, out.Misses = hits, k-hits
+		th := time.Now()
 		agreed, err := out.Rest.SplitRest(st.li, out)
 		if err != nil {
 			return false, err
@@ -1938,6 +1987,8 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, inst *partInst, l *
 			g.SplitFills++
 			return false, nil
 		}
+		g.MissHostBytes += float64((k - hits) * st.pageBytes())
+		g.MissHostSecs += time.Since(th).Seconds()
 		if err := s.WriteAt(mask, 0, f32b(st.cw)); err != nil {
 			return false, err
 		}
