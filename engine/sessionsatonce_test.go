@@ -319,8 +319,9 @@ func stepAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec string, b
 }
 
 // lanesHold is nil when g has at least lanes lanes and each holds an
-// instance of the composed part of each of blocks placed blocks, and of the
-// head where parts names it.
+// instance of the composed part of each of blocks blocks, and of the head
+// where parts names it. A card keeps the code of every block of an
+// instance's range, placed or not, so blocks is the range.
 func lanesHold(g *gpu.GPU, blocks int, parts nn.Parts, lanes int) error {
 	// The head's two graphs: decode's, and the one a prompt's fold runs that
 	// writes the norm's rows too (nn.Head.HiddenGraph).
@@ -334,8 +335,8 @@ func lanesHold(g *gpu.GPU, blocks int, parts nn.Parts, lanes int) error {
 		}
 		for _, n := range d {
 			if n != want {
-				return fmt.Errorf("the lanes hold %v composed parts, %d each placed: a lane is short of an "+
-					"instance or keeps a released block's", d, want)
+				return fmt.Errorf("the lanes hold %v composed parts, %d each expected: a lane is short of an "+
+					"instance or holds a part of no block of the range", d, want)
 			}
 		}
 	}
@@ -903,7 +904,7 @@ func relocateAtOnce(t *testing.T, m *model.Model, prompts [2][]int32, spec strin
 		t.Fatal("no submission ran on the device while another's did: the sessions ran one after another")
 	}
 	if parts != 0 {
-		if err := lanesHold(g, bBlocks, parts, 2); err != nil {
+		if err := lanesHold(g, nl, parts, 2); err != nil {
 			t.Fatal(err)
 		}
 		if err := lanesHold(g2, nl, parts, 1); err != nil {

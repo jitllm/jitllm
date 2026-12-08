@@ -38,6 +38,8 @@ const (
 	ladderRound  = 6    // paired ratios per duel
 	ladderMargin = 0.98 // a challenger must be >2% faster
 	ladderMaxIQR = 0.10
+	// streamGroupsTop is the group ladder's widest rung.
+	streamGroupsTop = 16
 )
 
 // newLadder starts at the highest rung not above start.
@@ -110,7 +112,7 @@ type fillTune struct {
 func (g *devTier) tune(per int) *fillTune {
 	if g.ftune == nil {
 		g.ftune = &fillTune{
-			groups: newLadder([]int{1, 2, 4, 8, 16}, max(g.StreamGroupsStart, 1)),
+			groups: newLadder([]int{1, 2, 4, 8, streamGroupsTop}, max(g.StreamGroupsStart, 1)),
 			half:   newLadder([]int{4 << 20, 8 << 20, 12 << 20, 16 << 20, 32 << 20}, pinHalf),
 			direct: newLadder([]int{256 << 10, 512 << 10, 1 << 20, 2 << 20, 4 << 20}, directSheet),
 		}
