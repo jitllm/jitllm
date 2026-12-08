@@ -33,7 +33,8 @@ import (
 func shareCmd(args []string) error {
 	fs := flag.NewFlagSet("share", flag.ExitOnError)
 	dev := fs.String("devices", "cuda:0", "the one device the models share; =BYTES budgets it")
-	armsFlag := fs.String("arms", "0,4", "each arm's lease quantum in tokens: 0 a whole phase, -1 no turns")
+	armsFlag := fs.String("arms", "0,4", "each arm's lease quantum in tokens: 0 a whole phase, -1 no turns; "+
+		"a :cold suffix prepares no move ahead of its turn")
 	rounds := fs.Int("rounds", 20, "rounds, each replaying one trace through every arm")
 	nreq := fs.Int("requests", 100, "requests a round")
 	rate := fs.Float64("rate", 2, "requests a second, a Poisson stream")
@@ -55,12 +56,14 @@ func shareCmd(args []string) error {
 		usage()
 	}
 	var arms []int
+	var cold []bool
 	for _, a := range strings.Split(*armsFlag, ",") {
-		q, err := strconv.Atoi(strings.TrimSpace(a))
+		a, c := strings.CutSuffix(strings.TrimSpace(a), ":cold")
+		q, err := strconv.Atoi(a)
 		if err != nil {
 			return fmt.Errorf("share: -arms %q: %w", *armsFlag, err)
 		}
-		arms = append(arms, q)
+		arms, cold = append(arms, q), append(cold, c)
 	}
 	pr, err := parseRange(*promptR)
 	if err != nil {
@@ -123,7 +126,8 @@ func shareCmd(args []string) error {
 		for _, a := range order {
 			var tn *engine.Turns
 			if arms[a] >= 0 {
-				tn = engine.NewTurns(card, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead))
+				tn = engine.NewTurns(card, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead),
+					engine.WithTurnPrefetch(!cold[a]))
 			}
 			got, err := shareRun(served, card, tn, trace, *width, maxSeq, *ttft, *tbt)
 			if err != nil {
@@ -205,9 +209,9 @@ func (r shareResult) String() string {
 		return r.ttft[min(len(r.ttft)-1, int(q*float64(len(r.ttft))))]
 	}
 	return fmt.Sprintf("%d tokens, attainment %.4f (gap %.4f), TTFT p50 %v p99 %v, wall %v; %d turns, %d preempts, "+
-		"%d moves on and %d off (%d blocks, %.1f MB history, %v moving, %v of it off), %d declined",
+		"%d moves on and %d off (%d prepared ahead; %d blocks, %.1f MB history, %v moving, %v of it off), %d declined",
 		r.tokens, r.cum(), r.gap(), p(0.5).Round(time.Millisecond), p(0.99).Round(time.Millisecond),
-		r.wall.Round(time.Millisecond), r.turns.Turns, r.turns.Preempts, r.turns.Placed, r.turns.Evicted,
+		r.wall.Round(time.Millisecond), r.turns.Turns, r.turns.Preempts, r.turns.Placed, r.turns.Evicted, r.turns.Prefetched,
 		r.turns.Blocks, float64(r.turns.KVBytes)/1e6, r.turns.Moving.Round(time.Millisecond),
 		r.turns.Evicting.Round(time.Millisecond), r.turns.Declined)
 }

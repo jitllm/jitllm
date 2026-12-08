@@ -55,9 +55,14 @@ type Turns struct {
 	insts   []*turnInst
 	clock   uint64
 	wake    chan struct{}
-	// moveCost is the last move's time, a measure of what the next costs.
+	// moveCost is the last move's time, a measure of what the next costs:
+	// with the instance leaving prepared ahead (prefetch), only the commit's.
 	moveCost time.Duration
-	stats    TurnStats
+	// prefetch prepares the next move off the device while the turn's tokens
+	// run (WithTurnPrefetch); evicts says a move onto the device has had to
+	// move another instance off it.
+	prefetch, evicts bool
+	stats            TurnStats
 	// evictFault, set by a gate, replaces the move off the device: its
 	// violation.
 	evictFault func(in *Instance) error
@@ -98,10 +103,22 @@ type TurnStats struct {
 	// other instance had left it.
 	Moving, Evicting time.Duration
 	Declined         int
+	// Prefetched is the moves off the device prepared ahead of their turn
+	// (WithTurnPrefetch) and committed at it.
+	Prefetched int
 }
 
 // TurnOption configures Turns.
 type TurnOption func(*Turns)
+
+// WithTurnPrefetch sets whether the instance a turn will move off the device
+// is prepared to leave while the turn before it runs: once a waiter of
+// another model asks, the instance its turn would move off first (the least
+// recently run of another model) reads its pages into the CPU's frames beside
+// the tokens (Instance.PrepareMove), so the switch commits the move rather
+// than making it. On by default; it prepares
+// only once a turn has had to move an instance off.
+func WithTurnPrefetch(on bool) TurnOption { return func(t *Turns) { t.prefetch = on } }
 
 // WithTurnDeadlines sets the deadlines a waiter's urgency is measured by: its
 // first token ttft after its prompt asked, each next one tbt after that.
@@ -119,7 +136,7 @@ func WithTurnLead(d time.Duration) TurnOption { return func(t *Turns) { t.lead =
 // tokens before another model's waiter may preempt it; quantum < 1 leases
 // for a whole phase.
 func NewTurns(dev string, quantum int, opts ...TurnOption) *Turns {
-	t := &Turns{dev: nn.DeviceName(dev), quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond}
+	t := &Turns{dev: nn.DeviceName(dev), quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true}
 	for _, o := range opts {
 		o(t)
 	}
@@ -219,14 +236,19 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 			t.mu.Unlock()
 			return nil
 		}
+		ahead := false
 		if !slices.Contains(t.waiting, s) {
 			t.waiting = append(t.waiting, s)
+			ahead = t.prefetch && t.evicts && t.holder != nil && t.holder != s.model
 		}
 		if t.quantum < 1 && t.holder != nil && t.holder != s.model {
 			t.ending = true
 		}
 		if err := ctx.Err(); err != nil {
 			t.mu.Unlock()
+			if ahead {
+				t.prepareOff(s.model)
+			}
 			return err
 		}
 		if t.wake == nil {
@@ -234,6 +256,9 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 		}
 		w := t.wake
 		t.mu.Unlock()
+		if ahead {
+			t.prepareOff(s.model)
+		}
 		select {
 		case <-w:
 		case <-ctx.Done():
@@ -375,7 +400,7 @@ func (t *Turns) place(ti *turnInst) {
 	moved, kv, stranded, declined := t.moveOn(ti.in)
 	evicted, evicting := 0, time.Duration(0)
 	for declined > 0 {
-		v := t.victim(ti)
+		v := t.victim(ti.in.m)
 		if v == nil {
 			break
 		}
@@ -394,6 +419,9 @@ func (t *Turns) place(ti *turnInst) {
 		t.stats.Placed++
 	}
 	t.stats.Evicted += evicted
+	if evicted > 0 {
+		t.evicts = true
+	}
 	t.stats.Blocks += moved
 	t.stats.KVBytes += kv
 	t.stats.Stranded += stranded
@@ -413,6 +441,9 @@ func (t *Turns) moveOn(in *Instance) (moved int, kv uint64, stranded, declined i
 		return 0, 0, 0, 0
 	}
 	in.Place(func(in *Instance) {
+		if in.pending != nil {
+			in.pending.Cancel()
+		}
 		mv, err := in.MoveBlocks(in.lo, in.hi, t.dev)
 		moved, declined = len(mv.Moved), len(mv.Declined)
 		if err != nil && declined == 0 {
@@ -432,13 +463,40 @@ func (t *Turns) evict(in *Instance) (moved int, kv uint64, stranded int) {
 		t.evictFault(in)
 		return 0, 0, 0
 	}
+	ahead := false
 	in.Place(func(in *Instance) {
-		mv, _ := in.MoveBlocks(in.lo, in.hi, nn.CPU)
+		var mv BlockMove
+		if p := in.pending; p != nil && p.toCPU {
+			mv, _ = p.Commit()
+			ahead = true
+		} else {
+			mv, _ = in.MoveBlocks(in.lo, in.hi, nn.CPU)
+		}
 		if moved = len(mv.Moved); moved > 0 {
 			kv, stranded = in.histFollows()
 		}
 	})
+	if ahead {
+		t.mu.Lock()
+		t.stats.Prefetched++
+		t.mu.Unlock()
+	}
 	return moved, kv, stranded
+}
+
+// prepareOff prepares the move off the device of the instance a turn of m
+// would move off first, while the turn before it runs (WithTurnPrefetch).
+func (t *Turns) prepareOff(m *model.Model) {
+	v := t.victim(m)
+	if v == nil {
+		return
+	}
+	v.in.Place(func(in *Instance) {
+		if in.pending == nil && in.onDev(t.dev) > 0 {
+			// One that cannot be prepared is made whole at the switch.
+			in.PrepareMove(in.lo, in.hi, nn.CPU)
+		}
+	})
 }
 
 // histFollows is the history of the sessions that ran on s, other than the
@@ -460,13 +518,13 @@ func (s *Instance) histFollows() (kv uint64, stranded int) {
 	return kv, stranded
 }
 
-// victim is the least recently run instance of another model than ti's that
+// victim is the least recently run instance of another model than m that
 // holds blocks on the device, nil when none does.
-func (t *Turns) victim(ti *turnInst) *turnInst {
+func (t *Turns) victim(m *model.Model) *turnInst {
 	t.mu.Lock()
 	cand := make([]*turnInst, 0, len(t.insts))
 	for _, o := range t.insts {
-		if o.in.m != ti.in.m {
+		if o.in.m != m {
 			cand = append(cand, o)
 		}
 	}

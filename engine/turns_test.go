@@ -28,7 +28,9 @@ func turnModels() []string {
 // with its session's history and the turn's onto the card, and no block is
 // declined. The violations: whole-phase leases (quantum 0) do not interleave,
 // and a move off the card that loses the history (Turns.evictFault: the
-// sessions reset) changes a model's tokens.
+// sessions reset) changes a model's tokens. In the tight arm the move off
+// is prepared ahead of its turn (WithTurnPrefetch) and committed at it, and
+// a control with prefetch off prepares none and decodes the same.
 func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 	var ms []*model.Model
 	for _, name := range turnModels() {
@@ -107,6 +109,8 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 				t.Errorf("the card holds both models and %d turn(s) moved an instance off it", st.Evicted)
 			case arm.budget > 0 && (st.Evicted < gen || st.KVBytes == 0):
 				t.Errorf("the card holds one model and %d turn(s) moved one off it, %d history bytes: the turns did not move the models", st.Evicted, st.KVBytes)
+			case arm.budget > 0 && st.Prefetched < gen/2:
+				t.Errorf("%d of %d move(s) off the card were prepared ahead of their turn", st.Prefetched, st.Evicted)
 			}
 			// Whole-phase leases: the turn passes once a model holds none.
 			whole := NewTurns(dev, 0, roundRobin...)
@@ -117,7 +121,19 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 			if arm.budget == 0 {
 				return
 			}
-			bad := NewTurns(dev, 1, roundRobin...)
+			cold := NewTurns(dev, 1, append(roundRobin, WithTurnPrefetch(false))...)
+			got, _ = turnDecode(t, g, dev, ms, prompts, gen, cold, nil)
+			cs := cold.Stats()
+			t.Logf("tight, nothing prepared ahead: %+v", cs)
+			for i := range ms {
+				if !equalIDs(got[i], alone[i]) {
+					t.Errorf("model %d decoded %v taking turns with nothing prepared ahead, %v alone", i, got[i], alone[i])
+				}
+			}
+			if cs.Prefetched > 0 || cs.Evicted < gen {
+				t.Errorf("with prefetch off %d of %d move(s) off the card were prepared ahead", cs.Prefetched, cs.Evicted)
+			}
+			bad := NewTurns(dev, 1, append(roundRobin, WithTurnPrefetch(false))...)
 			bad.evictFault = func(in *Instance) error {
 				in.Place(func(in *Instance) { in.MoveBlocks(in.lo, in.hi, "cpu") })
 				var hist []*Session
