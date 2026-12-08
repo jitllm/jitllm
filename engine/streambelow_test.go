@@ -10,12 +10,13 @@ import (
 
 // TestAMixtureBlockStreamsTheBlocksBelowIt places synth-ernie45moe under a
 // budget 32 KB past what every block placed streamed takes, where the last
-// block does not fit resident: streamed alone it pays the streamed banks'
-// shared bank by itself and misses too, so the mixture block below it streams
-// and both stay on the card, rather than the last going to the CPU (it did, 3
-// of 4 blocks on the card, at margins of 16 to 64 KB). Placed one block at a
-// time the card falls 12.8 KB short of the last block's composed buffers at
-// the all-streamed bytes exactly, hence the margin. The run's experts are read
+// block does not fit resident: the devices cannot hold every block whole, so
+// the pages every token reads take the room first and every mixture block
+// pages its experts (pages by use rate, nn.PagePlanner), and all stay on the
+// card, rather than the last going to the CPU (it did, 3 of 4 blocks on the
+// card, at margins of 16 to 64 KB). Placed one block at a time the card
+// falls 12.8 KB short of the last block's composed buffers at the
+// all-streamed bytes exactly, hence the margin. The run's experts are read
 // through the streamed banks: fills, not a resident bank.
 func TestAMixtureBlockStreamsTheBlocksBelowIt(t *testing.T) {
 	m, err := model.Open(jlmOf(t, testmodels.Path("synth-ernie45moe.gguf")))
@@ -31,7 +32,7 @@ func TestAMixtureBlockStreamsTheBlocksBelowIt(t *testing.T) {
 					gpu.WithConfig(func(c *gpu.Config) {
 						c.PromptRows = 32
 						if stream {
-							c.StreamExperts, c.StreamCacheSlots = true, -1
+							c.StreamExperts, c.SpacePages = true, -1
 						}
 					})}
 				if budget > 0 {
@@ -41,7 +42,7 @@ func TestAMixtureBlockStreamsTheBlocksBelowIt(t *testing.T) {
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
-				s := testInstance(t, m, len(ids)+8, WithStreamTrial(false), WithHeadPlacement(false), WithKVPrewarm(false))
+				s := testInstance(t, m, len(ids)+8, WithHeadPlacement(false), WithKVPrewarm(false))
 				s.SetDeviceFallback(false)
 				if err := s.SetDevice(g); err != nil {
 					t.Fatal(err)

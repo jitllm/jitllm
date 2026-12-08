@@ -75,7 +75,7 @@ func missesFollowTheCost(t *testing.T, path, spec string) {
 				noDevice(t, spec, err)
 			}
 			defer g.Close()
-			s := testInstance(t, m, maxSeq, WithKVF16(false), WithStreamTrial(false))
+			s := testInstance(t, m, maxSeq, WithKVF16(false))
 			defer s.Close()
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)

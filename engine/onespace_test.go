@@ -32,7 +32,7 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // are the CPU's, teacher-forced (a real checkpoint's within the card's band
 // of the CPU, cardBand).
 //
-// The space's size is stated (Config.StreamCacheSlots), not left to the
+// The space's size is stated (Config.SpacePages), not left to the
 // budget: at placement the space takes the room before the projection's
 // rows, the history's pool and the forms' per-sheet buffers do, so its size
 // under a budget follows them rather than the budget; ordering those by use
@@ -48,7 +48,7 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // (StreamPageOuts 0); a page-out that leaves the space leaves the block on
 // its plain bank (SpaceBlocks below Streaming) until a placement ends.
 //
-// VIOLATION SIGNATURE. A space per block (sizeAutoCaches giving each block a
+// VIOLATION SIGNATURE. A space per block (makeSpace giving each block a
 // space of its own) leaves each block's misses to its own pages: the
 // counter stays 0. A space per bank format leaves the mixed model's blocks
 // of the other formats out of it (SpaceBlocks below Streaming, one format).
@@ -83,7 +83,7 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string, mixed bool) {
 		t.Fatalf("the fixture routes %d of %d experts; the gate needs 2 <= k and 2k-1 experts", k, m.Cfg.NExpert)
 	}
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61}
-	io := []Option{WithKVF16(false), WithStreamTrial(false), WithSplitSelection(false)}
+	io := []Option{WithKVF16(false), WithSplitSelection(false)}
 	cpu := func() [][]float32 {
 		s := testInstance(t, m, len(ids)+8, io...)
 		defer s.Close()
@@ -155,7 +155,7 @@ func checkOneSpace(t *testing.T, st gpu.Stats, k int, live bool) {
 // page space of slots sheets, or none (-1).
 func streamedSpace(slots int) []gpu.Option {
 	return []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(c *gpu.Config) {
-		c.StreamExperts, c.StreamCacheSlots = true, slots
+		c.StreamExperts, c.SpacePages = true, slots
 	})}
 }
 
@@ -202,7 +202,7 @@ func spaceTakesABlockBack(t *testing.T, path, spec string) {
 		noDevice(t, spec, err)
 	}
 	defer g.Close()
-	s := testInstance(t, m, 24, WithKVF16(false), WithStreamTrial(false), WithSplitSelection(false))
+	s := testInstance(t, m, 24, WithKVF16(false), WithSplitSelection(false))
 	defer s.Close()
 	if err := s.SetDevice(g); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 	defer m.Close()
 	k := m.Cfg.NExpertUsed
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
-	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	io := []Option{WithKVF16(false)}
 	want, _ := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(2*k-1), io...)
 	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, streamedSpace(2*k-1)...)...)
 	if err != nil || g == nil {

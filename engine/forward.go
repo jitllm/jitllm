@@ -230,14 +230,10 @@ type Instance struct {
 	reqSeq    int      // what the caller asked for; > maxSeq when the model is shorter
 	kvFmt     nn.KVFmt // the KV cache's element format
 
-	// autoStreamed counts the blocks the last placement streamed because no
-	// card could hold them resident (nn.AutoStreamer), and streamedOn marks
-	// them, with those streamed to make room for the head (streamForHead).
-	autoStreamed int
-	streamedOn   []bool
-	// byRate says the last placement streamed its mixture blocks by use rate
-	// (streamByRate, rateFirst).
-	byRate bool
+	// streamedOn marks the blocks the last placement offered with their
+	// experts paged (nn.LayerPlan.PageExperts) by use rate, with those paged
+	// to make room for the head (streamForHead).
+	streamedOn []bool
 	// ShOverlaps counts mixture layers whose shared expert ran behind the
 	// routed read: the selection check for WithSharedOverlap.
 	// sideIn says the input rows write each row's side inputs (readSide).
@@ -1102,7 +1098,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 			s.headNoRoom = !pb.PlanBlocks(hi, s.planHistory(hi), s.planHead())
 		}
 		s.placing, s.placeErr = true, nil
-		s.autoStreamed, s.byRate = 0, false
 		clear(s.streamedOn)
 		if pp, ok := ld.(nn.PagePlanner); ok {
 			s.streamByRate(pp, s.lo, hi)
@@ -1116,14 +1111,6 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		}
 		s.placing = false
 		pl.EndPlacement()
-		// Blocks no card could hold went on streamed by default; whether that
-		// beats the host is measured, not assumed (initStreamTrial). A
-		// placement by use rate streams every mixture block by design, and
-		// each step's misses already run where their measured cost is lower
-		// (the card's missUploads), so the trial does not move it.
-		if s.autoStreamed > 0 && !s.byRate && s.seam == nil && !s.opt.noStreamTrial {
-			s.initStreamTrial()
-		}
 	} else {
 		s.placing, s.placeErr = true, nil
 		s.offerRange(s.lo, hi)
@@ -1435,7 +1422,7 @@ func (s *Instance) placeHead() {
 }
 
 // streamForHead streams the last resident mixture block on the card for the
-// head (nn.AutoStreamer): its base stays, its routed experts are sent per
+// head (restream): its base stays, its routed experts are paged per
 // token, while what a token reads of them costs less than what is left of
 // budget, the head's read at home (placeHead). It reports the block, or false
 // where none is left to stream or the device takes it neither way.
@@ -1449,17 +1436,6 @@ func (s *Instance) streamForHead(budget *uint64) (int, bool) {
 	}
 	*budget -= s.m.ExpertReadBytes(li)
 	return li, true
-}
-
-// streamBelow streams the highest resident mixture block on the card below
-// block li, for li's room (offerRange). It reports the block, or false where
-// none is left or the device takes it neither way.
-func (s *Instance) streamBelow(li int) (int, bool) {
-	lj := s.residentMixtureBelow(li)
-	if lj < 0 || !s.streamResident(lj) {
-		return 0, false
-	}
-	return lj, true
 }
 
 // residentMixtureBelow is the highest block under hi on the card resident
@@ -1478,10 +1454,10 @@ func (s *Instance) residentMixtureBelow(hi int) int {
 	return -1
 }
 
-// streamResident offers resident block li again streamed (nn.AutoStreamer):
-// its base stays on the card, its routed experts are sent per token. With no
-// history yet to carry: a block given back mid-sequence takes its history
-// home first. It reports false, the block resident again, where the device
+// streamResident offers resident block li again with its experts paged
+// (restream): its base stays on the card, its routed experts are paged per
+// token. With no history yet to carry: a block given back mid-sequence takes
+// its history home first. It reports false, the block resident again, where the device
 // takes it neither way.
 func (s *Instance) streamResident(li int) bool {
 	if s.pos > 0 {
@@ -1532,25 +1508,62 @@ func (s *Instance) holdsOnDev(o *Session, li int) bool {
 }
 
 // restream is streamResident with any history the block holds already
-// carried.
+// carried: the block offered again with its experts paged
+// (nn.LayerPlan.PageExperts), or resident again where the device takes it
+// neither way.
 func (s *Instance) restream(li int) bool {
-	// Asked of the shared tier, the block offered through this instance's view,
-	// as placement does (offerRange).
-	as, ok := s.ldCand.(nn.AutoStreamer)
-	if !ok {
+	if !s.pageable(li) {
 		return false
 	}
-	c := s.c
-	total, bank := s.m.BlockBytes(li)
 	s.releaseForm(li)
 	s.unmarkOnDev(li)
-	if as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) && s.offerAgain(li) {
-		s.autoStreamed++
-		s.markStreamed(li, true)
+	s.markStreamed(li, true)
+	if s.offerAgain(li) {
 		return true
 	}
 	s.unstream(li)
 	return false
+}
+
+// pageable says block li may have its experts paged by use rate: a mixture
+// with a routed bank and more experts than a token selects, on a device
+// that pages them (nn.PagePlanner), where neither the caller nor a placement
+// names where its experts run and the caller did not hold mixtures whole
+// (WithExpertPages).
+func (s *Instance) pageable(li int) bool {
+	if _, ok := s.ldCand.(nn.PagePlanner); !ok || s.opt.noExpertPages || s.opt.experts != "" {
+		return false
+	}
+	c := s.c
+	if !c.MoEAt(li) || c.NExpertUsed < 1 || c.NExpert <= c.NExpertUsed {
+		return false
+	}
+	if pl, named := s.placeOf(li); named && (pl.Experts != "" || onCPU(pl.On)) {
+		return false
+	}
+	_, bank := s.m.BlockBytes(li)
+	return bank > 0
+}
+
+// pagesExpertsAt is what block li's offer says of its experts
+// (nn.LayerPlan.PageExperts): paged where the caller or the block's
+// placement sends them to the card, or where the instance's page placement
+// paged them.
+func (s *Instance) pagesExpertsAt(li int) bool {
+	if !s.c.MoEAt(li) {
+		return false
+	}
+	where := s.opt.experts
+	if pl, named := s.placeOf(li); named && pl.Experts != "" {
+		where = pl.Experts
+	}
+	switch {
+	case where == "card":
+		return true
+	case where != "":
+		return false
+	}
+	return s.streamedAt(li)
 }
 
 // streamByRate places the range's pages by use rate. Where the devices
@@ -1563,8 +1576,7 @@ func (s *Instance) restream(li int) bool {
 // devices or where experts run keeps its own; a block another instance
 // already holds is where it is.
 func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
-	as, ok := s.ldCand.(nn.AutoStreamer)
-	if !ok || s.opt.place != nil || s.opt.experts != "" || s.pos > 0 {
+	if s.opt.place != nil || s.opt.experts != "" || s.opt.noExpertPages || s.pos > 0 {
 		return
 	}
 	bh, _ := s.ldCand.(nn.BlockHolder)
@@ -1582,37 +1594,32 @@ func (s *Instance) streamByRate(pp nn.PagePlanner, lo, hi int) {
 	if experts == 0 || pp.PlanPages(blocks) {
 		return
 	}
-	c := s.c
 	for li := lo; li < hi; li++ {
-		if held(li) || !c.MoEAt(li) {
-			continue
-		}
-		total, bank := s.m.BlockBytes(li)
-		if bank > 0 && as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) {
-			s.autoStreamed++
-			s.byRate = true
+		if !held(li) && s.pageable(li) {
 			s.markStreamed(li, true)
 		}
 	}
 }
 
-// rateFirst is streamByRate where the room was misjudged: once a block of
-// the range streams, the devices did not hold every block whole, so every
-// mixture block still resident whole streams too, the highest first, and a
-// block left off them is offered again in the room that made.
+// rateFirst is streamByRate where the room was misjudged: a mixture block
+// refused whole is offered again with its experts paged, and once a block
+// of the range pages its experts the devices did not hold every block
+// whole, so every mixture block still resident whole pages its experts
+// too, the highest first, and a block left off them is offered again in
+// the room that made. Under a placement that names devices only the refused
+// ones are offered again.
 func (s *Instance) rateFirst(hi int) {
-	if s.opt.place != nil || s.opt.experts != "" || s.pos > 0 {
+	if s.opt.experts != "" || s.pos > 0 {
 		return
 	}
-	streams, off := false, false
+	s.offerPaged(hi, false)
+	streams := false
 	for li := s.lo; li < hi; li++ {
 		streams = streams || s.devAt(li) && s.streamedAt(li)
-		off = off || !s.devAt(li)
 	}
-	if !streams {
+	if !streams || s.opt.place != nil {
 		return
 	}
-	s.byRate = true
 	moved := false
 	for {
 		lj := s.residentMixtureBelow(hi)
@@ -1621,8 +1628,35 @@ func (s *Instance) rateFirst(hi int) {
 		}
 		moved = true
 	}
-	if moved && off {
+	if moved {
+		s.offerPaged(hi, true)
+	}
+}
+
+// offerPaged offers the range's blocks left off the devices again, a
+// mixture's with its experts paged (pageable): where one was refused whole,
+// or where again says the room changed. A mixture placed neither way loses
+// the mark.
+func (s *Instance) offerPaged(hi int, again bool) {
+	var marked []int
+	off := false
+	for li := s.lo; li < hi; li++ {
+		if s.devAt(li) {
+			continue
+		}
+		off = true
+		if s.pageable(li) && !s.streamedAt(li) {
+			marked = append(marked, li)
+			s.markStreamed(li, true)
+		}
+	}
+	if off && (again || len(marked) > 0) {
 		s.offerRange(s.lo, hi)
+	}
+	for _, li := range marked {
+		if !s.devAt(li) {
+			s.markStreamed(li, false)
+		}
 	}
 }
 
@@ -1632,7 +1666,6 @@ func (s *Instance) residentAgain(streamed []int) {
 	for _, li := range slices.Backward(streamed) {
 		s.releaseForm(li)
 		s.unmarkOnDev(li)
-		s.autoStreamed--
 		s.unstream(li)
 	}
 }
@@ -1650,9 +1683,6 @@ func (s *Instance) releaseForm(li int) {
 
 // unstream takes block li's stream mark off and offers it resident.
 func (s *Instance) unstream(li int) {
-	if ep, ok := s.ldCand.(nn.ExpertPlacer); ok {
-		ep.PlaceExperts(li, "")
-	}
 	s.markStreamed(li, false)
 	s.offerAgain(li)
 }
@@ -1942,9 +1972,6 @@ func (s *Instance) offerRange(lo, hi int) {
 	// A group the device took part of (a decline mid-group) comes home whole.
 	defer s.fixKVGroups()
 	c := s.c
-	// Streaming the blocks below a block that fits neither way was tried and
-	// did not make its room: the next block finds no more (streamBelow).
-	belowFailed := false
 	for li := lo; li < hi; li++ {
 		// A block already on a device keeps its place: offering it again
 		// would read its page for nothing and prepare it a second time.
@@ -1988,26 +2015,24 @@ func (s *Instance) offerRange(lo, hi int) {
 			s.releasePlacedPage(ld, li)
 			continue
 		}
-		if ep, ok := ld.(nn.ExpertPlacer); ok && c.MoEAt(li) && where != "" {
-			ep.PlaceExperts(li, where)
-		}
 		// The same for a size no device can hold: a mixture block with its
 		// bank can be bigger than a card, and reading it to learn that cost
-		// minutes a block on a model that size.
+		// minutes a block on a model that size. Its pages are its base and
+		// its experts': one whose whole is above every budget pages its
+		// experts where its base fits (pages by use rate). A placement that
+		// keeps the block home is honoured above, and the caller can hold
+		// mixtures whole (WithExpertPages).
 		if d, ok := ld.(nn.SizeDecliner); ok && !(named && place.Stream) {
 			total, bank := s.m.BlockBytes(li)
+			paged := s.pagesExpertsAt(li)
+			if paged {
+				total -= bank
+			}
 			if why := d.DeclineSize(li, total, bank); why != "" {
-				// A mixture block too big for any card resident is streamed
-				// there instead when the device offers it: the base on the
-				// card, the routed experts sent per token. A placement that
-				// keeps the block home is honoured above, and the device can
-				// be told not to (gpu.Config.NoAutoStream).
-				as, ok := ld.(nn.AutoStreamer)
-				if !ok || bank == 0 || !as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) {
+				if paged || !s.pageable(li) || d.DeclineSize(li, total-bank, bank) != "" {
 					s.noteDecline(why)
 					continue
 				}
-				s.autoStreamed++
 				s.markStreamed(li, true)
 			}
 		}
@@ -2065,55 +2090,6 @@ func (s *Instance) offerRange(lo, hi int) {
 			s.placeErr = err
 			return
 		}
-		// A mixture block refused for room on every card goes on streamed,
-		// its base on a card and its experts off it, rather than to the CPU:
-		// gpt-oss-20b on a 4 GB card held 2 of 24 blocks resident and decoded
-		// at 4.84 tok/s, and with all 24 streamed and their experts on the
-		// host at 9.56 (placement.md 16c-3). The stream trial measures it
-		// against the host like any auto-streamed placement.
-		if !took && c.MoEAt(li) && !(named && onCPU(place.On)) {
-			if as, ok := ld.(nn.AutoStreamer); ok {
-				total, bank := s.m.BlockBytes(li)
-				if bank > 0 && as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) {
-					if took, err = s.prepOffered(adm, li, &plan, &w); err != nil {
-						s.placeErr = err
-						return
-					}
-					// Streamed alone it can still miss: the first streamed block
-					// pays the streamed banks' shared one by itself. The resident
-					// mixture blocks below it stream, the highest first, until it
-					// fits, rather than the block going to the CPU where every
-					// block streamed fits: synth-ernie45moe 32 KB past what all
-					// its blocks streamed take held 3 of its 4 blocks
-					// (TestAMixtureBlockStreamsTheBlocksBelowIt).
-					var below []int
-					for !took && !belowFailed && s.placing && !named {
-						lj, ok := s.streamBelow(li)
-						if !ok {
-							break
-						}
-						below = append(below, lj)
-						if took, err = s.prepOffered(adm, li, &plan, &w); err != nil {
-							s.placeErr = err
-							return
-						}
-					}
-					if !took && len(below) > 0 {
-						belowFailed = true
-						s.residentAgain(below)
-					}
-					if took {
-						s.autoStreamed++
-						s.markStreamed(li, true)
-					} else if ep, ok := ld.(nn.ExpertPlacer); ok && !(named && place.Experts != "") && s.opt.experts == "" {
-						// It cannot stream either (a float bank with no host
-						// side, Gemma 4's dense MLP): the mark goes, or the block
-						// could never come back resident once there is room.
-						ep.PlaceExperts(li, "")
-					}
-				}
-			}
-		}
 		if !took {
 			// Refused after seeing the weights. The device's own reason when it
 			// gives one -- a kernel gap reported as the budget sends a caller
@@ -2132,45 +2108,6 @@ func (s *Instance) offerRange(lo, hi int) {
 		}
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
-	}
-	s.fundCaches(lo, hi)
-}
-
-// fundCaches streams the highest resident mixture block below the streamed
-// ones, one at a time, while two or more streamed blocks are left on the
-// device's shared bank -- which every streamed block overwrites, so they
-// keep nothing of a selection from one token to the next -- and the device
-// lacks the room to give each a cache of its own (nn.CacheFunder): the
-// blocks streamed give their banks' room to those caches once placement
-// ends (gpu sizeAutoCaches). A block streamed sends its misses each token
-// and each block cached stops sending its hits; on Qwen3-30B-A3B a
-// twelve-sheet cache held 46% of a selection, so one block's misses buy
-// two blocks' hits back.
-func (s *Instance) fundCaches(lo, hi int) {
-	cf, ok := s.ldCand.(nn.CacheFunder)
-	if !ok || !s.placing || s.pos > 0 {
-		return
-	}
-	for range hi - lo {
-		if u, short := cf.CacheShort(); u < 2 || short == 0 {
-			return
-		}
-		low := -1
-		for li := lo; li < hi; li++ {
-			if s.devAt(li) && s.streamedAt(li) {
-				low = li
-				break
-			}
-		}
-		if low < 0 {
-			return
-		}
-		lj := s.residentMixtureBelow(low)
-		// The head is placed after the caches are sized and buys its room by
-		// streaming a resident block (streamForHead): the last is left for it.
-		if lj < 0 || s.head == nil && s.opt.headPlace && s.residentMixtureBelow(lj) < 0 || !s.streamResident(lj) {
-			return
-		}
 	}
 }
 
@@ -2330,6 +2267,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// scalar.
 	plan.HeadDim, plan.NKVHead, plan.NRot = c.HeadDimAt(li), c.NKVHeadAt(li), c.NRotAt(li)
 	plan.NHead = c.NHeadAt(li)
+	plan.PageExperts = s.pagesExpertsAt(li)
 	// The block as ops, from the container: what a device serving it whole
 	// forms (front.go), nil where the front end states none. Its history's
 	// type is the pool's (Spec's KVRow, KVBlock and KVBF16), not the graph's.

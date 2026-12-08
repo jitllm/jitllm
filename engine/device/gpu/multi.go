@@ -219,25 +219,30 @@ func (g *GPU) Reserve(maxRows, maxK int) bool {
 // be asked for it first.
 //
 // It guesses, and a wrong guess costs host memory rather than correctness: the
-// pack is filed under the device that will upload it, so if the cursor moves on
-// before PrepLayer arrives the block is packed again. DropStage frees the loser.
+// pack is filed under the device that will upload it, so if that device
+// declines when PrepLayer arrives the block is packed again. DropStage frees
+// the loser.
 func (g *GPU) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
-	if g.foreign(p.Model) {
+	if g.foreign(p.Model) || len(g.devs) == 0 {
 		return false
 	}
-	d := g.next()
-	return d != nil && d.PrewarmLayer(li, p, w)
+	g.mu.Lock()
+	d := g.devs[g.from(0, li)]
+	g.mu.Unlock()
+	return d.PrewarmLayer(li, p, w)
 }
 
-// next is the device that will be offered the next block, or nil when every
-// device has already declined one.
-func (g *GPU) next() *devTier {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.cur >= len(g.devs) {
-		return nil
+// from is the first device block li is offered to for session sid: the one
+// holding the highest block below li, where the run of blocks it ends was
+// placed, so a device's blocks stay one contiguous run; the first device
+// where none is placed. Callers hold g.mu.
+func (g *GPU) from(sid uint64, li int) int {
+	for j := li - 1; j >= 0; j-- {
+		if d := g.at(sid, j); d != nil {
+			return max(slices.Index(g.devs, d), 0)
+		}
 	}
-	return g.devs[g.cur]
+	return 0
 }
 
 // PrepLayer is prepLayer for the zero session: a caller that never attached.
@@ -254,9 +259,9 @@ func (g *GPU) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 // runs cost at most (devices - 1) crossings for the whole model; scattering
 // blocks would cost more than a second card gives back.
 //
-// The cursor enforces it: it only moves forward while a placement grows, so a
-// device that declined is not asked again (ReleaseLayers moves it back), and it
-// moves only on success, so a block no device takes leaves it where it was.
+// The offer starts at the device holding the block below (from): a device
+// that declined is past the run and not asked again, and a release that
+// frees a device's blocks starts the next offer there again.
 //
 // Two passes: the first asks every device whether the block fits, the second,
 // only when none has room, lets one of them page. The other order would have
@@ -271,10 +276,10 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	defer done()
 	// A block already on a device is offered there first. The weights are the
 	// tier's, not the instance's, so a second instance re-offers blocks the first
-	// placed; starting from the cursor (left on the last device) would upload
-	// duplicates onto the tail card until it filled.
+	// placed; starting past them would upload duplicates onto the tail card
+	// until it filled.
 	g.mu.Lock()
-	start, end := g.cur, len(g.devs)
+	start, end := g.from(sid, li), len(g.devs)
 	o := g.at(sid, li)
 	if o != nil {
 		// Only there: the session's history for this block goes where its
@@ -325,13 +330,11 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	// A streamed plan is priced on the first streamed block after the one it
 	// measures from, not on a dense lead resident whole: Kimi-K3's block 0
 	// priced every base at its own size and the plan fell back to fill-first.
+	paged := g.pagesExperts(p)
+	g.spreadAll = g.spreadAll || paged && p.PageExperts && g.SpacePages == 0
 	if g.spreadAll && g.planN > 1 && !g.streamPlanned {
-		d0 := g.devs[0]
-		d0.mu.Lock()
-		_, auto := d0.autoStream[li]
-		d0.mu.Unlock()
-		first = (auto || g.StreamExperts) && g.streamSeen > 0
-		if auto || g.StreamExperts {
+		first = paged && g.streamSeen > 0
+		if paged {
 			g.streamSeen++
 		}
 		if first {
@@ -340,11 +343,11 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	}
 	g.mu.Unlock()
 	for _, mayPage := range [2]bool{false, true} {
-		// A mixture block no card holds resident is paged an expert at a time
-		// (AutoStream), not whole: a whole page reads every expert again, a
-		// stream only the selected ones. The model offers it again streamed
-		// when this refuses it.
-		if mayPage && g.streamsInstead(li, p) {
+		// A mixture block's pages are its base and its experts': no card
+		// pages it whole, which reads every expert again where its pages
+		// read only the selected ones. Its placement pages its experts
+		// (LayerPlan.PageExperts) or marks it streamed whole (Stream).
+		if mayPage && !paged && g.mixturePages(li, p) {
 			return false
 		}
 		for i := start; i < end; i++ {
@@ -365,7 +368,6 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 			}
 			g.mu.Lock()
 			g.routeTo(sid, li, o, d, old != nil && !shared)
-			g.cur = i
 			g.geo[li] = geoOf(p)
 			g.split = g.split || p.MixedGeom
 			if old != nil {
@@ -668,7 +670,7 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.planN, g.share, g.planHist, g.planHead = n, nil, history, head
-	g.spreadAll = g.StreamExperts && g.StreamCacheSlots == 0
+	g.spreadAll = g.StreamExperts && g.SpacePages == 0
 	g.streamPlanned, g.streamSeen = false, 0
 	if g.Config.FillFirst {
 		g.planN = 0
@@ -686,15 +688,18 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 
 // PlanPages is nn.PagePlanner: whether the devices hold every block of
 // blocks whole, each with its share of the plan's history, the blocks in
-// one contiguous run per device as the cursor places them, and the head on
+// one contiguous run per device as the offers place them, and the head on
 // any device with room after them. Nothing is reserved: a placement it
-// passes that a device then refuses takes the refusal's path.
-func (g *GPU) PlanPages(blocks []uint64) bool {
+// passes that a device then refuses is placed by rate after its offers.
+// Where they do not, the plan spreads the blocks over every device, whose
+// spaces take what the bases leave.
+func (g *GPU) PlanPages(blocks []uint64) (fits bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if len(blocks) == 0 || len(g.devs) == 0 {
 		return true
 	}
+	defer func() { g.spreadAll = g.spreadAll || !fits && g.SpacePages == 0 }()
 	hist := g.planHist / uint64(len(blocks))
 	free := make([]uint64, len(g.devs))
 	for i, d := range g.devs {
@@ -754,8 +759,8 @@ func (g *GPU) planShares(per, fixed uint64) {
 		sum += avail(k)
 		k++
 		// Streamed blocks spread over every device: what the bases leave is
-		// their expert caches (sizeAutoCaches), and a card left empty is
-		// cache nobody uses -- fill-first packed Kimi-K3's 93 bases onto six
+		// their expert page space (makeSpace), and a card left empty is
+		// space nobody uses -- fill-first packed Kimi-K3's 93 bases onto six
 		// of eight V100s, and only the seven blocks on the sixth got a cache.
 		if fits(sum, k) && !g.spreadAll {
 			break
@@ -874,13 +879,13 @@ func (g *devTier) markStream(li int, on bool) {
 // whole budget, so placement does not read gigabytes to be told so by
 // PrepLayer. A device that streams the block (Config.StreamExperts, or the
 // block marked by Stream) keeps neither the bank resident nor necessarily the
-// block, so it never refuses here; PrepLayer stays the real decision.
+// block, so it never refuses here; PrepLayer stays the real decision. A
+// caller paging the block's experts names its base as total.
 func (g *GPU) DeclineSize(li int, total, bank uint64) string {
 	var widest uint64
 	for _, d := range g.devs {
 		d.mu.Lock()
-		_, auto := d.autoStream[li]
-		streams := d.StreamExperts || d.stream[li] || auto
+		streams := d.StreamExperts || d.stream[li]
 		lim := d.limit
 		d.mu.Unlock()
 		if streams || total <= lim {
@@ -905,161 +910,44 @@ func (g *GPU) DeclineSize(li int, total, bank uint64) string {
 		float64(widest)/(1<<30))
 }
 
-// AutoStream marks block li streamed on every device when its base -- the
-// block without its routed bank -- fits one of them. It is the default for a
-// mixture no card can hold: on Kimi-K3 over eight V100s the streamed blocks,
-// cached, prefilled 1.5x faster than the host and decoded at its rate
-// (placement.md 16c). Config.NoAutoStream turns it off and leaves such blocks
-// on the host.
-//
-// The blocks are placed with the plain bank, so every one fits before any
-// cache takes room; sizeAutoCaches gives them their caches from what each card
-// really has left once placement ends. blocks and meanBase are kept for the
-// report.
-func (g *GPU) AutoStream(li int, total, bank uint64, nExpert, nUsed, blocks int, meanBase uint64) bool {
-	if !g.autoStreams(nExpert, nUsed) || bank >= total {
-		return false
-	}
-	base := total - bank
-	var widest uint64
-	for _, d := range g.devs {
-		d.mu.Lock()
-		widest = max(widest, d.limit)
-		d.mu.Unlock()
-	}
-	if base > widest {
-		return false
-	}
-	g.mu.Lock()
-	g.spreadAll = g.spreadAll || g.StreamCacheSlots == 0
-	g.mu.Unlock()
-	for _, d := range g.devs {
-		d.mu.Lock()
-		if d.autoStream == nil {
-			d.autoStream = map[int]expertMode{}
-		}
-		if _, set := d.autoStream[li]; !set {
-			d.autoStream[li] = expAuto
-		}
-		d.AutoMeanBase = meanBase
-		d.mu.Unlock()
-	}
-	return true
+// pagesExperts says block li is placed with its experts' pages apart from
+// its base: its placement says so, or the tier pages every mixture's
+// (Config.StreamExperts).
+func (g *GPU) pagesExperts(p *nn.LayerPlan) bool {
+	return (p.PageExperts || g.StreamExperts) && p.NExpert > p.NExpertUsed && p.NExpertUsed >= 1
 }
 
-// autoStreams says a mixture of nExpert experts, nUsed a token, is one
-// AutoStream streams.
-func (g *GPU) autoStreams(nExpert, nUsed int) bool {
-	return !g.NoAutoStream && len(g.devs) > 0 && nExpert > nUsed && nUsed >= 1
-}
-
-// streamsInstead says block li, refused resident on every card, is a mixture
-// the model streams rather than one a card pages whole: neither streamed by
-// the tier's configuration nor marked by AutoStream or a placement yet.
-func (g *GPU) streamsInstead(li int, p *nn.LayerPlan) bool {
-	if g.StreamExperts || !g.autoStreams(p.NExpert, p.NExpertUsed) {
+// mixturePages says block li is a mixture whose experts are pages of their
+// own, which no card pages whole: not marked streamed whole by a placement
+// (Stream).
+func (g *GPU) mixturePages(li int, p *nn.LayerPlan) bool {
+	if len(g.devs) == 0 || p.NExpert <= p.NExpertUsed || p.NExpertUsed < 1 {
 		return false
 	}
 	d := g.devs[0]
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, auto := d.autoStream[li]
-	return !auto && !d.stream[li]
+	return !d.stream[li]
 }
 
-// expertMode is where a streamed block's routed experts run.
-type expertMode int
-
-const (
-	// expAuto is GPU.AutoStream's mark: the block's experts stream to the
-	// card where it cannot hold their bank.
-	expAuto expertMode = iota
-	// expCard sends their sheets to the card each token.
-	expCard
-)
-
-// PlaceExperts is nn.ExpertPlacer: "card" streams block li's routed experts'
-// sheets to the card, on every device, so the block keeps the choice
-// wherever it moves; "" clears the choice. It reports false for a word it
-// does not know. Experts on the CPU device are the instance's placement: the
-// card then holds the block's first half (nn.LayerPlan.Cut).
-func (g *GPU) PlaceExperts(li int, where string) bool {
-	var m expertMode
-	switch where {
-	case "card":
-		m = expCard
-	case "":
-	default:
-		return false
-	}
-	// A block placed with its experts off the card spreads like an
-	// auto-streamed one: packed onto the first cards, it left them no room for
-	// a prompt's batched scratch, and Kimi-K3's first chunk failed there.
-	if where != "" {
-		g.mu.Lock()
-		g.spreadAll = true
-		g.mu.Unlock()
-	}
-	for _, d := range g.devs {
-		d.mu.Lock()
-		if d.autoStream == nil {
-			d.autoStream = map[int]expertMode{}
-		}
-		if where == "" {
-			delete(d.autoStream, li)
-		} else {
-			d.autoStream[li] = m
-		}
-		d.mu.Unlock()
-	}
-	return len(g.devs) > 0
-}
-
-// SetExpertMode re-decides where every marked block's experts run, for the
-// trial: "cpu", "card", or "" for the defaults. A block takes it the next
-// time it is placed. It reports how many blocks it touched.
-func (g *GPU) SetExpertMode(where string) int {
-	m := expAuto
-	switch where {
-	case nn.CPU:
-		// A block whose experts run on the CPU device is the instance's to
-		// cut (nn.LayerPlan.Cut): the card holds no bank of it to mark.
-		return 0
-	case "card":
-		m = expCard
-	}
-	n := 0
-	for i, d := range g.devs {
-		d.mu.Lock()
-		for li := range d.autoStream {
-			d.autoStream[li] = m
-			if i == 0 {
-				n++
-			}
-		}
-		d.mu.Unlock()
-	}
-	return n
-}
-
-// sizeAutoCaches puts every streamed block on its plain bank in a page space
-// once placement has ended: on each card, the budget less what the card holds
-// now is one space of expert pages the blocks of a sheet shape share, a block
-// short of a slot evicting whichever block's page the order gives up first
-// (expSpace). Config.StreamCacheSlots states the sheets instead (negative: no
-// cache). Measured rather than estimated -- the scratch,
-// the head and the shared bank are whatever they came to -- and sized per
-// card, so a card that took the head gives smaller caches than one that did
-// not. The composed form needs nothing new: it reads each expert's sheet
-// through the page table whatever the bank's size (servedPart.cutRun), and
-// every per-expert vector by the selection the card routed. A cache the card
-// cannot allocate leaves the block on its plain bank.
+// makeSpace makes each card's one page space once placement has ended: the
+// budget less what the card holds now is one space of expert pages every
+// block paging its experts shares, a block short of a slot evicting
+// whichever block's page the order gives up first (expSpace).
+// Config.SpacePages states its pages instead (negative: none). Measured
+// rather than estimated -- the scratch, the head and the shared bank are
+// whatever they came to -- and per card, so a card that took the head
+// makes a smaller space than one that did not. The composed form needs
+// nothing new: it reads each expert's sheet through the page table
+// whatever the bank's size (servedPart.cutRun), and every per-expert vector
+// by the selection the card routed. A space the card cannot allocate leaves
+// the blocks on their plain bank.
 //
 // The pages every token reads come first: each card leaves room for its
 // blocks' share of the plan's history, which cannot be re-read, and a head
 // that does not fit beside the space takes its room from it (prepHead).
-func (g *GPU) sizeAutoCaches() {
-	if g.StreamCacheSlots < 0 {
+func (g *GPU) makeSpace() {
+	if g.SpacePages < 0 {
 		return
 	}
 	held := make([]int, len(g.devs))
@@ -1084,7 +972,7 @@ func (g *GPU) sizeAutoCaches() {
 		}
 		d.mu.Lock()
 		d.spaceOwe = owe
-		d.sizeAutoCaches(owe)
+		d.makeSpace(owe)
 		d.mu.Unlock()
 	}
 }
@@ -1098,31 +986,6 @@ func (g *GPU) warmStreams() {
 	for _, d := range g.devs {
 		d.warmStreams()
 	}
-}
-
-// CacheShort is nn.CacheFunder: the streamed blocks on the shared bank on
-// every device, and the bytes each device lacks to give every one of them a
-// cache of fundSheets. Nothing with a stated cache size: that size is the
-// caller's.
-func (g *GPU) CacheShort() (uncached int, short uint64) {
-	if g.StreamCacheSlots != 0 || g.StreamCacheFund < 0 {
-		return 0, 0
-	}
-	for _, d := range g.devs {
-		d.mu.Lock()
-		u, s := d.cacheShort()
-		banks, bank := d.streamedBanks()
-		d.mu.Unlock()
-		// A block streamed for a cache moves its bank into the frames: where
-		// they could no longer hold every streamed bank, a token reads the
-		// banks from the disk again.
-		if s > 0 && !d.framesHold(banks+bank) {
-			s = 0
-		}
-		uncached += u
-		short += s
-	}
-	return uncached, short
 }
 
 // streamedBanks is the bytes the frames hold for every bank this card
@@ -1148,49 +1011,6 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 		largest = max(largest, b)
 	}
 	return all, largest
-}
-
-// framesHold reports whether the card's frames may hold n bytes of banks
-// over every file they read (sizeFrames' cap).
-func (g *devTier) framesHold(n uint64) bool {
-	g.framesMu.Lock()
-	defer g.framesMu.Unlock()
-	for f := range g.frames.by {
-		if c := g.frames.capped[f]; c > 0 && n > c {
-			return false
-		}
-	}
-	return true
-}
-
-// cacheShort is CacheShort on one device. Callers hold g.mu.
-func (g *devTier) cacheShort() (int, uint64) {
-	ls := g.uncachedStreams()
-	k, page := 0, 0
-	for _, l := range ls {
-		_, size := spaceLayout(l.stream.sh)
-		k, page = max(k, len(l.stream.sel)), max(page, size)
-	}
-	if len(ls) == 0 || page == 0 {
-		return 0, 0
-	}
-	need := uint64(len(ls)) * uint64(g.fundSheets(k)) * uint64(page)
-	if room := g.limit - min(g.used, g.limit); room < need {
-		return len(ls), need - room
-	}
-	return len(ls), 0
-}
-
-// fundSheets is the cache a streamed block is funded for: Config.StreamCacheFund
-// where it is stated, six selections otherwise: past six, the blocks streamed
-// to fund the caches cost more than the hits gain. The factor was fitted on a
-// 16 GB card with three mixtures of four to ten selections; a card of another
-// size has not been measured, and StreamCacheFund overrides it.
-func (g *devTier) fundSheets(k int) int {
-	if g.StreamCacheFund > 0 {
-		return g.StreamCacheFund
-	}
-	return 6 * k
 }
 
 // uncachedStreams is the streamed blocks on their plain bank. Callers hold
@@ -1346,14 +1166,14 @@ func (g *devTier) dropCaches(n uint64) bool {
 	return g.room(n)
 }
 
-// sizeAutoCaches is GPU.sizeAutoCaches on one device: the room left is the
+// makeSpace is GPU.makeSpace on one device: the room left is the
 // model's one page space on the card, every streamed block joining it, its
 // slots as wide as the widest block's page (spaceLayout) so blocks of any
 // formats share them. A block placed after the space was made joins it
 // where its page fits a slot; where it does not, the space is made again,
 // wider, for every block. owe is room the card keeps out of the space for
 // what outranks it. Callers hold g.mu.
-func (g *devTier) sizeAutoCaches(owe uint64) {
+func (g *devTier) makeSpace(owe uint64) {
 	ls := g.uncachedStreams()
 	if len(ls) == 0 {
 		return
@@ -1389,11 +1209,11 @@ func (g *devTier) sizeAutoCaches(owe uint64) {
 	}
 	// A space past every expert of its blocks holds nothing more.
 	n := min(int((g.limit-held)/uint64(stride)), experts)
-	if g.StreamCacheSlots > 0 {
-		if n < g.StreamCacheSlots {
+	if g.SpacePages > 0 {
+		if n < g.SpacePages {
 			g.StreamCacheShort++
 		}
-		n = min(n, g.StreamCacheSlots)
+		n = min(n, g.SpacePages)
 	}
 	// On a card that streams blocks the space is held for good: it leaves
 	// the slot the streamed blocks swap through (keepsSlot).
@@ -2603,11 +2423,11 @@ func (d *devTier) respace() {
 	var keep uint64
 	for range 4 {
 		ls := d.uncachedStreams()
-		if d.space != nil || d.StreamCacheSlots < 0 || len(ls) == 0 {
+		if d.space != nil || d.SpacePages < 0 || len(ls) == 0 {
 			break
 		}
 		d.dropNeed = 0
-		d.sizeAutoCaches(d.spaceOwe + keep)
+		d.makeSpace(d.spaceOwe + keep)
 		d.prewarmPromptWidths()
 		if d.space != nil || d.dropNeed == 0 {
 			break
@@ -3126,8 +2946,8 @@ func (g *GPU) ReleaseForms(lo, hi int) {
 //
 // Only the devices that owned something in the range are told, because a
 // release drops the captured recording and an untouched device would pay a
-// re-capture for nothing. The cursor goes back to the device holding the
-// highest remaining block (or the fastest), since the release freed room.
+// re-capture for nothing. The next offer starts at the device holding the
+// block below it (from), so the room the release freed is offered first.
 // keep leaves a released block's code on its device (devTier.releaseBlock).
 func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool) {
 	g.settle()
@@ -3173,10 +2993,6 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool) {
 		for _, li := range lis {
 			g.dropCopy(li, d)
 		}
-	}
-	g.cur = 0
-	if d := g.tail(); d != nil {
-		g.cur = d.ord
 	}
 	if g.head != nil && touched[g.head] && !g.head.HeadResident() {
 		g.head = nil

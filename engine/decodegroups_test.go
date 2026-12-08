@@ -42,8 +42,7 @@ func groupedStepAllocs(t *testing.T, path string, io ...Option) {
 	for li := range nb / 2 {
 		first[li] = Place{On: d[0]}
 	}
-	instOpts2 := append([]Option{WithStreamTrial(false),
-		WithPlacement(Placement{Blocks: first, Rest: &Place{On: d[1]}, Strict: true})}, io...)
+	instOpts2 := append([]Option{WithPlacement(Placement{Blocks: first, Rest: &Place{On: d[1]}, Strict: true})}, io...)
 	m, err := model.Open(jlmOf(t, path))
 	if err != nil {
 		t.Fatal(err)

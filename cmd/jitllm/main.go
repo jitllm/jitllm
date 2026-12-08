@@ -1054,9 +1054,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 					ds.StreamTuneFills, ds.StreamTuneChal, ds.StreamTuneBelow, ds.StreamTuneDescents)
 			}
 			if ds.StreamCacheHits+ds.StreamCacheMisses > 0 || ds.StreamCacheShort > 0 {
-				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one (mean base %d B)\n",
+				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
-					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort, ds.AutoMeanBase)
+					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
 			}
 			if at, tw := g.CacheCoverage(); len(at) > 0 {
 				q := func(v []float64) string {
@@ -1670,12 +1670,10 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if e := os.Getenv("JITLLM_EXPERTS"); e != "" {
 		o = append(o, engine.WithExperts(e))
 	}
-	// JITLLM_STREAM_TRIAL=0 keeps an auto-streamed placement unmeasured.
-	if os.Getenv("JITLLM_STREAM_TRIAL") == "aa" {
-		o = append(o, engine.WithStreamTrialAA(true))
-	}
-	if os.Getenv("JITLLM_STREAM_TRIAL") == "0" {
-		o = append(o, engine.WithStreamTrial(false))
+	// JITLLM_NO_EXPERT_PAGES=1 holds every mixture block whole: one no card
+	// holds whole runs on the CPU (engine.WithExpertPages).
+	if os.Getenv("JITLLM_NO_EXPERT_PAGES") == "1" {
+		o = append(o, engine.WithExpertPages(false))
 	}
 	// JITLLM_FUSE=0 runs decode one pool region per op (engine.WithBlockFusion).
 	if os.Getenv("JITLLM_FUSE") == "0" {

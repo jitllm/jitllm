@@ -99,9 +99,10 @@ func sameInts(a, b []int) bool {
 }
 
 // TestTheSeamMovesAcrossTwoDevices shrinks and regrows a placement that spans
-// TWO accelerators, mid-sequence, with live history behind it. ReleaseLayers
-// recomputes g.cur from the tail, so a partial release on a two-device
-// placement leaves cur on the second device, a path one device cannot reach.
+// TWO accelerators, mid-sequence, with live history behind it. A block is
+// offered first to the device holding the block below it, so a partial
+// release on a two-device placement regrows from the second device, a path
+// one device cannot reach.
 // Each moved block's KV cache must follow it home and back out.
 //
 // The reference is the same run with the seam held still, so the move is the

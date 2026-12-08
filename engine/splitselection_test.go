@@ -54,7 +54,7 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 		t.Fatalf("the fixture routes %d of %d experts over %d mixture blocks; the gate needs a selection of two or more, fewer than the experts, over two blocks", k, e, mix)
 	}
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45, 49, 53, 57, 61}
-	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	io := []Option{WithKVF16(false)}
 	if os.Getenv("JITLLM_SPLIT_VIOLATION") == "1" {
 		io = append(io, WithSplitSelection(false))
 	}

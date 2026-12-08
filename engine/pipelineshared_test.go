@@ -63,7 +63,7 @@ func TestACardOfTwoRunsTakesItsPiecesInTurn(t *testing.T) {
 		}
 		blocks[li] = Place{On: on}
 	}
-	st := testInstance(t, m, len(ids)+8, append(instOpts, WithStreamTrial(false),
+	st := testInstance(t, m, len(ids)+8, append(instOpts,
 		WithPlacement(Placement{Blocks: blocks, Head: &Place{On: d[0]}, Strict: true}))...)
 	defer st.Close()
 	if err := st.SetDevice(g); err != nil {

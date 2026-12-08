@@ -94,7 +94,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// its pages, none runs them on the host, unless byCost.
 					decode := func(t *testing.T, budget, byCost bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
 						t.Helper()
-						instOpts := []Option{WithStreamTrial(false), WithSplitSelection(byCost)}
+						instOpts := []Option{WithSplitSelection(byCost)}
 						if budget {
 							instOpts = append(instOpts, WithPageBudget(1))
 						}
@@ -112,7 +112,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// again.
 					stream := func(slots int) gpu.Option {
 						return gpu.WithConfig(func(c *gpu.Config) {
-							c.StreamExperts, c.StreamCacheSlots, c.NoStreamWarm = true, slots, true
+							c.StreamExperts, c.SpacePages, c.NoStreamWarm = true, slots, true
 						})
 					}
 					// A card that does not hold every bank whole streams the
@@ -241,7 +241,7 @@ func TestComposedExpertPagesMove(t *testing.T) {
 						t.Fatalf("%d streamed placements and %d fills: the banks were not in pages", st.StreamBlocks, st.StreamFills)
 					}
 					t.Logf("%d streamed placements, %d fills from pages", st.StreamBlocks, st.StreamFills)
-				}, WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false))
+				}, WithExperts("card"), WithPrefillForwardRows(16), WithSplitSelection(false))
 			})
 		}
 	}
@@ -582,7 +582,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithSplitSelection(false)}
+				instOpts := []Option{WithExperts("card"), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)
@@ -685,7 +685,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				instOpts := []Option{WithExperts("card"), WithStreamTrial(false), WithPrefillForwardRows(16), WithSplitSelection(false)}
+				instOpts := []Option{WithExperts("card"), WithPrefillForwardRows(16), WithSplitSelection(false)}
 				m, err := model.Open(jlmOf(t, testmodels.Path(name)))
 				if err != nil {
 					t.Fatal(err)
@@ -721,7 +721,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 
 // streamArm is where a serving arm puts a mixture's routed experts: whole on
 // the card (0), in pages under a budget the banks do not fit beside the
-// blocks (the auto-stream default), or in an expert cache of half the
+// blocks (the rate default), or in an expert space of half the
 // experts and at least two rows' selections, so a prompt's calls of several
 // rows fill their pages at once.
 type streamArm int
@@ -775,7 +775,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
-						c.StreamExperts, c.StreamCacheSlots = true, -1
+						c.StreamExperts, c.SpacePages = true, -1
 					}
 				}), width}
 			if b > 0 {
@@ -894,7 +894,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
-			c.StreamExperts, c.StreamCacheSlots = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
+			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
 		})}
 	}
 	return nil

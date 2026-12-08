@@ -635,9 +635,7 @@ func TestComposedBlocksServe(t *testing.T) {
 			if _, err := os.Stat(fixtureSource(path)); err != nil {
 				testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", path)
 			}
-			// The budget arm streams blocks the card does not hold: the trial
-			// against the CPU would move them mid-decode.
-			instOpts := []Option{WithStreamTrial(false)}
+			var instOpts []Option
 			m, err := model.Open(jlmOf(t, path))
 			if err != nil {
 				t.Fatal(err)

@@ -1300,10 +1300,10 @@ func TestMoEDeviceReadsOnlyTheBanksItTakes(t *testing.T) {
 	// on an open card holds a wider reservation than the same budget buys, and
 	// the bytes it frees admit blocks the measurement did not count -- the
 	// budgets measured for one and two blocks placed three and four.
-	// Nor are blocks streamed: a block refused resident would go on streamed,
-	// so every budget places all eight and none separates an admission from
-	// the offer.
-	noReserve := gpu.WithConfig(func(c *gpu.Config) { c.NoScratchReserve = true; c.NoAutoStream = true })
+	// Nor are experts paged (WithExpertPages): a block refused resident would
+	// go on with its experts paged, so every budget places all eight and none
+	// separates an admission from the offer.
+	noReserve := gpu.WithConfig(func(c *gpu.Config) { c.NoScratchReserve = true })
 	// Measure what n blocks cost rather than relying on what the default budget
 	// happens to admit.
 	cost := func(n int) (int, uint64) {
@@ -1314,7 +1314,7 @@ func TestMoEDeviceReadsOnlyTheBanksItTakes(t *testing.T) {
 		defer g.Close()
 		m, openOpts := hybridModelOpt(t, opt)
 		defer m.Close()
-		s := testInstance(t, m, 16, openOpts...)
+		s := testInstance(t, m, 16, append(openOpts, WithExpertPages(false))...)
 		defer s.Close()
 		s.SetDeviceLayers(g, n)
 		return s.GPULayers(), g.Bytes()
@@ -1343,7 +1343,7 @@ func TestMoEDeviceReadsOnlyTheBanksItTakes(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, openOpts2...)
+		s := testInstance(t, m, 16, append(openOpts2, WithExpertPages(false))...)
 		defer s.Close()
 		// Every device's reads: the card reads a block it takes into frames
 		// of its own.

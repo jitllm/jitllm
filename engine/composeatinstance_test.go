@@ -165,7 +165,7 @@ func TestComposesOnlyWithAnInstance(t *testing.T) {
 // streamed block is cut to the rows its pages hold (pagedCall), and those
 // calls' forms are the placement's too.
 func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
-	streamed := gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true; c.NoAutoStream = true })
+	streamed := gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true })
 	for _, arm := range []struct {
 		src    string
 		stream bool

@@ -272,7 +272,7 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 	distinctCards(t, g)
 	const ntok = 12
 	prompt := []int32{1, 5, 9, 13, 17, 21}
-	io := []Option{WithKVF16(false), WithStreamTrial(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
+	io := []Option{WithKVF16(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
 	open := func() *Instance {
 		s := testInstance(t, m, len(prompt)+ntok+1, io...)
 		if err := s.SetDevice(g); err != nil {

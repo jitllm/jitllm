@@ -19,9 +19,8 @@ import (
 // within a factor. A cut block whose second half ran on nothing would leave
 // the experts out and part from both. Within the same band: a cut block moved
 // to the CPU device whole and back cut mid-decode, and two sessions stepped
-// as one routed step; a warm decode with the blocks cut allocates nothing;
-// and the placement trial's arm of experts on the CPU device places the
-// blocks cut.
+// as one routed step; and a warm decode with the blocks cut allocates
+// nothing.
 func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 	ids := []int32{1, 5, 9, 13, 2}
 	toks := []int32{3, 7, 11, 4}
@@ -38,7 +37,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 					noDevice(t, dev, err)
 				}
 				defer g.Close()
-				s := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"), WithStreamTrial(false))...)
+				s := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"))...)
 				defer s.Close()
 				s.SetDeviceFallback(false)
 				if err := s.SetDevice(g); err != nil {
@@ -130,7 +129,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 						break
 					}
 				}
-				mv := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"), WithStreamTrial(false))...)
+				mv := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"))...)
 				defer mv.Close()
 				mv.SetDeviceFallback(false)
 				if err := mv.SetDevice(g); err != nil {
@@ -168,7 +167,7 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 				// Two sessions leasing one cut instance step as rows of one routed
 				// step (stepRouted: no one device steps a cut instance whole),
 				// each within the band.
-				in := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"), WithStreamTrial(false))...)
+				in := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithExperts("cpu"))...)
 				defer in.Close()
 				in.SetDeviceFallback(false)
 				if err := in.SetDevice(g); err != nil {
@@ -221,32 +220,8 @@ func TestRoutedExpertsRunOnTheCPUBesideTheCard(t *testing.T) {
 					t.Fatalf("the routed step ran %d rows, where %d steps of two sessions run %d", rows, len(toks), 2*len(toks))
 				}
 				// A warm decode with blocks cut allocates nothing (RULE 2f).
-				decodeAllocs(t, m, g, append(slices.Clip(openOpts), WithExperts("cpu"), WithStreamTrial(false))...)
+				decodeAllocs(t, m, g, append(slices.Clip(openOpts), WithExperts("cpu"))...)
 
-				// The placement trial's arm with the experts on the CPU device
-				// (initStreamTrial) places the blocks cut, from an instance placed
-				// whole on the card.
-				tr := testInstance(t, m, len(ids)+len(toks)+4, append(slices.Clip(openOpts), WithStreamTrial(false))...)
-				defer tr.Close()
-				tr.SetDeviceFallback(false)
-				if err := tr.SetDevice(g); err != nil {
-					t.Fatal(err)
-				}
-				if tr.anyCut() {
-					t.Fatal("an instance placed with its experts where the card puts them runs cut")
-				}
-				tu := &seamTuner{trial: true, arms: []trialArm{{blocks: m.Cfg.NLayer}, {blocks: 0}, {blocks: m.Cfg.NLayer, experts: nn.CPU}}}
-				if !tu.place(tr, 2) {
-					t.Fatalf("the trial's arm of experts on the CPU device was not placed: %s", g.Err())
-				}
-				for li := range m.Cfg.NLayer {
-					if m.Cfg.MoEAt(li) && !tr.cutAt(li) {
-						t.Fatalf("the trial's arm of experts on the CPU device left mixture block %d whole", li)
-					}
-				}
-				if _, err := tr.Prefill(ids); err != nil {
-					t.Fatal(err)
-				}
 				t.Logf("two sessions stepped as one routed step: worst NMSE %.3g", joint)
 				if math.IsNaN(joint) || joint > 4*max(cardWorst, 1e-7) {
 					t.Fatalf("the routed step parts from the CPU device by %.3g, past 4x the whole card's %.3g", joint, cardWorst)

@@ -5,8 +5,6 @@ import (
 	"os"
 	"sort"
 	"time"
-
-	"github.com/jitllm/jitllm/nn"
 )
 
 // The seam tuner: how many blocks belong on the device, decided by measurement.
@@ -37,12 +35,6 @@ type seamTuner struct {
 	runFrom time.Time
 	verbose bool
 	why     string // what settled it
-	trial   bool   // the stream trial (initStreamTrial), not the seam tuner
-	// arms and mode are the trial's candidates and the expert choice now in
-	// force ("" for the device's defaults).
-	arms []trialArm
-	mode string
-	at   int // the arm in force
 	// warming and warmLeft skip the tokens just after a migration.
 	warming  bool
 	warmLeft int
@@ -78,64 +70,13 @@ func (s *Instance) initSeamTuner() {
 	}
 }
 
-// initStreamTrial measures a placement that streamed blocks no card could
-// hold (the incumbent) against the host, and then against the same blocks
-// with their experts on the other side of the bus: the seam
-// tuner's ABBA runs with the migration outside the clock, and the host is
-// adopted only past SeamTuneMargin, so two near-equal answers cannot flap.
-// On Kimi-K3 over eight V100s the two decoded within a few percent of each
-// other while the streamed one prefilled 1.5x faster (placement.md 16c), so
-// which wins is a property of the box, the disk and the link, not a rule.
-func (s *Instance) initStreamTrial() {
-	// Two of its arms run on the CPU, a destination only a caller that
-	// listed it lets the engine try.
-	if s.ld == nil || s.gpuLayers <= s.lo || !s.listed(routeLanes) {
-		return
-	}
-	full := s.gpuLayers
-	// The arms: the placement made (its experts where the device put them),
-	// the CPU device, and the blocks with their experts on the other side of
-	// the bus -- sent to the card if they ran on the CPU device, and kept on
-	// the CPU device beside the rest of each block on the card (cut.go) if
-	// they ran on the card. Indices into arms; the incumbent is 0.
-	other := "card"
-	if s.opt.experts == "card" {
-		other = nn.CPU
-	}
-	arms := []trialArm{{blocks: full, experts: s.opt.experts}, {blocks: 0, experts: s.opt.experts}, {blocks: full, experts: other}}
-	if s.opt.trialAA {
-		// The self-control: the incumbent against itself, migrations and
-		// all, so the harness's own bias and spread are measured before any
-		// ratio between placements is believed (RULE 2).
-		arms = []trialArm{arms[0], {blocks: 0, experts: s.opt.experts}, arms[0]}
-		arms[1] = arms[0]
-	}
-	s.seam = &seamTuner{
-		on:      true,
-		trial:   true,
-		arms:    arms,
-		mode:    s.opt.experts,
-		cands:   []int{0, 1, 2},
-		best:    0,
-		chal:    1,
-		warmup:  s.opt.seamWarmup,
-		perRun:  s.opt.seamRun,
-		rounds:  s.opt.seamRounds,
-		verbose: s.opt.seamVerbose,
-	}
-}
-
 // SetSeamTuning turns automatic relocation on or off.
 //
 // Deciding takes about warmup + rounds*4*perRun tokens and four migrations.
 // Off is the default and leaves the load-time placement as it is.
 func (s *Instance) SetSeamTuning(on bool) {
 	if !on {
-		// The stream trial is not the seam tuner and has its own switch
-		// (WithStreamTrial): turning seam tuning off leaves it running.
-		if s.seam != nil && !s.seam.trial {
-			s.seam = nil
-		}
+		s.seam = nil
 		return
 	}
 	// The tuner's seams leave blocks on the CPU: with the CPU unlisted there
@@ -147,11 +88,10 @@ func (s *Instance) SetSeamTuning(on bool) {
 
 // SetSeamSchedule sets this session's seam tuner's ABBA shape, as
 // WithSeamTuneSchedule does for every session of the model; a non-positive
-// value keeps what the tuner has. It shapes the tuner SetSeamTuning armed and
-// does nothing to the stream trial, whose schedule is the load's.
+// value keeps what the tuner has.
 func (s *Instance) SetSeamSchedule(warmup, perRun, rounds int) {
 	t := s.seam
-	if t == nil || t.trial {
+	if t == nil {
 		return
 	}
 	if warmup > 0 {
@@ -250,16 +190,7 @@ func (t *seamTuner) observe(s *Instance, rate float64) {
 		return
 	}
 	if med <= SeamTuneMargin {
-		why := fmt.Sprintf("%s is not %.0f%% better (%.3f)", t.name(t.chal), (SeamTuneMargin-1)*100, med)
-		// The trial's candidates are not a descent: a losing one leaves the
-		// next to be tried against the same incumbent.
-		if t.trial {
-			if n := t.next(t.chal); n >= 0 {
-				t.chal = n
-				return
-			}
-		}
-		t.finish(s, why)
+		t.finish(s, fmt.Sprintf("%s is not %.0f%% better (%.3f)", t.name(t.chal), (SeamTuneMargin-1)*100, med))
 		return
 	}
 	t.best = t.chal
@@ -285,54 +216,11 @@ func (t *seamTuner) next(c int) int {
 	return -1
 }
 
-// name says what candidate c is: a block count for the seam tuner, an arm
-// for the trial.
-func (t *seamTuner) name(c int) string {
-	if t.trial && c >= 0 && c < len(t.arms) {
-		a := t.arms[c]
-		if a.experts == "" {
-			return fmt.Sprintf("%d blocks", a.blocks)
-		}
-		return fmt.Sprintf("%d blocks, experts on the %s", a.blocks, a.experts)
-	}
-	return fmt.Sprintf("%d blocks", c)
-}
+// name says what candidate c is.
+func (t *seamTuner) name(c int) string { return fmt.Sprintf("%d blocks", c) }
 
-// trialArm is one of the stream trial's placements: how many blocks on the
-// device, and where a streamed block's experts run ("cpu", "card").
-type trialArm struct {
-	blocks  int
-	experts string
-}
-
-// place puts candidate c in force and reports whether the device gave it:
-// the seam tuner's block count, or the trial's arm -- whose expert choice
-// takes a fresh placement, since a block takes it when it is placed.
-func (t *seamTuner) place(s *Instance, c int) bool {
-	if !t.trial {
-		return s.SetGPULayers(c) == c
-	}
-	a := t.arms[c]
-	// Every change of arm is a migration, even between two arms that are the
-	// same placement (the A/A self-control), so both sides of every ratio pay
-	// the same move.
-	moved := c != t.at
-	t.at = c
-	if a.experts != t.mode || moved && a.blocks > 0 && s.GPULayers() == a.blocks {
-		if a.experts != t.mode {
-			// Where the experts run is the instance's placement, taken by
-			// each block as it is offered again below; the card's marks
-			// follow it.
-			s.opt.experts = a.experts
-			if em, ok := s.ld.(nn.ExpertModer); ok {
-				em.SetExpertMode(a.experts)
-			}
-			t.mode = a.experts
-		}
-		s.SetGPULayers(0)
-	}
-	return s.SetGPULayers(a.blocks) == a.blocks
-}
+// place puts candidate c in force and reports whether the device gave it.
+func (t *seamTuner) place(s *Instance, c int) bool { return s.SetGPULayers(c) == c }
 
 func (t *seamTuner) finish(s *Instance, why string) {
 	t.settled = true

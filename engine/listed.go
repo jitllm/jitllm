@@ -48,15 +48,14 @@ func (s *Instance) pageOnCards(lo, hi int) error {
 	if !ok {
 		return errCPUUnlisted(fmt.Sprintf("blocks %v fit no card resident and this device cannot page a block", off))
 	}
-	ep, _ := s.ld.(nn.ExpertPlacer)
 	for li := lo; li < hi; li++ {
 		pl, named := s.placeOf(li)
 		if named && (onCPU(pl.On) || pl.On != "" && !pl.Stream) {
 			continue
 		}
 		nd.Stream(li, true)
-		if ep != nil && !s.devAt(li) && s.c.MoEAt(li) && s.opt.experts == "" && !(named && pl.Experts != "") {
-			ep.PlaceExperts(li, "card")
+		if !s.devAt(li) && s.c.MoEAt(li) && s.opt.experts == "" && !(named && pl.Experts != "") {
+			s.markStreamed(li, true)
 		}
 	}
 	was := maps.Clone(s.declines)

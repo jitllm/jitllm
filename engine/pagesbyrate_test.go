@@ -62,7 +62,7 @@ func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 		t.Fatalf("the fixture has %d mixture blocks; the gate needs two", mix)
 	}
 	pagesIDs := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
-	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	io := []Option{WithKVF16(false)}
 	maxSeq := len(pagesIDs) + 8
 	cpu := pagesCPU(t, m, maxSeq, pagesIDs, io...)
 	tune := gpu.WithDeviceTune(gpu.TuneOff)
@@ -145,7 +145,7 @@ func pagesByRateOnTheCards(t *testing.T) {
 	for i := range ids {
 		ids[i] = int32(1000 + 37*i)
 	}
-	io := []Option{WithKVF16(false), WithStreamTrial(false)}
+	io := []Option{WithKVF16(false)}
 	maxSeq := len(ids) + 8
 	cpu := pagesCPU(t, m, maxSeq, ids, io...)
 	t.Run("fits", func(t *testing.T) {

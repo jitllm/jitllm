@@ -22,7 +22,7 @@ func TestStreamedExpertsTakeAPrompt(t *testing.T) {
 	}
 	defer m.Close()
 	g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true; c.StreamCacheSlots = -1 }))
+		gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true; c.SpacePages = -1 }))
 	if err != nil || g == nil {
 		noDevice(t, "cuda:0", err)
 	}

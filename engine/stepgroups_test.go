@@ -53,13 +53,13 @@ func TestStepRunsOverStreamedExperts(t *testing.T) {
 					}
 					t.Run(dev+"/"+arm.name, func(t *testing.T) {
 						g := stepTier(t, m, dev, false, gpu.WithConfig(func(c *gpu.Config) {
-							c.StreamExperts, c.StreamCacheSlots = true, arm.slots
+							c.StreamExperts, c.SpacePages = true, arm.slots
 						}))
 						defer g.Close()
 						plan := runsPlan{early: []string{"The capital of France is", "Water boils at a temperature of"},
 							late:  "The clerk counted barrels of salt on the upper floor, and",
 							chunk: 3, steps: 4}
-						plan.opts = []Option{WithKVF16(false), WithStreamTrial(false), WithSplitSelection(false)}
+						plan.opts = []Option{WithKVF16(false), WithSplitSelection(false)}
 						want := plan.alone(t, m, g)
 						s0 := g.Stats()
 						got, rows := plan.together(t, m, g)

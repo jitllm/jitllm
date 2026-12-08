@@ -582,6 +582,12 @@ type LayerPlan struct {
 	// half another device's, and the half writes its rows to the call's cut
 	// (CutDevice) rather than the residual.
 	Cut int
+	// PageExperts says the block's pages on the device are its base and its
+	// routed experts' pages apart: the base held, the experts' pages taken
+	// from the device's one page space as the router selects them. The
+	// instance sets it from its page placement (pages by use rate, or a
+	// placement that names the experts' place); false holds a mixture whole.
+	PageExperts bool
 	// Tables are the step's rotary tables as the front end states them (the
 	// model's rotaries in order, graph.Attrs.Rotary; nil for none): what a
 	// device serving the tables forms, writing a call's RopeTables.
@@ -1515,7 +1521,8 @@ type BlockPlanner interface {
 // whole beside the history and the head PlanBlocks named. Where they do
 // not, the pages every token reads -- the head, the dense blocks, the
 // mixtures' bases -- take the room first, and the routed experts' pages
-// share what is left: the caller streams every mixture block.
+// share what is left: the caller offers every mixture block with its
+// experts paged (LayerPlan.PageExperts).
 type PagePlanner interface {
 	PlanPages(blocks []uint64) bool
 }
@@ -1666,42 +1673,6 @@ type RecKeepPreparer interface {
 // the whole cost of a refusal.
 type SizeDecliner interface {
 	DeclineSize(li int, total, bank uint64) string
-}
-
-// AutoStreamer is an optional LayerDevice that, offered a mixture block no
-// device could hold resident (SizeDecliner), can take it streamed: the
-// block's base on a card and its routed experts sent per token. It answers
-// whether it will; blocks is how many blocks the model has and meanBase
-// their mean bytes without routed banks, so the device can size what
-// streaming keeps beside the bases from the whole model, not from whichever
-// block was offered first.
-type AutoStreamer interface {
-	AutoStream(li int, total, bank uint64, nExpert, nUsed, blocks int, meanBase uint64) bool
-}
-
-// CacheFunder is an optional LayerDevice whose streamed blocks run on a
-// shared bank until the room placement leaves gives them expert caches of
-// their own: CacheShort reports how many run on it and how many bytes the
-// device lacks to give each the cache it funds.
-type CacheFunder interface {
-	CacheShort() (uncached int, short uint64)
-}
-
-// ExpertPlacer is an optional LayerDevice that can place a mixture block's
-// routed experts off the card: "host" runs them on the host (hybrid
-// execution), "card" streams their sheets to the card each token, "" leaves
-// the device to decide. The choice holds on every device, so a block that
-// moves keeps it.
-type ExpertPlacer interface {
-	PlaceExperts(li int, where string) bool
-}
-
-// ExpertModer is an optional LayerDevice that re-decides where every block
-// placed with its experts off the card runs them ("host", "card", or "" for
-// its defaults), for a measured trial; it takes effect when a block is next
-// placed, and reports how many blocks it touched.
-type ExpertModer interface {
-	SetExpertMode(where string) int
 }
 
 // CPU is the CPU's device name: a block an instance runs on the CPU is at CPU as
