@@ -44,22 +44,25 @@ const (
 	FnShl                     // a << b, over words
 	FnShr                     // a >> b, over words, zeros shifted in
 	FnTake                    // operand a's element at the word index b: a table read whole
+	FnSin                     // sin(a), a in radians
+	FnCos                     // cos(a), a in radians
+	FnAtan2                   // the angle of the point (b, a) from the x axis, in [-pi, pi]
 	numFns
 )
 
 // Words reports f is a function of words alone: an expression over u32
 // rows (graph.OpExpr into words) applies it, a float expression refuses it.
-func (f Fn) Words() bool { return f >= FnRem && f < numFns }
+func (f Fn) Words() bool { return f >= FnRem && f <= FnTake }
 
 // Arity is how many operands f takes.
 func (f Fn) Arity() int {
 	switch f {
 	case FnExp, FnSigmoid, FnSoftplus, FnSqrt, FnExpm1, FnAbs, FnRound, FnRecip, FnTanh, FnErf, FnLog,
-		FnFloor, FnCeil, FnTrunc, FnRoundEven, FnF32:
+		FnFloor, FnCeil, FnTrunc, FnRoundEven, FnF32, FnSin, FnCos:
 		return 1
 	case FnWhere, FnFma:
 		return 3
-	case FnAdd, FnSub, FnMul, FnDiv, FnMax, FnMin, FnLess, FnEqual, FnRem, FnAnd, FnOr, FnXor, FnShl, FnShr, FnTake:
+	case FnAdd, FnSub, FnMul, FnDiv, FnMax, FnMin, FnLess, FnEqual, FnRem, FnAnd, FnOr, FnXor, FnShl, FnShr, FnTake, FnAtan2:
 		return 2
 	}
 	return 0
@@ -136,6 +139,12 @@ func (f Fn) String() string {
 		return "shr"
 	case FnTake:
 		return "take"
+	case FnSin:
+		return "sin"
+	case FnCos:
+		return "cos"
+	case FnAtan2:
+		return "atan2"
 	}
 	return fmt.Sprintf("fn%d", f)
 }
