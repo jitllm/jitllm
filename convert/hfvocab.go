@@ -630,6 +630,10 @@ func hfTemplateAdds(raw json.RawMessage) (bos, eos bool) {
 				return ok
 			}
 			return isSpecial(single[0]), len(single) > 1 && isSpecial(single[len(single)-1])
+		case "BertProcessing":
+			_, c := m["cls"].([]any)
+			_, s := m["sep"].([]any)
+			return c, s
 		}
 		return false, false
 	}
@@ -637,7 +641,7 @@ func hfTemplateAdds(raw json.RawMessage) (bos, eos bool) {
 }
 
 // hfTemplateIDs reads the ids of the specials a TemplateProcessing puts
-// first and last around a single sequence, ok when both name one id inside
+// first and last around a single sequence, or a BertProcessing's cls and sep, ok when both name one id inside
 // the table. A Sequence of processors is searched for it.
 func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
 	if len(raw) == 0 || string(raw) == "null" {
@@ -655,6 +659,8 @@ func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
 		SpecialTokens map[string]struct {
 			IDs []int32 `json:"ids"`
 		} `json:"special_tokens"`
+		CLS []json.RawMessage `json:"cls"`
+		SEP []json.RawMessage `json:"sep"`
 	}
 	if err := json.Unmarshal(raw, &node); err != nil {
 		return -1, -1, false
@@ -666,6 +672,18 @@ func hfTemplateIDs(raw json.RawMessage, ntok int) (first, last int32, ok bool) {
 			}
 		}
 		return -1, -1, false
+	}
+	if node.Type == "BertProcessing" {
+		// cls and sep are each [token, id].
+		pair := func(p []json.RawMessage) int32 {
+			var id int32
+			if len(p) != 2 || json.Unmarshal(p[1], &id) != nil || id < 0 || int(id) >= ntok {
+				return -1
+			}
+			return id
+		}
+		first, last = pair(node.CLS), pair(node.SEP)
+		return first, last, first >= 0 && last >= 0
 	}
 	if node.Type != "TemplateProcessing" || len(node.Single) < 2 {
 		return -1, -1, false

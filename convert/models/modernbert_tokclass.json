@@ -33,7 +33,11 @@
       {"that": "(hidden_activation ?? 'gelu') == 'gelu'", "else": "hidden_activation is not gelu, the erf GELU the blocks run"},
       {"that": "(classifier_activation ?? 'gelu') == 'gelu'", "else": "classifier_activation is not gelu, the erf GELU the head runs"},
       {"that": "(mlp_bias ?? false) == false", "else": "mlp_bias is set, and the blocks' feed-forward carries no bias"},
-      {"that": "sliding_window == null || local_attention == null || sliding_window * 2 == local_attention", "else": "sliding_window and local_attention state two windows"}
+      {"that": "sliding_window == null || local_attention == null || sliding_window * 2 == local_attention", "else": "sliding_window and local_attention state two windows"},
+      {"that": "global_rope_theta == null || (rope_parameters.full_attention.rope_theta ?? global_rope_theta) == global_rope_theta", "else": "rope_parameters.full_attention.rope_theta and global_rope_theta state two bases"},
+      {"that": "local_rope_theta == null || (rope_parameters.sliding_attention.rope_theta ?? local_rope_theta) == local_rope_theta", "else": "rope_parameters.sliding_attention.rope_theta and local_rope_theta state two bases"},
+      {"that": "layer_types == null || global_attn_every_n_layers == null || layer_types == every(num_hidden_layers ?? 22, global_attn_every_n_layers, 0, 'full_attention', 'sliding_attention')", "else": "layer_types and global_attn_every_n_layers state two layer patterns"},
+      {"that": "(rope_parameters.full_attention.rope_type ?? 'default') == 'default' && (rope_parameters.sliding_attention.rope_type ?? 'default') == 'default' && (rope_parameters.rope_type ?? 'default') == 'default' && rope_scaling == null", "else": "a rotary scaling, and the class rotates at its bases unscaled"}
     ]
   },
   "tensors": {
