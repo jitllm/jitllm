@@ -351,7 +351,13 @@ func (s *gpuSession) HeldBytes() uint64 {
 
 func (s *gpuSession) ReleaseLayers(lo, hi int) {
 	defer s.leave(s.enter())
-	s.g.releaseLayers(s.sid, lo, hi)
+	s.g.releaseLayers(s.sid, lo, hi, true)
+}
+
+// ReleaseForms is nn.FormReleaser for this session.
+func (s *gpuSession) ReleaseForms(lo, hi int) {
+	defer s.leave(s.enter())
+	s.g.releaseLayers(s.sid, lo, hi, false)
 }
 
 // EmbedRows is nn.EmbedDevice: the rows are gathered on the card holding the

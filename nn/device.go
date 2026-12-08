@@ -854,6 +854,14 @@ type CodeKeeper interface {
 	Keeps(li int, p *LayerPlan) bool
 }
 
+// FormReleaser is a device that can give blocks back without keeping their
+// code (CodeKeeper): a block offered again at once in another form, streamed
+// where it was resident or resident again, runs none of what it was composed
+// as, and that code would hold room the new form needs.
+type FormReleaser interface {
+	ReleaseForms(lo, hi int)
+}
+
 // CodeComposer is a device that composes block li's code from plan p alone,
 // where it does not hold the block: its weights bind when the block is
 // placed there.
