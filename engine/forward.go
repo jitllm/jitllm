@@ -1536,7 +1536,7 @@ func (s *Instance) restream(li int) bool {
 	}
 	c := s.c
 	total, bank := s.m.BlockBytes(li)
-	s.ld.ReleaseLayers(li, li+1)
+	s.releaseForm(li)
 	s.unmarkOnDev(li)
 	if as.AutoStream(li, total, bank, c.NExpert, c.NExpertUsed, c.NLayer, s.m.MeanBase()) && s.offerAgain(li) {
 		s.autoStreamed++
@@ -1622,11 +1622,22 @@ func (s *Instance) rateFirst(hi int) {
 // they were streamed for not having fitted.
 func (s *Instance) residentAgain(streamed []int) {
 	for _, li := range slices.Backward(streamed) {
-		s.ld.ReleaseLayers(li, li+1)
+		s.releaseForm(li)
 		s.unmarkOnDev(li)
 		s.autoStreamed--
 		s.unstream(li)
 	}
+}
+
+// releaseForm gives block li back to be offered again at once in another
+// form, its code going with it (nn.FormReleaser): kept, the form it leaves
+// holds room beside the one it takes (TestAMixtureBlockStreamsTheBlocksBelowIt).
+func (s *Instance) releaseForm(li int) {
+	if fr, ok := s.ld.(nn.FormReleaser); ok {
+		fr.ReleaseForms(li, li+1)
+		return
+	}
+	s.ld.ReleaseLayers(li, li+1)
 }
 
 // unstream takes block li's stream mark off and offers it resident.
