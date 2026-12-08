@@ -287,26 +287,18 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// StreamCacheSlots is the expert pages each card keeps across tokens, a
-	// selected expert already there neither read nor sent: the model's one
-	// space on the card, every streamed block's. 0 sizes it from the room
-	// the card has left after placement (GPU.sizeAutoCaches, expSpace);
-	// negative, or a space not above the selection, is no cache; a device
-	// without room for the stated pages makes the space as large as the
-	// room holds (Stats.StreamCacheShort).
-	StreamCacheSlots int
-	// StreamCacheFund is the expert cache, in sheets, that placement streams
-	// resident mixture blocks to make room for when two or more streamed
-	// blocks are left on the shared bank (nn.CacheFunder). 0 is six
-	// selections; negative streams nothing for a cache.
-	StreamCacheFund int
+	// SpacePages is the expert pages each card's one page space holds, a
+	// selected expert already there neither read nor sent, every block
+	// paging its experts drawing from it. 0 sizes it from the room the card
+	// has left after placement (GPU.makeSpace, expSpace); negative, or a
+	// space not above the selection, is none; a device without room for the
+	// stated pages makes the space as large as the room holds
+	// (Stats.StreamCacheShort).
+	SpacePages int
 	// NoStreamWarm leaves a streamed block's experts to their first
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
 	NoStreamWarm bool
-	// NoAutoStream leaves a mixture block that no device can hold resident
-	// on the host, as before GPU.AutoStream, instead of streaming it.
-	NoAutoStream bool
 	// Persist composes each decode block's launches into persistent kernels
 	// (persist.go): one cooperative grid per run of launches, phases
 	// separated by a grid barrier, the per-op kernels' own bodies. Off by
@@ -735,8 +727,6 @@ type Stats struct {
 	// ladder's start, and StreamTuneDescents the ladders that turned below
 	// their start after the rung above it lost.
 	StreamTuneFills, StreamTuneChal, StreamTuneBelow, StreamTuneDescents int
-	// AutoMeanBase is the model's mean mixture base GPU.AutoStream was told.
-	AutoMeanBase uint64
 	// TPrewarm is packing done off the main loop, kept apart from TPack
 	// because only TPack is on the critical path.
 	TPrewarm time.Duration
@@ -1149,7 +1139,6 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneChal += o.StreamTuneChal
 	s.StreamTuneBelow += o.StreamTuneBelow
 	s.StreamTuneDescents += o.StreamTuneDescents
-	s.AutoMeanBase = max(s.AutoMeanBase, o.AutoMeanBase)
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
 	s.KVEvictions += o.KVEvictions
@@ -1659,13 +1648,6 @@ type devShared struct {
 	// copyHost is the host buffer a copy's append goes through between two
 	// backends (copyRun).
 	copyHost []byte
-	// autoStream holds the blocks placed with their routed experts off the
-	// card, and where those experts run: GPU.AutoStream's mark (expAuto) or a
-	// placement's (GPU.PlaceExperts). Such a block is placed streamed whatever
-	// StreamExperts says, and given its expert cache after placement
-	// (sizeAutoCaches). It is set on every device, so a block that moves
-	// keeps it. Under mu.
-	autoStream map[int]expertMode
 	// hostFns is each session's host side for its hybrid blocks, by block
 	// (hostFor); a session's go when it detaches. Under mu.
 	hostFns map[uint64]map[int]hostSide
@@ -2001,7 +1983,7 @@ type devShared struct {
 	// Guarded by mu.
 	stream map[int]bool
 	// space is the model's expert page space on this card, nil for none
-	// (sizeAutoCaches), spaceOwe the room its last sizing kept out of it for
+	// (makeSpace), spaceOwe the room its last sizing kept out of it for
 	// the history, and dropNeed the most room a charge gave it back for since
 	// respace last cleared it. Guarded by mu.
 	space              *expSpace
@@ -2100,8 +2082,8 @@ type GPU struct {
 	rowsComp  rowsComposedAt
 	rowsWalks int
 	// spreadAll steers a plan over every device rather than the fewest that
-	// hold it: streamed blocks, whose caches take what the bases leave
-	// (planShares). Under mu.
+	// hold it: blocks paging their experts, whose spaces take what the bases
+	// leave (planShares). Under mu.
 	spreadAll bool
 	// streamPlanned says the streamed plan was priced, and streamSeen counts
 	// streamed blocks offered before it was.
@@ -2135,10 +2117,6 @@ type GPU struct {
 	// split says a block of a split-geometry model was placed: every run then
 	// carries one rotary table (run.tables).
 	split bool
-	// cur is the index into devs of the device currently taking blocks. It only
-	// moves forward while a placement grows, which keeps each device's blocks
-	// one contiguous run; ReleaseLayers recomputes it.
-	cur int
 	// head is the device holding the output projection, normally the one that
 	// holds the last block, so the projection rides that submission.
 	head *devTier
@@ -2184,8 +2162,8 @@ type GPU struct {
 	planBase           []uint64
 	// left is, by session, the device each block it released was on, until
 	// the block is placed again: a block given back to be offered again
-	// (streamed in place of resident) goes back there rather than to the
-	// cursor's device. Under mu.
+	// (its experts paged in place of resident) goes back there rather than
+	// to the device holding the block below it. Under mu.
 	left map[uint64]map[int]*devTier
 	// pools is every distinct budget, for reporting. Two devices on one heap
 	// share one entry.

@@ -32,7 +32,7 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // are the CPU's, teacher-forced (a real checkpoint's within the card's band
 // of the CPU, cardBand).
 //
-// The space's size is stated (Config.StreamCacheSlots), not left to the
+// The space's size is stated (Config.SpacePages), not left to the
 // budget: at placement the space takes the room before the projection's
 // rows, the history's pool and the forms' per-sheet buffers do, so its size
 // under a budget follows them rather than the budget; ordering those by use
@@ -48,7 +48,7 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 // (StreamPageOuts 0); a page-out that leaves the space leaves the block on
 // its plain bank (SpaceBlocks below Streaming) until a placement ends.
 //
-// VIOLATION SIGNATURE. A space per block (sizeAutoCaches giving each block a
+// VIOLATION SIGNATURE. A space per block (makeSpace giving each block a
 // space of its own) leaves each block's misses to its own pages: the
 // counter stays 0. A space per bank format leaves the mixed model's blocks
 // of the other formats out of it (SpaceBlocks below Streaming, one format).
@@ -155,7 +155,7 @@ func checkOneSpace(t *testing.T, st gpu.Stats, k int, live bool) {
 // page space of slots sheets, or none (-1).
 func streamedSpace(slots int) []gpu.Option {
 	return []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(c *gpu.Config) {
-		c.StreamExperts, c.StreamCacheSlots = true, slots
+		c.StreamExperts, c.SpacePages = true, slots
 	})}
 }
 

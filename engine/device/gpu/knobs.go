@@ -267,10 +267,3 @@ func WithPersist(on bool, grid int) Option {
 func WithPersistDeps(on bool, grid int) Option {
 	return WithConfig(func(c *Config) { c.Persist, c.PersistDeps, c.PersistGrid = on, on, grid })
 }
-
-// WithAutoStream sets whether a mixture block no device can hold resident is
-// streamed onto one (GPU.AutoStream) rather than left on the host. On by
-// default.
-func WithAutoStream(on bool) Option {
-	return WithConfig(func(c *Config) { c.NoAutoStream = !on })
-}

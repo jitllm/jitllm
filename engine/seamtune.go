@@ -321,12 +321,8 @@ func (t *seamTuner) place(s *Instance, c int) bool {
 	if a.experts != t.mode || moved && a.blocks > 0 && s.GPULayers() == a.blocks {
 		if a.experts != t.mode {
 			// Where the experts run is the instance's placement, taken by
-			// each block as it is offered again below; the card's marks
-			// follow it.
+			// each block as it is offered again below (planFor).
 			s.opt.experts = a.experts
-			if em, ok := s.ld.(nn.ExpertModer); ok {
-				em.SetExpertMode(a.experts)
-			}
 			t.mode = a.experts
 		}
 		s.SetGPULayers(0)

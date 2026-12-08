@@ -374,10 +374,11 @@ func TestCloseClosesEveryDevice(t *testing.T) {
 	}
 }
 
-// TestReleaseMovesTheCursorBack: the cursor only goes forward while a placement
-// grows, and a release is the one thing that genuinely frees the room that made
-// a device decline.
-func TestReleaseMovesTheCursorBack(t *testing.T) {
+// TestReleaseOffersFromTheBlockBelow: a block is offered first to the
+// device holding the block below it, so a placement grows forward and a
+// device that declined is not asked again, and a release is the one thing
+// that genuinely frees the room that made a device decline.
+func TestReleaseOffersFromTheBlockBelow(t *testing.T) {
 	p := fakePlan()
 	ws := blocks(p, 5)
 	two := twoBlockBytes(t, p)
@@ -391,12 +392,21 @@ func TestReleaseMovesTheCursorBack(t *testing.T) {
 			t.Fatalf("PrepLayer(%d): %s", li, g.Err())
 		}
 	}
-	if g.cur != 1 {
-		t.Fatalf("cursor at %d after the first device filled up, want 1", g.cur)
+	if b := g.Placed(); b[0] != 2 || b[1] != 3 {
+		t.Fatalf("blocks per device %v after the first device filled up", b)
+	}
+	g.mu.Lock()
+	at := g.from(0, 5)
+	g.mu.Unlock()
+	if at != 1 {
+		t.Fatalf("block 5 is offered first to device %d, past the second device's run", at)
 	}
 	g.ReleaseLayers(2, 5) // everything the second device took
-	if g.cur != 0 {
-		t.Fatalf("cursor at %d after releasing the second device's blocks, want 0", g.cur)
+	g.mu.Lock()
+	at = g.from(0, 2)
+	g.mu.Unlock()
+	if at != 0 {
+		t.Fatalf("block 2 is offered first to device %d after the release, want 0", at)
 	}
 	// And the first device can grow again into what it still has.
 	if b := g.Placed(); b[0] != 2 || b[1] != 0 {

@@ -212,7 +212,7 @@ func TestQwen4ExpPromptsLastRowEndsInTheHead(t *testing.T) {
 	for _, spec := range stepDevices() {
 		prefill := func(onCard bool) ([]float32, int) {
 			gpux, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithDeviceTune(gpu.TuneOff),
-				gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts, c.StreamCacheSlots = true, -1 })}, testTierOpts(t)...)...)
+				gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts, c.SpacePages = true, -1 })}, testTierOpts(t)...)...)
 			if err != nil || gpux == nil {
 				return nil, -1
 			}

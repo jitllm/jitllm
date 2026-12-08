@@ -53,7 +53,7 @@ func TestStepRunsOverStreamedExperts(t *testing.T) {
 					}
 					t.Run(dev+"/"+arm.name, func(t *testing.T) {
 						g := stepTier(t, m, dev, false, gpu.WithConfig(func(c *gpu.Config) {
-							c.StreamExperts, c.StreamCacheSlots = true, arm.slots
+							c.StreamExperts, c.SpacePages = true, arm.slots
 						}))
 						defer g.Close()
 						plan := runsPlan{early: []string{"The capital of France is", "Water boils at a temperature of"},

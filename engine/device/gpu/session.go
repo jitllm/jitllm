@@ -98,9 +98,9 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 // because which device takes a block is the decision being serialised.
 func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
 func (s *gpuSession) EndPlacement() {
-	// Auto-streamed blocks get their expert caches from the room placement
-	// left (GPU.sizeAutoCaches), before another session can place.
-	s.g.sizeAutoCaches()
+	// The blocks paging their experts get the card's page space from the
+	// room placement left (GPU.makeSpace), before another session can place.
+	s.g.makeSpace()
 	s.g.warmStreams()
 	s.g.prewarmPromptWidths()
 	s.g.place.Unlock()

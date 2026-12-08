@@ -3,6 +3,8 @@ package gpu
 import (
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/nn"
 )
 
 // TestDeclineSizeRefusesOnlyWhatNoDeviceHolds is the size check placement asks
@@ -56,34 +58,40 @@ func TestDeclineSizeRefusesOnlyWhatNoDeviceHolds(t *testing.T) {
 	}
 }
 
-// TestAutoStreamMarksOnlyWhatABaseFits: a block whose base fits a card is
-// marked streamed on every device and then passes the size check; one whose
-// base fits none is not; NoAutoStream turns it off.
-func TestAutoStreamMarksOnlyWhatABaseFits(t *testing.T) {
-	const gib = 1 << 30
+// TestAMixturesPagesAreItsBaseAndItsExperts: a block's offer says whether
+// its experts page apart from its base (nn.LayerPlan.PageExperts), and the
+// tier holds it: a mixture's experts page where the offer says so or the
+// tier pages every mixture's, a dense block or one whose every expert a
+// token selects never does, and no card pages a mixture whole unless a
+// placement marks it streamed whole.
+func TestAMixturesPagesAreItsBaseAndItsExperts(t *testing.T) {
 	g := &GPU{Config: &Config{}}
 	for range 2 {
-		g.devs = append(g.devs, newDevice(&devShared{Config: g.Config, limit: 14 * gib}))
+		g.devs = append(g.devs, newDevice(&devShared{Config: g.Config, limit: 1 << 30}))
 	}
-	if !g.AutoStream(5, 16*gib, 15*gib, 896, 16, 93, 0) {
-		t.Fatal("a 1 GiB base on 14 GiB cards was not streamed")
+	moe := &nn.LayerPlan{NExpert: 64, NExpertUsed: 4}
+	if g.pagesExperts(moe) {
+		t.Fatal("a mixture offered whole pages its experts")
 	}
-	for i, d := range g.devs {
-		if _, ok := d.autoStream[5]; !ok {
-			t.Fatalf("device %d did not mark block 5", i)
+	moe.PageExperts = true
+	if !g.pagesExperts(moe) {
+		t.Fatal("a mixture offered with its experts paged does not page them")
+	}
+	for _, p := range []*nn.LayerPlan{{PageExperts: true}, {NExpert: 4, NExpertUsed: 4, PageExperts: true}} {
+		if g.pagesExperts(p) {
+			t.Fatalf("a block of %d experts, %d a token, pages its experts", p.NExpert, p.NExpertUsed)
 		}
 	}
-	if why := g.DeclineSize(5, 16*gib, 15*gib); why != "" {
-		t.Fatalf("an auto-streamed block is still refused by size: %q", why)
+	g.StreamExperts = true
+	if !g.pagesExperts(&nn.LayerPlan{NExpert: 64, NExpertUsed: 4}) {
+		t.Fatal("a tier paging every mixture's experts held one whole")
 	}
-	if g.AutoStream(6, 40*gib, 15*gib, 896, 16, 93, 0) {
-		t.Fatal("a 25 GiB base was streamed onto 14 GiB cards")
+	g.StreamExperts = false
+	if !g.mixturePages(5, moe) || g.mixturePages(5, &nn.LayerPlan{}) {
+		t.Fatal("a mixture's pages are not its base and its experts, or a dense block's are")
 	}
-	if g.AutoStream(7, 16*gib, 0, 896, 16, 93, 0) {
-		t.Fatal("a block with no bank was streamed")
-	}
-	g.NoAutoStream = true
-	if g.AutoStream(8, 16*gib, 15*gib, 896, 16, 93, 0) {
-		t.Fatal("NoAutoStream streamed a block")
+	g.Stream(5, true)
+	if g.mixturePages(5, moe) {
+		t.Fatal("a mixture a placement streams whole is still refused whole")
 	}
 }

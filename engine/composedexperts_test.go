@@ -112,7 +112,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// again.
 					stream := func(slots int) gpu.Option {
 						return gpu.WithConfig(func(c *gpu.Config) {
-							c.StreamExperts, c.StreamCacheSlots, c.NoStreamWarm = true, slots, true
+							c.StreamExperts, c.SpacePages, c.NoStreamWarm = true, slots, true
 						})
 					}
 					// A card that does not hold every bank whole streams the
@@ -721,7 +721,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 
 // streamArm is where a serving arm puts a mixture's routed experts: whole on
 // the card (0), in pages under a budget the banks do not fit beside the
-// blocks (the auto-stream default), or in an expert cache of half the
+// blocks (the rate default), or in an expert space of half the
 // experts and at least two rows' selections, so a prompt's calls of several
 // rows fill their pages at once.
 type streamArm int
@@ -775,7 +775,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
-						c.StreamExperts, c.StreamCacheSlots = true, -1
+						c.StreamExperts, c.SpacePages = true, -1
 					}
 				}), width}
 			if b > 0 {
@@ -894,7 +894,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
-			c.StreamExperts, c.StreamCacheSlots = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
+			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
 		})}
 	}
 	return nil

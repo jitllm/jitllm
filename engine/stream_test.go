@@ -4,6 +4,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,29 +88,29 @@ func TestStreamedExpertBankMatchesTheResidentOne(t *testing.T) {
 		overlap bool
 		below   bool
 	}{
-		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.StreamCacheSlots = -1 }, false, false, false},
-		{"gathered, four groups", func(c *gpu.Config) { c.StreamGroups = 4; c.StreamCacheSlots = -1 }, false, true, false},
+		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.SpacePages = -1 }, false, false, false},
+		{"gathered, four groups", func(c *gpu.Config) { c.StreamGroups = 4; c.SpacePages = -1 }, false, true, false},
 		{"direct, pageable", func(c *gpu.Config) {
 			c.StreamDirectBytes = 1
 			c.StreamGroups = 1
 			c.StreamNoPin = true
-			c.StreamCacheSlots = -1
+			c.SpacePages = -1
 		}, true, false, false},
-		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.StreamCacheSlots = -1 }, true, false, false},
+		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.SpacePages = -1 }, true, false, false},
 		{"direct, a piece a half", func(c *gpu.Config) {
 			c.StreamDirectBytes = 1
 			c.StreamGroups = 1
 			c.StreamPinHalf = 1
 			c.StreamPageableFrames = true
-			c.StreamCacheSlots = -1
+			c.SpacePages = -1
 		}, true, false, false},
-		{"expert cache", func(c *gpu.Config) { c.StreamCacheSlots = space; c.StreamGroups = 1 }, true, false, false},
-		{"expert cache, four groups", func(c *gpu.Config) { c.StreamCacheSlots = space; c.StreamGroups = 4 }, true, true, false},
+		{"expert cache", func(c *gpu.Config) { c.SpacePages = space; c.StreamGroups = 1 }, true, false, false},
+		{"expert cache, four groups", func(c *gpu.Config) { c.SpacePages = space; c.StreamGroups = 4 }, true, true, false},
 		{"expert cache sized after placement", func(c *gpu.Config) { c.StreamGroups = 1 }, true, false, false},
-		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.StreamCacheSlots = -1 }, true, true, false},
+		{"direct, four groups", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 4; c.SpacePages = -1 }, true, true, false},
 		// A group ladder started at its top runs its first duel's challenger
 		// fills below the start.
-		{"group count tuned down from the top", func(c *gpu.Config) { c.StreamGroupsStart = 16; c.StreamCacheSlots = -1 }, false, true, true},
+		{"group count tuned down from the top", func(c *gpu.Config) { c.StreamGroupsStart = 16; c.SpacePages = -1 }, false, true, true},
 	}
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
@@ -154,14 +155,14 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	// the plain bank.
 	var c gpu.Config
 	cfg(&c)
-	if c.StreamCacheSlots >= 0 && (ss.StreamCacheHits == 0 || ss.StreamCacheMisses == 0 || ss.StreamCacheShort != 0) {
+	if c.SpacePages >= 0 && (ss.StreamCacheHits == 0 || ss.StreamCacheMisses == 0 || ss.StreamCacheShort != 0) {
 		t.Fatalf("expert cache: %d hits, %d misses, %d blocks without room: the cache did not run",
 			ss.StreamCacheHits, ss.StreamCacheMisses, ss.StreamCacheShort)
 	}
-	if c.StreamCacheSlots >= 0 {
+	if c.SpacePages >= 0 {
 		t.Logf("expert cache: %d sheets, %d hits, %d misses", ss.StreamCacheSize, ss.StreamCacheHits, ss.StreamCacheMisses)
 	}
-	if c.StreamCacheSlots < 0 && ss.StreamCacheSize != 0 {
+	if c.SpacePages < 0 && ss.StreamCacheSize != 0 {
 		t.Fatalf("an arm with the cache off has a %d-sheet cache", ss.StreamCacheSize)
 	}
 	if below && ss.StreamTuneBelow == 0 {
@@ -181,7 +182,7 @@ func streamedMatches(t *testing.T, run func(func(*gpu.Config)) ([][]float32, gpu
 	// The device bytes are asserted: a tier that uploaded the full bank and
 	// also assembled a compact one would give equal logits. An expert cache
 	// sized after placement takes the room the card had left, as many of
-	// the bank's sheets as fit (multi.go sizeAutoCaches), and keeps the parts
+	// the bank's sheets as fit (multi.go makeSpace), and keeps the parts
 	// formed for the plain bank beside its own, which a dropped cache falls
 	// back to without composing (dropCaches); so it is the weights, the card
 	// less its caches and both arms' composed instances, that hold less than
@@ -240,13 +241,14 @@ func pinsHost(t *testing.T) bool {
 	return strings.HasPrefix(strings.ToLower(g.Name()), "cuda") || strings.Contains(g.Name(), "[ptx]")
 }
 
-// TestAutoStreamPlacesWhatCannotFit: on a device budget below a mixture
-// block's resident size and above its base, the default placement streams
-// the block (nn.AutoStreamer) instead of leaving it on the host, with the
-// resident answer bit for bit; NoAutoStream leaves it home. The fixture's
-// blocks are each refused by size first, so the auto path is the only way
-// onto the card.
-func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
+// TestRatePagesWhatCannotFit: on a device budget below a mixture block's
+// resident size and above its base, the default placement pages the block's
+// experts (pages by use rate, nn.LayerPlan.PageExperts) instead of leaving
+// it on the host, with the forced streamed answer bit for bit;
+// WithExpertPages(false) leaves it home. The fixture's blocks are each
+// refused by size whole, so their experts' pages are the only way onto the
+// card.
+func TestRatePagesWhatCannotFit(t *testing.T) {
 	probe, _ := hybridModelOpt(t, hyOpt{moe: true, wideMoE: true})
 	page := probe.Container.H.PageSize
 	probe.Close()
@@ -265,6 +267,7 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 	}
 	trials := 0
 	var heads []bool
+	whole := false
 	run := func(opts ...gpu.Option) ([][]float32, gpu.Stats, int) {
 		t.Helper()
 		opts = append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}, opts...)
@@ -273,15 +276,19 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, openOpts2...)
+		eo := openOpts2
+		if whole {
+			eo = append(slices.Clone(eo), WithExpertPages(false))
+		}
+		s := testInstance(t, m, 16, eo...)
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
-		// An auto-streamed placement arms the trial against the host; a
-		// forced or resident one does not.
-		if trial := s.seam != nil; trial != (s.autoStreamed > 0) {
-			t.Fatalf("%d blocks auto-streamed and the stream trial armed is %v", s.autoStreamed, trial)
+		// A placement that paged experts by rate arms the trial against the
+		// host; a forced or resident one does not.
+		if trial := s.seam != nil; trial != (s.streamedN > 0) {
+			t.Fatalf("%d blocks paged by rate and the stream trial armed is %v", s.streamedN, trial)
 		}
-		trials += s.autoStreamed
+		trials += s.streamedN
 		out := make([][]float32, len(ids))
 		for i, id := range ids {
 			l, err := s.Forward(id)
@@ -305,16 +312,18 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 	// blocks as the forced arm, which streams them with no cache at all.
 	// The fixture's scratch leaves this budget no room for a cache, so the
 	// cache's sizing is TestStreamedExpertBankMatchesTheResidentOne's.
-	// The composed block streams an auto-streamed block's experts to pages
+	// The composed block pages a rate-paged block's experts
 	// on the card.
 	got, ss, sp := run(budget)
 	if ss.StreamFills == 0 {
-		t.Fatalf("the auto-streamed run made no fills: its experts were not streamed to the card")
+		t.Fatalf("the rate-paged run made no fills: its experts were not streamed to the card")
 	}
 	// The bar is the forced streamed placement on the same budget: the same
 	// blocks on the card, so bit equality holds (a resident arm places more
 	// blocks and differs in the device-host band).
-	want, fs, fp := run(budget, gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true; c.NoAutoStream = true }))
+	whole = true
+	want, fs, fp := run(budget, gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts = true }))
+	whole = false
 	if fp != sp || fs.StreamBlocks != ss.StreamBlocks {
 		t.Fatalf("auto placed %d blocks (%d streamed), forced streaming %d (%d)", sp, ss.StreamBlocks, fp, fs.StreamBlocks)
 	}
@@ -330,12 +339,12 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 	for p := range ids {
 		for i := range want[p] {
 			if want[p][i] != got[p][i] {
-				t.Fatalf("pos %d logit %d: auto-streamed %v, forced %v", p, i, got[p][i], want[p][i])
+				t.Fatalf("pos %d logit %d: paged by rate %v, forced %v", p, i, got[p][i], want[p][i])
 			}
 		}
 	}
 	if trials == 0 {
-		t.Fatal("no placement auto-streamed, so the stream trial was never armed")
+		t.Fatal("no placement paged experts by rate, so the stream trial was never armed")
 	}
 	// The trial runs through to a decision: the blocks go home and come back
 	// streamed between its runs, and every token stays finite.
@@ -384,10 +393,11 @@ func TestAutoStreamPlacesWhatCannotFit(t *testing.T) {
 				"blocks refused for room went to the host", rp2, rs2.StreamBlocks)
 		}
 	}
-	_, ns, _ := run(budget, gpu.WithConfig(func(c *gpu.Config) { c.NoAutoStream = true }))
+	whole = true
+	_, ns, _ := run(budget)
 	if ns.StreamBlocks != 0 {
-		t.Fatalf("NoAutoStream streamed %d blocks", ns.StreamBlocks)
+		t.Fatalf("WithExpertPages(false) paged %d blocks' experts", ns.StreamBlocks)
 	}
-	t.Logf("auto: %d blocks placed, %d streamed, a %d-sheet cache, %d hits %d misses; NoAutoStream: %d streamed",
+	t.Logf("by rate: %d blocks placed, %d streamed, a %d-sheet space, %d hits %d misses; held whole: %d streamed",
 		sp, ss.StreamBlocks, ss.StreamCacheSize, ss.StreamCacheHits, ss.StreamCacheMisses, ns.StreamBlocks)
 }

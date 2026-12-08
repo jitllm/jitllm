@@ -54,7 +54,9 @@ type modelOpts struct {
 	// WithPrefillForwardRows.
 	forwardRows    int
 	forwardRowsSet bool
-	// noStreamTrial keeps an auto-streamed placement without measuring it
+	// noExpertPages holds every mixture block whole (WithExpertPages).
+	noExpertPages bool
+	// noStreamTrial keeps a placement that paged experts without measuring it
 	// against the host; see WithStreamTrial.
 	noStreamTrial bool
 	// noSplit sends every expert a streamed block's step selects to the
@@ -273,6 +275,14 @@ func WithExperts(where string) Option {
 	}
 	return func(l *loadOpts) { l.opt.experts = where }
 }
+
+// WithExpertPages sets whether a placement may page a mixture block's
+// routed experts apart from its base where the devices cannot hold every
+// block whole: the base held on a card, the experts' pages drawn from its
+// one page space by use rate. Off, every mixture block is offered whole,
+// and one no card holds whole runs on the CPU; WithExperts("card") or a
+// placement's %card still pages its experts. On by default.
+func WithExpertPages(on bool) Option { return func(l *loadOpts) { l.opt.noExpertPages = !on } }
 
 // WithStreamTrialAA turns the stream trial into its own self-control: the
 // placement made against itself, through the same migrations, so a paired

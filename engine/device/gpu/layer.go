@@ -183,7 +183,7 @@ type streamBank struct {
 	items []streamItem
 	want  []uint32
 	// sp is the page space the block's experts are cached in (expSpace), nil
-	// without one: the model's one space on the device (sizeAutoCaches).
+	// without one: the model's one space on the device (makeSpace).
 	// slotOf maps an expert to the space's slot holding it or -1 and pages
 	// is the slots the block holds, oldest use first; bank is the buffer the
 	// map was built over; calls counts the block's lookups, the clock its
@@ -196,8 +196,8 @@ type streamBank struct {
 	// plain is the bank a space joined after placement replaced (joinSpace),
 	// kept so dropCaches can give the space back.
 	plain [3]*resident
-	// nExpert is the bank's expert count, so a cache can be set up after
-	// placement (GPU.sizeAutoCaches).
+	// nExpert is the bank's expert count, so the block can join the space
+	// after placement (GPU.makeSpace).
 	nExpert int
 	// spec hands the host's read service a guess and nil abandons the
 	// unstarted ones (nn.LayerWeights.SpeculateExperts).
@@ -1711,8 +1711,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// A streamed bank is priced at its compact size by scaling the bank
 	// rows from NExpert sheets to NExpertUsed; every size derives from
 	// Weight.Rows, so the charge and the refund cannot disagree.
-	_, auto := g.autoStream[li]
-	stream := moe && (g.StreamExperts || auto) && slots < bank
+	stream := moe && (g.StreamExperts || p.PageExperts) && slots < bank
 	// cslots is the streamed bank's size in sheets, decided at the first bank
 	// matrix (cacheSlotsFor): slots without an expert cache, more with one.
 	cslots := -1
@@ -1766,7 +1765,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	need += perm
 	// A streamed bank is spent with the block: the device's shared one
 	// where this block is the first to make it; its page space comes after
-	// placement (sizeAutoCaches). Priced apart from the block, the room the
+	// placement (makeSpace). Priced apart from the block, the room the
 	// block was admitted for went to the bank and its own tensors no longer
 	// fit.
 	if stream {
@@ -1890,8 +1889,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				// holds it to the resident bank bit for bit. With an expert
 				// cache it is told the cache's size and indexed by slot.
 				if cslots < 0 {
-					// An auto-streamed block is placed on the plain bank;
-					// its page space comes after placement (sizeAutoCaches).
+					// A block paging its experts is placed on the plain bank;
+					// its page space comes after placement (makeSpace).
 					cslots = slots
 				}
 				e = cslots

@@ -72,8 +72,8 @@ func TestStreamedVerbatimBankMatchesTheResidentOne(t *testing.T) {
 		cfg    func(*gpu.Config)
 		direct bool
 	}{
-		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.StreamCacheSlots = -1 }, false},
-		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.StreamCacheSlots = -1 }, true},
+		{"gathered", func(c *gpu.Config) { c.StreamGroups = 1; c.SpacePages = -1 }, false},
+		{"direct", func(c *gpu.Config) { c.StreamDirectBytes = 1; c.StreamGroups = 1; c.SpacePages = -1 }, true},
 	} {
 		t.Run(arm.name, func(t *testing.T) {
 			streamedMatches(t, run, arm.cfg, arm.direct, false, false, ids, want, rs, rp, rb)

@@ -199,7 +199,7 @@ func (g *GPU) releaseHeld() {
 	clear(g.route)
 	clear(g.headRoute)
 	clear(g.headUsers)
-	g.head, g.cur, g.spillFrom = nil, 0, nil
+	g.head, g.spillFrom = nil, nil
 	g.planN, g.share = 0, nil
 	g.split = false
 	clear(g.geo)
