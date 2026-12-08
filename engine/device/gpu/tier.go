@@ -2698,6 +2698,7 @@ func (g *devTier) Close() {
 			}
 		}
 	}
+	g.releasePinned()
 	for _, r := range g.res {
 		if r.ok {
 			r.qs.Free()
