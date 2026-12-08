@@ -84,11 +84,11 @@ func (f *tagFixture) write(t *testing.T) string {
 	return dir
 }
 
-var tagLabels = []string{"O", "B-PER", "I-PER", "B-LOC", "I-LOC"}
+func tagLabels() []string { return []string{"O", "B-PER", "I-PER", "B-LOC", "I-LOC"} }
 
 func tagID2Label() map[string]string {
 	m := map[string]string{}
-	for i, l := range tagLabels {
+	for i, l := range tagLabels() {
 		m[fmt.Sprint(i)] = l
 	}
 	return m
@@ -125,7 +125,7 @@ const (
 
 func bertTagFixture() *tagFixture {
 	rng := rand.New(rand.NewPCG(7, 11))
-	f := &tagFixture{tensors: map[string][]float32{}, shapes: map[string][]int{}, labels: tagLabels}
+	f := &tagFixture{tensors: map[string][]float32{}, shapes: map[string][]int{}, labels: tagLabels()}
 	const ff, layers, pos = 64, 2, 32
 	f.cfg = map[string]any{"architectures": []string{"BertForTokenClassification"}, "model_type": "bert",
 		"hidden_size": tagH, "num_hidden_layers": layers, "num_attention_heads": tagHeads, "intermediate_size": ff,
@@ -166,14 +166,14 @@ func bertTagFixture() *tagFixture {
 			f.put(rng, p+n+".bias", 0.5, 0, tagH)
 		}
 	}
-	f.put(rng, "classifier.weight", 1, 0, len(tagLabels), tagH)
-	f.put(rng, "classifier.bias", 0.5, 0, len(tagLabels))
+	f.put(rng, "classifier.weight", 1, 0, len(tagLabels()), tagH)
+	f.put(rng, "classifier.bias", 0.5, 0, len(tagLabels()))
 	return f
 }
 
 func modernBertTagFixture() *tagFixture {
 	rng := rand.New(rand.NewPCG(13, 17))
-	f := &tagFixture{tensors: map[string][]float32{}, shapes: map[string][]int{}, labels: tagLabels}
+	f := &tagFixture{tensors: map[string][]float32{}, shapes: map[string][]int{}, labels: tagLabels()}
 	const inter, layers = 48, 4
 	f.cfg = map[string]any{"architectures": []string{"ModernBertForTokenClassification"}, "model_type": "modernbert",
 		"hidden_size": tagH, "num_hidden_layers": layers, "num_attention_heads": tagHeads, "intermediate_size": inter,
@@ -225,8 +225,8 @@ func modernBertTagFixture() *tagFixture {
 	f.put(rng, "head.dense.bias", 0.5, 0, tagH)
 	f.put(rng, "head.norm.weight", 0.5, 1, tagH)
 	f.put(rng, "head.norm.bias", 0.5, 0, tagH)
-	f.put(rng, "classifier.weight", 1, 0, len(tagLabels), tagH)
-	f.put(rng, "classifier.bias", 0.5, 0, len(tagLabels))
+	f.put(rng, "classifier.weight", 1, 0, len(tagLabels()), tagH)
+	f.put(rng, "classifier.bias", 0.5, 0, len(tagLabels()))
 	return f
 }
 
@@ -399,7 +399,7 @@ func TestTagReadoutComposesOnTheCPU(t *testing.T) {
 // strategy: B- opens, I- or a bare label of the entity continues, another
 // entity or a B- closes.
 func TestGroupTagsIsSimpleAggregation(t *testing.T) {
-	labels := tagLabels
+	labels := tagLabels()
 	tags := []TokenTag{{Label: 0}, {Label: 1}, {Label: 2}, {Label: 2}, {Label: 1}, {Label: 3}, {Label: 2}, {Label: 0}, {Label: 0}}
 	got := groupTags(tags, labels, AggSimple)
 	want := [][2]int{{0, 1}, {1, 4}, {4, 5}, {5, 6}, {6, 7}, {7, 9}}
@@ -409,16 +409,32 @@ func TestGroupTagsIsSimpleAggregation(t *testing.T) {
 	if got := groupTags(tags, labels, AggNone); len(got) != len(tags) {
 		t.Fatalf("AggNone made %d spans of %d tokens", len(got), len(tags))
 	}
-	if o := owner([]int{0, 6}, 8, 14, 7); o != 1 {
+	if o := owner(6, 8, 14, 7); o != 1 {
 		t.Fatalf("token 7 of windows [0,8) and [6,14) is read from window %d", o)
 	}
-	if o := owner([]int{0, 3}, 8, 11, 5); o != 0 {
+	if o := owner(3, 8, 11, 5); o != 0 {
 		t.Fatalf("token 5 of windows [0,8) and [3,11), equally far from an edge, is read from window %d", o)
 	}
 	if s := redact("john lives in paris", []Span{{0, 4, "PER", 1}, {14, 19, "LOC", 1}}, "[{label}]", 0); s != "[PER] lives in [LOC]" {
 		t.Fatalf("redacted %q", s)
 	}
+	if s := redact("my name is José ", []Span{{10, 17, "PER", 1}}, "[{label}]", 0); s != "my name is [PER] " {
+		t.Fatalf("a span's white space redacted: %q", s)
+	}
 	if s := redact("john lives in parís", []Span{{0, 4, "PER", 1}, {14, 20, "LOC", 1}}, "", '*'); s != "**** lives in *****" {
 		t.Fatalf("masked %q", s)
 	}
+}
+
+// groupTags is the tokens' spans [first, past the last) as Tag groups them.
+func groupTags(tags []TokenTag, labels []string, agg Aggregation) [][2]int {
+	var out [][2]int
+	for i := range tags {
+		if i == 0 || opens(labels, tags[i-1].Label, tags[i].Label, agg) {
+			out = append(out, [2]int{i, i + 1})
+			continue
+		}
+		out[len(out)-1][1] = i + 1
+	}
+	return out
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/tok"
 )
 
 // tagGold is a token classifier's golden (scripts/tokclassgold.py):
@@ -440,10 +441,161 @@ func noClassifierBias(t *testing.T) func(*graph.Graph) *graph.Graph {
 	}
 }
 
+// bypass is g without the ops drop, each reader of a value alias names, the
+// graph's outputs among them, reading the value it names instead.
+func bypass(g *graph.Graph, drop []int, alias map[graph.ValueID]graph.ValueID) *graph.Graph {
+	out := *g
+	out.Ops = nil
+	for i, o := range g.Ops {
+		if slices.Contains(drop, i) {
+			continue
+		}
+		o.In = slices.Clone(o.In)
+		for a, v := range o.In {
+			if to, ok := alias[v]; ok {
+				o.In[a] = to
+			}
+		}
+		out.Ops = append(out.Ops, o)
+	}
+	out.Out = slices.Clone(g.Out)
+	for a, v := range out.Out {
+		if to, ok := alias[v]; ok {
+			out.Out[a] = to
+		}
+	}
+	return &out
+}
+
+// firstReader is the index of the first op of g reading v, -1 where none does.
+func firstReader(g *graph.Graph, v graph.ValueID) int {
+	return slices.IndexFunc(g.Ops, func(o graph.Op) bool { return slices.Contains(o.In, v) })
+}
+
+// noHeadDense is the readout with the prediction head's dense layer and its
+// GELU gone, the head's norm reading the final norm's rows.
+func noHeadDense(t *testing.T) func(*graph.Graph) *graph.Graph {
+	return func(g *graph.Graph) *graph.Graph {
+		i := opWith(g, graph.OpMatVec, jlm.RoleScorer)
+		if i < 0 {
+			t.Fatal("the readout has no head dense layer")
+		}
+		k := firstReader(g, g.Ops[i].Out[0])
+		if k < 0 || g.Ops[k].Kind != graph.OpExpr {
+			t.Fatal("the head's dense layer is read by no activation")
+		}
+		return bypass(g, []int{i, k}, map[graph.ValueID]graph.ValueID{g.Ops[k].Out[0]: g.Ops[i].In[0]})
+	}
+}
+
+// tanhGELU is g with each erf GELU (0.5 a (1 + erf(a / sqrt 2))) in its
+// expressions written as GELU's tanh form.
+func tanhGELU(t *testing.T) func(*graph.Graph) *graph.Graph {
+	return func(g *graph.Graph) *graph.Graph {
+		hit := false
+		out := *g
+		out.Ops = slices.Clone(g.Ops)
+		for i, o := range out.Ops {
+			if o.Kind != graph.OpExpr {
+				continue
+			}
+			k := slices.IndexFunc(o.Attr.Expr, func(x graph.Term) bool { return x.Fn == graph.MapErf })
+			if k < 0 {
+				continue
+			}
+			out.Ops[i].Attr.Expr = tanhGELUTerms(t, o.Attr.Expr, k)
+			hit = true
+		}
+		if !hit {
+			return g
+		}
+		return &out
+	}
+}
+
+// tanhGELUTerms is ex with its erf term k, of a times 1/sqrt 2 at term k-1,
+// replaced by tanh(sqrt(2/pi) (a + 0.044715 a^3)).
+func tanhGELUTerms(t *testing.T, ex []graph.Term, k int) []graph.Term {
+	j := k - 1
+	if j < 0 || ex[k].Args[0] != (graph.Arg{Kind: graph.ArgTerm, Index: j}) || ex[j].Fn != graph.MapMul {
+		t.Fatalf("the erf term %d does not read a scaled operand: %+v", k, ex)
+	}
+	a := ex[j].Args[0]
+	if a.Kind == graph.ArgConst {
+		a = ex[j].Args[1]
+	}
+	out := slices.Clone(ex[:j])
+	term := func(fn graph.MapFn, x, y graph.Arg) graph.Arg {
+		out = append(out, graph.Term{Fn: fn, Args: [3]graph.Arg{x, y}})
+		return graph.Arg{Kind: graph.ArgTerm, Index: len(out) - 1}
+	}
+	num := func(v float64) graph.Arg { return graph.Arg{Kind: graph.ArgConst, Const: v} }
+	cube := term(graph.MapMul, a, term(graph.MapMul, a, a))
+	inner := term(graph.MapMul, num(0.7978845608028654), term(graph.MapAdd, a, term(graph.MapMul, num(0.044715), cube)))
+	th := term(graph.MapTanh, inner, graph.Arg{})
+	shift := th.Index - k
+	for _, x := range ex[k+1:] {
+		for a := range x.Args {
+			if x.Args[a].Kind != graph.ArgTerm {
+				continue
+			}
+			switch idx := x.Args[a].Index; {
+			case idx == j || idx == k:
+				x.Args[a].Index = th.Index
+			case idx > k:
+				x.Args[a].Index = idx + shift
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// noTokenTypes is the model's entry without the token type rows added.
+func noTokenTypes(t *testing.T, m *model.Model) func() {
+	t.Helper()
+	s := m.FrontGraphs()
+	set := *s
+	hit := 0
+	for _, e := range []**graph.Graph{&set.Embed, &set.CpuEmbed} {
+		g := *e
+		if g == nil {
+			continue
+		}
+		i := slices.IndexFunc(g.Ops, func(o graph.Op) bool { return len(o.Weight) > 0 && o.Weight[0].Role == jlm.RoleTokenTypes })
+		if i < 0 {
+			continue
+		}
+		k := firstReader(g, g.Ops[i].Out[0])
+		if k < 0 || g.Ops[k].Kind != graph.OpAdd {
+			t.Fatal("the token type rows are added by no add")
+		}
+		other := g.Ops[k].In[0]
+		if other == g.Ops[i].Out[0] {
+			other = g.Ops[k].In[1]
+		}
+		*e = bypass(g, []int{i, k}, map[graph.ValueID]graph.ValueID{g.Ops[k].Out[0]: other})
+		hit++
+	}
+	if hit == 0 {
+		t.Fatal("the entry adds no token type rows")
+	}
+	m.Front.Mu.Lock()
+	was := m.Front.Set
+	m.Front.Set = &set
+	m.Front.Mu.Unlock()
+	return func() {
+		m.Front.Mu.Lock()
+		m.Front.Set = was
+		m.Front.Mu.Unlock()
+	}
+}
+
 // TestTokClassFeaturesAreLoadBearing removes each feature of the classifier
 // fixtures' graphs and requires the logits to leave transformers' by more
-// than TestTaggerMatchesTransformers' bound: the head's norm, ModernBERT's
-// local window and the classifier's bias.
+// than TestTaggerMatchesTransformers' bound: the classifier's bias, the
+// blocks' erf GELU, ModernBERT's head (its dense layer, its erf GELU and its
+// norm) and local window, and BERT's token type rows.
 func TestTokClassFeaturesAreLoadBearing(t *testing.T) {
 	for _, name := range tagModels() {
 		t.Run(name, func(t *testing.T) {
@@ -474,11 +626,18 @@ func TestTokClassFeaturesAreLoadBearing(t *testing.T) {
 				what string
 				on   func() func()
 			}
-			vs := []violation{{"no classifier bias", func() func() { return withPool(t, m, noClassifierBias(t)) }}}
+			vs := []violation{
+				{"no classifier bias", func() func() { return withPool(t, m, noClassifierBias(t)) }},
+				{"tanh GELU in the blocks", func() func() { return rewriteEveryBlock(m, t, tanhGELU(t)) }},
+			}
 			if strings.Contains(name, "modernbert") {
 				vs = append(vs,
+					violation{"no head dense layer", func() func() { return withPool(t, m, noHeadDense(t)) }},
+					violation{"tanh GELU in the head", func() func() { return withPool(t, m, tanhGELU(t)) }},
 					violation{"no head norm", func() func() { return withPool(t, m, noHeadNorm(t)) }},
 					violation{"no local window", func() func() { return rewriteEveryBlock(m, t, unwindowed(t)) }})
+			} else {
+				vs = append(vs, violation{"no token type rows", func() func() { return noTokenTypes(t, m) }})
 			}
 			for _, v := range vs {
 				undo := v.on()
@@ -723,6 +882,26 @@ func tagAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
 	if w := countAllocs(one); w.engine != 0 {
 		t.Errorf("%d engine allocations over %d warm taggings:\n%s", w.engine, len(ids), w.where)
 	}
+	lids, loffs, err := m.Vocab.EncodeOffsets(strings.Repeat(strings.Join(embedPrincipleTexts(), " ")+" ", 4), false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := tagOptsOf(nil)
+	o.window = 32
+	if len(lids) <= 2*o.window {
+		t.Fatalf("%d tokens: the text needs more than two windows of %d", len(lids), o.window)
+	}
+	dst := make([]Span, 0, len(lids))
+	long := func() {
+		if dst, err = tg.spans(dst[:0], lids, loffs, &o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long()
+	long()
+	if w := countAllocs(long); w.engine != 0 {
+		t.Errorf("%d engine allocations over a warm tagging of %d tokens in windows of %d:\n%s", w.engine, len(lids), o.window, w.where)
+	}
 	if g != nil {
 		if s := g.Stats().Submits - s0; s < len(ids) {
 			t.Fatalf("%d submission(s) for %d texts: the blocks did not run on the card", s, len(ids))
@@ -768,4 +947,92 @@ func taggerEncoder(t *testing.T, m *model.Model) *encoderRun {
 			}
 			tagReadoutOf(t, tg, x)
 		}}
+}
+
+// longTagText is a text of more than k windows of tg's tokens: a run of
+// plain prose with the gold's first text inside it.
+func longTagText(t *testing.T, tg *Tagger, gold *tagGold, k int) (string, []int32, []tok.Offset) {
+	t.Helper()
+	filler := "the weather was mild and the river ran slowly past the old mill while the town slept. "
+	for reps := 8; ; reps *= 2 {
+		text := strings.Repeat(filler, reps) + gold.Texts[0].Text + " " + strings.Repeat(filler, reps)
+		ids, offs, err := tg.m.Vocab.EncodeOffsets(text, false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) > k*tg.MaxTokens() {
+			return text, ids, offs
+		}
+	}
+}
+
+// TestTagReadsALongTextInBoundedRows tags a text of several windows, its
+// prose a run of plain tokens longer than the instance's rows, and holds
+// each span to the windows' labels read alone, grouped as the simple
+// strategy groups them, its score the mean of its tokens' read alone.
+func TestTagReadsALongTextInBoundedRows(t *testing.T) {
+	for _, g := range tagGolds(t) {
+		gold := readTagGold(t, g)
+		t.Run(strings.TrimSuffix(filepath.Base(g), ".json"), func(t *testing.T) {
+			m := openTagModel(t, hfContainer(t, gold.Dir))
+			defer m.Close()
+			tg, err := NewTagger(m, WithKVF16(false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tg.Close()
+			text, ids, offs := longTagText(t, tg, gold, 3)
+			n := len(ids)
+			pre, post := tg.specials()
+			room := tg.MaxTokens() - len(pre) - len(post)
+			step := room - room/4
+			want := make([]TokenTag, n)
+			far := slices.Repeat([]int{-1}, n)
+			buf := make([]TokenTag, tg.MaxTokens())
+			for a := 0; ; a += step {
+				b := min(a+room, n)
+				if err := tg.TagIDs(slices.Concat(pre, ids[a:b], post), buf); err != nil {
+					t.Fatal(err)
+				}
+				for j := a; j < b; j++ {
+					if d := min(j-a, b-1-j); d > far[j] {
+						far[j], want[j] = d, buf[len(pre)+j-a]
+					}
+				}
+				if b == n {
+					break
+				}
+			}
+			labels := m.Cfg.Labels
+			var spans []Span
+			longest := 0
+			for _, gr := range groupTags(want, labels, AggSimple) {
+				longest = max(longest, gr[1]-gr[0])
+				ent := entityOf(labels[want[gr[0]].Label])
+				if ent == "O" {
+					continue
+				}
+				sum := 0.0
+				for _, w := range want[gr[0]:gr[1]] {
+					sum += float64(w.Score)
+				}
+				spans = append(spans, Span{Start: int(offs[gr[0]].Start), End: int(offs[gr[1]-1].End), Label: ent,
+					Score: float32(sum / float64(gr[1]-gr[0]))})
+			}
+			got, err := tg.Tag(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(spans) {
+				t.Fatalf("%d spans, the windows' %d", len(got), len(spans))
+			}
+			for i, s := range got {
+				w := spans[i]
+				if s.Start != w.Start || s.End != w.End || s.Label != w.Label || math.Abs(float64(s.Score-w.Score)) > 1e-5 {
+					t.Errorf("span %d: %+v, the windows' %+v", i, s, w)
+				}
+			}
+			t.Logf("%d tokens, %d rows an instance, %d spans, longest run %d tokens", n, tg.MaxTokens(), len(got), longest)
+		})
+	}
 }
