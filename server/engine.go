@@ -436,6 +436,9 @@ type LoadedModel struct {
 	// decMu guards dec, the decision model's idle deciders (decide.go).
 	decMu sync.Mutex
 	dec   deciders
+	// tagMu guards tag, a token classifier's idle taggers (tag.go).
+	tagMu sync.Mutex
+	tag   taggers
 
 	tokensGenerated atomic.Int64
 	tokensPrefilled atomic.Int64
@@ -1147,6 +1150,7 @@ func (e *Engine) UnloadModel(id string, force bool) (closed int, err error) {
 	lm.closeLoop()
 	lm.closeEmbedders()
 	lm.closeDeciders()
+	lm.closeTaggers()
 	if cerr := lm.closeModel(); cerr != nil {
 		err = cerr
 	}
@@ -1190,6 +1194,7 @@ func (e *Engine) Close() {
 		e.closeIdle(lm)
 		lm.closeEmbedders()
 		lm.closeDeciders()
+		lm.closeTaggers()
 		lm.closeModel()
 		lm.closeTiers()
 	}
@@ -3645,6 +3650,9 @@ func (e *Engine) instanceMaxSeq(lm *LoadedModel) int {
 	n := e.defaultMaxSeq(lm)
 	if lm.m.IsEmbedding() {
 		n = min(n, engine.EmbedMaxTokens(lm.m))
+	}
+	if len(lm.m.Cfg.Labels) != 0 {
+		n = min(n, engine.TagMaxTokens(lm.m))
 	}
 	return n
 }

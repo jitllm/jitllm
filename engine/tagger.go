@@ -1,13 +1,13 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/tok"
 )
 
 // Tagger reads a token classifier out (jlm.Config.TokenLabels): a label and
@@ -59,6 +59,8 @@ type tagOpts struct {
 	minScore float32
 	ignore   []string
 	stride   int
+	window   int
+	mask     rune
 	agg      Aggregation
 }
 
@@ -67,7 +69,15 @@ type TagOption func(*tagOpts)
 
 // WithRedactForm is what Redact writes in place of a span, {label} its
 // label: "[{label}]" where unset.
-func WithRedactForm(form string) TagOption { return func(o *tagOpts) { o.form = form } }
+func WithRedactForm(form string) TagOption { return func(o *tagOpts) { o.form, o.mask = form, 0 } }
+
+// WithRedactMask has Redact write each character of a span as r, keeping
+// the text's length in characters.
+func WithRedactMask(r rune) TagOption { return func(o *tagOpts) { o.mask = r } }
+
+// WithWindow caps the text tokens one window reads, below the tagger's own
+// limit; a longer text is read in windows of n (WithStride).
+func WithWindow(n int) TagOption { return func(o *tagOpts) { o.window = n } }
 
 // WithLabels keeps only the spans of these entities (a label's B-/I- prefix
 // dropped).
@@ -178,16 +188,13 @@ func (t *Tagger) TagIDs(ids []int32, out []TokenTag) error {
 	return nil
 }
 
-// errNoOffsets is Tag's refusal while the tokenizer reports no byte spans.
-var errNoOffsets = errors.New("model: the tokenizer reports no byte spans for its tokens")
-
 // textTokens is text's tokens, its specials not among them, and each one's
-// bytes [start, end) in text.
-func (t *Tagger) textTokens(text string) ([]int32, [][2]int32, error) {
+// bytes in text.
+func (t *Tagger) textTokens(text string) ([]int32, []tok.Offset, error) {
 	if t.m.Vocab == nil {
 		return nil, nil, fmt.Errorf("model: no tokenizer: %v", t.m.TokErr)
 	}
-	return nil, nil, errNoOffsets
+	return t.m.Vocab.EncodeOffsets(text, false, nil, nil)
 }
 
 // Tag is the labelled spans of text, in order, made as opts say.
@@ -213,20 +220,30 @@ func (t *Tagger) Redact(text string, opts ...TagOption) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return redact(text, spans, o.form), nil
+	return redact(text, spans, o.form, o.mask), nil
 }
 
-// redact writes each span of text as form, {label} its label.
-func redact(text string, spans []Span, form string) string {
+// redact writes each span of text as form, {label} its label, or with mask
+// set each of its characters as mask. A span that starts inside the one
+// before it (two tokens holding one character's bytes) writes its label
+// too, and covers what it reaches past that one.
+func redact(text string, spans []Span, form string, mask rune) string {
 	var b strings.Builder
 	at := 0
 	for _, s := range spans {
-		if s.Start < at || s.End > len(text) || s.End < s.Start {
+		if s.End > len(text) || s.End < s.Start {
 			continue
 		}
-		b.WriteString(text[at:s.Start])
-		b.WriteString(strings.ReplaceAll(form, "{label}", s.Label))
-		at = s.End
+		from := max(s.Start, at)
+		b.WriteString(text[at:from])
+		if mask != 0 {
+			for range text[from:max(from, s.End)] {
+				b.WriteRune(mask)
+			}
+		} else {
+			b.WriteString(strings.ReplaceAll(form, "{label}", s.Label))
+		}
+		at = max(at, s.End)
 	}
 	b.WriteString(text[at:])
 	return b.String()
@@ -251,7 +268,7 @@ func (t *Tagger) specials() (pre, post []int32) {
 // token's last row taken from the window where it lies farthest from an
 // edge (the earlier one on a tie), reads the rows out a chunk at a time,
 // groups the labels into spans and reads each span's mean probability out.
-func (t *Tagger) spans(ids []int32, offs [][2]int32, o *tagOpts) ([]Span, error) {
+func (t *Tagger) spans(ids []int32, offs []tok.Offset, o *tagOpts) ([]Span, error) {
 	n := len(ids)
 	if n == 0 {
 		return nil, nil
@@ -261,6 +278,9 @@ func (t *Tagger) spans(ids []int32, offs [][2]int32, o *tagOpts) ([]Span, error)
 	}
 	pre, post := t.specials()
 	room := t.MaxTokens() - len(pre) - len(post)
+	if o.window > 0 {
+		room = min(room, o.window)
+	}
 	if room <= 0 {
 		return nil, fmt.Errorf("model: a window of %d tokens holds no text", t.MaxTokens())
 	}
@@ -329,13 +349,17 @@ func (t *Tagger) spans(ids []int32, offs [][2]int32, o *tagOpts) ([]Span, error)
 
 	var out []Span
 	for i, g := range groups {
-		ent := entityOf(labels[tags[g[0]].Label])
+		label := labels[tags[g[0]].Label]
+		ent := entityOf(label)
+		if o.agg == AggNone {
+			ent = label
+		}
 		switch {
 		case slices.Contains(o.ignore, ent):
-		case len(o.labels) != 0 && !slices.Contains(o.labels, ent):
+		case len(o.labels) != 0 && !slices.Contains(o.labels, entityOf(label)):
 		case means[i] < o.minScore:
 		default:
-			out = append(out, Span{Start: int(offs[g[0]][0]), End: int(offs[g[1]-1][1]), Label: ent, Score: means[i]})
+			out = append(out, Span{Start: int(offs[g[0]].Start), End: int(offs[g[1]-1].End), Label: ent, Score: means[i]})
 		}
 	}
 	return out, nil

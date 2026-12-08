@@ -415,7 +415,10 @@ func TestGroupTagsIsSimpleAggregation(t *testing.T) {
 	if o := owner([]int{0, 3}, 8, 11, 5); o != 0 {
 		t.Fatalf("token 5 of windows [0,8) and [3,11), equally far from an edge, is read from window %d", o)
 	}
-	if s := redact("john lives in paris", []Span{{0, 4, "PER", 1}, {14, 19, "LOC", 1}}, "[{label}]"); s != "[PER] lives in [LOC]" {
+	if s := redact("john lives in paris", []Span{{0, 4, "PER", 1}, {14, 19, "LOC", 1}}, "[{label}]", 0); s != "[PER] lives in [LOC]" {
 		t.Fatalf("redacted %q", s)
+	}
+	if s := redact("john lives in parís", []Span{{0, 4, "PER", 1}, {14, 20, "LOC", 1}}, "", '*'); s != "**** lives in *****" {
+		t.Fatalf("masked %q", s)
 	}
 }

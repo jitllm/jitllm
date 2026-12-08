@@ -209,6 +209,10 @@ func (s *scripted) Decide(ctx context.Context, o server.DecideOptions) (*server.
 	return nil, fmt.Errorf("%w: the scripted backend decides nothing", server.ErrInvalid)
 }
 
+func (s *scripted) Tag(ctx context.Context, o server.TagOptions) (*server.TagResult, error) {
+	return nil, fmt.Errorf("%w: the scripted backend tags nothing", server.ErrInvalid)
+}
+
 func (s *scripted) opts() server.GenerateOptions {
 	s.mu.Lock()
 	defer s.mu.Unlock()

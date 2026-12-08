@@ -41,6 +41,10 @@ type Backend interface {
 	// Decide is the one decision path; /v1/systemone calls this and nothing
 	// else to answer.
 	Decide(ctx context.Context, o DecideOptions) (*DecideResult, error)
+
+	// Tag is the one token-classification path; /v1/tag and /v1/redact
+	// call this and nothing else.
+	Tag(ctx context.Context, o TagOptions) (*TagResult, error)
 }
 
 // ModelSummary is the little a model list needs.

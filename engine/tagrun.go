@@ -78,3 +78,15 @@ func (s *Instance) TagReadout(rows []float32, n int, req []uint32, out []float32
 	}
 	return nil
 }
+
+// SetDeviceLayers offers up to max of the tagger's blocks to d (-1 as many
+// as it holds, nil d brings them home). The readout stays on the CPU.
+func (t *Tagger) SetDeviceLayers(d nn.LayerDevice, max int) error {
+	return t.st.SetDeviceLayers(d, max)
+}
+
+// DeviceBlocks is how many of the tagger's blocks run on a device.
+func (t *Tagger) DeviceBlocks() int { return t.st.GPULayers() }
+
+// DeviceDeclines is why the device refused the blocks it did not take.
+func (t *Tagger) DeviceDeclines() []DeviceDecline { return t.st.DeviceDeclines() }

@@ -16,6 +16,7 @@ import (
 func TestOpenHonoursAPageBudget(t *testing.T) {
 	// Every embedding model's vectors (embedprinciples_test.go).
 	eachEmbedModel(t, embedOpenHonoursAPageBudget)
+	eachTagModel(t, tagOpenHonoursAPageBudget)
 	// And a loop's blocks reading pages other blocks read
 	// (jlm.Config.WeightsOf), a mixture's expert bank among them: a budget
 	// below the pages evicts a page every pass's block reads. And a mixture
@@ -140,6 +141,7 @@ func forwardBatchFaultsGate(t *testing.T, opts ...Option) {
 	// (embedprinciples_test.go).
 	if len(opts) == 0 {
 		eachEmbedModel(t, embedLeaseFaultsItsBlocksIn)
+		eachTagModel(t, tagLeaseFaultsItsBlocksIn)
 	}
 }
 

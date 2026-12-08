@@ -157,3 +157,7 @@ func (f *fakeBackend) opts() GenerateOptions {
 	defer f.mu.Unlock()
 	return f.last
 }
+
+func (f *fakeBackend) Tag(ctx context.Context, o TagOptions) (*TagResult, error) {
+	return nil, fmt.Errorf("%w: the scripted backend tags nothing", ErrInvalid)
+}
