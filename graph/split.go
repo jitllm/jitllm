@@ -89,13 +89,15 @@ func PickWeights(g *Graph) ValueID {
 // RoutedInputs is what g's routed experts (g.Routed) read from the ops
 // before them, in the order they first read it, and their weighted sum: the
 // one value they make that a later op reads. It refuses a region reading
-// the block's inputs or a state, or making the block's output.
+// the block's inputs or a state, or making the block's output; the input a
+// split adds (SplitAdd) is the device's, not what the experts read.
 func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 	r := g.Routed
 	if r == (Region{}) || r.Lo < 0 || r.Hi > len(g.Ops) || r.Lo >= r.Hi {
 		return nil, -1, fmt.Errorf("a graph stating no routed experts")
 	}
 	made := map[ValueID]bool{}
+	share, _, _ := SplitInput(g)
 	seen := map[ValueID]bool{}
 	for _, v := range g.In {
 		seen[v] = true
@@ -107,7 +109,7 @@ func RoutedInputs(g *Graph) (in []ValueID, sum ValueID, err error) {
 		}
 		for _, v := range o.In {
 			switch {
-			case made[v]:
+			case made[v], v == share:
 			case seen[v] && !inList(in, v):
 				return nil, -1, fmt.Errorf("the routed experts read the block's input %s", g.Values[v].Name)
 			case !seen[v]:
@@ -184,7 +186,7 @@ func SplitRouted(g *Graph) (part *Graph, w, k int, err error) {
 		part.op(Op{Kind: OpSlice, In: []ValueID{row}, Out: []ValueID{s}, Attr: Attrs{Offset: off, Width: n}})
 		return s
 	}
-	mask := slice(jlm.RoleSplitMask.String(), w, k)
+	mask := slice("split mask", w, k)
 	masked := func() {
 		v := part.value(g.Values[pw].Name, k)
 		part.op(Op{Kind: OpMap, In: []ValueID{m.id(pw), mask}, Out: []ValueID{v}, Attr: Attrs{Fn: MapMul}})
@@ -211,15 +213,44 @@ func SplitRouted(g *Graph) (part *Graph, w, k int, err error) {
 	return part, w, k, nil
 }
 
+// SplitShare names the input SplitAdd adds to a block's graph.
+const SplitShare = "split share"
+
+// SplitInput is the input SplitAdd added to g, with the widths of its two
+// parts a row: the mask over the picks, then the other device's sum. -1
+// where g reads none.
+func SplitInput(g *Graph) (in ValueID, k, sum int) {
+	if g == nil || len(g.In) == 0 {
+		return -1, 0, 0
+	}
+	in = g.In[len(g.In)-1]
+	if g.Values[in].Name != SplitShare {
+		return -1, 0, 0
+	}
+	for _, o := range g.Ops {
+		if o.Kind == OpSlice && len(o.In) == 1 && o.In[0] == in {
+			if o.Attr.Offset == 0 {
+				k = o.Attr.Width
+			} else {
+				sum = o.Attr.Width
+			}
+		}
+	}
+	return in, k, sum
+}
+
 // SplitAdd is g as a device runs it with a selection split between it and
-// another (SplitRouted): each pick's weight (PickWeights) multiplied by a
-// vector of role mask, and a vector of role sum added to the routed
-// experts' weighted sum before any later op reads it. The device holds
-// the mask at 1 and the sum at 0 for a step it runs whole, and for a split
-// one writes 0 at the picks the other runs and their sum there. The sum
-// enters the rest of the block as the graph states it -- a shared expert
-// added to it, a norm over both -- so the split is exact whatever follows.
-func SplitAdd(g *Graph, mask, sum jlm.Role) (*Graph, error) {
+// another (SplitRouted): an input of its own, each row's mask over the
+// picks then the other's sum of that row's experts, the mask multiplying
+// each pick's weight (PickWeights) and the sum added to the routed experts'
+// weighted sum before any later op reads it. The device binds a row of
+// ones then zeros for a step it runs whole, and for a split one writes 0
+// at the picks the other runs and their sum there, each row its own. The
+// mask is read where the picks' weights are first read, past the banks.
+// The sum enters the rest of the block as the graph states it -- a shared
+// expert added to it, a norm over both -- so the split is exact whatever
+// follows.
+func SplitAdd(g *Graph) (*Graph, error) {
 	_, rs, err := RoutedInputs(g)
 	if err != nil {
 		return nil, err
@@ -228,18 +259,28 @@ func SplitAdd(g *Graph, mask, sum jlm.Role) (*Graph, error) {
 	if pw < 0 {
 		return nil, fmt.Errorf("the routed experts weight no pick")
 	}
+	k, sk := g.Values[pw].Width, g.Values[rs].Width
 	d := *g
 	d.Values = slices.Clip(g.Values)
 	add := func(name string, w int) ValueID {
 		d.Values = append(d.Values, Value{Name: name, Width: w})
 		return ValueID(len(d.Values) - 1)
 	}
-	pm, sm := add(mask.String(), g.Values[pw].Width), add(sum.String(), g.Values[rs].Width)
+	share := add(SplitShare, k+sk)
+	d.In = append(slices.Clip(g.In), share)
+	mask, pm := add(SplitShare+" mask", k), add(g.Values[pw].Name+" masked", k)
+	sum, sm := add(SplitShare+" sum", sk), add(g.Values[rs].Name+" shared", sk)
 	repl := map[ValueID]ValueID{}
-	d.Ops = make([]Op, 0, len(g.Ops)+2)
+	d.Ops = make([]Op, 0, len(g.Ops)+4)
 	for i, o := range g.Ops {
 		if i == g.Routed.Lo {
 			d.Routed.Lo = len(d.Ops)
+		}
+		if _, done := repl[pw]; !done && slices.Contains(o.In, pw) {
+			d.Ops = append(d.Ops,
+				Op{Kind: OpSlice, In: []ValueID{share}, Out: []ValueID{mask}, Attr: Attrs{Offset: 0, Width: k}},
+				Op{Kind: OpMap, In: []ValueID{pw, mask}, Out: []ValueID{pm}, Attr: Attrs{Fn: MapMul}})
+			repl[pw] = pm
 		}
 		if slices.ContainsFunc(o.In, func(v ValueID) bool { _, ok := repl[v]; return ok }) {
 			o.In = slices.Clone(o.In)
@@ -250,18 +291,16 @@ func SplitAdd(g *Graph, mask, sum jlm.Role) (*Graph, error) {
 			}
 		}
 		d.Ops = append(d.Ops, o)
-		if slices.Contains(o.Out, pw) {
-			d.Ops = append(d.Ops, Op{Kind: OpMap, In: []ValueID{pw}, Out: []ValueID{pm}, Weight: []Binding{{Role: mask, K: g.Values[pw].Width}}, Attr: Attrs{Fn: MapMul}})
-			repl[pw] = pm
-		}
 		if i == g.Routed.Hi-1 {
 			d.Routed.Hi = len(d.Ops)
-			d.Ops = append(d.Ops, Op{Kind: OpMap, In: []ValueID{rs}, Out: []ValueID{sm}, Weight: []Binding{{Role: sum, K: g.Values[rs].Width}}, Attr: Attrs{Fn: MapAdd}})
+			d.Ops = append(d.Ops,
+				Op{Kind: OpSlice, In: []ValueID{share}, Out: []ValueID{sum}, Attr: Attrs{Offset: k, Width: sk}},
+				Op{Kind: OpMap, In: []ValueID{rs, sum}, Out: []ValueID{sm}, Attr: Attrs{Fn: MapAdd}})
 			repl[rs] = sm
 		}
 	}
 	if _, ok := repl[pw]; !ok {
-		return nil, fmt.Errorf("the routed experts' pick weights are made by no op")
+		return nil, fmt.Errorf("the routed experts' pick weights are read by no op")
 	}
 	return &d, nil
 }
