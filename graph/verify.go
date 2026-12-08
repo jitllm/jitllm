@@ -279,7 +279,7 @@ func Verify(g *Graph, f Facts) error {
 				func(k int) { bad("%s: term %d's function is not an index's", at, k) })
 		case OpGatherRows:
 			a := o.Attr
-			if len(o.In) > 1 || len(o.Out) != 1 || len(a.Expr) == 0 || a.Span < 0 || a.Span > len(a.Expr) {
+			if len(o.Out) != 1 || len(a.Expr) == 0 || a.Span < 0 || a.Span > len(a.Expr) {
 				bad("%s: a row gather of %d inputs and %d terms bounded at %d", at, len(o.In), len(a.Expr), a.Span)
 				break
 			}
@@ -288,14 +288,23 @@ func Verify(g *Graph, f Facts) error {
 					bad("%s: gathers rows %d wide from a table %d wide", at, width(o.Out[0]), w.K)
 				}
 			}
-			if len(o.In) == 1 && width(o.In[0]) != width(o.Out[0]) {
-				bad("%s: gathers rows %d wide from rows %d wide", at, width(o.Out[0]), width(o.In[0]))
+			for _, v := range o.In {
+				if width(v) != width(o.Out[0]) {
+					bad("%s: gathers rows %d wide from rows %d wide", at, width(o.Out[0]), width(v))
+				}
 			}
-			indexTerms(a.Expr, GatherCol, func(k, j int) { bad("%s: term %d's operand %d does not name one a row index has", at, k, j) },
+			indexTerms(a.Expr, GatherOperands, func(k, j int) { bad("%s: term %d's operand %d does not name one a row index has", at, k, j) },
 				func(k int) { bad("%s: term %d's function is not an index's", at, k) })
-			if in, tables := 0, 0; len(o.In) == 0 || rows(o.In[0]) > 0 {
-				if len(o.In) == 1 {
-					in = rows(o.In[0])
+			for k, t := range a.Expr {
+				for j, x := range t.Args {
+					if j < t.Fn.Arity() && x.Kind == ArgIn && x.Index == GatherCol {
+						bad("%s: term %d reads the column, which a row index has none of", at, k)
+					}
+				}
+			}
+			if in, tables := 0, 0; !slices.ContainsFunc(o.In, func(v ValueID) bool { return rows(v) == 0 }) {
+				for _, v := range o.In {
+					in += rows(v)
 				}
 				for _, w := range o.Weight {
 					tables += max(w.Rows, 1)

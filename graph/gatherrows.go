@@ -23,6 +23,8 @@ const (
 	GatherTrailN   = jlm.GatherTrailN
 	GatherSamples  = jlm.GatherSamples
 	GatherCol      = jlm.GatherCol
+	GatherStep     = jlm.GatherStep
+	GatherStepPrev = jlm.GatherStepPrev
 	GatherOperands = jlm.GatherOperands
 )
 

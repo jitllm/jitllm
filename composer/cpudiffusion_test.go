@@ -13,13 +13,25 @@ import (
 // DiffusionCase is one of a motion diffusion's pieces composed from the
 // primitives, over Frames rows: Kind "step" is the guided update of a
 // denoising step (Dim features), "time" a step's sinusoidal embedding (Dim
-// wide), "fk" forward kinematics down Parents.
+// wide), "fk" forward kinematics down Parents, "rows" a step's rows gathered
+// from two inputs end to end, "steps" rows named by a step's request words
+// (Words' "request").
 type DiffusionCase struct {
 	Kind    string
 	Frames  int
 	Dim     int
 	Parents []int
 	X       []float32
+	Words   map[string][]uint32
+}
+
+// Tables is a copy of the case's tables, which a run may write.
+func (c DiffusionCase) Tables() map[string][]uint32 {
+	t := map[string][]uint32{}
+	for k, v := range c.Words {
+		t[k] = append([]uint32{}, v...)
+	}
+	return t
 }
 
 func (c DiffusionCase) String() string {
@@ -76,6 +88,14 @@ func DiffusionCases() []DiffusionCase {
 			copy(row[18*j:], RandRow(rng, 3, 1))
 		}
 		cs = append(cs, DiffusionCase{Kind: "fk", Frames: f, Dim: 3 * j, Parents: p, X: x})
+	}
+	for _, s := range [][2]int{{1, 3}, {4, 5}, {9, 17}} {
+		cs = append(cs, DiffusionCase{Kind: "rows", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1)})
+	}
+	for _, s := range [][4]int{{2, 3, 1, 0}, {5, 7, 4, 1}, {9, 2, 3, 8}} {
+		req := make([]uint32, RequestRows+s[0])
+		req[RequestStep], req[RequestStepPrev] = uint32(s[2]), uint32(s[3])
+		cs = append(cs, DiffusionCase{Kind: "steps", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1), Words: map[string][]uint32{"request": req}})
 	}
 	return cs
 }
@@ -172,6 +192,20 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 			return ix.Add(ix.Mul(row, ix.K(w)), ix.Add(ix.K(18*j), ix.Rem(col, ix.K(3), jn)))
 		})
 		b.Out(b.Emit(graph.OpAdd, []graph.ValueID{pos, root}, []graph.Result{{Name: "joints", Width: 3 * j}}, nil, graph.Attrs{}, nil, nil)[0])
+	case "rows":
+		x := b.In("x", d)
+		y := mapOf(graph.MapSin, "y", d, x)
+		var ix graph.Index
+		t := ix.Add(ix.Mul(ix.In(graph.GatherRow), ix.K(3)), ix.K(1))
+		at := ix.Rem(t, ix.K(2*c.Frames), ix.Div(t, ix.K(2*c.Frames)))
+		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x, y}, []graph.Result{{Name: "rows", Width: d}}, nil, ix.Attrs(at), nil, nil)[0])
+	case "steps":
+		x := b.In("x", d)
+		var ix graph.Index
+		row := ix.In(graph.GatherRow)
+		odd := ix.Rem(row, ix.K(2), ix.Div(row, ix.K(2)))
+		at := ix.Where(ix.Less(odd, ix.K(1)), ix.In(graph.GatherStep), ix.In(graph.GatherStepPrev))
+		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "rows", Width: d}}, nil, ix.Attrs(at), nil, nil)[0])
 	}
 	return b.G
 }
@@ -180,10 +214,40 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 // (kimodo's DDIMSampler and ClassifierFreeGuidedModel "separated",
 // PositionalEncoding's table at the step, joints_from_global_rots), in
 // float32 where it is float32. Where wrong, the violation: the guidance
-// weights swapped, sin and cos swapped, every joint hung from the root.
+// weights swapped, sin and cos swapped, every joint hung from the root, the
+// rows gathered from the first input alone and the step's two words swapped.
 func DiffusionWant(c DiffusionCase, wrong bool) []float32 {
 	d := c.Dim
 	switch c.Kind {
+	case "rows":
+		out := make([]float32, c.Frames*d)
+		for r := range c.Frames {
+			s := (3*r + 1) % (2 * c.Frames)
+			for i := range d {
+				switch {
+				case s < c.Frames:
+					out[r*d+i] = c.X[s*d+i]
+				case !wrong:
+					out[r*d+i] = float32(math.Sin(float64(c.X[(s-c.Frames)*d+i])))
+				}
+			}
+		}
+		return out
+	case "steps":
+		req := c.Words["request"]
+		st, pr := int(req[RequestStep]), int(req[RequestStepPrev])
+		if wrong {
+			st, pr = pr, st
+		}
+		out := make([]float32, c.Frames*d)
+		for r := range c.Frames {
+			s := st
+			if r%2 == 1 {
+				s = pr
+			}
+			copy(out[r*d:(r+1)*d], c.X[s*d:])
+		}
+		return out
 	case "step":
 		wt, wc := float32(diffWText), float32(diffWCons)
 		if wrong {
@@ -259,7 +323,7 @@ func gateComposedCPUDiffusion(t *testing.T, cpuOn cpuArm) {
 			t.Fatalf("%v: %v", c, err)
 		}
 		vals := map[graph.ValueID][]uint32{g.In[0]: append([]uint32{}, f32Words(c.X)...)}
-		if err := runCPUGridValues(cpuOn, codes, g, vals, [3][]uint32{}, nil, func(graph.ValueID) int { return c.Frames }, nil); err != nil {
+		if err := runCPUGridValues(cpuOn, codes, g, vals, [3][]uint32{}, c.Tables(), func(graph.ValueID) int { return c.Frames }, nil); err != nil {
 			t.Fatalf("%v: %v", c, err)
 		}
 		got := wordsF32(vals[g.Out[0]])[:c.Frames*c.Width()]

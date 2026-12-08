@@ -2168,6 +2168,7 @@ input	graph/verify.go	"%s: head dots of %d heads of %d against %d weights into %
 input	graph/verify.go	"%s: term %d's function is not an index's"
 input	graph/verify.go	"%s: term %d's operand %d does not name one a count has"
 input	graph/verify.go	"%s: term %d's operand %d does not name one a row index has"
+input	graph/verify.go	"%s: term %d reads the column, which a row index has none of"
 input	graph/verify.go	"%s: term %d's operand %d does not name one an index has"
 input	graph/verify.go	"%s: %d inputs past the query beside a bias of %d and sinks a row %v"
 input	graph/verify.go	"%s: a score bias of %d over %d heads of %d distances"

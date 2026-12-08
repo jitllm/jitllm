@@ -15,6 +15,14 @@ const (
 	RequestGridH = 1
 )
 
+// RequestStep and RequestStepPrev are a diffusion step's request words
+// (graph.GatherStep, graph.GatherStepPrev), which a picture's grid words
+// are in a picture's step.
+const (
+	RequestStep     = RequestGrid
+	RequestStepPrev = RequestGridH
+)
+
 // A picture's own request words (graph.OpPicture): its width and height in
 // pixels, and its rows' stride in bytes; a second plane's stride in bytes,
 // the byte offsets of its second and third planes in the step's picture
