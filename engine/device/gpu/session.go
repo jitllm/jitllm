@@ -115,7 +115,7 @@ func (s *gpuSession) EndPlacement() {
 func (s *gpuSession) enter() []*devTier { return s.take() }
 
 // step takes, shared, the tier's call lock and the call locks of the
-// devices the session's call runs on and may take a page from (stepDevs):
+// devices the session's call runs on and may page out (stepDevs):
 // other sessions' steps run beside it, a call that took them exclusively
 // waits for them, and a block staged on a device the call does not reach
 // (holdBetweenSteps) does not hold it up.
