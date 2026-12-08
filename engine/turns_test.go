@@ -1,0 +1,273 @@
+package engine
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+)
+
+// turnModels are the two models TestTwoModelsTakeTurnsOnACard shares a card
+// between.
+func turnModels() []string {
+	return []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "SmolLM2-360M-Instruct-Q8_0.gguf"}
+}
+
+// TestTwoModelsTakeTurnsOnACard is token-level sharing's gate: two models
+// share one card (Turns) a token at a time -- quantum 1, an hour between
+// tokens' deadlines and a lead of longer, so the other model's waiter is
+// always near and always the earlier -- each driven by a Batcher of its own,
+// and each decodes what it decodes alone on the card.
+// The turns are counted: they pass at least once a token. The "fits" arm's
+// card holds both models, so no turn moves an instance; the "tight" arm's
+// holds one, so every turn moves the other model's instance off to the CPU
+// with its session's history and the turn's onto the card, and no block is
+// declined. The violations: whole-phase leases (quantum 0) do not interleave,
+// and a move off the card that loses the history (Turns.evictFault: the
+// sessions reset) changes a model's tokens.
+func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
+	var ms []*model.Model
+	for _, name := range turnModels() {
+		p, ok := existingModel(testmodels.Path(name))
+		if !ok {
+			testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS) -- this gate proved nothing", name)
+		}
+		m, err := model.Open(jlmOf(t, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		ms = append(ms, m)
+	}
+	dev := testdevices.Take(t, 1, "cuda:0")[0]
+	prompts := [][]int32{
+		ms[0].Vocab.Encode("The capital of France is a city that", true),
+		ms[1].Vocab.Encode("Once upon a time, in a small village by the sea", true),
+	}
+	const gen = 12
+	roundRobin := []TurnOption{WithTurnDeadlines(0, time.Hour), WithTurnLead(1000 * time.Hour)}
+	open := func(budget uint64) *gpu.GPU {
+		t.Helper()
+		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
+		if budget > 0 {
+			opts = append(opts, gpu.WithBudget(budget))
+		}
+		g, err := openGPU(t, opts...)
+		if err != nil || g == nil {
+			noDevice(t, dev, err)
+		}
+		return g
+	}
+	// Each model alone on the card, and what it charges the card.
+	g := open(0)
+	alone := make([][]int32, len(ms))
+	charge := make([]uint64, len(ms))
+	for i, m := range ms {
+		before := g.Pools()[0].Used()
+		out, _ := turnDecode(t, g, dev, []*model.Model{m}, prompts[i:i+1], gen, nil, func() {
+			charge[i] = g.Pools()[0].Used() - before
+		})
+		alone[i] = out[0]
+	}
+	g.Close()
+	t.Logf("alone: %v; the card charged %d and %d bytes", alone, charge[0], charge[1])
+	both := charge[0] + charge[1]
+	tight := max(charge[0], charge[1]) + min(charge[0], charge[1])/2
+	for _, arm := range []struct {
+		name   string
+		budget uint64
+	}{{"fits", 0}, {"tight", tight}} {
+		t.Run(arm.name, func(t *testing.T) {
+			g := open(arm.budget)
+			defer g.Close()
+			tn := NewTurns(dev, 1, roundRobin...)
+			got, _ := turnDecode(t, g, dev, ms, prompts, gen, tn, nil)
+			st := tn.Stats()
+			t.Logf("%s (budget %d of %d): %+v", arm.name, arm.budget, both, st)
+			for i := range ms {
+				if !equalIDs(got[i], alone[i]) {
+					t.Errorf("model %d decoded %v taking turns, %v alone", i, got[i], alone[i])
+				}
+			}
+			if st.Turns < gen {
+				t.Errorf("%d turns for %d tokens a model: the models did not interleave per token", st.Turns, gen)
+			}
+			if st.Declined > 0 {
+				t.Errorf("the card declined %d block(s) with every other instance off it", st.Declined)
+			}
+			if st.Stranded > 0 {
+				t.Errorf("%d session(s) kept history where their instance no longer ran the block", st.Stranded)
+			}
+			switch {
+			case arm.budget == 0 && st.Evicted > 0:
+				t.Errorf("the card holds both models and %d turn(s) moved an instance off it", st.Evicted)
+			case arm.budget > 0 && (st.Evicted < gen || st.KVBytes == 0):
+				t.Errorf("the card holds one model and %d turn(s) moved one off it, %d history bytes: the turns did not move the models", st.Evicted, st.KVBytes)
+			}
+			// Whole-phase leases: the turn passes once a model holds none.
+			whole := NewTurns(dev, 0, roundRobin...)
+			turnDecode(t, g, dev, ms, prompts, gen, whole, nil)
+			if ws := whole.Stats(); ws.Turns >= gen {
+				t.Errorf("whole-phase leases passed the turn %d times: the count cannot tell them from token leases", ws.Turns)
+			}
+			if arm.budget == 0 {
+				return
+			}
+			bad := NewTurns(dev, 1, roundRobin...)
+			bad.evictFault = func(in *Instance) error {
+				in.Place(func(in *Instance) { in.MoveBlocks(in.lo, in.hi, "cpu") })
+				var hist []*Session
+				in.With(func(in *Instance) { hist = append(hist, in.hist...) })
+				for _, o := range hist {
+					in.As(o, func(in *Instance) { in.Reset() })
+				}
+				return nil
+			}
+			lost, _ := turnDecode(t, g, dev, ms, prompts, gen, bad, nil)
+			if equalIDs(lost[0], alone[0]) && equalIDs(lost[1], alone[1]) {
+				t.Errorf("turns that lost the history off the card decoded every model's tokens: the gate cannot see a lost history")
+			}
+		})
+	}
+}
+
+// turnDecode runs each of ms's prompt as a Batcher's sequence on an instance
+// of its own placed on dev of g, the batchers stepped in turn until every
+// sequence has gen tokens; the instances take turns on tn when it is set.
+// placed runs once every instance is placed. It returns each sequence's
+// tokens and the steps the loop took.
+func turnDecode(t *testing.T, g *gpu.GPU, dev string, ms []*model.Model, prompts [][]int32, gen int, tn *Turns, placed func()) ([][]int32, int) {
+	t.Helper()
+	bs := make([]*Batcher, len(ms))
+	seqs := make([]*Seq, len(ms))
+	for i, m := range ms {
+		maxSeq := len(prompts[i]) + gen + 1
+		in := testInstance(t, m, maxSeq, WithPlacement(Placement{Rest: &Place{On: dev}}))
+		if err := in.SetDevice(g); err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		pool := NewPool()
+		if tn != nil {
+			pool.TakeTurns(tn)
+		}
+		if err := pool.Serve(in, 0); err != nil {
+			t.Fatal(err)
+		}
+		bs[i] = NewBatcher(m, pool, 1, maxSeq)
+		defer bs[i].Close()
+		seqs[i] = &Seq{Prompt: prompts[i], MaxTokens: gen}
+		bs[i].Submit(seqs[i])
+	}
+	if placed != nil {
+		placed()
+	}
+	deadline := time.Now().Add(10 * time.Minute)
+	steps := 0
+	for {
+		left := 0
+		for i, b := range bs {
+			if _, err := b.Step(); err != nil {
+				t.Fatalf("model %d: %v", i, err)
+			}
+			if !seqs[i].Done {
+				left++
+			}
+		}
+		steps++
+		if left == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after %d steps %d sequence(s) still run: the turns never passed", steps, left)
+		}
+	}
+	out := make([][]int32, len(ms))
+	for i, s := range seqs {
+		if s.Err != nil {
+			t.Fatalf("model %d: %v", i, s.Err)
+		}
+		out[i] = s.Out
+	}
+	return out, steps
+}
+
+// turnAllocs is TestDecodeDoesNotAllocate's arm for a token under Turns: two
+// sessions of one instance on g's device dev, leased by a pool that takes
+// turns there, each asking for its lease again before every token
+// (Session.Acquire, the turns' Due counting it) and stepping as rows of one
+// step. A warm token allocates nothing.
+func turnAllocs(t *testing.T, m *model.Model, g *gpu.GPU, dev string, io ...Option) {
+	const warm, n = 128, 64
+	prompts := []string{"The capital of France is", "Water boils at a temperature of"}
+	ctx := context.Background()
+	in := testInstance(t, m, 64+warm+n, io...)
+	defer in.Close()
+	if err := in.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	if in.GPULayers() != m.Cfg.NLayer || !in.HeadOnDevice() {
+		t.Skipf("CARD TOO SMALL: %d of %d blocks, head %v -- a joint step needs them all, this arm proved nothing",
+			in.GPULayers(), m.Cfg.NLayer, in.HeadOnDevice())
+	}
+	tn := NewTurns(dev, 1)
+	pool := NewPool()
+	pool.TakeTurns(tn)
+	if err := pool.Serve(in, 0); err != nil {
+		t.Fatal(err)
+	}
+	sess := make([]*Session, len(prompts))
+	runs := make([]Run, len(prompts))
+	toks := make([][1]int32, len(prompts))
+	for i, p := range prompts {
+		ids := m.Vocab.Encode(p, true)
+		s, err := pool.NewSession(len(ids) + warm + n + 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.Run(ctx, PhasePrefill, func(in *Instance) error {
+			_, err := in.Prefill(ids)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		sess[i] = s
+	}
+	step := func(at int) {
+		for i, s := range sess {
+			if err := s.Acquire(ctx, PhaseGenerate); err != nil {
+				t.Fatal(err)
+			}
+			toks[i][0] = int32(3 + (at+i)%64)
+			runs[i] = Run{Session: s, Tokens: toks[i][:], Logits: true}
+		}
+		if _, err := StepRuns(runs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k := range warm {
+		step(k)
+	}
+	if err := prefaultExperts(in); err != nil {
+		t.Fatal(err)
+	}
+	c0 := g.Stats()
+	r0 := m.Container.Reads()
+	w := countAllocs(func() {
+		for k := range n {
+			step(warm + k)
+		}
+	})
+	if got := sess[0].tw.toks; got < warm+n {
+		t.Fatalf("the turns counted %d tokens of %d: the leases were not asked again before each", got, warm+n)
+	}
+	if st := tn.Stats(); st.Preempts != 0 || st.Turns != 0 {
+		t.Fatalf("one model's turns preempted %d lease(s) and passed %d time(s)", st.Preempts, st.Turns)
+	}
+	allocVerdict(t, "two sessions' tokens under turns", w, n, m.Container.Reads()-r0, g.Stats().Captures-c0.Captures)
+}
