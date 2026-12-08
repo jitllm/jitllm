@@ -3347,13 +3347,6 @@
    "out": "x"
   },
   {
-   "op": "norm",
-   "if": "stored('output_norm') and not layer_norm",
-   "in": "x",
-   "w": "output_norm",
-   "out": "x"
-  },
-  {
    "op": "matvec",
    "if": "stored('scorer')",
    "in": "x",
@@ -3428,18 +3421,12 @@
   },
   {
    "op": "layer_norm",
-   "if": "stored('scorer') and stored('scorer_norm')",
+   "if": "stored('scorer')",
    "in": "g",
    "w": [
     "scorer_norm",
     "scorer_norm.bias?"
    ],
-   "out": "x"
-  },
-  {
-   "op": "let",
-   "if": "stored('scorer') and not stored('scorer_norm')",
-   "in": "g",
    "out": "x"
   },
   {
