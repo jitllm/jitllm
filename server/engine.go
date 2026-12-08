@@ -141,6 +141,9 @@ type Config struct {
 	// of the model's host share, and never more than an eighth of what the
 	// host has available when the cache grows (storeLimit).
 	MemCacheBytes uint64
+	// TagMaxBytes bounds the bytes of one tag or redact request's texts
+	// together; zero is DefaultTagMaxBytes.
+	TagMaxBytes int
 	// HostBudget is the host memory every loaded model's share is divided
 	// from. Zero asks the host at each load: sched.MemBudget, the smallest of
 	// the cgroup's limit, the bound NUMA nodes' memory and what is available,
@@ -203,6 +206,9 @@ func (c *Config) withDefaults() {
 	}
 	if c.Version == "" {
 		c.Version = "dev"
+	}
+	if c.TagMaxBytes <= 0 {
+		c.TagMaxBytes = DefaultTagMaxBytes
 	}
 }
 

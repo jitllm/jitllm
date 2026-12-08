@@ -142,10 +142,7 @@ func tagCmd(args []string, redact bool) error {
 			res.Spans[i] = tagLineSpan{Start: s.Start, End: s.End, Label: s.Label, Score: s.Score, Text: text[s.Start:s.End]}
 		}
 		if redact {
-			r, err := tg.Redact(text, opts...)
-			if err != nil {
-				return err
-			}
+			r := engine.RedactSpans(text, spans, opts...)
 			res.Redacted = &r
 		}
 		fmt.Fprintf(os.Stderr, "%d spans in %v\n", len(spans), time.Since(t).Round(time.Microsecond))

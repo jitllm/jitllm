@@ -13,6 +13,9 @@ import (
 // nothing else, so a span served here is the span `jitllm tag` prints for
 // the same model and text.
 
+// DefaultTagMaxBytes is Config.TagMaxBytes where unset.
+const DefaultTagMaxBytes = 16 << 20
+
 // TagOptions is Tag's input.
 type TagOptions struct {
 	// Model is a loaded model's id, or the file name it was loaded from.
@@ -74,6 +77,13 @@ func (e *Engine) Tag(ctx context.Context, o TagOptions) (*TagResult, error) {
 	if len(o.Inputs) == 0 {
 		return nil, fmt.Errorf("%w: tag needs at least one input", ErrInvalid)
 	}
+	size := 0
+	for _, s := range o.Inputs {
+		size += len(s)
+	}
+	if lim := e.cfg.TagMaxBytes; lim > 0 && size > lim {
+		return nil, fmt.Errorf("%w: %d bytes of text, and a tag request holds at most %d", ErrInvalid, size, lim)
+	}
 	lm, err := e.resolveModel(o.Model)
 	if err != nil {
 		return nil, err
@@ -102,7 +112,7 @@ func (e *Engine) Tag(ctx context.Context, o TagOptions) (*TagResult, error) {
 	if o.Redact {
 		res.Redacted = make([]string, len(o.Inputs))
 	}
-	opts := o.opts()
+	opts := append(o.opts(), engine.WithTagContext(ctx))
 	var asked error
 	err = x.ms.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
 		x.t.Use(in)
@@ -111,14 +121,15 @@ func (e *Engine) Tag(ctx context.Context, o TagOptions) (*TagResult, error) {
 				return asked
 			}
 			if o.Redact {
-				if res.Redacted[i], asked = x.t.Redact(text, opts...); asked != nil {
-					return asked
-				}
+				res.Redacted[i] = engine.RedactSpans(text, res.Spans[i], opts...)
 			}
 		}
 		return nil
 	})
 	if asked != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, asked)
 	}
 	if err != nil {
