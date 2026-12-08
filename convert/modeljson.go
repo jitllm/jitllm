@@ -75,6 +75,9 @@ type mjConfig struct {
 	// Activation is the feed-forward's activation by its transformers name
 	// (mjActivations).
 	Activation string `json:"activation"`
+	// Named lists the activations no flag carries (mjNamedActivations) the
+	// class states over its container's, where its fixture gates them.
+	Named []string `json:"named_activations"`
 	// RopeScaling is the rope scaling object (rope_parameters or
 	// rope_scaling), null for none.
 	RopeScaling string `json:"rope_scaling"`
@@ -460,6 +463,11 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 	}
 	if mj.Config.Activation == "" && (mj.Graph == nil || len(mj.Graph.Use) != 0 || readsActivation(mj.Graph.Block)) {
 		return nil, fmt.Errorf("convert: %s states no activation, and its graph has an act op to read one", name)
+	}
+	for _, a := range mj.Config.Named {
+		if !slices.Contains(mjNamedActivations(), a) {
+			return nil, fmt.Errorf("convert: %s: named activation %q is not one the container states by name", name, a)
+		}
 	}
 	for f := range mj.Config.Flags {
 		if _, ok := mjFlags()[f]; !ok && mjFlagsNotImplemented()[f] == "" {
@@ -1641,7 +1649,7 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 		act, _ := av.(string)
 		var ok bool
 		if af, ok = mjActivations()[act]; !ok {
-			if !slices.Contains(mjNamedActivations(), act) || cfg.Stated == nil {
+			if !slices.Contains(mjNamedActivations(), act) || !slices.Contains(mj.Config.Named, act) || cfg.Stated == nil {
 				return nil, fmt.Errorf("convert: %s: activation %v is not implemented: %w", c.path, av, ErrNotImplemented)
 			}
 			named = act

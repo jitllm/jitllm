@@ -18,6 +18,7 @@
     "vocab": "vocab_size ?? 50368",
     "head": {"tensor": "lm_head.weight", "tied": "true"},
     "activation": "hidden_activation ?? 'gelu'",
+    "named_activations": ["gelu"],
     "labels": "id2label",
     "window": {
       "size": "local_attention ?? ((sliding_window ?? 64) * 2)",

@@ -15,6 +15,7 @@
     "vocab": "vocab_size ?? 30522",
     "head": {"tensor": "lm_head.weight", "tied": "true"},
     "activation": "hidden_act ?? 'gelu'",
+    "named_activations": ["gelu"],
     "labels": "id2label",
     "require": [
       {"that": "(position_embedding_type ?? 'absolute') == 'absolute'", "else": "position_embedding_type is not absolute, the position table the class adds"},
