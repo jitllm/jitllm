@@ -1798,12 +1798,11 @@ type devShared struct {
 	// buffer every block's state passes through is sized for.
 	recSeats map[uint64]recSeat
 	// recSnaps are the prefix cache's restore points of the linear blocks,
-	// by block and name, and recSnapOrder them oldest first (recshare.go).
-	recSnaps map[recSnapKey]*recSnap
+	// by block, oldest first (recshare.go).
+	recSnaps map[int][]*recSnap
 	// flushFn and flushErr are flushTabs' session body and its error, kept.
-	flushFn      func(backend.Session)
-	flushErr     error
-	recSnapOrder []recSnapKey
+	flushFn  func(backend.Session)
+	flushErr error
 	// keepGraphs are the linear blocks' graphs that keep a call's rows, by
 	// the block's (reckeep.go).
 	keepGraphs map[*graph.Graph]*graph.Graph

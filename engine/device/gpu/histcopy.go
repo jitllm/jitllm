@@ -668,11 +668,12 @@ func (g *GPU) shareCopies(sid uint64, li, page int, key string, end int) bool {
 	}
 	g.mu.Lock()
 	o := g.at(sid, keyBlock(li))
-	devs := slices.Clone(g.devs)
-	g.mu.Unlock()
-	if o == nil {
+	if o == nil || !g.copiedBeside(o) {
+		g.mu.Unlock()
 		return true
 	}
+	devs := slices.Clone(g.devs)
+	g.mu.Unlock()
 	for _, d := range devs {
 		if d == o || d.copyN.Load() == 0 {
 			continue
@@ -842,11 +843,12 @@ func (g *GPU) appendRows(self uint64, d *devTier, lo, hi int, pos, slot []int, s
 func (g *GPU) refreshCopies(sid uint64, li int, s seqID, j0, j1, from int) bool {
 	g.mu.Lock()
 	o := g.at(sid, li)
-	devs := slices.Clone(g.devs)
-	g.mu.Unlock()
-	if o == nil {
+	if o == nil || !g.copiedBeside(o) {
+		g.mu.Unlock()
 		return true
 	}
+	devs := slices.Clone(g.devs)
+	g.mu.Unlock()
 	for _, d := range devs {
 		if d == o || d.copyN.Load() == 0 {
 			continue
@@ -869,6 +871,17 @@ func (g *GPU) refreshCopies(sid uint64, li int, s seqID, j0, j1, from int) bool 
 		}
 	}
 	return true
+}
+
+// copiedBeside reports that a device other than o holds a history copy, so
+// a warm step with none takes no snapshot of the devices. Callers hold g.mu.
+func (g *GPU) copiedBeside(o *devTier) bool {
+	for _, d := range g.devs {
+		if d != o && d.copyN.Load() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // copiesHeld is the copies this device holds, one a block and session.

@@ -10,17 +10,11 @@ import "github.com/jitllm/jitllm/backend"
 // seat. Nothing crosses the bus. The snapshots of a block are a bounded set,
 // the oldest reused for the next (recSnapCap), freed with the block.
 
-// recSnapKey names one block's snapshot.
-type recSnapKey struct {
-	li  int
-	key string
-}
-
 // recSnap is one snapshot: the convolution window and the delta state of one
 // sequence, its block's recC and recS floats, and the bytes it is charged.
 type recSnap struct {
 	c, s  backend.Buf
-	key   recSnapKey
+	key   string
 	bytes uint64
 }
 
@@ -53,15 +47,13 @@ func (g *devTier) snapRec(sid uint64, li int, key string) bool {
 	if !ok {
 		return false
 	}
-	k := recSnapKey{li, key}
-	sn := g.recSnaps[k]
+	sn := g.recSnapAt(li, key)
 	if sn == nil {
 		if sn = g.recSnapSlot(li); sn == nil {
 			return false
 		}
-		sn.key = k
-		g.recSnaps[k] = sn
-		g.recSnapOrder = append(g.recSnapOrder, k)
+		sn.key = key
+		g.recSnaps[li] = append(g.recSnaps[li], sn)
 	}
 	sh := rp.cur
 	if g.recShared {
@@ -96,32 +88,31 @@ func (g *devTier) flushSnaps(ok bool) bool {
 	return ok
 }
 
+// recSnapAt is block li's snapshot named key, nil when it keeps none.
+// Callers hold g.mu.
+func (g *devTier) recSnapAt(li int, key string) *recSnap {
+	for _, sn := range g.recSnaps[li] {
+		if sn.key == key {
+			return sn
+		}
+	}
+	return nil
+}
+
 // recSnapSlot is a snapshot buffer for block li: a new one while the block
 // keeps fewer than recSnapCap, else its oldest, forgotten. Callers hold g.mu.
 func (g *devTier) recSnapSlot(li int) *recSnap {
 	if g.recSnaps == nil {
-		g.recSnaps = map[recSnapKey]*recSnap{}
-	}
-	n := 0
-	for _, k := range g.recSnapOrder {
-		if k.li == li {
-			n++
-		}
+		g.recSnaps = map[int][]*recSnap{}
 	}
 	l := g.layers[li]
 	if l == nil {
 		return nil
 	}
-	if n >= g.recSnapCap(l) {
-		for i, k := range g.recSnapOrder {
-			if k.li != li {
-				continue
-			}
-			sn := g.recSnaps[k]
-			delete(g.recSnaps, k)
-			g.recSnapOrder = append(g.recSnapOrder[:i], g.recSnapOrder[i+1:]...)
-			return sn
-		}
+	if ss := g.recSnaps[li]; len(ss) > 0 && len(ss) >= g.recSnapCap(l) {
+		sn := ss[0]
+		g.recSnaps[li] = append(ss[:0], ss[1:]...)
+		return sn
 	}
 	before, why := g.stateHold(uint64(max(l.recC, 1)+l.recS)*4, nil)
 	if why != nil {
@@ -145,14 +136,13 @@ func (g *devTier) recSnapSlot(li int) *recSnap {
 
 // hasRec says block li keeps the snapshot named key. Callers hold g.mu.
 func (g *devTier) hasRec(li int, key string) bool {
-	_, ok := g.recSnaps[recSnapKey{li, key}]
-	return ok
+	return g.recSnapAt(li, key) != nil
 }
 
 // loadRec copies the snapshot named key into session sid's seat on block li,
 // both halves. Callers hold g.mu, outside any submission.
 func (g *devTier) loadRec(sid uint64, li int, key string) bool {
-	sn := g.recSnaps[recSnapKey{li, key}]
+	sn := g.recSnapAt(li, key)
 	l, _, st, ok := g.recSeatOf(sid, li)
 	if sn == nil || !ok {
 		return false
@@ -178,18 +168,11 @@ func (g *devTier) loadRec(sid uint64, li int, key string) bool {
 
 // freeRecSnaps frees block li's snapshots. Callers hold g.mu.
 func (g *devTier) freeRecSnaps(li int) {
-	kept := g.recSnapOrder[:0]
-	for _, k := range g.recSnapOrder {
-		if k.li != li {
-			kept = append(kept, k)
-			continue
-		}
-		sn := g.recSnaps[k]
-		delete(g.recSnaps, k)
+	for _, sn := range g.recSnaps[li] {
 		freeKV2(sn.c, sn.s)
 		g.refund(sn.bytes)
 	}
-	g.recSnapOrder = kept
+	delete(g.recSnaps, li)
 }
 
 // SnapRecs is snapRec for every block of lis, under one lock.

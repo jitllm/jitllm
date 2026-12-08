@@ -71,8 +71,9 @@ type Decider struct {
 	ids                       []int32
 	vals, keep, params, prior []float32
 	probs, stats              []float32
-	// input counts the prompt tokens the last Decide ran.
-	input int
+	// input counts the prompt tokens the last Decide ran, restored those of
+	// them the prefix cache held.
+	input, restored int
 	// one is a bidirectional prompt as its one span, kept so a warm question
 	// allocates nothing.
 	one [1]model.Span
@@ -146,6 +147,19 @@ func NewDecider(in *Instance) (*Decider, error) {
 // InputTokens is how many prompt tokens the last Decide ran.
 func (d *Decider) InputTokens() int { return d.input }
 
+// RestoredTokens is how many of InputTokens the prefix cache held, restored
+// rather than run.
+func (d *Decider) RestoredTokens() int { return d.restored }
+
+// Caches says whether the decider's prompts go through the prefix cache of
+// its instance's session (Instance.PrefillCached): a label readout over a
+// causal prompt, whose rows before a position are what any prompt with that
+// prefix computes. A non-causal prompt's rows read every row after them, so
+// no prefix of it stands for another; a marker or joint head reads its
+// scores at rows inside the prompt (MarkScores, JointScores), which a
+// restore would not run.
+func (d *Decider) Caches() bool { return d.lab != nil && !d.bidi }
+
 // Use points the decider at instance in: the instance a session's lease
 // hands it (Session.Run), which may differ from one lease to the next.
 func (d *Decider) Use(in *Instance) { d.in = in }
@@ -206,7 +220,7 @@ func (d *Decider) DecideMedia(state jinja.Value, qs []DecisionQuestion, pics []m
 	}
 	d.pics, d.videos = pics, videos
 	defer func() { d.pics, d.videos = nil, nil }()
-	d.input = 0
+	d.input, d.restored = 0, 0
 	if d.joint != nil {
 		return d.decideJoint(state, qs)
 	}
@@ -469,8 +483,11 @@ func (d *Decider) encode(text string) ([]int32, error) {
 
 // ask runs a prompt's ids and leaves its label pick in vals: the head's
 // projection of the question's ids alone, on whichever device holds the
-// head. It is the engine's half of a question, which makes no heap
-// allocation once warm (TestDecisionDoesNotAllocate).
+// head. A causal prompt restores the longest prefix its session's store
+// holds and runs the rest, its last row and the pick among it
+// (Instance.PrefillCached); a bidirectional one runs whole. It is the
+// engine's half of a question, which makes no heap allocation once warm
+// (TestDecisionDoesNotAllocate).
 func (d *Decider) ask(ids []int32) error {
 	s := d.in
 	s.Reset()
@@ -490,12 +507,13 @@ func (d *Decider) ask(ids []int32) error {
 		_, err = s.PrefillMixed(d.one[:]...)
 		d.one[0] = model.Span{}
 	} else {
-		_, err = s.Prefill(ids)
+		_, err = s.PrefillCached(ids)
 	}
 	if err != nil {
 		return err
 	}
 	d.input += len(ids)
+	d.restored += s.KVRestored()
 	if !s.Picked && (s.head == nil || !s.head.Picked) {
 		return fmt.Errorf("the prompt's labels were not picked: %v", s.prepErr())
 	}
@@ -527,10 +545,17 @@ func (d *Decider) askSpans(spans []model.Span) error {
 			h.Pick, h.PickVals = nil, nil
 		}
 	}()
-	if _, err := s.PrefillMixed(spans...); err != nil {
+	var err error
+	if d.bidi {
+		_, err = s.PrefillMixed(spans...)
+	} else {
+		_, err = s.PrefillCachedMixed(spans...)
+	}
+	if err != nil {
 		return err
 	}
 	d.input += rows
+	d.restored += s.KVRestored()
 	if !s.Picked && (s.head == nil || !s.head.Picked) {
 		return fmt.Errorf("the prompt's labels were not picked: %v", s.prepErr())
 	}

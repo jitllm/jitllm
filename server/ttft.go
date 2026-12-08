@@ -398,6 +398,25 @@ func (e *Engine) useStore(s *Session, o GenerateOptions) bool {
 	return s.lm.ttft.store != nil && !o.Continue && !s.cached
 }
 
+// attachDecider points a decider's fresh session at the model's store for
+// its life, as attachStore does a generate's: its questions' prompts share
+// the template's preamble and the state, and requests the preamble. A
+// decider whose prompts no prefix stands for (engine.Decider.Caches) is left
+// without one.
+func (t *ttft) attachDecider(in *engine.Instance, d *engine.Decider) error {
+	if t.kv == nil || !d.Caches() {
+		return nil
+	}
+	if err := in.SetCacheKey(t.ns); err != nil {
+		return err
+	}
+	if t.shared != nil && !t.layered && in.ShareKV(t.shared) == nil {
+		return nil
+	}
+	in.SetKVStore(t.kv)
+	return nil
+}
+
 // attachStore points s's instance at the model's store for one generate, or
 // takes it away. The instance is at position 0 (the caller reset it).
 //

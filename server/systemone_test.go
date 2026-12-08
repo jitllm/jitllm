@@ -77,13 +77,29 @@ func TestSystemOneMatchesTheEngine(t *testing.T) {
 		}
 		return r.StatusCode, out
 	}
-	code, got := post(body)
-	if code != http.StatusOK {
-		t.Fatalf("status %d: %s", code, got)
+	// The questions share the template's preamble and the state, which the
+	// model's memory cache holds for the second on, and the same request
+	// again finds every question's: the body is the Decider's with no store,
+	// byte for byte, each time.
+	lm := e.loadedNamed("oj")
+	var restored [2]int64
+	var got []byte
+	for i := range restored {
+		var code int
+		code, got = post(body)
+		if code != http.StatusOK {
+			t.Fatalf("status %d: %s", code, got)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("request %d: the server's body is not the Decider's:\n got %s\nwant %s", i, got, want)
+		}
+		restored[i] = e.MemCacheStats(lm).Restored
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("the server's body is not the Decider's:\n got %s\nwant %s", got, want)
+	if restored[0] == 0 || restored[1] <= 2*restored[0] {
+		t.Fatalf("the memory cache restored %d tokens after one request and %d after the same again: "+
+			"the questions' shared prefix was not found", restored[0], restored[1])
 	}
+	t.Logf("restored %d tokens in the first request, %d in the same again", restored[0], restored[1]-restored[0])
 	var parsed map[string]any
 	if err := json.Unmarshal(got, &parsed); err != nil {
 		t.Fatalf("the body is not JSON: %v", err)
