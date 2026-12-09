@@ -145,7 +145,7 @@ func (b *Buf) Bind(l string) { fmt.Fprintf(&b.body, "%s:\n", l) }
 // that looked like a hardware limit.
 func (b *Buf) Text(target, entry string, params []Param, group [3]int, resident int) string {
 	var s strings.Builder
-	fmt.Fprintf(&s, ".version 7.8\n.target %s\n.address_size 64\n", target)
+	fmt.Fprintf(&s, ".version %s\n.target %s\n.address_size 64\n", isa(target), target)
 	s.WriteString(b.module.String())
 	fmt.Fprintf(&s, ".visible .entry %s(\n", entry)
 	for i, p := range params {
@@ -175,4 +175,22 @@ func (b *Buf) Text(target, entry string, params []Param, group [3]int, resident 
 type Param struct {
 	Name string
 	Type string // "u64" for a buffer pointer, "u32" for a scalar
+}
+
+// isa is the PTX ISA version a module for target states: 7.8, which every
+// target up to sm_90 takes, or the first version that names a later target
+// (the PTX ISA's target notes). A module stating an older version than its
+// target is refused by the driver's JIT as invalid PTX, every kernel of it.
+func isa(target string) string {
+	switch sm := smOf(target); {
+	case sm <= 90:
+		return "7.8"
+	case sm == 100 || sm == 101:
+		return "8.6"
+	case sm == 120:
+		return "8.7"
+	case sm == 103 || sm == 121:
+		return "8.8"
+	}
+	return "9.0"
 }
