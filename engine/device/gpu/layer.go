@@ -3186,11 +3186,11 @@ func (g *devTier) rangeParity(sid uint64, lo, hi int) (m parityMask, ok bool) {
 	return m, true
 }
 
-// replayRecurrent is emitLinear's bookkeeping for a submission that replayed a
-// recording instead of emitting. The flip lives in Go, not in the graph, so a
-// replay must swap each linear block's halves by hand; otherwise the same
-// recording is chosen every token and the recurrence freezes. A token that
-// records ran emit during the capture and has already flipped.
+// replayRecurrent is the flips of a submission that replayed a recording
+// instead of emitting. The flip lives in Go, not in the graph, so a replay
+// must swap each linear block's halves by hand; otherwise the same recording
+// is chosen every token and the recurrence freezes. A token that records ran
+// emit during the capture, which logged its flips.
 func (g *devTier) replayRecurrent(sid uint64, lo, hi int) {
 	for li := lo; li < hi; li++ {
 		l := g.layers[li]
@@ -3198,13 +3198,25 @@ func (g *devTier) replayRecurrent(sid uint64, lo, hi int) {
 			continue
 		}
 		if _, has := g.stepPar(sid, l); has {
-			g.stepFlip(sid, l)
-			g.recSteps++
-			if g.rag != nil && g.rag.sid != nil {
-				g.SessionLinear++
-			}
+			g.flips = append(g.flips, l)
 		}
 	}
+}
+
+// commitFlips moves the step's sessions to the halves the submission wrote,
+// each linear block once: the log is the replay's or the last emit's, so a
+// capture dropped and issued again (errServedCold) does not flip its blocks
+// twice. It runs after the submission, failed or not: the blocks a failure
+// let run have stepped. Callers hold g.mu.
+func (g *devTier) commitFlips(sid uint64) {
+	for _, l := range g.flips {
+		g.stepFlip(sid, l)
+		g.recSteps++
+		if g.rag != nil && g.rag.sid != nil {
+			g.SessionLinear++
+		}
+	}
+	g.flips = g.flips[:0]
 }
 
 // hasRecurrent reports whether any block in [lo, hi) keeps a recurrent state.
@@ -4103,6 +4115,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	// both runs the sequence and records it: one source for both means a graph
 	// cannot differ from the launches it replaces.
 	emit := func() {
+		g.flips = g.flips[:0]
 		// The rotary table first: every block reads it and nothing writes it again.
 		// Both launches are pure functions of buffers, so a replay rebuilds it from
 		// whatever bs.rpos holds this token.
@@ -4251,12 +4264,13 @@ func (g *devTier) layersSession(s backend.Session) {
 					}
 				}
 				// The form wrote the other half: the session reads it next,
-				// as after emitLinear.
+				// once the submission is through (commitFlips).
 				if l.linear && err == nil {
-					g.stepFlip(sid, l)
-					g.recSteps++
-					if rag != nil && rag.sid != nil {
-						g.SessionLinear++
+					if g.recFaulted("emitflip") {
+						g.stepFlip(sid, l)
+						g.recSteps++
+					} else {
+						g.flips = append(g.flips, l)
 					}
 				}
 				continue
@@ -4375,6 +4389,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	// The staging writes and the readback stay outside it: a captured memcpy
 	// would bake in a Go heap address.
 	submit := func() {
+		g.flips = g.flips[:0]
 		if err != nil {
 			return
 		}
@@ -4414,6 +4429,9 @@ func (g *devTier) layersSession(s backend.Session) {
 			parts := g.Steps.Served
 			g.capturing = true
 			r, e := backend.Record(rec, emit)
+			if e == nil && err == nil && g.captureDropped() {
+				err = errServedCold
+			}
 			g.capturing = false
 			g.TCapture += time.Since(tc)
 			if errors.Is(err, errServedCold) {
@@ -4614,6 +4632,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	}
 
 	submit()
+	g.commitFlips(sid)
 
 	if err != nil {
 		return

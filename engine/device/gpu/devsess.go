@@ -161,6 +161,9 @@ type devSess struct {
 	// (the run's start index, or "a linear block is placed") are wrong in one
 	// direction or the other.
 	recSteps int
+	// flips is the linear blocks the running submission steps: a replay's, or
+	// the last emit's, flipped once the submission is through (commitFlips).
+	flips []*layer
 	// sub is the submission layersOnce hands layersSession, and subBytes its
 	// staging bytes; see submitArgs and stagingBytes.
 	sub      submitArgs
