@@ -203,35 +203,51 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 		scoring, s.ranked = append(scoring, p), best
 	}
 
-	keeping, t, above, m := s.threshold()
+	keeping, keys, t, above, m := s.threshold()
+	rg := []int{R, G}
 
-	// Each attended position kept where its block is: a held block forced
-	// in, or a candidate above the threshold, or at it up to the tie's bound
-	// while the quota has room.
+	// The tie's bound: the candidates at the threshold kept below it, none
+	// where the quota has no room past those above.
+	var lx exprs
+	lbd := s.bounds(&lx)
+	lr, lg := lx.coord(0), lx.coord(1)
+	room := lx.op(OpLess, ir.Pred, lx.at(0, rg, lr, lg), s.quota(&lx, lbd))
+	lx.sel(U, room, lx.op(OpAdd, U, lx.at(3, rg, lr, lg), lx.u(1)), lx.u(0))
+	lim := s.scratch("lim", U)
+
+	// Each block kept or not, once: a held block forced in, or a candidate
+	// above the threshold, or at it below the tie's bound.
+	var kx exprs
+	kbd := s.bounds(&kx)
+	kr, kg, kb := kx.coord(0), kx.coord(1), kx.coord(2)
+	kone := func(p int) int { return kx.sel(U, p, kx.u(1), kx.u(0)) }
+	k := kx.at(0, []int{R, G, NB}, kr, kg, kb)
+	tv := kx.at(3, rg, kr, kg)
+	over := kone(kx.op(OpLess, ir.Pred, tv, k))
+	at := kx.op(OpXor, U, kx.op(OpOr, U, over, kone(kx.op(OpLess, ir.Pred, k, tv))), kx.u(1))
+	at = kx.op(OpAnd, U, at, kone(kx.op(OpLess, ir.Pred, kx.u(0), k)))
+	under := kone(kx.op(OpLess, ir.Pred, kb, kx.at(4, rg, kr, kg)))
+	won := kx.op(OpOr, U, over, kx.op(OpAnd, U, at, under))
+	kx.op(OpAnd, U, s.held(&kx, kbd, kb), kx.op(OpOr, U, s.forced(&kx, kbd, kb), won))
+	kept := s.scratch("kept", U)
+
+	// Each attended position kept where its block is.
 	var mx exprs
-	bd := s.bounds(&mx)
 	mpos := mx.op(OpAdd, U, s.hs.start(&mx), mx.coord(2))
 	b := mx.op(OpMin, U, mx.op(OpDiv, U, mpos, mx.u(uint32(B))), mx.u(uint32(NB-1)))
-	one := func(p int) int { return mx.sel(U, p, mx.u(1), mx.u(0)) }
-	live := one(mx.op(OpLess, ir.Pred, mpos, s.hs.end(&mx)))
-	k := mx.orderKey(s.key(s, &mx, 0, bd, b))
-	rg := []int{R, G}
-	r, g := mx.coord(0), mx.coord(1)
-	tv, av, mv := mx.at(3, rg, r, g), mx.at(4, rg, r, g), mx.at(5, rg, r, g)
-	over := one(mx.op(OpLess, ir.Pred, tv, k))
-	at := mx.op(OpXor, U, mx.op(OpOr, U, over, one(mx.op(OpLess, ir.Pred, k, tv))), mx.u(1))
-	room := one(mx.op(OpLess, ir.Pred, av, s.quota(&mx, bd)))
-	under := mx.op(OpXor, U, one(mx.op(OpLess, ir.Pred, mv, b)), mx.u(1))
-	won := mx.op(OpOr, U, over, mx.op(OpAnd, U, at, mx.op(OpAnd, U, room, under)))
-	keep := mx.op(OpOr, U, s.forced(&mx, bd, b), mx.op(OpAnd, U, s.candidate(&mx, bd, b), won))
-	mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, mx.op(OpAnd, U, s.held(&mx, bd, b), keep)))
+	live := mx.sel(U, mx.op(OpLess, ir.Pred, mpos, s.hs.end(&mx)), mx.u(1), mx.u(0))
+	mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, mx.at(0, []int{R, G, NB}, mx.coord(0), mx.coord(1), b)))
 
 	var cx exprs
 	cx.at(0, []int{R, G, C}, cx.coord(0), cx.coord(1), cx.coord(2))
 
 	mask, out := maskOf(c, o.Out[0]), c.value(o.Out[0])
 	return append(append(scoring, keeping...),
-		Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(s.ranked, t, above, m), Out: mask, Expr: mx.e,
+		Prim{Kind: PrimMap, Shape: rg, In: s.tables(above, m), Out: lim, Expr: lx.e, Type: U,
+			Facts: Facts{Extents: s.ext()}},
+		Prim{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(keys, t, lim), Out: kept, Expr: kx.e, Type: U,
+			Facts: Facts{Range: s.hs.blocks(2, B), Extents: s.ext()}},
+		Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(kept), Out: mask, Expr: mx.e,
 			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}},
 		Prim{Kind: PrimReduce, Shape: []int{R, G, C}, In: s.tables(mask), Out: out, Combine: OpAdd, Expr: cx.e,
 			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}},
@@ -239,33 +255,45 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 }
 
 // threshold is the threshold each row's groups keep their candidates by, as
-// ranking every pair of them would keep them: in eight rounds of four bits
-// the largest score the quota of candidates reach (t), how many are above
-// it (above), and in rounds of four bits of a block's index the largest
-// index below which fewer candidates at t lie than the quota leaves room
-// for (m) -- those above t kept, and those at it up to m, the lower index
-// first among equals. Each round counts the candidates of the blocks the
-// row holds (a range of them), so its work follows the live history.
-func (s *selection) threshold() (prims []Prim, t, above, m Operand) {
+// ranking every pair of them would keep them: each candidate's ordered score
+// once (keys, 0 where a block does not compete), then in eight rounds of
+// four bits the largest score the quota of candidates reach (t), how many
+// are above it (above), and in rounds of four bits of a block's index the
+// largest index below which fewer candidates at t lie than the quota leaves
+// room for (m) -- those above t kept, and those at it up to m, the lower
+// index first among equals. Each round counts the blocks the row holds (a
+// range of them), so its work follows the live history.
+func (s *selection) threshold() (prims []Prim, keys, t, above, m Operand) {
 	U := ir.U32
 	R, G, NB := s.R, s.G, s.NB
 	rg := []int{R, G}
 	one := func(x *exprs, p int) int { return x.sel(U, p, x.u(1), x.u(0)) }
-	// count is a round's counts of the candidates term takes at fifteen
-	// bounds above base (0 for the first round), extra the inputs term
-	// reads after the page table.
+	key := func(x *exprs, j, b int) int {
+		return x.at(j, []int{R, G, NB}, x.coord(0), x.coord(1), x.op(OpMin, U, b, x.u(uint32(NB-1))))
+	}
+
+	keys = s.scratch("keys", U)
+	var kx exprs
+	kbd := s.bounds(&kx)
+	kb := kx.coord(2)
+	kk := kx.op(OpMax, U, kx.orderKey(s.key(s, &kx, 0, kbd, kb)), kx.u(1))
+	kx.sel(U, kx.op(OpLess, ir.Pred, kx.u(0), s.candidate(&kx, kbd, kb)), kk, kx.u(0))
+	prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(s.ranked), Out: keys, Expr: kx.e, Type: U,
+		Facts: Facts{Range: s.hs.blocks(2, s.a.Span), Extents: s.ext()}})
+
+	// count is a round's counts of the keys term takes at fifteen bounds
+	// above base (0 for the first round), extra the inputs term reads after
+	// the page table.
 	count := func(name string, base Operand, has bool, extra []Operand, term func(x *exprs, k, b, bound int) int, shift uint32) Prim {
 		var x exprs
 		r, g, d, b := x.coord(0), x.coord(1), x.coord(2), x.coord(3)
-		bd := s.bounds(&x)
-		in := s.tables(append([]Operand{s.ranked}, extra...)...)
+		in := s.tables(append([]Operand{keys}, extra...)...)
 		bound := x.op(OpShl, U, x.op(OpAdd, U, d, x.u(1)), x.u(shift))
 		if has {
 			bound = x.op(OpAdd, U, x.at(len(in), rg, r, g), bound)
 			in = append(in, base)
 		}
-		k := x.orderKey(s.key(s, &x, 0, bd, b))
-		x.op(OpAnd, U, term(&x, k, b, bound), s.candidate(&x, bd, b))
+		term(&x, key(&x, 0, b), b, bound)
 		return Prim{Kind: PrimReduce, Shape: []int{R, G, 15, NB}, In: in, Out: s.scratch(name, U), Combine: OpAdd, Type: U, Expr: x.e,
 			Facts: Facts{Range: s.hs.blocks(3, s.a.Span), Extents: s.ext()}}
 	}
@@ -302,10 +330,9 @@ func (s *selection) threshold() (prims []Prim, t, above, m Operand) {
 
 	above = s.scratch("above", U)
 	var ax exprs
-	abd := s.bounds(&ax)
-	ak := ax.orderKey(s.key(s, &ax, 0, abd, ax.coord(2)))
-	ax.op(OpAnd, U, one(&ax, ax.op(OpLess, ir.Pred, ax.at(3, rg, ax.coord(0), ax.coord(1)), ak)), s.candidate(&ax, abd, ax.coord(2)))
-	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, G, NB}, In: s.tables(s.ranked, t), Out: above, Combine: OpAdd, Type: U,
+	ak := key(&ax, 0, ax.coord(2))
+	one(&ax, ax.op(OpLess, ir.Pred, ax.at(3, rg, ax.coord(0), ax.coord(1)), ak))
+	prims = append(prims, Prim{Kind: PrimReduce, Shape: []int{R, G, NB}, In: s.tables(keys, t), Out: above, Combine: OpAdd, Type: U,
 		Expr: ax.e, Facts: Facts{Range: s.hs.blocks(2, s.a.Span), Extents: s.ext()}})
 
 	for round := range selectIndexBits / 4 {
@@ -313,7 +340,8 @@ func (s *selection) threshold() (prims []Prim, t, above, m Operand) {
 		c := count(fmt.Sprintf("mcnt%d", round), m, round > 0, []Operand{t}, func(x *exprs, k, b, bound int) int {
 			tv := x.at(3, rg, x.coord(0), x.coord(1))
 			ne := x.op(OpOr, U, one(x, x.op(OpLess, ir.Pred, k, tv)), one(x, x.op(OpLess, ir.Pred, tv, k)))
-			return x.op(OpAnd, U, x.op(OpXor, U, ne, x.u(1)), one(x, x.op(OpLess, ir.Pred, b, bound)))
+			at := x.op(OpAnd, U, x.op(OpXor, U, ne, x.u(1)), one(x, x.op(OpLess, ir.Pred, x.u(0), k)))
+			return x.op(OpAnd, U, at, one(x, x.op(OpLess, ir.Pred, b, bound)))
 		}, shift)
 		n := next(fmt.Sprintf("m%d", round+1), c.Out, m, round > 0, []Operand{above}, func(x *exprs, cnt int, bd selectBounds) int {
 			need := x.op(OpSub, U, s.quota(x, bd), x.at(3, rg, x.coord(0), x.coord(1)))
@@ -322,7 +350,7 @@ func (s *selection) threshold() (prims []Prim, t, above, m Operand) {
 		prims = append(prims, c, n)
 		m = n.Out
 	}
-	return prims, t, above, m
+	return prims, keys, t, above, m
 }
 
 // heads is each group's sum of its heads' dots through fn and the weights,
