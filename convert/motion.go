@@ -200,10 +200,14 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 		if err != nil {
 			return 0, err
 		}
-		if !v.IsInt() || v.AsInt() < 0 || v.AsInt() > math.MaxInt32 {
+		if !v.IsInt() {
 			return 0, fmt.Errorf("convert: %s: %s is %s, not a count", by, what, v.String())
 		}
-		return int(v.AsInt()), nil
+		n := v.AsInt()
+		if n < 0 || n > math.MaxInt32 {
+			return 0, fmt.Errorf("convert: %s: %s is %s, not a count", by, what, v.String())
+		}
+		return int(n), nil
 	}
 	blockOf := func(expr string) (int32, error) {
 		if expr == "" {
@@ -283,6 +287,14 @@ func motionGeometry(by string, st *motionStates, m *jlm.Motion, vars map[string]
 		to, ok := fields[k]
 		if !ok {
 			return fmt.Errorf("convert: %s: %q is no motion geometry field", by, k)
+		}
+		if v.IsInt() {
+			n := v.AsInt()
+			if n < 0 || n > math.MaxUint32 {
+				return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, f)
+			}
+			*to = uint32(n)
+			continue
 		}
 		if f < 0 || f > math.MaxUint32 || f != math.Trunc(f) {
 			return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, f)
