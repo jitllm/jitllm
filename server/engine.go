@@ -410,6 +410,9 @@ type LoadedModel struct {
 	// cpuListed is a load whose devices list the CPU (engine.WithCPU): the
 	// orchestrator moves its blocks there to make room only then.
 	cpuListed bool
+	// noDevice is why a load that let the server choose its devices opened
+	// none, every block running on the CPU device; empty when it opened one.
+	noDevice string
 	// hwIDs are the devices the tier opened, by their own ids, whatever the
 	// load called them (auto, gpu:0): what a new device is listed beside.
 	hwIDs []string
@@ -748,9 +751,11 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		hwIDs    []string
 		gateKeys []string
 	)
-	if g, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget); err != nil {
+	g, noDevice, err := e.openTier(o.DeviceIDs, o.Sessions, o.tierConfig, hostBudget)
+	if err != nil {
 		return nil, err
-	} else if g != nil {
+	}
+	if g != nil {
 		dev, gpux, closeDev = g, g, g.Close
 		devIDs = normaliseDeviceIDs(o.DeviceIDs)
 		hwIDs = resolveDeviceIDs(devIDs, g.Hardware())
@@ -825,6 +830,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		open:      o,
 		maxBlocks: o.MaxDeviceBlocks,
 		cpuListed: cpuListed,
+		noDevice:  noDevice,
 		sessions:  map[string]*Session{},
 		// A load that names the host alone, or caps the device blocks, is a
 		// placement the caller chose: the orchestrator leaves it (and its
@@ -1040,39 +1046,42 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 }
 
 // openTier opens the tier for the devices named, or returns nil when they name
-// none (the host alone). Only "auto" degrades to the host when it cannot open:
-// a spec that names a device asked for that device, and silently answering on
-// the CPU would be a wrong answer with a right shape. LoadModel opens the
-// model's tier with it, and attachDevice opens one for a model that had none.
-func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (*gpu.GPU, error) {
+// none (the host alone). Only "auto" degrades to the host when it cannot open,
+// and noDevice says why: a spec that names a device asked for that device, and
+// silently answering on the CPU would be a wrong answer with a right shape.
+// LoadModel opens the model's tier with it, and attachDevice opens one for a
+// model that had none.
+func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice string, err error) {
 	spec := strings.Join(ids, ",")
 	if spec == "" || spec == CPUGateID {
-		return nil, nil
+		return nil, "", nil
 	}
 	es, err := gpu.ParseDevices(spec)
 	if err != nil {
-		return nil, &DeviceError{err}
+		return nil, "", &DeviceError{err}
 	}
 	wantsDevice := false
 	for _, x := range es {
 		wantsDevice = wantsDevice || x.Device()
 	}
 	if !wantsDevice {
-		return nil, nil
+		return nil, "", nil
 	}
-	g, err := gpu.OpenWith(append(e.tierOptions(sessions, tierConfig, hostBudget), gpu.WithDevices(spec))...)
+	g, err = gpu.OpenWith(append(e.tierOptions(sessions, tierConfig, hostBudget), gpu.WithDevices(spec))...)
 	if err != nil {
 		if len(es) != 1 || es[0].API != "auto" {
-			return nil, &DeviceError{err}
+			return nil, "", &DeviceError{err}
 		}
-		return nil, nil
+		return nil, err.Error(), nil
 	}
-	return g, nil
+	return g, "", nil
 }
 
 // DefaultDevices is the placement a load takes when the caller names none:
-// every available device, as many blocks as fit, and the host when the machine
-// has no device. The host alone is asked for by name, as ["cpu"].
+// auto, the one device the tier measures fastest (gpu.ParseDevices) with the
+// CPU beside it, as many blocks as fit, and the host alone when the machine
+// has no device, saying why (LoadPlacement.NoDevice). Every device is "all".
+// The host alone is asked for by name, as ["cpu"].
 func DefaultDevices(ids []string) []string {
 	if len(ids) == 0 {
 		return []string{"auto"}
@@ -3409,7 +3418,7 @@ func (e *Engine) attachDevice(lm *LoadedModel, to string) error {
 		lm.deviceIDs, lm.hwIDs, lm.gateKeys = ids, ids, keys
 		lm.devMu.Unlock()
 	} else {
-		g, err := e.openTier([]string{to}, lm.open.Sessions, lm.open.tierConfig, hostBudget)
+		g, _, err := e.openTier([]string{to}, lm.open.Sessions, lm.open.tierConfig, hostBudget)
 		if err != nil {
 			return err
 		}
