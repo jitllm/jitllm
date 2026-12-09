@@ -152,11 +152,15 @@ func (g *devTier) RunRows(p *nn.RowsPart, live int, req, pos []uint32, in, out [
 	}
 	rs := &g.rows
 	inW, outW := gr.Values[gr.In[0]].Width, gr.Values[gr.Out[0]].Width
-	if err := g.rowsBufs(4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*(composer.RequestRows+p.Rows), 4*(p.Rows+1)); err != nil {
+	// The request is as long as the call hands it: a chained block reads
+	// each live row's key range past a word a row (OpRowsAttend's Offset).
+	if err := g.rowsBufs(4*p.Rows*inW, 4*max(p.Rows, on)*outW, 4*max(composer.RequestRows+p.Rows, len(req)), 4*(p.Rows+1)); err != nil {
 		g.fail("the composed picture rows: " + err.Error())
 		g.Steps.Decline(nn.PartRows, partNoRoom)
 		return false
 	}
+	sv.sl.tables[tableKey(composer.TableRequest)], sv.sl.tables[tableKey(composer.TablePos)] = rs.req, rs.pos
+	sv.sl.tables[tableKey(composer.TableCall)] = rs.call
 	rs.sv = sv
 	rs.inB, rs.outB = f32b(in), f32b(out[:on*outW])
 	rs.reqB, rs.posB = u32b(req), u32b(pos)
