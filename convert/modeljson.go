@@ -229,6 +229,7 @@ type mjKey struct {
 	Float  string `json:"float"`
 	Int32s string `json:"int32s"`
 	Bool   string `json:"bool"`
+	Str    string `json:"string"`
 	// If, where set, is a boolean expression: the key is written only where
 	// it holds, as a reference that writes the key only when it has one.
 	If string `json:"if"`
@@ -1199,7 +1200,7 @@ func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, 
 	spec := mj.Config.Keys[k]
 	var src string
 	n := 0
-	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Bool} {
+	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Bool, spec.Str} {
 		if s != "" {
 			src, n = s, n+1
 		}
@@ -1236,6 +1237,12 @@ func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, 
 			return meta.Value{}, fmt.Errorf("convert: %s: %s is %s, not a number", path, k, exprKind(v))
 		}
 		return meta.MakeFloat(float32(f)), nil
+	case spec.Str != "":
+		s, ok := v.(string)
+		if !ok {
+			return meta.Value{}, fmt.Errorf("convert: %s: %s is %s, not a string", path, k, exprKind(v))
+		}
+		return meta.MakeString(s), nil
 	}
 	list, ok := v.([]any)
 	if !ok {

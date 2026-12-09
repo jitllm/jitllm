@@ -15,6 +15,17 @@ const (
 	RequestGridH = 1
 )
 
+// RequestStep and RequestStepPrev are a diffusion step's request words
+// (graph.GatherStep, graph.GatherStepPrev), which a picture's grid words
+// are in a picture's step, and RequestWindow the rows of each of its
+// windows (graph.GatherWindow), its first request slot's first row: a
+// step's row slots past it start at slot 1.
+const (
+	RequestStep     = RequestGrid
+	RequestStepPrev = RequestGridH
+	RequestWindow   = RequestRows
+)
+
 // A picture's own request words (graph.OpPicture): its width and height in
 // pixels, and its rows' stride in bytes; a second plane's stride in bytes,
 // the byte offsets of its second and third planes in the step's picture
@@ -1073,13 +1084,14 @@ func decomposeRowsAttend(o graph.Op, c *Context) ([]Prim, error) {
 	wx.un(OpExp, F, wx.op(OpSub, F, wx.at(0, sh, wx.coord(0), wx.coord(1), wx.coord(2)), wx.at(1, qh, wx.coord(0), wx.coord(1))))
 	var lx exprs
 	lx.at(0, sh, lx.coord(0), lx.coord(1), lx.coord(2))
+	// The weighted values with the head its own axis, as a history's are: a
+	// head's elements move a value's row by one and its weight not at all.
 	var vx exprs
 	{
-		q, e, j := vx.coord(0), vx.coord(1), vx.coord(2)
-		h := vx.op(OpDiv, U, e, vx.u(uint32(hd)))
-		ve := e
+		q, h, e, j := vx.coord(0), vx.coord(1), vx.coord(2), vx.coord(3)
+		ve := vx.op(OpAdd, U, vx.op(OpMul, U, h, vx.u(uint32(hd))), e)
 		if G != H {
-			ve = kvAt(&vx, h, vx.op(OpRem, U, e, vx.u(uint32(hd))))
+			ve = kvAt(&vx, h, e)
 		}
 		vx.op(OpMul, F, vx.at(0, sh, q, h, j), vx.at(1, vs, j, ve))
 	}
@@ -1094,7 +1106,7 @@ func decomposeRowsAttend(o graph.Op, c *Context) ([]Prim, error) {
 		{Kind: PrimReduce, Shape: sh, In: []Operand{scores}, Out: maxes, Combine: OpMax, Init: int64(math.Float32bits(minus)), Expr: mx.e},
 		{Kind: PrimMap, Shape: sh, In: []Operand{scores, maxes}, Out: weights, Expr: wx.e},
 		{Kind: PrimReduce, Shape: sh, In: []Operand{weights}, Out: sums, Combine: OpAdd, Expr: lx.e},
-		{Kind: PrimReduce, Shape: []int{Q, D, R}, In: []Operand{weights, c.value(o.In[2])}, Out: num, Combine: OpAdd, Expr: vx.e},
+		{Kind: PrimReduce, Shape: []int{Q, H, hd, R}, In: []Operand{weights, c.value(o.In[2])}, Out: num, Combine: OpAdd, Expr: vx.e},
 		{Kind: PrimMap, Shape: []int{Q, D}, In: []Operand{num, sums}, Out: c.value(o.Out[0]), Expr: ox.e},
 	}, nil
 }

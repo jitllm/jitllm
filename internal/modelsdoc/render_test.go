@@ -24,6 +24,7 @@ func TestEveryNameNeedsALine(t *testing.T) {
 		{"a GGUF name with no line", func(l *lines) { delete(l.gguf, "qwen3next") }, "qwen3next"},
 		{"a class with no line", func(l *lines) { delete(l.hf, "KimiLinearForCausalLM") }, "KimiLinearForCausalLM"},
 		{"a projector with no line", func(l *lines) { delete(l.projector, "kimivl") }, "kimivl"},
+		{"a motion denoiser with no line", func(l *lines) { delete(l.motion, "kimodo") }, "kimodo"},
 		{"an empty line", func(l *lines) { l.gguf["llama"] = " " }, "llama"},
 		{"a line naming nothing", func(l *lines) { l.gguf["llama9"] = "Llama 9" }, "llama9"},
 	}
@@ -32,7 +33,7 @@ func TestEveryNameNeedsALine(t *testing.T) {
 		if derr != nil {
 			t.Fatal(derr)
 		}
-		l := lines{gguf: maps.Clone(d.GGUF), hf: maps.Clone(d.Classes), projector: maps.Clone(d.Projectors), audio: maps.Clone(d.Audio)}
+		l := lines{gguf: maps.Clone(d.GGUF), hf: maps.Clone(d.Classes), projector: maps.Clone(d.Projectors), audio: maps.Clone(d.Audio), motion: maps.Clone(d.Motion)}
 		c.edit(&l)
 		_, err := render(l)
 		if err == nil || !strings.Contains(err.Error(), c.want) {

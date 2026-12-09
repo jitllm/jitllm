@@ -45,6 +45,14 @@ func convertCmd(args []string) error {
 	plan := fs.Bool("plan", false, "safetensors only: read the shards' headers (by range, for a "+
 		"repository) and print the container the conversion would write -- its size, tensor count "+
 		"and anything it would refuse -- without converting")
+	weights := fs.String("weights", "", "safetensors only: the directory whose shards hold the weights, "+
+		"the source directory giving the config and tokenizer (an LLM2Vec encoder's base model)")
+	var adapters []string
+	fs.Func("adapter", "safetensors only: a PEFT LoRA adapter directory merged into the weights at "+
+		"conversion; repeat it to merge several, in order", func(d string) error {
+		adapters = append(adapters, d)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -88,6 +96,10 @@ func convertCmd(args []string) error {
 	st := sm != nil || convert.IsSafetensors(src)
 	// An mmproj is a GGUF-only contract, refused rather than ignored: a
 	// HuggingFace vision model carries its tower in the same directory.
+	motion := ""
+	if st && mmproj != "" && convert.IsMotion(mmproj) {
+		motion, mmproj = mmproj, ""
+	}
 	if st && mmproj != "" {
 		return fmt.Errorf("jitllm convert: %s is a safetensors model and %s is an "+
 			"mmproj: the two-file contract is GGUF's, and a HuggingFace tower "+
@@ -137,6 +149,15 @@ func convertCmd(args []string) error {
 		}
 		if *modelJSON != "" {
 			opts = append(opts, convert.WithModelJSON(*modelJSON))
+		}
+		if *weights != "" {
+			opts = append(opts, convert.WithWeights(*weights))
+		}
+		if len(adapters) != 0 {
+			opts = append(opts, convert.WithAdapters(adapters...))
+		}
+		if motion != "" {
+			opts = append(opts, convert.WithMotion(motion))
 		}
 		if *plan {
 			return planConvert(sm, src, dst, opts)

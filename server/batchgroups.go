@@ -88,7 +88,7 @@ func (lp *stepLoop) groupWorker(g *decGroup) {
 // -1 or above 1), every row is decoding on a model whose blocks are on several
 // cards and nothing waits for the loop.
 func (lp *stepLoop) groupCount() int {
-	if lp.groupsCfg == 0 || lp.groupsCfg == 1 || (lp.refused && lp.refusedFor == lp.shape) {
+	if lp.groupsCfg == 0 || lp.groupsCfg == 1 || (lp.refused && lp.refusedFor == lp.shape) || lp.lm.turns != nil {
 		return 1
 	}
 	gpu := lp.lm.gpuTier()

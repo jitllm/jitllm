@@ -10,6 +10,7 @@ support my workload". It lists:
 | `architectures` | every GGUF architecture name and the graph it converts to | `convert.Architectures` |
 | `safetensors_classes` | every Hugging Face class and its graph | `convert.HFClasses` |
 | `projectors` | every vision projector | `convert.Projectors` |
+| `motion_denoisers` | every text-to-motion denoiser | `convert.MotionDenoisers` |
 | `quantization` | the tensor types that decode, and those with packed generated kernels | `quant.Dequantable`, `quant.PackedTypes` |
 | `backends` | each host and device backend: implemented, and verified on which hardware, with the gates that are the evidence | `maintained.json` |
 | `api.endpoints` | every HTTP route, its methods, and each request field with what it does and its limits | the server's route table and request structs, by reflection |

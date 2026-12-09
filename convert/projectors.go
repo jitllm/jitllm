@@ -227,9 +227,10 @@ func projResizes() map[string]jlm.Flags {
 type projectorFile struct {
 	// Describe is docs/models.md's line for the vision tower's own name
 	// (towerArch).
-	Describe   string                  `json:"describe"`
-	Audio      map[string]*audioStates `json:"audio"`
-	Projectors map[string]*projStates  `json:"projectors"`
+	Describe   string                   `json:"describe"`
+	Audio      map[string]*audioStates  `json:"audio"`
+	Motion     map[string]*motionStates `json:"motion"`
+	Projectors map[string]*projStates   `json:"projectors"`
 }
 
 // projectorLibrary is projectors.json's vision projectors, each entry checked and its
@@ -531,6 +532,16 @@ func AudioProjectors() []string {
 		return nil
 	}
 	return slices.Sorted(maps.Keys(lib.Audio))
+}
+
+// MotionDenoisers is the motion denoisers projectors.json lists, by the
+// name it states each under.
+func MotionDenoisers() []string {
+	var lib projectorFile
+	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(lib.Motion))
 }
 
 // audioStates is an audio tower as the projector library states it: its

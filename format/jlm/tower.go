@@ -244,7 +244,10 @@ const (
 	// (0: Span) each read by Span/Width of them (graph.OpRowsAttend): a value
 	// of In[0]'s rows, whatever the picture's grid. With In[3] and Bind[0]
 	// it is a relative-position attention: row q's score over key j adds
-	// In[3]'s row q dotted with Bind[0]'s row for the position q-j.
+	// In[3]'s row q dotted with Bind[0]'s row for the position q-j. Where
+	// Offset is set, row q reads only the keys from the request's slot
+	// Offset to its slot Offset+1 (its row q): windows of rows, each
+	// attending itself.
 	TOpRowsAttend OpCode = 31
 	// TOpUnfold is each output row of a grid GridW rows wide as the Span x
 	// Span window of rows around it at Stride, tap-major, Width wide, zero
@@ -283,14 +286,24 @@ const (
 	TOpRowConv OpCode = 40
 	// TOpSub is In[0] less In[1].
 	TOpSub OpCode = 41
-	// TOpGather is rows gathered from In[0]'s rows where it reads one, then
+	// TOpGather is rows gathered from each In's rows in order, then
 	// the Bind tables' rows in order (a graph.OpGatherRows): each output row
 	// the source row Expr's last term is, over the gather's operands
 	// (GatherRow...), GatherNone a row of zeros; where Span is set its term
 	// Span-1 the last row written. Its rows are In[0]'s times Width, the
 	// program's where Width is 0.
 	TOpGather OpCode = 42
-	topCodes  OpCode = 43
+	// TOpPicFloats is the step's picture table's words as floats: Span rows
+	// of Width from word Offset (graph.OpPicFloats). It reads no value: a
+	// motion denoiser's step input.
+	TOpPicFloats OpCode = 43
+	// TOpGatherElems is each element of a result Width wide an element of
+	// In[0], its rows read end to end: the one Expr's last term is, over the
+	// gather's operands (GatherRow to GatherCol, the element's row and
+	// column), zero for one past them (a graph.OpGatherElems). Its rows are
+	// In[0]'s.
+	TOpGatherElems OpCode = 44
+	topCodes       OpCode = 45
 )
 
 // A stated rotary's layout (TOpRope's Chain).
@@ -599,7 +612,7 @@ func resizes(f Filter, p Precision) bool {
 }
 
 func (p *Program) valid(name string) error {
-	if len(p.Ops) == 0 || p.NIn == 0 && p.Ops[0].Code != TOpFrames {
+	if len(p.Ops) == 0 || p.NIn == 0 && p.Ops[0].Code != TOpFrames && p.Ops[0].Code != TOpPicFloats {
 		return fmt.Errorf("jlm: the tower's %s has %d inputs and %d ops", name, p.NIn, len(p.Ops))
 	}
 	for i, op := range p.Ops {
@@ -628,6 +641,10 @@ func (p *Program) valid(name string) error {
 			return fmt.Errorf("jlm: the tower's %s op %d breaks rows with an offset of %d", name, i, op.Offset)
 		case op.Code == TOpRowsAttend && !(len(op.In) == 3 && len(op.Bind) == 0 || len(op.In) == 4 && len(op.Bind) == 1):
 			return fmt.Errorf("jlm: the tower's %s op %d attends over %d values by %d tables", name, i, len(op.In), len(op.Bind))
+		case op.Code == TOpGatherElems && (op.Width < 1 || op.Expr == nil):
+			return fmt.Errorf("jlm: the tower's %s op %d gathers elements into rows of %d", name, i, op.Width)
+		case op.Code == TOpPicFloats && (op.Width < 1 || op.Span < 1):
+			return fmt.Errorf("jlm: the tower's %s op %d reads %d rows of %d floats", name, i, op.Span, op.Width)
 		case op.Code == TOpFrames && (op.Width < 2 || op.Stride < 1):
 			return fmt.Errorf("jlm: the tower's %s op %d frames %d samples every %d", name, i, op.Width, op.Stride)
 		case op.Code == TOpFeatureNorm && op.Eps <= 0:
@@ -651,8 +668,6 @@ func (p *Program) valid(name string) error {
 			return fmt.Errorf("jlm: the tower's %s op %d slices %d elements", name, i, op.Width)
 		case op.Code == TOpGather && len(op.In) == 0 && len(op.Bind) == 0:
 			return fmt.Errorf("jlm: the tower's %s op %d gathers from no source", name, i)
-		case op.Code == TOpGather && len(op.In) > 1:
-			return fmt.Errorf("jlm: the tower's %s op %d gathers from %d values", name, i, len(op.In))
 		case op.Code == TOpStated && (op.Expr == nil || op.Width < 0 || op.Width == 0 && len(op.In) == 0):
 			return fmt.Errorf("jlm: the tower's %s op %d states no expression or no width", name, i)
 		case op.Offset < 0:
@@ -677,7 +692,7 @@ func (p *Program) valid(name string) error {
 		case op.Code != TOpUnfold && op.Code != TOpConv && op.Code != TOpFrames && op.Stride != 0:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a stride of %d", name, i, op.Code, op.Stride)
 		}
-		if op.Code == TOpGather {
+		if op.Code == TOpGather || op.Code == TOpGatherElems {
 			if err := op.validGather(); err != nil {
 				return fmt.Errorf("jlm: the tower's %s op %d: %w", name, i, err)
 			}
@@ -706,9 +721,9 @@ func (op *TowerOp) arity() (in int, bind [2]int) {
 		return 0, [2]int{1, 1}
 	case TOpRowsAttend:
 		return -1, [2]int{0, 1}
-	case TOpFrames:
+	case TOpFrames, TOpPicFloats:
 		return 0, [2]int{0, 0}
-	case TOpFeatureNorm, TOpSplitRows:
+	case TOpFeatureNorm, TOpSplitRows, TOpGatherElems:
 		return 1, [2]int{0, 0}
 	case TOpRowConv:
 		return 1, [2]int{1, 1}

@@ -33,6 +33,11 @@ type layer struct {
 	// is the first half of a block cut in two (nn.LayerPlan.Cut), writing
 	// its rows to the scratch's cut, read back to the session's (SetCut).
 	cut int
+	// share, where not -1, is the input a split adds to the block's graph
+	// (graph.SplitAdd), and shareK and shareW its mask's width and its
+	// whole width a row: bound to rows of ones then zeros for a step the
+	// card runs whole (blockIO), and written for a split one (splitIn).
+	share, shareK, shareW int
 	// rowTabs is the row tables the block gathers from, each read in a call
 	// at a time.
 	rowTabs []*rowTable
@@ -214,11 +219,10 @@ type streamBank struct {
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
 	tab, rsel []uint32
-	// cw is a split step's mask as the card writes it (splitIn); splitSet
-	// says the block's split vectors hold the last split step's, and zero
-	// is what puts them back.
-	cw, zero []float32
-	splitSet bool
+	// share is a split step's rows of the block's split input as the card
+	// writes them (splitIn), stage what the routed experts read of them,
+	// read back.
+	share, stage []float32
 	// seen marks the experts a step's misses counted (missed), at mark.
 	seen []uint32
 	mark uint32
@@ -1431,6 +1435,14 @@ type blockScratch struct {
 	// cutBytes its size, grown to the widest call.
 	cut      backend.Buf
 	cutBytes int
+	// shareOff is the rows of a split's input a step the card runs whole
+	// reads (layer.share, shareScratch), shareBytes of shareW floats a row,
+	// its first shareK the mask; shareOn the rows a split step writes
+	// (shareOnScratch). shareIn is the inputs a block reading one binds
+	// (blockIO).
+	shareOff, shareOn                        backend.Buf
+	shareBytes, shareOnBytes, shareK, shareW int
+	shareIn                                  []backend.Buf
 	// streams is, by a step's rows, each residual stream of x as a view at
 	// its offset (x is stream-major), the inputs and the outputs a block of
 	// several streams binds (servedStreams).
@@ -1679,6 +1691,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.layers = map[int]*layer{}
 	}
 	l := &layer{nonCausal: p.NonCausal, windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut}
+	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
 	mkw := func(slot int, x nn.Weight) *resident {
 		q, ok := quantOf(x.T)
@@ -1975,21 +1988,6 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		if b != nil {
 			l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
 			l.auxBytes += uint64(4 * len(v.V))
-		}
-	}
-	// A split's vectors start as a step the card runs whole reads them.
-	if mk, sk := splitVecs(p.Graph); mk > 0 && sk > 0 {
-		one := make([]float32, mk)
-		for i := range one {
-			one[i] = 1
-		}
-		for _, v := range []nn.RoleVector{{Role: jlm.RoleSplitMask, V: one}, {Role: jlm.RoleSplitSum, V: make([]float32, sk)}} {
-			var b backend.Buf
-			up(&b, v.V)
-			if b != nil {
-				l.vecs = append(l.vecs, roleBuf{role: v.Role, buf: b})
-				l.auxBytes += uint64(4 * len(v.V))
-			}
 		}
 	}
 	if err == nil {
@@ -3188,11 +3186,11 @@ func (g *devTier) rangeParity(sid uint64, lo, hi int) (m parityMask, ok bool) {
 	return m, true
 }
 
-// replayRecurrent is emitLinear's bookkeeping for a submission that replayed a
-// recording instead of emitting. The flip lives in Go, not in the graph, so a
-// replay must swap each linear block's halves by hand; otherwise the same
-// recording is chosen every token and the recurrence freezes. A token that
-// records ran emit during the capture and has already flipped.
+// replayRecurrent is the flips of a submission that replayed a recording
+// instead of emitting. The flip lives in Go, not in the graph, so a replay
+// must swap each linear block's halves by hand; otherwise the same recording
+// is chosen every token and the recurrence freezes. A token that records ran
+// emit during the capture, which logged its flips.
 func (g *devTier) replayRecurrent(sid uint64, lo, hi int) {
 	for li := lo; li < hi; li++ {
 		l := g.layers[li]
@@ -3200,13 +3198,25 @@ func (g *devTier) replayRecurrent(sid uint64, lo, hi int) {
 			continue
 		}
 		if _, has := g.stepPar(sid, l); has {
-			g.stepFlip(sid, l)
-			g.recSteps++
-			if g.rag != nil && g.rag.sid != nil {
-				g.SessionLinear++
-			}
+			g.flips = append(g.flips, l)
 		}
 	}
+}
+
+// commitFlips moves the step's sessions to the halves the submission wrote,
+// each linear block once: the log is the replay's or the last emit's, so a
+// capture dropped and issued again (errServedCold) does not flip its blocks
+// twice. It runs after the submission, failed or not: the blocks a failure
+// let run have stepped. Callers hold g.mu.
+func (g *devTier) commitFlips(sid uint64) {
+	for _, l := range g.flips {
+		g.stepFlip(sid, l)
+		g.recSteps++
+		if g.rag != nil && g.rag.sid != nil {
+			g.SessionLinear++
+		}
+	}
+	g.flips = g.flips[:0]
 }
 
 // hasRecurrent reports whether any block in [lo, hi) keeps a recurrent state.
@@ -4091,10 +4101,21 @@ func (g *devTier) layersSession(s backend.Session) {
 			streamed = true
 		}
 	}
+	// A split's input rows are made before emit: a capture meeting them
+	// unmade is dropped and the step issued again.
+	for li := lo; li < hi && err == nil; li++ {
+		if l := g.layers[li]; l != nil && l.share >= 0 {
+			err = g.shareScratch(s, bs, l.shareK, l.shareW)
+		}
+	}
+	if err != nil {
+		return
+	}
 	// emit issues the whole token's launches. It is a closure so the same code
 	// both runs the sequence and records it: one source for both means a graph
 	// cannot differ from the launches it replaces.
 	emit := func() {
+		g.flips = g.flips[:0]
 		// The rotary table first: every block reads it and nothing writes it again.
 		// Both launches are pure functions of buffers, so a replay rebuilds it from
 		// whatever bs.rpos holds this token.
@@ -4209,7 +4230,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			{
 				var inA [2]backend.Buf
 				var outA [1]backend.Buf
-				in, outs, ioErr := g.blockIO(bs, l, cp != nil, R, &inA, &outA)
+				in, outs, ioErr := g.blockIO(s, bs, l, cp != nil, R, &inA, &outA)
 				if ioErr != nil {
 					if err == nil {
 						err = ioErr
@@ -4228,7 +4249,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				var serr error
 				switch {
 				case sv.f.rowSplit > 0 || sv.f.split > 0:
-					serr = sv.cutRun(g, lc, s, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
+					serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
 					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
 				default:
@@ -4243,12 +4264,13 @@ func (g *devTier) layersSession(s backend.Session) {
 					}
 				}
 				// The form wrote the other half: the session reads it next,
-				// as after emitLinear.
+				// once the submission is through (commitFlips).
 				if l.linear && err == nil {
-					g.stepFlip(sid, l)
-					g.recSteps++
-					if rag != nil && rag.sid != nil {
-						g.SessionLinear++
+					if g.recFaulted("emitflip") {
+						g.stepFlip(sid, l)
+						g.recSteps++
+					} else {
+						g.flips = append(g.flips, l)
 					}
 				}
 				continue
@@ -4367,6 +4389,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	// The staging writes and the readback stay outside it: a captured memcpy
 	// would bake in a Go heap address.
 	submit := func() {
+		g.flips = g.flips[:0]
 		if err != nil {
 			return
 		}
@@ -4406,6 +4429,9 @@ func (g *devTier) layersSession(s backend.Session) {
 			parts := g.Steps.Served
 			g.capturing = true
 			r, e := backend.Record(rec, emit)
+			if e == nil && err == nil && g.captureDropped() {
+				err = errServedCold
+			}
 			g.capturing = false
 			g.TCapture += time.Since(tc)
 			if errors.Is(err, errServedCold) {
@@ -4606,6 +4632,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	}
 
 	submit()
+	g.commitFlips(sid)
 
 	if err != nil {
 		return

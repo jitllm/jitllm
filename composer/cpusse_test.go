@@ -61,6 +61,8 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		{"JamLooksUpByAWeightWord", gateCPUJamLooksUpByAWeightWord},
 		{"Trig", gateComposedCPUTrig},
 		{"Diffusion", gateComposedCPUDiffusion},
+		{"CompareFollowsItsType", gateCPUCompareFollowsItsType},
+		{"CompareWords", gateComposedCPUCompareWords},
 	}
 	for _, g := range gates {
 		t.Run(g.name, func(t *testing.T) {

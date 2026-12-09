@@ -13,13 +13,26 @@ import (
 // DiffusionCase is one of a motion diffusion's pieces composed from the
 // primitives, over Frames rows: Kind "step" is the guided update of a
 // denoising step (Dim features), "time" a step's sinusoidal embedding (Dim
-// wide), "fk" forward kinematics down Parents.
+// wide), "fk" forward kinematics down Parents, "rows" a step's rows gathered
+// from two inputs end to end, "steps" rows named by a step's three request words
+// (Words' "request"), "input" a step's input read from its picture table
+// (Words' "picture") added to the rows.
 type DiffusionCase struct {
 	Kind    string
 	Frames  int
 	Dim     int
 	Parents []int
 	X       []float32
+	Words   map[string][]uint32
+}
+
+// Tables is a copy of the case's tables, which a run may write.
+func (c DiffusionCase) Tables() map[string][]uint32 {
+	t := map[string][]uint32{}
+	for k, v := range c.Words {
+		t[k] = append([]uint32{}, v...)
+	}
+	return t
 }
 
 func (c DiffusionCase) String() string {
@@ -77,8 +90,23 @@ func DiffusionCases() []DiffusionCase {
 		}
 		cs = append(cs, DiffusionCase{Kind: "fk", Frames: f, Dim: 3 * j, Parents: p, X: x})
 	}
+	for _, s := range [][2]int{{1, 3}, {4, 5}, {9, 17}} {
+		cs = append(cs, DiffusionCase{Kind: "rows", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1)})
+	}
+	for _, s := range [][5]int{{2, 3, 1, 0, 1}, {5, 7, 4, 1, 2}, {9, 2, 3, 8, 6}} {
+		req := make([]uint32, RequestRows+1)
+		req[RequestStep], req[RequestStepPrev], req[RequestWindow] = uint32(s[2]), uint32(s[3]), uint32(s[4])
+		cs = append(cs, DiffusionCase{Kind: "steps", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1), Words: map[string][]uint32{"request": req}})
+	}
+	for _, s := range [][2]int{{1, 1}, {3, 7}, {9, 33}} {
+		pic := f32Words(RandRow(rng, diffPicAt+s[0]*s[1]+5, 1))
+		cs = append(cs, DiffusionCase{Kind: "input", Frames: s[0], Dim: s[1], X: RandRow(rng, s[0]*s[1], 1), Words: map[string][]uint32{"picture": pic}})
+	}
 	return cs
 }
+
+// diffPicAt is the word the input case's floats start at.
+const diffPicAt = 3
 
 // randRotation is a random rotation matrix, row-major.
 func randRotation(rng *rand.Rand) []float32 {
@@ -172,6 +200,24 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 			return ix.Add(ix.Mul(row, ix.K(w)), ix.Add(ix.K(18*j), ix.Rem(col, ix.K(3), jn)))
 		})
 		b.Out(b.Emit(graph.OpAdd, []graph.ValueID{pos, root}, []graph.Result{{Name: "joints", Width: 3 * j}}, nil, graph.Attrs{}, nil, nil)[0])
+	case "rows":
+		x := b.In("x", d)
+		y := mapOf(graph.MapSin, "y", d, x)
+		var ix graph.Index
+		t := ix.Add(ix.Mul(ix.In(graph.GatherRow), ix.K(3)), ix.K(1))
+		at := ix.Rem(t, ix.K(2*c.Frames), ix.Div(t, ix.K(2*c.Frames)))
+		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x, y}, []graph.Result{{Name: "rows", Width: d}}, nil, ix.Attrs(at), nil, nil)[0])
+	case "steps":
+		x := b.In("x", d)
+		var ix graph.Index
+		row := ix.In(graph.GatherRow)
+		k := ix.Rem(row, ix.K(3), ix.Div(row, ix.K(3)))
+		at := ix.Where(ix.Less(k, ix.K(1)), ix.In(graph.GatherStep), ix.Where(ix.Less(k, ix.K(2)), ix.In(graph.GatherStepPrev), ix.In(graph.GatherWindow)))
+		b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "rows", Width: d}}, nil, ix.Attrs(at), nil, nil)[0])
+	case "input":
+		x := b.In("x", d)
+		p := b.Emit(graph.OpPicFloats, nil, []graph.Result{{Name: "pic", Width: d}}, nil, graph.Attrs{Offset: diffPicAt}, nil, nil)[0]
+		b.Out(b.Emit(graph.OpAdd, []graph.ValueID{x, p}, []graph.Result{{Name: "sum", Width: d}}, nil, graph.Attrs{}, nil, nil)[0])
 	}
 	return b.G
 }
@@ -180,10 +226,48 @@ func DiffusionGraph(c DiffusionCase) *graph.Graph {
 // (kimodo's DDIMSampler and ClassifierFreeGuidedModel "separated",
 // PositionalEncoding's table at the step, joints_from_global_rots), in
 // float32 where it is float32. Where wrong, the violation: the guidance
-// weights swapped, sin and cos swapped, every joint hung from the root.
+// weights swapped, sin and cos swapped, every joint hung from the root, the
+// rows gathered from the first input alone, the step's three words rotated and the input read a word early.
 func DiffusionWant(c DiffusionCase, wrong bool) []float32 {
 	d := c.Dim
 	switch c.Kind {
+	case "input":
+		at := diffPicAt
+		if wrong {
+			at--
+		}
+		pic := wordsF32(c.Words["picture"])
+		out := make([]float32, c.Frames*d)
+		for i := range out {
+			out[i] = c.X[i] + pic[at+i]
+		}
+		return out
+	case "rows":
+		out := make([]float32, c.Frames*d)
+		for r := range c.Frames {
+			s := (3*r + 1) % (2 * c.Frames)
+			for i := range d {
+				switch {
+				case s < c.Frames:
+					out[r*d+i] = c.X[s*d+i]
+				case !wrong:
+					out[r*d+i] = float32(math.Sin(float64(c.X[(s-c.Frames)*d+i])))
+				}
+			}
+		}
+		return out
+	case "steps":
+		req := c.Words["request"]
+		st, pr, wn := int(req[RequestStep]), int(req[RequestStepPrev]), int(req[RequestWindow])
+		if wrong {
+			st, pr, wn = pr, wn, st
+		}
+		out := make([]float32, c.Frames*d)
+		for r := range c.Frames {
+			s := [3]int{st, pr, wn}[r%3]
+			copy(out[r*d:(r+1)*d], c.X[s*d:])
+		}
+		return out
 	case "step":
 		wt, wc := float32(diffWText), float32(diffWCons)
 		if wrong {
@@ -259,7 +343,7 @@ func gateComposedCPUDiffusion(t *testing.T, cpuOn cpuArm) {
 			t.Fatalf("%v: %v", c, err)
 		}
 		vals := map[graph.ValueID][]uint32{g.In[0]: append([]uint32{}, f32Words(c.X)...)}
-		if err := runCPUGridValues(cpuOn, codes, g, vals, [3][]uint32{}, nil, func(graph.ValueID) int { return c.Frames }, nil); err != nil {
+		if err := runCPUGridValues(cpuOn, codes, g, vals, [3][]uint32{}, c.Tables(), func(graph.ValueID) int { return c.Frames }, nil); err != nil {
 			t.Fatalf("%v: %v", c, err)
 		}
 		got := wordsF32(vals[g.Out[0]])[:c.Frames*c.Width()]

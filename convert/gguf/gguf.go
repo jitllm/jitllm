@@ -165,6 +165,11 @@ func parse(b, whole []byte, path string, closeFn func() error) (f *meta.File, er
 
 	f.Reindex()
 	f.DataStart = alignUp(r.O, f.Alignment)
+	if len(f.Tensors) == 0 && f.DataStart > uint64(len(whole)) && r.O <= uint64(len(whole)) {
+		// A split model's metadata-only first part may end short of the
+		// padding: its data section is empty, so it starts at the end.
+		f.DataStart = uint64(len(whole))
+	}
 	if f.DataStart > uint64(len(whole)) {
 		return nil, fmt.Errorf("gguf: %s: data section starts at %d, past end of file %d", path, f.DataStart, len(whole))
 	}

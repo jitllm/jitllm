@@ -16,8 +16,8 @@ const splitSum = 1 << 9
 // composed apart: the width of the row they read (graph.SplitRouted's, its
 // mask included) and of their sum, and what they read of the block's page.
 type splitBlock struct {
-	in, sum int
-	plan    []jlm.Range
+	in, sum, k int
+	plan       []jlm.Range
 }
 
 // splitRest is the CPU device's side of a card's split step (nn.SplitOther).
@@ -34,7 +34,7 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 		return nil
 	}
 	return s.m.DerivedBlockGraph(li, splitSum, func(g *graph.Graph) *graph.Graph {
-		d, err := graph.SplitAdd(g, jlm.RoleSplitMask, jlm.RoleSplitSum)
+		d, err := graph.SplitAdd(g)
 		if err != nil {
 			return nil
 		}
@@ -77,12 +77,15 @@ func (s *Instance) composeSplits(lo, hi int) {
 			s.splits = append(s.splits, make([]splitBlock, len(s.m.Layers)-len(s.splits))...)
 		}
 		n := part.Values[part.Out[0]].Width
-		s.splits[li] = splitBlock{in: w + k, sum: n, plan: s.m.RolesPlan(li, boundRoles(part))}
-		if len(s.split.Picks) != k {
+		s.splits[li] = splitBlock{in: w + k, sum: n, k: k, plan: s.m.RolesPlan(li, boundRoles(part))}
+		if len(s.split.Picks) < k {
 			s.split.Sel, s.split.Picks = make([]uint32, k), make([]uint32, k)
 		}
 		s.split.Row = grow32(s.split.Row, w+k)
 		s.split.Sum = grow32(s.split.Sum, n)
+		if len(s.split.Ran) == 0 {
+			s.split.Ran = make([]bool, 1)
+		}
 		held = true
 	}
 	if held {
@@ -93,17 +96,20 @@ func (s *Instance) composeSplits(lo, hi int) {
 }
 
 // SplitRest runs on the CPU device the experts a card left to the host of
-// block li's split step, from the host's pages, over the row the card read
-// back, writing their sum (nn.SplitOther); a block whose experts it holds
-// no composition of apart runs whole on the card.
+// block li's split step, from the host's pages, over each row the card read
+// back that the host runs (nn.SplitOut.Ran), writing its sum
+// (nn.SplitOther); a block whose experts it holds no composition of apart
+// runs whole on the card.
 func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	s := h.s
 	if li >= len(s.splits) || s.splits[li].in == 0 {
 		return false, nil
 	}
 	b := s.splits[li]
-	if len(out.Row) < b.in || len(out.Sum) < b.sum {
-		return false, fmt.Errorf("engine: block %d's split reads %d floats into a sum of %d, handed %d and %d", li, b.in, b.sum, len(out.Row), len(out.Sum))
+	n := out.Rows
+	if n < 1 || len(out.Row) < n*b.in || len(out.Sum) < n*b.sum || len(out.Sel) < n*b.k || len(out.Picks) < n*b.k || len(out.Ran) < n {
+		return false, fmt.Errorf("engine: block %d's split of %d rows reads %d floats a row into a sum of %d, handed %d and %d floats and %d picks",
+			li, n, b.in, b.sum, len(out.Row), len(out.Sum), len(out.Picks))
 	}
 	r := &s.routes[routeLanes]
 	sr, ok := r.run.(nn.SplitRunner)
@@ -118,13 +124,24 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	}
 	was := s.cutPlans[li-s.lo]
 	s.cutPlans[li-s.lo] = b.plan
-	agreed, ran := sr.RunSplit(li, s.pos, out.Sum[:b.sum], out.Row[:b.in], out.Sel, out.Picks)
-	s.cutPlans[li-s.lo] = was
-	if !ran {
-		if err := s.runRefusal(r, li); err != nil {
-			return false, err
+	for i := range n {
+		if !out.Ran[i] {
+			continue
 		}
-		return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
+		agreed, ran := sr.RunSplit(li, s.pos, out.Sum[i*b.sum:(i+1)*b.sum], out.Row[i*b.in:(i+1)*b.in],
+			out.Sel[i*b.k:(i+1)*b.k], out.Picks[i*b.k:(i+1)*b.k])
+		if !ran {
+			s.cutPlans[li-s.lo] = was
+			if err := s.runRefusal(r, li); err != nil {
+				return false, err
+			}
+			return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
+		}
+		if !agreed {
+			s.cutPlans[li-s.lo] = was
+			return false, nil
+		}
 	}
-	return agreed, nil
+	s.cutPlans[li-s.lo] = was
+	return true, nil
 }

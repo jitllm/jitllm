@@ -311,6 +311,8 @@ func (a *Buf) VPCMPEQW(dst, src1, src2 Reg) { a.vop(0x75, p66, m0F, 0, dst, src1
 
 func (a *Buf) VPCMPGTD(dst, src1, src2 Reg) { a.vop(0x66, p66, m0F, 0, dst, src1, src2) }
 
+func (a *Buf) VPCMPEQD(dst, src1, src2 Reg) { a.vop(0x76, p66, m0F, 0, dst, src1, src2) }
+
 func (a *Buf) VPMADDWD(dst, src1, src2 Reg) { a.vop(0xF5, p66, m0F, 0, dst, src1, src2) }
 
 func (a *Buf) VPMADDWDMem(dst, src1 Reg, m Mem) { a.vopMem(0xF5, p66, m0F, 0, dst, src1, m) }

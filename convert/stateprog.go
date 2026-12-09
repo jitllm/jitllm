@@ -2,6 +2,7 @@ package convert
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -28,6 +29,29 @@ type stateProg struct {
 	wargs []string
 	// took, where not nil, is called with each op the program runs.
 	took func(mjTowerOp) error
+}
+
+// list is the list of numbers src evaluates to.
+func (sp *stateProg) list(src string) ([]float64, error) {
+	v, err := sp.value(src)
+	if err != nil {
+		return nil, err
+	}
+	if !v.IsList() {
+		return nil, fmt.Errorf("%q is not a list", src)
+	}
+	var out []float64
+	for _, x := range v.AsList().Items {
+		switch {
+		case x.IsInt():
+			out = append(out, float64(x.AsInt()))
+		case x.IsFloat():
+			out = append(out, x.AsFloat())
+		default:
+			return nil, fmt.Errorf("%q holds a value that is not a number", src)
+		}
+	}
+	return out, nil
 }
 
 // prog is ops as a program over nin inputs, held saying which optional
@@ -236,7 +260,13 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			towerFns()[o.Fn](&e, float32(c))
 			op.Expr = &jlm.Expr{Terms: e.T}
 		}
-		if o.Expr != "" {
+		if o.Expr != "" && (o.Op == "gather" || o.Op == "gather_elems") {
+			x, err := statedIndex(o.Expr, sp.num, sp.list)
+			if err != nil {
+				return fmt.Errorf("convert: %s: %w", sp.where, err)
+			}
+			op.Expr = &x
+		} else if o.Expr != "" {
 			x, err := statedExpr(o.Expr, o.With, map[string]uint32{"x": 0, "y": 1, "z": 2}, sp.num)
 			if err != nil {
 				return fmt.Errorf("convert: %s: %w", sp.where, err)
@@ -391,6 +421,9 @@ func progsCheck(progs [][]mjTowerOp, extra []string, defs map[string][]mjTowerOp
 			}
 			if o.Expr != "" {
 				bound := []string{"x", "y", "z"}
+				if o.Op == "gather" || o.Op == "gather_elems" {
+					bound = append(slices.Collect(maps.Keys(gatherOperandNames())), "none")
+				}
 				for _, w := range append(slices.Clone(o.With), [2]string{"", o.Expr}) {
 					x, err := parseExpr(w[1])
 					if err != nil {
@@ -497,7 +530,8 @@ func inName(i int) string {
 // container's.
 func exprFns() map[string]jlm.Fn {
 	return map[string]jlm.Fn{"exp": jlm.FnExp, "log": jlm.FnLog, "sqrt": jlm.FnSqrt, "tanh": jlm.FnTanh,
-		"sigmoid": jlm.FnSigmoid, "max": jlm.FnMax, "min": jlm.FnMin, "abs": jlm.FnAbs}
+		"sigmoid": jlm.FnSigmoid, "max": jlm.FnMax, "min": jlm.FnMin, "abs": jlm.FnAbs,
+		"sin": jlm.FnSin, "cos": jlm.FnCos, "atan2": jlm.FnAtan2, "where": jlm.FnWhere}
 }
 
 // exprPaths are the names of x's paths that are not among operands: the
@@ -530,6 +564,38 @@ func exprPaths(x *exprNode, operands ...string) []string {
 // once as a float32, as a Go builder computes a constant before it.
 // gelu_tanh, gelu_erf and silu are the builder's own forms.
 func statedExpr(src string, with [][2]string, operands map[string]uint32, num func(string) (float64, error)) (jlm.Expr, error) {
+	return statedExprFixed(src, with, operands, nil, num, nil)
+}
+
+// statedIndex lowers src, a gather's row index, over the gather's operands
+// by name (gatherOperandNames) and none, the row no source holds: every
+// constant exact, as an index's are. pick(list, i) is element i of a list
+// of numbers list reads, i below its length.
+func statedIndex(src string, num func(string) (float64, error), list func(string) ([]float64, error)) (jlm.Expr, error) {
+	x, err := statedExprFixed(src, nil, gatherOperandNames(), map[string]jlm.Arg{"none": jlm.ExactNum(jlm.GatherNone)}, num, list)
+	if err != nil {
+		return x, err
+	}
+	for i := range x.Terms {
+		for k, a := range x.Terms[i].Args {
+			if a.Kind == jlm.ArgConst {
+				x.Terms[i].Args[k] = jlm.ExactNum(float64(a.Value))
+			}
+		}
+	}
+	return x, nil
+}
+
+// gatherOperandNames is each operand a stated gather's index reads, by
+// name (jlm.GatherRow...).
+func gatherOperandNames() map[string]uint32 {
+	return map[string]uint32{"row": jlm.GatherRow, "out_rows": jlm.GatherOutRows, "in_rows": jlm.GatherInRows,
+		"live": jlm.GatherLive, "pos": jlm.GatherPos, "step": jlm.GatherStep, "step_prev": jlm.GatherStepPrev,
+		"window": jlm.GatherWindow, "col": jlm.GatherCol}
+}
+
+func statedExprFixed(src string, with [][2]string, operands map[string]uint32, fixed map[string]jlm.Arg,
+	num func(string) (float64, error), list func(string) ([]float64, error)) (jlm.Expr, error) {
 	x, err := parseExpr(src)
 	if err != nil {
 		return jlm.Expr{}, err
@@ -542,6 +608,9 @@ func statedExpr(src string, with [][2]string, operands map[string]uint32, num fu
 		f     float64
 	}
 	bound := map[string]val{}
+	for k, a := range fixed {
+		bound[k] = val{arg: a}
+	}
 	var lower func(n *exprNode) (val, error)
 	lowerAll := func(ns []*exprNode) ([]val, bool, error) {
 		vs := make([]val, len(ns))
@@ -564,6 +633,27 @@ func statedExpr(src string, with [][2]string, operands map[string]uint32, num fu
 			}
 		}
 		return out
+	}
+	// pick is a list's element at an index: a chain of selections, the
+	// last element where the index passes every other.
+	pick := func(n *exprNode) (val, error) {
+		if list == nil || len(n.args) != 2 || n.args[0].op != "path" {
+			return val{}, fmt.Errorf("pick reads a list by its name and an index")
+		}
+		xs, err := list(n.args[0].str)
+		if err != nil || len(xs) == 0 {
+			return val{}, fmt.Errorf("pick: %q is no list of numbers: %v", n.args[0].str, err)
+		}
+		i, err := lower(n.args[1])
+		if err != nil {
+			return val{}, err
+		}
+		at := args([]val{i})[0]
+		cur := jlm.Num(float32(xs[len(xs)-1]))
+		for k := len(xs) - 2; k >= 0; k-- {
+			cur = e.Fn(jlm.FnWhere, e.Fn(jlm.FnLess, at, jlm.Num(float32(k+1))), jlm.Num(float32(xs[k])), cur)
+		}
+		return val{arg: cur}, nil
 	}
 	lower = func(n *exprNode) (val, error) {
 		switch n.op {
@@ -588,6 +678,9 @@ func statedExpr(src string, with [][2]string, operands map[string]uint32, num fu
 			}
 			return val{arg: e.Fn(jlm.FnSub, jlm.Num(0), args(vs)[0])}, nil
 		case "call":
+			if n.str == "pick" {
+				return pick(n)
+			}
 			vs, all, err := lowerAll(n.args)
 			if err != nil {
 				return val{}, err
@@ -657,6 +750,11 @@ func statedExpr(src string, with [][2]string, operands map[string]uint32, num fu
 	if v.konst {
 		return jlm.Expr{}, fmt.Errorf("%q reads no operand", src)
 	}
+	if len(e.T) == 0 {
+		// An expression that is one operand is that operand plus zero: an
+		// expression is its terms.
+		e.Fn(jlm.FnAdd, args([]val{v})[0], jlm.Num(0))
+	}
 	return jlm.Expr{Terms: e.T}, nil
 }
 
@@ -666,7 +764,9 @@ func exprFolds() map[string]func([]float64) float64 {
 		"exp": func(a []float64) float64 { return math.Exp(a[0]) }, "log": func(a []float64) float64 { return math.Log(a[0]) },
 		"sqrt": func(a []float64) float64 { return math.Sqrt(a[0]) }, "tanh": func(a []float64) float64 { return math.Tanh(a[0]) },
 		"abs": func(a []float64) float64 { return math.Abs(a[0]) },
-		"max": func(a []float64) float64 { return math.Max(a[0], a[len(a)-1]) },
-		"min": func(a []float64) float64 { return math.Min(a[0], a[len(a)-1]) },
+		"sin": func(a []float64) float64 { return math.Sin(a[0]) }, "cos": func(a []float64) float64 { return math.Cos(a[0]) },
+		"atan2": func(a []float64) float64 { return math.Atan2(a[0], a[len(a)-1]) },
+		"max":   func(a []float64) float64 { return math.Max(a[0], a[len(a)-1]) },
+		"min":   func(a []float64) float64 { return math.Min(a[0], a[len(a)-1]) },
 	}
 }

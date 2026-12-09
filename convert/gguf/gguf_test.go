@@ -351,6 +351,14 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add([]byte("GGUF"))
 	f.Add([]byte{})
+	// A split model's metadata-only first part: no tensors, one kv, and the
+	// file ending short of the data section's alignment.
+	first := []byte("GGUF\x03\x00\x00\x00")
+	first = binary.LittleEndian.AppendUint64(first, 0)
+	first = binary.LittleEndian.AppendUint64(first, 1)
+	first = binary.LittleEndian.AppendUint64(first, 1)
+	first = append(first, 'a', byte(meta.Uint8), 0, 0, 0, 1)
+	f.Add(first)
 	f.Fuzz(func(t *testing.T, b []byte) {
 		file, err := parse(b, b, "fuzz", func() error { return nil })
 		if err != nil {
@@ -380,4 +388,35 @@ func metaItoa(v uint64) string {
 		v /= 10
 	}
 	return string(b[i:])
+}
+
+// TestAMetadataOnlyPartEndsAtItsData: a file with no tensors that ends short
+// of its data section's alignment parses, the empty section at the end of the
+// file; one that lists a tensor and ends there is still refused.
+func TestAMetadataOnlyPartEndsAtItsData(t *testing.T) {
+	head := func(tensors uint64) []byte {
+		b := []byte("GGUF\x03\x00\x00\x00")
+		b = binary.LittleEndian.AppendUint64(b, tensors)
+		b = binary.LittleEndian.AppendUint64(b, 1)
+		b = binary.LittleEndian.AppendUint64(b, 1)
+		return append(b, 'a', byte(meta.Uint8), 0, 0, 0, 1)
+	}
+	b := head(0)
+	f, err := parse(b, b, "meta-only", func() error { return nil })
+	if err != nil {
+		t.Fatalf("a metadata-only part is refused: %v", err)
+	}
+	if f.DataStart != uint64(len(b)) {
+		t.Fatalf("DataStart = %d, want the end of the file, %d", f.DataStart, len(b))
+	}
+	b = head(1)
+	b = binary.LittleEndian.AppendUint64(b, 1)
+	b = append(b, 'w')
+	b = binary.LittleEndian.AppendUint32(b, 1)
+	b = binary.LittleEndian.AppendUint64(b, 32)
+	b = binary.LittleEndian.AppendUint32(b, uint32(quant.F32))
+	b = binary.LittleEndian.AppendUint64(b, 0)
+	if _, err := parse(b, b, "tensor-no-data", func() error { return nil }); err == nil {
+		t.Fatal("a part listing a tensor and ending before its data section parsed")
+	}
 }

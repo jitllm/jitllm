@@ -119,7 +119,7 @@ func (s *Session) Unpin() { s.pinned.Store(false) }
 // decline. The caller holds s.mu.
 func (e *Engine) promote(s *Session) error {
 	lm := s.lm
-	if e.cfg.NoOrchestrate || s.pinned.Load() || lm.callerPlaced || lm.device() == nil {
+	if e.cfg.NoOrchestrate || s.pinned.Load() || lm.callerPlaced || lm.device() == nil || lm.turns != nil {
 		return nil
 	}
 	n := lm.m.Cfg.NLayer
@@ -200,7 +200,7 @@ func (e *Engine) demotionVictim(s *Session) *Session {
 	for _, v := range e.sessions {
 		// One instance a model: demoting v's is demoting s's own model's
 		// when they share it.
-		if v == s || v.lm == s.lm || v.closed.Load() || v.running.Load() || v.pinned.Load() || v.lm.callerPlaced ||
+		if v == s || v.lm == s.lm || v.closed.Load() || v.running.Load() || v.pinned.Load() || v.lm.callerPlaced || v.lm.turns != nil ||
 			!v.lm.cpuListed || v.snapDevBlocks.Load() == 0 || v.lm.anyRunning() {
 			continue
 		}
@@ -271,7 +271,7 @@ func (e *Engine) idleVictim(lm *LoadedModel) *LoadedModel {
 	e.mu.RLock()
 	var cand []*LoadedModel
 	for _, o := range e.models {
-		if o != lm && !o.callerPlaced && o.cpuListed && len(o.sessions) == 0 && o.device() != nil {
+		if o != lm && !o.callerPlaced && o.turns == nil && o.cpuListed && len(o.sessions) == 0 && o.device() != nil {
 			cand = append(cand, o)
 		}
 	}

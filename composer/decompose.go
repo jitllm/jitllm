@@ -70,6 +70,7 @@ func decompositions() map[graph.OpKind]Decomposition {
 		graph.OpTile:           decomposeTile,
 		graph.OpPad:            decomposePad,
 		graph.OpIterate:        decomposeIterate,
+		graph.OpPicFloats:      decomposePicFloats,
 		graph.OpConcat:         decomposeConcat,
 		graph.OpEmbed:          decomposeEmbed,
 	}

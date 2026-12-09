@@ -308,15 +308,6 @@ const (
 	RoleShExpGate Role = 56
 	RoleShExpUp   Role = 57
 	RoleShExpDown Role = 58
-	// RoleSplitSum is no tensor and never on disk: the sum of the routed
-	// experts another device ran of a block's selection, a vector a card
-	// holds zero and writes for a step it splits (graph.SplitAdd).
-	RoleSplitSum Role = 0xff00
-	// RoleSplitMask is no tensor and never on disk either: the factor each
-	// pick's weight of a split step is multiplied by on the device running
-	// it, 1 where that device runs the pick and 0 where another does, a
-	// vector a card holds at 1 (graph.SplitAdd).
-	RoleSplitMask Role = 0xff01
 
 	// Rotary tables a model ships rather than derives.
 	RoleRopeFactorsLong  Role = 59
@@ -507,10 +498,6 @@ const (
 // coreRoleName is for diagnostics only. Nothing resolves a tensor through it.
 func coreRoleName(r Role) (string, bool) {
 	switch r {
-	case RoleSplitSum:
-		return "split_sum", true
-	case RoleSplitMask:
-		return "split_mask", true
 	case RoleTokenEmbd:
 		return "token_embd", true
 	case RoleOutput:
@@ -847,7 +834,7 @@ func roleName(r Role) (string, bool) {
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
 		bitnetRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
-		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName,
+		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }
 
@@ -958,7 +945,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 // any tower's), and two static sizes keep addressing an index.
 func (r Role) Vision() bool {
 	return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
-		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r)
+		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r) || motionRole(r)
 }
 
 // Expanded says a tensor is read once at load and copied out, rather than
@@ -1018,5 +1005,5 @@ func (r Role) Expanded() bool {
 		return true
 	}
 	return r == RoleXIELU || r == RoleAttnSubNorm || r == RoleFFNSubNorm || flagshipExpanded(r) || visionFamExpanded(r) || visionFamilyExpanded(r) ||
-		audioExpanded(r) || loopExpanded(r) || gainExpanded(r)
+		audioExpanded(r) || loopExpanded(r) || gainExpanded(r) || motionExpanded(r)
 }

@@ -111,7 +111,7 @@ func (p Consts) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 			l := m.add(ld)
 			for r := range k.Nodes {
-				if k.Nodes[r].Op == OpLoad || !vw[r] && k.Nodes[r].Type != ir.F32 && k.Nodes[r].Type != ir.Pred {
+				if !k.readsConstLoad(r, vw) {
 					continue
 				}
 				for _, a := range m.Operands(&m.Nodes[r]) {
@@ -164,7 +164,7 @@ func (k *Kernel) fromTables(at []int) (*Kernel, []int) {
 		l := m.add(ld)
 		vw := k.VectorWords()
 		for r := range k.Nodes {
-			if k.Nodes[r].Op == OpLoad || !vw[r] && k.Nodes[r].Type != ir.F32 && k.Nodes[r].Type != ir.Pred {
+			if !k.readsConstLoad(r, vw) {
 				continue
 			}
 			for _, a := range m.Operands(&m.Nodes[r]) {
@@ -204,4 +204,20 @@ func (k *Kernel) shared(block []uint32, at []int) (*Kernel, bool) {
 		m.Nodes[i] = Node{Op: OpLoad, Type: nd.Type, Buf: b, A: m.u32(word[uint32(nd.Imm)]), Hint: nd.Hint, Share: nd.Share}
 	}
 	return m, true
+}
+
+// readsConstLoad reports whether node r reads a word constant from the
+// consts' input: a vector word, a float, or a predicate made in vector
+// registers. A compare of words in the general registers keeps its
+// constant, or a constant it shares with a vector compare would pull it and
+// the words it compares into vector registers.
+func (k *Kernel) readsConstLoad(r int, vw map[int]bool) bool {
+	nd := k.Nodes[r]
+	switch {
+	case nd.Op == OpLoad:
+		return false
+	case vw[r] || nd.Type == ir.F32:
+		return true
+	}
+	return nd.Type == ir.Pred && nd.Op != OpLess && nd.Op != OpEq
 }

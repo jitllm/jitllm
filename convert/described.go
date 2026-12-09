@@ -9,15 +9,15 @@ import (
 // Described is the line docs/models.md gives each name the converter lists,
 // as the library states it: a library file's describe for its GGUF
 // architectures and classes, projectors.json's for the vision tower, each
-// projector and each audio tower.
+// projector, each audio tower and each motion denoiser.
 type Described struct {
-	GGUF, Classes, Projectors, Audio map[string]string
+	GGUF, Classes, Projectors, Audio, Motion map[string]string
 }
 
 // Descriptions is every name's line, by list.
 func Descriptions() (Described, error) {
 	d := Described{GGUF: map[string]string{}, Classes: map[string]string{}, Projectors: map[string]string{},
-		Audio: map[string]string{}}
+		Audio: map[string]string{}, Motion: map[string]string{}}
 	files, err := libraryFiles()
 	if err != nil {
 		return d, err
@@ -41,6 +41,9 @@ func Descriptions() (Described, error) {
 	}
 	for n, a := range lib.Audio {
 		d.Audio[n] = a.Describe
+	}
+	for n, m := range lib.Motion {
+		d.Motion[n] = m.Describe
 	}
 	return d, nil
 }
