@@ -623,7 +623,7 @@ func filterTrim(args []Value, kwargs map[string]Value) (Value, error) {
 		chars := printValue(args[1])
 		s = strings.Trim(s, chars)
 	} else {
-		s = strings.TrimSpace(s)
+		s = strings.TrimFunc(s, pySpace)
 	}
 	return NewString(s), nil
 }
@@ -669,16 +669,36 @@ func filterCapitalize(args []Value, kwargs map[string]Value) (Value, error) {
 	if len(args) == 0 {
 		return NewString(""), nil
 	}
-	s := printValue(args[0])
-	if len(s) == 0 {
-		return NewString(""), nil
+	return NewString(capitalize(printValue(args[0]))), nil
+}
+
+// capitalize is Python's str.capitalize: the first character in title case,
+// the rest in lower case.
+func capitalize(s string) string {
+	if s == "" {
+		return s
 	}
 	runes := []rune(s)
-	runes[0] = unicode.ToUpper(runes[0])
+	runes[0] = unicode.ToTitle(runes[0])
 	for i := 1; i < len(runes); i++ {
 		runes[i] = unicode.ToLower(runes[i])
 	}
-	return NewString(string(runes)), nil
+	return string(runes)
+}
+
+// pySpace is Python's str.isspace for one character: Unicode's whitespace
+// and the information separators U+001C to U+001F.
+func pySpace(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f }
+
+// isAlnum is Python's str.isalnum: a string of one or more letters and
+// numbers.
+func isAlnum(s string) bool {
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func filterFirst(args []Value, kwargs map[string]Value) (Value, error) {
