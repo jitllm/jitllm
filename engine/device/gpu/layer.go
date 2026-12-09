@@ -4089,6 +4089,16 @@ func (g *devTier) layersSession(s backend.Session) {
 			streamed = true
 		}
 	}
+	// A split's input rows are made before emit: a capture meeting them
+	// unmade is dropped and the step issued again.
+	for li := lo; li < hi && err == nil; li++ {
+		if l := g.layers[li]; l != nil && l.share >= 0 {
+			err = g.shareScratch(s, bs, l.shareK, l.shareW)
+		}
+	}
+	if err != nil {
+		return
+	}
 	// emit issues the whole token's launches. It is a closure so the same code
 	// both runs the sequence and records it: one source for both means a graph
 	// cannot differ from the launches it replaces.
