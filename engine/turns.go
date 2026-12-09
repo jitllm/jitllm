@@ -15,7 +15,8 @@ import (
 // session an instance only on its model's turn, any number of the model's
 // sessions at once, and the turn passes between tokens: once a generation
 // lease has run its quantum of tokens and a session of another model waits
-// with its deadline near, every lease of the turn is due at its next token
+// with its deadline near, and due before every session of the turn by more
+// than a switch costs, every lease of the turn is due at its next token
 // (Session.Acquire hands it back and asks again), and when the last is back
 // the most urgent waiter's model takes the device. A session's deadline is
 // token i's: its first ask, plus the TTFT, plus i TBTs.
@@ -45,6 +46,8 @@ type Turns struct {
 	leases       int
 	id           uint64
 	ending       bool
+	// leased is the sessions holding the turn's leases.
+	leased []*Session
 	// carry is a session whose prompt lease was the turn's last: its
 	// generation lease may continue the turn unless another asks first.
 	carry *Session
@@ -190,6 +193,8 @@ func (t *Turns) urgent(not *model.Model) *Session {
 // endTurn passes the turn: no model holds it. Callers hold mu.
 func (t *Turns) endTurn() {
 	t.holder, t.ending, t.carry = nil, false, nil
+	clear(t.leased)
+	t.leased = t.leased[:0]
 	t.id++
 	t.wakeAll()
 }
@@ -289,6 +294,7 @@ func (t *Turns) grant(s *Session, p Phase, in *Instance) (*turnInst, bool) {
 		if t.carry == s && t.holder == m {
 			t.carry = nil
 			t.leases++
+			t.leased = append(t.leased, s)
 			return nil, true
 		}
 		t.endTurn()
@@ -313,6 +319,7 @@ func (t *Turns) grant(s *Session, p Phase, in *Instance) (*turnInst, bool) {
 		t.holder, t.prev = m, m
 	}
 	t.leases++
+	t.leased = append(t.leased, s)
 	i := slices.IndexFunc(t.insts, func(ti *turnInst) bool { return ti.in == in })
 	if i < 0 {
 		t.insts = append(t.insts, &turnInst{in: in})
@@ -345,6 +352,9 @@ func (t *Turns) give(l *Lease) {
 	if t.holder != l.Session.model || t.leases == 0 {
 		return
 	}
+	if i := slices.Index(t.leased, l.Session); i >= 0 {
+		t.leased = slices.Delete(t.leased, i, i+1)
+	}
 	t.leases--
 	if t.leases > 0 {
 		return
@@ -358,7 +368,8 @@ func (t *Turns) give(l *Lease) {
 
 // due says l, a generation lease of the turn, should be handed back before
 // its next token: the turn is passing, or l has run its quantum and another
-// model's waiter nears its deadline. It counts the token -- once however
+// model's waiter nears its deadline, which falls before every deadline of
+// the turn's sessions by more than a switch. It counts the token -- once however
 // often the lease is asked for between two -- and allocates nothing.
 func (t *Turns) due(l *Lease) bool {
 	if l.Phase != PhaseGenerate {
@@ -382,6 +393,16 @@ func (t *Turns) due(l *Lease) bool {
 		w := t.urgent(s.model)
 		if w == nil || time.Until(t.deadline(w)) > t.lead+t.moveCost {
 			return false
+		}
+		// The waiter must be due before every session of the turn by more
+		// than the switch costs: one that is not gains nothing the turn's
+		// sessions do not lose, and once every deadline has passed,
+		// switching at each quantum would spend the device on moves.
+		dw := t.deadline(w).Add(t.moveCost)
+		for _, h := range t.leased {
+			if !dw.Before(t.deadline(h)) {
+				return false
+			}
 		}
 		t.ending = true
 	}

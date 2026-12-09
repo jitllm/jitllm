@@ -46,6 +46,7 @@ func shareCmd(args []string) error {
 	lead := fs.Duration("lead", 0, "how long before its deadline a waiter preempts, beside the last move's time")
 	width := fs.Int("width", 8, "sequences a model admits at once")
 	seed := fs.Uint64("seed", 1, "trace seed; round r uses seed+r")
+	warm := fs.Int("warm", 1, "rounds run first and discarded: the engine tunes itself as it runs")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -114,13 +115,13 @@ func shareCmd(args []string) error {
 	fmt.Printf("%d models share %s; arms %v; %d rounds of %d requests at %.2f/s, zipf %.2f, prompt %v, gen %v, "+
 		"deadlines TTFT %v TBT %v\n", len(served), name, arms, *rounds, *nreq, *rate, *zipf, pr, gr, *ttft, *tbt)
 	res := make([][]shareResult, len(arms))
-	for r := range *rounds {
-		trace := shareTrace(*seed+uint64(r), len(served), *nreq, *rate, *zipf, pr, gr)
+	for r := -*warm; r < *rounds; r++ {
+		trace := shareTrace(*seed+uint64(r+*warm), len(served), *nreq, *rate, *zipf, pr, gr)
 		order := make([]int, len(arms))
 		for i := range order {
 			order[i] = i
 		}
-		if r%2 == 1 {
+		if r%2 != 0 {
 			slices.Reverse(order)
 		}
 		for _, a := range order {
@@ -132,6 +133,10 @@ func shareCmd(args []string) error {
 			got, err := shareRun(served, card, tn, trace, *width, maxSeq, *ttft, *tbt)
 			if err != nil {
 				return err
+			}
+			if r < 0 {
+				fmt.Printf("warm-up arm %d (quantum %d): %s\n", a, arms[a], got)
+				continue
 			}
 			res[a] = append(res[a], got)
 			fmt.Printf("round %d arm %d (quantum %d): %s\n", r, a, arms[a], got)
