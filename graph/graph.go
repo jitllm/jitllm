@@ -814,6 +814,9 @@ const (
 	MapShl       = jlm.FnShl       // a << b, over words
 	MapShr       = jlm.FnShr       // a >> b, over words
 	MapTake      = jlm.FnTake      // operand a's element at the word index b: a table read whole (OpIterate)
+	MapSin       = jlm.FnSin       // sin(a)
+	MapCos       = jlm.FnCos       // cos(a)
+	MapAtan2     = jlm.FnAtan2     // the angle of the point (b, a), atan2(a, b)
 )
 
 // Order is an OpReduce's: the order its additions run in is part of its
