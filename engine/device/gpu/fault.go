@@ -120,6 +120,12 @@ type Faults struct {
 	// and met in a one-row or one-sequence form it leaves alone. A gate under
 	// the fault asserts it rewired one (RULE 10).
 	moeSeen [3]atomic.Int64
+	// drop drops every capture while it is on (SetDropCaptures), and dropped
+	// counts them.
+	drop struct {
+		on      bool
+		dropped atomic.Int64
+	}
 	// paged, rec, rows and room name one violation each (SetPagedFault,
 	// SetRecFault, SetRowsFault, SetRoomFault); "" is none.
 	paged, rec, rows, room string
@@ -355,6 +361,9 @@ func (c *Config) pagedFaulted(f string) bool { return c.fault != nil && c.fault.
 //	"chain"   every row of a ragged step, and of a chunk the composer
 //	          scans, is its own run: a prompt chunk's rows each read their
 //	          sequence's state from before the step
+//	"emitflip" a linear block flips its halves while its step is emitted, not
+//	          once the submission is through: a capture dropped and issued
+//	          again flips it twice
 //
 // SetRecFault arms one violation for the calls after it; "" disarms.
 func (f *Faults) SetRecFault(v string) { f.rec = v }
@@ -415,3 +424,20 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 func (f *Faults) SetRoomFault(v string) { f.room = v }
 
 func (c *Config) roomFaulted(f string) bool { return c.fault != nil && c.fault.room == f }
+
+// SetDropCaptures drops every capture from now on, as a part not formed
+// inside one drops it (errServedCold): the step is issued again unrecorded.
+// false disarms.
+func (f *Faults) SetDropCaptures(on bool) { f.drop.on = on }
+
+// CapturesDropped is how many captures SetDropCaptures dropped.
+func (f *Faults) CapturesDropped() int64 { return f.drop.dropped.Load() }
+
+// captureDropped reports a capture SetDropCaptures drops, and counts it.
+func (g *devTier) captureDropped() bool {
+	if g.fault == nil || !g.fault.drop.on {
+		return false
+	}
+	g.fault.drop.dropped.Add(1)
+	return true
+}
