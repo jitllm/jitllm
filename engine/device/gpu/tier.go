@@ -682,17 +682,17 @@ type Stats struct {
 	// their banks and place in the page space kept, and SpaceRejoins the
 	// page-ins of those in the space: each reads it again at once.
 	StreamPageOuts, SpaceRejoins int
-	// SplitSteps counts a streamed block's decode steps split by where its
-	// pages are (nn.SplitOut), SplitHits the selected experts those steps
-	// ran on the card from its page space and SplitMisses those they left to
-	// the host; SplitFills counts the steps that would have split and filled
+	// SplitSteps counts a streamed block's steps split by where its pages
+	// are (nn.SplitOut), SplitRowSteps those of several rows, SplitHits the
+	// selected experts those steps ran on the card from its page space and
+	// SplitMisses those they left to the host; SplitFills counts the steps that would have split and filled
 	// instead, the space holding no page to stand in for a miss.
-	SplitSteps, SplitHits, SplitMisses, SplitFills int
+	SplitSteps, SplitRowSteps, SplitHits, SplitMisses, SplitFills int
 	// MissUploads and MissHosted count the steps whose selection missed the
 	// page space and whose misses were uploaded or run on the host, by phase
 	// (0 a one-row step, 1 a step of several rows), as the measured cost
 	// chose (missUploads); MissUnoffered counts those of the uploads the cost
-	// would have run on the host where the step cannot split.
+	// would have run on the host where the step did not split (splitIn).
 	MissUploads, MissHosted, MissUnoffered [2]int
 	// MissUpBytes and MissUpSecs are the missed expert pages the fills
 	// brought to the card and the time they took, MissHostBytes and
@@ -1111,6 +1111,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamPageOuts += o.StreamPageOuts
 	s.SpaceRejoins += o.SpaceRejoins
 	s.SplitSteps += o.SplitSteps
+	s.SplitRowSteps += o.SplitRowSteps
 	s.SplitHits += o.SplitHits
 	s.SplitMisses += o.SplitMisses
 	s.SplitFills += o.SplitFills
@@ -2054,6 +2055,11 @@ type GPU struct {
 	// place serialises a whole offer sequence, which mu (taken per PrepLayer)
 	// cannot. See gpuSession.BeginPlacement.
 	place sync.Mutex
+	// calls is the tier's call lock: a step takes it shared and the devices
+	// it reaches (gpuSession.step), a call changing the routes exclusively
+	// with every device (gpuSession.enter), so the devices a step picked stay
+	// the ones it runs on.
+	calls sync.RWMutex
 	// model is the model whose blocks this tier holds (nn.ModelOwner), and
 	// held says the tier has taken one at all. ownMu is held across a whole
 	// offer, so two models cannot both find the tier free. See owner.go.

@@ -253,6 +253,7 @@ func (g *devTier) codeLayer(li int, p *nn.LayerPlan, ph backend.Buf) (*layer, st
 		return nil, "a tower's block: its set is built for its pictures' rows when it is placed"
 	}
 	l := &layer{windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut, ok: true, kvSrc: li}
+	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
 	l.linear = p.Recurrent.Keeps()
 	l.recS, l.recC = p.Recurrent.StateLen, p.Recurrent.ConvState

@@ -674,6 +674,7 @@ bug	composer/lowercpu.go	"a zip with no scratch register"
 bug	composer/lowercpu.go	"an argument word of %s at a computed index"
 bug	composer/lowercpu.go	"an fma whose result is not its addend's register"
 bug	composer/lowercpu.go	"an index of %s held in a vector register"
+bug	composer/lowercpu.go	"an unsigned compare of vector lanes with no scratch register"
 bug	composer/lowercpu.go	"loop %d has no counter"
 bug	composer/lowercpu.go	"loop %d's takes each write a register another reads, and every spill slot the stack guard leaves is taken"
 bug	composer/lowercpu.go	"node %d (%s) has no register"
@@ -754,6 +755,7 @@ bug	composer/pass_regs.go	"no register for a copy of an address"
 bug	composer/pass_regs.go	"no register for a lane sum"
 bug	composer/pass_regs.go	"no register for a loop's iteration"
 bug	composer/pass_regs.go	"no register for a select"
+bug	composer/pass_regs.go	"no register for an unsigned compare"
 bug	composer/pass_regs.go	"no registers for a byte dot"
 bug	composer/pass_regs.go	"register pressure"
 bug	composer/pass_running.go	"jit: %s runs its partitions in order and is not a workgroup a row, head group and partition"
@@ -1333,8 +1335,10 @@ bug	engine/device/gpu/served.go	"the selection of a bank in pages is not one of 
 bug	engine/device/gpu/served.go	"the selection of a bank in pages is written by no code before the codes that read the bank"
 bug	engine/device/gpu/served.go	"tier: a block output of %d rows apart from x, where the scratch holds %d"
 bug	engine/device/gpu/served.go	"tier: a served part forms outside a capture"
-bug	engine/device/gpu/served.go	"tier: a split of %d picks reading %d floats into a sum of %d, handed %d picks, %d and %d floats"
-bug	engine/device/gpu/served.go	"tier: block %d holds no split vectors to clear"
+bug	engine/device/gpu/served.go	"tier: a split of %d picks a row over a selection of %d"
+bug	engine/device/gpu/served.go	"tier: a split of %d rows with no host to run its misses or no scratch to write them to"
+context	engine/device/gpu/served.go	"tier: a split's input of %d rows: %w"
+context	engine/device/gpu/served.go	"tier: a split step's input: %w"
 context	engine/device/gpu/tier.go	"%d bytes: %w"
 limit	engine/device/gpu/tier.go	"%s %dx%d needs %d, %d of %d used (pool %s: %d of %d)"
 limit	engine/device/gpu/tier.go	"%s %dx%d needs %d, %d of %d used"
@@ -1579,7 +1583,7 @@ bug	engine/specrows.go	"model: rewind forward from %d to %d"
 bug	engine/specrows.go	"model: rewind from %d to %d reaches block %d's page %d, released behind its window"
 context	engine/specrows.go	"model: the device refused a %d-row speculation step: %s"	the device's reason, recorded where it declines
 fault	engine/split.go	"engine: block %d's missed experts failed on the CPU device"
-bug	engine/split.go	"engine: block %d's split reads %d floats into a sum of %d, handed %d and %d"
+bug	engine/split.go	"engine: block %d's split of %d rows reads %d floats a row into a sum of %d, handed %d and %d floats and %d picks"
 bug	engine/split.go	"engine: the CPU device runs no block's routed experts apart"
 context	engine/step.go	"%w: run %d's %d positions"
 skip	engine/step.go	"model: %d states and %d tokens"	the instance runs alone: the same answer, a pass over the weights per session
@@ -2079,7 +2083,7 @@ skip	graph/split.go	"the routed experts read %s, a %v row of %d rows"	a block wh
 skip	graph/split.go	"the routed experts read the block's input %s"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts weight no pick"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts' op %d (%v) touches a state"	a block whose experts cannot run apart runs whole on its card, every miss filled
-skip	graph/split.go	"the routed experts' pick weights are made by no op"	a block whose experts cannot run apart runs whole on its card, every miss filled
+skip	graph/split.go	"the routed experts' pick weights are read by no op"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts' pick weights are made outside them"	a block whose experts cannot run apart runs whole on its card, every miss filled
 skip	graph/split.go	"the routed experts' sum is a %v row of %d rows"	a block whose experts cannot run apart runs whole on its card, every miss filled
 input	graph/stated.go	"an expression of %d operands over %d"

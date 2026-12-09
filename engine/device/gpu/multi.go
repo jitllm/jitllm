@@ -2805,6 +2805,42 @@ func (g *GPU) callDevs(sid uint64, buf []*devTier) []*devTier {
 	return buf
 }
 
+// stepDevs appends to buf the devices a step of session sid, with sessions
+// sids' rows beside its own, runs on (callDevs) and those whose pages it may
+// send out to make room: the devices spending one's pool (fromPeers). With
+// copies, every device holding a copy of a history too (hostCopies). A card
+// a page is copied from (fastestHolder) is not among them: the copy reads it
+// under its g.mu, which a staging there holds across each change it makes
+// (prepLayer, prewarmKV), and a holder busy past lockSoon is passed over.
+func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) []*devTier {
+	buf = g.callDevs(sid, buf)
+	for i, o := range sids {
+		if o != sid && (i == 0 || sids[i-1] != o) {
+			buf = g.callDevs(o, buf)
+		}
+	}
+	add := func(d *devTier) {
+		if !slices.Contains(buf, d) {
+			buf = append(buf, d)
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, d := range buf[:len(buf):len(buf)] {
+		for _, p := range d.peers {
+			add(p.dv)
+		}
+	}
+	if copies {
+		for _, d := range g.devs {
+			if d.copyN.Load() != 0 {
+				add(d)
+			}
+		}
+	}
+	return buf
+}
+
 // holders appends to buf every distinct device holding a copy of a block:
 // the blocks' own and every session's routes. Callers hold g.mu.
 func (g *GPU) holders(buf []*devTier) []*devTier {

@@ -917,16 +917,16 @@ func (g *GPU) ReadRows(li, h, base, from, to int, k, v []float32) bool {
 }
 
 func (s *gpuSession) CopyFrom(li, h, base, start int) (int, bool) {
-	defer s.leave(s.step())
+	defer s.leave(s.stepFor(nil, true))
 	return s.g.hostCopyFrom(s.sid, li, h, base, start)
 }
 
 func (s *gpuSession) CopyRows(li, h, base, from, start, to int, k, v []float32) bool {
-	defer s.leave(s.step())
+	defer s.leave(s.stepFor(nil, true))
 	return s.g.copyHostRows(s.sid, li, h, base, from, start, to, k, v)
 }
 
 func (s *gpuSession) ReadRows(li, h, base, from, to int, k, v []float32) bool {
-	defer s.leave(s.step())
+	defer s.leave(s.stepFor(nil, true))
 	return s.g.readHostRows(s.sid, li, h, base, from, to, k, v)
 }
