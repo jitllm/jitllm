@@ -474,12 +474,42 @@ type history struct {
 	// passes is a history read in passes (History.Passes): a row's entries
 	// start where its pass does.
 	passes bool
+	// one is a history the step's rows share, read by no row's coordinate:
+	// the call's last row's where call, past 0, is the input of the call's
+	// rows (TableCall), of the step's rows, else the first's.
+	one        bool
+	call, rows int
+}
+
+// shared is hs as the history every row of a step of one sequence reads,
+// its descriptor the call's last row's, the call's rows input call of a step
+// of rows rows (0 for none: the first row's).
+func (hs history) shared(call, rows int) history {
+	hs.one, hs.call, hs.rows = true, call, rows
+	return hs
 }
 
 // row is word w of the row's descriptor.
 func (hs history) row(x *exprs, w int) int {
 	U := ir.U32
-	return x.load(1, x.op(OpAdd, U, x.op(OpMul, U, x.coord(0), x.u(rowWords)), x.u(uint32(w))))
+	r := x.coord(0)
+	if hs.one {
+		r = x.u(0)
+		if hs.call > 0 {
+			n := x.op(OpMin, U, x.op(OpMax, U, x.load(hs.call, x.u(0)), x.u(1)), x.u(uint32(hs.rows)))
+			r = x.op(OpSub, U, n, x.u(1))
+		}
+	}
+	return x.load(1, x.op(OpAdd, U, x.op(OpMul, U, r, x.u(rowWords)), x.u(uint32(w))))
+}
+
+// blocks is the range of blocks of span positions along axis that hold a
+// position the row attends, from block 0: every block up to its end's.
+func (hs history) blocks(axis, span int) *Range {
+	var f, e exprs
+	f.u(0)
+	e.op(OpDiv, ir.U32, e.op(OpAdd, ir.U32, hs.end(&e), e.u(uint32(span-1))), e.u(uint32(span)))
+	return &Range{Axis: axis, First: f.e, End: e.e, Blocks: true}
 }
 
 // start is the first position the row attends: its first, or past it a
