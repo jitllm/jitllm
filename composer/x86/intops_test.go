@@ -36,6 +36,7 @@ func TestGPREncodings(t *testing.T) {
 		{"vpminud %ymm2,%ymm1,%ymm3", func(a *Buf) { a.VPMINUD(Y3, Y1, Y2) }, "c4e2753bda"},
 		{"vpmaxsd %ymm2,%ymm1,%ymm3", func(a *Buf) { a.VPMAXSD(Y3, Y1, Y2) }, "c4e2753dda"},
 		{"vpmaxud %ymm2,%ymm1,%ymm3", func(a *Buf) { a.VPMAXUD(Y3, Y1, Y2) }, "c4e2753fda"},
+		{"vpcmpeqd %ymm2,%ymm1,%ymm3", func(a *Buf) { a.VPCMPEQD(Y3, Y1, Y2) }, "c5f576da"},
 		{"vpackusdw %ymm2,%ymm1,%ymm3", func(a *Buf) { a.VPACKUSDW(Y3, Y1, Y2) }, "c4e2752bda"},
 		{"vpsrld -0x80(%rsp),%ymm1,%ymm3", func(a *Buf) { a.VPSRLDMem(Y3, Y1, At(RSP, -128)) }, "c5f5d25c2480"},
 		{"vpslld -0x80(%rsp),%ymm1,%ymm3", func(a *Buf) { a.VPSLLDMem(Y3, Y1, At(RSP, -128)) }, "c5f5f25c2480"},

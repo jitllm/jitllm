@@ -416,7 +416,7 @@ func (g *devTier) persistPlace(bs *blockScratch, l *layer, li int) {
 	}
 	var inA [2]backend.Buf
 	var outA [1]backend.Buf
-	in, outs, err := g.blockIO(bs, l, cp != nil, 1, &inA, &outA)
+	in, outs, err := g.blockIO(nil, bs, l, cp != nil, 1, &inA, &outA)
 	if err != nil {
 		return
 	}
