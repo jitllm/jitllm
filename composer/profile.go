@@ -159,7 +159,6 @@ func cpuWideProfile() Profile {
 		RowJam{N: 4},
 		Serial{Coords: len(mainArgs().Coords)},
 		SpanLanes{Lanes: 8},
-		Unsigned{},
 		Simplify{ConstLast: true},
 		RunLengths{},
 		Simplify{ConstLast: true},

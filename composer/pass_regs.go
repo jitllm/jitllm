@@ -2250,7 +2250,7 @@ func (b *binder86) vectors() error {
 				k.Nodes[i].Tmp2 = ts[1] + 1
 			}
 		}
-		if nd.Op == OpSelect || nd.Op == OpZip {
+		if nd.Op == OpSelect || nd.Op == OpZip || nd.Op == OpLess && k.Nodes[nd.A].Type == ir.U32 && k.needsVector(i) {
 			var held []int
 			for _, a := range k.Operands(&nd) {
 				if r := k.Nodes[*a].Reg - 1; r >= 0 && k.needsVector(*a) && !busy[r] {
@@ -2263,6 +2263,9 @@ func (b *binder86) vectors() error {
 				busy[r] = false
 			}
 			if t < 0 {
+				if nd.Op == OpLess {
+					return errors.New("no register for an unsigned compare")
+				}
 				return errors.New("no register for a select")
 			}
 			k.Nodes[i].Tmp = t + 1

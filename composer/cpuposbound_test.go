@@ -12,8 +12,7 @@ import (
 // TestComposedCPUPositionsPastTheTableReadRowZero executes a position
 // table's OpEmbed over the step's positions on the CPU: a position past the
 // table reads row 0, and every other its own row. Unbounded, the gather
-// reads the guard row after the table. A position is a small word, below
-// 2^31 (the unsigned pass's fact about the step's tables), unlike a token.
+// reads the guard row after the table.
 func TestComposedCPUPositionsPastTheTableReadRowZero(t *testing.T) {
 	const R, K, N = 7, 13, 9
 	b := graph.New()
