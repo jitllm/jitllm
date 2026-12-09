@@ -35,7 +35,7 @@ func TestComposedGPUDiffusion(t *testing.T) {
 					t.Errorf("%v: %v", c, err)
 					continue
 				}
-				got, err := runGPUGraph(d, codes, g, func(graph.ValueID) int { return c.Frames }, c.X, nil, nil)
+				got, err := runGPUGraph(d, codes, g, func(graph.ValueID) int { return c.Frames }, c.X, nil, c.Tables())
 				if err != nil {
 					t.Errorf("%v: %v", c, err)
 					continue

@@ -94,6 +94,10 @@ type towerRun struct {
 	act        [2][]float32
 	kept       [][]float32
 	headIn     [][]float32
+	// blockReq is the request words a chained block on a card reads: those
+	// before the picture op's taps, which only the entry reads, or a
+	// diffusion step's row slots.
+	blockReq int
 	// base is the tower's first block of the model's: the vision tower's
 	// TowerBase, the audio tower's the block after the vision tower's last.
 	base int
@@ -154,7 +158,7 @@ func (in *Instance) newTowerRun(tg *model.TowerGraphs, base int, t *jlm.Tower) (
 	for _, cl := range tg.Stages {
 		stage = max(stage, cl.Rows*model.StageWidth)
 	}
-	tr := &towerRun{s: ts, base: base, req: make([]uint32, composer.RequestPicTaps+words)}
+	tr := &towerRun{s: ts, base: base, req: make([]uint32, composer.RequestPicTaps+words), blockReq: composer.RequestPicTaps}
 	if stage > 0 {
 		tr.stageOut = [2][]float32{make([]float32, stage), make([]float32, stage)}
 	}
@@ -903,9 +907,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 		out := tr.act[(i+1)%2][:o.Rows*o.Width]
 		if dev := tr.chainDev(i); dev != nil {
 			n := g.Values[g.In[0]].Rows
-			// A block reads the request's words before the picture op's
-			// taps, which only the entry reads.
-			if !dev.RunRows(tr.chainParts[i], n, tr.req[:composer.RequestPicTaps], tr.posTab[:n+1], cur, out) {
+			if !dev.RunRows(tr.chainParts[i], n, tr.req[:tr.blockReq], tr.posTab[:n+1], cur, out) {
 				return fmt.Errorf("the tower's block %d did not run on its device", i)
 			}
 		} else {
@@ -925,7 +927,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 	}
 	tr.headIn[0] = cur
 	copy(tr.headIn[1:], tr.kept)
-	return ch.ChainHead(tr.req, tr.posTab, dst, tr.headIn...)
+	return ch.ChainHead(tr.req, tr.posTab, words, dst, tr.headIn...)
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.

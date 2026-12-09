@@ -440,6 +440,15 @@ type Config struct {
 	// its last rows (the stated tag readout). Nil for none. The
 	// thirty-fourth optional tail.
 	TokenLabels []string
+	// PoolFrom is the rows before a mean pool's: a pool over the rows past
+	// an instruction the prompt carries before its text. The thirty-fifth
+	// optional tail.
+	PoolFrom uint32
+	// EmbedWrap is the instruction an embedding model's text is wrapped
+	// in before it is tokenized: the text, its surrounding white space
+	// removed, between EmbedWrap[0] and EmbedWrap[1]. The thirty-sixth
+	// optional tail.
+	EmbedWrap [2]string
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:
@@ -916,6 +925,10 @@ type Vision struct {
 	// tail of the record; a stated tower after it with no audio writes it
 	// as zeros, which reads back as none.
 	Audio *Audio
+
+	// Motion is the container's motion denoiser, nil for none: its blocks
+	// follow the audio blocks in the tower's page array (see Motion).
+	Motion *Motion
 
 	// Tower is the tower as the converter states it (Tower), nil for a
 	// container converted before towers were stated, which must be

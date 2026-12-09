@@ -506,6 +506,26 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 			c.Flags |= jlm.FlagNonCausal
 		}
 	}
+	// pooling_from is the rows before a mean pool's: an instruction the
+	// prompt carries before the text it pools.
+	if kv, ok := f.Key("pooling_from"); ok {
+		v, _ := kv.Uint()
+		if pooling != 1 || v > math.MaxUint32 {
+			return nil, fmt.Errorf("convert: %s: pooling_from %d with pooling_type %d, which is not a mean", name, v, pooling)
+		}
+		c.PoolFrom = uint32(v)
+	}
+	// prompt_prefix and prompt_suffix are the instruction an embedding
+	// model's text is wrapped in.
+	for i, k := range [2]string{"prompt_prefix", "prompt_suffix"} {
+		if kv, ok := f.Key(k); ok {
+			s, ok := kv.String()
+			if !ok || pooling == 0 {
+				return nil, fmt.Errorf("convert: %s: %s is not a string, or the model embeds nothing", name, k)
+			}
+			c.EmbedWrap[i] = s
+		}
+	}
 	if err := denseHeadsFit(f); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}

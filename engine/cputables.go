@@ -15,7 +15,13 @@ import (
 const cpuTablesBlock = -3
 
 // towered says the instance's blocks are the model's tower's.
-func (s *Instance) towered() bool { return s.m.Tower != nil && s.lo >= s.m.TowerBase }
+func (s *Instance) towered() bool { return s.towerBlock(s.lo) }
+
+// towerBlock says block li is a tower's: a vision, audio or motion
+// tower's, after the text's block space.
+func (s *Instance) towerBlock(li int) bool {
+	return li >= s.m.TowerBase && s.m.TowerBase < len(s.m.Layers)
+}
 
 // tableGraphs is the rotary tables' graphs the instance's blocks read: its
 // tower's own (towerRotary), none for a tower that turns nothing, the
@@ -24,8 +30,8 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 	if !s.towered() {
 		return s.m.FrontGraphs().Tables
 	}
-	if t := s.m.Tower.Table; t != nil {
-		return []*graph.Graph{t}
+	if t := s.m.Tower; t != nil && t.Table != nil {
+		return []*graph.Graph{t.Table}
 	}
 	return nil
 }
@@ -45,7 +51,7 @@ func (s *Instance) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if !s.towered() {
+	if !s.towered() || s.m.Tower == nil {
 		return nil
 	}
 	return s.m.Tower.Planes
@@ -58,7 +64,7 @@ func (s *Instance) rotaries() []graph.Rotary {
 	if !s.towered() {
 		return s.m.Composing().Rotaries()
 	}
-	if t := s.m.Container.Vision().Tower; len(t.Block.Rope.Runs) > 0 {
+	if t := s.m.Container.Vision().Tower; t != nil && len(t.Block.Rope.Runs) > 0 {
 		return []graph.Rotary{model.TowerRotaryOf(t)}
 	}
 	return nil
@@ -70,7 +76,7 @@ func (s *Instance) tablePlanes(i int) []float32 {
 	if !s.towered() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
-	if i == 0 {
+	if i == 0 && s.m.Tower != nil {
 		return s.m.Tower.Planes
 	}
 	return nil

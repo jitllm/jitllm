@@ -526,12 +526,20 @@ func decomposePool(o graph.Op, c *Context) ([]Prim, error) {
 		return []Prim{{Kind: PrimMap, Shape: sh, In: in, Out: c.value(o.Out[0]), Expr: x.e, Facts: facts}}, nil
 	}
 	sum := Operand{Kind: OperandScratch, Name: c.value(o.Out[0]).Name + ".sum", Temp: true}
+	from := uint32(max(o.Attr.Offset, 0))
 	var s exprs
 	u := s.coord(2)
 	v := s.at(0, sh, s.op(OpMin, U, u, s.u(uint32(R-1))), s.coord(1))
+	if from > 0 {
+		v = s.sel(F, s.op(OpLess, ir.Pred, u, s.u(from)), s.f(0), v)
+	}
 	s.sel(F, s.op(OpLess, ir.Pred, u, live(&s)), v, s.f(0))
 	var m exprs
-	n := m.un(OpCvtF32, F, m.un(OpBitcast, ir.I32, live(&m)))
+	cnt := live(&m)
+	if from > 0 {
+		cnt = m.op(OpMax, U, m.op(OpSub, U, cnt, m.op(OpMin, U, cnt, m.u(from))), m.u(1))
+	}
+	n := m.un(OpCvtF32, F, m.un(OpBitcast, ir.I32, cnt))
 	m.op(OpDiv, F, m.at(0, []int{R, W}, m.coord(0), m.coord(1)), n)
 	return []Prim{
 		{Kind: PrimReduce, Shape: []int{R, W, R}, In: in, Out: sum, Combine: OpAdd, Expr: s.e, Facts: facts},

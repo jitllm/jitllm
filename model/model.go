@@ -851,6 +851,9 @@ type Model struct {
 	// (BuildAudioGraphs), nil for a model with none: a chained tower whose
 	// blocks follow the vision tower's.
 	Audio *TowerGraphs
+	// Motion is the container's motion denoiser lowered into graphs
+	// (BuildMotionGraphs), nil for a model with none.
+	Motion *MotionGraphs
 	// towerTaps is each tap's tensors (jlm.TowerTap): the dense region's at
 	// its block's index.
 	TowerTaps []Layer
@@ -1135,7 +1138,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	m.ActWindow = m.ActWindowOf()
 	m.Id = newModelID()
 	m.TowerBase = len(m.Layers)
-	if v := c.Vision(); v != nil && v.Tower != nil {
+	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
 		if err := m.bindTower(c); err != nil {
 			c.Close()
 			return nil, err
@@ -1144,7 +1147,15 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	// A tower is the container's statement of it (jlm.Tower), lowered into
 	// graphs and verified here; an unstated one is refused by its family's
 	// name.
-	if c.Vision() != nil {
+	if v := c.Vision(); v != nil && v.Motion != nil {
+		mg, err := m.BuildMotionGraphs()
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		m.Motion = mg
+	}
+	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion == nil) {
 		tg, err := m.BuildTowerGraphs()
 		if err != nil {
 			c.Close()
@@ -2344,7 +2355,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	// matrices are recorded by pointers into it (layer.mats), so the slice
 	// is never reallocated once a block is bound.
 	nvis := 0
-	if v := c.Vision(); v != nil && v.Tower != nil {
+	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
 		nvis = int(v.NLayer) + audioBlocks(v)
 	}
 	m.Layers = make([]Layer, cfg.NLayer+cfg.NPredict, max(cfg.NLayer+cfg.NPredict, c.TextSpace())+nvis)

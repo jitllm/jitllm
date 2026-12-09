@@ -180,7 +180,8 @@ const (
 	OpStateConv
 	// OpPool is the step's live rows of In[0] pooled into one row, Out[0]
 	// it in every row: their mean, the first's or the last's (Pooling, a
-	// jlm.Pooling). A primitive: an encoder's sequence into its embedding.
+	// jlm.Pooling), a mean over the rows past the first Offset where it is
+	// set. A primitive: an encoder's sequence into its embedding.
 	OpPool
 	// OpTakeRows is the rows of In[0] the step's request names, in its
 	// order, Out[0]'s first rows (a decision's option markers); the rows
@@ -379,10 +380,10 @@ const (
 	// the rows' W elements), each element as the GGUF type decodes it.
 	// A primitive.
 	OpWidenBlockRows
-	// OpGatherRows is each row of Out[0] a row of its sources -- In[0]'s rows
-	// where it has one, then each of Weight's rows, end to end -- the one an
+	// OpGatherRows is each row of Out[0] a row of its sources -- each In's
+	// rows in order, then each of Weight's rows, end to end -- the one an
 	// integer expression of the row names (Expr, its last term; Index builds
-	// one, over the operands GatherRow to GatherTrailN), zero for one past
+	// one, over the operands GatherRow to GatherWindow but GatherCol), zero for one past
 	// them all. Where Span is set, term Span-1 is the last row written: a row
 	// past it is that row, recomputed and written again, and no row after
 	// it is touched. A primitive.
@@ -424,6 +425,11 @@ const (
 	// of two dividing In[0]'s width. Its operands past In[0] are tables, read
 	// whole and only by a MapTake term's first operand. A primitive.
 	OpIterate
+	// OpPicFloats is the step's picture table's words read as floats:
+	// Out[0]'s row r element e the word Offset + r*W + e, W its width. It
+	// reads no value: a step's input the caller wrote as numbers (a motion
+	// denoiser's noisy frames and its conditions). A primitive.
+	OpPicFloats
 	numOps
 )
 
@@ -531,6 +537,8 @@ func (k OpKind) String() string {
 		return "pad"
 	case OpIterate:
 		return "iterate"
+	case OpPicFloats:
+		return "pic_floats"
 	case OpUniform:
 		return "uniform"
 	case OpPut:

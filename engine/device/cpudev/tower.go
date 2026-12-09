@@ -208,10 +208,11 @@ func (t *Tower) ChainBlock(i, li int, w Tensors, req, pos []uint32, in, out []fl
 }
 
 // ChainHead runs a chained tower's head over the last block's rows and the
-// earlier blocks' it reads, in, into out (nn.TowerChain).
-func (t *Tower) ChainHead(req, pos []uint32, out []float32, in ...[]float32) error {
+// earlier blocks' it reads, in, into out, its picture's words pic
+// (nn.TowerChain).
+func (t *Tower) ChainHead(req, pos, pic []uint32, out []float32, in ...[]float32) error {
 	t.io = append(append(t.io[:0], in...), out)
-	if err := t.run(t.head, -1, t.dense, t.headN, req, pos, nil, t.io...); err != nil {
+	if err := t.run(t.head, -1, t.dense, t.headN, req, pos, pic, t.io...); err != nil {
 		return fmt.Errorf("the tower's head: %w", err)
 	}
 	return nil

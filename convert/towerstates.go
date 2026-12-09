@@ -37,7 +37,11 @@ type mjTower struct {
 	// states, by role name, which then leave the container.
 	Let   [][2]string `json:"let"`
 	Drops []string    `json:"drops"`
-	exprs map[string]*jinja.Expr
+	// Readout is a motion denoiser's readout (jlm.Motion.Readout): a
+	// program of no inputs over the picture table, run once the last step
+	// has written it.
+	Readout []mjTowerOp `json:"readout"`
+	exprs   map[string]*jinja.Expr
 }
 
 // mjChain is a tower whose blocks are each a program of its own
@@ -259,8 +263,8 @@ func towerOps() map[string]jlm.OpCode {
 		"pos_resample": jlm.TOpPosResample, "rope": jlm.TOpRope, "ngram_rows": jlm.TOpNGramRows, "tail_conv": jlm.TOpTailConv,
 		"shift": jlm.TOpShift, "row_break": jlm.TOpRowBreak, "wrap_rows": jlm.TOpWrapRows, "pos_axes": jlm.TOpPosAxes,
 		"pos_buckets": jlm.TOpPosBuckets, "table_rows": jlm.TOpTableRows, "rows_attend": jlm.TOpRowsAttend,
-		"unfold": jlm.TOpUnfold, "conv": jlm.TOpConv, "upsample": jlm.TOpUpsample, "frames": jlm.TOpFrames,
-		"feature_norm": jlm.TOpFeatureNorm, "split_rows": jlm.TOpSplitRows, "row_conv": jlm.TOpRowConv, "gather": jlm.TOpGather,
+		"unfold": jlm.TOpUnfold, "conv": jlm.TOpConv, "upsample": jlm.TOpUpsample, "frames": jlm.TOpFrames, "pic_floats": jlm.TOpPicFloats,
+		"feature_norm": jlm.TOpFeatureNorm, "split_rows": jlm.TOpSplitRows, "row_conv": jlm.TOpRowConv, "gather": jlm.TOpGather, "gather_elems": jlm.TOpGatherElems,
 	}
 }
 
@@ -328,7 +332,7 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 	for _, r := range t.Require {
 		srcs = append(srcs, r.That)
 	}
-	pre, progs := slices.Clone(t.Pre), [][]mjTowerOp{t.Entry, t.Head}
+	pre, progs := slices.Clone(t.Pre), [][]mjTowerOp{t.Entry, t.Head, t.Readout}
 	for _, c := range slices.Sorted(maps.Keys(t.Processors)) {
 		if len(t.Processors[c]) == 0 {
 			return fmt.Errorf("processor %q states no steps", c)
@@ -617,13 +621,16 @@ func towerFacts(s *jlm.Source, geom jinja.Value) map[string]jinja.Value {
 // state is the picture tower t states for s, refused where s lacks a tensor
 // it requires or its facts fail a requirement.
 func (t *mjTower) state(by string, s *jlm.Source, took func(mjTowerOp) error) (*jlm.Tower, error) {
-	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision), took)
+	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision), took, nil)
 }
 
 // programs is each op list t states as a program: its entry, its head, each
 // chain kind's, its video's entry and its taps'.
 func (t *mjTower) programs() [][]mjTowerOp {
 	out := [][]mjTowerOp{t.Entry, t.Head}
+	if len(t.Readout) > 0 {
+		out = append(out, t.Readout)
+	}
 	if t.Chain != nil {
 		for _, k := range t.Chain.Kinds {
 			out = append(out, k.Ops)
@@ -639,8 +646,9 @@ func (t *mjTower) programs() [][]mjTowerOp {
 }
 
 // stateOf is the tower t states over s's tensors, projector proj's, its
-// geometry geom, took (where not nil) called with each op its programs run.
-func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom jinja.Value, took func(mjTowerOp) error) (*jlm.Tower, error) {
+// geometry geom, took (where not nil) called with each op its programs run,
+// its readout stated into readout where that is not nil.
+func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom jinja.Value, took func(mjTowerOp) error, readout *jlm.Program) (*jlm.Tower, error) {
 	facts := towerFacts(s, geom)
 	has := facts["has"].AsDict()
 	held := func(n string) bool {
@@ -772,6 +780,14 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom jin
 	}
 	if out.Head, err = prog(t.Head, 1+len(out.HeadFrom), held); err != nil {
 		return nil, err
+	}
+	if readout != nil {
+		if len(t.Readout) == 0 {
+			return nil, fmt.Errorf("convert: %s: %v: the tower states no readout", by, proj)
+		}
+		if *readout, err = prog(t.Readout, 0, held); err != nil {
+			return nil, err
+		}
 	}
 	b := t.Block
 	if t.Chain != nil {

@@ -28,7 +28,9 @@ type Session struct {
 	// held1 is the lease the default scheduler hands out, kept in the
 	// session so acquiring one allocates nothing.
 	held1 Lease
-	pos   int
+	// tw is the session's state under a device's turns (Turns).
+	tw  turnMark
+	pos int
 	// logits is what the session's last step ended on.
 	logits []float32
 	// argmax is the greedy token a joint step's head left for the session's

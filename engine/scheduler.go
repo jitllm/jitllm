@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/model"
 
@@ -39,6 +40,20 @@ type Lease struct {
 	Instance *Instance
 	Session  *Session
 	Phase    Phase
+	// ran is the tokens the lease has run (Turns).
+	ran int
+}
+
+// A Preempter is a Scheduler whose leases may end between tokens: Due says
+// lease l is to be handed back before its next token, and the session asks
+// again (Session.Acquire). It counts the token and allocates nothing.
+type Preempter interface {
+	Due(l *Lease) bool
+}
+
+// forgetter is a scheduler told of a session that closes.
+type forgetter interface {
+	forget(s *Session)
 }
 
 // WithScheduler makes sc the scheduler that leases the sessions an instance
@@ -54,6 +69,46 @@ type Pool struct {
 	mu   sync.Mutex
 	list []*served
 	wake chan struct{}
+	// turns is the device the pool's instances take turns on with other
+	// models' (TakeTurns), nil when they hold it for every lease.
+	turns atomic.Pointer[Turns]
+}
+
+// TakeTurns makes the pool's leases turns on t's device, shared with the
+// other models whose pools take turns on it: a session is leased an instance
+// only on its model's turn, and its lease may end between tokens (Due).
+// Call it while the pool leases nothing; nil takes no turns.
+func (pl *Pool) TakeTurns(t *Turns) {
+	pl.mu.Lock()
+	was := pl.turns.Swap(t)
+	ins := make([]*Instance, 0, len(pl.list))
+	for _, sv := range pl.list {
+		ins = append(ins, sv.in)
+	}
+	pl.mu.Unlock()
+	for _, in := range ins {
+		if was != nil && was != t {
+			was.leave(in)
+		}
+		if t != nil {
+			t.join(in)
+		}
+	}
+}
+
+// Due is the pool's turns' (Preempter): false for a pool that takes none.
+func (pl *Pool) Due(l *Lease) bool {
+	t := pl.turns.Load()
+	if t == nil {
+		return false
+	}
+	return t.due(l)
+}
+
+func (pl *Pool) forget(s *Session) {
+	if t := pl.turns.Load(); t != nil {
+		t.forget(s)
+	}
 }
 
 // served is an instance a Pool hands out: the phases it is for and the
@@ -70,7 +125,11 @@ func NewPool() *Pool { return &Pool{} }
 
 // Close closes every instance pl serves, which it serves no longer.
 func (pl *Pool) Close() {
+	t := pl.turns.Load()
 	for _, in := range pl.take() {
+		if t != nil {
+			t.leave(in)
+		}
 		in.Close()
 	}
 }
@@ -127,24 +186,34 @@ func (pl *Pool) Serve(in *Instance, width int, phases ...Phase) error {
 	pl.mu.Lock()
 	pl.list = append(pl.list, sv)
 	pl.wakeAll()
+	t := pl.turns.Load()
 	pl.mu.Unlock()
+	if t != nil {
+		t.join(in)
+	}
 	return nil
 }
 
 // Unserve takes in back from the pool once no session leases it.
 func (pl *Pool) Unserve(in *Instance) error {
 	pl.mu.Lock()
-	defer pl.mu.Unlock()
 	for i, sv := range pl.list {
 		if sv.in != in {
 			continue
 		}
 		if sv.leases > 0 {
+			pl.mu.Unlock()
 			return fmt.Errorf("model: %d session(s) still lease the instance", sv.leases)
 		}
 		pl.list = append(pl.list[:i], pl.list[i+1:]...)
+		t := pl.turns.Load()
+		pl.mu.Unlock()
+		if t != nil {
+			t.leave(in)
+		}
 		return nil
 	}
+	pl.mu.Unlock()
 	return nil
 }
 
@@ -235,7 +304,14 @@ func (pl *Pool) Acquire(ctx context.Context, s *Session, p Phase) (*Lease, error
 		}
 		if best != nil {
 			best.leases++
+			t := pl.turns.Load()
 			pl.mu.Unlock()
+			if t != nil {
+				if err := t.take(ctx, s, p, best.in); err != nil {
+					pl.unlease(best.in)
+					return nil, err
+				}
+			}
 			s.held1 = Lease{Instance: best.in, Session: s, Phase: p}
 			return &s.held1, nil
 		}
@@ -261,9 +337,17 @@ func (pl *Pool) Acquire(ctx context.Context, s *Session, p Phase) (*Lease, error
 }
 
 func (pl *Pool) Release(l *Lease) {
+	pl.unlease(l.Instance)
+	if t := pl.turns.Load(); t != nil {
+		t.give(l)
+	}
+}
+
+// unlease hands back a lease of in.
+func (pl *Pool) unlease(in *Instance) {
 	pl.mu.Lock()
 	for _, sv := range pl.list {
-		if sv.in == l.Instance && sv.leases > 0 {
+		if sv.in == in && sv.leases > 0 {
 			sv.leases--
 			break
 		}
@@ -328,15 +412,26 @@ func (s *Instance) newHistory(maxSeq int, logits bool) (*Session, error) {
 // leased session's runs on its instance.
 func (s *Session) Acquire(ctx context.Context, p Phase) error {
 	if s.lease != nil && s.lease.Phase == p {
-		return nil
+		pe, ok := s.sched.(Preempter)
+		if !ok || !pe.Due(s.lease) {
+			return nil
+		}
 	}
-	s.Release()
+	s.drop()
 	l, err := s.scheduler().Acquire(ctx, s, p)
 	if err != nil {
 		return err
 	}
 	s.lease = l
 	return nil
+}
+
+// drop hands the session's lease back, if it holds one.
+func (s *Session) drop() {
+	if s.lease != nil {
+		s.scheduler().Release(s.lease)
+		s.lease = nil
+	}
 }
 
 // scheduler is the session's: the one that leases it, nil for a session no
@@ -389,6 +484,10 @@ func (s *Session) Unhold(in *Instance) { in.mu.Unlock() }
 // stays where it is.
 func (s *Session) Release() {
 	if s.lease == nil {
+		// A session that asked and was refused waits no longer.
+		if f, ok := s.sched.(forgetter); ok {
+			f.forget(s)
+		}
 		return
 	}
 	s.scheduler().Release(s.lease)
@@ -402,6 +501,9 @@ func (s *Session) Lease() *Lease { return s.lease }
 // is: its pages to the model's pool, its device history to the device.
 func (s *Session) Close() {
 	s.Release()
+	if f, ok := s.sched.(forgetter); ok {
+		f.forget(s)
+	}
 	if s.on != nil {
 		s.on.retire(s)
 		s.on.forget(s)

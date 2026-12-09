@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
 )
@@ -26,7 +27,9 @@ func (m *Model) Pooling() jlm.Pooling { return m.Cfg.Pooling }
 // IsEmbedding reports whether the container describes an embedding model.
 func (m *Model) IsEmbedding() bool { return m.Cfg.Pooling != jlm.PoolNone }
 
-// EmbedIDs is the token sequence EmbedText embeds.
+// EmbedIDs is the token sequence EmbedText embeds: the text in the
+// instruction its container wraps it in (jlm.Config.EmbedWrap), where it
+// states one.
 //
 // For a last-token pooled model the EOS is part of the input: qwen3-embedding
 // pools at its <|endoftext|> (add_eos_token). tok.Encode does not add it,
@@ -34,6 +37,9 @@ func (m *Model) IsEmbedding() bool { return m.Cfg.Pooling != jlm.PoolNone }
 // that acts on the flag.
 func (m *Model) EmbedIDs(text string) []int32 {
 	v := m.Vocab
+	if w := m.Container.Config().EmbedWrap; w != [2]string{} {
+		text = w[0] + strings.TrimSpace(text) + w[1]
+	}
 	ids := v.EncodeSpecial(text, true)
 	if v.AddEOS && v.EOS >= 0 && (len(ids) == 0 || ids[len(ids)-1] != v.EOS) {
 		ids = append(ids, v.EOS)

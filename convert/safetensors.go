@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -32,9 +33,18 @@ import (
 // files, or one .safetensors file whose directory holds the JSON. A sharded
 // model is found through model.safetensors.index.json.
 func FromSafetensors(src, dst string, fp jlm.Fingerprint, opts ...Option) (*jlm.Header, error) {
-	dir, shards, err := hfShards(src)
+	var o options
+	for _, fn := range opts {
+		fn(&o)
+	}
+	dir, shards, err := hfShards(cmp.Or(o.weights, src))
 	if err != nil {
 		return nil, err
+	}
+	if o.weights != "" {
+		if dir, err = hfMetaDir(src); err != nil {
+			return nil, err
+		}
 	}
 	var open []*safetensors.File
 	defer func() {
@@ -91,12 +101,22 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	for _, fn := range opts {
 		fn(&o)
 	}
-	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, nil, o.statedSource)
+	merge, err := openAdapters(o.adapters)
+	if err != nil {
+		return nil, err
+	}
+	defer merge.Close()
+	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, nil, o.statedSource, merge)
 	if err != nil {
 		return nil, err
 	}
 	if o.head != "" {
 		return nil, fmt.Errorf("convert: WithHead joins a GGUF head to a GGUF; %s is safetensors", name)
+	}
+	if o.motion != "" {
+		if err := attachMotion(s, o.motion, o.taken); err != nil {
+			return nil, err
+		}
 	}
 	if o.q8 {
 		if err := quantizeMatrices(s); err != nil {
@@ -143,6 +163,28 @@ type options struct {
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
 	modelJSON    string             // WithModelJSON, safetensors only
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
+	adapters     []string           // WithAdapters, safetensors only
+	motion       string             // WithMotion, safetensors only
+	weights      string             // WithWeights, safetensors only
+}
+
+// WithWeights reads a safetensors model's weights from dir's shards, its
+// config and tokenizer from the source directory: an encoder published as
+// adapters over a base model it names.
+func WithWeights(dir string) Option {
+	return func(o *options) { o.weights = dir }
+}
+
+// hfMetaDir is the directory a source's config.json is read from.
+func hfMetaDir(src string) (string, error) {
+	fi, err := os.Stat(src)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("convert: %s is no directory, and its weights are another's", src)
+	}
+	return src, nil
 }
 
 // WithPictureStep edits each picture step the tower's stater writes, before
@@ -355,13 +397,13 @@ func (d hfDir) String() string                { return d.name }
 
 // hfSourceOf translates a HuggingFace directory into the container's own terms.
 func hfSourceOf(dir hfDir, shards []*safetensors.File) (*jlm.Source, error) {
-	return hfSourceWith(dir, shards, "", nil, nil)
+	return hfSourceWith(dir, shards, "", nil, nil, nil)
 }
 
 // hfSourceWith is hfSourceOf by the caller's model.json, where there is one,
 // each feature its blocks take added to taken where that is not nil.
 func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken map[string]bool,
-	stated func(*jlm.Source)) (*jlm.Source, error) {
+	stated func(*jlm.Source), merge *loraMerge) (*jlm.Source, error) {
 	hc, err := readHFConfig(dir)
 	if err != nil {
 		return nil, err
@@ -408,6 +450,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		return nil, err
 	}
 
+	if err := merge.bind(func(n string) bool { _, ok := all[n]; return ok }); err != nil {
+		return nil, err
+	}
 	names := all2names(all)
 	sort.Strings(names)
 
@@ -496,6 +541,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		if err != nil {
 			return nil, err
 		}
+		if ignored && merge.has(name) {
+			return nil, fmt.Errorf("convert: an adapter of %s, which the model does not take", name)
+		}
 		if ignored {
 			continue
 		}
@@ -520,6 +568,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 				return nil, err
 			}
 		}
+		if (rt != nil || loc.q != 0 || loc.mx()) && merge.has(name) {
+			return nil, fmt.Errorf("convert: an adapter of %s, which is retyped or quantized: %w", name, ErrNotImplemented)
+		}
 		if rt != nil {
 			ty, shape, read = rt.ty, rt.shape, rt.read
 		} else if loc.q != 0 {
@@ -538,6 +589,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 			}
 			read = func() ([]byte, error) {
 				data, err := loc.f.ReadTensor(t)
+				if err == nil && merge != nil {
+					data, err = merge.apply(name, t, data)
+				}
 				switch {
 				case err != nil, ty == from:
 				case from == jlm.TypeBF16:

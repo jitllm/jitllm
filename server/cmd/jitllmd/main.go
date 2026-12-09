@@ -176,6 +176,11 @@ func serve(args []string) {
 	orchestrate := fs.Bool("orchestrate", true,
 		"move blocks between the host and the devices on the server's own initiative: a session that "+
 			"generates is promoted onto a card, idle ones demoted to make room (.notes/design/orchestrator.md)")
+	turnLeases := fs.Int("turn-leases", 0,
+		"share a card among the models loaded on it alone a turn at a time: n leases n tokens, handed "+
+			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
+	turnTTFT := fs.Duration("turn-ttft", 10*time.Second, "the first-token deadline -turn-leases measures a waiting request by")
+	turnTBT := fs.Duration("turn-tbt", 100*time.Millisecond, "the deadline between tokens -turn-leases measures a waiting request by")
 	maxBatch := fs.Int("max-batch", 0,
 		"generates of one model that decode as rows of one step. 0 is the engine's "+
 			"bound (the widest step across sessions); 1 turns batching off")
@@ -342,6 +347,9 @@ func serve(args []string) {
 		ModelDir:         *models,
 		MaxBatchRows:     *maxBatch,
 		NoOrchestrate:    !*orchestrate,
+		TurnLeases:       *turnLeases,
+		TurnTTFT:         *turnTTFT,
+		TurnTBT:          *turnTBT,
 		PromptChunk:      *promptChunk,
 		StepPromptTokens: *stepPrompt,
 		StepCost:         *stepCost,

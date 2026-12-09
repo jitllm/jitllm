@@ -140,6 +140,8 @@ func main() {
 		err = runCmd(os.Args[2:])
 	case "batch":
 		err = batchCmd(os.Args[2:])
+	case "share":
+		err = shareCmd(os.Args[2:])
 	case "speed":
 		err = speedCmd(procStart, os.Args[2:])
 	case "verify":
@@ -185,6 +187,7 @@ func usage() {
   jitllm bench [-tokenizer FILE] <model.jlm>
   jitllm speed [-devices SPEC] [-p N] [-n N] [-r N] <model.jlm>   prompt and decode rates (pp/tg), warmed
   jitllm batch [-devices SPEC] [-batch N] [-n N] <model.jlm> <prompt...>
+  jitllm share [-devices SPEC] [-arms Q,Q] [-rounds N] [-rate R] <model.jlm>...   models sharing one device: token SLO attainment by lease policy
   jitllm verify [flags] <model.jlm>
   jitllm upgrade <model.jlm>...   bring containers from an older jitllm to this build's version, in place
   jitllm convert [-o DIR] [-chat-template FILE] [-config FILE] [-head mtp.gguf] <model.gguf|model-dir|URL|NAME> [mmproj.gguf|URL] [out.jlm]
