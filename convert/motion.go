@@ -288,19 +288,17 @@ func motionGeometry(by string, st *motionStates, m *jlm.Motion, vars map[string]
 		if !ok {
 			return fmt.Errorf("convert: %s: %q is no motion geometry field", by, k)
 		}
+		if f < 0 || f > math.MaxUint32 || f != math.Trunc(f) {
+			return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, f)
+		}
+		n := int64(f)
 		if v.IsInt() {
-			n := v.AsInt()
-			if n < 0 || n > math.MaxUint32 {
-				return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, f)
-			}
-			*to = uint32(n)
-			continue
+			n = v.AsInt()
 		}
-		g := v.AsFloat()
-		if g < 0 || g > math.MaxUint32 || g != math.Trunc(g) {
-			return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, g)
+		if n < 0 || n > math.MaxUint32 {
+			return fmt.Errorf("convert: %s: %s is %v, not a count", by, k, f)
 		}
-		*to = uint32(g)
+		*to = uint32(n)
 	}
 	return nil
 }
