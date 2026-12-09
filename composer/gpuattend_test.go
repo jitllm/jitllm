@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -64,17 +65,19 @@ type attendInputs struct {
 // where it carries them, a head's or a row's own, a score bias by backward
 // distance where it carries one, held row by row to the definition over the history
 // as the pools hold it. The form must run its partitions in order (the
-// running pass), or where the device's matrix unit is stated, run on the
-// unit (the flash pass), a window a bound of its loop, every
-// device whose backend lowers a tile in both arms, which a CUDA device must;
-// its scratch is counted at a key bound far past the live
-// positions: no binding a kernel reads or writes may hold more than four
-// words a row, head and dimension, where a [rows, heads, keys] buffer at the
-// bound is sixty-four of them. Two violations must fail: every row's first
-// attended position moved by one, and the sinks zeroed; with a bias, the bias
-// zeroed and the definitions by the wrong distance's sign and clamped past
-// the extent must not be what the form computes, and with a row's sinks,
-// every row's taken as the first's must fail.
+// running pass) where the rows' and heads' workgroups fill the device's
+// slots, side by side where they do not, or where the device's matrix
+// unit is stated, run on the unit (the flash pass), a window a bound of
+// its loop, every device whose backend lowers a tile in both arms, which a
+// CUDA device must; its scratch is counted at a key bound far past the
+// live positions: in order or on the unit no binding a kernel reads or
+// writes may hold more than four words a row, head and dimension, where a
+// [rows, heads, keys] buffer at the bound is sixty-four of them, and side
+// by side none may hold such a buffer. Two violations must fail: every
+// row's first attended position moved by one, and the sinks zeroed; with
+// a bias, the bias zeroed and the definitions by the wrong distance's sign
+// and clamped past the extent must not be what the form computes, and with
+// a row's sinks, every row's taken as the first's must fail.
 func TestComposedGPUAttendRows(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -224,11 +227,20 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	// The call launches the codes its history takes (Code.Keys), as a
 	// step's does: a form split past some positions runs whole below them.
 	codes = slices.DeleteFunc(codes, func(c composer.Code) bool { return !c.Keys.Runs(p0 + R) })
+	// A device whose slots the rows' and heads' workgroups do not fill runs
+	// the partitions side by side, a partial slot a partition, as a decode
+	// step does: the partial grows with the key bound, held below a [rows,
+	// heads, keys] buffer.
+	fits := matrix && composer.FlashFits(capRows, c.heads, c.kvh, c.dim, c.dim, in.latent, dev)
+	inOrder := composer.PartitionsInOrder(capRows, c.heads, c.kvh, c.dim, dev)
 	var scratch int64
-	running, flash, merged := 0, 0, 0
+	running, flash, merged, parts := 0, 0, 0, 0
 	for _, cd := range codes {
 		if slices.Contains(cd.Passes, "running") {
 			running++
+		}
+		if slices.ContainsFunc(cd.Binds, func(b composer.Binding) bool { return strings.HasSuffix(b.Operand.Name, ".part") }) {
+			parts++
 		}
 		if slices.Contains(cd.Passes, "flash") && cd.Name != "flash" {
 			merged++
@@ -251,6 +263,12 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 			if in.split == 0 {
 				words = 9
 			}
+			if !fits && !inOrder {
+				if bd.Bytes >= int64(4*capRows*c.heads*keys) {
+					t.Errorf("%s binds %s of %d bytes: a [rows, heads, keys] buffer at a key bound of %d", cd.Name, bd.Operand.Name, bd.Bytes, keys)
+				}
+				continue
+			}
 			if bd.Bytes > int64(4*words*capRows*c.heads*c.dim) {
 				t.Errorf("%s binds %s of %d bytes: more than %d words a row, head and dimension at a key bound of %d",
 					cd.Name, bd.Operand.Name, bd.Bytes, words, keys)
@@ -260,17 +278,18 @@ func gpuAttendRows(t *testing.T, d backend.Device, c attendRowsCase, in attendIn
 	// A device whose workgroup memory holds no layout of the form (Metal's
 	// 32 KB against a 256-wide head's) runs the partitions on its matrix unit
 	// too.
-	fits := matrix && composer.FlashFits(capRows, c.heads, c.kvh, c.dim, c.dim, in.latent, dev)
 	switch {
 	case fits && (flash != 1 || running != 0):
 		t.Errorf("%d kernels run on the matrix unit and %d the partitions in order: the gate did not select the matrix unit's form", flash, running)
 	case matrix && in.split > 1 && merged != 1:
 		t.Errorf("a split of %d left %d merges: the gate did not select the split form", in.split, merged)
-	case !fits && (running != 1 || flash != 0):
+	case !fits && inOrder && (running != 1 || flash != 0):
 		t.Errorf("%d kernels run the partitions in order and %d on the matrix unit: the gate did not select the running form", running, flash)
+	case !fits && !inOrder && (running != 0 || flash != 0 || parts < 2):
+		t.Errorf("%d kernels run the partitions in order, %d on the matrix unit and %d bind a partial: the gate did not select the partitions side by side", running, flash, parts)
 	}
-	t.Logf("%d kernels, the largest scratch the attention reads or writes %d bytes (a [rows, heads, keys] buffer is %d)",
-		len(codes), scratch, 4*capRows*c.heads*keys)
+	t.Logf("%d kernels, the partitions in order %v, the largest scratch the attention reads or writes %d bytes (a [rows, heads, keys] buffer is %d)",
+		len(codes), running == 1, scratch, 4*capRows*c.heads*keys)
 
 	rng := rand.New(rand.NewSource(11))
 	w, qw := c.kvh*c.dim, c.heads*c.dim

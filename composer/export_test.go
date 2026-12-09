@@ -143,6 +143,20 @@ func FlashFits(rows, heads, kvh, dk, dv int, latent bool, d Device) bool {
 	return false
 }
 
+// PartitionsInOrder reports whether the default profile's split of an
+// attention of rows rows, heads heads over kvh key heads, dim wide, runs
+// its partitions in order on d (Running): its rows' and heads' workgroups
+// alone fill d's slots (Workgroups.sequential).
+func PartitionsInOrder(rows, heads, kvh, dim int, d Device) bool {
+	for _, p := range gpuProfile().Passes {
+		if s, ok := p.(SplitRange); ok {
+			h := Heads{Rows: rows, Query: heads, Key: kvh, Dim: dim}
+			return s.Work.sequential(s.Work.geometry(h, d), h, d.Slots)
+		}
+	}
+	return false
+}
+
 // VectorCounted reports whether the model holds vector counts for role in
 // req (vectorCounts).
 func VectorCounted(r *Registry, req Request, role jlm.Role) bool {
