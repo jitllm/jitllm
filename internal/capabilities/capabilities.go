@@ -64,6 +64,7 @@ type Manifest struct {
 	Architectures      []Graph       `json:"architectures"`
 	SafetensorsClasses []Graph       `json:"safetensors_classes"`
 	Projectors         []string      `json:"projectors"`
+	MotionDenoisers    []string      `json:"motion_denoisers"`
 	Quantization       Quantization  `json:"quantization"`
 	Backends           []Backend     `json:"backends"`
 	API                API           `json:"api"`
@@ -262,6 +263,7 @@ func assemble(a API) (Manifest, error) {
 		m.SafetensorsClasses = append(m.SafetensorsClasses, Graph{Name: c, Graph: l.Graphs[c]})
 	}
 	m.Projectors = convert.Projectors()
+	m.MotionDenoisers = convert.MotionDenoisers()
 	m.Quantization = quantization()
 	return m, nil
 }

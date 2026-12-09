@@ -24,6 +24,12 @@ func gatherWord(k int) (uint32, bool) {
 		return RequestTrailN, true
 	case graph.GatherSamples:
 		return RequestPicW, true
+	case graph.GatherStep:
+		return RequestStep, true
+	case graph.GatherStepPrev:
+		return RequestStepPrev, true
+	case graph.GatherWindow:
+		return RequestWindow, true
 	}
 	return 0, false
 }
@@ -178,7 +184,7 @@ func factsOf(f Facts) Facts {
 // recomputed and stored again.
 func decomposeGatherRows(o graph.Op, c *Context) ([]Prim, error) {
 	a := o.Attr
-	if len(o.In) > 1 || len(o.Out) != 1 || len(a.Expr) == 0 || a.Span < 0 || a.Span > len(a.Expr) {
+	if len(o.Out) != 1 || len(a.Expr) == 0 || a.Span < 0 || a.Span > len(a.Expr) {
 		return nil, fmt.Errorf("a row gather of %d operands, %d terms bounded at %d", len(o.In), len(a.Expr), a.Span)
 	}
 	U, F := ir.U32, ir.F32
@@ -189,12 +195,12 @@ func decomposeGatherRows(o graph.Op, c *Context) ([]Prim, error) {
 	var in []Operand
 	facts := Facts{Extents: map[int]int{}}
 	nIn := 0
-	if len(o.In) == 1 {
-		if c.width(o.In[0]) != E {
-			return nil, fmt.Errorf("a row gather of rows %d wide into rows %d wide", c.width(o.In[0]), E)
+	for _, v := range o.In {
+		if c.width(v) != E {
+			return nil, fmt.Errorf("a row gather of rows %d wide into rows %d wide", c.width(v), E)
 		}
-		nIn = c.rows(o.In[0])[0]
-		in = append(in, c.value(o.In[0]))
+		nIn += c.rows(v)[0]
+		in = append(in, c.value(v))
 	}
 	tables := 0
 	for _, w := range o.Weight {
@@ -218,6 +224,7 @@ func decomposeGatherRows(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
+	s = pastClamp(&x, s, nIn+tables)
 	// The sources end to end: each its rows' value where s falls in them,
 	// the next's past, zero past the last.
 	type source struct {
@@ -225,10 +232,12 @@ func decomposeGatherRows(o graph.Op, c *Context) ([]Prim, error) {
 		read  func(at int) (int, error)
 	}
 	var srcs []source
-	if nIn > 0 {
-		srcs = append(srcs, source{0, nIn, func(at int) (int, error) { return x.at(0, []int{nIn, E}, at, col), nil }})
+	lo := 0
+	for k, v := range o.In {
+		n := c.rows(v)[0]
+		srcs = append(srcs, source{lo, n, func(at int) (int, error) { return x.at(k, []int{n, E}, at, col), nil }})
+		lo += n
 	}
-	lo := nIn
 	for _, w := range o.Weight {
 		if w.K != E {
 			return nil, fmt.Errorf("a row gather of rows %d wide from a table %d wide", E, w.K)
@@ -296,6 +305,7 @@ func decomposeGatherElems(o graph.Op, c *Context) ([]Prim, error) {
 	if err != nil {
 		return nil, err
 	}
+	s = pastClamp(&x, s, n)
 	v := x.load(0, x.op(OpMin, U, s, x.u(uint32(n-1))))
 	x.sel(F, x.op(OpLess, ir.Pred, s, x.u(uint32(n))), v, x.f(0))
 	return []Prim{{Kind: PrimMap, Shape: sh, In: in, Out: c.value(o.Out[0]), Expr: x.e, Facts: facts}}, nil
@@ -347,4 +357,11 @@ func decomposeMeanRows(o graph.Op, c *Context) ([]Prim, error) {
 		{Kind: PrimReduce, Shape: []int{W, R}, In: sin, Out: sum, Combine: OpAdd, Expr: sx.e, Facts: factsOf(sf)},
 		{Kind: PrimMap, Shape: []int{1, W}, In: mIn, Out: c.value(o.Out[0]), Expr: mx.e, Facts: factsOf(mf)},
 	}, nil
+}
+
+// pastClamp is index s, an index past n made n: GatherNone, the top of the
+// word's range, is past every source as an unsigned word and not as a
+// signed one, and the CPU devices compare words signed.
+func pastClamp(x *exprs, s, n int) int {
+	return x.op(OpMin, ir.U32, s, x.u(uint32(n)))
 }

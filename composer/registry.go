@@ -417,7 +417,7 @@ func gridRowWise(o graph.Op) bool {
 	case graph.OpNorm, graph.OpLayerNorm, graph.OpHeadNorm, graph.OpAdd, graph.OpExpr, graph.OpMap, graph.OpKVAppend,
 		graph.OpConcat:
 		return true
-	case graph.OpMatVec:
+	case graph.OpMatVec, graph.OpSlice, graph.OpReduce:
 		return len(o.In) == 1
 	}
 	return false
@@ -428,7 +428,7 @@ func gridRowWise(o graph.Op) bool {
 func ownsItsGrid(k graph.OpKind) bool {
 	switch k {
 	case graph.OpConv, graph.OpUnfold, graph.OpTakeRows, graph.OpRegroup, graph.OpFold, graph.OpGatherRows, graph.OpRowsAttend,
-		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound:
+		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound, graph.OpPicFloats:
 		return true
 	}
 	return false

@@ -688,7 +688,8 @@
    "kind": "pool",
    "in": "x",
    "attr": {
-    "Pooling": "pooling"
+    "Pooling": "pooling",
+    "Offset": "pool_from"
    },
    "outs": [
     {

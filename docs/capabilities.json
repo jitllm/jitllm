@@ -447,6 +447,10 @@
       "graph": "latent_delta"
     },
     {
+      "name": "LlamaEncoderModel",
+      "graph": "mixtral"
+    },
+    {
       "name": "LlamaForCausalLM",
       "graph": "mixtral"
     },
@@ -543,6 +547,9 @@
     "qwen2vl_merger",
     "qwen3vl_merger",
     "resampler"
+  ],
+  "motion_denoisers": [
+    "kimodo"
   ],
   "quantization": {
     "dequantable": [

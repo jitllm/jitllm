@@ -847,7 +847,7 @@ func roleName(r Role) (string, bool) {
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
 		bitnetRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
-		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName,
+		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }
 
@@ -958,7 +958,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 // any tower's), and two static sizes keep addressing an index.
 func (r Role) Vision() bool {
 	return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
-		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r)
+		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r) || motionRole(r)
 }
 
 // Expanded says a tensor is read once at load and copied out, rather than
@@ -1018,5 +1018,5 @@ func (r Role) Expanded() bool {
 		return true
 	}
 	return r == RoleXIELU || r == RoleAttnSubNorm || r == RoleFFNSubNorm || flagshipExpanded(r) || visionFamExpanded(r) || visionFamilyExpanded(r) ||
-		audioExpanded(r) || loopExpanded(r) || gainExpanded(r)
+		audioExpanded(r) || loopExpanded(r) || gainExpanded(r) || motionExpanded(r)
 }

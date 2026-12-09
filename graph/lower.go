@@ -330,7 +330,7 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if err != nil {
 				return nil, err
 			}
-			out = b.Emit(OpGatherRows, nil, []Result{{Name: "table", Width: s.K, Rows: s.Rows}},
+			out = b.Emit(OpGatherRows, nil, []Result{{Name: "table", Width: s.K, Rows: max(s.Rows, 1)}},
 				[]Binding{{Role: op.Bind[0], K: s.K, Rows: s.Rows}}, TableRows(), nil, nil)[0]
 		case jlm.TOpRowsAttend:
 			w, h, g := width(ins[0]), int(op.Span), int(op.Width)
@@ -355,7 +355,13 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 				ins[3] = RelativeBias(b, name, ins[3], Binding{Role: op.Bind[0], K: s.K, Rows: s.Rows}, h, keys, rowsOf(ins[0]))
 			}
 			out = b.Emit(OpRowsAttend, ins, []Result{{Name: "attended", Width: w, Rows: rowsOf(ins[0])}}, nil,
-				Attrs{NHead: h, NKVHead: g, HeadDim: w / h, Scale: 1 / math.Sqrt(float64(w/h))}, nil, nil)[0]
+				Attrs{NHead: h, NKVHead: g, HeadDim: w / h, Scale: 1 / math.Sqrt(float64(w/h)), Offset: int(op.Offset)}, nil, nil)[0]
+		case jlm.TOpGatherElems:
+			out = b.Emit(OpGatherElems, ins, []Result{{Name: name, Width: int(op.Width), Rows: rowsOf(ins[0])}}, nil,
+				StatedGather(op.Expr, 0), nil, nil)[0]
+		case jlm.TOpPicFloats:
+			out = b.Emit(OpPicFloats, nil, []Result{{Name: name, Width: int(op.Width), Rows: int(op.Span)}}, nil,
+				Attrs{Offset: int(op.Offset)}, nil, nil)[0]
 		case jlm.TOpFrames:
 			if len(ins) != 1 {
 				return nil, fmt.Errorf("frames of %d clips", len(ins))
