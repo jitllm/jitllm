@@ -36,8 +36,10 @@ import (
 // blocks; half the blocks to the CPU already running the other half; half
 // the blocks to a card stepping another instance's blocks all the while, each
 // staged beside its steps and that instance's tokens its run alone's,
-// among them a staging that grows the pool that instance reads (its
-// violation: holdBetweenSteps taking no call lock); under a page budget of half the blocks, the CPU reading ahead only what fits and
+// among them a staging that grows the device's KV pools beside its steps
+// (neither holdBetweenSteps taking no call lock nor a growth without
+// quiesce fails it: the other instance steps two or three tokens in the
+// flight, rarely during a growth); under a page budget of half the blocks, the CPU reading ahead only what fits and
 // evicting nothing; and a move cancelled once ready, which leaves the CPU's
 // frames as they were.
 func TestRelocationHasNoDowntime(t *testing.T) {
