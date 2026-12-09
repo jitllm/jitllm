@@ -345,6 +345,63 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 	}
 }
 
+// TestKimodoPromptMatchesThePublisher renders each golden text through the
+// container's prompt template, as GenerateMotion does, and holds the text
+// to the publisher's sanitize_texts and its ids to the ones the publisher's
+// encoder tokenizes it to (scripts/kimodo/promptgold.py). The violation:
+// the texts as given, which the golden's rules change, are not the
+// publisher's ids.
+func TestKimodoPromptMatchesThePublisher(t *testing.T) {
+	b, err := os.ReadFile(testmodels.Path("kimodo/goldens/prompt.json"))
+	if err != nil {
+		testmodels.Missing(t, "GOLDEN MISSING: %v -- run scripts/kimodo/promptgold.py (RULE 11)", err)
+	}
+	var g struct {
+		Prompts []struct {
+			Text      string  `json:"text"`
+			Sanitized string  `json:"sanitized"`
+			IDs       []int32 `json:"ids"`
+		} `json:"prompts"`
+	}
+	if err := json.Unmarshal(b, &g); err != nil {
+		t.Fatal(err)
+	}
+	m, err := model.Open(kimodoMotion(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	s := testInstance(t, m, 256)
+	defer s.Close()
+	if err := s.motionReady(); err != nil {
+		t.Fatal(err)
+	}
+	changed, differ := 0, 0
+	for _, c := range g.Prompts {
+		got, err := s.motion.promptOf(c.Text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.Sanitized {
+			t.Errorf("%q reads as %q, the publisher's %q", c.Text, got, c.Sanitized)
+			continue
+		}
+		if ids := m.EmbedIDs(got); !slices.Equal(ids, c.IDs) {
+			t.Errorf("%q: ids %v, the publisher's %v", c.Text, ids, c.IDs)
+		}
+		if c.Text != c.Sanitized {
+			changed++
+			if !slices.Equal(m.EmbedIDs(c.Text), c.IDs) {
+				differ++
+			}
+		}
+	}
+	t.Logf("%d texts, %d of them changed by the rules, %d of those to other ids", len(g.Prompts), changed, differ)
+	if differ < 10 {
+		t.Fatalf("VIOLATION: only %d texts as given tokenize to other ids than the publisher's", differ)
+	}
+}
+
 // TestKimodoMotionRunsOnTheCard places the denoiser's blocks on each device,
 // every block and the first half of them (PlaceMotionChain), and holds a
 // motion's last x and decoded arrays to the publisher's within three times

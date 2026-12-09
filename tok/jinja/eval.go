@@ -1095,7 +1095,7 @@ func (e *evaluator) stringMethod(obj Value, method string) (Value, error) {
 			if len(args) > 0 {
 				return NewString(strings.Trim(s, printValue(args[0]))), nil
 			}
-			return NewString(strings.TrimSpace(s)), nil
+			return NewString(strings.TrimFunc(s, pySpace)), nil
 		}), nil
 
 	case "lstrip":
@@ -1103,9 +1103,7 @@ func (e *evaluator) stringMethod(obj Value, method string) (Value, error) {
 			if len(args) > 0 {
 				return NewString(strings.TrimLeft(s, printValue(args[0]))), nil
 			}
-			return NewString(strings.TrimLeftFunc(s, func(r rune) bool {
-				return r == ' ' || r == '\t' || r == '\n' || r == '\r'
-			})), nil
+			return NewString(strings.TrimLeftFunc(s, pySpace)), nil
 		}), nil
 
 	case "rstrip":
@@ -1113,15 +1111,13 @@ func (e *evaluator) stringMethod(obj Value, method string) (Value, error) {
 			if len(args) > 0 {
 				return NewString(strings.TrimRight(s, printValue(args[0]))), nil
 			}
-			return NewString(strings.TrimRightFunc(s, func(r rune) bool {
-				return r == ' ' || r == '\t' || r == '\n' || r == '\r'
-			})), nil
+			return NewString(strings.TrimRightFunc(s, pySpace)), nil
 		}), nil
 
 	case "split":
 		return e.makeStringFunc("split", func(args []Value, kwargs map[string]Value) (Value, error) {
 			if len(args) == 0 {
-				parts := strings.Fields(s)
+				parts := strings.FieldsFunc(s, pySpace)
 				items := make([]Value, len(parts))
 				for i, p := range parts {
 					items[i] = NewString(p)
@@ -1195,12 +1191,12 @@ func (e *evaluator) stringMethod(obj Value, method string) (Value, error) {
 
 	case "capitalize":
 		return e.makeStringFunc("capitalize", func(args []Value, kwargs map[string]Value) (Value, error) {
-			if len(s) == 0 {
-				return NewString(""), nil
-			}
-			runes := []rune(s)
-			runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
-			return NewString(string(runes)), nil
+			return NewString(capitalize(s)), nil
+		}), nil
+
+	case "isalnum":
+		return e.makeStringFunc("isalnum", func(args []Value, kwargs map[string]Value) (Value, error) {
+			return NewBool(isAlnum(s)), nil
 		}), nil
 
 	case "count":
