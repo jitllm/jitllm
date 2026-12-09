@@ -59,6 +59,11 @@ type stepLoop struct {
 	ctx  context.Context
 	quit context.CancelFunc
 	done chan struct{}
+	// none is a context already done, which the loop asks for a lease with
+	// when its model takes turns (askCtx); turnWaits counts the rows an
+	// iteration's turn refused.
+	none      context.Context
+	turnWaits int
 	// hold is read-held while the loop serves; a test write-holds it so the
 	// requests it sends pile up and are admitted together.
 	hold sync.RWMutex
@@ -262,6 +267,9 @@ func newStepLoop(e *Engine, lm *LoadedModel) *stepLoop {
 		done:        make(chan struct{}),
 		wake:        make(chan struct{}, 1),
 	}
+	none, cancel := context.WithCancel(context.Background())
+	cancel()
+	lp.none = none
 	lp.post = newStepPost(&lp.stats.postedTokens)
 	lp.apartBudget.cur = max(lp.apartBudget.cur, lp.apartBudget.ceiling/apartStart)
 	lp.chunkOf = func(r *row) int {
@@ -735,6 +743,7 @@ type unit struct {
 // iterate runs one step: every decoding row's next token, and as much of the
 // admitted prompts as the step has room for, in one engine.StepRuns.
 func (lp *stepLoop) iterate() {
+	lp.turnWaits = 0
 	// A move between devices a decoding row's session asked for is prepared
 	// and committed here, between two steps, as the one-at-a-time path does
 	// between two tokens (Engine.MoveBlocks): the loop is what holds the
@@ -769,6 +778,9 @@ func (lp *stepLoop) iterate() {
 	units = lp.promptUnits(units, min(budget, room), apart)
 	lp.units = units
 	if len(units) == 0 {
+		if lp.turnWaits > 0 {
+			lp.awaitTurn()
+		}
 		return
 	}
 	rows := 0
@@ -883,9 +895,11 @@ func (lp *stepLoop) nextToken(r *row) bool {
 		lp.finish(r, FinishMaxTokens, "", nil)
 		return false
 	}
-	in, err := r.s.ms.Hold(lp.ctx, engine.PhaseGenerate)
+	in, err := r.s.ms.Hold(lp.askCtx(), engine.PhaseGenerate)
 	if err != nil {
-		lp.finish(r, FinishError, "", err)
+		if !lp.notYet(err) {
+			lp.finish(r, FinishError, "", err)
+		}
 		return false
 	}
 	next := r.tok
@@ -1101,6 +1115,10 @@ func (lp *stepLoop) step(units []unit) {
 	joint, solo, npiped := lp.joint[:0], lp.solo[:0], 0
 	defer func() { lp.joint, lp.solo = joint[:0], solo[:0] }()
 	units = lp.leased(units)
+	if len(units) == 0 && lp.turnWaits > 0 {
+		lp.awaitTurn()
+		return
+	}
 	for _, u := range units {
 		switch {
 		case u.alone:
@@ -1195,7 +1213,11 @@ func (lp *stepLoop) leased(units []unit) []unit {
 		if u.prompt {
 			p = engine.PhasePrefill
 		}
-		if err := u.r.s.ms.Acquire(lp.ctx, p); err != nil {
+		if err := u.r.s.ms.Acquire(lp.askCtx(), p); err != nil {
+			if lp.notYet(err) {
+				u.r.refeed = !u.prompt
+				continue
+			}
 			lp.finish(u.r, FinishError, "", err)
 			continue
 		}

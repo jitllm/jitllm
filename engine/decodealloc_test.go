@@ -274,6 +274,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					t.Run("step-one-head", func(t *testing.T) { stepAllocs(t, m, g, stepOneHead, instOpts2...) })
 					t.Run("step-chunk", func(t *testing.T) { stepAllocs(t, m, g, stepChunk, instOpts2...) })
 					t.Run("step-solo", func(t *testing.T) { stepAllocs(t, m, g, stepSolo, instOpts2...) })
+					t.Run("turns", func(t *testing.T) { turnAllocs(t, m, g, spec, instOpts2...) })
 				})
 				// The mixture's experts streamed into one page space of the
 				// card (TestCardPagesShareOneSpace), smaller than two blocks'
