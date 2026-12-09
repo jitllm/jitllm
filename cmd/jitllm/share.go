@@ -261,6 +261,8 @@ func shareRun(served []*shareModel, card string, tn *engine.Turns, trace []share
 	var res shareResult
 	bs := make([]*engine.Batcher, len(served))
 	for i, sm := range served {
+		// The last arm's turns let go first: a move they prepared is given back.
+		sm.pool.TakeTurns(nil)
 		var err error
 		sm.in.Place(func(in *engine.Instance) {
 			_, err = in.MoveBlocks(0, sm.m.Cfg.NLayer, nn.CPU)

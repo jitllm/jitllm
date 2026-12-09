@@ -46,8 +46,13 @@ type Turns struct {
 	leases       int
 	id           uint64
 	ending       bool
-	// leased is the sessions holding the turn's leases.
+	// leased is the sessions holding the turn's leases; since is when the
+	// turn began, once its move was made.
 	leased []*Session
+	since  time.Time
+	// least is the shortest turn (WithTurnMinimum); below 0 the last
+	// switch's time.
+	least time.Duration
 	// carry is a session whose prompt lease was the turn's last: its
 	// generation lease may continue the turn unless another asks first.
 	carry *Session
@@ -114,6 +119,12 @@ type TurnStats struct {
 // TurnOption configures Turns.
 type TurnOption func(*Turns)
 
+// WithTurnMinimum sets the shortest a turn runs before it may be preempted,
+// from when its move was made. By default it is the last switch's time, so
+// switches never take more than half the device: once deadlines have passed,
+// a turn at every quantum spends the device on moves.
+func WithTurnMinimum(d time.Duration) TurnOption { return func(t *Turns) { t.least = d } }
+
 // WithTurnPrefetch sets whether the instance a turn will move off the device
 // is prepared to leave while the turn before it runs: once a waiter of
 // another model asks, or a turn starts with one waiting, the instance its
@@ -140,7 +151,7 @@ func WithTurnLead(d time.Duration) TurnOption { return func(t *Turns) { t.lead =
 // tokens before another model's waiter may preempt it; quantum < 1 leases
 // for a whole phase.
 func NewTurns(dev string, quantum int, opts ...TurnOption) *Turns {
-	t := &Turns{dev: nn.DeviceName(dev), quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true}
+	t := &Turns{dev: nn.DeviceName(dev), quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true, least: -1}
 	for _, o := range opts {
 		o(t)
 	}
@@ -163,11 +174,17 @@ func (t *Turns) join(in *Instance) {
 	}
 }
 
-// leave stops counting in.
+// leave stops counting in, and gives back a move off the device the turns
+// prepared for it.
 func (t *Turns) leave(in *Instance) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.insts = slices.DeleteFunc(t.insts, func(ti *turnInst) bool { return ti.in == in })
+	t.mu.Unlock()
+	in.Place(func(in *Instance) {
+		if p := in.pending; p != nil && p.toCPU {
+			p.Cancel()
+		}
+	})
 }
 
 // deadline is when s's next token is due.
@@ -241,7 +258,7 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 				t.mu.Unlock()
 				t.place(place)
 				t.mu.Lock()
-				t.moving = false
+				t.moving, t.since = false, time.Now()
 				t.wakeAll()
 			}
 			t.mu.Unlock()
@@ -316,7 +333,7 @@ func (t *Turns) grant(s *Session, p Phase, in *Instance) (*turnInst, bool) {
 		if t.prev != nil && t.prev != m {
 			t.stats.Turns++
 		}
-		t.holder, t.prev = m, m
+		t.holder, t.prev, t.since = m, m, time.Now()
 	}
 	t.leases++
 	t.leased = append(t.leased, s)
@@ -387,7 +404,11 @@ func (t *Turns) due(l *Lease) bool {
 		return false
 	}
 	if !t.ending {
-		if l.ran < t.quantum {
+		least := t.least
+		if least < 0 {
+			least = t.moveCost
+		}
+		if l.ran < t.quantum || time.Since(t.since) < least {
 			return false
 		}
 		w := t.urgent(s.model)
@@ -427,18 +448,32 @@ func (t *Turns) forget(s *Session) {
 // instances off it, least recently run first, while it declines blocks.
 func (t *Turns) place(ti *turnInst) {
 	start := time.Now()
-	moved, kv, stranded, declined := t.moveOn(ti.in)
+	moved, kv, stranded := 0, uint64(0), 0
 	evicted, evicting := 0, time.Duration(0)
-	for declined > 0 {
-		v := t.victim(ti.in.m)
-		if v == nil {
-			break
-		}
+	off := func(v *turnInst) {
 		t0 := time.Now()
 		n, b, st := t.evict(v.in)
 		evicting += time.Since(t0)
 		evicted++
 		moved, kv, stranded = moved+n, kv+b, stranded+st
+	}
+	t.mu.Lock()
+	tight := t.evicts
+	t.mu.Unlock()
+	// A device that has once had to move an instance off is taken whole: an
+	// instance placed beside others pages its blocks through slots their
+	// resident blocks leave too few of, and a step's page-in is refused.
+	for v := t.victim(ti.in.m); tight && v != nil; v = t.victim(ti.in.m) {
+		off(v)
+	}
+	m, b, st, declined := t.moveOn(ti.in)
+	moved, kv, stranded = moved+m, kv+b, stranded+st
+	for declined > 0 {
+		v := t.victim(ti.in.m)
+		if v == nil {
+			break
+		}
+		off(v)
 		m2, kv2, st2, d2 := t.moveOn(ti.in)
 		moved, kv, stranded, declined = moved+m2, kv+kv2, stranded+st2, d2
 	}

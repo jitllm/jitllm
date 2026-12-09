@@ -80,17 +80,19 @@ type Pool struct {
 // Call it while the pool leases nothing; nil takes no turns.
 func (pl *Pool) TakeTurns(t *Turns) {
 	pl.mu.Lock()
-	pl.turns.Store(t)
+	was := pl.turns.Swap(t)
 	ins := make([]*Instance, 0, len(pl.list))
 	for _, sv := range pl.list {
 		ins = append(ins, sv.in)
 	}
 	pl.mu.Unlock()
-	if t == nil {
-		return
-	}
 	for _, in := range ins {
-		t.join(in)
+		if was != nil && was != t {
+			was.leave(in)
+		}
+		if t != nil {
+			t.join(in)
+		}
 	}
 }
 
@@ -195,20 +197,23 @@ func (pl *Pool) Serve(in *Instance, width int, phases ...Phase) error {
 // Unserve takes in back from the pool once no session leases it.
 func (pl *Pool) Unserve(in *Instance) error {
 	pl.mu.Lock()
-	defer pl.mu.Unlock()
 	for i, sv := range pl.list {
 		if sv.in != in {
 			continue
 		}
 		if sv.leases > 0 {
+			pl.mu.Unlock()
 			return fmt.Errorf("model: %d session(s) still lease the instance", sv.leases)
 		}
 		pl.list = append(pl.list[:i], pl.list[i+1:]...)
-		if t := pl.turns.Load(); t != nil {
+		t := pl.turns.Load()
+		pl.mu.Unlock()
+		if t != nil {
 			t.leave(in)
 		}
 		return nil
 	}
+	pl.mu.Unlock()
 	return nil
 }
 

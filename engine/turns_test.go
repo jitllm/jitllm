@@ -51,7 +51,7 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 		ms[1].Vocab.Encode("Once upon a time, in a small village by the sea", true),
 	}
 	const gen = 12
-	roundRobin := []TurnOption{WithTurnDeadlines(0, time.Hour), WithTurnLead(1000 * time.Hour)}
+	roundRobin := []TurnOption{WithTurnDeadlines(0, time.Hour), WithTurnLead(1000 * time.Hour), WithTurnMinimum(0)}
 	open := func(budget uint64) *gpu.GPU {
 		t.Helper()
 		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
@@ -319,7 +319,7 @@ func TestATurnStepsItsModelsPromptsTogether(t *testing.T) {
 	const gen, maxSeq = 8, 64
 	grouped := func(width int) int {
 		t.Helper()
-		tn := NewTurns(dev, 1, WithTurnDeadlines(0, time.Hour), WithTurnLead(1000*time.Hour))
+		tn := NewTurns(dev, 1, WithTurnDeadlines(0, time.Hour), WithTurnLead(1000*time.Hour), WithTurnMinimum(0))
 		bs := make([]*Batcher, len(ms))
 		for i, m := range ms {
 			in := testInstance(t, m, maxSeq, WithPlacement(Placement{Rest: &Place{On: dev}}))
