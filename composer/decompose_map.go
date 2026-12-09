@@ -149,6 +149,12 @@ func (x *exprs) mapFn(f graph.MapFn, a []int, exact bool) (int, error) {
 	case graph.MapF32:
 		// The device's arithmetic is binary32.
 		return a[0], nil
+	case graph.MapSin:
+		return x.sinCos(a[0], false), nil
+	case graph.MapCos:
+		return x.sinCos(a[0], true), nil
+	case graph.MapAtan2:
+		return x.atan2(a[0], a[1], exact), nil
 	}
 	return 0, fmt.Errorf("no formula for the map %v", f)
 }
