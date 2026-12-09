@@ -68,8 +68,12 @@ func TestTheDefaultDevicesPlaceBlocksOnTheCard(t *testing.T) {
 // NoDevice empty and the placement reads "as the load asked".
 func TestADefaultLoadThatOpensNoDeviceSaysWhy(t *testing.T) {
 	path := modelPath(t, deviceModel)
+	sel := testdevices.Admit()
 	refuse := func(api string, ord int, enumerated bool) (int, error) {
-		return 0, errors.New("the test refuses every device")
+		if _, err := sel(api, ord, enumerated); err != nil {
+			return -1, err
+		}
+		return -1, errors.New("the test refuses every device")
 	}
 	e := New(Config{Version: "test", NoMemCache: true, Admit: refuse})
 	t.Cleanup(e.Close)
