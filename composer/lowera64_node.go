@@ -169,11 +169,14 @@ func (e *a64Lowerer) node(i int) {
 			e.lessGPR(i)
 			return
 		}
-		if k.Nodes[nd.A].Type != ir.F32 {
+		switch k.Nodes[nd.A].Type {
+		case ir.I32:
 			each(e.reg(i), e.reg(nd.B), e.reg(nd.A), a.CMGT4s)
-			return
+		case ir.U32:
+			each(e.reg(i), e.reg(nd.B), e.reg(nd.A), a.CMHI4s)
+		default:
+			each(e.reg(i), e.reg(nd.B), e.reg(nd.A), a.FCMGT4s)
 		}
-		each(e.reg(i), e.reg(nd.B), e.reg(nd.A), a.FCMGT4s)
 	case OpSelect:
 		r, m, t, f := e.reg(i), e.reg(nd.A), e.reg(nd.B), e.reg(nd.C)
 		switch r {
@@ -283,15 +286,22 @@ func (e *a64Lowerer) node(i int) {
 		each(e.reg(i), e.reg(nd.A), e.reg(nd.B), a.FCMEQ4s)
 	case OpHMax, OpHMin:
 		r, s := e.reg(i), e.reg(nd.A)
-		if nd.Op == OpHMin {
-			a.SMIN4s(lo(r), lo(s), hi(s))
-			a.SMINP4s(lo(r), lo(r), lo(r))
-			a.SMINP4s(lo(r), lo(r), lo(r))
-		} else {
-			a.FMAX4s(lo(r), lo(s), hi(s))
-			a.FMAXP4s(lo(r), lo(r), lo(r))
-			a.FMAXP4s(lo(r), lo(r), lo(r))
+		step, pair := a.FMAX4s, a.FMAXP4s
+		switch hmin := nd.Op == OpHMin; {
+		case nd.Type == ir.F32 && hmin:
+			step, pair = a.FMIN4s, a.FMINP4s
+		case nd.Type == ir.I32 && hmin:
+			step, pair = a.SMIN4s, a.SMINP4s
+		case nd.Type == ir.I32:
+			step, pair = a.SMAX4s, a.SMAXP4s
+		case nd.Type == ir.U32 && hmin:
+			step, pair = a.UMIN4s, a.UMINP4s
+		case nd.Type == ir.U32:
+			step, pair = a.UMAX4s, a.UMAXP4s
 		}
+		step(lo(r), lo(s), hi(s))
+		pair(lo(r), lo(r), lo(r))
+		pair(lo(r), lo(r), lo(r))
 		a.MOVvec(hi(r), lo(r))
 	case OpMul, OpAdd, OpShr, OpAnd, OpShl:
 		e.arith(i)
@@ -637,19 +647,23 @@ func (e *a64Lowerer) dot4(i int) {
 func (e *a64Lowerer) lessGPR(i int) {
 	k, a := e.k, e.a
 	nd := k.Nodes[i]
+	below, above := a64.CondLO, a64.CondHI
+	if k.Nodes[nd.A].Type == ir.I32 {
+		below, above = a64.CondLT, a64.CondGT
+	}
 	switch {
 	case k.Nodes[nd.B].Op == OpConst:
 		a.MOVconst(a64Imm, uint64(uint32(k.Nodes[nd.B].Imm)))
 		a.CMPw(e.xr(nd.A), a64Imm)
-		a.CSETMw(e.xr(i), a64.CondLT)
+		a.CSETMw(e.xr(i), below)
 	case k.Nodes[nd.A].Op == OpConst:
 		a.MOVconst(a64Imm, uint64(uint32(k.Nodes[nd.A].Imm)))
 		a.CMPw(e.xr(nd.B), a64Imm)
-		a.CSETMw(e.xr(i), a64.CondGT)
+		a.CSETMw(e.xr(i), above)
 	default:
 		p, q := e.xr(nd.A), e.xr(nd.B)
 		a.CMPw(p, q)
-		a.CSETMw(e.xr(i), a64.CondLT)
+		a.CSETMw(e.xr(i), below)
 	}
 }
 

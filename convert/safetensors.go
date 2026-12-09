@@ -113,6 +113,11 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	if o.head != "" {
 		return nil, fmt.Errorf("convert: WithHead joins a GGUF head to a GGUF; %s is safetensors", name)
 	}
+	// The chat template before the motion denoiser, whose prompt template
+	// is kept beside it.
+	if err := o.applyChatTemplate(s); err != nil {
+		return nil, err
+	}
 	if o.motion != "" {
 		if err := attachMotion(s, o.motion, o.taken); err != nil {
 			return nil, err
@@ -122,9 +127,6 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		if err := quantizeMatrices(s); err != nil {
 			return nil, err
 		}
-	}
-	if err := o.applyChatTemplate(s); err != nil {
-		return nil, err
 	}
 	// Same stamp the GGUF path applies; see jlm.Fingerprint.Writer.
 	if fp.Writer == "" {

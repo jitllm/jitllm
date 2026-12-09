@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // MotionRequest is a motion for GenerateMotion to make: Text's motion over
@@ -47,14 +48,16 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 // motionRun is an instance's motion denoiser: a tower run over its chained
 // blocks, and a request's step input as the picture table holds it -- the
 // noisy frames, the text feature, the first heading and the guidance
-// weights, a float a word -- with the head's rows and the readout's.
+// weights, a float a word -- with the head's rows and the readout's, and
+// the template a request's text is rendered through (jlm.MotionTemplate).
 type motionRun struct {
-	tr    *towerRun
-	mo    *jlm.Motion
-	in    []float32
-	words []uint32
-	out   []float32
-	rows  []float32
+	tr     *towerRun
+	prompt *jinja.Template
+	mo     *jlm.Motion
+	in     []float32
+	words  []uint32
+	out    []float32
+	rows   []float32
 	// frames, steps and live are the request's: its frames, its denoising
 	// steps, and the rows of a step, windows windows of them each.
 	frames, steps, live, windows int
@@ -69,6 +72,14 @@ func (s *Instance) newMotionRun() (*motionRun, error) {
 	if v.Audio != nil {
 		base += int(v.Audio.NLayer)
 	}
+	src, ok := s.m.ChatTemplate(jlm.MotionTemplate)
+	if !ok {
+		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
+	}
+	prompt, err := jinja.Compile(src)
+	if err != nil {
+		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
+	}
 	tg := s.m.Motion.TowerGraphs
 	tr, err := s.newTowerRun(tg, base, mo.Tower)
 	if err != nil {
@@ -80,7 +91,7 @@ func (s *Instance) newMotionRun() (*motionRun, error) {
 	// 1 and 2 (OpRowsAttend's Offset).
 	tr.req = make([]uint32, max(len(tr.req), composer.RequestRows+3*n))
 	F, D := int(mo.MaxFrames), int(mo.Dim)
-	mr := &motionRun{tr: tr, mo: mo, in: make([]float32, F*D+int(mo.TextWidth)+3), out: make([]float32, tg.Out*D),
+	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, in: make([]float32, F*D+int(mo.TextWidth)+3), out: make([]float32, tg.Out*D),
 		rows: make([]float32, F*jlm.MotionOutputs.Offset(int(mo.Joints)))}
 	mr.words = unsafe.Slice((*uint32)(unsafe.Pointer(&mr.in[0])), len(mr.in))
 	if tg.Out < F {
@@ -107,11 +118,12 @@ func (s *Instance) motionReady() error {
 	return fmt.Errorf("model: the model has no motion denoiser")
 }
 
-// GenerateMotion makes req's motion: its text embedded by the instance's
-// blocks, then each denoising step through the denoiser's entry, its
-// chained blocks (each on the device PlaceMotionChain put it on) and its
-// head, then the readout of the last step's frames on the CPU device. The
-// rows are the instance's until its next motion.
+// GenerateMotion makes req's motion: its text rendered through the
+// container's prompt template and embedded by the instance's blocks, then
+// each denoising step through the denoiser's entry, its chained blocks
+// (each on the device PlaceMotionChain put it on) and its head, then the
+// readout of the last step's frames on the CPU device. The rows are the
+// instance's until its next motion.
 func (s *Instance) GenerateMotion(req MotionRequest) (MotionRows, error) {
 	if err := s.motionBegin(&req); err != nil {
 		return MotionRows{}, err
@@ -156,9 +168,13 @@ func (s *Instance) motionBegin(req *MotionRequest) error {
 		return fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
 	}
 	feat := mr.in[F*D : F*D+int(mo.TextWidth)]
+	text, err := mr.promptOf(req.Text)
+	if err != nil {
+		return err
+	}
 	// An empty text is the unconditioned feature, zero, as the publisher
 	// sets it.
-	if strings.TrimSpace(req.Text) == "" {
+	if strings.TrimSpace(text) == "" {
 		clear(feat)
 	} else {
 		if s.poolWidth() != len(feat) {
@@ -167,7 +183,7 @@ func (s *Instance) motionBegin(req *MotionRequest) error {
 		if s.m.Vocab == nil {
 			return fmt.Errorf("model: no tokenizer: %v", s.m.TokErr)
 		}
-		if err := s.embedPrefill(s.m.EmbedIDs(req.Text), feat, false, -1); err != nil {
+		if err := s.embedPrefill(s.m.EmbedIDs(text), feat, false, -1); err != nil {
 			return fmt.Errorf("model: the motion's text: %w", err)
 		}
 	}
@@ -191,6 +207,16 @@ func (s *Instance) motionBegin(req *MotionRequest) error {
 		tr.req[composer.RequestRows+2*mr.live+r] = uint32((w + 1) * R)
 	}
 	return nil
+}
+
+// promptOf is text as the denoiser's text model reads it, rendered through
+// the container's prompt template.
+func (mr *motionRun) promptOf(text string) (string, error) {
+	p, err := mr.prompt.Render(map[string]any{"text": text})
+	if err != nil {
+		return "", fmt.Errorf("model: the motion's prompt: %w", err)
+	}
+	return p, nil
 }
 
 // motionStep runs denoising step i of the request's: the schedule's

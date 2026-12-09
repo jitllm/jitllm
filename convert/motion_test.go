@@ -26,12 +26,16 @@ func kimodoDir(t *testing.T) string {
 // readout; every tensor of the checkpoint is placed (each layer's fused
 // projection in three, the input projections without the mask's columns),
 // each at the block its stage puts it, after the blocks the source already
-// has.
+// has. The statement's prompt template is kept beside the model's chat
+// template.
 func TestKimodoStatesItsMotion(t *testing.T) {
 	dir := kimodoDir(t)
-	s := &jlm.Source{Vision: &jlm.Vision{NLayer: 3}}
+	s := &jlm.Source{Vision: &jlm.Vision{NLayer: 3}, Vocab: &jlm.Vocab{Templates: []jlm.ChatTemplate{{Body: "chat"}}}}
 	if err := attachMotion(s, dir, nil); err != nil {
 		t.Fatal(err)
+	}
+	if b, ok := s.Vocab.Template(jlm.MotionTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
+		t.Fatalf("the prompt template is not stated beside the chat template: %+v", s.Vocab.Templates)
 	}
 	m := s.Vision.Motion
 	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.Joints != 30 || m.MaxFrames != 300 ||
@@ -109,14 +113,14 @@ func TestKimodoRefusesWhatItDoesNotState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = attachMotion(&jlm.Source{}, tmp, nil)
+	err = attachMotion(&jlm.Source{Vocab: &jlm.Vocab{}}, tmp, nil)
 	if err == nil || !strings.Contains(err.Error(), "separated") {
 		t.Fatalf("a config of regular guidance: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), cfg, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := attachMotion(&jlm.Source{}, tmp, nil); err != nil {
+	if err := attachMotion(&jlm.Source{Vocab: &jlm.Vocab{}}, tmp, nil); err != nil {
 		t.Fatalf("the restored config: %v", err)
 	}
 }
