@@ -352,9 +352,12 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 // with every block placed it moves them to the CPU device halfway through a
 // motion (the relocation principle), its answer within the same band;
 // placed back on the CPU device, a motion is the CPU device's bit for bit.
-// No part forms at a step.
+// With every block placed the longest motion runs too, its request words
+// three a live row, more than the form's rows, its last x held to the
+// publisher's within kimodoMotionBound. No part forms at a step.
 func TestKimodoMotionRunsOnTheCard(t *testing.T) {
-	c := kimodoMotionGolden(t)["walk"]
+	cs := kimodoMotionGolden(t)
+	c, long := cs["walk"], cs["long"]
 	m, err := model.Open(kimodoMotion(t))
 	if err != nil {
 		t.Fatal(err)
@@ -379,6 +382,14 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
+				if blocks == nb {
+					runKimodoMotion(t, s, long, false, nil, nil)
+					el := motionNMSE(s.motion.in[:len(long.X)], long.X)
+					t.Logf("%s: the longest motion, %d frames over %d steps: the last x at NMSE %.3e", dev, long.Frames, long.Steps, el)
+					if !(el <= kimodoMotionBound) {
+						t.Fatalf("%s: the longest motion's last x at NMSE %.3e from the publisher's (bound %.0e)", dev, el, kimodoMotionBound)
+					}
+				}
 				for _, every := range []bool{false, true} {
 					r := runKimodoMotion(t, s, c, every, nil, nil)
 					ex := motionNMSE(s.motion.in[:len(c.X)], c.X)

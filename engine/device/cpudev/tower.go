@@ -217,3 +217,6 @@ func (t *Tower) ChainHead(req, pos, pic []uint32, out []float32, in ...[]float32
 	}
 	return nil
 }
+
+// ChainForms is a chained tower's blocks' forms, block i's at i.
+func (t *Tower) ChainForms() []*Form { return t.chain }
