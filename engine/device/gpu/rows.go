@@ -1072,7 +1072,7 @@ func (s *gpuSession) LayersSessions(lo, hi int, sess []nn.LayerRunner, pos []int
 		}
 		sid[i], slot[i] = o.sid, pos[i]
 	}
-	defer s.leave(s.inputsTo(s.step()))
+	defer s.leave(s.inputsTo(s.stepFor(sid, false)))
 	s.rows.in = s
 	// A session is one sequence whose slots are its positions, so the span a
 	// sequence takes is no matter: every row's sequence is its session's 0.

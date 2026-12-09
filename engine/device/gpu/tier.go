@@ -2055,6 +2055,11 @@ type GPU struct {
 	// place serialises a whole offer sequence, which mu (taken per PrepLayer)
 	// cannot. See gpuSession.BeginPlacement.
 	place sync.Mutex
+	// calls is the tier's call lock: a step takes it shared and the devices
+	// it reaches (gpuSession.step), a call changing the routes exclusively
+	// with every device (gpuSession.enter), so the devices a step picked stay
+	// the ones it runs on.
+	calls sync.RWMutex
 	// model is the model whose blocks this tier holds (nn.ModelOwner), and
 	// held says the tier has taken one at all. ownMu is held across a whole
 	// offer, so two models cannot both find the tier free. See owner.go.
