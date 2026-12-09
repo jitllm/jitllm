@@ -484,10 +484,10 @@ func (k *Kernel) foldDecided() bool {
 			if it := k.Nodes[a]; it.Op == OpIter && k.countOf(b) == it.At || k.belowEnd(a, b) {
 				k.Nodes[i] = Node{Op: OpConst, Type: ir.Pred, Imm: 1}
 				changed = true
-			} else if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && ca.Type == ir.U32 && cb.Type == ir.U32 {
+			} else if ca, cb := k.Nodes[a], k.Nodes[b]; ca.Op == OpConst && cb.Op == OpConst && ca.Type == cb.Type && (ca.Type == ir.U32 || ca.Type == ir.I32) {
 				// Two words known here: a grid of one row's bounds.
 				v := int64(0)
-				if uint32(ca.Imm) < uint32(cb.Imm) {
+				if ca.Type == ir.I32 && int32(ca.Imm) < int32(cb.Imm) || ca.Type == ir.U32 && uint32(ca.Imm) < uint32(cb.Imm) {
 					v = 1
 				}
 				k.Nodes[i] = Node{Op: OpConst, Type: ir.Pred, Imm: v}

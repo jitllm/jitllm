@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"slices"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -2250,7 +2251,7 @@ func (b *binder86) vectors() error {
 				k.Nodes[i].Tmp2 = ts[1] + 1
 			}
 		}
-		if nd.Op == OpSelect || nd.Op == OpZip {
+		if nd.Op == OpSelect || nd.Op == OpZip || k.unsignedLanes(i) {
 			var held []int
 			for _, a := range k.Operands(&nd) {
 				if r := k.Nodes[*a].Reg - 1; r >= 0 && k.needsVector(*a) && !busy[r] {
@@ -2263,6 +2264,9 @@ func (b *binder86) vectors() error {
 				busy[r] = false
 			}
 			if t < 0 {
+				if nd.Op == OpLess {
+					return errors.New("no register for an unsigned compare")
+				}
 				return errors.New("no register for a select")
 			}
 			k.Nodes[i].Tmp = t + 1
@@ -3336,4 +3340,12 @@ func (t *lifeTab) put(i, v int) {
 		t.set = append(t.set, make([]bool, i+1-len(t.set))...)
 	}
 	t.at[i], t.set[i] = v, true
+}
+
+// unsignedLanes reports whether node i is a compare of u32 vector lanes on
+// x86, which orders them in a scratch register (no unsigned dword compare
+// below AVX-512); arm64's CMHI takes none.
+func (k *Kernel) unsignedLanes(i int) bool {
+	nd := k.Nodes[i]
+	return runtime.GOARCH != "arm64" && nd.Op == OpLess && k.Nodes[nd.A].Type == ir.U32 && k.needsVector(i)
 }

@@ -93,6 +93,11 @@ func (a *A64) ZIP2s4(vd, vn, vm VReg)  { a.v3(0x4E807800, vd, vn, vm) }
 func (a *A64) UMAX4s(vd, vn, vm VReg)  { a.v3(0x6EA06400, vd, vn, vm) }
 func (a *A64) UMIN4s(vd, vn, vm VReg)  { a.v3(0x6EA06C00, vd, vn, vm) }
 func (a *A64) SMINP4s(vd, vn, vm VReg) { a.v3(0x4EA0AC00, vd, vn, vm) }
+func (a *A64) UMINP4s(vd, vn, vm VReg) { a.v3(0x6EA0AC00, vd, vn, vm) }
+func (a *A64) SMAXP4s(vd, vn, vm VReg) { a.v3(0x4EA0A400, vd, vn, vm) }
+func (a *A64) UMAXP4s(vd, vn, vm VReg) { a.v3(0x6EA0A400, vd, vn, vm) }
+func (a *A64) FMINP4s(vd, vn, vm VReg) { a.v3(0x6EA0F400, vd, vn, vm) }
+func (a *A64) CMHI4s(vd, vn, vm VReg)  { a.v3(0x6EA03400, vd, vn, vm) }
 func (a *A64) FMAXP4s(vd, vn, vm VReg) { a.v3(0x6E20F400, vd, vn, vm) }
 func (a *A64) SSHL4s(vd, vn, vm VReg)  { a.v3(0x4EA04400, vd, vn, vm) }
 func (a *A64) REV64s4(vd, vn VReg)     { a.v2(0x4EA00800, vd, vn) }

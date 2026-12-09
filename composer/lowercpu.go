@@ -575,8 +575,18 @@ func (e *x86Lowerer) node(i int) {
 			e.lessGPR(i)
 			return
 		}
-		if k.Nodes[nd.A].Type != ir.F32 {
+		switch k.Nodes[nd.A].Type {
+		case ir.I32:
 			a.VPCMPGTD(e.reg(i), e.reg(nd.B), e.reg(nd.A))
+			return
+		case ir.U32:
+			// No unsigned dword compare below AVX-512: a <= b where their
+			// unsigned maximum is b, and a < b where also not equal.
+			t, x, y := e.lessTmp(i), e.reg(nd.A), e.reg(nd.B)
+			a.VPMAXUD(t, x, y)
+			a.VPCMPEQD(t, t, y)
+			a.VPCMPEQD(e.reg(i), x, y)
+			a.VPANDN(e.reg(i), e.reg(i), t)
 			return
 		}
 		a.VCMPPS(e.reg(i), e.reg(nd.B), e.reg(nd.A), 14)
@@ -650,12 +660,11 @@ func (e *x86Lowerer) node(i int) {
 			e.fail("a lane reduction with no scratch register")
 		}
 		t := x86.Reg(nd.Tmp - 1)
-		step := a.VMAXPS
-		if nd.Op == OpHMin {
-			a.VEXTRACTI128(t, x, 1)
-			step = a.VPMINSD
-		} else {
+		step := laneExtreme(a, nd)
+		if nd.Type == ir.F32 {
 			a.VEXTRACTF128(t, x, 1)
+		} else {
+			a.VEXTRACTI128(t, x, 1)
 		}
 		step(r, x, t)
 		a.VSHUFPS(t, r, r, 0x4E)
@@ -1230,26 +1239,57 @@ func (e *x86Lowerer) gprMask(i int) bool {
 	return nd.Op == OpLess && e.k.Nodes[nd.A].Type != ir.F32 && !e.words[i] && !e.k.needsVector(i)
 }
 
+// lessTmp is the scratch register an unsigned compare of vector lanes
+// makes its order in (Regs gives it one).
+func (e *x86Lowerer) lessTmp(i int) x86.Reg {
+	if e.k.Nodes[i].Tmp == 0 {
+		e.fail("an unsigned compare of vector lanes with no scratch register")
+	}
+	return x86.Reg(e.k.Nodes[i].Tmp - 1)
+}
+
+// laneExtreme is the step a lane reduction's largest or least takes, by
+// its type: floats, signed words or unsigned words.
+func laneExtreme(a *x86.Buf, nd Node) func(dst, x, y x86.Reg) {
+	switch hmin := nd.Op == OpHMin; {
+	case nd.Type == ir.F32 && hmin:
+		return a.VMINPS
+	case nd.Type == ir.F32:
+		return a.VMAXPS
+	case nd.Type == ir.I32 && hmin:
+		return a.VPMINSD
+	case nd.Type == ir.I32:
+		return a.VPMAXSD
+	case hmin:
+		return a.VPMINUD
+	}
+	return a.VPMAXUD
+}
+
 // lessGPR is an integer compare whose mask a general register holds: all
-// ones where a is below b, signed, as the vector compare reads its words,
-// else zero, in the low 32 bits.
+// ones where a is below b as their type orders them, signed for i32 and
+// unsigned for u32, else zero, in the low 32 bits.
 func (e *x86Lowerer) lessGPR(i int) {
 	k, a := e.k, e.a
 	nd := k.Nodes[i]
 	skip := a.Label()
+	atLeast, atMost := a.JAE, a.JBE
+	if k.Nodes[nd.A].Type == ir.I32 {
+		atLeast, atMost = a.JGE, a.JLE
+	}
 	switch {
 	case k.Nodes[nd.B].Op == OpConst:
 		a.CMPLimm(e.reg(nd.A), int32(k.Nodes[nd.B].Imm))
 		a.MOVLimm(e.reg(i), 0)
-		a.JGE(skip)
+		atLeast(skip)
 	case k.Nodes[nd.A].Op == OpConst:
 		a.CMPLimm(e.reg(nd.B), int32(k.Nodes[nd.A].Imm))
 		a.MOVLimm(e.reg(i), 0)
-		a.JLE(skip)
+		atMost(skip)
 	default:
 		a.CMPL(e.reg(nd.A), e.reg(nd.B))
 		a.MOVLimm(e.reg(i), 0)
-		a.JGE(skip)
+		atLeast(skip)
 	}
 	a.MOVLimm(e.reg(i), 0xFFFFFFFF)
 	a.Bind(skip)

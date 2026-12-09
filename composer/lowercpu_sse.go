@@ -336,8 +336,16 @@ func (e *x86Lowerer) nodeSSE(i int) {
 			e.lessGPR(i)
 			return
 		}
-		if k.Nodes[nd.A].Type != ir.F32 {
+		switch k.Nodes[nd.A].Type {
+		case ir.I32:
 			e.bin(a.PCMPGTD, false, e.reg(i), e.reg(nd.B), e.reg(nd.A))
+			return
+		case ir.U32:
+			t, x, y, d := e.lessTmp(i), e.reg(nd.A), e.reg(nd.B), e.reg(i)
+			e.bin(a.PMAXUD, true, t, x, y)
+			e.bin(a.PCMPEQD, true, t, t, y)
+			e.bin(a.PCMPEQD, true, d, x, y)
+			e.bin(a.PANDN, false, d, d, t)
 			return
 		}
 		e.bin(func(d, x, y x86.Reg) { a.CMPPS(d, x, y, 1) }, false, e.reg(i), e.reg(nd.A), e.reg(nd.B))
@@ -410,8 +418,17 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		}
 		t := x86.Reg(nd.Tmp - 1)
 		step, commutes := a.MAXPS, false
-		if nd.Op == OpHMin {
+		switch hmin := nd.Op == OpHMin; {
+		case nd.Type == ir.F32 && hmin:
+			step = a.MINPS
+		case nd.Type == ir.I32 && hmin:
 			step, commutes = a.PMINSD, true
+		case nd.Type == ir.I32:
+			step, commutes = a.PMAXSD, true
+		case hmin && nd.Type == ir.U32:
+			step, commutes = a.PMINUD, true
+		case nd.Type == ir.U32:
+			step, commutes = a.PMAXUD, true
 		}
 		a.PSHUFD(t, x, 0x4E)
 		e.bin(step, commutes, r, x, t)
