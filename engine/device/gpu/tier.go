@@ -487,6 +487,10 @@ type Stats struct {
 	// gave it, and the way to tell "the pool was big enough" from "growth
 	// never ran".
 	KVGrows int
+	// KVGrowsAhead is the growths among KVGrows ahead of a prompt (growAhead),
+	// and KVGrowsAheadBeside those of them that began with a submission in
+	// flight on the device, which the growth waited for (quiesce).
+	KVGrowsAhead, KVGrowsAheadBeside int
 	// KVHostCopies is how many times a KV pool layer was carried to a new
 	// size through host memory (compactViaHost), the card holding no room
 	// for both buffer pairs.
@@ -1058,6 +1062,8 @@ func (s *Stats) add(o Stats) {
 	s.PromptSplits += o.PromptSplits
 	s.RecBytes += o.RecBytes
 	s.KVGrows += o.KVGrows
+	s.KVGrowsAhead += o.KVGrowsAhead
+	s.KVGrowsAheadBeside += o.KVGrowsAheadBeside
 	s.KVHostCopies += o.KVHostCopies
 	s.PersistRuns += o.PersistRuns
 	s.PersistLaunches += o.PersistLaunches

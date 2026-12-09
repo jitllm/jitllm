@@ -5,10 +5,12 @@ package gpu
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -120,6 +122,13 @@ type Faults struct {
 	// and met in a one-row or one-sequence form it leaves alone. A gate under
 	// the fault asserts it rewired one (RULE 10).
 	moeSeen [3]atomic.Int64
+	// beside holds a growth ahead of a prompt until a submission is in
+	// flight on its device (SetGrowBeside), and alone counts those that
+	// waited for one in vain.
+	beside struct {
+		on    atomic.Bool
+		alone atomic.Int64
+	}
 	// paged, rec, rows and room name one violation each (SetPagedFault,
 	// SetRecFault, SetRowsFault, SetRoomFault); "" is none.
 	paged, rec, rows, room string
@@ -415,3 +424,33 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 func (f *Faults) SetRoomFault(v string) { f.room = v }
 
 func (c *Config) roomFaulted(f string) bool { return c.fault != nil && c.fault.room == f }
+
+// SetGrowBeside holds every growth of a KV pool ahead of a prompt
+// (growKVLayerIn's ahead) until a submission is in flight on its device, up
+// to growBesideWait: the growth then meets a step, which a gate of what
+// guards it needs. false disarms.
+func (f *Faults) SetGrowBeside(on bool) { f.beside.on.Store(on) }
+
+// GrowsAlone is how many growths SetGrowBeside held met no submission.
+func (f *Faults) GrowsAlone() int64 { return f.beside.alone.Load() }
+
+const growBesideWait = 5 * time.Second
+
+// awaitBeside is SetGrowBeside's hold. It lets g.mu go while it waits, as
+// the quiesce after it does, and yields rather than sleeps: the growth goes
+// on as soon as the submission takes its ticket, before it has issued its
+// launches. Callers hold g.mu.
+func (g *devTier) awaitBeside() {
+	if g.fault == nil || !g.fault.beside.on.Load() {
+		return
+	}
+	for t0 := time.Now(); len(g.tickets) == 0; {
+		if time.Since(t0) > growBesideWait {
+			g.fault.beside.alone.Add(1)
+			return
+		}
+		g.mu.Unlock()
+		runtime.Gosched()
+		g.mu.Lock()
+	}
+}

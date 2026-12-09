@@ -650,6 +650,10 @@ func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool
 	}
 	// The pages are copied into the new buffers: a submission in flight
 	// writing a row into the old ones would be lost.
+	if ahead {
+		g.awaitBeside()
+	}
+	beside := ahead && len(g.tickets) > 0
 	g.quiesce()
 	pb := kp.pageBytes(l)
 	var last error
@@ -712,6 +716,12 @@ func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool
 		l.n = n
 		l.reserveFences()
 		g.KVGrows++
+		if ahead {
+			g.KVGrowsAhead++
+		}
+		if beside {
+			g.KVGrowsAheadBeside++
+		}
 		return nil
 	}
 	return fmt.Errorf("%w: a layer's %d more page(s) need %d bytes: %v", ErrKVCapacity, want-l.n, pb*uint64(want-l.n), last)

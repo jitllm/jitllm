@@ -16,6 +16,8 @@ func (g *devTier) blockFault(int) error { return nil }
 
 func (g *devTier) blockFaultArmed() bool { return false }
 
+func (g *devTier) awaitBeside() {}
+
 func faultPanicAt() []int { return nil }
 
 func (g *devTier) injectedPanic() {}
