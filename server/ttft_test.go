@@ -21,6 +21,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -102,18 +103,31 @@ func idsPrompt(ids []int32) Prompt { return Prompt{Kind: PromptIDs, IDs: ids} }
 // answer -- greedy and seeded sampling -- is the cold engine's. On a host
 // model the restore is PrefillCached; on a device model the step loop's
 // restore-then-join (RestorePrefix, SealPrompt); on a hybrid the recurrent
-// summary comes back with the pages.
+// summary comes back with the pages. The device runs twice: as shipped, held
+// to the cold engine's distributions, and in its float forms, held to its
+// tokens.
 func TestTheMemCacheRestoresAndAnswersAsAColdPrefill(t *testing.T) {
 	type arm struct {
 		name   string
 		model  string
 		device bool
+		// float forms the card's parts with float activations
+		// (gpu.Config.ComposedFloat): the same arithmetic a row or a wide
+		// prefill, summed in another order.
+		float bool
 	}
-	for _, a := range []arm{{"host", smallModel, false}, {"hybrid", hybridModel, false}, {"device", deviceModel, true}} {
+	for _, a := range []arm{{"host", smallModel, false, false}, {"hybrid", hybridModel, false, false},
+		{"device", deviceModel, true, false}, {"device-float", deviceModel, true, true}} {
 		t.Run(a.name, func(t *testing.T) {
+			// shipped is the card as it ships: its int8 forms.
+			shipped := a.device && !a.float
 			open := func(cfg Config) (*Engine, *LoadedModel) {
 				if a.device {
-					e, lm, _ := batchEngine(t, a.model, cfg, 0, nil)
+					var tc func(*gpu.Config)
+					if a.float {
+						tc = func(c *gpu.Config) { c.ComposedFloat = true }
+					}
+					e, lm, _ := batchEngine(t, a.model, cfg, 0, tc)
 					return e, lm
 				}
 				return ttftEngine(t, a.model, cfg, LoadOptions{})
@@ -150,11 +164,11 @@ func TestTheMemCacheRestoresAndAnswersAsAColdPrefill(t *testing.T) {
 					oc.Sampling, ow.Sampling = &sc, &sw
 				}
 				var tapC, tapW sampleTrace
-				if a.device && o.Sampling != nil {
+				if shipped {
 					clm.loop.sampleTap = tapC.add
 				}
 				want := generate(t, cold, oc)
-				if a.device && o.Sampling != nil {
+				if shipped {
 					wlm.loop.sampleTap = tapW.add
 				}
 				got := generate(t, warm, ow)
@@ -182,18 +196,21 @@ func TestTheMemCacheRestoresAndAnswersAsAColdPrefill(t *testing.T) {
 				if got.started > got.promptTokens || got.batched && got.started == got.promptTokens {
 					t.Fatalf("request %d restored %d of %d positions", i, got.started, got.promptTokens)
 				}
-				if a.device && o.Sampling != nil {
-					// Sampled tokens are not the bar on a device (RULE 11c).
-					// The restored history is bit-identical to the cold one
-					// (the first 63 positions' K and V hash equal going out
-					// and coming back), but the warm arm runs the prompt's
-					// tail as a few rows and the cold arm as part of one wide
-					// prefill, and the two reduce in different orders: logits
-					// part by ~0.2 on a V100. A seeded draw lands in the sliver
-					// between two near-tied candidates and picks a different
-					// one, deterministically. What must hold is that the
-					// distributions the draws were made from agree and that
-					// the sampler drew once per token in both arms.
+				if shipped {
+					// Tokens, greedy or sampled, are not the bar on a card as
+					// shipped (RULE 11c). The restored history is
+					// bit-identical to the cold one (the first 63 positions'
+					// K and V hash equal going out and coming back), but the
+					// warm arm runs the prompt's tail as a few rows and the
+					// cold arm as part of one wide prefill: other forms, which
+					// sum in other orders (RULE 8), and each rounds its
+					// activations to int8 where those sums leave them, so a
+					// point one rounds the other way moves the logits by the
+					// int8 class's band. A greedy pick or a seeded draw
+					// between two near-tied candidates parts there,
+					// deterministically. What must hold is that the
+					// distributions agree and that the sampler drew once per
+					// token in both arms; the float arm holds the tokens.
 					tapC.compare(t, &tapW, want.ids, got.ids)
 				} else if !slices.Equal(want.ids, got.ids) {
 					t.Fatalf("request %d: with the store %v, without %v", i, got.ids, want.ids)
@@ -639,9 +656,10 @@ type sampleTrace struct {
 	probs [][]float64
 }
 
+// A greedy row's distribution is its logits' softmax.
 func (s *sampleTrace) add(temp float64, lg []float32, next int32) {
 	if temp <= 0 {
-		return
+		temp = 1
 	}
 	mx := lg[0]
 	for _, v := range lg {
@@ -663,8 +681,10 @@ func (s *sampleTrace) add(temp float64, lg []float32, next int32) {
 
 // maxSampledTV is the most two engines' distributions may part by at a step
 // where they drew the same number: a seeded draw with the same u picks a
-// different token only inside that much probability mass. The V100 shows
-// 0.001 to 0.01 between a restored and a cold prefix (a KV scaled by 1.15 gives 0.17).
+// different token only inside that much probability mass. A V100 as shipped
+// reads up to 0.03 between a restored and a cold prefix, greedy or sampled (a
+// KV scaled by 1.15 gives 0.17, one wrong token nine positions before the
+// prompt's end 0.14).
 const maxSampledTV = 0.05
 
 // compare holds the warm trace to the cold one, up to the first step their

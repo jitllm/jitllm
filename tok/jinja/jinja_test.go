@@ -532,3 +532,36 @@ func TestDictGet(t *testing.T) {
 		})
 	}
 }
+
+// TestPythonStringMethods holds the string methods to Python's: capitalize
+// lowers every character after the first and title-cases the first,
+// isalnum is letters and numbers and false on the empty string, and the
+// argument-less strip, lstrip, rstrip and split take Python's whitespace,
+// the information separators U+001C to U+001F among it.
+func TestPythonStringMethods(t *testing.T) {
+	for _, c := range []struct{ src, in, want string }{
+		{"{{ s.capitalize() }}", "hello WORLD", "Hello world"},
+		{"{{ s | capitalize }}", "hello WORLD", "Hello world"},
+		{"{{ s.capitalize() }}", "ǆemal", "ǅemal"},
+		{"{{ s.isalnum() }}", "abcé3٣", "True"},
+		{"{{ s.isalnum() }}", "ab c", "False"},
+		{"{{ s.isalnum() }}", "", "False"},
+		{"{{ s.isalnum() }}", "-", "False"},
+		{"[{{ s.strip() }}]", "\x1c　a b\x1f\v", "[a b]"},
+		{"[{{ s.lstrip() }}]", "\f\x1da ", "[a ]"},
+		{"[{{ s.rstrip() }}]", " a \x1e", "[ a]"},
+		{"{{ s.split() | join('|') }}", "a\x1cb c\n", "a|b|c"},
+	} {
+		tmpl, err := jinja.Compile(c.src)
+		if err != nil {
+			t.Fatalf("%s: %v", c.src, err)
+		}
+		got, err := tmpl.Render(map[string]any{"s": c.in})
+		if err != nil {
+			t.Fatalf("%s: %v", c.src, err)
+		}
+		if got != c.want {
+			t.Errorf("%s over %q: %q, Python's %q", c.src, c.in, got, c.want)
+		}
+	}
+}

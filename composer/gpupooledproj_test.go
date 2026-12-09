@@ -25,8 +25,10 @@ import (
 // RMSNorm, then a Q8_0 projection -- at a picture's merged rows on every
 // GPU present, with the device's matrix unit stated where its backend
 // lowers a tile and without, and holds every row to the definition in
-// float64 at calls of all its rows and of fewer. The violation: the norm's
-// weight scaled must fail.
+// float64 at calls of all its rows and of fewer, each in the band of the
+// form it launches: where the matrix unit is stated, it must take the call
+// of all the rows and a ragged one. The violation: the norm's weight scaled
+// must fail.
 func TestComposedGPUPooledProjection(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -120,22 +122,44 @@ func TestComposedGPUPooledProjection(t *testing.T) {
 				for _, c := range codes {
 					t.Logf("%s: %d workgroups, passes %v", c.Name, c.Groups, c.Passes)
 				}
-				// The float form takes the activations as int8, a 32-block's step
-				// amax/127 (about 3e-5 here); the matrix unit's as binary16.
-				band := 1e-4
-				if matrix {
-					band = 2e-6
+				// A call of few rows may run the vector form beside the matrix
+				// form (alternatives), by the device's units: each call is held
+				// to the band of the form it launches, and the matrix unit must
+				// take the capacity's call and a ragged one.
+				unitAt := func(rows int) bool {
+					return slices.ContainsFunc(codes, func(c composer.Code) bool { return c.Matrix != [2]int{} && c.Runs(rows, 0) })
 				}
-				for _, rows := range []int{R, 100} {
+				calls := []int{R, 100}
+				if matrix && !unitAt(100) {
+					r := 101
+					for r < R && (!unitAt(r) || r%matrixTile().M == 0) {
+						r++
+					}
+					calls = append(calls, r)
+				}
+				ragged := 0
+				for _, rows := range calls {
+					// The float form takes the activations as int8, a 32-block's
+					// step amax/127 (about 3e-5 here); the matrix unit's as binary16.
+					band := 1e-4
+					if unitAt(rows) {
+						band = 2e-6
+						if rows < R && rows%matrixTile().M != 0 {
+							ragged++
+						}
+					}
 					got, err := runPooled(d, codes, in, x[:rows*E*S*S], R*E*S*S, weights, map[jlm.Role][]float32{jlm.RoleVProjNorm: nw}, out, rows, N)
 					if err != nil {
 						t.Fatal(err)
 					}
 					e := nmseOf(got, want[:rows*N])
-					t.Logf("a call of %d rows: NMSE %.3e against the definition (band %.0e)", rows, e, band)
+					t.Logf("a call of %d rows on the matrix unit %v: NMSE %.3e against the definition (band %.0e)", rows, unitAt(rows), e, band)
 					if math.IsNaN(e) || !(e < band) {
 						t.Errorf("a call of %d rows reads NMSE %.3e against the definition, past %.0e", rows, e, band)
 					}
+				}
+				if matrix && (!unitAt(R) || ragged == 0) {
+					t.Errorf("the matrix unit takes the capacity's call %v and %d ragged calls: the gate did not run the matrix form", unitAt(R), ragged)
 				}
 				scaled := slices.Clone(nw)
 				for i := range scaled {

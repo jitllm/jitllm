@@ -787,15 +787,19 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 		k0 = m.bin(OpMul, U, m.bin(OpDiv, U, c1, m.u32(NB)), m.u32(T*KC))
 	}
 	// Cut at launch, the leading coordinate is a segment's row tile: the
-	// call's tiles, then the next segment's.
-	trips, seg, units, cs := m.u32(T), 0, 0, 0
+	// call's tiles, then the next segment's. A workgroup past the call's
+	// segments, where its tiles do not divide the form's, reads the last
+	// segment's k, multiplies nothing and stores nothing.
+	trips, seg, units, cs, inSeg := m.u32(T), 0, 0, 0, 0
 	if cut > 1 {
 		units, cs = m.cutOf(m.Cut)
 		c0 := m.add(Node{Op: OpCoord, A: 0, Type: U})
 		r0 = m.bin(OpMul, U, m.bin(OpRem, U, c0, units), m.u32(TR))
 		seg = m.bin(OpDiv, U, c0, units)
+		inSeg = m.add(Node{Op: OpLess, Type: ir.Pred, A: seg, B: cs})
 		trips = m.bin(OpDiv, U, m.u32(T), cs)
-		k0 = m.bin(OpMul, U, m.bin(OpMul, U, seg, trips), m.u32(KC))
+		k0 = m.bin(OpMul, U, m.bin(OpMul, U, m.bin(OpMin, U, seg, m.bin(OpSub, U, cs, m.u32(1))), trips), m.u32(KC))
+		trips = m.add(Node{Op: OpSelect, Type: U, A: inSeg, B: trips, C: m.u32(0)})
 	}
 	thread := m.add(Node{Op: OpThread, Type: U})
 	warp := m.bin(OpShr, U, thread, m.u32(5))
@@ -971,9 +975,10 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 		if g, ok := gates[at]; ok {
 			return g
 		}
-		whole := m.add(Node{Op: OpSelect, Type: U, A: m.add(Node{Op: OpLess, Type: ir.Pred, A: cs, B: m.u32(2)}), B: m.u32(1), C: m.u32(0)})
+		in := m.add(Node{Op: OpSelect, Type: U, A: inSeg, B: m.u32(1), C: m.u32(0)})
+		whole := m.add(Node{Op: OpSelect, Type: U, A: m.add(Node{Op: OpLess, Type: ir.Pred, A: cs, B: m.u32(2)}), B: in, C: m.u32(0)})
 		var g [2]int
-		for x, c := range []int{whole, m.bin(OpSub, U, m.u32(1), whole)} {
+		for x, c := range []int{whole, m.bin(OpSub, U, in, whole)} {
 			l := m.loop(1, at)
 			m.Loops[l].Count, m.Loops[l].Kept, m.Loops[l].Uniform = c+1, true, true
 			g[x] = l

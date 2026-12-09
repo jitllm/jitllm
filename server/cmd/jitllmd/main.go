@@ -393,6 +393,7 @@ func serve(args []string) {
 			fatal("%v", err)
 		}
 		fmt.Fprintf(os.Stderr, "loaded %s in %s\n", lm.ID(), time.Since(start).Round(time.Millisecond))
+		fmt.Fprintln(os.Stderr, lm.Placement())
 	}
 
 	key := *apiKey

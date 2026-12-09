@@ -265,13 +265,20 @@ func withVideoTemplate(v *jlm.Vocab, body string) {
 	if v == nil || len(v.Templates) == 0 {
 		return
 	}
+	withTemplate(v, "video", body)
+}
+
+// withTemplate states the template named name beside the model's, unless
+// the model states its own by that name, the model's one unnamed template
+// named "default" so the two are told apart.
+func withTemplate(v *jlm.Vocab, name, body string) {
 	for _, t := range v.Templates {
-		if t.Name == "video" {
+		if t.Name == name {
 			return
 		}
 	}
 	if len(v.Templates) == 1 && v.Templates[0].Name == "" {
 		v.Templates[0].Name = "default"
 	}
-	v.Templates = append(v.Templates, jlm.ChatTemplate{Name: "video", Body: body})
+	v.Templates = append(v.Templates, jlm.ChatTemplate{Name: name, Body: body})
 }

@@ -36,10 +36,10 @@ import (
 // blocks; half the blocks to the CPU already running the other half; half
 // the blocks to a card stepping another instance's blocks all the while, each
 // staged beside its steps and that instance's tokens its run alone's,
-// among them a staging that grows the device's KV pools beside its steps
-// (neither holdBetweenSteps taking no call lock nor a growth without
-// quiesce fails it: the other instance steps two or three tokens in the
-// flight, rarely during a growth); under a page budget of half the blocks, the CPU reading ahead only what fits and
+// among them, in a build injecting faults, a staging that grows the
+// device's KV pools beside its steps, every growth held until one of them
+// is in flight (gpu.Faults.SetGrowBeside) and counted meeting it; under a
+// page budget of half the blocks, the CPU reading ahead only what fits and
 // evicting nothing; and a move cancelled once ready, which leaves the CPU's
 // frames as they were.
 func TestRelocationHasNoDowntime(t *testing.T) {
@@ -59,12 +59,14 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 			if i < len(dense) {
 				arms = append(arms,
 					moveArm{name: "card-card-busy", from: a, to: b, busy: true},
-					moveArm{name: "card-card-busy-grow", from: a, to: b, busy: true, grow: true},
 					moveArm{name: "cpu-card-busy", from: nn.CPU, to: a, busy: true},
 					moveArm{name: "card-cpu-half", from: a, to: nn.CPU, half: true},
 					moveArm{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
 					moveArm{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true},
 					moveArm{name: "card-cpu-cancel", from: a, to: nn.CPU, cancel: true})
+				if growBesideRuns {
+					arms = append(arms, moveArm{name: "card-card-busy-grow", from: a, to: b, busy: true, grow: true})
+				}
 			}
 			for _, arm := range arms {
 				t.Run(arm.name, func(t *testing.T) {
@@ -83,9 +85,9 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 // device to another; with half, the lower half of the blocks already on the
 // target and the upper half moving; with busy, the upper half moving to a
 // card that steps another instance's lower half while it stages them, and
-// with grow the session's prompt long enough that the staging grows the pool
-// the other instance's blocks read (prewarmKV) as it steps, under poisoned
-// pools and scratch; with budget, the CPU's frames holding half the
+// with grow the other instance holding every block there and the session's
+// prompt long enough that the staging grows the pools the other instance
+// writes (prewarmKV) as it steps, under poisoned pools and scratch; with budget, the CPU's frames holding half the
 // blocks' pages; with cancel, the move abandoned once ready.
 type moveArm struct {
 	name, from, to                   string
@@ -114,9 +116,10 @@ func logitSum(l []float32) uint64 {
 
 func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	from, to := arm.from, arm.to
+	var hold growHold
 	gopts := []gpu.Option{gpu.WithDevices(a + "," + b), gpu.WithDeviceTune(gpu.TuneOff)}
 	if arm.grow {
-		gopts = append(gopts, gpu.WithPoisonKV(true), gpu.WithPoisonScratch(true))
+		gopts = append(append(gopts, gpu.WithPoisonKV(true), gpu.WithPoisonScratch(true)), hold.opts()...)
 	}
 	g, err := openGPU(t, gopts...)
 	if err != nil || g == nil {
@@ -184,9 +187,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		// fingerprints, and the tokens it ran while the pages were in flight.
 		other       []uint64
 		otherBeside int
-		// grown is the pages the pools grew ahead and the times a pool layer
-		// grew while the pages were in flight.
-		grown [2]int
+		// grown is the pages the pools grew ahead, the times a pool layer
+		// grew ahead and those of them that began with a submission in flight
+		// on the device, while the pages were in flight.
+		grown [3]int
 	}
 	run := func(ids []int32, move bool) result {
 		r := result{at: -1}
@@ -214,7 +218,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		on(from, lo, n)
 		var other *busyInstance
 		if move && arm.busy {
-			other = openBusy(t, m, g, to, n, busyPrompt)
+			other = openBusy(t, m, g, to, n, busyPrompt, arm.grow)
 			defer other.close(t)
 		}
 		logits, err := st.Prefill(prompt)
@@ -244,7 +248,10 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				r.held[0] = st.fr.Held()
 				_, r.evict = st.fr.Faults()
 				gs := g.Stats()
-				r.grown = [2]int{-gs.KVPrewarmPages, -gs.KVGrows}
+				r.grown = [3]int{-gs.KVPrewarmPages, -gs.KVGrowsAhead, -gs.KVGrowsAheadBeside}
+				if arm.grow {
+					hold.set(true)
+				}
 				if other != nil {
 					other.start()
 				}
@@ -255,7 +262,9 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 			if pm != nil && pm.Ready() {
 				gs := g.Stats()
 				r.grown[0] += gs.KVPrewarmPages
-				r.grown[1] += gs.KVGrows
+				r.grown[1] += gs.KVGrowsAhead
+				r.grown[2] += gs.KVGrowsAheadBeside
+				hold.set(false)
 				if other != nil {
 					other.flight.Store(false)
 				}
@@ -326,7 +335,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		if got.otherBeside == 0 {
 			t.Fatalf("the target stepped none of the other instance's tokens while the pages were in flight")
 		}
-		alone := openBusy(t, m, g, to, n, busyPrompt)
+		alone := openBusy(t, m, g, to, n, busyPrompt, arm.grow)
 		want := alone.decode(t, len(got.other))
 		alone.close(t)
 		for i, s := range got.other {
@@ -337,9 +346,14 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		t.Logf("the target stepped %d of the other instance's tokens while the pages were in flight, %d in all, each its run alone's",
 			got.otherBeside, len(got.other))
 		if arm.grow {
-			t.Logf("the staging grew the pools ahead by %d pages, %d growths, for a history of %d positions", got.grown[0], got.grown[1], len(prompt)+moveAt)
-			if got.grown[0] == 0 {
+			t.Logf("the staging grew the pools ahead by %d pages, %d growths, %d of them with the other instance's step in flight, for a history of %d positions",
+				got.grown[0], got.grown[1], got.grown[2], len(prompt)+moveAt)
+			switch {
+			case got.grown[0] == 0 || got.grown[1] == 0:
 				t.Fatalf("the staging grew no pool on the target while the other instance stepped there")
+			case got.grown[2] != got.grown[1] || hold.alone() != 0:
+				t.Fatalf("%d of %d growths began with the other instance's step in flight (%d held for one in vain): the growths did not meet its steps",
+					got.grown[2], got.grown[1], hold.alone())
 			}
 		}
 	}
@@ -451,8 +465,8 @@ func topTwoMargin(l []float32) float32 {
 }
 
 // busyInstance is another instance of the model on a move's target: its
-// lower half and the projection there, the rest on the CPU, every block
-// pinned, decoding on its own goroutine while the move stages its blocks
+// lower half, or every block (all), and the projection there, the rest on
+// the CPU, every block pinned, decoding on its own goroutine while the move stages its blocks
 // beside it.
 type busyInstance struct {
 	st     *Instance
@@ -468,11 +482,15 @@ type busyInstance struct {
 	started bool
 }
 
-func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt []int32) *busyInstance {
+func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt []int32, all bool) *busyInstance {
 	t.Helper()
 	const limit = 4096
 	blocks := map[int]Place{}
-	for li := range n / 2 {
+	upto := n / 2
+	if all {
+		upto = n
+	}
+	for li := range upto {
 		blocks[li] = Place{On: on, Pin: true}
 	}
 	st := testInstance(t, m, len(prompt)+limit+1,
@@ -481,7 +499,7 @@ func openBusy(t *testing.T, m *model.Model, g *gpu.GPU, on string, n int, prompt
 		st.Close()
 		t.Fatalf("the other instance: %v (%s)", err, g.Err())
 	}
-	for li := range n / 2 {
+	for li := range upto {
 		if at, card := st.DeviceOf(li); !card || at != devName(on) {
 			st.Close()
 			t.Fatalf("the other instance's block %d is on %q, wanted on %s", li, at, on)

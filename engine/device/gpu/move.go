@@ -70,9 +70,12 @@ func (g *GPU) settle() { g.retiring.Wait() }
 // until the commit routes it (devShared.stagedFor): a target running no
 // block, at most a projection in its own scratch, takes no call lock, and one
 // running blocks is held between its steps for the block's preparation
-// (holdBetweenSteps), since that changes the scratch, graphs and pools those
-// steps read. False means it was not staged; the commit then prepares the
-// block itself.
+// (holdBetweenSteps): prepLayer changes what a submission running outside
+// g.mu reads without waiting for it -- a shared block's sessions and their
+// recurrent seats (addSessionRec, read by recHeld) among them. The pools grown
+// ahead after it need no hold: a growth waits for the submissions in flight
+// under g.mu (growKVLayerIn). False means it was not staged; the commit then
+// prepares the block itself.
 func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.LayerWeights, positions int) bool {
 	g.settle()
 	d, err := g.device(to)
@@ -90,7 +93,6 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 	if !ok {
 		return false
 	}
-	defer release()
 	defer done()
 	d.mu.Lock()
 	if d.stagedFor == nil {
@@ -99,18 +101,21 @@ func (g *GPU) stageBlock(sid uint64, li int, to string, p *nn.LayerPlan, w *nn.L
 	d.stagedFor[li] = sid
 	d.mu.Unlock()
 	if !d.prepLayer(sid, li, p, w, false) {
+		release()
 		d.mu.Lock()
 		delete(d.stagedFor, li)
 		d.mu.Unlock()
 		return false
 	}
-	// The history's pages, grown ahead (the pool's growth copies and drops
-	// graphs, a few milliseconds a block at the commit), and the cards' peer
-	// access, enabled ahead: the commit is left the copy.
-	d.prewarmKV(positions)
+	// The cards' peer access, enabled ahead: the commit is left the copy.
 	if pc, ok := d.dev.(backend.PeerCopier); ok && src != nil && d.dev.API() == src.dev.API() {
 		pc.PeerAccess(src.dev)
 	}
+	release()
+	// The history's pages, grown ahead beside the steps there: the pool's
+	// growth copies and drops graphs, a few milliseconds a block at the
+	// commit.
+	d.prewarmKV(positions)
 	g.mu.Lock()
 	if g.staged == nil {
 		g.staged = map[int]*devTier{}
