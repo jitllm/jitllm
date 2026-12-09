@@ -1519,6 +1519,7 @@
   "kimodo": {
    "describe": "Kimodo's two-stage motion denoiser (a root stage and a body stage of post-norm encoder layers over the text, timestep and heading rows and the frames; separated guidance; DDIM), its prompts encoded by the container's text model",
    "target": "kimodo.model.Kimodo",
+   "prompt": "{%- set ns = namespace(t=text.split() | join(' '), i=0, parts=[]) -%}{%- if ns.t -%}{%- for c in ns.t -%}{%- set ns.i = loop.index0 -%}{%- if c.isalnum() -%}{%- break -%}{%- endif -%}{%- endfor -%}{%- set ns.t = ns.t[ns.i:].capitalize() -%}{%- for k in range(ns.t | length) -%}{%- set ns.i = (ns.t | length) - 1 - k -%}{%- if ns.t[ns.i].isalnum() or ns.t[ns.i] in '.!?])' or ns.t[ns.i] == '\"' or ns.t[ns.i] == \"'\" -%}{%- break -%}{%- endif -%}{%- endfor -%}{%- set ns.t = ns.t[:ns.i + 1] -%}{%- if ns.t[-1] not in '.!?' -%}{%- set ns.t = ns.t ~ '.' -%}{%- endif -%}{%- for b in '.!?' -%}{%- set ns.parts = [] -%}{%- for x in ns.t.split(b) -%}{%- set y = x.strip() -%}{%- set ns.parts = ns.parts + [(y[0].capitalize() ~ y[1:]) if y else y] -%}{%- endfor -%}{%- set ns.t = (ns.parts | join(b ~ ' ')).strip() -%}{%- endfor -%}{%- endif -%}{{- ns.t -}}",
    "require": [
     {"that": "src.cfg_type == 'separated'", "else": "guides other than by separated text and constraint guidance"},
     {"that": "src.denoiser._target_ == 'kimodo.model.twostage_denoiser.TwostageDenoiser'", "else": "is not the two-stage denoiser"},

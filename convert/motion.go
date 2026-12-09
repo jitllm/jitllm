@@ -41,10 +41,13 @@ func IsMotion(dir string) bool {
 // checkpoint's config.yaml names by Target, what that config must hold, the
 // record's geometry, the skeletons it is trained on by the config's name
 // for them (Skeleton), its tensors, the tables the converter computes, and
-// its tower.
+// its tower. Prompt is the template the caller's text is rendered through,
+// as text, before the text model encodes it: the publisher's preprocessing
+// of a prompt, kept as the container's template named MotionTemplate.
 type motionStates struct {
 	Describe  string                    `json:"describe"`
 	Target    string                    `json:"target"`
+	Prompt    string                    `json:"prompt"`
 	Require   []mjRequire               `json:"require"`
 	Skeleton  string                    `json:"skeleton"`
 	Skeletons map[string]motionSkeleton `json:"skeletons"`
@@ -251,6 +254,16 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	if err := m.Valid(); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
+	if st.Prompt == "" {
+		return fmt.Errorf("convert: %s states no prompt template: %w", by, ErrUnstated)
+	}
+	if _, err := jinja.Compile(st.Prompt); err != nil {
+		return fmt.Errorf("convert: %s: the prompt template: %w", by, err)
+	}
+	if s.Vocab == nil {
+		return fmt.Errorf("convert: %s: the text model carries no tokenizer to read the motion's prompts", dir)
+	}
+	withTemplate(s.Vocab, jlm.MotionTemplate, st.Prompt)
 	s.Vision.Motion = m
 	s.Tensors = append(s.Tensors, ts...)
 	return nil

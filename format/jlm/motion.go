@@ -42,6 +42,11 @@ type Motion struct {
 	Readout Program
 }
 
+// MotionTemplate names the vocabulary's template a motion's prompt is
+// rendered through, the caller's text as text, before the text model reads
+// it.
+const MotionTemplate = "motion"
+
 // motionTag opens the motion record in the vision section's tail.
 const motionTag = 0x7fc00003
 
