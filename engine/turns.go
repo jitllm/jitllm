@@ -113,7 +113,8 @@ type TurnOption func(*Turns)
 
 // WithTurnPrefetch sets whether the instance a turn will move off the device
 // is prepared to leave while the turn before it runs: once a waiter of
-// another model asks, the instance its turn would move off first (the least
+// another model asks, or a turn starts with one waiting, the instance its
+// turn would move off first (the least
 // recently run of another model) reads its pages into the CPU's frames beside
 // the tokens (Instance.PrepareMove), so the switch commits the move rather
 // than making it. On by default; it prepares
@@ -211,8 +212,15 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 		if s.tw.at.IsZero() || p == PhasePrefill && s.tw.gen {
 			s.tw = turnMark{at: now, turn: s.tw.turn}
 		}
+		was := t.holder
 		place, ok := t.grant(s, p, in)
 		if ok {
+			// A turn that starts with another model waiting prepares the
+			// move off the device that model's turn will make.
+			var next *model.Model
+			if w := t.urgent(s.model); t.prefetch && t.evicts && was != s.model && w != nil {
+				next = w.model
+			}
 			if i := slices.Index(t.waiting, s); i >= 0 {
 				t.waiting = slices.Delete(t.waiting, i, i+1)
 			}
@@ -222,18 +230,19 @@ func (t *Turns) take(ctx context.Context, s *Session, p Phase, in *Instance) err
 			}
 			s.tw.turn, s.tw.pos = t.id, s.pos
 			t.clock++
-			if place == nil {
+			if place != nil {
+				place.last = t.clock
+				t.moving = true
 				t.mu.Unlock()
-				return nil
+				t.place(place)
+				t.mu.Lock()
+				t.moving = false
+				t.wakeAll()
 			}
-			place.last = t.clock
-			t.moving = true
 			t.mu.Unlock()
-			t.place(place)
-			t.mu.Lock()
-			t.moving = false
-			t.wakeAll()
-			t.mu.Unlock()
+			if next != nil {
+				t.prepareOff(next)
+			}
 			return nil
 		}
 		ahead := false

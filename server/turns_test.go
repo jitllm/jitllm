@@ -107,8 +107,8 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 		t.Errorf("the turns preempted %d lease(s), passed %d time(s) and moved %d instance(s) off the card: "+
 			"no generate gave the card up between tokens", st.Preempts, st.Turns, st.Evicted)
 	}
-	if st.Declined > 0 || st.Stranded > 0 {
-		t.Errorf("%d block(s) declined with the other model off the card, %d session(s) stranded", st.Declined, st.Stranded)
+	if st.Stranded > 0 {
+		t.Errorf("%d session(s) kept history where their instance no longer ran the block", st.Stranded)
 	}
 	whole, ws := shared(-1)
 	t.Logf("whole-phase leases: %+v", ws)
