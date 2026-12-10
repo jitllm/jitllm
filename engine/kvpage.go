@@ -996,6 +996,13 @@ func (s *Session) SetCacheKey(ns string) error {
 // it cannot tell a working cache from a silently useless one.
 func (s *Session) KVRestored() int { return s.kvSkipped }
 
+// restoredTail says the sequence's next position is a row of a prompt whose
+// prefix was restored: the prompt runs it in its own form, as the run that
+// computed the prompt whole did, never as a decode step.
+func (s *Session) restoredTail() bool {
+	return s.kvSkipped > 0 && s.bpos[0] < s.kvPrompt
+}
+
 // CacheNamespace is what SetCacheKey named, or "" when content addressing is
 // off. A content-addressed session has no single key: its pages are one key
 // each (count them with FileStore.Total).
@@ -1664,7 +1671,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float3
 		// up; the prompt runs from zero, from an empty one.
 		s.ResetRecurrent(0)
 	}
-	s.kvSkipped = n
+	s.kvSkipped, s.kvPrompt = n, rows
 	return n, full, nil
 }
 

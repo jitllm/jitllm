@@ -272,8 +272,11 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// it by nothing. Single-sequence only, because Forward writes row 0; a
 	// batch slot takes the chunked path at any length, and so does a prompt
 	// that picks labels, whose pick is the chunked path's last row: a
-	// restored prompt's tail may be a row or two.
-	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() {
+	// restored prompt's tail may be a row or two. Nor is a restored prompt's
+	// row decode: the run that stored the prompt computed it in the prompt's
+	// form, and a restore answers as that run did.
+	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() &&
+		(slot != 0 || !s.restoredTail()) {
 		var lg []float32
 		var err error
 		s.forwardPrompts++

@@ -1,33 +1,65 @@
 package server
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestARestoredPromptAnswersAsTheComputedOne: on the host, a chat prompt run
-// on an engine with the memory cache, the same prompt again (every position
-// and its logits restored), and the chat with a turn appended (its first
-// message's positions restored, the rest computed) each answer as an engine
-// with no cache: the same token ids, and every step's logits bit for bit.
-// Qwen3-0.6B's greedy answer to this prompt has a near tie at its 26th token
-// (" the" over " you" by 0.005 nats), so a restore that is merely close parts
-// there. Against a step loop that runs a restored prompt's last position again
-// as a row of one -- another form than the prefill that stored it -- the
-// repeat's logits part from its first token and its ids at the tie.
+// TestARestoredPromptAnswersAsTheComputedOne: a chat prompt run on an engine
+// with the memory cache, the same prompt again (every position and its logits
+// restored), the chat with a turn appended (its first message's positions
+// restored, the rest computed), and that turn's ids with one more token (all
+// but its last row restored) each answer as an engine with no cache: the same
+// token ids, and every step's logits bit for bit -- on the host and with the
+// model on a card. On the host, Qwen3-0.6B's greedy answer to this prompt has
+// a near tie at its 26th token (" the" over " you" by 0.005 nats), so a
+// restore that is merely close parts there. Against a step loop that runs a
+// restored prompt's last position again as a row of one, or runs a restored
+// prompt's one remaining row as a decode step -- another form than the
+// prefill that computed it -- the logits part at the prompt's end.
 func TestARestoredPromptAnswersAsTheComputedOne(t *testing.T) {
+	for _, arm := range []string{"host", "card"} {
+		t.Run(arm, func(t *testing.T) {
+			devs := []string{"cpu"}
+			if arm == "card" {
+				devs = testdevices.Take(t, 1, "cuda:0")
+			}
+			restoredAnswers(t, LoadOptions{DeviceIDs: devs}, arm == "host")
+		})
+	}
+}
+
+func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 	const name, gen = "Qwen3-0.6B-Q8_0.jlm", 40
-	host := LoadOptions{DeviceIDs: []string{"cpu"}}
-	cold, clm := ttftEngine(t, name, Config{NoMemCache: true}, host)
-	warm, wlm := ttftEngine(t, name, Config{MemCacheBytes: 256 << 20}, host)
+	open := func(cfg Config) (*Engine, *LoadedModel) {
+		path := modelPath(t, name)
+		cfg.ModelDir, cfg.Version, cfg.DefaultMaxSeq = filepath.Dir(path), "test", 512
+		e := New(admitConfig(cfg))
+		t.Cleanup(e.Close)
+		o := where
+		o.Path, o.ModelID = path, "m"
+		lm, err := e.LoadModel(o)
+		if err != nil {
+			testmodels.Missing(t, "loading %s onto %v: %v", name, where.DeviceIDs, err)
+		}
+		if !host && instBlocks(lm) != lm.m.Cfg.NLayer {
+			t.Fatalf("the card holds %d of %d blocks", instBlocks(lm), lm.m.Cfg.NLayer)
+		}
+		return e, lm
+	}
+	cold, clm := open(Config{NoMemCache: true})
+	warm, wlm := open(Config{MemCacheBytes: 256 << 20})
 	if wlm.ttft.store == nil || clm.ttft.store != nil {
 		t.Fatal("NoMemCache did not select the arms: the store is on in both or neither")
 	}
 	if wlm.loop == nil || clm.loop == nil {
-		t.Fatal("a host model has no step loop: this gate would not run the batched restore")
+		t.Fatal("the model has no step loop: this gate would not run the batched restore")
 	}
 	ask := "What colors do you get when you mix paint? Answer briefly."
 	chat := func(msgs ...model.ChatMessage) GenerateOptions {
@@ -38,15 +70,27 @@ func TestARestoredPromptAnswersAsTheComputedOne(t *testing.T) {
 	turn := chat(model.ChatMessage{Role: "user", Content: ask},
 		model.ChatMessage{Role: "assistant", Content: "Sure, here is a short answer about that."},
 		model.ChatMessage{Role: "user", Content: "Now say it again, but spell every word the British way."})
+	turnIDs, err := warm.encode(wlm, turn.Prompt, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(e *Engine, lm *LoadedModel, o GenerateOptions) (answer, [][]float32) {
 		var lgs [][]float32
 		lm.loop.sampleTap = func(_ float64, lg []float32, _ int32) { lgs = append(lgs, slices.Clone(lg)) }
 		defer func() { lm.loop.sampleTap = nil }()
 		return generate(t, e, o), lgs
 	}
-	for i, o := range []GenerateOptions{first, first, turn} {
+	var turnAnswer []int32
+	for i, o := range []GenerateOptions{first, first, turn, {}} {
+		if i == 3 {
+			o = GenerateOptions{ModelID: "m", MaxTokens: gen, Sampling: &engine.Sampler{},
+				Prompt: idsPrompt(append(slices.Clone(turnIDs), turnAnswer[0]))}
+		}
 		want, wantLg := run(cold, clm, o)
 		got, gotLg := run(warm, wlm, o)
+		if i == 2 {
+			turnAnswer = want.ids
+		}
 		if !want.batched || !got.batched {
 			t.Fatalf("request %d did not run as a row of the step loop (cold %v, warm %v)", i, want.batched, got.batched)
 		}
@@ -69,7 +113,7 @@ func TestARestoredPromptAnswersAsTheComputedOne(t *testing.T) {
 			t.Fatalf("request %d (%d of %d positions restored): with the cache %v, without %v",
 				i, got.started, got.promptTokens, got.ids, want.ids)
 		}
-		if i == 0 && tie >= 0.01 {
+		if host && i == 0 && tie >= 0.01 {
 			t.Fatalf("the answer's nearest tie is %g logits apart: the prompt no longer has the near tie this gate needs", tie)
 		}
 		switch {
@@ -79,6 +123,8 @@ func TestARestoredPromptAnswersAsTheComputedOne(t *testing.T) {
 			t.Fatalf("the repeated prompt restored %d of its %d positions, want all", got.started, got.promptTokens)
 		case i == 2 && (got.started == 0 || got.started >= got.promptTokens):
 			t.Fatalf("the appended turn restored %d of its %d positions, want its first message's", got.started, got.promptTokens)
+		case i == 3 && got.started != got.promptTokens-1:
+			t.Fatalf("the turn with one more token restored %d of its %d positions, want all but the last", got.started, got.promptTokens)
 		}
 		t.Logf("request %d: %d of %d positions restored; %d tokens and their logits identical",
 			i, got.started, got.promptTokens, len(got.ids))

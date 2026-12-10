@@ -56,8 +56,9 @@ type Session struct {
 	// srcTok is the row source's tokens of the mixed prompt being prefilled
 	// (spanSrc), kept from prompt to prompt.
 	srcTok []int32
-	// kvSkipped is what the last PrefillCached restored rather than computed.
-	kvSkipped int
+	// kvSkipped is what the last PrefillCached restored rather than computed,
+	// and kvPrompt the rows of the prompt it restored them for.
+	kvSkipped, kvPrompt int
 	// promptRows counts the prompt rows this session ran through its blocks,
 	// over its life (PrefillRows): what a benchmark checks to show a prompt
 	// was computed, not restored.
