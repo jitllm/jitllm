@@ -491,9 +491,9 @@ bug	composer/decompose_scan.go	"a scan's term %d summed before its reduction"
 bug	composer/decompose_selectkeys.go	"a selection of %d heads in %d groups, keys of %d at %d of %d, blocks of %d, window %d"
 bug	composer/decompose_selectkeys.go	"a selection over a history read in passes of %d positions, %d a pass"	the call site states the whole history a form over passes reads (Step.Context)
 bug	composer/decompose_selectkeys.go	"a selection over block %d's history outside a block"
+limit	composer/decompose_selectkeys.go	"a selection over %d blocks, past the %d its tie order counts"	the tie order packs a block's index into 24 bits of its key beside the score: 16,777,216 blocks, past any context a container states
 bug	composer/decompose_selectkeys.go	"a selection's score through %v"
 bug	composer/decompose_selectpool.go	"a pooled selection turned by a rotary of %d of %d, layout %d"
-bug	composer/decompose_selectpool.go	"a selection's score through %v"
 bug	composer/decompose_sound.go	"a sound of %d rows of %d, %d taps, sample format %d"
 bug	composer/decompose_topk.go	"a top %d of spans of %d"
 bug	composer/decompose_uniform.go	"a uniform of %d inputs into %d outputs"
