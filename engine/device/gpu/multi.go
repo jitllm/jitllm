@@ -2459,6 +2459,9 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 			next.formed = sp.formed
 			d.joinAll(ls, next)
 			d.SpaceShrinks++
+			// The prompt widths' scratch is charged beside the space made
+			// again, as respace charges it, taking back the slots it needs.
+			d.prewarmPromptWidths()
 		}
 	}
 	d.mu.Unlock()
