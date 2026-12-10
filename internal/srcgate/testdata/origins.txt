@@ -830,6 +830,8 @@ bug	engine/batch.go	"model: a batch runs on a device only with every block and t
 input	engine/blocklease.go	"engine: block %d is not one of this instance's [%d, %d)"
 input	engine/cost/estimate.go	"cost: no device to place on"
 input	engine/cost/hardware.go	"cost: two profiles of %s on %s"
+input	engine/cost/kept.go	"cost: kernels kept for one model asked for another"
+input	engine/cost/kept.go	"cost: the kept former does not lower"
 bug	engine/cpuembed.go	"model: the input rows have no composed form on this instance (%s): %v %v"
 bug	engine/cpuhead.go	"model: %s has no composed form on this instance: %v"	a step composes nothing: placement forms every shape (check 3)
 input	engine/cpuhead.go	"model: a draw over %d logits, and the vocabulary is %d"
