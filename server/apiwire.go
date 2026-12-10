@@ -52,7 +52,7 @@ func (e *Engine) ShowModel(name string) (ModelCard, error) {
 			c.DeviceBytes = lm.m.PageSize() * uint64(instBlocks(lm))
 		}
 	} else {
-		f, ok, err := e.findFile(name)
+		f, ok, err := e.findOrImport(name)
 		if err != nil {
 			return c, err
 		}

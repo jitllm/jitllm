@@ -221,6 +221,11 @@ func (s *scripted) Unload(name string) error          { return nil }
 func (s *scripted) AddAlias(name, alias string) error { return nil }
 func (s *scripted) RemoveModel(name string) error     { return nil }
 func (s *scripted) Version() string                   { return "test" }
+func (s *scripted) ListStored() []server.StoredModel  { return nil }
+
+func (s *scripted) ImportModel(name string) error {
+	return fmt.Errorf("%w: %s", server.ErrNotFound, name)
+}
 
 func (s *scripted) opts() server.GenerateOptions {
 	s.mu.Lock()
