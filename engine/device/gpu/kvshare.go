@@ -210,16 +210,9 @@ func (g *devTier) cowPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, star
 		// A page wholly past start holds nothing the sequence keeps: a fresh
 		// one, not a copy.
 		fresh := j*P >= start
-		if len(l.free) < 1 {
-			l.fence()
-		}
-		if len(l.free) < 1 && l.reclaimNamed(1) == 0 {
-			if err := g.growFree(kp, l, 1); err != nil && !g.evictForRoom(sid, kp, l, 1) {
-				return err
-			}
-		}
-		if len(l.free) < 1 {
-			return fmt.Errorf("%w: no page to copy a shared page into", ErrKVCapacity)
+		// The copy's page is made as any page a call takes (allocPages).
+		if err := g.freePages(sid, kp, l, 1); err != nil {
+			return err
 		}
 		nid := l.free[len(l.free)-1]
 		l.free = l.free[:len(l.free)-1]
