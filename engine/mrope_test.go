@@ -29,10 +29,11 @@ func qvlFixtures() []string {
 		"synth-glm4v", "synth-glm4vmoe"}
 }
 
-// qvlLaidOut are qvlFixtures and HunyuanVL's (scripts/hunyuanvlgold.py),
-// whose rows XD-RoPE lays out on four axes: the fixtures whose picture moves
-// a row's rotary position.
-func qvlLaidOut() []string { return append(qvlFixtures(), "synth-hunyuanvl") }
+// qvlLaidOut are qvlFixtures, HunyuanVL's (scripts/hunyuanvlgold.py), whose
+// rows XD-RoPE lays out on four axes, and PaddleOCR-VL's
+// (scripts/paddleocrvlgold.py), ERNIE 4.5 under M-RoPE: the fixtures whose
+// picture moves a row's rotary position.
+func qvlLaidOut() []string { return append(qvlFixtures(), "synth-hunyuanvl", "synth-paddleocrvl") }
 
 // qvlGolden is scripts/qwenvlgold.py's record of transformers' own
 // Qwen2-VL family on a prompt of text, one non-square image and text, then a
@@ -63,17 +64,11 @@ type qvlGolden struct {
 		DeepQ8 []float32 `json:"deep_q8"`
 		DeepA8 []float32 `json:"deep_a8"`
 	} `json:"image"`
-	Prep struct {
-		H    int       `json:"h"`
-		W    int       `json:"w"`
-		Min  int       `json:"min"`
-		Max  int       `json:"max"`
-		RGB  []byte    `json:"rgb"`
-		OutH int       `json:"out_h"`
-		OutW int       `json:"out_w"`
-		PX   []float32 `json:"px"`
-	} `json:"prep"`
-	Pos [][3]int `json:"pos"`
+	Prep qvlPrep `json:"prep"`
+	// Preps are more pictures the processor resizes, each under its own
+	// bounds (scripts/paddleocrvlreal.py).
+	Preps []qvlPrep `json:"preps"`
+	Pos   [][3]int  `json:"pos"`
 	// Pos4 is XD-RoPE's four-axis positions (HunyuanVL), in place of Pos.
 	Pos4   [][4]int `json:"pos4"`
 	Delta  int      `json:"delta"`
@@ -81,6 +76,19 @@ type qvlGolden struct {
 		Argmax int32     `json:"argmax"`
 		Head   []float64 `json:"head"`
 	} `json:"logits"`
+}
+
+// qvlPrep is a picture the processor resized within [Min, Max] pixels to
+// OutW x OutH, and the samples it handed the tower, [y][x][channel].
+type qvlPrep struct {
+	H    int       `json:"h"`
+	W    int       `json:"w"`
+	Min  int       `json:"min"`
+	Max  int       `json:"max"`
+	RGB  []byte    `json:"rgb"`
+	OutH int       `json:"out_h"`
+	OutW int       `json:"out_w"`
+	PX   []float32 `json:"px"`
 }
 
 func (g *qvlGolden) grid() model.ImageGrid {

@@ -80,18 +80,18 @@ func towerVocabOf(v *jlm.Vision, text tensorNames) (*towerVocab, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &towerVocab{unread: t.Unread, p: t.Projectors[v.Projector.String()], roles: map[string]jlm.Role{},
-		indexed: map[string]map[string]jlm.Role{}, blocks: v.NLayer, text: text, proj: v.Projector.String()}
+	n := &towerVocab{unread: t.Unread, p: t.Projectors[projectorName(v.Projector)], roles: map[string]jlm.Role{},
+		indexed: map[string]map[string]jlm.Role{}, blocks: v.NLayer, text: text, proj: projectorName(v.Projector)}
 	named := text.roles
 	for _, ix := range n.p.Indexed {
 		if ix.Prefix == "" || !strings.HasSuffix(ix.Prefix, ".") || len(ix.Roles) == 0 {
-			return nil, fmt.Errorf("convert: towertensors.json: %s states an indexed prefix %q with no roles or no trailing dot", v.Projector, ix.Prefix)
+			return nil, fmt.Errorf("convert: towertensors.json: %s states an indexed prefix %q with no roles or no trailing dot", n.proj, ix.Prefix)
 		}
 		n.indexed[ix.Prefix] = map[string]jlm.Role{}
 		for part, role := range ix.Roles {
 			r, ok := named[role]
 			if !ok {
-				return nil, fmt.Errorf("convert: towertensors.json: %s's %s%s is role %q, which the container does not know", v.Projector, ix.Prefix, part, role)
+				return nil, fmt.Errorf("convert: towertensors.json: %s's %s%s is role %q, which the container does not know", n.proj, ix.Prefix, part, role)
 			}
 			n.indexed[ix.Prefix][part] = r
 		}
@@ -99,7 +99,7 @@ func towerVocabOf(v *jlm.Vision, text tensorNames) (*towerVocab, error) {
 	for name, role := range n.p.Roles {
 		r, ok := named[role]
 		if !ok {
-			return nil, fmt.Errorf("convert: towertensors.json: %s's %s is role %q, which the container does not know", v.Projector, name, role)
+			return nil, fmt.Errorf("convert: towertensors.json: %s's %s is role %q, which the container does not know", n.proj, name, role)
 		}
 		n.roles[name] = r
 	}

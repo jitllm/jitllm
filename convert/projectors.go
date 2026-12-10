@@ -201,6 +201,21 @@ func projectorFor(code jlm.Projector) (*projStates, error) {
 	return nil, nil
 }
 
+// projectorName is the projectors.json entry whose code the container's
+// projector is, the name the converter keys the library and the tower
+// tensor table by; the code's own label where no entry of its own states it.
+func projectorName(code jlm.Projector) string {
+	var lib projectorFile
+	if err := json.Unmarshal(projectorsJSON, &lib); err == nil {
+		for _, name := range slices.Sorted(maps.Keys(lib.Projectors)) {
+			if p := lib.Projectors[name]; p.As == "" && jlm.Projector(p.Code) == code {
+				return name
+			}
+		}
+	}
+	return code.String()
+}
+
 // projOutput is the matrix whose rows are the projector's output width, and
 // the dimension they are.
 type projOutput struct {

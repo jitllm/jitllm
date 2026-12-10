@@ -273,6 +273,10 @@
       "graph": "olmoe"
     },
     {
+      "name": "paddleocr",
+      "graph": "ernie4_5"
+    },
+    {
       "name": "phi2",
       "graph": "classic"
     },
@@ -541,6 +545,7 @@
     "lfm2",
     "llama4",
     "mlp",
+    "paddleocr",
     "phi4",
     "pixtral",
     "qwen2.5vl_merger",

@@ -455,15 +455,16 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 func TestEveryVideoProcessorIsStated(t *testing.T) {
 	// The reference's video processor, "" for a processor that takes none
 	// (MiniCPM-V's and Kimi-VL's read a video's frames as pictures).
+	// PaddleOCR-VL's publisher reads a video through its image processor.
 	processor := map[string]string{
 		"d1omni_v": "", "gemma3": "", "gemma3nv": "", "gemma4v": "Gemma4VideoProcessor",
 		"glm4v": "Glm4vVideoProcessor", "hunyuanvl": "", "idefics3": "SmolVLMVideoProcessor",
 		"internvl": "InternVLVideoProcessor", "janus_pro": "", "kimivl": "", "lfm2": "",
-		"llama4": "", "mlp": "", "phi4": "", "pixtral": "",
+		"llama4": "", "mlp": "", "paddleocr": "PaddleOCRVLImageProcessor", "phi4": "", "pixtral": "",
 		"qwen2.5vl_merger": "Qwen2VLVideoProcessor", "qwen2vl_merger": "Qwen2VLVideoProcessor",
 		"qwen3vl_merger": "Qwen3VLVideoProcessor", "resampler": "",
 	}
-	gaps := map[string]bool{}
+	gaps := map[string]bool{"paddleocr": true}
 	lib, err := projectorLibrary()
 	if err != nil {
 		t.Fatal(err)

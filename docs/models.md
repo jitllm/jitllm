@@ -7,10 +7,10 @@ a GGUF architecture, Hugging Face class or vision projector that is not here is 
 by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the code part; rerun
 `go run ./scripts/genmodels docs/models.md`.
 
-- **72** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
+- **73** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
 - **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **28** graphs, **5** of them reached only from safetensors
 - **36** graphs in all (`convert.GraphOf`, each a library file)
-- **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
+- **20** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
@@ -30,7 +30,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `compressed` | `deepseek4` | -- | DeepSeek V4 |
 | `dots1` | `bailingmoe2`, `dots1` | `Dots1ForCausalLM` | `bailingmoe2`: Ling 2.0 and Ring 2.0; `dots1`: dots.llm1 |
 | `ergo` | -- | `ErgoForCausalLM` | Ergo, its experts MXFP4 as published (safetensors only) |
-| `ernie4_5` | `ernie4_5` | -- | ERNIE 4.5 dense models |
+| `ernie4_5` | `ernie4_5`, `paddleocr` | -- | `ernie4_5`: ERNIE 4.5 dense models; `paddleocr`: the text model of PaddleOCR-VL |
 | `ernie4_5_moe` | `ernie4_5-moe` | `Ernie4_5_MoeForCausalLM` | ERNIE 4.5 mixtures (21B-A3B, 300B-A47B) |
 | `exaone4` | `exaone4` | `Exaone4ForCausalLM` | EXAONE 4.0 |
 | `gemma` | `gemma` | `GemmaForCausalLM` | Gemma 1 |
@@ -134,6 +134,7 @@ convert together, the text model one of the architectures above. The projector i
 | `lfm2` | LFM2-VL, LFM2.5-VL and d1-3B (SigLIP2 NaFlex, tiles and a thumbnail) |
 | `llama4` | Llama 4 Scout, Maverick |
 | `mlp` | LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3 |
+| `paddleocr` | PaddleOCR-VL |
 | `phi4` | Phi-4-reasoning-vision-15B |
 | `pixtral` | Pixtral-12B, Mistral Small 3.x, Ministral 3 |
 | `qwen2.5vl_merger` | Qwen2.5-VL |
