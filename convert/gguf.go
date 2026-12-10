@@ -185,6 +185,9 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 	if err := o.applyChatTemplate(s); err != nil {
 		return nil, err
 	}
+	if err := o.applyStated(s); err != nil {
+		return nil, err
+	}
 	stateToolForm(s, o.taken)
 	// The blocks' graphs last: over the publisher's config where one was
 	// applied, and the tower whose taps the first blocks add.

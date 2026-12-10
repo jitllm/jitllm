@@ -307,8 +307,11 @@ or `EmbedOptions` as the OpenAI routes and calls the one generate or embed path.
   `parameters`, the widths and the capabilities. `/api/copy` adds `destination`
   as an alias of `source`; `/api/delete` drops an alias, or, given a container's
   own name, unloads it and deletes the file from the models folder. `/api/pull`
-  answers `success` for a model the server has and 404 for one it lacks: it
-  downloads from no registry. `/api/embed` returns unit-length vectors,
+  imports the model from the server's model stores (`-store`, below), again
+  only when its layers changed, and answers `success`, or `success` for a model
+  the server already has; a name neither holds is a 404: it downloads from no
+  registry. `/api/tags` also lists what the stores hold and the folder does not
+  yet, with the layers' size and `format: "gguf"`. `/api/embed` returns unit-length vectors,
   `/api/embeddings` the pooled row as it is.
 
 ## Who can reach it
@@ -424,6 +427,13 @@ jitllmd models -disable qwen3   # listed, never loaded on demand; `models -load`
 jitllmd models -enable qwen3
 jitllmd models                  # loaded, then on disk with their aliases and state
 ```
+
+A model store (`-store DIR`, repeatable, searched in order; default
+`$JITLLM_STORES`, a path list) adds the models it holds: a request naming
+`model:tag` that the folder does not hold and a store does imports it into the
+folder, converted once as `jitllm import` does (the CLI's docs say what is
+carried), and loads it. The first request waits for the conversion; later ones
+find the container. `-on-demand=false` turns this off too.
 
 The same is `ModelService.SetModelOptions` on the Connect API, and
 `ListModels` carries each file's `aliases`, `disabled` and loaded `model_id`.

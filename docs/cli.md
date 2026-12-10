@@ -83,6 +83,41 @@ model's chat template: `/help`, `/clear`, `/bye` (or Ctrl+D) to leave, Ctrl+C
 to stop a reply, a trailing `\` or a `"""` block for several lines. A pipe or
 file on stdin is read whole as the prompt instead.
 
+## Import from a model store
+
+A model store is a directory of `manifests/<registry>/<namespace>/<model>/<tag>`
+files, each naming content-addressed layers in `blobs/` by their media type:
+the model GGUF, a vision projector, parameters, a chat template, a system
+prompt, a license. `jitllm import` converts a tag's model into the models
+folder, where it answers to `model:tag`:
+
+```sh
+./jitllm import /path/to/store qwen3:0.6b        # then: jitllm run qwen3:0.6b
+./jitllm import -o models /path/to/store library/qwen3:0.6b
+```
+
+A name with no registry is looked up under every registry the store holds,
+and refused if two hold it (name it as `registry/namespace/model:tag` then).
+The container is `<model>_<tag>.jlm` (`<namespace>_<model>_<tag>.jlm` outside
+the default namespace, named by that file since an alias holds no slash).
+Importing the same layers again converts nothing; a tag whose layers changed
+is converted again. A file at that name that no import wrote is refused, not
+overwritten.
+
+What is carried and what is not:
+
+| Layer | Carried |
+|---|---|
+| model, projector | converted: one container, the projector as its vision tower |
+| params | `temperature`, `top_k`, `top_p`, `min_p`, `typical_p`, `repeat_penalty` become the container's stated draw (what a request leaves out); each `stop` that is one token of the vocabulary becomes a stop id. Other parameters (`num_ctx`, ...) and a stop of several tokens are named as not carried: a request states them |
+| template | not carried: it is a Go template, which the engine does not run; the GGUF's own Jinja chat template is kept |
+| system, messages, license | not carried: the container has no place for them; send the system prompt as the request's system message |
+| adapter | refused: the converter merges no LoRA adapter into a GGUF |
+
+A missing blob, or one of another size than its manifest states, is refused
+naming its digest. `jitllmd serve -store DIR` imports on the first request
+instead (see the server's docs).
+
 ## Run by name, through the service
 
 `jitllm run NAME` (and `jitllm embed NAME`) asks the local service first. When
