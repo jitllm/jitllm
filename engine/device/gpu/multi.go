@@ -2432,10 +2432,7 @@ func (g *GPU) prepHead(sid uint64, h *nn.Head) bool {
 // headFromSpace places the head where it did not fit beside the card's
 // expert page space: the head is read every token, an expert page at its
 // selection rate, so the space gives its room back and is made again from
-// what the head leaves, as a shrink makes it (shrinkSpace): at most the
-// sheets it was formed at, its blocks reading the forms placement made over
-// it, so nothing is composed again. Where that leaves no more than a call's
-// selection, respace makes one afresh.
+// what the head leaves (respace).
 func (d *devTier) headFromSpace(h *nn.Head) bool {
 	d.mu.Lock()
 	sp := d.space
@@ -2450,21 +2447,11 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 		return false
 	}
 	ok := d.PrepHead(h)
-	d.mu.Lock()
 	if ok {
+		d.mu.Lock()
 		d.SpaceYields++
+		d.mu.Unlock()
 	}
-	if ls := d.uncachedStreams(); d.space == nil && len(ls) > 0 {
-		if next := d.fitSpace(ls, sp.stride, d.spaceRoom(), sp.formed); next != nil {
-			next.formed = sp.formed
-			d.joinAll(ls, next)
-			d.SpaceShrinks++
-			// The prompt widths' scratch is charged beside the space made
-			// again, as respace charges it, taking back the slots it needs.
-			d.prewarmPromptWidths()
-		}
-	}
-	d.mu.Unlock()
 	d.respace()
 	return ok
 }
