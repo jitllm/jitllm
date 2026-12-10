@@ -59,7 +59,8 @@ func embedTexts() []string {
 	}
 }
 
-// embedServer loads one container into a fresh engine behind its full mux.
+// embedServer loads one container on the host into a fresh engine behind its
+// full mux.
 func embedServer(t *testing.T, name string, cfg Config) (*Engine, *LoadedModel, string) {
 	t.Helper()
 	path := testmodels.Path(filepath.Join("embed", name))
@@ -71,7 +72,7 @@ func embedServer(t *testing.T, name string, cfg Config) (*Engine, *LoadedModel, 
 	cfg.ModelDir, cfg.Probe = filepath.Dir(path), noProbe
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "emb"})
+	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "emb", DeviceIDs: []string{CPUGateID}})
 	if err != nil {
 		t.Fatalf("LoadModel(%s): %v", path, err)
 	}

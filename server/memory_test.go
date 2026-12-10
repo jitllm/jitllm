@@ -64,7 +64,7 @@ func TestAServerUnderLoadStaysUnderItsBound(t *testing.T) {
 		HostBudget: 190 << 30, MaxBatchRows: 64, WarmLoads: true}))
 	e.hostAvail = func() uint64 { return avail }
 	t.Cleanup(e.Close)
-	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m"})
+	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: []string{CPUGateID}})
 	if err != nil {
 		t.Fatal(err)
 	}

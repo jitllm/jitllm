@@ -63,3 +63,43 @@ func TestJitllmRunGoesThroughTheService(t *testing.T) {
 		t.Fatalf("the service holds %v, want stories260K loaded on demand", ms)
 	}
 }
+
+// TestJitllmRunConvertsThroughTheService: `jitllm run NAME` with only
+// NAME.gguf in the service's models folder converts it there once, and the
+// service loads the container on demand; the second run converts nothing.
+func TestJitllmRunConvertsThroughTheService(t *testing.T) {
+	b, err := os.ReadFile(testmodels.Path("stories260K.gguf"))
+	if err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS) -- this gate proved nothing", err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "stories260K.gguf"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := server.New(server.Config{Admit: testdevices.Admit(), ModelDir: dir, Version: "test", Probe: func() ([]server.DeviceInfo, error) {
+		return []server.DeviceInfo{{ID: "cpu", Backend: "cpu", Kind: server.KindCPU, Available: true}}, nil
+	}, OnDemand: server.LoadOptions{DeviceIDs: []string{"cpu"}}})
+	defer e.Close()
+	s := httptest.NewServer(e.Handler())
+	defer s.Close()
+
+	bin := testbin.Build(t, "jitllm", filepath.Join("..", "..", ".."), "./cmd/jitllm")
+	for i, want := range []int{1, 0} {
+		var stdout, stderr bytes.Buffer
+		run := exec.Command(bin, "run", "-addr", s.URL, "-n", "6", "stories260K", "Once upon a time")
+		run.Env = append(os.Environ(), "JITLLM_MODELS="+dir)
+		run.Stdout, run.Stderr = &stdout, &stderr
+		if err := run.Run(); err != nil {
+			t.Fatalf("run %d: jitllm run: %v\n%s", i, err, stderr.String())
+		}
+		if n := strings.Count(stderr.String(), "is not converted yet"); n != want {
+			t.Fatalf("run %d converted %d times, want %d:\n%s", i, n, want, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "using the service at "+s.URL) || strings.TrimSpace(stdout.String()) == "" {
+			t.Fatalf("run %d did not answer through the service:\n%s", i, stderr.String())
+		}
+	}
+	if ms := e.Models(); len(ms) != 1 || ms[0].ID() != "stories260K" {
+		t.Fatalf("the service holds %v, want stories260K loaded on demand", ms)
+	}
+}

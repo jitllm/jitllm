@@ -79,7 +79,7 @@ func TestSystemOneVoiceMatchesTheEngine(t *testing.T) {
 	cfg := Config{ModelDir: filepath.Dir(path), Probe: noProbe}
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "d1-omni"}); err != nil {
+	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "d1-omni", DeviceIDs: []string{CPUGateID}}); err != nil {
 		t.Fatal(err)
 	}
 	s := httptest.NewServer(e.Handler())

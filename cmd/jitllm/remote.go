@@ -23,7 +23,8 @@ import (
 // so a second engine is not started beside the one already holding the
 // model. With no service it finds NAME in the models folder and runs it in
 // this process, as a path always does. Which one it is, it says in one line
-// on stderr.
+// on stderr. Either way a NAME whose source is in the models folder and
+// whose container is not is converted there first (firstUse).
 //
 // The service is reached through its OpenAI-compatible HTTP API, which is
 // plain JSON: the root module keeps its one dependency, and the generated
@@ -84,6 +85,10 @@ func runTarget(ctx context.Context, arg, addr, key string, embedded bool, engine
 		fmt.Fprintf(note, "jitllm: running %s in this process\n", arg)
 		return nil, arg, nil
 	}
+	dirs := localserver.SearchDirs(defaultModelDir())
+	if err := firstUse(dirs, arg, note); err != nil {
+		return nil, "", err
+	}
 	if !embedded && len(engineOnly) == 0 {
 		in, err := localserver.Locate(ctx, addr, append([]localserver.Option{localserver.WithAPIKey(key)}, addrOpts...)...)
 		if err == nil {
@@ -98,15 +103,14 @@ func runTarget(ctx context.Context, arg, addr, key string, embedded bool, engine
 			return nil, "", fmt.Errorf("jitllm: %v; or run it in this process with -embedded", err)
 		}
 	}
-	dirs := localserver.SearchDirs(defaultModelDir())
 	p, _, err := localserver.Find(dirs, arg)
 	if err != nil {
 		return nil, "", err
 	}
 	if p == "" {
-		return nil, "", fmt.Errorf("jitllm: no model %q in %s (by file name or alias); "+
+		return nil, "", fmt.Errorf("jitllm: no model %q in %s (by file name or alias, or a source %s.gguf to convert); "+
 			"`jitllm convert %s` fetches a catalog model there (`jitllm library` lists them)",
-			arg, strings.Join(dirs, ", "), arg)
+			arg, strings.Join(dirs, ", "), arg, arg)
 	}
 	why := "no service answers at " + addr
 	switch {

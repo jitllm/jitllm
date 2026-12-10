@@ -263,7 +263,14 @@ func (g *devTier) pagedAppend(sid uint64, seqs []seqEnd) error {
 		for _, se := range seqs {
 			need := (l.positions(se.end) + kp.p - 1) / kp.p
 			// A named page this call writes into is copied first (kvshare.go).
-			if err := g.cowPages(sid, kp, l, se.s, se.start, se.end); err != nil {
+			// A reservation (no start) copies those the next call writes, past
+			// what the sequence has written: taken here, where a refusal can
+			// still move a block (relocateFor), and not inside that call.
+			start := se.start
+			if start < 0 {
+				start = kp.written[se.s]
+			}
+			if err := g.cowPages(sid, kp, l, se.s, start, se.end); err != nil {
 				return err
 			}
 			if have := len(l.owned[se.s]); need > have {
@@ -520,8 +527,9 @@ func pagedKeys(rows []pagedRow) int {
 
 // pagedLayer gives block li its place in the pool, and session sid its
 // seat there: the layer's buffers and table arena, and its working set -- the
-// dummy and one page per attached session, since a session with no page
-// cannot run a token. That is a first frame, not a reservation of context:
+// dummy, one page per attached session, since a session with no page cannot
+// run a token, and one session's first pages (firstPages). That is a first
+// frame, not a reservation of context:
 // past it the layer grows as sequences write, and a growth that does not fit
 // pages weights out or refuses (ErrKVCapacity). The session's history on the
 // block is the marker kvPair{paged: true}. Callers hold g.mu.
@@ -537,7 +545,8 @@ func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *nn.LayerPlan) erro
 	}
 	g.setHistType(sid, li, t)
 	key0 := g.sessKey(sid, li)
-	if err := g.addKVLayer(kp, key0, want, 1+seats); err != nil {
+	first := g.firstPages(p)
+	if err := g.addKVLayer(kp, key0, want, seats+first); err != nil {
 		return err
 	}
 	// A binary16 V pool's and a typed history's pages are narrowed and
@@ -546,6 +555,7 @@ func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *nn.LayerPlan) erro
 	// (readRows): their forms at the pool's page are formed here, with the
 	// block, and a move or a read only runs them.
 	pl := kp.layers[key0]
+	pl.first = max(pl.first, first)
 	if c, ok := pl.geom.convOf(kp.p); ok {
 		if err := g.formConv(c); err != nil {
 			return err
@@ -566,8 +576,10 @@ func (g *devTier) pagedLayer(sid uint64, l *layer, li int, p *nn.LayerPlan) erro
 	// at its rows' seats, and sends them home with its rows.
 	for _, k := range p.Graph.KeptHistories() {
 		eg := keptGeom(k, want.pool)
-		err := g.addKVLayer(kp, histKey(key0, k.Hist), eg, 1+seats)
+		err := g.addKVLayer(kp, histKey(key0, k.Hist), eg, seats+first)
 		if err == nil {
+			kl := kp.layers[histKey(key0, k.Hist)]
+			kl.first = max(kl.first, first)
 			err = g.formGeomConv(eg, kp.p)
 		}
 		if err != nil {
@@ -644,6 +656,19 @@ func (g *devTier) pagedSeat(kp *kvPool, li int, bl *layer) error {
 	return nil
 }
 
+// keep is the fewest pages a shrink leaves layer l, live of them held (the
+// dummy counted): its floor, and while no sequence holds a page of a layer
+// that grows, one session's first pages (first) beside the dummy, so weights
+// placed after the layer, or a budget lowered before its first prompt, leave
+// that prompt its room. A layer a sequence has written grows as any does,
+// sending pages home or streaming blocks for room.
+func (l *kvLayerPool) keep(live int) int {
+	if live > 1 || l.ctx != 0 {
+		return l.floor
+	}
+	return max(l.floor, 1+l.first)
+}
+
 // typedSeats is the sessions holding pool key li's type of its block's
 // history here: those running block bl, nil where it is not placed here,
 // and those holding a copy of it. Callers hold g.mu.
@@ -666,17 +691,28 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 }
 
 // pagedLayerBytes is what placing another attention block costs: a layer at
-// the working set a session brings, and its table arena.
+// the working set its sessions bring, one session's first pages among them,
+// and its table arena.
 func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 	geom := g.kvGeomOf(p)
 	words := 256
 	if g.kvp != nil {
 		words = g.kvp.tabWords
 	}
-	pages := uint64(1 + g.sessions())
+	pages := g.sessions() + uint64(g.firstPages(p))
 	n := uint64(geom.kWords(g.kvPage())+geom.vWords(g.kvPage()))*4*pages + uint64(words)*4 +
 		kvStageBytes(geom, g.kvPage())
 	return n
+}
+
+// firstPages is the pages a session's first prompt chunk and the token after
+// it write in a block of plan p: the history placement leaves room for beside
+// the block. With one page a session, weights took the card's whole budget,
+// and the first token past a prompt the prefix cache shares had no page to
+// copy that prompt's last page into.
+func (g *devTier) firstPages(p *nn.LayerPlan) int {
+	pos := min(max(p.MaxSeq, 1), nn.MaxDevicePrefillChunk+1)
+	return (pos + g.kvPage() - 1) / g.kvPage()
 }
 
 // dropKVLayer frees layer li's pages, table and buffers and refunds them. The

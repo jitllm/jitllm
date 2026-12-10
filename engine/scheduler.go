@@ -451,7 +451,7 @@ func (s *Session) Run(ctx context.Context, p Phase, f func(in *Instance) error) 
 	s.leave(in)
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if err := in.use(s); err != nil {
+	if err := in.useRoom(s); err != nil {
 		return err
 	}
 	return f(in)
@@ -470,7 +470,7 @@ func (s *Session) Hold(ctx context.Context, p Phase) (*Instance, error) {
 	in := s.lease.Instance
 	s.leave(in)
 	in.mu.Lock()
-	if err := in.use(s); err != nil {
+	if err := in.useRoom(s); err != nil {
 		in.mu.Unlock()
 		return nil, err
 	}

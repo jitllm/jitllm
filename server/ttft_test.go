@@ -41,6 +41,9 @@ func ttftEngine(t *testing.T, name string, cfg Config, o LoadOptions) (*Engine, 
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
 	o.Path, o.ModelID = path, "m"
+	if len(o.DeviceIDs) == 0 {
+		o.DeviceIDs = []string{CPUGateID}
+	}
 	lm, err := e.LoadModel(o)
 	if err != nil {
 		t.Fatalf("LoadModel(%s): %v", path, err)

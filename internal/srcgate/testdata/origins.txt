@@ -1026,7 +1026,6 @@ context	engine/device/gpu/kvpool.go	"tier: a KV layer could not grow to %d pages
 context	engine/device/gpu/kvpool.go	"tier: a KV layer freed for compaction could not be made again: %w"
 fault	engine/device/gpu/kvpool.go	"tier: carrying a KV layer across a resize failed: %s"
 limit	engine/device/gpu/kvpool.go	"tier: no room for another page of attention history"	a device's memory: a layer's attention pool past the card's budget, the backend's buffer limit or the index width, after eviction and streaming (.notes/design/device-kv-paging.md)
-context	engine/device/gpu/kvshare.go	"%w: no page to copy a shared page into"
 bug	engine/device/gpu/kvshare.go	"MapKV: block %d: %v"
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes and its pool %s has %d of %d used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
 bug	engine/device/gpu/layer.go	"%d ragged rows for %d rows of x"
@@ -1567,7 +1566,7 @@ fault	engine/session.go	"model: block %d's history would not leave its device"
 fault	engine/session.go	"model: block %d's history would not move to its device"
 input	engine/session.go	"model: position %d holds a picture's rows, and no span of them is given"
 input	engine/session.go	"model: positions %d to %d hold rows other than the given picture's"
-limit	engine/session.go	"model: the device holding block %d has no room for this session's history of it"	a device's memory: a session's history of a block coming back to a full card, which roomFor meets by moving blocks to the CPU until it settles; it reaches a caller only where the instance may not relocate (SetRelocate) or nothing can move
+limit	engine/session.go	"model: the device holding block %d has no room for this session's history of it%s%s"	a device's memory: a session's history of a block coming back to a full card, which roomFor meets by moving blocks to the CPU until it settles; it reaches a caller only where the instance may not relocate (SetRelocate) or nothing can move
 input	engine/session.go	"model: the history names %d of its %d positions; the rest are rows nothing named"
 input	engine/spec.go	"model: Next before Start"
 input	engine/spec.go	"model: a Speculator starts once"
@@ -1589,7 +1588,7 @@ context	engine/specrows.go	"model: the device refused a %d-row speculation step:
 fault	engine/split.go	"engine: block %d's missed experts failed on the CPU device"
 bug	engine/split.go	"engine: block %d's split of %d rows reads %d floats a row into a sum of %d, handed %d and %d floats and %d picks"
 bug	engine/split.go	"engine: the CPU device runs no block's routed experts apart"
-context	engine/step.go	"%w: run %d's %d positions"
+context	engine/step.go	"%w: run %d's %d positions%s"
 skip	engine/step.go	"model: %d states and %d tokens"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: a block runs cut, its routed experts on the CPU device: its rows take the routed step"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: a device that steps no rows of different sessions runs some of the instance's blocks or its head"	the instance runs alone: the same answer, a pass over the weights per session

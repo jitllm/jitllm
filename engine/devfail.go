@@ -42,9 +42,27 @@ func (s *Instance) refusalOf(li int, why string, cause nn.FailCause) error {
 		return &nn.BuildError{Layer: li, Err: errors.New(why)}
 	case nn.FailDecline, nn.FailRoom:
 		s.declined++
+		if cause == nn.FailRoom {
+			why += s.roomAdvice()
+		}
 		return errDeclined{li, why, cause == nn.FailRoom}
 	}
 	return nil
+}
+
+// roomAdvice is what a caller sets so that a history the card has no room
+// for does not end the call: the setting that kept a block from moving off
+// the card, or the one that leaves the card more room.
+func (s *Instance) roomAdvice() string {
+	switch {
+	case !s.listed(routeLanes):
+		return "; no block can move off the card, since the CPU is not among the devices listed: " +
+			"list it (WithDevices \"auto\", or the card and \"cpu\"), or give the card a smaller weight budget (cuda:0=BYTES)"
+	case !s.relocate:
+		return "; no block moves off the card, since relocation is off (SetRelocate): " +
+			"turn it on, or place fewer blocks on the card (SetGPULayers)"
+	}
+	return "; place fewer blocks on the card (SetGPULayers), or give it a smaller weight budget (cuda:0=BYTES)"
 }
 
 // errDeclined is a device call that declined block layer: the reason is the
