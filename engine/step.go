@@ -346,7 +346,7 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 				return nil, err
 			}
 		}
-		if len(r.Tokens) == 1 {
+		if len(r.Tokens) == 1 && !r.Instance.restoredTail() {
 			lg, err = r.Instance.Forward(r.Tokens[0])
 		} else {
 			lg, err = r.Instance.Prefill(r.Tokens)

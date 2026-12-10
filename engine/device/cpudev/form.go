@@ -488,7 +488,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 					// A row's descriptor is its own layer's: its range the
 					// layer's window where it has one (kvPages.keyStart).
 					ar.src = SrcRows
-				case t == composer.TableCall:
+				case t == composer.TableCall, t == composer.TableCut:
 					ar.src = SrcCall
 				case t == composer.TableRecState, t == composer.TableRecStateOut:
 					ar.src = SrcRecState

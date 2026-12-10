@@ -374,7 +374,7 @@ func (p *gpuProbe) form(g *graph.Graph, vals map[graph.ValueID]backend.Buf) (*gp
 				b, err = p.alloc(4 * max(g.Values[o.Value].Width, 1))
 			case bd.Words != nil:
 				b, err = p.words(bd.Words)
-			case o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case o.Kind == composer.OperandTable && (o.Table == composer.TableCall || o.Table == composer.TableCut):
 				b, err = p.words([]uint32{1})
 			case o.Kind == composer.OperandScratch:
 				b, err = p.alloc(int(max(bd.Bytes, 4)))

@@ -36,6 +36,7 @@ type route struct {
 	rowk    nn.RecRowKeeper
 	req     nn.RequestDevice
 	cut     nn.CutDevice
+	form    nn.FormDevice
 }
 
 func newRoute(d nn.LayerRunner) route {
@@ -62,6 +63,7 @@ func newRoute(d nn.LayerRunner) route {
 	r.rowk, _ = d.(nn.RecRowKeeper)
 	r.req, _ = d.(nn.RequestDevice)
 	r.cut, _ = d.(nn.CutDevice)
+	r.form, _ = d.(nn.FormDevice)
 	return r
 }
 

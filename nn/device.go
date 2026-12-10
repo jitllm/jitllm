@@ -1347,6 +1347,12 @@ type LayerRunner interface {
 // read by the call whose first block is a second half.
 type CutDevice interface{ SetCut(cut []float32) }
 
+// FormDevice is a device whose code for a call of rows is chosen by its
+// rows, told the rows of the call whose code the next prompt calls run
+// (0 for each call's own): a restored prompt's rows run as the chunk that
+// computed them in a fresh pass, so they sum in its order.
+type FormDevice interface{ SetForm(rows int) }
+
 // SplitOut is a card's split of a streamed mixture block's step where its
 // pages are: the selected experts its page space holds run there, the rest
 // on the host (graph.SplitRouted), whose sum the card adds to its own

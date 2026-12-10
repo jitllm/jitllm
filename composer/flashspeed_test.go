@@ -606,8 +606,8 @@ func newFlashCall(t testing.TB, d backend.Device, reg *composer.Registry, dev co
 			switch {
 			case o.Kind == composer.OperandValue && vals[o.Value] != nil:
 				key, words = fmt.Sprintf("v%d", o.Value), vals[o.Value]
-			case o.Kind == composer.OperandTable && tables[o.Name] != nil:
-				key, words = "t"+o.Name, tables[o.Name]
+			case o.Kind == composer.OperandTable && tables[tableName(o)] != nil:
+				key, words = "t"+tableName(o), tables[tableName(o)]
 			case bd.Words != nil:
 				key, words = fmt.Sprintf("c%d.%d", ci, i), bd.Words
 			case o.Kind == composer.OperandScratch || o.Kind == composer.OperandValue:

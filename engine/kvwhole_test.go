@@ -11,7 +11,7 @@ import (
 
 // TestARepeatedPromptOfWholePagesRestoresAllButItsLast: a prompt of whole
 // pages that a session before it ran, restored by a session that runs its
-// last position (RestorePrefix, the step loop's restore), takes every
+// last position (RestorePrefix), takes every
 // position but that one from the store, and leaves it there for the next, the last page at the fill under
 // it, and answers as it does alone. It does so from a shared store and from
 // a copying one (a server's memory cache), on the CPU and with every block
@@ -132,10 +132,10 @@ func TestARepeatedPromptOfWholePagesRestoresAllButItsLast(t *testing.T) {
 	}
 }
 
-// TestPooledRequestsOfWholePagesRestoreAllButTheirLast is the server's
-// request of one token on the shared store, repeated: each a session of the
-// pool on one instance with every block on a card, which shares the store,
-// restores, runs the rest of its prompt in a step, seals, and closes. Every
+// TestPooledRequestsOfWholePagesRestoreAllButTheirLast is a request of one
+// token on the shared store, repeated: each a session of the pool on one
+// instance with every block on a card, which shares the store, restores
+// (RestorePrefix), runs the rest of its prompt in a step, seals, and closes. Every
 // request after the first restores all but the prompt's last position.
 func TestPooledRequestsOfWholePagesRestoreAllButTheirLast(t *testing.T) {
 	const page, pages = 256, 2

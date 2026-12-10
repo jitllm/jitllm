@@ -227,7 +227,7 @@ func runPooled(d backend.Device, codes []composer.Code, in graph.ValueID, x []fl
 			switch {
 			case o.Kind == composer.OperandValue && o.Value == in:
 				w = f32(x, capacity)
-			case o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				w = []uint32{uint32(rows)}
 			case o.Kind == composer.OperandVector || o.Kind == composer.OperandWeight && o.Format == jlm.TypeF32:
 				v, ok := vecs[o.Role]

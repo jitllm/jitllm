@@ -996,6 +996,13 @@ func (s *Session) SetCacheKey(ns string) error {
 // it cannot tell a working cache from a silently useless one.
 func (s *Session) KVRestored() int { return s.kvSkipped }
 
+// restoredTail says the sequence's next position is a row of a prompt whose
+// prefix was restored: the prompt runs it in its own form, as the run that
+// computed the prompt whole did, never as a decode step.
+func (s *Session) restoredTail() bool {
+	return s.kvSkipped > 0 && s.bpos[0] < s.kvPrompt
+}
+
 // CacheNamespace is what SetCacheKey named, or "" when content addressing is
 // off. A content-addressed session has no single key: its pages are one key
 // each (count them with FileStore.Total).
@@ -1475,7 +1482,7 @@ func (s *Instance) appendSpanKey(key []int32, p0 int, spans []model.Span) []int3
 // row's work, which no stored logits stand for.
 func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]float32, error)) ([]float32, error) {
 	s.markParting(key)
-	n, full, err := s.restoreKey(key, rows, !s.picks())
+	n, full, err := s.restoreKey(key, rows, !s.picks(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -1506,26 +1513,43 @@ func (s *Instance) picks() bool {
 // at least the last token to run, and returns how many positions it took.
 // The instance is then at that position, and the caller runs tokens[n:] by any
 // path that records its ids (Prefill, Forward, StepRuns) and calls SealPrompt
-// with the last logits, so the next request finds this prompt too. A server's
-// step loop restores this way and then runs the rest as a row.
+// with the last logits, so the next request finds this prompt too.
 func (s *Instance) RestorePrefix(tokens []int32) (int, error) {
+	n, _, err := s.restorePrompt(tokens, false, false)
+	return n, err
+}
+
+// RestorePrompt is RestorePrefix that may take the whole prompt: where the
+// store holds every position of it and the logits it ended on, it restores
+// them all and returns those logits, the instance's own until its next call,
+// leaving nothing to run -- PrefillCached's whole-prompt hit. Running the
+// last position again would answer in the form of one row, which folds in
+// another order than the wider prefill that stored the prompt, and a greedy
+// pick between two near-tied tokens would part from the computed run's. For
+// that reason too it never leaves one row to run that the prompt's run
+// computed beside the row before it: the caller runs what is left as a prompt
+// (Prefill, StepRuns).
+func (s *Instance) RestorePrompt(tokens []int32) (int, []float32, error) {
+	return s.restorePrompt(tokens, !s.picks(), true)
+}
+
+func (s *Instance) restorePrompt(tokens []int32, logits, prompt bool) (int, []float32, error) {
 	defer s.fr.Enter()()
 	if len(tokens) == 0 {
-		return 0, errEmptyPrompt{}
+		return 0, nil, errEmptyPrompt{}
 	}
 	if s.seqPos(0) != 0 {
-		return 0, fmt.Errorf("model: RestorePrefix wants a fresh sequence, this one is at position %d", s.seqPos(0))
+		return 0, nil, fmt.Errorf("model: a prompt restore wants a fresh sequence, this one is at position %d", s.seqPos(0))
 	}
-	n, _, err := s.restoreKey(tokens, len(tokens), false)
-	return n, err
+	return s.restoreKey(tokens, len(tokens), logits, prompt)
 }
 
 // SealPrompt offers the store what a prompt just run left: the pages a
 // placed block holds on its device, the partial last page, a hybrid's
 // recurrent summary at the position, and the logits lg the prompt ended on.
-// PrefillCached calls it itself; a caller that restored with RestorePrefix
-// calls it once the rest of the prompt has run. Without a store or a cache
-// key it does nothing.
+// PrefillCached calls it itself; a caller that restored with RestorePrefix,
+// or with RestorePrompt short of the whole prompt, calls it once the rest of
+// the prompt has run. Without a store or a cache key it does nothing.
 func (s *Instance) SealPrompt(lg []float32) error {
 	if err := s.syncKVFromDevice(); err != nil {
 		return err
@@ -1558,8 +1582,9 @@ func (s *Instance) SealPrompt(lg []float32) error {
 // key and advances the instance past it, returning the positions restored and,
 // for a whole-prompt hit when logits says the caller can take one, the
 // logits the prompt ended on. Without them a whole-prompt hit gives its last
-// position back, so something is left to run.
-func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float32, error) {
+// position back, so something is left to run. prompt says the rows left run
+// as the prompt's (Prefill), not by a path the caller picks (RestorePrefix).
+func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, []float32, error) {
 	tokens := key
 	if s.kv.recurrent && s.kv.recAt == nil {
 		s.kv.recAt, s.kv.endsAt = s.recFns()
@@ -1599,6 +1624,17 @@ func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float3
 				return 0, nil, err
 			}
 		}
+	}
+	// A prompt's last row left alone would run as a chunk of one row, which
+	// folds in another order than the chunk the prompt's run gave it beside
+	// the row before it: that row goes back too, and the two run as the
+	// prompt's chunk did.
+	if prompt && n == rows-1 && n%s.chunkWidth() != 0 {
+		if n, err = s.restoreKV(rows - 2); err != nil {
+			s.kv.unsealPast(0)
+			return 0, nil, err
+		}
+		full = nil
 	}
 	// A restore that ends inside a bidirectional run gives the run back
 	// whole: the rows left to prefill would be a chunk that cuts it.
@@ -1650,7 +1686,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float3
 		// up; the prompt runs from zero, from an empty one.
 		s.ResetRecurrent(0)
 	}
-	s.kvSkipped = n
+	s.kvSkipped, s.kvPrompt = n, rows
 	return n, full, nil
 }
 
@@ -2775,8 +2811,8 @@ func (s *Instance) logitsLayer() int { return s.pastPlanes() + s.c.NLayer }
 // blocks' and, after them, their histories past the rows' (newKVCacheRange).
 func (s *Instance) pastPlanes() int { return 2 * max(s.c.NLayer, len(s.kv.layers)) }
 
-// sealLogits stores the logits the prompt ended on, under the same fill-named
-// key as its partial page.
+// sealLogits stores the logits the prompt ended on, under the fill-named key
+// of the page its last position is in (logitsKey).
 //
 // It makes a fully cached prompt possible: with the logits stored there is
 // nothing left to run, which a hybrid needs because its summary cannot be
@@ -2788,13 +2824,7 @@ func (s *Instance) sealLogits(pos int, lg []float32) {
 	if _, ok := s.kv.store.(NoStore); ok {
 		return
 	}
-	al := s.attnLayer()
-	if al < 0 {
-		return
-	}
-	p := s.kv.layers[al].p
-	cur := pos / p
-	key := s.kv.pageKeyFill(al, cur, pos-cur*p)
+	key, cur := s.logitsKey(pos)
 	if key == "" {
 		return
 	}
@@ -2803,18 +2833,29 @@ func (s *Instance) sealLogits(pos int, lg []float32) {
 	}
 }
 
+// logitsKey names the logits a prompt of pos positions ended on: the key of
+// the page its last position is in, filled to it, and that page's index. A
+// prompt ending on a page boundary is named by the page it filled, not by the
+// empty one after it, which has no key.
+func (s *Instance) logitsKey(pos int) (string, int) {
+	al := s.attnLayer()
+	if al < 0 {
+		return "", 0
+	}
+	p := s.kv.layers[al].p
+	cur := (pos - 1) / p
+	return s.kv.pageKeyFill(al, cur, pos-cur*p), cur
+}
+
 // faultLogits reads back what sealLogits wrote, or reports that it cannot.
 func (s *Instance) faultLogits(pos int, out []float32) bool {
-	al := s.attnLayer()
-	if al < 0 || s.kv.ns == "" || pos <= 0 || len(out) == 0 {
+	if s.kv.ns == "" || pos <= 0 || len(out) == 0 {
 		return false
 	}
 	if _, ok := s.kv.store.(NoStore); ok {
 		return false
 	}
-	p := s.kv.layers[al].p
-	cur := pos / p
-	key := s.kv.pageKeyFill(al, cur, pos-cur*p)
+	key, cur := s.logitsKey(pos)
 	if key == "" {
 		return false
 	}
