@@ -1812,7 +1812,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// the slot that device keeps.
 	g.kvCompact(need, nil)
 	if !g.room(need) && mayPage && !g.stream[li] {
-		g.fromPeers(need, false)
+		g.fromPeers(need, false, false)
 	}
 	if !g.room(need) {
 		// A block that does not fit pages another one out rather than falling to
@@ -1821,7 +1821,13 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// The slots are counted after this block's own permanent charge: a
 		// streamed block whose norms and history take the last slot leaves
 		// nothing to swap through, and the next page-in fails the device.
-		if n := g.slotsIfPerm(perm); !mayPage || !g.stream[li] || n < minSlots {
+		// A pool another model holds leaves no slot: its pages are this
+		// card's too, and give the room (fromPeers).
+		n := g.slotsIfPerm(perm)
+		if mayPage && g.stream[li] && n < minSlots && g.fromPeers(need, false, true) {
+			n = g.slotsIfPerm(perm)
+		}
+		if !mayPage || !g.stream[li] || n < minSlots {
 			// Only the final pass counts as a decline: GPU.PrepLayer asks every
 			// device with mayPage false first.
 			if mayPage {
@@ -1850,10 +1856,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// At load the scan ascends from here, so the victim is the block just
 		// behind this one and a resident prefix remains: the set the run-time
 		// policy settles on, so the first token starts warm. See victim().
-		if !g.reclaim(need, li, 0, li+1) && !g.fromPeers(need, false) {
+		if !g.room(need) && !g.reclaim(need, li, 0, li+1) && !g.fromPeers(need, false, true) {
 			g.Declined++
-			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used)",
-				li, need, g.used, g.limit))
+			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used; pool %s: %d of %d)",
+				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
 			if g.DeclineWhy == "" {
 				g.DeclineWhy = "nothing can be paged out"
 			}
@@ -1863,7 +1869,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// What was found room for is held until the block's last charge, as a
 	// page-in holds it (pageInHold).
 	before, held := g.claim(need + g.reserved() + g.slack())
-	if !held && mayPage && g.fromPeers(need, false) {
+	if !held && mayPage && g.fromPeers(need, false, g.stream[li]) {
 		before, held = g.claim(need + g.reserved() + g.slack())
 	}
 	if !held {
@@ -2650,7 +2656,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 				"would leave %d block slot(s), below the %d a swap needs", foot+rows, n, minSlots+1))
 			return false
 		}
-		if !g.room(foot+rows) && (len(g.stream) == 0 || !g.reclaim(foot+rows, -1, 0, 0)) {
+		if !g.room(foot+rows) && (len(g.stream) == 0 || !g.reclaim(foot+rows, -1, 0, 0)) && !(h.NoCPU && g.fromPeers(foot+rows, false, true)) {
 			g.fail(fmt.Sprintf("the output projection needs %d bytes and no streamed block "+
 				"can be paged out for it", foot+rows))
 			return false
@@ -2663,12 +2669,21 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 		// way, then the per-row logits, to a chunk of one row (headChunk
 		// heads the rest). The input rows' tables are charged with it
 		// (prepEmbed).
+		// Another model's pages on the card are this one's too (fromPeers):
+		// they give the room and a slot beside it before the width does.
 		tables := g.embedNeed(h)
+		asked := false
 		for {
 			held := want + g.footprint(h.W.Rows*4) + tables
 			after := g.slotsIfPerm(held)
 			if after >= minSlots && (g.keepsSlot(held) && g.reclaim(held, -1, 0, 0) || g.streamForRoom(held)) {
 				break
+			}
+			if !asked {
+				asked = true
+				if g.fromPeers(held+g.widest, false, true) {
+					continue
+				}
 			}
 			if !(g.promptW > 0 && g.narrowReserved("the output projection and a block slot") ||
 				rows > 0 && g.narrowHeadRows(h.W.Rows)) {
@@ -2699,7 +2714,7 @@ func (g *devTier) PrepHead(h *nn.Head) bool {
 	// logits included, as a block's admission holds it (prepLayer).
 	hold := foot + rows + g.footprint(h.W.Rows*4) + g.reserved() + g.slack()
 	before, held := g.claim(hold)
-	if !held && g.fromPeers(hold-g.reserved()-g.slack(), false) {
+	if !held && g.fromPeers(hold-g.reserved()-g.slack(), false, g.streaming()) {
 		before, held = g.claim(hold)
 	}
 	if !held {

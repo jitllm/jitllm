@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -358,4 +359,148 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 		}
 		t.Logf("the CPU listed: %d block(s) off %s, which the check names: %v", len(off), card, off)
 	})
+}
+
+// TestASecondModelPagesOnTheListedCard: two models, each its own tier, on one
+// card whose pool they share (gpu.WithPoolRegistry), neither listing the CPU.
+// The first takes the card whole; the budget leaves the second its output
+// projection and less than a block beside it. The second opens all the same,
+// paged through the card by taking the first's pages (Stats.PeerPageOuts),
+// every block and the projection on the card, and answers each step as it
+// does alone on the card; the first answers after it as before, paging its
+// blocks back in.
+//
+// VIOLATION SIGNATURE. A device that pages only its own tier's blocks
+// (fromPeers without the pool's other members) leaves the second model's
+// projection off the card it alone lists: "step 0: the output projection is
+// not on cuda:0". With room for its projection and a few blocks beside the
+// first (jitllmd, two models on demand on cuda:0=1500M) it refuses the model
+// instead: "blocks [13 ... 27] run on no listed card even paged (... nothing
+// can be paged out (368057600 of 1572864000 used) ...)", its own charge far
+// below the budget and the pool full of the first model's.
+func TestASecondModelPagesOnTheListedCard(t *testing.T) {
+	pa := jlmOf(t, testmodels.Path("Qwen3-0.6B-Q8_0.gguf"))
+	pb := jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"))
+	for _, spec := range testdevices.Specs("cuda:0") {
+		t.Run(spec, func(t *testing.T) { secondModelPagesOnTheListedCard(t, pa, pb, spec) })
+	}
+}
+
+func secondModelPagesOnTheListedCard(t *testing.T, pa, pb, spec string) {
+	card := nn.DeviceName(spec)
+	const ntok = 6
+	// open places path's model on a tier of its own over the card, the CPU
+	// unlisted: budget 0 is none, reg the pool registry or nil.
+	open := func(t *testing.T, path string, budget uint64, reg *gpu.PoolRegistry) (*model.Model, *Instance, *gpu.GPU, error) {
+		t.Helper()
+		ds := spec
+		if budget > 0 {
+			ds += "=" + strconv.FormatUint(budget, 10)
+		}
+		opts := []gpu.Option{gpu.WithDevices(ds), gpu.WithDeviceTune(gpu.TuneOff)}
+		if reg != nil {
+			opts = append(opts, gpu.WithPoolRegistry(reg))
+		}
+		g, err := openGPU(t, opts...)
+		if err != nil || g == nil {
+			noDevice(t, ds, err)
+		}
+		m, err := model.Open(path)
+		if err != nil {
+			g.Close()
+			t.Fatal(err)
+		}
+		st := testInstance(t, m, 64, WithKVF16(false), WithDevices(spec))
+		err = st.SetDevice(g)
+		t.Cleanup(func() { st.Close(); g.Close(); m.Close() })
+		return m, st, g, err
+	}
+	// run is ntok greedy tokens after a prompt, every block and the
+	// projection on the card after each step.
+	run := func(t *testing.T, m *model.Model, st *Instance) []int32 {
+		t.Helper()
+		check := func(step int) {
+			for li := 0; li < m.Cfg.NLayer; li++ {
+				if at := st.WhereIs(li); at != card {
+					t.Fatalf("step %d: block %d on %s, not %s", step, li, at, card)
+				}
+			}
+			if !st.HeadOnDevice() {
+				t.Fatalf("step %d: the output projection is not on %s", step, card)
+			}
+		}
+		logits, err := st.Prefill(m.Vocab.Encode("The capital of France is a city that", true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var toks []int32
+		for i := 0; i < ntok; i++ {
+			check(i)
+			next := Greedy(logits)
+			toks = append(toks, next)
+			if logits, err = st.Forward(next); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(ntok)
+		return toks
+	}
+	// Each model alone on the card: its tokens, and what it charges.
+	ma, sa, ga, err := open(t, pa, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantA := run(t, ma, sa)
+	usedA := ga.Budgets()[0].Used
+	mb, sb, gb, err := open(t, pb, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantB := run(t, mb, sb)
+	cs := gb.Stats()
+	var widest uint64
+	for li := 0; li < mb.Cfg.NLayer; li++ {
+		n, _ := mb.BlockBytes(li)
+		widest = max(widest, n)
+	}
+	// The first model whole, the second's projection and half a block: no
+	// room beside the first for the second's logits, scratch or a slot. A
+	// budget a card cannot meet the first at is raised by half a block until
+	// it does.
+	var budget uint64
+	var reg *gpu.PoolRegistry
+	for k := range 4 {
+		budget = usedA + cs.HeadBytes + widest/2 + uint64(k)*widest/2
+		reg = gpu.NewPoolRegistry()
+		ma, sa, ga, err = open(t, pa, budget, reg)
+		if err == nil && sa.GPULayers() == ma.Cfg.NLayer {
+			break
+		}
+		t.Logf("at %d bytes the first model holds %d of %d blocks (%v; %s)", budget, sa.GPULayers(), ma.Cfg.NLayer, err, ga.Err())
+	}
+	t.Logf("first alone charges %d, the second's projection %d, widest block %d: budget %d", usedA, cs.HeadBytes, widest, budget)
+	if n := sa.GPULayers(); n != ma.Cfg.NLayer {
+		t.Fatalf("the first model holds %d of %d blocks on %s at %d bytes: %s", n, ma.Cfg.NLayer, card, budget, ga.Err())
+	}
+	if got := run(t, ma, sa); !slices.Equal(got, wantA) {
+		t.Fatalf("the first model on the shared card answers %v, alone %v", got, wantA)
+	}
+	mb, sb, gb, err = open(t, pb, budget, reg)
+	if err != nil {
+		t.Fatalf("the second model on the card the first holds: %v", err)
+	}
+	if got := run(t, mb, sb); !slices.Equal(got, wantB) {
+		t.Fatalf("the second model paged beside the first answers %v, alone %v", got, wantB)
+	}
+	bs := gb.Stats()
+	t.Logf("shared: the second charges %d (projection %d, logits %d, scratch %d, composed %d), %d slot(s), %d page-in(s); the first %d",
+		gb.Budgets()[0].Used, bs.HeadBytes, bs.RowLogitsBytes, bs.ScratchBytes, bs.ComposedBytes, bs.Slots, bs.PageIns, ga.Budgets()[0].Used)
+	if n := bs.PeerPageOuts; n == 0 {
+		t.Fatalf("the second model took none of the first's pages: the budget left it room, so the gate saw nothing")
+	}
+	if got := run(t, ma, sa); !slices.Equal(got, wantA) {
+		t.Fatalf("the first model after the second answers %v, before %v", got, wantA)
+	}
+	t.Logf("the second paged out %d of the first's blocks; the first paged in %d, the second %d",
+		gb.Stats().PeerPageOuts, ga.Stats().PageIns, gb.Stats().PageIns)
 }
