@@ -961,26 +961,35 @@ func (g *GPU) makeSpace() {
 // spaceRoom is the room the card's page space leaves beside it for what
 // arrives after placement: a recurrent seat for the next session to attach
 // where every slot of the pools is held (Config.Sessions' free seats are
-// held already, reserved), and one prompt chunk's history in every layer
-// the card pools history for, past the pages the pools hold. The history
-// a context may reach is not held: it is paged, grows as sequences write,
-// and takes the slots it needs from the space as it does (shrinkSpace).
-// Callers hold g.mu.
+// held already, reserved), and the next growth of each history pool the
+// card holds -- a prompt chunk's pages, or as many as it holds when that
+// is more, since a pool doubles as it grows (growKVLayer) -- up to the
+// context's pages. The history a context may reach is not held: it is
+// paged, and a growth past this room takes the slots it needs from the
+// space and this room again (shrinkSpace), so the space shrinks as often as
+// the pools double rather than at every page. Callers hold g.mu.
 func (g *devTier) spaceRoom() uint64 {
 	var n uint64
 	// The first run of slots no session holds, for one that holds none.
 	if g.Sessions <= 1 && g.seatPlace(^uint64(0), 1) >= g.recSlots {
 		n += g.recPoolsSlotBytes(g.recShared)
 	}
-	if kp := g.kvp; g.paged && kp != nil && kp.p > 0 {
-		pos := nn.MaxDevicePrefillChunk
-		if g.maxSeqAsked > 0 {
-			pos = min(pos, g.maxSeqAsked)
+	kp := g.kvp
+	if !g.paged || kp == nil || kp.p <= 0 {
+		return n
+	}
+	pos := nn.MaxDevicePrefillChunk
+	if g.maxSeqAsked > 0 {
+		pos = min(pos, g.maxSeqAsked)
+	}
+	chunk := (pos + kp.p - 1) / kp.p
+	ctx := (g.maxSeqAsked + kp.p - 1) / kp.p
+	for _, l := range kp.layers {
+		grow := max(chunk, l.n)
+		if ctx > 0 {
+			grow = max(chunk, min(grow, ctx-l.n))
 		}
-		pages := uint64((pos + kp.p - 1) / kp.p)
-		for _, l := range kp.layers {
-			n += pages * kp.pageBytes(l)
-		}
+		n += uint64(grow) * kp.pageBytes(l)
 	}
 	return n
 }
