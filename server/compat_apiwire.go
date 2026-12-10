@@ -908,6 +908,13 @@ func (c *compat) apiTags(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	for _, m := range c.b.ListStored() {
+		if !seen[m.Name] {
+			seen[m.Name] = true
+			out.Models = append(out.Models, apiModel{Name: m.Name, Model: m.Name, ModifiedAt: apiNow(), Size: m.Size,
+				Details: apiDetails{Format: "gguf"}})
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1069,8 +1076,9 @@ func (c *compat) apiVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"version": c.b.Version()})
 }
 
-// apiPull answers for a model the server already has; it downloads from no
-// registry.
+// apiPull imports the model from the server's model stores, converted
+// once; a model the server already has answers success. It downloads from
+// no registry.
 func (c *compat) apiPull(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		apiFail(w, http.StatusMethodNotAllowed, "POST only")
@@ -1081,10 +1089,14 @@ func (c *compat) apiPull(w http.ResponseWriter, r *http.Request) {
 		apiFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := c.b.ImportModel(req.model()); err != nil && !errors.Is(err, ErrNotFound) {
+		apiFailErr(w, err)
+		return
+	}
 	if _, err := c.apiCard(req.model()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			apiFail(w, http.StatusNotFound, fmt.Sprintf("pull %q: %v; this server downloads from no registry: "+
-				"convert the model into its models folder", req.model(), err))
+				"convert the model into its models folder, or give it a model store that holds it", req.model(), err))
 			return
 		}
 		apiFailErr(w, err)

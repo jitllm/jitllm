@@ -58,6 +58,12 @@ type Backend interface {
 
 	// Version is the build's version.
 	Version() string
+
+	// ImportModel imports a model:tag from the model stores into the models
+	// folder (/api/pull); ListStored is what the stores hold and the folder
+	// does not yet (/api/tags).
+	ImportModel(name string) error
+	ListStored() []StoredModel
 }
 
 // ModelSummary is the little a model list needs.

@@ -118,6 +118,9 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	if err := o.applyChatTemplate(s); err != nil {
 		return nil, err
 	}
+	if err := o.applyStated(s); err != nil {
+		return nil, err
+	}
 	if o.motion != "" {
 		if err := attachMotion(s, o.motion, o.taken); err != nil {
 			return nil, err
@@ -168,6 +171,8 @@ type options struct {
 	adapters     []string           // WithAdapters, safetensors only
 	motion       string             // WithMotion, safetensors only
 	weights      string             // WithWeights, safetensors only
+	sampling     map[string]float64 // WithSampling
+	stopPieces   []string           // WithStopPieces
 }
 
 // WithWeights reads a safetensors model's weights from dir's shards, its

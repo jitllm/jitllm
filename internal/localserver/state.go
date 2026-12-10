@@ -22,6 +22,9 @@ const StateFile = "jitllm-models.json"
 type ModelState struct {
 	Aliases  []string `json:"aliases,omitempty"`
 	Disabled bool     `json:"disabled,omitempty"`
+	// Imported is the model store name and layers the container was
+	// imported from (convert/modelstore), which a second import compares.
+	Imported string `json:"imported,omitempty"`
 }
 
 // State is the whole file.
@@ -53,7 +56,7 @@ func ReadState(dir string) (State, error) {
 // are dropped.
 func WriteState(dir string, st State) error {
 	for k, m := range st.Models {
-		if len(m.Aliases) == 0 && !m.Disabled {
+		if len(m.Aliases) == 0 && !m.Disabled && m.Imported == "" {
 			delete(st.Models, k)
 		}
 	}

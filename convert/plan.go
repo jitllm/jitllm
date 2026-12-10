@@ -81,6 +81,9 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 	if err := o.applyChatTemplate(s); err != nil {
 		return nil, err
 	}
+	if err := o.applyStated(s); err != nil {
+		return nil, err
+	}
 	s.Origin = originOf(name, shards)
 	stateToolForm(s, o.taken)
 	h, size, err := jlm.Plan(s, jlm.Fingerprint{Writer: jlm.WriterID()})

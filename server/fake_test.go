@@ -33,6 +33,8 @@ type fakeBackend struct {
 	card *ModelCard
 	// unloaded, aliased and removed record the /api routes' calls.
 	unloaded, aliased, removed []string
+	// stored are the names a store holds; imported records ImportModel.
+	stored, imported []string
 
 	mu   sync.Mutex
 	last GenerateOptions
@@ -212,3 +214,19 @@ func (f *fakeBackend) RemoveModel(name string) error {
 }
 
 func (f *fakeBackend) Version() string { return "test" }
+
+func (f *fakeBackend) ImportModel(name string) error {
+	if !slices.Contains(f.stored, name) {
+		return fmt.Errorf("%w: no store holds %s", ErrNotFound, name)
+	}
+	f.imported = append(f.imported, name)
+	return nil
+}
+
+func (f *fakeBackend) ListStored() []StoredModel {
+	var out []StoredModel
+	for _, n := range f.stored {
+		out = append(out, StoredModel{Name: n, Size: 1 << 20})
+	}
+	return out
+}
