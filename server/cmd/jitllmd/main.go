@@ -441,6 +441,7 @@ func serve(args []string) {
 	fmt.Fprintf(os.Stderr, "  connect   http://%s/jitllm.v1.ModelService/ListModels\n", hostOf(*addr))
 	fmt.Fprintf(os.Stderr, "  openai    http://%s/v1/chat/completions\n", hostOf(*addr))
 	fmt.Fprintf(os.Stderr, "  anthropic http://%s/v1/messages\n", hostOf(*addr))
+	fmt.Fprintf(os.Stderr, "  api       http://%s/api/chat\n", hostOf(*addr))
 
 	select {
 	case err := <-errc:
