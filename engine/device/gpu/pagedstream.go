@@ -302,8 +302,9 @@ func (g *devTier) runBufs(bs *blockScratch, l *layer, li int) ([]backend.Buf, er
 // selBufs grows bs's running block scores to block l's selections over its
 // whole history (composer.TableSelIn, TableSelOut) -- a group's score a
 // block: sel[1] and sel[2] the folds' two sides, sel[0] the side the first
-// pass reads, sel[2]: a pass writes every block, and the first carries none
-// (composer's carriedOver). Callers hold g.mu, outside any submission.
+// pass reads, sel[2]: a pass writes every block, and a row's first pass that
+// reads its history carries none (composer's carriedOver). Callers hold
+// g.mu, outside any submission.
 func (g *devTier) selBufs(bs *blockScratch, l *layer) error {
 	pg, n, whole := bs.pkv, 0, keyBound(bs.p.MaxSeq)
 	for _, o := range l.graph.Ops {

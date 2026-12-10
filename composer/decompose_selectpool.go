@@ -75,12 +75,12 @@ func selectPooled(o graph.Op, c *Context, fn Op, s *selection) ([]Prim, Operand,
 	// pass closes takes its score, every other the running one's (carriedOver).
 	var x exprs
 	rr, g, b := x.coord(0), x.coord(1), x.coord(2)
-	start := s.hs.start(&x)
+	start, end := s.hs.start(&x), s.hs.end(&x)
 	first := x.op(OpDiv, U, start, x.u(uint32(B)))
 	lb := x.op(OpSub, U, b, first)
-	closed := x.op(OpLess, ir.Pred, lb, x.op(OpSub, U, x.op(OpDiv, U, s.hs.end(&x), x.u(uint32(B))), first))
+	closed := x.op(OpLess, ir.Pred, lb, x.op(OpSub, U, x.op(OpDiv, U, end, x.u(uint32(B))), first))
 	v := x.at(0, []int{R, G, n}, rr, g, x.op(OpMin, U, lb, x.u(uint32(n-1))))
-	x.op(OpMax, F, carriedOver(&x, x.at(3, []int{R, G, s.NB}, rr, g, b), b, start, B), x.sel(F, closed, v, x.f(math.Float32frombits(0xff7fffff))))
+	x.op(OpMax, F, carriedOver(&x, x.at(3, []int{R, G, s.NB}, rr, g, b), b, start, end, B), x.sel(F, closed, v, x.f(math.Float32frombits(0xff7fffff))))
 	fold := Prim{Kind: PrimMap, Shape: []int{R, G, s.NB}, In: s.tables(scores, TableSelIn.op()), Out: TableSelOut.op(), Expr: x.e,
 		Facts: Facts{Extents: s.ext()}, Sweep: true}
 	return append(heads, fold), TableSelOut.op(), nil

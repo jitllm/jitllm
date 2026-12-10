@@ -500,18 +500,21 @@ func foldSelection(c *Context, a graph.Attrs, best Operand, nbp, nb int, hs hist
 	lb := x.op(OpSub, U, b, x.op(OpDiv, U, first, x.u(uint32(a.Span))))
 	in := x.op(OpLess, ir.Pred, lb, x.u(uint32(nbp)))
 	v := x.sel(F, in, x.at(0, []int{R, G, nbp}, r, g, x.op(OpMin, U, lb, x.u(uint32(nbp-1)))), x.f(math.Float32frombits(0xff7fffff)))
-	x.op(OpMax, F, carriedOver(&x, x.at(3, []int{R, G, nb}, r, g, b), b, first, a.Span), v)
+	x.op(OpMax, F, carriedOver(&x, x.at(3, []int{R, G, nb}, r, g, b), b, first, hs.end(&x), a.Span), v)
 	return Prim{Kind: PrimMap, Shape: []int{R, G, nb}, In: tables(best, TableSelIn.op()), Out: TableSelOut.op(), Expr: x.e, Facts: flat, Sweep: true}
 }
 
 // carriedOver is a block's running score in, where block b of span positions
-// starts before the pass's first position, and the least float where it
-// does not: every pass writes every block, so the first pass reads none of
-// what its sel.in holds, and no buffer of least floats is kept for it.
-func carriedOver(x *exprs, in, b, first, span int) int {
-	U := ir.U32
+// starts before the pass's first position or the row reads nothing in the
+// pass (its range [first, end) empty, at its own first position), and the
+// least float where it does not: every pass writes every block, so a row's
+// first pass that reads its history reads none of what sel.in holds, and no
+// buffer of least floats is kept for it.
+func carriedOver(x *exprs, in, b, first, end, span int) int {
+	U, F := ir.U32, ir.F32
 	before := x.op(OpLess, ir.Pred, x.op(OpMul, U, b, x.u(uint32(span))), first)
-	return x.sel(ir.F32, before, in, x.f(math.Float32frombits(0xff7fffff)))
+	held := x.op(OpLess, ir.Pred, first, end)
+	return x.sel(F, held, x.sel(F, before, in, x.f(math.Float32frombits(0xff7fffff))), in)
 }
 
 // selWhole is the positions a selection ranks and its keep mask spans: the

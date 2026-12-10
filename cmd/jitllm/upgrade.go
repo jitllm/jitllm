@@ -31,7 +31,7 @@ func upgradeCmd(args []string) error {
 			fmt.Printf("%s is already version %d\n", path, jlm.Version)
 		}
 		if stated {
-			fmt.Printf("%s states what it lacked (its activations or its parts outside the blocks)\n", path)
+			fmt.Printf("%s states what it lacked (its activations, its parts outside the blocks or its pooled keys' history)\n", path)
 		}
 	}
 	return nil

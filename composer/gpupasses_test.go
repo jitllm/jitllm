@@ -446,11 +446,16 @@ func selectInPasses(t *testing.T, d backend.Device, c passCase) {
 	for i := range pages {
 		pages[i] = uint32(i)
 	}
+	// A row with nothing in a pass reads an empty range at its own first
+	// position, as the tier clips it (pagedStreamPrep).
 	rowsDesc := func(lo, hi int) []uint32 {
 		rows := make([]uint32, capRows*4)
 		for r := range R {
 			p := uint32(pos[r])
 			s, e := uint32(min(max(0, lo), hi)), uint32(min(max(int(p)+1, lo), hi))
+			if e <= s {
+				s, e = 0, 0
+			}
 			copy(rows[r*4:], []uint32{0, s, e, p})
 		}
 		return rows
