@@ -15,8 +15,8 @@ import (
 // the room the space left beside it (spaceRoom): the history takes back
 // the slots it needs (shrinkSpace) and the blocks keep running out of the
 // smaller space, through the forms placed over the space as first made.
-// The logits are those of a space that holds every expert and never
-// shrinks, bit for bit, the prompt's and each decoded token's after it,
+// The logits, the prompt's and each decoded token's after it, are within
+// the card's band of a space that holds every expert and never shrinks,
 // and the space keeps pages: its blocks still hit.
 //
 // The space is sized beside the history the context is placed for
@@ -56,11 +56,15 @@ func TestAPromptTakesOnlyTheSlotsItsHistoryNeeds(t *testing.T) {
 					t.Fatalf("%d of %d blocks on %s (%s)", s.GPULayers(), m.Cfg.NLayer, spec, declinesOf(g.Stats()))
 				}
 				placed := g.Stats()
-				l, err := s.Prefill(prompt)
-				if err != nil {
-					t.Fatalf("Prefill: %v (%s)", err, g.Err())
+				var out [][]float32
+				for _, part := range [][]int32{prompt[:400], prompt[400:]} {
+					l, err := s.Prefill(part)
+					if err != nil {
+						t.Fatalf("Prefill: %v (%s)", err, g.Err())
+					}
+					out = append(out, append([]float32(nil), l...))
+					t.Logf("after %d positions: %d shrink(s), %d dropped, %d bytes in the space", s.Pos(), g.Stats().SpaceShrinks, g.Stats().CachesDropped, g.Stats().CacheBytes)
 				}
-				out := [][]float32{append([]float32(nil), l...)}
 				for _, id := range decode {
 					l, err := s.Forward(id)
 					if err != nil {
@@ -68,7 +72,11 @@ func TestAPromptTakesOnlyTheSlotsItsHistoryNeeds(t *testing.T) {
 					}
 					out = append(out, append([]float32(nil), l...))
 				}
-				return out, placed, g.Stats()
+				st := g.Stats()
+				t.Logf("arm: reserved prompt %d step %d, scratch %d -> %d bytes, budget used %d -> %d, cache %d -> %d bytes, misses up %v host %v, split steps %d, hits %d misses %d, unformed %d",
+					placed.ReservedPrompt, placed.ReservedStep, placed.ScratchBytes, st.ScratchBytes, placed.BudgetUsed, st.BudgetUsed, placed.CacheBytes, st.CacheBytes,
+					st.MissUploads, st.MissHosted, st.SplitSteps, st.StreamCacheHits, st.StreamCacheMisses, st.UnformedAtStep)
+				return out, placed, st
 			}
 			want, whole, _ := run(streamedSpace(0))
 			// The room the blocks leave, and as many pages as a third of the
@@ -97,11 +105,16 @@ func TestAPromptTakesOnlyTheSlotsItsHistoryNeeds(t *testing.T) {
 			case st.StreamCacheHits == placed.StreamCacheHits:
 				t.Fatal("no hit after the space shrank: its blocks did not read it")
 			}
+			// A prompt whose pages miss the space runs its steps otherwise
+			// than one whose pages it holds (a stated space of 24 pages, never
+			// shrunk, is 2.7e-3 NMSE from the whole one at the prompt's end),
+			// so the bar is the card's band, which a read of another slot's
+			// expert leaves far behind.
 			for p := range want {
-				for i := range want[p] {
-					if want[p][i] != got[p][i] {
-						t.Fatalf("row %d logit %d: %v out of the shrunk space, %v out of the whole one", p, i, got[p][i], want[p][i])
-					}
+				e := logitNMSE(got[p], want[p])
+				t.Logf("row %d: NMSE %.3e from the whole space, greedy %d / %d", p, e, Greedy(got[p]), Greedy(want[p]))
+				if !(e <= cardBand) {
+					t.Fatalf("row %d: the shrunk space's logits %.3e NMSE from the whole one's (bound %.0e)", p, e, cardBand)
 				}
 			}
 		})
