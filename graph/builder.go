@@ -211,13 +211,33 @@ func (s *Builder) Select(q ValueID, h StateRef, a Attrs, w ...ValueID) ValueID {
 	return y
 }
 
-// SelectPooled is Select over pooled block keys (Attrs.Pooled), each normed
-// by role norm's weight.
-func (s *Builder) SelectPooled(q ValueID, h StateRef, a Attrs, norm jlm.Role) ValueID {
+// SelectPooled is Select over h's blocks by their pooled keys
+// (Attrs.Pooled), the entries of the history keys (PoolKeys).
+func (s *Builder) SelectPooled(q ValueID, h, keys StateRef, a Attrs) ValueID {
 	a.Pooled = true
 	y := s.value("select", a.NKVHead)
-	s.G.op(Op{Kind: OpSelect, In: []ValueID{q}, Out: []ValueID{y}, Weight: []Binding{{Role: norm, K: a.HeadDim}}, Reads: []StateRef{h}, Attr: a})
+	s.G.op(Op{Kind: OpSelect, In: []ValueID{q}, Out: []ValueID{y}, Reads: []StateRef{h, keys}, Attr: a})
 	return y
+}
+
+// PoolKeys appends each window of a's Span positions of the history h as
+// one entry of the block's history at, from its version n: the HeadDim
+// elements at a's Offset of the window's rows (a's Width wide) averaged,
+// RMS-normed by role norm's scale at a's Eps and turned at the window's
+// first position by the rotary a's NRot, Base, Layout, Freqs and Mscale
+// name (not where NRot is 0), the row closing the window writing it. It
+// returns that history.
+func (s *Builder) PoolKeys(h StateRef, at uint8, n int, a Attrs, norm jlm.Role) StateRef {
+	B, D := a.Span, a.HeadDim
+	rows := s.HistoryRows(h, Attrs{Span: B, Width: a.Width, Offset: a.Offset}, D)
+	sum := s.Emit(OpReduce, []ValueID{rows}, []Result{{Name: "pool.sum", Width: D}}, nil, Attrs{Fn: MapAdd, Span: B, HeadDim: D}, nil, nil)[0]
+	k := s.Norm(s.Map("pool.mean", Attrs{Fn: MapMul, Const: 1 / float64(B)}, nil, D, sum), norm, a.Eps)
+	if a.NRot > 0 {
+		t := s.RopeTableAt(a, B)
+		k = s.Emit(OpRope, []ValueID{k, t}, []Result{{Name: "pool.rope", Width: D}}, nil,
+			Attrs{HeadDim: D, NRot: a.NRot, Base: a.Base, Layout: a.Layout, Freqs: a.Freqs, Mscale: a.Mscale}, nil, nil)[0]
+	}
+	return StateRef{State: StateKV, Hist: at, Version: s.KVAppendEvery(at, k, k, n, B)}
 }
 
 // AttendWith is AttendOf with in the inputs past the query, in

@@ -1121,6 +1121,10 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := c.Config().Unrestated(); err != nil {
+		c.Close()
+		return nil, err
+	}
 	m, err := build(c, lo.tok...)
 	if err == nil {
 		err = loadDenseHeads(c, m)

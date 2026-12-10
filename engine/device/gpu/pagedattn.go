@@ -73,11 +73,21 @@ type pagedScratch struct {
 	run  [3]backend.Buf
 	runN int
 	// sel is a selection's running block scores over the passes
-	// (composer.TableSelIn, TableSelOut): sel[0] the least floats the first
-	// pass folds into, sel[1] and sel[2] the folds' two sides, each selN
-	// floats.
+	// (composer.TableSelIn, TableSelOut): sel[1] and sel[2] the folds' two
+	// sides, each selN floats, and sel[0] the side the first pass reads,
+	// sel[2] (selBufs).
 	sel  [3]backend.Buf
 	selN int
+}
+
+// freeSel frees the selection's running scores.
+func (pg *pagedScratch) freeSel() {
+	for i := 1; i < len(pg.sel); i++ {
+		if pg.sel[i] != nil {
+			pg.sel[i].Free()
+		}
+	}
+	pg.sel, pg.selN = [3]backend.Buf{}, 0
 }
 
 // kvPage is the pool's page size, decided when the pool is made and fixed for
@@ -160,11 +170,12 @@ func freePaged(pg *pagedScratch) {
 			b.Free()
 		}
 	}
-	for _, b := range append(pg.run[:], pg.sel[:]...) {
+	for _, b := range pg.run {
 		if b != nil {
 			b.Free()
 		}
 	}
+	pg.freeSel()
 	for _, b := range []backend.Buf{pg.pRow, pg.pRowW} {
 		if b != nil {
 			b.Free()

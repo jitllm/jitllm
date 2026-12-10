@@ -259,7 +259,8 @@ const (
 	// a block by its best position, equal scores to the lower block, and
 	// keeps TopK of them: the Local blocks ending at the row's own, then the
 	// best of the rest -- every block where there are at most TopK. Pooled
-	// (Attrs.Pooled) scores a block by one key pooled from its positions'.
+	// (Attrs.Pooled) scores a block by its pooled key, an entry of the
+	// history Reads[1].
 	// Out[0] (one a group) is the positions each group keeps. A primitive
 	// over the history, as OpAttend is.
 	OpSelect
@@ -1095,12 +1096,11 @@ type Attrs struct {
 	// Local is OpSelect's blocks kept ending at the row's own, and the
 	// windows before the row's own OpHistoryRows reads.
 	Local int
-	// Pooled scores OpSelect's blocks by their pooled keys: a complete
-	// block's keys averaged, RMS-normed (Eps, Weight[0]) and turned at the
-	// block's first position by the rotary its NRot, Base, Layout, Freqs,
-	// Sections and Mscale name (none where NRot is 0). Only the complete
-	// blocks rank, TopK of them kept, and the row's incomplete block is kept
-	// beside them; Local is 0.
+	// Pooled scores OpSelect's blocks by their pooled keys, the entries of
+	// its Reads[1]: a history of one entry each Span positions, HeadDim
+	// wide, the entry a complete block's last position closes its key
+	// (Builder.PoolKeys). Only the complete blocks rank, TopK of them kept,
+	// and the row's incomplete block is kept beside them; Local is 0.
 	Pooled bool
 	// Firsts scores OpSelect's blocks by their first attended position's
 	// score in place of their best; not with Pooled.

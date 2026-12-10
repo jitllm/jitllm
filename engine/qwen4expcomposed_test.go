@@ -236,9 +236,10 @@ func q4eComposedViolations(t *testing.T) []c6Violation {
 			return undo
 		}}
 	}
-	// qsa breaks each QSA block's pooled selection (graph.Attrs.Pooled) by
-	// f, the blocks with none left as they are.
-	qsa := func(name string, f func(o *graph.Op)) c6Violation {
+	// qsaAt breaks the op at(g, sel) of each QSA block, sel its pooled
+	// selection (graph.Attrs.Pooled), by f, the blocks with none left as
+	// they are.
+	qsaAt := func(name string, at func(g *graph.Graph, sel int) int, f func(o *graph.Op)) c6Violation {
 		return c6Violation{name, func(m *model.Model) func() {
 			return rewriteEveryBlock(m, t, func(g *graph.Graph) *graph.Graph {
 				i := slices.IndexFunc(g.Ops, func(o graph.Op) bool { return o.Kind == graph.OpSelect && o.Attr.Pooled })
@@ -247,10 +248,18 @@ func q4eComposedViolations(t *testing.T) []c6Violation {
 				}
 				out := *g
 				out.Ops = slices.Clone(g.Ops)
-				f(&out.Ops[i])
+				f(&out.Ops[at(g, i)])
 				return &out
 			})
 		}}
+	}
+	qsa := func(name string, f func(o *graph.Op)) c6Violation {
+		return qsaAt(name, func(_ *graph.Graph, sel int) int { return sel }, f)
+	}
+	// poolTurn is the rotary value the pooled keys turn by, at each block's
+	// first position.
+	poolTurn := func(g *graph.Graph, sel int) int {
+		return slices.IndexFunc(g.Ops, func(o graph.Op) bool { return o.Kind == graph.OpRopeTable && o.Attr.Span == g.Ops[sel].Attr.Span })
 	}
 	return []c6Violation{
 		hyper("the streams mixed by their plain mean", false, func(p *jlm.Program, i int) bool {
@@ -285,9 +294,9 @@ func q4eComposedViolations(t *testing.T) []c6Violation {
 			t := exprOf(op)
 			return len(t) == 1 && t[0].Fn == jlm.FnMul && constOf(op, t[0].Args[1].Value, 1)
 		}),
-		qsa("QSA's blocks not turned at their first positions", func(o *graph.Op) { o.Attr.NRot = 0 }),
+		qsaAt("QSA's blocks turned at their last positions, not their first", poolTurn, func(o *graph.Op) { o.Attr.Span = 1 }),
 		qsa("QSA's blocks scored by their best key, not their pooled key", func(o *graph.Op) {
-			o.Attr.Pooled, o.Attr.NRot, o.Weight = false, 0, nil
+			o.Attr.Pooled, o.Reads = false, o.Reads[:1]
 		}),
 		qsa("QSA keeping one block fewer", func(o *graph.Op) { o.Attr.TopK-- }),
 		qsa("every key read on the QSA blocks", func(o *graph.Op) { o.Attr.TopK = 64 }),

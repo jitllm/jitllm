@@ -27,7 +27,9 @@ type Selection struct {
 	Block, Keep, Local uint32
 	// Relu passes each head's score through relu before the heads' sum.
 	Relu bool
-	// PoolNorm is the pooled key's RMS norm (RankPooled), at Eps.
+	// PoolNorm is the pooled key's RMS norm, at Eps, of a selection an
+	// older writer stated RankPooledAtStep; the block's graph states
+	// RankPooled's.
 	PoolNorm Role
 	Eps      float32
 }
@@ -38,10 +40,16 @@ type Rank uint8
 const (
 	// RankBest ranks a block by its best position's score.
 	RankBest Rank = 1
-	// RankPooled ranks a block by its keys pooled by their max, RMS-normed
-	// and turned by the block's first position's rotary before scoring; the
-	// block holding the query is always read.
-	RankPooled Rank = 2
+	// RankPooledAtStep is RankPooled as an older writer stated it: the
+	// keys pooled from the history at every step (PoolNorm, Eps). Its
+	// blocks' graphs are restated as RankPooled's by an upgrade
+	// (Config.Unrestated).
+	RankPooledAtStep Rank = 2
+	// RankPooled ranks a block by its keys averaged, RMS-normed and turned
+	// by the block's first position's rotary, an entry of a history of its
+	// own the block's graph appends as the block completes; the block
+	// holding the query is always read.
+	RankPooled Rank = 3
 )
 
 // At reports that block li selects.
@@ -63,7 +71,7 @@ func (s *Selection) valid(nLayer int, entries func(li int) bool) error {
 		return fmt.Errorf("jlm: a selection with no query")
 	case s.Key != nil && s.Key.NIn != 1 || s.Query.NIn != 2 || s.Weight != nil && s.Weight.NIn != 1:
 		return fmt.Errorf("jlm: a selection's programs read %d inputs where 2 are stated", s.Query.NIn)
-	case s.Rank != RankBest && s.Rank != RankPooled:
+	case s.Rank != RankBest && s.Rank != RankPooled && s.Rank != RankPooledAtStep:
 		return fmt.Errorf("jlm: selection rank %d is not one this format defines", s.Rank)
 	case s.Heads == 0 || s.HeadDim == 0 || s.Groups == 0 || s.KeyWidth < s.HeadDim:
 		return fmt.Errorf("jlm: a selection of %d heads of %d over %d keys %d wide", s.Heads, s.HeadDim, s.Groups,

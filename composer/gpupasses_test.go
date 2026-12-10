@@ -349,9 +349,9 @@ func attendInPasses(t *testing.T, d backend.Device, c passCase) {
 // attention's sweep, folding its partial pass by pass; the codes after.
 // Every row must read what the form over the whole history reads, with the
 // rows at different positions and the kept blocks spread over the passes,
-// so a sweep that drops its fold must not. A pooled selection (MiniMax-M3's)
-// sums each pass's blocks' keys into the whole history's in its sweep and
-// norms and scores them once after it.
+// so a sweep that drops its fold must not. A pooled selection (QSA's)
+// scores the pooled keys each pass's positions close, entries of a history
+// of their own, and folds them into the whole history's in its sweep.
 func TestComposedGPUSelectInPasses(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -388,9 +388,13 @@ func selectInPasses(t *testing.T, d backend.Device, c passCase) {
 	hist := graph.StateRef{State: graph.StateKV, Version: n}
 	sa := graph.Attrs{NHead: ih, NKVHead: 1, HeadDim: dim, Width: w, Span: span, TopK: topk, Local: 1}
 	var sel graph.ValueID
+	var more []composer.History
 	if c.pooled {
-		sa.Local, sa.Fn, sa.Eps = 0, graph.MapMax, 1e-6
-		sel = b.SelectPooled(iqIn, hist, sa, jlm.RoleIdxKNorm)
+		sa.Local, sa.Fn = 0, graph.MapMax
+		pa := sa
+		pa.Eps = 1e-6
+		sel = b.SelectPooled(iqIn, hist, b.PoolKeys(hist, 1, 0, pa, jlm.RoleIdxKNorm), sa)
+		more = []composer.History{{ValuesInKeys: true, Period: span}}
 	} else {
 		sel = b.Select(iqIn, hist, sa)
 	}
@@ -401,7 +405,7 @@ func selectInPasses(t *testing.T, d backend.Device, c passCase) {
 		if passes {
 			reg, step.Keys, step.Context = reg.ForPasses(composer.DeviceGPU), passKeys, keys
 		}
-		_, codes, err := reg.Form(composer.Request{Graph: g, Step: step, Device: gpuDevice(d),
+		_, codes, err := reg.Form(composer.Request{Graph: g, Step: step, Device: gpuDevice(d), More: more,
 			History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}, Passes: passes}})
 		if err != nil {
 			t.Fatal(err)
@@ -454,6 +458,11 @@ func selectInPasses(t *testing.T, d backend.Device, c passCase) {
 	vals := map[graph.ValueID][]uint32{kIn: f32w(k), vIn: f32w(v), qIn: f32w(rnd(capRows * qw)), iqIn: f32w(rnd(capRows * iw)),
 		g.Out[0]: poisoned(capRows * qw)}
 	base := map[string][]uint32{"rows.n": {uint32(R)}, "pages": pages, "kv.k": kpool, "kv.v": vpool, "q.off": make([]uint32, capRows*4)}
+	if c.pooled {
+		// The pooled keys the blocks before the rows closed, any values:
+		// both forms read the same.
+		base["pages.1"], base["kv.k.1"] = pages, f32w(rnd(keys/page*more[0].Slots(page)*dim))
+	}
 	full := map[string][]uint32{"rows": rowsDesc(0, keys), "rows.win": rowsDesc(0, keys)}
 	vecs := map[jlm.Role][]uint32{jlm.RoleIdxKNorm: f32w(rnd(dim))}
 	runner := newPassRunner(d)

@@ -135,10 +135,10 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 	}
 	defer undo()
 	a := o.Attr
-	if len(o.In) < 1 || len(o.In) > 2 || len(o.Out) != 1 || len(o.Reads) != 1 || a.Window != 0 || a.Bidir ||
-		a.NHead <= 0 || a.NKVHead <= 0 || a.NHead%a.NKVHead != 0 || a.Span <= 0 || a.TopK <= 0 || a.Local < 0 ||
-		a.HeadDim <= 0 || a.Offset < 0 || a.Offset+a.HeadDim > a.Width || c.Step.Page <= 0 || c.Step.Keys <= 0 ||
-		a.Pooled && (a.Local != 0 || len(o.Weight) != 1 || a.Firsts) || !a.Pooled && len(o.Weight) != 0 {
+	if len(o.In) < 1 || len(o.In) > 2 || len(o.Out) != 1 || len(o.Reads) != 1 && !(a.Pooled && len(o.Reads) == 2) ||
+		a.Window != 0 || a.Bidir || a.NHead <= 0 || a.NKVHead <= 0 || a.NHead%a.NKVHead != 0 || a.Span <= 0 || a.TopK <= 0 ||
+		a.Local < 0 || a.HeadDim <= 0 || a.Offset < 0 || a.Offset+a.HeadDim > a.Width || c.Step.Page <= 0 || c.Step.Keys <= 0 ||
+		len(o.Weight) != 0 || a.Pooled && (a.Local != 0 || len(o.Reads) != 2 || a.Firsts) {
 		return nil, fmt.Errorf("a selection of %d heads in %d groups, keys of %d at %d of %d, blocks of %d, window %d",
 			a.NHead, a.NKVHead, a.HeadDim, a.Offset, a.Width, a.Span, a.Window)
 	}
@@ -181,7 +181,7 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 	var scoring []Prim
 	switch {
 	case a.Pooled:
-		if scoring, s.ranked, err = selectPooled(o, c, fn, pool, keys, s); err != nil {
+		if scoring, s.ranked, err = selectPooled(o, c, fn, s); err != nil {
 			return nil, err
 		}
 	case c.History.Passes:
@@ -215,40 +215,54 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 	lx.sel(U, room, lx.op(OpAdd, U, lx.at(3, rg, lr, lg), lx.u(1)), lx.u(0))
 	lim := s.scratch("lim", U)
 
-	// Each block kept or not, once: a held block forced in, or a candidate
-	// above the threshold, or at it below the tie's bound.
-	var kx exprs
-	kbd := s.bounds(&kx)
-	kr, kg, kb := kx.coord(0), kx.coord(1), kx.coord(2)
-	kone := func(p int) int { return kx.sel(U, p, kx.u(1), kx.u(0)) }
-	k := kx.at(0, []int{R, G, NB}, kr, kg, kb)
-	tv := kx.at(3, rg, kr, kg)
-	over := kone(kx.op(OpLess, ir.Pred, tv, k))
-	at := kx.op(OpXor, U, kx.op(OpOr, U, over, kone(kx.op(OpLess, ir.Pred, k, tv))), kx.u(1))
-	at = kx.op(OpAnd, U, at, kone(kx.op(OpLess, ir.Pred, kx.u(0), k)))
-	under := kone(kx.op(OpLess, ir.Pred, kb, kx.at(4, rg, kr, kg)))
-	won := kx.op(OpOr, U, over, kx.op(OpAnd, U, at, under))
-	kx.op(OpAnd, U, s.held(&kx, kbd, kb), kx.op(OpOr, U, s.forced(&kx, kbd, kb), won))
-	kept := s.scratch("kept", U)
+	// Each block kept or not: a held block forced in, or a candidate above
+	// the threshold, or at it below the tie's bound (keys, t and lim the
+	// map's inputs 0, 3 and 4).
+	verdict := func(x *exprs, b int) int {
+		bd := s.bounds(x)
+		r, g := x.coord(0), x.coord(1)
+		one := func(p int) int { return x.sel(U, p, x.u(1), x.u(0)) }
+		k := x.at(0, []int{R, G, NB}, r, g, b)
+		tv := x.at(3, rg, r, g)
+		over := one(x.op(OpLess, ir.Pred, tv, k))
+		at := x.op(OpXor, U, x.op(OpOr, U, over, one(x.op(OpLess, ir.Pred, k, tv))), x.u(1))
+		at = x.op(OpAnd, U, at, one(x.op(OpLess, ir.Pred, x.u(0), k)))
+		under := one(x.op(OpLess, ir.Pred, b, x.at(4, rg, r, g)))
+		won := x.op(OpOr, U, over, x.op(OpAnd, U, at, under))
+		return x.op(OpAnd, U, s.held(x, bd, b), x.op(OpOr, U, s.forced(x, bd, b), won))
+	}
 
-	// Each attended position kept where its block is.
+	// Each attended position kept where its block is: a block's verdict
+	// formed once over the blocks (kept) where a block holds several
+	// positions, a position's own where it holds one.
 	var mx exprs
 	mpos := mx.op(OpAdd, U, s.hs.start(&mx), mx.coord(2))
 	b := mx.op(OpMin, U, mx.op(OpDiv, U, mpos, mx.u(uint32(B))), mx.u(uint32(NB-1)))
 	live := mx.sel(U, mx.op(OpLess, ir.Pred, mpos, s.hs.end(&mx)), mx.u(1), mx.u(0))
-	mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, mx.at(0, []int{R, G, NB}, mx.coord(0), mx.coord(1), b)))
+	var keep []Prim
+	mask, out := maskOf(c, o.Out[0]), c.value(o.Out[0])
+	if B == 1 {
+		mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, verdict(&mx, b)))
+		keep = append(keep, Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(keys, t, lim), Out: mask, Expr: mx.e,
+			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}})
+	} else {
+		var kx exprs
+		verdict(&kx, kx.coord(2))
+		kept := s.scratch("kept", U)
+		mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, mx.at(0, []int{R, G, NB}, mx.coord(0), mx.coord(1), b)))
+		keep = append(keep,
+			Prim{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(keys, t, lim), Out: kept, Expr: kx.e, Type: U,
+				Facts: Facts{Range: s.hs.blocks(2, B), Extents: s.ext()}},
+			Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(kept), Out: mask, Expr: mx.e,
+				Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}})
+	}
 
 	var cx exprs
 	cx.at(0, []int{R, G, C}, cx.coord(0), cx.coord(1), cx.coord(2))
 
-	mask, out := maskOf(c, o.Out[0]), c.value(o.Out[0])
-	return append(append(scoring, keeping...),
-		Prim{Kind: PrimMap, Shape: rg, In: s.tables(above, m), Out: lim, Expr: lx.e, Type: U,
-			Facts: Facts{Extents: s.ext()}},
-		Prim{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(keys, t, lim), Out: kept, Expr: kx.e, Type: U,
-			Facts: Facts{Range: s.hs.blocks(2, B), Extents: s.ext()}},
-		Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(kept), Out: mask, Expr: mx.e,
-			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}},
+	prims := append(append(scoring, keeping...), Prim{Kind: PrimMap, Shape: rg, In: s.tables(above, m), Out: lim, Expr: lx.e, Type: U,
+		Facts: Facts{Extents: s.ext()}})
+	return append(append(prims, keep...),
 		Prim{Kind: PrimReduce, Shape: []int{R, G, C}, In: s.tables(mask), Out: out, Combine: OpAdd, Expr: cx.e,
 			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}},
 	), nil
@@ -476,17 +490,28 @@ func (s *selection) best(c *Context, scores Operand) (Prim, Operand, int) {
 // foldSelection folds a pass's scores best, of the nbp blocks from its
 // first position's, into the running scores of the whole history's nb
 // blocks (sel.in -> sel.out): each block the larger, a block outside the
-// pass keeping what it had. The first pass folds into the least floats.
+// pass keeping what it had (carriedOver).
 func foldSelection(c *Context, a graph.Attrs, best Operand, nbp, nb int, hs history, tables func(...Operand) []Operand, flat Facts) Prim {
 	U, F := ir.U32, ir.F32
 	R, G := c.Step.Rows, a.NKVHead
 	var x exprs
 	r, g, b := x.coord(0), x.coord(1), x.coord(2)
-	lb := x.op(OpSub, U, b, x.op(OpDiv, U, hs.start(&x), x.u(uint32(a.Span))))
+	first := hs.start(&x)
+	lb := x.op(OpSub, U, b, x.op(OpDiv, U, first, x.u(uint32(a.Span))))
 	in := x.op(OpLess, ir.Pred, lb, x.u(uint32(nbp)))
 	v := x.sel(F, in, x.at(0, []int{R, G, nbp}, r, g, x.op(OpMin, U, lb, x.u(uint32(nbp-1)))), x.f(math.Float32frombits(0xff7fffff)))
-	x.op(OpMax, F, x.at(3, []int{R, G, nb}, r, g, b), v)
+	x.op(OpMax, F, carriedOver(&x, x.at(3, []int{R, G, nb}, r, g, b), b, first, a.Span), v)
 	return Prim{Kind: PrimMap, Shape: []int{R, G, nb}, In: tables(best, TableSelIn.op()), Out: TableSelOut.op(), Expr: x.e, Facts: flat, Sweep: true}
+}
+
+// carriedOver is a block's running score in, where block b of span positions
+// starts before the pass's first position, and the least float where it
+// does not: every pass writes every block, so the first pass reads none of
+// what its sel.in holds, and no buffer of least floats is kept for it.
+func carriedOver(x *exprs, in, b, first, span int) int {
+	U := ir.U32
+	before := x.op(OpLess, ir.Pred, x.op(OpMul, U, b, x.u(uint32(span))), first)
+	return x.sel(ir.F32, before, in, x.f(math.Float32frombits(0xff7fffff)))
 }
 
 // selWhole is the positions a selection ranks and its keep mask spans: the

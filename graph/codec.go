@@ -55,6 +55,19 @@ func Encode(g *Graph) ([]byte, error) {
 // Decode is the graph Encode stored, as block li's, held to what the
 // container stores for the block (Verify).
 func Decode(b []byte, li int, f Facts) (*Graph, error) {
+	g, err := DecodeUnverified(b, li)
+	if err != nil {
+		return nil, err
+	}
+	if err := Verify(g, f); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// DecodeUnverified is Decode not held to Verify: a graph an older writer
+// stored, for a restatement, which verifies what it makes of it.
+func DecodeUnverified(b []byte, li int) (*Graph, error) {
 	if len(b) > MaxStored {
 		return nil, fmt.Errorf("graph: block %d's stored graph is %d bytes, past %d", li, len(b), MaxStored)
 	}
@@ -72,9 +85,6 @@ func Decode(b []byte, li int, f Facts) (*Graph, error) {
 	}
 	if r := g.Routed; r != (Region{}) && (r.Lo < 0 || r.Hi > len(g.Ops) || r.Lo >= r.Hi) {
 		return nil, fmt.Errorf("graph: block %d's routed ops [%d, %d) are not its ops", li, r.Lo, r.Hi)
-	}
-	if err := Verify(g, f); err != nil {
-		return nil, err
 	}
 	return g, nil
 }

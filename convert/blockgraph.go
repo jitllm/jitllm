@@ -1077,7 +1077,7 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			continue
 		case "select":
 			var err error
-			if y, err = bf.selected(b, g, o, vars, in, reads[0]); err != nil {
+			if y, err = bf.selected(b, g, o, vars, in, reads); err != nil {
 				return fmt.Errorf("op %d (select): %w", i, err)
 			}
 		case "act":
@@ -1418,9 +1418,9 @@ func (bf *blockFacts) indexer(b *graph.Builder, g *mjGraph, o mjBlockOp, vars ma
 }
 
 // selected is the positions the block's indexer query in[0] (weighted by
-// in[1] where given) selects from h, whose rows carry its key where o's
-// attributes say (Offset, Width).
-func (bf *blockFacts) selected(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value, in []graph.ValueID, h graph.StateRef) (graph.ValueID, error) {
+// in[1] where given) selects from h[0], whose rows carry its key where o's
+// attributes say (Offset, Width); pooled, ranked by the entries of h[1].
+func (bf *blockFacts) selected(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value, in []graph.ValueID, h []graph.StateRef) (graph.ValueID, error) {
 	s := bf.c.Selection
 	if !s.At(bf.li) {
 		return 0, fmt.Errorf("block %d states no selection", bf.li)
@@ -1430,21 +1430,18 @@ func (bf *blockFacts) selected(b *graph.Builder, g *mjGraph, o mjBlockOp, vars m
 	if err != nil {
 		return 0, err
 	}
-	if s.Rank == jlm.RankPooled {
-		a.Fn, a.Eps = graph.MapMax, float64(s.Eps)
-		if bf.ropeAt() {
-			r, err := bf.ropeOf(g, o, vars)
-			if err != nil {
-				return 0, err
-			}
-			a.NRot, a.Base, a.Layout, a.Freqs, a.Mscale = r.NRot, r.Base, r.Layout, r.Freqs, r.Mscale
-		}
-		return b.SelectPooled(in[0], h, a, s.PoolNorm), nil
+	pooled := s.Rank == jlm.RankPooled
+	if s.Rank == jlm.RankPooledAtStep || pooled != (len(h) == 2) || len(h) > 2 {
+		return 0, fmt.Errorf("a selection ranked %d reading %d histories: a pooled one reads its history and its pooled keys'", s.Rank, len(h))
+	}
+	if pooled {
+		a.Fn = graph.MapMax
+		return b.SelectPooled(in[0], h[0], h[1], a), nil
 	}
 	if s.Relu {
 		a.Fn = graph.MapMax
 	}
-	return b.Select(in[0], h, a, in[1:]...), nil
+	return b.Select(in[0], h[0], a, in[1:]...), nil
 }
 
 // ops lowers the stated ops only a block has: its rotary at the row's
@@ -1585,6 +1582,22 @@ func keyWidth(s *jlm.Selection) uint32 {
 		return 0
 	}
 	return s.KeyWidth
+}
+
+// selectDim is the width of a selection's key and query heads, 0 for none.
+func selectDim(s *jlm.Selection) uint32 {
+	if s == nil {
+		return 0
+	}
+	return s.HeadDim
+}
+
+// selectBlock is the positions a selection ranks as a block, 0 for none.
+func selectBlock(s *jlm.Selection) uint32 {
+	if s == nil {
+		return 0
+	}
+	return s.Block
 }
 
 // overridden is a with each attribute o states set over it.
@@ -1986,6 +1999,9 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 		"selects":                jinja.NewBool(c.Selection.At(li)),
 		"key_width":              jinja.NewInt(int64(keyWidth(c.Selection))),
 		"select_weighted":        jinja.NewBool(c.Selection.At(li) && c.Selection.Weight != nil),
+		"select_pooled":          jinja.NewBool(c.Selection.At(li) && c.Selection.Rank == jlm.RankPooled),
+		"select_dim":             jinja.NewInt(int64(selectDim(c.Selection))),
+		"select_block":           jinja.NewInt(int64(selectBlock(c.Selection))),
 		"kv_lora":                i(c.KVLoraRank),
 		"rot":                    i(c.NRot),
 		"v_head_dim":             jinja.NewInt(int64(cmp.Or(c.HeadDimV, c.HeadDim))),

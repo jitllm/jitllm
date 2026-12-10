@@ -1,7 +1,6 @@
 package gpu
 
 import (
-	"encoding/binary"
 	"fmt"
 	"slices"
 
@@ -302,46 +301,29 @@ func (g *devTier) runBufs(bs *blockScratch, l *layer, li int) ([]backend.Buf, er
 
 // selBufs grows bs's running block scores to block l's selections over its
 // whole history (composer.TableSelIn, TableSelOut) -- a group's score a
-// block, or pooled the block's summed keys: sel[0] the least floats the
-// first pass folds into, sel[1] and sel[2] the folds' two sides. Callers
-// hold g.mu, outside any submission.
+// block: sel[1] and sel[2] the folds' two sides, sel[0] the side the first
+// pass reads, sel[2]: a pass writes every block, and the first carries none
+// (composer's carriedOver). Callers hold g.mu, outside any submission.
 func (g *devTier) selBufs(bs *blockScratch, l *layer) error {
 	pg, n, whole := bs.pkv, 0, keyBound(bs.p.MaxSeq)
 	for _, o := range l.graph.Ops {
 		if o.Kind == graph.OpSelect && o.Attr.Span > 0 {
-			per := o.Attr.NKVHead
-			if o.Attr.Pooled {
-				per = o.Attr.HeadDim
-			}
-			n = max(n, bs.rows*per*((whole+o.Attr.Span-1)/o.Attr.Span))
+			n = max(n, bs.rows*o.Attr.NKVHead*((whole+o.Attr.Span-1)/o.Attr.Span))
 		}
 	}
 	if n == 0 || pg.selN >= n {
 		return nil
 	}
 	defer g.scratchWin().close() // the scratch's own buffers (scratch.go)
-	for i, b := range pg.sel {
-		if b != nil {
-			b.Free()
-		}
-		pg.sel[i] = nil
-	}
-	pg.selN = 0
-	for i := range pg.sel {
+	pg.freeSel()
+	for i := 1; i < len(pg.sel); i++ {
 		b, err := g.alloc(n * 4)
 		if err != nil {
 			return err
 		}
 		pg.sel[i] = b
 	}
-	least := make([]byte, n*4)
-	for i := 0; i < n; i++ {
-		binary.LittleEndian.PutUint32(least[4*i:], 0xff7fffff)
-	}
-	if err := pg.sel[0].Write(least); err != nil {
-		return err
-	}
-	pg.selN = n
+	pg.sel[0], pg.selN = pg.sel[2], n
 	return nil
 }
 
