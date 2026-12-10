@@ -88,8 +88,9 @@ func serveEngine(t *testing.T, e *Engine) clients {
 	}
 }
 
-// loadedEngine is an Engine with name loaded under id. The engine closes at
-// cleanup, after the server (cleanups run last-registered first).
+// loadedEngine is an Engine with name loaded under id, on the host unless o
+// names devices. The engine closes at cleanup, after the server (cleanups run
+// last-registered first).
 func loadedEngine(t *testing.T, name, id string, o LoadOptions) (*Engine, *LoadedModel, clients) {
 	t.Helper()
 	path := modelPath(t, name)
@@ -99,6 +100,9 @@ func loadedEngine(t *testing.T, name, id string, o LoadOptions) (*Engine, *Loade
 	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Probe: oneCardProbe, Version: "test", NoOnDemand: true}))
 	t.Cleanup(e.Close)
 	o.Path, o.ModelID = path, id
+	if len(o.DeviceIDs) == 0 {
+		o.DeviceIDs = []string{CPUGateID}
+	}
 	lm, err := e.LoadModel(o)
 	if err != nil {
 		// A stale container is a task, not a skip: re-convert it.
@@ -1140,7 +1144,7 @@ func TestAPageBudgetBelowTheDenseRegionStillPages(t *testing.T) {
 
 	// The same through LoadModel: the session's re-budget subtracts its KV
 	// from a share that is already nothing.
-	if _, err := e.LoadModel(LoadOptions{Path: lm.path, ModelID: "starved", PageBudgetBytes: 1}); err != nil {
+	if _, err := e.LoadModel(LoadOptions{Path: lm.path, ModelID: "starved", PageBudgetBytes: 1, DeviceIDs: []string{CPUGateID}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.inference.Complete(ctx, req(&v1.GenerateRequest{ModelId: "starved", Prompt: text(story), MaxTokens: 2})); err != nil {
