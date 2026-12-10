@@ -86,6 +86,28 @@ func compatRoutes() []compatRoute {
 		{path: "/v1/messages", methods: []string{http.MethodPost}, surface: "anthropic", req: anRequest{},
 			handle: (*compat).anthropicMessages,
 			note:   "streams with stream:true (SSE events as the Messages API sends them)"},
+		{path: "/api/chat", methods: []string{http.MethodPost}, surface: "api", req: apiChatRequest{}, handle: (*compat).apiChat,
+			note: "streams by default (newline-delimited JSON, the last line done with the durations in nanoseconds); no messages loads the model"},
+		{path: "/api/generate", methods: []string{http.MethodPost}, surface: "api", req: apiGenerateRequest{}, handle: (*compat).apiGenerate,
+			note: "the prompt as a user turn of the model's chat template, or as it is with raw; streams by default; an empty prompt loads the model"},
+		{path: "/api/embed", methods: []string{http.MethodPost}, surface: "api", req: apiEmbedRequest{}, handle: (*compat).apiEmbed,
+			note: "an embedding model only; unit-length vectors"},
+		{path: "/api/embeddings", methods: []string{http.MethodPost}, surface: "api", req: apiEmbeddingsRequest{}, handle: (*compat).apiEmbeddings,
+			note: "one prompt; the pooled row as it is, not normalised"},
+		{path: "/api/tags", methods: []string{http.MethodGet}, surface: "api", handle: (*compat).apiTags,
+			note: "every model a request may name: loaded, then in the models folder, each alias an entry"},
+		{path: "/api/ps", methods: []string{http.MethodGet}, surface: "api", handle: (*compat).apiPS,
+			note: "the loaded models, with the bytes their instance holds on a device and when keep_alive unloads them"},
+		{path: "/api/show", methods: []string{http.MethodPost}, surface: "api", req: apiNamed{}, handle: (*compat).apiShow,
+			note: "the container's template, stated draw, widths and capabilities"},
+		{path: "/api/pull", methods: []string{http.MethodPost}, surface: "api", req: apiNamed{}, handle: (*compat).apiPull,
+			note: "success for a model the server has; it downloads from no registry"},
+		{path: "/api/copy", methods: []string{http.MethodPost}, surface: "api", req: apiCopyRequest{}, handle: (*compat).apiCopy,
+			note: "destination becomes an alias of source in the models folder"},
+		{path: "/api/delete", methods: []string{http.MethodDelete}, surface: "api", req: apiNamed{}, handle: (*compat).apiDelete,
+			note: "an alias is dropped; a container's own name deletes the file from the models folder, unloading it first"},
+		{path: "/api/version", methods: []string{http.MethodGet}, surface: "api", handle: (*compat).apiVersion,
+			note: "the build's version"},
 	}
 }
 
@@ -206,7 +228,71 @@ func fieldNotes() map[string]map[string]string {
 			"jitllm_session":  "a server session id: the request continues its KV history",
 			"jitllm_priority": "high or normal",
 		},
+		"/api/chat": apiNotes(map[string]string{
+			"messages": fmt.Sprintf("role, content, images (base64, on a model with a vision tower; at most %d MiB each and %d pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model", DefaultImageMaxBytes>>20, DefaultImageMaxImages),
+			"tools":    "an array of {type: function, function}; handed to the model's own chat template, and the reply's calls read in its own syntax",
+		}),
+		"/api/generate": apiNotes(map[string]string{
+			"prompt":   "a user turn of the model's chat template (as it is for a model with none, or with raw); empty loads the model",
+			"suffix":   "refused: fill-in-the-middle is /infill's",
+			"system":   "the system prompt; refused with raw",
+			"template": "refused: the model's own chat template renders the prompt",
+			"context":  "refused: the conversation goes to /api/chat; the reply carries none",
+			"images":   "base64 pictures, on a model with a vision tower; refused with raw",
+			"raw":      "the prompt as it is, its special tokens parsed, no template",
+		}),
+		"/api/embed": {
+			"model":      "an embedding model's name",
+			"input":      "a string or an array of strings; none may be empty",
+			"truncate":   "accepted; an input longer than the model's limit is refused, never truncated",
+			"dimensions": "at least 1: a Matryoshka prefix of the vector, renormalised",
+			"options":    "accepted and not read: an embedding has no draw",
+			"keep_alive": "as /api/chat's",
+		},
+		"/api/embeddings": {
+			"model":      "an embedding model's name",
+			"prompt":     "the text; not empty",
+			"options":    "accepted and not read: an embedding has no draw",
+			"keep_alive": "as /api/chat's",
+		},
+		"/api/show":   apiNamedNotes("verbose: accepted; the reply is the same"),
+		"/api/pull":   apiNamedNotes("stream: true (the default) answers one status line"),
+		"/api/delete": apiNamedNotes(""),
+		"/api/copy": {
+			"source":      "a model's name",
+			"destination": "a new alias for it: unique across the models folder, no slash",
+		},
 	}
+}
+
+// apiNotes adds the fields /api/chat and /api/generate share.
+func apiNotes(m map[string]string) map[string]string {
+	for k, v := range map[string]string{
+		"model":      "a model's name: loaded, or a container in the models folder (loaded on demand); a name ending :latest names the model without it too",
+		"format":     "\"json\" (any JSON object) or a JSON Schema object (compiled to a grammar)",
+		"options":    "temperature, top_k, top_p, min_p, typical_p, repeat_penalty, repeat_last_n (-1 the context, 0 off), presence_penalty, frequency_penalty, mirostat, mirostat_tau, mirostat_eta, seed, num_predict (-1 or -2 no limit), stop; over the draw the container states, else temperature 0.8, top_k 40, top_p 0.9, repeat_penalty 1.1 over 64; num_ctx, num_batch, num_gpu, main_gpu, num_thread, num_keep, use_mmap, use_mlock, numa, low_vram, f16_kv, vocab_only, logits_all and embedding_only are accepted and not read; tfs_z other than 1, penalize_newline true and any other name are refused",
+		"stream":     "true (the default) streams newline-delimited JSON",
+		"keep_alive": "a duration (\"5m\") or seconds: 0 unloads the model after the reply, negative keeps it loaded, a duration unloads it that long after; absent leaves it as the server keeps it (loaded)",
+		"think":      "refused: the reply is the model's text, reasoning included",
+	} {
+		m[k] = v
+	}
+	return m
+}
+
+// apiNamedNotes are the notes of a request naming one model.
+func apiNamedNotes(extra string) map[string]string {
+	m := map[string]string{
+		"model":    "a model's name",
+		"name":     "model's older spelling",
+		"verbose":  "accepted; read by /api/show alone",
+		"stream":   "read by /api/pull alone",
+		"insecure": "accepted and not read: there is no registry",
+	}
+	if k, v, ok := strings.Cut(extra, ": "); ok {
+		m[k] = v
+	}
+	return m
 }
 
 // withSampling adds oaSampling's fields, which both OpenAI generate routes
@@ -302,6 +388,22 @@ func refusalList() []refusal {
 		{Refusal: capabilities.Refusal{ID: "decision-audio-format", Endpoints: []string{"/v1/systemone"},
 			When:    "a file that is not a base64 data URL of a WAV of PCM (8, 16, 24 or 32 bits) or IEEE float (32 or 64 bits)",
 			Message: "audio"}},
+		{Refusal: capabilities.Refusal{ID: "api-think", Endpoints: []string{"/api/chat", "/api/generate"},
+			When: "think is set", Message: "does not separate a reasoning block from the reply"},
+			probe: `{"model":"m","messages":[{"role":"user","content":"hi"}],"think":true}`},
+		{Refusal: capabilities.Refusal{ID: "api-template", Endpoints: []string{"/api/generate"},
+			When: "template is set", Message: "runs no template a request carries"},
+			probe: `{"model":"m","prompt":"hi","template":"{{ .Prompt }}"}`},
+		{Refusal: capabilities.Refusal{ID: "api-suffix", Endpoints: []string{"/api/generate"},
+			When: "suffix is set", Message: "fill-in-the-middle is /infill's"},
+			probe: `{"model":"m","prompt":"hi","suffix":"x"}`},
+		{Refusal: capabilities.Refusal{ID: "api-context", Endpoints: []string{"/api/generate"},
+			When: "context carries token ids", Message: "does not continue a list of token ids"},
+			probe: `{"model":"m","prompt":"hi","context":[1]}`},
+		{Refusal: capabilities.Refusal{ID: "api-option", Endpoints: []string{"/api/chat", "/api/generate"},
+			When:    "an option the sampler has no stage for: tfs_z other than 1, penalize_newline true, or a name it does not know",
+			Message: "is not an option this server's sampler has"},
+			probe: `{"model":"m","messages":[{"role":"user","content":"hi"}],"options":{"no_such":1}}`},
 		{Refusal: capabilities.Refusal{ID: "image-format", Endpoints: []string{"/v1/chat/completions", "/v1/messages"},
 			When: "a picture that is not PNG, JPEG, WebP, GIF, BMP or TIFF", Message: "the pictures accepted are"}},
 	}

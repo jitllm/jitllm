@@ -60,7 +60,7 @@ func TestSystemOneMatchesTheEngine(t *testing.T) {
 	cfg := Config{ModelDir: filepath.Dir(path), Probe: noProbe}
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "oj"}); err != nil {
+	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "oj", DeviceIDs: []string{CPUGateID}}); err != nil {
 		t.Fatal(err)
 	}
 	s := httptest.NewServer(e.Handler())

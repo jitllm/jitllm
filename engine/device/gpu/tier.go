@@ -2481,7 +2481,7 @@ func (d *devTier) stats() Stats {
 					}
 				}
 			}
-			if spare := l.n - max(live, l.floor, 1); spare > 0 {
+			if spare := l.n - max(live, l.keep(live), 1); spare > 0 {
 				s.KVFreeBytes += uint64(spare) * d.kvp.pageBytes(l)
 			}
 		}

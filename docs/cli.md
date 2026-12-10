@@ -101,6 +101,15 @@ jitllm: using the service at http://localhost:4242 (jitllmd v0.4.0) for qwen3
 jitllm: running /home/me/.local/share/jitllm/models/Qwen3-8B-Q4_K_M.jlm in this process (no service answers at localhost:4242)
 ```
 
+A NAME is converted on first use, before either: when no container answers to
+it and `NAME.gguf` (with `mmproj-NAME.gguf` beside it as its tower) or a
+safetensors model `NAME` is in the models folder, `jitllm convert` writes
+`NAME.jlm` into the folder, reporting its write as it goes, and the next run
+finds it. A container of an older version is upgraded in place where a
+migration reaches it (as `jitllm upgrade` does) and converted again from the
+`.gguf` of the same name beside it where none does; a vision container is
+converted again only with its mmproj beside it.
+
 A service started with an API key is used with `-api-key KEY` (default
 `JITLLM_API_KEY`) and refused by name without it. When nothing answers on
 `localhost:4242`, a service on the old default port `127.0.0.1:8080` is used

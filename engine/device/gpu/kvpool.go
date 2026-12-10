@@ -266,11 +266,14 @@ type kvLayerPool struct {
 	sh sharedIDs
 	// floor is the fewest pages a shrink leaves: the dummy and a page for each
 	// session attached to the layer (its working set), or ctx pages for each
-	// where the layer holds its context.
+	// where the layer holds its context. keep adds first to it.
 	floor int
 	// ctx is the pages a session's context takes in a layer that holds it on
 	// the card (pagedLayer), 0 in one that grows as sequences write.
 	ctx int
+	// first is the pages a session's first prompt chunk and the token after
+	// it take in a layer that grows (firstPages).
+	first int
 	// home holds sequence s's evicted pages in host memory, page j's K words then its
 	// V words, in the device's layout (kvevict.go); owned[s][j] is 0 for each.
 	home map[seqID][][]float32
@@ -530,6 +533,19 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 	if err := g.ensureRange(kp, s, have+count); err != nil {
 		return err
 	}
+	if err := g.freePages(sid, kp, l, count); err != nil {
+		return err
+	}
+	take := l.free[len(l.free)-count:]
+	l.owned[s] = append(l.owned[s], take...)
+	l.free = l.free[:len(l.free)-count]
+	g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + have, l.owned[s][have:]})
+	return nil
+}
+
+// freePages makes layer l hold count free ids for session sid's call, or
+// refuses with ErrKVCapacity. Callers hold g.mu, outside any submission.
+func (g *devTier) freePages(sid uint64, kp *kvPool, l *kvLayerPool, count int) error {
 	if len(l.free) < count {
 		l.fence()
 	}
@@ -574,10 +590,6 @@ func (g *devTier) allocPages(sid uint64, kp *kvPool, l *kvLayerPool, s seqID, co
 	if len(l.free) < count {
 		return fmt.Errorf("%w: %d page(s) wanted, %d free once the room was made", ErrKVCapacity, count, len(l.free))
 	}
-	take := l.free[len(l.free)-count:]
-	l.owned[s] = append(l.owned[s], take...)
-	l.free = l.free[:len(l.free)-count]
-	g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + have, l.owned[s][have:]})
 	return nil
 }
 
@@ -999,7 +1011,7 @@ func (g *devTier) shrinkKVLayer(kp *kvPool, l *kvLayerPool, spare int) error {
 	if kp.anyEvicted() {
 		want++
 	}
-	n := max(want, l.floor, 1)
+	n := max(want, l.keep(live), 1)
 	if n >= l.n || len(l.fenced) > 0 {
 		return nil
 	}

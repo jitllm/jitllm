@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 func writeZeros(t *testing.T, path string, n int) {
@@ -224,7 +226,7 @@ func TestTheBarFollowsTheFileBeingWritten(t *testing.T) {
 	f.Close()
 	// The bar counts allocated blocks, which only tells written from presized
 	// on a filesystem that keeps the presized tail sparse.
-	if fi, err := os.Stat(PartPath(dst)); err == nil && written(fi) >= total {
+	if n, _, ok := jlm.Written(dst); ok && n >= total {
 		t.Skipf("%s allocated the presized part file in full, so written bytes cannot be told from its size here", dir)
 	}
 	var mu sync.Mutex

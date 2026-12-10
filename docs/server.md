@@ -10,6 +10,7 @@
 |---|---|
 | OpenAI-compatible | `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `POST /v1/embeddings` (floats or base64), `/v1/files`, `/v1/batches` |
 | Anthropic-compatible | `POST /v1/messages` (named SSE events) |
+| The `/api` wire format | `POST /api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`, `/api/show`, `/api/pull`, `/api/copy`; `DELETE /api/delete`; `GET /api/tags`, `/api/ps`, `/api/version` (newline-delimited JSON, see below) |
 | Connect RPC | `ModelService`, `InferenceService` (`Generate`, `Complete`, `Cancel`, `Embed`), `SessionService`, `PlacementService`, `DeviceService`, `TelemetryService` |
 | jitllm | `POST /v1/systemone` (a decision model's answers), `POST /v1/tag` and `POST /v1/redact` (a token classifier's labelled spans, by their bytes, and the text with them redacted), `GET /v1/capabilities` (the manifest, [capabilities.md](capabilities.md)), `GET /metrics` (Prometheus) |
 | llama.cpp-compatible | `POST /completion`, `/infill`, `/tokenize`, `/detokenize`, `/apply-template`, `/embedding`; `GET /props`, `/slots` (see below) |
@@ -255,6 +256,60 @@ prompt store a Speculator does not use).
 | `place` | read and move the CPU/device seam and the pager budget |
 | `stats` | engine counters, once or streamed (`-watch`) |
 | `service` | `install`, `uninstall`, `start`, `stop`, `status`: jitllmd as this person's background service |
+
+### The `/api` wire format
+
+A client of the `/api` routes (a model's name, its `messages` or `prompt`, an
+`options` object) runs unmodified. Each route builds the same `GenerateOptions`
+or `EmbedOptions` as the OpenAI routes and calls the one generate or embed path.
+
+- **Streaming is the default** (`"stream": false` turns it off): one JSON object
+  a line (`application/x-ndjson`, not SSE), each carrying `model`, `created_at`,
+  `done` and a piece of `message.content` (`/api/chat`) or `response`
+  (`/api/generate`). The last has `done: true`, `done_reason` (`stop` or
+  `length`) and `total_duration`, `load_duration`, `prompt_eval_count`,
+  `prompt_eval_duration`, `eval_count` and `eval_duration`, in nanoseconds.
+  Errors are `{"error": "..."}`.
+- **The draw.** A request that sets no option draws as the container states
+  (what `jitllm run` draws), or, for a container stating none, at the format's
+  documented defaults (temperature 0.8, top_k 40, top_p 0.9, repeat_penalty 1.1
+  over 64 tokens). Each option replaces one field: `temperature`, `top_k`,
+  `top_p`, `min_p`, `typical_p`, `repeat_penalty`, `repeat_last_n` (-1 the
+  context, 0 off), `presence_penalty`, `frequency_penalty`, `mirostat`,
+  `mirostat_tau`, `mirostat_eta`, `seed`, `num_predict` (-1 or -2: no limit) and
+  `stop`. The options about resources (`num_ctx`, `num_batch`, `num_gpu`,
+  `main_gpu`, `num_thread`, `num_keep`, `use_mmap`, `use_mlock`, `numa`,
+  `low_vram`, `f16_kv`, `vocab_only`, `logits_all`, `embedding_only`) are
+  accepted and not read: placement is the server's. `tfs_z` other than 1,
+  `penalize_newline: true` and any other name are refused by name.
+- **Prompts.** `/api/generate`'s prompt is a user turn of the model's own chat
+  template, with `system` before it; `raw: true` sends it as it is, and a model
+  with no template is prompted with the text as it is. `template` (the server
+  renders the model's own), `suffix` (fill-in-the-middle is `/infill`'s),
+  `context` (send the conversation to `/api/chat`) and `think` (the reply is the
+  model's text, reasoning included) are refused; the reply carries no `context`.
+- **Structure, tools and pictures.** `format: "json"` holds the reply to a JSON
+  object and a JSON Schema object to the schema, as `response_format` does.
+  `tools` (the OpenAI shape) go to the model's template and the calls come back
+  as `message.tool_calls`, their `arguments` an object; a `tool` turn names its
+  function with `tool_name`. `images` (base64, in a message or on
+  `/api/generate`) reach the vision tower within the picture limits above.
+- **Loading.** A request with no messages or an empty prompt loads the model
+  (`done_reason: "load"`). `keep_alive` (`"5m"`, or seconds) unloads the model
+  that long after the reply, `0` at once (`done_reason: "unload"` on an empty
+  prompt), a negative value never; without it the model stays loaded, as every
+  other route leaves it. `/api/ps` lists the loaded models with the bytes their
+  instance holds on a device and when `keep_alive` unloads them.
+- **The library.** `/api/tags` lists what a request may name (the `/v1/models`
+  list, each alias an entry), with the container's size, weight type and
+  parameter count; a name ending `:latest` also names the model without it.
+  `/api/show` gives the default chat template (Jinja), the stated draw as
+  `parameters`, the widths and the capabilities. `/api/copy` adds `destination`
+  as an alias of `source`; `/api/delete` drops an alias, or, given a container's
+  own name, unloads it and deletes the file from the models folder. `/api/pull`
+  answers `success` for a model the server has and 404 for one it lacks: it
+  downloads from no registry. `/api/embed` returns unit-length vectors,
+  `/api/embeddings` the pooled row as it is.
 
 ## Who can reach it
 

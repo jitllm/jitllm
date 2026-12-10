@@ -54,7 +54,7 @@ func hostBatchEngine(t *testing.T, name string, cfg Config) (*Engine, *LoadedMod
 	}
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "dev"})
+	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "dev", DeviceIDs: []string{CPUGateID}})
 	if err != nil {
 		// A stale container is a task, not a skip.
 		t.Fatalf("loading %s on the host: %v", name, err)

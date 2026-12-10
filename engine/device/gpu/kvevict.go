@@ -197,6 +197,11 @@ func (g *devTier) evictForRoom(sid uint64, kp *kvPool, l *kvLayerPool, want int)
 		return false
 	}
 	for len(l.free) < want+through() {
+		// A page the prefix cache names keeps its id when it goes home,
+		// unheld: the cache's, taken back as any unheld page is.
+		if l.reclaimNamed(want+through()-len(l.free)) > 0 {
+			continue
+		}
 		s, ok := g.evictVictim(sid, kp, l)
 		if !ok {
 			return false
@@ -284,7 +289,7 @@ func (kp *kvPool) shrinkRoom(x *kvLayerPool, evict int) uint64 {
 			}
 		}
 	}
-	keep := max(live-evict+1, x.floor, 1)
+	keep := max(live-evict+1, x.keep(live), 1)
 	if x.n <= keep {
 		return 0
 	}
