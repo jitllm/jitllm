@@ -1094,7 +1094,7 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if e := lib[projectorName(p)]; e != nil && e.Tower != nil {
+	if e := lib[p.String()]; e != nil && e.Tower != nil {
 		return e.Tower, "convert/projectors.json", nil
 	}
 	return nil, "", nil

@@ -37,6 +37,14 @@ const (
 	// (RoleVImgBegin/End) around the picture, and an RMSNorm
 	// (RoleVProjNorm). A picture is H*(W+1)+2 rows.
 	ProjHunyuanVL Projector = 51
+
+	// ProjPaddleOCR is PaddleOCR-VL's ("paddleocr"): SigLIP's LayerNorm,
+	// GELU-tanh block with biased q/k/v over the patches in raster order, a
+	// learned table resampled bilinear (align_corners False) to the grid, and
+	// the 2-D rotary over NEOX halves (the first quarter of the pairs by the
+	// row, the second by the column); then a LayerNorm on each patch
+	// (RoleVProjInNorm), the 2x2 regroup, linear, GELU, linear.
+	ProjPaddleOCR Projector = 52
 )
 
 func visionProjName(p Projector) (string, bool) {
@@ -49,6 +57,8 @@ func visionProjName(p Projector) (string, bool) {
 		return "kimivl", true
 	case ProjHunyuanVL:
 		return "hunyuanvl", true
+	case ProjPaddleOCR:
+		return "paddleocr", true
 	}
 	return "", false
 }

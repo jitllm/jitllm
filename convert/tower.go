@@ -28,7 +28,7 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	if lt, err = o.processorTower(lt); err != nil {
 		return nil, err
 	}
-	t, err := lt.state(by, s, towerTook(o.taken, projectorName(s.Vision.Projector)))
+	t, err := lt.state(by, s, towerTook(o.taken, s.Vision.Projector.String()))
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	}
 	t.Pre = pre
 	if err := t.Valid(); err != nil {
-		return nil, fmt.Errorf("convert: the stated tower (%s): %w", projectorName(s.Vision.Projector), err)
+		return nil, fmt.Errorf("convert: the stated tower (%v): %w", s.Vision.Projector, err)
 	}
 	return t, nil
 }

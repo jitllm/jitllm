@@ -243,7 +243,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		st := &Statement{}
 		if p != nil {
 			if st, err = p.statement(); err != nil {
-				return nil, fmt.Errorf("convert: %s: %w", projectorName(v.Projector), err)
+				return nil, fmt.Errorf("convert: %v: %w", v.Projector, err)
 			}
 		}
 		c = &Config{Name: towerArch, Stated: st, Config: &jlm.Config{

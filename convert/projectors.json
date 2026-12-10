@@ -734,7 +734,7 @@
    }
   },
   "paddleocr": {"describe": "PaddleOCR-VL",
-   "code": 65529,
+   "code": 52,
    "output": {"tensor": "mm.2.weight", "dim": 1},
    "flags": ["vision_rope"],
    "requires": ["v.position_embd.weight"],
