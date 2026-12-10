@@ -132,7 +132,9 @@ func parted(t *testing.T, lm *LoadedModel, prompt string, got, want []int32) int
 func TestHostBatchConcurrentGeneratesEqualAlone(t *testing.T) {
 	for _, name := range hostBatchModels() {
 		t.Run(name, func(t *testing.T) {
-			e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways})
+			// Each arm sends the same prompts: the memory cache would restore
+			// them whole and leave no prompt chunk to run apart.
+			e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways, NoMemCache: true})
 			const gen = 16
 			reqOf := func(i int) *v1.GenerateRequest {
 				return &v1.GenerateRequest{ModelId: "dev", Prompt: text(hostPrompts()[i]), MaxTokens: gen}

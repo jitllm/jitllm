@@ -2784,8 +2784,8 @@ func (s *Instance) recurrentLayer(li int) int { return 2*s.c.NLayer + li }
 // after them, so this sits past both and cannot collide with either.
 func (s *Instance) logitsLayer() int { return 3 * s.c.NLayer }
 
-// sealLogits stores the logits the prompt ended on, under the same fill-named
-// key as its partial page.
+// sealLogits stores the logits the prompt ended on, under the fill-named key
+// of the page its last position is in (logitsKey).
 //
 // It makes a fully cached prompt possible: with the logits stored there is
 // nothing left to run, which a hybrid needs because its summary cannot be
@@ -2797,13 +2797,7 @@ func (s *Instance) sealLogits(pos int, lg []float32) {
 	if _, ok := s.kv.store.(NoStore); ok {
 		return
 	}
-	al := s.attnLayer()
-	if al < 0 {
-		return
-	}
-	p := s.kv.layers[al].p
-	cur := pos / p
-	key := s.kv.pageKeyFill(al, cur, pos-cur*p)
+	key, cur := s.logitsKey(pos)
 	if key == "" {
 		return
 	}
@@ -2812,18 +2806,29 @@ func (s *Instance) sealLogits(pos int, lg []float32) {
 	}
 }
 
+// logitsKey names the logits a prompt of pos positions ended on: the key of
+// the page its last position is in, filled to it, and that page's index. A
+// prompt ending on a page boundary is named by the page it filled, not by the
+// empty one after it, which has no key.
+func (s *Instance) logitsKey(pos int) (string, int) {
+	al := s.attnLayer()
+	if al < 0 {
+		return "", 0
+	}
+	p := s.kv.layers[al].p
+	cur := (pos - 1) / p
+	return s.kv.pageKeyFill(al, cur, pos-cur*p), cur
+}
+
 // faultLogits reads back what sealLogits wrote, or reports that it cannot.
 func (s *Instance) faultLogits(pos int, out []float32) bool {
-	al := s.attnLayer()
-	if al < 0 || s.kv.ns == "" || pos <= 0 || len(out) == 0 {
+	if s.kv.ns == "" || pos <= 0 || len(out) == 0 {
 		return false
 	}
 	if _, ok := s.kv.store.(NoStore); ok {
 		return false
 	}
-	p := s.kv.layers[al].p
-	cur := pos / p
-	key := s.kv.pageKeyFill(al, cur, pos-cur*p)
+	key, cur := s.logitsKey(pos)
 	if key == "" {
 		return false
 	}
