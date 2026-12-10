@@ -321,7 +321,7 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 		took = s.ld.PrepLayer(li, &plan, &w)
 	}
 	if !took {
-		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it", li)
+		return fmt.Errorf("model: the device holding block %d has no room for this session's history of it%s%s", li, s.devWhy(), s.roomAdvice())
 	}
 	if !s.ld.ReserveKV(s.pos) || !s.migrateKV(li, s.pos, true) || !s.migrateRec(li, true) {
 		s.ld.ReleaseLayers(li, li+1)
@@ -508,6 +508,18 @@ func (s *Instance) roomFor(err error) error {
 	return nil
 }
 
+// useRoom is use, a history the placement has no room for met by roomFor.
+func (s *Instance) useRoom(sess *Session) error {
+	err := s.use(sess)
+	if err == nil {
+		return nil
+	}
+	if err = s.roomFor(err); err != nil {
+		return err
+	}
+	return s.use(sess)
+}
+
 // leave lets go of the instance the session last ran on when its next call
 // runs on another, before that one is locked: two instances' locks are never
 // held at once.
@@ -525,7 +537,7 @@ func (s *Session) leave(next *Instance) {
 func (s *Instance) Bind(sess *Session, f func(*Instance)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.use(sess); err != nil {
+	if err := s.useRoom(sess); err != nil {
 		return err
 	}
 	f(s)

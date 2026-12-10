@@ -35,7 +35,9 @@ func TestSelectingHistoryPages(t *testing.T) {
 	}
 
 	// Placed on a device, every layer comes down to its working set on a
-	// compaction for another layer's room, selecting or not.
+	// compaction for another layer's room, selecting or not: before a
+	// sequence writes it, the dummy and one session's first prompt chunk and
+	// the token after it (firstPages).
 	tg, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
 	if err != nil {
 		t.Fatal(err)
@@ -56,13 +58,26 @@ func TestSelectingHistoryPages(t *testing.T) {
 		}
 		kp := d.kvPages()
 		l := kp.layers[li]
+		// Grown past the working set first, as a history the length of its
+		// context leaves it: a compaction of a layer at its working set gives
+		// back nothing and would pass whatever the layer kept.
+		if err := d.growKVLayer(kp, l, 16); err != nil {
+			t.Fatal(err)
+		}
 		held := l.n
+		if held <= 2 {
+			t.Fatalf("%s: grown to %d pages: the compaction would have nothing to give back", c.name, held)
+		}
 		if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 			t.Fatal(err)
 		}
-		if l.n != 2 || l.ctx != 0 {
-			t.Fatalf("%s: placed at %d pages, %d after a compaction (context %d pages), want the working set of 2",
-				c.name, held, l.n, l.ctx)
+		want := 1 + (nn.MaxDevicePrefillChunk+1+kp.p-1)/kp.p
+		if want >= held {
+			t.Fatalf("%s: grown to %d pages, not past the %d an unwritten layer keeps", c.name, held, want)
+		}
+		if l.n != want || l.ctx != 0 {
+			t.Fatalf("%s: grown to %d pages, %d after a compaction (context %d pages), want the working set of %d (the dummy and a first chunk of %d positions at %d a page)",
+				c.name, held, l.n, l.ctx, want, nn.MaxDevicePrefillChunk+1, kp.p)
 		}
 		t.Logf("%s: %d pages placed, %d after a compaction", c.name, held, l.n)
 	}
