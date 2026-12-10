@@ -140,6 +140,35 @@ type costModel struct {
 	recent []touch
 	// keys is the storage each operand lands in.
 	keys composer.StorageKeys
+	// kept, where set, keeps each kernel's counts at the step.
+	kept *Kept
+}
+
+// counts is what kernel k's estimate at a step on a device reads of the
+// kernel before where its buffers are served from: how often its code
+// runs, the places and bytes each buffer's accesses reach, the
+// instructions it issues and its folds' chains.
+type counts struct {
+	e           estimator
+	threads     float64
+	live, words map[int]bool
+	uses        map[int]*use
+	order       []int
+	reach       map[int]int64
+	over        float64
+	issued      [NumClasses]int64
+	chain       float64
+	code        int64
+	// unknown is the loops whose trips the step does not decide, once the
+	// kernel was priced; -1 before.
+	unknown int
+}
+
+// use is what a kernel's accesses of one buffer reach.
+type use struct {
+	touched, unique, loads float64
+	hull                   span
+	write                  bool
 }
 
 // touch is an operand's bytes or, where code is set, a kernel's code.
@@ -541,20 +570,33 @@ func (m *costModel) wait(k *composer.Kernel, live map[int]bool, served map[int][
 
 // cost is kernel k's estimate in the run.
 func (m *costModel) cost(k *composer.Kernel) Cost {
-	e := estimator{k: k, s: m.s, trips: map[int]float64{}, homes: k.Homes()}
+	var kc *counts
+	if m.kept != nil {
+		m.kept.pmu.Lock()
+		defer m.kept.pmu.Unlock()
+		kc = m.kept.counted(k, m)
+	} else {
+		kc = m.count(k)
+	}
+	return m.price(k, kc)
+}
+
+// count is kernel k's counts at the run's step on its device.
+func (m *costModel) count(k *composer.Kernel) *counts {
+	e := estimator{k: k, s: m.s, slots: m.d.Slots, trips: map[int]float64{}, homes: k.Homes()}
+	// threads is how many of the kernel's threads run at once: a GPU's
+	// every thread; a host's calls, each on a worker of its own, as many
+	// as it has workers (composer.Device.Slots).
 	threads := float64(1)
 	if m.d.Kind == composer.DeviceGPU {
 		threads = float64(max(1, k.Elements()))
 		if k.Work {
 			threads *= float64(max(1, k.Group))
 		}
+	} else {
+		threads = float64(min(e.elements(), max(1, m.d.Slots)))
 	}
-	c := Cost{Launches: 1}
-	type use struct {
-		touched, unique, loads float64
-		hull                   span
-		write                  bool
-	}
+	c := Cost{}
 	uses := map[int]*use{}
 	order := []int{}
 	note := func(b int, loads, touched, unique float64, h span, write bool) {
@@ -616,20 +658,14 @@ func (m *costModel) cost(k *composer.Kernel) Cost {
 		note(s.Buf, 0, n*w, e.footprint([]int{s.Ix}, s.Ax, s.At, s.Buf)*w, e.storeReach(s, w), true)
 		c.Issued[ClassMem] += int64(n)
 	}
-	m.reach = map[int]int64{}
-	served := map[int][4]float64{}
-	// reads is, by buffer, the mean latency of a read the kernel makes of
-	// it: a read of each line its bytes span from where they are served,
-	// every other read from the nearest cache.
-	reads := map[int]float64{}
-	var start float64
+	reach := map[int]int64{}
 	for _, b := range order {
 		u := uses[b]
 		buf := k.Bufs[b]
 		if !math.IsInf(u.hull.hi, 1) {
-			m.reach[b] = int64(u.hull.hi)
+			reach[b] = int64(u.hull.hi)
 		} else if !math.IsInf(u.touched, 1) {
-			m.reach[b] = int64(u.touched)
+			reach[b] = int64(u.touched)
 		}
 		if shape := buf.Shape; shape != nil {
 			n := int64(composer.ElemBytes(buf))
@@ -639,6 +675,26 @@ func (m *costModel) cost(k *composer.Kernel) Cost {
 			u.unique = min(u.unique, float64(n))
 		}
 		u.unique = min(u.unique, u.touched, max(0, u.hull.hi-u.hull.lo))
+	}
+	return &counts{e: e, threads: threads, live: live, words: words, uses: uses, order: order, reach: reach, over: over, issued: c.Issued,
+		chain: m.chain(&e, live, words), code: e.code(live, m.d.Kind), unknown: -1}
+}
+
+// price is kernel k's estimate in the run from its counts kc: its buffers
+// served from where the kernels before it left them.
+func (m *costModel) price(k *composer.Kernel, kc *counts) Cost {
+	e, threads, live, words, over := &kc.e, kc.threads, kc.live, kc.words, kc.over
+	c := Cost{Launches: 1, Issued: kc.issued}
+	m.reach = kc.reach
+	served := map[int][4]float64{}
+	// reads is, by buffer, the mean latency of a read the kernel makes of
+	// it: a read of each line its bytes span from where they are served,
+	// every other read from the nearest cache.
+	reads := map[int]float64{}
+	var start float64
+	for _, b := range kc.order {
+		u := kc.uses[b]
+		buf := k.Bufs[b]
 		uniq := int64(u.unique)
 		var from [4]float64
 		from[m.fit(uniq)] = 1
@@ -716,18 +772,21 @@ func (m *costModel) cost(k *composer.Kernel) Cost {
 	c.LaunchSeconds = m.d.Launch
 	c.WaitSeconds = m.wait(k, live, served)
 	if m.d.Kind == composer.DeviceGPU {
-		c.WaitSeconds = max(c.WaitSeconds, m.exposed(&e, live, reads))
+		c.WaitSeconds = max(c.WaitSeconds, m.exposed(e, live, reads))
 	}
-	code := touch{code: k, bytes: e.code(live, m.d.Kind)}
+	code := touch{code: k, bytes: kc.code}
 	for l, f := range m.serve(code) {
 		if l > 0 {
 			c.FetchSeconds += f * m.latency(l)
 		}
 	}
 	m.touchOf(code)
-	c.ChainSeconds = max(m.chain(&e, live, words), m.critical(&e, live, words, reads))
+	c.ChainSeconds = max(kc.chain, m.critical(e, live, words, reads))
 	if m.d.Kind == composer.DeviceGPU {
-		c.ChainSeconds = max(c.ChainSeconds, m.inOrder(&e, live, words, reads))
+		c.ChainSeconds = max(c.ChainSeconds, m.inOrder(e, live, words, reads))
+	} else {
+		// A worker runs its calls one after another.
+		c.ChainSeconds *= math.Ceil(float64(e.elements()) / threads)
 	}
 	work := max(c.MemSeconds, c.ComputeSeconds, c.WaitSeconds, c.ChainSeconds) + c.FetchSeconds
 	c.Seconds = work + c.LaunchSeconds
@@ -735,7 +794,10 @@ func (m *costModel) cost(k *composer.Kernel) Cost {
 		c.FloorSeconds = m.d.Floor
 		c.Seconds = max(work+c.FloorSeconds, c.LaunchSeconds)
 	}
-	c.Unknown = e.unknown
+	if kc.unknown < 0 {
+		kc.unknown = e.unknown
+	}
+	c.Unknown = kc.unknown
 	return c
 }
 
@@ -753,6 +815,7 @@ func (m *costModel) fit(bytes int64) int {
 type estimator struct {
 	k       *composer.Kernel
 	s       composer.Step
+	slots   int
 	trips   map[int]float64
 	homes   []int
 	unknown int
@@ -809,14 +872,14 @@ func (e *estimator) within(c int) float64 {
 		}
 		return n
 	}
-	elems := max(1, k.Elements())
+	elems := e.elements()
 	varies := false
 	for d := c; d >= 0; d = k.Loops[d].Parent {
 		varies = varies || e.countByElem(d)
 	}
 	var n float64
 	if !varies || elems > walkElements {
-		e.elem = make([]int, len(k.Space))
+		e.elem = e.coords(0)
 		n = product() * float64(elems) * group
 	} else {
 		for x := range elems {
@@ -825,21 +888,52 @@ func (e *estimator) within(c int) float64 {
 			n += product() * group
 		}
 		e.trips = map[int]float64{}
-		e.elem = make([]int, len(k.Space))
+		e.elem = e.coords(0)
 	}
 	e.runsIn[c] = n
 	return n
 }
 
-// coords is element x's coordinates, the last axis fastest.
+// coords is element x's coordinates, the last axis fastest: a Share
+// kernel's call's first row along its calls' axis, in its units.
 func (e *estimator) coords(x int) []int {
-	sp := e.k.Space
-	out := make([]int, len(sp))
-	for a := len(sp) - 1; a >= 0; a-- {
-		out[a] = x % max(1, sp[a])
-		x /= max(1, sp[a])
+	out := make([]int, len(e.k.Space))
+	rows, _ := e.share()
+	for a := len(out) - 1; a >= 0; a-- {
+		n := e.extent(a)
+		out[a] = x % n
+		if a == 0 && rows > 0 {
+			out[a] = out[a] * rows / max(1, e.k.ShareUnit)
+		}
+		x /= n
 	}
 	return out
+}
+
+// share is how a Share kernel's caller cuts its rows over the device's
+// workers (composer.Code.ShareRows): the rows a call takes and the calls;
+// 0, 0 for a kernel whose calls are its space's.
+func (e *estimator) share() (rows, calls int) {
+	c := composer.Code{Share: e.k.Share, ShareUnit: e.k.ShareUnit}
+	return c.ShareRows(e.slots)
+}
+
+// extent is how many coordinates axis a takes over a launch: a Share
+// kernel's calls along its calls' axis, else the axis's extent.
+func (e *estimator) extent(a int) int {
+	if _, calls := e.share(); calls > 0 && a == 0 {
+		return calls
+	}
+	return max(1, e.k.Space[a])
+}
+
+// elements is how many elements a launch runs.
+func (e *estimator) elements() int {
+	n := 1
+	for a := range e.k.Space {
+		n *= e.extent(a)
+	}
+	return n
 }
 
 // countByElem reports whether loop c's count reads an element's
@@ -876,15 +970,19 @@ func (e *estimator) countByElem(c int) bool {
 	return reads
 }
 
-// footprint is how many distinct places an access at home h, indexed by
-// ix or by coordinates ax, reaches over a launch: the extents of the
-// coordinates, threads and loops its index reads; unbounded where a loop
-// around h walks buffer b by a cursor, or the index reads the launch's
-// thread, whose places the index no longer bounds.
+// footprint is how many distinct places an access at home h of buffer b,
+// indexed by ix or by coordinates ax, reaches over a launch: the extents
+// of the coordinates, threads and loops its index and the buffer's offset
+// read, and the trips of each loop around h whose trip moves a cursor of
+// b (moves); unbounded where the index reads the launch's flat element,
+// whose places the index no longer bounds.
 func (e *estimator) footprint(ix, ax []int, h, b int) float64 {
 	k := e.k
 	if ax != nil {
 		ix = ax
+	}
+	if off := k.Bufs[b].Offset; off > 0 {
+		ix = append(slices.Clone(ix), off-1)
 	}
 	seen := map[int]bool{}
 	axes, loops := map[int]bool{}, map[int]bool{}
@@ -932,10 +1030,8 @@ func (e *estimator) footprint(ix, ax []int, h, b int) float64 {
 		walk(i)
 	}
 	for c := h; c >= 0; c = k.Loops[c].Parent {
-		for _, cu := range k.Loops[c].Cursors {
-			if cu.Buf == b {
-				return math.Inf(1)
-			}
+		if e.moves(c, b) {
+			loops[c] = true
 		}
 	}
 	if flat {
@@ -943,7 +1039,7 @@ func (e *estimator) footprint(ix, ax []int, h, b int) float64 {
 	}
 	f := 1.0
 	for a := range axes {
-		f *= float64(k.Space[a])
+		f *= float64(e.extent(a))
 	}
 	for c := range loops {
 		f *= e.loopTrips(c)
@@ -952,6 +1048,43 @@ func (e *estimator) footprint(ix, ax []int, h, b int) float64 {
 		f *= float64(max(1, k.Group))
 	}
 	return f
+}
+
+// moves reports whether a trip of loop c leaves a cursor of buffer b
+// somewhere other than where the trip found it: the elements the loop's own
+// cursors advance it, and those of the loops inside that advance it in
+// place -- not a walk's copies, nor a pointer a loop takes afresh as it
+// starts. A loop that steps back over what its inner loops advanced, a
+// row's pass over a weight read again for the next row, reads the same
+// places each trip.
+func (e *estimator) moves(c, b int) bool {
+	k := e.k
+	var net func(c, p int) float64
+	net = func(c, p int) float64 {
+		var n float64
+		for _, cu := range k.Loops[c].Cursors {
+			if cu.Buf == b && cu.Ptr == p {
+				n += float64(cu.Elems)
+			}
+		}
+		for l, lp := range k.Loops {
+			if lp.Parent != c || lp.Walk || slices.ContainsFunc(lp.Cursors, func(cu composer.Cursor) bool { return cu.Buf == b && cu.Ptr == p && cu.Take }) {
+				continue
+			}
+			if d := net(l, p); d != 0 {
+				n += e.loopTrips(l) * d
+			}
+		}
+		return n
+	}
+	for _, l := range k.Loops {
+		for _, cu := range l.Cursors {
+			if cu.Buf == b && net(c, cu.Ptr) != 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // loopTrips is loop c's trips at the step for the current element: its
@@ -1332,12 +1465,12 @@ func (e *estimator) folded(i int) bool {
 
 // maxTrips is the most trips loop c makes for any element.
 func (e *estimator) maxTrips(c int) float64 {
-	if !e.countByElem(c) || e.k.Elements() > walkElements {
+	if !e.countByElem(c) || e.elements() > walkElements {
 		return e.loopTrips(c)
 	}
 	saved, savedTrips := e.elem, e.trips
 	best := 0.0
-	for x := range max(1, e.k.Elements()) {
+	for x := range e.elements() {
 		e.elem, e.trips = e.coords(x), map[int]float64{}
 		best = max(best, e.loopTrips(c))
 	}
@@ -1391,7 +1524,7 @@ func (e *estimator) laneStride(i int) float64 {
 	}
 	if k.Work {
 		e.lane = 1
-	} else if k.Elements() > 1 {
+	} else if e.elements() > 1 {
 		e.elem = e.coords(1)
 	} else {
 		return 0
@@ -1483,12 +1616,22 @@ func (e *estimator) zero(i int) bool {
 }
 
 // width is the bytes one run of load i reads: a vector's lanes of the
-// buffer's elements in a vector loop, one element else.
+// buffer's elements in a vector loop, one element else. A load through a
+// cursor reads a vector where its loop advances the cursor it reads or its
+// index varies there; else one element, broadcast.
 func (e *estimator) width(i, b int) float64 {
 	k := e.k
 	w := float64(composer.ElemBytes(k.Bufs[b]))
 	h := e.homes[i]
-	if h >= 0 && k.Nodes[i].Op == composer.OpLoad && k.Varies(i, h) {
+	if h < 0 || k.Nodes[i].Op != composer.OpLoad {
+		return w
+	}
+	nd := k.Nodes[i]
+	vector := k.Varies(i, h)
+	if e.walked(h, b) && nd.Ax == nil {
+		vector = k.Varies(nd.A, h) || slices.ContainsFunc(k.Loops[h].Cursors, func(cu composer.Cursor) bool { return cu.Buf == b && cu.Ptr == nd.Ptr })
+	}
+	if vector {
 		w *= float64(max(1, max(k.Loops[h].Lanes, k.Loops[h].Wide)))
 	}
 	return w

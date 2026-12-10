@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // estimateRun is each kernel's estimate when the whole model runs on d at
@@ -127,5 +128,133 @@ func TestEstimateReadsTheHeadOnce(t *testing.T) {
 	}
 }
 
-// composing is fixture name as the composer reads it: the container and the
-// block graphs the engine builds from it.
+// TestEstimateMovesTheWeightsOnce holds a real model's step on each CPU in
+// the table to the bytes its weights are: within a tenth of them at one
+// row, and at sixteen within a further quarter, the activations the rows
+// write and read between kernels. A CPU form deals a weight's rows over
+// its workers' calls and walks them by cursors, one stepping back over the
+// weight for each row: each call and each row reads the weight's places
+// once.
+func TestEstimateMovesTheWeightsOnce(t *testing.T) {
+	f := composing(t, "Qwen3-0.6B-Q8_0.jlm")
+	var weights int64
+	for _, e := range f.Entries() {
+		n, err := jlm.StoredBytes(e.Type, e.Dims, e.NDim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		weights += int64(n)
+	}
+	r := composer.Default()
+	cpus := 0
+	for _, p := range Hardware() {
+		if p.Device.Kind != composer.DeviceCPU {
+			continue
+		}
+		cpus++
+		for _, at := range []struct {
+			rows int
+			most float64
+		}{{1, 1.1}, {16, 1.35}} {
+			c, err := Estimate(r, f, composer.Step{Rows: at.rows, Page: 64, Keys: 1}, func(composer.Part) Device { return p.Device })
+			if err != nil {
+				t.Fatal(err)
+			}
+			x := float64(c.Bytes) / float64(weights)
+			if x < 0.95 || x > at.most {
+				t.Errorf("%s, %d rows: %d bytes, %.3f times the weights' %d", p.Name, at.rows, c.Bytes, x, weights)
+			}
+			t.Logf("%s, %d rows: %.2f ms, %d bytes, %.3f times the weights'", p.Name, at.rows, c.Seconds*1e3, c.Bytes, x)
+		}
+	}
+	if cpus == 0 {
+		t.Fatal("no CPU in the table")
+	}
+}
+
+// countingFormer counts the runs r forms.
+type countingFormer struct {
+	r Former
+	n int
+}
+
+func (c *countingFormer) Kernels(f composer.Model, run []composer.PartPlan, first int, s composer.Step) ([]*composer.Kernel, error) {
+	c.n++
+	return c.r.Kernels(f, run, first, s)
+}
+
+// TestKeptPricesWithoutForming prices a model on each device once, then
+// every placement of its first parts on the card and the rest on the host,
+// and the history short of the step it was formed at, from kept kernels:
+// holding them to forming nothing and to the estimate of kernels formed
+// afresh, exactly. A step of more keys forms again, for twice the keys,
+// and priced there is the estimate of kernels formed there afresh.
+func TestKeptPricesWithoutForming(t *testing.T) {
+	f := composing(t, composeModel()+".jlm")
+	parts, err := composer.Front(f, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu, gpu := testCPU(), testGPU()
+	first := func(k int) Placement {
+		on := map[[2]int]Device{}
+		for i, p := range parts {
+			on[[2]int{int(p.Kind), p.Block}] = map[bool]Device{true: gpu, false: cpu}[i < k]
+		}
+		return func(p composer.Part) Device { return on[[2]int{int(p.Kind), p.Block}] }
+	}
+	n := &countingFormer{r: composer.Default()}
+	kept := Keep(n, f)
+	s := composer.Step{Rows: 1, Page: 64, Keys: 9}
+	for _, k := range []int{0, len(parts)} {
+		if _, err := Estimate(kept, f, s, first(k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	formed := n.n
+	if formed != 2*len(parts) || kept.Formed() != formed {
+		t.Fatalf("%d parts on two devices formed %d runs, %d kept", len(parts), formed, kept.Formed())
+	}
+	fresh := composer.Default()
+	for _, st := range []composer.Step{s, {Rows: 1, Page: 64, Keys: 5}} {
+		for k := range len(parts) + 1 {
+			got, err := Estimate(kept, f, st, first(k))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n.n != formed {
+				t.Fatalf("%d keys, the first %d parts on the card: formed %d runs", st.Keys, k, n.n-formed)
+			}
+			if st.Keys != s.Keys {
+				continue
+			}
+			want, err := Estimate(fresh, f, st, first(k))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("the first %d parts on the card: kept %+v, formed afresh %+v", k, got, want)
+			}
+		}
+	}
+	more := composer.Step{Rows: 1, Page: 64, Keys: 17}
+	if _, err := Estimate(kept, f, more, first(1)); err != nil {
+		t.Fatal(err)
+	}
+	if n.n == formed {
+		t.Fatalf("%d keys, past the %d formed for: formed nothing", more.Keys, s.Keys)
+	}
+	formed = n.n
+	twice := composer.Step{Rows: 1, Page: 64, Keys: 2 * s.Keys}
+	got, err := Estimate(kept, f, twice, first(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Estimate(fresh, f, twice, first(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.n != formed || got != want {
+		t.Errorf("%d keys: formed %d runs, kept %+v, formed afresh %+v", twice.Keys, n.n-formed, got, want)
+	}
+}
