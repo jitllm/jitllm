@@ -58,6 +58,17 @@ func batchMatchesForward(t *testing.T, opts ...Option) {
 			batchVsForward(t, testmodels.Path(file), false, opts...)
 		})
 	}
+	// The selecting models' batches: a step of sequences of their own, each
+	// row selecting over its own history.
+	for _, file := range []string{"synth-qwen4exp.gguf", "synth-deepseek32.gguf", "synth-minimaxm3.gguf", "synth-deepseek4.gguf"} {
+		t.Run("selecting/"+file, func(t *testing.T) {
+			path, ok := existingModel(testmodels.Path(file))
+			if !ok {
+				testmodels.Missing(t, "model not present: %s (nor its container)", file)
+			}
+			batchVsForward(t, path, false, opts...)
+		})
+	}
 }
 
 func batchVsForward(t *testing.T, path string, exact bool, opts ...Option) {

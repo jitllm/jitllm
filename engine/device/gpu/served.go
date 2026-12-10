@@ -4066,9 +4066,7 @@ func (g *devTier) bindRotaries(t map[composer.TableKey]backend.Buf, bs *blockScr
 }
 
 // readsPlanes reports whether a form of g reads the rotary's planes: a
-// pooled selection turning its blocks, or a rotary value at windows.
+// rotary value at windows.
 func readsPlanes(g *graph.Graph) bool {
-	return slices.ContainsFunc(g.Ops, func(o graph.Op) bool {
-		return o.Kind == graph.OpSelect && o.Attr.Pooled && o.Attr.NRot > 0 || o.Kind == graph.OpRopeTable
-	})
+	return slices.ContainsFunc(g.Ops, func(o graph.Op) bool { return o.Kind == graph.OpRopeTable })
 }

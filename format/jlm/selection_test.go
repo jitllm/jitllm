@@ -43,7 +43,7 @@ func TestSelectionRoundTrips(t *testing.T) {
 		{"a block too few", "states 1 blocks of 2", func(c *Config) { c.Selection.Blocks = c.Selection.Blocks[:1] }},
 		{"no key", "no key", func(c *Config) { c.Selection.Key = nil }},
 		{"a query of one input", "programs read", func(c *Config) { c.Selection.Query.NIn = 1 }},
-		{"an unknown rank", "rank 3", func(c *Config) { c.Selection.Rank = 3 }},
+		{"an unknown rank", "rank 4", func(c *Config) { c.Selection.Rank = 4 }},
 		{"more local blocks than it keeps", "keeping 2 blocks of 4, 3 local", func(c *Config) { c.Selection.Local = 3 }},
 		{"a key narrower than a head", "keys 8 wide", func(c *Config) { c.Selection.KeyWidth = 8 }},
 		{"a rotary of no head", "turns heads of 0", func(c *Config) { c.Selection.Key.Ops[2].Span = 0 }},

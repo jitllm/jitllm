@@ -151,15 +151,20 @@ func StateActivations(c *Config, s *jlm.Source) error {
 
 // StateStored states what a container written before it was stated lacks,
 // from its config and the tensors it stores (jlm.Restate): its FFN
-// activations, as StateActivations states a source's, and its parts outside
-// the blocks, as StateFront does; false for one that states both.
+// activations, as StateActivations states a source's, its parts outside
+// the blocks, as StateFront does, and its pooled selection's keys as a
+// history of their own (stateStoredPooled); false for one that states all.
 func StateStored(f *jlm.File, jc *jlm.Config) (bool, error) {
 	acts, err := stateStoredActs(f, jc)
 	if err != nil {
 		return false, err
 	}
 	front, err := stateStoredFront(f, jc)
-	return acts || front, err
+	if err != nil {
+		return false, err
+	}
+	pooled, err := stateStoredPooled(f, jc)
+	return acts || front || pooled, err
 }
 
 // stateStoredFront states the parts outside the blocks of a container that

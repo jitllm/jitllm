@@ -126,9 +126,19 @@ func selectEntriesInPasses(t *testing.T, d backend.Device, c passCase) [2]float6
 		rows, wins = make([]uint32, capRows*4), make([]uint32, capRows*4)
 		for r := range R {
 			p := pos[r]
-			clip := func(x int) uint32 { return uint32(min(max(x, lo), hi)) }
-			copy(rows[r*4:], []uint32{0, clip(0), clip(p + 1), uint32(p)})
-			copy(wins[r*4:], []uint32{0, clip(max(0, p+1-win)), clip(p + 1), uint32(p)})
+			// A row with nothing in a pass reads an empty range at its own
+			// first position, as the tier clips it (pagedStreamPrep).
+			clip := func(s0, e0 int) (uint32, uint32) {
+				s, e := min(max(s0, lo), hi), min(max(e0, lo), hi)
+				if e <= s {
+					s, e = s0, s0
+				}
+				return uint32(s), uint32(e)
+			}
+			s, e := clip(0, p+1)
+			ws, we := clip(max(0, p+1-win), p+1)
+			copy(rows[r*4:], []uint32{0, s, e, uint32(p)})
+			copy(wins[r*4:], []uint32{0, ws, we, uint32(p)})
 		}
 		return rows, wins
 	}

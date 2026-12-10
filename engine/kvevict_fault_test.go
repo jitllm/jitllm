@@ -15,7 +15,7 @@ import (
 // composed arm can sit inside a bound its near-tie routing widened, which is
 // why the gate holds the float arms to the folding order alone.
 func TestKVEvictionGateDiscriminates(t *testing.T) {
-	for _, name := range []string{evictModels()[0], "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "synth-cohere2.gguf", "synth-exaone4.gguf", "synth-deepseek4-hca.gguf"} {
+	for _, name := range []string{evictModels()[0], "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "synth-cohere2.gguf", "synth-exaone4.gguf", "synth-deepseek4-hca.gguf", "synth-qwen4exp.gguf"} {
 		t.Run(name, func(t *testing.T) {
 			eg := newEvictGateOf(t, name)
 			free := eg.run(t, nil, nil)

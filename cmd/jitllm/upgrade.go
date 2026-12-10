@@ -42,7 +42,7 @@ func upgrade(path string, w io.Writer) error {
 		fmt.Fprintf(w, "%s is already version %d\n", path, jlm.Version)
 	}
 	if stated {
-		fmt.Fprintf(w, "%s states what it lacked (its activations or its parts outside the blocks)\n", path)
+		fmt.Fprintf(w, "%s states what it lacked (its activations, its parts outside the blocks or its pooled keys' history)\n", path)
 	}
 	return nil
 }

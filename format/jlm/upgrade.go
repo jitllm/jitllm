@@ -39,3 +39,13 @@ func (c *Config) olderStatements() error {
 	}
 	return nil
 }
+
+// Unrestated refuses what an older writer stated another way and an
+// upgrade restates from the container (convert.StateStored): a selection
+// whose blocks pool their keys at every step.
+func (c *Config) Unrestated() error {
+	if c.Selection != nil && c.Selection.Rank == RankPooledAtStep {
+		return &UpgradeError{What: "its pooled keys as a history of their own"}
+	}
+	return nil
+}

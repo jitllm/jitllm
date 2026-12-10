@@ -2762,13 +2762,18 @@ func (s *Instance) kvCheck() error {
 // so it is stored under the same name; it is constant in the context length.
 //
 // It rides the same KVStore: the layer index is offset past the k and v range
-// (2*NLayer + li), so no interface changes and a store sees one more page kind.
-func (s *Instance) recurrentLayer(li int) int { return 2*s.c.NLayer + li }
+// of every paged layer, a block's history planes among them (pastPlanes + li),
+// so no interface changes and a store sees one more page kind.
+func (s *Instance) recurrentLayer(li int) int { return s.pastPlanes() + li }
 
 // logitsLayer is the store index the prompt's final logits go under. The
-// attention planes take 0..2*NLayer-1 and the recurrent summaries the NLayer
+// paged layers take 0..pastPlanes-1 and the recurrent summaries the NLayer
 // after them, so this sits past both and cannot collide with either.
-func (s *Instance) logitsLayer() int { return 3 * s.c.NLayer }
+func (s *Instance) logitsLayer() int { return s.pastPlanes() + s.c.NLayer }
+
+// pastPlanes is the first store index past every paged layer's k and v: the
+// blocks' and, after them, their histories past the rows' (newKVCacheRange).
+func (s *Instance) pastPlanes() int { return 2 * max(s.c.NLayer, len(s.kv.layers)) }
 
 // sealLogits stores the logits the prompt ended on, under the same fill-named
 // key as its partial page.
@@ -2899,7 +2904,7 @@ func (s *Instance) sealRecurrentTail(pos int) {
 
 // endsLayer is the store index the prompt ends past a chunk boundary go
 // under, past the logits' (logitsLayer).
-func (s *Instance) endsLayer() int { return 3*s.c.NLayer + 1 }
+func (s *Instance) endsLayer() int { return s.logitsLayer() + 1 }
 
 // kvEndSeats is how many prompt ends one chunk boundary remembers.
 const kvEndSeats = 4
@@ -3391,6 +3396,17 @@ func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, c
 	}
 	s := &kv.layers[sl]
 	w, n := s.ew, pos/s.period
+	if in {
+		// Every page the positions reach, an entry in it or not: the store
+		// names a prefix by the pages of each history of it, as the append
+		// that runs on the host leaves them.
+		for pg := 0; pg*s.p < pos; pg++ {
+			if !s.resident(pg) {
+				s.grow(pg)
+			}
+		}
+		s.written = max(s.written, pos)
+	}
 	if n == 0 {
 		return true
 	}
