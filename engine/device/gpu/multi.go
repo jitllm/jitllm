@@ -2581,6 +2581,9 @@ func (d *devTier) headFromSpace(h *nn.Head) bool {
 	}
 	if len(d.spaces) == 0 && d.fitSpaces(cs, d.spaceRoom()) {
 		d.SpaceShrinks++
+		// The prompt widths' scratch is charged beside the spaces made
+		// again, as respace charges it, taking back the slots it needs.
+		d.prewarmPromptWidths()
 	}
 	d.mu.Unlock()
 	d.respace()

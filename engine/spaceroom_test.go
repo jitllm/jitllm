@@ -80,23 +80,25 @@ func TestAPromptTakesOnlyTheSlotsItsHistoryNeeds(t *testing.T) {
 			}
 			want, whole, _ := run(streamedSpace(0))
 			// The room the blocks leave, and as many pages as a third of the
-			// experts take: the space is the room's, not the experts'.
+			// experts take: the spaces are the room's, not the experts'. The
+			// mixed model's pages come in more than one size, so a page is
+			// their mean.
 			k := m.Cfg.NExpertUsed
-			stride := whole.CacheBytes / uint64(max(whole.StreamCacheSize, 1))
+			stride := whole.CacheBytes / uint64(max(whole.SpaceSlots, 1))
 			pages := uint64(m.Cfg.NExpert*m.Cfg.NLayer) / 3
-			if whole.StreamCacheSize != m.Cfg.NExpert*m.Cfg.NLayer || whole.SpaceShrinks != 0 {
-				t.Fatalf("the unbudgeted space holds %d of %d pages, shrunk %d time(s): not a reference", whole.StreamCacheSize, m.Cfg.NExpert*m.Cfg.NLayer, whole.SpaceShrinks)
+			if whole.SpaceSlots != m.Cfg.NExpert*m.Cfg.NLayer || whole.SpaceShrinks != 0 {
+				t.Fatalf("the unbudgeted spaces hold %d of %d pages, shrunk %d time(s): not a reference", whole.SpaceSlots, m.Cfg.NExpert*m.Cfg.NLayer, whole.SpaceShrinks)
 			}
 			budget := whole.BudgetUsed - whole.CacheBytes + pages*stride
 			got, placed, st := run(append(streamedSpace(0), gpu.WithBudget(budget)))
 			t.Logf("budget %d: placed with a space of %d of %d pages (%d-byte slots); after %d positions %d bytes held in the space, %d shrink(s), %d block(s) dropped, %d of %d streamed blocks in it; hits %d -> %d, %d forms asked at a step",
-				budget, placed.StreamCacheSize, m.Cfg.NExpert*m.Cfg.NLayer, stride, len(prompt)+len(decode), st.CacheBytes, st.SpaceShrinks, st.CachesDropped,
+				budget, placed.SpaceSlots, m.Cfg.NExpert*m.Cfg.NLayer, stride, len(prompt)+len(decode), st.CacheBytes, st.SpaceShrinks, st.CachesDropped,
 				st.SpaceBlocks, st.Streaming, placed.StreamCacheHits, st.StreamCacheHits, st.UnformedAtStep)
 			switch {
-			case placed.SpacesMade == 0 || placed.StreamCacheSize <= 2*k:
-				t.Fatalf("placement made %d space(s) of %d pages: the context's history kept the space out", placed.SpacesMade, placed.StreamCacheSize)
+			case placed.SpacesMade == 0 || placed.SpaceSlots <= 2*k:
+				t.Fatalf("placement made spaces %d time(s), of %d pages: the context's history kept them out", placed.SpacesMade, placed.SpaceSlots)
 			case st.SpaceShrinks == 0:
-				t.Fatalf("a %d-position prompt beside a %d-page space took no slot back: the gate never charged the space", len(prompt), placed.StreamCacheSize)
+				t.Fatalf("a %d-position prompt beside a %d-page space took no slot back: the gate never charged the space", len(prompt), placed.SpaceSlots)
 			case st.CachesDropped != 0 || st.SpaceBlocks != st.Streaming || st.CacheBytes == 0:
 				t.Fatalf("%d block(s) dropped, %d of %d streamed blocks in the space, %d bytes held: the history's growth gave the space back whole",
 					st.CachesDropped, st.SpaceBlocks, st.Streaming, st.CacheBytes)

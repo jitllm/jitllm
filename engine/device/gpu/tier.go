@@ -720,7 +720,9 @@ type Stats struct {
 	CacheBytes                  uint64
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
-	StreamCacheSize int
+	// SpaceSlots is the pages the card's page spaces hold now, every size
+	// together.
+	StreamCacheSize, SpaceSlots int
 	// StreamCacheBytes is the bytes the device's expert caches hold now,
 	// beside their blocks' plain banks: copies of host pages, given back
 	// first when history or a block needs the card (dropCaches).
@@ -1139,6 +1141,7 @@ func (s *Stats) add(o Stats) {
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
 	s.Spaces += o.Spaces
+	s.SpaceSlots += o.SpaceSlots
 	s.SpacesMade += o.SpacesMade
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
@@ -2466,6 +2469,9 @@ func (d *devTier) stats() Stats {
 	s.SpaceFormats = len(formats)
 	s.StreamCacheBytes += d.spaceBytes()
 	s.Spaces = len(d.spaces)
+	for _, sp := range d.spaces {
+		s.SpaceSlots += sp.slots()
+	}
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.Formed())
 	}
