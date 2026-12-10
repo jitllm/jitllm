@@ -14,8 +14,10 @@ import (
 // TestARestoredPromptAnswersAsTheComputedOne: a chat prompt run on an engine
 // with the memory cache, the same prompt again (every position and its logits
 // restored), the chat with a turn appended (its first message's positions
-// restored, the rest computed), and that turn's ids with one more token (all
-// but its last row restored) each answer as an engine with no cache: the same
+// restored, the rest computed), that turn's ids with one more token (restored
+// to a restore point, the rest computed), and its ids to one row past that
+// point (all but the last row restored) each answer as an engine with no
+// cache: the same
 // token ids, and every step's logits bit for bit -- on the host and with the
 // model on a card. On the host, Qwen3-0.6B's greedy answer to this prompt has
 // a near tie at its 26th token (" the" over " you" by 0.005 nats), so a
@@ -81,15 +83,24 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 		return generate(t, e, o), lgs
 	}
 	var turnAnswer []int32
-	for i, o := range []GenerateOptions{first, first, turn, {}} {
-		if i == 3 {
-			o = GenerateOptions{ModelID: "m", MaxTokens: gen, Sampling: &engine.Sampler{},
-				Prompt: idsPrompt(append(slices.Clone(turnIDs), turnAnswer[0]))}
+	point := 0
+	for i, o := range []GenerateOptions{first, first, turn, {}, {}} {
+		ids := func(p []int32) GenerateOptions {
+			return GenerateOptions{ModelID: "m", MaxTokens: gen, Sampling: &engine.Sampler{}, Prompt: idsPrompt(p)}
+		}
+		switch i {
+		case 3:
+			o = ids(append(slices.Clone(turnIDs), turnAnswer[0]))
+		case 4:
+			o = ids(slices.Clone(turnIDs[:point+1]))
 		}
 		want, wantLg := run(cold, clm, o)
 		got, gotLg := run(warm, wlm, o)
-		if i == 2 {
+		switch i {
+		case 2:
 			turnAnswer = want.ids
+		case 3:
+			point = got.started
 		}
 		if !want.batched || !got.batched {
 			t.Fatalf("request %d did not run as a row of the step loop (cold %v, warm %v)", i, want.batched, got.batched)
@@ -123,8 +134,10 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 			t.Fatalf("the repeated prompt restored %d of its %d positions, want all", got.started, got.promptTokens)
 		case i == 2 && (got.started == 0 || got.started >= got.promptTokens):
 			t.Fatalf("the appended turn restored %d of its %d positions, want its first message's", got.started, got.promptTokens)
-		case i == 3 && got.started != got.promptTokens-1:
-			t.Fatalf("the turn with one more token restored %d of its %d positions, want all but the last", got.started, got.promptTokens)
+		case i == 3 && (got.started == 0 || got.started >= got.promptTokens-1):
+			t.Fatalf("the turn with one more token restored %d of its %d positions, want a restore point short of it", got.started, got.promptTokens)
+		case i == 4 && got.started != got.promptTokens-1:
+			t.Fatalf("the prompt one row past its restore point restored %d of its %d positions, want all but the last", got.started, got.promptTokens)
 		}
 		t.Logf("request %d: %d of %d positions restored; %d tokens and their logits identical",
 			i, got.started, got.promptTokens, len(got.ids))

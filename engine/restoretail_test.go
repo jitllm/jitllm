@@ -9,21 +9,21 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestARestoredPromptsLastRowRunsAsThePrompt: a prompt whose every row but
-// its last the store holds (an earlier prompt one row shorter left them)
-// restores them and runs that row, and the logits it ends on and every
-// decode step's after it are the ones the prompt computed whole gives, bit
-// for bit -- on the host and with every block on each device. Against a
-// restored row of one run as a decode step, another form than the prompt's,
-// the logits part at the prompt's end.
+// TestARestoredPromptsLastRowRunsAsThePrompt: a prompt one row past a
+// restore point (a kvChunk boundary) that a longer prompt before it left in
+// the store restores every row but its last and runs that row, and the
+// logits it ends on and every decode step's after it are the ones the prompt
+// computed whole gives, bit for bit -- on the host and with every block on
+// each device. Against a restored row of one run as a decode step, another
+// form than the prompt's, the logits part at the prompt's end.
 func TestARestoredPromptsLastRowRunsAsThePrompt(t *testing.T) {
-	const n, gen = 40, 8
+	const n, gen = 2*kvChunk + 1, 8
 	m, err := model.Open(jlmOf(t, testmodels.Path("Qwen3-0.6B-Q8_0.gguf")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	prompt := make([]int32, n)
+	prompt := make([]int32, n+7)
 	for j := range prompt {
 		prompt[j] = int32((300 + j*7) % m.Cfg.NVocab)
 	}
@@ -74,11 +74,11 @@ func TestARestoredPromptsLastRowRunsAsThePrompt(t *testing.T) {
 				}
 				return out, s.KVRestored()
 			}
-			want, _ := run(prompt, false)
-			if _, k := run(prompt[:n-1], true); k != 0 {
-				t.Fatalf("the shorter prompt restored %d positions from an empty store", k)
+			want, _ := run(prompt[:n], false)
+			if _, k := run(prompt, true); k != 0 {
+				t.Fatalf("the longer prompt restored %d positions from an empty store", k)
 			}
-			got, k := run(prompt, true)
+			got, k := run(prompt[:n], true)
 			if k != n-1 {
 				t.Fatalf("the prompt restored %d of its %d positions, want all but its last", k, n)
 			}
