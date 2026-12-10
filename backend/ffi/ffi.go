@@ -86,7 +86,7 @@ func (p *prepared) call(rv unsafe.Pointer, av []unsafe.Pointer) {
 // call finding every frame busy allocates its own, so concurrency is never
 // refused, only paid for past nframes concurrent calls of one entry point.
 // TestCallArgumentsStayOnTheStack gates the uncontended path at zero
-// allocations.
+// allocations of this package's; goffi's arm64 call makes one of its own.
 const nframes = 8
 
 type frameInit[F any] interface {
