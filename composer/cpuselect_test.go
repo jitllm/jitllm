@@ -14,12 +14,15 @@ import (
 // row of width W (keys at its start), the selection's index heads of Di at
 // Offset, in G groups, blocks of B, K kept, L forced, a ReLU and weights
 // where Relu, the values the keys' own pool where Latent, a block scored by
-// its first position where Firsts.
+// its first position where Firsts. Where Ties, two positions in three have
+// no indexer key, so they score exactly 0 and the quota cuts through them;
+// LateTies breaks such a tie to the later position, a violation.
 type selectCase struct {
 	name                 string
 	H, KV, Dk, W, Hi, G  int
 	Di, Off, B, K, L     int
 	Relu, Latent, Firsts bool
+	Ties, LateTies       bool
 }
 
 // selectOracle is the selection the case states over n positions' keys: for
@@ -57,6 +60,9 @@ func selectOracle(sc selectCase, keys [][]float32, iq, iw []float32, n int, noLo
 		order := make([]int, n)
 		for i := range order {
 			order[i] = i
+			if sc.LateTies {
+				order[i] = n - 1 - i
+			}
 		}
 		sort.SliceStable(order, func(a, b int) bool { return s[order[a]] > s[order[b]] })
 		kept := make([]bool, nb)
@@ -106,6 +112,7 @@ func TestComposedCPUSelect(t *testing.T) {
 		{name: "blocksJ", H: 4, KV: 1, Dk: 16, W: 24, Hi: 4, G: 2, Di: 8, Off: 16, B: 8, K: 4, L: 2, Latent: true},
 		{name: "dense", H: 4, KV: 2, Dk: 8, W: 24, Hi: 2, G: 2, Di: 8, Off: 16, B: 8, K: 9, L: 2},
 		{name: "blocksFirst", H: 4, KV: 2, Dk: 8, W: 24, Hi: 2, G: 2, Di: 8, Off: 16, B: 8, K: 4, L: 2, Firsts: true},
+		{name: "ties", H: 4, KV: 1, Dk: 16, W: 24, Hi: 4, G: 1, Di: 8, Off: 16, B: 1, K: 40, L: 0, Relu: true, Latent: true, Ties: true},
 	} {
 		t.Run(sc.name, func(t *testing.T) { composedCPUSelect(t, hostArm(), sc) })
 	}
@@ -157,6 +164,9 @@ func composedCPUSelect(t *testing.T, cpuOn cpuArm, sc selectCase) {
 	keys, vals := make([][]float32, n), make([][]float32, n)
 	for p := range n {
 		keys[p], vals[p] = vec(sc.W), vec(sc.W)
+		if sc.Ties && p%3 != 0 {
+			clear(keys[p][sc.Off : sc.Off+sc.Di])
+		}
 		if sc.Latent {
 			vals[p] = keys[p]
 		}
@@ -294,6 +304,13 @@ func composedCPUSelect(t *testing.T, cpuOn cpuArm, sc selectCase) {
 		if e := nmse(want(selectOracle(other, keys, iqv, iwv, n, false))); !(e > 1e-6) {
 			t.Errorf("against the definition scoring a block by its %s the NMSE is %.3e: the gate cannot tell the two",
 				map[bool]string{true: "first position", false: "best"}[other.Firsts], e)
+		}
+	}
+	if sc.Ties {
+		late := sc
+		late.LateTies = true
+		if e := nmse(want(selectOracle(late, keys, iqv, iwv, n, false))); !(e > 1e-6) {
+			t.Errorf("against the definition keeping the later of equal scores the NMSE is %.3e: the gate cannot see the tie order", e)
 		}
 	}
 }

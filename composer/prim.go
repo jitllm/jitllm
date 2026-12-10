@@ -258,6 +258,9 @@ type Range struct {
 	// Period, past 1, counts the range in entries of that many positions
 	// each (History.Period).
 	Period int
+	// Blocks is a range of a selection's blocks, not of positions a page
+	// holds: no pass pages it.
+	Blocks bool
 }
 
 // Heads is attention's geometry: rows, query heads, key heads, head width.

@@ -45,7 +45,7 @@ func generate(p Prim) (*Kernel, error) {
 	}
 	g := &generator{k: k, p: &p, flat: map[Operand]int{}, shaped: map[Operand]int{}}
 	if r := p.Facts.Range; r != nil {
-		pos := &Positions{Axis: r.Axis, Loop: -1, Align: 1, Period: r.Period}
+		pos := &Positions{Axis: r.Axis, Loop: -1, Align: 1, Period: r.Period, Blocks: r.Blocks}
 		if p.Kind != PrimMap && r.Axis == len(p.Shape)-1 {
 			pos.Axis, pos.Loop = -1, c
 		}
