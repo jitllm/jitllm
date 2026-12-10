@@ -1640,7 +1640,7 @@
           "POST"
         ],
         "surface": "api",
-        "note": "success for a model the server has; it downloads from no registry",
+        "note": "imports the model from the server's model stores, or success for a model it has; it downloads from no registry",
         "fields": [
           {
             "name": "model",
