@@ -101,7 +101,7 @@ func headRun(d backend.Device, codes []composer.Code, kerns []backend.Kernel, g 
 			case o.Kind == composer.OperandWeight:
 				err = fmt.Errorf("%s binds %+v, which the gate does not hold", c.Name, o)
 				return
-			case rows > 0 && o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case rows > 0 && o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				b, ok := own[o]
 				if !ok {
 					if b, err = alloc(append([]uint32{uint32(rows)}, poisoned(guard)...)); err != nil {

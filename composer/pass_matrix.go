@@ -1179,11 +1179,14 @@ func cutCombine(k *Kernel, planes Operand, cut Cut, rows int) *Kernel {
 }
 
 // cutOf is the nodes of the row tiles a call's rows reach and the segments
-// it is cut in at cut (Cut.Of).
+// it is cut in at cut (Cut.Of): by the rows its table of the cut states
+// (TableCut), never fewer than the call's own.
 func (k *Kernel) cutOf(cut Cut) (int, int) {
 	U := ir.U32
-	units := k.liveElements([]int{cut.Units}, cut.Live, cut.Tile)
-	q := k.bin(OpDiv, U, k.u32(cut.Units), units)
+	rows := k.liveRows(cut.Live)
+	units := k.rowsElements(rows, []int{cut.Units}, cut.Live, cut.Tile)
+	formed := k.bin(OpMax, U, k.tableRows(TableCut, cut.Live), rows)
+	q := k.bin(OpDiv, U, k.u32(cut.Units), k.rowsElements(formed, []int{cut.Units}, cut.Live, cut.Tile))
 	s := k.u32(1)
 	for x := 2; x <= cut.Most; x *= 2 {
 		s = k.add(Node{Op: OpSelect, Type: U, A: k.add(Node{Op: OpLess, Type: ir.Pred, A: q, B: k.u32(x)}), B: s, C: k.u32(x)})

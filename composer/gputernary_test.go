@@ -90,6 +90,16 @@ func runGraph(d backend.Device, codes []composer.Code, kerns []backend.Kernel, i
 // each kernel launched at its groups for them
 // (Code.LiveGroups); 0 leaves the table poisoned and launches the form's
 // capacity.
+// tableName is the name a gate's tables hold o's words under: the rows a
+// cut is chosen by (composer.TableCut) are the call's, as at a call stating
+// no form.
+func tableName(o composer.Operand) string {
+	if o.Kind == composer.OperandTable && o.Table == composer.TableCut {
+		return composer.TableCall.String()
+	}
+	return o.Name
+}
+
 func runGraphRows(d backend.Device, codes []composer.Code, kerns []backend.Kernel, in, out graph.ValueID, x []float32, n, guard int,
 	planes [3][]uint32, rows int) (res []float32, tail []uint32, err error) {
 	return runGraphRowsWith(d, codes, kerns, in, out, x, n, guard, planes, rows, nil)
@@ -168,7 +178,7 @@ func runGraphRowsWith(d backend.Device, codes []composer.Code, kerns []backend.K
 				args[i] = b
 			case o.Kind == composer.OperandWeight || o.Kind == composer.OperandVector:
 				return nil, nil, fmt.Errorf("%s binds %+v, which the gate does not hold", c.Name, o)
-			case rows > 0 && o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case rows > 0 && o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				b, ok := own[o]
 				if !ok {
 					if b, err = alloc(append([]uint32{uint32(rows)}, poisoned(guard)...)); err != nil {

@@ -77,6 +77,9 @@ type gpuSession struct {
 	cut []float32
 	// split is what a split step fills (SetSplit).
 	split *nn.SplitOut
+	// form is the rows of the call whose codes the next prompt calls run
+	// (SetForm).
+	form int
 }
 
 // SetPrompt says whether the session's calls that follow are a prompt's

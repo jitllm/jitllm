@@ -141,6 +141,9 @@ type devSess struct {
 	pleHost, pleStage []float32
 	// cutHost is the cut rows the next call's first half writes (SetCut).
 	cutHost []float32
+	// formRows is the rows of the call whose codes the next prompt calls
+	// run (SetForm), 0 for each call's own.
+	formRows int
 	// split is what the session's one-row calls fill as they split a
 	// streamed block's step by where its pages are (nn.SplitDevice), nil
 	// for no split.

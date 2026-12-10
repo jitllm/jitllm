@@ -686,10 +686,10 @@ func (r *passRunner) run(codes []composer.Code, lo, hi int, vals map[graph.Value
 				default:
 					w = poisoned(len(w))
 				}
-			case o.Kind == composer.OperandTable && over[o.Name] != nil:
-				key, w = fmt.Sprintf("t%s#%d", o.Name, r.calls), over[o.Name]
-			case o.Kind == composer.OperandTable && base[o.Name] != nil:
-				key, w = "t"+o.Name, base[o.Name]
+			case o.Kind == composer.OperandTable && over[tableName(o)] != nil:
+				key, w = fmt.Sprintf("t%s#%d", tableName(o), r.calls), over[tableName(o)]
+			case o.Kind == composer.OperandTable && base[tableName(o)] != nil:
+				key, w = "t"+tableName(o), base[tableName(o)]
 			case o.Kind == composer.OperandVector && r.vecs[o.Role] != nil:
 				key, w = fmt.Sprintf("r%d", o.Role), r.vecs[o.Role]
 			case o.Kind == composer.OperandValue && vals[o.Value] != nil:

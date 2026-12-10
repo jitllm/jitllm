@@ -579,7 +579,15 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 				return nil, err
 			}
 			s.cutFor(r, hi-1, n)
-			if s.callTellOn(r, li, p0, n) && r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh) {
+			formed := form != n && r.form != nil
+			if formed {
+				r.form.SetForm(form)
+			}
+			ran := s.callTellOn(r, li, p0, n) && r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh)
+			if formed {
+				r.form.SetForm(0)
+			}
+			if ran {
 				headDone = fh != nil
 				li = hi - 1
 				if s.cutAt(li) {

@@ -107,8 +107,8 @@ func (r *recRun) launch() error {
 				key, w = fmt.Sprintf("v%d", o.Value), r.vals[o.Value]
 			case o.Kind == composer.OperandTable && r.share[o.Name] != "":
 				key, w = "t"+r.share[o.Name], r.tables[r.share[o.Name]]
-			case o.Kind == composer.OperandTable && r.tables[o.Name] != nil:
-				key, w = "t"+o.Name, r.tables[o.Name]
+			case o.Kind == composer.OperandTable && r.tables[tableName(o)] != nil:
+				key, w = "t"+tableName(o), r.tables[tableName(o)]
 			case o.Kind == composer.OperandWeight:
 				key, w = fmt.Sprintf("w%d", o.Role), r.wts[o.Role]
 			case bd.Words != nil:
