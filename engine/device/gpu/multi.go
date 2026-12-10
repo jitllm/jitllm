@@ -1315,9 +1315,8 @@ func (g *devTier) makeSpace(owe uint64) {
 // own, so a byte of any class's space saves as much as any other's. A class
 // whose share holds no more than a call's selection makes none, and its
 // share goes to the rest. Each space holds at most every expert of its
-// blocks, its class's most and its share of the stated pages (SpacePages),
-// and the blocks join it. It reports whether any was made. Callers hold
-// g.mu.
+// blocks and its class's most, and the blocks join it. It reports whether
+// any was made. Callers hold g.mu.
 func (g *devTier) fitSpaces(cs []spaceClass, owe uint64) bool {
 	// The room as room() counts it. The budget already leaves the driver its
 	// headroom.
@@ -1329,14 +1328,11 @@ func (g *devTier) fitSpaces(cs []spaceClass, owe uint64) bool {
 	room := g.limit - held
 	n := make([]int, len(cs))
 	out := make([]bool, len(cs))
-	stated := make([]int, len(cs))
 	for {
 		var want uint64
-		all := 0
 		for i := range cs {
 			if e, _ := cs[i].experts(); !out[i] {
 				want += uint64(e) * uint64(cs[i].stride)
-				all += e
 			}
 		}
 		if want == 0 {
@@ -1355,10 +1351,8 @@ func (g *devTier) fitSpaces(cs []spaceClass, owe uint64) bool {
 			if cs[i].most > 0 {
 				n[i] = min(n[i], cs[i].most)
 			}
-			// The stated pages are the card's, split as the room is.
 			if g.SpacePages > 0 {
-				stated[i] = min(e, g.SpacePages*e/all)
-				n[i] = min(n[i], stated[i])
+				n[i] = min(n[i], g.SpacePages)
 			}
 			// The space must hold more than a call's selection to keep anything.
 			if n[i] <= k {
@@ -1370,7 +1364,7 @@ func (g *devTier) fitSpaces(cs []spaceClass, owe uint64) bool {
 		}
 	}
 	for i := range cs {
-		if g.SpacePages > 0 && !out[i] && stated[i] > n[i] {
+		if e, _ := cs[i].experts(); g.SpacePages > 0 && !out[i] && min(e, g.SpacePages) > n[i] {
 			g.StreamCacheShort++
 		}
 	}
