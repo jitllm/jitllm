@@ -6,6 +6,8 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
+	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // fakeView is n bytes of a fakeBuf from off: its Free leaves the memory to
@@ -191,11 +193,138 @@ func TestTheSpaceHoldsNoUnwrittenContext(t *testing.T) {
 	gt.mu.Lock()
 	gt.planHist = 1 << 40
 	gt.mu.Unlock()
-	gt.makeSpace()
+	gt.makeSpace(nil)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.space == nil || g.space.slots() != slots || len(g.spaceLayers()) != 2 {
 		t.Fatalf("a plan of %d bytes of history left the space %d slots of %d, %d blocks in it", gt.planHist, slotsOf(g.space), slots, len(g.spaceLayers()))
+	}
+}
+
+// TestTheHeadTakesItsRoomBeforeTheSpace: a placement whose head is still to
+// come leaves the card's expert page space for after it (endPlacement). The
+// head takes its room first and the space is made once, from what the head
+// leaves (respace), every streamed block in it, so its blocks' prompt forms
+// are composed once.
+//
+// VIOLATION SIGNATURE. Making the space as the placement closes, before the
+// head, leaves the head only the room the space leaves (spaceRoom): the head
+// takes its room from the space (SpaceYields 1) and the space is made a
+// second time (SpacesMade 2), its blocks' forms composed again.
+func TestTheHeadTakesItsRoomBeforeTheSpace(t *testing.T) {
+	const k, plane, nvocab = 2, 4096, 16384
+	p := fakePlan()
+	q4 := func(rows, k int) nn.Weight {
+		return nn.Weight{T: quant.Q4_0, Data: make([]byte, rows*(k/32)*18), Rows: rows, K: k}
+	}
+	head := func() *nn.Head {
+		return headGraphs(&nn.Head{Vectors: []nn.RoleVector{{Role: jlm.RoleOutputNorm, V: make([]float32, p.NEmbd)}},
+			W: q4(nvocab, p.NEmbd), Logits: make([]float32, nvocab)}, p, jlm.RoleOutput)
+	}
+	used := func(g *devTier) uint64 {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return g.used
+	}
+	// What the head charges a card holding the block.
+	sz, err := New([]Slot{{Dev: &fakeDev{}, Bytes: 1 << 40}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sz.PrepLayer(2, p, denseWeights(p, q4)) {
+		t.Fatalf("sizing run: the block was refused: %s", sz.Err())
+	}
+	before := used(sz.devs[0])
+	if !sz.PrepHead(head()) {
+		t.Fatalf("sizing run: the head was refused: %s", sz.Err())
+	}
+	hc := used(sz.devs[0]) - before
+	sz.Close()
+
+	d := &fakeDev{}
+	gt, err := New([]Slot{{Dev: d, Bytes: 1 << 40}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gt.Close)
+	if !gt.PrepLayer(2, p, denseWeights(p, q4)) {
+		t.Fatalf("the block was refused: %s", gt.Err())
+	}
+	g := gt.devs[0]
+	var sh [3][3]int
+	for m := range sh {
+		sh[m][0] = plane
+	}
+	_, stride := spaceLayout(sh)
+	g.mu.Lock()
+	room := g.spaceRoom()
+	g.mu.Unlock()
+	if hc <= room+uint64(stride) {
+		t.Fatalf("the head's %d bytes fit the %d the space leaves: the order cannot show", hc, room)
+	}
+	// The card holds the head and a space of more than a selection beside
+	// the room it leaves; a space made first would take the head's room too.
+	slots := int(room/uint64(stride)) + 2*k + 4
+	spaceStreams(t, g, d, 2, k, slots+int(hc/uint64(stride))+2, plane)
+	g.mu.Lock()
+	g.limit = g.used + uint64(slots*stride) + hc
+	g.mu.Unlock()
+
+	gt.PlanBlocks(3, 0, hc)
+	gt.endPlacement()
+	if !gt.PrepHead(head()) {
+		t.Fatalf("the head was refused a card with its room: %s", gt.Err())
+	}
+	gt.SizeSpaces()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	made, yields, in := g.SpacesMade, g.SpaceYields, len(g.spaceLayers())
+	t.Logf("head %d bytes, room %d, %d-byte slots: %d space(s) made, %d head(s) from the space, %d slots, %d of 2 blocks in it",
+		hc, room, stride, made, yields, slotsOf(g.space), in)
+	switch {
+	case !g.headPlaced(g.bs):
+		t.Fatal("the head is not on the card")
+	case yields != 0 || made != 1:
+		t.Fatalf("the space was made %d times and the head took its room from it %d times: want once and none", made, yields)
+	case in != 2 || slotsOf(g.space) <= k:
+		t.Fatalf("a space of %d slots holding %d of 2 blocks, want more than a selection of %d holding both", slotsOf(g.space), in, k)
+	}
+}
+
+// TestAStepTakesItsRoomFromTheSpace: a step whose scratch and promised
+// history do not fit beside the card's expert page space takes the slots
+// it needs from the space (stepFits), as every charge after placement does,
+// rather than report no room and send blocks off the card.
+//
+// VIOLATION SIGNATURE. Asking the history pools alone (kvCompact) finds no
+// room on a card the space fills: the step reports none and the engine
+// relocates blocks to the CPU, the space going with them. On a card charged
+// past its budget, asking dropCaches whether nothing fits with the space
+// gone (room(n - space)) says no, and nothing goes.
+func TestAStepTakesItsRoomFromTheSpace(t *testing.T) {
+	const k, slots = 2, 20
+	_, g, _, stride := spaceTier(t, k, slots, 0)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.makeSpace(g.spaceRoom())
+	if slotsOf(g.space) != slots {
+		t.Fatalf("placement made a space of %d slots, want %d", slotsOf(g.space), slots)
+	}
+	need := uint64(3 * stride)
+	if !g.stepFits(need) {
+		t.Fatalf("a step of %d bytes found no room on a card whose space holds %d slots", need, slots)
+	}
+	if g.SpaceShrinks != 1 || g.CachesDropped != 0 || slotsOf(g.space) != slots-3 || len(g.spaceLayers()) != 2 {
+		t.Fatalf("after the step: %d shrink(s), %d block(s) dropped, %d slots holding %d of 2 blocks; want one shrink to %d slots",
+			g.SpaceShrinks, g.CachesDropped, slotsOf(g.space), len(g.spaceLayers()), slots-3)
+	}
+	// A card charged past its budget: the step asks for nothing more, and
+	// the space gives back the excess.
+	over := g.limit - g.used + 1
+	g.charge(over)
+	defer g.refund(over)
+	if !g.stepFits(0) || g.SpaceShrinks != 2 || slotsOf(g.space) != slots-4 {
+		t.Fatalf("a card %d bytes past its budget: %d shrink(s), %d slots; want a second shrink to %d slots", g.used-g.limit, g.SpaceShrinks, slotsOf(g.space), slots-4)
 	}
 }
 

@@ -2173,6 +2173,9 @@ type GPU struct {
 	// already holding another model's weights is counted for what it has left.
 	planHist, planHead uint64
 	planBase           []uint64
+	// headDue is a plan's head not yet placed: the placement's close leaves
+	// a card's expert page space to be made after it (endPlacement).
+	headDue bool
 	// left is, by session, the device each block it released was on, until
 	// the block is placed again: a block given back to be offered again
 	// (its experts paged in place of resident) goes back there rather than

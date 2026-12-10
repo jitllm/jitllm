@@ -670,6 +670,7 @@ func (g *GPU) PlanBlocks(n int, history, head uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.planN, g.share, g.planHist, g.planHead = n, nil, history, head
+	g.headDue = head > 0 && g.head == nil
 	g.spreadAll = g.StreamExperts && g.SpacePages == 0
 	g.streamPlanned, g.streamSeen = false, 0
 	if g.Config.FillFirst {
@@ -930,10 +931,52 @@ func (g *GPU) mixturePages(li int, p *nn.LayerPlan) bool {
 	return !d.stream[li]
 }
 
-// makeSpace makes each card's one page space once placement has ended: the
-// budget less what the card holds now is one space of expert pages every
-// block paging its experts shares, a block short of a slot evicting
-// whichever block's page the order gives up first (expSpace).
+// endPlacement closes a placement on every card: the card's expert page
+// space (makeSpace), its streams warmed into the host's frames and its
+// prompt widths formed over the space. A card whose space waits for a head
+// the placement has yet to place warms its streams and leaves the rest:
+// the head is read every token, an expert page at its selection rate, so
+// it takes its room first and the space is made from what it leaves
+// (respace, after PrepHead or at SizeSpaces), its blocks' forms composed
+// once, over it.
+func (g *GPU) endPlacement() {
+	g.mu.Lock()
+	due := g.headDue
+	g.headDue = false
+	g.mu.Unlock()
+	var later []bool
+	for _, d := range g.devs {
+		d.mu.Lock()
+		later = append(later, due && d.spaceAfterHead())
+		d.mu.Unlock()
+	}
+	g.makeSpace(later)
+	if !g.NoStreamWarm {
+		for _, d := range g.devs {
+			d.warmStreams()
+		}
+	}
+	for i, d := range g.devs {
+		if !later[i] {
+			d.mu.Lock()
+			d.prewarmPromptWidths()
+			d.mu.Unlock()
+		}
+	}
+}
+
+// spaceAfterHead reports whether the card's space is made after the head
+// (respace): it has none yet and blocks that page their experts. Callers
+// hold g.mu.
+func (g *devTier) spaceAfterHead() bool {
+	return g.space == nil && g.SpacePages >= 0 && len(g.uncachedStreams()) > 0
+}
+
+// makeSpace makes each card's one page space once placement has ended,
+// except on the cards later marks (nil: none): the budget less what the
+// card holds now is one space of expert pages every block paging its
+// experts shares, a block short of a slot evicting whichever block's page
+// the order gives up first (expSpace).
 // Config.SpacePages states its pages instead (negative: none). Measured
 // rather than estimated -- the scratch, the head and the shared bank are
 // whatever they came to -- and per card, so a card that took the head
@@ -944,14 +987,17 @@ func (g *GPU) mixturePages(li int, p *nn.LayerPlan) bool {
 // the blocks on their plain bank.
 //
 // What outranks a copy of a host page comes first: each card leaves the room
-// what arrives after placement takes (spaceRoom), a head that does not fit
-// beside the space takes its room from it (prepHead), and a charge past
-// that room takes back the slots it needs (shrinkSpace).
-func (g *GPU) makeSpace() {
+// what arrives after placement takes (spaceRoom), a head placed after the
+// space that does not fit beside it takes its room from it (headFromSpace),
+// and a charge past that room takes back the slots it needs (shrinkSpace).
+func (g *GPU) makeSpace(later []bool) {
 	if g.SpacePages < 0 {
 		return
 	}
-	for _, d := range g.devs {
+	for i, d := range g.devs {
+		if i < len(later) && later[i] {
+			continue
+		}
 		d.mu.Lock()
 		d.makeSpace(d.spaceRoom())
 		d.mu.Unlock()
@@ -992,17 +1038,6 @@ func (g *devTier) spaceRoom() uint64 {
 		n += uint64(grow) * kp.pageBytes(l)
 	}
 	return n
-}
-
-// warmStreams is devTier.warmStreams on every device, none with
-// Config.NoStreamWarm.
-func (g *GPU) warmStreams() {
-	if g.NoStreamWarm {
-		return
-	}
-	for _, d := range g.devs {
-		d.warmStreams()
-	}
 }
 
 // streamedBanks is the bytes the frames hold for every bank this card
@@ -2463,10 +2498,12 @@ func (g *GPU) SizeSpaces() {
 	}
 }
 
-// respace makes the card's expert page space again where a charge after it
-// gave it back (a buffer makes its room as every buffer does, dropCaches):
-// the streamed blocks join the space what is left makes, and their parts
-// are formed over it as the placement's close forms them.
+// respace makes the card's expert page space where it has none: once the
+// head has its room, where the placement's close left the space for it
+// (endPlacement), or again where a charge after it gave it back (a buffer
+// makes its room as every buffer does, dropCaches). The streamed blocks
+// join the space what is left makes, and their parts are formed over it
+// as the placement's close forms them.
 //
 // Forming the parts over the space takes room of its own (their instances,
 // the arena they grow), which a space sized to the last byte leaves none
