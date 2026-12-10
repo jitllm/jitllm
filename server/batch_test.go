@@ -759,18 +759,27 @@ func TestBatchARefusedJointStepRunsTheRowsAlone(t *testing.T) {
 	})
 }
 
-// TestBatchASessionNotWhollyOnTheDeviceRunsAlone: a session holding some of
-// the model's blocks on the host cannot be a row; it runs on its gates as
-// every session did before the loop, beside a session that is a row, and both
-// answer. With batching off (MaxBatchRows 1) there is no loop at all.
-func TestBatchASessionNotWhollyOnTheDeviceRunsAlone(t *testing.T) {
-	eachBatchModel(t, notWhollyOnTheDevice)
+// TestBatchASessionAcrossTheSeamIsARow: a session holding some of its
+// model's blocks on the CPU device and the rest on the card is a row of the
+// step loop (the routed arm, engine.Instance.RoutedSteppable), beside a session
+// wholly on the card; both answer, and the capped load stays where it was put.
+// With batching off (MaxBatchRows 1) there is no loop at all.
+//
+// The two sessions are of two models: placement is the instance's, so a
+// session of the same model capped at two device blocks would cap the other
+// with it.
+func TestBatchASessionAcrossTheSeamIsARow(t *testing.T) {
+	eachBatchModel(t, acrossTheSeam)
 }
 
-func notWhollyOnTheDevice(t *testing.T, name string) {
+func acrossTheSeam(t *testing.T, name string) {
 	e, lm, c := batchEngine(t, name, Config{}, 3, nil)
 	ctx := context.Background()
-	if _, err := e.CreateSession(SessionOptions{ModelID: "dev", SessionID: "split", MaxSeq: 64, MaxDeviceBlocks: 2}); err != nil {
+	if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, name), ModelID: "split", DeviceIDs: []string{"gpu:0", "cpu"},
+		MaxDeviceBlocks: 2}); err != nil {
+		t.Fatalf("loading %s capped at 2 device blocks: %v", name, err)
+	}
+	if _, err := e.CreateSession(SessionOptions{ModelID: "split", SessionID: "split", MaxSeq: 64}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.CreateSession(SessionOptions{ModelID: "dev", SessionID: "whole", MaxSeq: 64}); err != nil {
@@ -781,15 +790,13 @@ func notWhollyOnTheDevice(t *testing.T, name string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Both run beside other sessions: the whole one as a row of the step,
-		// the split one interleaved with it a step at a time.
 		dev, want := q.Msg.GetSession().GetDeviceBlocks(), v1.ExecutionMode_EXECUTION_MODE_PARALLEL
 		if id == "whole" {
 			if dev != int32(lm.m.Cfg.NLayer) {
-				t.Skipf("NO DEVICE ROOM: the card took %d of %d blocks", dev, lm.m.Cfg.NLayer)
+				t.Fatalf("the whole session holds %d of %d blocks on the card", dev, lm.m.Cfg.NLayer)
 			}
-		} else if dev >= int32(lm.m.Cfg.NLayer) {
-			t.Fatalf("the split session holds all %d blocks", dev)
+		} else if dev == 0 || dev >= int32(lm.m.Cfg.NLayer) {
+			t.Fatalf("the split session holds %d of %d blocks on the card, want some and not all", dev, lm.m.Cfg.NLayer)
 		}
 		if got := q.Msg.GetSession().GetExecution(); got != want {
 			t.Fatalf("session %s (%d device blocks) reports %v, want %v", id, dev, got, want)
@@ -809,12 +816,19 @@ func notWhollyOnTheDevice(t *testing.T, name string) {
 		}()
 	}
 	wg.Wait()
+	q, err := c.session.GetSession(ctx, req(&v1.GetSessionRequest{SessionId: "split"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dev := q.Msg.GetSession().GetDeviceBlocks(); dev != 2 {
+		t.Fatalf("the load capped at 2 device blocks holds %d after a generate", dev)
+	}
 	for id, r := range got {
 		if r.err != nil || r.finished.GetCompletionTokens() == 0 {
 			t.Fatalf("%s: %v, finished %+v", id, r.err, r.finished)
 		}
-		if r.started.GetBatched() != (id == "whole") {
-			t.Fatalf("%s ran batched=%v", id, r.started.GetBatched())
+		if !r.started.GetBatched() {
+			t.Fatalf("%s ran alone, not as a row", id)
 		}
 	}
 	off, _, offc := batchEngineNoLoop(t, name)
