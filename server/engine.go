@@ -219,6 +219,7 @@ func (c *Config) withDefaults() {
 	if c.ModelDir == "" {
 		c.ModelDir = "models"
 	}
+	c.ModelDir = absDir(c.ModelDir)
 	if c.PromptChunk <= 0 {
 		c.PromptChunk = nn.MaxDevicePrefillChunk
 	}
@@ -342,7 +343,20 @@ func (e *Engine) ModelDir() string {
 
 // SetModelDir moves ModelDir, for a front end whose model folder is a
 // setting the person can change while the engine runs.
-func (e *Engine) SetModelDir(dir string) { e.modelDir.Store(&dir) }
+func (e *Engine) SetModelDir(dir string) {
+	dir = absDir(dir)
+	e.modelDir.Store(&dir)
+}
+
+// absDir is dir made absolute against the working directory, once: the
+// library's paths are a load's (ResolvePath), which reads a relative path
+// against the models folder, so a folder named relative joined twice.
+func absDir(dir string) string {
+	if a, err := filepath.Abs(dir); err == nil {
+		return a
+	}
+	return dir
+}
 
 // Config returns the configuration the Engine was built with, its defaults
 // filled in.
@@ -3187,6 +3201,7 @@ func (e *Engine) ScanModels(dir string) ([]ModelFileInfo, string, error) {
 	if dir == "" {
 		dir = e.ModelDir()
 	}
+	dir = absDir(dir)
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, dir, err
