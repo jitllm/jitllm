@@ -94,9 +94,11 @@ def build(models, src, hfdir, lcpp):
             if n.endswith("position_embedding.weight"):
                 p.copy_(torch.randn_like(p) * 4)
             elif n.endswith("patch_embedding.weight"):
-                # Smaller than the table, so the table's resampling is
-                # load-bearing (the aligned-corners violation).
-                p.mul_(0.1)
+                # Half, beside the table at x4: the table's resampling is
+                # load-bearing (aligned corners move the rows 6.4e-2) and the
+                # picture is too (a grey one moves them 2.9e-1); at 0.1 the
+                # table drowned the picture (2.1e-2).
+                p.mul_(0.5)
             elif ((n.startswith("model.") or n.startswith("lm_head")) and n.endswith("weight")
                   and "norm" not in mod):
                 # The text model at half perturb's scale, as the Kimi-VL and
