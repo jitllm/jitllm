@@ -11,7 +11,7 @@ import (
 
 // TestARepeatedPromptOfWholePagesRestoresAllButItsLast: a prompt of whole
 // pages that a session before it ran, restored by a session that runs its
-// last position (RestorePrefix, the step loop's restore), takes every
+// last position (RestorePrefix), takes every
 // position but that one from the store, and leaves it there for the next, the last page at the fill under
 // it, and answers as it does alone. It does so from a shared store and from
 // a copying one (a server's memory cache), on the CPU and with every block

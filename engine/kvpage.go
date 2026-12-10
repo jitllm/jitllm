@@ -1506,26 +1506,40 @@ func (s *Instance) picks() bool {
 // at least the last token to run, and returns how many positions it took.
 // The instance is then at that position, and the caller runs tokens[n:] by any
 // path that records its ids (Prefill, Forward, StepRuns) and calls SealPrompt
-// with the last logits, so the next request finds this prompt too. A server's
-// step loop restores this way and then runs the rest as a row.
+// with the last logits, so the next request finds this prompt too.
 func (s *Instance) RestorePrefix(tokens []int32) (int, error) {
+	n, _, err := s.restorePrompt(tokens, false)
+	return n, err
+}
+
+// RestorePrompt is RestorePrefix that may take the whole prompt: where the
+// store holds every position of it and the logits it ended on, it restores
+// them all and returns those logits, the instance's own until its next call,
+// leaving nothing to run -- PrefillCached's whole-prompt hit. Running the
+// last position again would answer in the form of one row, which folds in
+// another order than the wider prefill that stored the prompt, and a greedy
+// pick between two near-tied tokens would part from the computed run's.
+func (s *Instance) RestorePrompt(tokens []int32) (int, []float32, error) {
+	return s.restorePrompt(tokens, !s.picks())
+}
+
+func (s *Instance) restorePrompt(tokens []int32, logits bool) (int, []float32, error) {
 	defer s.fr.Enter()()
 	if len(tokens) == 0 {
-		return 0, errEmptyPrompt{}
+		return 0, nil, errEmptyPrompt{}
 	}
 	if s.seqPos(0) != 0 {
-		return 0, fmt.Errorf("model: RestorePrefix wants a fresh sequence, this one is at position %d", s.seqPos(0))
+		return 0, nil, fmt.Errorf("model: a prompt restore wants a fresh sequence, this one is at position %d", s.seqPos(0))
 	}
-	n, _, err := s.restoreKey(tokens, len(tokens), false)
-	return n, err
+	return s.restoreKey(tokens, len(tokens), logits)
 }
 
 // SealPrompt offers the store what a prompt just run left: the pages a
 // placed block holds on its device, the partial last page, a hybrid's
 // recurrent summary at the position, and the logits lg the prompt ended on.
-// PrefillCached calls it itself; a caller that restored with RestorePrefix
-// calls it once the rest of the prompt has run. Without a store or a cache
-// key it does nothing.
+// PrefillCached calls it itself; a caller that restored with RestorePrefix,
+// or with RestorePrompt short of the whole prompt, calls it once the rest of
+// the prompt has run. Without a store or a cache key it does nothing.
 func (s *Instance) SealPrompt(lg []float32) error {
 	if err := s.syncKVFromDevice(); err != nil {
 		return err
