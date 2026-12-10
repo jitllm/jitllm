@@ -114,6 +114,12 @@ func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 // halves to two. A list that only shrinks.
 func fourRowsRefused() map[string]bool { return map[string]bool{} }
 
+// tableCodes is the packed types whose codes the CPU reads through a table
+// load a lane at a time, so their prompt matvec keeps no Jam lanes: a
+// byte-table lookup the lanes take (a byte shuffle on x86 and arm64) is the
+// owed kernel. A list that only shrinks.
+func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{quant.IQ4_XS: true} }
+
 // TestCPUPromptRunsFourRowsACall holds the shipping profile's prompt matvec
 // on the CPU to four rows a call where the registers hold them, Jam's lanes
 // kept: a zero a byte dot adds takes no register, a byte dot of unsigned
@@ -143,7 +149,7 @@ func TestCPUPromptRunsFourRowsACall(t *testing.T) {
 			switch {
 			case k == nil || k.Jam != want:
 				t.Errorf("%s: the prompt's matvec does not run %d rows a call", key, want)
-			case typ != quant.MXFP4 && !k.wide():
+			case typ != quant.MXFP4 && !tableCodes()[typ] && !k.wide():
 				t.Errorf("%s: %d rows a call lost Jam's lanes", key, k.Jam)
 			case jam == 0 || want*jam > off:
 				t.Errorf("%s: %d rows a call load %d weight words a launch, against %d a row a call", key, want, jam, off)
