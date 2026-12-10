@@ -180,7 +180,7 @@ func runBound(l *loneOp, d backend.Device, x []float32, inID, outID graph.ValueI
 				args[i] = in
 			case o.Kind == composer.OperandValue && o.Value == outID:
 				args[i] = out
-			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandValue || o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandValue || o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				b, ok := own[o]
 				if !ok {
 					w := bd.Words

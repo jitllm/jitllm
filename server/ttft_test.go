@@ -103,9 +103,10 @@ func idsPrompt(ids []int32) Prompt { return Prompt{Kind: PromptIDs, IDs: ids} }
 // prompt again, and the prompt with a turn appended, on an engine with the
 // memory cache and on one without: the second and third restore positions
 // (counted by the engine and reported in Started and Finished), and every
-// answer -- greedy and seeded sampling -- is the cold engine's. On a host
-// model the restore is PrefillCached; on a device model the step loop's
-// restore-then-join (RestorePrefix, SealPrompt); on a hybrid the recurrent
+// answer -- greedy and seeded sampling -- is the cold engine's. A generate
+// alone restores with PrefillCached; a row of the step loop with
+// RestorePrompt, a repeated prompt whole with the logits it ended on, and the
+// rest of a longer one joins the loop (SealPrompt); on a hybrid the recurrent
 // summary comes back with the pages. The device runs twice: as shipped, held
 // to the cold engine's distributions, and in its float forms, held to its
 // tokens.
@@ -193,10 +194,9 @@ func TestTheMemCacheRestoresAndAnswersAsAColdPrefill(t *testing.T) {
 				if i > 0 && got.started == 0 {
 					t.Fatalf("request %d restored nothing: its prefix ran before, so the store is not on the path", i)
 				}
-				// A whole-prompt hit is legitimate alone (the store holds the
-				// logits the prompt ended on); a row of the step loop always
-				// runs at least its last token.
-				if got.started > got.promptTokens || got.batched && got.started == got.promptTokens {
+				// The repeated prompt is a whole-prompt hit, alone or as a row
+				// of the step loop: the store holds the logits it ended on.
+				if got.started > got.promptTokens || i == 1 && got.started != got.promptTokens {
 					t.Fatalf("request %d restored %d of %d positions", i, got.started, got.promptTokens)
 				}
 				if shipped {

@@ -80,6 +80,10 @@ const (
 	// with this pass's.
 	TableSelIn
 	TableSelOut
+	// TableCut is the rows a call's codes are chosen and its k cut by
+	// (Code.Runs, Cut.Of): a restored prompt's rows run in the form of the
+	// chunk that computed them first, else the call's own (TableCall).
+	TableCut
 	numTables
 )
 
@@ -157,6 +161,8 @@ func (t Table) String() string {
 		return "sel.in"
 	case TableSelOut:
 		return "sel.out"
+	case TableCut:
+		return "rows.cut"
 	}
 	return fmt.Sprintf("table%d", t)
 }

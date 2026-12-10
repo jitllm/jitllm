@@ -165,7 +165,7 @@ func (l *loneOp) run(x []float32, n, guard int, vecs map[jlm.Role][]float32) (re
 					vec[o.Role] = b
 				}
 				args[i] = b
-			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				// A form of several rows reads the call's rows from its
 				// table; poisoned, the word is past the form's capacity and
 				// the call runs the capacity.
