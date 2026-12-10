@@ -56,7 +56,16 @@ func TestSelectingHistoryPages(t *testing.T) {
 		}
 		kp := d.kvPages()
 		l := kp.layers[li]
+		// Grown past the working set first, as a history the length of its
+		// context leaves it: a compaction of a layer at its working set gives
+		// back nothing and would pass whatever the layer kept.
+		if err := d.growKVLayer(kp, l, 16); err != nil {
+			t.Fatal(err)
+		}
 		held := l.n
+		if held <= 2 {
+			t.Fatalf("%s: grown to %d pages: the compaction would have nothing to give back", c.name, held)
+		}
 		if err := d.shrinkKVLayer(kp, l, 0); err != nil {
 			t.Fatal(err)
 		}
