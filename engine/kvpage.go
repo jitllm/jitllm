@@ -3396,6 +3396,17 @@ func (kv *kvCache) MigrateHistory(li, hist int, e []float32, pos int, in bool, c
 	}
 	s := &kv.layers[sl]
 	w, n := s.ew, pos/s.period
+	if in {
+		// Every page the positions reach, an entry in it or not: the store
+		// names a prefix by the pages of each history of it, as the append
+		// that runs on the host leaves them.
+		for pg := 0; pg*s.p < pos; pg++ {
+			if !s.resident(pg) {
+				s.grow(pg)
+			}
+		}
+		s.written = max(s.written, pos)
+	}
 	if n == 0 {
 		return true
 	}
