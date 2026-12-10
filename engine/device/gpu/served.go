@@ -1728,11 +1728,17 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
-	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
+	switch {
+	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
 			g.blockForms = append(g.blockForms, make([]int, b+1-len(g.blockForms))...)
 		}
 		g.blockForms[sk.graph.Block]++
+	case sk.kind == nn.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
+		if b := sk.graph.Block; b >= len(g.promptFormed) {
+			g.promptFormed = append(g.promptFormed, make([]int, b+1-len(g.promptFormed))...)
+		}
+		g.promptFormed[sk.graph.Block]++
 	}
 	return sv, nil
 }
@@ -1900,8 +1906,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	st.tab = growU32(st.tab, nExpert)
 	if st.cached() {
+		// An expert the space does not hold names its first slot: a row
+		// past the call's live rows may read it, and a form's bound is the
+		// sheets the space was formed at, not the slots it holds.
 		for e, slot := range st.slotOf {
-			st.tab[e] = uint32(slot)
+			st.tab[e] = uint32(max(slot, 0))
 		}
 	} else {
 		for j, e := range st.sel {

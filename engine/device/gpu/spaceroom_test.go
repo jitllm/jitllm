@@ -117,9 +117,9 @@ func sheetsRead(g *devTier) (sheets, rows []int) {
 // (shrinkSpace), and no more: the blocks stay in a space of the slots what
 // is left holds, their buffers that space's and their forms' sheets those
 // the space was formed at (expSpace.formed), so a step composes nothing;
-// the old space's memory comes back. A charge that leaves no more than a
-// call's selection gives the space back whole, the blocks on their plain
-// banks.
+// the old space's memory comes back. A charge that would leave no more
+// than a call's selection keeps a space of a slot past it, the least its
+// blocks' forms run in, and is refused: the blocks stay in it.
 //
 // VIOLATION SIGNATURE. dropCaches giving the space back whole for any
 // charge leaves no space after the first charge; a smaller space whose
@@ -154,27 +154,31 @@ func TestAChargeTakesOnlyTheSlotsItNeeds(t *testing.T) {
 	case d.Allocated() != banks+sp.bytes():
 		t.Fatalf("the card holds %d bytes, the banks %d and the space %d: the old space did not come back", d.Allocated(), banks, sp.bytes())
 	}
+	if formedOf(sp) < slots {
+		t.Fatalf("a space formed at %d sheets, below the %d it was made at", formedOf(sp), slots)
+	}
 	sheets, rows := sheetsRead(g)
 	for i := range sheets {
-		if sheets[i] != slots || rows[i] != 4*(slots-3) {
-			t.Fatalf("bank %d reads %d sheets over %d rows, want the %d it was formed at over the %d the space holds", i, sheets[i], rows[i], slots, 4*(slots-3))
+		if sheets[i] != formedOf(sp) || rows[i] != 4*(slots-3) {
+			t.Fatalf("bank %d reads %d sheets over %d rows, want the %d it was formed at over the %d the space holds", i, sheets[i], rows[i], formedOf(sp), 4*(slots-3))
 		}
 	}
-	// Past the selection: the space goes, the blocks run on their plain banks.
+	// Past the selection: a space of a slot past it stays, its blocks in it,
+	// and the charge does not fit.
 	need = g.limit - g.used + uint64((sp.slots()-k)*stride) + 1
-	if !g.dropCaches(need) {
-		t.Fatalf("a %d-byte charge did not fit with the space gone", need)
+	if g.dropCaches(need) {
+		t.Fatalf("a %d-byte charge fit beside a space of %d slots", need, slotsOf(g.space))
 	}
-	if g.space != nil || g.CachesDropped != 2 || len(g.spaceLayers()) != 0 {
-		t.Fatalf("a charge leaving %d slots or fewer for a selection of %d: space %+v, %d blocks dropped", k, k, g.space, g.CachesDropped)
+	if sp = g.space; sp == nil || sp.slots() != k+1 || g.CachesDropped != 0 || len(g.spaceLayers()) != 2 {
+		t.Fatalf("a charge leaving %d slots or fewer for a selection of %d: space %+v, %d blocks dropped, %d in the space", k, k, sp, g.CachesDropped, len(g.spaceLayers()))
 	}
-	if d.Allocated() != banks {
-		t.Fatalf("the card holds %d bytes with the space gone, the banks %d", d.Allocated(), banks)
+	if d.Allocated() != banks+sp.bytes() {
+		t.Fatalf("the card holds %d bytes, the banks %d and the space %d", d.Allocated(), banks, sp.bytes())
 	}
 	sheets, _ = sheetsRead(g)
 	for i, n := range sheets {
-		if n != k {
-			t.Fatalf("bank %d reads %d sheets on its plain bank, want %d", i, n, k)
+		if n != formedOf(sp) {
+			t.Fatalf("bank %d reads %d sheets in the least space, want the %d it was formed at", i, n, formedOf(sp))
 		}
 	}
 }
@@ -193,9 +197,9 @@ func TestTheSpaceHoldsNoUnwrittenContext(t *testing.T) {
 	gt.mu.Lock()
 	gt.planHist = 1 << 40
 	gt.mu.Unlock()
-	gt.makeSpace(nil)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.makeSpace(g.spaceRoom())
 	if g.space == nil || g.space.slots() != slots || len(g.spaceLayers()) != 2 {
 		t.Fatalf("a plan of %d bytes of history left the space %d slots of %d, %d blocks in it", gt.planHist, slotsOf(g.space), slots, len(g.spaceLayers()))
 	}
