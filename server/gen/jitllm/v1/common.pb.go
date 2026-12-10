@@ -675,6 +675,413 @@ func (x *ByteSize) GetHuman() string {
 	return ""
 }
 
+// CostProfile is the row of the hardware table a device is priced with
+// (engine/cost.Profile): what a probe measured of that hardware model, or
+// what its specification approximates. Rates are a second, times seconds.
+type CostProfile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The hardware model and code generator the table keys the row on: a GPU's
+	// name without its ordinal or architecture, and "ptx", "spirv", "msl" or
+	// "amdgcn"; a CPU's model, and the host's architecture ("amd64", "arm64").
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Api  string `protobuf:"bytes,2,opt,name=api,proto3" json:"api,omitempty"`
+	// "probe" for a measurement.
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// Multiprocessors a GPU runs workgroups on, 0 where nothing measured them.
+	Units int32 `protobuf:"varint,4,opt,name=units,proto3" json:"units,omitempty"`
+	// Bytes a second the memory serves every thread, and one thread alone.
+	Bandwidth       float64 `protobuf:"fixed64,5,opt,name=bandwidth,proto3" json:"bandwidth,omitempty"`
+	ThreadBandwidth float64 `protobuf:"fixed64,6,opt,name=thread_bandwidth,json=threadBandwidth,proto3" json:"thread_bandwidth,omitempty"`
+	// Seconds a launch or a call costs; bytes a second the device exchanges
+	// with another; seconds a read that misses every cache waits; seconds a
+	// short stream waits beyond its bytes; seconds a kernel holds the device
+	// beyond its work; loads a GPU thread keeps in flight.
+	LaunchSeconds  float64 `protobuf:"fixed64,7,opt,name=launch_seconds,json=launchSeconds,proto3" json:"launch_seconds,omitempty"`
+	LinkBandwidth  float64 `protobuf:"fixed64,8,opt,name=link_bandwidth,json=linkBandwidth,proto3" json:"link_bandwidth,omitempty"`
+	LatencySeconds float64 `protobuf:"fixed64,9,opt,name=latency_seconds,json=latencySeconds,proto3" json:"latency_seconds,omitempty"`
+	StartSeconds   float64 `protobuf:"fixed64,10,opt,name=start_seconds,json=startSeconds,proto3" json:"start_seconds,omitempty"`
+	FloorSeconds   float64 `protobuf:"fixed64,11,opt,name=floor_seconds,json=floorSeconds,proto3" json:"floor_seconds,omitempty"`
+	Overlap        float64 `protobuf:"fixed64,12,opt,name=overlap,proto3" json:"overlap,omitempty"`
+	// Cache levels, nearest first.
+	Caches []*CostCache `protobuf:"bytes,13,rep,name=caches,proto3" json:"caches,omitempty"`
+	// Instructions a second of each class, and of a mix of them.
+	Rates         []*CostRate `protobuf:"bytes,14,rep,name=rates,proto3" json:"rates,omitempty"`
+	Issue         *CostRate   `protobuf:"bytes,15,opt,name=issue,proto3" json:"issue,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CostProfile) Reset() {
+	*x = CostProfile{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CostProfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CostProfile) ProtoMessage() {}
+
+func (x *CostProfile) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CostProfile.ProtoReflect.Descriptor instead.
+func (*CostProfile) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *CostProfile) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CostProfile) GetApi() string {
+	if x != nil {
+		return x.Api
+	}
+	return ""
+}
+
+func (x *CostProfile) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *CostProfile) GetUnits() int32 {
+	if x != nil {
+		return x.Units
+	}
+	return 0
+}
+
+func (x *CostProfile) GetBandwidth() float64 {
+	if x != nil {
+		return x.Bandwidth
+	}
+	return 0
+}
+
+func (x *CostProfile) GetThreadBandwidth() float64 {
+	if x != nil {
+		return x.ThreadBandwidth
+	}
+	return 0
+}
+
+func (x *CostProfile) GetLaunchSeconds() float64 {
+	if x != nil {
+		return x.LaunchSeconds
+	}
+	return 0
+}
+
+func (x *CostProfile) GetLinkBandwidth() float64 {
+	if x != nil {
+		return x.LinkBandwidth
+	}
+	return 0
+}
+
+func (x *CostProfile) GetLatencySeconds() float64 {
+	if x != nil {
+		return x.LatencySeconds
+	}
+	return 0
+}
+
+func (x *CostProfile) GetStartSeconds() float64 {
+	if x != nil {
+		return x.StartSeconds
+	}
+	return 0
+}
+
+func (x *CostProfile) GetFloorSeconds() float64 {
+	if x != nil {
+		return x.FloorSeconds
+	}
+	return 0
+}
+
+func (x *CostProfile) GetOverlap() float64 {
+	if x != nil {
+		return x.Overlap
+	}
+	return 0
+}
+
+func (x *CostProfile) GetCaches() []*CostCache {
+	if x != nil {
+		return x.Caches
+	}
+	return nil
+}
+
+func (x *CostProfile) GetRates() []*CostRate {
+	if x != nil {
+		return x.Rates
+	}
+	return nil
+}
+
+func (x *CostProfile) GetIssue() *CostRate {
+	if x != nil {
+		return x.Issue
+	}
+	return nil
+}
+
+type CostCache struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Bytes           int64                  `protobuf:"varint,1,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	ThreadBandwidth float64                `protobuf:"fixed64,2,opt,name=thread_bandwidth,json=threadBandwidth,proto3" json:"thread_bandwidth,omitempty"`
+	Bandwidth       float64                `protobuf:"fixed64,3,opt,name=bandwidth,proto3" json:"bandwidth,omitempty"`
+	LatencySeconds  float64                `protobuf:"fixed64,4,opt,name=latency_seconds,json=latencySeconds,proto3" json:"latency_seconds,omitempty"`
+	StartSeconds    float64                `protobuf:"fixed64,5,opt,name=start_seconds,json=startSeconds,proto3" json:"start_seconds,omitempty"`
+	Retain          float64                `protobuf:"fixed64,6,opt,name=retain,proto3" json:"retain,omitempty"`
+	Cycle           float64                `protobuf:"fixed64,7,opt,name=cycle,proto3" json:"cycle,omitempty"`
+	Kernel          bool                   `protobuf:"varint,8,opt,name=kernel,proto3" json:"kernel,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *CostCache) Reset() {
+	*x = CostCache{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CostCache) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CostCache) ProtoMessage() {}
+
+func (x *CostCache) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CostCache.ProtoReflect.Descriptor instead.
+func (*CostCache) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *CostCache) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *CostCache) GetThreadBandwidth() float64 {
+	if x != nil {
+		return x.ThreadBandwidth
+	}
+	return 0
+}
+
+func (x *CostCache) GetBandwidth() float64 {
+	if x != nil {
+		return x.Bandwidth
+	}
+	return 0
+}
+
+func (x *CostCache) GetLatencySeconds() float64 {
+	if x != nil {
+		return x.LatencySeconds
+	}
+	return 0
+}
+
+func (x *CostCache) GetStartSeconds() float64 {
+	if x != nil {
+		return x.StartSeconds
+	}
+	return 0
+}
+
+func (x *CostCache) GetRetain() float64 {
+	if x != nil {
+		return x.Retain
+	}
+	return 0
+}
+
+func (x *CostCache) GetCycle() float64 {
+	if x != nil {
+		return x.Cycle
+	}
+	return 0
+}
+
+func (x *CostCache) GetKernel() bool {
+	if x != nil {
+		return x.Kernel
+	}
+	return false
+}
+
+type CostRate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "float", "special", "int", "index", "lanes", "group" or "mem"; empty for
+	// the issue rate.
+	Class  string  `protobuf:"bytes,1,opt,name=class,proto3" json:"class,omitempty"`
+	Thread float64 `protobuf:"fixed64,2,opt,name=thread,proto3" json:"thread,omitempty"`
+	Total  float64 `protobuf:"fixed64,3,opt,name=total,proto3" json:"total,omitempty"`
+	// Seconds an instruction of the class takes before one using its result
+	// can start.
+	DelaySeconds  float64 `protobuf:"fixed64,4,opt,name=delay_seconds,json=delaySeconds,proto3" json:"delay_seconds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CostRate) Reset() {
+	*x = CostRate{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CostRate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CostRate) ProtoMessage() {}
+
+func (x *CostRate) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CostRate.ProtoReflect.Descriptor instead.
+func (*CostRate) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *CostRate) GetClass() string {
+	if x != nil {
+		return x.Class
+	}
+	return ""
+}
+
+func (x *CostRate) GetThread() float64 {
+	if x != nil {
+		return x.Thread
+	}
+	return 0
+}
+
+func (x *CostRate) GetTotal() float64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *CostRate) GetDelaySeconds() float64 {
+	if x != nil {
+		return x.DelaySeconds
+	}
+	return 0
+}
+
+// DeviceCost is a device a model runs on and the profile it is priced with.
+type DeviceCost struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "cpu", or the backend and ordinal ("cuda:1").
+	DeviceId string `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	// The hardware model the table keys the device on.
+	Hardware string `protobuf:"bytes,2,opt,name=hardware,proto3" json:"hardware,omitempty"`
+	// Unset where the table holds no row for it.
+	Profile       *CostProfile `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeviceCost) Reset() {
+	*x = DeviceCost{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeviceCost) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeviceCost) ProtoMessage() {}
+
+func (x *DeviceCost) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeviceCost.ProtoReflect.Descriptor instead.
+func (*DeviceCost) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DeviceCost) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *DeviceCost) GetHardware() string {
+	if x != nil {
+		return x.Hardware
+	}
+	return ""
+}
+
+func (x *DeviceCost) GetProfile() *CostProfile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
+}
+
 var File_jitllm_v1_common_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_common_proto_rawDesc = "" +
@@ -712,7 +1119,43 @@ const file_jitllm_v1_common_proto_rawDesc = "" +
 	"\fdraft_tokens\x18\x02 \x01(\x05R\vdraftTokens\"6\n" +
 	"\bByteSize\x12\x14\n" +
 	"\x05bytes\x18\x01 \x01(\x04R\x05bytes\x12\x14\n" +
-	"\x05human\x18\x02 \x01(\tR\x05human*}\n" +
+	"\x05human\x18\x02 \x01(\tR\x05human\"\x89\x04\n" +
+	"\vCostProfile\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
+	"\x03api\x18\x02 \x01(\tR\x03api\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12\x14\n" +
+	"\x05units\x18\x04 \x01(\x05R\x05units\x12\x1c\n" +
+	"\tbandwidth\x18\x05 \x01(\x01R\tbandwidth\x12)\n" +
+	"\x10thread_bandwidth\x18\x06 \x01(\x01R\x0fthreadBandwidth\x12%\n" +
+	"\x0elaunch_seconds\x18\a \x01(\x01R\rlaunchSeconds\x12%\n" +
+	"\x0elink_bandwidth\x18\b \x01(\x01R\rlinkBandwidth\x12'\n" +
+	"\x0flatency_seconds\x18\t \x01(\x01R\x0elatencySeconds\x12#\n" +
+	"\rstart_seconds\x18\n" +
+	" \x01(\x01R\fstartSeconds\x12#\n" +
+	"\rfloor_seconds\x18\v \x01(\x01R\ffloorSeconds\x12\x18\n" +
+	"\aoverlap\x18\f \x01(\x01R\aoverlap\x12,\n" +
+	"\x06caches\x18\r \x03(\v2\x14.jitllm.v1.CostCacheR\x06caches\x12)\n" +
+	"\x05rates\x18\x0e \x03(\v2\x13.jitllm.v1.CostRateR\x05rates\x12)\n" +
+	"\x05issue\x18\x0f \x01(\v2\x13.jitllm.v1.CostRateR\x05issue\"\xfe\x01\n" +
+	"\tCostCache\x12\x14\n" +
+	"\x05bytes\x18\x01 \x01(\x03R\x05bytes\x12)\n" +
+	"\x10thread_bandwidth\x18\x02 \x01(\x01R\x0fthreadBandwidth\x12\x1c\n" +
+	"\tbandwidth\x18\x03 \x01(\x01R\tbandwidth\x12'\n" +
+	"\x0flatency_seconds\x18\x04 \x01(\x01R\x0elatencySeconds\x12#\n" +
+	"\rstart_seconds\x18\x05 \x01(\x01R\fstartSeconds\x12\x16\n" +
+	"\x06retain\x18\x06 \x01(\x01R\x06retain\x12\x14\n" +
+	"\x05cycle\x18\a \x01(\x01R\x05cycle\x12\x16\n" +
+	"\x06kernel\x18\b \x01(\bR\x06kernel\"s\n" +
+	"\bCostRate\x12\x14\n" +
+	"\x05class\x18\x01 \x01(\tR\x05class\x12\x16\n" +
+	"\x06thread\x18\x02 \x01(\x01R\x06thread\x12\x14\n" +
+	"\x05total\x18\x03 \x01(\x01R\x05total\x12#\n" +
+	"\rdelay_seconds\x18\x04 \x01(\x01R\fdelaySeconds\"w\n" +
+	"\n" +
+	"DeviceCost\x12\x1b\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
+	"\bhardware\x18\x02 \x01(\tR\bhardware\x120\n" +
+	"\aprofile\x18\x03 \x01(\v2\x16.jitllm.v1.CostProfileR\aprofile*}\n" +
 	"\aBackend\x12\x17\n" +
 	"\x13BACKEND_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vBACKEND_CPU\x10\x01\x12\x10\n" +
@@ -763,7 +1206,7 @@ func file_jitllm_v1_common_proto_rawDescGZIP() []byte {
 }
 
 var file_jitllm_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_jitllm_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_jitllm_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_jitllm_v1_common_proto_goTypes = []any{
 	(Backend)(0),              // 0: jitllm.v1.Backend
 	(DeviceKind)(0),           // 1: jitllm.v1.DeviceKind
@@ -775,14 +1218,22 @@ var file_jitllm_v1_common_proto_goTypes = []any{
 	(*SamplingParams)(nil),    // 7: jitllm.v1.SamplingParams
 	(*SpeculationParams)(nil), // 8: jitllm.v1.SpeculationParams
 	(*ByteSize)(nil),          // 9: jitllm.v1.ByteSize
+	(*CostProfile)(nil),       // 10: jitllm.v1.CostProfile
+	(*CostCache)(nil),         // 11: jitllm.v1.CostCache
+	(*CostRate)(nil),          // 12: jitllm.v1.CostRate
+	(*DeviceCost)(nil),        // 13: jitllm.v1.DeviceCost
 }
 var file_jitllm_v1_common_proto_depIdxs = []int32{
-	0, // 0: jitllm.v1.DeviceRef.backend:type_name -> jitllm.v1.Backend
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0,  // 0: jitllm.v1.DeviceRef.backend:type_name -> jitllm.v1.Backend
+	11, // 1: jitllm.v1.CostProfile.caches:type_name -> jitllm.v1.CostCache
+	12, // 2: jitllm.v1.CostProfile.rates:type_name -> jitllm.v1.CostRate
+	12, // 3: jitllm.v1.CostProfile.issue:type_name -> jitllm.v1.CostRate
+	10, // 4: jitllm.v1.DeviceCost.profile:type_name -> jitllm.v1.CostProfile
+	5,  // [5:5] is the sub-list for method output_type
+	5,  // [5:5] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_common_proto_init() }
@@ -797,7 +1248,7 @@ func file_jitllm_v1_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_common_proto_rawDesc), len(file_jitllm_v1_common_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   4,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

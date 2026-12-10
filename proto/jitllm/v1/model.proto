@@ -159,6 +159,14 @@ message ModelInfo {
   //   "embeddings"   Embed (the container states a pooling)
   // An encoder has "embeddings" and nothing else.
   repeated string capabilities = 26;
+
+  // Kept: the orchestrator never demotes the model to make room for another
+  // (PlacementService.SetModelKeep). It is still promoted.
+  bool keep = 28;
+
+  // The devices the model runs on, the CPU first, and what each is priced
+  // with.
+  repeated DeviceCost device_costs = 29;
 }
 
 message ListModelsRequest {
@@ -205,6 +213,9 @@ message LoadModelRequest {
   // KV cache width. Unset takes the per-architecture default the engine
   // chooses from emitted kernel sizes.
   optional bool kv_f16 = 6;
+
+  // Keep the model: ModelInfo.keep at the load.
+  bool keep = 7;
 }
 
 message LoadModelResponse {

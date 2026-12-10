@@ -54,6 +54,18 @@ const (
 	// PlacementServiceSetPageBudgetProcedure is the fully-qualified name of the PlacementService's
 	// SetPageBudget RPC.
 	PlacementServiceSetPageBudgetProcedure = "/jitllm.v1.PlacementService/SetPageBudget"
+	// PlacementServicePlaceModelProcedure is the fully-qualified name of the PlacementService's
+	// PlaceModel RPC.
+	PlacementServicePlaceModelProcedure = "/jitllm.v1.PlacementService/PlaceModel"
+	// PlacementServiceDetachModelProcedure is the fully-qualified name of the PlacementService's
+	// DetachModel RPC.
+	PlacementServiceDetachModelProcedure = "/jitllm.v1.PlacementService/DetachModel"
+	// PlacementServiceSetModelKeepProcedure is the fully-qualified name of the PlacementService's
+	// SetModelKeep RPC.
+	PlacementServiceSetModelKeepProcedure = "/jitllm.v1.PlacementService/SetModelKeep"
+	// PlacementServiceSetSessionPinProcedure is the fully-qualified name of the PlacementService's
+	// SetSessionPin RPC.
+	PlacementServiceSetSessionPinProcedure = "/jitllm.v1.PlacementService/SetSessionPin"
 )
 
 // PlacementServiceClient is a client for the jitllm.v1.PlacementService service.
@@ -83,6 +95,18 @@ type PlacementServiceClient interface {
 	// blocks. A budget that lands one page short of fitting is a cliff.
 	GetResidency(context.Context, *connect.Request[v1.GetResidencyRequest]) (*connect.Response[v1.GetResidencyResponse], error)
 	SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error)
+	// A model, whatever its sessions: PlaceModel offers its blocks on the CPU
+	// to its cards as a generate's promotion does, demoting less deserving
+	// models to make room; DetachModel takes it off every card, its head and
+	// the scratch it reserved there with its blocks. A model with no session
+	// (one that only decides, or an encoder) is reached the same way.
+	PlaceModel(context.Context, *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error)
+	DetachModel(context.Context, *connect.Request[v1.DetachModelRequest]) (*connect.Response[v1.DetachModelResponse], error)
+	// Never a demotion victim: a kept model (every session of it, those
+	// opened later among them) or a pinned session keeps its blocks on the
+	// cards when another model needs room. Neither stops a promotion.
+	SetModelKeep(context.Context, *connect.Request[v1.SetModelKeepRequest]) (*connect.Response[v1.SetModelKeepResponse], error)
+	SetSessionPin(context.Context, *connect.Request[v1.SetSessionPinRequest]) (*connect.Response[v1.SetSessionPinResponse], error)
 }
 
 // NewPlacementServiceClient constructs a client for the jitllm.v1.PlacementService service. By
@@ -138,6 +162,30 @@ func NewPlacementServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(placementServiceMethods.ByName("SetPageBudget")),
 			connect.WithClientOptions(opts...),
 		),
+		placeModel: connect.NewClient[v1.PlaceModelRequest, v1.PlaceModelResponse](
+			httpClient,
+			baseURL+PlacementServicePlaceModelProcedure,
+			connect.WithSchema(placementServiceMethods.ByName("PlaceModel")),
+			connect.WithClientOptions(opts...),
+		),
+		detachModel: connect.NewClient[v1.DetachModelRequest, v1.DetachModelResponse](
+			httpClient,
+			baseURL+PlacementServiceDetachModelProcedure,
+			connect.WithSchema(placementServiceMethods.ByName("DetachModel")),
+			connect.WithClientOptions(opts...),
+		),
+		setModelKeep: connect.NewClient[v1.SetModelKeepRequest, v1.SetModelKeepResponse](
+			httpClient,
+			baseURL+PlacementServiceSetModelKeepProcedure,
+			connect.WithSchema(placementServiceMethods.ByName("SetModelKeep")),
+			connect.WithClientOptions(opts...),
+		),
+		setSessionPin: connect.NewClient[v1.SetSessionPinRequest, v1.SetSessionPinResponse](
+			httpClient,
+			baseURL+PlacementServiceSetSessionPinProcedure,
+			connect.WithSchema(placementServiceMethods.ByName("SetSessionPin")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -150,6 +198,10 @@ type placementServiceClient struct {
 	tuneSeam       *connect.Client[v1.TuneSeamRequest, v1.TuneSeamResponse]
 	getResidency   *connect.Client[v1.GetResidencyRequest, v1.GetResidencyResponse]
 	setPageBudget  *connect.Client[v1.SetPageBudgetRequest, v1.SetPageBudgetResponse]
+	placeModel     *connect.Client[v1.PlaceModelRequest, v1.PlaceModelResponse]
+	detachModel    *connect.Client[v1.DetachModelRequest, v1.DetachModelResponse]
+	setModelKeep   *connect.Client[v1.SetModelKeepRequest, v1.SetModelKeepResponse]
+	setSessionPin  *connect.Client[v1.SetSessionPinRequest, v1.SetSessionPinResponse]
 }
 
 // GetPlacement calls jitllm.v1.PlacementService.GetPlacement.
@@ -187,6 +239,26 @@ func (c *placementServiceClient) SetPageBudget(ctx context.Context, req *connect
 	return c.setPageBudget.CallUnary(ctx, req)
 }
 
+// PlaceModel calls jitllm.v1.PlacementService.PlaceModel.
+func (c *placementServiceClient) PlaceModel(ctx context.Context, req *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error) {
+	return c.placeModel.CallUnary(ctx, req)
+}
+
+// DetachModel calls jitllm.v1.PlacementService.DetachModel.
+func (c *placementServiceClient) DetachModel(ctx context.Context, req *connect.Request[v1.DetachModelRequest]) (*connect.Response[v1.DetachModelResponse], error) {
+	return c.detachModel.CallUnary(ctx, req)
+}
+
+// SetModelKeep calls jitllm.v1.PlacementService.SetModelKeep.
+func (c *placementServiceClient) SetModelKeep(ctx context.Context, req *connect.Request[v1.SetModelKeepRequest]) (*connect.Response[v1.SetModelKeepResponse], error) {
+	return c.setModelKeep.CallUnary(ctx, req)
+}
+
+// SetSessionPin calls jitllm.v1.PlacementService.SetSessionPin.
+func (c *placementServiceClient) SetSessionPin(ctx context.Context, req *connect.Request[v1.SetSessionPinRequest]) (*connect.Response[v1.SetSessionPinResponse], error) {
+	return c.setSessionPin.CallUnary(ctx, req)
+}
+
 // PlacementServiceHandler is an implementation of the jitllm.v1.PlacementService service.
 type PlacementServiceHandler interface {
 	// Where every block of a session currently is, and why anything that was
@@ -214,6 +286,18 @@ type PlacementServiceHandler interface {
 	// blocks. A budget that lands one page short of fitting is a cliff.
 	GetResidency(context.Context, *connect.Request[v1.GetResidencyRequest]) (*connect.Response[v1.GetResidencyResponse], error)
 	SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error)
+	// A model, whatever its sessions: PlaceModel offers its blocks on the CPU
+	// to its cards as a generate's promotion does, demoting less deserving
+	// models to make room; DetachModel takes it off every card, its head and
+	// the scratch it reserved there with its blocks. A model with no session
+	// (one that only decides, or an encoder) is reached the same way.
+	PlaceModel(context.Context, *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error)
+	DetachModel(context.Context, *connect.Request[v1.DetachModelRequest]) (*connect.Response[v1.DetachModelResponse], error)
+	// Never a demotion victim: a kept model (every session of it, those
+	// opened later among them) or a pinned session keeps its blocks on the
+	// cards when another model needs room. Neither stops a promotion.
+	SetModelKeep(context.Context, *connect.Request[v1.SetModelKeepRequest]) (*connect.Response[v1.SetModelKeepResponse], error)
+	SetSessionPin(context.Context, *connect.Request[v1.SetSessionPinRequest]) (*connect.Response[v1.SetSessionPinResponse], error)
 }
 
 // NewPlacementServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -265,6 +349,30 @@ func NewPlacementServiceHandler(svc PlacementServiceHandler, opts ...connect.Han
 		connect.WithSchema(placementServiceMethods.ByName("SetPageBudget")),
 		connect.WithHandlerOptions(opts...),
 	)
+	placementServicePlaceModelHandler := connect.NewUnaryHandler(
+		PlacementServicePlaceModelProcedure,
+		svc.PlaceModel,
+		connect.WithSchema(placementServiceMethods.ByName("PlaceModel")),
+		connect.WithHandlerOptions(opts...),
+	)
+	placementServiceDetachModelHandler := connect.NewUnaryHandler(
+		PlacementServiceDetachModelProcedure,
+		svc.DetachModel,
+		connect.WithSchema(placementServiceMethods.ByName("DetachModel")),
+		connect.WithHandlerOptions(opts...),
+	)
+	placementServiceSetModelKeepHandler := connect.NewUnaryHandler(
+		PlacementServiceSetModelKeepProcedure,
+		svc.SetModelKeep,
+		connect.WithSchema(placementServiceMethods.ByName("SetModelKeep")),
+		connect.WithHandlerOptions(opts...),
+	)
+	placementServiceSetSessionPinHandler := connect.NewUnaryHandler(
+		PlacementServiceSetSessionPinProcedure,
+		svc.SetSessionPin,
+		connect.WithSchema(placementServiceMethods.ByName("SetSessionPin")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/jitllm.v1.PlacementService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PlacementServiceGetPlacementProcedure:
@@ -281,6 +389,14 @@ func NewPlacementServiceHandler(svc PlacementServiceHandler, opts ...connect.Han
 			placementServiceGetResidencyHandler.ServeHTTP(w, r)
 		case PlacementServiceSetPageBudgetProcedure:
 			placementServiceSetPageBudgetHandler.ServeHTTP(w, r)
+		case PlacementServicePlaceModelProcedure:
+			placementServicePlaceModelHandler.ServeHTTP(w, r)
+		case PlacementServiceDetachModelProcedure:
+			placementServiceDetachModelHandler.ServeHTTP(w, r)
+		case PlacementServiceSetModelKeepProcedure:
+			placementServiceSetModelKeepHandler.ServeHTTP(w, r)
+		case PlacementServiceSetSessionPinProcedure:
+			placementServiceSetSessionPinHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -316,4 +432,20 @@ func (UnimplementedPlacementServiceHandler) GetResidency(context.Context, *conne
 
 func (UnimplementedPlacementServiceHandler) SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.SetPageBudget is not implemented"))
+}
+
+func (UnimplementedPlacementServiceHandler) PlaceModel(context.Context, *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.PlaceModel is not implemented"))
+}
+
+func (UnimplementedPlacementServiceHandler) DetachModel(context.Context, *connect.Request[v1.DetachModelRequest]) (*connect.Response[v1.DetachModelResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.DetachModel is not implemented"))
+}
+
+func (UnimplementedPlacementServiceHandler) SetModelKeep(context.Context, *connect.Request[v1.SetModelKeepRequest]) (*connect.Response[v1.SetModelKeepResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.SetModelKeep is not implemented"))
+}
+
+func (UnimplementedPlacementServiceHandler) SetSessionPin(context.Context, *connect.Request[v1.SetSessionPinRequest]) (*connect.Response[v1.SetSessionPinResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.SetSessionPin is not implemented"))
 }

@@ -51,6 +51,20 @@ service PlacementService {
   // blocks. A budget that lands one page short of fitting is a cliff.
   rpc GetResidency(GetResidencyRequest) returns (GetResidencyResponse) {}
   rpc SetPageBudget(SetPageBudgetRequest) returns (SetPageBudgetResponse) {}
+
+  // A model, whatever its sessions: PlaceModel offers its blocks on the CPU
+  // to its cards as a generate's promotion does, demoting less deserving
+  // models to make room; DetachModel takes it off every card, its head and
+  // the scratch it reserved there with its blocks. A model with no session
+  // (one that only decides, or an encoder) is reached the same way.
+  rpc PlaceModel(PlaceModelRequest) returns (PlaceModelResponse) {}
+  rpc DetachModel(DetachModelRequest) returns (DetachModelResponse) {}
+
+  // Never a demotion victim: a kept model (every session of it, those
+  // opened later among them) or a pinned session keeps its blocks on the
+  // cards when another model needs room. Neither stops a promotion.
+  rpc SetModelKeep(SetModelKeepRequest) returns (SetModelKeepResponse) {}
+  rpc SetSessionPin(SetSessionPinRequest) returns (SetSessionPinResponse) {}
 }
 
 message BlockPlacement {
@@ -256,4 +270,43 @@ message SetPageBudgetResponse {
   // evicted. The step from "one page short" to "fits" is a cliff and not a
   // gradient, so it is reported as a boolean rather than left to arithmetic.
   bool fits = 2;
+}
+
+message PlaceModelRequest {
+  string model_id = 1;
+}
+
+message PlaceModelResponse {
+  // Blocks on a device after, of block_count.
+  int32 device_blocks = 1;
+  int32 block_count = 2;
+  int64 millis = 3;
+}
+
+message DetachModelRequest {
+  string model_id = 1;
+}
+
+message DetachModelResponse {
+  // Blocks that left the cards.
+  int32 blocks_moved = 1;
+  int64 millis = 2;
+}
+
+message SetModelKeepRequest {
+  string model_id = 1;
+  bool keep = 2;
+}
+
+message SetModelKeepResponse {
+  bool keep = 1;
+}
+
+message SetSessionPinRequest {
+  string session_id = 1;
+  bool pinned = 2;
+}
+
+message SetSessionPinResponse {
+  bool pinned = 1;
 }

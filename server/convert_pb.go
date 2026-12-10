@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/cost"
 
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -119,7 +120,66 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 		UnavailableReason:      d.Why,
 		PhysicalId:             d.PhysicalID,
 		SameDeviceAs:           d.SameDeviceAs,
+		Hardware:               d.Hardware,
+		CostProfile:            pbCostProfile(d.Profile),
 	}
+}
+
+// pbCostProfile is p on the wire, nil for nil.
+func pbCostProfile(p *cost.Profile) *v1.CostProfile {
+	if p == nil {
+		return nil
+	}
+	d := p.Device
+	out := &v1.CostProfile{
+		Name: p.Name, Api: p.API, Source: p.Source, Units: int32(d.Units),
+		Bandwidth: d.Bandwidth, ThreadBandwidth: d.Thread, LaunchSeconds: d.Launch, LinkBandwidth: d.Link,
+		LatencySeconds: d.Latency, StartSeconds: d.Start, FloorSeconds: d.Floor, Overlap: d.Overlap,
+		Issue: &v1.CostRate{Thread: d.Issue.Thread, Total: d.Issue.Total},
+	}
+	for _, c := range d.Caches {
+		if c == (cost.Cache{}) {
+			continue
+		}
+		out.Caches = append(out.Caches, &v1.CostCache{Bytes: c.Bytes, ThreadBandwidth: c.Rate.Thread, Bandwidth: c.Rate.Total,
+			LatencySeconds: c.Latency, StartSeconds: c.Start, Retain: c.Retain, Cycle: c.Cycle, Kernel: c.Kernel})
+	}
+	for i, r := range d.Rates {
+		out.Rates = append(out.Rates, &v1.CostRate{Class: costClass(cost.Class(i)), Thread: r.Thread, Total: r.Total,
+			DelaySeconds: d.Delay[i]})
+	}
+	return out
+}
+
+// costClass is c as CostRate names it.
+func costClass(c cost.Class) string {
+	switch c {
+	case cost.ClassFloat:
+		return "float"
+	case cost.ClassSpecial:
+		return "special"
+	case cost.ClassInt:
+		return "int"
+	case cost.ClassIndex:
+		return "index"
+	case cost.ClassLanes:
+		return "lanes"
+	case cost.ClassGroup:
+		return "group"
+	case cost.ClassMem:
+		return "mem"
+	}
+	return ""
+}
+
+// pbDeviceCosts is lm.Profiles on the wire.
+func pbDeviceCosts(lm *LoadedModel) []*v1.DeviceCost {
+	ps := lm.Profiles()
+	out := make([]*v1.DeviceCost, len(ps))
+	for i, p := range ps {
+		out[i] = &v1.DeviceCost{DeviceId: p.ID, Hardware: p.Hardware, Profile: pbCostProfile(p.Profile)}
+	}
+	return out
 }
 
 func pbHost(h HostInfo) *v1.HostMemory {
@@ -188,6 +248,8 @@ func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 		StatedSampling:    pbStatedSampling(lm, e.defaultMaxSeq(lm)),
 		Capabilities: modelCapabilities(lm.m.ChatCapable(), lm.m.Tower != nil,
 			lm.m.IsEmbedding(), c.NonCausal),
+		Keep:        lm.Keep(),
+		DeviceCosts: pbDeviceCosts(lm),
 	}
 }
 
@@ -212,6 +274,7 @@ func (e *Engine) pbSession(s *Session) *v1.Session {
 		LastUsedUnixMillis: s.lastUsed.Load(),
 		TokensGenerated:    s.generated.Load(),
 		TokensPrefilled:    s.prefilled.Load(),
+		Pinned:             s.Pinned(),
 	}
 }
 

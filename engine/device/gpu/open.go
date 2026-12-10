@@ -13,6 +13,8 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/metal"
 	"github.com/jitllm/jitllm/backend/vulkan"
+	"github.com/jitllm/jitllm/engine/cost"
+	hw "github.com/jitllm/jitllm/engine/probe"
 )
 
 // This file is the opening half of the tier: which devices, what each one may
@@ -1052,6 +1054,17 @@ func (g *GPU) Hardware() []Hardware {
 		out = append(out, h)
 	}
 	return out
+}
+
+// Priced is the hardware model device i of the tier is (probe.GPUName, as
+// the hardware table keys it) and the profile the tier prices it with
+// (Config.Profile), in Hardware's order; ok is false where it has none.
+func (g *GPU) Priced(i int) (name string, p cost.Profile, ok bool) {
+	d := g.devs[i].dev
+	if g.Profile != nil {
+		p, ok = g.Profile(d)
+	}
+	return hw.GPUName(d), p, ok
 }
 
 // Budgets is every device's allowance, fastest first.

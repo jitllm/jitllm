@@ -65,6 +65,12 @@ message Device {
   // of `spendable_total` and the default device set takes only one of the two
   // (CUDA over Vulkan for an NVIDIA card, Metal over Vulkan for an Apple one).
   string same_device_as = 15;
+
+  // The hardware model the cost table keys this device on (a GPU's name
+  // without its ordinal or architecture; the CPU's model), and the row it is
+  // priced with: unset where the table holds none.
+  string hardware = 16;
+  CostProfile cost_profile = 17;
 }
 
 message HostMemory {

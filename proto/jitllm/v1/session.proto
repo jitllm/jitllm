@@ -65,6 +65,11 @@ message Session {
   // Total tokens this session has produced, and prefilled.
   int64 tokens_generated = 14;
   int64 tokens_prefilled = 15;
+
+  // Pinned: the orchestrator never demotes the session to make room for
+  // another model. SetPlacement and RelocateBlocks pin it, as does
+  // PlacementService.SetSessionPin. It is still promoted.
+  bool pinned = 16;
 }
 
 // SessionBudget is the honest answer to "how many sessions fit". Two of its
