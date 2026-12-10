@@ -87,7 +87,7 @@ func TestSystemOnePicturesMatchTheEngine(t *testing.T) {
 	cfg := Config{ModelDir: filepath.Dir(path), Probe: noProbe}
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "clef"}); err != nil {
+	if _, err := e.LoadModel(LoadOptions{Path: path, ModelID: "clef", DeviceIDs: []string{CPUGateID}}); err != nil {
 		t.Fatal(err)
 	}
 	s := httptest.NewServer(e.Handler())

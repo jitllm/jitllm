@@ -54,7 +54,7 @@ func tagServer(t *testing.T, name string) (*LoadedModel, string) {
 	}
 	e := New(admitConfig(Config{ModelDir: out, Probe: noProbe}))
 	t.Cleanup(e.Close)
-	lm, err := e.LoadModel(LoadOptions{Path: dst, ModelID: "tag"})
+	lm, err := e.LoadModel(LoadOptions{Path: dst, ModelID: "tag", DeviceIDs: []string{CPUGateID}})
 	if err != nil {
 		t.Fatal(err)
 	}
