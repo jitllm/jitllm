@@ -16,16 +16,16 @@ func oneSpaceModels() []string {
 }
 
 // mixedSpaceModel is a mixture whose blocks' banks are of more than one
-// format (its recipe stores some blocks' down banks wider), so one space
-// holds pages of several layouts.
+// format (its recipe stores some blocks' down banks wider), so its spaces
+// hold pages of several layouts.
 const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 
 // TestCardPagesShareOneSpace: a card's expert pages are one space for the
-// model, not a cache per block. The mixture with every block on the card and
+// model for each size of page, not a cache per block. The mixture with every block on the card and
 // its experts streamed into a space of K = 2k-1 sheets for a selection of k,
-// fewer than two blocks' selections: every streamed block joins the one
-// space, and a block that misses takes the least recently used slot
-// whichever block's page it holds -- another block's
+// fewer than two blocks' selections: every streamed block joins the space
+// of its pages' size, and a block that misses takes the least recently used
+// slot whichever block's page of that size it holds -- another block's
 // (Stats.CrossBlockEvictions > 0), which a cache per block cannot take. The
 // card's logits are the streamed card's without a space bit for bit (the
 // space moves where a sheet is, not what is computed), and its greedy ids
@@ -50,8 +50,9 @@ const mixedSpaceModel = "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"
 //
 // VIOLATION SIGNATURE. A space per block (makeSpace giving each block a
 // space of its own) leaves each block's misses to its own pages: the
-// counter stays 0. A space per bank format leaves the mixed model's blocks
-// of the other formats out of it (SpaceBlocks below Streaming, one format).
+// counter stays 0. A space for one bank format alone leaves the mixed
+// model's blocks of the other formats out (SpaceBlocks below Streaming, one
+// format).
 // A block placed after the space was made, left out of it, is the same
 // shortfall after the move.
 func TestCardPagesShareOneSpace(t *testing.T) {
@@ -130,13 +131,13 @@ func cardPagesShareOneSpace(t *testing.T, path, spec string, mixed bool) {
 // then, and only the counters, which outlive it, after.
 func checkOneSpace(t *testing.T, st gpu.Stats, k int, live bool) {
 	t.Helper()
-	t.Logf("%d streamed blocks, %d of them in %d space(s) of %d sheets, %d bytes, %d format(s), for a selection of %d: %d hits, %d misses, %d of them taking another block's page",
-		st.Streaming, st.SpaceBlocks, st.SpacesMade, st.StreamCacheSize, st.CacheBytes, st.SpaceFormats, k, st.StreamCacheHits, st.StreamCacheMisses, st.CrossBlockEvictions)
+	t.Logf("%d streamed blocks, %d of them in %d space(s) (made %d time(s)) of %d sheets, %d bytes, %d format(s), for a selection of %d: %d hits, %d misses, %d of them taking another block's page",
+		st.Streaming, st.SpaceBlocks, st.Spaces, st.SpacesMade, st.StreamCacheSize, st.CacheBytes, st.SpaceFormats, k, st.StreamCacheHits, st.StreamCacheMisses, st.CrossBlockEvictions)
 	switch {
 	case st.StreamBlocks < 2 || live && st.Streaming < 2:
 		t.Fatalf("%d streamed blocks (%d now): one space needs two blocks to share it", st.StreamBlocks, st.Streaming)
 	case st.SpacesMade != 1 || live && st.SpaceBlocks != st.Streaming:
-		t.Fatalf("%d space(s) made, %d of %d streamed blocks in one: not one space every block shares", st.SpacesMade, st.SpaceBlocks, st.Streaming)
+		t.Fatalf("spaces made %d time(s), %d of %d streamed blocks in one: not a space every block of a size shares", st.SpacesMade, st.SpaceBlocks, st.Streaming)
 	case st.StreamCacheSize != 2*k-1 || st.CachesDropped != 0:
 		t.Fatalf("a %d-sheet space, given back %d time(s): the run did not keep one space of %d sheets",
 			st.StreamCacheSize, st.CachesDropped, 2*k-1)

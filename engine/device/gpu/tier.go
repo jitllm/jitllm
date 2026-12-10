@@ -287,7 +287,8 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// SpacePages is the expert pages each card's one page space holds, a
+	// SpacePages is the expert pages each of a card's page spaces (one for
+	// each size of page) holds at most, a
 	// selected expert already there neither read nor sent, every block
 	// paging its experts drawing from it. 0 sizes it from the room the card
 	// has left after placement (GPU.makeSpace, expSpace); negative, or a
@@ -704,11 +705,13 @@ type Stats struct {
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
-	// of them in the card's page space and SpaceFormats the distinct bank
-	// formats among those; SpacesMade counts the spaces made (newSpace), and
-	// SpaceYields the heads that took their room from a space (prepHead).
-	Streaming, SpaceBlocks, SpaceFormats int
-	SpacesMade, SpaceYields              int
+	// of them in the card's page spaces and SpaceFormats the distinct bank
+	// formats among those; Spaces is the page spaces held now, one for each
+	// size of page; SpacesMade counts the times the spaces were made
+	// (makeSpace), and SpaceYields the heads that took their room from them
+	// (prepHead).
+	Streaming, SpaceBlocks, SpaceFormats, Spaces int
+	SpacesMade, SpaceYields                      int
 	// CachesDropped counts expert caches given back for room (dropCaches),
 	// SpaceShrinks the spaces made smaller for it with their blocks kept in
 	// them (shrinkSpace), and CacheBytes is what the caches sized after
@@ -1135,6 +1138,7 @@ func (s *Stats) add(o Stats) {
 	s.Streaming += o.Streaming
 	s.SpaceBlocks += o.SpaceBlocks
 	s.SpaceFormats = max(s.SpaceFormats, o.SpaceFormats)
+	s.Spaces += o.Spaces
 	s.SpacesMade += o.SpacesMade
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
@@ -1991,10 +1995,11 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
-	// space is the model's expert page space on this card, nil for none
-	// (makeSpace), and dropNeed the most room a charge gave it back for
-	// since respace last cleared it. Guarded by mu.
-	space    *expSpace
+	// spaces is the model's expert page spaces on this card, one for each
+	// size of page, none where none was made (makeSpace), and dropNeed the
+	// most room a charge gave them back for since respace last cleared it.
+	// Guarded by mu.
+	spaces   []*expSpace
 	dropNeed uint64
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
@@ -2459,9 +2464,8 @@ func (d *devTier) stats() Stats {
 		}
 	}
 	s.SpaceFormats = len(formats)
-	if d.space != nil {
-		s.StreamCacheBytes += d.space.bytes()
-	}
+	s.StreamCacheBytes += d.spaceBytes()
+	s.Spaces = len(d.spaces)
 	if d.composer != nil {
 		s.ComposerRuns = int(d.composer.Formed())
 	}
@@ -2500,9 +2504,7 @@ func (d *devTier) stats() Stats {
 			s.SharedBankBytes += r.planes()
 		}
 	}
-	if d.space != nil {
-		s.CacheBytes += d.space.bytes()
-	}
+	s.CacheBytes += d.spaceBytes()
 	s.ScratchBytes, s.ReservedPrompt, s.ReservedStep = d.scratch, d.promptW, d.stepW
 	// Where the composer runs a ragged step in the reserved width, the step's
 	// reservation is that width, its per-row logits with it (reserveScratch).

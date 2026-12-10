@@ -32,6 +32,12 @@ func (b *fakeBuf) View(off, n int) (backend.Buf, error) {
 // bank freed when the test ends, before the tier closes.
 func spaceStreams(t *testing.T, g *devTier, d *fakeDev, blocks, k, experts, plane int) int {
 	t.Helper()
+	return streamsFrom(t, g, d, 0, blocks, k, experts, plane)
+}
+
+// streamsFrom is spaceStreams for blocks from, from+1, ...
+func streamsFrom(t *testing.T, g *devTier, d *fakeDev, from, blocks, k, experts, plane int) int {
+	t.Helper()
 	var sh [3][3]int
 	for m := range sh {
 		sh[m][0] = plane
@@ -42,7 +48,7 @@ func spaceStreams(t *testing.T, g *devTier, d *fakeDev, blocks, k, experts, plan
 	if g.layers == nil {
 		g.layers = map[int]*layer{}
 	}
-	for li := range blocks {
+	for li := from; li < from+blocks; li++ {
 		l := &layer{stream: &streamBank{sh: sh, sel: make([]uint32, k), nExpert: experts, li: li}}
 		for _, role := range []jlm.Role{jlm.RoleExpGateBank, jlm.RoleExpUpBank, jlm.RoleExpDownBank} {
 			var bufs [3]backend.Buf
@@ -64,14 +70,12 @@ func spaceStreams(t *testing.T, g *devTier, d *fakeDev, blocks, k, experts, plan
 		for _, l := range g.spaceLayers() {
 			g.unjoin(l)
 		}
-		for _, l := range g.layers {
-			for _, b := range l.banks() {
+		for li := from; li < from+blocks; li++ {
+			for _, b := range g.layers[li].banks() {
 				if b != nil && *b != nil {
 					g.freeResident(*b)
 				}
 			}
-		}
-		for li := range blocks {
 			delete(g.layers, li)
 		}
 	})
@@ -130,8 +134,8 @@ func TestAChargeTakesOnlyTheSlotsItNeeds(t *testing.T) {
 	defer g.mu.Unlock()
 	banks := d.Allocated()
 	g.makeSpace(g.spaceRoom())
-	if g.space == nil || g.space.slots() != slots {
-		t.Fatalf("placement made no space of %d slots: %+v", slots, g.space)
+	if onlySpace(g) == nil || onlySpace(g).slots() != slots {
+		t.Fatalf("placement made no space of %d slots: %+v", slots, onlySpace(g))
 	}
 	// Three slots and the spare beside them hold it; two do not.
 	need := uint64(3*stride) - spare + 1
@@ -139,7 +143,7 @@ func TestAChargeTakesOnlyTheSlotsItNeeds(t *testing.T) {
 		t.Fatalf("a %d-byte charge did not fit once the space gave room back", need)
 	}
 	g.charge(need)
-	sp := g.space
+	sp := onlySpace(g)
 	t.Logf("%d bytes charged beside a %d-slot space of %d-byte slots: %d slots left (formed at %d), %d shrink(s), %d block(s) dropped",
 		need, slots, stride, slotsOf(sp), formedOf(sp), g.SpaceShrinks, g.CachesDropped)
 	switch {
@@ -163,8 +167,8 @@ func TestAChargeTakesOnlyTheSlotsItNeeds(t *testing.T) {
 	if !g.dropCaches(need) {
 		t.Fatalf("a %d-byte charge did not fit with the space gone", need)
 	}
-	if g.space != nil || g.CachesDropped != 2 || len(g.spaceLayers()) != 0 {
-		t.Fatalf("a charge leaving %d slots or fewer for a selection of %d: space %+v, %d blocks dropped", k, k, g.space, g.CachesDropped)
+	if len(g.spaces) != 0 || g.CachesDropped != 2 || len(g.spaceLayers()) != 0 {
+		t.Fatalf("a charge leaving %d slots or fewer for a selection of %d: %d space(s), %d blocks dropped", k, k, len(g.spaces), g.CachesDropped)
 	}
 	if d.Allocated() != banks {
 		t.Fatalf("the card holds %d bytes with the space gone, the banks %d", d.Allocated(), banks)
@@ -194,9 +198,18 @@ func TestTheSpaceHoldsNoUnwrittenContext(t *testing.T) {
 	gt.makeSpace()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.space == nil || g.space.slots() != slots || len(g.spaceLayers()) != 2 {
-		t.Fatalf("a plan of %d bytes of history left the space %d slots of %d, %d blocks in it", gt.planHist, slotsOf(g.space), slots, len(g.spaceLayers()))
+	if onlySpace(g) == nil || onlySpace(g).slots() != slots || len(g.spaceLayers()) != 2 {
+		t.Fatalf("a plan of %d bytes of history left the space %d slots of %d, %d blocks in it", gt.planHist, slotsOf(onlySpace(g)), slots, len(g.spaceLayers()))
 	}
+}
+
+// onlySpace is g's one page space, nil where it holds none or several.
+// Callers hold g.mu.
+func onlySpace(g *devTier) *expSpace {
+	if len(g.spaces) != 1 {
+		return nil
+	}
+	return g.spaces[0]
 }
 
 func slotsOf(sp *expSpace) int {
