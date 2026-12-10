@@ -234,9 +234,12 @@ type frameCore struct {
 	freeBytes uint64
 	// fresh counts frames take allocated rather than reused: a page-in that
 	// found no free frame of its size and paid for a new one's faults.
-	fresh   int64
-	faults  int64
-	evicted int64
+	fresh  int64
+	faults int64
+	// evicted counts the pages the budget made room by (evictOne), dropped
+	// those given up while it had room: a block a device copied (DropPage),
+	// a view let go (Release).
+	evicted, dropped int64
 }
 
 // Open reads and validates a container's metadata. No page is read.
@@ -734,7 +737,9 @@ func (f *Frames) evictOne() bool {
 	if victim < 0 {
 		return false
 	}
-	f.unretain(victim)
+	if f.unretain(victim) {
+		f.evicted++
+	}
 	if f.recent == victim {
 		f.recent = -1
 	}
@@ -754,17 +759,18 @@ func (f *Frames) retain(i int) {
 }
 
 // unretain gives page i up for this view; the frame goes back when no view
-// retains it. Callers hold f.mu.
-func (f *Frames) unretain(i int) {
+// retains it, which it reports. Callers hold f.mu.
+func (f *Frames) unretain(i int) bool {
 	if f.holders[i]&f.bit == 0 {
-		return
+		return false
 	}
 	f.holders[i] &^= f.bit
 	f.held -= min(f.held, uint64(cap(f.pages[i])))
-	if f.holders[i] == 0 {
-		f.unhold(i)
-		f.evicted++
+	if f.holders[i] != 0 {
+		return false
 	}
+	f.unhold(i)
+	return true
 }
 
 // bound is what the frames hold at most: every view's budget, 0 where one
@@ -862,11 +868,22 @@ func (f *Frames) ResidentPages() int {
 	return n
 }
 
-// Faults is what the budget has cost: pages read in, pages evicted.
+// Faults is what the budget has cost: pages read in, pages evicted to make
+// room for them.
 func (f *Frames) Faults() (in, out int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.faults, f.evicted
+}
+
+// Dropped is the pages given up with the budget's room to keep them: a
+// block's page once its device holds a copy (DropPage), a view's pages at
+// its Release. A page read again after it was dropped is a page-in the
+// budget did not cause.
+func (f *Frames) Dropped() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dropped
 }
 
 // readAt fills dst from off with ReadThreads concurrent requests. See the
@@ -993,8 +1010,10 @@ func (f *Frames) DropPage(i int) {
 	}
 	if f.holders[i] == 0 {
 		f.unhold(i)
+		f.dropped++
+	} else if f.unretain(i) {
+		f.dropped++
 	}
-	f.unretain(i)
 	if f.recent == i {
 		f.recent = -1
 	}
@@ -1691,8 +1710,8 @@ func (f *Frames) Release() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := range f.pages {
-		if f.retains(i) && !f.pinned(i) {
-			f.unretain(i)
+		if f.retains(i) && !f.pinned(i) && f.unretain(i) {
+			f.dropped++
 		}
 	}
 	for k, v := range f.views {

@@ -347,6 +347,7 @@ func pbResidency(lm *LoadedModel) *v1.Residency {
 		Fits:           fits,
 		PageIns:        in,
 		Evictions:      out,
+		Dropped:        m.PageDrops(fr),
 		BytesRead:      pbBytes(m.PagedBytes()),
 		ReadRequests:   m.PagerReads(),
 	}

@@ -153,8 +153,9 @@ function engine(force: boolean) {
     h("div", { class: "kvs" },
       kv("blocks", `${r.residentBlocks} of ${r.blocks}`), kv("frames", String(r.frames)),
       kv("page-ins", n(r.pageIns).toLocaleString()), kv("evictions", n(r.evictions).toLocaleString()),
+      kv("dropped", n(r.dropped).toLocaleString()),
       kv("read", `${r.bytesRead?.human ?? "0"} in ${n(r.readRequests)} reads`)),
-    h("p", { class: r.fits ? "dim small" : "warn small", text: r.fits ? "The model fits in its page budget; nothing is evicted." : "Over budget: blocks are evicted and read back as needed." })) : null;
+    h("p", { class: r.fits ? "dim small" : "warn small", text: r.fits ? "The model fits in the host's page budget; it evicts nothing. Read counts every device's frames." : "Over the host's budget: pages are evicted and read back as needed." })) : null;
 
   dyn.replaceChildren(modelPicker(), hero, model, ...(pager ? [pager] : []));
 }

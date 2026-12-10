@@ -405,14 +405,19 @@ type Residency struct {
 	// frames * page_size is the ceiling on resident bytes.
 	Frames int32 `protobuf:"varint,4,opt,name=frames,proto3" json:"frames,omitempty"`
 	Blocks int32 `protobuf:"varint,5,opt,name=blocks,proto3" json:"blocks,omitempty"`
-	// Blocks whose page is currently held. When this equals `blocks` nothing is
-	// ever evicted and a token reads nothing -- which is the design working,
-	// not an optimisation.
+	// Blocks whose page is currently held in the host's frames. A block a
+	// device runs is not among them: its page goes once the device holds a
+	// copy (dropped).
 	ResidentBlocks int32 `protobuf:"varint,6,opt,name=resident_blocks,json=residentBlocks,proto3" json:"resident_blocks,omitempty"`
-	Fits           bool  `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
-	// Pager traffic since load.
-	PageIns       int64     `protobuf:"varint,8,opt,name=page_ins,json=pageIns,proto3" json:"page_ins,omitempty"`
-	Evictions     int64     `protobuf:"varint,9,opt,name=evictions,proto3" json:"evictions,omitempty"`
+	// The host's budget holds every page of the model, so it evicts none.
+	Fits bool `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
+	// The host's pager since load: pages read in, pages evicted to make room
+	// for them, and pages dropped with room to keep them.
+	PageIns   int64 `protobuf:"varint,8,opt,name=page_ins,json=pageIns,proto3" json:"page_ins,omitempty"`
+	Evictions int64 `protobuf:"varint,9,opt,name=evictions,proto3" json:"evictions,omitempty"`
+	Dropped   int64 `protobuf:"varint,12,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	// What every device's frames over the model have read from the file, a
+	// card's own (its staging and the banks it streams) among them.
 	BytesRead     *ByteSize `protobuf:"bytes,10,opt,name=bytes_read,json=bytesRead,proto3" json:"bytes_read,omitempty"`
 	ReadRequests  int64     `protobuf:"varint,11,opt,name=read_requests,json=readRequests,proto3" json:"read_requests,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -508,6 +513,13 @@ func (x *Residency) GetPageIns() int64 {
 func (x *Residency) GetEvictions() int64 {
 	if x != nil {
 		return x.Evictions
+	}
+	return 0
+}
+
+func (x *Residency) GetDropped() int64 {
+	if x != nil {
+		return x.Dropped
 	}
 	return 0
 }
@@ -1449,7 +1461,7 @@ const file_jitllm_v1_placement_proto_rawDesc = "" +
 	" \x01(\x03R\breclaims\x12\x1e\n" +
 	"\n" +
 	"relocating\x18\v \x01(\bR\n" +
-	"relocating\"\x83\x03\n" +
+	"relocating\"\x9d\x03\n" +
 	"\tResidency\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12/\n" +
 	"\bresident\x18\x02 \x01(\v2\x13.jitllm.v1.ByteSizeR\bresident\x12+\n" +
@@ -1459,7 +1471,8 @@ const file_jitllm_v1_placement_proto_rawDesc = "" +
 	"\x0fresident_blocks\x18\x06 \x01(\x05R\x0eresidentBlocks\x12\x12\n" +
 	"\x04fits\x18\a \x01(\bR\x04fits\x12\x19\n" +
 	"\bpage_ins\x18\b \x01(\x03R\apageIns\x12\x1c\n" +
-	"\tevictions\x18\t \x01(\x03R\tevictions\x122\n" +
+	"\tevictions\x18\t \x01(\x03R\tevictions\x12\x18\n" +
+	"\adropped\x18\f \x01(\x03R\adropped\x122\n" +
 	"\n" +
 	"bytes_read\x18\n" +
 	" \x01(\v2\x13.jitllm.v1.ByteSizeR\tbytesRead\x12#\n" +
