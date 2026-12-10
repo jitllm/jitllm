@@ -1,6 +1,10 @@
 package gpu
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+	"slices"
+)
 
 // Prefix sharing on the card: the engine's prefix cache (engine.SharedStore,
 // kvCache) names a sealed page by every token up to its end, and two
@@ -16,7 +20,8 @@ import "fmt"
 //     copy.
 //   - A sequence letting a named page go drops its hold (releaseID); the page
 //     stays named, for the next prompt, until its room is wanted: then the
-//     unheld named pages go first (reclaimNamed), before the layer grows.
+//     unheld named pages go first, least recently named or mapped first
+//     (reclaimNamed), before the layer grows.
 //     Where the unheld named pages took the free pages the pool was grown
 //     ahead by (PrewarmKV), a restore mapping a page and a session leaving a
 //     layer grow it back, where the card has the room (keepAhead): a pool
@@ -28,11 +33,22 @@ import "fmt"
 //     hold; compaction gives the unheld named pages back first and leaves a
 //     layer with held ones as it is.
 
-// sharedIDs is a layer's named pages: holders per id, and the id each name
-// answers with.
+// sharedIDs is a layer's named pages: holders per id, the id each name
+// answers with, and when each id was last named or mapped (used, on the
+// layer's own clock).
 type sharedIDs struct {
 	holds map[uint32]int
 	byKey map[string]uint32
+	used  map[uint32]uint64
+	clock uint64
+	// order is reclaimNamed's scratch, kept so a reclaim allocates nothing.
+	order []uint32
+}
+
+// touch marks id named or mapped now.
+func (sh *sharedIDs) touch(id uint32) {
+	sh.clock++
+	sh.used[id] = sh.clock
 }
 
 // isNamed says id is a page the prefix cache names.
@@ -64,28 +80,45 @@ func (l *kvLayerPool) forgetNamed(id uint32) {
 		}
 	}
 	delete(l.sh.holds, id)
+	delete(l.sh.used, id)
 }
 
 // reclaimNamed frees up to want unheld named pages (fenced, as a released
-// page is), oldest name first being no better known than any: what a
-// growth or an allocation needs before it pages anything out. It reports how
-// many went.
+// page is), least recently named or mapped first: what a growth or an
+// allocation needs before it pages anything out. It reports how many went.
+//
+// The order is the layer's own clock, not the map's: every layer of a prefix
+// is named and mapped alike, so each gives back the same prefix's pages. In
+// the map's order each layer gave back a different one, leaving prefixes no
+// restore could map whole and layers whose free pages, and so their growths,
+// differed run to run.
 func (l *kvLayerPool) reclaimNamed(want int) int {
-	n := 0
+	if want <= 0 {
+		return 0
+	}
+	o := l.sh.order[:0]
 	for id, h := range l.sh.holds {
-		if n >= want {
-			break
-		}
 		if h == 0 {
-			l.forgetNamed(id)
-			l.fenceID(id)
-			n++
+			o = append(o, id)
 		}
 	}
-	if n > 0 {
+	older := func(a, b uint32) int { return cmp.Compare(l.sh.used[a], l.sh.used[b]) }
+	if want == 1 && len(o) > 1 {
+		// An allocation's one page: a scan, not a sort.
+		o[0] = slices.MinFunc(o, older)
+	} else {
+		slices.SortFunc(o, older)
+	}
+	o = o[:min(want, len(o))]
+	for _, id := range o {
+		l.forgetNamed(id)
+		l.fenceID(id)
+	}
+	if len(o) > 0 {
 		l.fence()
 	}
-	return n
+	l.sh.order = o
+	return len(o)
 }
 
 // unheldNamed counts the layer's named pages no sequence holds: the prefix
@@ -159,12 +192,13 @@ func (g *devTier) publishKV(kp *kvPool, l *kvLayerPool, s seqID, j int, key stri
 		return true
 	}
 	if l.sh.holds == nil {
-		l.sh.holds, l.sh.byKey = map[uint32]int{}, map[string]uint32{}
+		l.sh.holds, l.sh.byKey, l.sh.used = map[uint32]int{}, map[string]uint32{}, map[uint32]uint64{}
 	}
 	if _, ok := l.sh.holds[id]; !ok {
 		l.sh.holds[id] = 1 // s holds it
 	}
 	l.sh.byKey[key] = id
+	l.sh.touch(id)
 	return true
 }
 
@@ -187,6 +221,7 @@ func (g *devTier) mapKV(kp *kvPool, l *kvLayerPool, s seqID, j int, key string) 
 		l.sh.holds[id]++
 		l.owned[s][j] = id
 	}
+	l.sh.touch(id)
 	g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + j, l.owned[s][j : j+1]})
 	g.KVPagesMapped++
 	return true, nil
