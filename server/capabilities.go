@@ -101,7 +101,7 @@ func compatRoutes() []compatRoute {
 		{path: "/api/show", methods: []string{http.MethodPost}, surface: "api", req: apiNamed{}, handle: (*compat).apiShow,
 			note: "the container's template, stated draw, widths and capabilities"},
 		{path: "/api/pull", methods: []string{http.MethodPost}, surface: "api", req: apiNamed{}, handle: (*compat).apiPull,
-			note: "success for a model the server has; it downloads from no registry"},
+			note: "imports the model from the server's model stores, or success for a model it has; it downloads from no registry"},
 		{path: "/api/copy", methods: []string{http.MethodPost}, surface: "api", req: apiCopyRequest{}, handle: (*compat).apiCopy,
 			note: "destination becomes an alias of source in the models folder"},
 		{path: "/api/delete", methods: []string{http.MethodDelete}, surface: "api", req: apiNamed{}, handle: (*compat).apiDelete,

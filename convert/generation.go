@@ -182,3 +182,51 @@ func ggufGeneration(f *meta.File, taken map[string]bool) (*jlm.Generation, error
 	}
 	return &g, nil
 }
+
+// WithSampling states the draw's fields over the draw the source states:
+// fields by generation.json's names (temperature, top_k, top_p, min_p,
+// typical_p, repetition_penalty), as a model store's parameters give them
+// beside the GGUF. The caller's statement outranks the file's (RULE 7m). A
+// field a draw cuts or scales by makes the draw sample at its temperature,
+// 0 the greedy draw.
+func WithSampling(fields map[string]float64) Option {
+	return func(o *options) { o.sampling = fields }
+}
+
+// WithStopPieces adds to the stop ids each piece the vocabulary holds as one
+// token; a piece it does not is not a stop the container can state.
+func WithStopPieces(pieces []string) Option {
+	return func(o *options) { o.stopPieces = pieces }
+}
+
+// applyStated states WithSampling's fields and WithStopPieces' pieces in s.
+func (o *options) applyStated(s *jlm.Source) error {
+	if len(o.sampling) > 0 {
+		var gf generationFields
+		for _, name := range slices.Sorted(maps.Keys(o.sampling)) {
+			if err := gf.set(name, o.sampling[name]); err != nil {
+				return err
+			}
+		}
+		g := jlm.ReferenceGeneration()
+		if s.Config.Generation != nil {
+			g = *s.Config.Generation
+		}
+		g = gf.over(g)
+		if gf.sampling() {
+			g.DoSample = g.Temperature > 0
+		}
+		if err := g.Valid(); err != nil {
+			return fmt.Errorf("convert: the stated sampling: %w", err)
+		}
+		s.Config.Generation = &g
+	}
+	if len(o.stopPieces) > 0 && s.Vocab != nil {
+		for _, piece := range o.stopPieces {
+			if id := slices.Index(s.Vocab.Tokens, piece); id >= 0 {
+				s.Vocab.Stop = addStop(s.Vocab.Stop, s.Vocab.EOS, int32(id))
+			}
+		}
+	}
+	return nil
+}
