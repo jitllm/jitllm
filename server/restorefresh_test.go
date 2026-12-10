@@ -16,7 +16,8 @@ import (
 // restored), the chat with a turn appended (its first message's positions
 // restored, the rest computed), that turn's ids with one more token (restored
 // to a restore point, the rest computed), and its ids to one row past that
-// point (all but the last row restored) each answer as an engine with no
+// point (all but the last two rows restored, which run as the chunk they
+// were) each answer as an engine with no
 // cache: the same
 // token ids, and every step's logits bit for bit -- on the host and with the
 // model on a card. On the host, Qwen3-0.6B's greedy answer to this prompt has
@@ -136,8 +137,8 @@ func restoredAnswers(t *testing.T, where LoadOptions, host bool) {
 			t.Fatalf("the appended turn restored %d of its %d positions, want its first message's", got.started, got.promptTokens)
 		case i == 3 && (got.started == 0 || got.started >= got.promptTokens-1):
 			t.Fatalf("the turn with one more token restored %d of its %d positions, want a restore point short of it", got.started, got.promptTokens)
-		case i == 4 && got.started != got.promptTokens-1:
-			t.Fatalf("the prompt one row past its restore point restored %d of its %d positions, want all but the last", got.started, got.promptTokens)
+		case i == 4 && got.started != got.promptTokens-2:
+			t.Fatalf("the prompt one row past its restore point restored %d of its %d positions, want all but the last two", got.started, got.promptTokens)
 		}
 		t.Logf("request %d: %d of %d positions restored; %d tokens and their logits identical",
 			i, got.started, got.promptTokens, len(got.ids))

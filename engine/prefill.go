@@ -420,6 +420,15 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn() {
 			n = m
 		}
+		// A restored prompt's rows run in the chunks the whole prompt's run
+		// gave them: cut where those end, each in the form of the chunk it
+		// was (form), so a restore answers as that run did.
+		form := n
+		if slot == 0 && s.restoredTail() {
+			at := s.seqPos(slot)
+			n = min(n, width-at%width)
+			form = min(width, s.kvPrompt-at/width*width)
+		}
 		// A block an earlier chunk moved (relocateFor) can widen the
 		// device's chunk past what the prompt was sized for -- a second card
 		// makes it a pipeline (chunkOn) -- and so can a run.
@@ -541,7 +550,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// grain. The head is the tail call after the loop. A decline is
 			// the prompt's error (refusal); a fault falls through to the
 			// chunk, whose call takes the fault's path.
-			if !s.opt.noTailRows && n >= 2 && n <= tailRowsMax && li == s.lo && hi == s.hi && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
+			if !s.opt.noTailRows && form >= 2 && form <= tailRowsMax && li == s.lo && hi == s.hi && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
 				!s.recurrent() && s.rowsRefusal() == nil {
 				pos := s.tailPos[:0]
 				for j := 0; j < n; j++ {

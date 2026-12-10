@@ -1482,7 +1482,7 @@ func (s *Instance) appendSpanKey(key []int32, p0 int, spans []model.Span) []int3
 // row's work, which no stored logits stand for.
 func (s *Instance) prefillCachedKey(key []int32, rows int, run func(n int) ([]float32, error)) ([]float32, error) {
 	s.markParting(key)
-	n, full, err := s.restoreKey(key, rows, !s.picks())
+	n, full, err := s.restoreKey(key, rows, !s.picks(), true)
 	if err != nil {
 		return nil, err
 	}
@@ -1515,7 +1515,7 @@ func (s *Instance) picks() bool {
 // path that records its ids (Prefill, Forward, StepRuns) and calls SealPrompt
 // with the last logits, so the next request finds this prompt too.
 func (s *Instance) RestorePrefix(tokens []int32) (int, error) {
-	n, _, err := s.restorePrompt(tokens, false)
+	n, _, err := s.restorePrompt(tokens, false, false)
 	return n, err
 }
 
@@ -1525,12 +1525,15 @@ func (s *Instance) RestorePrefix(tokens []int32) (int, error) {
 // leaving nothing to run -- PrefillCached's whole-prompt hit. Running the
 // last position again would answer in the form of one row, which folds in
 // another order than the wider prefill that stored the prompt, and a greedy
-// pick between two near-tied tokens would part from the computed run's.
+// pick between two near-tied tokens would part from the computed run's. For
+// that reason too it never leaves one row to run that the prompt's run
+// computed beside the row before it: the caller runs what is left as a prompt
+// (Prefill, StepRuns).
 func (s *Instance) RestorePrompt(tokens []int32) (int, []float32, error) {
-	return s.restorePrompt(tokens, !s.picks())
+	return s.restorePrompt(tokens, !s.picks(), true)
 }
 
-func (s *Instance) restorePrompt(tokens []int32, logits bool) (int, []float32, error) {
+func (s *Instance) restorePrompt(tokens []int32, logits, prompt bool) (int, []float32, error) {
 	defer s.fr.Enter()()
 	if len(tokens) == 0 {
 		return 0, nil, errEmptyPrompt{}
@@ -1538,7 +1541,7 @@ func (s *Instance) restorePrompt(tokens []int32, logits bool) (int, []float32, e
 	if s.seqPos(0) != 0 {
 		return 0, nil, fmt.Errorf("model: a prompt restore wants a fresh sequence, this one is at position %d", s.seqPos(0))
 	}
-	return s.restoreKey(tokens, len(tokens), logits)
+	return s.restoreKey(tokens, len(tokens), logits, prompt)
 }
 
 // SealPrompt offers the store what a prompt just run left: the pages a
@@ -1579,8 +1582,9 @@ func (s *Instance) SealPrompt(lg []float32) error {
 // key and advances the instance past it, returning the positions restored and,
 // for a whole-prompt hit when logits says the caller can take one, the
 // logits the prompt ended on. Without them a whole-prompt hit gives its last
-// position back, so something is left to run.
-func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float32, error) {
+// position back, so something is left to run. prompt says the rows left run
+// as the prompt's (Prefill), not by a path the caller picks (RestorePrefix).
+func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, []float32, error) {
 	tokens := key
 	if s.kv.recurrent && s.kv.recAt == nil {
 		s.kv.recAt, s.kv.endsAt = s.recFns()
@@ -1620,6 +1624,17 @@ func (s *Instance) restoreKey(key []int32, rows int, logits bool) (int, []float3
 				return 0, nil, err
 			}
 		}
+	}
+	// A prompt's last row left alone would run as a chunk of one row, which
+	// folds in another order than the chunk the prompt's run gave it beside
+	// the row before it: that row goes back too, and the two run as the
+	// prompt's chunk did.
+	if prompt && n == rows-1 && n%s.chunkWidth() != 0 {
+		if n, err = s.restoreKV(rows - 2); err != nil {
+			s.kv.unsealPast(0)
+			return 0, nil, err
+		}
+		full = nil
 	}
 	// A restore that ends inside a bidirectional run gives the run back
 	// whole: the rows left to prefill would be a chunk that cuts it.
