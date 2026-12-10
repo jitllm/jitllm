@@ -9,7 +9,7 @@ func typeNames() map[Type]string {
 		TypeF32: "F32", TypeF16: "F16", TypeBF16: "BF16",
 		TypeQ4: "Q4_0", TypeQ8: "Q8_0", TypeQ5: "Q5_0", TypeQ51: "Q5_1", TypeMX4: "MXFP4",
 		TypeQ3S: "Q3_K", TypeQ4S: "Q4_K", TypeQ5S: "Q5_K", TypeQ6S: "Q6_K",
-		TypeTQ2: "TQ2_0", TypeTQ2F: "TQ2_F32",
+		TypeTQ2: "TQ2_0", TypeTQ2F: "TQ2_F32", TypeIQ4S: "IQ4_XS",
 	}
 }
 

@@ -49,12 +49,13 @@ func hiPlane(qs []byte, qi fmtInfo, base, nrows, pw, l int) uint32 {
 }
 
 // code is what primary code q means: itself, or its entry in the format's code
-// table (MXFP4's e2m1 values). See qinfo.codes.
-func code(qi fmtInfo, q uint32) uint32 {
+// table (MXFP4's e2m1 values, IQ4_XS's non-linear ones), a signed byte. See
+// qinfo.codes.
+func code(qi fmtInfo, q uint32) int32 {
 	if qi.codes == nil {
-		return q
+		return int32(q)
 	}
-	return uint32(qi.codes[q])
+	return int32(int8(qi.codes[q]))
 }
 
 // dScale reads row r's super-scale (and its minimum, where the format has one)
@@ -167,7 +168,7 @@ func MatVecPackedRows(out []float32, t layout.Quant, qs, d, sc []byte, x []float
 						by := v >> (8 * uint(b))
 						for f := 0; f < fields; f++ {
 							l := w*4 + b + f*h
-							q := code(qi, (by>>uint(qi.bits*f))&mask) | hiPlane(qs, qi, base, nrows, pw, l)<<4
+							q := code(qi, (by>>uint(qi.bits*f))&mask) | int32(hiPlane(qs, qi, base, nrows, pw, l)<<4)
 							acc += (scale*float32(q) - bias) * x[e0+l]
 						}
 					}
@@ -258,7 +259,7 @@ func RowPacked(dst []float32, t layout.Quant, qs, d, sc []byte, r, nrows, k int)
 					by := v >> (8 * uint(b))
 					for f := 0; f < fields; f++ {
 						l := w*4 + b + f*h
-						q := code(qi, (by>>uint(qi.bits*f))&mask) | hiPlane(qs, qi, base, nrows, pw, l)<<4
+						q := code(qi, (by>>uint(qi.bits*f))&mask) | int32(hiPlane(qs, qi, base, nrows, pw, l)<<4)
 						dst[e0+l] = scale*float32(q) - bias
 					}
 				}
