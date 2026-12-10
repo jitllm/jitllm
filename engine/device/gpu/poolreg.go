@@ -67,15 +67,15 @@ func (p *Pool) leave(d *devShared) {
 	}
 }
 
-// other is the i-th member of p that is of another tier than d (not d nor
-// one of its peers), and whether there is one. Members join and leave while
+// other is the i-th member of p of another tier than d's (its tier's
+// devices share its Config), and whether there is one. Members join and leave while
 // it is read, so a walk by index may miss one or see one twice: a peer asked
 // twice gives what it has once.
 func (p *Pool) other(d *devShared, i int) (*devShared, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, m := range p.members {
-		if m == d || slices.Contains(d.peers, m) {
+		if m.Config == d.Config {
 			continue
 		}
 		if i == 0 {
