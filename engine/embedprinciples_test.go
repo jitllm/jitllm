@@ -615,8 +615,9 @@ func embedBlocksMoveBetweenDevices(t *testing.T, path string) {
 }
 
 // embedBlocksComeBack is TestRelocatedBlocksComeBack on an encoder: a card
-// with room for every block and the history a short input writes (and at
-// least 8 MiB), and a long input that outgrows it. A causal readout's
+// at the relocation gates' page (relocOpts) with room for every block and the
+// history a short input writes (and at least 8 MiB), and a long input that
+// outgrows it. A causal readout's
 // history grows on the card, so the long input sends blocks home
 // (SetRelocate) and the short input after it brings every one back before
 // its run. A non-causal block's keys and values live only inside its call,
@@ -630,8 +631,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 	r := encoderOf(t, m)
 	host := r.host(t)
 	nb := m.Cfg.NLayer
-	n := min(m.Cfg.NCtx, 2*relocPage) - 8
-	probe, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff))
+	probe, err := openGPU(t, relocOpts()...)
 	if err != nil || probe == nil {
 		noDevice(t, "device", err)
 	}
@@ -641,12 +641,20 @@ func embedBlocksComeBack(t *testing.T, path string) {
 	}
 	r.run(t, pin, 0)
 	used := probe.Bytes()
-	var grow uint64
 	causal := false
+	for li := 0; li < nb; li++ {
+		causal = causal || !pin.planFor(li).NonCausal
+	}
+	// A causal input runs past the card's first page of history; a
+	// non-causal one holds none past its call, and runs one prompt chunk.
+	n := min(m.Cfg.NCtx, nn.MaxDevicePrefillChunk) - 8
+	if causal {
+		n = min(m.Cfg.NCtx, 2*relocPage) - 8
+	}
+	var grow uint64
 	for li := 0; li < nb; li++ {
 		perPos, _, _ := pin.BlockHistory(li)
 		grow += perPos * uint64(n)
-		causal = causal || !pin.planFor(li).NonCausal
 	}
 	pin.Close()
 	probe.Close()
@@ -654,7 +662,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 		t.Fatal("no block holds a history: nothing can outgrow the card")
 	}
 	budget := used + max(grow/4, 8<<20)
-	g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(budget))
+	g, err := openGPU(t, relocOpts(gpu.WithBudget(budget))...)
 	if err != nil || g == nil {
 		noDevice(t, "device", err)
 	}
