@@ -417,6 +417,9 @@ type LoadedModel struct {
 	// cpuListed is a load whose devices list the CPU (engine.WithCPU): the
 	// orchestrator moves its blocks there to make room only then.
 	cpuListed bool
+	// keep is a model the orchestrator never demotes to make room for
+	// another (Engine.SetKeep), its sessions and its idle instance alike.
+	keep atomic.Bool
 	// noDevice is why a load that let the server choose its devices opened
 	// none, every block running on the CPU device; empty when it opened one.
 	noDevice string
@@ -663,6 +666,10 @@ type LoadOptions struct {
 	// gets what the first left over, and on a full card that is the host.
 	Sessions int
 
+	// Keep is Engine.SetKeep at the load: the orchestrator never demotes the
+	// model to make room for another.
+	Keep bool
+
 	// Warm runs a short prefill and a decode step on a pooled instance before
 	// LoadModel returns, so the first request does not pay for the kernels
 	// and recordings those emit (ttft.go).
@@ -848,6 +855,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		// sessions) where it is.
 		callerPlaced: o.MaxDeviceBlocks >= 0 || len(o.DeviceIDs) == 1 && o.DeviceIDs[0] == "cpu",
 	}
+	lm.keep.Store(o.Keep)
 	{
 		if err := e.makeInstance(lm); err != nil {
 			lm.closeModel()
@@ -1344,8 +1352,9 @@ type Session struct {
 	// as of the last snapshot (engine.Instance.HistoryBytes).
 	priority atomic.Int32
 	parked   atomic.Bool
-	// pinned is a session the caller placed (RelocateBlocks, SetPlacement):
-	// the orchestrator neither promotes nor demotes it (orchestrate.go).
+	// pinned is a session the caller placed (RelocateBlocks, SetPlacement,
+	// Pin): the orchestrator never demotes it to make room for another
+	// (orchestrate.go).
 	pinned   atomic.Bool
 	snapHist atomic.Uint64
 	// parkView is the memory cache view a parked session's pages are pinned
@@ -1506,7 +1515,7 @@ func (e *Engine) CreateSession(o SessionOptions) (*Session, error) {
 		spec:     o.Speculation,
 	}
 	// A session that states its own placement is the caller's: the
-	// orchestrator neither promotes nor demotes it (orchestrate.go).
+	// orchestrator never demotes it (orchestrate.go).
 	if o.MaxDeviceBlocks > 0 || o.callerPlaced {
 		s.pinned.Store(true)
 	}
@@ -3482,17 +3491,27 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 	if dev == nil {
 		return nil
 	}
-	// The device is the instance's: the first session to see it places the
-	// instance there, and every other finds it placed.
+	if err := s.lm.attachInst(dev); err != nil {
+		return err
+	}
+	s.tier.Store(&tierBox{dev})
+	s.refresh()
+	return nil
+}
+
+// attachInst places lm's instances on dev, the tier's device. The device is
+// the instance's: the first session (or PlaceModel) to see it places the
+// instance there, and every other finds it placed.
+func (lm *LoadedModel) attachInst(dev nn.LayerDevice) error {
 	var err error
-	ierr := s.lm.inst.Place(func(in *engine.Instance) {
-		if s.lm.instDev == dev {
+	ierr := lm.inst.Place(func(in *engine.Instance) {
+		if lm.instDev == dev {
 			return
 		}
 		if err = placeOn(in, dev); err != nil {
 			return
 		}
-		for _, x := range s.lm.instances()[1:] {
+		for _, x := range lm.instances()[1:] {
 			if perr := x.Place(func(x *engine.Instance) { err = placeOn(x, dev) }); perr != nil && err == nil {
 				err = perr
 			}
@@ -3500,7 +3519,7 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 				return
 			}
 		}
-		s.lm.instDev = dev
+		lm.instDev = dev
 	})
 	if err == nil {
 		err = ierr
@@ -3508,8 +3527,6 @@ func (e *Engine) bindSessionLocked(s *Session) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrPlacement, err)
 	}
-	s.tier.Store(&tierBox{dev})
-	s.refresh()
 	return nil
 }
 

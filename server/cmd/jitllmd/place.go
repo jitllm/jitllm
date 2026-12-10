@@ -21,7 +21,8 @@ import (
 //
 // Placement is per session (SetDeviceLayers is a method on engine.Instance), so
 // -session is the usual argument; a model's default does not move a running
-// session. -model addresses the pager, which is per model.
+// session. -model addresses the pager, which is per model, and the model's
+// place on the cards (-promote, -detach, -keep).
 func cmdPlace(ctx context.Context, c cli, args []string) error {
 	fs := flag.NewFlagSet("jitllmd place", flag.ContinueOnError)
 	addr := addrFlag(fs)
@@ -43,6 +44,11 @@ func cmdPlace(ctx context.Context, c cli, args []string) error {
 
 	maxmem := fs.String("maxmem", "", "a new page budget for -model, e.g. 8G")
 
+	promote := fs.Bool("promote", false, "place -model on its cards as a generate's promotion does, demoting less deserving models")
+	detach := fs.Bool("detach", false, "take -model off every card, its head and scratch with its blocks")
+	keep := fs.Bool("keep", false, "with -model: never demote the model to make room for another (-keep=false hands it back)")
+	pin := fs.Bool("pin", false, "with -session: never demote the session to make room for another (-pin=false hands it back)")
+
 	if err := parse(c, fs, args); err != nil {
 		return err
 	}
@@ -61,7 +67,42 @@ func cmdPlace(ctx context.Context, c cli, args []string) error {
 	}
 
 	if *modelID != "" {
+		switch {
+		case *promote && *detach:
+			return usagef("place: -promote and -detach move the model opposite ways; give one")
+		case wasSet(fs, "keep"):
+			resp, err := cn.Placement.SetModelKeep(ctx, connect.NewRequest(&v1.SetModelKeepRequest{ModelId: *modelID, Keep: *keep}))
+			if err != nil {
+				return clientError("keeping "+*modelID, cn.base, err)
+			}
+			fmt.Fprintf(c.out, "model %s kept: %v\n", *modelID, resp.Msg.GetKeep())
+			return nil
+		case *promote:
+			resp, err := cn.Placement.PlaceModel(ctx, connect.NewRequest(&v1.PlaceModelRequest{ModelId: *modelID}))
+			if err != nil {
+				return clientError("placing "+*modelID, cn.base, err)
+			}
+			fmt.Fprintf(c.out, "model %s: %d of %d blocks on its devices, in %s\n", *modelID, resp.Msg.GetDeviceBlocks(),
+				resp.Msg.GetBlockCount(), (time.Duration(resp.Msg.GetMillis()) * time.Millisecond).Round(time.Millisecond))
+			return nil
+		case *detach:
+			resp, err := cn.Placement.DetachModel(ctx, connect.NewRequest(&v1.DetachModelRequest{ModelId: *modelID}))
+			if err != nil {
+				return clientError("detaching "+*modelID, cn.base, err)
+			}
+			fmt.Fprintf(c.out, "model %s: %d block(s) left the cards, in %s\n", *modelID, resp.Msg.GetBlocksMoved(),
+				(time.Duration(resp.Msg.GetMillis()) * time.Millisecond).Round(time.Millisecond))
+			return nil
+		}
 		return pagerBudget(ctx, c, cn, *modelID, *maxmem)
+	}
+	if wasSet(fs, "pin") {
+		resp, err := cn.Placement.SetSessionPin(ctx, connect.NewRequest(&v1.SetSessionPinRequest{SessionId: *sessionID, Pinned: *pin}))
+		if err != nil {
+			return clientError("pinning "+*sessionID, cn.base, err)
+		}
+		fmt.Fprintf(c.out, "session %s pinned: %v\n", *sessionID, resp.Msg.GetPinned())
+		return nil
 	}
 
 	switch {

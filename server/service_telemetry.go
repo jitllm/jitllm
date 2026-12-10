@@ -165,5 +165,9 @@ func Features() []string {
 		// The native generate path carries what the OpenAI routes do
 		// (docs/server.md, "The native API and the OpenAI routes").
 		"chat_tools", "response_format", "logprobs", "choices", "image_url", "stream_usage",
-		"model_capabilities"}
+		"model_capabilities",
+		// PlacementService.PlaceModel, DetachModel, SetModelKeep and
+		// SetSessionPin; Device.cost_profile and ModelInfo.device_costs
+		// (docs/server.md, "Models on the cards").
+		"model_placement", "device_costs"}
 }
