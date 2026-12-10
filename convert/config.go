@@ -135,7 +135,9 @@ func architecturesIn(files []*modelJSON) []string {
 // GraphOf is the library file whose graph a GGUF architecture name or a
 // Hugging Face class converts to, by its name in convert/models, and whether
 // the name is one the library states a graph for. Several names share one
-// graph, which each block's facts refine.
+// graph, which each block's facts refine. A class whose file states a graph
+// of its own converts to that one (hfArch.graph), and any other to its
+// architecture's.
 func GraphOf(name string) (string, bool) {
 	files, err := libraryFiles()
 	if err != nil {
@@ -149,6 +151,9 @@ func graphIn(files []*modelJSON, name string) (string, bool) {
 	arch := name
 	for _, mj := range files {
 		if slices.Contains(mj.Classes, name) {
+			if mj.Graph != nil {
+				return strings.TrimSuffix(path.Base(mj.name), ".json"), true
+			}
 			arch = mj.Config.Arch
 		}
 	}

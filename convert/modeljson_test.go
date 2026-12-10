@@ -165,15 +165,37 @@ func TestModelLibraryParses(t *testing.T) {
 		t.Fatal("the library is empty -- this gate proved nothing")
 	}
 	classes := HFClasses()
+	files, err := libraryFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for c, mj := range lib {
-		if _, err := mj.hfArch(); err != nil {
+		ha, err := mj.hfArch()
+		if err != nil {
 			t.Errorf("%s: %v", c, err)
+			continue
 		}
 		if !slices.Contains(classes, c) {
 			t.Errorf("%s is in the library and not in HFClasses", c)
 		}
-		if g, ok := GraphOf(c); !ok || g == "" {
+		g, ok := GraphOf(c)
+		if !ok || g == "" {
 			t.Errorf("%s: GraphOf %q %v", c, g, ok)
+			continue
+		}
+		runs := mj.name
+		if ha.graph == nil {
+			i := slices.IndexFunc(files, func(f *modelJSON) bool {
+				_, own := f.Container[ha.name]
+				return own || slices.Contains(f.GGUF, ha.name)
+			})
+			if i < 0 {
+				t.Fatalf("%s converts as %s, which no file states a graph for", c, ha.name)
+			}
+			runs = files[i].name
+		}
+		if runs != "convert/models/"+g+".json" {
+			t.Errorf("%s: GraphOf names %s, and it converts to %s's graph", c, g, runs)
 		}
 	}
 	if g, _ := GraphOf("Qwen3_5ForConditionalGeneration"); g != "qwen3_5" {
