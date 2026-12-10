@@ -943,38 +943,46 @@ func (g *GPU) mixturePages(li int, p *nn.LayerPlan) bool {
 // by the selection the card routed. A space the card cannot allocate leaves
 // the blocks on their plain bank.
 //
-// The pages every token reads come first: each card leaves room for its
-// blocks' share of the plan's history, which cannot be re-read, and a head
-// that does not fit beside the space takes its room from it (prepHead).
+// What outranks a copy of a host page comes first: each card leaves the room
+// what arrives after placement takes (spaceRoom), a head that does not fit
+// beside the space takes its room from it (prepHead), and a charge past
+// that room takes back the slots it needs (shrinkSpace).
 func (g *GPU) makeSpace() {
 	if g.SpacePages < 0 {
 		return
 	}
-	held := make([]int, len(g.devs))
-	all := 0
-	for i, d := range g.devs {
+	for _, d := range g.devs {
 		d.mu.Lock()
-		for _, l := range d.layers {
-			if l != nil {
-				held[i]++
-			}
-		}
-		d.mu.Unlock()
-		all += held[i]
-	}
-	g.mu.Lock()
-	hist := g.planHist
-	g.mu.Unlock()
-	for i, d := range g.devs {
-		var owe uint64
-		if all > 0 {
-			owe = hist / uint64(all) * uint64(held[i])
-		}
-		d.mu.Lock()
-		d.spaceOwe = owe
-		d.makeSpace(owe)
+		d.makeSpace(d.spaceRoom())
 		d.mu.Unlock()
 	}
+}
+
+// spaceRoom is the room the card's page space leaves beside it for what
+// arrives after placement: a recurrent seat for the next session to attach
+// where every slot of the pools is held (Config.Sessions' free seats are
+// held already, reserved), and one prompt chunk's history in every layer
+// the card pools history for, past the pages the pools hold. The history
+// a context may reach is not held: it is paged, grows as sequences write,
+// and takes the slots it needs from the space as it does (shrinkSpace).
+// Callers hold g.mu.
+func (g *devTier) spaceRoom() uint64 {
+	var n uint64
+	// The first run of slots no session holds, for one that holds none.
+	if g.Sessions <= 1 && g.seatPlace(^uint64(0), 1) >= g.recSlots {
+		n += g.recPoolsSlotBytes(g.recShared)
+	}
+	if kp := g.kvp; g.paged && kp != nil && kp.p > 0 {
+		pos := nn.MaxDevicePrefillChunk
+		if g.maxSeqAsked > 0 {
+			pos = min(pos, g.maxSeqAsked)
+		}
+		pages := uint64((pos + kp.p - 1) / kp.p)
+		for _, l := range kp.layers {
+			n += pages * kp.pageBytes(l)
+		}
+	}
+	return n
 }
 
 // warmStreams is devTier.warmStreams on every device, none with
@@ -1043,7 +1051,6 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 	sp := newExpSpace(n, stride)
 	sp.buf, g.space = b, sp
 	g.StreamCacheSize = max(g.StreamCacheSize, n)
-	g.SpacesMade++
 	return sp
 }
 
@@ -1141,14 +1148,12 @@ func (g *devTier) spaceLayers() []*layer {
 	return ls
 }
 
-// dropCaches gives back the page space made after placement (newSpace),
-// whole, where n more bytes do not fit without it: a space holds copies of
-// host pages and is the first thing to go when history or a block needs
-// the card. Its blocks run on the plain banks they were placed on, whose
-// forms placement made; a space made again at another size would have
-// none, since a step composes nothing. A space is not given back for room
-// it cannot make: where n does not fit with it gone, nothing goes. It
-// reports whether n fits. Callers hold g.mu, outside a submission.
+// dropCaches gives back as much of the page space made after placement
+// (newSpace) as n more bytes need, where they do not fit beside it: a space
+// holds copies of host pages and is the first thing to go when history or a
+// block needs the card (shrinkSpace). A space is not given back for room it
+// cannot make: where n does not fit with it gone, nothing goes. It reports
+// whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
 	if g.room(n) {
 		return true
@@ -1157,12 +1162,39 @@ func (g *devTier) dropCaches(n uint64) bool {
 	if sp == nil || !g.room(n-min(n, sp.bytes())) {
 		return false
 	}
-	g.dropNeed = max(g.dropNeed, n)
-	for _, l := range g.spaceLayers() {
+	return g.shrinkSpace(n)
+}
+
+// shrinkSpace makes the card's page space again with fewer slots, where n
+// more bytes do not fit beside it: the slots n and the room the space
+// leaves (spaceRoom) take go back, and its blocks stay in it. The pages it
+// held go with its buffer -- copies of host pages, read again as the
+// blocks miss them. The blocks' forms are those made over the space at its
+// first size, bounded at the sheets it was formed at (expSpace.formed):
+// every page table names a slot the smaller space holds, so a step composes
+// nothing. Where what is left holds no more than a call's selection, the
+// blocks run on the plain banks they were placed on, whose forms placement
+// made. It reports whether n fits. Callers hold g.mu, outside a submission.
+func (g *devTier) shrinkSpace(n uint64) bool {
+	sp := g.space
+	ls := g.spaceLayers()
+	for _, l := range ls {
 		g.unjoin(l)
-		g.CachesDropped++
 	}
 	g.dropGraph()
+	most := min(sp.formed, sp.slots())
+	next := g.fitSpace(ls, sp.stride, n+g.spaceRoom(), most)
+	if next == nil {
+		next = g.fitSpace(ls, sp.stride, n, most)
+	}
+	if next == nil {
+		g.dropNeed = max(g.dropNeed, n)
+		g.CachesDropped += len(ls)
+		return g.room(n)
+	}
+	next.formed = sp.formed
+	g.joinAll(ls, next)
+	g.SpaceShrinks++
 	return g.room(n)
 }
 
@@ -1195,6 +1227,18 @@ func (g *devTier) makeSpace(owe uint64) {
 		}
 		ls = append(ls, in...)
 	}
+	if sp := g.fitSpace(ls, stride, owe, 0); sp != nil {
+		g.SpacesMade++
+		g.joinAll(ls, sp)
+	}
+}
+
+// fitSpace is the widest page space of stride-byte slots for blocks ls that
+// leaves owe beside it, at most most slots where most is above 0; nil, and
+// nothing held, where it would hold no more than a call's selection. The
+// space is the card's (newSpace); the blocks are not joined to it.
+// Callers hold g.mu.
+func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSpace {
 	k, experts := 0, 0
 	for _, l := range ls {
 		k = max(k, len(l.stream.sel))
@@ -1205,10 +1249,13 @@ func (g *devTier) makeSpace(owe uint64) {
 	g.settleRounding()
 	held := g.used + g.slack() + g.reserved() + owe
 	if stride == 0 || held >= g.limit {
-		return
+		return nil
 	}
 	// A space past every expert of its blocks holds nothing more.
 	n := min(int((g.limit-held)/uint64(stride)), experts)
+	if most > 0 {
+		n = min(n, most)
+	}
 	if g.SpacePages > 0 {
 		if n < g.SpacePages {
 			g.StreamCacheShort++
@@ -1228,9 +1275,7 @@ func (g *devTier) makeSpace(owe uint64) {
 			g.StreamCacheShort++
 		}
 	}
-	if sp != nil {
-		g.joinAll(ls, sp)
-	}
+	return sp
 }
 
 // joinAll joins blocks ls to space sp, the recordings over their plain
@@ -2427,7 +2472,7 @@ func (d *devTier) respace() {
 			break
 		}
 		d.dropNeed = 0
-		d.makeSpace(d.spaceOwe + keep)
+		d.makeSpace(d.spaceRoom() + keep)
 		d.prewarmPromptWidths()
 		if d.space != nil || d.dropNeed == 0 {
 			break

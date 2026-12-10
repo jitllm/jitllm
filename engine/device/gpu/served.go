@@ -2869,11 +2869,21 @@ func (l *layer) paged() map[jlm.Role]int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				pg[w.Role] = r.nrows / w.Rows
+				pg[w.Role] = l.sheets(r, w.Rows)
 			}
 		}
 	}
 	return pg
+}
+
+// sheets is the sheets block l's forms read its bank r of rows rows a sheet
+// in: the sheets its page space was formed at where it is in one
+// (expSpace.formed), else the bank's.
+func (l *layer) sheets(r *resident, rows int) int {
+	if st := l.stream; st != nil && st.cached() {
+		return st.sp.formed
+	}
+	return r.nrows / rows
 }
 
 // spaceStride is the words from one sheet of block l's banks to the next
@@ -2909,7 +2919,7 @@ func (l *layer) pagedHeld() int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				n = max(n, r.nrows/w.Rows)
+				n = max(n, l.sheets(r, w.Rows))
 			}
 		}
 	}

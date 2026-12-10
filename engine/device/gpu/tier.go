@@ -710,9 +710,11 @@ type Stats struct {
 	Streaming, SpaceBlocks, SpaceFormats int
 	SpacesMade, SpaceYields              int
 	// CachesDropped counts expert caches given back for room (dropCaches),
-	// and CacheBytes is what the caches sized after placement hold now.
-	CachesDropped int
-	CacheBytes    uint64
+	// SpaceShrinks the spaces made smaller for it with their blocks kept in
+	// them (shrinkSpace), and CacheBytes is what the caches sized after
+	// placement hold now.
+	CachesDropped, SpaceShrinks int
+	CacheBytes                  uint64
 	// StreamCacheSize is the largest expert cache a block was given, in
 	// sheets: the check that an auto-sized cache is the size intended.
 	StreamCacheSize int
@@ -1136,6 +1138,7 @@ func (s *Stats) add(o Stats) {
 	s.SpacesMade += o.SpacesMade
 	s.SpaceYields += o.SpaceYields
 	s.CachesDropped += o.CachesDropped
+	s.SpaceShrinks += o.SpaceShrinks
 	s.CacheBytes += o.CacheBytes
 	s.StreamCacheSize = max(s.StreamCacheSize, o.StreamCacheSize)
 	s.StreamCacheBytes += o.StreamCacheBytes
@@ -1989,11 +1992,10 @@ type devShared struct {
 	// Guarded by mu.
 	stream map[int]bool
 	// space is the model's expert page space on this card, nil for none
-	// (makeSpace), spaceOwe the room its last sizing kept out of it for
-	// the history, and dropNeed the most room a charge gave it back for since
-	// respace last cleared it. Guarded by mu.
-	space              *expSpace
-	spaceOwe, dropNeed uint64
+	// (makeSpace), and dropNeed the most room a charge gave it back for
+	// since respace last cleared it. Guarded by mu.
+	space    *expSpace
+	dropNeed uint64
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
 	// stops them at Close.
