@@ -55,6 +55,15 @@ type details struct {
 	ctx     int32
 	caps    []string
 	convert string
+	// What the /api routes show of a model besides: its weights' type and
+	// count, its widths, its default chat template and its stated draw.
+	quant      string
+	params     uint64
+	embd       int
+	blocks     int
+	vocab      int
+	template   string
+	generation *jlm.Generation
 }
 
 func probeContainer(path string) details {
@@ -71,7 +80,12 @@ func probeContainer(path string) details {
 		}
 		d.ctx = int32(c.NCtx)
 		d.caps = modelCapabilities(chat, h.VisionBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal))
+		d.embd, d.blocks, d.vocab, d.generation = int(c.NEmbd), int(c.NLayer), int(c.NVocab), c.Generation
 	}
+	if v := h.Vocab(); v != nil {
+		d.template, _ = v.Template("")
+	}
+	d.quant, d.params = jlm.QuantName(h.Entries()), jlm.Parameters(h.Entries())
 	return d
 }
 

@@ -646,6 +646,350 @@
       ]
     },
     {
+      "path": "/api/chat",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "streams by default (newline-delimited JSON, the last line done with the durations in nanoseconds); no messages loads the model",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a model's name: loaded, or a container in the models folder (loaded on demand); a name ending :latest names the model without it too"
+        },
+        {
+          "name": "messages",
+          "type": "array",
+          "note": "role, content, images (base64, on a model with a vision tower; at most 20 MiB each and 8 pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model"
+        },
+        {
+          "name": "tools",
+          "type": "array",
+          "note": "an array of {type: function, function}; handed to the model's own chat template, and the reply's calls read in its own syntax"
+        },
+        {
+          "name": "format",
+          "type": "array",
+          "note": "\"json\" (any JSON object) or a JSON Schema object (compiled to a grammar)"
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "note": "temperature, top_k, top_p, min_p, typical_p, repeat_penalty, repeat_last_n (-1 the context, 0 off), presence_penalty, frequency_penalty, mirostat, mirostat_tau, mirostat_eta, seed, num_predict (-1 or -2 no limit), stop; over the draw the container states, else temperature 0.8, top_k 40, top_p 0.9, repeat_penalty 1.1 over 64; num_ctx, num_batch, num_gpu, main_gpu, num_thread, num_keep, use_mmap, use_mlock, numa, low_vram, f16_kv, vocab_only, logits_all and embedding_only are accepted and not read; tfs_z other than 1, penalize_newline true and any other name are refused"
+        },
+        {
+          "name": "stream",
+          "type": "bool",
+          "note": "true (the default) streams newline-delimited JSON"
+        },
+        {
+          "name": "keep_alive",
+          "type": "array",
+          "note": "a duration (\"5m\") or seconds: 0 unloads the model after the reply, negative keeps it loaded, a duration unloads it that long after; absent leaves it as the server keeps it (loaded)"
+        },
+        {
+          "name": "think",
+          "type": "array",
+          "note": "refused: the reply is the model's text, reasoning included"
+        }
+      ]
+    },
+    {
+      "path": "/api/generate",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "the prompt as a user turn of the model's chat template, or as it is with raw; streams by default; an empty prompt loads the model",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a model's name: loaded, or a container in the models folder (loaded on demand); a name ending :latest names the model without it too"
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "note": "a user turn of the model's chat template (as it is for a model with none, or with raw); empty loads the model"
+        },
+        {
+          "name": "suffix",
+          "type": "string",
+          "note": "refused: fill-in-the-middle is /infill's"
+        },
+        {
+          "name": "system",
+          "type": "string",
+          "note": "the system prompt; refused with raw"
+        },
+        {
+          "name": "template",
+          "type": "string",
+          "note": "refused: the model's own chat template renders the prompt"
+        },
+        {
+          "name": "context",
+          "type": "array",
+          "note": "refused: the conversation goes to /api/chat; the reply carries none"
+        },
+        {
+          "name": "images",
+          "type": "array",
+          "note": "base64 pictures, on a model with a vision tower; refused with raw"
+        },
+        {
+          "name": "raw",
+          "type": "bool",
+          "note": "the prompt as it is, its special tokens parsed, no template"
+        },
+        {
+          "name": "format",
+          "type": "array",
+          "note": "\"json\" (any JSON object) or a JSON Schema object (compiled to a grammar)"
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "note": "temperature, top_k, top_p, min_p, typical_p, repeat_penalty, repeat_last_n (-1 the context, 0 off), presence_penalty, frequency_penalty, mirostat, mirostat_tau, mirostat_eta, seed, num_predict (-1 or -2 no limit), stop; over the draw the container states, else temperature 0.8, top_k 40, top_p 0.9, repeat_penalty 1.1 over 64; num_ctx, num_batch, num_gpu, main_gpu, num_thread, num_keep, use_mmap, use_mlock, numa, low_vram, f16_kv, vocab_only, logits_all and embedding_only are accepted and not read; tfs_z other than 1, penalize_newline true and any other name are refused"
+        },
+        {
+          "name": "stream",
+          "type": "bool",
+          "note": "true (the default) streams newline-delimited JSON"
+        },
+        {
+          "name": "keep_alive",
+          "type": "array",
+          "note": "a duration (\"5m\") or seconds: 0 unloads the model after the reply, negative keeps it loaded, a duration unloads it that long after; absent leaves it as the server keeps it (loaded)"
+        },
+        {
+          "name": "think",
+          "type": "array",
+          "note": "refused: the reply is the model's text, reasoning included"
+        }
+      ]
+    },
+    {
+      "path": "/api/embed",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "an embedding model only; unit-length vectors",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "an embedding model's name"
+        },
+        {
+          "name": "input",
+          "type": "array",
+          "note": "a string or an array of strings; none may be empty"
+        },
+        {
+          "name": "truncate",
+          "type": "bool",
+          "note": "accepted; an input longer than the model's limit is refused, never truncated"
+        },
+        {
+          "name": "dimensions",
+          "type": "integer",
+          "note": "at least 1: a Matryoshka prefix of the vector, renormalised"
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "note": "accepted and not read: an embedding has no draw"
+        },
+        {
+          "name": "keep_alive",
+          "type": "array",
+          "note": "as /api/chat's"
+        }
+      ]
+    },
+    {
+      "path": "/api/embeddings",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "one prompt; the pooled row as it is, not normalised",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "an embedding model's name"
+        },
+        {
+          "name": "prompt",
+          "type": "string",
+          "note": "the text; not empty"
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "note": "accepted and not read: an embedding has no draw"
+        },
+        {
+          "name": "keep_alive",
+          "type": "array",
+          "note": "as /api/chat's"
+        }
+      ]
+    },
+    {
+      "path": "/api/tags",
+      "methods": [
+        "GET"
+      ],
+      "surface": "api",
+      "note": "every model a request may name: loaded, then in the models folder, each alias an entry"
+    },
+    {
+      "path": "/api/ps",
+      "methods": [
+        "GET"
+      ],
+      "surface": "api",
+      "note": "the loaded models, with the bytes their instance holds on a device and when keep_alive unloads them"
+    },
+    {
+      "path": "/api/show",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "the container's template, stated draw, widths and capabilities",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a model's name"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "note": "model's older spelling"
+        },
+        {
+          "name": "verbose",
+          "type": "bool",
+          "note": "accepted; the reply is the same"
+        },
+        {
+          "name": "stream",
+          "type": "bool",
+          "note": "read by /api/pull alone"
+        },
+        {
+          "name": "insecure",
+          "type": "bool",
+          "note": "accepted and not read: there is no registry"
+        }
+      ]
+    },
+    {
+      "path": "/api/pull",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "success for a model the server has; it downloads from no registry",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a model's name"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "note": "model's older spelling"
+        },
+        {
+          "name": "verbose",
+          "type": "bool",
+          "note": "accepted; read by /api/show alone"
+        },
+        {
+          "name": "stream",
+          "type": "bool",
+          "note": "true (the default) answers one status line"
+        },
+        {
+          "name": "insecure",
+          "type": "bool",
+          "note": "accepted and not read: there is no registry"
+        }
+      ]
+    },
+    {
+      "path": "/api/copy",
+      "methods": [
+        "POST"
+      ],
+      "surface": "api",
+      "note": "destination becomes an alias of source in the models folder",
+      "fields": [
+        {
+          "name": "source",
+          "type": "string",
+          "note": "a model's name"
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "note": "a new alias for it: unique across the models folder, no slash"
+        }
+      ]
+    },
+    {
+      "path": "/api/delete",
+      "methods": [
+        "DELETE"
+      ],
+      "surface": "api",
+      "note": "an alias is dropped; a container's own name deletes the file from the models folder, unloading it first",
+      "fields": [
+        {
+          "name": "model",
+          "type": "string",
+          "note": "a model's name"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "note": "model's older spelling"
+        },
+        {
+          "name": "verbose",
+          "type": "bool",
+          "note": "accepted; read by /api/show alone"
+        },
+        {
+          "name": "stream",
+          "type": "bool",
+          "note": "read by /api/pull alone"
+        },
+        {
+          "name": "insecure",
+          "type": "bool",
+          "note": "accepted and not read: there is no registry"
+        }
+      ]
+    },
+    {
+      "path": "/api/version",
+      "methods": [
+        "GET"
+      ],
+      "surface": "api",
+      "note": "the build's version"
+    },
+    {
       "path": "/metrics",
       "methods": [
         "GET"
@@ -870,6 +1214,48 @@
       ],
       "when": "a file that is not a base64 data URL of a WAV of PCM (8, 16, 24 or 32 bits) or IEEE float (32 or 64 bits)",
       "message": "audio"
+    },
+    {
+      "id": "api-think",
+      "endpoints": [
+        "/api/chat",
+        "/api/generate"
+      ],
+      "when": "think is set",
+      "message": "does not separate a reasoning block from the reply"
+    },
+    {
+      "id": "api-template",
+      "endpoints": [
+        "/api/generate"
+      ],
+      "when": "template is set",
+      "message": "runs no template a request carries"
+    },
+    {
+      "id": "api-suffix",
+      "endpoints": [
+        "/api/generate"
+      ],
+      "when": "suffix is set",
+      "message": "fill-in-the-middle is /infill's"
+    },
+    {
+      "id": "api-context",
+      "endpoints": [
+        "/api/generate"
+      ],
+      "when": "context carries token ids",
+      "message": "does not continue a list of token ids"
+    },
+    {
+      "id": "api-option",
+      "endpoints": [
+        "/api/chat",
+        "/api/generate"
+      ],
+      "when": "an option the sampler has no stage for: tfs_z other than 1, penalize_newline true, or a name it does not know",
+      "message": "is not an option this server's sampler has"
     },
     {
       "id": "image-format",

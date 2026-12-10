@@ -213,6 +213,15 @@ func (s *scripted) Tag(ctx context.Context, o server.TagOptions) (*server.TagRes
 	return nil, fmt.Errorf("%w: the scripted backend tags nothing", server.ErrInvalid)
 }
 
+func (s *scripted) ShowModel(name string) (server.ModelCard, error) {
+	return server.ModelCard{}, fmt.Errorf("%w: %s", server.ErrNotFound, name)
+}
+
+func (s *scripted) Unload(name string) error          { return nil }
+func (s *scripted) AddAlias(name, alias string) error { return nil }
+func (s *scripted) RemoveModel(name string) error     { return nil }
+func (s *scripted) Version() string                   { return "test" }
+
 func (s *scripted) opts() server.GenerateOptions {
 	s.mu.Lock()
 	defer s.mu.Unlock()
