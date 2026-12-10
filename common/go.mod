@@ -15,7 +15,7 @@ require (
 )
 
 require (
-	github.com/go-webgpu/goffi v0.6.3 // indirect
+	github.com/go-webgpu/goffi v0.6.8 // indirect
 	github.com/jitllm/jitllm/server v0.0.0
 )
 

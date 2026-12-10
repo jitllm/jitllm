@@ -21,6 +21,18 @@ func (p FoldLoads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		var m *Kernel
 		hs := k.Homes()
 		uc := k.useCounts()
+		// A loop's count and a cursor's base read a node too, from a
+		// register: a load one of them reads stays one.
+		for _, l := range k.Loops {
+			if l.Count > 0 {
+				uc[l.Count-1]++
+			}
+			for _, cu := range l.Cursors {
+				if cu.Init > 0 {
+					uc[cu.Init-1]++
+				}
+			}
+		}
 		for i, nd := range k.Nodes {
 			var b int
 			if nd.Op == OpBroadcast {

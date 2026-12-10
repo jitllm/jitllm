@@ -16,7 +16,7 @@ func (Spans) Name() string { return "spans" }
 func (p Spans) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		pos := k.Positions
-		if pos == nil || pos.Loop < 0 || p.Page <= 0 || !k.pages(pos.Loop, p.Page) {
+		if pos == nil || pos.Loop < 0 || pos.Blocks || p.Page <= 0 || !k.pages(pos.Loop, p.Page) {
 			return nil, false, nil
 		}
 		m := k.clone()

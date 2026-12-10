@@ -11,7 +11,7 @@ require (
 )
 
 require (
-	github.com/go-webgpu/goffi v0.6.3 // indirect
+	github.com/go-webgpu/goffi v0.6.8 // indirect
 	golang.org/x/text v0.42.0 // indirect
 )
 
