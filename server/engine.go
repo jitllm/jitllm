@@ -202,6 +202,11 @@ type Config struct {
 	// NoOnDemand turns on-demand loading off: a request names a loaded model
 	// or fails, as before the models folder was indexed.
 	NoOnDemand bool
+
+	// Stores are model store directories (convert/modelstore): a request
+	// naming model:tag that the models folder does not hold and a store
+	// does imports it into the folder, converted once, and loads it.
+	Stores []string
 }
 
 // preloadDepth is how many pages a load keeps in flight behind model.Open
@@ -296,6 +301,8 @@ type Engine struct {
 	// the same model load it once (library.go).
 	libMu    sync.Mutex
 	demandMu sync.Mutex
+	// importMu makes store imports one at a time.
+	importMu sync.Mutex
 }
 
 // manifest is the engine's capability manifest, built once: it reads the

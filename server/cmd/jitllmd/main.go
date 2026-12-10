@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -159,6 +160,13 @@ func serve(args []string) {
 	webui := fs.Bool("webui", false, "serve the built-in web UI at /ui/ (off by default)")
 	models := fs.String("models", defaultModels(),
 		"directory scanned by ListModels and used to resolve a bare model name (JITLLM_MODELS sets the default)")
+	stores := filepath.SplitList(os.Getenv("JITLLM_STORES"))
+	fs.Func("store", "a model store directory (manifests/ and blobs/ beside each other): a request naming "+
+		"model:tag that -models does not hold and the store does is imported into -models, converted once, "+
+		"and loaded; repeat it for several, searched in order (default: $JITLLM_STORES, a path list)", func(d string) error {
+		stores = append(stores, d)
+		return nil
+	})
 	load := fs.String("load", "",
 		"a .jlm container to load at startup, absolute or relative to -models")
 	modelID := fs.String("id", "", "model id for -load (default: derived)")
@@ -340,6 +348,7 @@ func serve(args []string) {
 	e := server.New(server.Config{
 		OnDemand:         demand,
 		NoOnDemand:       !*onDemand,
+		Stores:           stores,
 		KVF16:            kvWidth,
 		OffHeap:          goheap.OffHeap,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
