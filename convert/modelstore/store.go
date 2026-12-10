@@ -114,14 +114,22 @@ func Find(stores []string, name string) (*Model, error) {
 		return nil, err
 	}
 	for _, st := range stores {
+		host := r.Host
+		if host == "" {
+			host = "*"
+		}
+		rel := filepath.Join("manifests", host, r.Namespace, r.Model, r.Tag)
+		if !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("modelstore: %q leaves the store", name)
+		}
 		var paths []string
 		if r.Host != "" {
-			p := filepath.Join(st, "manifests", r.Host, r.Namespace, r.Model, r.Tag)
+			p := filepath.Join(st, rel)
 			if _, err := os.Stat(p); err == nil {
 				paths = append(paths, p)
 			}
 		} else {
-			paths, err = filepath.Glob(filepath.Join(st, "manifests", "*", r.Namespace, r.Model, r.Tag))
+			paths, err = filepath.Glob(filepath.Join(st, rel))
 			if err != nil {
 				return nil, err
 			}

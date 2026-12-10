@@ -134,6 +134,9 @@ func Imported(modelsDir, name string) (string, error) {
 		return "", nil
 	}
 	file := FileName(r)
+	if !filepath.IsLocal(file) {
+		return "", nil
+	}
 	st, err := localserver.ReadState(modelsDir)
 	if err != nil {
 		return "", err
@@ -187,6 +190,9 @@ func Import(stores []string, name, modelsDir string, fp jlm.Fingerprint, state *
 		return nil, err
 	}
 	file := FileName(m.Ref)
+	if !filepath.IsLocal(file) {
+		return nil, fmt.Errorf("modelstore: %s leaves the models folder", file)
+	}
 	short := Ref{Namespace: m.Ref.Namespace, Model: m.Ref.Model, Tag: m.Ref.Tag}.String()
 	res := &Result{Ref: m.Ref, Name: short, Path: filepath.Join(modelsDir, file), Notes: p.Notes}
 	if m.Ref.Namespace != defaultNamespace {
