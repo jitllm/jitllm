@@ -255,8 +255,8 @@ func Run(req Request, progress Progress) (string, error) {
 }
 
 // PartPath is the file jlm.Write grows while it converts, renamed over dst
-// when it is done. It mirrors the name in format/jlm/write.go.
-func PartPath(dst string) string { return dst + ".part" }
+// when it is done.
+func PartPath(dst string) string { return jlm.PartPath(dst) }
 
 // poll is the progress bar, polling because the writer has no hook. It stats
 // PartPath(dst), the file actually being written, four times a second.
@@ -264,7 +264,6 @@ func poll(progress Progress, dst string, srcBytes int64, stop <-chan struct{}, d
 	defer close(done)
 
 	base := filepath.Base(dst)
-	part := PartPath(dst)
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 
@@ -275,10 +274,7 @@ func poll(progress Progress, dst string, srcBytes int64, stop <-chan struct{}, d
 		case <-stop:
 			return
 		case <-tick.C:
-			var n int64
-			if fi, err := os.Stat(part); err == nil {
-				n = written(fi)
-			}
+			n, _, _ := jlm.Written(dst)
 			progress(Update{Stage: Writing, Fraction: Fraction(n, srcBytes), Written: n, Source: srcBytes,
 				Label: fmt.Sprintf("converting %s: %s written, source %s",
 					base, session.Bytes(uint64(n)), session.Bytes(uint64(srcBytes)))})

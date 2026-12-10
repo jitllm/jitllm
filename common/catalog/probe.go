@@ -32,34 +32,10 @@ func ReadVersion(path string) (uint32, error) {
 	return binary.LittleEndian.Uint32(b[8:12]), nil
 }
 
-// towerSince is the first container version whose header carries the vision
-// fields where this build reads them: VisLen at 128 and NVisBlocks at 152, since
-// the tower moved into the container (v12) and unchanged through v21.
-const towerSince = 12
-
 // HasTower reports whether the container at path carries a vision tower,
-// reading two header fields rather than opening it -- so it answers for a
-// stale container too, which jlm.Open refuses. known is false for a file from
-// before towerSince. One-click reconvert uses it so a vision model does not
-// come back text-only.
-func HasTower(path string) (tower, known bool, err error) {
-	v, err := ReadVersion(path)
-	if err != nil || v < towerSince {
-		return false, false, err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false, false, err
-	}
-	defer f.Close()
-	var b [156]byte
-	if _, err := f.ReadAt(b[:], 0); err != nil {
-		return false, false, err
-	}
-	visLen := binary.LittleEndian.Uint64(b[128:136])
-	nVis := binary.LittleEndian.Uint32(b[152:156])
-	return visLen != 0 || nVis != 0, true, nil
-}
+// for a stale container too, which jlm.Open refuses: it is jlm.HasTower.
+// One-click reconvert uses it so a vision model does not come back text-only.
+func HasTower(path string) (tower, known bool, err error) { return jlm.HasTower(path) }
 
 // Probe fills a container entry's description.
 //
