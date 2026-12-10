@@ -29,6 +29,7 @@ Things to know before using or changing it:
 - [AGENTS.md](https://github.com/jitllm/jitllm/blob/main/AGENTS.md): the project's binding rules, covering measurement, correctness gates, architecture scope and the no-mmap and no-Go-compute rules
 - [ROADMAP](https://github.com/jitllm/jitllm/blob/main/ROADMAP.md): the seven planned items and where each stands
 - [Supported models](https://github.com/jitllm/jitllm/blob/main/docs/models.md): every GGUF architecture, Hugging Face class and vision projector that converts, and the models each covers; generated from the converter's lists
+- [Adding a model](https://github.com/jitllm/jitllm/blob/main/docs/adding-a-model.md): how a model is stated in the converter's JSON (`convert/models/*.json`) as a program of generic ops, how the engine runs it with no per-family code, and the gates a new model passes
 - [Capabilities](https://github.com/jitllm/jitllm/blob/main/docs/capabilities.json): the machine-readable manifest of this build, generated from the code; [how it is kept true, and `jitllm doctor`](https://github.com/jitllm/jitllm/blob/main/docs/capabilities.md)
 - [Which checks a change needs](https://github.com/jitllm/jitllm/blob/main/docs/checks.md): `go run ./scripts/checks <paths or git range>` maps changed paths to the gates, and with `-run` reports pass, fail, and skips for a missing model or device distinctly
 - [Testing](https://github.com/jitllm/jitllm/blob/main/docs/testing.md): how tests find models (`JITLLM_MODELS`), and `internal/testmodels/fetch.sh`
