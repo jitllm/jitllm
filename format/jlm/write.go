@@ -684,7 +684,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return nil, err
 	}
-	tmp := dst + ".part"
+	tmp := PartPath(dst)
 	jn := tmp + journalSuffix
 	journal := src.Origin != ""
 	sum := resumeDigest(src.Origin, hdr, cfgb, visb, vocb, tab, fpb)
@@ -932,6 +932,6 @@ func resumeAt(tmp, jn, sum string, total uint64, tensors int) int {
 // by Write: it must be the same layout, from the same origin, by the same
 // build.
 func Resumable(dst string) (done int, ok bool) {
-	_, done, ok = readJournal(dst + ".part" + journalSuffix)
+	_, done, ok = readJournal(PartPath(dst) + journalSuffix)
 	return done, ok
 }

@@ -202,6 +202,11 @@ type Config struct {
 	// NoOnDemand turns on-demand loading off: a request names a loaded model
 	// or fails, as before the models folder was indexed.
 	NoOnDemand bool
+
+	// Stores are model store directories (convert/modelstore): a request
+	// naming model:tag that the models folder does not hold and a store
+	// does imports it into the folder, converted once, and loads it.
+	Stores []string
 }
 
 // preloadDepth is how many pages a load keeps in flight behind model.Open
@@ -296,6 +301,8 @@ type Engine struct {
 	// the same model load it once (library.go).
 	libMu    sync.Mutex
 	demandMu sync.Mutex
+	// importMu makes store imports one at a time.
+	importMu sync.Mutex
 }
 
 // manifest is the engine's capability manifest, built once: it reads the
@@ -635,6 +642,8 @@ type LoadOptions struct {
 	Path            string
 	ModelID         string
 	PageBudgetBytes uint64
+	// DeviceIDs are the devices the blocks are offered to; none is
+	// DefaultDevices' auto, and the host alone is ["cpu"].
 	DeviceIDs       []string
 	MaxDeviceBlocks int // -1 means "as many as fit"
 	KVF16           *bool
@@ -707,13 +716,15 @@ func (e *Engine) ResolvePath(p string) string {
 	return filepath.Join(e.ModelDir(), p)
 }
 
-// LoadModel opens a container and, when devices were named, the tier that will
-// hold its blocks. A GGUF is refused by model.Open with a NotConvertedError,
-// which errors.go turns into a FailedPrecondition carrying the convert command.
+// LoadModel opens a container and the tier that will hold its blocks: the
+// devices named, or DefaultDevices' when none are. A GGUF is refused by
+// model.Open with a NotConvertedError, which errors.go turns into a
+// FailedPrecondition carrying the convert command.
 func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	if o.MaxDeviceBlocks == 0 {
 		o.MaxDeviceBlocks = -1
 	}
+	o.DeviceIDs = DefaultDevices(o.DeviceIDs)
 	path := e.ResolvePath(o.Path)
 	id := o.ModelID
 	if id == "" {
@@ -764,7 +775,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 
 	// A list of cards alone keeps every block on them, paging where they do
 	// not hold the model; auto and a list naming cpu let the engine choose it.
-	devs := DefaultDevices(o.DeviceIDs)
+	devs := o.DeviceIDs
 	cpuListed, err := gpu.ListsCPU(strings.Join(devs, ","))
 	if err != nil {
 		closeDev()
@@ -1046,14 +1057,14 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 }
 
 // openTier opens the tier for the devices named, or returns nil when they name
-// none (the host alone). Only "auto" degrades to the host when it cannot open,
+// only the host. Only "auto" degrades to the host when it cannot open,
 // and noDevice says why: a spec that names a device asked for that device, and
 // silently answering on the CPU would be a wrong answer with a right shape.
 // LoadModel opens the model's tier with it, and attachDevice opens one for a
 // model that had none.
 func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Config), hostBudget uint64) (g *gpu.GPU, noDevice string, err error) {
 	spec := strings.Join(ids, ",")
-	if spec == "" || spec == CPUGateID {
+	if spec == CPUGateID {
 		return nil, "", nil
 	}
 	es, err := gpu.ParseDevices(spec)

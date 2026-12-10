@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 
+	"github.com/jitllm/jitllm/convert/modelstore"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/localserver"
 )
 
@@ -66,6 +69,120 @@ func (e *Engine) findFile(name string) (ModelFileInfo, bool, error) {
 	return ModelFileInfo{}, false, nil
 }
 
+// findOrImport is the container name names in the models folder, or the
+// one a store import of name wrote, importing it when a store holds name
+// and no import has yet.
+func (e *Engine) findOrImport(name string) (ModelFileInfo, bool, error) {
+	f, ok, err := e.findFile(name)
+	if ok || err != nil || len(e.cfg.Stores) == 0 || e.cfg.NoOnDemand {
+		return f, ok, err
+	}
+	if _, err := modelstore.ParseRef(name); err != nil {
+		return f, false, nil
+	}
+	e.importMu.Lock()
+	defer e.importMu.Unlock()
+	e.libMu.Lock()
+	path, err := modelstore.Imported(e.ModelDir(), name)
+	e.libMu.Unlock()
+	if err != nil {
+		return f, false, err
+	}
+	if path == "" {
+		res, err := e.importStored(name)
+		if errors.Is(err, modelstore.ErrNotFound) {
+			return f, false, nil
+		}
+		if err != nil {
+			return f, false, err
+		}
+		path = res.Path
+	}
+	files, _, err := e.library()
+	if err != nil {
+		return f, false, err
+	}
+	for _, f := range files {
+		if filepath.Clean(f.Path) == filepath.Clean(path) {
+			return f, true, nil
+		}
+	}
+	return f, false, nil
+}
+
+// importStored imports name from the stores into the models folder; the
+// caller holds importMu.
+func (e *Engine) importStored(name string) (*modelstore.Result, error) {
+	host, _ := os.Hostname()
+	res, err := modelstore.Import(e.cfg.Stores, name, e.ModelDir(), jlm.Fingerprint{Host: host}, &e.libMu)
+	if errors.Is(err, modelstore.ErrNotFound) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if res.Converted {
+		fmt.Fprintf(os.Stderr, "jitllmd: imported %s into %s\n", res.Name, res.Path)
+		for _, n := range res.Notes {
+			fmt.Fprintf(os.Stderr, "jitllmd:   %s\n", n)
+		}
+	}
+	return res, nil
+}
+
+// ImportModel imports name from the stores again: a tag whose layers
+// changed is converted anew, one whose layers did not converts nothing.
+// A name no store holds is ErrNotFound.
+func (e *Engine) ImportModel(name string) error {
+	if len(e.cfg.Stores) == 0 {
+		return fmt.Errorf("%w: no model store is configured", ErrNotFound)
+	}
+	if _, err := modelstore.ParseRef(name); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
+	e.importMu.Lock()
+	defer e.importMu.Unlock()
+	_, err := e.importStored(name)
+	if errors.Is(err, modelstore.ErrNotFound) {
+		return fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
+	return err
+}
+
+// StoredModel is a model a store holds that no import has converted yet.
+type StoredModel struct {
+	Name string
+	Size uint64
+}
+
+// ListStored is every model the stores hold that the models folder does
+// not, by store name: a request naming one imports it.
+func (e *Engine) ListStored() []StoredModel {
+	if len(e.cfg.Stores) == 0 || e.cfg.NoOnDemand {
+		return nil
+	}
+	refs, err := modelstore.List(e.cfg.Stores)
+	if err != nil {
+		return nil
+	}
+	out := []StoredModel{}
+	for _, r := range refs {
+		if _, err := os.Stat(filepath.Join(e.ModelDir(), modelstore.FileName(r))); err == nil {
+			continue
+		}
+		m, err := modelstore.Find(e.cfg.Stores, r.String())
+		if err != nil {
+			continue
+		}
+		var size uint64
+		for _, l := range m.Layers {
+			size += uint64(l.Size)
+		}
+		out = append(out, StoredModel{Name: r.String(), Size: size})
+	}
+	return out
+}
+
 // aliasesOf is the aliases of the container at path, for a loaded model.
 func (e *Engine) aliasesOf(path string) []string {
 	if filepath.Dir(path) != filepath.Clean(e.ModelDir()) {
@@ -108,7 +225,7 @@ func (e *Engine) resolveModel(name string) (*LoadedModel, error) {
 	if e.cfg.NoOnDemand {
 		return nil, fmt.Errorf("%w: no loaded model %q: load it first, or call ListModels", ErrNotFound, name)
 	}
-	f, ok, err := e.findFile(name)
+	f, ok, err := e.findOrImport(name)
 	if err != nil {
 		return nil, err
 	}

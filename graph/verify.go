@@ -472,7 +472,7 @@ func Verify(g *Graph, f Facts) error {
 		case OpSelect:
 			a := o.Attr
 			switch {
-			case len(o.In) < 1 || len(o.In) > 2 || len(o.Out) != 1 || len(o.Reads) != 1:
+			case len(o.In) < 1 || len(o.In) > 2 || len(o.Out) != 1 || len(o.Reads) != 1 && !(a.Pooled && len(o.Reads) == 2):
 				bad("%s: %d inputs, %d outputs and %d histories", at, len(o.In), len(o.Out), len(o.Reads))
 			case a.NHead < 1 || a.NKVHead < 1 || a.NHead%a.NKVHead != 0 || a.HeadDim < 1 || a.Span < 1 || a.TopK < 1 || a.Local < 0:
 				bad("%s: %d heads in %d groups of %d, blocks of %d, %d kept, %d local", at, a.NHead, a.NKVHead, a.HeadDim, a.Span, a.TopK, a.Local)
@@ -482,10 +482,14 @@ func Verify(g *Graph, f Facts) error {
 				bad("%s: a query of %d and %d weights over %d heads of %d", at, width(o.In[0]), len(o.In)-1, a.NHead, a.HeadDim)
 			case width(o.Out[0]) != a.NKVHead || g.Values[o.Out[0]].Elem != ElemF32:
 				bad("%s: a selection of %d over %d groups", at, width(o.Out[0]), a.NKVHead)
-			case a.Pooled && (a.Local != 0 || len(o.Weight) != 1 || o.Weight[0].K != a.HeadDim || a.NRot < 0 || a.NRot%2 != 0 || a.NRot > a.HeadDim):
-				bad("%s: pooled blocks with %d local, %d norm weights, a rotary of %d over keys of %d", at, a.Local, len(o.Weight), a.NRot, a.HeadDim)
-			case !a.Pooled && len(o.Weight) != 0:
-				bad("%s: %d weights on a selection that pools no key", at, len(o.Weight))
+			case len(o.Weight) != 0:
+				bad("%s: %d weights on a selection", at, len(o.Weight))
+			case a.Pooled && (a.Local != 0 || len(o.Reads) != 2 || o.Reads[1].State != StateKV || o.Reads[1].Hist == o.Reads[0].Hist ||
+				!slices.ContainsFunc(g.Ops, func(p Op) bool {
+					return p.Kind == OpKVAppend && p.Attr.Span == a.Span && len(p.Writes) == 1 && p.Writes[0].Hist == o.Reads[1].Hist &&
+						width(p.In[0]) == a.HeadDim
+				})):
+				bad("%s: pooled blocks of %d with %d local over keys of %d not appended an entry each block", at, a.Span, a.Local, a.HeadDim)
 			case a.Pooled && a.Firsts:
 				bad("%s: pooled blocks scored by their first positions", at)
 			}
@@ -501,7 +505,7 @@ func Verify(g *Graph, f Facts) error {
 				bad("%s: sinks of %d a row over %d heads beside %d weights", at, width(sinks), a.NHead, len(o.Weight))
 			}
 			if sel >= 0 {
-				if p := producer(g, sel); p == nil || p.Kind != OpSelect || o.Attr.NHead%p.Attr.NKVHead != 0 || len(p.Reads) != 1 || len(o.Reads) < 1 || p.Reads[0] != o.Reads[len(o.Reads)-1] {
+				if p := producer(g, sel); p == nil || p.Kind != OpSelect || o.Attr.NHead%p.Attr.NKVHead != 0 || len(p.Reads) != selectReads(p.Attr) || len(o.Reads) < 1 || p.Reads[0] != o.Reads[len(o.Reads)-1] {
 					bad("%s: a selection that is not one of its own history's groups", at)
 				}
 			}
@@ -643,4 +647,13 @@ func indexTerms(terms []Term, n int, badArg func(k, j int), badFn func(k int)) {
 			}
 		}
 	}
+}
+
+// selectReads is how many histories a selection of attributes a reads: its
+// own, and a pooled one's pooled keys.
+func selectReads(a Attrs) int {
+	if a.Pooled {
+		return 2
+	}
+	return 1
 }

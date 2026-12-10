@@ -126,10 +126,8 @@ func stepRuns(runs []Run, lone bool, out [][]float32) ([][]float32, error) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		for i := range runs {
-			if err := in.use(runs[i].Session); err != nil {
-				if err = in.roomFor(err); err != nil {
-					return nil, err
-				}
+			if err := in.useRoom(runs[i].Session); err != nil {
+				return nil, err
 			}
 			runs[i].Instance = in
 		}
@@ -211,7 +209,7 @@ func reserveRuns(runs []Run) error {
 		room := min((need+63)&^63, se.limit)
 		if !se.ld.ReserveKV(room) {
 			if room = need; !se.ld.ReserveKV(room) && !r.Instance.reserveMoving(se, need) {
-				return fmt.Errorf("%w: run %d's %d positions", ErrNoRoom, i, need)
+				return fmt.Errorf("%w: run %d's %d positions%s", ErrNoRoom, i, need, r.Instance.roomAdvice())
 			}
 		}
 		se.kvRoom = room

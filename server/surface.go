@@ -45,6 +45,25 @@ type Backend interface {
 	// Tag is the one token-classification path; /v1/tag and /v1/redact
 	// call this and nothing else.
 	Tag(ctx context.Context, o TagOptions) (*TagResult, error)
+
+	// ShowModel is what a model's container states, loaded or not; the /api
+	// routes' show, tags and ps read it.
+	ShowModel(name string) (ModelCard, error)
+
+	// Unload, AddAlias and RemoveModel are the /api routes' keep_alive,
+	// copy and delete, onto the models folder and its state file.
+	Unload(name string) error
+	AddAlias(name, alias string) error
+	RemoveModel(name string) error
+
+	// Version is the build's version.
+	Version() string
+
+	// ImportModel imports a model:tag from the model stores into the models
+	// folder (/api/pull); ListStored is what the stores hold and the folder
+	// does not yet (/api/tags).
+	ImportModel(name string) error
+	ListStored() []StoredModel
 }
 
 // ModelSummary is the little a model list needs.
@@ -73,6 +92,8 @@ type compat struct {
 	batchOnce sync.Once
 	batch     *batches
 	batchErr  error
+	// keep is each model's keep_alive timer (compat_apiwire.go).
+	keep keepAlive
 }
 
 // ---- *Engine implements Backend.

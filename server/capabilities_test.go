@@ -167,14 +167,20 @@ func probeRefusal(t *testing.T, srv *httptest.Server, path string, r refusal) st
 	if resp.StatusCode != http.StatusBadRequest {
 		return "status " + resp.Status + ": " + string(body)
 	}
-	// Both APIs carry the text at error.message.
+	// The /v1 APIs carry the text at error.message, the /api routes at error.
 	var e struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &e); err != nil {
-		return "the body is not an error object: " + string(body)
+		var flat struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &flat) != nil || flat.Error == "" {
+			return "the body is not an error object: " + string(body)
+		}
+		e.Error.Message = flat.Error
 	}
 	if !strings.Contains(e.Error.Message, r.Message) {
 		return "the body does not carry " + r.Message + ": " + string(body)

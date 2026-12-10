@@ -16,13 +16,14 @@ import (
 )
 
 // TestComposedGPUSelectPooled is TestComposedCPUSelectPooled on every GPU:
-// the composer's pooled selection (graph.Attrs.Pooled, DeepSeek V4's and
-// QSA's) and the attention over what it keeps, over the paged history a
-// card holds (keys float32 by dimension, values binary16 by position), at a
-// decode row and at a prompt's rows, each row its own selection over the
-// positions up to its own, held to the definition; and each departure -- a
-// block pooled from its first key, the incomplete tail ranked, a block
-// turned at its last position -- must move the output.
+// the composer's pooled selection (graph.Attrs.Pooled, QSA's) and the
+// attention over what it keeps, over the paged history a card holds (keys
+// float32 by dimension, values binary16 by position) and the history of
+// pooled keys the block appends (graph.Builder.PoolKeys), at a decode row
+// and at a prompt's rows, each row its own selection over the positions up
+// to its own, held to the definition; and each departure -- a block pooled
+// from its first key, the incomplete tail ranked, a block turned at its
+// last position -- must move the output.
 func TestComposedGPUSelectPooled(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -67,10 +68,12 @@ func gpuSelectPooled(t *testing.T, dev backend.Device, h, kvh, dk, w, hi, di, of
 	if neox {
 		layout = graph.RopeNeox
 	}
-	sa := graph.Attrs{NHead: hi, NKVHead: 1, HeadDim: di, Offset: off, Width: w, Span: blk, TopK: topk,
-		Fn: graph.MapMax, Eps: 1e-6, NRot: nrot, Base: 10000, Layout: layout}
+	sa := graph.Attrs{NHead: hi, NKVHead: 1, HeadDim: di, Offset: off, Width: w, Span: blk, TopK: topk, Fn: graph.MapMax}
+	pa := sa
+	pa.Eps, pa.NRot, pa.Base, pa.Layout = 1e-6, nrot, 10000, layout
+	ents := b.PoolKeys(hist, 1, 0, pa, jlm.RoleIdxKNorm)
 	iq := b.In("iq", hi*di)
-	sel := b.SelectPooled(iq, hist, sa, jlm.RoleIdxKNorm)
+	sel := b.SelectPooled(iq, hist, ents, sa)
 	q := b.In("q", h*dk)
 	b.Out(b.AttendSelected(q, hist, sel, graph.Attrs{NHead: h, NKVHead: kvh, HeadDim: dk, Scale: 0.125, Width: w}))
 	g := b.G
@@ -78,9 +81,11 @@ func gpuSelectPooled(t *testing.T, dev backend.Device, h, kvh, dk, w, hi, di, of
 		t.Fatal(err)
 	}
 	keysCap := (n + page - 1) / page * page
+	ent := composer.History{ValuesInKeys: true, Period: blk}
 	_, codes, err := composer.Default().Form(composer.Request{Graph: g,
-		History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}},
-		Step:    composer.Step{Rows: R, Page: page, Keys: keysCap, Seqs: 1}, Device: gpuDevice(dev)})
+		History: composer.History{Keys: composer.Pool{ByDim: true}, Values: composer.Pool{Half: true}}, More: []composer.History{ent},
+		Rotaries: []graph.Rotary{{NRot: nrot, Base: 10000}},
+		Step:     composer.Step{Rows: R, Page: page, Keys: keysCap, Seqs: 1}, Device: gpuDevice(dev)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +125,16 @@ func gpuSelectPooled(t *testing.T, dev backend.Device, h, kvh, dk, w, hi, di, of
 	qv, iqv, wv := vec(R*h*dk), vec(R*hi*di), vec(di)
 	for i := range wv {
 		wv[i] = 0.5 + float32(math.Abs(float64(wv[i])))
+	}
+	// The pooled keys of the blocks closed before the rows: what the rows'
+	// own appends would have written.
+	slots := ent.Slots(page)
+	epool := poisoned(npg * slots * di)
+	for j := 0; (j+1)*blk <= p0; j++ {
+		last := (j+1)*blk - 1
+		for e, x := range composer.PooledKey(blk, nrot, neox, di, off, keys, wv, j) {
+			epool[((last/page)*slots+last%page/blk)*di+e] = math.Float32bits(float32(x))
+		}
 	}
 	// want is row r's definition over the positions up to its own, those
 	// keep holds where keep is set.
@@ -171,8 +186,12 @@ func gpuSelectPooled(t *testing.T, dev backend.Device, h, kvh, dk, w, hi, di, of
 	}
 	vs := map[graph.ValueID][]uint32{g.In[0]: f32w(kin), g.In[1]: f32w(vin), g.In[2]: f32w(iqv), g.In[3]: f32w(qv),
 		g.Out[0]: poisoned(R * h * dk)}
-	tables := map[string][]uint32{"rows": rows, "rows.win": rows, "rows.n": {uint32(R)}, "pages": pages, "q.off": {0},
-		"kv.k": kpool, "kv.v": vpool, "rope.planes": f32w(planes)}
+	at := []uint32{uint32(R)}
+	for r := range R {
+		at = append(at, uint32(p0+r))
+	}
+	tables := map[string][]uint32{"rows": rows, "rows.win": rows, "rows.n": {uint32(R)}, "pages": pages, "q.off": make([]uint32, 4*R),
+		"kv.k": kpool, "kv.v": vpool, "rope.planes": f32w(planes), "pages.1": pages, "kv.k.1": epool, "rope.pos": at}
 	vecs := map[jlm.Role][]uint32{jlm.RoleIdxKNorm: f32w(wv)}
 	out, err := launchAttend(dev, codes, vs, tables, vecs, g.Out[0])
 	if err != nil {

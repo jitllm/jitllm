@@ -22,7 +22,8 @@ import (
 //     head; the query's heads RMS-normed and turned; blocks of QSARatio
 //     positions ranked by their keys pooled, normed and turned at the
 //     block's first position, IdxTopK/QSARatio read, on every attention
-//     block.
+//     block. The pooled keys are a history of their own, an entry each
+//     block, which the library's graph appends as a block completes.
 //
 // The selection covers the trunk and the predict prediction blocks after it.
 // A block selects where it stores the indexer's key. Outside an MLA model
@@ -79,7 +80,6 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
 			headNorm(jlm.RoleIdxQNorm), rope(jlm.RopeAsBlock))
 		s.Rank, s.Block, s.Keep = jlm.RankPooled, c.QSARatio, c.IdxTopK/c.QSARatio
-		s.PoolNorm, s.Eps = jlm.RoleIdxKNorm, c.RMSEps
 	case c.IdxBlock != 0:
 		for li := range n {
 			s.Blocks[li] = at(li) && li >= c.NDenseLead

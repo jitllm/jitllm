@@ -73,7 +73,8 @@ func newEvictGate(t *testing.T) *evictGate { return newEvictGateOf(t, evictModel
 // mixture, whose blocks fold their history in passes through forms of their
 // own, a selecting model, whose lightning indexer ranks its whole history's
 // positions in a sweep of passes before its attention's, one selecting
-// by pooled block keys (MiniMax-M3's), whose sweep sums each block's keys,
+// blocks by their best key (MiniMax-M3's), one selecting by pooled block
+// keys (QSA's), a history of their own its sweep scores entry by entry,
 // and two whose blocks alternate a window and the whole history (cohere2,
 // exaone4): the squeeze binds on the whole-history layers while the windowed
 // ones hold their window and the positions behind it a rewind may come back
@@ -82,7 +83,7 @@ func newEvictGate(t *testing.T) *evictGate { return newEvictGateOf(t, evictModel
 // (-hca) -- both sent home and read in each pass.
 func evictModels() []string {
 	return []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "Qwen3-MOE-4x0.6B-Q4_K_M.gguf", "synth-deepseek32.gguf", "synth-minimaxm3.gguf",
-		"synth-cohere2.gguf", "synth-exaone4.gguf", "synth-deepseek4.gguf", "synth-deepseek4-hca.gguf", readsTwoFixture}
+		"synth-qwen4exp.gguf", "synth-cohere2.gguf", "synth-exaone4.gguf", "synth-deepseek4.gguf", "synth-deepseek4-hca.gguf", readsTwoFixture}
 }
 
 func newEvictGateOf(t *testing.T, name string) *evictGate {

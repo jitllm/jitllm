@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"os"
 
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -16,23 +18,31 @@ import (
 // needed.
 func upgradeCmd(args []string) error {
 	for _, path := range args {
-		from, err := jlm.Upgrade(path, convert.LegacyStated)
-		if err != nil {
+		if err := upgrade(path, os.Stdout); err != nil {
 			return err
 		}
-		stated, err := jlm.Restate(path, convert.StateStored)
-		if err != nil {
-			return fmt.Errorf("stating what %s lacks: %w", path, err)
-		}
-		switch {
-		case from != jlm.Version:
-			fmt.Printf("%s upgraded from version %d to %d\n", path, from, jlm.Version)
-		case !stated:
-			fmt.Printf("%s is already version %d\n", path, jlm.Version)
-		}
-		if stated {
-			fmt.Printf("%s states what it lacked (its activations or its parts outside the blocks)\n", path)
-		}
+	}
+	return nil
+}
+
+// upgrade is upgradeCmd for one container, saying what it did on w.
+func upgrade(path string, w io.Writer) error {
+	from, err := jlm.Upgrade(path, convert.LegacyStated)
+	if err != nil {
+		return err
+	}
+	stated, err := jlm.Restate(path, convert.StateStored)
+	if err != nil {
+		return fmt.Errorf("stating what %s lacks: %w", path, err)
+	}
+	switch {
+	case from != jlm.Version:
+		fmt.Fprintf(w, "%s upgraded from version %d to %d\n", path, from, jlm.Version)
+	case !stated:
+		fmt.Fprintf(w, "%s is already version %d\n", path, jlm.Version)
+	}
+	if stated {
+		fmt.Fprintf(w, "%s states what it lacked (its activations, its parts outside the blocks or its pooled keys' history)\n", path)
 	}
 	return nil
 }

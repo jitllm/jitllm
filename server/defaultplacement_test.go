@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -86,4 +88,48 @@ func TestADefaultLoadThatOpensNoDeviceSaysWhy(t *testing.T) {
 		t.Fatalf("a default load that opened no device reads %q (NoDevice %q, %d device blocks)", p, p.NoDevice, p.DeviceBlocks)
 	}
 	t.Log(p)
+}
+
+// TestALoadNamingNoDeviceTakesTheDefault: a LoadModel with no DeviceIDs, and
+// an on-demand load under the zero Config.OnDemand an embedder writes, take
+// DefaultDevices' auto, as a load naming it does: every block on the card,
+// counted.
+//
+// VIOLATION SIGNATURE. openTier reading an empty list as the host alone loads
+// both fine, with 0 device blocks and no tier opened.
+func TestALoadNamingNoDeviceTakesTheDefault(t *testing.T) {
+	path := modelPath(t, deviceModel)
+	onCard := func(t *testing.T, lm *LoadedModel) {
+		t.Helper()
+		p := lm.Placement()
+		t.Log(p)
+		if p.NoDevice != "" && !testdevices.Selected() {
+			t.Skipf("NO DEVICE: %s -- this gate proved nothing", p)
+		}
+		if p.Blocks == 0 || p.DeviceBlocks != p.Blocks || len(lm.DeviceIDs()) == 0 {
+			t.Fatalf("a load naming no device placed %d of %d blocks on %v: %s", p.DeviceBlocks, p.Blocks, lm.DeviceIDs(), p)
+		}
+	}
+	t.Run("LoadModel", func(t *testing.T) {
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
+		t.Cleanup(e.Close)
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		onCard(t, lm)
+	})
+	t.Run("on demand", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Symlink(path, filepath.Join(dir, deviceModel)); err != nil {
+			t.Fatal(err)
+		}
+		e := New(admitConfig(Config{Version: "test", NoMemCache: true, ModelDir: dir}))
+		t.Cleanup(e.Close)
+		lm, err := e.resolveModel(deviceModel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		onCard(t, lm)
+	})
 }

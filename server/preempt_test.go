@@ -78,7 +78,7 @@ func preemptionKeepsEveryAnswer(t *testing.T, cfg Config, check func(e *Engine, 
 		c.ModelDir, c.Probe, c.Version = filepath.Dir(path), oneCardProbe, "test"
 		e := New(admitConfig(c))
 		defer e.Close()
-		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "small"})
+		lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "small", DeviceIDs: []string{CPUGateID}})
 		if err != nil {
 			t.Fatal(err)
 		}

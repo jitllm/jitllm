@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // fakeBackend is a scripted token stream standing in for the engine, so the
@@ -24,6 +27,14 @@ type fakeBackend struct {
 	failWith error
 
 	// decide answers /v1/systemone; nil refuses it.
+
+	// card is what ShowModel answers for its name; nil answers for the
+	// loaded list.
+	card *ModelCard
+	// unloaded, aliased and removed record the /api routes' calls.
+	unloaded, aliased, removed []string
+	// stored are the names a store holds; imported records ImportModel.
+	stored, imported []string
 
 	mu   sync.Mutex
 	last GenerateOptions
@@ -160,4 +171,62 @@ func (f *fakeBackend) opts() GenerateOptions {
 
 func (f *fakeBackend) Tag(ctx context.Context, o TagOptions) (*TagResult, error) {
 	return nil, fmt.Errorf("%w: the scripted backend tags nothing", ErrInvalid)
+}
+
+// ShowModel answers for any model the scripted backend's model list names,
+// and for card's name when the test set one.
+func (f *fakeBackend) ShowModel(name string) (ModelCard, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.card != nil && (name == f.card.Name || slices.Contains(f.card.Aliases, name)) {
+		return *f.card, nil
+	}
+	for _, m := range f.ListLoaded() {
+		if m.ID == name || m.Name == name {
+			return ModelCard{Name: m.ID, Path: "/models/" + m.Name + ".jlm", Size: 1 << 20, Modified: m.LoadedAt,
+				Quant: "Q8_0", Params: 1100000000, Context: 2048, Capabilities: []string{"completion", "chat", "tools"}, Loaded: true,
+				Template:   "{% for m in messages %}{{ m.content }}{% endfor %}",
+				Generation: &jlm.Generation{Temperature: 1, TopK: 50, TopP: 1, TypicalP: 1, RepetitionPenalty: 1}}, nil
+		}
+	}
+	return ModelCard{}, fmt.Errorf("%w: no model %q", ErrNotFound, name)
+}
+
+func (f *fakeBackend) Unload(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unloaded = append(f.unloaded, name)
+	return nil
+}
+
+func (f *fakeBackend) AddAlias(name, alias string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.aliased = append(f.aliased, name+"="+alias)
+	return nil
+}
+
+func (f *fakeBackend) RemoveModel(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, name)
+	return nil
+}
+
+func (f *fakeBackend) Version() string { return "test" }
+
+func (f *fakeBackend) ImportModel(name string) error {
+	if !slices.Contains(f.stored, name) {
+		return fmt.Errorf("%w: no store holds %s", ErrNotFound, name)
+	}
+	f.imported = append(f.imported, name)
+	return nil
+}
+
+func (f *fakeBackend) ListStored() []StoredModel {
+	var out []StoredModel
+	for _, n := range f.stored {
+		out = append(out, StoredModel{Name: n, Size: 1 << 20})
+	}
+	return out
 }

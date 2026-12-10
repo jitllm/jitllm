@@ -152,6 +152,8 @@ func main() {
 		err = convertCmd(os.Args[2:])
 	case "upgrade":
 		err = upgradeCmd(os.Args[2:])
+	case "import":
+		err = importCmd(os.Args[2:])
 	case "library":
 		err = libraryCmd(os.Args[2:])
 	case "embed":
@@ -191,6 +193,7 @@ func usage() {
   jitllm verify [flags] <model.jlm>
   jitllm upgrade <model.jlm>...   bring containers from an older jitllm to this build's version, in place
   jitllm convert [-o DIR] [-chat-template FILE] [-config FILE] [-head mtp.gguf] <model.gguf|model-dir|URL|NAME> [mmproj.gguf|URL] [out.jlm]
+  jitllm import [-o DIR] <store-dir> <model:tag>   convert a model store's model into the models folder, named model:tag
   jitllm library [-refs]   the models convert fetches by NAME
 
 run flags:
