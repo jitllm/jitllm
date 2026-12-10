@@ -1233,7 +1233,7 @@ func classRefusal(c *hfConfig) error {
 		have = "none, and model_type is " + strconv.Quote(c.ModelType)
 	}
 	return fmt.Errorf("convert: %s: architectures %s: no class statement in "+
-		"convert/models states its graph over ops (stated: %s)", c.path, have, strings.Join(HFClasses(), ", "))
+		"convert/models states its graph over ops (stated: %s): %w", c.path, have, strings.Join(HFClasses(), ", "), ErrUnstated)
 }
 
 // HFClasses is every Hugging Face class (config.json's architectures) the
