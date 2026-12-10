@@ -544,7 +544,7 @@ func (g *devTier) stateHold(n uint64, keep *kvLayerPool) (uint64, error) {
 // holdFor is stateHold, asking keepsSlot only when slot is set: a block's
 // first pages are held to the slot by its admission (addKVLayer).
 func (g *devTier) holdFor(n uint64, keep *kvLayerPool, slot bool) (uint64, error) {
-	for g.kvCompact(n, keep) || g.roomOrReclaim(n) || g.fromPeers(n, false) {
+	for g.kvCompact(n, keep) || g.roomOrReclaim(n) || g.fromPeers(n, false, g.streaming()) {
 		if slot && !g.keepsSlot(n) {
 			break
 		}
@@ -596,54 +596,85 @@ func (g *devTier) shortOf(n uint64) error {
 // (mayLetGo) a busy peer before it is passed over (Stats.PeerPassed). n fits
 // this device's budget and its pool (room), or the pool alone where pool is
 // set (a scratch window's hold, holdWin). Callers hold g.mu.
-func (g *devTier) fromPeers(n uint64, pool bool) bool {
+//
+// The pool's devices of other tiers -- other models on one card, through a
+// PoolRegistry -- are peers after this tier's, ordered by the registry
+// (Pool.join). Where paging is set this device pages its own blocks through
+// its slots (a streamed block's admission or page-in, or anything a device
+// that streams asks room for): another model's blocks are pages of the same
+// card, and any one no one pinned goes as its own budget's owner would take
+// it (trim), to page back in when its model runs. A card listed without the
+// CPU pages a second model on itself that way, beside a first that took the
+// card whole. A device whose blocks are all resident takes another model's
+// streamed blocks alone: which model holds a card is the server's choice
+// (its orchestrator), not a placement's.
+func (g *devTier) fromPeers(n uint64, pool, paging bool) bool {
+	if g.pool == nil {
+		return g.fitsFor(n, pool)
+	}
 	for _, p := range g.peers {
 		if g.fitsFor(n, pool) {
 			return true
 		}
-		pd := p.dv
-		after := pd.ord > g.ord
-		let := !after && g.mayLetGo()
+		g.fromPeer(p, p.dv.ord > g.ord, n, pool, true)
+	}
+	for i := 0; !g.fitsFor(n, pool); i++ {
+		p, ok := g.pool.other(g.devShared, i)
+		if !ok {
+			break
+		}
+		g.fromPeer(p, p.seq > g.seq, n, pool, !paging)
+	}
+	return g.fitsFor(n, pool)
+}
+
+// fromPeer is fromPeers' page-outs on one peer p, waited for holding g.mu
+// when after is set; streamed limits its victims to its streamed blocks.
+// Callers hold g.mu.
+func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bool) {
+	pd := p.dv
+	let := !after && g.mayLetGo()
+	switch {
+	case after:
+		p.mu.Lock()
+	case p.mu.TryLock():
+	case let:
+		g.PeerLetGo++
+		g.mu.Unlock()
+		p.mu.Lock()
+		g.mu.Lock()
+	default:
+		g.PeerPassed++
+		return
+	}
+	defer p.mu.Unlock()
+	if pd.closed {
+		return
+	}
+	if len(pd.tickets) != 0 && !pd.prologueHeld {
 		switch {
 		case after:
-			p.mu.Lock()
-		case p.mu.TryLock():
+			pd.drain()
 		case let:
 			g.PeerLetGo++
 			g.mu.Unlock()
-			p.mu.Lock()
+			pd.drain()
 			g.mu.Lock()
-		default:
-			g.PeerPassed++
-			continue
 		}
-		if len(pd.tickets) != 0 && !pd.prologueHeld {
-			switch {
-			case after:
-				pd.drain()
-			case let:
-				g.PeerLetGo++
-				g.mu.Unlock()
-				pd.drain()
-				g.mu.Lock()
-			}
-		}
-		if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
-			g.PeerPassed++
-		} else {
-			for !g.fitsFor(n, pool) {
-				v := pd.victim(-1, 0, 0, true)
-				if v < 0 || v == headSlot || pd.keepOf(v) > 0 {
-					break
-				}
-				pd.pageOut(v)
-				g.PeerPageOuts++
-			}
-			pd.Slots = pd.slots()
-		}
-		p.mu.Unlock()
 	}
-	return g.fitsFor(n, pool)
+	if len(pd.tickets) != 0 || pd.inSub || pd.prologueHeld {
+		g.PeerPassed++
+		return
+	}
+	for !g.fitsFor(n, pool) {
+		v := pd.victim(-1, 0, 0, streamed)
+		if v < 0 || v == headSlot || pd.keepOf(v) > 0 {
+			break
+		}
+		pd.pageOut(v)
+		g.PeerPageOuts++
+	}
+	pd.Slots = pd.slots()
 }
 
 // mayLetGo reports that g.mu may be let go and taken again in the middle of
@@ -821,14 +852,14 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// already held and is absent only after trim took it. Without room the
 	// page-in proceeds without it and packs on the host. Passing the bytes this
 	// block still owes keeps the staging from taking the page-in's room.
-	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.fromPeers(need, false) {
+	if need := l.pg.bytes + l.pg.round; !g.kvCompact(need, nil) && !g.reclaim(need, li, lo, hi) && !g.fromPeers(need, false, true) {
 		// reclaim's wait for a held victim lets g.mu go: another session may
 		// have paged this block in meanwhile, into the very room asked for.
 		if l.pg.in {
 			return g.holdPages(li, li+1)
 		}
-		g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used, %d slot(s))",
-			li, l.pg.bytes+l.pg.round, g.used, g.limit, g.slots()))
+		g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used, %d slot(s); pool %s: %d of %d)",
+			li, l.pg.bytes+l.pg.round, g.used, g.limit, g.slots(), g.pool.Name(), g.pool.Used(), g.pool.Limit()))
 		g.noteCause(nn.FailRoom)
 		return false
 	}
@@ -837,7 +868,7 @@ func (g *devTier) pageInHold(li, lo, hi int) bool {
 	// spend it between the reclaim and the uploads.
 	before, held := g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 	if !held {
-		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.fromPeers(need, false) {
+		if need := l.pg.bytes + l.pg.round; g.reclaim(need, li, lo, hi) || g.fromPeers(need, false, true) {
 			before, held = g.claim(l.pg.bytes + l.pg.round + g.reserved() + g.slack())
 		}
 		if !held {

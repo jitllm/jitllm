@@ -1,6 +1,9 @@
 package gpu
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // PoolRegistry is one weight-and-KV budget per physical card shared by every
 // tier opened with it (WithPoolRegistry): a server holding several models,
@@ -12,6 +15,9 @@ import "sync"
 type PoolRegistry struct {
 	mu    sync.Mutex
 	cards map[string]*Pool
+	// seq is the order every device spending the registry's pools joined
+	// in (devShared.seq), across tiers.
+	seq uint64
 }
 
 // NewPoolRegistry is an empty registry.
@@ -30,8 +36,54 @@ func (r *PoolRegistry) poolFor(key string, p *Pool) *Pool {
 	if have, ok := r.cards[key]; ok {
 		return have
 	}
+	p.reg = r
 	r.cards[key] = p
 	return p
+}
+
+// join makes d a member of p, every tier's device spending it: another
+// tier's members are its peers too (fromPeers). A device of a registry's pool
+// takes its place in the registry's order, which a tier's devices take in
+// their own order, so a device locking another tier's in that order keeps
+// the one lock order lockPair keeps within a tier.
+func (p *Pool) join(d *devShared) {
+	if r := p.reg; r != nil {
+		r.mu.Lock()
+		r.seq++
+		d.seq = r.seq
+		r.mu.Unlock()
+	}
+	p.mu.Lock()
+	p.members = append(p.members, d)
+	p.mu.Unlock()
+}
+
+// leave takes d out of p's members, before its tier closes.
+func (p *Pool) leave(d *devShared) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if i := slices.Index(p.members, d); i >= 0 {
+		p.members = slices.Delete(p.members, i, i+1)
+	}
+}
+
+// other is the i-th member of p that is of another tier than d (not d nor
+// one of its peers), and whether there is one. Members join and leave while
+// it is read, so a walk by index may miss one or see one twice: a peer asked
+// twice gives what it has once.
+func (p *Pool) other(d *devShared, i int) (*devShared, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.members {
+		if m == d || slices.Contains(d.peers, m) {
+			continue
+		}
+		if i == 0 {
+			return m, true
+		}
+		i--
+	}
+	return nil, false
 }
 
 // Pools is every card's pool the registry holds, by card key.

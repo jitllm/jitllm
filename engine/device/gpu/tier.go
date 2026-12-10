@@ -1253,6 +1253,11 @@ type Pool struct {
 	// under several backends (planSlots), each keeping its swap slot in it
 	// (devTier.keepOf).
 	devs int
+	// members are the devices spending it, of every tier a registry handed
+	// it to (reg, PoolRegistry): another tier's are this device's peers in
+	// fromPeers. Under mu.
+	members []*devShared
+	reg     *PoolRegistry
 	// host marks the pool whose bytes are the host's own memory; its used
 	// bytes are what GPU.HostReserved reads, and so what the host's weight
 	// budget is reduced by.
@@ -1512,7 +1517,7 @@ func (g *devTier) holdWin(n uint64) error {
 	if !g.shared() || n == 0 {
 		return nil
 	}
-	if !g.pool.claim(n) && !(!g.reserving && g.fromPeers(n, true) && g.pool.claim(n)) {
+	if !g.pool.claim(n) && !(!g.reserving && g.fromPeers(n, true, g.streaming()) && g.pool.claim(n)) {
 		if g.claimed < n {
 			return g.shortOf(n)
 		}
@@ -1956,8 +1961,13 @@ type devShared struct {
 	winFoot, winX  int64
 	winRound       uint64
 	winSlack       bool
-	// peers are the other devices spending this device's pool (fromPeers).
+	// peers are the other devices of this tier spending this device's pool
+	// (fromPeers); the pool's members are every tier's.
 	peers []*devShared
+	// seq is the device's place in the order of every device spending a
+	// registry's pools (Pool.join): another tier's device is locked after
+	// this one's lock only when it comes later.
+	seq uint64
 	// why is where limit came from, in words, for the report.
 	why string
 
@@ -2344,6 +2354,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 			d.peers = append(d.peers, o.devShared)
 		}
 	}
+	pool.join(d.devShared)
 }
 
 // label names a device the way a report should: its ordinal in the tier, the
