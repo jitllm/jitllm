@@ -287,10 +287,10 @@ type Config struct {
 	// direct sheet goes through the page-locked halves: the halves' arm,
 	// which page-locked frames otherwise leave unused.
 	StreamPageableFrames bool
-	// SpacePages is the expert pages each of a card's page spaces (one for
-	// each size of page) holds at most, a
-	// selected expert already there neither read nor sent, every block
-	// paging its experts drawing from it. 0 sizes it from the room the card
+	// SpacePages is the expert pages a card's page spaces (one for each
+	// size of page) hold together at most, split between the sizes as the
+	// room is, a selected expert already there neither read nor sent, every
+	// block paging its experts drawing from them. 0 sizes it from the room the card
 	// has left after placement (GPU.makeSpace, expSpace); negative, or a
 	// space not above the selection, is none; a device without room for the
 	// stated pages makes the space as large as the room holds

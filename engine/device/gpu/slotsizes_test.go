@@ -88,3 +88,40 @@ func TestPagesOfTwoSizesTakeSlotsOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+// TestStatedPagesAreTheCardsTogether: pages stated for the card
+// (Config.SpacePages) are what its page spaces hold together, split between
+// the sizes as the room is -- each size the same share of its blocks'
+// experts -- however much room the card has left.
+//
+// VIOLATION SIGNATURE. The stated pages capping each space alone give a card
+// with two sizes of page twice the pages stated, and a gate that states a
+// cache smaller than the experts (TestComposedExpertPagesServe's "cache"
+// arms) a cache that holds every one of them.
+func TestStatedPagesAreTheCardsTogether(t *testing.T) {
+	const k, experts, narrow, wide, stated = 2, 16, 4, 1, 20
+	d := &fakeDev{}
+	gt, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gt.Close)
+	g := gt.devs[0]
+	ns := streamsFrom(t, g, d, 0, narrow, k, experts, 1000)
+	ws := streamsFrom(t, g, d, narrow, wide, k, experts, 1300)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.SpacePages = stated
+	g.makeSpace(g.spaceRoom())
+	held := map[int]int{}
+	total := 0
+	for _, sp := range g.spaces {
+		held[sp.stride] = sp.slots()
+		total += sp.slots()
+	}
+	t.Logf("%d pages stated: %d space(s), %d narrow and %d wide slots", stated, len(g.spaces), held[ns], held[ws])
+	wantN, wantW := stated*narrow/(narrow+wide), stated*wide/(narrow+wide)
+	if total > stated || held[ns] != wantN || held[ws] != wantW {
+		t.Fatalf("%d pages stated for the card, its spaces hold %d (%d narrow, %d wide), want %d and %d", stated, total, held[ns], held[ws], wantN, wantW)
+	}
+}
