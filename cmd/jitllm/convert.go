@@ -172,7 +172,9 @@ func convertCmd(args []string) error {
 			h, err = convert.FromShards(sm.meta, sm.name, sm.shards, dst, fp, opts...)
 			close(stop)
 		} else {
+			stop := watchWrite(dst)
 			h, err = convert.FromSafetensors(src, dst, fp, opts...)
+			stop()
 		}
 	} else {
 		if *q8 {
@@ -182,7 +184,9 @@ func convertCmd(args []string) error {
 		if *modelJSON != "" {
 			return fmt.Errorf("jitllm convert: -model-json reads a safetensors model; %s is a GGUF", src)
 		}
+		stop := watchWrite(dst)
 		h, err = convert.FromGGUFs(src, mmproj, dst, fp, opts...)
+		stop()
 	}
 	// Nothing is removed on failure: jlm.Write builds dst+".part" and renames
 	// it over dst only when complete, so dst is still the previous container.
