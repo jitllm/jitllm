@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/cost"
@@ -272,9 +273,12 @@ func TestDevicesCarryTheirCostProfile(t *testing.T) {
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true}))
 	t.Cleanup(e.Close)
 	c := serveEngine(t, e)
+	// A host that does not say its model (a Windows or an arm64 Linux
+	// runner) names its entry by the platform and carries no profile.
 	host, err := hw.HostName()
-	if err != nil {
-		t.Fatal(err)
+	name := host
+	if err != nil || host == "" {
+		host, name = "", runtime.GOOS+"/"+runtime.GOARCH+" host, "+strconv.Itoa(runtime.NumCPU())+" logical CPUs"
 	}
 	devs, err := e.Devices(true)
 	if err != nil {
@@ -289,8 +293,8 @@ func TestDevicesCarryTheirCostProfile(t *testing.T) {
 	priced := 0
 	for _, d := range devs {
 		if d.Kind == KindCPU {
-			if d.Name != host || d.Hardware != host {
-				t.Fatalf("the CPU's entry is named %q (hardware %q); the CPU is %q", d.Name, d.Hardware, host)
+			if d.Name != name || d.Hardware != host {
+				t.Fatalf("the CPU's entry is named %q (hardware %q); want %q (hardware %q)", d.Name, d.Hardware, name, host)
 			}
 			if w := want(host, runtime.GOARCH); (w == nil) != (d.Profile == nil) || w != nil && w.Name != d.Profile.Name {
 				t.Fatalf("the CPU's profile is %+v, the table's %+v", d.Profile, w)
@@ -302,7 +306,10 @@ func TestDevicesCarryTheirCostProfile(t *testing.T) {
 		t.Logf("%s: %q priced %v", d.ID, d.Hardware, d.Profile != nil)
 	}
 	if priced == 0 {
-		t.Fatalf("no device of %d carries a profile: this host's hardware is in no row of the table", len(devs))
+		// The CPU's entry was held to the table above, nil included: a host
+		// in no row of it (a CI runner) carries no profile, and the wire
+		// must carry none either.
+		t.Logf("no device of %d carries a profile: this host's hardware is in no row of the table", len(devs))
 	}
 	ld, err := c.device.ListDevices(context.Background(), req(&v1.ListDevicesRequest{}))
 	if err != nil {
