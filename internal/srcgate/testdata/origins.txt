@@ -1784,6 +1784,7 @@ input	format/jlm/qknorm.go	"jlm: block %d carries %v and the config does not nor
 input	format/jlm/qknorm.go	"jlm: block %d has no %v and the config norms q and k there"
 input	format/jlm/read.go	"%d sheets from expert page %d run past the %d pages"	an expert page's sheets past the container's pages: the container's check
 input	format/jlm/read.go	"%s ends %d bytes into a %d-byte page"
+input	format/jlm/read.go	"%s ends %d bytes into a %d-byte expert page"
 context	format/jlm/read.go	"%w (%s)"
 input	format/jlm/read.go	"an expert bank in a container with no expert pages"
 input	format/jlm/read.go	"jlm: %s has 64 views of its frames"
