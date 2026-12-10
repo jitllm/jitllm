@@ -132,10 +132,10 @@ func TestARepeatedPromptOfWholePagesRestoresAllButItsLast(t *testing.T) {
 	}
 }
 
-// TestPooledRequestsOfWholePagesRestoreAllButTheirLast is the server's
-// request of one token on the shared store, repeated: each a session of the
-// pool on one instance with every block on a card, which shares the store,
-// restores, runs the rest of its prompt in a step, seals, and closes. Every
+// TestPooledRequestsOfWholePagesRestoreAllButTheirLast is a request of one
+// token on the shared store, repeated: each a session of the pool on one
+// instance with every block on a card, which shares the store, restores
+// (RestorePrefix), runs the rest of its prompt in a step, seals, and closes. Every
 // request after the first restores all but the prompt's last position.
 func TestPooledRequestsOfWholePagesRestoreAllButTheirLast(t *testing.T) {
 	const page, pages = 256, 2
