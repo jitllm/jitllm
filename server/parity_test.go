@@ -84,12 +84,14 @@ func (p *pair) viaConnect(t *testing.T, m *v1.GenerateRequest) (GenerateOptions,
 }
 
 // chat is a native chat request for model m-1 with the sampling every OpenAI
-// body below also states, so neither side draws a random seed.
+// body below also states, so neither side draws a random seed, and the
+// reasoning apart as the chat route keeps it.
 func chat(msgs []*v1.ChatMessage, mod func(*v1.GenerateRequest, *v1.ChatPrompt)) *v1.GenerateRequest {
 	cp := &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}
 	m := &v1.GenerateRequest{
-		ModelId: "m-1",
-		Prompt:  &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}},
+		ModelId:        "m-1",
+		ReasoningApart: true,
+		Prompt:         &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}},
 		Sampling: &v1.SamplingParams{Temperature: ptr(float32(0.5)), TopP: ptr(float32(1)),
 			Seed: ptr(uint64(3))},
 	}
