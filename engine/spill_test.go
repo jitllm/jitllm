@@ -146,6 +146,10 @@ func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)
 				t.Fatalf("the spill composed %d block(s) on the CPU while the tokens ran", formed)
 			}
 			if st.DeviceDemotions() != 0 || (c.spill && st.Spills() == 0) || (c.reloc && st.Relocations() == 0) {
+				for _, s := range g.DevStats() {
+					t.Logf("%s: %d of %d history bytes in its pool, %d page-out(s), %d KV eviction(s), %d KV growth(s)",
+						s.Device, s.KVBytes, s.KVPoolBytes, s.PageOuts, s.KVEvictions, s.KVGrows)
+				}
 				t.Fatalf("want spill %v, relocation %v and no demotion: %d spill(s), %d relocation(s), %d demotion(s) (%s)",
 					c.spill, c.reloc, st.Spills(), st.Relocations(), st.DeviceDemotions(), g.Err())
 			}
