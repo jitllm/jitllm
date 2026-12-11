@@ -124,9 +124,9 @@ type mjStates struct {
 	// joined into by rows (statedTensors). The rest of a class's table is
 	// refused here.
 	Tensors *mjTensors `json:"tensors"`
-	// CompressedBlocks, true, reads each block's compression off the
-	// tensors and compress_ratios (compressionKinds).
-	CompressedBlocks bool `json:"compressed_blocks"`
+	// Compression reads each block's compression off its ratios and the
+	// tensors it carries (compressionKinds).
+	Compression *mjStatesCompression `json:"compression"`
 	// MergeMixers, true, merges a source of one-mixer layers into blocks
 	// (mergeMixers).
 	MergeMixers bool `json:"merge_mixers"`
@@ -359,7 +359,8 @@ type Statement struct {
 	routerJitter                        float32
 	learnedPositions, ffnUngated        bool
 	mergeMixers, routerUngrouped        bool
-	compressedBlocks                    bool
+	compRatios                          []uint64
+	compressor                          string
 	ropeFreqs                           bool
 	sliding                             *jlm.Geom
 	readouts                            []string
@@ -376,6 +377,14 @@ type Statement struct {
 	linearTensors map[string][]statedCut
 	fuse          map[jlm.Role][]string
 	joined        map[jlm.Role]mjPipe
+}
+
+// mjStatesCompression is the blocks' compressed history: Ratios each block's
+// compress ratio, a list of counts over the keys, and Compressor the tensor,
+// past its blk.N. prefix, a compressing block's compressor stores.
+type mjStatesCompression struct {
+	Ratios     string `json:"ratios"`
+	Compressor string `json:"compressor"`
 }
 
 // mjStatesNGram is a linear block's n-gram embedding, each an expression
@@ -562,6 +571,13 @@ func (mj *modelJSON) checkStates() error {
 		}
 		if _, ok := mjDeltaGates()[st.DeltaGate]; st.DeltaGate != "" && !ok {
 			return fmt.Errorf("convert: %s: %s: delta gate %q is not one the container states", mj.name, arch, st.DeltaGate)
+		}
+		if x := st.Compression; x != nil {
+			if x.Ratios == "" || x.Compressor == "" || st.Indexer == nil || st.Indexer.Tensor == "" {
+				return fmt.Errorf("convert: %s: %s: compression states its ratios and compressor, and the indexer its tensor",
+					mj.name, arch)
+			}
+			srcs = append(srcs, x.Ratios)
 		}
 		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth, st.Sparsity)
 		if n := st.NGram; n != nil {
@@ -785,7 +801,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	if r := st.Router; r != nil {
 		c.Stated.routerGate, c.Stated.routerUngrouped, c.Stated.routerJitter = r.Gate, r.Ungrouped, r.Jitter
 	}
-	c.Stated.compressedBlocks, c.Stated.readouts = st.CompressedBlocks, st.Readouts
+	c.Stated.readouts = st.Readouts
 	if t := st.Tensors; t != nil {
 		names, err := readTensorNames()
 		if err != nil {
@@ -1273,6 +1289,12 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	}
 	if x := st.Indexer; x != nil {
 		c.Stated.indexerTensor = x.Tensor
+	}
+	if x := st.Compression; x != nil {
+		if c.Stated.compRatios, err = uints("compression.ratios", x.Ratios); err != nil {
+			return err
+		}
+		c.Stated.compressor = x.Compressor
 	}
 	if n := st.NGram; n != nil {
 		bs, err := uints("ngram.blocks", n.Blocks)
