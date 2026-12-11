@@ -2,16 +2,18 @@ package convert
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/jitllm/jitllm/convert/meta"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // stateQSA states QSA (query-sparse attention) on the attention blocks from
-// the ratio each block compresses by, rs (transformers'
-// Qwen4ExpForCausalLM, the qsa_ratios statement; none stated
-// for nil): the ratio on every attention block, zero on every linear one,
-// one ratio throughout, and the indexer's heads, width and a budget of
-// whole compressed blocks. Any other pattern is refused.
+// the ratio each block compresses by, rs (the qsa_ratios statement; none
+// stated for nil): the ratio on every attention block, zero on every linear
+// one, one ratio throughout, and the indexer's heads, width and a budget of
+// whole compressed blocks. Any other pattern is refused. It reads the
+// blocks' kinds, so it runs once they are stated.
 func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 	if rs != nil {
 		c.QSARatio = 0
@@ -28,19 +30,20 @@ func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 		if uint64(len(rs)) < uint64(c.NLayer) {
 			return fmt.Errorf("%d compress ratios for %d blocks", len(rs), c.NLayer)
 		}
-		// A prediction block that carries the QSA indexer is a QSA block at the
+		// A prediction block that carries the indexer is a QSA block at the
 		// model's ratio. unsloth's published heads state 0 for it where other
 		// GGUFs write the ratio, and the release's config makes it full
 		// attention, which this model runs as QSA; the tensors decide (RULE
 		// 7m).
+		rs = slices.Clone(rs)
 		trunk := int(c.NLayer) - int(f.UintKey("nextn_predict_layers", 0))
-		for i := trunk; i < int(c.NLayer) && i < len(rs) && c.QSARatio != 0; i++ {
-			if _, idx := f.Get("blk." + itoa(i) + ".indexer.k_proj.weight"); idx && rs[i] == 0 {
+		for i := trunk; i < int(c.NLayer) && i < len(rs) && c.QSARatio != 0 && c.Stated.indexerTensor != ""; i++ {
+			if _, idx := f.Get("blk." + itoa(i) + "." + c.Stated.indexerTensor); idx && rs[i] == 0 {
 				rs[i] = uint64(c.QSARatio)
 			}
 		}
 		for i := 0; i < int(c.NLayer); i++ {
-			_, linear := f.Get("blk." + itoa(i) + ".ssm_conv1d.weight")
+			linear := i < len(c.LayerKinds) && c.LayerKinds[i] == jlm.LayerLinearAttn
 			if linear == (rs[i] != 0) && (linear || c.QSARatio != 0) {
 				return fmt.Errorf("block %d (linear %v) has compress ratio %d: QSA is every "+
 					"attention block at one ratio: %w", i, linear, rs[i], ErrNotImplemented)

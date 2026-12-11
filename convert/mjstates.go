@@ -186,6 +186,9 @@ type mjStatesIndexer struct {
 	// Local the blocks a query's own forces in, each a count (blockIndexerFits).
 	Block string `json:"block"`
 	Local string `json:"local"`
+	// Tensor is the tensor, past its blk.N. prefix, a block carrying the
+	// indexer stores.
+	Tensor string `json:"tensor"`
 }
 
 // mjStatesRecurrent is a recurrent geometry: the convolution's taps, the key
@@ -343,6 +346,9 @@ func mjActQuants() map[string]jlm.ActQuant {
 // router's gate by its.
 type Statement struct {
 	sparsity                            []float32
+	qsaRatios                           []uint64
+	qsa                                 bool
+	indexerTensor                       string
 	actQuant                            jlm.ActQuant
 	ropeScaleSWA                        float32
 	swaGlobalFirst, pictureBidirSliding bool
@@ -1260,13 +1266,13 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 		return out, nil
 	}
 	if st.QSARatios != "" {
-		rs, err := uints("qsa_ratios", st.QSARatios)
-		if err != nil {
+		if c.Stated.qsaRatios, err = uints("qsa_ratios", st.QSARatios); err != nil {
 			return err
 		}
-		if err := stateQSA(f, c, rs); err != nil {
-			return fmt.Errorf("convert: %s: %w", arch, err)
-		}
+		c.Stated.qsa = true
+	}
+	if x := st.Indexer; x != nil {
+		c.Stated.indexerTensor = x.Tensor
 	}
 	if n := st.NGram; n != nil {
 		bs, err := uints("ngram.blocks", n.Blocks)

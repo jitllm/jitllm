@@ -557,6 +557,11 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 	if err := stateLayers(f, c, class); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
+	if c.Stated.qsa {
+		if err := stateQSA(f, c, c.Stated.qsaRatios); err != nil {
+			return nil, fmt.Errorf("convert: %s: %w", name, err)
+		}
+	}
 	if err := selectiveNormsFit(f, c); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
