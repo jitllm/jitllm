@@ -15,7 +15,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
 - **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
-- **88** models in the download catalogue (`jitllm library`), **9** of them with a vision tower
+- **89** models in the download catalogue (`jitllm library`), **10** of them with a vision tower
 
 ## Text architectures
 
@@ -272,6 +272,7 @@ lists above, each entry downloaded, converted and made to generate before it was
 | `qwen3-vl-2b-instruct` | Qwen3-VL 2B Instruct | `qwen3vl` | 2B | Q4_K_M | yes |
 | `qwen3-vl-30b-a3b-instruct` | Qwen3-VL 30B-A3B Instruct | `qwen3vlmoe` | 30B-A3B | Q4_K_M | yes |
 | `glm-4.6v-flash` | GLM-4.6V Flash | `glm4` | 9B | Q4_K_M | yes |
+| `paddleocr-vl-1.8` | PaddleOCR-VL 1.8 | `paddleocr` | 0.9B | BF16 | yes |
 | `glm-4-9b-0414` | GLM-4 9B 0414 | `glm4` | 9B | Q4_K_M |  |
 | `kimi-vl-a3b-thinking-2506` | Kimi-VL A3B Thinking 2506 | `deepseek2` | 16B-A3B | Q4_K_M | yes |
 | `hunyuanocr` | HunyuanOCR | `hunyuan_vl` | 1B | Q8_0 | yes |
