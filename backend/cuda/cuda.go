@@ -109,6 +109,13 @@ type Driver struct {
 	// multiprocessor the grid was counted against.
 	cuLaunchCooperativeKernel func(CUfunc, uint32, uint32, uint32, uint32, uint32, uint32, uint32, CUstream, unsafe.Pointer) CUresult
 	cuOccupancy               func(*int32, CUfunc, int32, uint64) CUresult
+	// cuLaunchKernelEx (CUDA 12.0) takes the launch as one struct, so every
+	// argument rides in a register: a call with arguments past the six integer
+	// registers costs the FFI a heap slice for its stack words whenever its
+	// pooled call frame is fresh (a new P, after a collection), and that is an
+	// allocation in a warm step. Nil on an older driver, which launches with
+	// cuLaunchKernel and cuLaunchCooperativeKernel.
+	cuLaunchKernelEx func(*launchConfig, CUfunc, unsafe.Pointer, unsafe.Pointer) CUresult
 
 	// What ptxas allocated for a loaded kernel, read back from the driver: the
 	// per-kernel facts the register report and its gate are made of.
