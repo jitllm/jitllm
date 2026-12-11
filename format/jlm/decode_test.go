@@ -37,12 +37,19 @@ func (planes) Shl(a, b gv) gv             { return gv{u: a.u << b.u} }
 func (planes) And(a, b gv) gv             { return gv{u: a.u & b.u} }
 func (planes) Xor(a, b gv) gv             { return gv{u: a.u ^ b.u} }
 func (planes) Code(t *[16]uint8, q gv) gv { return gv{u: uint32(t[q.u])} }
-func (planes) Half(a gv) gv               { return gv{f: float32(quant.DecodeHalf(uint16(a.u)))} }
-func (planes) F32(a gv) gv                { return gv{f: math.Float32frombits(a.u)} }
-func (planes) Int(a gv) gv                { return gv{f: float32(int32(a.u))} }
-func (planes) Float(a gv) gv              { return gv{f: float32(a.u)} }
-func (planes) FConst(x float32) gv        { return gv{f: x} }
-func (planes) FMul(a, b gv) gv            { return gv{f: a.f * b.f, pa: a.f, pb: b.f, prod: true} }
+func (planes) Bytes(t *[16]uint8, q gv) gv {
+	var w uint32
+	for b := range 4 {
+		w |= uint32(t[q.u>>(8*b)&0xff]) << (8 * b)
+	}
+	return gv{u: w}
+}
+func (planes) Half(a gv) gv        { return gv{f: float32(quant.DecodeHalf(uint16(a.u)))} }
+func (planes) F32(a gv) gv         { return gv{f: math.Float32frombits(a.u)} }
+func (planes) Int(a gv) gv         { return gv{f: float32(int32(a.u))} }
+func (planes) Float(a gv) gv       { return gv{f: float32(a.u)} }
+func (planes) FConst(x float32) gv { return gv{f: x} }
+func (planes) FMul(a, b gv) gv     { return gv{f: a.f * b.f, pa: a.f, pb: b.f, prod: true} }
 
 func (planes) FSub(a, b gv) gv {
 	if a.prod {

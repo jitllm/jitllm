@@ -219,6 +219,8 @@ func (g *generator) values(es []Expr, coords []int) []int {
 			vals[i] = k.add(Node{Op: OpConst, Type: e.Type, Imm: e.Imm})
 		case OpSpanSum:
 			vals[i] = k.add(Node{Op: OpSpanSum, Type: e.Type, A: vals[e.A], Imm: e.Imm})
+		case OpBytes:
+			vals[i] = k.add(Node{Op: OpBytes, Type: ir.U32, A: vals[e.A], Buf: g.buffer(g.flat, e.In, nil)})
 		default:
 			vals[i] = k.add(Node{Op: e.Op, Type: e.Type, A: vals[e.A], B: vals[e.B], C: vals[e.C]})
 		}
