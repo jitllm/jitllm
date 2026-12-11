@@ -130,7 +130,7 @@ convert together, the text model one of the architectures above. The projector i
 | `gemma4v` | Gemma 4 |
 | `glm4v` | GLM-4.1V, GLM-4.5V, GLM-4.6V |
 | `hunyuanvl` | HunyuanOCR (HunyuanVL) |
-| `idefics3` | SmolVLM, Idefics3 |
+| `idefics3` | SmolVLM, SmolDocling, Granite-Docling, Idefics3 |
 | `internvl` | InternVL 2.5 and 3 (InternViT-300M; the 6B tower is refused) |
 | `janus_pro` | Janus-Pro |
 | `kimivl` | Kimi-VL (MoonViT) |

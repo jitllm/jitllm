@@ -178,9 +178,9 @@ func (o *options) applyGenerationConfig(s *jlm.Source) error {
 // preprocessor_config says, not as its class defaults. Pillow's 2 is
 // bilinear and 3 bicubic; a config stating neither leaves the file's. Its
 // size.longest_edge is the longer side a tiling processor resizes a
-// picture to before it cuts it (Idefics3's), kept for the stater's step
-// (statedTower); its max_image_size.longest_edge, the tile, is the
-// tower's square or the config is refused.
+// picture to before it cuts it (Idefics3's), the statement's v.longest_edge
+// in place of the mmproj's (visionGeom); its max_image_size.longest_edge,
+// the tile, is the tower's square or the config is refused.
 func (o *options) applyProcessorConfig(v *jlm.Vision) error {
 	if o.modelConfig == "" || v == nil {
 		return nil
