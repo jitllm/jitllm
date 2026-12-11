@@ -56,10 +56,11 @@ func reofferCoherent(t *testing.T, ref, got [][]float32) {
 // relocation, with every position coherent with a run whose card took every
 // block at its attach.
 //
-// VIOLATION SIGNATURE. WithReoffer(false), each arm's second run: the blocks
-// the attach declined stay on the CPU after the room comes back. Without the
-// pool's room report (GPU.RoomGen leaving out Pool.gen) the card-freed arm
-// keeps them too: another tier's bytes coming back is no report on this one.
+// VIOLATION SIGNATURE. Each arm's reoffer=false subtest: the blocks the
+// attach declined stay on the CPU after the room comes back. Mutating
+// GPU.RoomGen to leave out Pool.gen makes the card-freed reoffer=true arm
+// fail the same way: another tier's bytes coming back is no report on this
+// one.
 func TestDeclinedBlocksAreOfferedAgain(t *testing.T) {
 	m, ids, used := relocationModel(t)
 	ids = ids[:reofferN]
