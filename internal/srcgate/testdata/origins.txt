@@ -1066,7 +1066,7 @@ bug	engine/device/gpu/layer.go	"block %d attends to block %d's history, which is
 bug	engine/device/gpu/layer.go	"block %d attends to block %d's history %d, which is not on this device"
 bug	engine/device/gpu/layer.go	"block %d is not on this device"
 bug	engine/device/gpu/layer.go	"block %d is paged out"
-limit	engine/device/gpu/layer.go	"block %d needs %d bytes and nothing can be paged out (%d of %d used)"
+limit	engine/device/gpu/layer.go	"block %d needs %d bytes and nothing can be paged out (%d of %d used; pool %s: %d of %d)"
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes and would take the slot the streamed blocks swap through; another device is asked first"	the card's memory: the slot its streamed blocks page through is kept, and an offer that may not page leaves the block to another device
 limit	engine/device/gpu/layer.go	"block %d needs %d bytes, %d of %d used (pool %s: %d of %d); %s"
 bug	engine/device/gpu/layer.go	"block %d: %s (%s %dx%d) not resident"
@@ -1173,7 +1173,7 @@ bug	engine/device/gpu/owner.go	"this tier holds model %d's blocks, and a tier se
 limit	engine/device/gpu/page.go	"%d of %d bytes used"	a device's memory: its own budget
 bug	engine/device/gpu/page.go	"%s (%s %dx%d): %v"
 input	engine/device/gpu/page.go	"%s is %s, which the device layout does not hold"
-limit	engine/device/gpu/page.go	"block %d needs %d bytes and nothing can be paged out (%d of %d used, %d slot(s))"
+limit	engine/device/gpu/page.go	"block %d needs %d bytes and nothing can be paged out (%d of %d used, %d slot(s); pool %s: %d of %d)"
 limit	engine/device/gpu/page.go	"its pool %s has %d of %d bytes used by its devices"	a card's memory under two backends: one pool both devices spend, sized at the larger of their caps (planSlots), and what the other device holds stays its own
 bug	engine/device/gpu/page.go	"block %d page-in: %v"
 bug	engine/device/gpu/page.go	"block %d page-in: tensor %d not resident"

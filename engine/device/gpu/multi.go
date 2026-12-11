@@ -154,6 +154,9 @@ func (g *GPU) Close() {
 	}
 	g.settle()
 	for _, d := range g.devs {
+		d.pool.leave(d.devShared)
+	}
+	for _, d := range g.devs {
 		d.Close()
 	}
 	// The arena last: releasing it unmaps the host memory the device buffers

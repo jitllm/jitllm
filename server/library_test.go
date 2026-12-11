@@ -256,3 +256,33 @@ func TestAnUnknownModelNamesTheFolder(t *testing.T) {
 		t.Fatalf("an unknown model: %d %q, want a 404 naming %s", code, e.Error.Message, filepath.Clean(dir))
 	}
 }
+
+// TestARelativeModelsFolderLoads: a models folder named relative to the
+// working directory loads a model on demand, and a path ListModels lists loads
+// as given, each the folder's file and not one under the folder twice.
+//
+// VIOLATION SIGNATURE: with the folder kept relative, the on-demand load opens
+// models/models/stories260K.jlm and the request is not a 200.
+func TestARelativeModelsFolderLoads(t *testing.T) {
+	dir := modelsFolder(t, "stories260K")
+	t.Chdir(filepath.Dir(dir))
+	e, c := folderEngine(t, filepath.Base(dir))
+	if code, body := completeBy(t, c.url, "stories260K"); code != http.StatusOK {
+		t.Fatalf("on demand from a relative folder: %d %s", code, body)
+	}
+	if ms := e.Models(); len(ms) != 1 || !filepath.IsAbs(ms[0].path) {
+		t.Fatalf("loaded %v, want one model at an absolute path", ms)
+	}
+	ctx := context.Background()
+	lm, err := c.model.ListModels(ctx, req(&v1.ListModelsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := lm.Msg.GetFiles()
+	if len(fs) != 1 {
+		t.Fatalf("ListModels files %v", fs)
+	}
+	if _, err := c.model.LoadModel(ctx, req(&v1.LoadModelRequest{Path: fs[0].GetPath(), ModelId: "again"})); err != nil {
+		t.Fatalf("loading the listed path %s: %v", fs[0].GetPath(), err)
+	}
+}
