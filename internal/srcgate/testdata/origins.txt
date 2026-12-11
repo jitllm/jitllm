@@ -1183,6 +1183,7 @@ bug	engine/device/gpu/pagedattn.go	"block %d: sequence %v reads position %d's wi
 bug	engine/device/gpu/pagedattn.go	"positions %d..%d of block %d cannot move on their own"
 bug	engine/device/gpu/pagedattn.go	"the sequence holds %d page(s) and %d positions need %d"
 context	engine/device/gpu/pagedstream.go	"%w: no free page to stream %d evicted page(s) through"
+bug	engine/device/gpu/pagedstream.go	"a form whose host acts at code %d, inside its pass over codes %d to %d"
 bug	engine/device/gpu/pagedstream.go	"block %d has %d free page(s) to stream %d of its own through"
 bug	engine/device/gpu/pagedstream.go	"block %d has no graph to read its history in passes"
 bug	engine/device/gpu/pagedstream.go	"block %d holds %d page(s) of sequence %v at home and the pool counts %d"
