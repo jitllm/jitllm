@@ -22,7 +22,7 @@ require (
 
 require (
 	github.com/coregx/signals v0.1.1 // indirect
-	github.com/go-webgpu/goffi v0.6.8 // indirect
+	github.com/go-webgpu/goffi v0.6.9-0.20261210202723-0d444b6db4dd // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
 	github.com/gogpu/gpucontext v0.28.0 // indirect
 	github.com/gogpu/gputypes v0.5.2 // indirect
