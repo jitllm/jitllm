@@ -14,7 +14,7 @@ import (
 )
 
 // relocationModel opens the model the relocation gates run, and measures what a
-// tier holds with every block placed and one page of history -- the budget both
+// tier holds with every block placed and one page of history -- the budget the
 // gates start from.
 func relocationModel(t *testing.T) (*model.Model, []int32, uint64) {
 	t.Helper()
@@ -32,12 +32,12 @@ func relocationModel(t *testing.T) (*model.Model, []int32, uint64) {
 	}
 	t.Cleanup(func() { m.Close() })
 	ids := m.Vocab.Encode(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200), true)[:relocN]
-	probe, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff))
+	probe, err := openGPU(t, relocOpts()...)
 	if err != nil || probe == nil {
 		noDevice(t, "device", err)
 	}
 	defer probe.Close()
-	st := testInstance(t, m, swaMaxSeq, instOpts...)
+	st := testInstance(t, m, relocMaxSeq, instOpts...)
 	defer st.Close()
 	st.SetDevice(probe)
 	if st.GPULayers() != m.Cfg.NLayer {
@@ -49,15 +49,36 @@ func relocationModel(t *testing.T) (*model.Model, []int32, uint64) {
 	return m, ids, probe.Bytes()
 }
 
-// relocN positions run past relocPage, the history pool's first page,
-// and relocTail of them run after the second gate hands the device back.
-const relocN, relocPage, relocTail = 336, 256, 16
+// relocPage is the card's page in the relocation gates (gpu.Config.KVPage),
+// past a prompt chunk and the token after it, so the history room placement
+// leaves a session (the card's firstPages) is one page. The first page past
+// it then has no written page beside it to send home, and its growth is
+// answered by a block moving or paging out. At the card's own page (256) that
+// room is three pages, and history past it goes home a page at a time with
+// every block kept. relocN positions run past relocPage, relocTail of them
+// after the second gate hands the device back, in instances of relocMaxSeq.
+const relocPage, relocN, relocTail, relocMaxSeq = 1024, 1024 + 80, 16, 2048
 
-// relocTier is a device with room for every block and one page of history: the
-// doubling (~1 MiB a block on this model) does not fit.
+// relocOpts is the card the relocation gates run on: the split tuner pinned,
+// at relocPage.
+func relocOpts(o ...gpu.Option) []gpu.Option {
+	return append([]gpu.Option{gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.KVPage = relocPage })}, o...)
+}
+
+// relocRun is swaRun at relocMaxSeq.
+func relocRun(t *testing.T, m *model.Model, g *gpu.GPU, ids []int32, batched bool) [][]float32 {
+	t.Helper()
+	return swaRunAt(t, m, g, relocMaxSeq, ids, batched)
+}
+
+// relocTier is a device with room for every block, one page of history, and
+// the buffers of its own a run with blocks relocated grows (3 MiB on this
+// model, which a reclaim does not take back): a second page for every block
+// (2 MiB a block) does not fit.
 func relocTier(t *testing.T, used uint64) *gpu.GPU {
 	t.Helper()
-	g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(used+2<<20))
+	g, err := openGPU(t, relocOpts(gpu.WithBudget(used+8<<20))...)
 	if err != nil || g == nil {
 		noDevice(t, "device", err)
 	}
@@ -74,7 +95,7 @@ func relocTier(t *testing.T, used uint64) *gpu.GPU {
 func TestRelocateKeepsTheDeviceWhenTheContextOutgrowsIt(t *testing.T) {
 	m, ids, used := relocationModel(t)
 	const page = relocPage
-	host := swaRun(t, m, nil, ids, false)
+	host := relocRun(t, m, nil, ids, false)
 
 	// arm is what one run leaves behind: its tier and instance are closed before
 	// the next opens, because a 4 GiB card holds one copy of this model.
@@ -85,7 +106,7 @@ func TestRelocateKeepsTheDeviceWhenTheContextOutgrowsIt(t *testing.T) {
 	run := func(relocate, batched bool) arm {
 		g := relocTier(t, used)
 		defer g.Close()
-		st := testInstance(t, m, swaMaxSeq)
+		st := testInstance(t, m, relocMaxSeq)
 		defer st.Close()
 		st.SetDevice(g)
 		if st.GPULayers() != m.Cfg.NLayer {
@@ -95,8 +116,8 @@ func TestRelocateKeepsTheDeviceWhenTheContextOutgrowsIt(t *testing.T) {
 		keep := func(lg []float32) []float32 { return append([]float32(nil), lg[:min(len(lg), swaSlice)]...) }
 		var out [][]float32
 		if batched {
-			// 128-row chunks: the third asks for the second page with 256
-			// positions already written, so a relocated block has history.
+			// The chunk past relocPage asks for the second page with a page
+			// already written, so a relocated block has history.
 			lg, err := st.Prefill(ids)
 			if err != nil {
 				t.Fatal(err)
@@ -120,7 +141,7 @@ func TestRelocateKeepsTheDeviceWhenTheContextOutgrowsIt(t *testing.T) {
 		}
 		// The device's own band: every block placed, nothing constrained.
 		gb := swaTier(t)
-		band := swaMedian(swaRun(t, m, gb, ids, batched), href, page)
+		band := swaMedian(relocRun(t, m, gb, ids, batched), href, page)
 		gb.Close()
 		bound := max(1e-3, 10*band)
 		ctl := run(false, batched)
@@ -191,13 +212,13 @@ func (v *refusingView) Refused() []int {
 
 // TestRelocationTakesFromTheDeviceThatRefused runs the relocation gate's budget
 // on a tier whose refusals come from the first half of the model, then hands
-// the device back and finishes on the host. The block that moves must be the
+// the device back and finishes on the host. The blocks that move must be the
 // refusing card's highest (the model's top block frees nothing on that card).
 // The placement then has a hole, so shrinking must bring home the history of
 // blocks past it too, not only the prefix up to gpuLayers.
 func TestRelocationTakesFromTheDeviceThatRefused(t *testing.T) {
 	m, ids, used := relocationModel(t)
-	host := swaRun(t, m, nil, ids, false)
+	host := relocRun(t, m, nil, ids, false)
 	half := m.Cfg.NLayer / 2
 	first := make([]int, half)
 	for i := range first {
@@ -205,7 +226,7 @@ func TestRelocationTakesFromTheDeviceThatRefused(t *testing.T) {
 	}
 	g := relocTier(t, used)
 	defer g.Close()
-	st := testInstance(t, m, swaMaxSeq)
+	st := testInstance(t, m, relocMaxSeq)
 	defer st.Close()
 	st.SetDevice(&refusing{GPU: g, firstCard: first})
 	if st.GPULayers() != m.Cfg.NLayer {
@@ -215,10 +236,15 @@ func TestRelocationTakesFromTheDeviceThatRefused(t *testing.T) {
 	var out [][]float32
 	for i, id := range ids {
 		if i == relocN-relocTail {
-			if st.Relocations() != 1 || st.devAt(half-1) || !st.devAt(m.Cfg.NLayer-1) || st.devCount() != m.Cfg.NLayer-1 {
+			went := st.Relocations()
+			top := went > 0 && went <= half && st.devAt(m.Cfg.NLayer-1) && st.devCount() == m.Cfg.NLayer-went
+			for li := half - went; top && li < half; li++ {
+				top = !st.devAt(li)
+			}
+			if !top {
 				t.Fatalf("%d relocation(s); block %d placed %v, block %d placed %v, %d of %d on the "+
-					"device -- want the refusing card's highest block, and only it, on the host",
-					st.Relocations(), half-1, st.devAt(half-1), m.Cfg.NLayer-1,
+					"device -- want the refusing card's highest blocks, and only they, on the host",
+					went, half-1, st.devAt(half-1), m.Cfg.NLayer-1,
 					st.devAt(m.Cfg.NLayer-1), st.devCount(), m.Cfg.NLayer)
 			}
 			if st.SetGPULayers(0); st.devCount() != 0 {
@@ -232,7 +258,7 @@ func TestRelocationTakesFromTheDeviceThatRefused(t *testing.T) {
 		out = append(out, append([]float32(nil), lg[:min(len(lg), swaSlice)]...))
 	}
 	gb := swaTier(t)
-	band := swaMedian(swaRun(t, m, gb, ids, false), host, relocPage)
+	band := swaMedian(relocRun(t, m, gb, ids, false), host, relocPage)
 	gb.Close()
 	bound := max(1e-3, 10*band)
 	hole := swaMedian(out[:relocN-relocTail], host[:relocN-relocTail], relocPage)
@@ -260,9 +286,9 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 	w := fusedRunsCheck(t, true)
 	defer w.done()
 	m, ids, used := relocationModel(t)
-	host := swaRun(t, m, nil, ids, false)
+	host := relocRun(t, m, nil, ids, false)
 	gb := swaTier(t)
-	band := swaMedian(swaRun(t, m, gb, ids, false), host, relocPage)
+	band := swaMedian(relocRun(t, m, gb, ids, false), host, relocPage)
 	gb.Close()
 	bound := max(1e-3, 10*band)
 	keep := func(lg []float32) []float32 { return append([]float32(nil), lg[:min(len(lg), swaSlice)]...) }
@@ -270,7 +296,7 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 	t.Run("shorter-prompt", func(t *testing.T) {
 		g := relocTier(t, used)
 		defer g.Close()
-		st := testInstance(t, m, swaMaxSeq, w.opt())
+		st := testInstance(t, m, relocMaxSeq, w.opt())
 		defer st.Close()
 		st.SetDevice(g)
 		st.SetRelocate(true)
@@ -279,9 +305,10 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if st.Relocations() != 1 || st.GPULayers() != m.Cfg.NLayer-1 {
+		went := st.Relocations()
+		if went == 0 || st.GPULayers() != m.Cfg.NLayer-went {
 			t.Fatalf("%d relocation(s), %d of %d on the device before the shorter prompt",
-				st.Relocations(), st.GPULayers(), m.Cfg.NLayer)
+				went, st.GPULayers(), m.Cfg.NLayer)
 		}
 		st.Reset()
 		const short, more = 64, 32
@@ -289,9 +316,9 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Reclaims() != 1 || st.GPULayers() != m.Cfg.NLayer {
-			t.Fatalf("after a %d-token prompt: %d reclaim(s), %d of %d on the device (%q)",
-				short, st.Reclaims(), st.GPULayers(), m.Cfg.NLayer, g.Err())
+		if st.Reclaims() != went || st.GPULayers() != m.Cfg.NLayer {
+			t.Fatalf("after a %d-token prompt: %d reclaim(s) of %d relocated, %d of %d on the device (%q)",
+				short, st.Reclaims(), went, st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
 		out := [][]float32{keep(lg)}
 		for _, id := range ids[short : short+more] {
@@ -311,7 +338,7 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 	t.Run("budget-raised", func(t *testing.T) {
 		g := relocTier(t, used)
 		defer g.Close()
-		st := testInstance(t, m, swaMaxSeq, w.opt())
+		st := testInstance(t, m, relocMaxSeq, w.opt())
 		defer st.Close()
 		st.SetDevice(g)
 		st.SetRelocate(true)
@@ -319,8 +346,8 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 		var out [][]float32
 		for i, id := range ids {
 			if i == raise {
-				if st.Relocations() != 1 {
-					t.Fatalf("%d relocation(s) before the budget was raised", st.Relocations())
+				if st.Relocations() == 0 {
+					t.Fatal("no relocation before the budget was raised")
 				}
 				g.SetBudget(used + 1<<30)
 			}
@@ -330,9 +357,9 @@ func TestRelocatedBlocksComeBack(t *testing.T) {
 			}
 			out = append(out, keep(lg))
 		}
-		if st.Reclaims() != 1 || st.GPULayers() != m.Cfg.NLayer {
-			t.Fatalf("after the budget was raised: %d reclaim(s), %d of %d on the device (%q)",
-				st.Reclaims(), st.GPULayers(), m.Cfg.NLayer, g.Err())
+		if st.Reclaims() != st.Relocations() || st.GPULayers() != m.Cfg.NLayer {
+			t.Fatalf("after the budget was raised: %d reclaim(s) of %d relocated, %d of %d on the device (%q)",
+				st.Reclaims(), st.Relocations(), st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
 		d := swaMedian(out[raise:], host[raise:], 0)
 		t.Logf("block back mid-sequence at position %d; device-vs-host after it %.2e (band %.2e)", raise, d, band)
@@ -353,7 +380,7 @@ func TestFusedRunsFollowARelocation(t *testing.T) {
 	run := func(fused bool) ([][]float32, int64) {
 		g := relocTier(t, used)
 		defer g.Close()
-		st := testInstance(t, m, swaMaxSeq)
+		st := testInstance(t, m, relocMaxSeq)
 		defer st.Close()
 		st.SetBlockFusion(fused)
 		st.SetDevice(g)
@@ -369,7 +396,7 @@ func TestFusedRunsFollowARelocation(t *testing.T) {
 			}
 			out = append(out, append([]float32(nil), lg...))
 		}
-		if st.Relocations() != 1 || st.Reclaims() != 1 {
+		if st.Relocations() == 0 || st.Reclaims() != st.Relocations() {
 			t.Fatalf("fused=%v: %d relocation(s), %d reclaim(s): the schedule did not move a block both ways",
 				fused, st.Relocations(), st.Reclaims())
 		}

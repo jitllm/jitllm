@@ -198,11 +198,11 @@ type streamBank struct {
 	pages  slotList
 	calls  uint64
 	bank   *resident
-	// plain is the bank a space joined after placement replaced (joinSpace),
-	// kept so dropCaches can give the space back.
+	// plain is the bank the space it joined replaced (joinSpace), kept so
+	// dropCaches can give the space back.
 	plain [3]*resident
-	// nExpert is the bank's expert count, so the block can join the space
-	// after placement (GPU.makeSpace).
+	// nExpert is the bank's expert count, so the space it joins can size
+	// itself (fitSpace).
 	nExpert int
 	// spec hands the host's read service a guess and nil abandons the
 	// unstarted ones (nn.LayerWeights.SpeculateExperts).
@@ -1812,6 +1812,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// final pass, as a history does (fromPeers): they page back in through
 	// the slot that device keeps.
 	g.kvCompact(need, nil)
+	if !g.room(need) {
+		g.unseed(need)
+	}
 	if !g.room(need) && mayPage && !g.stream[li] {
 		g.fromPeers(need, false)
 	}
@@ -1903,8 +1906,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				// holds it to the resident bank bit for bit. With an expert
 				// cache it is told the cache's size and indexed by slot.
 				if cslots < 0 {
-					// A block paging its experts is placed on the plain bank;
-					// its page space comes after placement (makeSpace).
+					// A block paging its experts is placed on the plain bank
+					// and joins the card's page space before it is formed
+					// (spaceAtOffer).
 					cslots = slots
 				}
 				e = cslots
@@ -2146,6 +2150,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	l.join(sid)
 	g.layerGen++
 	g.placeGen.Add(1)
+	// A block paging its experts is formed over the card's page space,
+	// once: it joins the space before any of its forms is asked.
+	g.spaceAtOffer(l)
 	// The reserved widths' scratches and the composer's prompt forms of the
 	// block at those widths are the placement's (promptForms), so no prompt
 	// or step builds them on a card the blocks have filled.
@@ -4265,7 +4272,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				case sv.f.rowSplit > 0 || sv.f.split > 0:
 					serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
-					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
+					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs, nil)
 				default:
 					serr = sv.runAs(g, lc, inst, kind, in, outs)
 				}

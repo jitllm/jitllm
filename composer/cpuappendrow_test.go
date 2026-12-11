@@ -19,11 +19,11 @@ func TestComposedCPUAppendRow(t *testing.T) {
 	b := graph.NewBlock(-1)
 	x := b.In("rows", E)
 	b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "marked", Width: E, Rows: R + 1}},
-		[]graph.Binding{{Role: jlm.RoleVMNHardEmbd, K: E, Rows: rows}}, graph.AppendRow(at), nil, nil)[0])
-	if err := graph.Verify(b.G, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleVMNHardEmbd: {K: E, Rows: rows}}}); err != nil {
+		[]graph.Binding{{Role: jlm.RoleVMarkerEmbd, K: E, Rows: rows}}, graph.AppendRow(at), nil, nil)[0])
+	if err := graph.Verify(b.G, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleVMarkerEmbd: {K: E, Rows: rows}}}); err != nil {
 		t.Fatal(err)
 	}
-	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNHardEmbd: jlm.TypeF32},
+	_, codes, err := r.Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVMarkerEmbd: jlm.TypeF32},
 		Step: Step{Rows: R, Page: 64, Keys: 1, ActWindow: 32}, Device: dev, Apart: true})
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestComposedCPUAppendRow(t *testing.T) {
 	for i := range table {
 		table[i] = float32(10 + i)
 	}
-	got, err := runCPUBound(hostArm(), codes, in, (R+1)*E, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleVMNHardEmbd: table}, nil)
+	got, err := runCPUBound(hostArm(), codes, in, (R+1)*E, [3][]uint32{}, map[jlm.Role][]float32{jlm.RoleVMarkerEmbd: table}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

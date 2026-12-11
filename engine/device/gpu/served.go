@@ -333,7 +333,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 	g.Stats.ComposedLanes = lanes
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
-		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()),
+		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev), Launch: g.launchWords(),
 		Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
 	if dev.Matrix[0] > 0 {
@@ -1068,6 +1068,10 @@ func (sv *servedPart) launch(lc *launcher, inst *partInst, in, out []backend.Buf
 // form's where it has both.
 type unitLaunches struct{ matrix, attend, split, whole int }
 
+func (u *unitLaunches) add(m unitLaunches) {
+	u.matrix, u.attend, u.split, u.whole = u.matrix+m.matrix, u.attend+m.attend, u.split+m.split, u.whole+m.whole
+}
+
 // launchCodes is launch of the form's codes [lo, hi).
 func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
 	f, sl := sv.f, &sv.sl
@@ -1728,11 +1732,17 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
-	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
+	switch {
+	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
 			g.blockForms = append(g.blockForms, make([]int, b+1-len(g.blockForms))...)
 		}
 		g.blockForms[sk.graph.Block]++
+	case sk.kind == nn.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
+		if b := sk.graph.Block; b >= len(g.promptFormed) {
+			g.promptFormed = append(g.promptFormed, make([]int, b+1-len(g.promptFormed))...)
+		}
+		g.promptFormed[sk.graph.Block]++
 	}
 	return sv, nil
 }
@@ -1775,8 +1785,9 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 // written, each expert's slot (pagesIn). Gathering row tables' rows
 // (partForm.rowSplit), each table's hashed rows are read back and made
 // resident (rowsIn). A form may do both: each cut is taken in code order,
-// the codes between them launched between them. uses is the session's
-// counts of the block's experts (streamBank.count).
+// the codes between them launched between them, and a form over a history
+// read in passes takes them between its sweeps (streamRun). uses is the
+// session's counts of the block's experts (streamBank.count).
 func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *blockScratch, inst *partInst, kind nn.Part, l *layer,
 	uses []uint32, in, out []backend.Buf) error {
 	f := sv.f
@@ -1811,35 +1822,14 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
-	first, second := f.rowSplit, f.split
-	if first <= 0 || second > 0 && second < first {
-		first, second = second, first
+	c := formCuts{l: l, uses: uses}
+	c.of(f)
+	if len(f.sweeps) > 0 {
+		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
 	}
-	if second == first {
-		second = 0
-	}
-	var ran unitLaunches
-	at := 0
-	for _, cut := range [3]int{first, second, len(f.codes)} {
-		if cut <= 0 {
-			continue
-		}
-		m, err := sv.launchCodes(lc, inst, sv.in[:sv.n], sv.out[:sv.m], at, cut)
-		if err != nil {
-			return err
-		}
-		ran.matrix, ran.attend, ran.split, ran.whole = ran.matrix+m.matrix, ran.attend+m.attend, ran.split+m.split, ran.whole+m.whole
-		at = cut
-		if cut == f.rowSplit {
-			if err := sv.rowsIn(g, s, inst, l); err != nil {
-				return err
-			}
-		}
-		if cut == f.split {
-			if err := sv.pagesIn(g, s, bs, inst, l, uses); err != nil {
-				return err
-			}
-		}
+	ran, err := sv.launchCut(g, lc, s, bs, inst, &c, sv.in[:sv.n], sv.out[:sv.m], 0, len(f.codes))
+	if err != nil {
+		return err
 	}
 	g.Steps.Serve(kind)
 	g.MatrixLaunches[kind] += ran.matrix
@@ -1847,6 +1837,68 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	g.SplitAttends += ran.split
 	g.WholeAttends += ran.whole
 	return nil
+}
+
+// formCuts is where the host acts in a form's codes (cutRun): its cuts in
+// code order, rowSplit's and split's, those from next on not yet taken,
+// and the block they act on with its session's counts of its experts.
+type formCuts struct {
+	at      [2]int
+	n, next int
+	l       *layer
+	uses    []uint32
+}
+
+// of reads f's cuts.
+func (c *formCuts) of(f *partForm) {
+	first, second := f.rowSplit, f.split
+	if first <= 0 || second > 0 && second < first {
+		first, second = second, first
+	}
+	for _, cut := range [2]int{first, second} {
+		if cut > 0 && (c.n == 0 || c.at[c.n-1] != cut) {
+			c.at[c.n] = cut
+			c.n++
+		}
+	}
+}
+
+// pending is the next cut not yet taken, or -1.
+func (c *formCuts) pending() int {
+	if c == nil || c.next >= c.n {
+		return -1
+	}
+	return c.at[c.next]
+}
+
+// launchCut launches the form's codes [lo, hi), taking each cut of c not
+// yet taken at or before hi before the code it names: a cut at hi is taken
+// after the codes, before whatever runs from hi on.
+func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs *blockScratch, inst *partInst, c *formCuts,
+	in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
+	var ran unitLaunches
+	for cut := c.pending(); cut >= 0 && cut <= hi; cut = c.pending() {
+		c.next++
+		m, err := sv.launchCodes(lc, inst, in, out, lo, cut)
+		if err != nil {
+			return ran, err
+		}
+		ran.add(m)
+		lo = cut
+		if cut == sv.f.rowSplit {
+			if err := sv.rowsIn(g, s, inst, c.l); err != nil {
+				return ran, err
+			}
+		}
+		if cut == sv.f.split {
+			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses); err != nil {
+				return ran, err
+			}
+		}
+	}
+	m, err := sv.launchCodes(lc, inst, in, out, lo, hi)
+	ran.add(m)
+	return ran, err
 }
 
 // pagesIn is cutRun's cut over banks in pages: the selection read back,
@@ -1900,8 +1952,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	st.tab = growU32(st.tab, nExpert)
 	if st.cached() {
+		// An expert the space does not hold names its first slot: a row
+		// past the call's live rows may read it, and a form's bound is the
+		// sheets the space was formed at, not the slots it holds.
 		for e, slot := range st.slotOf {
-			st.tab[e] = uint32(slot)
+			st.tab[e] = uint32(max(slot, 0))
 		}
 	} else {
 		for j, e := range st.sel {
@@ -2890,11 +2945,21 @@ func (l *layer) paged() map[jlm.Role]int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				pg[w.Role] = r.nrows / w.Rows
+				pg[w.Role] = l.sheets(r, w.Rows)
 			}
 		}
 	}
 	return pg
+}
+
+// sheets is the sheets block l's forms read its bank r of rows rows a sheet
+// in: the sheets its page space was formed at where it is in one
+// (expSpace.formed), else the bank's.
+func (l *layer) sheets(r *resident, rows int) int {
+	if st := l.stream; st != nil && st.cached() {
+		return st.sp.formed
+	}
+	return r.nrows / rows
 }
 
 // spaceStride is the words from one sheet of block l's banks to the next
@@ -2930,7 +2995,7 @@ func (l *layer) pagedHeld() int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				n = max(n, r.nrows/w.Rows)
+				n = max(n, l.sheets(r, w.Rows))
 			}
 		}
 	}

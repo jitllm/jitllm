@@ -518,7 +518,7 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 		if nd.Op == OpIter || nd.Op == OpFold {
 			nd.At = loopOf[nd.At]
 		}
-		if nd.Op == OpLoad {
+		if nd.Op.readsBuf() {
 			nd.Buf = bufOf[nd.Buf]
 		}
 		nodeOf[i] = k.add(Node{})

@@ -35,6 +35,14 @@ type expSpace struct {
 	free       slotList
 	// members is the blocks that joined it (streamBank.join), by block.
 	members []*streamBank
+	// formed is the sheets its blocks' forms are bounded at: the card's
+	// budget in slots of its stride (devTier.formedFor), so a space made
+	// again at any size of that stride composes nothing.
+	formed int
+	// seed says the space was made at a block's offer, a selection and a
+	// slot, for its blocks' forms to be composed over: the placement's
+	// close sizes it (sizeSpace).
+	seed bool
 }
 
 // expertPage is the page a slot holds: expert e of the block st streams;
@@ -49,7 +57,7 @@ type slotList struct{ head, tail int32 }
 
 func newExpSpace(n, stride int) *expSpace {
 	sp := &expSpace{stride: stride, owner: make([]expertPage, n), used: make([]uint64, n),
-		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}}
+		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}, formed: n}
 	for s := range n {
 		sp.push(&sp.free, int32(s))
 	}

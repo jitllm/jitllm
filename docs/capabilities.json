@@ -273,6 +273,10 @@
       "graph": "olmoe"
     },
     {
+      "name": "paddleocr",
+      "graph": "ernie4_5"
+    },
+    {
       "name": "phi2",
       "graph": "classic"
     },
@@ -541,6 +545,7 @@
     "lfm2",
     "llama4",
     "mlp",
+    "paddleocr",
     "phi4",
     "pixtral",
     "qwen2.5vl_merger",
@@ -564,6 +569,7 @@
       "Q5_K",
       "Q6_K",
       "IQ4_NL",
+      "IQ4_XS",
       "BF16",
       "TQ1_0",
       "TQ2_0",
@@ -581,7 +587,8 @@
       "Q6_K",
       "MXFP4",
       "TQ2_0",
-      "TQ2_F32"
+      "TQ2_F32",
+      "IQ4_XS"
     ]
   },
   "backends": [

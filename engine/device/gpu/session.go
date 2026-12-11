@@ -104,10 +104,9 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
 func (s *gpuSession) EndPlacement() {
 	// The blocks paging their experts get the card's page space from the
-	// room placement left (GPU.makeSpace), before another session can place.
-	s.g.makeSpace()
-	s.g.warmStreams()
-	s.g.prewarmPromptWidths()
+	// room placement left (GPU.endPlacement), before another session can
+	// place.
+	s.g.endPlacement()
 	s.g.place.Unlock()
 }
 

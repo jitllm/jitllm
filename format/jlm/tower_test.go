@@ -63,7 +63,7 @@ func sampleTower(t *testing.T) *Tower {
 func TestTowerRoundTrips(t *testing.T) {
 	for _, aud := range []*Audio{nil, {NLayer: 2, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8}} {
 		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: ProjIdefics3, Audio: aud, Tower: sampleTower(t)}
+			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Audio: aud, Tower: sampleTower(t)}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
 			t.Fatal(err)

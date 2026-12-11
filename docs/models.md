@@ -7,15 +7,15 @@ a GGUF architecture, Hugging Face class or vision projector that is not here is 
 by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the code part; rerun
 `go run ./scripts/genmodels docs/models.md`.
 
-- **72** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
+- **73** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
 - **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **32** graphs, **8** of them reached only from safetensors
 - **39** graphs in all (`convert.GraphOf`, each a library file)
-- **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
+- **20** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
-- **15** weight types read (`quant.Dequantable`), **11** of them packed quantizations (`quant.PackedTypes()`)
-- **88** models in the download catalogue (`jitllm library`), **9** of them with a vision tower
+- **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
+- **89** models in the download catalogue (`jitllm library`), **10** of them with a vision tower
 
 ## Text architectures
 
@@ -30,7 +30,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `compressed` | `deepseek4` | -- | DeepSeek V4 |
 | `dots1` | `bailingmoe2`, `dots1` | `Dots1ForCausalLM` | `bailingmoe2`: Ling 2.0 and Ring 2.0; `dots1`: dots.llm1 |
 | `ergo` | -- | `ErgoForCausalLM` | Ergo, its experts MXFP4 as published (safetensors only) |
-| `ernie4_5` | `ernie4_5` | `Ernie4_5ForCausalLM` | ERNIE 4.5 dense models |
+| `ernie4_5` | `ernie4_5`, `paddleocr` | `Ernie4_5ForCausalLM` | `ernie4_5`: ERNIE 4.5 dense models; `paddleocr`: the text model of PaddleOCR-VL |
 | `ernie4_5_moe` | `ernie4_5-moe` | `Ernie4_5_MoeForCausalLM` | ERNIE 4.5 mixtures (21B-A3B, 300B-A47B) |
 | `exaone4` | `exaone4` | `Exaone4ForCausalLM` | EXAONE 4.0 |
 | `gemma` | `gemma` | `GemmaForCausalLM` | Gemma 1 |
@@ -137,6 +137,7 @@ convert together, the text model one of the architectures above. The projector i
 | `lfm2` | LFM2-VL, LFM2.5-VL and d1-3B (SigLIP2 NaFlex, tiles and a thumbnail) |
 | `llama4` | Llama 4 Scout, Maverick |
 | `mlp` | LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3 |
+| `paddleocr` | PaddleOCR-VL |
 | `phi4` | Phi-4-reasoning-vision-15B |
 | `pixtral` | Pixtral-12B, Mistral Small 3.x, Ministral 3 |
 | `qwen2.5vl_merger` | Qwen2.5-VL |
@@ -177,9 +178,9 @@ Any decoder above also converts as an embedding model when its GGUF states `pool
 
 ## Weight types
 
-Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, BF16, TQ1_0, TQ2_0, MXFP4.
+Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, BF16, TQ1_0, TQ2_0, MXFP4.
 
-Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
+Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
 matrices as Q8_0.
 
 ## Download catalogue
@@ -274,6 +275,7 @@ lists above, each entry downloaded, converted and made to generate before it was
 | `qwen3-vl-2b-instruct` | Qwen3-VL 2B Instruct | `qwen3vl` | 2B | Q4_K_M | yes |
 | `qwen3-vl-30b-a3b-instruct` | Qwen3-VL 30B-A3B Instruct | `qwen3vlmoe` | 30B-A3B | Q4_K_M | yes |
 | `glm-4.6v-flash` | GLM-4.6V Flash | `glm4` | 9B | Q4_K_M | yes |
+| `paddleocr-vl-1.8` | PaddleOCR-VL 1.8 | `paddleocr` | 0.9B | BF16 | yes |
 | `glm-4-9b-0414` | GLM-4 9B 0414 | `glm4` | 9B | Q4_K_M |  |
 | `kimi-vl-a3b-thinking-2506` | Kimi-VL A3B Thinking 2506 | `deepseek2` | 16B-A3B | Q4_K_M | yes |
 | `hunyuanocr` | HunyuanOCR | `hunyuan_vl` | 1B | Q8_0 | yes |

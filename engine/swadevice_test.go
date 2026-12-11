@@ -29,7 +29,13 @@ func swaRun(t *testing.T, m *model.Model, g *gpu.GPU, ids []int32, batched bool,
 	t.Helper()
 	// One size for every arm, so no arm's result depends on the order the
 	// arms ran in (TestATierServesALargerSecondSession covers that order).
-	st := testInstance(t, m, swaMaxSeq, io...)
+	return swaRunAt(t, m, g, swaMaxSeq, ids, batched, io...)
+}
+
+// swaRunAt is swaRun on an instance of maxSeq positions.
+func swaRunAt(t *testing.T, m *model.Model, g *gpu.GPU, maxSeq int, ids []int32, batched bool, io ...Option) [][]float32 {
+	t.Helper()
+	st := testInstance(t, m, maxSeq, io...)
 	defer st.Close()
 	placed, before := 0, 0
 	if g != nil {

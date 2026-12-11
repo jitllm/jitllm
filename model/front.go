@@ -383,6 +383,9 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
+	if t := m.Tower; t != nil && li >= m.TowerBase && li < m.TowerBase+len(t.Blocks) && t.Blocks[li-m.TowerBase] != nil {
+		return Covered, nil
+	}
 	f := m.FrontGraphs()
 	switch {
 	case li == -1:

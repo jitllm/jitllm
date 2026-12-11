@@ -26,8 +26,9 @@ import (
 // the placement left them, and the composer serves every chunk's every block.
 // A prompt longer than the reserved width runs in chunks of it, and the
 // scheduler admits no step wider than it (RowsWidth). Each block is composed
-// once (Stats.BlockForms); a relocation composes its blocks on the
-// destination, once each, and nothing after it composes. The two-card arm
+// once (Stats.BlockForms); a relocation composes its blocks on a
+// destination that never held them, once each, a card they return to
+// composes nothing (it kept their code), and nothing after it composes. The two-card arm
 // places the upper half of the blocks and the head on a second card, so the
 // head is on another card than block 0, holds the same census and moves the
 // lower half across.
@@ -329,9 +330,15 @@ func composesOnce(t *testing.T, m *model.Model, g *gpu.GPU, width int, to string
 			t.Fatalf("block %d is on %q after a move to %s (declined %v)", li, at, dest, mv.Declined)
 		}
 	}
+	// A card keeps the code of a block that left it, so blocks moved to the
+	// CPU and back compose nothing more; another card composes them once.
+	moved := 1
+	if to != "" {
+		moved = 2
+	}
 	forms("the relocation", func(li int) int {
 		if li >= lo && li < hi {
-			return 2
+			return moved
 		}
 		return 1
 	})
@@ -342,7 +349,7 @@ func composesOnce(t *testing.T, m *model.Model, g *gpu.GPU, width int, to string
 	prompts(s, 0, []int{5, 100})
 	forms("after the relocation", func(li int) int {
 		if li >= lo && li < hi {
-			return 2
+			return moved
 		}
 		return 1
 	})

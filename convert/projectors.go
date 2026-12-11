@@ -16,9 +16,9 @@ import (
 //go:embed projectors.json
 var projectorsJSON []byte
 
-// projStates is what projectors.json states for one clip.projector_type: the
-// container's projector code, the matrix whose rows are the projector's output
-// width, and the tower's geometry and features, each number an expression
+// projStates is what projectors.json states for one clip.projector_type,
+// whose name is the container's label for it: the matrix whose rows are the
+// projector's output width, and the tower's geometry and features, each number an expression
 // over the file's keys (src), its tensors' shapes (shape) and, for the
 // geometry, the tower's patch, picture and merge (tower).
 type projStates struct {
@@ -26,8 +26,13 @@ type projStates struct {
 	// covers.
 	Describe string `json:"describe"`
 	// As names another entry whose statements this one takes.
-	As   string `json:"as"`
+	As string `json:"as"`
+	// Code is the number a container written before the projector's label
+	// carried in its place, for the entries that had one; a new entry states
+	// none (NamedProjector).
 	Code uint16 `json:"code"`
+	// name is the entry's key, or the key of the entry an "as" entry takes.
+	name string
 	// When is the condition the entry holds under, and States what it
 	// covers; a file outside it is refused.
 	When   string     `json:"when"`
@@ -186,19 +191,35 @@ func (p *projStates) statement() (*Statement, error) {
 	return st, nil
 }
 
-// projectorFor is what the library states for the container's projector
-// code, nil for a code no entry states.
-func projectorFor(code jlm.Projector) (*projStates, error) {
+// projectorFor is what the library states for a container's projector: the
+// entry its label names, or, for a container written before the label, the
+// entry whose legacy code it carries; nil for one no entry states.
+func projectorFor(p jlm.Projector) (*projStates, error) {
 	lib, err := projectorLibrary()
 	if err != nil {
 		return nil, err
 	}
+	if p.Name != "" {
+		return lib[p.Name], nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(lib)) {
-		if p := lib[name]; jlm.Projector(p.Code) == code {
-			return p, nil
+		if e := lib[name]; p.Code != 0 && e.Code == p.Code {
+			return e, nil
 		}
 	}
 	return nil, nil
+}
+
+// NamedProjector is p with its label: a container written before the label
+// carries only a legacy code, which the library's entries name.
+func NamedProjector(p jlm.Projector) jlm.Projector {
+	if p.Name != "" {
+		return p
+	}
+	if e, err := projectorFor(p); err == nil && e != nil {
+		p.Name = e.name
+	}
+	return p
 }
 
 // projOutput is the matrix whose rows are the projector's output width, and
@@ -244,6 +265,11 @@ func projectorLibrary() (map[string]*projStates, error) {
 	if err != nil {
 		return nil, err
 	}
+	for name, p := range lib.Projectors {
+		if p.As == "" {
+			p.name = name
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(lib.Projectors)) {
 		p := lib.Projectors[name]
 		if p.As != "" {
@@ -264,8 +290,8 @@ func projectorLibrary() (map[string]*projStates, error) {
 // check refuses an entry that states less than it must, or a tower whose
 // steps are none of kinds (towerSteps).
 func (p *projStates) check(kinds map[string]jlm.PreKind) error {
-	if p.Code == 0 || p.Output.Tensor == "" || p.Output.Dim < 0 || p.Output.Dim > 1 {
-		return fmt.Errorf("an entry states its code and its output matrix's tensor and dim (0 or 1)")
+	if p.Output.Tensor == "" || p.Output.Dim < 0 || p.Output.Dim > 1 {
+		return fmt.Errorf("an entry states its output matrix's tensor and dim (0 or 1)")
 	}
 	if t := p.Tower; t != nil {
 		if err := t.check(kinds); err != nil {
@@ -386,7 +412,7 @@ func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
 			return fmt.Errorf("convert: clip: %s with no %s", name, t)
 		}
 	}
-	v.Projector = jlm.Projector(p.Code)
+	v.Projector = jlm.Projector{Name: p.name}
 	for _, fl := range p.Flags {
 		v.Flags |= projFlags()[fl]
 	}
@@ -634,7 +660,7 @@ func libraryEval(by, what, expr string, vars map[string]jinja.Value) (jinja.Valu
 // geometry is the audio geometry st states for an mmproj of keys src, held
 // to st.Require.
 func (st *audioStates) geometry(name string, src jinja.Value) (*jlm.Audio, error) {
-	a := &jlm.Audio{Projector: jlm.Projector(st.Code)}
+	a := &jlm.Audio{Projector: jlm.Projector{Name: name}}
 	fields := audioFields(a)
 	vars := map[string]jinja.Value{"src": src}
 	for _, k := range slices.Sorted(maps.Keys(st.Geometry)) {
@@ -699,8 +725,8 @@ func libraryAudio(name string) (*audioStates, error) {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
 	a := lib.Audio[name]
-	if a == nil || a.Tower == nil || a.Code == 0 {
-		return nil, fmt.Errorf("convert: projectors.json states no audio tower %q, or no code for it", name)
+	if a == nil || a.Tower == nil {
+		return nil, fmt.Errorf("convert: projectors.json states no audio tower %q", name)
 	}
 	kinds, err := towerSteps()
 	if err != nil {

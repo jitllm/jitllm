@@ -33,6 +33,16 @@ func (g *devTier) fail(why string) {
 	g.failSess().setOwn(why)
 }
 
+// failRoom is fail for a call the budget cannot hold, recorded as room
+// (nn.FailRoom): the caller moves blocks off the device, or names room. The
+// placement's own tries (prewarming) record no cause: it answers them itself.
+func (g *devTier) failRoom(why string) {
+	g.fail(why)
+	if !g.prewarming {
+		g.noteCause(nn.FailRoom)
+	}
+}
+
 // failSess is the session a reason recorded through g is the call's of: a
 // session's view's own, and on the device's own view the session whose call
 // holds the device exclusively, the zero session's when none does.

@@ -22,7 +22,7 @@ func wpmVocab(lower, keepMarks bool) *jlm.Vocab {
 	}
 	return &jlm.Vocab{Kind: jlm.VocabWPM, Tokens: toks, Kinds: kinds,
 		BOS: 2, EOS: 3, Unk: 1, Sep: 3, Pad: 0, Mask: -1, AddBOS: true, AddEOS: true,
-		Pre: []jlm.PreOp{{Kind: jlm.PreBert, CaseFold: lower, LetterMarks: keepMarks}}}
+		Pre: []jlm.PreOp{{Kind: jlm.PreWordPiece, CaseFold: lower, LetterMarks: keepMarks}}}
 }
 
 // TestWordPieceNormalizesAndSplits is the unit half of the WordPiece gate (the

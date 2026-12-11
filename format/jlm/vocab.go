@@ -61,8 +61,8 @@ const (
 	PreByteLevel   PreOpKind = 2 // GPT-2 byte encoding, optionally with its own regex
 	PreDigits      PreOpKind = 3
 	PrePunctuation PreOpKind = 4
-	// PreBert is BERT's normaliser and pre-tokenizer as one stage, which is
-	// what a WordPiece vocabulary runs before its longest-match: control
+	// PreWordPiece is the normaliser and pre-tokenizer a WordPiece
+	// vocabulary runs before its longest-match, as one stage: control
 	// characters dropped, text split on whitespace, and every punctuation
 	// mark, ASCII symbol and CJK ideograph made a word of its own.
 	//
@@ -75,7 +75,7 @@ const (
 	// LetterMarks reads as it does for PreSplit ("marks are part of the
 	// letters"). Reusing the two fields keeps this a new code, not a new
 	// record layout.
-	PreBert PreOpKind = 5
+	PreWordPiece PreOpKind = 5
 	// PreDigitTriples isolates each run of three ASCII digits (HuggingFace's
 	// Split on "[0-9][0-9][0-9]", Isolated), falcon's last stage. See
 	// pretok.OpDigitTriples. No parameters, so a new code, not a new record

@@ -380,7 +380,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(jlm.ProjIdefics3)
+	lt, _, err := libraryTower(jlm.Projector{Name: "idefics3"})
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}
@@ -455,21 +455,18 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 func TestEveryVideoProcessorIsStated(t *testing.T) {
 	// The reference's video processor, "" for a processor that takes none
 	// (MiniCPM-V's and Kimi-VL's read a video's frames as pictures).
+	// PaddleOCR-VL's publisher reads a video through its image processor.
 	processor := map[string]string{
 		"d1omni_v": "", "gemma3": "", "gemma3nv": "", "gemma4v": "Gemma4VideoProcessor",
 		"glm4v": "Glm4vVideoProcessor", "hunyuanvl": "", "idefics3": "SmolVLMVideoProcessor",
 		"internvl": "InternVLVideoProcessor", "janus_pro": "", "kimivl": "", "lfm2": "",
-		"llama4": "", "mlp": "", "phi4": "", "pixtral": "",
+		"llama4": "", "mlp": "", "paddleocr": "PaddleOCRVLImageProcessor", "phi4": "", "pixtral": "",
 		"qwen2.5vl_merger": "Qwen2VLVideoProcessor", "qwen2vl_merger": "Qwen2VLVideoProcessor",
 		"qwen3vl_merger": "Qwen3VLVideoProcessor", "resampler": "",
 	}
-	gaps := map[string]bool{}
-	lib, err := projectorLibrary()
-	if err != nil {
-		t.Fatal(err)
-	}
+	gaps := map[string]bool{"paddleocr": true}
 	for _, name := range Projectors() {
-		p := jlm.Projector(lib[name].Code)
+		p := jlm.Projector{Name: name}
 		if !StatesTower(p) {
 			continue
 		}

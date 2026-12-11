@@ -58,8 +58,8 @@ func TestRoleCodesAreUnique(t *testing.T) {
 // later would make an old container resolve to the wrong graph node.
 func reservedRole(r Role) (string, bool) {
 	switch r {
-	case RoleSSMInProj:
-		return "the linear block reads RoleAttnQKV", true
+	case RoleFusedInProj:
+		return "a fused input projection is split at conversion", true
 	case RoleSSMOutGate:
 		return "the linear block reads RoleAttnGate", true
 	}

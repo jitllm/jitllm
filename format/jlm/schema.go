@@ -96,7 +96,13 @@ const (
 	// (MX8RowBytes). The weight is value * 2^(e-127).
 	TypeMX8 Type = 17
 
-	typeMax = TypeMX8
+	// TypeIQ4S is GGUF's IQ4_XS: a 4-bit plane of codes, 32-wide, eight
+	// sub-blocks to an f16 super-scale, each with a six-bit scale less 32,
+	// and a code the index of an entry of quant.IQ4NLValues(): the weight is
+	// d*(sc-32)*Codes[q], the table's entries signed bytes and the bias zero.
+	TypeIQ4S Type = 18
+
+	typeMax = TypeIQ4S
 )
 
 // Valid reports whether t is a code this format defines. A file carrying
@@ -139,6 +145,8 @@ func (t Type) String() string {
 		return "nv4"
 	case TypeMX8:
 		return "mx8"
+	case TypeIQ4S:
+		return "iq4s"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -157,7 +165,8 @@ type TypeLayout struct {
 	HasMin bool
 	Signed bool // payload bytes are signed
 	// Codes, when set, is what a primary code means: the weight is
-	// scale*(Codes[q] - Bias) rather than scale*(q - Bias).
+	// scale*(Codes[q] - Bias) rather than scale*(q - Bias). An entry is a
+	// signed byte (TypeIQ4S's are negative as well as positive).
 	Codes *[16]uint8
 	// D32: the d word is the scale as an f32, one row a word (TypeTQ2F).
 	D32 bool
@@ -197,6 +206,9 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{2, 0}, SuperSub: 1, Bias: 1}, true
 	case TypeTQ2F:
 		return TypeLayout{Sub: 32, Planes: [2]int{2, 0}, SuperSub: 1, Bias: 1, D32: true}, true
+	case TypeIQ4S:
+		codes := iq4sCodes()
+		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 8, ScaleOff: -32, Codes: &codes}, true
 	}
 	return TypeLayout{}, false
 }
@@ -205,6 +217,14 @@ func Layout(t Type) (TypeLayout, bool) {
 // codes 0-7 and their negatives for 8-15, biased so every entry is unsigned.
 func mx4Codes() [16]uint8 {
 	return [16]uint8{12, 13, 14, 15, 16, 18, 20, 24, 12, 11, 10, 9, 8, 6, 4, 0}
+}
+
+// iq4sCodes is quant.IQ4NLValues() as bytes, each a signed one.
+func iq4sCodes() (c [16]uint8) {
+	for i, v := range quant.IQ4NLValues() {
+		c[i] = uint8(v)
+	}
+	return c
 }
 
 // Role says what a tensor is. A container identifies every tensor by (Role,
@@ -221,7 +241,7 @@ const (
 	RoleOutput     Role = 2 // the head; absent when the embedding is tied
 	RoleOutputNorm Role = 3
 
-	// An encoder's embedding stage (ArchBERT): the token-type table, the
+	// An encoder's embedding stage: the token-type table, the
 	// learned absolute position table, and the LayerNorm over their sum.
 	RoleTokenTypes        Role = 4 // [k=n_embd, rows=n_token_types]; row 0 is "sentence A"
 	RolePosEmbd           Role = 5 // [k=n_embd, rows=n_ctx]
@@ -270,7 +290,7 @@ const (
 	RoleFFNDown     Role = 35
 	RolePostFFNNorm Role = 36
 
-	// A post-norm encoder block (ArchBERT): the LayerNorm over x + attention
+	// A post-norm encoder block: the LayerNorm over x + attention
 	// and the one over x + ffn, and the MLP's two biases.
 	// Not RolePostAttnNorm/RolePostFFNNorm: gemma's post-norms apply to the
 	// sublayer output before it joins the residual, BERT's to the residual
@@ -318,14 +338,20 @@ const (
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
 	// because 64..95 are the vision tower's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
-	RoleSSMInProj  Role = 96  // q, k and v in one projection
-	RoleSSMBA      Role = 97  // the b and a streams, concatenated
-	RoleSSMConv1d  Role = 98  // [kernel, channels], causal, one filter per channel
-	RoleSSMA       Role = 99  // per-head log decay
-	RoleSSMDtBias  Role = 100 // per-head delta-t bias
-	RoleSSMNorm    Role = 101 // the gated RMSNorm over one head
-	RoleSSMOut     Role = 102 // the out projection
-	RoleSSMOutGate Role = 103 // the output gate
+	//
+	// RoleFusedInProj is a source's fused input projection, one matrix whose
+	// rows are several streams concatenated (a scan's x and z, a short
+	// convolution's B, C and x), which the converter splits into the roles
+	// its block reads. Reserved: it names the source tensor and is never
+	// stored, so Valid refuses it.
+	RoleFusedInProj Role = 96
+	RoleSSMBA       Role = 97  // the b and a streams, concatenated
+	RoleSSMConv1d   Role = 98  // [kernel, channels], causal, one filter per channel
+	RoleSSMA        Role = 99  // per-head log decay
+	RoleSSMDtBias   Role = 100 // per-head delta-t bias
+	RoleSSMNorm     Role = 101 // the gated RMSNorm over one head
+	RoleSSMOut      Role = 102 // the out projection
+	RoleSSMOutGate  Role = 103 // the output gate
 
 	// Multi-head Latent Attention. See jlm.Config's MLA block for the graph
 	// these make; the shapes below are per block. They are new roles, not
@@ -388,7 +414,7 @@ const (
 	RoleVFC1Bias      Role = 84
 	RoleVFC2          Role = 85
 	RoleVFC2Bias      Role = 86
-	// 87-91 are CLIP's, and the range stops at 95 because RoleSSMInProj is
+	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
 	// 96. These are the four things a CLIP tower has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
@@ -833,7 +859,7 @@ func roleName(r Role) (string, bool) {
 // walks every code.
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
-		bitnetRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
+		subNormRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
 		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }
@@ -893,6 +919,8 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.NVFP4, true
 	case TypeMX8:
 		return quant.MXFP8, true
+	case TypeIQ4S:
+		return quant.IQ4_XS, true
 	}
 	return 0, false
 }
@@ -934,6 +962,8 @@ func TypeOf(t quant.Type) (Type, bool) {
 		return TypeNV4, true
 	case quant.MXFP8:
 		return TypeMX8, true
+	case quant.IQ4_XS:
+		return TypeIQ4S, true
 	}
 	return 0, false
 }

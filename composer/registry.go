@@ -85,6 +85,10 @@ type Device struct {
 	// HalfPairs is a device whose lowering runs packed binary16 arithmetic
 	// (OpSubF16x2, OpFmaF16x2).
 	HalfPairs bool
+	// BytePerm is a device whose lowering selects bytes of two words by a
+	// word's selectors (ir.OpPerm), which looks a word's bytes up in a
+	// sixteen-byte table (OpBytes) with two of them.
+	BytePerm bool
 	// VectorLoads is a device whose lowering reads four consecutive words
 	// of a buffer in one access (ir.OpLoadV).
 	VectorLoads bool
@@ -158,8 +162,8 @@ type Context struct {
 	// operand (Int8Form.UnsignedDot), exactDiv whether its division is
 	// correctly rounded (Device.ExactDiv).
 	unsignedDot, exactDiv bool
-	// scanLoops is Profile.ScanLoops.
-	scanLoops bool
+	// scanLoops is Profile.ScanLoops, byteTable Profile.ByteTable.
+	scanLoops, byteTable bool
 	// split is the run's expressions formed a map a term.
 	split *exprSplit
 	// matrix is a step of rows the device's matrix unit runs a projection
@@ -374,7 +378,7 @@ func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *e
 func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, rots []graph.Rotary, s Step, d Device) *Context {
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.Profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
-		scanLoops: r.Profiles[d.Kind].ScanLoops}
+		scanLoops: r.Profiles[d.Kind].ScanLoops, byteTable: r.Profiles[d.Kind].ByteTable || d.BytePerm}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow

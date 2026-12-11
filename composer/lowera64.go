@@ -79,6 +79,9 @@ const (
 	// a64Save is the bytes below SP a saved vector temporary takes, past
 	// the spill slots and the shift-count word.
 	a64Save = -160
+	// a64Table is the sixteen bytes below SP a kernel's byte table (OpBytes)
+	// takes, past the saved temporaries.
+	a64Table = -256
 )
 
 // LowersCPU reports whether the composer's CPU lowering runs on a CPU of
@@ -97,6 +100,12 @@ func lowerA64(k *Kernel, d Device) (lw Lowered, err error) {
 	e := &a64Lowerer{k: k, a: &a64.A64{}, top: map[int]int{}, end: map[int]int{}, preset: map[int]bool{},
 		x:   &x86Lowerer{k: k, home: k.Homes(), words: k.VectorWords()},
 		dot: d.ISA&a64.ISADotProd != 0}
+	if w, ok := k.byteTable(); ok {
+		for j := range 2 {
+			e.a.MOVconst(a64Imm, uint64(w[2*j])|uint64(w[2*j+1])<<32)
+			e.access(a64.A64StrX, uint8(a64Imm), a64Mem{a64.SP, a64Table + 8*int32(j)})
+		}
+	}
 	for _, en := range k.Seq {
 		if e.err != nil {
 			break

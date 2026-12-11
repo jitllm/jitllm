@@ -30,8 +30,8 @@ func TestComposedCPUGridConvPadded(t *testing.T) {
 				out.Rows = ho * wo
 			}
 			b.Out(b.Emit(graph.OpConv, []graph.ValueID{x}, []graph.Result{out},
-				[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: s, Offset: p}, nil, nil)[0])
-			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32},
+				[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: s, Offset: p}, nil, nil)[0])
+			_, codes, err := Default().Form(Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32},
 				Step: Step{Rows: h * w, Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
 			if err != nil {
 				t.Fatal(err)

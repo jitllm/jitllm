@@ -1,62 +1,9 @@
 package jlm
 
-const (
-	// ProjQwen3VL is the "qwen3vl_merger": Qwen2-VL's 2x2 merger (a
-	// LayerNorm with a bias over each patch row, the shuffle, linear, GELU,
-	// linear) behind a tower that adds a LEARNED position table, bilinearly
-	// resampled to the picture's grid (align_corners), on top of the 2-D
-	// rotary; and deepstack: after each tapped block (RoleVDs* at that index)
-	// a merger of its own -- the shuffle first, then a LayerNorm over the
-	// shuffled row -- emits rows that add into the text model's image rows
-	// after its first blocks, tap k into block k.
-	ProjQwen3VL Projector = 48
-
-	// ProjGLM4V is GLM-4.1V's, 4.5V's and 4.6V's ("glm4v"): an RMSNorm,
-	// gated-SiLU tower with the 2-D rotary and a learned table resampled
-	// BICUBIC to the picture's grid, an RMSNorm after the patch embedding
-	// (RoleVEmbdNorm); then a 2x2 convolution merges (RoleVMergeConv, laid
-	// out k first over the shuffled row), and linear, LayerNorm, GELU and a
-	// gated SiLU MLP (RoleVProjGate/Up/Down) make the text model's rows.
-	ProjGLM4V Projector = 49
-
-	// ProjKimiVL is Kimi-VL's ("kimivl"): MoonViT -- CLIP's LayerNorm,
-	// GELU-tanh block with biased q/k/v, a learned table resampled bicubic
-	// to the grid, and the 2-D rotary in complex pairs (pair 2j by the
-	// column, 2j+1 by the row) -- then a LayerNorm on each patch
-	// (RoleVProjInNorm) BEFORE the 2x2 shuffle, linear, GELU, linear.
-	ProjKimiVL Projector = 50
-
-	// ProjHunyuanVL is HunyuanVL's ("hunyuanvl"): a LayerNorm, GELU ViT with
-	// biased q/k/v and no rotary, a learned table resampled bilinear
-	// (align_corners False) to the grid and added by ROW -- the processor
-	// hands the patches over in merge-group order and the table and the
-	// merger both read the rows as a raster, as the reference does; then an
-	// RMSNorm (RoleVProjInNorm, no bias), a 2x2 convolution (RoleVMergeConv),
-	// GELU, a 1x1 convolution (RoleVProj), a newline row after every merged
-	// row (RoleVImgNewline), a linear (RoleVProj2), the begin and end rows
-	// (RoleVImgBegin/End) around the picture, and an RMSNorm
-	// (RoleVProjNorm). A picture is H*(W+1)+2 rows.
-	ProjHunyuanVL Projector = 51
-)
-
-func visionProjName(p Projector) (string, bool) {
-	switch p {
-	case ProjQwen3VL:
-		return "qwen3vl_merger", true
-	case ProjGLM4V:
-		return "glm4v", true
-	case ProjKimiVL:
-		return "kimivl", true
-	case ProjHunyuanVL:
-		return "hunyuanvl", true
-	}
-	return "", false
-}
-
-// The group's roles. A deepstack merger is DenseBlock with Index the tower
-// block it taps: the block page would be the right home for it, but at a
-// static page size it would set every vision page's size (a 2x2 merger is
-// three times a Qwen3-VL-2B tower block), so it lives with the main merger.
+// The merger group's roles. A deepstack merger is DenseBlock with Index the
+// tower block it taps: the block page would be the right home for it, but at
+// a static page size it would set every vision page's size (a 2x2 merger can
+// be three times a tower block), so it lives with the main merger.
 const (
 	RoleVDsNorm     Role = 700 // [4*NEmbd], over the shuffled row
 	RoleVDsNormBias Role = 701
@@ -65,8 +12,8 @@ const (
 	RoleVDsFC2      Role = 704 // [k=4*NEmbd, rows=ProjDim]
 	RoleVDsFC2Bias  Role = 705
 
-	// GLM-4.xV's (ProjGLM4V). RoleVEmbdNorm is the RMSNorm after the patch
-	// embedding (v.norm_embd); RoleVMergeConv the 2x2 merging convolution as a
+	// A merging convolution's tower. RoleVEmbdNorm is the RMSNorm after the
+	// patch embedding (v.norm_embd); RoleVMergeConv the 2x2 merging convolution as a
 	// matrix [k=Scale^2*NEmbd over (dy, dx, channel), rows=ProjDim];
 	// RoleVProjGate/Up/Down the projector's gated MLP, ProjDim to its
 	// context width and back.
@@ -80,12 +27,12 @@ const (
 	RoleVProjDown      Role = 713
 	RoleVProjDownBias  Role = 714
 
-	// Kimi-VL's projector LayerNorm, over each patch's NEmbd before the
-	// shuffle (InternVL's RoleVProjNorm is over the shuffled row).
+	// A projector LayerNorm over each patch's NEmbd before the shuffle
+	// (RoleVProjNorm is over the shuffled row).
 	RoleVProjInNorm     Role = 715
 	RoleVProjInNormBias Role = 716
 
-	// HunyuanVL's merger rows: the newline after each merged row (the 1x1
+	// A merger's own rows: the newline after each merged row (the 1x1
 	// convolution's width), and the begin and end rows around the picture
 	// (the text model's width).
 	RoleVImgNewline Role = 717
