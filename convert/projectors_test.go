@@ -52,14 +52,13 @@ func TestTheProjectorLibraryReads(t *testing.T) {
 }
 
 // TestProjectorStatementsAreChecked: an entry that states what no reader
-// reads is refused.
+// reads is refused, and one that states no code is not.
 func TestProjectorStatementsAreChecked(t *testing.T) {
 	out := func(dim int) projOutput { return projOutput{"mm.2.weight", dim} }
 	for _, c := range []struct {
 		what string
 		p    projStates
 	}{
-		{"no code", projStates{Output: out(1)}},
 		{"no output", projStates{Code: 2}},
 		{"an output dim past a matrix", projStates{Code: 2, Output: out(2)}},
 		{"an unknown flag", projStates{Code: 2, Output: out(1), Flags: []string{"rope2d"}}},
@@ -80,8 +79,8 @@ func TestProjectorStatementsAreChecked(t *testing.T) {
 			t.Errorf("%s: accepted", c.what)
 		}
 	}
-	ok := projStates{Code: 2, Output: out(1), Scale: "src['vision.projector.scale_factor'] | default(1)"}
+	ok := projStates{Output: out(1), Scale: "src['vision.projector.scale_factor'] | default(1)"}
 	if err := ok.check(nil); err != nil {
-		t.Errorf("a plain entry: %v", err)
+		t.Errorf("a plain entry, which states no code: %v", err)
 	}
 }
