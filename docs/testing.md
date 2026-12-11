@@ -373,6 +373,7 @@ variable it needs and did not find.
 | `CV_TOK`, `CV_HF` | the family tokenizers the fixtures copy, and where their HuggingFace directories are written | default `$JITLLM_MODELS/tok` and `$JITLLM_MODELS/hf` |
 | `BAILING_PY`, `BAILING_REF` | the python of a second venv with transformers 4.52.3, and inclusionAI's Ling 2.0 remote code | `moegold.py`'s `synth-bailingmoe2` only |
 | `L4_TOK` | the directory holding Llama 4's `tokenizer.json` | `llama4gold.py`, `llama4visiongold.py`, `llama4hf.py` |
+| `PADDLE_PY`, `POVL_SRC`, `POVL_HF` | the python of a venv with transformers 4.55.4 and torchvision, the release PaddleOCR-VL's own code imports from; a PaddleOCR-VL checkpoint (its code, tokenizer and processor; its weights for the real golden); where the fixture's checkpoint is written | `paddleocrvlgold.py`, `paddleocrvlreal.py` |
 
 The decision models' goldens: `scripts/decisiongold.sh` (llama-server's
 `/v1/systemone` under `JITLLM_LCPP` on `$JITLLM_MODELS/{d1,lev,laya/gguf,clef}`; a

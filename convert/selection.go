@@ -18,10 +18,10 @@ import (
 //     and turned, one query head per kv group; blocks of IdxBlock positions
 //     ranked by their best, IdxTopK read, the IdxLocal ending at the query's
 //     forced in, on every block past the dense lead;
-//   - Qwen3.8-Flash-Next's QSA (QSARatio): the raw key cached, padded to a
-//     head; the query's heads RMS-normed and turned; blocks of QSARatio
+//   - Qwen3.8-Flash-Next's QSA (SparseRatio): the raw key cached, padded to a
+//     head; the query's heads RMS-normed and turned; blocks of SparseRatio
 //     positions ranked by their keys pooled, normed and turned at the
-//     block's first position, IdxTopK/QSARatio read, on every attention
+//     block's first position, IdxTopK/SparseRatio read, on every attention
 //     block. The pooled keys are a history of their own, an entry each
 //     block, which the library's graph appends as a block completes.
 //
@@ -71,7 +71,7 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 		}
 		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(1), Bind: []jlm.Role{jlm.RoleIdxQB}}, rope(jlm.RopeAsBlock))
 		s.Weight, s.Relu = weight(), true
-	case c.QSARatio != 0:
+	case c.SparseRatio != 0:
 		for li := range n {
 			s.Blocks[li] = at(li) && !(int(li) < len(c.LayerKinds) && c.LayerKinds[li].Recurrent())
 		}
@@ -79,7 +79,7 @@ func StateSelection(c *jlm.Config, predict uint32, stores func(r jlm.Role, li in
 		s.KeyWidth = c.HeadDim
 		s.Query = prog(2, jlm.TowerOp{Code: jlm.TOpLinear, In: on(0), Bind: []jlm.Role{jlm.RoleIdxQ}},
 			headNorm(jlm.RoleIdxQNorm), rope(jlm.RopeAsBlock))
-		s.Rank, s.Block, s.Keep = jlm.RankPooled, c.QSARatio, c.IdxTopK/c.QSARatio
+		s.Rank, s.Block, s.Keep = jlm.RankPooled, c.SparseRatio, c.IdxTopK/c.SparseRatio
 	case c.IdxBlock != 0:
 		for li := range n {
 			s.Blocks[li] = at(li) && li >= c.NDenseLead

@@ -241,7 +241,7 @@ const (
 	RoleOutput     Role = 2 // the head; absent when the embedding is tied
 	RoleOutputNorm Role = 3
 
-	// An encoder's embedding stage (ArchBERT): the token-type table, the
+	// An encoder's embedding stage: the token-type table, the
 	// learned absolute position table, and the LayerNorm over their sum.
 	RoleTokenTypes        Role = 4 // [k=n_embd, rows=n_token_types]; row 0 is "sentence A"
 	RolePosEmbd           Role = 5 // [k=n_embd, rows=n_ctx]
@@ -290,7 +290,7 @@ const (
 	RoleFFNDown     Role = 35
 	RolePostFFNNorm Role = 36
 
-	// A post-norm encoder block (ArchBERT): the LayerNorm over x + attention
+	// A post-norm encoder block: the LayerNorm over x + attention
 	// and the one over x + ffn, and the MLP's two biases.
 	// Not RolePostAttnNorm/RolePostFFNNorm: gemma's post-norms apply to the
 	// sublayer output before it joins the residual, BERT's to the residual
@@ -338,14 +338,20 @@ const (
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
 	// because 64..95 are the vision tower's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
-	RoleSSMInProj  Role = 96  // q, k and v in one projection
-	RoleSSMBA      Role = 97  // the b and a streams, concatenated
-	RoleSSMConv1d  Role = 98  // [kernel, channels], causal, one filter per channel
-	RoleSSMA       Role = 99  // per-head log decay
-	RoleSSMDtBias  Role = 100 // per-head delta-t bias
-	RoleSSMNorm    Role = 101 // the gated RMSNorm over one head
-	RoleSSMOut     Role = 102 // the out projection
-	RoleSSMOutGate Role = 103 // the output gate
+	//
+	// RoleFusedInProj is a source's fused input projection, one matrix whose
+	// rows are several streams concatenated (a scan's x and z, a short
+	// convolution's B, C and x), which the converter splits into the roles
+	// its block reads. Reserved: it names the source tensor and is never
+	// stored, so Valid refuses it.
+	RoleFusedInProj Role = 96
+	RoleSSMBA       Role = 97  // the b and a streams, concatenated
+	RoleSSMConv1d   Role = 98  // [kernel, channels], causal, one filter per channel
+	RoleSSMA        Role = 99  // per-head log decay
+	RoleSSMDtBias   Role = 100 // per-head delta-t bias
+	RoleSSMNorm     Role = 101 // the gated RMSNorm over one head
+	RoleSSMOut      Role = 102 // the out projection
+	RoleSSMOutGate  Role = 103 // the output gate
 
 	// Multi-head Latent Attention. See jlm.Config's MLA block for the graph
 	// these make; the shapes below are per block. They are new roles, not
@@ -408,7 +414,7 @@ const (
 	RoleVFC1Bias      Role = 84
 	RoleVFC2          Role = 85
 	RoleVFC2Bias      Role = 86
-	// 87-91 are CLIP's, and the range stops at 95 because RoleSSMInProj is
+	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
 	// 96. These are the four things a CLIP tower has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
@@ -853,7 +859,7 @@ func roleName(r Role) (string, bool) {
 // walks every code.
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
-		bitnetRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
+		subNormRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
 		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }

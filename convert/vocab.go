@@ -331,7 +331,7 @@ func wordPiece(f *meta.File, v *jlm.Vocab, pre string) *jlm.Vocab {
 	if n, ok := f.KV["tokenizer.ggml.normalizer.strip_accents"].Uint(); ok {
 		strip = n != 0
 	}
-	v.Pre = []jlm.PreOp{{Kind: jlm.PreBert, CaseFold: lower, LetterMarks: !strip}}
+	v.Pre = []jlm.PreOp{{Kind: jlm.PreWordPiece, CaseFold: lower, LetterMarks: !strip}}
 	v.PreName = pre
 	return v
 }

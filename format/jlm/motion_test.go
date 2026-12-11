@@ -39,7 +39,7 @@ func TestMotionRoundTrips(t *testing.T) {
 	}
 	for _, v := range []*Vision{{Motion: m},
 		{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16, ProjDim: 960, Eps: 1e-6,
-			Projector: ProjIdefics3, Tower: sampleTower(t), Motion: m}} {
+			Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Motion: m}} {
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
 			t.Fatal(err)

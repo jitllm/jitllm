@@ -46,9 +46,9 @@ func GridRowsGraph(g GridRowsCase) (*graph.Graph, error) {
 		res.Rows = g.Out()
 	}
 	dw := b.Emit(graph.OpConv, []graph.ValueID{x}, []graph.Result{res},
-		[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: g.C, Rows: g.K * g.K}}, graph.Attrs{Taps: g.K, GridW: g.W, Stride: g.S}, nil, nil)[0]
-	z := b.MatVec(dw, jlm.RoleVMNPwExp, g.E)
-	n := b.Norm(z, jlm.RoleVMNPwExpNorm, 1e-6)
+		[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: g.C, Rows: g.K * g.K}}, graph.Attrs{Taps: g.K, GridW: g.W, Stride: g.S}, nil, nil)[0]
+	z := b.MatVec(dw, jlm.RoleVInvPwExp, g.E)
+	n := b.Norm(z, jlm.RoleVInvPwExpNorm, 1e-6)
 	var e jlm.ExprBuilder
 	e.GELUTanh(jlm.Operand(0))
 	act := jlm.Expr{Terms: e.T}
@@ -56,11 +56,11 @@ func GridRowsGraph(g GridRowsCase) (*graph.Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := b.MatVec(a, jlm.RoleVMNPwProj, g.C)
+	o := b.MatVec(a, jlm.RoleVInvPwProj, g.C)
 	b.Out(b.Add(o, dw))
 	return b.G, graph.Verify(b.G, graph.Facts{Inventory: map[jlm.Role]graph.Shape{
-		jlm.RoleVMNDwMid: {K: g.C, Rows: g.K * g.K}, jlm.RoleVMNPwExp: {K: g.C, Rows: g.E},
-		jlm.RoleVMNPwExpNorm: {K: g.E}, jlm.RoleVMNPwProj: {K: g.E, Rows: g.C}}})
+		jlm.RoleVInvDwMid: {K: g.C, Rows: g.K * g.K}, jlm.RoleVInvPwExp: {K: g.C, Rows: g.E},
+		jlm.RoleVInvPwExpNorm: {K: g.E}, jlm.RoleVInvPwProj: {K: g.E, Rows: g.C}}})
 }
 
 // GridRowsWant is GridRowsGraph's result by the oracle.
@@ -165,9 +165,9 @@ func TestComposedCPUGridRows(t *testing.T) {
 		w1, n1 := RandRow(rng, g.E*g.C, 1/math.Sqrt(float64(g.C))), RandRow(rng, g.E, 1)
 		w2 := RandRow(rng, g.C*g.E, 1/math.Sqrt(float64(g.E)))
 		want := GridRowsWant(g, x, filt, w1, n1, w2)
-		roles := map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt, jlm.RoleVMNPwExp: w1, jlm.RoleVMNPwExpNorm: n1, jlm.RoleVMNPwProj: w2}
-		formats := map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32, jlm.RoleVMNPwExp: jlm.TypeF32,
-			jlm.RoleVMNPwExpNorm: jlm.TypeF32, jlm.RoleVMNPwProj: jlm.TypeF32}
+		roles := map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt, jlm.RoleVInvPwExp: w1, jlm.RoleVInvPwExpNorm: n1, jlm.RoleVInvPwProj: w2}
+		formats := map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32, jlm.RoleVInvPwExp: jlm.TypeF32,
+			jlm.RoleVInvPwExpNorm: jlm.TypeF32, jlm.RoleVInvPwProj: jlm.TypeF32}
 		step := Step{Rows: g.H * g.W, Page: 64, Keys: 1, ActWindow: 32}
 		form := func(r *Registry) ([]Code, error) {
 			_, codes, err := r.Form(Request{Graph: gr, Formats: formats, Step: step, Device: dev})
@@ -273,17 +273,17 @@ func TestComposedCPUGridRows(t *testing.T) {
 			b := graph.New()
 			xv := b.In("x", c)
 			dw := b.Emit(graph.OpConv, []graph.ValueID{xv}, []graph.Result{{Name: "dw", Width: c, Rows: m}},
-				[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: 2}, nil, nil)[0]
-			b.Out(b.MatVec(dw, jlm.RoleVMNPwExp, e))
+				[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: 2}, nil, nil)[0]
+			b.Out(b.MatVec(dw, jlm.RoleVInvPwExp, e))
 			x := RandRow(rng, h*w*c, 1)
 			filt := RandRow(rng, k*k*c, 0.5)
 			step := Step{Rows: h * w, Page: 64, Keys: 1, ActWindow: 32}
-			formats := map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32, jlm.RoleVMNPwExp: jt}
+			formats := map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32, jlm.RoleVInvPwExp: jt}
 			_, codes, err := arm.r.Form(Request{Graph: b.G, Formats: formats, Step: step, Device: dev})
 			if err != nil {
 				t.Fatalf("%v/%s: %v", typ, arm.name, err)
 			}
-			got, err := gridRowsRun(hostArm(), codes, b.G, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt}, planes)
+			got, err := gridRowsRun(hostArm(), codes, b.G, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt}, planes)
 			if err != nil {
 				t.Fatalf("%v/%s: %v", typ, arm.name, err)
 			}
@@ -305,7 +305,7 @@ func TestComposedCPUGridRows(t *testing.T) {
 			_, codes, err = Misrowed(arm.r, graph.OpMatVec, step.Rows).Form(Request{Graph: b.G, Formats: formats, Step: step, Device: dev})
 			if err == nil {
 				var bad []float32
-				if bad, err = gridRowsRun(hostArm(), codes, b.G, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt}, planes); err == nil {
+				if bad, err = gridRowsRun(hostArm(), codes, b.G, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt}, planes); err == nil {
 					if nm := rowsNMSE(bad, want); !(nm > 1e-6) {
 						t.Fatalf("%v/%s: the product at the input's %d rows reads NMSE %.3e: the gate cannot see it", typ, arm.name, step.Rows, nm)
 					}
@@ -337,15 +337,15 @@ func TestComposedCPUUnfold(t *testing.T) {
 				res.Rows = g.Out()
 			}
 			u := b.Emit(graph.OpUnfold, []graph.ValueID{x}, []graph.Result{res}, nil, graph.Attrs{Taps: g.K, GridW: gw, Stride: g.S}, nil, nil)[0]
-			b.Out(b.MatVec(u, jlm.RoleVMNConvExp, g.E))
+			b.Out(b.MatVec(u, jlm.RoleVEdgeExp, g.E))
 			return b.G
 		}
 		gr := build(g.W)
-		if err := graph.Verify(gr, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleVMNConvExp: {K: kp, Rows: g.E}}}); err != nil {
+		if err := graph.Verify(gr, graph.Facts{Inventory: map[jlm.Role]graph.Shape{jlm.RoleVEdgeExp: {K: kp, Rows: g.E}}}); err != nil {
 			t.Fatalf("%v: %v", g, err)
 		}
 		step := Step{Rows: g.H * g.W, Page: 64, Keys: 1, ActWindow: 32}
-		formats := map[jlm.Role]jlm.Type{jlm.RoleVMNConvExp: jlm.TypeF32}
+		formats := map[jlm.Role]jlm.Type{jlm.RoleVEdgeExp: jlm.TypeF32}
 		x := RandRow(rng, g.H*g.W*g.C, 1)
 		wt := RandRow(rng, g.E*kp, 1/math.Sqrt(float64(g.K*g.K*g.C)))
 		want := make([]float32, g.Out()*g.E)
@@ -355,7 +355,7 @@ func TestComposedCPUUnfold(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			return gridRowsRun(hostArm(), codes, gr, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVMNConvExp: wt}, [3][]uint32{})
+			return gridRowsRun(hostArm(), codes, gr, step.Rows, x, map[jlm.Role][]float32{jlm.RoleVEdgeExp: wt}, [3][]uint32{})
 		}
 		clean := make([]float32, len(wt))
 		copy(clean, wt)
@@ -413,13 +413,13 @@ func GridRowsLone(g GridRowsCase, kind graph.OpKind, x, filt, n1 []float32) (*gr
 	b := graph.New()
 	xv := b.In("x", g.C)
 	dw := b.Emit(graph.OpConv, []graph.ValueID{xv}, []graph.Result{{Name: "dw", Width: g.C, Rows: m}},
-		[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: g.C, Rows: g.K * g.K}}, graph.Attrs{Taps: g.K, GridW: g.W, Stride: g.S}, nil, nil)[0]
+		[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: g.C, Rows: g.K * g.K}}, graph.Attrs{Taps: g.K, GridW: g.W, Stride: g.S}, nil, nil)[0]
 	ref := make([]float32, m*g.C)
 	oracle.DWConv32(ref, x, g.H, g.W, g.C, g.K, g.S, filt)
 	var want []float32
 	switch kind {
 	case graph.OpMatVec:
-		b.Out(b.MatVec(dw, jlm.RoleVMNDwMid, 1))
+		b.Out(b.MatVec(dw, jlm.RoleVInvDwMid, 1))
 		want = make([]float32, m)
 		for r := range m {
 			oracle.MatVec(want[r:r+1], quant.F32, F32Bytes(filt[:g.C]), ref[r*g.C:(r+1)*g.C], 1, g.C)
@@ -427,13 +427,13 @@ func GridRowsLone(g GridRowsCase, kind graph.OpKind, x, filt, n1 []float32) (*gr
 		b.G.Ops[1].Weight[0].Rows = 1
 	case graph.OpNorm:
 		b.Out(b.Emit(graph.OpNorm, []graph.ValueID{dw}, []graph.Result{{Name: "n", Width: g.C}},
-			[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: g.C}}, graph.Attrs{Eps: 1e-6}, nil, nil)[0])
+			[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: g.C}}, graph.Attrs{Eps: 1e-6}, nil, nil)[0])
 		want = make([]float32, m*g.C)
 		for r := range m {
 			oracle.RMSNorm32(want[r*g.C:(r+1)*g.C], ref[r*g.C:(r+1)*g.C], filt[:g.C], 1e-6)
 		}
 	case graph.OpLayerNorm:
-		b.Out(b.LayerNorm(dw, jlm.RoleVMNDwMid, 1e-6))
+		b.Out(b.LayerNorm(dw, jlm.RoleVInvDwMid, 1e-6))
 		want = make([]float32, m*g.C)
 		for r := range m {
 			oracle.LayerNorm32(want[r*g.C:(r+1)*g.C], ref[r*g.C:(r+1)*g.C], filt[:g.C], nil, 1e-6)
