@@ -29,6 +29,7 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -479,6 +480,11 @@ type LoadedModel struct {
 
 	tokensGenerated atomic.Int64
 	tokensPrefilled atomic.Int64
+
+	// bk is the model's price book (price.go), made once by bookOnce.
+	bookOnce sync.Once
+	bk       *cost.Book
+	bkErr    error
 
 	// ttft is the memory cache, the instance pool and the admission bound
 	// (ttft.go); warmTook is how long the load's warm-up ran.
@@ -2753,6 +2759,9 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	decode := time.Since(decodeStart)
 	s.generated.Add(int64(n))
 	lm.finished(n, prefill, decode)
+	if sp == nil {
+		lm.observe(n, s.ms.Pos(), decode)
+	}
 	s.lastUsed.Store(time.Now().UnixMilli())
 	s.refresh()
 	// The history grew by what this generate committed. An ephemeral

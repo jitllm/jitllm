@@ -284,7 +284,10 @@ func newStepLoop(e *Engine, lm *LoadedModel) *stepLoop {
 
 // row is one generate inside the loop.
 type row struct {
-	s         *Session
+	s *Session
+	// shared says a step the row ran in carried another row: its decode's
+	// time is not one sequence's steps (LoadedModel.observe).
+	shared    bool
 	ids       []int32
 	reset     bool
 	echo      bool
@@ -1125,6 +1128,11 @@ func (lp *stepLoop) step(units []unit) {
 		lp.awaitTurn()
 		return
 	}
+	if len(units) > 1 {
+		for _, u := range units {
+			u.r.shared = true
+		}
+	}
 	for _, u := range units {
 		switch {
 		case u.alone:
@@ -1552,6 +1560,9 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	}
 	s.generated.Add(int64(res.n))
 	lm.finished(res.n, r.prefill, res.decode)
+	if !r.shared && res.err == nil {
+		lm.observe(res.n, s.ms.Pos(), res.decode)
+	}
 	s.lastUsed.Store(time.Now().UnixMilli())
 	s.refresh()
 	// The history grew by what this generate committed. An ephemeral

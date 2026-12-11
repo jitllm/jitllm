@@ -1,6 +1,7 @@
 package cost_test
 
 import (
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -160,5 +161,105 @@ func hold(t *testing.T, device string, est cost.Cost, got float64) {
 		est.WaitSeconds*1e3, est.LaunchSeconds*1e3, got*1e3, x)
 	if x < stepLow || x > stepHigh {
 		t.Errorf("%s: the estimate is %.2fx the measured step, outside [%.1f, %.1f]", device, x, stepLow, stepHigh)
+	}
+}
+
+// TestBookTracksTheMeasuredStep measures a real model's decode step with
+// its first k blocks on a card, for k at every quarter of its blocks, and
+// holds a Book's prediction to tracking it better once it has observed the
+// two ends (every block on the host, every block on the card): the mean
+// error, relative to the step, of the placements it did not observe below
+// its mean error before it observed any.
+func TestBookTracksTheMeasuredStep(t *testing.T) {
+	name, err := probe.HostName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, ok := cost.Known(name, runtime.GOARCH)
+	if !ok {
+		t.Fatalf("no profile of %q on %s in the hardware table", name, runtime.GOARCH)
+	}
+	host.Device.Device = cpudev.Target(cpu.Probe().ISA(), len(sched.DecodeCores()))
+	host.Device.Device.Launch = host.Device.LaunchWords()
+	file := measuredModels()[0]
+	path := testmodels.Path(file)
+	fresh.Must(t, path)
+	if _, err := os.Stat(path); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS)", err)
+	}
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(testdevices.Like(t, "cuda:0")), gpu.WithDeviceTune(gpu.TuneOff))
+	if err != nil || g == nil {
+		t.Skipf("NO CUDA DEVICE (%v)", err)
+	}
+	defer g.Close()
+	cardName, card, ok := g.Priced(0)
+	if !ok {
+		t.Fatalf("no profile of %q in the hardware table", cardName)
+	}
+	f := m.Composing()
+	b, err := cost.NewBook(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := m.Vocab.Encode("The quick brown fox jumps over the lazy dog, and then it", true)
+	const warm, n = 8, 32
+	keys := len(prompt) + warm + n/2
+	s := composer.Step{Rows: 1, Page: 64, Keys: keys}
+	if err := b.Form(composer.Default(), s, host.Device, card.Device); err != nil {
+		t.Fatal(err)
+	}
+	blocks := m.Cfg.NLayer
+	type row struct {
+		k        int
+		head     bool
+		measured float64
+	}
+	var rows []row
+	for _, k := range []int{0, blocks / 4, blocks / 2, 3 * blocks / 4, blocks} {
+		st, err := engine.NewInstance(m, keys+n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k > 0 {
+			if err := st.SetDevice(g); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.SetGPULayers(k); got != k {
+				t.Fatalf("asked for %d blocks on the card, it holds %d", k, got)
+			}
+		}
+		r := row{k: k, head: st.HeadOnDevice()}
+		r.measured = measuredDecode(t, st, prompt, warm, n)
+		st.Close()
+		rows = append(rows, r)
+	}
+	errOf := func(r row) float64 {
+		p := b.Price(b.FirstOn(r.k, r.head, host.Device, card.Device), s)
+		return math.Abs(p.Seconds-r.measured) / r.measured
+	}
+	var before, after float64
+	held := rows[1 : len(rows)-1]
+	for _, r := range held {
+		before += errOf(r) / float64(len(held))
+	}
+	for _, r := range []row{rows[0], rows[len(rows)-1]} {
+		b.Observe(b.FirstOn(r.k, r.head, host.Device, card.Device), s, r.measured)
+	}
+	for _, r := range held {
+		after += errOf(r) / float64(len(held))
+	}
+	for _, r := range rows {
+		p := b.Price(b.FirstOn(r.k, r.head, host.Device, card.Device), s)
+		t.Logf("k=%2d head on the card %v: measured %.3f ms, predicted %.3f ms (%d of %d parts formed, %d steps observed)",
+			r.k, r.head, r.measured*1e3, p.Seconds*1e3, p.Formed, p.Parts, p.Observed)
+	}
+	t.Logf("held-out placements' mean error: %.1f%% before observing, %.1f%% after", before*100, after*100)
+	if after >= before {
+		t.Errorf("observing the ends left the held-out error at %.1f%%, from %.1f%%", after*100, before*100)
 	}
 }
