@@ -52,11 +52,16 @@ const (
 	// through jlm.DecodeVerbatim.
 	NVFP4
 	MXFP8
+	// IQ4XS is quant.IQ4_XS: a 4-bit plane of codes indexing
+	// quant.IQ4NLValues(), 32-wide, eight sub-blocks to an f16 super-scale,
+	// each with a six-bit scale less 32. Its code table's entries are signed
+	// bytes, so its bias is zero.
+	IQ4XS
 )
 
 func (q Quant) String() string {
 	return [...]string{"Q4_0", "Q8_0", "Q4_K", "Q3_K", "Q5_K", "Q6_K", "Q5_0", "MXFP4",
-		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8"}[q]
+		"F32", "F16", "BF16", "Q5_1", "TQ2", "TQ2F", "IQ4_NL", "NVFP4", "MXFP8", "IQ4_XS"}[q]
 }
 
 // FloatOf maps an unquantized weight type to its device format.
@@ -146,8 +151,9 @@ type qinfo struct {
 	scOff    int
 	// codes, when set, is what a primary code means: the weight is
 	// scale*codes[q] - bias. It exists for MXFP4, whose e2m1 code is a float
-	// and not affine in any offset. The entries are biased to be unsigned, so
-	// the dot and bias correction are the ordinary 4-bit ones.
+	// and not affine in any offset, and IQ4_XS, whose code indexes a
+	// non-linear table. An entry is a signed byte: MXFP4's are biased to be
+	// small and unsigned, IQ4_XS's are the table's int8 values, bias zero.
 	codes bool
 	// float is bytes per weight for a float format (4 or 2), 0 otherwise;
 	// bf16 picks bfloat16 over binary16 at 2.
@@ -211,6 +217,8 @@ func qtab(q Quant) qinfo {
 	// TQ2F is TQ2 with an f32 scale, a row to each d word.
 	case TQ2F:
 		return qinfo{bits: 2, sub: 32, biasK: 1, blockB: 68, blockE: 256, perSuper: 1, intAct: true, d32: true}
+	case IQ4XS:
+		return qinfo{bits: 4, sub: 32, blockB: 136, blockE: 256, perSuper: 8, scOff: -32, codes: true}
 	// A "block" of a float format is one 32-element activation block.
 	case Float32:
 		return qinfo{sub: 32, blockB: 128, blockE: 32, perSuper: 1, float: 4}
@@ -234,13 +242,25 @@ func mxfp4Codes() (c [16]uint8) {
 const mxfp4Bias = 12
 
 // Codes is the format's code table, nil for a format whose code is its
-// integer. A reader applies it to the primary code first.
+// integer. A reader applies it to the primary code first; an entry is a
+// signed byte.
 func Codes(q Quant) *[16]uint8 {
 	if !q.info().codes {
 		return nil
 	}
 	c := mxfp4Codes()
+	if q == IQ4XS {
+		c = iq4Codes()
+	}
 	return &c
+}
+
+// iq4Codes is quant.IQ4NLValues() as bytes.
+func iq4Codes() (c [16]uint8) {
+	for i, v := range quant.IQ4NLValues() {
+		c[i] = uint8(v)
+	}
+	return c
 }
 
 func (q Quant) info() qinfo { return qtab(q) }

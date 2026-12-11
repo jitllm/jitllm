@@ -98,6 +98,8 @@ func packerOf(t Type) (layout.Quant, bool) {
 		return layout.Q5_K, true
 	case TypeQ6S:
 		return layout.Q6_K, true
+	case TypeIQ4S:
+		return layout.IQ4XS, true
 	}
 	return 0, false
 }

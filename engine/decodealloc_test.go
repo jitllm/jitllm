@@ -145,7 +145,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 	names := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf",
 		"qwen35/Qwen3.5-0.8B-Q4_K_M.gguf", "synth-glm4moe.gguf",
 		"synth-qwen2moe.gguf", "synth-ernie45moe.gguf", "synth-hunyuanmoe.gguf", "synth-minimaxm2.gguf",
-		"hunyuan/tencent_Hunyuan-0.5B-Instruct-Q4_K_M.gguf"}
+		"hunyuan/tencent_Hunyuan-0.5B-Instruct-Q4_K_M.gguf", "Qwen3-0.6B-IQ4_XS.gguf"}
 	// Every principle fixture (paging_test.go): one graph per architecture
 	// that has no real model in the list above.
 	for _, n := range slices.Concat(principleFixtures(), principleMixtures()) {
