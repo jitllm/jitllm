@@ -17,6 +17,9 @@ type packed struct {
 	in     *[]Operand
 	facts  *Facts
 	codes  int
+	// byteTable is a device whose lowering looks a word's bytes up in a
+	// code table at once (OpBytes).
+	byteTable bool
 	// sheet, where it is set (not -1), is the node of a bank's sheet the
 	// words are read from, words each plane's count a sheet.
 	sheet int
@@ -115,6 +118,28 @@ func codesID(w []uint32) int {
 // Code is entry q of the format's code table, its sixteen bytes four words
 // of constants.
 func (p *packed) Code(t *[16]uint8, q int) int {
+	word := p.x.load(p.table(t), p.Shr(q, p.U(2)))
+	return p.And(p.Shr(word, p.Mul(p.And(q, p.U(3)), p.U(8))), p.U(0xff))
+}
+
+// Bytes is each of q's four bytes' entries of the code table: one lookup
+// (OpBytes) where the device's lowering states it (Profile.ByteTable),
+// else each byte's own Code.
+func (p *packed) Bytes(t *[16]uint8, q int) int {
+	if p.byteTable {
+		return p.x.add(Expr{Op: OpBytes, Type: ir.U32, A: q, In: p.table(t)})
+	}
+	m := p.U(15)
+	w := p.Code(t, p.And(q, m))
+	for b := uint32(1); b < 4; b++ {
+		w = p.Add(w, p.Shl(p.Code(t, p.And(p.Shr(q, p.U(8*b)), m)), p.U(8*b)))
+	}
+	return w
+}
+
+// table is the input holding the format's code table, appended at its
+// first read.
+func (p *packed) table(t *[16]uint8) int {
 	if p.codes < 0 {
 		var w []uint32
 		for i := 0; i < 16; i += 4 {
@@ -128,8 +153,7 @@ func (p *packed) Code(t *[16]uint8, q int) int {
 		p.facts.Words[p.codes] = w
 		p.facts.Extents[p.codes] = len(w)
 	}
-	word := p.x.load(p.codes, p.Shr(q, p.U(2)))
-	return p.And(p.Shr(word, p.Mul(p.And(q, p.U(3)), p.U(8))), p.U(0xff))
+	return p.codes
 }
 
 // weightElement is element (row, col) of weight wo, rows by k, decoded from
@@ -223,6 +247,7 @@ func decomposeMatVecInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout) (
 	if l.WordCodes() {
 		per = l.Sub / 4
 		col := d.op(OpAdd, U, d.op(OpMul, U, s, d.u(uint32(l.Sub))), d.op(OpMul, U, j, d.u(4)))
+		p.byteTable = c.byteTable
 		w, _ := jlm.DecodeWord[int](p, l, rows, row, col)
 		wcol := d.op(OpAdd, U, d.op(OpMul, U, s, d.u(uint32(l.Sub/4))), j)
 		xw := d.load(0, d.op(OpAdd, U, d.op(OpMul, U, r, d.u(uint32(nwd))), wcol))

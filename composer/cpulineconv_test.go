@@ -21,7 +21,7 @@ func lineConvGraph(r, c, k, s int) *graph.Graph {
 		out.Rows = (r + s - 1) / s
 	}
 	b.Out(b.Emit(graph.OpConv, []graph.ValueID{x}, []graph.Result{out},
-		[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: c, Rows: k}}, graph.Attrs{Taps: k, Stride: s}, nil, nil)[0])
+		[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: c, Rows: k}}, graph.Attrs{Taps: k, Stride: s}, nil, nil)[0])
 	return b.G
 }
 
@@ -48,7 +48,7 @@ func TestComposedCPULineConv(t *testing.T) {
 		r, c, k, s := cs[0], cs[1], cs[2], cs[3]
 		name := fmt.Sprintf("%d rows/%d channels/%d taps/stride %d", r, c, k, s)
 		_, codes, err := reg.Form(Request{Graph: lineConvGraph(r, c, k, s),
-			Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32},
+			Formats: map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32},
 			Step:    Step{Rows: r, Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
 		if err != nil {
 			t.Errorf("%s: %v", name, err)

@@ -1634,6 +1634,7 @@ func pagedKVIsTokenIdenticalOnEveryModel(t *testing.T, opts ...Option) {
 	var stale []string
 	var declined []string
 	var embedders []string
+	var taggers []string
 	var usable []string
 	for _, p := range paths {
 		name := filepath.Base(p)
@@ -1670,10 +1671,14 @@ func pagedKVIsTokenIdenticalOnEveryModel(t *testing.T, opts ...Option) {
 			}
 			t.Fatalf("%s: %v", name, err)
 		}
-		embeds := m.IsEmbedding()
+		embeds, tags := m.IsEmbedding(), len(m.Cfg.Labels) != 0
 		m.Close()
 		if embeds {
 			embedders = append(embedders, name)
+			continue
+		}
+		if tags {
+			taggers = append(taggers, name)
 			continue
 		}
 		usable = append(usable, p)
@@ -1689,6 +1694,10 @@ func pagedKVIsTokenIdenticalOnEveryModel(t *testing.T, opts ...Option) {
 	if len(embedders) > 0 {
 		t.Logf("%d embedding model(s) have no head to decode with and page in the paging gates' embed arms: %s",
 			len(embedders), strings.Join(embedders, ", "))
+	}
+	if len(taggers) > 0 {
+		t.Logf("%d token classifier(s) label every token from one bidirectional pass, keep no history to page "+
+			"and page in the encoder gates' tagger arms: %s", len(taggers), strings.Join(taggers, ", "))
 	}
 	if len(usable) == 0 {
 		t.Fatal("no readable container on this box")

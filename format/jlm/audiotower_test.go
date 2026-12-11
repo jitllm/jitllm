@@ -39,7 +39,7 @@ func TestAudioTowerRoundTrips(t *testing.T) {
 			a.Tower = at
 		}
 		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 960, Eps: 1e-6, Projector: ProjIdefics3, Tower: sampleTower(t), Audio: a}
+			ProjDim: 960, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Audio: a}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
 			t.Fatal(err)

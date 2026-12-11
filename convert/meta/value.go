@@ -371,6 +371,15 @@ func MakeInt32s(is []int32) Value {
 	return Value{Type: Array, Elem: Int32, N: uint64(len(is)), Raw: b}
 }
 
+// MakeUint64s tags an array of uint64 -- hash constants.
+func MakeUint64s(us []uint64) Value {
+	b := make([]byte, 0, 8*len(us))
+	for _, u := range us {
+		b = binary.LittleEndian.AppendUint64(b, u)
+	}
+	return Value{Type: Array, Elem: Uint64, N: uint64(len(us)), Raw: b}
+}
+
 func appendStr(b []byte, s string) []byte {
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(s)))
 	return append(b, s...)

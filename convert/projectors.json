@@ -606,6 +606,9 @@
    }
   },
   "glm4v": {"describe": "GLM-4.1V, GLM-4.5V, GLM-4.6V", "tensors": {"sizes": {"e": "vision.embedding_length"},
+          "model": {"mm.patch_merger.weight": {"role": "v_merge_conv", "do": [
+            {"shape": [-1, "vision.embedding_length", "at(shape, 3)", -1]}, {"type": "f32"}, {"transpose": [0, 2, 3, 1]},
+            {"reshape": [-1, "at(shape, 1) * at(shape, 2) * at(shape, 3)"]}]}},
           "block": {"v.attn_qkv.weight": [
             {"role": "v.attn_q.weight", "do": [{"reshape": ["3 * size.e", "size.e"]}, {"slice": [0, 0, "size.e"]}]},
             {"role": "v.attn_k.weight", "do": [{"reshape": ["3 * size.e", "size.e"]}, {"slice": [0, "size.e", "size.e"]}]},
@@ -733,8 +736,52 @@
     "span": {"mark": "<|media_start|>image<|media_content|><|media_pad|><|media_end|>", "before_marks": ["<|media_start|>", "image", "<|media_content|>"], "after_marks": ["<|media_end|>"]}
    }
   },
+  "paddleocr": {"describe": "PaddleOCR-VL",
+   "output": {"tensor": "mm.2.weight", "dim": 1},
+   "flags": ["vision_rope"],
+   "requires": ["v.position_embd.weight"],
+   "merge_of": "mm.1.weight",
+   "pixels": {"min": "src['vision.image_min_pixels'] | default(0)", "max": "src['vision.image_max_pixels'] | default(0)"},
+   "tower": {
+    "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj_in_norm", "v_proj", "v_proj2"],
+    "require": [
+     {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
+     {"that": "((dims['v_pos_embd'][1] ** 0.5) | int) >= 2 and ((dims['v_pos_embd'][1] ** 0.5) | int) * ((dims['v_pos_embd'][1] ** 0.5) | int) == dims['v_pos_embd'][1]", "else": "the position table is not a square grid"}
+    ],
+    "pre": [
+     {"kind": "smart_resize", "ints": ["v.patch_size * v.scale", "v.min_pixels", "v.max_pixels", "filter.pil_bicubic", "prec.pil", "2"]},
+     {"kind": "normalize", "floats": ["v.mean[0]", "v.mean[1]", "v.mean[2]", "v.std[0]", "v.std[1]", "v.std[2]"]}
+    ],
+    "entry": [
+     {"op": "patchify", "span": "v.patch_size"},
+     {"op": "linear", "w": ["v_patch_embd", "v_patch_bias?"], "out": "x"},
+     {"op": "pos_resample", "in": [], "w": "v_pos_embd", "span": "(dims['v_pos_embd'][1] ** 0.5) | int", "chain": "half_pixel", "taps": "linear", "out": "pos"},
+     {"op": "add", "in": ["x", "pos"]}
+    ],
+    "block": {
+     "heads": "v.heads",
+     "kv_heads": "v.heads",
+     "head_dim": "v.embd // v.heads",
+     "norm": "layer",
+     "eps": "v.eps",
+     "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}]}]}
+    },
+    "head": [
+     {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
+     {"op": "layer_norm", "w": ["v_proj_in_norm", "v_proj_in_norm.bias?"], "eps": "1e-5"},
+     {"op": "regroup", "span": "v.scale"},
+     {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
+     {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
+     {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
+    ],
+    "span": {"mark": "<|IMAGE_START|><|IMAGE_PLACEHOLDER|><|IMAGE_END|>", "before_marks": ["<|IMAGE_START|>"], "after_marks": ["<|IMAGE_END|>"], "grid_div": "v.scale"}
+   }
+  },
   "hunyuanvl": {"describe": "HunyuanOCR (HunyuanVL)", 
    "code": 51,
+   "tensors": {"model": {"mm.0.weight": {"role": "v_merge_conv", "do": [
+            {"shape": [-1, "vision.embedding_length", "at(shape, 3)", -1]}, {"type": "f32"}, {"transpose": [0, 2, 3, 1]},
+            {"reshape": [-1, "at(shape, 1) * at(shape, 2) * at(shape, 3)"]}]}}},
    "output": {"tensor": "mm.model.fc.weight", "dim": 1},
    "requires": ["v.position_embd.weight"],
    "scale": "src['vision.spatial_merge_size'] | default(2)",
@@ -1310,14 +1357,16 @@
     "lower": [{"kind": "resize", "ints": ["resize.w", "resize.h", "resize.filter", "resize.prec"]}]
    },
    "smart_resize": {
-    "doc": "Qwen2-VL's smart_resize: the picture at a size of its own, each side a multiple of factor pixels -- where lift is 1 (GLM-4V's), a picture a side shorter than factor scaled up first so that side is factor, each side truncated; each side rounded half to even to a multiple, none for a side under half of one; then, where the area passes max_pix, both scaled down by sqrt(area / max_pix) and floored to a multiple, at least one, or where it falls short of min_pix, scaled up by sqrt(min_pix / area) and ceiled -- read in the entry's patches.",
+    "doc": "Qwen2-VL's smart_resize: the picture at a size of its own, each side a multiple of factor pixels -- where lift is 1 (GLM-4V's), a picture a side shorter than factor scaled up first so that side is factor, each side truncated; where lift is 2 (PaddleOCR-VL's), a height shorter than factor made factor and the width scaled with it, rounded half to even, then a width shorter than factor likewise; each side rounded half to even to a multiple, none for a side under half of one; then, where the area passes max_pix, both scaled down by sqrt(area / max_pix) and floored to a multiple, at least one, or where it falls short of min_pix, scaled up by sqrt(min_pix / area) and ceiled -- read in the entry's patches.",
     "reads": ["smart_resize"],
     "const": [{"let": "fa", "value": "smart_resize.factor"}, {"let": "lo", "value": "smart_resize.min_pix"}, {"let": "hi", "value": "smart_resize.max_pix"},
-     {"let": "lift", "value": "smart_resize.lift == 1"}],
+     {"let": "lift", "value": "smart_resize.lift == 1"}, {"let": "carry", "value": "smart_resize.lift == 2"}],
     "def": [["small", "(w < fa) + (h < fa)"], ["scale", "max(fa / h, fa / w)"], ["area", "sw * sh"], ["pix", "rw * rh"]],
     "bind": [
-     {"let": "sw", "value": "lift ? (small ? trunc(w * scale) : w) : w"},
-     {"let": "sh", "value": "lift ? (small ? trunc(h * scale) : h) : h"},
+     {"let": "cw", "value": "h < fa ? round_even(w * fa / h) : w"},
+     {"let": "ch", "value": "h < fa ? fa : h"},
+     {"let": "sw", "value": "lift ? (small ? trunc(w * scale) : w) : (carry ? (cw < fa ? fa : cw) : w)"},
+     {"let": "sh", "value": "lift ? (small ? trunc(h * scale) : h) : (carry ? (cw < fa ? round_even(ch * fa / cw) : ch) : h)"},
      {"let": "rw", "value": "round_even(sw / fa) * fa"},
      {"let": "rh", "value": "round_even(sh / fa) * fa"},
      {"let": "ow", "value": "hi < pix ? max(fa, floor(sw / sqrt(area / hi) / fa) * fa) : (pix < lo ? ceil(sw * sqrt(lo / area) / fa) * fa : rw)"},

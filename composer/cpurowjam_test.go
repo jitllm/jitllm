@@ -118,7 +118,7 @@ func fourRowsRefused() map[string]bool { return map[string]bool{} }
 // load a lane at a time, so their prompt matvec keeps no Jam lanes: a
 // byte-table lookup the lanes take (a byte shuffle on x86 and arm64) is the
 // owed kernel. A list that only shrinks.
-func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{quant.IQ4_XS: true} }
+func tableCodes() map[quant.Type]bool { return map[quant.Type]bool{} }
 
 // TestCPUPromptRunsFourRowsACall holds the shipping profile's prompt matvec
 // on the CPU to four rows a call where the registers hold them, Jam's lanes

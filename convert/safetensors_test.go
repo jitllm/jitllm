@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -324,6 +325,9 @@ func TestSafetensorsRefusals(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("refused for the wrong reason:\n got %v\nwant ...%s...", err, c.want)
+			}
+			if unstated := c.name == "unknown architecture"; errors.Is(err, ErrUnstated) != unstated {
+				t.Fatalf("an unstated class is ErrUnstated and nothing else is: %v is %v", err, errors.Is(err, ErrUnstated))
 			}
 			t.Logf("refused: %v", err)
 		})

@@ -1,8 +1,9 @@
 {
-  "describe": {"ernie4_5": "ERNIE 4.5 dense models", "Ernie4_5ForCausalLM": "ERNIE 4.5 dense models"},
+  "describe": {"ernie4_5": "ERNIE 4.5 dense models", "paddleocr": "the text model of PaddleOCR-VL", "Ernie4_5ForCausalLM": "ERNIE 4.5 dense models"},
   "classes": ["Ernie4_5ForCausalLM"],
-  "gguf": ["ernie4_5"],
+  "gguf": ["ernie4_5", "paddleocr"],
   "container": {
+    "paddleocr": {"flags": {"rope_neox": "true"}, "rope_sections": "src['rope.dimension_sections']"},
     "ernie4_5": {"tensors": {"sizes": {"q": "at(attention.head_count, block) * (attention.key_length ?? (embedding_length / at(attention.head_count, 0)))",
                             "k": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.value_length ?? (embedding_length / at(attention.head_count, 0)))",
                             "v": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.value_length ?? (embedding_length / at(attention.head_count, 0)))"},

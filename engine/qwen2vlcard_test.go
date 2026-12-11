@@ -14,9 +14,10 @@ import (
 // read from the card's own table and, on Qwen2.5-VL's, the windowed blocks'
 // row windows (graph.Attrs.RowWindows) beside the whole-picture blocks;
 // Kimi-VL's, its 2-D rotary in complex pairs; and HunyuanVL's, blocks with
-// no rotary under a head that frames the merged rows.
+// no rotary under a head that frames the merged rows; and PaddleOCR-VL's,
+// its table resampled half-pixel and its raster patches merged 2x2.
 func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
-	for _, name := range append(qvlTowers(), "synth-kimivl", "synth-hunyuanvl") {
+	for _, name := range append(qvlTowers(), "synth-kimivl", "synth-hunyuanvl", "synth-paddleocrvl") {
 		t.Run(name, func(t *testing.T) {
 			m, g, openOpts := openQVLTower(t, name)
 			defer m.Close()

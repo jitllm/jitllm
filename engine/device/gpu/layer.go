@@ -1598,6 +1598,12 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	if !p.NonCausal && g.kvCap != 0 && p.MaxSeq > g.maxSeqAsked {
 		g.maxSeqAsked = p.MaxSeq
 	}
+	if !p.NonCausal && p.MaxSeq > g.askedBy[sid] {
+		if g.askedBy == nil {
+			g.askedBy = map[uint64]int{}
+		}
+		g.askedBy[sid] = p.MaxSeq
+	}
 	if r := g.planConflict(sp); r != "" {
 		g.fail(fmt.Sprintf("block %d: %s", li, r))
 		return false
@@ -2171,6 +2177,21 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			}
 		})
 		g.prewarming = was
+	}
+	// A split's input rows are the placement's too: made at the first step,
+	// they took the room a page-in had been left. Where they do not fit
+	// here, the step makes them and says so.
+	if l.share >= 0 {
+		w := g.scratchWin()
+		if g.bs != nil {
+			g.shareScratch(nil, g.bs, l.shareK, l.shareW)
+		}
+		for _, bb := range g.bbs {
+			if bb != nil {
+				g.shareScratch(nil, bb, l.shareK, l.shareW)
+			}
+		}
+		w.close()
 	}
 	// Admitting a block charges its KV cache forever, so the slot count just
 	// fell; give back whatever no longer fits under it. The claim's rest is
@@ -2903,7 +2924,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		}
 		return g.submit(sid, bs, lo, hi, pos, x, cs, nil)
 	}
-	if !g.ensureKVCap(pos + n) {
+	if !g.ensureKVCap(sid, pos+n) {
 		return false
 	}
 	// Paged history takes the chunk's pages now, before any block is paged in
@@ -4276,7 +4297,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				case sv.f.rowSplit > 0 || sv.f.split > 0:
 					serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
-					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
+					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs, nil)
 				default:
 					serr = sv.runAs(g, lc, inst, kind, in, outs)
 				}
@@ -5088,6 +5109,7 @@ func (g *devTier) dropSession(sid uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.hostFns, sid)
+	delete(g.askedBy, sid)
 	freed := false
 	for li, l := range g.layers {
 		freed = g.dropHistory(li, l, sid) || freed
@@ -5722,17 +5744,23 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	return q
 }
 
-// ensureKVCap makes the scratch cover the longest context a session has asked
-// for (prepLayer raises maxSeqAsked). The history has no capacity -- it is
-// paged -- so only the scratch's bound moves, and rebuilding it drops the
-// graph, which cannot happen inside a Session (a CUDA deadlock): Layers calls
-// this before entering one. Callers must NOT hold g.mu.
-func (g *devTier) ensureKVCap(pos int) bool {
+// ensureKVCap makes the scratch cover the longest context session sid has
+// asked for, growing it to the longest any session has (prepLayer raises
+// maxSeqAsked). The history has no capacity -- it is paged -- so only the
+// scratch's bound moves, and rebuilding it drops the graph, which cannot
+// happen inside a Session (a CUDA deadlock): Layers calls this before
+// entering one. Callers must NOT hold g.mu.
+func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// A session attached to blocks it did not place asked nothing here.
+	want, ok := g.askedBy[sid]
+	if !ok {
+		want = g.maxSeqAsked
+	}
 	// Per lane: a lane built before the growth still has the old bound,
 	// whichever lane grew first.
-	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked && g.bs.p.MaxSeq >= g.maxSeqAsked {
+	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked && g.bs.p.MaxSeq >= g.maxSeqAsked || g.bs.p.MaxSeq >= want {
 		return true
 	}
 	g.kvCap = g.maxSeqAsked

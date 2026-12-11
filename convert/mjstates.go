@@ -81,10 +81,14 @@ type mjStates struct {
 	// StateDelta's where unstated).
 	DeltaGate string `json:"delta_gate"`
 	// QSARatios is each block's compress ratio for query-sparse attention,
-	// a list of counts (stateQSA; none for none), and NGram, true, reads the
-	// n-gram block (ngramConfig).
-	QSARatios string `json:"qsa_ratios"`
-	NGram     bool   `json:"ngram"`
+	// a list of counts (stateQSA; none for none), and NGram the n-gram
+	// embedding (ngramConfig).
+	QSARatios string         `json:"qsa_ratios"`
+	NGram     *mjStatesNGram `json:"ngram"`
+	// Sparsity is each layer's activation sparsity as the standard normal's
+	// quantile at its target, -inf on a layer with none, a list of numbers
+	// (sparsityOf; none for none).
+	Sparsity string `json:"sparsity"`
 	// AttnScale is the score multiplier in place of 1/sqrt(head_dim), KVShared
 	// how many last layers read an earlier layer's history, PLEWidth the
 	// per-layer input's width (at least one where stated), each a number;
@@ -120,9 +124,9 @@ type mjStates struct {
 	// joined into by rows (statedTensors). The rest of a class's table is
 	// refused here.
 	Tensors *mjTensors `json:"tensors"`
-	// CompressedBlocks, true, reads each block's compression off the
-	// tensors and compress_ratios (compressionKinds).
-	CompressedBlocks bool `json:"compressed_blocks"`
+	// Compression reads each block's compression off its ratios and the
+	// tensors it carries (compressionKinds).
+	Compression *mjStatesCompression `json:"compression"`
 	// MergeMixers, true, merges a source of one-mixer layers into blocks
 	// (mergeMixers).
 	MergeMixers bool `json:"merge_mixers"`
@@ -182,6 +186,9 @@ type mjStatesIndexer struct {
 	// Local the blocks a query's own forces in, each a count (blockIndexerFits).
 	Block string `json:"block"`
 	Local string `json:"local"`
+	// Tensor is the tensor, past its blk.N. prefix, a block carrying the
+	// indexer stores.
+	Tensor string `json:"tensor"`
 }
 
 // mjStatesRecurrent is a recurrent geometry: the convolution's taps, the key
@@ -338,6 +345,10 @@ func mjActQuants() map[string]jlm.ActQuant {
 // StateRevision's, read off the keys, the activation by its name and the
 // router's gate by its.
 type Statement struct {
+	sparsity                            []float32
+	qsaRatios                           []uint64
+	qsa                                 bool
+	indexerTensor                       string
 	actQuant                            jlm.ActQuant
 	ropeScaleSWA                        float32
 	swaGlobalFirst, pictureBidirSliding bool
@@ -348,7 +359,8 @@ type Statement struct {
 	routerJitter                        float32
 	learnedPositions, ffnUngated        bool
 	mergeMixers, routerUngrouped        bool
-	compressedBlocks                    bool
+	compRatios                          []uint64
+	compressor                          string
 	ropeFreqs                           bool
 	sliding                             *jlm.Geom
 	readouts                            []string
@@ -365,6 +377,40 @@ type Statement struct {
 	linearTensors map[string][]statedCut
 	fuse          map[jlm.Role][]string
 	joined        map[jlm.Role]mjPipe
+}
+
+// mjStatesCompression is the blocks' compressed history: Ratios each block's
+// compress ratio, a list of counts over the keys, and Compressor the tensor,
+// past its blk.N. prefix, a compressing block's compressor stores.
+type mjStatesCompression struct {
+	Ratios     string `json:"ratios"`
+	Compressor string `json:"compressor"`
+}
+
+// mjStatesNGram is a linear block's n-gram embedding, each an expression
+// over the keys: Blocks the blocks that carry it, a list of counts (none or
+// empty for none); Size the n of its n-grams, Heads the hash's heads per
+// gram, Conv the taps of its convolution and Width a row's width, each a
+// count; EOS the token id the hash resets on and Image the one a picture's
+// rows hash as; Multipliers, Offsets and Vocabularies the hash's constants,
+// lists of counts read to the grams' and the heads' length. Table names the
+// tensor of hashed rows.
+type mjStatesNGram struct {
+	Blocks       string `json:"blocks"`
+	Size         string `json:"size"`
+	Heads        string `json:"heads"`
+	Conv         string `json:"conv"`
+	Width        string `json:"width"`
+	EOS          string `json:"eos"`
+	Image        string `json:"image"`
+	Multipliers  string `json:"multipliers"`
+	Offsets      string `json:"offsets"`
+	Vocabularies string `json:"vocabularies"`
+	Table        string `json:"table"`
+}
+
+func (n *mjStatesNGram) srcs() []string {
+	return []string{n.Blocks, n.Size, n.Heads, n.Conv, n.Width, n.EOS, n.Image, n.Multipliers, n.Offsets, n.Vocabularies}
 }
 
 // mjStatesWindow is a sliding window: Size positions (0 for none, and then
@@ -526,7 +572,21 @@ func (mj *modelJSON) checkStates() error {
 		if _, ok := mjDeltaGates()[st.DeltaGate]; st.DeltaGate != "" && !ok {
 			return fmt.Errorf("convert: %s: %s: delta gate %q is not one the container states", mj.name, arch, st.DeltaGate)
 		}
-		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth)
+		if x := st.Compression; x != nil {
+			if x.Ratios == "" || x.Compressor == "" || st.Indexer == nil || st.Indexer.Tensor == "" {
+				return fmt.Errorf("convert: %s: %s: compression states its ratios and compressor, and the indexer its tensor",
+					mj.name, arch)
+			}
+			srcs = append(srcs, x.Ratios)
+		}
+		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth, st.Sparsity)
+		if n := st.NGram; n != nil {
+			if slices.Contains(n.srcs(), "") || n.Table == "" {
+				return fmt.Errorf("convert: %s: %s: ngram states its blocks, size, heads, conv, width, eos, image, "+
+					"multipliers, offsets, vocabularies and table", mj.name, arch)
+			}
+			srcs = append(srcs, n.srcs()...)
+		}
 		if x := st.Sliding; x != nil {
 			if x.HeadDim == "" || x.ValueDim == "" || x.Rotary == "" {
 				return fmt.Errorf("convert: %s: %s: sliding states its head_dim, value_dim and rotary", mj.name, arch)
@@ -741,7 +801,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	if r := st.Router; r != nil {
 		c.Stated.routerGate, c.Stated.routerUngrouped, c.Stated.routerJitter = r.Gate, r.Ungrouped, r.Jitter
 	}
-	c.Stated.compressedBlocks, c.Stated.readouts = st.CompressedBlocks, st.Readouts
+	c.Stated.readouts = st.Readouts
 	if t := st.Tensors; t != nil {
 		names, err := readTensorNames()
 		if err != nil {
@@ -1196,32 +1256,97 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			c.DeltaDecay = jlm.DeltaDecayBounded(lb)
 		}
 	}
+	count := func(what, src string) (uint64, error) {
+		v, err := value(what, src)
+		if err == nil && (!v.IsInt() || v.AsInt() < 0) {
+			err = fmt.Errorf("convert: %s: %s: %s is %v, not a count", by, arch, what, v)
+		}
+		return uint64(v.AsInt()), err
+	}
+	uints := func(what, src string) ([]uint64, error) {
+		v, err := value(what, src)
+		if err != nil || v.IsNone() {
+			return nil, err
+		}
+		if !v.IsList() {
+			return nil, fmt.Errorf("convert: %s: %s: %s is %v, not a list", by, arch, what, v)
+		}
+		out := make([]uint64, v.AsList().Len())
+		for i := range out {
+			x := v.AsList().Get(i)
+			if !x.IsInt() || x.AsInt() < 0 {
+				return nil, fmt.Errorf("convert: %s: %s: %s[%d] is %v, not a count", by, arch, what, i, x)
+			}
+			out[i] = uint64(x.AsInt())
+		}
+		return out, nil
+	}
 	if st.QSARatios != "" {
-		v, err := value("qsa_ratios", st.QSARatios)
+		if c.Stated.qsaRatios, err = uints("qsa_ratios", st.QSARatios); err != nil {
+			return err
+		}
+		c.Stated.qsa = true
+	}
+	if x := st.Indexer; x != nil {
+		c.Stated.indexerTensor = x.Tensor
+	}
+	if x := st.Compression; x != nil {
+		if c.Stated.compRatios, err = uints("compression.ratios", x.Ratios); err != nil {
+			return err
+		}
+		c.Stated.compressor = x.Compressor
+	}
+	if n := st.NGram; n != nil {
+		bs, err := uints("ngram.blocks", n.Blocks)
 		if err != nil {
 			return err
 		}
-		var rs []uint64
-		if !v.IsNone() {
-			if !v.IsList() {
-				return fmt.Errorf("convert: %s: %s: qsa_ratios is %v, not a list", by, arch, v)
-			}
-			rs = make([]uint64, v.AsList().Len())
-			for i := range rs {
-				x := v.AsList().Get(i)
-				if !x.IsInt() || x.AsInt() < 0 {
-					return fmt.Errorf("convert: %s: %s: qsa ratio %d is %v, not a count", by, arch, i, x)
+		if len(bs) > 0 {
+			g := ngramStated{blocks: bs, table: n.Table}
+			for _, x := range []struct {
+				what, src string
+				to        *uint64
+			}{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
+				{"ngram.width", n.Width, &g.width}, {"ngram.eos", n.EOS, &g.eos}, {"ngram.image", n.Image, &g.image}} {
+				if *x.to, err = count(x.what, x.src); err != nil {
+					return err
 				}
-				rs[i] = uint64(x.AsInt())
 			}
-		}
-		if err := stateQSA(f, c, rs); err != nil {
-			return fmt.Errorf("convert: %s: %w", arch, err)
+			for _, x := range []struct {
+				what, src string
+				to        *[]uint64
+			}{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
+				{"ngram.vocabularies", n.Vocabularies, &g.voc}} {
+				if *x.to, err = uints(x.what, x.src); err != nil {
+					return err
+				}
+			}
+			if err := ngramConfig(f, c, g); err != nil {
+				return fmt.Errorf("convert: %s: %w", arch, err)
+			}
 		}
 	}
-	if st.NGram {
-		if err := ngramConfig(f, c); err != nil {
-			return fmt.Errorf("convert: %s: %w", arch, err)
+	if st.Sparsity != "" {
+		v, err := value("sparsity", st.Sparsity)
+		if err != nil {
+			return err
+		}
+		if !v.IsNone() {
+			if !v.IsList() {
+				return fmt.Errorf("convert: %s: %s: sparsity is %v, not a list", by, arch, v)
+			}
+			c.Stated.sparsity = make([]float32, v.AsList().Len())
+			for i := range c.Stated.sparsity {
+				x := v.AsList().Get(i)
+				switch {
+				case x.IsFloat():
+					c.Stated.sparsity[i] = float32(x.AsFloat())
+				case x.IsInt():
+					c.Stated.sparsity[i] = float32(x.AsInt())
+				default:
+					return fmt.Errorf("convert: %s: %s: sparsity[%d] is %v, not a number", by, arch, i, x)
+				}
+			}
 		}
 	}
 	if w := st.Window; w != nil {

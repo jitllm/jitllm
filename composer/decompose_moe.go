@@ -720,6 +720,7 @@ func expertInt8(o graph.Op, c *Context, wo Operand, l jlm.TypeLayout, out Operan
 	if l.WordCodes() {
 		per = l.Sub / 4
 		col := d.op(OpAdd, U, d.op(OpMul, U, s, d.u(uint32(l.Sub))), d.op(OpMul, U, t, d.u(4)))
+		p.byteTable = c.byteTable
 		wq, _ := jlm.DecodeWord[int](p, l, dr, dw, col)
 		wcol := d.op(OpShr, U, at(col), d.u(2))
 		if stride%4 == 0 {

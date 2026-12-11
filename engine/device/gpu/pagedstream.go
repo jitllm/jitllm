@@ -338,10 +338,11 @@ func (g *devTier) selBufs(bs *blockScratch, l *layer) error {
 // over the whole history. src is the block whose pools the form reads: its
 // rows' and each history it keeps past them, whose evicted pages a pass
 // uploads beside its rows', as it does those of each other block's history
-// in more (layer.kvMore). Callers hold g.mu, inside the submission's
-// session.
+// in more (layer.kvMore). c is where the host acts in the codes outside
+// the passes (cutRun), nil for nowhere; none may lie inside a sweep.
+// Callers hold g.mu, inside the submission's session.
 func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, inst *partInst, kind nn.Part, bs *blockScratch,
-	src int, more []graph.HistoryRead, in, out []backend.Buf) error {
+	src int, more []graph.HistoryRead, in, out []backend.Buf, c *formCuts) error {
 	f, pg := sv.f, bs.pkv
 	st, t := pg.st, sv.sl.tables
 	copy(sv.in[:sv.n], in)
@@ -355,7 +356,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 			t[tableKey(composer.TableSelIn)], t[tableKey(composer.TableSelOut)] = pg.sel[0], pg.sel[1]
 		}
 	}()
-	m0, err := sv.launchCodes(lc, inst, in, out, 0, f.sweeps[0].lo)
+	m0, err := sv.launchCut(g, lc, s, bs, inst, c, in, out, 0, f.sweeps[0].lo)
 	if err != nil {
 		return err
 	}
@@ -404,11 +405,14 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 	for si, sw := range f.sweeps {
 		if si > 0 {
 			t[tableKey(composer.TableRows)], t[tableKey(composer.TableWindows)] = rows, rowsW
-			m, err := sv.launchCodes(lc, inst, in, out, at, sw.lo)
+			m, err := sv.launchCut(g, lc, s, bs, inst, c, in, out, at, sw.lo)
 			if err != nil {
 				return err
 			}
-			m0.matrix, m0.attend, m0.split, m0.whole = m0.matrix+m.matrix, m0.attend+m.attend, m0.split+m.split, m0.whole+m.whole
+			m0.add(m)
+		}
+		if cut := c.pending(); cut >= 0 && cut < sw.hi {
+			return fmt.Errorf("a form whose host acts at code %d, inside its pass over codes %d to %d", cut, sw.lo, sw.hi)
 		}
 		side, inKey, outKey := pg.run, tableKey(composer.TableRunIn), tableKey(composer.TableRunOut)
 		if sw.folds == composer.TableSelOut {
@@ -455,7 +459,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 			if err != nil {
 				return err
 			}
-			m0.matrix, m0.attend, m0.split, m0.whole = m0.matrix+m.matrix, m0.attend+m.attend, m0.split+m.split, m0.whole+m.whole
+			m0.add(m)
 			g.ComposedStreamPasses++
 		}
 		// What reads the sweep's fold reads its last.
@@ -464,7 +468,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 		at = sw.hi
 	}
 	t[tableKey(composer.TableRows)], t[tableKey(composer.TableWindows)] = rows, rowsW
-	m, err := sv.launchCodes(lc, inst, in, out, at, len(f.codes))
+	m, err := sv.launchCut(g, lc, s, bs, inst, c, in, out, at, len(f.codes))
 	if err != nil {
 		return err
 	}

@@ -16,10 +16,11 @@ import (
 // instance's to the bit, back on the card the card's first rows to the bit --
 // so a move carries nothing a picture leaves (the run's history is its own,
 // kvCache.spent) and composes nothing at a step. Qwen2-VL's, Qwen2.5-VL's
-// windowed and Qwen3-VL's tapped towers; the card's rows must not be the
-// CPU's to the bit, or the gate could not tell the placements apart.
+// windowed, Qwen3-VL's tapped and PaddleOCR-VL's raster towers; the card's
+// rows must not be the CPU's to the bit, or the gate could not tell the
+// placements apart.
 func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
-	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl"} {
+	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
 			m, g, opts := openQVLTower(t, name)
 			defer m.Close()

@@ -160,14 +160,17 @@ func printResidency(w io.Writer, pad string, r *v1.Residency) {
 		return
 	}
 	// fits is printed as a boolean because one page short of fitting is a
-	// cliff: one eviction and one page read every token.
-	verdict := "PAGES -- one eviction and one re-read per token"
+	// cliff: one eviction and one page read every token. It is the host's
+	// budget: what a device reads into its own frames is the read line's.
+	verdict := "PAGES -- the host's budget evicts"
 	if r.GetFits() {
-		verdict = "FITS -- nothing is ever evicted, so a token reads nothing"
+		verdict = "FITS -- the host's budget evicts nothing"
 	}
 	fmt.Fprintf(w, "%sresident %s of %s budget   %d of %d block(s) in %d frame(s)   %s\n",
 		pad, bytesOf(r.GetResident()), bytesOf(r.GetBudget()),
 		r.GetResidentBlocks(), r.GetBlocks(), r.GetFrames(), verdict)
-	fmt.Fprintf(w, "%spager    %d page-in(s), %d eviction(s), %s read in %d request(s)\n",
-		pad, r.GetPageIns(), r.GetEvictions(), bytesOf(r.GetBytesRead()), r.GetReadRequests())
+	fmt.Fprintf(w, "%spager    %d page-in(s), %d eviction(s), %d dropped with room to keep them\n",
+		pad, r.GetPageIns(), r.GetEvictions(), r.GetDropped())
+	fmt.Fprintf(w, "%sread     %s from the file in %d request(s), every device's frames\n",
+		pad, bytesOf(r.GetBytesRead()), r.GetReadRequests())
 }
