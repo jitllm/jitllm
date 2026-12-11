@@ -10,14 +10,6 @@ import (
 	"unsafe"
 )
 
-// goffiLayout is the one allocation a call makes that is not this package's:
-// goffi's arm64 Execute (v0.6.8) returns each call's argument placement from
-// layoutArgs in a new []argLoc. argLoc holds registers, offsets and sizes and
-// no pointer, so the slice is a noscan object and cannot hold an address of a
-// goroutine stack. A zero-argument call makes none (an empty make), and amd64
-// computes its placement in registers it owns.
-const goffiLayout = "github.com/go-webgpu/goffi/internal/arch/arm64.layoutArgs"
-
 // TestCallArgumentsStayOnTheStack is the gate on the one invariant this package
 // can break silently: a heap object must never hold a pointer into a goroutine
 // stack.
@@ -27,8 +19,7 @@ const goffiLayout = "github.com/go-webgpu/goffi/internal/arch/arm64.layoutArgs"
 // that the frames are reused: building the arguments per call, in the
 // wrapper's frame or a new object, reads one allocation or more of this
 // package's. Each allocation a call makes is attributed to the function that
-// made it, and the only one allowed is goffiLayout, exactly once per call on
-// arm64.
+// made it, and none is allowed, on any architecture.
 //
 // The count is only meaningful uninstrumented: -race reads 0, but
 // -gcflags=all=-d=checkptr=2 instruments every unsafe.Pointer conversion and
@@ -54,10 +45,6 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 		t.Fatalf("memcmp of equal bytes = %d", got)
 	}
 
-	goffis := 0.0
-	if runtime.GOARCH == "arm64" {
-		goffis = 1
-	}
 	for _, c := range []struct {
 		name string
 		f    func()
@@ -65,16 +52,13 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 		{"Fn1", func() { abs(-1) }},
 		{"Fn3", func() { memcmp(unsafe.Pointer(&a[0]), unsafe.Pointer(&b[0]), uint64(len(a))) }},
 	} {
-		if n := testing.AllocsPerRun(2000, c.f); n != goffis {
-			t.Errorf("%s: %.3f allocations per call, where goffi makes %.0f on %s -- the "+
-				"argument array left the frame, so a heap object now holds pointers into "+
-				"a goroutine stack", c.name, n, goffis, runtime.GOARCH)
+		if n := testing.AllocsPerRun(2000, c.f); n != 0 {
+			t.Errorf("%s: %.3f allocations per call on %s -- the argument array left the "+
+				"frame, so a heap object now holds pointers into a goroutine stack",
+				c.name, n, runtime.GOARCH)
 		}
 		const calls = 500
 		for site, n := range callAllocs(calls, c.f) {
-			if site == goffiLayout && float64(n) == goffis*calls {
-				continue
-			}
 			t.Errorf("%s: %d allocations in %d calls at %s", c.name, n, calls, site)
 		}
 	}
