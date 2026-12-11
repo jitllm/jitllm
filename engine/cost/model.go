@@ -519,17 +519,17 @@ func (m *costModel) inOrder(e *estimator, live, words map[int]bool, reads map[in
 // subgroup issues in order, so a thread waits for each run of a load
 // before what uses it, but for the device's Overlap of them at once, while
 // different loads of a trip are in flight together. Each load's runs a
-// thread times the latency of its buffer's reads, over the overlap; the
-// longest of them.
-func (m *costModel) exposed(e *estimator, live map[int]bool, wait map[int]float64) float64 {
+// thread -- its runs over the kernel's threads, every thread of a group
+// where the kernel's elements are its groups -- times the latency of its
+// buffer's reads, over the overlap; the longest of them.
+func (m *costModel) exposed(e *estimator, live map[int]bool, wait map[int]float64, threads float64) float64 {
 	k := e.k
-	elems := float64(max(1, k.Elements()))
 	var out float64
 	for i, nd := range k.Nodes {
 		if !live[i] || nd.Op != composer.OpLoad || k.Bufs[nd.Buf].Kind == composer.BufShared {
 			continue
 		}
-		out = max(out, e.runs(i)/elems*wait[nd.Buf]/max(1, m.d.Overlap))
+		out = max(out, e.runs(i)/max(1, threads)*wait[nd.Buf]/max(1, m.d.Overlap))
 	}
 	return out
 }
@@ -667,11 +667,7 @@ func (m *costModel) count(k *composer.Kernel) *counts {
 		} else if !math.IsInf(u.touched, 1) {
 			reach[b] = int64(u.touched)
 		}
-		if shape := buf.Shape; shape != nil {
-			n := int64(composer.ElemBytes(buf))
-			for _, x := range shape {
-				n *= int64(x)
-			}
+		if n := bufBytes(buf); n > 0 {
 			u.unique = min(u.unique, float64(n))
 		}
 		u.unique = min(u.unique, u.touched, max(0, u.hull.hi-u.hull.lo))
@@ -772,7 +768,7 @@ func (m *costModel) price(k *composer.Kernel, kc *counts) Cost {
 	c.LaunchSeconds = m.d.Launch
 	c.WaitSeconds = m.wait(k, live, served)
 	if m.d.Kind == composer.DeviceGPU {
-		c.WaitSeconds = max(c.WaitSeconds, m.exposed(e, live, reads))
+		c.WaitSeconds = max(c.WaitSeconds, m.exposed(e, live, reads, threads))
 	}
 	code := touch{code: k, bytes: kc.code}
 	for l, f := range m.serve(code) {
@@ -799,6 +795,23 @@ func (m *costModel) price(k *composer.Kernel, kc *counts) Cost {
 	}
 	c.Unknown = kc.unknown
 	return c
+}
+
+// bufBytes is the bytes buffer b holds: its shape's, or where a flat
+// index reaches it, its extent's; 0 where neither bounds it.
+func bufBytes(b composer.Buf) int64 {
+	n := int64(composer.ElemBytes(b))
+	switch {
+	case b.Shape != nil:
+		for _, x := range b.Shape {
+			n *= int64(x)
+		}
+	case b.Extent > 0:
+		n *= int64(b.Extent)
+	default:
+		return 0
+	}
+	return n
 }
 
 // fit is the nearest cache bytes fit in, 3 for none.

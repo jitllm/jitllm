@@ -134,9 +134,17 @@ func TestEstimateReadsTheHeadOnce(t *testing.T) {
 // write and read between kernels. A CPU form deals a weight's rows over
 // its workers' calls and walks them by cursors, one stepping back over the
 // weight for each row: each call and each row reads the weight's places
-// once.
+// once. A k-quant's planes are flat buffers, their scales read a few bytes
+// a run by vector loads that overlap: a plane's distinct bytes are at most
+// its extent's.
 func TestEstimateMovesTheWeightsOnce(t *testing.T) {
-	f := composing(t, "Qwen3-0.6B-Q8_0.jlm")
+	for _, name := range []string{"Qwen3-0.6B-Q8_0.jlm", "Llama-3.2-1B-Instruct-Q4_K_M.jlm"} {
+		t.Run(name, func(t *testing.T) { movesTheWeightsOnce(t, name) })
+	}
+}
+
+func movesTheWeightsOnce(t *testing.T, name string) {
+	f := composing(t, name)
 	var weights int64
 	for _, e := range f.Entries() {
 		n, err := jlm.StoredBytes(e.Type, e.Dims, e.NDim)
