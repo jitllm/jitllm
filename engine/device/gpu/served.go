@@ -3797,8 +3797,11 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		}
 		if bb != nil && H < bb.rows {
 			if bb.headReq == nil {
+				w := g.scratchWin()
 				var err error
-				if bb.headReq, err = g.alloc(4 * (composer.RequestRows + H)); err != nil {
+				bb.headReq, err = g.alloc(4 * (composer.RequestRows + H))
+				w.close()
+				if err != nil {
 					g.fail(fmt.Sprintf("the composed take of %d of %d rows: its request: %v", H, bb.rows, err))
 					return
 				}
