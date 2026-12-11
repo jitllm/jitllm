@@ -385,6 +385,8 @@ type Instance struct {
 	// Batched prefill scratch, allocated on first use and sized by
 	// PrefillChunk rather than by the sequence length.
 	bx []float32
+	// phaseX is a row chunk's rows a phase-1 call reads (layersPhased).
+	phaseX []float32
 
 	// device is the device SetDeviceLayers was handed, before Attach made ld a
 	// session of it: what a draft instance attaches to (Speculate).
@@ -2789,6 +2791,29 @@ func (s *Instance) relocateFresh(total int) {
 		t.TrimKV(total)
 	}
 	s.relocateFor(total)
+}
+
+// reserveRows sizes the device's non-causal sets for a run of n rows before
+// any block runs (nn.RowsReserver), as relocateFor does a history: where the
+// budget cannot hold the run's width, blocks go to the CPU device, the
+// highest first, until it can, and reclaim offers them back when the device
+// reports room. Where nothing may move, the run's first call reserves the
+// rows itself and its refusal names room (embedTellOn).
+func (s *Instance) reserveRows(n int) {
+	s.emb.reserved = false
+	rr := s.routes[routeView].resv
+	if rr == nil || s.devCount() == 0 {
+		return
+	}
+	s.relocateUntil(0, func() bool {
+		for li := s.lo; li < s.hi; li++ {
+			if s.devAt(li) && (li == s.lo || !s.devAt(li-1)) && !rr.ReserveRows(li, n) {
+				return false
+			}
+		}
+		s.emb.reserved = true
+		return true
+	})
 }
 
 // roomGen is the device's room report, or 0 from a device that makes none.

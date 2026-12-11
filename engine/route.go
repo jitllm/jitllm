@@ -23,6 +23,7 @@ type route struct {
 	keys    nn.KeyRunDevice
 	wins    nn.RowWindowDevice
 	resv    nn.RowsReserver
+	chunk   nn.RowChunker
 	prompt  nn.PromptRows
 	kvmig   nn.KVMigrator
 	histmig nn.HistoryMigrator
@@ -53,6 +54,7 @@ func newRoute(d nn.LayerRunner) route {
 	r.keys, _ = d.(nn.KeyRunDevice)
 	r.wins, _ = d.(nn.RowWindowDevice)
 	r.resv, _ = d.(nn.RowsReserver)
+	r.chunk, _ = d.(nn.RowChunker)
 	r.prompt, _ = d.(nn.PromptRows)
 	r.kvmig, _ = d.(nn.KVMigrator)
 	r.histmig, _ = d.(nn.HistoryMigrator)
@@ -305,7 +307,7 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 // states no windows reads as the CPU device's does.
 func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 	if r.prompt == nil {
-		if r.resv != nil && !r.resv.ReserveRows(li, n) {
+		if r.resv != nil && !s.emb.reserved && !r.resv.ReserveRows(li, n) {
 			return false
 		}
 		if !s.runsWhole(li) {
@@ -320,6 +322,45 @@ func (s *Instance) embedTellOn(r *route, li, p0, n int) bool {
 		return r.prompt != nil
 	}
 	r.wins.SetRowWindows(s.emb.rowWins)
+	return true
+}
+
+// rowChunk is the rows a call of a non-causal run of n rows takes on route
+// r's device where its set took the run in row chunks (nn.RowChunker), 0
+// where the run goes whole.
+func (s *Instance) rowChunk(r *route, n int) int {
+	if s.emb == nil || !s.emb.bidir || r.chunk == nil {
+		return 0
+	}
+	if k := r.chunk.TowerChunk(); k > 0 && k < n {
+		return k
+	}
+	return 0
+}
+
+// layersPhased runs blocks [li, hi) over a non-causal run of n rows in
+// chunks of k on route r's device, block by block: every chunk's phase 1
+// (its k and v written at its rows) before any chunk's phase 2 (its queries
+// over every row's keys, and the rest of the block). Phase 1 reads a copy of
+// the chunk's rows, so the run's rows are as they were for phase 2.
+func (s *Instance) layersPhased(r *route, li, hi, n, k int) bool {
+	w := s.c.ResidW()
+	x, cs := s.bx[:n*w], s.batchTables(n)
+	for b := li; b < hi; b++ {
+		for phase := 1; phase <= 2; phase++ {
+			for at := 0; at < n; at += k {
+				m := min(k, n-at)
+				xs := x[at*w : (at+m)*w]
+				if phase == 1 {
+					s.phaseX = append(s.phaseX[:0], xs...)
+					xs = s.phaseX
+				}
+				if !r.chunk.LayersPhase(b, b+1, at, m, n, phase, xs, cs.Rows(at, at+m, n)) {
+					return false
+				}
+			}
+		}
+	}
 	return true
 }
 

@@ -32,7 +32,7 @@ import (
 // whose sizes alternate (an encoder's questions, short and long) do not
 // rebuild the set -- and compile its kernels -- at every call. A picture the budget cannot hold is
 // refused with nothing allocated, and the instance takes tower blocks to the CPU until
-// it fits (engine.Instance.reserveTowerRows): the picture encodes on the host,
+// it fits (engine.Instance.reserveRows): the picture encodes on the host,
 // never out of memory. The last tower block to leave takes the set with it
 // (dropIdleTower), and so does a first block the budget refused.
 
@@ -472,7 +472,7 @@ func (g *devTier) chunkTower(n, want int) bool {
 	// the placement searches for the widest that fits and keeps it.
 	top, formed := g.vs().chunk[want]
 	if !g.prewarming && !formed {
-		g.fail(fmt.Sprintf("%s; and no row-chunked set of %d keys was formed at the placement", why, want))
+		g.failRoom(fmt.Sprintf("%s; and no row-chunked set of %d keys was formed at the placement", why, want))
 		return false
 	}
 	if !formed {
@@ -510,7 +510,7 @@ func (g *devTier) chunkTower(n, want int) bool {
 			break
 		}
 	}
-	g.fail(fmt.Sprintf("%s; and no chunk of %d rows down to %d fits beside the picture's %d keys",
+	g.failRoom(fmt.Sprintf("%s; and no chunk of %d rows down to %d fits beside the picture's %d keys",
 		why, top, visGrain, want))
 	return false
 }
@@ -547,7 +547,7 @@ func (g *devTier) resizeTower(n, want int) bool {
 			g.reclaim(uint64(need), -1, 0, 0)
 		}
 		if !g.room(uint64(max(need, 0))) {
-			g.fail(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows needs about %d bytes "+
+			g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows needs about %d bytes "+
 				"more than it holds, and %d of %d are used", n, want, need, g.used, g.limit))
 			return false
 		}
@@ -564,7 +564,7 @@ func (g *devTier) resizeTower(n, want int) bool {
 		if keep == 0 || g.slots() >= minSlots {
 			return g.headSetAt(want)
 		}
-		g.fail(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows leaves %d block slot(s), "+
+		g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows leaves %d block slot(s), "+
 			"below the %d a swap needs", n, want, g.slots(), minSlots))
 	}
 	why := g.LastErr
@@ -598,7 +598,7 @@ func (g *devTier) towerAt(p *nn.LayerPlan, rows int) bool {
 		return g.buildTowerScratch(p) && g.towerKVAt(p)
 	}()
 	if ok && g.overBudget() {
-		g.fail(fmt.Sprintf("the tower's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
+		g.failRoom(fmt.Sprintf("the tower's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
 		ok = false
 	}
 	if !ok && g.bs != nil {
