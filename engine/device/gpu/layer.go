@@ -4895,11 +4895,20 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 // on blocks [lo, hi) goes, and a block goes with it only when no other
 // session has history there -- the weights are the model's, and another
 // session is still running against them. It returns the blocks it released,
-// their code kept where keep is set (releaseBlock).
-func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool) []int {
+// their code kept where keep is set (releaseBlock). home, when set, is
+// given every page a block released here names for the prefix cache, read
+// back as the card gives it up (homeNamed).
+func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home func(li, page int, key string, k, v []float32)) []int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.dropGraph()
+	if home != nil {
+		g.homing = true
+		defer func() {
+			g.homing = false
+			g.sendHome(home)
+		}()
+	}
 	var gone []int
 	for li := lo; li < hi; li++ {
 		l := g.layers[li]
