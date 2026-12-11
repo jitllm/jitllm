@@ -185,10 +185,11 @@ func historyStepAcrossCards(t *testing.T, m *model.Model, io []Option, a, b, hea
 
 // TestAHistoryCopyRepages: a block reading another block's history on
 // another card reads a copy of it there although the two cards' pools page
-// apart -- the readers' card was given its pool at the longest page by an
-// instance of a long context placed there first, the source's card at a
-// shorter one by this instance's -- the copy re-paged as rows on the way
-// (copyRepaged). The prompt and every token after it are held to the CPU's
+// apart -- the readers' card at the longest page, the source's at a shorter
+// one (Config.KVPageOn: every card composes every block's code when an
+// instance is made, so each card's pool takes the first instance's context
+// and no order of instances sets them apart) -- the copy re-paged as rows on
+// the way (copyRepaged). The prompt and every token after it are held to the CPU's
 // logits for the prompt alone, and the copies held are the reads across the
 // cards. synth-gemma3n restated to keep each block's history past its rows
 // (pastTheRows) has its copies re-paged as entries.
@@ -237,7 +238,9 @@ func historyCopyRepages(t *testing.T, m *model.Model, io []Option, a, b string) 
 	maxSeq := n + ntok + 4
 	prompt := crossPrompt(m, n, 0)
 	want, ids := crossWant(t, m, io, prompt, ntok, maxSeq)
-	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff))
+	g, err := openGPU(t, gpu.WithDevices(a+","+b), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(c *gpu.Config) {
+		c.KVPageOn = map[string]int{gpu.DeviceName(a): 128, gpu.DeviceName(b): 256}
+	}))
 	if err != nil || g == nil {
 		noDevice(t, a+","+b, err)
 	}

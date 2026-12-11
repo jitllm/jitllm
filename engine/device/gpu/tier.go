@@ -228,6 +228,9 @@ type Config struct {
 	// positions a page holds, a power of two of at least minKVPage; 0 lets the
 	// pool pick from the context (devTier.kvPage).
 	KVPage int
+	// KVPageOn is KVPage for the devices it names (Slot.Name, as DeviceName
+	// spells it), in place of KVPage there: one tier's cards paging apart.
+	KVPageOn map[string]int
 	// PerLayerSubmit issues one submission per block instead of one for the
 	// whole prefix, which is the other arm of that comparison.
 	PerLayerSubmit bool
@@ -2271,9 +2274,15 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 	if len(slots) == 0 {
 		return nil, fmt.Errorf("tier: no devices")
 	}
-	if p := cfg.KVPage; p < 0 || p > 0 && (p < minKVPage || p&(p-1) != 0) {
-		closeAll()
-		return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, at least %d", p, minKVPage)
+	pages := []int{cfg.KVPage}
+	for _, p := range cfg.KVPageOn {
+		pages = append(pages, p)
+	}
+	for _, p := range pages {
+		if p < 0 || p > 0 && (p < minKVPage || p&(p-1) != 0) {
+			closeAll()
+			return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, at least %d", p, minKVPage)
+		}
 	}
 	g := &GPU{Config: cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: o.counters}
 	if g.counters == nil {
