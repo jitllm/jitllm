@@ -756,7 +756,7 @@
           "POST"
         ],
         "surface": "openai",
-        "note": "streams with stream:true (SSE); the model's own chat template renders the messages and tools",
+        "note": "streams with stream:true (SSE); the model's own chat template renders the messages and tools; a reply's reasoning, between the marks the model's container states, is message.reasoning_content and content the answer alone",
         "fields": [
           {
             "name": "model",
@@ -776,7 +776,7 @@
           {
             "name": "stream",
             "type": "bool",
-            "note": "SSE frames as the API sends them"
+            "note": "SSE frames as the API sends them; a reasoning reply's reasoning streams as delta.reasoning_content"
           },
           {
             "name": "stop",
@@ -867,6 +867,16 @@
             "name": "max_completion_tokens",
             "type": "integer",
             "note": "max_tokens's newer spelling; max_tokens wins when both are set"
+          },
+          {
+            "name": "reasoning_effort",
+            "type": "string",
+            "note": "reaches the model's chat template as reasoning_effort; a template that reads none renders as without it"
+          },
+          {
+            "name": "chat_template_kwargs",
+            "type": "array",
+            "note": "an object of variables for the model's chat template (enable_thinking false, for a template that reads it); a name the template binds itself is refused, and reasoning_effort given here and apart must agree"
           },
           {
             "name": "ignore_eos",
@@ -1277,7 +1287,7 @@
           "POST"
         ],
         "surface": "llamacpp",
-        "note": "messages through the model's chat template, to a prompt string"
+        "note": "messages (with tools, chat_template_kwargs and reasoning_effort) through the model's chat template, to a prompt string"
       },
       {
         "path": "/embedding",
@@ -1441,7 +1451,7 @@
           {
             "name": "think",
             "type": "array",
-            "note": "refused: the reply is the model's text, reasoning included"
+            "note": "true or false reaches the model's chat template as enable_thinking, \"high\", \"medium\" or \"low\" as reasoning_effort; the reply's reasoning comes back as thinking, apart from its answer"
           }
         ]
       },
@@ -1516,7 +1526,7 @@
           {
             "name": "think",
             "type": "array",
-            "note": "refused: the reply is the model's text, reasoning included"
+            "note": "true or false reaches the model's chat template as enable_thinking, \"high\", \"medium\" or \"low\" as reasoning_effort; the reply's reasoning comes back as thinking, apart from its answer"
           }
         ]
       },
@@ -1971,8 +1981,8 @@
           "/api/chat",
           "/api/generate"
         ],
-        "when": "think is set",
-        "message": "does not separate a reasoning block from the reply"
+        "when": "think is neither a bool nor high, medium or low",
+        "message": "think is true, false"
       },
       {
         "id": "api-template",

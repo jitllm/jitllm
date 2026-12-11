@@ -70,7 +70,7 @@ func engineVideoRun(t *testing.T, e *Engine, lm *LoadedModel, frames [][]byte, f
 		}
 		vids, msg.Videos = []model.VideoParts{vp}, 1
 	}
-	spans, err := lm.m.ChatSpansMedia([]model.ChatMessage{msg}, nil, vids, nil, model.ToolChoice{}, true)
+	spans, err := lm.m.ChatSpansMedia([]model.ChatMessage{msg}, nil, vids, nil, model.ToolChoice{}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

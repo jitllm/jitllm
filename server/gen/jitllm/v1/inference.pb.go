@@ -291,10 +291,15 @@ type ChatPrompt struct {
 	TemplateName        string  `protobuf:"bytes,4,opt,name=template_name,json=templateName,proto3" json:"template_name,omitempty"`
 	// Functions the model may call, handed to its chat template as the OpenAI
 	// API's `tools`. Withheld when `tool_choice` is NONE.
-	Tools         []*Tool     `protobuf:"bytes,5,rep,name=tools,proto3" json:"tools,omitempty"`
-	ToolChoice    *ToolChoice `protobuf:"bytes,6,opt,name=tool_choice,json=toolChoice,proto3" json:"tool_choice,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Tools      []*Tool     `protobuf:"bytes,5,rep,name=tools,proto3" json:"tools,omitempty"`
+	ToolChoice *ToolChoice `protobuf:"bytes,6,opt,name=tool_choice,json=toolChoice,proto3" json:"tool_choice,omitempty"`
+	// The chat template's own variables, a JSON object, beside its messages:
+	// the OpenAI surface's chat_template_kwargs and reasoning_effort
+	// (`{"enable_thinking": false}`, `{"reasoning_effort": "low"}`). A name
+	// the render binds itself (messages, tools) is refused.
+	TemplateVarsJson string `protobuf:"bytes,7,opt,name=template_vars_json,json=templateVarsJson,proto3" json:"template_vars_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ChatPrompt) Reset() {
@@ -367,6 +372,13 @@ func (x *ChatPrompt) GetToolChoice() *ToolChoice {
 		return x.ToolChoice
 	}
 	return nil
+}
+
+func (x *ChatPrompt) GetTemplateVarsJson() string {
+	if x != nil {
+		return x.TemplateVarsJson
+	}
+	return ""
 }
 
 // Tool is one function the model may call: the OpenAI API's
@@ -636,9 +648,14 @@ type GenerateRequest struct {
 	IncludeUsage bool `protobuf:"varint,37,opt,name=include_usage,json=includeUsage,proto3" json:"include_usage,omitempty"`
 	// The request's claim on the host budget: "high" or "normal"; empty leaves
 	// it as it is (the OpenAI surface's jitllm_priority).
-	Priority      string `protobuf:"bytes,38,opt,name=priority,proto3" json:"priority,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Priority string `protobuf:"bytes,38,opt,name=priority,proto3" json:"priority,omitempty"`
+	// A chat reply's reasoning, between the marks the model's container
+	// states, comes apart from its answer: GenerateToken.reasoning and
+	// CompleteChoice.reasoning, the text the answer alone, as the OpenAI
+	// surface's reasoning_content. Off, the text is the reply as written.
+	ReasoningApart bool `protobuf:"varint,39,opt,name=reasoning_apart,json=reasoningApart,proto3" json:"reasoning_apart,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GenerateRequest) Reset() {
@@ -795,6 +812,13 @@ func (x *GenerateRequest) GetPriority() string {
 		return x.Priority
 	}
 	return ""
+}
+
+func (x *GenerateRequest) GetReasoningApart() bool {
+	if x != nil {
+		return x.ReasoningApart
+	}
+	return false
 }
 
 // GenerateResponse is one event. The oneof is deliberate: a token stream that
@@ -1385,7 +1409,9 @@ type GenerateToken struct {
 	Text  string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Index int32  `protobuf:"varint,3,opt,name=index,proto3" json:"index,omitempty"`
 	// Set when the request asked for logprobs.
-	Logprob       *TokenLogprob `protobuf:"bytes,4,opt,name=logprob,proto3" json:"logprob,omitempty"`
+	Logprob *TokenLogprob `protobuf:"bytes,4,opt,name=logprob,proto3" json:"logprob,omitempty"`
+	// The reasoning this token resolved, when the request set reasoning_apart.
+	Reasoning     string `protobuf:"bytes,5,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1446,6 +1472,13 @@ func (x *GenerateToken) GetLogprob() *TokenLogprob {
 		return x.Logprob
 	}
 	return nil
+}
+
+func (x *GenerateToken) GetReasoning() string {
+	if x != nil {
+		return x.Reasoning
+	}
+	return ""
 }
 
 type GenerateFinished struct {
@@ -1671,7 +1704,9 @@ type CompleteChoice struct {
 	// One per generated token, when the request asked for logprobs.
 	Logprobs []*TokenLogprob `protobuf:"bytes,6,rep,name=logprobs,proto3" json:"logprobs,omitempty"`
 	// Its reason is TOOL_CALLS when the reply made calls.
-	Finished      *GenerateFinished `protobuf:"bytes,7,opt,name=finished,proto3" json:"finished,omitempty"`
+	Finished *GenerateFinished `protobuf:"bytes,7,opt,name=finished,proto3" json:"finished,omitempty"`
+	// The reply's reasoning, when the request set reasoning_apart.
+	Reasoning     string `protobuf:"bytes,8,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1753,6 +1788,13 @@ func (x *CompleteChoice) GetFinished() *GenerateFinished {
 		return x.Finished
 	}
 	return nil
+}
+
+func (x *CompleteChoice) GetReasoning() string {
+	if x != nil {
+		return x.Reasoning
+	}
+	return ""
 }
 
 type CancelRequest struct {
@@ -2179,7 +2221,7 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\x04chat\x18\x03 \x01(\v2\x15.jitllm.v1.ChatPromptH\x00R\x04chatB\a\n" +
 	"\x05input\"\x1c\n" +
 	"\bTokenIDs\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\x05R\x03ids\"\xa0\x02\n" +
+	"\x03ids\x18\x01 \x03(\x05R\x03ids\"\xce\x02\n" +
 	"\n" +
 	"ChatPrompt\x122\n" +
 	"\bmessages\x18\x01 \x03(\v2\x16.jitllm.v1.ChatMessageR\bmessages\x12\x1b\n" +
@@ -2188,7 +2230,8 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\x12%\n" +
 	"\x05tools\x18\x05 \x03(\v2\x0f.jitllm.v1.ToolR\x05tools\x126\n" +
 	"\vtool_choice\x18\x06 \x01(\v2\x15.jitllm.v1.ToolChoiceR\n" +
-	"toolChoiceB\t\n" +
+	"toolChoice\x12,\n" +
+	"\x12template_vars_json\x18\a \x01(\tR\x10templateVarsJsonB\t\n" +
 	"\a_system\"\x8d\x01\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
@@ -2213,7 +2256,7 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\tTYPE_TEXT\x10\x01\x12\x14\n" +
 	"\x10TYPE_JSON_OBJECT\x10\x02\x12\x14\n" +
 	"\x10TYPE_JSON_SCHEMA\x10\x03B\t\n" +
-	"\a_strict\"\xda\x05\n" +
+	"\a_strict\"\x83\x06\n" +
 	"\x0fGenerateRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
@@ -2238,7 +2281,8 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\blogprobs\x18# \x01(\bR\blogprobs\x12&\n" +
 	"\ftop_logprobs\x18$ \x01(\x05H\x00R\vtopLogprobs\x88\x01\x01\x12#\n" +
 	"\rinclude_usage\x18% \x01(\bR\fincludeUsage\x12\x1a\n" +
-	"\bpriority\x18& \x01(\tR\bpriorityB\x0f\n" +
+	"\bpriority\x18& \x01(\tR\bpriority\x12'\n" +
+	"\x0freasoning_apart\x18' \x01(\bR\x0ereasoningApartB\x0f\n" +
 	"\r_top_logprobsJ\x04\b\x1f\x10 R\agrammar\"\xc9\x02\n" +
 	"\x10GenerateResponse\x126\n" +
 	"\astarted\x18\x01 \x01(\v2\x1a.jitllm.v1.GenerateStartedH\x00R\astarted\x120\n" +
@@ -2285,12 +2329,13 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"device_ids\x18\t \x03(\tR\tdeviceIds\x12%\n" +
 	"\x0eprefill_millis\x18\n" +
 	" \x01(\x03R\rprefillMillis\x12\x18\n" +
-	"\abatched\x18\v \x01(\bR\abatched\"\x87\x01\n" +
+	"\abatched\x18\v \x01(\bR\abatched\"\xa5\x01\n" +
 	"\rGenerateToken\x12\x19\n" +
 	"\btoken_id\x18\x01 \x01(\x05R\atokenId\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x14\n" +
 	"\x05index\x18\x03 \x01(\x05R\x05index\x121\n" +
-	"\alogprob\x18\x04 \x01(\v2\x17.jitllm.v1.TokenLogprobR\alogprob\"\xa6\x03\n" +
+	"\alogprob\x18\x04 \x01(\v2\x17.jitllm.v1.TokenLogprobR\alogprob\x12\x1c\n" +
+	"\treasoning\x18\x05 \x01(\tR\treasoning\"\xa6\x03\n" +
 	"\x10GenerateFinished\x12/\n" +
 	"\x06reason\x18\x01 \x01(\x0e2\x17.jitllm.v1.FinishReasonR\x06reason\x12!\n" +
 	"\fstop_matched\x18\x02 \x01(\tR\vstopMatched\x12#\n" +
@@ -2309,7 +2354,7 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\ttoken_ids\x18\x03 \x03(\x05R\btokenIds\x127\n" +
 	"\bfinished\x18\x04 \x01(\v2\x1b.jitllm.v1.GenerateFinishedR\bfinished\x123\n" +
 	"\achoices\x18\x05 \x03(\v2\x19.jitllm.v1.CompleteChoiceR\achoices\x12&\n" +
-	"\x05usage\x18\x06 \x01(\v2\x10.jitllm.v1.UsageR\x05usage\"\xaf\x02\n" +
+	"\x05usage\x18\x06 \x01(\v2\x10.jitllm.v1.UsageR\x05usage\"\xcd\x02\n" +
 	"\x0eCompleteChoice\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x124\n" +
 	"\astarted\x18\x02 \x01(\v2\x1a.jitllm.v1.GenerateStartedR\astarted\x12\x12\n" +
@@ -2318,7 +2363,8 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\n" +
 	"tool_calls\x18\x05 \x03(\v2\x13.jitllm.v1.ToolCallR\ttoolCalls\x123\n" +
 	"\blogprobs\x18\x06 \x03(\v2\x17.jitllm.v1.TokenLogprobR\blogprobs\x127\n" +
-	"\bfinished\x18\a \x01(\v2\x1b.jitllm.v1.GenerateFinishedR\bfinished\".\n" +
+	"\bfinished\x18\a \x01(\v2\x1b.jitllm.v1.GenerateFinishedR\bfinished\x12\x1c\n" +
+	"\treasoning\x18\b \x01(\tR\treasoning\".\n" +
 	"\rCancelRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"7\n" +

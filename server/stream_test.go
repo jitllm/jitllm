@@ -70,7 +70,8 @@ func TestFlushReleasesTheHeldTailWhenNoStopMatched(t *testing.T) {
 		t.Fatalf("nothing was held back, so this gate cannot see a missing flush; "+
 			"hold is %d", st.hold)
 	}
-	b.WriteString(st.flush())
+	rest, _ := st.flush()
+	b.WriteString(rest)
 	if got := b.String(); got != "hello" {
 		t.Fatalf("after flush got %q, want %q", got, "hello")
 	}
@@ -95,7 +96,8 @@ func TestAMultiByteRuneIsNeverSplitAcrossTwoWrites(t *testing.T) {
 		}
 		b.WriteString(chunk)
 	}
-	b.WriteString(st.flush())
+	rest, _ := st.flush()
+	b.WriteString(rest)
 	if got := b.String(); got != "€!" {
 		t.Fatalf("reassembled %q, want %q", got, "€!")
 	}
@@ -207,7 +209,8 @@ func TestStreamTextIsTheWholeListDecode(t *testing.T) {
 				t.Fatalf("%s %q: no stop matched, so the stop arm proved nothing", stem, stops)
 			}
 			if !stopped {
-				if g, w := st.flush(), ref.flush(); g != w {
+				g, _ := st.flush()
+				if w := ref.flush(); g != w {
 					t.Fatalf("%s: flush %q, want %q", stem, g, w)
 				}
 			}

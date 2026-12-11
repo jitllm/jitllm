@@ -58,11 +58,11 @@ func TestImageWithToolsRendersAndForces(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := []model.ChatMessage{{Role: "user", Content: "Describe the picture.", Images: 1}}
-	with, err := lm.m.ChatSpansMedia(msgs, []model.Span{pic}, nil, []byte(forcedTools), model.ToolChoice{}, true)
+	with, err := lm.m.ChatSpansMedia(msgs, []model.Span{pic}, nil, []byte(forcedTools), model.ToolChoice{}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	without, err := lm.m.ChatSpansMedia(msgs, []model.Span{pic}, nil, nil, model.ToolChoice{}, true)
+	without, err := lm.m.ChatSpansMedia(msgs, []model.Span{pic}, nil, nil, model.ToolChoice{}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

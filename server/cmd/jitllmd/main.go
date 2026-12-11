@@ -22,6 +22,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -158,6 +159,10 @@ func serve(args []string) {
 		"comma-separated browser origins (https://app.example.com) that may call the server cross-origin; "+
 			"loopback pages and clients that send no Origin are unaffected, any other origin is refused")
 	webui := fs.Bool("webui", false, "serve the built-in web UI at /ui/ (off by default)")
+	tlsCert := fs.String("tls-cert", "", "serve TLS with this PEM certificate (chain); needs -tls-key")
+	tlsKey := fs.String("tls-key", "", "the PEM private key of -tls-cert")
+	tlsSelf := fs.Bool("tls-self-signed", false,
+		"serve TLS with a certificate made at start for -addr's host, printing its SHA-256 fingerprint for clients to pin")
 	models := fs.String("models", defaultModels(),
 		"directory scanned by ListModels and used to resolve a bare model name (JITLLM_MODELS sets the default)")
 	stores := filepath.SplitList(os.Getenv("JITLLM_STORES"))
@@ -423,9 +428,23 @@ func serve(args []string) {
 	if *webui {
 		handler = server.WithWebUI(handler)
 	}
+	tlsOpt := server.TLS{CertFile: *tlsCert, KeyFile: *tlsKey, SelfSigned: *tlsSelf, Hosts: server.TLSHosts(*addr)}
+	scheme, fingerprint := "http", ""
+	var tlsConf *tls.Config
+	if tlsOpt.On() {
+		if tlsConf, fingerprint, err = tlsOpt.Config(); err != nil {
+			fatal("%v", err)
+		}
+		scheme = "https"
+	} else if key != "" && !server.Loopback(*addr) {
+		fmt.Fprintln(os.Stderr, "jitllmd: WARNING: listening on "+*addr+", which is not loopback, over plain HTTP: "+
+			"the -api-key crosses the network in clear, and clients that refuse that will not connect. "+
+			"Set -tls-cert and -tls-key, or -tls-self-signed.")
+	}
 	srv := &http.Server{
-		Addr:    *addr,
-		Handler: guard.Wrap(handler),
+		TLSConfig: tlsConf,
+		Addr:      *addr,
+		Handler:   guard.Wrap(handler),
 		// No WriteTimeout: a streaming generate on an over-committed model
 		// can run for minutes. The write side is bounded by the client's
 		// context.
@@ -441,16 +460,23 @@ func serve(args []string) {
 	}
 	errc := make(chan error, len(lns))
 	for _, ln := range lns {
+		if tlsConf != nil {
+			go func() { errc <- srv.ServeTLS(ln, "", "") }()
+			continue
+		}
 		go func() { errc <- srv.Serve(ln) }()
 	}
 	fmt.Fprintf(os.Stderr, "jitllmd on %s\n", *addr)
 	for _, ln := range lns {
 		fmt.Fprintf(os.Stderr, "  listening %s\n", ln.Addr())
 	}
-	fmt.Fprintf(os.Stderr, "  connect   http://%s/jitllm.v1.ModelService/ListModels\n", hostOf(*addr))
-	fmt.Fprintf(os.Stderr, "  openai    http://%s/v1/chat/completions\n", hostOf(*addr))
-	fmt.Fprintf(os.Stderr, "  anthropic http://%s/v1/messages\n", hostOf(*addr))
-	fmt.Fprintf(os.Stderr, "  api       http://%s/api/chat\n", hostOf(*addr))
+	if fingerprint != "" {
+		fmt.Fprintf(os.Stderr, "  tls       sha256 %s\n", fingerprint)
+	}
+	fmt.Fprintf(os.Stderr, "  connect   %s://%s/jitllm.v1.ModelService/ListModels\n", scheme, hostOf(*addr))
+	fmt.Fprintf(os.Stderr, "  openai    %s://%s/v1/chat/completions\n", scheme, hostOf(*addr))
+	fmt.Fprintf(os.Stderr, "  anthropic %s://%s/v1/messages\n", scheme, hostOf(*addr))
+	fmt.Fprintf(os.Stderr, "  api       %s://%s/api/chat\n", scheme, hostOf(*addr))
 
 	select {
 	case err := <-errc:

@@ -26,7 +26,7 @@ func TestImagePartsReachABothShapeTemplate(t *testing.T) {
 			t.Fatal(err)
 		}
 		return model.RenderCompiled(tpl, src, "", "", nil, []model.ChatMessage{{Role: "user", Content: "hi", Images: images}},
-			nil, model.ToolChoice{}, false, true, mark)
+			nil, model.ToolChoice{}, nil, false, true, mark)
 	}
 	for _, c := range []struct {
 		src    string

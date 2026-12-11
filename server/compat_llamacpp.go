@@ -47,9 +47,10 @@ type LlamaBackend interface {
 	// Piece is the text one token stands for, as bytes.
 	Piece(model string, id int32) ([]byte, error)
 	Detokenize(model string, ids []int32) (string, error)
-	// ApplyTemplate renders messages (and tools, a JSON array) through the
-	// model's chat template with the generation prompt, as /apply-template.
-	ApplyTemplate(model string, msgs []model.ChatMessage, tools []byte) (string, error)
+	// ApplyTemplate renders messages (and tools, a JSON array, and the
+	// template's variables, a JSON object) through the model's chat template
+	// with the generation prompt, as /apply-template.
+	ApplyTemplate(model string, msgs []model.ChatMessage, tools, vars []byte) (string, error)
 	// Slots is the sessions of a model, read only.
 	Slots(model string) []LlamaSlot
 }
@@ -486,7 +487,7 @@ func (c *compat) llamaApplyTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	for k := range body {
 		switch k {
-		case "messages", "tools", "model":
+		case "messages", "tools", "model", "chat_template_kwargs", "reasoning_effort":
 		default:
 			llFailErr(w, fmt.Errorf("%w: %s is not a field /apply-template reads", ErrInvalid, k))
 			return
@@ -514,7 +515,18 @@ func (c *compat) llamaApplyTemplate(w http.ResponseWriter, r *http.Request) {
 		llFailErr(w, fmt.Errorf("%w: %v", ErrInvalid, err))
 		return
 	}
-	prompt, err := lb.ApplyTemplate(info.ID, cms, tools)
+	var effort string
+	if raw, has := body["reasoning_effort"]; has && json.Unmarshal(raw, &effort) != nil {
+		llFail(w, http.StatusBadRequest, "reasoning_effort is a string", "invalid_request_error")
+		return
+	}
+	vars, err := templateVars(body["chat_template_kwargs"], "chat_template_kwargs",
+		templateVar{"reasoning_effort", effort})
+	if err != nil {
+		llFailErr(w, err)
+		return
+	}
+	prompt, err := lb.ApplyTemplate(info.ID, cms, tools, vars)
 	if err != nil {
 		llFailErr(w, err)
 		return

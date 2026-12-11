@@ -64,6 +64,12 @@ type oaChatRequest struct {
 	// reasoning models and clients in the wild send either.
 	MaxCompletionTokens *int `json:"max_completion_tokens"`
 
+	// ReasoningEffort reaches the chat template as reasoning_effort, and
+	// ChatTemplateKwargs, an object, as its variables (enable_thinking):
+	// what a template reads of them sets how the model reasons.
+	ReasoningEffort    string          `json:"reasoning_effort"`
+	ChatTemplateKwargs json.RawMessage `json:"chat_template_kwargs"`
+
 	// IgnoreEOS is an extension field beyond the OpenAI API: generate past an
 	// end-of-generation token, up to max_tokens.
 	IgnoreEOS bool `json:"ignore_eos"`
@@ -130,9 +136,11 @@ type oaChatChoice struct {
 }
 
 type oaOutMsg struct {
-	Role      string       `json:"role,omitempty"`
-	Content   string       `json:"content,omitempty"`
-	ToolCalls []oaToolCall `json:"tool_calls,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Content string `json:"content,omitempty"`
+	// ReasoningContent is the reply's reasoning, apart from its answer.
+	ReasoningContent string       `json:"reasoning_content,omitempty"`
+	ToolCalls        []oaToolCall `json:"tool_calls,omitempty"`
 }
 
 type oaChatResponse struct {
@@ -466,6 +474,11 @@ func (e *compat) openAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 		oaFail(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
 		return
 	}
+	if chat.Vars, err = templateVars(req.ChatTemplateKwargs, "chat_template_kwargs",
+		templateVar{"reasoning_effort", req.ReasoningEffort}); err != nil {
+		oaFailErr(w, err)
+		return
+	}
 	maxTok := 0
 	if req.MaxTokens != nil {
 		maxTok = *req.MaxTokens
@@ -484,6 +497,7 @@ func (e *compat) openAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	o := GenerateOptions{
 		Prompt:       Prompt{Kind: PromptChat, Chat: chat},
+		Reasoning:    true,
 		MaxTokens:    maxTok,
 		Stop:         oaStop(req.Stop),
 		Sampling:     sampling,
@@ -597,8 +611,10 @@ type oaChoice struct {
 	tt *toolText
 	// ncalls is how many tool calls the stream has sent: each streamed
 	// call carries its index.
-	ncalls  int
-	text    strings.Builder
+	ncalls int
+	text   strings.Builder
+	// think is the reply's reasoning, apart from text.
+	think   strings.Builder
 	started *Started
 	fin     *Finished
 	// The logprobs not yet sent: a streamed token whose text is held back
@@ -739,6 +755,7 @@ func (e *compat) runOpenAI(w http.ResponseWriter, r *http.Request, o GenerateOpt
 			case EventToken:
 				c.tt.push(ev.Token)
 				c.text.WriteString(ev.Token.Text)
+				c.think.WriteString(ev.Token.Think)
 				c.take(ev.Token, lp)
 			case EventFinished:
 				c.fin = ev.Finished
@@ -775,7 +792,7 @@ func (e *compat) runOpenAI(w http.ResponseWriter, r *http.Request, o GenerateOpt
 		resp := oaChatResponse{ID: id, Object: object, Created: created, Model: modelName}
 		for i, c := range cs {
 			reason := oaFinish(c.fin.Reason)
-			msg := &oaOutMsg{Role: "assistant", Content: c.text.String()}
+			msg := &oaOutMsg{Role: "assistant", Content: c.text.String(), ReasoningContent: c.think.String()}
 			if _, _, content := c.tt.finish(c.fin.StopMatched); len(c.tt.calls) > 0 {
 				reason = "tool_calls"
 				msg.Content, msg.ToolCalls = content, e.oaCalls(c.tt.calls, false, 0)
@@ -862,6 +879,11 @@ func (e *compat) runOpenAI(w http.ResponseWriter, r *http.Request, o GenerateOpt
 			}
 		case EventToken:
 			c.take(ev.Token, lp)
+			if chat && ev.Token.Think != "" {
+				if err := chunk(oaChatChoice{Index: i, Delta: &oaOutMsg{ReasoningContent: ev.Token.Think}}); err != nil {
+					return err
+				}
+			}
 			// A token with no text still goes to the tool reader: a control
 			// token ([TOOL_CALLS], <｜tool▁sep｜>) is call markup.
 			if ev.Token.Text == "" && (!chat || !c.tt.ids) {

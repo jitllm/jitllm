@@ -943,7 +943,8 @@ func (lp *stepLoop) nextToken(r *row) bool {
 		lp.post.add(r, next, r.n, tlp)
 	} else {
 		chunk, hit, match := r.stream.push(r.out)
-		r.push(Event{Kind: EventToken, Token: &Token{ID: next, Text: chunk, Index: r.n, Logprob: tlp}})
+		r.push(Event{Kind: EventToken, Token: &Token{ID: next, Text: chunk, Think: r.stream.thought(), Index: r.n,
+			Logprob: tlp}})
 		if hit {
 			r.n++
 			lp.finish(r, FinishStop, match, nil)
@@ -1374,8 +1375,8 @@ func (lp *stepLoop) finish(r *row, reason FinishReason, stop string, err error) 
 	// The helper may hold r's last token; its event goes before the end.
 	lp.post.wait()
 	if err == nil && (reason == FinishMaxTokens || reason == FinishEOS || reason == FinishCancelled) {
-		if tail := r.stream.flush(); tail != "" {
-			r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: tail, Index: r.n}})
+		if rest, think := r.stream.flush(); rest != "" || think != "" {
+			r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: rest, Think: think, Index: r.n}})
 		}
 	}
 	var decode time.Duration
@@ -1433,7 +1434,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		}
 		restored = n
 	}
-	tools, err := lm.toolStream(o)
+	tools, err := lm.toolStream(o, ids)
 	if err != nil {
 		return err
 	}
@@ -1462,7 +1463,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		predictTime: o.PredictTime,
 		indent:      indentRule{min: o.MinIndent},
 		progress:    o.Progress,
-		stream:      newStreamText(lm.m.Vocab.NewChatStream().Next, o.Stop),
+		stream:      lm.replyText(o, ids),
 		enqueued:    now,
 		since:       now,
 		prio:        rowPriority(o.Priority),

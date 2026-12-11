@@ -269,7 +269,7 @@ func TestToolChoiceReachesTheTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := model.RenderCompiled(tpl, src, "", "", nil, user, []byte(syntaxTools), c, true, false, "")
+		out, err := model.RenderCompiled(tpl, src, "", "", nil, user, []byte(syntaxTools), c, nil, true, false, "")
 		if err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
@@ -288,3 +288,38 @@ func TestToolChoiceReachesTheTemplate(t *testing.T) {
 }
 
 func tail(s string) string { return s[max(0, len(s)-160):] }
+
+// TestToolStreamReadsCallsPastTheReasoning: a call the model writes while it
+// reasons is neither a call nor shown; the answer's call is. Without the
+// reasoning stream in front both are calls, which is the violation.
+func TestToolStreamReadsCallsPastTheReasoning(t *testing.T) {
+	tools := model.ParseToolSet([]byte(syntaxTools))
+	call := func(name, args string) string {
+		return "<tool_call>\n{\"name\": \"" + name + "\", \"arguments\": " + args + "}\n</tool_call>"
+	}
+	reply := "<think>I could " + call("get_time", `{"zone": "CET"}`) + " first.</think>\n\nLet me check. " +
+		call("get_weather", syntaxArgs)
+	read := func(past bool) ([]model.ToolCall, string) {
+		ts := model.NewTextToolStream(model.ToolSyntaxFor(convert.DefaultToolForm()), tools)
+		if past {
+			ts.PastReasoning(model.NewTextReasoningStream("<think>", "</think>", false))
+		}
+		var calls []model.ToolCall
+		var shown strings.Builder
+		for i := 0; i < len(reply); i += 5 {
+			s, cs := ts.PushText(reply[i:min(i+5, len(reply))])
+			shown.WriteString(s)
+			calls = append(calls, cs...)
+		}
+		tail, rest, _ := ts.Finish()
+		shown.WriteString(tail)
+		return append(calls, rest...), strings.TrimSpace(shown.String())
+	}
+	calls, shown := read(true)
+	if len(calls) != 1 || calls[0].Name != "get_weather" || shown != "Let me check." {
+		t.Fatalf("past the reasoning: calls %+v, shown %q", calls, shown)
+	}
+	if calls, _ := read(false); len(calls) != 2 {
+		t.Fatalf("with the reasoning read: %d calls, want both: the gate cannot tell", len(calls))
+	}
+}

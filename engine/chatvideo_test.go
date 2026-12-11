@@ -88,7 +88,7 @@ func TestChatVideoFollowsTheProcessor(t *testing.T) {
 			}
 			vs = append(vs, vp)
 		}
-		spans, err := m.ChatSpansMedia([]model.ChatMessage{msg}, ps, vs, nil, model.ToolChoice{}, true)
+		spans, err := m.ChatSpansMedia([]model.ChatMessage{msg}, ps, vs, nil, model.ToolChoice{}, nil, true)
 		if err != nil {
 			return nil, err
 		}

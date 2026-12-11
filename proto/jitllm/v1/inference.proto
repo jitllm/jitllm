@@ -60,6 +60,12 @@ message ChatPrompt {
   // API's `tools`. Withheld when `tool_choice` is NONE.
   repeated Tool tools = 5;
   ToolChoice tool_choice = 6;
+
+  // The chat template's own variables, a JSON object, beside its messages:
+  // the OpenAI surface's chat_template_kwargs and reasoning_effort
+  // (`{"enable_thinking": false}`, `{"reasoning_effort": "low"}`). A name
+  // the render binds itself (messages, tools) is refused.
+  string template_vars_json = 7;
 }
 
 // Tool is one function the model may call: the OpenAI API's
@@ -190,6 +196,12 @@ message GenerateRequest {
   // The request's claim on the host budget: "high" or "normal"; empty leaves
   // it as it is (the OpenAI surface's jitllm_priority).
   string priority = 38;
+
+  // A chat reply's reasoning, between the marks the model's container
+  // states, comes apart from its answer: GenerateToken.reasoning and
+  // CompleteChoice.reasoning, the text the answer alone, as the OpenAI
+  // surface's reasoning_content. Off, the text is the reply as written.
+  bool reasoning_apart = 39;
 }
 
 // GenerateResponse is one event. The oneof is deliberate: a token stream that
@@ -284,6 +296,8 @@ message GenerateToken {
   int32 index = 3;
   // Set when the request asked for logprobs.
   TokenLogprob logprob = 4;
+  // The reasoning this token resolved, when the request set reasoning_apart.
+  string reasoning = 5;
 }
 
 message GenerateFinished {
@@ -336,6 +350,8 @@ message CompleteChoice {
   repeated TokenLogprob logprobs = 6;
   // Its reason is TOOL_CALLS when the reply made calls.
   GenerateFinished finished = 7;
+  // The reply's reasoning, when the request set reasoning_apart.
+  string reasoning = 8;
 }
 
 message CancelRequest {

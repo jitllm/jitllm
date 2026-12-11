@@ -1781,6 +1781,10 @@ type ChatInput struct {
 	// tool-call syntax around the tool's schema (tools.go); every choice is
 	// handed to a template that reads tool_choice.
 	ToolChoice model.ToolChoice
+	// Vars are the request's own template variables, a JSON object handed
+	// to the chat template beside its messages (model.ChatPromptToolChoice):
+	// chat_template_kwargs, reasoning_effort, think. nil for none.
+	Vars []byte
 }
 
 // Prompt is what a generate runs: the member Kind names is the one read. A
@@ -1824,11 +1828,17 @@ type GenerateOptions struct {
 	// Progress asks for an EventProgress when the prompt begins, at each
 	// chunk's start after it and when the prompt is in: /completion's
 	// return_progress.
-	Progress     bool
-	Sampling     *engine.Sampler
-	Stop         []string
-	Continue     bool
-	Echo         bool
+	Progress bool
+	Sampling *engine.Sampler
+	Stop     []string
+	Continue bool
+	Echo     bool
+	// Reasoning asks for a chat reply's reasoning apart from its answer:
+	// each Token's Think, its Text the answer alone, stop strings matched in
+	// the answer. The block is the one the model's tool form marks
+	// (model.ReasoningStream), and a prompt that leaves the reply nothing to
+	// reason in sends the reply as it is.
+	Reasoning    bool
 	QueueTimeout time.Duration
 	// IgnoreEOS keeps generating past an end-of-generation token, up to
 	// MaxTokens: the token is emitted and fed like any other (the
@@ -1951,8 +1961,11 @@ type Started struct {
 // empty while held back for a stop string or a partial rune; ID -1 carries
 // text alone (the echoed prompt at Index -1, or the held-back tail).
 type Token struct {
-	ID    int32
-	Text  string
+	ID   int32
+	Text string
+	// Think is the reasoning this token resolved, when the generate asked
+	// for it apart (GenerateOptions.Reasoning).
+	Think string
 	Index int
 	// Logprob is set on a sampled token when the request asked for logprobs.
 	Logprob *TokenLogprob
@@ -2556,7 +2569,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		}
 	}
 
-	tools, err := lm.toolStream(o)
+	tools, err := lm.toolStream(o, tail)
 	if err != nil {
 		return err
 	}
@@ -2595,7 +2608,7 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	// ---- decode.
 	maxTokens := tokenLimit(o.MaxTokens, s.ms.Limit()-s.ms.Pos())
 
-	text := newStreamText(lm.m.Vocab.NewChatStream().Next, o.Stop)
+	text := lm.replyText(o, tail)
 	reason := FinishMaxTokens
 	stopMatched := ""
 	out := make([]int32, 0, min(maxTokens, 4096))
@@ -2695,7 +2708,8 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		// or a possible stop string's start): a client counting ids must see
 		// all of them, as GenerateToken says.
 		chunk, hit, match := text.push(out)
-		if err := emit(Event{Kind: EventToken, Token: &Token{ID: next, Text: chunk, Index: n, Logprob: tlp}}); err != nil {
+		if err := emit(Event{Kind: EventToken, Token: &Token{ID: next, Text: chunk, Think: text.thought(), Index: n,
+			Logprob: tlp}}); err != nil {
 			return err
 		}
 		if hit {
@@ -2744,8 +2758,8 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 	s.specRan = len(pend) > 0
 	if reason == FinishMaxTokens || reason == FinishEOS || reason == FinishCancelled {
 		// Flush whatever was being held back for a stop string that never came.
-		if tail := text.flush(); tail != "" {
-			if err := emit(Event{Kind: EventToken, Token: &Token{ID: -1, Text: tail, Index: n}}); err != nil {
+		if rest, think := text.flush(); rest != "" || think != "" {
+			if err := emit(Event{Kind: EventToken, Token: &Token{ID: -1, Text: rest, Think: think, Index: n}}); err != nil {
 				return err
 			}
 		}
@@ -2974,7 +2988,7 @@ func (e *Engine) encode(lm *LoadedModel, p Prompt, name string) ([]int32, error)
 				"would run as a RAW COMPLETION -- which produces fluent output and no signal at all; "+
 				"send a text prompt instead", ErrInvalid, lm.called(name))
 		}
-		ids, err := lm.m.ChatIDsToolChoice(p.Chat.messages(), p.Chat.Tools, p.Chat.ToolChoice,
+		ids, err := lm.m.ChatIDsToolChoice(p.Chat.messages(), p.Chat.Tools, p.Chat.ToolChoice, p.Chat.Vars,
 			p.Chat.AddGenerationPrompt)
 		return ids, chatErr(p.Chat.named(err))
 	case PromptNone, PromptSpans:
@@ -3044,7 +3058,7 @@ func pictureSpans(s *Session, o GenerateOptions) ([]model.Span, error) {
 		}
 		videos[i] = vp
 	}
-	sp, err := m.ChatSpansMedia(ch.messages(), pics, videos, ch.Tools, ch.ToolChoice, ch.AddGenerationPrompt)
+	sp, err := m.ChatSpansMedia(ch.messages(), pics, videos, ch.Tools, ch.ToolChoice, ch.Vars, ch.AddGenerationPrompt)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, ch.named(err))
 	}
@@ -3099,6 +3113,30 @@ type streamText struct {
 	n       int // ids decoded so far
 	decoded []byte
 	emitted int
+	// reason, when set, is what next reads: the answer is decoded and the
+	// reasoning waits for thought.
+	reason *model.ReasoningStream
+}
+
+// replyText is a generate's text stream: the answer alone when the request
+// asks for its reasoning apart and the prompt leaves the reply a block to
+// reason in, the whole reply otherwise.
+func (lm *LoadedModel) replyText(o GenerateOptions, tail []int32) *streamText {
+	if r := lm.reasoning(o, tail); r != nil {
+		t := newStreamText(r.Next, o.Stop)
+		t.reason = r
+		return t
+	}
+	return newStreamText(lm.m.Vocab.NewChatStream().Next, o.Stop)
+}
+
+// thought is the reasoning the ids pushed so far resolved since it was last
+// asked.
+func (t *streamText) thought() string {
+	if t.reason == nil {
+		return ""
+	}
+	return t.reason.Thought()
 }
 
 // newStreamText streams through next, one id's text at a time: a
@@ -3156,14 +3194,22 @@ func (t *streamText) push(ids []int32) (chunk string, stopped bool, match string
 	return chunk, false, ""
 }
 
-// flush releases the held-back tail once no stop string can still match it.
-func (t *streamText) flush() string {
+// flush releases the held-back tail once no stop string can still match it,
+// and the reasoning still owed.
+func (t *streamText) flush() (string, string) {
+	var think string
+	if t.reason != nil {
+		for _, p := range t.reason.Finish() {
+			t.decoded = append(t.decoded, p.Chat...)
+		}
+		think = t.reason.Thought()
+	}
 	if len(t.decoded) <= t.emitted {
-		return ""
+		return "", think
 	}
 	chunk := string(t.decoded[t.emitted:])
 	t.emitted = len(t.decoded)
-	return chunk
+	return chunk, think
 }
 
 // truncPartialRune drops a trailing incomplete UTF-8 sequence so a multi-byte

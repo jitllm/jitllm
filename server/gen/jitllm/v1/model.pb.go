@@ -1630,9 +1630,11 @@ type ApplyChatTemplateRequest struct {
 	Messages            []*ChatMessage         `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
 	AddGenerationPrompt bool                   `protobuf:"varint,3,opt,name=add_generation_prompt,json=addGenerationPrompt,proto3" json:"add_generation_prompt,omitempty"`
 	// Template name. Empty takes the container's default.
-	TemplateName  string `protobuf:"bytes,4,opt,name=template_name,json=templateName,proto3" json:"template_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TemplateName string `protobuf:"bytes,4,opt,name=template_name,json=templateName,proto3" json:"template_name,omitempty"`
+	// The template's own variables, a JSON object (ChatPrompt.template_vars_json).
+	TemplateVarsJson string `protobuf:"bytes,5,opt,name=template_vars_json,json=templateVarsJson,proto3" json:"template_vars_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *ApplyChatTemplateRequest) Reset() {
@@ -1689,6 +1691,13 @@ func (x *ApplyChatTemplateRequest) GetAddGenerationPrompt() bool {
 func (x *ApplyChatTemplateRequest) GetTemplateName() string {
 	if x != nil {
 		return x.TemplateName
+	}
+	return ""
+}
+
+func (x *ApplyChatTemplateRequest) GetTemplateVarsJson() string {
+	if x != nil {
+		return x.TemplateVarsJson
 	}
 	return ""
 }
@@ -1884,12 +1893,13 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x10\n" +
-	"\x03url\x18\x03 \x01(\tR\x03url\"\xc2\x01\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\xf0\x01\n" +
 	"\x18ApplyChatTemplateRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x122\n" +
 	"\bmessages\x18\x02 \x03(\v2\x16.jitllm.v1.ChatMessageR\bmessages\x122\n" +
 	"\x15add_generation_prompt\x18\x03 \x01(\bR\x13addGenerationPrompt\x12#\n" +
-	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\"P\n" +
+	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\x12,\n" +
+	"\x12template_vars_json\x18\x05 \x01(\tR\x10templateVarsJson\"P\n" +
 	"\x19ApplyChatTemplateResponse\x12\x16\n" +
 	"\x06prompt\x18\x01 \x01(\tR\x06prompt\x12\x1b\n" +
 	"\ttoken_ids\x18\x02 \x03(\x05R\btokenIds2\xd4\x05\n" +

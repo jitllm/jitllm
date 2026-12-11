@@ -36,6 +36,9 @@ type ToolStream struct {
 	// gen reads the generic form, which has no markup to cut out: nil
 	// for every other syntax.
 	gen *genericRead
+	// reason, when set, takes the reply first: only its answer is read for
+	// calls and shown.
+	reason *ReasoningStream
 }
 
 // toolPiece is one token's (or one text push's) share of the reply: its raw
@@ -72,15 +75,41 @@ func newToolStream(t *ToolStream) *ToolStream {
 // Syntax is the syntax the stream reads.
 func (t *ToolStream) Syntax() ToolSyntax { return t.syn }
 
+// PastReasoning has the stream read calls in the answer r leaves, its
+// reasoning neither read for calls nor shown.
+func (t *ToolStream) PastReasoning(r *ReasoningStream) *ToolStream {
+	t.reason = r
+	return t
+}
+
 // Push takes the next token of the reply.
 func (t *ToolStream) Push(id int32) (string, []ToolCall) {
 	raw := t.v.Literal(id)
 	chat := t.cs.Next(id)
+	if t.reason != nil {
+		return t.addAll(t.reason.PushPiece(raw, chat))
+	}
 	return t.add(raw, chat)
 }
 
 // PushText takes the next text of the reply.
-func (t *ToolStream) PushText(s string) (string, []ToolCall) { return t.add(s, s) }
+func (t *ToolStream) PushText(s string) (string, []ToolCall) {
+	if t.reason != nil {
+		return t.addAll(t.reason.PushText(s))
+	}
+	return t.add(s, s)
+}
+
+func (t *ToolStream) addAll(ps []ReasonPiece) (string, []ToolCall) {
+	var b strings.Builder
+	var calls []ToolCall
+	for _, p := range ps {
+		s, cs := t.add(p.Raw, p.Chat)
+		b.WriteString(s)
+		calls = append(calls, cs...)
+	}
+	return b.String(), calls
+}
 
 func (t *ToolStream) add(raw, chat string) (string, []ToolCall) {
 	if t.gen != nil {
@@ -102,6 +131,15 @@ func (t *ToolStream) add(raw, chat string) (string, []ToolCall) {
 // Finish ends the reply: the text still owed, the calls not yet returned,
 // and the whole reply's text with every call cut out.
 func (t *ToolStream) Finish() (tail string, calls []ToolCall, content string) {
+	var held string
+	if t.reason != nil {
+		held, calls = t.addAll(t.reason.Finish())
+	}
+	tail, more, content := t.finish()
+	return held + tail, append(calls, more...), content
+}
+
+func (t *ToolStream) finish() (tail string, calls []ToolCall, content string) {
 	if t.gen != nil {
 		return t.gen.finish(t.raw.String(), t.tools)
 	}

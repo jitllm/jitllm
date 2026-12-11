@@ -73,14 +73,16 @@ func (m *Model) ChatPrompt(msgs []ChatMessage, addGenerationPrompt bool) (string
 
 // ChatPromptTools is ChatPrompt with tool definitions (see ChatIDsTools).
 func (m *Model) ChatPromptTools(msgs []ChatMessage, tools []byte, addGenerationPrompt bool) (string, error) {
-	return m.ChatPromptToolChoice(msgs, tools, ToolChoice{}, addGenerationPrompt)
+	return m.ChatPromptToolChoice(msgs, tools, ToolChoice{}, nil, addGenerationPrompt)
 }
 
 // ChatPromptToolChoice is ChatPromptTools with the request's tool_choice,
 // handed to a template that reads it (Kimi-K3's tells the model it MUST
-// call). The zero ToolChoice passes none.
-func (m *Model) ChatPromptToolChoice(msgs []ChatMessage, tools []byte, choice ToolChoice, addGenerationPrompt bool) (string, error) {
-	return m.renderChat(msgs, tools, choice, addGenerationPrompt)
+// call), and its own template variables, vars (a JSON object, nil for none:
+// bindVars). The zero ToolChoice passes none.
+func (m *Model) ChatPromptToolChoice(msgs []ChatMessage, tools []byte, choice ToolChoice, vars []byte,
+	addGenerationPrompt bool) (string, error) {
+	return m.renderChat(msgs, tools, choice, vars, addGenerationPrompt)
 }
 
 // chatTemplateFor picks the template a request renders with, as transformers'
@@ -140,7 +142,7 @@ func PickChatTemplate(ts []jlm.ChatTemplate, tools, video bool) (string, error) 
 }
 
 // renderChat is ChatPrompt through the template a request picks.
-func (m *Model) renderChat(msgs []ChatMessage, tools []byte, choice ToolChoice, addGenerationPrompt bool) (string, error) {
+func (m *Model) renderChat(msgs []ChatMessage, tools []byte, choice ToolChoice, vars []byte, addGenerationPrompt bool) (string, error) {
 	src, err := m.ChatTemplateFor(len(tools) > 0, carriesVideo(msgs))
 	if err != nil {
 		return "", err
@@ -150,7 +152,7 @@ func (m *Model) renderChat(msgs []ChatMessage, tools []byte, choice ToolChoice, 
 		return "", err
 	}
 	bos, eos := m.SpecialText()
-	return RenderCompiled(tpl, src, bos, eos, m.chatClock, msgs, tools, choice, addGenerationPrompt, false, "")
+	return RenderCompiled(tpl, src, bos, eos, m.chatClock, msgs, tools, choice, vars, addGenerationPrompt, false, "")
 }
 
 // compiledTemplate is src compiled, once per model: a compiled template is
@@ -177,18 +179,19 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 	if err != nil {
 		return "", fmt.Errorf("model: chat template (%d bytes): %w", len(src), err)
 	}
-	return RenderCompiled(tpl, src, bos, eos, clock, msgs, tools, ToolChoice{}, addGenerationPrompt, false, "")
+	return RenderCompiled(tpl, src, bos, eos, clock, msgs, tools, ToolChoice{}, nil, addGenerationPrompt, false, "")
 }
 
 // renderCompiled is renderChatTemplate over src already compiled, with the
-// request's tool_choice in the context when it gives one. pics says a
+// request's tool_choice in the context when it gives one, and its own
+// variables vars (bindVars). pics says a
 // message's images are written as the template writes an image part, which
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
 // tower states one (jlm.TowerSpan.Mark).
 func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
-	tools []byte, choice ToolChoice, addGenerationPrompt, pics bool, mark string) (string, error) {
+	tools []byte, choice ToolChoice, vars []byte, addGenerationPrompt, pics bool, mark string) (string, error) {
 	if !readsTools(src) && (len(tools) > 0 && choice.Mode != ToolChoiceNone || carriesToolTurns(msgs)) {
 		// A template that reads no tools is served the generic form
 		// (toolgeneric.go): the tools and how to answer in the system
@@ -196,7 +199,7 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		// and a call and its result as the text of their turns. A request
 		// that forbids calls is told nothing of its tools.
 		render := func(ms []ChatMessage, gen bool) (string, error) {
-			return RenderCompiled(tpl, src, bos, eos, clock, ms, nil, ToolChoice{}, gen, pics, mark)
+			return RenderCompiled(tpl, src, bos, eos, clock, ms, nil, ToolChoice{}, vars, gen, pics, mark)
 		}
 		var example string
 		if choice.Mode == ToolChoiceNone {
@@ -224,6 +227,9 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		if v := choice.templateValue(); v != nil {
 			ctx["tool_choice"] = v
 		}
+	}
+	if err := bindVars(ctx, vars); err != nil {
+		return "", err
 	}
 	parts := WantsContentParts(tpl)
 	typed := parts || readsContentParts(tpl)
@@ -285,6 +291,44 @@ func RenderCompiled(tpl *jinja.Template, src, bos, eos string, clock func() time
 		return "", fmt.Errorf("model: the chat template rendered empty")
 	}
 	return out, nil
+}
+
+// bindVars binds a request's own template variables, a JSON object, in the
+// render's context, as apply_chat_template hands its keyword arguments to
+// the template (chat_template_kwargs, reasoning_effort): a template that
+// reads one (Qwen3's enable_thinking) renders differently, and one that
+// reads none renders as without it. A name the render binds itself is
+// refused rather than let a request replace its messages or tools.
+func bindVars(ctx map[string]any, vars []byte) error {
+	if len(vars) == 0 {
+		return nil
+	}
+	v, err := jinja.FromJSON(vars)
+	if err != nil || !v.IsDict() {
+		return &TemplateVarError{Why: "they are a JSON object, not " + string(vars)}
+	}
+	d := v.AsDict()
+	for _, k := range d.Keys {
+		if _, bound := ctx[k]; bound || k == "messages" || k == "tool_choice" {
+			return &TemplateVarError{Name: k, Why: "the render binds it itself"}
+		}
+	}
+	for _, k := range d.Keys {
+		ctx[k] = d.Data[k]
+	}
+	return nil
+}
+
+// A TemplateVarError is a request's template variables the render cannot
+// take: not a JSON object, or a name it binds itself.
+type TemplateVarError struct{ Name, Why string }
+
+// Error names the variable and why.
+func (e *TemplateVarError) Error() string {
+	if e.Name == "" {
+		return fmt.Sprintf("model: template variables: %s", e.Why)
+	}
+	return fmt.Sprintf("model: template variable %q: %s", e.Name, e.Why)
 }
 
 // carriesToolCalls reports whether any message calls a tool.
@@ -373,12 +417,13 @@ func (m *Model) ChatIDs(msgs []ChatMessage, addGenerationPrompt bool) ([]int32, 
 // parameters}}]), handed to the template as `tools` with its key order kept.
 // nil or empty renders exactly what ChatIDs does.
 func (m *Model) ChatIDsTools(msgs []ChatMessage, tools []byte, addGenerationPrompt bool) ([]int32, error) {
-	return m.ChatIDsToolChoice(msgs, tools, ToolChoice{}, addGenerationPrompt)
+	return m.ChatIDsToolChoice(msgs, tools, ToolChoice{}, nil, addGenerationPrompt)
 }
 
-// ChatIDsToolChoice is ChatIDsTools with the request's tool_choice
-// (ChatPromptToolChoice).
-func (m *Model) ChatIDsToolChoice(msgs []ChatMessage, tools []byte, choice ToolChoice, addGenerationPrompt bool) ([]int32, error) {
+// ChatIDsToolChoice is ChatIDsTools with the request's tool_choice and
+// template variables (ChatPromptToolChoice).
+func (m *Model) ChatIDsToolChoice(msgs []ChatMessage, tools []byte, choice ToolChoice, vars []byte,
+	addGenerationPrompt bool) ([]int32, error) {
 	if m.Vocab == nil {
 		return nil, fmt.Errorf("model: no tokenizer: %v", m.TokErr)
 	}
@@ -388,7 +433,7 @@ func (m *Model) ChatIDsToolChoice(msgs []ChatMessage, tools []byte, choice ToolC
 				"path for that, since its rows are embeddings and not ids", i)
 		}
 	}
-	text, err := m.ChatPromptToolChoice(msgs, tools, choice, addGenerationPrompt)
+	text, err := m.ChatPromptToolChoice(msgs, tools, choice, vars, addGenerationPrompt)
 	if err != nil {
 		return nil, err
 	}
@@ -490,15 +535,15 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, addGenerationPrompt b
 // ChatIDsToolChoice renders them.
 func (m *Model) ChatSpansToolChoice(msgs []ChatMessage, pics []Span, tools []byte, choice ToolChoice,
 	addGenerationPrompt bool) ([]Span, error) {
-	return m.ChatSpansMedia(msgs, pics, nil, tools, choice, addGenerationPrompt)
+	return m.ChatSpansMedia(msgs, pics, nil, tools, choice, nil, addGenerationPrompt)
 }
 
 // ChatSpansMedia is ChatSpansToolChoice with videos: in place of each video
 // of the messages, in order, videos[i] (Model.VideoParts), its markers its
 // own, its text at either end encoded with the prompt's beside it -- where
-// the template writes a video part.
+// the template writes a video part, and the request's template variables.
 func (m *Model) ChatSpansMedia(msgs []ChatMessage, pics []Span, videos []VideoParts, tools []byte, choice ToolChoice,
-	addGenerationPrompt bool) ([]Span, error) {
+	vars []byte, addGenerationPrompt bool) ([]Span, error) {
 	n, nv := 0, 0
 	for _, x := range msgs {
 		n, nv = n+x.Images, nv+x.Videos
@@ -510,7 +555,7 @@ func (m *Model) ChatSpansMedia(msgs []ChatMessage, pics []Span, videos []VideoPa
 		return nil, fmt.Errorf("model: %d video(s) in the messages and %d given", nv, len(videos))
 	}
 	if n+nv == 0 {
-		ids, err := m.ChatIDsToolChoice(msgs, tools, choice, addGenerationPrompt)
+		ids, err := m.ChatIDsToolChoice(msgs, tools, choice, vars, addGenerationPrompt)
 		return []Span{{Tokens: ids}}, err
 	}
 	if m.Tower == nil {
@@ -557,7 +602,7 @@ func (m *Model) ChatSpansMedia(msgs []ChatMessage, pics []Span, videos []VideoPa
 			return nil, err
 		}
 	}
-	text, err := RenderCompiled(tpl, src, bos, eos, m.chatClock, msgs, tools, choice, addGenerationPrompt, true, mark)
+	text, err := RenderCompiled(tpl, src, bos, eos, m.chatClock, msgs, tools, choice, vars, addGenerationPrompt, true, mark)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +725,7 @@ func mediaPlaceholder(tpl *jinja.Template, src, bos, eos, mark string, video boo
 		if video {
 			msg.Images, msg.Videos = 0, n
 		}
-		return RenderCompiled(tpl, src, bos, eos, nil, []ChatMessage{msg}, nil, ToolChoice{}, false, true, mark)
+		return RenderCompiled(tpl, src, bos, eos, nil, []ChatMessage{msg}, nil, ToolChoice{}, nil, false, true, mark)
 	}
 	with, err := turn(1)
 	if err != nil {

@@ -2049,7 +2049,7 @@ func mediaSpans(m *model.Model, media mediaSpec, prompt string, chat *chatSpec) 
 		msgs = append(msgs, model.ChatMessage{Role: "system", Content: chat.system})
 	}
 	msgs = append(msgs, model.ChatMessage{Role: "user", Content: prompt, Images: len(pics), Videos: len(videos)})
-	sp, err := m.ChatSpansMedia(msgs, pics, videos, nil, model.ToolChoice{}, true)
+	sp, err := m.ChatSpansMedia(msgs, pics, videos, nil, model.ToolChoice{}, nil, true)
 	return sp, systemErr(err)
 }
 

@@ -189,7 +189,7 @@ func TestGenericPromptTellsTheModel(t *testing.T) {
 		if tools != "" {
 			tb = []byte(tools)
 		}
-		out, err := RenderCompiled(tpl, src, "", "", nil, msgs, tb, choice, true, false, "")
+		out, err := RenderCompiled(tpl, src, "", "", nil, msgs, tb, choice, nil, true, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +228,7 @@ func TestGenericPromptTellsTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := RenderCompiled(tpl, noSystemTemplate, "", "", nil, sys, []byte(genericTools), ToolChoice{}, true, false, "")
+	out, err := RenderCompiled(tpl, noSystemTemplate, "", "", nil, sys, []byte(genericTools), ToolChoice{}, nil, true, false, "")
 	if sr := (*SystemRoleError)(nil); !errors.As(err, &sr) || sr.Message != 0 {
 		t.Errorf("a system turn to a template with no system role: %q (%v), want it refused", out, err)
 	}
