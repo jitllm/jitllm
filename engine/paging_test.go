@@ -72,6 +72,8 @@ func TestPagingDoesNotChangeTheAnswer(t *testing.T) {
 			pagingDoesNotChangeTheAnswer(t, jlmOf(t, testmodels.Path(name)))
 		})
 	}
+	// And a card's history sent home beside a mixture streaming its experts.
+	t.Run("card-history", historyBesideAStreamedMixture)
 	// And every embedding model's vectors (embedprinciples_test.go).
 	eachEmbedModel(t, embedPagesWithTheSameAnswer)
 	eachTagModel(t, tagPagesWithTheSameAnswer)

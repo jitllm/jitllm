@@ -4272,7 +4272,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				case sv.f.rowSplit > 0 || sv.f.split > 0:
 					serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 				case len(sv.f.sweeps) > 0:
-					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs)
+					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs, nil)
 				default:
 					serr = sv.runAs(g, lc, inst, kind, in, outs)
 				}
