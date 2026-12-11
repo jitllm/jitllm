@@ -2168,6 +2168,21 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		})
 		g.prewarming = was
 	}
+	// A split's input rows are the placement's too: made at the first step,
+	// they took the room a page-in had been left. Where they do not fit
+	// here, the step makes them and says so.
+	if l.share >= 0 {
+		w := g.scratchWin()
+		if g.bs != nil {
+			g.shareScratch(nil, g.bs, l.shareK, l.shareW)
+		}
+		for _, bb := range g.bbs {
+			if bb != nil {
+				g.shareScratch(nil, bb, l.shareK, l.shareW)
+			}
+		}
+		w.close()
+	}
 	// Admitting a block charges its KV cache forever, so the slot count just
 	// fell; give back whatever no longer fits under it. The claim's rest is
 	// the pool's first, or trim reads it as held.
