@@ -318,14 +318,20 @@ const (
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
 	// because 64..95 are the vision tower's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
-	RoleSSMInProj  Role = 96  // q, k and v in one projection
-	RoleSSMBA      Role = 97  // the b and a streams, concatenated
-	RoleSSMConv1d  Role = 98  // [kernel, channels], causal, one filter per channel
-	RoleSSMA       Role = 99  // per-head log decay
-	RoleSSMDtBias  Role = 100 // per-head delta-t bias
-	RoleSSMNorm    Role = 101 // the gated RMSNorm over one head
-	RoleSSMOut     Role = 102 // the out projection
-	RoleSSMOutGate Role = 103 // the output gate
+	//
+	// RoleFusedInProj is a source's fused input projection, one matrix whose
+	// rows are several streams concatenated (a scan's x and z, a short
+	// convolution's B, C and x), which the converter splits into the roles
+	// its block reads. Reserved: it names the source tensor and is never
+	// stored, so Valid refuses it.
+	RoleFusedInProj Role = 96
+	RoleSSMBA       Role = 97  // the b and a streams, concatenated
+	RoleSSMConv1d   Role = 98  // [kernel, channels], causal, one filter per channel
+	RoleSSMA        Role = 99  // per-head log decay
+	RoleSSMDtBias   Role = 100 // per-head delta-t bias
+	RoleSSMNorm     Role = 101 // the gated RMSNorm over one head
+	RoleSSMOut      Role = 102 // the out projection
+	RoleSSMOutGate  Role = 103 // the output gate
 
 	// Multi-head Latent Attention. See jlm.Config's MLA block for the graph
 	// these make; the shapes below are per block. They are new roles, not
@@ -388,7 +394,7 @@ const (
 	RoleVFC1Bias      Role = 84
 	RoleVFC2          Role = 85
 	RoleVFC2Bias      Role = 86
-	// 87-91 are CLIP's, and the range stops at 95 because RoleSSMInProj is
+	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
 	// 96. These are the four things a CLIP tower has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
