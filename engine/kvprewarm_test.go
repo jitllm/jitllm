@@ -18,9 +18,12 @@ import (
 // of one chunk grows none of them -- Stats.KVGrows does not move across the
 // Prefill -- and answers exactly as the same instance without the prewarm,
 // whose first prompt does grow them (the violation arm, which must move the
-// counter or the gate proves nothing). With a budget that leaves no room past
-// the blocks, the prewarm takes nothing and places the same blocks as no
-// prewarm: it grows into what placement left, never into a block's room.
+// counter or the gate proves nothing). The instance is the card's second: a
+// pool's first frame holds one session's first chunk (firstPages), which the
+// first instance's prompt has written, so only the prewarm leaves the second
+// its pages. With a budget that leaves no room past the blocks, the prewarm
+// takes nothing and places the same blocks as no prewarm: it grows into what
+// placement left, never into a block's room.
 func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")
 	if src := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf"); fileExists(src) {
@@ -38,6 +41,7 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 		placed         int
 		used           uint64 // the budget placement spent, before the prompt
 		slack          uint64 // what the room keeps free beside every allocation
+		grew           uint64 // what the prompt's growths spent
 	}
 	run := func(prewarm bool, budget uint64) arm {
 		instOpts := []Option{WithKVF16(false), WithKVPrewarm(prewarm)}
@@ -56,6 +60,13 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 		}
 		defer g.Close()
 		in := ids(m)
+		first := testInstance(t, m, len(in)+16, WithKVF16(false), WithKVPrewarm(false))
+		defer first.Close()
+		first.SetDevice(g)
+		if _, err := first.Prefill(in); err != nil {
+			t.Fatal(err)
+		}
+		ahead := g.Stats().KVPrewarmPages
 		st := testInstance(t, m, len(in)+16, instOpts...)
 		defer st.Close()
 		st.SetDevice(g)
@@ -66,7 +77,8 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 			t.Fatal(err)
 		}
 		after := g.Stats()
-		return arm{append([]float32(nil), lg...), after.KVGrows - before.KVGrows, before.KVPrewarmPages, st.GPULayers(), used, slack}
+		return arm{append([]float32(nil), lg...), after.KVGrows - before.KVGrows, before.KVPrewarmPages - ahead, st.GPULayers(), used, slack,
+			after.BudgetUsed - before.BudgetUsed}
 	}
 	on, off := run(true, 0), run(false, 0)
 	t.Logf("prewarm: %d page(s) grown ahead, %d growth(s) in the first prompt; without: %d growth(s); %d and %d blocks placed",
@@ -89,21 +101,25 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 		}
 	}
 	// A budget exactly what placement spent without the prewarm, the slack
-	// its room keeps beside every allocation, and a page's room more: the
-	// prewarm finds no room, takes nothing, and the instance places what the
-	// same budget places without it -- it grows into what placement left,
-	// never into a block's room or past the budget. A budget under the slack
-	// refuses placement's own last reservation (the per-row head's logits) and
-	// leaves its room to the prewarm.
-	tight := off.used + off.slack + 1<<16
+	// its room keeps beside every allocation, what the prompt's growths spent
+	// and a little more: the room a block's placement keeps for its session's
+	// first prompt (firstPages), and no more. The prewarm grows into that room
+	// and no other: the instance places what the same budget places without
+	// it, and its prompt grows nothing -- it grows into what placement left,
+	// never into a block's room or past the budget. Without the prompt's room
+	// the second instance places no block at all, and the prewarm is not run.
+	tight := off.used + off.slack + off.grew + 1<<16
 	ton, toff := run(true, tight), run(false, tight)
-	t.Logf("budget %d bytes (placement's own %d, its slack %d): %d and %d blocks placed, %d page(s) grown ahead, %d and %d bytes spent",
-		tight, off.used, off.slack, ton.placed, toff.placed, ton.prewarm, ton.used, toff.used)
+	t.Logf("budget %d bytes (placement's own %d, its slack %d, the prompt's %d): %d and %d blocks placed, %d page(s) grown ahead, %d and %d bytes spent",
+		tight, off.used, off.slack, off.grew, ton.placed, toff.placed, ton.prewarm, ton.used, toff.used)
 	if toff.used != off.used {
 		t.Fatalf("at placement's own budget placement spent %d bytes, %d without a budget: the budget did not reproduce the placement", toff.used, off.used)
 	}
-	if ton.placed != toff.placed || ton.prewarm != 0 {
-		t.Fatalf("at placement's own budget the prewarm grew %d page(s) and placed %d blocks against %d", ton.prewarm, ton.placed, toff.placed)
+	if toff.placed != off.placed || ton.placed != toff.placed {
+		t.Fatalf("at placement's own budget %d and %d blocks placed with and without the prewarm, %d without a budget", ton.placed, toff.placed, off.placed)
+	}
+	if ton.prewarm == 0 || ton.grows != 0 || toff.grows == 0 {
+		t.Fatalf("at placement's own budget the prewarm grew %d page(s), and the prompt %d time(s) with it, %d without", ton.prewarm, ton.grows, toff.grows)
 	}
 	for i := range ton.logits {
 		if ton.logits[i] != toff.logits[i] {
