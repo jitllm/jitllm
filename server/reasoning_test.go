@@ -246,13 +246,16 @@ func TestTheNativeAPIReasonsAsTheOpenAIRoute(t *testing.T) {
 		return resp.Msg.Choices[0]
 	}
 	const body = `{"model":"m","max_tokens":12,"temperature":0,%s"messages":[{"role":"user","content":"Once upon a time"}]}`
-	for _, r := range []struct{ name, vars, kwargs string }{
-		{"open", "", ""},
-		{"enable_thinking false", `{"enable_thinking":false}`, `"chat_template_kwargs":{"enable_thinking":false},`},
+	for _, r := range []struct {
+		name, vars, kwargs string
+		reasons            bool
+	}{
+		{"open", "", "", true},
+		{"enable_thinking false", `{"enable_thinking":false}`, `"chat_template_kwargs":{"enable_thinking":false},`, false},
 	} {
 		got := complete(r.vars, true)
 		want := openAIReply(t, c.url, fmt.Sprintf(body, r.kwargs), false)
-		if got.Text != want.answer || got.Reasoning != want.reasoning {
+		if got.Text != want.answer || got.Reasoning != want.reasoning || (got.Reasoning != "") != r.reasons {
 			t.Errorf("%s: text %q reasoning %q, the OpenAI route's %q and %q", r.name, got.Text, got.Reasoning,
 				want.answer, want.reasoning)
 		}

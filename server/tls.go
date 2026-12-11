@@ -110,10 +110,19 @@ func selfSigned(hosts []string, now time.Time) (tls.Certificate, error) {
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
+	seen := map[string]bool{}
 	for _, h := range append([]string{"localhost", "127.0.0.1", "::1"}, hosts...) {
-		if ip := net.ParseIP(h); ip != nil {
+		ip := net.ParseIP(h)
+		if ip != nil {
+			h = ip.String()
+		}
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		if ip != nil {
 			tpl.IPAddresses = append(tpl.IPAddresses, ip)
-		} else if h != "" {
+		} else {
 			tpl.DNSNames = append(tpl.DNSNames, h)
 		}
 	}

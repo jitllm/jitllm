@@ -381,7 +381,8 @@ func TestAPIOptionsMapOntoTheDraw(t *testing.T) {
 		`{"model":"m-1","prompt":"hi","suffix":"end"}`:                                                  "suffix",
 		`{"model":"m-1","prompt":"hi","context":[1,2]}`:                                                 "context",
 		`{"model":"m-1","prompt":"hi","raw":true,"system":"s"}`:                                         "raw",
-		`{"model":"m-1","prompt":"hi","think":true}`:                                                    "think",
+		`{"model":"m-1","prompt":"hi","think":"max"}`:                                                   "think",
+		`{"model":"m-1","prompt":"hi","raw":true,"think":true}`:                                         "think",
 		`{"model":"m-1","prompt":"hi","format":"yaml"}`:                                                 "format",
 		`{"model":"m-1","prompt":"hi","keep_alive":"soon"}`:                                             "keep_alive",
 		`{"model":"m-1","messages":[{"role":"user","content":"hi","images":["bm90IGEgcGljdHVyZQ=="]}]}`: "images[0]",
@@ -393,6 +394,15 @@ func TestAPIOptionsMapOntoTheDraw(t *testing.T) {
 		status, _, lines := apiDo(t, s, http.MethodPost, path, body)
 		if b := strings.Join(lines, ""); status != 400 || !strings.Contains(b, want) {
 			t.Errorf("%s: %d %s, want a 400 naming %q", body, status, b, want)
+		}
+	}
+	for think, want := range map[string]string{`false`: `{"enable_thinking":false}`, `"low"`: `{"reasoning_effort":"low"}`} {
+		body := `{"model":"m-1","prompt":"hi","stream":false,"think":` + think + `}`
+		if status, _, lines := apiDo(t, s, http.MethodPost, "/api/generate", body); status != 200 {
+			t.Fatalf("%s: %d %q", body, status, lines)
+		}
+		if ch := f.last.Prompt.Chat; ch == nil || string(ch.Vars) != want || !f.last.Reasoning {
+			t.Errorf("think %s: the template's variables %+v, want %s and the reasoning apart", think, ch, want)
 		}
 	}
 	f.card.Template = ""
