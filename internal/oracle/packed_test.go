@@ -186,6 +186,7 @@ func TestPackedPayloadIsNativeWidth(t *testing.T) {
 		quant.MXFP4:   4,
 		quant.TQ2_0:   2, // the 2-bit plane: four fields a byte (kernels.Fields)
 		quant.TQ2_F32: 2,
+		quant.IQ4_XS:  4,
 	}
 	for _, f := range packedRefFormats() {
 		bits, ok := native[f.g]

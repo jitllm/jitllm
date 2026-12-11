@@ -68,7 +68,7 @@ func TestComposedGPUExperts(t *testing.T) {
 				dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 				rng := rand.New(rand.NewSource(71))
 				ran := 0
-				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4} {
+				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_XS} {
 					if K%256 != 0 && typ != quant.Q8_0 {
 						continue
 					}

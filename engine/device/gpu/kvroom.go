@@ -237,6 +237,32 @@ func (g *devTier) growAhead(positions int, hold uint64) bool {
 	return true
 }
 
+// stepFits reports whether n bytes fit beside the history promised to
+// admitted rows (promisedBytes) at a step: the pool's free pages go first
+// (kvCompact), then the expert page space's slots (shrinkSpace), which a
+// step outranks as every charge after placement does -- on a card charged
+// past its budget too, where the slots give back the excess. Callers hold
+// g.mu, outside a submission.
+func (g *devTier) stepFits(n uint64) bool {
+	n += g.promisedBytes()
+	if g.kvCompact(n, nil) {
+		return true
+	}
+	sp := g.space
+	if sp == nil {
+		return false
+	}
+	gone := sp.bytes()
+	if n >= gone {
+		if !g.room(n - gone) {
+			return false
+		}
+	} else if g.settleRounding(); g.used+g.reserved()+g.slack() > g.limit+(gone-n) {
+		return false
+	}
+	return g.shrinkSpace(n)
+}
+
 // promisedBytes is what the promise needs beyond the pool's free pages, at
 // one page of every layer a page. Callers hold g.mu.
 func (g *devTier) promisedBytes() uint64 {

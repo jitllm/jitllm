@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/common.proto.
  */
 export const file_jitllm_v1_common: GenFile = /*@__PURE__*/
-  fileDesc("ChZqaXRsbG0vdjEvY29tbW9uLnByb3RvEglqaXRsbG0udjEiSwoJRGV2aWNlUmVmEgoKAmlkGAEgASgJEiMKB2JhY2tlbmQYAiABKA4yEi5qaXRsbG0udjEuQmFja2VuZBINCgVpbmRleBgDIAEoBSKeAwoOU2FtcGxpbmdQYXJhbXMSGAoLdGVtcGVyYXR1cmUYASABKAJIAIgBARISCgV0b3BfcBgCIAEoAkgBiAEBEhIKBXRvcF9rGAMgASgFSAKIAQESEQoEc2VlZBgEIAEoBEgDiAEBEhsKDnJlcGVhdF9wZW5hbHR5GAUgASgCSASIAQESGgoNcmVwZWF0X2xhc3RfbhgGIAEoBUgFiAEBEhIKBW1pbl9wGAcgASgCSAaIAQESHQoQcHJlc2VuY2VfcGVuYWx0eRgIIAEoAkgHiAEBEh4KEWZyZXF1ZW5jeV9wZW5hbHR5GAkgASgCSAiIAQESFgoJdHlwaWNhbF9wGAogASgCSAmIAQFCDgoMX3RlbXBlcmF0dXJlQggKBl90b3BfcEIICgZfdG9wX2tCBwoFX3NlZWRCEQoPX3JlcGVhdF9wZW5hbHR5QhAKDl9yZXBlYXRfbGFzdF9uQggKBl9taW5fcEITChFfcHJlc2VuY2VfcGVuYWx0eUIUChJfZnJlcXVlbmN5X3BlbmFsdHlCDAoKX3R5cGljYWxfcCI6ChFTcGVjdWxhdGlvblBhcmFtcxIPCgdlbmFibGVkGAEgASgIEhQKDGRyYWZ0X3Rva2VucxgCIAEoBSIoCghCeXRlU2l6ZRINCgVieXRlcxgBIAEoBBINCgVodW1hbhgCIAEoCSp9CgdCYWNrZW5kEhcKE0JBQ0tFTkRfVU5TUEVDSUZJRUQQABIPCgtCQUNLRU5EX0NQVRABEhAKDEJBQ0tFTkRfQ1VEQRACEhIKDkJBQ0tFTkRfVlVMS0FOEAMSEQoNQkFDS0VORF9NRVRBTBAEEg8KC0JBQ0tFTkRfSElQEAUqdAoKRGV2aWNlS2luZBIbChdERVZJQ0VfS0lORF9VTlNQRUNJRklFRBAAEhMKD0RFVklDRV9LSU5EX0NQVRABEhgKFERFVklDRV9LSU5EX0RJU0NSRVRFEAISGgoWREVWSUNFX0tJTkRfSU5URUdSQVRFRBADKmIKDUJsb2NrTG9jYXRpb24SHgoaQkxPQ0tfTE9DQVRJT05fVU5TUEVDSUZJRUQQABIWChJCTE9DS19MT0NBVElPTl9DUFUQARIZChVCTE9DS19MT0NBVElPTl9ERVZJQ0UQAipvCglCbG9ja0tpbmQSGgoWQkxPQ0tfS0lORF9VTlNQRUNJRklFRBAAEhgKFEJMT0NLX0tJTkRfQVRURU5USU9OEAESFQoRQkxPQ0tfS0lORF9MSU5FQVIQAhIVChFCTE9DS19LSU5EX1ZJU0lPThADKmsKDUV4ZWN1dGlvbk1vZGUSHgoaRVhFQ1VUSU9OX01PREVfVU5TUEVDSUZJRUQQABIbChdFWEVDVVRJT05fTU9ERV9QQVJBTExFTBABEh0KGUVYRUNVVElPTl9NT0RFX1NFUklBTElTRUQQAirOAQoMRmluaXNoUmVhc29uEh0KGUZJTklTSF9SRUFTT05fVU5TUEVDSUZJRUQQABIWChJGSU5JU0hfUkVBU09OX1NUT1AQARIcChhGSU5JU0hfUkVBU09OX01BWF9UT0tFTlMQAhIVChFGSU5JU0hfUkVBU09OX0VPUxADEhsKF0ZJTklTSF9SRUFTT05fQ0FOQ0VMTEVEEAQSFwoTRklOSVNIX1JFQVNPTl9FUlJPUhAFEhwKGEZJTklTSF9SRUFTT05fVE9PTF9DQUxMUxAGQpkBCg1jb20uaml0bGxtLnYxQgtDb21tb25Qcm90b1ABWjZnaXRodWIuY29tL2ppdGxsbS9qaXRsbG0vc2VydmVyL2dlbi9qaXRsbG0vdjE7aml0bGxtdjGiAgNKWFiqAglKaXRsbG0uVjHKAglKaXRsbG1cVjHiAhVKaXRsbG1cVjFcR1BCTWV0YWRhdGHqAgpKaXRsbG06OlYxYgZwcm90bzM");
+  fileDesc("ChZqaXRsbG0vdjEvY29tbW9uLnByb3RvEglqaXRsbG0udjEiSwoJRGV2aWNlUmVmEgoKAmlkGAEgASgJEiMKB2JhY2tlbmQYAiABKA4yEi5qaXRsbG0udjEuQmFja2VuZBINCgVpbmRleBgDIAEoBSKeAwoOU2FtcGxpbmdQYXJhbXMSGAoLdGVtcGVyYXR1cmUYASABKAJIAIgBARISCgV0b3BfcBgCIAEoAkgBiAEBEhIKBXRvcF9rGAMgASgFSAKIAQESEQoEc2VlZBgEIAEoBEgDiAEBEhsKDnJlcGVhdF9wZW5hbHR5GAUgASgCSASIAQESGgoNcmVwZWF0X2xhc3RfbhgGIAEoBUgFiAEBEhIKBW1pbl9wGAcgASgCSAaIAQESHQoQcHJlc2VuY2VfcGVuYWx0eRgIIAEoAkgHiAEBEh4KEWZyZXF1ZW5jeV9wZW5hbHR5GAkgASgCSAiIAQESFgoJdHlwaWNhbF9wGAogASgCSAmIAQFCDgoMX3RlbXBlcmF0dXJlQggKBl90b3BfcEIICgZfdG9wX2tCBwoFX3NlZWRCEQoPX3JlcGVhdF9wZW5hbHR5QhAKDl9yZXBlYXRfbGFzdF9uQggKBl9taW5fcEITChFfcHJlc2VuY2VfcGVuYWx0eUIUChJfZnJlcXVlbmN5X3BlbmFsdHlCDAoKX3R5cGljYWxfcCI6ChFTcGVjdWxhdGlvblBhcmFtcxIPCgdlbmFibGVkGAEgASgIEhQKDGRyYWZ0X3Rva2VucxgCIAEoBSIoCghCeXRlU2l6ZRINCgVieXRlcxgBIAEoBBINCgVodW1hbhgCIAEoCSLqAgoLQ29zdFByb2ZpbGUSDAoEbmFtZRgBIAEoCRILCgNhcGkYAiABKAkSDgoGc291cmNlGAMgASgJEg0KBXVuaXRzGAQgASgFEhEKCWJhbmR3aWR0aBgFIAEoARIYChB0aHJlYWRfYmFuZHdpZHRoGAYgASgBEhYKDmxhdW5jaF9zZWNvbmRzGAcgASgBEhYKDmxpbmtfYmFuZHdpZHRoGAggASgBEhcKD2xhdGVuY3lfc2Vjb25kcxgJIAEoARIVCg1zdGFydF9zZWNvbmRzGAogASgBEhUKDWZsb29yX3NlY29uZHMYCyABKAESDwoHb3ZlcmxhcBgMIAEoARIkCgZjYWNoZXMYDSADKAsyFC5qaXRsbG0udjEuQ29zdENhY2hlEiIKBXJhdGVzGA4gAygLMhMuaml0bGxtLnYxLkNvc3RSYXRlEiIKBWlzc3VlGA8gASgLMhMuaml0bGxtLnYxLkNvc3RSYXRlIqYBCglDb3N0Q2FjaGUSDQoFYnl0ZXMYASABKAMSGAoQdGhyZWFkX2JhbmR3aWR0aBgCIAEoARIRCgliYW5kd2lkdGgYAyABKAESFwoPbGF0ZW5jeV9zZWNvbmRzGAQgASgBEhUKDXN0YXJ0X3NlY29uZHMYBSABKAESDgoGcmV0YWluGAYgASgBEg0KBWN5Y2xlGAcgASgBEg4KBmtlcm5lbBgIIAEoCCJPCghDb3N0UmF0ZRINCgVjbGFzcxgBIAEoCRIOCgZ0aHJlYWQYAiABKAESDQoFdG90YWwYAyABKAESFQoNZGVsYXlfc2Vjb25kcxgEIAEoASJaCgpEZXZpY2VDb3N0EhEKCWRldmljZV9pZBgBIAEoCRIQCghoYXJkd2FyZRgCIAEoCRInCgdwcm9maWxlGAMgASgLMhYuaml0bGxtLnYxLkNvc3RQcm9maWxlKn0KB0JhY2tlbmQSFwoTQkFDS0VORF9VTlNQRUNJRklFRBAAEg8KC0JBQ0tFTkRfQ1BVEAESEAoMQkFDS0VORF9DVURBEAISEgoOQkFDS0VORF9WVUxLQU4QAxIRCg1CQUNLRU5EX01FVEFMEAQSDwoLQkFDS0VORF9ISVAQBSp0CgpEZXZpY2VLaW5kEhsKF0RFVklDRV9LSU5EX1VOU1BFQ0lGSUVEEAASEwoPREVWSUNFX0tJTkRfQ1BVEAESGAoUREVWSUNFX0tJTkRfRElTQ1JFVEUQAhIaChZERVZJQ0VfS0lORF9JTlRFR1JBVEVEEAMqYgoNQmxvY2tMb2NhdGlvbhIeChpCTE9DS19MT0NBVElPTl9VTlNQRUNJRklFRBAAEhYKEkJMT0NLX0xPQ0FUSU9OX0NQVRABEhkKFUJMT0NLX0xPQ0FUSU9OX0RFVklDRRACKm8KCUJsb2NrS2luZBIaChZCTE9DS19LSU5EX1VOU1BFQ0lGSUVEEAASGAoUQkxPQ0tfS0lORF9BVFRFTlRJT04QARIVChFCTE9DS19LSU5EX0xJTkVBUhACEhUKEUJMT0NLX0tJTkRfVklTSU9OEAMqawoNRXhlY3V0aW9uTW9kZRIeChpFWEVDVVRJT05fTU9ERV9VTlNQRUNJRklFRBAAEhsKF0VYRUNVVElPTl9NT0RFX1BBUkFMTEVMEAESHQoZRVhFQ1VUSU9OX01PREVfU0VSSUFMSVNFRBACKs4BCgxGaW5pc2hSZWFzb24SHQoZRklOSVNIX1JFQVNPTl9VTlNQRUNJRklFRBAAEhYKEkZJTklTSF9SRUFTT05fU1RPUBABEhwKGEZJTklTSF9SRUFTT05fTUFYX1RPS0VOUxACEhUKEUZJTklTSF9SRUFTT05fRU9TEAMSGwoXRklOSVNIX1JFQVNPTl9DQU5DRUxMRUQQBBIXChNGSU5JU0hfUkVBU09OX0VSUk9SEAUSHAoYRklOSVNIX1JFQVNPTl9UT09MX0NBTExTEAZCmQEKDWNvbS5qaXRsbG0udjFCC0NvbW1vblByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw");
 
 /**
  * DeviceRef names one compute resource. `id` is the stable string form the CLI
@@ -177,6 +177,241 @@ export type ByteSize = Message<"jitllm.v1.ByteSize"> & {
  */
 export const ByteSizeSchema: GenMessage<ByteSize> = /*@__PURE__*/
   messageDesc(file_jitllm_v1_common, 3);
+
+/**
+ * CostProfile is the row of the hardware table a device is priced with
+ * (engine/cost.Profile): what a probe measured of that hardware model, or
+ * what its specification approximates. Rates are a second, times seconds.
+ *
+ * @generated from message jitllm.v1.CostProfile
+ */
+export type CostProfile = Message<"jitllm.v1.CostProfile"> & {
+  /**
+   * The hardware model and code generator the table keys the row on: a GPU's
+   * name without its ordinal or architecture, and "ptx", "spirv", "msl" or
+   * "amdgcn"; a CPU's model, and the host's architecture ("amd64", "arm64").
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string api = 2;
+   */
+  api: string;
+
+  /**
+   * "probe" for a measurement.
+   *
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * Multiprocessors a GPU runs workgroups on, 0 where nothing measured them.
+   *
+   * @generated from field: int32 units = 4;
+   */
+  units: number;
+
+  /**
+   * Bytes a second the memory serves every thread, and one thread alone.
+   *
+   * @generated from field: double bandwidth = 5;
+   */
+  bandwidth: number;
+
+  /**
+   * @generated from field: double thread_bandwidth = 6;
+   */
+  threadBandwidth: number;
+
+  /**
+   * Seconds a launch or a call costs; bytes a second the device exchanges
+   * with another; seconds a read that misses every cache waits; seconds a
+   * short stream waits beyond its bytes; seconds a kernel holds the device
+   * beyond its work; loads a GPU thread keeps in flight.
+   *
+   * @generated from field: double launch_seconds = 7;
+   */
+  launchSeconds: number;
+
+  /**
+   * @generated from field: double link_bandwidth = 8;
+   */
+  linkBandwidth: number;
+
+  /**
+   * @generated from field: double latency_seconds = 9;
+   */
+  latencySeconds: number;
+
+  /**
+   * @generated from field: double start_seconds = 10;
+   */
+  startSeconds: number;
+
+  /**
+   * @generated from field: double floor_seconds = 11;
+   */
+  floorSeconds: number;
+
+  /**
+   * @generated from field: double overlap = 12;
+   */
+  overlap: number;
+
+  /**
+   * Cache levels, nearest first.
+   *
+   * @generated from field: repeated jitllm.v1.CostCache caches = 13;
+   */
+  caches: CostCache[];
+
+  /**
+   * Instructions a second of each class, and of a mix of them.
+   *
+   * @generated from field: repeated jitllm.v1.CostRate rates = 14;
+   */
+  rates: CostRate[];
+
+  /**
+   * @generated from field: jitllm.v1.CostRate issue = 15;
+   */
+  issue?: CostRate | undefined;
+};
+
+/**
+ * Describes the message jitllm.v1.CostProfile.
+ * Use `create(CostProfileSchema)` to create a new message.
+ */
+export const CostProfileSchema: GenMessage<CostProfile> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 4);
+
+/**
+ * @generated from message jitllm.v1.CostCache
+ */
+export type CostCache = Message<"jitllm.v1.CostCache"> & {
+  /**
+   * @generated from field: int64 bytes = 1;
+   */
+  bytes: bigint;
+
+  /**
+   * @generated from field: double thread_bandwidth = 2;
+   */
+  threadBandwidth: number;
+
+  /**
+   * @generated from field: double bandwidth = 3;
+   */
+  bandwidth: number;
+
+  /**
+   * @generated from field: double latency_seconds = 4;
+   */
+  latencySeconds: number;
+
+  /**
+   * @generated from field: double start_seconds = 5;
+   */
+  startSeconds: number;
+
+  /**
+   * @generated from field: double retain = 6;
+   */
+  retain: number;
+
+  /**
+   * @generated from field: double cycle = 7;
+   */
+  cycle: number;
+
+  /**
+   * @generated from field: bool kernel = 8;
+   */
+  kernel: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.CostCache.
+ * Use `create(CostCacheSchema)` to create a new message.
+ */
+export const CostCacheSchema: GenMessage<CostCache> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 5);
+
+/**
+ * @generated from message jitllm.v1.CostRate
+ */
+export type CostRate = Message<"jitllm.v1.CostRate"> & {
+  /**
+   * "float", "special", "int", "index", "lanes", "group" or "mem"; empty for
+   * the issue rate.
+   *
+   * @generated from field: string class = 1;
+   */
+  class: string;
+
+  /**
+   * @generated from field: double thread = 2;
+   */
+  thread: number;
+
+  /**
+   * @generated from field: double total = 3;
+   */
+  total: number;
+
+  /**
+   * Seconds an instruction of the class takes before one using its result
+   * can start.
+   *
+   * @generated from field: double delay_seconds = 4;
+   */
+  delaySeconds: number;
+};
+
+/**
+ * Describes the message jitllm.v1.CostRate.
+ * Use `create(CostRateSchema)` to create a new message.
+ */
+export const CostRateSchema: GenMessage<CostRate> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 6);
+
+/**
+ * DeviceCost is a device a model runs on and the profile it is priced with.
+ *
+ * @generated from message jitllm.v1.DeviceCost
+ */
+export type DeviceCost = Message<"jitllm.v1.DeviceCost"> & {
+  /**
+   * "cpu", or the backend and ordinal ("cuda:1").
+   *
+   * @generated from field: string device_id = 1;
+   */
+  deviceId: string;
+
+  /**
+   * The hardware model the table keys the device on.
+   *
+   * @generated from field: string hardware = 2;
+   */
+  hardware: string;
+
+  /**
+   * Unset where the table holds no row for it.
+   *
+   * @generated from field: jitllm.v1.CostProfile profile = 3;
+   */
+  profile?: CostProfile | undefined;
+};
+
+/**
+ * Describes the message jitllm.v1.DeviceCost.
+ * Use `create(DeviceCostSchema)` to create a new message.
+ */
+export const DeviceCostSchema: GenMessage<DeviceCost> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 7);
 
 /**
  * Backend is the code generator a device is driven by. CPU is a first-class

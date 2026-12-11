@@ -21,6 +21,9 @@ type Profile struct {
 	// ScanLoops steps a scan's state row in memory, its components loops
 	// (generateScanLoops), where a device's element is one thread.
 	ScanLoops bool
+	// ByteTable is a device whose lowering looks each byte of a word up in
+	// a sixteen-byte table at once (OpBytes): a byte shuffle's.
+	ByteTable bool
 	Passes    []Pass
 	Off       map[string]bool
 	// Narrow, where set, is the passes of a device whose stated ISA holds

@@ -81,7 +81,7 @@ func moveNode(nd *Node, bufOf, loopOf []int) {
 		nd.At = loopOf[nd.At-1] + 1
 	}
 	switch nd.Op {
-	case OpLoad, OpTileLoad, OpTileScale, OpTileScaleAdd:
+	case OpLoad, OpTileLoad, OpTileScale, OpTileScaleAdd, OpBytes:
 		nd.Buf = bufOf[nd.Buf]
 	}
 }
@@ -161,7 +161,7 @@ func arity(op Op) int {
 	switch op {
 	case OpConst, OpCoord, OpIter, OpThread, OpFlat, OpParam, OpLength, OpSpan, OpLanes:
 		return 0
-	case OpLoad, OpBitcast, OpSqrt, OpExp, OpCvtF32, OpCvtI32, OpGroupSum, OpGroupMax, OpLocal, OpShuffle, OpBroadcast, OpHSum, OpHMax, OpHMin, OpHalf, OpRoundI32, OpDupEven, OpDupOdd, OpSwapPairs, OpCopy, OpUpper, OpWidenHalf, OpTileSplat, OpMMAGet, OpSpanSum:
+	case OpLoad, OpBitcast, OpSqrt, OpExp, OpCvtF32, OpCvtI32, OpGroupSum, OpGroupMax, OpLocal, OpShuffle, OpBroadcast, OpHSum, OpHMax, OpHMin, OpHalf, OpRoundI32, OpDupEven, OpDupOdd, OpSwapPairs, OpCopy, OpUpper, OpWidenHalf, OpTileSplat, OpMMAGet, OpSpanSum, OpBytes:
 		return 1
 	case OpFma, OpSelect, OpDot4, OpDot4U, OpTileMMA, OpFmaF16x2, OpTileScaleAdd:
 		return 3
@@ -399,7 +399,7 @@ func copyRoots(dst, src *Kernel, roots []int, leaf func(i int, nd Node) (int, bo
 			memo[i] = v
 			return v
 		}
-		if nd.Op == OpLoad {
+		if nd.Op.readsBuf() {
 			nd.Buf = dst.bufLike(src.Bufs[nd.Buf])
 		}
 		v := dst.add(nd)

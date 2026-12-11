@@ -8,9 +8,12 @@ import "fmt"
 // minStorageBufferOffsetAlignment, an offset that is not refused by name)
 // and setBuffer's offset on Metal. Its Write, WriteAt and Read address the
 // view's bytes. b owns the memory and must outlive the view, whose Free
-// leaves it. A backend that binds no offset refuses by name.
+// leaves it. A buffer of a device this package does not wrap views itself
+// (Viewer). A backend that binds no offset refuses by name.
 func View(b Buf, off, n int) (Buf, error) {
 	switch v := b.(type) {
+	case Viewer:
+		return v.View(off, n)
 	case *cudaBuf:
 		w, err := v.b.View(off, n)
 		if err != nil {
@@ -31,4 +34,9 @@ func View(b Buf, off, n int) (Buf, error) {
 		return &mtlBuf{b: w, c: v.c, ctr: v.ctr}, nil
 	}
 	return nil, fmt.Errorf("backend: a %T bound at an offset: views are not implemented on its backend", b)
+}
+
+// Viewer is a Buf that makes its own views (View).
+type Viewer interface {
+	View(off, n int) (Buf, error)
 }

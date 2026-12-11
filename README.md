@@ -287,6 +287,8 @@ classes and 17 vision projectors; anything else is refused at conversion, by nam
 
 Weights: F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K-Q6_K and MXFP4. The full list, generated
 from the code, is [docs/models.md](docs/models.md); the [vision guide](docs/vision.md) covers pictures.
+No family is code: each is a statement in the converter's JSON over generic ops, and
+[adding a model](docs/adding-a-model.md) explains how one is stated.
 
 ## Performance
 

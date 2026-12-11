@@ -61,8 +61,8 @@ func (s *PlacementService) SetPlacement(ctx context.Context, req *connect.Reques
 	if err := s.reach(sess, want...); err != nil {
 		return nil, err
 	}
-	// The caller placed this session: the orchestrator leaves it alone.
-	sess.pinned.Store(true)
+	// The caller placed this session: the orchestrator never demotes it.
+	sess.Pin()
 
 	// The placement is the instance's: every session leasing it moves with it.
 	start := time.Now()
@@ -138,8 +138,8 @@ func (s *PlacementService) RelocateBlocks(ctx context.Context, req *connect.Requ
 			return nil, err
 		}
 	}
-	// The caller placed this session: the orchestrator leaves it alone.
-	sess.pinned.Store(true)
+	// The caller placed this session: the orchestrator never demotes it.
+	sess.Pin()
 	if !cpu && sess.onDevices(first, last) {
 		return s.moveBetweenDevices(ctx, sess, first, last, to)
 	}
@@ -348,4 +348,53 @@ func pbRelocationPath(p string) v1.RelocationPath {
 		return v1.RelocationPath_RELOCATION_PATH_PEER
 	}
 	return v1.RelocationPath_RELOCATION_PATH_UNSPECIFIED
+}
+
+// PlaceModel places a model on its cards as a generate's promotion does
+// (Engine.PlaceModel).
+func (s *PlacementService) PlaceModel(ctx context.Context, req *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error) {
+	start := time.Now()
+	n, err := s.E.PlaceModel(req.Msg.ModelId)
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	lm, err := s.E.Model(req.Msg.ModelId)
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	return connect.NewResponse(&v1.PlaceModelResponse{DeviceBlocks: int32(n), BlockCount: int32(lm.m.Cfg.NLayer),
+		Millis: millis(time.Since(start))}), nil
+}
+
+// DetachModel takes a model off every card (Engine.DetachModel).
+func (s *PlacementService) DetachModel(ctx context.Context, req *connect.Request[v1.DetachModelRequest]) (*connect.Response[v1.DetachModelResponse], error) {
+	start := time.Now()
+	n, err := s.E.DetachModel(req.Msg.ModelId)
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	return connect.NewResponse(&v1.DetachModelResponse{BlocksMoved: int32(n), Millis: millis(time.Since(start))}), nil
+}
+
+// SetModelKeep keeps a model on its cards, or hands it back
+// (Engine.SetKeep).
+func (s *PlacementService) SetModelKeep(ctx context.Context, req *connect.Request[v1.SetModelKeepRequest]) (*connect.Response[v1.SetModelKeepResponse], error) {
+	if err := s.E.SetKeep(req.Msg.ModelId, req.Msg.Keep); err != nil {
+		return nil, connectErr(err)
+	}
+	return connect.NewResponse(&v1.SetModelKeepResponse{Keep: req.Msg.Keep}), nil
+}
+
+// SetSessionPin pins a session, or hands it back (Session.Pin, Unpin).
+func (s *PlacementService) SetSessionPin(ctx context.Context, req *connect.Request[v1.SetSessionPinRequest]) (*connect.Response[v1.SetSessionPinResponse], error) {
+	sess, err := s.E.Session(req.Msg.SessionId)
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	if req.Msg.Pinned {
+		sess.Pin()
+	} else {
+		sess.Unpin()
+	}
+	return connect.NewResponse(&v1.SetSessionPinResponse{Pinned: sess.Pinned()}), nil
 }

@@ -401,9 +401,9 @@ unset runs the session's own sampler (greedy by default); the route's
 temperature 1 default is the route's.
 
 A named feature reaches a client through `ServerInfo.features`: `chat_tools`,
-`response_format`, `logprobs`, `choices`, `image_url`, `stream_usage` and
-`model_capabilities` join `server_info`, `model_aliases`, `model_enable` and
-`on_demand_load`. `server/client.Conn.Has` asks for one.
+`response_format`, `logprobs`, `choices`, `image_url`, `stream_usage`,
+`model_capabilities`, `model_placement` and `device_costs` join
+`server_info`, `model_aliases`, `model_enable` and `on_demand_load`. `server/client.Conn.Has` asks for one.
 
 ## Models by name, loaded on demand
 
@@ -438,6 +438,40 @@ find the container. `-on-demand=false` turns this off too.
 The same is `ModelService.SetModelOptions` on the Connect API, and
 `ListModels` carries each file's `aliases`, `disabled` and loaded `model_id`.
 `jitllmd models -load` and `-unload` work as before.
+
+## Models on the cards
+
+The orchestrator gives the cards to the models that are generating: a
+generate offers its model's blocks on the CPU to the model's cards, and when
+they decline it demotes the least deserving idle models (their blocks, head
+and scratch to the CPU) and offers again. `jitllmd serve -orchestrate=false`
+turns it off. A caller reaches the same moves by model, in Go on
+`server.Engine` and on `PlacementService`:
+
+| Go | Connect | `jitllmd` | What it does |
+|---|---|---|---|
+| `Engine.PlaceModel(id) (int, error)` | `PlaceModel` | `place -model M -promote` | places the model as a generate's promotion does, demoting less deserving models; returns the blocks on a device after |
+| `Engine.DetachModel(id) (int, error)` | `DetachModel` | `place -model M -detach` | takes the model off every card, its head and the scratch it reserved there with its blocks; waits for its generates |
+| `Engine.SetKeep(id, bool) error`, `LoadedModel.Keep()`, `LoadOptions.Keep` | `SetModelKeep`, `ModelInfo.keep`, `LoadModelRequest.keep` | `place -model M -keep`, `models -load F -keep` | the model is never a demotion victim: every session of it, those opened later among them, and a model with no session |
+| `Session.Pin()`, `Unpin()`, `Pinned()` | `SetSessionPin`, `Session.pinned` | `place -session S -pin` | the session is never a demotion victim; `SetPlacement` and `RelocateBlocks` pin it too |
+
+Both moves run for a model with no session: one that only decides, and an
+encoder, which cannot have one. `Engine.SetDeviceBlocks(s, 0)` moves blocks
+alone and leaves the head and the scratch on the card; `DetachModel` gives
+the card back. Neither a keep nor a pin stops a promotion: a move takes only
+the blocks whose place changes, so promoting a model already on its card
+moves nothing. A load that names the CPU alone or caps its device blocks is
+left where it is by the orchestrator; `PlaceModel` keeps its cap.
+`LoadedModel.Pinned` is a different thing: a host page budget (`Engine.Pin`).
+
+Each device carries what the estimator prices it with: `DeviceInfo.Hardware`
+is the hardware model the cost table keys it on (a card's name without its
+ordinal or architecture; the CPU's model, which is also the CPU entry's
+name), and `DeviceInfo.Profile` that table's `cost.Profile`, nil where the
+table holds none. `LoadedModel.Profiles()` is the same for the devices a
+model runs on, the CPU first. On the wire they are `Device.hardware`,
+`Device.cost_profile` and `ModelInfo.device_costs`; `jitllmd devices` and
+`jitllmd models M` print them.
 
 ## The service
 

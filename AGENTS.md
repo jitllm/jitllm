@@ -402,8 +402,8 @@ Further rules for every entry:
   not the key summary. Find a divergence by bisecting the graph against the
   reference layer by layer and tensor by tensor.
 - **Quant types are a list too.** `quant.Dequantable` is {F32, F16, BF16, Q4_0,
-  Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, MXFP4, TQ1_0, TQ2_0, TQ2_F32}
-  (TQ1_0 and bitnet.cpp's I2_S are re-packed into TQ2_0 or TQ2_F32 at
+  Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, MXFP4, TQ1_0, TQ2_0,
+  TQ2_F32} (TQ1_0 and bitnet.cpp's I2_S are re-packed into TQ2_0 or TQ2_F32 at
   conversion, exactly). Adding one is two pieces of
   work and the reference dequantizer in `internal/oracle` comes FIRST, because
   every kernel is gated against the oracle. `quant.PackedTypes`

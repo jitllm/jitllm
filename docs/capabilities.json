@@ -569,6 +569,7 @@
       "Q5_K",
       "Q6_K",
       "IQ4_NL",
+      "IQ4_XS",
       "BF16",
       "TQ1_0",
       "TQ2_0",
@@ -586,7 +587,8 @@
       "Q6_K",
       "MXFP4",
       "TQ2_0",
-      "TQ2_F32"
+      "TQ2_F32",
+      "IQ4_XS"
     ]
   },
   "backends": [
@@ -2056,7 +2058,11 @@
           "SetRelocation",
           "TuneSeam",
           "GetResidency",
-          "SetPageBudget"
+          "SetPageBudget",
+          "PlaceModel",
+          "DetachModel",
+          "SetModelKeep",
+          "SetSessionPin"
         ]
       },
       {

@@ -1308,7 +1308,11 @@
         "SetRelocation",
         "TuneSeam",
         "GetResidency",
-        "SetPageBudget"
+        "SetPageBudget",
+        "PlaceModel",
+        "DetachModel",
+        "SetModelKeep",
+        "SetSessionPin"
       ]
     },
     {

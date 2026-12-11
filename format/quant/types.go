@@ -30,6 +30,9 @@ const (
 	// non-linear table (IQ4NLValues). Qwen3.8-Flash-Next's n-gram table ships
 	// in it, read only by a row gather.
 	IQ4_NL Type = 20
+	// IQ4_XS is IQ4_NL's codes in 256-element super-blocks: one f16 d and a
+	// six-bit scale per 32, the weight d*(scale-32)*IQ4NLValues()[code].
+	IQ4_XS Type = 23
 	BF16   Type = 30
 	// TQ1_0 and TQ2_0 are the GGUF's ternary formats: 256 weights of {-1, 0,
 	// 1} times one f16 scale, base-3 packed five to a byte (TQ1_0) or as 2-bit
@@ -112,7 +115,7 @@ func blockInfoOf(t Type) ([2]uint64, bool) {
 		return [2]uint64{256, 110}, true
 	case 22:
 		return [2]uint64{256, 82}, true
-	case 23:
+	case IQ4_XS:
 		return [2]uint64{256, 136}, true
 	case 24:
 		return [2]uint64{1, 1}, true
@@ -182,7 +185,7 @@ func typeName(t Type) (string, bool) {
 		return "IQ3_S", true
 	case 22:
 		return "IQ2_S", true
-	case 23:
+	case IQ4_XS:
 		return "IQ4_XS", true
 	case 24:
 		return "I8", true
@@ -265,7 +268,7 @@ func itoa(v uint64) string {
 // A gate that sweeps this cannot miss a newly added format, where hand-written
 // lists in each test once did.
 func PackedTypes() []Type {
-	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32}
+	return []Type{Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS}
 }
 
 // PlantScales overwrites every block's scale fields in src -- a buffer of whole
@@ -345,7 +348,7 @@ func PlantScales(t Type, src []byte, seed int) bool {
 // format has one) sits inside one on-disk block.
 func scaleOffsets(t Type) ([]int, bool) {
 	switch t {
-	case Q4_0, Q5_0, Q8_0:
+	case Q4_0, Q5_0, Q8_0, IQ4_XS:
 		return []int{0}, true // d
 	case Q4_K, Q5_K:
 		return []int{0, 2}, true // d, dmin

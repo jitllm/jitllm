@@ -369,13 +369,14 @@ func cardAgrees(t *testing.T, m *model.Model, g *gpu.GPU) {
 }
 
 // cardSeries is the NMSE at each point of toks's prompt and steps between
-// card g's instance of m and the CPU's, both under pinned and the CPU's
-// under cpu too.
+// card g's instance of m and the CPU's, both under pinned and cpu: a model
+// the card does not hold whole runs its other blocks on the CPU device, which
+// must run them as the reference does.
 func cardSeries(t *testing.T, m *model.Model, g *gpu.GPU, toks []int32, pinned []Option, cpu ...Option) (es []float64) {
 	t.Helper()
 	ref := testInstance(t, m, 16, append(slices.Clone(pinned), cpu...)...)
 	defer ref.Close()
-	st := cardInstance(t, m, g, pinned...)
+	st := cardInstance(t, m, g, append(slices.Clone(pinned), cpu...)...)
 	defer st.Close()
 	n := len(toks) - 2
 	got, err := st.Prefill(toks[:n])

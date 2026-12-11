@@ -507,15 +507,22 @@ func (f *File) pageSlot(li int) (off, size uint64) {
 	return f.H.DataOff + uint64(li)*f.H.PageSize, f.H.PageSize
 }
 
-// measureExtents fills f.extent from the tensor table: for each block and
-// vision page, the furthest byte any of its tensors reaches, rounded up to
-// Align so a page-in stays a direct read. Expert pages hold one expert's
-// sheets each and are all one size, so they keep it.
+// measureExtents fills f.extent from the tensor table: for each page, the
+// furthest byte any of its tensors reaches, rounded up to Align so a page-in
+// stays a direct read. Every expert page of a block holds that block's
+// sheets, so its extent is the block's; the page size is the widest block's,
+// and a block of narrower formats leaves the rest of its pages unread.
 func (f *File) measureExtents() error {
 	ext := make([]uint64, f.NPages())
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		if e.Block < 0 || e.Role.Expanded() || expertPaged(e) {
+		if e.Block < 0 || e.Role.Expanded() {
+			continue
+		}
+		if expertPaged(e) {
+			if err := f.sheetExtents(e, ext); err != nil {
+				return err
+			}
 			continue
 		}
 		li := f.BlockOf(e)
@@ -543,6 +550,50 @@ func (f *File) measureExtents() error {
 	}
 	f.extent = ext
 	return nil
+}
+
+// sheetExtents raises the extent of each of bank e's expert pages to the
+// end of its sheets there.
+func (f *File) sheetExtents(e *Entry, ext []uint64) error {
+	first := f.ExpertPage(e, 0)
+	if first < 0 {
+		return nil
+	}
+	nq, nd, nsc, sheets, err := sheetPlanes(e)
+	if err != nil {
+		return err
+	}
+	base, slot := f.pageSlot(first)
+	var end uint64
+	for _, s := range [3]struct{ off, n uint64 }{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+		if s.n > 0 {
+			end = max(end, s.off+s.n-base)
+		}
+	}
+	if end > slot {
+		return fmt.Errorf("%s ends %d bytes into a %d-byte expert page", e.Name, end, slot)
+	}
+	for x := range int(sheets) {
+		ext[first+x] = max(ext[first+x], end)
+	}
+	return nil
+}
+
+// ExpertPageBytes is what one of block li's expert pages takes in a frame,
+// the extent of its sheets, or 0 where the block has no expert pages.
+func (f *File) ExpertPageBytes(li int) uint64 {
+	b := f.PageOf(li)
+	for i := range f.tab {
+		e := &f.tab[i]
+		if int(e.Block) != b || e.Role.Vision() {
+			continue
+		}
+		if p := f.ExpertPage(e, 0); p >= 0 {
+			_, n := f.pageAt(p)
+			return n
+		}
+	}
+	return 0
 }
 
 // expertPage reports whether page index li is in the expert array.

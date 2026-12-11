@@ -325,6 +325,18 @@ func extract(t Quant, blk []byte, s int, q []int32) (dBits, dminBits uint16, sc,
 		}
 		return uint16(e8m0Store(blk[0])), 0, 0, 0
 
+	case IQ4XS:
+		// Sub-block s: Q4_0's nibble order in qs[16s:], and its six-bit
+		// scale (0..63, the -32 lives in scOff) from scales_l and scales_h.
+		qs := blk[8+16*s:]
+		for l := 0; l < 16; l++ {
+			q[l] = int32(qs[l] & 0xF)
+			q[l+16] = int32(qs[l] >> 4)
+		}
+		sh := binary.LittleEndian.Uint16(blk[2:])
+		sc = blk[4+s/2]>>(4*uint(s%2))&0xF | uint8(sh>>(2*uint(s))&3)<<4
+		return binary.LittleEndian.Uint16(blk), 0, sc, 0
+
 	case Q4_K:
 		sc, m = scaleMinK4(s, blk[4:16])
 		grp := blk[16:][(s/2)*32:]

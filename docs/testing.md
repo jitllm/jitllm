@@ -161,6 +161,12 @@ Made rather than fetched -- the script's header has the commands:
 
       llama-gguf-split --split --split-max-tensors 60 tinyllama-1.1b-q3_K_M.gguf split-test/tl
 
+- `Qwen3-0.6B-Q4_K-pure.gguf`: `Qwen3-0.6B-Q8_0.gguf` requantized with every
+  matrix in Q4_K, the token table and the tied head among them, for the
+  greedy and engine sweeps:
+
+      llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf Qwen3-0.6B-Q4_K-pure.gguf Q4_K
+
 ## Choosing WHICH model
 
 `JITLLM_MODELS` says WHERE. The variables below say WHICH, per test. A value
