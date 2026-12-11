@@ -85,6 +85,10 @@ type mjStates struct {
 	// embedding (ngramConfig).
 	QSARatios string         `json:"qsa_ratios"`
 	NGram     *mjStatesNGram `json:"ngram"`
+	// Sparsity is each layer's activation sparsity as the standard normal's
+	// quantile at its target, -inf on a layer with none, a list of numbers
+	// (sparsityOf; none for none).
+	Sparsity string `json:"sparsity"`
 	// AttnScale is the score multiplier in place of 1/sqrt(head_dim), KVShared
 	// how many last layers read an earlier layer's history, PLEWidth the
 	// per-layer input's width (at least one where stated), each a number;
@@ -338,6 +342,7 @@ func mjActQuants() map[string]jlm.ActQuant {
 // StateRevision's, read off the keys, the activation by its name and the
 // router's gate by its.
 type Statement struct {
+	sparsity                            []float32
 	actQuant                            jlm.ActQuant
 	ropeScaleSWA                        float32
 	swaGlobalFirst, pictureBidirSliding bool
@@ -552,7 +557,7 @@ func (mj *modelJSON) checkStates() error {
 		if _, ok := mjDeltaGates()[st.DeltaGate]; st.DeltaGate != "" && !ok {
 			return fmt.Errorf("convert: %s: %s: delta gate %q is not one the container states", mj.name, arch, st.DeltaGate)
 		}
-		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth)
+		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth, st.Sparsity)
 		if n := st.NGram; n != nil {
 			if slices.Contains(n.srcs(), "") || n.Table == "" {
 				return fmt.Errorf("convert: %s: %s: ngram states its blocks, size, heads, conv, width, eos, image, "+
@@ -1290,6 +1295,29 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			}
 			if err := ngramConfig(f, c, g); err != nil {
 				return fmt.Errorf("convert: %s: %w", arch, err)
+			}
+		}
+	}
+	if st.Sparsity != "" {
+		v, err := value("sparsity", st.Sparsity)
+		if err != nil {
+			return err
+		}
+		if !v.IsNone() {
+			if !v.IsList() {
+				return fmt.Errorf("convert: %s: %s: sparsity is %v, not a list", by, arch, v)
+			}
+			c.Stated.sparsity = make([]float32, v.AsList().Len())
+			for i := range c.Stated.sparsity {
+				x := v.AsList().Get(i)
+				switch {
+				case x.IsFloat():
+					c.Stated.sparsity[i] = float32(x.AsFloat())
+				case x.IsInt():
+					c.Stated.sparsity[i] = float32(x.AsInt())
+				default:
+					return fmt.Errorf("convert: %s: %s: sparsity[%d] is %v, not a number", by, arch, i, x)
+				}
 			}
 		}
 	}
