@@ -1770,6 +1770,11 @@ func modelOptions() []engine.Option {
 	if os.Getenv("JITLLM_NO_HEAD_PLACE") != "" {
 		o = append(o, engine.WithHeadPlacement(false))
 	}
+	// JITLLM_NO_REOFFER=1 keeps the blocks the card declined for room at the
+	// attach on the CPU when room comes back (engine.WithReoffer).
+	if os.Getenv("JITLLM_NO_REOFFER") == "1" {
+		o = append(o, engine.WithReoffer(false))
+	}
 	if v := os.Getenv("JITLLM_KV_F16"); v != "" {
 		o = append(o, engine.WithKVF16(v == "1"))
 	}
