@@ -146,7 +146,7 @@ func cpuNarrow(passes []Pass) []Pass {
 }
 
 func cpuWideProfile() Profile {
-	return Profile{Int8: &Int8Form{Window: 32, Word: 4, Sums: 16, UnsignedDot: uint64(x86.ISAVNNI), Slot: 16, SumCodes: true}, ScanLoops: true, Passes: []Pass{
+	return Profile{Int8: &Int8Form{Window: 32, Word: 4, Sums: 16, UnsignedDot: uint64(x86.ISAVNNI), Slot: 16, SumCodes: true}, ScanLoops: true, ByteTable: true, Passes: []Pass{
 		RowCalls{},
 		Quarters{Regs: []int{4, 6, 7, 8, 10, 12, 9, 15}},
 		Prescale{},
@@ -177,9 +177,10 @@ func cpuWideProfile() Profile {
 		HalfWords{},
 		// An Intel core's L1 has 10 line fill buffers (Broadwell, Skylake).
 		Streams{Dots: 4, Most: 8, Apart: 1, Fill: 10, Line: 64},
-		Jam{Lanes: 8, Sums: 8, Temps: map[Op]int{OpDot4: 2, OpDot4U: 2}, Spread: []int{15, 13}, Rows: 14, Positions: 4},
+		Jam{Lanes: 8, Sums: 8, Temps: map[Op]int{OpDot4: 2, OpDot4U: 2, OpBytes: 1}, Spread: []int{15, 13}, Rows: 14, Positions: 4},
 		Periods{Most: 8},
 		Vectorize{Lanes: 8, Pairs: [5]int{0, 2, 3, 4, 5}, Carry: []int{9, 10, 8}, Keep: true, Quads: true, QuadRegs: []int{13, 15, 9}},
+		ByteTables{},
 		StreamWords{Least: 8},
 		InPlace{},
 		Unroll{Vectors: 4},

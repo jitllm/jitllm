@@ -531,6 +531,15 @@ func (e *x86Lowerer) nodeSSE(i int) {
 		}
 		a.HADDPS(r, r, r)
 		a.HADDPS(r, r, r)
+	case OpBytes:
+		if e.gpr(i) || nd.Tmp == 0 {
+			e.fail("node %d: a byte table outside vector lanes", i)
+			return
+		}
+		t := x86.Reg(nd.Tmp - 1)
+		a.MOVDQULoad(t, tableSlot(0))
+		a.PSHUFB(t, t, e.reg(nd.A))
+		a.MOVAPS(e.reg(i), t)
 	default:
 		e.fail("node %d: no SSE form of %s.%s", i, nd.Op, nd.Type)
 	}

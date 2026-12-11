@@ -346,6 +346,11 @@ func Lower(k *ir.Kernel, target string, opts ...Option) (string, error) {
 			b.Op("sub.rn.f16x2 %v,%v,%v;", r, reg[a0], reg[a1])
 			reg[v] = r
 
+		case ir.OpPerm:
+			r := b.Reg(B32)
+			b.Op("prmt.b32 %v,%v,%v,%v;", r, reg[a0], reg[a1], reg[a2])
+			reg[v] = r
+
 		case ir.OpPackHalves:
 			r := b.Reg(B32)
 			sel := 0x5410
