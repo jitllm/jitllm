@@ -40,8 +40,10 @@ type Arith[V any] interface {
 	And(a, b V) V
 	Xor(a, b V) V
 	Word(p Plane, i V) V
-	// Code is entry q of a 16-entry code table.
+	// Code is entry q of a 16-entry code table; Bytes is each of q's four
+	// bytes, every one below 16, replaced by its entry.
 	Code(t *[16]uint8, q V) V
+	Bytes(t *[16]uint8, q V) V
 	// Half is the low binary16 half of a u32 as a float, F32 its bits as a
 	// float, Int it as a signed int32 converted to a float, Float it as an
 	// unsigned one converted.
@@ -227,12 +229,7 @@ func DecodeWord[V any](a Arith[V], l TypeLayout, rows int, r, c V) (codes V, ok 
 		return e2m1Word(a, q), true
 	}
 	if l.Codes != nil {
-		m := u(uint32(1)<<bits - 1)
-		t := a.Code(l.Codes, a.And(q, m))
-		for b := 1; b < 4; b++ {
-			t = a.Add(t, a.Shl(a.Code(l.Codes, a.And(a.Shr(q, u(uint32(8*b))), m)), u(uint32(8*b))))
-		}
-		return t, true
+		return a.Bytes(l.Codes, q), true
 	}
 	if hi > 0 {
 		lanes := 8 / hi

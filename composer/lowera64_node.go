@@ -419,6 +419,15 @@ func (e *a64Lowerer) node(i int) {
 		a.FADDP4s(lo(r), lo(r), lo(r))
 		a.FADDP4s(lo(r), lo(r), lo(r))
 		a.MOVIzero(hi(r))
+	case OpBytes:
+		if x.gpr(i) || nd.Tmp == 0 {
+			e.fail("node %d: a byte table outside vector lanes", i)
+			return
+		}
+		t, r, s := lo(x86.Reg(nd.Tmp-1)), e.reg(i), e.reg(nd.A)
+		e.vaccess(a64.A64LdrQ, t, a64Mem{a64.SP, a64Table})
+		a.TBL(lo(r), t, lo(s))
+		a.TBL(hi(r), t, hi(s))
 	default:
 		e.fail("node %d: no arm64 form of %s.%s", i, nd.Op, nd.Type)
 	}

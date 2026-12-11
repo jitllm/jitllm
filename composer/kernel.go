@@ -496,8 +496,17 @@ const (
 	// element of the run alike (an iteration's sum over runs). A device's
 	// pass forms it (SpanLanes, SpanThreads); no lowering reads it.
 	OpSpanSum
+	// OpBytes is each of A's four bytes, every one below 16, replaced by
+	// its entry of the sixteen-byte table Bufs[Buf] states (Buf.Words): a
+	// byte shuffle's lookup, formed only for a device that states it
+	// (Profile.ByteTable). It reads no memory.
+	OpBytes
 	numOps
 )
+
+// readsBuf reports whether op names a buffer (Node.Buf) a copy of its node
+// into another kernel re-points.
+func (op Op) readsBuf() bool { return op == OpLoad || op == OpBytes }
 
 // byteDot reports whether op is a dot of four bytes a word.
 func (op Op) byteDot() bool { return op == OpDot4 || op == OpDot4U }
@@ -801,6 +810,8 @@ func (o Op) String() string {
 		return "packhalves"
 	case OpSpanSum:
 		return "spansum"
+	case OpBytes:
+		return "bytes"
 	}
 	return fmt.Sprintf("op%d", o)
 }

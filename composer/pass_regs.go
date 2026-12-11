@@ -2251,7 +2251,7 @@ func (b *binder86) vectors() error {
 				k.Nodes[i].Tmp2 = ts[1] + 1
 			}
 		}
-		if nd.Op == OpSelect || nd.Op == OpZip || k.unsignedLanes(i) {
+		if nd.Op == OpSelect || nd.Op == OpZip || nd.Op == OpBytes || k.unsignedLanes(i) {
 			var held []int
 			for _, a := range k.Operands(&nd) {
 				if r := k.Nodes[*a].Reg - 1; r >= 0 && k.needsVector(*a) && !busy[r] {
@@ -2266,6 +2266,9 @@ func (b *binder86) vectors() error {
 			if t < 0 {
 				if nd.Op == OpLess {
 					return errors.New("no register for an unsigned compare")
+				}
+				if nd.Op == OpBytes {
+					return errors.New("no register for a byte table")
 				}
 				return errors.New("no register for a select")
 			}
