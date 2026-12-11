@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -19,18 +21,25 @@ import (
 // Moonshot's models ship it with no tokenizer.json: the pre-tokenizer is a
 // pat_str in Python source, and the merges are implicit in the ranks.
 
-// tiktokenPre names the pre-tokenizer a tiktoken vocabulary was trained with,
-// keyed by the vocabulary file's sha256.
+// tiktokenPres (tiktoken.json) names the pre-tokenizer each tiktoken
+// vocabulary was trained with, keyed by the vocabulary file's sha256.
 //
 // It is keyed by hash because the file carries no name and the pattern lives
 // in Python source (tokenization_kimi.py's pat_str): one vocabulary identity
 // pairs with one pattern (RULE 7m). An unlisted hash is refused, naming it.
-func tiktokenPre(key string) (string, bool) {
-	switch key {
-	case "b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103":
-		return "kimi-k2", true
+//
+//go:embed tiktoken.json
+var tiktokenPresJSON []byte
+
+// tiktokenPre is the pre-tokenizer tiktoken.json pairs with the vocabulary
+// of sha256 key, false for one it does not list.
+func tiktokenPre(key string) (string, bool, error) {
+	var pres map[string]string
+	if err := json.Unmarshal(tiktokenPresJSON, &pres); err != nil {
+		return "", false, fmt.Errorf("convert: tiktoken.json: %w", err)
 	}
-	return "", false
+	pre, ok := pres[key]
+	return pre, ok, nil
 }
 
 // hfTiktokenVocab builds the container's tokenizer from tiktoken.model and
@@ -42,7 +51,10 @@ func hfTiktokenVocab(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(raw)
-	pre, ok := tiktokenPre(hex.EncodeToString(sum[:]))
+	pre, ok, err := tiktokenPre(hex.EncodeToString(sum[:]))
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, fmt.Errorf("convert: %s (sha256 %x) is a tiktoken vocabulary this "+
 			"converter has not paired with a pre-tokenizer; its pattern lives in the "+

@@ -627,10 +627,6 @@ func prepareTower(s *jlm.Source) error {
 			if err := reshapePatchEmbd(&s.Tensors[i], int(v.PatchSize), int(v.NEmbd)); err != nil {
 				return err
 			}
-		case jlm.RoleVMergeConv:
-			if err := reshapeMergeConv(&s.Tensors[i], int(v.NEmbd)); err != nil {
-				return err
-			}
 		}
 	}
 	return quantizeTower(s.Tensors)

@@ -606,6 +606,9 @@
    }
   },
   "glm4v": {"describe": "GLM-4.1V, GLM-4.5V, GLM-4.6V", "tensors": {"sizes": {"e": "vision.embedding_length"},
+          "model": {"mm.patch_merger.weight": {"role": "v_merge_conv", "do": [
+            {"shape": [-1, "vision.embedding_length", "at(shape, 3)", -1]}, {"type": "f32"}, {"transpose": [0, 2, 3, 1]},
+            {"reshape": [-1, "at(shape, 1) * at(shape, 2) * at(shape, 3)"]}]}},
           "block": {"v.attn_qkv.weight": [
             {"role": "v.attn_q.weight", "do": [{"reshape": ["3 * size.e", "size.e"]}, {"slice": [0, 0, "size.e"]}]},
             {"role": "v.attn_k.weight", "do": [{"reshape": ["3 * size.e", "size.e"]}, {"slice": [0, "size.e", "size.e"]}]},
@@ -776,6 +779,9 @@
   },
   "hunyuanvl": {"describe": "HunyuanOCR (HunyuanVL)", 
    "code": 51,
+   "tensors": {"model": {"mm.0.weight": {"role": "v_merge_conv", "do": [
+            {"shape": [-1, "vision.embedding_length", "at(shape, 3)", -1]}, {"type": "f32"}, {"transpose": [0, 2, 3, 1]},
+            {"reshape": [-1, "at(shape, 1) * at(shape, 2) * at(shape, 3)"]}]}}},
    "output": {"tensor": "mm.model.fc.weight", "dim": 1},
    "requires": ["v.position_embd.weight"],
    "scale": "src['vision.spatial_merge_size'] | default(2)",

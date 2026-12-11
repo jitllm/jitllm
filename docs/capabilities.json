@@ -388,7 +388,7 @@
     },
     {
       "name": "Ernie4_5ForCausalLM",
-      "graph": "mixtral"
+      "graph": "ernie4_5"
     },
     {
       "name": "Ernie4_5_MoeForCausalLM",
@@ -452,11 +452,11 @@
     },
     {
       "name": "LlamaEncoderModel",
-      "graph": "mixtral"
+      "graph": "llama_encoder"
     },
     {
       "name": "LlamaForCausalLM",
-      "graph": "mixtral"
+      "graph": "llama"
     },
     {
       "name": "Ministral3ForCausalLM",
@@ -480,7 +480,7 @@
     },
     {
       "name": "Olmo3ForCausalLM",
-      "graph": "olmo2"
+      "graph": "olmo3"
     },
     {
       "name": "OlmoForCausalLM",
