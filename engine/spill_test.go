@@ -28,12 +28,17 @@ import (
 // The two devices are two cards (distinctCards); one card under two backends
 // is TestOneCardUnderTwoBackendsSpillsAndRelocates.
 func TestAFullCardSpillsABlockOntoTheNextOne(t *testing.T) {
-	fullCardSpills(t, testdevices.Take(t, 2, "cuda:0,cuda:1"), distinctCards)
+	fullCardSpills(t, testdevices.Take(t, 2, "cuda:0,cuda:1"), distinctCards, false)
 }
 
 // fullCardSpills is the spill gate over devs; card holds the opened tier to
-// the cards the caller means.
-func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)) {
+// the cards the caller means. onePool says devs are one card's devices,
+// spending one pool, which is the largest of its devices' caps: the
+// relocate arm sizes it at what both hold, the last device's cap raised to
+// the sum. At the larger cap alone the pool is short of what both hold
+// placed, its blocks stream from the start, and paging them absorbs the
+// history: nothing comes home, and the arm measured paging.
+func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU), onePool bool) {
 	p := jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm"))
 	if _, err := os.Stat(p); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proved nothing", err)
@@ -124,11 +129,21 @@ func fullCardSpills(t *testing.T, devs []string, card func(testing.TB, *gpu.GPU)
 	}
 	pst.Close()
 	probe.Close()
+	full := held
+	if onePool {
+		full = map[string]uint64{}
+		for i, name := range devs {
+			full[name] = held[name]
+			if i > 0 {
+				full[name] += full[devs[i-1]]
+			}
+		}
+	}
 	for _, c := range []struct {
 		name         string
 		caps         map[string]uint64
 		spill, reloc bool
-	}{{"spill", map[string]uint64{devs[0]: held[devs[0]]}, true, false}, {"relocate", held, false, true}} {
+	}{{"spill", map[string]uint64{devs[0]: held[devs[0]]}, true, false}, {"relocate", full, false, true}} {
 		t.Run(c.name, func(t *testing.T) {
 			g := open(t, c.caps)
 			if g == nil {

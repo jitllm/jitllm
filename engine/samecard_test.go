@@ -87,10 +87,11 @@ func TestOneCardUnderTwoBackendsIsOneBudget(t *testing.T) {
 
 // TestOneCardUnderTwoBackendsSpillsAndRelocates is the spill gate on one card
 // listed twice, a CUDA device and the Vulkan device of the same card: one
-// pool, sized at the larger cap, both views spending it at once while a
-// prompt's pieces are pipelined through them. A view that found room and
-// uploaded after lost it to the other between the two, and the prompt was
-// declined (4 of 9 runs on a V100).
+// pool, both views spending it at once while a prompt's pieces are
+// pipelined through them, sized for the relocate arm at what both hold
+// placed (fullCardSpills). A view that found room and uploaded after lost it
+// to the other between the two, and the prompt was declined (4 of 9 runs on
+// a V100).
 func TestOneCardUnderTwoBackendsSpillsAndRelocates(t *testing.T) {
 	c := testdevices.One("cuda:0")
 	vk := []string{"vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3", "vulkan:4", "vulkan:5", "vulkan:6", "vulkan:7"}
@@ -110,7 +111,7 @@ func TestOneCardUnderTwoBackendsSpillsAndRelocates(t *testing.T) {
 			if cardClash(g.Hardware()) == "" {
 				t.Fatalf("%s and %s opened as two cards", c, v)
 			}
-		})
+		}, true)
 		return
 	}
 	noDevice(t, c+" and a Vulkan device of the same card", nil)
@@ -282,7 +283,11 @@ func TestOneCardUnderTwoBackendsGrowsHistoryOnBoth(t *testing.T) {
 // cleared its blocks' stream marks, the slot was the bytes of the last page
 // out, short of the widest page-in's price, and a history's growth held its
 // bytes and not the driver's rounding, which went past the pool (90 MB of
-// slack hid all three).
+// slack hid all three). It failed for room once more: the long prompt's
+// block, sent home and offered back, landed on the streaming device and went
+// home again, its context's ask left there, and the streaming instance's
+// next step grew its scratch and formed its parts to that ask in a full
+// pool (devShared.askedBy).
 func TestOneCardUnderTwoBackendsWaitsForABusyDevice(t *testing.T) {
 	devs := sameCardPair(t)
 	p := jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm"))
