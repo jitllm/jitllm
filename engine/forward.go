@@ -116,8 +116,13 @@ type Instance struct {
 	// through, made once so binding a session (use) allocates nothing.
 	fnDevAt  func(key int) nn.KVShareDevice
 	fnCopyAt func(key int) nn.KVShareDevice
+	fnConvAt func(f nn.KVFmt) nn.KVConvDevice
 	fnRecAt  func(pos int) bool
 	fnEndsAt func(c int) [kvEndSeats]uint8
+	// homeStore is the store the instance's sessions last shared
+	// (ShareKV): the pages a card names for it go there as the card gives
+	// them up (releaseHome).
+	homeStore *SharedStore
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
@@ -3068,7 +3073,7 @@ func (s *Instance) SetGPULayers(n int) int {
 				return s.gpuLayers // refuse rather than lose the history
 			}
 		}
-		s.ld.ReleaseLayers(n, total)
+		s.releaseHome(n, total)
 		s.shrinkOnDev(n)
 	}
 	if n > s.gpuLayers {

@@ -723,6 +723,9 @@ func (g *devTier) dropKVLayer(kp *kvPool, li int) {
 	if !ok {
 		return
 	}
+	if g.homing && keyHist(li) == 0 && len(l.sh.byKey) > 0 {
+		g.homeNamed(keyBlock(li), l)
+	}
 	g.freeKVLayer(l)
 	delete(kp.layers, li)
 	if keyHist(li) == 0 && !kp.holdsRows(keyBlock(li)) {
@@ -1061,6 +1064,16 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 		}
 		kAll, vAll = append(hk, kAll...), append(hvs, vAll...)
 	}
+	pageRows(pl.geom, P, kf, byPos, kAll, vAll, k, v, from, pos, j0)
+	return nil
+}
+
+// pageRows turns pages read off the card into rows: kAll and vAll hold
+// pages j0 onwards, a page's keys kf floats (by element, or by position
+// where byPos) and its values by position, and k and v get positions
+// [from, pos), kvRow floats each.
+func pageRows(geom kvGeom, P, kf int, byPos bool, kAll, vAll, k, v []float32, from, pos, j0 int) {
+	kvRow := geom.kvRow
 	for t := from; t < pos; t++ {
 		j, o, r := t/P-j0, t%P, t-from
 		if byPos {
@@ -1069,21 +1082,63 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 			// the row: a v left zero overwrites the k just restored.
 			row := kAll[j*kf+o*kvRow : j*kf+(o+1)*kvRow]
 			copy(k[r*kvRow:(r+1)*kvRow], row)
-			if !pl.geom.mla {
+			if !geom.mla {
 				copy(v[r*kvRow:(r+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
 				continue
 			}
-			copy(k[r*kvRow:(r+1)*kvRow], row)
 			copy(v[r*kvRow:(r+1)*kvRow], row)
 			continue
 		}
 		for e := 0; e < kvRow; e++ {
-			k[r*kvRow+e] = kAll[j*kw+e*P+o]
+			k[r*kvRow+e] = kAll[j*kf+e*P+o]
 		}
 		// Widened, a binary16 page's floats are a float page's.
 		copy(v[r*kvRow:(r+1)*kvRow], vAll[j*P*kvRow+o*kvRow:j*P*kvRow+(o+1)*kvRow])
 	}
-	return nil
+}
+
+// namedRows reads pages ids of layer l off the card as rows, keys and
+// values [len(ids)*P][kvRow] floats each, as pagedMigrateFrom reads a
+// sequence's: a typed page widened on the card. Callers hold g.mu.
+func (g *devTier) namedRows(l *kvLayerPool, ids []uint32) (k, v []float32, err error) {
+	P, kvRow := g.kvp.p, l.geom.kvRow
+	kw, vw := l.geom.kWords(P), l.geom.vWords(P)
+	conv, keys := l.geom.convOf(P)
+	var hv *pageConv
+	if keys {
+		if hv, err = g.keptConv(conv); err != nil {
+			return nil, nil, err
+		}
+	}
+	read := func(pool backend.Buf, words int) ([]float32, error) {
+		if hv == nil {
+			return g.readPages(l, pool, ids, words)
+		}
+		offs := make([]int, len(ids))
+		for i, id := range ids {
+			offs[i] = int(id) * words * 4
+		}
+		all := make([]float32, len(ids)*P*kvRow)
+		return all, hv.widenPages(pool, offs, all, P*kvRow)
+	}
+	kAll, err := read(l.k, kw)
+	if err != nil {
+		return nil, nil, err
+	}
+	var vAll []float32
+	if vw > 0 {
+		if vAll, err = read(l.v, vw); err != nil {
+			return nil, nil, err
+		}
+	}
+	kf := kw
+	if keys {
+		kf = P * kvRow
+	}
+	n := len(ids) * P
+	k, v = make([]float32, n*kvRow), make([]float32, n*kvRow)
+	pageRows(l.geom, P, kf, l.geom.mla || keys, kAll, vAll, k, v, 0, n, 0)
+	return k, v, nil
 }
 
 // holdsBelow says sequence s holds layer l's pages of every position below

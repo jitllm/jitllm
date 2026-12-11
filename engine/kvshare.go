@@ -472,9 +472,9 @@ func (s *Instance) ShareKV(st *SharedStore) error {
 	case s.pos > 0:
 		return fmt.Errorf("model: ShareKV wants a fresh sequence, this one is at position %d", s.pos)
 	}
-	s.kv.store, s.kv.share = st, st
+	s.kv.store, s.kv.share, s.homeStore = st, st, st
 	if s.kv.devAt == nil {
-		s.kv.devAt, s.kv.copyAt = s.devAtFn()
+		s.kv.devAt, s.kv.copyAt, s.kv.convAt = s.devAtFn()
 	}
 	for li := s.kv.lo; li < len(s.kv.layers); li++ {
 		s.kv.layers[li].sh = st
@@ -879,7 +879,7 @@ func (kc *kvCache) faultShared(li, n int, key string) error {
 	// put into the session's table on the card (nn.KVShareDevice.MapKV), no
 	// byte moved.
 	if d := kc.dev(li); d != nil {
-		if kc.cardPage(li) == nil || !d.MapKV(kc.key(li), n, key, kc.mapEnd) {
+		if kc.cardPage(li) == nil || !d.MapKV(kc.key(li), n, key, kc.mapEnd) && !kc.uploadHome(li, n, key) {
 			kc.share.countCard(0, 2, 0)
 			return ErrNoPage
 		}
@@ -1034,4 +1034,95 @@ func (s *Instance) kvDevAt(key int) nn.KVShareDevice {
 	}
 	d, _ := s.ld.(nn.KVShareDevice)
 	return d
+}
+
+// uploadHome is faultShared's miss on a card answered from the store: a
+// page the card gave up as its block left (Instance.releaseHome) is widened
+// into rows, written into the session's page on the card and named there,
+// and the store's copy goes once nothing holds it -- the card holds it now.
+func (kc *kvCache) uploadHome(li, n int, key string) bool {
+	up, ok := kc.dev(li).(nn.KVHomeDevice)
+	if !ok || kc.convAt == nil {
+		return false
+	}
+	s := &kc.layers[li]
+	k := kc.share.acquire(kvStoreKey{key, li * 2, n}, s.pp)
+	if k == nil {
+		return false
+	}
+	v := k
+	if !s.latent {
+		if v = kc.share.acquire(kvStoreKey{key, li*2 + 1, n}, s.pp); v == nil {
+			kc.share.release(k)
+			return false
+		}
+	}
+	l := kc.kvl.atLayer(kc.cfg, li)
+	rows := s.p * l.kvDim()
+	fk, fv := make([]float32, rows), make([]float32, rows)
+	i, w := s.layout(l).At(0, 0, 0), s.p*l.slots(l.kvDim())
+	conv := kc.convAt(l.fmt)
+	ok = rowsConv(l, false, fk, k[i:i+w], conv) && rowsConv(l, false, fv, v[i:i+w], conv) &&
+		up.UploadKV(kc.key(li), n, key, fk, fv, kc.mapEnd)
+	if ok {
+		kc.share.idle(k)
+		if !s.latent {
+			kc.share.idle(v)
+		}
+	}
+	kc.share.release(k)
+	if !s.latent {
+		kc.share.release(v)
+	}
+	return ok
+}
+
+// releaseHome is ReleaseLayers of blocks [lo, hi): every page a card gives
+// up that it names for the prefix cache goes into the store the instance's
+// sessions share (kvHome), so a restore after the blocks left finds it on
+// the host, or on the card again (uploadHome). The card keeps the only copy
+// until then.
+func (s *Instance) releaseHome(lo, hi int) {
+	h, ok := s.ld.(nn.KVHomeDevice)
+	if !ok || s.homeStore == nil {
+		s.ld.ReleaseLayers(lo, hi)
+		return
+	}
+	h.ReleaseLayersHome(lo, hi, s.kvHome)
+}
+
+// kvHome puts block li's page n, which a card gave up under key, into the
+// home store as the CPU device holds it: its rows narrowed into a page of
+// the instance's layout. The instance's own page of it, brought home with
+// the block, becomes the store's copy instead (publishHost): held once.
+func (s *Instance) kvHome(li, n int, key string, k, v []float32) {
+	kc, st := s.kv, s.homeStore
+	pg := &kc.layers[li]
+	if pg.p == 0 || kc.src[li] != li || li < kc.lo {
+		return
+	}
+	if kc.share == st && kc.pageKey(li, n) == key && pg.resident(n) && (n+1)*pg.p <= s.pos {
+		kc.publishHost(li, n, key)
+		return
+	}
+	l := s.kvlAt(li)
+	w := pg.p * l.slots(l.kvDim())
+	if len(k) != pg.p*l.kvDim() || len(v) != len(k) {
+		return
+	}
+	conv := s.kvConvs[l.fmt]
+	kb, vb := pg.mem.Alloc(), []float32(nil)
+	i := pg.layout(l).At(0, 0, 0)
+	if !rowsConv(l, true, k, kb[i:i+w], conv) {
+		return
+	}
+	if !pg.latent {
+		if vb = pg.mem.Alloc(); !rowsConv(l, true, v, vb[i:i+w], conv) {
+			return
+		}
+	}
+	st.release(st.publish(kvStoreKey{key, li * 2, n}, kb, nil))
+	if !pg.latent {
+		st.release(st.publish(kvStoreKey{key, li*2 + 1, n}, vb, nil))
+	}
 }

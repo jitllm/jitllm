@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
@@ -44,7 +45,8 @@ func embedderFolder(t *testing.T) string {
 // sent home between the turns as the orchestrator demotes it (detach, demote)
 // and brought back to the card by its next generate (promote). Every second
 // turn restores from the first what the same turns restore on the CPU alone
-// (Finished.Restored), and the repeat restores at least as much.
+// (Finished.Restored), the repeat restores at least as much, and the second
+// turn after a demotion answers with the same tokens as without one.
 //
 // VIOLATION SIGNATURE: a demotion or promotion that drops the card's named
 // prefix pages instead of moving them, or a session re-placed that no longer
@@ -64,7 +66,10 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 		{Role: "system", Content: "You are a terse assistant. Answer in one short sentence."},
 		{Role: "user", Content: "Name one planet of the solar system."},
 	}
-	type turns struct{ first, second, again int }
+	type turns struct {
+		first, second, again int
+		ids                  []int32
+	}
 	run := func(t *testing.T, ids []string, held, moved bool) turns {
 		e := New(admitConfig(Config{ModelDir: dir, Version: "test",
 			OnDemand: LoadOptions{DeviceIDs: ids}}))
@@ -129,7 +134,7 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 		pro, dem, up, home := e.OrchCounts()
 		t.Logf("%v held=%v moved=%v: turn 1 restored %d of %d, turn 2 %d of %d, again %d of %d; orchestrator %d promotions, %d demotions, %d up, %d home",
 			ids, held, moved, a1.finished, a1.promptTokens, a2.finished, a2.promptTokens, a3.finished, a3.promptTokens, pro, dem, up, home)
-		return turns{a1.finished, a2.finished, a3.finished}
+		return turns{a1.finished, a2.finished, a3.finished, a2.ids}
 	}
 	for _, held := range []bool{false, true} {
 		name := "fresh"
@@ -141,8 +146,14 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 			if host.second == 0 {
 				t.Fatalf("the CPU restored nothing of turn 1 at turn 2: the gate has nothing to compare")
 			}
+			var stayed []int32
 			for _, moved := range []bool{false, true} {
 				card := run(t, []string{devs[0] + "=1200M", nn.CPU}, held, moved)
+				if !moved {
+					stayed = card.ids
+				} else if !slices.Equal(card.ids, stayed) {
+					t.Errorf("turn 2 after the demotion answered %v, %v without it", card.ids, stayed)
+				}
 				if card.second < host.second {
 					t.Errorf("moved=%v: turn 2 on the card restored %d positions, the CPU %d", moved, card.second, host.second)
 				}

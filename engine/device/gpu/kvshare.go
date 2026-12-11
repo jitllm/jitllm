@@ -40,6 +40,9 @@ type sharedIDs struct {
 	holds map[uint32]int
 	byKey map[string]uint32
 	used  map[uint32]uint64
+	// page is each id's page in the sequences holding it: a name stands
+	// for the positions up to its end, so every holder has it at one page.
+	page  map[uint32]int
 	clock uint64
 	// order is reclaimNamed's scratch, kept so a reclaim allocates nothing.
 	order []uint32
@@ -81,6 +84,7 @@ func (l *kvLayerPool) forgetNamed(id uint32) {
 	}
 	delete(l.sh.holds, id)
 	delete(l.sh.used, id)
+	delete(l.sh.page, id)
 }
 
 // reclaimNamed frees up to want unheld named pages (fenced, as a released
@@ -197,6 +201,10 @@ func (g *devTier) publishKV(kp *kvPool, l *kvLayerPool, s seqID, j int, key stri
 	if _, ok := l.sh.holds[id]; !ok {
 		l.sh.holds[id] = 1 // s holds it
 	}
+	if l.sh.page == nil {
+		l.sh.page = map[uint32]int{}
+	}
+	l.sh.page[id] = j
 	l.sh.byKey[key] = id
 	l.sh.touch(id)
 	return true
@@ -400,4 +408,88 @@ func (g *devTier) namesPages() bool {
 		}
 	}
 	return false
+}
+
+// homedPage is a named page a release read back for the host (homeNamed):
+// block li's page by its name there, keys and values as rows.
+type homedPage struct {
+	li, page int
+	key      string
+	k, v     []float32
+}
+
+// homeNamed reads layer l of block li's named pages back as rows before the
+// layer is freed, each under every name it answers to, for the release's
+// home (leaveLayers): what the card gives up of the prefix cache goes to
+// the host's. Pages it cannot read are let go, as they would have been.
+// Callers hold g.mu.
+func (g *devTier) homeNamed(li int, l *kvLayerPool) {
+	ids := make([]uint32, 0, len(l.sh.holds))
+	for id := range l.sh.holds {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	k, v, err := g.namedRows(l, ids)
+	if err != nil {
+		return
+	}
+	w := g.kvp.p * l.geom.kvRow
+	at := make(map[uint32]int, len(ids))
+	for i, id := range ids {
+		at[id] = i
+	}
+	for key, id := range l.sh.byKey {
+		i, ok := at[id]
+		if !ok {
+			continue
+		}
+		g.homed = append(g.homed, homedPage{li, l.sh.page[id], key, k[i*w : (i+1)*w], v[i*w : (i+1)*w]})
+	}
+	g.KVPagesHomed += len(ids)
+}
+
+// sendHome hands what the release read back to home and forgets it.
+// Callers hold g.mu.
+func (g *devTier) sendHome(home func(li, page int, key string, k, v []float32)) {
+	for i, h := range g.homed {
+		home(h.li, h.page, h.key, h.k, h.v)
+		g.homed[i] = homedPage{}
+	}
+	g.homed = g.homed[:0]
+}
+
+// uploadKV writes session sid's page j of block li from the rows k and v
+// ([P][kvRow] floats, keys then values) and names it key here, held by the
+// session as a mapped page is (mapKV): a page of the prefix cache the host
+// held while the block was away. The pages below j are the session's
+// already, and the sequence is then written to end at least.
+func (g *devTier) uploadKV(sid uint64, li, j int, key string, k, v []float32, end int) bool {
+	sv := g.as(sid)
+	if sv == nil {
+		return false
+	}
+	defer sv.done()
+	g = sv
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kp, l := g.sharedLayer(li)
+	s := seqID{sid, 0}
+	if l == nil || len(l.owned[s]) != j || key == "" {
+		return false
+	}
+	P := kp.p
+	w := kp.written[s]
+	if err := g.pagedMigrateFrom(sid, li, 0, j*P, k, v, (j+1)*P, true, true); err != nil {
+		g.fail(fmt.Sprintf("UploadKV: block %d: %v", li, err))
+		return false
+	}
+	kp.written[s] = max(w, end)
+	if !g.publishKV(kp, l, s, j, key) {
+		return false
+	}
+	g.KVPagesUploaded++
+	g.keepAhead(kp, l)
+	return true
 }

@@ -757,6 +757,10 @@ type Stats struct {
 	// sequence's table on the card, no byte moved (kvshare.go), and
 	// KVPagesCopied the named pages a write copied first.
 	KVPagesMapped, KVPagesCopied int
+	// KVPagesHomed counts the named pages a release read back for the
+	// host's prefix cache (homeNamed), and KVPagesUploaded the pages a
+	// restore wrote here from it and named (uploadKV).
+	KVPagesHomed, KVPagesUploaded int
 	// KVPositionsMigrated counts the positions of history a migration moved
 	// between the host and this device (pagedMigrate), each layer's apart.
 	KVPositionsMigrated int
@@ -1165,6 +1169,8 @@ func (s *Stats) add(o Stats) {
 	s.KVPagesMapped += o.KVPagesMapped
 	s.HeadChunks += o.HeadChunks
 	s.KVPagesCopied += o.KVPagesCopied
+	s.KVPagesHomed += o.KVPagesHomed
+	s.KVPagesUploaded += o.KVPagesUploaded
 	s.KVPositionsMigrated += o.KVPositionsMigrated
 	s.HistoryCopies += o.HistoryCopies
 	s.HistoryCopyPages += o.HistoryCopyPages
@@ -1642,6 +1648,10 @@ type devShared struct {
 	arenaBytes uint64
 	// tabPend are page-table writes waiting for flushTabs (kvpool.go).
 	tabPend []tabWrite
+	// homing says a release hands the named pages it frees to the host
+	// (leaveLayers' home), and homed is what it read back for it.
+	homing bool
+	homed  []homedPage
 	// exclSess is the session whose call holds the device exclusively
 	// (gpuSession.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
