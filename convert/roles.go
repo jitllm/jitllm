@@ -63,8 +63,9 @@ func (v tensorNames) roleOf(name string) (jlm.Role, bool) {
 	if r, ok := v.vocab[name]; ok {
 		return r, true
 	}
-	// A fused input projection is split at conversion (unfuseScan,
-	// unfuseShortConv); its role is reserved and never stored.
+	// A fused input projection is split at conversion by its statement's
+	// tensor table (scan.json, shortconv.json); its role is reserved and
+	// never stored.
 	if name == "ssm_in.weight" || name == "shortconv.in_proj.weight" {
 		return jlm.RoleSSMInProj, true
 	}
