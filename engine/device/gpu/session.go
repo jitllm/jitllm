@@ -77,6 +77,9 @@ type gpuSession struct {
 	cut []float32
 	// split is what a split step fills (SetSplit).
 	split *nn.SplitOut
+	// form is the rows of the call whose codes the next prompt calls run
+	// (SetForm).
+	form int
 }
 
 // SetPrompt says whether the session's calls that follow are a prompt's
@@ -101,10 +104,9 @@ func (s *gpuSession) SizeSpaces() { s.g.SizeSpaces() }
 func (s *gpuSession) BeginPlacement() { s.g.place.Lock() }
 func (s *gpuSession) EndPlacement() {
 	// The blocks paging their experts get the card's page space from the
-	// room placement left (GPU.makeSpace), before another session can place.
-	s.g.makeSpace()
-	s.g.warmStreams()
-	s.g.prewarmPromptWidths()
+	// room placement left (GPU.endPlacement), before another session can
+	// place.
+	s.g.endPlacement()
 	s.g.place.Unlock()
 }
 

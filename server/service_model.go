@@ -196,6 +196,7 @@ func (s *ModelService) LoadModel(ctx context.Context, req *connect.Request[v1.Lo
 		PageBudgetBytes: m.PageBudgetBytes,
 		DeviceIDs:       m.DeviceIds,
 		MaxDeviceBlocks: -1,
+		Keep:            m.Keep,
 	}
 	if m.MaxDeviceBlocks != nil {
 		o.MaxDeviceBlocks = int(*m.MaxDeviceBlocks)

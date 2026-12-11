@@ -68,7 +68,7 @@ func TestComposedGPUExperts(t *testing.T) {
 				dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 				rng := rand.New(rand.NewSource(71))
 				ran := 0
-				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4} {
+				for _, typ := range []quant.Type{quant.Q8_0, quant.Q4_K, quant.Q6_K, quant.MXFP4, quant.IQ4_XS} {
 					if K%256 != 0 && typ != quant.Q8_0 {
 						continue
 					}
@@ -356,7 +356,7 @@ func runExperts(d backend.Device, codes []composer.Code, kerns []backend.Kernel,
 				args[i] = b
 			case o.Kind == composer.OperandWeight || o.Kind == composer.OperandVector:
 				return nil, nil, fmt.Errorf("%s binds %+v, which the gate does not hold", c.Name, o)
-			case o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				b, ok := own[o]
 				if !ok {
 					if b, err = alloc(append([]uint32{uint32(rows)}, poisoned(guard)...)); err != nil {

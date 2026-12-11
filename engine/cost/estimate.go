@@ -22,31 +22,42 @@ type Composer interface {
 	Lower(ks []*composer.Kernel, d composer.Device) ([]composer.PartCode, error)
 }
 
-// Estimate is placement p's cost at step s, from the IR r forms of model f.
+// Estimate is placement p's cost at step s, from the IR r forms of model f:
+// each part's kernels formed alone, as a device forms each block it is
+// given, priced in the order the step runs them, a run of parts on one
+// device sharing its caches. A Kept former prices every placement from one
+// forming of each part on each device.
 func Estimate(r Former, f composer.Model, s composer.Step, p Placement) (Cost, error) {
 	parts, run, devs, err := placed(f, p)
 	if err != nil {
 		return Cost{}, err
 	}
+	keys := composer.NewStorageKeys(parts)
 	var total Cost
 	var errs []error
-	for i := 0; i < len(run); {
-		j := i + 1
-		for j < len(run) && devs[j] == devs[i] {
-			j++
+	var m *costModel
+	for i := range run {
+		if i == 0 || devs[i] != devs[i-1] {
+			m = priced(r, devs[i], s, keys)
 		}
-		ks, err := r.Kernels(f, run[i:j], i, s)
+		ks, err := r.Kernels(f, run[i:i+1], i, s)
 		errs = append(errs, err)
-		m := costModel{d: devs[i], s: s, keys: composer.NewStorageKeys(parts)}
 		for _, k := range ks {
 			total = total.add(m.cost(k))
 		}
-		i = j
 	}
 	for i := 1; i < len(run); i++ {
 		total = total.add(seam(run[i-1].Part, devs[i-1], devs[i], s))
 	}
 	return total, errors.Join(errs...)
+}
+
+// priced is a run of kernels on device d at step s, counted from what r keeps
+// where r is a Kept.
+func priced(r Former, d Device, s composer.Step, keys composer.StorageKeys) *costModel {
+	m := &costModel{d: d, s: s, keys: keys}
+	m.kept, _ = r.(*Kept)
+	return m
 }
 
 // Issued is the instructions of each class kernel k issues at step s on
@@ -120,7 +131,7 @@ func EstimateCodes(r Composer, f composer.Model, s composer.Step, p Placement, s
 		d := devs[i]
 		ks, err := r.Kernels(f, run[i:j], i, s)
 		errs = append(errs, err)
-		m := costModel{d: d, s: s, keys: composer.NewStorageKeys(parts)}
+		m := priced(r, d, s, composer.NewStorageKeys(parts))
 		for _, k := range ks {
 			if steady {
 				m.cost(k)
@@ -133,7 +144,7 @@ func EstimateCodes(r Composer, f composer.Model, s composer.Step, p Placement, s
 				errs = append(errs, err)
 				continue
 			}
-			e := estimator{k: k, s: s, trips: map[int]float64{}, homes: k.Homes()}
+			e := estimator{k: k, s: s, slots: d.Slots, trips: map[int]float64{}, homes: k.Homes()}
 			cc := CodeCost{Code: codes[0].Code, Part: k.Of, Device: d, Cost: c, Values: map[int]uint64{}, Reach: map[int]int64{}, Storage: map[int]composer.Operand{}}
 			// A GPU code binds the buffers it reaches, in their order.
 			var reached []bool
@@ -207,6 +218,7 @@ func Suggest(r Former, f composer.Model, s composer.Step, devices []Device) (Pla
 		return nil, Cost{}, err
 	}
 	n, m := len(parts), len(devices)
+	keys := composer.NewStorageKeys(parts)
 	own := make([][]Cost, n)
 	for i, part := range parts {
 		own[i] = make([]Cost, m)
@@ -216,7 +228,7 @@ func Suggest(r Former, f composer.Model, s composer.Step, devices []Device) (Pla
 				own[i][j] = Cost{Seconds: 1e30}
 				continue
 			}
-			m := costModel{d: d, s: s, keys: composer.NewStorageKeys(parts)}
+			m := priced(r, d, s, keys)
 			for _, k := range ks {
 				own[i][j] = own[i][j].add(m.cost(k))
 			}
@@ -259,10 +271,10 @@ func Suggest(r Former, f composer.Model, s composer.Step, devices []Device) (Pla
 		return func(p composer.Part) Device { return at[[2]int{int(p.Kind), p.Block}] }
 	}
 	// The search prices each part alone, but a run of parts on one device
-	// shares what the parts alone do not: a boundary fused, a value read
-	// from the cache it was written to. So the pick is held, priced as whole
-	// runs, against each device alone and against each of its runs moved
-	// whole onto a neighbour's device.
+	// shares what the parts alone do not: a value read from the cache it
+	// was written to. So the pick is held, priced as whole runs, against
+	// each device alone and against each of its runs moved whole onto a
+	// neighbour's device.
 	c := best[n-1][end]
 	if e, err := Estimate(r, f, s, place(pick)); err == nil {
 		c = e

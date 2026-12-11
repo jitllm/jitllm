@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -309,7 +310,7 @@ type row struct {
 	enqueued time.Time
 	depth    int32
 	// restored is the prompt positions the memory cache gave the row before
-	// it was queued (Instance.RestorePrefix); its prompt is fed from there. seal
+	// it was queued (Instance.RestorePrompt); its prompt is fed from there. seal
 	// has the row's prompt offered to the store once it has run.
 	restored int
 	seal     bool
@@ -626,6 +627,11 @@ func (lp *stepLoop) admit() {
 				lp.stats.admissions.Add(1)
 				lp.stats.admitWait.Add(int64(r.waited))
 				close(r.admitted)
+				if r.logits != nil {
+					// A whole-prompt hit: nothing of the prompt is left to run.
+					r.progressed()
+					lp.promptIn(r, r.logits)
+				}
 			}
 			room -= need
 			promised += need
@@ -1333,6 +1339,13 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 	if r.prompting() {
 		return
 	}
+	lp.promptIn(r, logits)
+}
+
+// promptIn makes r, whose prompt is in, a decoding row: logits are the ones
+// the prompt ended on, offered to the store with its history where r seals,
+// and its GenerateStarted is queued.
+func (lp *stepLoop) promptIn(r *row, logits []float32) {
 	r.logits = logits
 	if r.seal {
 		// The store gets this prompt as PrefillCached would have left it, once
@@ -1400,15 +1413,20 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	maxTokens := tokenLimit(o.MaxTokens, s.ms.Limit()-start-len(ids))
 	// The memory cache restores before the row is queued, on this goroutine
 	// (the caller reset the instance and attached the store), so the loop feeds
-	// only what it did not hold. It leaves at least one token to run: the row
-	// needs that token's logits.
+	// only what it did not hold. A whole-prompt hit takes the logits the prompt
+	// ended on (Instance.RestorePrompt) and runs nothing: the row decodes from
+	// them as the run that stored them did. They are copied out, since another
+	// session's step on the instance writes over its own.
 	restored := 0
+	var whole []float32
+	restoreStart := time.Now()
 	if store {
 		in, err := s.ms.Hold(ctx, engine.PhasePrefill)
 		if err != nil {
 			return err
 		}
-		n, err := in.RestorePrefix(ids)
+		n, lg, err := in.RestorePrompt(ids)
+		whole = slices.Clone(lg)
 		s.ms.Unhold(in)
 		if err != nil {
 			return err
@@ -1427,7 +1445,10 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		history:     held,
 		restored:    restored,
 		fed:         restored,
-		seal:        store,
+		seal:        store && whole == nil,
+		logits:      whole,
+		begun:       whole != nil,
+		promptStart: restoreStart,
 		reset:       !o.Continue && restored == 0,
 		fresh:       !o.Continue,
 		echo:        o.Echo,

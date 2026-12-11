@@ -242,6 +242,11 @@ func (s *gpuSession) SetLayerInputs(in []float32) { s.ple = in }
 // (nn.CutDevice), handed to every device it holds as its inputs are.
 func (s *gpuSession) SetCut(cut []float32) { s.cut = cut }
 
+// SetForm keeps the rows of the call whose codes this session's next
+// prompt calls run (nn.FormDevice), handed to every device it holds as its
+// inputs are.
+func (s *gpuSession) SetForm(rows int) { s.form = rows }
+
 // SetSplit keeps what this session's one-row calls fill as they split a
 // streamed mixture block's step by where its pages are (nn.SplitDevice),
 // handed to every device it holds as its inputs are.
@@ -276,7 +281,7 @@ func (s *gpuSession) inputsTo(ds []*devTier) []*devTier {
 
 // inputsOn hands the session's inputs to d alone.
 func (s *gpuSession) inputsOn(d *devTier) {
-	d.setInputs(s.sid, s.ple, s.prompt, s.toks, s.req, s.cut, s.split)
+	d.setInputs(s.sid, s.ple, s.prompt, s.toks, s.req, s.cut, s.split, s.form)
 }
 
 // pleRows is the staged per-layer inputs, n floats: the caller's rows, then

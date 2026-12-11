@@ -107,16 +107,16 @@ func runGPUGraph(d backend.Device, codes []composer.Code, g *graph.Graph, rowsOf
 					vec[o.Role] = b
 				}
 				args[i] = b
-			case o.Kind == composer.OperandTable && tables[o.Name] != nil:
-				b, ok := tab[o.Name]
+			case o.Kind == composer.OperandTable && tables[tableName(o)] != nil:
+				b, ok := tab[tableName(o)]
 				if !ok {
-					if b, err = alloc(tables[o.Name]); err != nil {
+					if b, err = alloc(tables[tableName(o)]); err != nil {
 						return nil, err
 					}
-					tab[o.Name] = b
+					tab[tableName(o)] = b
 				}
 				args[i] = b
-			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case bd.Words != nil || o.Kind == composer.OperandScratch || o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				b, ok := own[o]
 				if !ok {
 					words := bd.Words

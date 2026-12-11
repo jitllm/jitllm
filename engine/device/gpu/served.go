@@ -193,6 +193,8 @@ func (a partArg) what() string {
 		return fmt.Sprintf("weight %v plane %d", a.role, a.region)
 	case partVector:
 		return fmt.Sprintf("vector %v", a.role)
+	case partCut:
+		return "the rows its cut is chosen by"
 	}
 	return fmt.Sprintf("table %v", a.table)
 }
@@ -204,6 +206,9 @@ const (
 	partWeight
 	partVector
 	partTable
+	// partCut is the rows a code is chosen and cut by (composer.TableCut):
+	// the call's table, or the form's a call states (servedPart.formCalls).
+	partCut
 )
 
 // jlmType is a resident's format as the container names it: a packed type,
@@ -488,6 +493,8 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 				args = append(args, partArg{kind: partWeight, role: o.Role, region: o.Region, from: o.Instance})
 			case o.Kind == composer.OperandVector:
 				args = append(args, partArg{kind: partVector, role: o.Role})
+			case o.Kind == composer.OperandTable && o.Table == composer.TableCut:
+				args = append(args, partArg{kind: partCut})
 			case o.Kind == composer.OperandTable && sl.tables[o.Key()] != nil:
 				args = append(args, partArg{kind: partTable, table: o.Key()})
 			case o.Kind == composer.OperandTable && o.Table == composer.TableExperts && sl.paged != nil:
@@ -1064,10 +1071,14 @@ type unitLaunches struct{ matrix, attend, split, whole int }
 // launchCodes is launch of the form's codes [lo, hi).
 func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
 	f, sl := sv.f, &sv.sl
+	at := sv.rows
+	if sv.form > at {
+		at = sv.form
+	}
 	var matrix unitLaunches
 	for i := lo; i < hi; i++ {
 		fc, bufs := &f.codes[i], sv.args[i]
-		if !fc.geom.Runs(sv.rows, sv.keys) {
+		if !fc.geom.Runs(at, sv.keys) {
 			continue
 		}
 		for j, a := range f.args[i] {
@@ -1083,6 +1094,11 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 				b = sl.vectors[a.role]
 			case partTable:
 				b = sl.tables[a.table]
+			case partCut:
+				b = sl.tables[tableKey(composer.TableCall)]
+				if sv.form > sv.rows {
+					b = sv.formCalls
+				}
 			case partWeight:
 				r := sl.weights[a.role]
 				if t := rowTableOf(sl.rowTabs, a.role); t != nil {
@@ -1099,7 +1115,7 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 		}
 		groups := fc.groups
 		if sv.rows > 0 {
-			groups = fc.geom.LiveGroups(sv.rows)
+			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
 		}
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
@@ -1477,6 +1493,11 @@ type servedPart struct {
 	// reads, as its recording's key holds them: a form running another way
 	// past some (composer.Code.Keys) launches the way they take.
 	keys int
+	// form, where set, is the rows of the call whose codes the call runs
+	// (nn.FormDevice), and formCalls their word: its codes are chosen and
+	// its k cut as that call's, its launches its own rows'.
+	form      int
+	formCalls backend.Buf
 	// plan says the part was formed from its block's plan, the block not
 	// placed here (composeCode), and its bindings not yet the block's own
 	// (boundAsFormed).
@@ -1707,11 +1728,17 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
-	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
+	switch {
+	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
 			g.blockForms = append(g.blockForms, make([]int, b+1-len(g.blockForms))...)
 		}
 		g.blockForms[sk.graph.Block]++
+	case sk.kind == nn.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
+		if b := sk.graph.Block; b >= len(g.promptFormed) {
+			g.promptFormed = append(g.promptFormed, make([]int, b+1-len(g.promptFormed))...)
+		}
+		g.promptFormed[sk.graph.Block]++
 	}
 	return sv, nil
 }
@@ -1879,8 +1906,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	st.tab = growU32(st.tab, nExpert)
 	if st.cached() {
+		// An expert the space does not hold names its first slot: a row
+		// past the call's live rows may read it, and a form's bound is the
+		// sheets the space was formed at, not the slots it holds.
 		for e, slot := range st.slotOf {
-			st.tab[e] = uint32(slot)
+			st.tab[e] = uint32(max(slot, 0))
 		}
 	} else {
 		for j, e := range st.sel {

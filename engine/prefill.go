@@ -272,8 +272,11 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// it by nothing. Single-sequence only, because Forward writes row 0; a
 	// batch slot takes the chunked path at any length, and so does a prompt
 	// that picks labels, whose pick is the chunked path's last row: a
-	// restored prompt's tail may be a row or two.
-	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() {
+	// restored prompt's tail may be a row or two. Nor is a restored prompt's
+	// row decode: the run that stored the prompt computed it in the prompt's
+	// form, and a restore answers as that run did.
+	if (total == 1 || total <= s.forwardRowsFor() && len(src.given) == 0) && s.emb == nil && !s.picks() &&
+		(slot != 0 || !s.restoredTail()) {
 		var lg []float32
 		var err error
 		s.forwardPrompts++
@@ -417,6 +420,15 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			len(s.bidir) == 0 && !whole && !spanAll && s.recPointsOn() {
 			n = m
 		}
+		// A restored prompt's rows run in the chunks the whole prompt's run
+		// gave them: cut where those end, each in the form of the chunk it
+		// was (form), so a restore answers as that run did.
+		form := n
+		if slot == 0 && s.restoredTail() {
+			at := s.seqPos(slot)
+			n = min(n, width-at%width)
+			form = min(width, s.kvPrompt-at/width*width)
+		}
 		// A block an earlier chunk moved (relocateFor) can widen the
 		// device's chunk past what the prompt was sized for -- a second card
 		// makes it a pipeline (chunkOn) -- and so can a run.
@@ -538,7 +550,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			// grain. The head is the tail call after the loop. A decline is
 			// the prompt's error (refusal); a fault falls through to the
 			// chunk, whose call takes the fault's path.
-			if !s.opt.noTailRows && n >= 2 && n <= tailRowsMax && li == s.lo && hi == s.hi && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
+			if !s.opt.noTailRows && form >= 2 && form <= tailRowsMax && li == s.lo && hi == s.hi && !chunkBidir && s.rows == nil && r.run == nn.LayerRunner(s.ld) &&
 				!s.recurrent() && s.rowsRefusal() == nil {
 				pos := s.tailPos[:0]
 				for j := 0; j < n; j++ {
@@ -567,7 +579,15 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 				return nil, err
 			}
 			s.cutFor(r, hi-1, n)
-			if s.callTellOn(r, li, p0, n) && r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh) {
+			formed := form != n && r.form != nil
+			if formed {
+				r.form.SetForm(form)
+			}
+			ran := s.callTellOn(r, li, p0, n) && r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh)
+			if formed {
+				r.form.SetForm(0)
+			}
+			if ran {
 				headDone = fh != nil
 				li = hi - 1
 				if s.cutAt(li) {

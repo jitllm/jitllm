@@ -549,7 +549,7 @@ func cpuTestWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) [
 	}
 	f16At := map[layout.Quant][]int{
 		layout.Q4_0: {0}, layout.Q8_0: {0}, layout.Q5_0: {0}, layout.Q5_1: {0, 2},
-		layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.TQ2: {64},
+		layout.Q4_K: {0, 2}, layout.Q5_K: {0, 2}, layout.Q3_K: {108}, layout.Q6_K: {208}, layout.TQ2: {64}, layout.IQ4XS: {0},
 	}
 	nblk, bb := k/q.Elems(), q.BlockBytes()
 	raw := make([]byte, rows*nblk*bb)

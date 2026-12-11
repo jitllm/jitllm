@@ -2,11 +2,12 @@ package server
 
 import "testing"
 
-// TestARepeatedPromptOfWholePagesRestoresAllButItsLast: a request of one token
-// whose prompt is whole pages, sent again and again, restores every position but the
-// last from the memory cache, on the host and through the step loop, and
-// answers the same token: a request that restored the whole page leaves it in the cache for the next.
-func TestARepeatedPromptOfWholePagesRestoresAllButItsLast(t *testing.T) {
+// TestARepeatedPromptOfWholePagesRestoresWhole: a request of one token whose
+// prompt is whole pages, sent again and again, restores every position and the
+// logits the prompt ended on from the memory cache, on the host and through
+// the step loop, and answers the same token: a request that restored the whole
+// prompt leaves it in the cache for the next.
+func TestARepeatedPromptOfWholePagesRestoresWhole(t *testing.T) {
 	for _, device := range []bool{false, true} {
 		name := "host"
 		if device {
@@ -39,8 +40,8 @@ func TestARepeatedPromptOfWholePagesRestoresAllButItsLast(t *testing.T) {
 				}
 				for r := 1; r <= 3; r++ {
 					again := generate(t, e, o)
-					if again.started != n-1 {
-						t.Fatalf("%d ids: repeat %d restored %d positions, want %d", n, r, again.started, n-1)
+					if again.started != n {
+						t.Fatalf("%d ids: repeat %d restored %d positions, want %d", n, r, again.started, n)
 					}
 					if len(first.ids) != 1 || len(again.ids) != 1 || first.ids[0] != again.ids[0] {
 						t.Fatalf("%d ids: repeat %d answered %v, the first %v", n, r, again.ids, first.ids)

@@ -32,6 +32,7 @@ func cmdModels(ctx context.Context, c cli, args []string) error {
 	maxmem := fs.String("maxmem", "", "page budget for -load, e.g. 8G")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	kvF16 := fs.Bool("kv-f16", false, "force an f16 KV cache for -load (default: the engine's per-tier choice)")
+	keep := fs.Bool("keep", false, "with -load: never demote the model to make room for another")
 
 	unload := fs.String("unload", "", "a loaded model id to unload")
 	force := fs.Bool("force", false, "with -unload, close sessions holding the model instead of refusing")
@@ -58,7 +59,7 @@ func cmdModels(ctx context.Context, c cli, args []string) error {
 		return loadModel(ctx, c, cn, loadOpts{
 			path: *load, id: *id, devices: *devices, maxmem: *maxmem,
 			gpuLayers: *gpuLayers, gpuLayersSet: wasSet(fs, "gpu-layers"),
-			kvF16: *kvF16, kvF16Set: wasSet(fs, "kv-f16"),
+			kvF16: *kvF16, kvF16Set: wasSet(fs, "kv-f16"), keep: *keep,
 		})
 	case *unload != "":
 		resp, err := cn.Model.UnloadModel(ctx, connect.NewRequest(&v1.UnloadModelRequest{
@@ -167,10 +168,11 @@ type loadOpts struct {
 	gpuLayers                 int
 	gpuLayersSet              bool
 	kvF16, kvF16Set           bool
+	keep                      bool
 }
 
 func loadModel(ctx context.Context, c cli, cn *conn, o loadOpts) error {
-	req := &v1.LoadModelRequest{Path: o.path, ModelId: o.id, DeviceIds: csv(o.devices)}
+	req := &v1.LoadModelRequest{Path: o.path, ModelId: o.id, DeviceIds: csv(o.devices), Keep: o.keep}
 	if o.maxmem != "" {
 		// gpu.ParseBytes, so -maxmem means what it means to `jitllm run`.
 		b, err := gpu.ParseBytes(o.maxmem)
@@ -287,6 +289,12 @@ func describeModel(w io.Writer, m *v1.ModelInfo) {
 		where = strings.Join(ids, ",")
 	}
 	fmt.Fprintf(w, "  sessions     %d, default placement %s\n", m.GetSessionCount(), where)
+	if m.GetKeep() {
+		fmt.Fprintf(w, "  kept         never demoted to make room for another model\n")
+	}
+	for _, d := range m.GetDeviceCosts() {
+		fmt.Fprintf(w, "  %-12s %s\n", d.GetDeviceId(), costLine(d.GetHardware(), d.GetProfile()))
+	}
 }
 
 func templateNames(n []string) string {

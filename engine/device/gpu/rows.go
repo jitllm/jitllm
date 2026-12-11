@@ -994,7 +994,7 @@ func (g *devTier) stepRoom(lo, n int, head *nn.Head) (bool, error) {
 		}
 		return false, errStepBuild{g.LastErr}
 	}
-	if g.NoScratchReserve || g.kvCompact(g.promisedBytes(), nil) {
+	if g.NoScratchReserve || g.stepFits(0) {
 		return true, nil
 	}
 	g.fail(fmt.Sprintf("a %d-row step's scratch passes the budget (%d of %d bytes charged)", w, g.used, g.limit))
@@ -1020,7 +1020,7 @@ func (g *devTier) rowsHeadRoom(bs *blockScratch, head *nn.Head) bool {
 	if !bs.ragBuilt && (bs.ragLogits == nil || fresh) {
 		need += g.ragOutBytes(bs, vocab, g.bs.p.NEmbd)
 	}
-	if need == 0 || g.kvCompact(need+g.promisedBytes(), nil) {
+	if need == 0 || g.stepFits(need) {
 		return true
 	}
 	g.fail(fmt.Sprintf("a %d-row step's per-row head (%d bytes) does not fit the budget (%d of %d bytes charged)",

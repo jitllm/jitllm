@@ -290,7 +290,7 @@ type Config struct {
 	// SpacePages is the expert pages each card's one page space holds, a
 	// selected expert already there neither read nor sent, every block
 	// paging its experts drawing from it. 0 sizes it from the room the card
-	// has left after placement (GPU.makeSpace, expSpace); negative, or a
+	// has left after placement (sizeSpace, expSpace); negative, or a
 	// space not above the selection, is none; a device without room for the
 	// stated pages makes the space as large as the room holds
 	// (Stats.StreamCacheShort).
@@ -542,6 +542,8 @@ type Stats struct {
 	// once more for each relocation; paging its weights out and in forms
 	// nothing. Summed over the devices.
 	BlockForms []int
+	// PromptForms is BlockForms for the block's served prompt parts.
+	PromptForms []int
 	// PartsFormed counts the composer's forms the device compiled (a Key it
 	// held no compiled form of), PartKernels their kernels' driver
 	// compiles, and ScratchBuilds the batched scratches built: the census
@@ -988,6 +990,12 @@ func (s *Stats) add(o Stats) {
 	s.WholeAttends += o.WholeAttends
 	for i := range s.UnformedAtStepParts {
 		s.UnformedAtStepParts[i] += o.UnformedAtStepParts[i]
+	}
+	if n := len(o.PromptForms); n > len(s.PromptForms) {
+		s.PromptForms = append(s.PromptForms, make([]int, n-len(s.PromptForms))...)
+	}
+	for i, n := range o.PromptForms {
+		s.PromptForms[i] += n
 	}
 	if n := len(o.BlockForms); n > len(s.BlockForms) {
 		s.BlockForms = append(s.BlockForms, make([]int, n-len(s.BlockForms))...)
@@ -1893,8 +1901,9 @@ type devShared struct {
 	// takesGraphs a head chunk's by width and rows (servedRowTakeOf).
 	takeGraphs  map[int]*graph.Graph
 	takesGraphs map[[2]int]*graph.Graph
-	// blockForms is Stats.BlockForms, this device's.
-	blockForms []int
+	// blockForms and promptFormed are Stats.BlockForms and PromptForms,
+	// this device's.
+	blockForms, promptFormed []int
 	// everyRows is the word a served part whose call states no rows reads
 	// (everyRow).
 	everyRows backend.Buf
@@ -1992,10 +2001,13 @@ type devShared struct {
 	// Guarded by mu.
 	stream map[int]bool
 	// space is the model's expert page space on this card, nil for none
-	// (makeSpace), and dropNeed the most room a charge gave it back for
-	// since respace last cleared it. Guarded by mu.
-	space    *expSpace
-	dropNeed uint64
+	// (makeSpace); formStride and formSheets are the slot and the sheets
+	// the forms over a space are made at (formedFor); unseeded says a block
+	// of this placement took the seed's room (unseed), so no later offer
+	// seeds again. Guarded by mu.
+	space                  *expSpace
+	formStride, formSheets int
+	unseeded               bool
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
 	// stops them at Close.
@@ -2173,6 +2185,9 @@ type GPU struct {
 	// already holding another model's weights is counted for what it has left.
 	planHist, planHead uint64
 	planBase           []uint64
+	// headDue is a plan's head not yet placed: the placement's close leaves
+	// a card's expert page space to be made after it (endPlacement).
+	headDue bool
 	// left is, by session, the device each block it released was on, until
 	// the block is placed again: a block given back to be offered again
 	// (its experts paged in place of resident) goes back there rather than
@@ -2512,6 +2527,7 @@ func (d *devTier) stats() Stats {
 	s.TowerRows = d.towerVis().cap
 	s.Allocated, s.RoundingBytes = uint64(d.allocated()), d.rounding
 	s.BlockForms = append([]int(nil), d.blockForms...)
+	s.PromptForms = append([]int(nil), d.promptFormed...)
 	return s
 }
 
@@ -2645,10 +2661,10 @@ func (g *devTier) setRecSteps(sid uint64, n int) {
 
 // setInputs hands session sid's per-layer inputs to this device for its
 // next call (gpuSession.inputsTo).
-func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut) {
+func (g *devTier) setInputs(sid uint64, ple []float32, prompt bool, toks []int32, req []uint32, cut []float32, split *nn.SplitOut, form int) {
 	g.mu.Lock()
 	ds := g.sessOf(sid)
-	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split = ple, prompt, req, cut, split
+	ds.pleHost, ds.prompt, ds.reqHost, ds.cutHost, ds.split, ds.formRows = ple, prompt, req, cut, split, form
 	ds.stepToks = append(ds.stepToks[:0], toks...)
 	g.mu.Unlock()
 }

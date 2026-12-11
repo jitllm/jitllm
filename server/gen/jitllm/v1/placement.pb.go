@@ -1424,6 +1424,400 @@ func (x *SetPageBudgetResponse) GetFits() bool {
 	return false
 }
 
+type PlaceModelRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlaceModelRequest) Reset() {
+	*x = PlaceModelRequest{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlaceModelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlaceModelRequest) ProtoMessage() {}
+
+func (x *PlaceModelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlaceModelRequest.ProtoReflect.Descriptor instead.
+func (*PlaceModelRequest) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *PlaceModelRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+type PlaceModelResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Blocks on a device after, of block_count.
+	DeviceBlocks  int32 `protobuf:"varint,1,opt,name=device_blocks,json=deviceBlocks,proto3" json:"device_blocks,omitempty"`
+	BlockCount    int32 `protobuf:"varint,2,opt,name=block_count,json=blockCount,proto3" json:"block_count,omitempty"`
+	Millis        int64 `protobuf:"varint,3,opt,name=millis,proto3" json:"millis,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlaceModelResponse) Reset() {
+	*x = PlaceModelResponse{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlaceModelResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlaceModelResponse) ProtoMessage() {}
+
+func (x *PlaceModelResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlaceModelResponse.ProtoReflect.Descriptor instead.
+func (*PlaceModelResponse) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *PlaceModelResponse) GetDeviceBlocks() int32 {
+	if x != nil {
+		return x.DeviceBlocks
+	}
+	return 0
+}
+
+func (x *PlaceModelResponse) GetBlockCount() int32 {
+	if x != nil {
+		return x.BlockCount
+	}
+	return 0
+}
+
+func (x *PlaceModelResponse) GetMillis() int64 {
+	if x != nil {
+		return x.Millis
+	}
+	return 0
+}
+
+type DetachModelRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachModelRequest) Reset() {
+	*x = DetachModelRequest{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachModelRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachModelRequest) ProtoMessage() {}
+
+func (x *DetachModelRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachModelRequest.ProtoReflect.Descriptor instead.
+func (*DetachModelRequest) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *DetachModelRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+type DetachModelResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Blocks that left the cards.
+	BlocksMoved   int32 `protobuf:"varint,1,opt,name=blocks_moved,json=blocksMoved,proto3" json:"blocks_moved,omitempty"`
+	Millis        int64 `protobuf:"varint,2,opt,name=millis,proto3" json:"millis,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DetachModelResponse) Reset() {
+	*x = DetachModelResponse{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DetachModelResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DetachModelResponse) ProtoMessage() {}
+
+func (x *DetachModelResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DetachModelResponse.ProtoReflect.Descriptor instead.
+func (*DetachModelResponse) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *DetachModelResponse) GetBlocksMoved() int32 {
+	if x != nil {
+		return x.BlocksMoved
+	}
+	return 0
+}
+
+func (x *DetachModelResponse) GetMillis() int64 {
+	if x != nil {
+		return x.Millis
+	}
+	return 0
+}
+
+type SetModelKeepRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ModelId       string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Keep          bool                   `protobuf:"varint,2,opt,name=keep,proto3" json:"keep,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetModelKeepRequest) Reset() {
+	*x = SetModelKeepRequest{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetModelKeepRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetModelKeepRequest) ProtoMessage() {}
+
+func (x *SetModelKeepRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetModelKeepRequest.ProtoReflect.Descriptor instead.
+func (*SetModelKeepRequest) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *SetModelKeepRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *SetModelKeepRequest) GetKeep() bool {
+	if x != nil {
+		return x.Keep
+	}
+	return false
+}
+
+type SetModelKeepResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keep          bool                   `protobuf:"varint,1,opt,name=keep,proto3" json:"keep,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetModelKeepResponse) Reset() {
+	*x = SetModelKeepResponse{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetModelKeepResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetModelKeepResponse) ProtoMessage() {}
+
+func (x *SetModelKeepResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetModelKeepResponse.ProtoReflect.Descriptor instead.
+func (*SetModelKeepResponse) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *SetModelKeepResponse) GetKeep() bool {
+	if x != nil {
+		return x.Keep
+	}
+	return false
+}
+
+type SetSessionPinRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Pinned        bool                   `protobuf:"varint,2,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSessionPinRequest) Reset() {
+	*x = SetSessionPinRequest{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSessionPinRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSessionPinRequest) ProtoMessage() {}
+
+func (x *SetSessionPinRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSessionPinRequest.ProtoReflect.Descriptor instead.
+func (*SetSessionPinRequest) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SetSessionPinRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SetSessionPinRequest) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
+	}
+	return false
+}
+
+type SetSessionPinResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Pinned        bool                   `protobuf:"varint,1,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSessionPinResponse) Reset() {
+	*x = SetSessionPinResponse{}
+	mi := &file_jitllm_v1_placement_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSessionPinResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSessionPinResponse) ProtoMessage() {}
+
+func (x *SetSessionPinResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_placement_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSessionPinResponse.ProtoReflect.Descriptor instead.
+func (*SetSessionPinResponse) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_placement_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SetSessionPinResponse) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
+	}
+	return false
+}
+
 var File_jitllm_v1_placement_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_placement_proto_rawDesc = "" +
@@ -1547,12 +1941,35 @@ const file_jitllm_v1_placement_proto_rawDesc = "" +
 	"\fbudget_bytes\x18\x02 \x01(\x04R\vbudgetBytes\"_\n" +
 	"\x15SetPageBudgetResponse\x122\n" +
 	"\tresidency\x18\x01 \x01(\v2\x14.jitllm.v1.ResidencyR\tresidency\x12\x12\n" +
-	"\x04fits\x18\x02 \x01(\bR\x04fits*\x80\x01\n" +
+	"\x04fits\x18\x02 \x01(\bR\x04fits\".\n" +
+	"\x11PlaceModelRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\"r\n" +
+	"\x12PlaceModelResponse\x12#\n" +
+	"\rdevice_blocks\x18\x01 \x01(\x05R\fdeviceBlocks\x12\x1f\n" +
+	"\vblock_count\x18\x02 \x01(\x05R\n" +
+	"blockCount\x12\x16\n" +
+	"\x06millis\x18\x03 \x01(\x03R\x06millis\"/\n" +
+	"\x12DetachModelRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\"P\n" +
+	"\x13DetachModelResponse\x12!\n" +
+	"\fblocks_moved\x18\x01 \x01(\x05R\vblocksMoved\x12\x16\n" +
+	"\x06millis\x18\x02 \x01(\x03R\x06millis\"D\n" +
+	"\x13SetModelKeepRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
+	"\x04keep\x18\x02 \x01(\bR\x04keep\"*\n" +
+	"\x14SetModelKeepResponse\x12\x12\n" +
+	"\x04keep\x18\x01 \x01(\bR\x04keep\"M\n" +
+	"\x14SetSessionPinRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x16\n" +
+	"\x06pinned\x18\x02 \x01(\bR\x06pinned\"/\n" +
+	"\x15SetSessionPinResponse\x12\x16\n" +
+	"\x06pinned\x18\x01 \x01(\bR\x06pinned*\x80\x01\n" +
 	"\x0eRelocationPath\x12\x1f\n" +
 	"\x1bRELOCATION_PATH_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13RELOCATION_PATH_CPU\x10\x01\x12\x1a\n" +
 	"\x16RELOCATION_PATH_STAGED\x10\x02\x12\x18\n" +
-	"\x14RELOCATION_PATH_PEER\x10\x032\xd9\x04\n" +
+	"\x14RELOCATION_PATH_PEER\x10\x032\x9f\a\n" +
 	"\x10PlacementService\x12Q\n" +
 	"\fGetPlacement\x12\x1e.jitllm.v1.GetPlacementRequest\x1a\x1f.jitllm.v1.GetPlacementResponse\"\x00\x12Q\n" +
 	"\fSetPlacement\x12\x1e.jitllm.v1.SetPlacementRequest\x1a\x1f.jitllm.v1.SetPlacementResponse\"\x00\x12W\n" +
@@ -1560,7 +1977,12 @@ const file_jitllm_v1_placement_proto_rawDesc = "" +
 	"\rSetRelocation\x12\x1f.jitllm.v1.SetRelocationRequest\x1a .jitllm.v1.SetRelocationResponse\"\x00\x12G\n" +
 	"\bTuneSeam\x12\x1a.jitllm.v1.TuneSeamRequest\x1a\x1b.jitllm.v1.TuneSeamResponse\"\x000\x01\x12Q\n" +
 	"\fGetResidency\x12\x1e.jitllm.v1.GetResidencyRequest\x1a\x1f.jitllm.v1.GetResidencyResponse\"\x00\x12T\n" +
-	"\rSetPageBudget\x12\x1f.jitllm.v1.SetPageBudgetRequest\x1a .jitllm.v1.SetPageBudgetResponse\"\x00B\x9c\x01\n" +
+	"\rSetPageBudget\x12\x1f.jitllm.v1.SetPageBudgetRequest\x1a .jitllm.v1.SetPageBudgetResponse\"\x00\x12K\n" +
+	"\n" +
+	"PlaceModel\x12\x1c.jitllm.v1.PlaceModelRequest\x1a\x1d.jitllm.v1.PlaceModelResponse\"\x00\x12N\n" +
+	"\vDetachModel\x12\x1d.jitllm.v1.DetachModelRequest\x1a\x1e.jitllm.v1.DetachModelResponse\"\x00\x12Q\n" +
+	"\fSetModelKeep\x12\x1e.jitllm.v1.SetModelKeepRequest\x1a\x1f.jitllm.v1.SetModelKeepResponse\"\x00\x12T\n" +
+	"\rSetSessionPin\x12\x1f.jitllm.v1.SetSessionPinRequest\x1a .jitllm.v1.SetSessionPinResponse\"\x00B\x9c\x01\n" +
 	"\rcom.jitllm.v1B\x0ePlacementProtoP\x01Z6github.com/jitllm/jitllm/server/gen/jitllm/v1;jitllmv1\xa2\x02\x03JXX\xaa\x02\tJitllm.V1\xca\x02\tJitllm\\V1\xe2\x02\x15Jitllm\\V1\\GPBMetadata\xea\x02\n" +
 	"Jitllm::V1b\x06proto3"
 
@@ -1577,7 +1999,7 @@ func file_jitllm_v1_placement_proto_rawDescGZIP() []byte {
 }
 
 var file_jitllm_v1_placement_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_jitllm_v1_placement_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_jitllm_v1_placement_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_jitllm_v1_placement_proto_goTypes = []any{
 	(RelocationPath)(0),            // 0: jitllm.v1.RelocationPath
 	(*BlockPlacement)(nil),         // 1: jitllm.v1.BlockPlacement
@@ -1598,28 +2020,36 @@ var file_jitllm_v1_placement_proto_goTypes = []any{
 	(*GetResidencyResponse)(nil),   // 16: jitllm.v1.GetResidencyResponse
 	(*SetPageBudgetRequest)(nil),   // 17: jitllm.v1.SetPageBudgetRequest
 	(*SetPageBudgetResponse)(nil),  // 18: jitllm.v1.SetPageBudgetResponse
-	(BlockKind)(0),                 // 19: jitllm.v1.BlockKind
-	(BlockLocation)(0),             // 20: jitllm.v1.BlockLocation
-	(*ByteSize)(nil),               // 21: jitllm.v1.ByteSize
+	(*PlaceModelRequest)(nil),      // 19: jitllm.v1.PlaceModelRequest
+	(*PlaceModelResponse)(nil),     // 20: jitllm.v1.PlaceModelResponse
+	(*DetachModelRequest)(nil),     // 21: jitllm.v1.DetachModelRequest
+	(*DetachModelResponse)(nil),    // 22: jitllm.v1.DetachModelResponse
+	(*SetModelKeepRequest)(nil),    // 23: jitllm.v1.SetModelKeepRequest
+	(*SetModelKeepResponse)(nil),   // 24: jitllm.v1.SetModelKeepResponse
+	(*SetSessionPinRequest)(nil),   // 25: jitllm.v1.SetSessionPinRequest
+	(*SetSessionPinResponse)(nil),  // 26: jitllm.v1.SetSessionPinResponse
+	(BlockKind)(0),                 // 27: jitllm.v1.BlockKind
+	(BlockLocation)(0),             // 28: jitllm.v1.BlockLocation
+	(*ByteSize)(nil),               // 29: jitllm.v1.ByteSize
 }
 var file_jitllm_v1_placement_proto_depIdxs = []int32{
-	19, // 0: jitllm.v1.BlockPlacement.kind:type_name -> jitllm.v1.BlockKind
-	20, // 1: jitllm.v1.BlockPlacement.location:type_name -> jitllm.v1.BlockLocation
-	21, // 2: jitllm.v1.BlockPlacement.bytes:type_name -> jitllm.v1.ByteSize
-	21, // 3: jitllm.v1.BlockPlacement.history_per_position:type_name -> jitllm.v1.ByteSize
-	21, // 4: jitllm.v1.BlockPlacement.state_bytes:type_name -> jitllm.v1.ByteSize
+	27, // 0: jitllm.v1.BlockPlacement.kind:type_name -> jitllm.v1.BlockKind
+	28, // 1: jitllm.v1.BlockPlacement.location:type_name -> jitllm.v1.BlockLocation
+	29, // 2: jitllm.v1.BlockPlacement.bytes:type_name -> jitllm.v1.ByteSize
+	29, // 3: jitllm.v1.BlockPlacement.history_per_position:type_name -> jitllm.v1.ByteSize
+	29, // 4: jitllm.v1.BlockPlacement.state_bytes:type_name -> jitllm.v1.ByteSize
 	1,  // 5: jitllm.v1.Placement.blocks:type_name -> jitllm.v1.BlockPlacement
 	2,  // 6: jitllm.v1.Placement.declines:type_name -> jitllm.v1.PlacementDecline
-	21, // 7: jitllm.v1.Residency.resident:type_name -> jitllm.v1.ByteSize
-	21, // 8: jitllm.v1.Residency.budget:type_name -> jitllm.v1.ByteSize
-	21, // 9: jitllm.v1.Residency.bytes_read:type_name -> jitllm.v1.ByteSize
+	29, // 7: jitllm.v1.Residency.resident:type_name -> jitllm.v1.ByteSize
+	29, // 8: jitllm.v1.Residency.budget:type_name -> jitllm.v1.ByteSize
+	29, // 9: jitllm.v1.Residency.bytes_read:type_name -> jitllm.v1.ByteSize
 	3,  // 10: jitllm.v1.GetPlacementResponse.placement:type_name -> jitllm.v1.Placement
 	3,  // 11: jitllm.v1.SetPlacementResponse.placement:type_name -> jitllm.v1.Placement
 	3,  // 12: jitllm.v1.RelocateBlocksResponse.placement:type_name -> jitllm.v1.Placement
 	2,  // 13: jitllm.v1.RelocateBlocksResponse.declined:type_name -> jitllm.v1.PlacementDecline
 	0,  // 14: jitllm.v1.RelocateBlocksResponse.path:type_name -> jitllm.v1.RelocationPath
-	21, // 15: jitllm.v1.RelocateBlocksResponse.history:type_name -> jitllm.v1.ByteSize
-	21, // 16: jitllm.v1.RelocateBlocksResponse.copied:type_name -> jitllm.v1.ByteSize
+	29, // 15: jitllm.v1.RelocateBlocksResponse.history:type_name -> jitllm.v1.ByteSize
+	29, // 16: jitllm.v1.RelocateBlocksResponse.copied:type_name -> jitllm.v1.ByteSize
 	3,  // 17: jitllm.v1.TuneSeamResponse.placement:type_name -> jitllm.v1.Placement
 	4,  // 18: jitllm.v1.GetResidencyResponse.residency:type_name -> jitllm.v1.Residency
 	4,  // 19: jitllm.v1.SetPageBudgetResponse.residency:type_name -> jitllm.v1.Residency
@@ -1630,15 +2060,23 @@ var file_jitllm_v1_placement_proto_depIdxs = []int32{
 	13, // 24: jitllm.v1.PlacementService.TuneSeam:input_type -> jitllm.v1.TuneSeamRequest
 	15, // 25: jitllm.v1.PlacementService.GetResidency:input_type -> jitllm.v1.GetResidencyRequest
 	17, // 26: jitllm.v1.PlacementService.SetPageBudget:input_type -> jitllm.v1.SetPageBudgetRequest
-	6,  // 27: jitllm.v1.PlacementService.GetPlacement:output_type -> jitllm.v1.GetPlacementResponse
-	8,  // 28: jitllm.v1.PlacementService.SetPlacement:output_type -> jitllm.v1.SetPlacementResponse
-	10, // 29: jitllm.v1.PlacementService.RelocateBlocks:output_type -> jitllm.v1.RelocateBlocksResponse
-	12, // 30: jitllm.v1.PlacementService.SetRelocation:output_type -> jitllm.v1.SetRelocationResponse
-	14, // 31: jitllm.v1.PlacementService.TuneSeam:output_type -> jitllm.v1.TuneSeamResponse
-	16, // 32: jitllm.v1.PlacementService.GetResidency:output_type -> jitllm.v1.GetResidencyResponse
-	18, // 33: jitllm.v1.PlacementService.SetPageBudget:output_type -> jitllm.v1.SetPageBudgetResponse
-	27, // [27:34] is the sub-list for method output_type
-	20, // [20:27] is the sub-list for method input_type
+	19, // 27: jitllm.v1.PlacementService.PlaceModel:input_type -> jitllm.v1.PlaceModelRequest
+	21, // 28: jitllm.v1.PlacementService.DetachModel:input_type -> jitllm.v1.DetachModelRequest
+	23, // 29: jitllm.v1.PlacementService.SetModelKeep:input_type -> jitllm.v1.SetModelKeepRequest
+	25, // 30: jitllm.v1.PlacementService.SetSessionPin:input_type -> jitllm.v1.SetSessionPinRequest
+	6,  // 31: jitllm.v1.PlacementService.GetPlacement:output_type -> jitllm.v1.GetPlacementResponse
+	8,  // 32: jitllm.v1.PlacementService.SetPlacement:output_type -> jitllm.v1.SetPlacementResponse
+	10, // 33: jitllm.v1.PlacementService.RelocateBlocks:output_type -> jitllm.v1.RelocateBlocksResponse
+	12, // 34: jitllm.v1.PlacementService.SetRelocation:output_type -> jitllm.v1.SetRelocationResponse
+	14, // 35: jitllm.v1.PlacementService.TuneSeam:output_type -> jitllm.v1.TuneSeamResponse
+	16, // 36: jitllm.v1.PlacementService.GetResidency:output_type -> jitllm.v1.GetResidencyResponse
+	18, // 37: jitllm.v1.PlacementService.SetPageBudget:output_type -> jitllm.v1.SetPageBudgetResponse
+	20, // 38: jitllm.v1.PlacementService.PlaceModel:output_type -> jitllm.v1.PlaceModelResponse
+	22, // 39: jitllm.v1.PlacementService.DetachModel:output_type -> jitllm.v1.DetachModelResponse
+	24, // 40: jitllm.v1.PlacementService.SetModelKeep:output_type -> jitllm.v1.SetModelKeepResponse
+	26, // 41: jitllm.v1.PlacementService.SetSessionPin:output_type -> jitllm.v1.SetSessionPinResponse
+	31, // [31:42] is the sub-list for method output_type
+	20, // [20:31] is the sub-list for method input_type
 	20, // [20:20] is the sub-list for extension type_name
 	20, // [20:20] is the sub-list for extension extendee
 	0,  // [0:20] is the sub-list for field type_name
@@ -1657,7 +2095,7 @@ func file_jitllm_v1_placement_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_placement_proto_rawDesc), len(file_jitllm_v1_placement_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   18,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

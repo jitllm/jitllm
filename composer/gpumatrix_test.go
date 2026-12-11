@@ -87,8 +87,11 @@ func matrixWeights(t quant.Type, q layout.Quant, rows, k int, rng *rand.Rand) []
 // each row held to the oracle within
 // binary16's rounding of both factors, rows whose magnitudes reach past
 // binary16's range among them (every fifth times 2^20), and every word past
-// the call's rows and the guard after them untouched. Two violations must fail: the
-// weight's words moved by one, and the reference over the next row's input.
+// the call's rows and the guard after them untouched. A call of fewer rows
+// launched in the capacity's form (composer.TableCut) must give the
+// capacity's call's rows bit for bit, where in its own form some call does
+// not. Two violations must fail: the weight's words moved by one, and the
+// reference over the next row's input.
 func TestComposedGPUMatrix(t *testing.T) {
 	testlock.GPU(t)
 	devs, closeAll := matrixDevices(t)
@@ -97,7 +100,7 @@ func TestComposedGPUMatrix(t *testing.T) {
 		t.Skip("no device here multiplies binary16 tiles")
 	}
 	const guard = 64
-	formats := []quant.Type{quant.F16, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K}
+	formats := []quant.Type{quant.F16, quant.Q8_0, quant.Q3_K, quant.Q4_K, quant.Q5_K, quant.Q6_K, quant.IQ4_XS}
 	names := slices.Sorted(func(yield func(string) bool) {
 		for n := range devs {
 			if !yield(n) {
@@ -111,7 +114,7 @@ func TestComposedGPUMatrix(t *testing.T) {
 			dev := gpuDevice(d)
 			dev.Matrix = [3]int{matrixTile().M, matrixTile().N, matrixTile().K}
 			rng := rand.New(rand.NewSource(53))
-			ran, cuts, banded, vecRan, matRan := 0, 0, 0, 0, 0
+			ran, cuts, banded, vecRan, matRan, parted := 0, 0, 0, 0, 0, 0
 			calls100 := []int{1, 15, 33, 64, 100}
 			smalls := []int{1, 15, 33, 64, 140}
 			// The last shapes' row tiles and outputs fill the units at
@@ -242,13 +245,13 @@ func TestComposedGPUMatrix(t *testing.T) {
 							}
 							want8 = int8Projection(t, typ, w, x, n, k, 32, false)
 						}
-						runX := func(x []float32, L int, planes [3][]uint32) []float32 {
+						runX := func(x []float32, L, F int, planes [3][]uint32) []float32 {
 							xs := make([]float32, capacity*k)
 							copy(xs, x[:L*k])
 							for i := L * k; i < len(xs); i++ {
 								xs[i] = math.Float32frombits(guardWord)
 							}
-							res, tail, err := runGraphRows(d, formed, op.kerns, in, out, xs, capacity*n, guard, planes, L)
+							res, tail, err := runGraphRowsFormed(d, formed, op.kerns, in, out, xs, capacity*n, guard, planes, L, F, nil)
 							if err != nil {
 								t.Fatalf("%s: %v", what, err)
 							}
@@ -264,9 +267,9 @@ func TestComposedGPUMatrix(t *testing.T) {
 							}
 							return res[:L*n]
 						}
-						run := func(L int, planes [3][]uint32) []float32 { return runX(x, L, planes) }
+						run := func(L int, planes [3][]uint32) []float32 { return runX(x, L, L, planes) }
 						planes := [3][]uint32{qs, dw, sc}
-						if e := gpuNMSE(runX(big, capacity, planes), wantBig); math.IsNaN(e) || !(e < 2e-6) {
+						if e := gpuNMSE(runX(big, capacity, capacity, planes), wantBig); math.IsNaN(e) || !(e < 2e-6) {
 							t.Fatalf("%s: rows past binary16's range read NMSE %.3e against the oracle", what, e)
 						}
 						// A call of few rows runs the vector form beside the
@@ -281,9 +284,21 @@ func TestComposedGPUMatrix(t *testing.T) {
 							}
 							return false
 						}
+						// A call of fewer rows in the form of the capacity's
+						// (composer.TableCut) sums its rows as that call does,
+						// bit for bit; in its own it may not.
+						full := run(capacity, planes)
 						worst := 0.0
 						for _, L := range calls {
 							got := run(L, planes)
+							if L < capacity {
+								if !slices.Equal(runX(x, L, capacity, planes), full[:L*n]) {
+									t.Fatalf("%s: a call of %d rows in the form of %d sums otherwise than that call's first %d rows", what, L, capacity, L)
+								}
+								if !slices.Equal(got, full[:L*n]) {
+									parted++
+								}
+							}
 							e := gpuNMSE(got, want[:L*n])
 							if vectorAt(L) {
 								e = min(e, gpuNMSE(got, want8[:L*n]))
@@ -317,7 +332,10 @@ func TestComposedGPUMatrix(t *testing.T) {
 			if dev.Units > 0 && cuts == 0 {
 				t.Fatalf("%s: no projection's k was cut at launch: the calls of few rows never ran a cut", name)
 			}
-			t.Logf("%s: %d projections formed on the matrix unit, %d cut at launch, held to the oracle at calls of 1 to their capacity's rows", name, ran, cuts)
+			if dev.Units > 0 && parted == 0 {
+				t.Fatalf("%s: no call of fewer rows in its own form summed otherwise than the capacity's: the form's gate cannot see one", name)
+			}
+			t.Logf("%s: %d projections formed on the matrix unit, %d cut at launch, held to the oracle at calls of 1 to their capacity's rows; %d calls in their own form summed otherwise than the capacity's, every one in its form alike", name, ran, cuts, parted)
 		})
 	}
 }

@@ -392,7 +392,7 @@ func runRolesAt(d backend.Device, op *loneOp, ins map[graph.ValueID][]float32, w
 					return nil, fmt.Errorf("%s binds %v, which the gate does not hold", c.Name, o.Role)
 				}
 				w = p[o.Region]
-			case rows > 0 && o.Kind == composer.OperandTable && o.Name == "rows.n":
+			case rows > 0 && o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 				w = append([]uint32{uint32(rows)}, poisoned(guard)...)
 			case bd.Words != nil:
 				w = bd.Words

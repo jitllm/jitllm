@@ -120,16 +120,20 @@ func (k *Kernel) history() (Operand, bool) {
 
 // liveRows is the node of the call's rows: the word of the call's table, at
 // least one and at most capacity live.
-func (k *Kernel) liveRows(live int) int {
+func (k *Kernel) liveRows(live int) int { return k.tableRows(TableCall, live) }
+
+// tableRows is the node of the rows table t's word states, at least one and
+// at most capacity live.
+func (k *Kernel) tableRows(t Table, live int) int {
 	b := -1
 	for i, bf := range k.Bufs {
-		if bf.Kind == BufIn && bf.Operand == TableCall.op() {
+		if bf.Kind == BufIn && bf.Operand == t.op() {
 			b = i
 			break
 		}
 	}
 	if b < 0 {
-		b = k.buf(Buf{Kind: BufIn, Elem: ir.U32, Operand: TableCall.op(), Extent: 1})
+		b = k.buf(Buf{Kind: BufIn, Elem: ir.U32, Operand: t.op(), Extent: 1})
 	}
 	U := ir.U32
 	return k.bin(OpMin, U, k.bin(OpMax, U, k.load(b, k.u32(0)), k.u32(1)), k.u32(live))
@@ -144,8 +148,12 @@ func (k *Kernel) liveRows(live int) int {
 // 4096 rows of 1152 times 4096 rows does, and so does 147456 rows times a
 // share of 36864 in 147456.
 func (k *Kernel) liveElements(space []int, live, tile int) int {
+	return k.rowsElements(k.liveRows(live), space, live, tile)
+}
+
+// rowsElements is liveElements at the rows node rows.
+func (k *Kernel) rowsElements(rows int, space []int, live, tile int) int {
 	U := ir.U32
-	rows := k.liveRows(live)
 	var units int
 	if per := rowsPer(space[0], live, tile); per > 1 {
 		units = k.bin(OpDiv, U, k.bin(OpAdd, U, rows, k.u32(per-1)), k.u32(per))
@@ -201,13 +209,17 @@ func (c *Code) LiveUnitsOf(rows int) int {
 
 // LiveGroups is the workgroups a launch of the code runs at a call of rows
 // rows: its capacity's where it holds no rows of a step.
-func (c *Code) LiveGroups(rows int) int {
+func (c *Code) LiveGroups(rows int) int { return c.LiveGroupsFormed(rows, rows) }
+
+// LiveGroupsFormed is LiveGroups for a call of rows rows cut as a call of
+// form rows is (TableCut), never fewer than its own.
+func (c *Code) LiveGroupsFormed(rows, form int) int {
 	if c.Live == 0 || rows >= c.Live {
 		return c.Groups
 	}
 	units := c.LiveUnitsOf(rows)
 	if !c.Cut.Sums {
-		units *= c.Cut.Of(rows)
+		units *= c.Cut.Of(max(rows, form))
 	}
 	if c.Work {
 		return units * c.LiveInner

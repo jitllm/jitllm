@@ -214,7 +214,7 @@ func timeDecodeShape(t *testing.B, d backend.Device, dev composer.Device, model 
 					bf = normBuf
 				case o.Kind == composer.OperandWeight:
 					bf = planes[o.Region]
-				case o.Kind == composer.OperandTable && o.Name == "rows.n":
+				case o.Kind == composer.OperandTable && tableName(o) == "rows.n":
 					bf = up([]uint32{1})
 				default:
 					if bf = own[o]; bf == nil {

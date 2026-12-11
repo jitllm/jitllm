@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/placement.proto.
  */
 export const file_jitllm_v1_placement: GenFile = /*@__PURE__*/
-  fileDesc("ChlqaXRsbG0vdjEvcGxhY2VtZW50LnByb3RvEglqaXRsbG0udjEisQIKDkJsb2NrUGxhY2VtZW50Eg0KBWluZGV4GAEgASgFEiIKBGtpbmQYAiABKA4yFC5qaXRsbG0udjEuQmxvY2tLaW5kEioKCGxvY2F0aW9uGAMgASgOMhguaml0bGxtLnYxLkJsb2NrTG9jYXRpb24SEQoJZGV2aWNlX2lkGAQgASgJEiIKBWJ5dGVzGAUgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhQKDGNwdV9yZXNpZGVudBgGIAEoCBIxChRoaXN0b3J5X3Blcl9wb3NpdGlvbhgHIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZRIWCg5oaXN0b3J5X3dpbmRvdxgIIAEoBRIoCgtzdGF0ZV9ieXRlcxgJIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZSJhChBQbGFjZW1lbnREZWNsaW5lEhMKC2Jsb2NrX2luZGV4GAEgASgFEhEKCWRldmljZV9pZBgCIAEoCRIOCgZyZWFzb24YAyABKAkSFQoNb3V0X29mX21lbW9yeRgEIAEoCCKmAgoJUGxhY2VtZW50EhIKCnNlc3Npb25faWQYASABKAkSEAoIbW9kZWxfaWQYAiABKAkSKQoGYmxvY2tzGAMgAygLMhkuaml0bGxtLnYxLkJsb2NrUGxhY2VtZW50Ei0KCGRlY2xpbmVzGAQgAygLMhsuaml0bGxtLnYxLlBsYWNlbWVudERlY2xpbmUSFwoPY3B1X2Jsb2NrX2NvdW50GAUgASgFEhoKEmRldmljZV9ibG9ja19jb3VudBgGIAEoBRIWCg5oZWFkX29uX2RldmljZRgHIAEoCBIRCglkZW1vdGlvbnMYCCABKAMSEwoLcmVsb2NhdGlvbnMYCSABKAMSEAoIcmVjbGFpbXMYCiABKAMSEgoKcmVsb2NhdGluZxgLIAEoCCKmAgoJUmVzaWRlbmN5EhAKCG1vZGVsX2lkGAEgASgJEiUKCHJlc2lkZW50GAIgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEiMKBmJ1ZGdldBgDIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZRIOCgZmcmFtZXMYBCABKAUSDgoGYmxvY2tzGAUgASgFEhcKD3Jlc2lkZW50X2Jsb2NrcxgGIAEoBRIMCgRmaXRzGAcgASgIEhAKCHBhZ2VfaW5zGAggASgDEhEKCWV2aWN0aW9ucxgJIAEoAxIPCgdkcm9wcGVkGAwgASgDEicKCmJ5dGVzX3JlYWQYCiABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSFQoNcmVhZF9yZXF1ZXN0cxgLIAEoAyIpChNHZXRQbGFjZW1lbnRSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkiPwoUR2V0UGxhY2VtZW50UmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudCKjAQoTU2V0UGxhY2VtZW50UmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhIKCmRldmljZV9pZHMYAiADKAkSHgoRbWF4X2RldmljZV9ibG9ja3MYAyABKAVIAIgBARIbCg5oZWFkX29uX2RldmljZRgEIAEoCEgBiAEBQhQKEl9tYXhfZGV2aWNlX2Jsb2Nrc0IRCg9faGVhZF9vbl9kZXZpY2UiTwoUU2V0UGxhY2VtZW50UmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIOCgZtaWxsaXMYAiABKAMieQoVUmVsb2NhdGVCbG9ja3NSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkSEwoLZmlyc3RfYmxvY2sYAiABKAUSEgoKbGFzdF9ibG9jaxgDIAEoBRIUCgx0b19kZXZpY2VfaWQYBCABKAlKBAgFEAZSB3RvX2hvc3Qi4wIKFlJlbG9jYXRlQmxvY2tzUmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIUCgxibG9ja3NfbW92ZWQYAiABKAUSLQoIZGVjbGluZWQYAyADKAsyGy5qaXRsbG0udjEuUGxhY2VtZW50RGVjbGluZRIOCgZtaWxsaXMYBCABKAMSJwoEcGF0aBgFIAEoDjIZLmppdGxsbS52MS5SZWxvY2F0aW9uUGF0aBIkCgdoaXN0b3J5GAYgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhIKCmhlYWRfbW92ZWQYByABKAgSIwoGY29waWVkGAggASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhQKDHBhdXNlX21pY3JvcxgJIAEoAxIVCg1zdGFnZWRfYmxvY2tzGAogASgFEhYKDnByZXBhcmVfbWlsbGlzGAsgASgDIjsKFFNldFJlbG9jYXRpb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkSDwoHZW5hYmxlZBgCIAEoCCIoChVTZXRSZWxvY2F0aW9uUmVzcG9uc2USDwoHZW5hYmxlZBgBIAEoCCJkCg9UdW5lU2VhbVJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIVCg13YXJtdXBfdG9rZW5zGAIgASgFEhYKDnRva2Vuc19wZXJfcnVuGAMgASgFEg4KBnJvdW5kcxgEIAEoBSLIAQoQVHVuZVNlYW1SZXNwb25zZRINCgVyb3VuZBgBIAEoBRIfChdjYW5kaWRhdGVfZGV2aWNlX2Jsb2NrcxgCIAEoBRIUCgxtZWRpYW5fcmF0aW8YAyABKAESFwoPaXFyX292ZXJfbWVkaWFuGAQgASgBEhAKCGFjY2VwdGVkGAUgASgIEgwKBGRvbmUYBiABKAgSJwoJcGxhY2VtZW50GAcgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIMCgRub3RlGAggASgJIicKE0dldFJlc2lkZW5jeVJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkiPwoUR2V0UmVzaWRlbmN5UmVzcG9uc2USJwoJcmVzaWRlbmN5GAEgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeSI+ChRTZXRQYWdlQnVkZ2V0UmVxdWVzdBIQCghtb2RlbF9pZBgBIAEoCRIUCgxidWRnZXRfYnl0ZXMYAiABKAQiTgoVU2V0UGFnZUJ1ZGdldFJlc3BvbnNlEicKCXJlc2lkZW5jeRgBIAEoCzIULmppdGxsbS52MS5SZXNpZGVuY3kSDAoEZml0cxgCIAEoCCqAAQoOUmVsb2NhdGlvblBhdGgSHwobUkVMT0NBVElPTl9QQVRIX1VOU1BFQ0lGSUVEEAASFwoTUkVMT0NBVElPTl9QQVRIX0NQVRABEhoKFlJFTE9DQVRJT05fUEFUSF9TVEFHRUQQAhIYChRSRUxPQ0FUSU9OX1BBVEhfUEVFUhADMtkEChBQbGFjZW1lbnRTZXJ2aWNlElEKDEdldFBsYWNlbWVudBIeLmppdGxsbS52MS5HZXRQbGFjZW1lbnRSZXF1ZXN0Gh8uaml0bGxtLnYxLkdldFBsYWNlbWVudFJlc3BvbnNlIgASUQoMU2V0UGxhY2VtZW50Eh4uaml0bGxtLnYxLlNldFBsYWNlbWVudFJlcXVlc3QaHy5qaXRsbG0udjEuU2V0UGxhY2VtZW50UmVzcG9uc2UiABJXCg5SZWxvY2F0ZUJsb2NrcxIgLmppdGxsbS52MS5SZWxvY2F0ZUJsb2Nrc1JlcXVlc3QaIS5qaXRsbG0udjEuUmVsb2NhdGVCbG9ja3NSZXNwb25zZSIAElQKDVNldFJlbG9jYXRpb24SHy5qaXRsbG0udjEuU2V0UmVsb2NhdGlvblJlcXVlc3QaIC5qaXRsbG0udjEuU2V0UmVsb2NhdGlvblJlc3BvbnNlIgASRwoIVHVuZVNlYW0SGi5qaXRsbG0udjEuVHVuZVNlYW1SZXF1ZXN0Ghsuaml0bGxtLnYxLlR1bmVTZWFtUmVzcG9uc2UiADABElEKDEdldFJlc2lkZW5jeRIeLmppdGxsbS52MS5HZXRSZXNpZGVuY3lSZXF1ZXN0Gh8uaml0bGxtLnYxLkdldFJlc2lkZW5jeVJlc3BvbnNlIgASVAoNU2V0UGFnZUJ1ZGdldBIfLmppdGxsbS52MS5TZXRQYWdlQnVkZ2V0UmVxdWVzdBogLmppdGxsbS52MS5TZXRQYWdlQnVkZ2V0UmVzcG9uc2UiAEKcAQoNY29tLmppdGxsbS52MUIOUGxhY2VtZW50UHJvdG9QAVo2Z2l0aHViLmNvbS9qaXRsbG0vaml0bGxtL3NlcnZlci9nZW4vaml0bGxtL3YxO2ppdGxsbXYxogIDSlhYqgIJSml0bGxtLlYxygIJSml0bGxtXFYx4gIVSml0bGxtXFYxXEdQQk1ldGFkYXRh6gIKSml0bGxtOjpWMWIGcHJvdG8z", [file_jitllm_v1_common]);
+  fileDesc("ChlqaXRsbG0vdjEvcGxhY2VtZW50LnByb3RvEglqaXRsbG0udjEisQIKDkJsb2NrUGxhY2VtZW50Eg0KBWluZGV4GAEgASgFEiIKBGtpbmQYAiABKA4yFC5qaXRsbG0udjEuQmxvY2tLaW5kEioKCGxvY2F0aW9uGAMgASgOMhguaml0bGxtLnYxLkJsb2NrTG9jYXRpb24SEQoJZGV2aWNlX2lkGAQgASgJEiIKBWJ5dGVzGAUgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhQKDGNwdV9yZXNpZGVudBgGIAEoCBIxChRoaXN0b3J5X3Blcl9wb3NpdGlvbhgHIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZRIWCg5oaXN0b3J5X3dpbmRvdxgIIAEoBRIoCgtzdGF0ZV9ieXRlcxgJIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZSJhChBQbGFjZW1lbnREZWNsaW5lEhMKC2Jsb2NrX2luZGV4GAEgASgFEhEKCWRldmljZV9pZBgCIAEoCRIOCgZyZWFzb24YAyABKAkSFQoNb3V0X29mX21lbW9yeRgEIAEoCCKmAgoJUGxhY2VtZW50EhIKCnNlc3Npb25faWQYASABKAkSEAoIbW9kZWxfaWQYAiABKAkSKQoGYmxvY2tzGAMgAygLMhkuaml0bGxtLnYxLkJsb2NrUGxhY2VtZW50Ei0KCGRlY2xpbmVzGAQgAygLMhsuaml0bGxtLnYxLlBsYWNlbWVudERlY2xpbmUSFwoPY3B1X2Jsb2NrX2NvdW50GAUgASgFEhoKEmRldmljZV9ibG9ja19jb3VudBgGIAEoBRIWCg5oZWFkX29uX2RldmljZRgHIAEoCBIRCglkZW1vdGlvbnMYCCABKAMSEwoLcmVsb2NhdGlvbnMYCSABKAMSEAoIcmVjbGFpbXMYCiABKAMSEgoKcmVsb2NhdGluZxgLIAEoCCKmAgoJUmVzaWRlbmN5EhAKCG1vZGVsX2lkGAEgASgJEiUKCHJlc2lkZW50GAIgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEiMKBmJ1ZGdldBgDIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZRIOCgZmcmFtZXMYBCABKAUSDgoGYmxvY2tzGAUgASgFEhcKD3Jlc2lkZW50X2Jsb2NrcxgGIAEoBRIMCgRmaXRzGAcgASgIEhAKCHBhZ2VfaW5zGAggASgDEhEKCWV2aWN0aW9ucxgJIAEoAxIPCgdkcm9wcGVkGAwgASgDEicKCmJ5dGVzX3JlYWQYCiABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSFQoNcmVhZF9yZXF1ZXN0cxgLIAEoAyIpChNHZXRQbGFjZW1lbnRSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkiPwoUR2V0UGxhY2VtZW50UmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudCKjAQoTU2V0UGxhY2VtZW50UmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhIKCmRldmljZV9pZHMYAiADKAkSHgoRbWF4X2RldmljZV9ibG9ja3MYAyABKAVIAIgBARIbCg5oZWFkX29uX2RldmljZRgEIAEoCEgBiAEBQhQKEl9tYXhfZGV2aWNlX2Jsb2Nrc0IRCg9faGVhZF9vbl9kZXZpY2UiTwoUU2V0UGxhY2VtZW50UmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIOCgZtaWxsaXMYAiABKAMieQoVUmVsb2NhdGVCbG9ja3NSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkSEwoLZmlyc3RfYmxvY2sYAiABKAUSEgoKbGFzdF9ibG9jaxgDIAEoBRIUCgx0b19kZXZpY2VfaWQYBCABKAlKBAgFEAZSB3RvX2hvc3Qi4wIKFlJlbG9jYXRlQmxvY2tzUmVzcG9uc2USJwoJcGxhY2VtZW50GAEgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIUCgxibG9ja3NfbW92ZWQYAiABKAUSLQoIZGVjbGluZWQYAyADKAsyGy5qaXRsbG0udjEuUGxhY2VtZW50RGVjbGluZRIOCgZtaWxsaXMYBCABKAMSJwoEcGF0aBgFIAEoDjIZLmppdGxsbS52MS5SZWxvY2F0aW9uUGF0aBIkCgdoaXN0b3J5GAYgASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhIKCmhlYWRfbW92ZWQYByABKAgSIwoGY29waWVkGAggASgLMhMuaml0bGxtLnYxLkJ5dGVTaXplEhQKDHBhdXNlX21pY3JvcxgJIAEoAxIVCg1zdGFnZWRfYmxvY2tzGAogASgFEhYKDnByZXBhcmVfbWlsbGlzGAsgASgDIjsKFFNldFJlbG9jYXRpb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkSDwoHZW5hYmxlZBgCIAEoCCIoChVTZXRSZWxvY2F0aW9uUmVzcG9uc2USDwoHZW5hYmxlZBgBIAEoCCJkCg9UdW5lU2VhbVJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIVCg13YXJtdXBfdG9rZW5zGAIgASgFEhYKDnRva2Vuc19wZXJfcnVuGAMgASgFEg4KBnJvdW5kcxgEIAEoBSLIAQoQVHVuZVNlYW1SZXNwb25zZRINCgVyb3VuZBgBIAEoBRIfChdjYW5kaWRhdGVfZGV2aWNlX2Jsb2NrcxgCIAEoBRIUCgxtZWRpYW5fcmF0aW8YAyABKAESFwoPaXFyX292ZXJfbWVkaWFuGAQgASgBEhAKCGFjY2VwdGVkGAUgASgIEgwKBGRvbmUYBiABKAgSJwoJcGxhY2VtZW50GAcgASgLMhQuaml0bGxtLnYxLlBsYWNlbWVudBIMCgRub3RlGAggASgJIicKE0dldFJlc2lkZW5jeVJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkiPwoUR2V0UmVzaWRlbmN5UmVzcG9uc2USJwoJcmVzaWRlbmN5GAEgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeSI+ChRTZXRQYWdlQnVkZ2V0UmVxdWVzdBIQCghtb2RlbF9pZBgBIAEoCRIUCgxidWRnZXRfYnl0ZXMYAiABKAQiTgoVU2V0UGFnZUJ1ZGdldFJlc3BvbnNlEicKCXJlc2lkZW5jeRgBIAEoCzIULmppdGxsbS52MS5SZXNpZGVuY3kSDAoEZml0cxgCIAEoCCIlChFQbGFjZU1vZGVsUmVxdWVzdBIQCghtb2RlbF9pZBgBIAEoCSJQChJQbGFjZU1vZGVsUmVzcG9uc2USFQoNZGV2aWNlX2Jsb2NrcxgBIAEoBRITCgtibG9ja19jb3VudBgCIAEoBRIOCgZtaWxsaXMYAyABKAMiJgoSRGV0YWNoTW9kZWxSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJIjsKE0RldGFjaE1vZGVsUmVzcG9uc2USFAoMYmxvY2tzX21vdmVkGAEgASgFEg4KBm1pbGxpcxgCIAEoAyI1ChNTZXRNb2RlbEtlZXBSZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEgwKBGtlZXAYAiABKAgiJAoUU2V0TW9kZWxLZWVwUmVzcG9uc2USDAoEa2VlcBgBIAEoCCI6ChRTZXRTZXNzaW9uUGluUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEg4KBnBpbm5lZBgCIAEoCCInChVTZXRTZXNzaW9uUGluUmVzcG9uc2USDgoGcGlubmVkGAEgASgIKoABCg5SZWxvY2F0aW9uUGF0aBIfChtSRUxPQ0FUSU9OX1BBVEhfVU5TUEVDSUZJRUQQABIXChNSRUxPQ0FUSU9OX1BBVEhfQ1BVEAESGgoWUkVMT0NBVElPTl9QQVRIX1NUQUdFRBACEhgKFFJFTE9DQVRJT05fUEFUSF9QRUVSEAMynwcKEFBsYWNlbWVudFNlcnZpY2USUQoMR2V0UGxhY2VtZW50Eh4uaml0bGxtLnYxLkdldFBsYWNlbWVudFJlcXVlc3QaHy5qaXRsbG0udjEuR2V0UGxhY2VtZW50UmVzcG9uc2UiABJRCgxTZXRQbGFjZW1lbnQSHi5qaXRsbG0udjEuU2V0UGxhY2VtZW50UmVxdWVzdBofLmppdGxsbS52MS5TZXRQbGFjZW1lbnRSZXNwb25zZSIAElcKDlJlbG9jYXRlQmxvY2tzEiAuaml0bGxtLnYxLlJlbG9jYXRlQmxvY2tzUmVxdWVzdBohLmppdGxsbS52MS5SZWxvY2F0ZUJsb2Nrc1Jlc3BvbnNlIgASVAoNU2V0UmVsb2NhdGlvbhIfLmppdGxsbS52MS5TZXRSZWxvY2F0aW9uUmVxdWVzdBogLmppdGxsbS52MS5TZXRSZWxvY2F0aW9uUmVzcG9uc2UiABJHCghUdW5lU2VhbRIaLmppdGxsbS52MS5UdW5lU2VhbVJlcXVlc3QaGy5qaXRsbG0udjEuVHVuZVNlYW1SZXNwb25zZSIAMAESUQoMR2V0UmVzaWRlbmN5Eh4uaml0bGxtLnYxLkdldFJlc2lkZW5jeVJlcXVlc3QaHy5qaXRsbG0udjEuR2V0UmVzaWRlbmN5UmVzcG9uc2UiABJUCg1TZXRQYWdlQnVkZ2V0Eh8uaml0bGxtLnYxLlNldFBhZ2VCdWRnZXRSZXF1ZXN0GiAuaml0bGxtLnYxLlNldFBhZ2VCdWRnZXRSZXNwb25zZSIAEksKClBsYWNlTW9kZWwSHC5qaXRsbG0udjEuUGxhY2VNb2RlbFJlcXVlc3QaHS5qaXRsbG0udjEuUGxhY2VNb2RlbFJlc3BvbnNlIgASTgoLRGV0YWNoTW9kZWwSHS5qaXRsbG0udjEuRGV0YWNoTW9kZWxSZXF1ZXN0Gh4uaml0bGxtLnYxLkRldGFjaE1vZGVsUmVzcG9uc2UiABJRCgxTZXRNb2RlbEtlZXASHi5qaXRsbG0udjEuU2V0TW9kZWxLZWVwUmVxdWVzdBofLmppdGxsbS52MS5TZXRNb2RlbEtlZXBSZXNwb25zZSIAElQKDVNldFNlc3Npb25QaW4SHy5qaXRsbG0udjEuU2V0U2Vzc2lvblBpblJlcXVlc3QaIC5qaXRsbG0udjEuU2V0U2Vzc2lvblBpblJlc3BvbnNlIgBCnAEKDWNvbS5qaXRsbG0udjFCDlBsYWNlbWVudFByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw", [file_jitllm_v1_common]);
 
 /**
  * @generated from message jitllm.v1.BlockPlacement
@@ -718,6 +718,171 @@ export const SetPageBudgetResponseSchema: GenMessage<SetPageBudgetResponse> = /*
   messageDesc(file_jitllm_v1_placement, 17);
 
 /**
+ * @generated from message jitllm.v1.PlaceModelRequest
+ */
+export type PlaceModelRequest = Message<"jitllm.v1.PlaceModelRequest"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+};
+
+/**
+ * Describes the message jitllm.v1.PlaceModelRequest.
+ * Use `create(PlaceModelRequestSchema)` to create a new message.
+ */
+export const PlaceModelRequestSchema: GenMessage<PlaceModelRequest> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 18);
+
+/**
+ * @generated from message jitllm.v1.PlaceModelResponse
+ */
+export type PlaceModelResponse = Message<"jitllm.v1.PlaceModelResponse"> & {
+  /**
+   * Blocks on a device after, of block_count.
+   *
+   * @generated from field: int32 device_blocks = 1;
+   */
+  deviceBlocks: number;
+
+  /**
+   * @generated from field: int32 block_count = 2;
+   */
+  blockCount: number;
+
+  /**
+   * @generated from field: int64 millis = 3;
+   */
+  millis: bigint;
+};
+
+/**
+ * Describes the message jitllm.v1.PlaceModelResponse.
+ * Use `create(PlaceModelResponseSchema)` to create a new message.
+ */
+export const PlaceModelResponseSchema: GenMessage<PlaceModelResponse> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 19);
+
+/**
+ * @generated from message jitllm.v1.DetachModelRequest
+ */
+export type DetachModelRequest = Message<"jitllm.v1.DetachModelRequest"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+};
+
+/**
+ * Describes the message jitllm.v1.DetachModelRequest.
+ * Use `create(DetachModelRequestSchema)` to create a new message.
+ */
+export const DetachModelRequestSchema: GenMessage<DetachModelRequest> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 20);
+
+/**
+ * @generated from message jitllm.v1.DetachModelResponse
+ */
+export type DetachModelResponse = Message<"jitllm.v1.DetachModelResponse"> & {
+  /**
+   * Blocks that left the cards.
+   *
+   * @generated from field: int32 blocks_moved = 1;
+   */
+  blocksMoved: number;
+
+  /**
+   * @generated from field: int64 millis = 2;
+   */
+  millis: bigint;
+};
+
+/**
+ * Describes the message jitllm.v1.DetachModelResponse.
+ * Use `create(DetachModelResponseSchema)` to create a new message.
+ */
+export const DetachModelResponseSchema: GenMessage<DetachModelResponse> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 21);
+
+/**
+ * @generated from message jitllm.v1.SetModelKeepRequest
+ */
+export type SetModelKeepRequest = Message<"jitllm.v1.SetModelKeepRequest"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+
+  /**
+   * @generated from field: bool keep = 2;
+   */
+  keep: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.SetModelKeepRequest.
+ * Use `create(SetModelKeepRequestSchema)` to create a new message.
+ */
+export const SetModelKeepRequestSchema: GenMessage<SetModelKeepRequest> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 22);
+
+/**
+ * @generated from message jitllm.v1.SetModelKeepResponse
+ */
+export type SetModelKeepResponse = Message<"jitllm.v1.SetModelKeepResponse"> & {
+  /**
+   * @generated from field: bool keep = 1;
+   */
+  keep: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.SetModelKeepResponse.
+ * Use `create(SetModelKeepResponseSchema)` to create a new message.
+ */
+export const SetModelKeepResponseSchema: GenMessage<SetModelKeepResponse> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 23);
+
+/**
+ * @generated from message jitllm.v1.SetSessionPinRequest
+ */
+export type SetSessionPinRequest = Message<"jitllm.v1.SetSessionPinRequest"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: bool pinned = 2;
+   */
+  pinned: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.SetSessionPinRequest.
+ * Use `create(SetSessionPinRequestSchema)` to create a new message.
+ */
+export const SetSessionPinRequestSchema: GenMessage<SetSessionPinRequest> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 24);
+
+/**
+ * @generated from message jitllm.v1.SetSessionPinResponse
+ */
+export type SetSessionPinResponse = Message<"jitllm.v1.SetSessionPinResponse"> & {
+  /**
+   * @generated from field: bool pinned = 1;
+   */
+  pinned: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.SetSessionPinResponse.
+ * Use `create(SetSessionPinResponseSchema)` to create a new message.
+ */
+export const SetSessionPinResponseSchema: GenMessage<SetSessionPinResponse> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_placement, 25);
+
+/**
  * RelocationPath is how a block's history went from one device to another.
  *
  * @generated from enum jitllm.v1.RelocationPath
@@ -840,6 +1005,48 @@ export const PlacementService: GenService<{
     methodKind: "unary";
     input: typeof SetPageBudgetRequestSchema;
     output: typeof SetPageBudgetResponseSchema;
+  },
+  /**
+   * A model, whatever its sessions: PlaceModel offers its blocks on the CPU
+   * to its cards as a generate's promotion does, demoting less deserving
+   * models to make room; DetachModel takes it off every card, its head and
+   * the scratch it reserved there with its blocks. A model with no session
+   * (one that only decides, or an encoder) is reached the same way.
+   *
+   * @generated from rpc jitllm.v1.PlacementService.PlaceModel
+   */
+  placeModel: {
+    methodKind: "unary";
+    input: typeof PlaceModelRequestSchema;
+    output: typeof PlaceModelResponseSchema;
+  },
+  /**
+   * @generated from rpc jitllm.v1.PlacementService.DetachModel
+   */
+  detachModel: {
+    methodKind: "unary";
+    input: typeof DetachModelRequestSchema;
+    output: typeof DetachModelResponseSchema;
+  },
+  /**
+   * Never a demotion victim: a kept model (every session of it, those
+   * opened later among them) or a pinned session keeps its blocks on the
+   * cards when another model needs room. Neither stops a promotion.
+   *
+   * @generated from rpc jitllm.v1.PlacementService.SetModelKeep
+   */
+  setModelKeep: {
+    methodKind: "unary";
+    input: typeof SetModelKeepRequestSchema;
+    output: typeof SetModelKeepResponseSchema;
+  },
+  /**
+   * @generated from rpc jitllm.v1.PlacementService.SetSessionPin
+   */
+  setSessionPin: {
+    methodKind: "unary";
+    input: typeof SetSessionPinRequestSchema;
+    output: typeof SetSessionPinResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_jitllm_v1_placement, 0);

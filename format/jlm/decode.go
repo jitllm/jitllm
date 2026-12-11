@@ -83,7 +83,7 @@ func (l TypeLayout) scStream() bool { return l.HasMin && l.SuperSub == 8 }
 func DecodeElement[V any](a Arith[V], l TypeLayout, rows int, r, c V) V {
 	code, scale, bias := DecodeParts(a, l, rows, r, c)
 	q := a.Float(code)
-	if l.Signed {
+	if l.Signed || l.negativeCodes() {
 		q = a.Int(code)
 	}
 	return a.FSub(a.FMul(scale, q), bias)
@@ -174,6 +174,9 @@ func DecodeParts[V any](a Arith[V], l TypeLayout, rows int, r, c V) (code, scale
 		q = a.And(a.Shr(v, sh), u(uint32(1)<<bits-1))
 		if l.Codes != nil {
 			q = a.Code(l.Codes, q)
+			if l.negativeCodes() {
+				q = a.Sub(a.Xor(q, u(0x80)), u(0x80))
+			}
 		}
 		if hi > 0 {
 			lanes := 8 / hi
@@ -254,6 +257,20 @@ func e2m1Word[V any](a Arith[V], q V) V {
 	v = a.Add(v, a.Shl(a.And(a.And(q, a.Shr(q, u(1))), b2), u(1)))
 	neg := a.Mul(a.And(a.Shr(q, u(3)), ones), u(0xff))
 	return a.Sub(a.Add(v, u(12*0x01010101)), a.And(a.Shl(v, u(1)), neg))
+}
+
+// negativeCodes reports a code table with a negative entry, whose codes a
+// reader sign-extends.
+func (l TypeLayout) negativeCodes() bool {
+	if l.Codes == nil {
+		return false
+	}
+	for _, c := range l.Codes {
+		if c >= 0x80 {
+			return true
+		}
+	}
+	return false
 }
 
 // WordCodes reports whether DecodeWord states the format: its codes fields

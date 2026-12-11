@@ -14,7 +14,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
-- **15** weight types read (`quant.Dequantable`), **11** of them packed quantizations (`quant.PackedTypes()`)
+- **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
 - **88** models in the download catalogue (`jitllm library`), **9** of them with a vision tower
 
 ## Text architectures
@@ -174,9 +174,9 @@ Any decoder above also converts as an embedding model when its GGUF states `pool
 
 ## Weight types
 
-Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, BF16, TQ1_0, TQ2_0, MXFP4.
+Read: F32, F16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS, BF16, TQ1_0, TQ2_0, MXFP4.
 
-Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
+Packed quantizations: Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, TQ2_0, TQ2_F32, IQ4_XS. A GGUF's quantization is kept; `-q8` stores a float safetensors model's
 matrices as Q8_0.
 
 ## Download catalogue
