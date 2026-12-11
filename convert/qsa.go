@@ -59,54 +59,30 @@ func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 	return nil
 }
 
-// ngramConfig reads the n-gram embedding's keys (the ngram statement): one
-// linear block's table of hashed n-grams (ple.*), the hash constants as the
-// unsigned integers they are. Refused: more than one n-gram block, and
-// constants too short for the heads they describe.
-func ngramConfig(f *meta.File, c *Config) error {
-	kv, ok := f.Key("ple.layers")
-	if !ok {
-		return nil
-	}
-	ls, err := kv.Uint64s()
-	if err != nil {
-		return fmt.Errorf("ple.layers: %w", err)
-	}
+// ngramStated is an n-gram embedding as its statement gives it
+// (mjStatesNGram).
+type ngramStated struct {
+	blocks                               []uint64
+	size, heads, conv, width, eos, image uint64
+	mul, off, voc                        []uint64
+	table                                string
+}
+
+// ngramConfig states one linear block's table of hashed n-grams, the hash
+// constants as the unsigned integers they are. Refused: more than one n-gram
+// block, constants too short for the heads they describe, and a table whose
+// rows the heads read past.
+func ngramConfig(f *meta.File, c *Config, g ngramStated) error {
 	switch {
-	case len(ls) == 0:
-		return nil
-	case len(ls) != 1:
-		return fmt.Errorf("%d n-gram blocks: one is %w", len(ls), ErrNotImplemented)
-	case ls[0] >= uint64(c.NLayer):
-		return fmt.Errorf("n-gram block %d of %d", ls[0], c.NLayer)
+	case len(g.blocks) != 1:
+		return fmt.Errorf("%d n-gram blocks: one is %w", len(g.blocks), ErrNotImplemented)
+	case g.blocks[0] >= uint64(c.NLayer):
+		return fmt.Errorf("n-gram block %d of %d", g.blocks[0], c.NLayer)
 	}
-	c.NGramBlock = uint32(ls[0]) + 1
-	c.NGram = uint32(f.UintKey("ple.ngram_size", 0))
-	c.NGramHeadsPer = uint32(f.UintKey("ple.heads_per_ngram", 0))
-	c.NGramConv = uint32(f.UintKey("ple.conv_kernel", 0))
-	c.NGramRowDim = uint32(f.UintKey("embedding_length_per_layer_input", 0))
-	eos, ok := f.Key("ple.eos_token_id")
-	if !ok {
-		return fmt.Errorf("no ple.eos_token_id: the hash resets on it")
-	}
-	e, _ := eos.Uint()
-	c.NGramEOS = uint32(e)
-	// A file that predates the key takes the end-of-sequence id; the image id
-	// is what transformers hashes at a picture's rows.
-	c.NGramImage = uint32(f.UintKey("ple.image_token_id", e))
-	for _, k := range []struct {
-		key string
-		dst *[]uint64
-	}{{"ple.layer_multipliers", &c.NGramMul}, {"ple.head_offsets", &c.NGramOff},
-		{"ple.head_vocab_sizes", &c.NGramVoc}} {
-		v, ok := f.Key(k.key)
-		if !ok {
-			return fmt.Errorf("no %s", k.key)
-		}
-		if *k.dst, err = v.Uint64s(); err != nil {
-			return fmt.Errorf("%s: %w", k.key, err)
-		}
-	}
+	c.NGramBlock = uint32(g.blocks[0]) + 1
+	c.NGram, c.NGramHeadsPer, c.NGramConv = uint32(g.size), uint32(g.heads), uint32(g.conv)
+	c.NGramRowDim, c.NGramEOS, c.NGramImage = uint32(g.width), uint32(g.eos), uint32(g.image)
+	c.NGramMul, c.NGramOff, c.NGramVoc = g.mul, g.off, g.voc
 	if c.NGram < 2 || c.NGramHeadsPer == 0 {
 		return fmt.Errorf("%d-grams with %d heads each", c.NGram, c.NGramHeadsPer)
 	}
@@ -118,12 +94,12 @@ func ngramConfig(f *meta.File, c *Config) error {
 			len(c.NGramMul), len(c.NGramOff), len(c.NGramVoc), c.NGram, heads)
 	}
 	c.NGramMul, c.NGramOff, c.NGramVoc = c.NGramMul[:c.NGram], c.NGramOff[:heads], c.NGramVoc[:heads]
-	t, ok := f.Get("per_layer_token_embd.weight")
+	t, ok := f.Get(g.table)
 	if !ok {
-		return fmt.Errorf("an n-gram block with no per_layer_token_embd table")
+		return fmt.Errorf("an n-gram block with no %s table", g.table)
 	}
 	if len(t.Dims) != 2 || t.Dims[0] != uint64(c.NGramRowDim) {
-		return fmt.Errorf("per_layer_token_embd is %v, rows of %d expected", t.Dims, c.NGramRowDim)
+		return fmt.Errorf("%s is %v, rows of %d expected", g.table, t.Dims, c.NGramRowDim)
 	}
 	for h := range c.NGramVoc {
 		if c.NGramVoc[h] == 0 || c.NGramOff[h]+c.NGramVoc[h] > t.Dims[1] {

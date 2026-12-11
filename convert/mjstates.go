@@ -81,10 +81,10 @@ type mjStates struct {
 	// StateDelta's where unstated).
 	DeltaGate string `json:"delta_gate"`
 	// QSARatios is each block's compress ratio for query-sparse attention,
-	// a list of counts (stateQSA; none for none), and NGram, true, reads the
-	// n-gram block (ngramConfig).
-	QSARatios string `json:"qsa_ratios"`
-	NGram     bool   `json:"ngram"`
+	// a list of counts (stateQSA; none for none), and NGram the n-gram
+	// embedding (ngramConfig).
+	QSARatios string         `json:"qsa_ratios"`
+	NGram     *mjStatesNGram `json:"ngram"`
 	// AttnScale is the score multiplier in place of 1/sqrt(head_dim), KVShared
 	// how many last layers read an earlier layer's history, PLEWidth the
 	// per-layer input's width (at least one where stated), each a number;
@@ -367,6 +367,32 @@ type Statement struct {
 	joined        map[jlm.Role]mjPipe
 }
 
+// mjStatesNGram is a linear block's n-gram embedding, each an expression
+// over the keys: Blocks the blocks that carry it, a list of counts (none or
+// empty for none); Size the n of its n-grams, Heads the hash's heads per
+// gram, Conv the taps of its convolution and Width a row's width, each a
+// count; EOS the token id the hash resets on and Image the one a picture's
+// rows hash as; Multipliers, Offsets and Vocabularies the hash's constants,
+// lists of counts read to the grams' and the heads' length. Table names the
+// tensor of hashed rows.
+type mjStatesNGram struct {
+	Blocks       string `json:"blocks"`
+	Size         string `json:"size"`
+	Heads        string `json:"heads"`
+	Conv         string `json:"conv"`
+	Width        string `json:"width"`
+	EOS          string `json:"eos"`
+	Image        string `json:"image"`
+	Multipliers  string `json:"multipliers"`
+	Offsets      string `json:"offsets"`
+	Vocabularies string `json:"vocabularies"`
+	Table        string `json:"table"`
+}
+
+func (n *mjStatesNGram) srcs() []string {
+	return []string{n.Blocks, n.Size, n.Heads, n.Conv, n.Width, n.EOS, n.Image, n.Multipliers, n.Offsets, n.Vocabularies}
+}
+
 // mjStatesWindow is a sliding window: Size positions (0 for none, and then
 // nothing else of it applies, but a Period over none is a malformed file); every Period'th layer attends globally, or
 // Pattern's where the file's attention.sliding_window_pattern does not say
@@ -527,6 +553,13 @@ func (mj *modelJSON) checkStates() error {
 			return fmt.Errorf("convert: %s: %s: delta gate %q is not one the container states", mj.name, arch, st.DeltaGate)
 		}
 		srcs = append(srcs, st.QSARatios, st.HeadBlocks, st.DeltaDecayBound, st.AttnScale, st.KVShared, st.PLEWidth)
+		if n := st.NGram; n != nil {
+			if slices.Contains(n.srcs(), "") || n.Table == "" {
+				return fmt.Errorf("convert: %s: %s: ngram states its blocks, size, heads, conv, width, eos, image, "+
+					"multipliers, offsets, vocabularies and table", mj.name, arch)
+			}
+			srcs = append(srcs, n.srcs()...)
+		}
 		if x := st.Sliding; x != nil {
 			if x.HeadDim == "" || x.ValueDim == "" || x.Rotary == "" {
 				return fmt.Errorf("convert: %s: %s: sliding states its head_dim, value_dim and rotary", mj.name, arch)
@@ -1196,32 +1229,68 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			c.DeltaDecay = jlm.DeltaDecayBounded(lb)
 		}
 	}
+	count := func(what, src string) (uint64, error) {
+		v, err := value(what, src)
+		if err == nil && (!v.IsInt() || v.AsInt() < 0) {
+			err = fmt.Errorf("convert: %s: %s: %s is %v, not a count", by, arch, what, v)
+		}
+		return uint64(v.AsInt()), err
+	}
+	uints := func(what, src string) ([]uint64, error) {
+		v, err := value(what, src)
+		if err != nil || v.IsNone() {
+			return nil, err
+		}
+		if !v.IsList() {
+			return nil, fmt.Errorf("convert: %s: %s: %s is %v, not a list", by, arch, what, v)
+		}
+		out := make([]uint64, v.AsList().Len())
+		for i := range out {
+			x := v.AsList().Get(i)
+			if !x.IsInt() || x.AsInt() < 0 {
+				return nil, fmt.Errorf("convert: %s: %s: %s[%d] is %v, not a count", by, arch, what, i, x)
+			}
+			out[i] = uint64(x.AsInt())
+		}
+		return out, nil
+	}
 	if st.QSARatios != "" {
-		v, err := value("qsa_ratios", st.QSARatios)
+		rs, err := uints("qsa_ratios", st.QSARatios)
 		if err != nil {
 			return err
-		}
-		var rs []uint64
-		if !v.IsNone() {
-			if !v.IsList() {
-				return fmt.Errorf("convert: %s: %s: qsa_ratios is %v, not a list", by, arch, v)
-			}
-			rs = make([]uint64, v.AsList().Len())
-			for i := range rs {
-				x := v.AsList().Get(i)
-				if !x.IsInt() || x.AsInt() < 0 {
-					return fmt.Errorf("convert: %s: %s: qsa ratio %d is %v, not a count", by, arch, i, x)
-				}
-				rs[i] = uint64(x.AsInt())
-			}
 		}
 		if err := stateQSA(f, c, rs); err != nil {
 			return fmt.Errorf("convert: %s: %w", arch, err)
 		}
 	}
-	if st.NGram {
-		if err := ngramConfig(f, c); err != nil {
-			return fmt.Errorf("convert: %s: %w", arch, err)
+	if n := st.NGram; n != nil {
+		bs, err := uints("ngram.blocks", n.Blocks)
+		if err != nil {
+			return err
+		}
+		if len(bs) > 0 {
+			g := ngramStated{blocks: bs, table: n.Table}
+			for _, x := range []struct {
+				what, src string
+				to        *uint64
+			}{{"ngram.size", n.Size, &g.size}, {"ngram.heads", n.Heads, &g.heads}, {"ngram.conv", n.Conv, &g.conv},
+				{"ngram.width", n.Width, &g.width}, {"ngram.eos", n.EOS, &g.eos}, {"ngram.image", n.Image, &g.image}} {
+				if *x.to, err = count(x.what, x.src); err != nil {
+					return err
+				}
+			}
+			for _, x := range []struct {
+				what, src string
+				to        *[]uint64
+			}{{"ngram.multipliers", n.Multipliers, &g.mul}, {"ngram.offsets", n.Offsets, &g.off},
+				{"ngram.vocabularies", n.Vocabularies, &g.voc}} {
+				if *x.to, err = uints(x.what, x.src); err != nil {
+					return err
+				}
+			}
+			if err := ngramConfig(f, c, g); err != nil {
+				return fmt.Errorf("convert: %s: %w", arch, err)
+			}
 		}
 	}
 	if w := st.Window; w != nil {
