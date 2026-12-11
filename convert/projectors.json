@@ -94,18 +94,20 @@
   }
  },
  "projectors": {
-  "idefics3": {"describe": "SmolVLM, Idefics3", 
+  "idefics3": {"describe": "SmolVLM, SmolDocling, Granite-Docling, Idefics3", 
    "code": 1,
    "output": {"tensor": "mm.model.fc.weight", "dim": 1},
    "tower": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.scale != 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, there is no shuffle, or the patches do not divide the picture"},
-     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the tower's scale"}
+     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the tower's scale"},
+     {"that": "grid >= 1", "else": "the picture's longest edge is no pixel"}
     ],
+    "let": [["longest", "v.longest_edge if v.longest_edge else 4 * v.image_size"], ["grid", "(longest + v.image_size - 1) // (v.image_size if v.image_size >= 1 else 1)"]],
     "pre": [
      {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.pil_lanczos", "prec.torch"]},
-     {"kind": "long_tiles", "ints": ["4 * v.image_size", "tokens('\\n\\n') | length", "6", "0"]},
+     {"kind": "long_tiles", "ints": ["longest", "tokens('\\n\\n') | length", "grid", "0"]},
      {"kind": "normalize", "floats": ["v.mean[0]", "v.mean[1]", "v.mean[2]", "v.std[0]", "v.std[1]", "v.std[2]"]}
     ],
     "entry": [
@@ -127,7 +129,7 @@
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "(tokens('\\n\\n') | length) + 2", "offset": "1"}
     ],
-    "marks": {"ids": ["token('\\n')", "tokens('\\n\\n')", "token('<fake_token_around_image>')", "token('<global-img>')"], "grid": {"side": "6", "each": ["token('<fake_token_around_image>')", "token('<row_' ~ (r + 1) ~ '_col_' ~ (c + 1) ~ '>')"]}},
+    "marks": {"ids": ["token('\\n')", "tokens('\\n\\n')", "token('<fake_token_around_image>')", "token('<global-img>')"], "grid": {"side": "grid", "each": ["token('<fake_token_around_image>')", "token('<row_' ~ (r + 1) ~ '_col_' ~ (c + 1) ~ '>')"]}},
     "span": {},
     "video": {
      "default_fps": "24",
@@ -139,7 +141,7 @@
      "index": {"let": [["n1", "N - 1"], ["long", "64 < N / R - 2"], ["s0", "max(0, where(long, trunc(1 * R), 0))"], ["e0", "min(n1, where(long, trunc(N - 1 * R), n1))"], ["ok", "s0 < e0"], ["start", "where(ok, s0, 0)"], ["end", "where(ok, e0, n1)"], ["k1", "K - 1"], ["pos", "at * ((end - start) / k1) + start"]], "value": "where(at < k1, pos, where(1 < K, end, start))"},
      "pre": [
       {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.pil_lanczos", "prec.torch"]},
-      {"kind": "long_tiles", "ints": ["4 * v.image_size", "tokens('\\n\\n') | length", "6", "1"]},
+      {"kind": "long_tiles", "ints": ["longest", "tokens('\\n\\n') | length", "grid", "1"]},
       {"kind": "normalize", "floats": ["v.mean[0]", "v.mean[1]", "v.mean[2]", "v.std[0]", "v.std[1]", "v.std[2]"]}
      ],
      "prompt": [
@@ -1260,7 +1262,7 @@
    "best_fit": {"code": 110, "ints": ["max"]},
    "slice_uhd": {"code": 111, "ints": ["slice", "patch", "max", "filter", "prec"]},
    "video_resize": {"code": 112, "ints": ["factor", "min_pix", "max_pix", "filter", "prec", "per", "alone?"]},
-   "long_tiles": {"code": 113, "ints": ["longest", "doubled", "grid", "frame?"], "longest_edge": "longest"}
+   "long_tiles": {"code": 113, "ints": ["longest", "doubled", "grid", "frame?"]}
   },
   "rules": {
    "fixed": {

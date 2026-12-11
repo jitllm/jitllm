@@ -318,7 +318,7 @@ func TestInternVLTilesAreTheFiles(t *testing.T) {
 	if err != nil || lt == nil {
 		t.Fatalf("the library states no %v tower: %v", s.Vision.Projector, err)
 	}
-	tw, err := lt.state(by, s, nil)
+	tw, err := lt.state(by, s, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,6 +727,7 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 	}
 }
 
-// smolvlmGrid is the most tiles a side Idefics3Processor names, its
-// <row_R_col_C> tokens' rows and columns, as the SmolVLM statement states it.
-const smolvlmGrid = 6
+// smolvlmGrid is the most tiles a side SmolVLM's processor cuts (its
+// size.longest_edge over max_image_size.longest_edge, 2048 / 512), the side
+// of the <row_R_col_C> markers' table the statement states.
+const smolvlmGrid = 4
