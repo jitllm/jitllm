@@ -91,12 +91,15 @@ func (pg *pagedScratch) freeSel() {
 }
 
 // kvPage is the pool's page size, decided when the pool is made and fixed for
-// its life: Config.KVPage, or the smallest power of two from minKVPage that covers
-// the context, up to maxKVPage -- a page longer than the context would hold
-// history no sequence can reach.
+// its life: Config.KVPageOn's or Config.KVPage, or the smallest power of two
+// from minKVPage that covers the context, up to maxKVPage -- a page longer than
+// the context would hold history no sequence can reach.
 func (g *devTier) kvPage() int {
 	if g.kvp != nil {
 		return g.kvp.p
+	}
+	if p := g.KVPageOn[g.name]; p > 0 {
+		return p
 	}
 	if g.KVPage > 0 {
 		return g.KVPage

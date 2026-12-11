@@ -52,6 +52,16 @@ func (l cpuLowering) Lower(k *Kernel, d Device) (Lowered, error) {
 			e.a.MOVStore(halvesSlot(8*q), x86.RAX)
 		}
 	}
+	if w, ok := k.byteTable(); ok {
+		// The table in the red zone, in each 128-bit half a shuffle reads.
+		for j, x := range w {
+			e.a.MOVLimm(x86.RAX, x)
+			e.a.MOVLStore(tableSlot(int32(4*j)), x86.RAX)
+			if !e.sse {
+				e.a.MOVLStore(tableSlot(int32(16+4*j)), x86.RAX)
+			}
+		}
+	}
 	for _, en := range k.Seq {
 		if e.err != nil {
 			break
@@ -138,6 +148,22 @@ func onesSlot() x86.Mem { return x86.At(x86.RSP, -160) }
 // halvesSlot is byte off of the red zone's shuffle below onesSlot that
 // gathers each 128-bit half's dwords' low halves into its low quadword.
 func halvesSlot(off int32) x86.Mem { return x86.At(x86.RSP, -192+off) }
+
+// tableSlot is byte off of the red zone's byte table (OpBytes), below the
+// borrowed registers' slots and above the spill slots past 15: its sixteen
+// bytes, and in a 256-bit vector's upper half again.
+func tableSlot(off int32) x86.Mem { return x86.At(x86.RSP, -288+off) }
+
+// byteTable is the words of the table k's lookups read (OpBytes), which
+// ByteTables leaves one a kernel.
+func (k *Kernel) byteTable() ([]uint32, bool) {
+	for _, nd := range k.Nodes {
+		if nd.Op == OpBytes {
+			return k.Bufs[nd.Buf].Words, true
+		}
+	}
+	return nil, false
+}
 
 // lowHalves is halvesSlot's quadword: bytes 0, 1, 4, 5, 8, 9, 12 and 13.
 const lowHalves = 0x0D0C090805040100
@@ -895,6 +921,14 @@ func (e *x86Lowerer) node(i int) {
 		a.VADDPSx(r, r, t)
 		a.VHADDPSx(r, r, r)
 		a.VHADDPSx(r, r, r)
+	case OpBytes:
+		if e.gpr(i) || nd.Tmp == 0 {
+			e.fail("node %d: a byte table outside vector lanes", i)
+			return
+		}
+		t := x86.Reg(nd.Tmp - 1)
+		a.VMOVDQULoad(t, tableSlot(0))
+		a.VPSHUFB(e.reg(i), t, e.reg(nd.A))
 	default:
 		e.fail("node %d: no x86 form of %s.%s", i, nd.Op, nd.Type)
 	}

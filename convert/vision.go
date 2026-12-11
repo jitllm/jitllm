@@ -24,8 +24,8 @@ import (
 // lookup, cheap to keep exact).
 func towerMatrix(r jlm.Role) bool {
 	switch r {
-	case jlm.RoleVMNStem, jlm.RoleVMNConvExp, jlm.RoleVMNConvPwl, jlm.RoleVMNPwExp,
-		jlm.RoleVMNPwProj, jlm.RoleVMNFusionExp, jlm.RoleVMNFusionProj,
+	case jlm.RoleVConvStem, jlm.RoleVEdgeExp, jlm.RoleVEdgePwl, jlm.RoleVInvPwExp,
+		jlm.RoleVInvPwProj, jlm.RoleVFusionExp, jlm.RoleVFusionProj,
 		jlm.RoleVPatchEmbd, jlm.RoleVPatchEmbd2, jlm.RoleVAttnQ, jlm.RoleVAttnK, jlm.RoleVAttnV, jlm.RoleVAttnOut, jlm.RoleVFC1, jlm.RoleVFC2, jlm.RoleVFFNGate, jlm.RoleVProj, jlm.RoleVProj2, jlm.RoleVProj3, jlm.RoleVMerge, jlm.RoleVRsKV, jlm.RoleVRsQ, jlm.RoleVRsK, jlm.RoleVRsV, jlm.RoleVRsOut, jlm.RoleVRsProj, jlm.RoleVDsFC1, jlm.RoleVDsFC2, jlm.RoleVMergeConv, jlm.RoleVProjGate, jlm.RoleVProjUp, jlm.RoleVProjDown:
 		return true
 	}

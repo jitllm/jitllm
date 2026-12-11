@@ -48,17 +48,17 @@ func GridAttendGraph(g GridAttendCase) (*graph.Graph, error) {
 		}
 		return b.MatVec(in, r, g.KD)
 	}
-	k := side(jlm.RoleVAttnK, jlm.RoleVMNKDown, jlm.RoleVMNKDownNorm)
-	v := side(jlm.RoleVAttnV, jlm.RoleVMNVDown, jlm.RoleVMNVDownNorm)
+	k := side(jlm.RoleVAttnK, jlm.RoleVKDown, jlm.RoleVKDownNorm)
+	v := side(jlm.RoleVAttnV, jlm.RoleVVDown, jlm.RoleVVDownNorm)
 	a := b.Attend(q, b.KVAppend(k, v, 0), graph.Attrs{NHead: g.Heads, NKVHead: 1, HeadDim: g.KD, Scale: 1 / math.Sqrt(float64(g.KD)), Bidir: true})
 	b.Out(b.Add(b.MatVec(a, jlm.RoleVAttnOut, g.C), x))
 	inv := map[jlm.Role]graph.Shape{jlm.RoleVAttnNorm: {K: g.C}, jlm.RoleVAttnQ: {K: g.C, Rows: g.Heads * g.KD},
 		jlm.RoleVAttnK: {K: g.C, Rows: g.KD}, jlm.RoleVAttnV: {K: g.C, Rows: g.KD}, jlm.RoleVAttnOut: {K: g.Heads * g.KD, Rows: g.C}}
 	if g.S > 1 {
-		for _, r := range []jlm.Role{jlm.RoleVMNKDown, jlm.RoleVMNVDown} {
+		for _, r := range []jlm.Role{jlm.RoleVKDown, jlm.RoleVVDown} {
 			inv[r] = graph.Shape{K: g.C, Rows: g.K * g.K}
 		}
-		inv[jlm.RoleVMNKDownNorm], inv[jlm.RoleVMNVDownNorm] = graph.Shape{K: g.C}, graph.Shape{K: g.C}
+		inv[jlm.RoleVKDownNorm], inv[jlm.RoleVVDownNorm] = graph.Shape{K: g.C}, graph.Shape{K: g.C}
 	}
 	return b.G, graph.Verify(b.G, graph.Facts{Inventory: inv})
 }
@@ -71,8 +71,8 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 		jlm.RoleVAttnNorm: RandRow(rng, g.C, 1), jlm.RoleVAttnQ: RandRow(rng, qd*g.C, 1/math.Sqrt(float64(g.C))),
 		jlm.RoleVAttnK: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))), jlm.RoleVAttnV: RandRow(rng, g.KD*g.C, 1/math.Sqrt(float64(g.C))),
 		jlm.RoleVAttnOut: RandRow(rng, g.C*qd, 1/math.Sqrt(float64(qd))),
-		jlm.RoleVMNKDown: RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleVMNVDown: RandRow(rng, g.K*g.K*g.C, 0.5),
-		jlm.RoleVMNKDownNorm: RandRow(rng, g.C, 1), jlm.RoleVMNVDownNorm: RandRow(rng, g.C, 1),
+		jlm.RoleVKDown:   RandRow(rng, g.K*g.K*g.C, 0.5), jlm.RoleVVDown: RandRow(rng, g.K*g.K*g.C, 0.5),
+		jlm.RoleVKDownNorm: RandRow(rng, g.C, 1), jlm.RoleVVDownNorm: RandRow(rng, g.C, 1),
 	}
 	if g.S == 1 {
 		m = n
@@ -97,8 +97,8 @@ func GridAttendData(g GridAttendCase, rng *rand.Rand) (map[jlm.Role][]float32, [
 		}
 		return out
 	}
-	k := side(jlm.RoleVAttnK, jlm.RoleVMNKDown, jlm.RoleVMNKDownNorm)
-	v := side(jlm.RoleVAttnV, jlm.RoleVMNVDown, jlm.RoleVMNVDownNorm)
+	k := side(jlm.RoleVAttnK, jlm.RoleVKDown, jlm.RoleVKDownNorm)
+	v := side(jlm.RoleVAttnV, jlm.RoleVVDown, jlm.RoleVVDownNorm)
 	want := make([]float32, n*g.C)
 	q, att, p := make([]float32, qd), make([]float32, qd), make([]float64, m)
 	o := make([]float32, g.C)
@@ -169,7 +169,7 @@ func GridAttendTables(g GridAttendCase, page, keyRows int) map[string][]uint32 {
 func GridAttendFormats() map[jlm.Role]jlm.Type {
 	f := map[jlm.Role]jlm.Type{}
 	for _, r := range []jlm.Role{jlm.RoleVAttnNorm, jlm.RoleVAttnQ, jlm.RoleVAttnK, jlm.RoleVAttnV, jlm.RoleVAttnOut,
-		jlm.RoleVMNKDown, jlm.RoleVMNVDown, jlm.RoleVMNKDownNorm, jlm.RoleVMNVDownNorm} {
+		jlm.RoleVKDown, jlm.RoleVVDown, jlm.RoleVKDownNorm, jlm.RoleVVDownNorm} {
 		f[r] = jlm.TypeF32
 	}
 	return f

@@ -22,7 +22,7 @@ func gridConvGraph(h, w, c, k, s int) *graph.Graph {
 		out.Rows = ((h + s - 1) / s) * ((w + s - 1) / s)
 	}
 	b.Out(b.Emit(graph.OpConv, []graph.ValueID{x}, []graph.Result{out},
-		[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: s}, nil, nil)[0])
+		[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: c, Rows: k * k}}, graph.Attrs{Taps: k, GridW: w, Stride: s}, nil, nil)[0])
 	return b.G
 }
 
@@ -53,7 +53,7 @@ func TestComposedCPUGridConv(t *testing.T) {
 		name := fmt.Sprintf("%dx%d/%d channels/%dx%d/stride %d", h, w, c, k, k, s)
 		form := func(w int) ([]Code, error) {
 			_, codes, err := convReg.Form(Request{Graph: gridConvGraph(h*cs[1]/w, w, c, k, s),
-				Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32},
+				Formats: map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32},
 				Step:    Step{Rows: h * cs[1], Page: 64, Keys: 1, ActWindow: 32}, Device: dev})
 			return codes, err
 		}

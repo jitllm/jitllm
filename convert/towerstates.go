@@ -1090,14 +1090,11 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom jin
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
 func libraryTower(p jlm.Projector) (*mjTower, string, error) {
-	lib, err := projectorLibrary()
-	if err != nil {
+	e, err := projectorFor(p)
+	if err != nil || e == nil || e.Tower == nil {
 		return nil, "", err
 	}
-	if e := lib[p.String()]; e != nil && e.Tower != nil {
-		return e.Tower, "convert/projectors.json", nil
-	}
-	return nil, "", nil
+	return e.Tower, "convert/projectors.json", nil
 }
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's

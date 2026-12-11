@@ -18,7 +18,7 @@ const swigluLimitDefault = 10
 // once the keys are read: an attention whose key is its value
 // (Flag2KeyValue, DeepSeek V4's) has one kv head and no value width of its
 // own, a SwiGLU clamped per block (Flag2SwiGLUClamp) reads its limits
-// (swigluClamps), and compressed blocks (compressed_blocks) read their kinds
+// (swigluClamps), and compressed blocks (compression) read their kinds
 // (compressionKinds).
 func statedFeaturesFit(f *meta.File, c *Config) error {
 	// A latent attention's key carries a shared rotary part beside the
@@ -42,7 +42,7 @@ func statedFeaturesFit(f *meta.File, c *Config) error {
 			return err
 		}
 	}
-	if c.Stated.compressedBlocks {
+	if c.Stated.compressor != "" {
 		return compressionKinds(f, c)
 	}
 	return nil
@@ -106,20 +106,16 @@ func swigluClamps(f *meta.File, c *Config) error {
 	return nil
 }
 
-// compressionKinds reads each block's compression off compress_ratios and the
-// tensors: a block with the indexer is CSA (its compressor two heads wide, the
-// overlapping windows), one with a compressor alone is HCA, one with neither a
-// sliding window alone, and its ratio must say the same (4 against 128).
-// transformers tells the kinds apart by the layer type, each type at one rate
-// -- which is what the container carries.
+// compressionKinds reads each block's compression off its stated ratios and
+// the tensors: a block with the indexer is CSA (its compressor two heads
+// wide, the overlapping windows), one with a compressor alone is HCA, one
+// with neither a sliding window alone, and its ratio must say the same (4
+// against 128). transformers tells the kinds apart by the layer type, each
+// type at one rate -- which is what the container carries.
 func compressionKinds(f *meta.File, c *Config) error {
-	kv, ok := f.Key("attention.compress_ratios")
-	if !ok {
-		return fmt.Errorf("no attention.compress_ratios")
-	}
-	ratios, err := kv.Int32s()
-	if err != nil {
-		return fmt.Errorf("attention.compress_ratios: %w", err)
+	ratios := c.Stated.compRatios
+	if ratios == nil {
+		return fmt.Errorf("no compress ratios")
 	}
 	if len(ratios) < int(c.NLayer) {
 		return fmt.Errorf("%d compress ratios for %d blocks", len(ratios), c.NLayer)
@@ -127,8 +123,8 @@ func compressionKinds(f *meta.File, c *Config) error {
 	c.CompKinds = make([]jlm.CompKind, c.NLayer)
 	for i := range c.CompKinds {
 		r := ratios[i]
-		_, idx := f.Get("blk." + itoa(i) + ".indexer.proj.weight")
-		ckv, cmp := f.Get("blk." + itoa(i) + ".attn_compressor_kv.weight")
+		_, idx := f.Get("blk." + itoa(i) + "." + c.Stated.indexerTensor)
+		ckv, cmp := f.Get("blk." + itoa(i) + "." + c.Stated.compressor)
 		rows := uint64(0)
 		if cmp && len(ckv.Dims) == 2 {
 			rows = ckv.Dims[1]

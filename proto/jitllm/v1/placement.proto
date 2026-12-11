@@ -129,15 +129,20 @@ message Residency {
   // frames * page_size is the ceiling on resident bytes.
   int32 frames = 4;
   int32 blocks = 5;
-  // Blocks whose page is currently held. When this equals `blocks` nothing is
-  // ever evicted and a token reads nothing -- which is the design working,
-  // not an optimisation.
+  // Blocks whose page is currently held in the host's frames. A block a
+  // device runs is not among them: its page goes once the device holds a
+  // copy (dropped).
   int32 resident_blocks = 6;
+  // The host's budget holds every page of the model, so it evicts none.
   bool fits = 7;
 
-  // Pager traffic since load.
+  // The host's pager since load: pages read in, pages evicted to make room
+  // for them, and pages dropped with room to keep them.
   int64 page_ins = 8;
   int64 evictions = 9;
+  int64 dropped = 12;
+  // What every device's frames over the model have read from the file, a
+  // card's own (its staging and the banks it streams) among them.
   ByteSize bytes_read = 10;
   int64 read_requests = 11;
 }

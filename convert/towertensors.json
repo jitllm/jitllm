@@ -25,6 +25,13 @@
     "mm.input_norm.bias": "v_proj_in_norm.bias"
    }
   },
+  "paddleocr": {
+   "renames": [{"prefix": "mm.1.", "to": "mm.0."}],
+   "roles": {
+    "mm.input_norm.weight": "v_proj_in_norm",
+    "mm.input_norm.bias": "v_proj_in_norm.bias"
+   }
+  },
   "lfm2": {
    "renames": [{"prefix": "mm.1.", "to": "mm.0."}],
    "roles": {

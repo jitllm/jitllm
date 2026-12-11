@@ -20,6 +20,10 @@ func ExactArithOn(api string) bool { return api == "ptx" }
 // fma.rn.f16x2.
 func HalfPairsOn(api string) bool { return api == "ptx" }
 
+// BytePermOn reports whether a backend's lowering selects bytes by a
+// word's selectors (ir.OpPerm): PTX's prmt.b32.
+func BytePermOn(api string) bool { return api == "ptx" }
+
 // VectorLoadsOn reports whether a backend's lowering reads several words of
 // a buffer in one access (ir.OpLoadV): PTX's ld.global.v4.
 func VectorLoadsOn(api string) bool { return api == "ptx" }

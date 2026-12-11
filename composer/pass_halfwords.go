@@ -134,15 +134,18 @@ func (g *alg) bit16(s lin) (lin, bool) {
 }
 
 // halfView is buffer b's storage read as binary16 elements, or bfloat16
-// ones (brain).
+// ones (brain): its extent counts its own elements, so it reaches the bytes
+// its source does.
 func (k *Kernel) halfView(b int, brain bool) int {
 	src := k.Bufs[b]
+	n := int(src.bytes() / 2)
 	for i, x := range k.Bufs {
 		if x.Operand == src.Operand && x.Kind == src.Kind && x.Half && x.BF16 == brain {
+			k.Bufs[i].Extent = max(x.Extent, n)
 			return i
 		}
 	}
 	v := src
-	v.Half, v.BF16, v.Elem, v.Shape = true, brain, ir.F32, nil
+	v.Half, v.BF16, v.Elem, v.Shape, v.Extent = true, brain, ir.F32, nil, n
 	return k.buf(v)
 }

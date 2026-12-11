@@ -83,7 +83,7 @@ func testPictureVideo() *Video {
 func TestVideoRoundTrips(t *testing.T) {
 	for _, audio := range []bool{false, true} {
 		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: ProjIdefics3, Tower: sampleTower(t)}
+			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
 		// The frames' geometry is written after the picture's.
 		v.Tower.Geometry = testGeometry()
 		if audio {

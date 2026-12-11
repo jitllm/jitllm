@@ -149,7 +149,7 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	w.f32(c.YarnBetaFast)
 	w.f32(c.YarnBetaSlow)
 	w.f32(c.RopeLinear)
-	// v23: MLA, the leading dense run, and the DeepSeek router's three knobs.
+	// v23: MLA, the leading dense run, and the grouped router's three knobs.
 	w.u32(c.HeadDimV)
 	w.u32(c.NDenseLead)
 	w.u32(c.QLoraRank)
@@ -167,37 +167,32 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		}
 		w.u32(n)
 	}
-	// (ERNIE 4.5's mixtures write the interleave too, under ArchErnie45MoE,
-	// another code an older reader refuses.)
-	// Llama 4's interleave and temperature are an optional tail, costing no
-	// version bump: the record is length-delimited (CfgLen), an older reader
-	// stops before it, and the only writer is ArchLlama4, a code such a reader
-	// refuses. Every other model writes the same bytes as before.
+	// The optional tails, each written when a field of it or of a later one
+	// is set, costing no version bump: the record is length-delimited
+	// (CfgLen), so an older reader stops before a tail it does not know, and
+	// a model that sets none writes the bytes it did before the tails.
 	//
-	// The second group (the three scales) follows the first and implies it,
-	// zeros and all, so a reader never guesses which group a lone tail is. Its
-	// writers are ArchGranite (refused by older readers) and gemma2/gemma3 27B,
-	// whose scale an older reader drops, as it did before the field existed.
-	// The third, DBRX's clamp, implies both; its only writer is ArchDBRX.
-	// The fourth, Gemma 4's sliding geometry and Flags2, implies the first
-	// three; its only writer is ArchGemma4.
-	// The fifth, DeepSeek V3.2's indexer, implies the first four; its only
-	// writer is ArchDeepseek32. The sixth, Gemma 3n's AltUp and sparsity,
-	// implies the first five; its only writer is ArchGemma3n. The seventh,
-	// MiniMax-M3's block selection, implies the first six; its only writer is
-	// ArchMiniMaxM3. The eighth, DeepSeek V4's hyper-connections, grouped
-	// output and compressed blocks, implies the first seven; its only writer
-	// is ArchDeepseek4. The ninth, Kimi-K3's residual attention, latent
-	// mixture, situ bounds, decay bound and latent norm epsilon, implies the
-	// first eight; ArchKimiK3 writes all of it, and ArchKimiLinear the latent
-	// norm epsilon alone, which an older reader drops and norms at RMSEps, as
-	// it did before the field existed. The tenth, a decision model's head
-	// blocks and temperatures, implies the first nine; an older reader drops
-	// it and runs the model as the backbone it is, a model that generates.
+	// Each tail implies every one before it, zeros and all, so a reader never
+	// guesses which a lone tail is. The first is the mixture's interleave and
+	// the attention temperature; the second the three scales (an older
+	// reader drops a score scale, as it did before the field existed); the
+	// third the q/k/v clamp; the fourth Flags2 with the shared-KV and
+	// per-layer-embedding widths; the fifth the indexer's heads; the sixth
+	// the predicted residual streams and the gate's sparsity; the seventh the
+	// indexer's block selection; the eighth the hyper-connections, the
+	// grouped output and the compressed blocks; the ninth the residual
+	// attention, the latent mixture, the situ bounds, the decay bound and
+	// the latent norm epsilon, which a model may set alone (an older reader
+	// drops it and norms at RMSEps, as it did before the field existed). The
+	// tenth, a decision model's head blocks and temperatures, implies the
+	// first nine; an older reader drops it and runs the model as the
+	// backbone it is, a model that generates.
 	// Its first byte named a readout by code before the readouts were
 	// stated: it is written zero and read as nothing.
-	// The twelfth, Clef's routing blocks and head epsilon, implies the first
-	// eleven.
+	// The eleventh, the low-rank stream gate, the sparse attention's block
+	// ratio and the n-gram embedding, implies the first ten.
+	// The twelfth, a joint head's routing blocks and head epsilon, implies
+	// the first eleven.
 	// The thirteenth, the stated activations, implies the first twelve; an
 	// older reader drops it and runs the activation its flags name. The
 	// fourteenth, the router's stated score, implies the first thirteen; an
@@ -273,16 +268,16 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	weight := streams || len(c.RouterWeight.Terms) != 0
 	score := weight || len(c.RouterScore.Terms) != 0
 	acts := score || len(c.Acts) != 0 || len(c.ActLayers) != 0
-	clef := acts || c.DecisionRouting != 0 || c.DecisionEps != 0
-	q4e := clef || c.HCLowRank != 0 || c.QSARatio != 0 || c.NGramBlock != 0
-	dec := q4e || c.DecisionBlocks != 0 || c.DecisionHeadTokens != 0 || len(c.DecisionTemps) != 0 ||
+	routing := acts || c.DecisionRouting != 0 || c.DecisionEps != 0
+	ngram := routing || c.HCLowRank != 0 || c.SparseRatio != 0 || c.NGramBlock != 0
+	dec := ngram || c.DecisionBlocks != 0 || c.DecisionHeadTokens != 0 || len(c.DecisionTemps) != 0 ||
 		c.DecisionHeads != 0
-	k3 := dec || c.AttnResBlock != 0 || c.ExpertLatent != 0 || c.SituBeta != 0 || c.SituLinearBeta != 0 ||
+	resAttn := dec || c.AttnResBlock != 0 || c.ExpertLatent != 0 || c.SituBeta != 0 || c.SituLinearBeta != 0 ||
 		c.KDALowerBound != 0 || c.LatentNormEps != 0
-	ds4 := k3 || c.HCMult != 0 || len(c.CompKinds) != 0
-	msa := ds4 || c.IdxBlock != 0 || c.IdxLocal != 0
-	alt := msa || c.PredStreams != 0 || c.NSparse != 0
-	idx := alt || c.IdxHeads != 0
+	hyper := resAttn || c.HCMult != 0 || len(c.CompKinds) != 0
+	blockSel := hyper || c.IdxBlock != 0 || c.IdxLocal != 0
+	predicted := blockSel || c.PredStreams != 0 || c.NSparse != 0
+	idx := predicted || c.IdxHeads != 0
 	geom := idx || c.Flags2 != 0 || c.NKVShared != 0 || c.PLEDim != 0
 	clamp := geom || c.ClampKQV != 0
 	scales := clamp || c.AttnScale != 0 || c.ResidualScale != 0 || c.LogitScale != 0
@@ -315,16 +310,16 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		w.u32(c.IdxHeadDim)
 		w.u32(c.IdxTopK)
 	}
-	if alt {
+	if predicted {
 		w.u32(c.PredStreams)
 		w.u32(c.NSparse)
 		w.f32(c.SparseStd)
 	}
-	if msa {
+	if blockSel {
 		w.u32(c.IdxBlock)
 		w.u32(c.IdxLocal)
 	}
-	if ds4 {
+	if hyper {
 		w.u32(c.HCMult)
 		w.u32(c.HCIters)
 		w.f32(c.HCEps)
@@ -338,7 +333,7 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 			w.u8(uint8(k))
 		}
 	}
-	if k3 {
+	if resAttn {
 		w.u32(c.AttnResBlock)
 		w.u32(c.ExpertLatent)
 		w.f32(c.SituBeta)
@@ -359,10 +354,8 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 			w.f32(d.T)
 		}
 	}
-	// The eleventh, Qwen3.8-Flash-Next's, implies the first ten; its only
-	// writer is ArchQwen4Exp.
-	if q4e {
-		for _, v := range []uint32{c.HCLowRank, c.QSARatio, c.NGramBlock, c.NGram, c.NGramHeadsPer,
+	if ngram {
+		for _, v := range []uint32{c.HCLowRank, c.SparseRatio, c.NGramBlock, c.NGram, c.NGramHeadsPer,
 			c.NGramRowDim, c.NGramConv, c.NGramEOS, c.NGramImage} {
 			w.u32(v)
 		}
@@ -373,7 +366,7 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 			}
 		}
 	}
-	if clef {
+	if routing {
 		w.u32(c.DecisionRouting)
 		w.f32(c.DecisionEps)
 	}
@@ -550,8 +543,7 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	if v >= 28 && v < 33 {
 		c.legacyPredict = r.u32()
 	}
-	// The optional tail; see encodeConfig. Absent means all zero, which is what
-	// every architecture but Llama 4 is.
+	// The optional tails; see encodeConfig. Absent means all zero.
 	if r.err == nil && len(r.b) > 0 {
 		c.MoEStep = r.u32()
 		c.AttnTempScale = r.f32()
@@ -630,7 +622,7 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 		}
 	}
 	if r.err == nil && len(r.b) > 0 {
-		for _, p := range []*uint32{&c.HCLowRank, &c.QSARatio, &c.NGramBlock, &c.NGram, &c.NGramHeadsPer,
+		for _, p := range []*uint32{&c.HCLowRank, &c.SparseRatio, &c.NGramBlock, &c.NGram, &c.NGramHeadsPer,
 			&c.NGramRowDim, &c.NGramConv, &c.NGramEOS, &c.NGramImage} {
 			*p = r.u32()
 		}
@@ -816,7 +808,7 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 			return nil, fmt.Errorf("jlm: layer %d has kind %d, which this format does not define", i, k)
 		}
 	}
-	// DeepSeek V4's compression kinds are one per layer too, or none.
+	// The compression kinds are one per layer too, or none.
 	if n := len(c.CompKinds); n != 0 && uint32(n) != c.NLayer {
 		return nil, fmt.Errorf("jlm: %d compression kinds for %d layers", n, c.NLayer)
 	}
@@ -913,7 +905,7 @@ func encodeVision(v *Vision) []byte {
 		w.u32(x)
 	}
 	w.f32(v.Eps)
-	w.u16(uint16(v.Projector))
+	w.u16(v.Projector.Code)
 	for i := 0; i < 3; i++ {
 		w.f32(v.Mean[i])
 	}
@@ -921,12 +913,13 @@ func encodeVision(v *Vision) []byte {
 		w.f32(v.Std[i])
 	}
 	w.u32(uint32(v.Flags))
-	// The optional tail: a tiling preprocessor's crop count bounds (InternVL),
-	// then Qwen2.5-VL's window attention, each written only when it or a field
-	// after it is set, so every earlier tower's section is byte-identical.
-	// The pixel bounds of a tower read at its own size come third, and
-	// LFM2-VL's tile size and tolerance fourth.
-	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil
+	// The optional tail: a tiling preprocessor's crop count bounds, then the
+	// window attention, each written only when it or a field after it is set,
+	// so every earlier tower's section is byte-identical. The pixel bounds of
+	// a tower read at its own size come third, and a tiler's tile size and
+	// tolerance fourth.
+	label := v.Projector.Name != "" || v.Audio != nil && v.Audio.Projector.Name != ""
+	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil || label
 	pix := v.MinPixels != 0 || v.MaxPixels != 0 || tile
 	if v.MinTiles != 0 || v.MaxTiles != 0 || v.WinPattern != 0 || v.WinSize != 0 || pix {
 		w.u32(v.MinTiles)
@@ -947,7 +940,7 @@ func encodeVision(v *Vision) []byte {
 	switch {
 	case v.Audio != nil:
 		encodeAudio(w, v.Audio)
-	case v.Tower != nil || v.Motion != nil:
+	case v.Tower != nil || v.Motion != nil || label:
 		encodeAudio(w, &Audio{})
 	}
 	// The motion denoiser before the vision tower's record, opened by its
@@ -976,8 +969,22 @@ func encodeVision(v *Vision) []byte {
 			encodeGeometry(w, v.Tower.Video.Frames)
 		}
 	}
+	// The projectors' labels last, opened by their tag: a container written
+	// before them carries only the codes.
+	if label {
+		w.u32(labelTag)
+		w.str(v.Projector.Name)
+		name := ""
+		if v.Audio != nil {
+			name = v.Audio.Projector.Name
+		}
+		w.str(name)
+	}
 	return w.b
 }
+
+// labelTag opens the projectors' labels in the vision section's tail.
+const labelTag = 0x7fc00004
 
 func decodeVision(b []byte) (*Vision, error) {
 	if len(b) == 0 {
@@ -990,7 +997,7 @@ func decodeVision(b []byte) (*Vision, error) {
 		*p = r.u32()
 	}
 	v.Eps = r.f32()
-	v.Projector = Projector(r.u16())
+	v.Projector = Projector{Code: r.u16()}
 	for i := 0; i < 3; i++ {
 		v.Mean[i] = r.f32()
 	}
@@ -1020,21 +1027,29 @@ func decodeVision(b []byte) (*Vision, error) {
 	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionTag {
 		v.Motion = decodeMotion(r)
 	}
-	if r.err == nil && len(r.b) > 0 {
+	more := func() bool { return r.err == nil && len(r.b) > 0 && tailTag(r) != labelTag }
+	if more() {
 		v.Tower = decodeTower(r)
 	}
-	if r.err == nil && len(r.b) > 0 && v.Audio != nil {
+	if more() && v.Audio != nil {
 		v.Audio.MaxSamples = r.u32()
 		v.Audio.Tower = decodeTower(r)
 	}
-	if r.err == nil && len(r.b) > 0 && v.Tower != nil && tailTag(r) != geometryTag {
+	if more() && v.Tower != nil && tailTag(r) != geometryTag {
 		v.Tower.Video = decodeVideo(r)
 	}
-	if r.err == nil && len(r.b) > 0 && v.Tower != nil {
+	if more() && v.Tower != nil {
 		v.Tower.Geometry = decodeGeometry(r)
 	}
-	if r.err == nil && len(r.b) > 0 && v.Tower != nil && v.Tower.Video != nil {
+	if more() && v.Tower != nil && v.Tower.Video != nil {
 		v.Tower.Video.Frames = decodeGeometry(r)
+	}
+	if r.err == nil && len(r.b) > 0 && tailTag(r) == labelTag {
+		r.u32()
+		v.Projector.Name = r.str()
+		if name := r.str(); v.Audio != nil {
+			v.Audio.Projector.Name = name
+		}
 	}
 	if r.err == nil && len(r.b) > 0 {
 		r.err = fmt.Errorf("jlm: %d bytes after the vision section's last record", len(r.b))

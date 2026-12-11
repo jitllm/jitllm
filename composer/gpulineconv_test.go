@@ -44,9 +44,9 @@ func TestComposedGPULineConv(t *testing.T) {
 				b := graph.New()
 				x0 := b.In("x", c)
 				b.Out(b.Emit(graph.OpConv, []graph.ValueID{x0}, []graph.Result{out},
-					[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: c, Rows: k}}, graph.Attrs{Taps: k, Stride: s}, nil, nil)[0])
+					[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: c, Rows: k}}, graph.Attrs{Taps: k, Stride: s}, nil, nil)[0])
 				_, codes, err := reg.Form(composer.Request{Graph: b.G,
-					Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32},
+					Formats: map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32},
 					Step:    composer.Step{Rows: r, Page: 64, Keys: 1}, Device: dev})
 				if err != nil {
 					t.Errorf("%s: %v", name, err)
@@ -68,7 +68,7 @@ func TestComposedGPULineConv(t *testing.T) {
 				want := make([]float32, ((r+s-1)/s)*c)
 				oracle.DWConvLine32(want, x, r, c, k, s, filt)
 				run := func(filt []float32) ([]float32, error) {
-					res, tail, err := op.run(x, len(want), guard, map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt})
+					res, tail, err := op.run(x, len(want), guard, map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt})
 					if err != nil {
 						return nil, err
 					}

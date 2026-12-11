@@ -455,6 +455,8 @@ func (e *lowerer) get(i int) ir.Value {
 		v = b.FmaF16x2(e.get(nd.A), e.get(nd.B), e.get(nd.C))
 	case OpPackHalves:
 		v = b.PackHalves(e.get(nd.A), e.get(nd.B), nd.Imm == 1)
+	case OpBytes:
+		v = e.bytes(i)
 	default:
 		e.fail("node %d: op %d", i, nd.Op)
 		return 0
@@ -873,4 +875,25 @@ func (e *lowerer) body(c int) []int {
 		walk(l.Count - 1)
 	}
 	return out
+}
+
+// bytes is lookup i (OpBytes) by two byte selections (ir.OpPerm): each
+// code's low three bits pick its entry from the table's first eight bytes
+// and from its last eight, and its fourth bit which of the two it takes.
+func (e *lowerer) bytes(i int) ir.Value {
+	b, nd := e.b, e.n.Nodes[i]
+	w := e.n.Bufs[nd.Buf].Words
+	if len(w) != 4 {
+		e.fail("node %d: a byte table of %d words", i, len(w))
+		return 0
+	}
+	U := ir.U32
+	c := func(v uint32) ir.Value { return b.Const(U, int64(v)) }
+	q := e.get(nd.A)
+	s := b.And(U, q, c(0x07070707))
+	s = b.Or(U, s, b.Shr(U, s, c(4)))
+	sel := b.Or(U, b.And(U, s, c(0xff)), b.And(U, b.Shr(U, s, c(8)), c(0xff00)))
+	lo, hi := b.Perm(c(w[0]), c(w[1]), sel), b.Perm(c(w[2]), c(w[3]), sel)
+	m := b.Mul(U, b.And(U, b.Shr(U, q, c(3)), c(0x01010101)), c(0xff))
+	return b.Xor(U, lo, b.And(U, b.Xor(U, lo, hi), m))
 }

@@ -85,11 +85,11 @@ func TestGemma3nHardRowsAreTheEmbedders(t *testing.T) {
 	var hard, offset []float32
 	for i := range s.Tensors {
 		switch s.Tensors[i].Role {
-		case jlm.RoleVMNHardEmbd:
+		case jlm.RoleVMarkerEmbd:
 			if hard, err = vecOf(&s.Tensors[i]); err != nil {
 				t.Fatal(err)
 			}
-		case jlm.RoleVMNHardOffset:
+		case jlm.RoleVMarkerOffset:
 			if offset, err = vecOf(&s.Tensors[i]); err != nil {
 				t.Fatal(err)
 			}
