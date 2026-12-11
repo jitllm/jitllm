@@ -226,9 +226,17 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			want := drive(host, func(int) {})
 			host.Close()
 
+			// The squeezed arm's card is at the relocation gates' page, past a
+			// prompt chunk: the first prompt's room a card keeps at attach
+			// (firstPages) is then one page, and the rows' growth past it is
+			// refused. At the card's own page that room holds every row this
+			// script writes, and no squeeze the attach fits makes a block move.
+			base := []gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}
+			if arm.squeeze {
+				base = relocOpts(gpu.WithDevices("gpu:0"))
+			}
 			open := func(opts ...gpu.Option) *gpu.GPU {
-				g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices("gpu:0"),
-					gpu.WithDeviceTune(gpu.TuneOff)}, opts...)...)
+				g, err := openGPU(t, append(base[:len(base):len(base)], opts...)...)
 				if err != nil || g == nil {
 					noDevice(t, "device", err)
 				}
@@ -248,10 +256,12 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				if sd, ok := ps.ld.(nn.SeqKVDevice); ok && sd.PerSequenceKV() {
 					// Paged: the squeeze is the attach without every page its
 					// pool holds for no row -- the seats' floor too -- or,
-					// where no block relocates under that by the first move,
-					// with the floor kept: what a step grows on a squeezed card
-					// differs by family (synth-deepseek32 its per-row head's
-					// scratch, synth-kimik3 its recurrent rows), and an MLA's
+					// where no block relocates under that by the first move or
+					// every block does (the device then ran none of the rows'
+					// history), with the floor kept: what a step grows on a
+					// squeezed card differs by family (synth-deepseek32 its
+					// per-row head's scratch, synth-kimik3 its recurrent
+					// rows), and an MLA's
 					// latent rows fill a page slowly enough that a page held
 					// for them holds them all. The relocation then happens
 					// during a step. The floor is a budget the attach forms
@@ -299,12 +309,12 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 						t.Fatalf("step %d under a squeeze of %d bytes: %v", step, squeezed, err)
 					}
 				}
-				relocated := st.Relocations()
+				relocated, kept := st.Relocations(), st.devCount()
 				st.Close()
 				g.Close()
-				if relocated == 0 {
-					t.Logf("no block relocated under a squeeze of %d bytes (%q): the seats' floor stays, %d",
-						squeezed, g.Err(), floorKept)
+				if relocated == 0 || kept == 0 {
+					t.Logf("%d block(s) relocated, %d of %d placed under a squeeze of %d bytes (%q): the seats' floor stays, %d",
+						relocated, kept, c.NLayer, squeezed, g.Err(), floorKept)
 					squeezed = floorKept
 				}
 			}
@@ -364,6 +374,10 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					if paged && st.Relocations() == 0 {
 						t.Fatalf("step %d: the rows outgrew a card squeezed to the attach and no "+
 							"block relocated: the arm tested no relocation (%q)", step, g.Err())
+					}
+					if st.devCount() == 0 {
+						t.Fatalf("step %d: relocation emptied the card: that is a demotion by another "+
+							"name, and the rows' history never ran on it (%q)", step, g.Err())
 					}
 					t.Logf("step %d: %d placed, rows at %d %d %d; the budget comes back",
 						step, st.devCount(), st.SeqPos(0), st.SeqPos(1), st.SeqPos(2))

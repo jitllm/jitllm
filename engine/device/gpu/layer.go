@@ -1509,6 +1509,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// Every placement of a block forms its composed part, a move's and a
 	// re-offer's too: a step would otherwise meet it first. Deferred first,
 	// it runs after the body's own deferred unlocks.
+	var offerPromptW, offerStepW int
 	defer func() {
 		if placed {
 			g.mu.Lock()
@@ -1538,11 +1539,13 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				placed = false
 			}
 			// The reserved width the forms above narrowed (narrowReserved),
-			// or a decline's dropped forms, have the per-row head formed
-			// here, as a first placement's (prewarmComposed): a step at that
-			// width forms nothing. A placement that kept the width keeps the
-			// head it had.
-			if !placed || g.promptW != promptW || g.stepW != stepW {
+			// the one the offer's scratch widened back (reserveScratch, a
+			// block reclaimed once a budget came back), or a decline's
+			// dropped forms, have the per-row head formed here, as a first
+			// placement's (prewarmComposed): a step at that width forms
+			// nothing. A placement that kept the width keeps the head it had.
+			if !placed || g.promptW != promptW || g.stepW != stepW ||
+				g.promptW != offerPromptW || g.stepW != offerStepW {
 				g.prepRowsReserved()
 			}
 			g.mu.Unlock()
@@ -1565,6 +1568,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	offerPromptW, offerStepW = g.promptW, g.stepW
 	// A block the device could not take leaves nothing behind: the first
 	// one built its scratch before the budget said no, and with no block on
 	// the device that scratch is a ceiling nobody runs -- a tower's set's
