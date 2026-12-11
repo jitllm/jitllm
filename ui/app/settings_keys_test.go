@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jitllm/jitllm/common/api"
 )
 
 // TestKeysAreSavedPrivatelyAndTheDefaultAddressIsNot: the two key fields reach
@@ -31,7 +33,7 @@ func TestKeysAreSavedPrivatelyAndTheDefaultAddressIsNot(t *testing.T) {
 		sh.DrainQueue(0)
 		b, err := os.ReadFile(cfg.Path())
 		if err == nil && json.Unmarshal(b, &saved) == nil && saved.ServiceKey == "svc-key" {
-			if saved.APIKey != "api-key" || saved.APIAddr != "" || strings.Contains(string(b), "4242") {
+			if saved.APIKey != "api-key" || saved.APIAddr != "" || strings.Contains(string(b), api.DefaultAddr) {
 				t.Fatalf("settings file:\n%s", b)
 			}
 			break
