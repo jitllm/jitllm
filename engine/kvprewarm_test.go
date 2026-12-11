@@ -110,8 +110,9 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 	// into what placement left, never into a block's room or past the budget.
 	// Without the prompt's room the second instance seats no block, and the
 	// prewarm is not asked. The prompt then makes its room as it can (a block
-	// may go home for it), so the answers are held equal where the arms end
-	// on the same blocks.
+	// may go home for it): the prewarm keeps at least the blocks the arm
+	// without it keeps, and the answers are held equal where the arms end on
+	// the same blocks.
 	tight := off.used + off.slack + off.grew + 1<<16
 	ton, toff := run(true, tight), run(false, tight)
 	t.Logf("budget %d bytes (placement's own %d, its slack %d, the prompt's %d): %d and %d blocks seated, %d and %d after the prompt, %d page(s) grown ahead, %d and %d bytes spent",
@@ -121,6 +122,9 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 	}
 	if toff.seated != off.seated || ton.seated != toff.seated {
 		t.Fatalf("at placement's own budget %d and %d blocks seated with and without the prewarm, %d without a budget", ton.seated, toff.seated, off.seated)
+	}
+	if ton.placed < toff.placed {
+		t.Fatalf("at placement's own budget %d block(s) stayed through the prompt with the prewarm, %d without: the prewarm took a block's room", ton.placed, toff.placed)
 	}
 	if ton.placed == toff.placed {
 		for i := range ton.logits {
