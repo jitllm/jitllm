@@ -268,6 +268,9 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// embeddings, DeepSeek V4's hash blocks): -1 where a row has none.
 	rowIDs := src.tok
 	s.relocateFresh(total)
+	if s.emb != nil && s.emb.bidir {
+		s.reserveRows(total)
+	}
 	// One token is decode; the batched path would allocate megabytes to beat
 	// it by nothing. Single-sequence only, because Forward writes row 0; a
 	// batch slot takes the chunked path at any length, and so does a prompt
@@ -583,7 +586,14 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 			if formed {
 				r.form.SetForm(form)
 			}
-			ran := s.callTellOn(r, li, p0, n) && r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh)
+			ran := s.callTellOn(r, li, p0, n)
+			if ran {
+				if k := s.rowChunk(r, n); k > 0 {
+					ran = s.layersPhased(r, li, hi, n, k)
+				} else {
+					ran = r.run.Layers(li, hi, p0, n, s.bx[:n*c.ResidW()], s.batchTables(n), fh)
+				}
+			}
 			if formed {
 				r.form.SetForm(0)
 			}
