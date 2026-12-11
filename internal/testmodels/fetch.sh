@@ -92,6 +92,13 @@
 #         llama-gguf-split --split --split-max-tensors 60 \
 #             tinyllama-1.1b-q3_K_M.gguf split-test/tl
 #
+#   Qwen3-0.6B-Q4_K-pure.gguf -- Qwen3-0.6B-Q8_0.gguf requantized by the GGUF
+#     reference's own quantizer with every matrix in Q4_K, the token table and
+#     the tied head among them (sha256 4a9bf9cf45d76d72...; builds 11514 and
+#     12608 write the same bytes):
+#         llama-quantize --allow-requantize --pure Qwen3-0.6B-Q8_0.gguf \
+#             Qwen3-0.6B-Q4_K-pure.gguf Q4_K
+#
 #   Fixtures a test writes into its own temp dir (a.gguf, broken.gguf,
 #   model.gguf, m.jlm, out.jlm and the like).
 set -eu
@@ -116,6 +123,7 @@ SmolLM2-360M-Instruct-Q8_0.gguf                    bartowski/SmolLM2-360M-Instru
 Qwen2-1.5B-Instruct-Q4_K_M.gguf                    Qwen/Qwen2-1.5B-Instruct-GGUF                          qwen2-1_5b-instruct-q4_k_m.gguf                                                 986045824    default
 qwen2.5-1.5b-instruct-q4_k_m.gguf                  Qwen/Qwen2.5-1.5B-Instruct-GGUF                        qwen2.5-1.5b-instruct-q4_k_m.gguf                                               1117320736   default
 Qwen3-0.6B-Q8_0.gguf                               Qwen/Qwen3-0.6B-GGUF                                   Qwen3-0.6B-Q8_0.gguf                                                            639446688    default
+Qwen3-0.6B-Q4_K_M.gguf                             unsloth/Qwen3-0.6B-GGUF                                Qwen3-0.6B-Q4_K_M.gguf                                                          396705472    default
 Qwen3-1.7B-Q4_K_M.gguf                             unsloth/Qwen3-1.7B-GGUF                                Qwen3-1.7B-Q4_K_M.gguf                                                          1107409472   default
 Qwen3-MOE-4x0.6B-Q4_K_M.gguf                       mradermacher/Qwen3-MOE-4x0.6B-2.4B-Writing-Thunder-GGUF Qwen3-MOE-4x0.6B-2.4B-Writing-Thunder.Q4_K_M.gguf                              964652864    default
 gemma-2-2b-it-Q4_K_M.gguf                          bartowski/gemma-2-2b-it-GGUF                           gemma-2-2b-it-Q4_K_M.gguf                                                       1708582752   default

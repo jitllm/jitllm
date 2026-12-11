@@ -64,10 +64,20 @@ func sidesWithTheSessionRun(out, want []int32, i int) bool {
 // the M4's cache at f16. Its residual stream reaches 2.6e4, and the two hosts'
 // 7e-4 apart after layer 0's MLP are 16% apart at the output norm
 // (.notes/engineering-history/model-correctness.md, "Apertus").
+// Qwen3-0.6B-Q4_K-pure's token 6 after "The capital of France is Paris. The
+// capital of the": transformers' float32 run on the file's own weights,
+// dequantized, says " United" over " capital" by 0.34. The int8 activations
+// of a Q4_K dot move each engine's logits about 0.2 rms from that run, and
+// they land on both sides: the GGUF oracle build 12608 " United" by 0.63
+// (0.18 with its weights unrepacked), build 11514 " United" by 0.59
+// unrepacked and " capital" by 0.69 repacked, jitllm " United" by 0.66 (1.15
+// on the SSE tier). jitllm's Q4_K decode is the oracle's at 0 ULP on all 197
+// of the file's Q4_K tensors.
 func recordedNearTies() map[string]map[string]int {
 	return map[string]map[string]int{
 		"swiss-ai_Apertus-8B-Instruct-2509-Q4_K_M.gguf": {"The capital of France is": 11},
 		"granite-4.0-micro-Q4_K_M.gguf":                 {"The capital of France is": 8},
+		"Qwen3-0.6B-Q4_K-pure.gguf":                     {"The capital of France is": 6},
 	}
 }
 
