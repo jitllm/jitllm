@@ -1728,11 +1728,17 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
 	g.served[sk] = sv
-	if sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0 {
+	switch {
+	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
 		if b := sk.graph.Block; b >= len(g.blockForms) {
 			g.blockForms = append(g.blockForms, make([]int, b+1-len(g.blockForms))...)
 		}
 		g.blockForms[sk.graph.Block]++
+	case sk.kind == nn.PartPrompt && sk.graph != nil && sk.graph.Block >= 0:
+		if b := sk.graph.Block; b >= len(g.promptFormed) {
+			g.promptFormed = append(g.promptFormed, make([]int, b+1-len(g.promptFormed))...)
+		}
+		g.promptFormed[sk.graph.Block]++
 	}
 	return sv, nil
 }
@@ -1900,8 +1906,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	}
 	st.tab = growU32(st.tab, nExpert)
 	if st.cached() {
+		// An expert the space does not hold names its first slot: a row
+		// past the call's live rows may read it, and a form's bound is the
+		// sheets the space was formed at, not the slots it holds.
 		for e, slot := range st.slotOf {
-			st.tab[e] = uint32(slot)
+			st.tab[e] = uint32(max(slot, 0))
 		}
 	} else {
 		for j, e := range st.sel {
@@ -2890,11 +2899,21 @@ func (l *layer) paged() map[jlm.Role]int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				pg[w.Role] = r.nrows / w.Rows
+				pg[w.Role] = l.sheets(r, w.Rows)
 			}
 		}
 	}
 	return pg
+}
+
+// sheets is the sheets block l's forms read its bank r of rows rows a sheet
+// in: the sheets its page space was formed at where it is in one
+// (expSpace.formed), else the bank's.
+func (l *layer) sheets(r *resident, rows int) int {
+	if st := l.stream; st != nil && st.cached() {
+		return st.sp.formed
+	}
+	return r.nrows / rows
 }
 
 // spaceStride is the words from one sheet of block l's banks to the next
@@ -2930,7 +2949,7 @@ func (l *layer) pagedHeld() int {
 	for _, o := range l.graph.Ops {
 		for _, w := range o.Weight {
 			if r := l.roleWeight(w.Role); jlm.ExpertBank(w.Role) && r != nil && w.Rows > 0 {
-				n = max(n, r.nrows/w.Rows)
+				n = max(n, l.sheets(r, w.Rows))
 			}
 		}
 	}
