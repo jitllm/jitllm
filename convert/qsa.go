@@ -13,7 +13,8 @@ import (
 // stated for nil): the ratio on every attention block, zero on every linear
 // one, one ratio throughout, and the indexer's heads, width and a budget of
 // whole compressed blocks. Any other pattern is refused. It reads the
-// blocks' kinds, so it runs once they are stated.
+// blocks' kinds and counts the prediction blocks after the trunk, so it runs
+// once both are stated; a prediction block has no kind and is attention.
 func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 	if rs != nil {
 		c.QSARatio = 0
@@ -27,8 +28,9 @@ func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 			}
 			c.QSARatio = uint32(r)
 		}
-		if uint64(len(rs)) < uint64(c.NLayer) {
-			return fmt.Errorf("%d compress ratios for %d blocks", len(rs), c.NLayer)
+		n := int(c.NLayer + c.NPredict)
+		if len(rs) < n {
+			return fmt.Errorf("%d compress ratios for %d blocks", len(rs), n)
 		}
 		// A prediction block that carries the indexer is a QSA block at the
 		// model's ratio. unsloth's published heads state 0 for it where other
@@ -36,13 +38,12 @@ func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 		// attention, which this model runs as QSA; the tensors decide (RULE
 		// 7m).
 		rs = slices.Clone(rs)
-		trunk := int(c.NLayer) - int(f.UintKey("nextn_predict_layers", 0))
-		for i := trunk; i < int(c.NLayer) && i < len(rs) && c.QSARatio != 0 && c.Stated.indexerTensor != ""; i++ {
+		for i := int(c.NLayer); i < n && c.QSARatio != 0 && c.Stated.indexerTensor != ""; i++ {
 			if _, idx := f.Get("blk." + itoa(i) + "." + c.Stated.indexerTensor); idx && rs[i] == 0 {
 				rs[i] = uint64(c.QSARatio)
 			}
 		}
-		for i := 0; i < int(c.NLayer); i++ {
+		for i := 0; i < n; i++ {
 			linear := i < len(c.LayerKinds) && c.LayerKinds[i] == jlm.LayerLinearAttn
 			if linear == (rs[i] != 0) && (linear || c.QSARatio != 0) {
 				return fmt.Errorf("block %d (linear %v) has compress ratio %d: QSA is every "+
