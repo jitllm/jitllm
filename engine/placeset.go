@@ -40,7 +40,7 @@ func (s *Instance) placeOnto(lo, hi int, to string, ahead *PendingMove) ([]int, 
 	}
 	defer s.followSystem()
 	defer s.fixKVGroups()
-	s.moved = nil
+	s.moved, s.declinedAt = nil, nil
 	var fresh []int
 	for li := lo; li < hi; li++ {
 		if !s.devAt(li) {
@@ -131,7 +131,7 @@ func (s *Instance) moveOffCards(lo, hi int, ahead *PendingMove) (mv BlockMove, e
 	}()
 	defer s.followSystem()
 	defer s.fixKVGroups()
-	s.moved = nil
+	s.moved, s.declinedAt = nil, nil
 	for _, li := range on {
 		var moved bool
 		if from := ahead.histFrom(li); from > 0 {
