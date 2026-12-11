@@ -131,3 +131,68 @@ message ByteSize {
   uint64 bytes = 1;
   string human = 2;
 }
+
+// CostProfile is the row of the hardware table a device is priced with
+// (engine/cost.Profile): what a probe measured of that hardware model, or
+// what its specification approximates. Rates are a second, times seconds.
+message CostProfile {
+  // The hardware model and code generator the table keys the row on: a GPU's
+  // name without its ordinal or architecture, and "ptx", "spirv", "msl" or
+  // "amdgcn"; a CPU's model, and the host's architecture ("amd64", "arm64").
+  string name = 1;
+  string api = 2;
+  // "probe" for a measurement.
+  string source = 3;
+  // Multiprocessors a GPU runs workgroups on, 0 where nothing measured them.
+  int32 units = 4;
+  // Bytes a second the memory serves every thread, and one thread alone.
+  double bandwidth = 5;
+  double thread_bandwidth = 6;
+  // Seconds a launch or a call costs; bytes a second the device exchanges
+  // with another; seconds a read that misses every cache waits; seconds a
+  // short stream waits beyond its bytes; seconds a kernel holds the device
+  // beyond its work; loads a GPU thread keeps in flight.
+  double launch_seconds = 7;
+  double link_bandwidth = 8;
+  double latency_seconds = 9;
+  double start_seconds = 10;
+  double floor_seconds = 11;
+  double overlap = 12;
+  // Cache levels, nearest first.
+  repeated CostCache caches = 13;
+  // Instructions a second of each class, and of a mix of them.
+  repeated CostRate rates = 14;
+  CostRate issue = 15;
+}
+
+message CostCache {
+  int64 bytes = 1;
+  double thread_bandwidth = 2;
+  double bandwidth = 3;
+  double latency_seconds = 4;
+  double start_seconds = 5;
+  double retain = 6;
+  double cycle = 7;
+  bool kernel = 8;
+}
+
+message CostRate {
+  // "float", "special", "int", "index", "lanes", "group" or "mem"; empty for
+  // the issue rate.
+  string class = 1;
+  double thread = 2;
+  double total = 3;
+  // Seconds an instruction of the class takes before one using its result
+  // can start.
+  double delay_seconds = 4;
+}
+
+// DeviceCost is a device a model runs on and the profile it is priced with.
+message DeviceCost {
+  // "cpu", or the backend and ordinal ("cuda:1").
+  string device_id = 1;
+  // The hardware model the table keys the device on.
+  string hardware = 2;
+  // Unset where the table holds no row for it.
+  CostProfile profile = 3;
+}

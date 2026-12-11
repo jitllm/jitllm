@@ -95,6 +95,18 @@ func printDevice(w io.Writer, d *v1.Device, verbose bool) {
 	if note := d.GetExecutionNote(); note != "" && verbose {
 		fmt.Fprintf(w, "          %s\n", note)
 	}
+	if hw := d.GetHardware(); hw != "" {
+		fmt.Fprintf(w, "          priced as %s\n", costLine(hw, d.GetCostProfile()))
+	}
+}
+
+// costLine is hardware hw and the profile it is priced with, in one line.
+func costLine(hw string, p *v1.CostProfile) string {
+	if p == nil {
+		return hw + " (the hardware table holds no profile of it)"
+	}
+	return fmt.Sprintf("%s on %s (%s): %.1f GB/s, a launch %.1f us", p.GetName(), p.GetApi(), p.GetSource(),
+		p.GetBandwidth()/1e9, p.GetLaunchSeconds()*1e6)
 }
 
 func trunc(s string, n int) string {

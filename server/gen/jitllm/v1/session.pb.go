@@ -48,8 +48,12 @@ type Session struct {
 	// Total tokens this session has produced, and prefilled.
 	TokensGenerated int64 `protobuf:"varint,14,opt,name=tokens_generated,json=tokensGenerated,proto3" json:"tokens_generated,omitempty"`
 	TokensPrefilled int64 `protobuf:"varint,15,opt,name=tokens_prefilled,json=tokensPrefilled,proto3" json:"tokens_prefilled,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Pinned: the orchestrator never demotes the session to make room for
+	// another model. SetPlacement and RelocateBlocks pin it, as does
+	// PlacementService.SetSessionPin. It is still promoted.
+	Pinned        bool `protobuf:"varint,16,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Session) Reset() {
@@ -185,6 +189,13 @@ func (x *Session) GetTokensPrefilled() int64 {
 		return x.TokensPrefilled
 	}
 	return 0
+}
+
+func (x *Session) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
+	}
+	return false
 }
 
 // SessionBudget is the honest answer to "how many sessions fit". Two of its
@@ -958,7 +969,7 @@ var File_jitllm_v1_session_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_session_proto_rawDesc = "" +
 	"\n" +
-	"\x17jitllm/v1/session.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\xc3\x04\n" +
+	"\x17jitllm/v1/session.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\xdb\x04\n" +
 	"\aSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
@@ -980,7 +991,8 @@ const file_jitllm_v1_session_proto_rawDesc = "" +
 	"\x13created_unix_millis\x18\f \x01(\x03R\x11createdUnixMillis\x121\n" +
 	"\x15last_used_unix_millis\x18\r \x01(\x03R\x12lastUsedUnixMillis\x12)\n" +
 	"\x10tokens_generated\x18\x0e \x01(\x03R\x0ftokensGenerated\x12)\n" +
-	"\x10tokens_prefilled\x18\x0f \x01(\x03R\x0ftokensPrefilled\"\xa0\x02\n" +
+	"\x10tokens_prefilled\x18\x0f \x01(\x03R\x0ftokensPrefilled\x12\x16\n" +
+	"\x06pinned\x18\x10 \x01(\bR\x06pinned\"\xa0\x02\n" +
 	"\rSessionBudget\x12D\n" +
 	"\x14kv_bytes_per_session\x18\x01 \x01(\v2\x13.jitllm.v1.ByteSizeR\x11kvBytesPerSession\x12:\n" +
 	"\x0fkv_bytes_in_use\x18\x02 \x01(\v2\x13.jitllm.v1.ByteSizeR\fkvBytesInUse\x12#\n" +

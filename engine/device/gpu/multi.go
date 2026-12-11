@@ -1043,7 +1043,7 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 		}
 		// The frames hold an expert page whole, whatever its sheets.
 		if st.fr != nil {
-			each = max(each, int(st.fr.File().H.ExpPageSize))
+			each = max(each, int(st.fr.File().ExpertPageBytes(st.li)))
 		}
 		b := uint64(each) * uint64(st.nExpert)
 		all += b

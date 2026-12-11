@@ -332,7 +332,13 @@ type ModelInfo struct {
 	//   "vision"       chat pictures (the container carries a vision tower)
 	//   "embeddings"   Embed (the container states a pooling)
 	// An encoder has "embeddings" and nothing else.
-	Capabilities  []string `protobuf:"bytes,26,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	Capabilities []string `protobuf:"bytes,26,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Kept: the orchestrator never demotes the model to make room for another
+	// (PlacementService.SetModelKeep). It is still promoted.
+	Keep bool `protobuf:"varint,28,opt,name=keep,proto3" json:"keep,omitempty"`
+	// The devices the model runs on, the CPU first, and what each is priced
+	// with.
+	DeviceCosts   []*DeviceCost `protobuf:"bytes,29,rep,name=device_costs,json=deviceCosts,proto3" json:"device_costs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -545,6 +551,20 @@ func (x *ModelInfo) GetDefaultMaxSeq() int32 {
 func (x *ModelInfo) GetCapabilities() []string {
 	if x != nil {
 		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *ModelInfo) GetKeep() bool {
+	if x != nil {
+		return x.Keep
+	}
+	return false
+}
+
+func (x *ModelInfo) GetDeviceCosts() []*DeviceCost {
+	if x != nil {
+		return x.DeviceCosts
 	}
 	return nil
 }
@@ -770,7 +790,9 @@ type LoadModelRequest struct {
 	MaxDeviceBlocks *int32 `protobuf:"varint,5,opt,name=max_device_blocks,json=maxDeviceBlocks,proto3,oneof" json:"max_device_blocks,omitempty"`
 	// KV cache width. Unset takes the per-architecture default the engine
 	// chooses from emitted kernel sizes.
-	KvF16         *bool `protobuf:"varint,6,opt,name=kv_f16,json=kvF16,proto3,oneof" json:"kv_f16,omitempty"`
+	KvF16 *bool `protobuf:"varint,6,opt,name=kv_f16,json=kvF16,proto3,oneof" json:"kv_f16,omitempty"`
+	// Keep the model: ModelInfo.keep at the load.
+	Keep          bool `protobuf:"varint,7,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -843,6 +865,13 @@ func (x *LoadModelRequest) GetMaxDeviceBlocks() int32 {
 func (x *LoadModelRequest) GetKvF16() bool {
 	if x != nil && x.KvF16 != nil {
 		return *x.KvF16
+	}
+	return false
+}
+
+func (x *LoadModelRequest) GetKeep() bool {
+	if x != nil {
+		return x.Keep
 	}
 	return false
 }
@@ -1743,7 +1772,7 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\bmodel_id\x18\t \x01(\tR\amodelId\x12\"\n" +
 	"\fcapabilities\x18\n" +
 	" \x03(\tR\fcapabilities\x12%\n" +
-	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\x89\b\n" +
+	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\xd7\b\n" +
 	"\tModelInfo\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
@@ -1773,7 +1802,9 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\aencoder\x18\x17 \x01(\bR\aencoder\x12\x18\n" +
 	"\aaliases\x18\x18 \x03(\tR\aaliases\x12&\n" +
 	"\x0fdefault_max_seq\x18\x19 \x01(\x05R\rdefaultMaxSeq\x12\"\n" +
-	"\fcapabilities\x18\x1a \x03(\tR\fcapabilitiesJ\x04\b\x04\x10\x05R\farchitecture\"R\n" +
+	"\fcapabilities\x18\x1a \x03(\tR\fcapabilities\x12\x12\n" +
+	"\x04keep\x18\x1c \x01(\bR\x04keep\x128\n" +
+	"\fdevice_costs\x18\x1d \x03(\v2\x15.jitllm.v1.DeviceCostR\vdeviceCostsJ\x04\b\x04\x10\x05R\farchitecture\"R\n" +
 	"\x11ListModelsRequest\x12\x1c\n" +
 	"\tdirectory\x18\x01 \x01(\tR\tdirectory\x12\x1f\n" +
 	"\vloaded_only\x18\x02 \x01(\bR\n" +
@@ -1785,7 +1816,7 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\x0fGetModelRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\">\n" +
 	"\x10GetModelResponse\x12*\n" +
-	"\x05model\x18\x01 \x01(\v2\x14.jitllm.v1.ModelInfoR\x05model\"\xfa\x01\n" +
+	"\x05model\x18\x01 \x01(\v2\x14.jitllm.v1.ModelInfoR\x05model\"\x8e\x02\n" +
 	"\x10LoadModelRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x19\n" +
 	"\bmodel_id\x18\x02 \x01(\tR\amodelId\x12*\n" +
@@ -1793,7 +1824,8 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\n" +
 	"device_ids\x18\x04 \x03(\tR\tdeviceIds\x12/\n" +
 	"\x11max_device_blocks\x18\x05 \x01(\x05H\x00R\x0fmaxDeviceBlocks\x88\x01\x01\x12\x1a\n" +
-	"\x06kv_f16\x18\x06 \x01(\bH\x01R\x05kvF16\x88\x01\x01B\x14\n" +
+	"\x06kv_f16\x18\x06 \x01(\bH\x01R\x05kvF16\x88\x01\x01\x12\x12\n" +
+	"\x04keep\x18\a \x01(\bR\x04keepB\x14\n" +
 	"\x12_max_device_blocksB\t\n" +
 	"\a_kv_f16\"`\n" +
 	"\x11LoadModelResponse\x12*\n" +
@@ -1916,6 +1948,7 @@ var file_jitllm_v1_model_proto_goTypes = []any{
 	(*ApplyChatTemplateResponse)(nil), // 22: jitllm.v1.ApplyChatTemplateResponse
 	(*ByteSize)(nil),                  // 23: jitllm.v1.ByteSize
 	(*SamplingParams)(nil),            // 24: jitllm.v1.SamplingParams
+	(*DeviceCost)(nil),                // 25: jitllm.v1.DeviceCost
 }
 var file_jitllm_v1_model_proto_depIdxs = []int32{
 	2,  // 0: jitllm.v1.SetModelOptionsResponse.file:type_name -> jitllm.v1.ModelFile
@@ -1924,37 +1957,38 @@ var file_jitllm_v1_model_proto_depIdxs = []int32{
 	23, // 3: jitllm.v1.ModelInfo.vision_page_size:type_name -> jitllm.v1.ByteSize
 	23, // 4: jitllm.v1.ModelInfo.weight_bytes:type_name -> jitllm.v1.ByteSize
 	24, // 5: jitllm.v1.ModelInfo.stated_sampling:type_name -> jitllm.v1.SamplingParams
-	2,  // 6: jitllm.v1.ListModelsResponse.files:type_name -> jitllm.v1.ModelFile
-	3,  // 7: jitllm.v1.ListModelsResponse.loaded:type_name -> jitllm.v1.ModelInfo
-	3,  // 8: jitllm.v1.GetModelResponse.model:type_name -> jitllm.v1.ModelInfo
-	3,  // 9: jitllm.v1.LoadModelResponse.model:type_name -> jitllm.v1.ModelInfo
-	23, // 10: jitllm.v1.ConvertResponse.output_size:type_name -> jitllm.v1.ByteSize
-	20, // 11: jitllm.v1.ChatMessage.images:type_name -> jitllm.v1.ChatImage
-	19, // 12: jitllm.v1.ChatMessage.tool_calls:type_name -> jitllm.v1.ToolCall
-	18, // 13: jitllm.v1.ApplyChatTemplateRequest.messages:type_name -> jitllm.v1.ChatMessage
-	4,  // 14: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
-	6,  // 15: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
-	8,  // 16: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
-	10, // 17: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
-	12, // 18: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
-	14, // 19: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
-	16, // 20: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
-	21, // 21: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
-	0,  // 22: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
-	5,  // 23: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
-	7,  // 24: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
-	9,  // 25: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
-	11, // 26: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
-	13, // 27: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
-	15, // 28: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
-	17, // 29: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
-	22, // 30: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
-	1,  // 31: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
-	23, // [23:32] is the sub-list for method output_type
-	14, // [14:23] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	25, // 6: jitllm.v1.ModelInfo.device_costs:type_name -> jitllm.v1.DeviceCost
+	2,  // 7: jitllm.v1.ListModelsResponse.files:type_name -> jitllm.v1.ModelFile
+	3,  // 8: jitllm.v1.ListModelsResponse.loaded:type_name -> jitllm.v1.ModelInfo
+	3,  // 9: jitllm.v1.GetModelResponse.model:type_name -> jitllm.v1.ModelInfo
+	3,  // 10: jitllm.v1.LoadModelResponse.model:type_name -> jitllm.v1.ModelInfo
+	23, // 11: jitllm.v1.ConvertResponse.output_size:type_name -> jitllm.v1.ByteSize
+	20, // 12: jitllm.v1.ChatMessage.images:type_name -> jitllm.v1.ChatImage
+	19, // 13: jitllm.v1.ChatMessage.tool_calls:type_name -> jitllm.v1.ToolCall
+	18, // 14: jitllm.v1.ApplyChatTemplateRequest.messages:type_name -> jitllm.v1.ChatMessage
+	4,  // 15: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
+	6,  // 16: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
+	8,  // 17: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
+	10, // 18: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
+	12, // 19: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
+	14, // 20: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
+	16, // 21: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
+	21, // 22: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
+	0,  // 23: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
+	5,  // 24: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
+	7,  // 25: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
+	9,  // 26: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
+	11, // 27: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
+	13, // 28: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
+	15, // 29: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
+	17, // 30: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
+	22, // 31: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
+	1,  // 32: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
+	24, // [24:33] is the sub-list for method output_type
+	15, // [15:24] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_model_proto_init() }
