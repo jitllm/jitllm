@@ -96,7 +96,13 @@ const (
 	// (MX8RowBytes). The weight is value * 2^(e-127).
 	TypeMX8 Type = 17
 
-	typeMax = TypeMX8
+	// TypeIQ4S is GGUF's IQ4_XS: a 4-bit plane of codes, 32-wide, eight
+	// sub-blocks to an f16 super-scale, each with a six-bit scale less 32,
+	// and a code the index of an entry of quant.IQ4NLValues(): the weight is
+	// d*(sc-32)*Codes[q], the table's entries signed bytes and the bias zero.
+	TypeIQ4S Type = 18
+
+	typeMax = TypeIQ4S
 )
 
 // Valid reports whether t is a code this format defines. A file carrying
@@ -139,6 +145,8 @@ func (t Type) String() string {
 		return "nv4"
 	case TypeMX8:
 		return "mx8"
+	case TypeIQ4S:
+		return "iq4s"
 	}
 	return "type(" + itoa(uint64(t)) + ")"
 }
@@ -157,7 +165,8 @@ type TypeLayout struct {
 	HasMin bool
 	Signed bool // payload bytes are signed
 	// Codes, when set, is what a primary code means: the weight is
-	// scale*(Codes[q] - Bias) rather than scale*(q - Bias).
+	// scale*(Codes[q] - Bias) rather than scale*(q - Bias). An entry is a
+	// signed byte (TypeIQ4S's are negative as well as positive).
 	Codes *[16]uint8
 	// D32: the d word is the scale as an f32, one row a word (TypeTQ2F).
 	D32 bool
@@ -197,6 +206,9 @@ func Layout(t Type) (TypeLayout, bool) {
 		return TypeLayout{Sub: 32, Planes: [2]int{2, 0}, SuperSub: 1, Bias: 1}, true
 	case TypeTQ2F:
 		return TypeLayout{Sub: 32, Planes: [2]int{2, 0}, SuperSub: 1, Bias: 1, D32: true}, true
+	case TypeIQ4S:
+		codes := iq4sCodes()
+		return TypeLayout{Sub: 32, Planes: [2]int{4, 0}, SuperSub: 8, ScaleOff: -32, Codes: &codes}, true
 	}
 	return TypeLayout{}, false
 }
@@ -205,6 +217,14 @@ func Layout(t Type) (TypeLayout, bool) {
 // codes 0-7 and their negatives for 8-15, biased so every entry is unsigned.
 func mx4Codes() [16]uint8 {
 	return [16]uint8{12, 13, 14, 15, 16, 18, 20, 24, 12, 11, 10, 9, 8, 6, 4, 0}
+}
+
+// iq4sCodes is quant.IQ4NLValues() as bytes, each a signed one.
+func iq4sCodes() (c [16]uint8) {
+	for i, v := range quant.IQ4NLValues() {
+		c[i] = uint8(v)
+	}
+	return c
 }
 
 // Role says what a tensor is. A container identifies every tensor by (Role,
@@ -893,6 +913,8 @@ func SourceType(t Type) (quant.Type, bool) {
 		return quant.NVFP4, true
 	case TypeMX8:
 		return quant.MXFP8, true
+	case TypeIQ4S:
+		return quant.IQ4_XS, true
 	}
 	return 0, false
 }
@@ -934,6 +956,8 @@ func TypeOf(t quant.Type) (Type, bool) {
 		return TypeNV4, true
 	case quant.MXFP8:
 		return TypeMX8, true
+	case quant.IQ4_XS:
+		return TypeIQ4S, true
 	}
 	return 0, false
 }

@@ -188,6 +188,29 @@ func dequant[T destination](t Type, src []byte, dst []T) error {
 			}
 		}
 
+	case IQ4_XS:
+		// block_iq4_xs { ggml_half d; uint16_t scales_h; uint8_t scales_l[4];
+		// uint8_t qs[128]; } -- 256 elements in 136 bytes, eight sub-blocks of
+		// 32 in IQ4_NL's nibble order. Sub-block s's scale is six bits, the
+		// low four nibble s%2 of scales_l[s/2] and the high two bits 2s of
+		// scales_h, less 32. d times the scale times an int8 needs 24 bits, so
+		// it is exact in f32 and both destinations agree.
+		for b := uint64(0); b < blocks; b++ {
+			blk := src[b*136:]
+			d := f16(binary.LittleEndian.Uint16(blk))
+			sh := binary.LittleEndian.Uint16(blk[2:])
+			out := dst[b*256:]
+			for s := 0; s < 8; s++ {
+				ls := int(blk[4+s/2]>>(4*(s%2))&0xF) | int(sh>>(2*s)&3)<<4
+				dl := d * float64(ls-32)
+				qs, o := blk[8+16*s:], out[32*s:]
+				for j := 0; j < 16; j++ {
+					o[j] = T(float64(iq4nlValue(qs[j])) * dl)
+					o[j+16] = T(float64(iq4nlValue(qs[j]>>4)) * dl)
+				}
+			}
+		}
+
 	case TQ2_0:
 		// block_tq2_0 { uint8_t qs[64]; ggml_half d; } -- 256 elements in 66
 		// bytes. Each byte holds four 2-bit codes q+1 for elements 32 apart:
@@ -292,7 +315,7 @@ func codeTable(s string) (t [16]int8) {
 // Dequantable reports whether Dequant handles type t.
 func Dequantable(t Type) bool {
 	switch t {
-	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, TQ1_0, TQ2_0, TQ2_F32:
+	case F32, F16, BF16, Q4_0, Q5_0, Q5_1, Q8_0, Q3_K, Q4_K, Q5_K, Q6_K, MXFP4, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, TQ2_F32:
 		return true
 	}
 	return false

@@ -15,10 +15,11 @@ import (
 )
 
 // TestContainerAgreesHostAndDevice runs the same container and prompt on the
-// host and the device and compares token ids. It goes through Prefill on
-// purpose: a scale-layout change once reached the decode matvec but not the
-// device GEMM that runs prefill, and the kernel and model packages, neither of
-// which opens a device, stayed green.
+// host and the device, every block placed and then half of them (a partial
+// seam, the rest on the CPU), and compares token ids. It goes through Prefill
+// on purpose: a scale-layout change once reached the decode matvec but not
+// the device GEMM that runs prefill, and the kernel and model packages,
+// neither of which opens a device, stayed green.
 func TestContainerAgreesHostAndDevice(t *testing.T) {
 	// Whichever model is present, in order of preference, so the gate runs on
 	// hosts holding different files.
@@ -60,7 +61,7 @@ func TestContainerAgreesHostAndDevice(t *testing.T) {
 	// almost-equal tokens.
 	const tieMargin = 0.25
 
-	run := func(dev bool) ([]int32, []float32, int) {
+	run := func(layers int) ([]int32, []float32, int) {
 		m, err := model.Open(dst)
 		if err != nil {
 			t.Fatal(err)
@@ -70,16 +71,16 @@ func TestContainerAgreesHostAndDevice(t *testing.T) {
 		st := testInstance(t, m, len(ids)+n+1)
 		defer st.Close()
 		placed := 0
-		if dev {
+		if layers != 0 {
 			g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices("gpu:0"))
 			if err != nil {
 				t.Skipf("no accelerator: %v -- this gate proved nothing", err)
 			}
 			defer g.Close()
-			st.SetDeviceLayers(g, -1)
+			st.SetDeviceLayers(g, layers)
 			placed = st.GPULayers()
-			if placed == 0 {
-				t.Skip("the device took no block -- this gate proved nothing")
+			if placed == 0 || layers > 0 && placed != layers {
+				t.Fatalf("the device took %d block(s) of %d asked -- this gate proved nothing", placed, layers)
 			}
 		}
 		// Prefill, not a Forward loop: only the batched path reaches the
@@ -108,24 +109,27 @@ func TestContainerAgreesHostAndDevice(t *testing.T) {
 		return out, margins, placed
 	}
 
-	host, margin, _ := run(false)
-	dev, _, placed := run(true)
-	ties := 0
-	for i := range host {
-		if host[i] == dev[i] {
-			continue
+	host, margin, _ := run(0)
+	_, _, every := run(-1)
+	for _, layers := range []int{-1, max(1, every/2)} {
+		dev, _, placed := run(layers)
+		ties := 0
+		for i := range host {
+			if host[i] == dev[i] {
+				continue
+			}
+			if margin[i] < tieMargin {
+				ties++
+				// A tie flips the whole continuation, so there is nothing to
+				// compare after it.
+				t.Logf("token %d: host %d, device %d -- a tie, margin %.4f", i, host[i], dev[i], margin[i])
+				break
+			}
+			t.Fatalf("token %d: host %d, device %d, host margin %.4f (%d block(s) placed)\n"+
+				"  host   %v\n  device %v", i, host[i], dev[i], margin[i], placed, host, dev)
 		}
-		if margin[i] < tieMargin {
-			ties++
-			// A tie flips the whole continuation, so there is nothing to
-			// compare after it.
-			t.Logf("token %d: host %d, device %d -- a tie, margin %.4f", i, host[i], dev[i], margin[i])
-			break
-		}
-		t.Fatalf("token %d: host %d, device %d, host margin %.4f (%d block(s) placed)\n"+
-			"  host   %v\n  device %v", i, host[i], dev[i], margin[i], placed, host, dev)
+		t.Logf("%d ids compared, %d tie(s), %d block(s) on the device", len(host), ties, placed)
 	}
-	t.Logf("%d ids compared, %d tie(s), %d block(s) on the device", len(host), ties, placed)
 }
 
 // testInstance is engine.NewInstance for a gate: a refusal fails the test.
