@@ -576,6 +576,10 @@ type Module struct {
 	// dynShared is the dynamic shared memory every launch asks for; see
 	// SetDynamicShared.
 	dynShared int
+	// cfg and coop are cuLaunchKernelEx's launch and its cooperative
+	// attribute, reused as args is.
+	cfg  launchConfig
+	coop launchAttr
 }
 
 // Load compiles PTX and looks up the entry point.
@@ -648,6 +652,16 @@ func (m *Module) LaunchArgs(st CUstream, grid, block int, args []unsafe.Pointer)
 	}
 	if grid < 0 || uint64(grid) > limit {
 		return fmt.Errorf("cuda: launch of %d blocks; this device takes at most %d along x", grid, limit)
+	}
+	if m.drv.cuLaunchKernelEx != nil {
+		m.cfg = launchConfig{gridX: uint32(grid), gridY: 1, gridZ: 1, blockX: uint32(block), blockY: 1, blockZ: 1,
+			shared: uint32(m.dynShared), stream: st}
+		if m.Coop {
+			m.coop = launchAttr{id: launchAttrCooperative}
+			m.coop.value[0] = 1
+			m.cfg.attrs, m.cfg.nAttrs = &m.coop, 1
+		}
+		return m.drv.call(m.drv.cuLaunchKernelEx(&m.cfg, m.f, unsafe.Pointer(&args[0]), nil), "cuLaunchKernelEx")
 	}
 	if m.Coop {
 		// The driver refuses a cooperative grid it cannot hold resident

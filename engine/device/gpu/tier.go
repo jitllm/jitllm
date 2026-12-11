@@ -228,6 +228,9 @@ type Config struct {
 	// positions a page holds, a power of two of at least minKVPage; 0 lets the
 	// pool pick from the context (devTier.kvPage).
 	KVPage int
+	// KVPageOn is KVPage for the devices it names (Slot.Name, as DeviceName
+	// spells it), in place of KVPage there: one tier's cards paging apart.
+	KVPageOn map[string]int
 	// PerLayerSubmit issues one submission per block instead of one for the
 	// whole prefix, which is the other arm of that comparison.
 	PerLayerSubmit bool
@@ -2037,15 +2040,17 @@ type devShared struct {
 	// kvCap is the scratch's position capacity: what every kernel in g.bs
 	// bakes as its stride and score-row width. Every session shares the one
 	// scratch, so it grows toward the longest context any session asked for
-	// (maxSeqAsked); the histories themselves are paged and are each
-	// session's own.
-	//
-	// It starts at one KV page and doubles, so a session costs the positions
-	// it reached rather than the full context the caller asked for.
+	// (maxSeqAsked), at the first call of a session that asked past it
+	// (askedBy); the histories themselves are paged and are each session's
+	// own.
 	kvCap int
 	// maxSeqAsked is the longest context any session asked for: the ceiling
 	// kvCap grows toward and never past.
 	maxSeqAsked int
+	// askedBy is the longest context each session asked for on this
+	// device's blocks: a session's step grows the scratch only past its own
+	// ask, never to one a block given back left behind (Instance.reclaim).
+	askedBy map[uint64]int
 	// paged is set by the first text plan: every attention history is
 	// paged (pagedPlan). kvp is the pool
 	// every session's history lives in, and kvCap is the whole context,
@@ -2271,9 +2276,15 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 	if len(slots) == 0 {
 		return nil, fmt.Errorf("tier: no devices")
 	}
-	if p := cfg.KVPage; p < 0 || p > 0 && (p < minKVPage || p&(p-1) != 0) {
-		closeAll()
-		return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, at least %d", p, minKVPage)
+	pages := []int{cfg.KVPage}
+	for _, p := range cfg.KVPageOn {
+		pages = append(pages, p)
+	}
+	for _, p := range pages {
+		if p < 0 || p > 0 && (p < minKVPage || p&(p-1) != 0) {
+			closeAll()
+			return nil, fmt.Errorf("tier: KVPage %d: a page holds a power of two of positions, at least %d", p, minKVPage)
+		}
 	}
 	g := &GPU{Config: cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: o.counters}
 	if g.counters == nil {
