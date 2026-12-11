@@ -92,7 +92,7 @@ func (e *Engine) Detokenize(name string, ids []int32) (string, error) {
 	return v.Decode(ids), nil
 }
 
-func (e *Engine) ApplyTemplate(name string, msgs []model.ChatMessage, tools []byte) (string, error) {
+func (e *Engine) ApplyTemplate(name string, msgs []model.ChatMessage, tools, vars []byte) (string, error) {
 	lm, err := e.resolveModel(name)
 	if err != nil {
 		return "", err
@@ -100,7 +100,7 @@ func (e *Engine) ApplyTemplate(name string, msgs []model.ChatMessage, tools []by
 	if !lm.m.ChatCapable() {
 		return "", fmt.Errorf("%w: model %q carries no chat template", ErrInvalid, lm.called(name))
 	}
-	text, err := lm.m.ChatPromptTools(msgs, tools, true)
+	text, err := lm.m.ChatPromptToolChoice(msgs, tools, model.ToolChoice{}, vars, true)
 	if err != nil {
 		return "", chatErr(err)
 	}

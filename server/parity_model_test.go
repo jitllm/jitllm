@@ -39,9 +39,9 @@ type plp struct {
 }
 
 type pchoice struct {
-	Text, Finish string
-	Calls        []pcall
-	LPs          []plp
+	Text, Reasoning, Finish string
+	Calls                   []pcall
+	LPs                     []plp
 }
 
 // preply is a reply in the terms both surfaces share.
@@ -142,7 +142,8 @@ func httpChatReply(t *testing.T, base, body string, stream bool) preply {
 			t.Fatal(err)
 		}
 		for _, c := range out.Choices {
-			pc := pchoice{Text: c.Message.Content, Finish: *c.FinishReason, LPs: chatLPs(c.Logprobs)}
+			pc := pchoice{Text: c.Message.Content, Reasoning: c.Message.ReasoningContent, Finish: *c.FinishReason,
+				LPs: chatLPs(c.Logprobs)}
 			for _, tc := range c.Message.ToolCalls {
 				pc.Calls = append(pc.Calls, pcall{tc.Function.Name, tc.Function.Arguments})
 			}
@@ -177,6 +178,7 @@ func httpChatReply(t *testing.T, base, body string, stream bool) preply {
 			pc := &r.Choices[c.Index]
 			if c.Delta != nil {
 				pc.Text += c.Delta.Content
+				pc.Reasoning += c.Delta.ReasoningContent
 				for _, tc := range c.Delta.ToolCalls {
 					pc.Calls = append(pc.Calls, pcall{tc.Function.Name, tc.Function.Arguments})
 				}
@@ -235,7 +237,8 @@ func connectReply(t *testing.T, cl jitllmv1connect.InferenceServiceClient, m *v1
 			t.Fatalf("Complete: %v", err)
 		}
 		for _, c := range resp.Msg.Choices {
-			pc := pchoice{Text: c.Text, Finish: pbFinishName(c.Finished.Reason), LPs: pbLPs(c.Logprobs)}
+			pc := pchoice{Text: c.Text, Reasoning: c.Reasoning, Finish: pbFinishName(c.Finished.Reason),
+				LPs: pbLPs(c.Logprobs)}
 			for _, tc := range c.ToolCalls {
 				pc.Calls = append(pc.Calls, pcall{tc.Name, tc.Arguments})
 			}
@@ -267,6 +270,7 @@ func connectReply(t *testing.T, cl jitllmv1connect.InferenceServiceClient, m *v1
 		switch e := ev.Event.(type) {
 		case *v1.GenerateResponse_Token:
 			pc.Text += e.Token.Text
+			pc.Reasoning += e.Token.Reasoning
 			if e.Token.Logprob != nil {
 				pc.LPs = append(pc.LPs, pbLPs([]*v1.TokenLogprob{e.Token.Logprob})...)
 			}
@@ -437,7 +441,7 @@ func forcedNative(t *testing.T, choice *v1.ToolChoice) *v1.GenerateRequest {
 			ParametersJson: string(x.Function.Parameters)})
 	}
 	z := float32(0)
-	return &v1.GenerateRequest{ModelId: "q", MaxTokens: 1024,
+	return &v1.GenerateRequest{ModelId: "q", MaxTokens: 1024, ReasoningApart: true,
 		Prompt:   &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}},
 		Sampling: &v1.SamplingParams{Temperature: &z, TopP: ptr(float32(1)), Seed: ptr(uint64(0))}}
 }
@@ -451,7 +455,7 @@ func TestNativeMatchesOpenAIOnChat(t *testing.T) {
 		return &v1.SamplingParams{Temperature: ptr(float32(0)), TopP: ptr(float32(1)), Seed: ptr(uint64(0))}
 	}
 	chatReq := func(mod func(*v1.GenerateRequest)) *v1.GenerateRequest {
-		m := &v1.GenerateRequest{ModelId: "q", MaxTokens: 24, Sampling: greedy(),
+		m := &v1.GenerateRequest{ModelId: "q", MaxTokens: 24, Sampling: greedy(), ReasoningApart: true,
 			Prompt: &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: &v1.ChatPrompt{Messages: msgs,
 				AddGenerationPrompt: true}}}}
 		if mod != nil {
@@ -470,7 +474,7 @@ func TestNativeMatchesOpenAIOnChat(t *testing.T) {
 	base := `{"model":"q","messages":` + msgsJSON + `,"max_tokens":24,"temperature":0,"top_p":1,"seed":0`
 
 	plain := compare("greedy", base+`}`, chatReq(nil), false)
-	if plain.Choices[0].Text == "" || plain.Completion == 0 || plain.Cache == 0 {
+	if plain.Choices[0].Text+plain.Choices[0].Reasoning == "" || plain.Completion == 0 || plain.Cache == 0 {
 		t.Fatalf("greedy chat: %+v (a settled request restores its prompt)", plain)
 	}
 	compare("greedy, logprobs", base+`,"logprobs":true,"top_logprobs":2}`,

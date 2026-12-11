@@ -101,6 +101,7 @@ type apiGenerateResponse struct {
 	Model      string `json:"model"`
 	CreatedAt  string `json:"created_at"`
 	Response   string `json:"response"`
+	Thinking   string `json:"thinking,omitempty"`
 	Done       bool   `json:"done"`
 	DoneReason string `json:"done_reason,omitempty"`
 	*apiStats
@@ -481,14 +482,25 @@ func apiFormat(raw json.RawMessage) (string, error) {
 	return src, nil
 }
 
-// apiThink refuses think: the reply is the model's text as it writes it,
-// reasoning included, with no separate thinking field.
-func apiThink(raw json.RawMessage) error {
+// apiThink is think as the template's variables: true or false is
+// enable_thinking, "high", "medium" or "low" reasoning_effort. Either way the
+// reply's reasoning comes back as thinking, apart from its answer.
+func apiThink(raw json.RawMessage) ([]byte, error) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil
+		return nil, nil
 	}
-	return fmt.Errorf("%w: think: this server does not separate a reasoning block from the reply, "+
-		"nor turn one on or off; leave think out", ErrInvalid)
+	var on bool
+	if json.Unmarshal(raw, &on) == nil {
+		return templateVars(nil, "", templateVar{"enable_thinking", on})
+	}
+	var effort string
+	if json.Unmarshal(raw, &effort) == nil {
+		switch effort {
+		case "high", "medium", "low":
+			return templateVars(nil, "", templateVar{"reasoning_effort", effort})
+		}
+	}
+	return nil, fmt.Errorf("%w: think is true, false, \"high\", \"medium\" or \"low\", not %s", ErrInvalid, raw)
 }
 
 // apiImage decodes one base64 picture (a data: URL is taken too).
@@ -532,8 +544,9 @@ type apiTurn struct {
 	tools  []byte
 	keep   time.Duration
 	kept   bool
-	// frame is one line of the reply: text and calls, or the end with fin.
-	frame func(text string, calls []model.ToolCall, fin *Finished, stats *apiStats) any
+	// frame is one line of the reply: text, reasoning and calls, or the end
+	// with fin.
+	frame func(text, think string, calls []model.ToolCall, fin *Finished, stats *apiStats) any
 }
 
 // bind loads the turn's model (load_duration) and applies keep_alive once
@@ -568,7 +581,7 @@ func (c *compat) run(w http.ResponseWriter, r *http.Request, t *apiTurn) {
 			EvalCount: fin.CompletionTokens, EvalDuration: fin.Decode.Nanoseconds()}
 	}
 	if !t.stream {
-		var text strings.Builder
+		var text, think strings.Builder
 		var fin *Finished
 		err := c.b.Generate(r.Context(), t.o, func(ev Event) error {
 			switch ev.Kind {
@@ -577,6 +590,7 @@ func (c *compat) run(w http.ResponseWriter, r *http.Request, t *apiTurn) {
 			case EventToken:
 				tt.push(ev.Token)
 				text.WriteString(ev.Token.Text)
+				think.WriteString(ev.Token.Think)
 			case EventFinished:
 				fin = ev.Finished
 			}
@@ -594,7 +608,7 @@ func (c *compat) run(w http.ResponseWriter, r *http.Request, t *apiTurn) {
 		if _, _, content := tt.finish(fin.StopMatched); len(tt.calls) > 0 || tt.generic() {
 			txt = content
 		}
-		writeJSON(w, http.StatusOK, t.frame(txt, tt.calls, fin, stats(fin)))
+		writeJSON(w, http.StatusOK, t.frame(txt, think.String(), tt.calls, fin, stats(fin)))
 		return
 	}
 	if err := admits(c.b, t.o); err != nil {
@@ -609,10 +623,10 @@ func (c *compat) run(w http.ResponseWriter, r *http.Request, t *apiTurn) {
 			tt.start(ev.Started)
 		case EventToken:
 			txt, calls := tt.push(ev.Token)
-			if txt == "" && len(calls) == 0 {
+			if txt == "" && ev.Token.Think == "" && len(calls) == 0 {
 				return nil
 			}
-			return nd.send(t.frame(txt, calls, nil, nil))
+			return nd.send(t.frame(txt, ev.Token.Think, calls, nil, nil))
 		case EventFinished:
 			fin = ev.Finished
 		}
@@ -627,9 +641,9 @@ func (c *compat) run(w http.ResponseWriter, r *http.Request, t *apiTurn) {
 		return
 	}
 	if tail, calls, _ := tt.finish(fin.StopMatched); tail != "" || len(calls) > 0 {
-		nd.send(t.frame(tail, calls, nil, nil))
+		nd.send(t.frame(tail, "", calls, nil, nil))
 	}
-	nd.send(t.frame("", nil, fin, stats(fin)))
+	nd.send(t.frame("", "", nil, fin, stats(fin)))
 }
 
 // turn is what chat and generate share before their prompts: the model's
@@ -674,7 +688,8 @@ func (c *compat) apiChat(w http.ResponseWriter, r *http.Request) {
 		apiFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := apiThink(req.Think); err != nil {
+	vars, err := apiThink(req.Think)
+	if err != nil {
 		apiFailErr(w, err)
 		return
 	}
@@ -682,9 +697,9 @@ func (c *compat) apiChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	t.frame = func(text string, calls []model.ToolCall, fin *Finished, st *apiStats) any {
+	t.frame = func(text, think string, calls []model.ToolCall, fin *Finished, st *apiStats) any {
 		out := apiChatResponse{Model: req.Model, CreatedAt: apiNow(),
-			Message: apiMessage{Role: "assistant", Content: text}, apiStats: st}
+			Message: apiMessage{Role: "assistant", Content: text, Thinking: think}, apiStats: st}
 		if len(calls) > 0 {
 			out.Message.ToolCalls = apiCalls(calls)
 		}
@@ -697,7 +712,7 @@ func (c *compat) apiChat(w http.ResponseWriter, r *http.Request) {
 		c.loadOnly(w, t)
 		return
 	}
-	chat := &ChatInput{AddGenerationPrompt: true}
+	chat := &ChatInput{AddGenerationPrompt: true, Vars: vars}
 	pics := newPictures(c.img)
 	for i, m := range req.Messages {
 		cm := chatMessage(m.Role, m.Content)
@@ -724,7 +739,7 @@ func (c *compat) apiChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chat.Tools, t.tools = tools, tools
-	t.o.Prompt = Prompt{Kind: PromptChat, Chat: chat}
+	t.o.Prompt, t.o.Reasoning = Prompt{Kind: PromptChat, Chat: chat}, true
 	c.run(w, r, t)
 }
 
@@ -753,16 +768,22 @@ func (c *compat) apiGenerate(w http.ResponseWriter, r *http.Request) {
 		apiFail(w, http.StatusBadRequest, refuse)
 		return
 	}
-	if err := apiThink(req.Think); err != nil {
+	vars, err := apiThink(req.Think)
+	if err != nil {
 		apiFailErr(w, err)
+		return
+	}
+	if vars != nil && req.Raw {
+		apiFail(w, http.StatusBadRequest, "think reaches the model's template, and raw takes the prompt as it is; leave one out")
 		return
 	}
 	t, card, ok := c.turn(w, req.Model, req.Stream, req.KeepAlive, req.Format, req.Options)
 	if !ok {
 		return
 	}
-	t.frame = func(text string, _ []model.ToolCall, fin *Finished, st *apiStats) any {
-		out := apiGenerateResponse{Model: req.Model, CreatedAt: apiNow(), Response: text, apiStats: st}
+	t.frame = func(text, think string, _ []model.ToolCall, fin *Finished, st *apiStats) any {
+		out := apiGenerateResponse{Model: req.Model, CreatedAt: apiNow(), Response: text, Thinking: think,
+			apiStats: st}
 		if fin != nil {
 			out.Done, out.DoneReason = true, apiDoneReason(fin.Reason)
 		}
@@ -793,11 +814,11 @@ func (c *compat) apiGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		cm := chatMessage("user", req.Prompt)
 		cm.Images = len(req.Images)
-		chat := &ChatInput{AddGenerationPrompt: true, Messages: []model.ChatMessage{cm}, Images: pics.imgs}
+		chat := &ChatInput{AddGenerationPrompt: true, Messages: []model.ChatMessage{cm}, Images: pics.imgs, Vars: vars}
 		if req.System != "" {
 			chat.System, chat.HasSystem = req.System, true
 		}
-		t.o.Prompt = Prompt{Kind: PromptChat, Chat: chat}
+		t.o.Prompt, t.o.Reasoning = Prompt{Kind: PromptChat, Chat: chat}, true
 	}
 	c.run(w, r, t)
 }
@@ -820,7 +841,7 @@ func (c *compat) loadOnly(w http.ResponseWriter, t *apiTurn) {
 		}
 		c.keepAfter(t)
 	}
-	out := t.frame("", nil, &Finished{}, nil)
+	out := t.frame("", "", nil, &Finished{}, nil)
 	switch f := out.(type) {
 	case apiChatResponse:
 		f.DoneReason = reason

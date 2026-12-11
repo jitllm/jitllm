@@ -267,8 +267,12 @@ func TestTimeSlicedRowsAnswerAsAlone(t *testing.T) {
 	}
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
+			dev := arm.dev
+			if arm.name == "cuda" {
+				dev = testdevices.Like(t, dev)
+			}
 			for _, violate := range []bool{false, true} {
-				parks, parted := timeSliced(t, arm.dev, violate)
+				parks, parted := timeSliced(t, dev, violate)
 				t.Logf("%s violate=%v: %d parks, %d request(s) parted from alone", arm.name, violate, parks, parted)
 				if parks == 0 {
 					t.Fatalf("%s: no row was parked: the gate compared unsliced rows", arm.name)

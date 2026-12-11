@@ -284,7 +284,8 @@ func strictAt(v any, at string) error {
 
 // toolStream reads a generate's tool calls, when its chat declares tools: in
 // the form the model's container states, or refused where it states none.
-func (lm *LoadedModel) toolStream(o GenerateOptions) (*model.ToolStream, error) {
+// A reply whose reasoning is asked for apart is read for calls in its answer.
+func (lm *LoadedModel) toolStream(o GenerateOptions, tail []int32) (*model.ToolStream, error) {
 	ch := o.Prompt.Chat
 	if o.Prompt.Kind != PromptChat && o.Prompt.Kind != PromptSpans || ch == nil || len(ch.Tools) == 0 || lm.m.Vocab == nil {
 		return nil, nil
@@ -293,7 +294,32 @@ func (lm *LoadedModel) toolStream(o GenerateOptions) (*model.ToolStream, error) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if r := lm.reasoning(o, tail); r != nil {
+		ts.PastReasoning(r)
+	}
 	return ts, nil
+}
+
+// reasoning reads a chat reply's reasoning apart from its answer when the
+// request asks for it (GenerateOptions.Reasoning), given the prompt's last
+// ids: nil when it does not, or when the prompt leaves the reply no block to
+// reason in.
+func (lm *LoadedModel) reasoning(o GenerateOptions, tail []int32) *model.ReasoningStream {
+	if !o.Reasoning || o.Prompt.Kind != PromptChat && o.Prompt.Kind != PromptSpans || o.Prompt.Chat == nil ||
+		lm.m.Vocab == nil {
+		return nil
+	}
+	return lm.m.NewReasoningStream(lm.promptEnd(tail))
+}
+
+// promptEnd is the end of a prompt as raw text, its control tokens spelled
+// out: what says whether the reply starts inside a reasoning block.
+func (lm *LoadedModel) promptEnd(ids []int32) string {
+	var b strings.Builder
+	for _, id := range ids[max(0, len(ids)-32):] {
+		b.WriteString(lm.m.Vocab.Literal(id))
+	}
+	return b.String()
 }
 
 // logitBias is a request's logit bias as a row over the model's logits:
@@ -338,13 +364,7 @@ func (lm *LoadedModel) toolConstraint(o GenerateOptions, ids []int32) (*constrai
 		return nil, fmt.Errorf("%w: a forced tool call and response_format are one constraint each; give one",
 			ErrInvalid)
 	}
-	// The prompt's end, as raw text, says whether the reply starts inside
-	// a reasoning block.
-	var tail strings.Builder
-	for _, id := range ids[max(0, len(ids)-32):] {
-		tail.WriteString(lm.m.Vocab.Literal(id))
-	}
-	src, err := lm.m.ToolGrammar(model.ParseToolSet(ch.Tools), ch.ToolChoice, tail.String())
+	src, err := lm.m.ToolGrammar(model.ParseToolSet(ch.Tools), ch.ToolChoice, lm.promptEnd(ids))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}

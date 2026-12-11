@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -379,11 +380,15 @@ func (s *ModelService) ApplyChatTemplate(ctx context.Context, req *connect.Reque
 		}
 		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content})
 	}
-	prompt, err := lm.m.ChatPrompt(msgs, req.Msg.AddGenerationPrompt)
+	vars, err := templateVars(json.RawMessage(req.Msg.TemplateVarsJson), "template_vars_json")
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	prompt, err := lm.m.ChatPromptToolChoice(msgs, nil, model.ToolChoice{}, vars, req.Msg.AddGenerationPrompt)
 	if err != nil {
 		return nil, connectErr(chatErr(err))
 	}
-	ids, err := lm.m.ChatIDs(msgs, req.Msg.AddGenerationPrompt)
+	ids, err := lm.m.ChatIDsToolChoice(msgs, nil, model.ToolChoice{}, vars, req.Msg.AddGenerationPrompt)
 	if err != nil {
 		return nil, connectErr(err)
 	}

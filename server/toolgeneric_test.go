@@ -94,7 +94,7 @@ func TestGenericToolsMatchLlamaCpp(t *testing.T) {
 						r := post(t, serve(t, f), "/v1/chat/completions", string(body))
 						r.Body.Close()
 						ch := f.opts().Prompt.Chat
-						prompt, err := lm.m.ChatPromptToolChoice(ch.Messages, ch.Tools, ch.ToolChoice, ch.AddGenerationPrompt)
+						prompt, err := lm.m.ChatPromptToolChoice(ch.Messages, ch.Tools, ch.ToolChoice, ch.Vars, ch.AddGenerationPrompt)
 						var sr *model.SystemRoleError
 						if errors.As(err, &sr) && noSystemRole(stem) {
 							// A system turn to a template with no system role is the

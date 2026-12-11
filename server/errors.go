@@ -78,7 +78,8 @@ func connectErr(err error) error {
 // the model's chat template has no role for is the caller's to change.
 func chatErr(err error) error {
 	var sr *model.SystemRoleError
-	if errors.As(err, &sr) {
+	var tv *model.TemplateVarError
+	if errors.As(err, &sr) || errors.As(err, &tv) {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	return err

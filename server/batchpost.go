@@ -48,7 +48,8 @@ func (p *stepPost) serve() {
 		for _, j := range jobs {
 			r := j.r
 			chunk, _, _ := r.stream.push(r.out[:j.index+1])
-			r.push(Event{Kind: EventToken, Token: &Token{ID: j.id, Text: chunk, Index: j.index, Logprob: j.lp}})
+			r.push(Event{Kind: EventToken, Token: &Token{ID: j.id, Text: chunk, Think: r.stream.thought(), Index: j.index,
+				Logprob: j.lp}})
 		}
 		p.ended <- len(jobs)
 	}

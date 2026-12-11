@@ -38,7 +38,7 @@ func TestChatTemplateCompilesOncePerModel(t *testing.T) {
 	// One template, rendering for several requests at once (-race sees a
 	// render that writes to it).
 	msgs := []model.ChatMessage{{Role: "user", Content: "Name a prime."}}
-	want, err := model.RenderCompiled(tpl, src, "", "", nil, msgs, nil, model.ToolChoice{}, true, false, "")
+	want, err := model.RenderCompiled(tpl, src, "", "", nil, msgs, nil, model.ToolChoice{}, nil, true, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestChatTemplateCompilesOncePerModel(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 20 {
-				got, err := model.RenderCompiled(tpl, src, "", "", nil, msgs, nil, model.ToolChoice{}, true, false, "")
+				got, err := model.RenderCompiled(tpl, src, "", "", nil, msgs, nil, model.ToolChoice{}, nil, true, false, "")
 				if err != nil || got != want {
 					errs <- got
 					return

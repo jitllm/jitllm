@@ -248,7 +248,7 @@ prompt store a Speculator does not use).
 
 | `jitllmd` verb | What it does |
 |---|---|
-| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
+| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
 | `run` | stream a generation from a running daemon |
 | `models` | list, describe, load and unload models (`-unload ID -force` closes sessions holding it instead of refusing) |
 | `devices` | the hardware and the memory that is actually spendable |
@@ -285,9 +285,14 @@ or `EmbedOptions` as the OpenAI routes and calls the one generate or embed path.
 - **Prompts.** `/api/generate`'s prompt is a user turn of the model's own chat
   template, with `system` before it; `raw: true` sends it as it is, and a model
   with no template is prompted with the text as it is. `template` (the server
-  renders the model's own), `suffix` (fill-in-the-middle is `/infill`'s),
-  `context` (send the conversation to `/api/chat`) and `think` (the reply is the
-  model's text, reasoning included) are refused; the reply carries no `context`.
+  renders the model's own), `suffix` (fill-in-the-middle is `/infill`'s) and
+  `context` (send the conversation to `/api/chat`) are refused; the reply
+  carries no `context`.
+- **Reasoning.** `think: true` or `false` reaches the model's chat template as
+  `enable_thinking`, and `"high"`, `"medium"` or `"low"` as `reasoning_effort`
+  (any other value is refused). The reply's reasoning comes back apart from
+  its answer, in `message.thinking` (`thinking` on `/api/generate`), as
+  [Reasoning](#reasoning) describes.
 - **Structure, tools and pictures.** `format: "json"` holds the reply to a JSON
   object and a JSON Schema object to the schema, as `response_format` does.
   `tools` (the OpenAI shape) go to the model's template and the calls come back
@@ -323,7 +328,18 @@ The server is for the machine it runs on until told otherwise.
   a client that resolves `localhost` to either reaches it, and never on `0.0.0.0` or
   `::`. Clients dial `localhost` at its loopback addresses only. An address
   with no host (`:4242`) or a non-loopback one opens the server to the network;
-  `serve` then prints a warning unless an API key is set.
+  `serve` then prints a warning unless an API key is set, and another while
+  the key would cross the network over plain HTTP.
+- **TLS.** `-tls-cert cert.pem -tls-key key.pem` serves HTTPS with that
+  certificate (chain) and key. `-tls-self-signed` makes a certificate at
+  start, for `-addr`'s host (every address of the machine's interfaces when
+  it names none) and the loopback names, and prints its SHA-256 fingerprint,
+  as `openssl x509 -fingerprint -sha256` writes it, beside the URLs, which
+  then read `https://`. A client trusts that certificate by adding it to its
+  roots, or by pinning the fingerprint. The certificate is made again at
+  every start, so a client that keeps one trusts a certificate from files.
+  TLS 1.2 is the least version served. An OpenAI SDK that refuses to send a
+  key over plain HTTP off loopback connects over this.
 - **API key.** `-api-key KEY` (or `JITLLM_API_KEY`, which only the command
   reads) makes every route but `/healthz`, `/health` and `/v1/health` require
   `Authorization: Bearer KEY`; `/v1/messages` also takes `x-api-key: KEY`, as
@@ -348,6 +364,37 @@ API requires) from the settings file, and `JITLLM_API_KEY` for either. Both
 settings screens have a masked field for each (with a show toggle); a blank field
 is no key, and the file is written private (mode 0600). The settings file records
 an address only when you type one: empty means the default.
+
+## Reasoning
+
+A reasoning model's chat template takes variables that set how it reasons:
+Qwen3's `enable_thinking`, gpt-oss's `reasoning_effort`, and whatever else a
+template reads. `/v1/chat/completions` hands `chat_template_kwargs` (an
+object) and `reasoning_effort` to the template as its variables, as
+`apply_chat_template` takes keyword arguments; `/api/chat` and
+`/api/generate` hand it `think`, `/apply-template` takes the first two, and
+the Connect API takes `ChatPrompt.template_vars_json`. A template that reads
+none of them renders as without them. A name the render binds itself
+(`messages`, `tools`, `add_generation_prompt`, the special tokens) is
+refused, and so is `reasoning_effort` given both ways with two values.
+
+```sh
+curl -s localhost:4242/v1/chat/completions -d '{"model": "Qwen3-0.6B-Q8_0",
+  "messages": [{"role": "user", "content": "hi"}],
+  "chat_template_kwargs": {"enable_thinking": false}}'
+```
+
+A reply's reasoning is the text between the marks the model's container
+states (its tool form's `ThinkOpen` and `ThinkClose`, `<think>` and
+`</think>` where it states none), found in the reply's raw text, so a mark
+written in a control token is found too. A reply starts inside a block when
+the rendered prompt opened one. The OpenAI route answers the reasoning in
+`message.reasoning_content` (`delta.reasoning_content` when streaming) and
+the answer alone in `content`; tool calls are read in the answer only, and
+stop strings are matched in it. A prompt that writes the block already
+closed (`enable_thinking: false`), or a template that writes none, leaves
+the reply as it is. `/v1/completions`, `/v1/messages` and `/completion`
+return the text as the model wrote it.
 
 ## The native API and the OpenAI routes
 
@@ -385,6 +432,8 @@ the same text, finish reason, usage, log-probabilities and tool calls.
 | `max_tokens`, `max_completion_tokens` | `max_tokens` | |
 | `ignore_eos`, `echo` | `ignore_eos`, `echo_prompt` | |
 | `jitllm_speculate`, `jitllm_priority` | `speculation`, `priority` | |
+| `chat_template_kwargs`, `reasoning_effort` | `ChatPrompt.template_vars_json` | one JSON object of the template's variables; `ApplyChatTemplateRequest.template_vars_json` renders with them |
+| reply `reasoning_content` | `reasoning_apart`; `GenerateToken.reasoning`, `CompleteChoice.reasoning` | the OpenAI route always sets it apart; a Connect request asks |
 | `usage.prompt_tokens`, `completion_tokens`, `total_tokens`, `prompt_tokens_details.cached_tokens` | `CompleteResponse.usage`; a `GenerateUsage` event when `include_usage` is set | the prompt is counted once for `n` choices; per choice, `GenerateFinished.cached_tokens` |
 | `/v1/models` `max_model_len`, `aliases`, `loaded` | `ModelInfo.default_max_seq`, `aliases`; `ListModels.loaded` and `files` | |
 | (none) | `ModelInfo.capabilities`, `ModelFile.capabilities`, `context_length` | `completion`, `chat`, `tools`, `json_schema`, `logprobs`, `vision`, `embeddings`; an encoder has `embeddings` alone; a file's come from its header, without loading it |

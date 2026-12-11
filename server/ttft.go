@@ -112,7 +112,7 @@ func (e *Engine) CheckAdmission(o GenerateOptions) error {
 		return fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid, lm.id)
 	}
 	if o.Prompt.Kind == PromptChat && ch.carriesSystem() {
-		_, err := lm.m.ChatPromptToolChoice(ch.messages(), ch.Tools, ch.ToolChoice, ch.AddGenerationPrompt)
+		_, err := lm.m.ChatPromptToolChoice(ch.messages(), ch.Tools, ch.ToolChoice, ch.Vars, ch.AddGenerationPrompt)
 		if errors.As(err, new(*model.SystemRoleError)) {
 			return chatErr(ch.named(err))
 		}

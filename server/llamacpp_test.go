@@ -63,7 +63,7 @@ func (f *llamaFake) Detokenize(_ string, ids []int32) (string, error) {
 	return string(b), nil
 }
 
-func (f *llamaFake) ApplyTemplate(_ string, msgs []model.ChatMessage, _ []byte) (string, error) {
+func (f *llamaFake) ApplyTemplate(_ string, msgs []model.ChatMessage, _, _ []byte) (string, error) {
 	var sb strings.Builder
 	for _, m := range msgs {
 		sb.WriteString("<" + m.Role + ">" + m.Content + "\n")

@@ -87,13 +87,14 @@ func TestRealOverlappingSpecsShareAGate(t *testing.T) {
 		t.Logf("-devices %-9s gates %v", spec, lm.gateIDs())
 		return lm
 	}
+	first := testdevices.Like(t, "cuda:0")
 	cuda := load("every", "cuda")
-	cuda0 := load("first", "cuda:0")
+	cuda0 := load("first", first)
 	if !serialises(t, e, cuda, cuda0) {
-		t.Fatalf("cuda (%v) and cuda:0 (%v) ran on the first card at once", cuda.gateIDs(), cuda0.gateIDs())
+		t.Fatalf("cuda (%v) and %s (%v) ran on the first card at once", cuda.gateIDs(), first, cuda0.gateIDs())
 	}
-	if k := e.gateKey("cuda:0"); k != cuda0.gateKeys[0] {
-		t.Fatalf("GetDeviceQueue(cuda:0) reads gate %q, and the model on cuda:0 queues on %q", k, cuda0.gateKeys[0])
+	if k := e.gateKey(first); k != cuda0.gateKeys[0] {
+		t.Fatalf("GetDeviceQueue(%s) reads gate %q, and the model on %s queues on %q", first, k, first, cuda0.gateKeys[0])
 	}
 
 	infos, err := backend.VulkanDevicesWith(backend.Opts{Admit: testdevices.Admit()})
@@ -114,7 +115,7 @@ func TestRealOverlappingSpecsShareAGate(t *testing.T) {
 	if twin >= 0 {
 		vk := load("twin", "vulkan:"+strconv.Itoa(twin))
 		if !serialises(t, e, cuda0, vk) {
-			t.Fatalf("cuda:0 and vulkan:%d are one card (%v, %v) and ran at once", twin,
+			t.Fatalf("%s and vulkan:%d are one card (%v, %v) and ran at once", first, twin,
 				cuda0.gateIDs(), vk.gateIDs())
 		}
 	} else {
@@ -123,7 +124,7 @@ func TestRealOverlappingSpecsShareAGate(t *testing.T) {
 	if igpu >= 0 {
 		ig := load("igpu", "vulkan:"+strconv.Itoa(igpu))
 		if serialises(t, e, cuda0, ig) {
-			t.Fatalf("cuda:0 and the integrated vulkan:%d share no device (%v, %v) and waited for each other",
+			t.Fatalf("%s and the integrated vulkan:%d share no device (%v, %v) and waited for each other", first,
 				igpu, cuda0.gateIDs(), ig.gateIDs())
 		}
 	} else {

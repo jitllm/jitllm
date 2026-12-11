@@ -332,6 +332,8 @@ message ApplyChatTemplateRequest {
   bool add_generation_prompt = 3;
   // Template name. Empty takes the container's default.
   string template_name = 4;
+  // The template's own variables, a JSON object (ChatPrompt.template_vars_json).
+  string template_vars_json = 5;
 }
 
 message ApplyChatTemplateResponse {

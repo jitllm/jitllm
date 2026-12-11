@@ -173,6 +173,7 @@ func generateOptionsWith(ctx context.Context, m *v1.GenerateRequest, p ImagePoli
 		IgnoreEOS:    m.IgnoreEos,
 		Speculation:  pbSpeculation(m.Speculation),
 		Priority:     m.Priority,
+		Reasoning:    m.ReasoningApart,
 	}
 	if err := samplingOf(m.Sampling).validate(); err != nil {
 		return o, errInvalid(err)
@@ -248,6 +249,11 @@ func chatInput(ctx context.Context, in *v1.ChatPrompt, p ImagePolicy) (*ChatInpu
 		AddGenerationPrompt: in.GetAddGenerationPrompt(),
 		TemplateName:        in.GetTemplateName(),
 	}
+	vars, err := templateVars(json.RawMessage(in.GetTemplateVarsJson()), "template_vars_json")
+	if err != nil {
+		return nil, errInvalid(err)
+	}
+	c.Vars = vars
 	if in.System != nil {
 		c.System, c.HasSystem = in.GetSystem(), true
 	}
@@ -312,6 +318,8 @@ type genChoice struct {
 	// content is the reply without its calls, read once it is finished.
 	raw     strings.Builder
 	content string
+	// think is the reply's reasoning, when the request asked for it apart.
+	think strings.Builder
 	// calls are the calls sent so far, in order.
 	calls []*v1.ToolCall
 }
@@ -360,19 +368,24 @@ func (r *genRun) handle(ev Event, send func(*v1.GenerateResponse) error) error {
 	case EventToken:
 		tok := ev.Token
 		c.raw.WriteString(tok.Text)
+		c.think.WriteString(tok.Think)
 		text := tok.Text
 		var calls []*v1.ToolCall
 		if c.tt.on {
-			if c.tt.ids && tok.ID < 0 {
+			switch {
+			case c.tt.ids && tok.ID < 0 && tok.Think == "":
 				// Text the engine held and flushed: the tool reader decodes
 				// the ids itself, so it has it already.
 				return nil
+			case c.tt.ids && tok.ID < 0:
+				text = ""
+			default:
+				var cs []model.ToolCall
+				text, cs = c.tt.push(tok)
+				calls = r.record(c, cs)
 			}
-			var cs []model.ToolCall
-			text, cs = c.tt.push(tok)
-			calls = r.record(c, cs)
 		}
-		msg := &v1.GenerateToken{TokenId: tok.ID, Text: text, Index: int32(tok.Index)}
+		msg := &v1.GenerateToken{TokenId: tok.ID, Text: text, Index: int32(tok.Index), Reasoning: validText(tok.Think)}
 		if tok.Logprob != nil {
 			msg.Logprob = pbLogprob(tok.ID, tok.Logprob)
 		}

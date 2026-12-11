@@ -96,6 +96,7 @@ func (s *InferenceService) Complete(ctx context.Context, req *connect.Request[v1
 			c.Text = run.cs[i].content
 		}
 		c.Text = validText(c.Text)
+		c.Reasoning = validText(run.cs[i].think.String())
 		out.Choices = append(out.Choices, c)
 	}
 	first := out.Choices[0]
@@ -130,6 +131,7 @@ func pbEvent(ev Event) *v1.GenerateResponse {
 	case EventToken:
 		return &v1.GenerateResponse{Event: &v1.GenerateResponse_Token{Token: &v1.GenerateToken{
 			TokenId: ev.Token.ID, Text: validText(ev.Token.Text), Index: int32(ev.Token.Index),
+			Reasoning: validText(ev.Token.Think),
 		}}}
 	default:
 		return &v1.GenerateResponse{Event: &v1.GenerateResponse_Finished{Finished: pbFinished(ev.Finished)}}

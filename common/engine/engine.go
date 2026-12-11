@@ -1046,54 +1046,7 @@ func SplitThinking(s string) (think, answer string) { return splitThinking(s, fa
 func SplitThinkingOpen(s string) (think, answer string) { return splitThinking(s, true) }
 
 func splitThinking(s string, inBlock bool) (think, answer string) {
-	var tb, ab strings.Builder
-	if inBlock {
-		i := strings.Index(s, thinkClose)
-		if i < 0 {
-			// Still inside: all of it is reasoning and there is no answer yet.
-			return strings.TrimSpace(s), ""
-		}
-		tb.WriteString(s[:i])
-		s = s[i+len(thinkClose):]
-	}
-
-	// A closing tag before any opening one means the template opened the block.
-	// This is the fallback for a caller that does not know; the engine uses
-	// SplitThinkingOpen.
-	if i := strings.Index(s, thinkClose); i >= 0 && !inBlock {
-		if j := strings.Index(s, thinkOpen); j < 0 || j > i {
-			tb.WriteString(s[:i])
-			s = s[i+len(thinkClose):]
-		}
-	}
-
-	for {
-		i := strings.Index(s, thinkOpen)
-		if i < 0 {
-			ab.WriteString(s)
-			break
-		}
-		ab.WriteString(s[:i])
-		rest := s[i+len(thinkOpen):]
-		j := strings.Index(rest, thinkClose)
-		if j < 0 {
-			// Still inside the block: everything after the tag is reasoning.
-			if tb.Len() > 0 {
-				tb.WriteString("\n")
-			}
-			tb.WriteString(rest)
-			s = ""
-			break
-		}
-		// A separator, because two blocks are two thoughts: concatenated they
-		// read as one sentence running into the next.
-		if tb.Len() > 0 {
-			tb.WriteString("\n")
-		}
-		tb.WriteString(rest[:j])
-		s = rest[j+len(thinkClose):]
-	}
-	return strings.TrimSpace(tb.String()), strings.TrimSpace(ab.String())
+	return model.SplitReasoning(s, thinkOpen, thinkClose, inBlock)
 }
 
 // holdPartialTag trims a trailing fragment of a tag that has not fully

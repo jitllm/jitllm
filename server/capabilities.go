@@ -39,7 +39,7 @@ func compatRoutes() []compatRoute {
 	return []compatRoute{
 		{path: "/v1/chat/completions", methods: []string{http.MethodPost}, surface: "openai", req: oaChatRequest{},
 			handle: (*compat).openAIChatCompletions,
-			note:   "streams with stream:true (SSE); the model's own chat template renders the messages and tools"},
+			note:   "streams with stream:true (SSE); the model's own chat template renders the messages and tools; a reply's reasoning, between the marks the model's container states, is message.reasoning_content and content the answer alone"},
 		{path: "/v1/completions", methods: []string{http.MethodPost}, surface: "openai", req: oaCompletionRequest{},
 			handle: (*compat).openAICompletions,
 			note:   "a bare prompt, no template; prompt is a string, an array of strings, or token ids"},
@@ -72,7 +72,7 @@ func compatRoutes() []compatRoute {
 		{path: "/detokenize", methods: []string{http.MethodPost}, surface: "llamacpp", handle: (*compat).llamaDetokenize,
 			note: "tokens to content"},
 		{path: "/apply-template", methods: []string{http.MethodPost}, surface: "llamacpp", handle: (*compat).llamaApplyTemplate,
-			note: "messages through the model's chat template, to a prompt string"},
+			note: "messages (with tools, chat_template_kwargs and reasoning_effort) through the model's chat template, to a prompt string"},
 		{path: "/embedding", methods: []string{http.MethodPost}, surface: "llamacpp", handle: (*compat).llamaEmbedding,
 			note: "an embedding model only; the surface's reply shape, normalised as embd_normalize asks (L2 by default)"},
 		{path: "/embeddings", methods: []string{http.MethodPost}, surface: "llamacpp", handle: (*compat).llamaEmbedding,
@@ -165,7 +165,9 @@ func fieldNotes() map[string]map[string]string {
 			"messages":              fmt.Sprintf("role and content; content is a string or content parts: text, image_url (a data: URL in base64, or an https URL when the server lists hosts it may fetch from) and video (its frames' image URLs as a list, or as {\"frames\": [...], \"fps\": rate}, the frames' pixels together bounded as /v1/systemone's are, on a model whose tower reads a video); PNG, JPEG, WebP, GIF, BMP or TIFF, at most %d MiB each, %d MiB and %d pictures a request, %d pixels each, on a model with a vision tower; file parts of text are the turn's text, audio parts are refused. tool_calls and tool_call_id carry a tool turn", DefaultImageMaxBytes>>20, DefaultImageMaxRequestBytes>>20, DefaultImageMaxImages, DefaultImageMaxPixels),
 			"max_tokens":            "the completion's token limit; absent is the session's KV capacity",
 			"max_completion_tokens": "max_tokens's newer spelling; max_tokens wins when both are set",
-			"stream":                "SSE frames as the API sends them",
+			"reasoning_effort":      "reaches the model's chat template as reasoning_effort; a template that reads none renders as without it",
+			"chat_template_kwargs":  "an object of variables for the model's chat template (enable_thinking false, for a template that reads it); a name the template binds itself is refused, and reasoning_effort given here and apart must agree",
+			"stream":                "SSE frames as the API sends them; a reasoning reply's reasoning streams as delta.reasoning_content",
 			"stop":                  "a string or an array of strings",
 			"user":                  "accepted and ignored",
 			"tools":                 "an array of {type: function, function}; handed to the model's own chat template",
@@ -273,7 +275,7 @@ func apiNotes(m map[string]string) map[string]string {
 		"options":    "temperature, top_k, top_p, min_p, typical_p, repeat_penalty, repeat_last_n (-1 the context, 0 off), presence_penalty, frequency_penalty, mirostat, mirostat_tau, mirostat_eta, seed, num_predict (-1 or -2 no limit), stop; over the draw the container states, else temperature 0.8, top_k 40, top_p 0.9, repeat_penalty 1.1 over 64; num_ctx, num_batch, num_gpu, main_gpu, num_thread, num_keep, use_mmap, use_mlock, numa, low_vram, f16_kv, vocab_only, logits_all and embedding_only are accepted and not read; tfs_z other than 1, penalize_newline true and any other name are refused",
 		"stream":     "true (the default) streams newline-delimited JSON",
 		"keep_alive": "a duration (\"5m\") or seconds: 0 unloads the model after the reply, negative keeps it loaded, a duration unloads it that long after; absent leaves it as the server keeps it (loaded)",
-		"think":      "refused: the reply is the model's text, reasoning included",
+		"think":      "true or false reaches the model's chat template as enable_thinking, \"high\", \"medium\" or \"low\" as reasoning_effort; the reply's reasoning comes back as thinking, apart from its answer",
 	} {
 		m[k] = v
 	}
@@ -389,8 +391,8 @@ func refusalList() []refusal {
 			When:    "a file that is not a base64 data URL of a WAV of PCM (8, 16, 24 or 32 bits) or IEEE float (32 or 64 bits)",
 			Message: "audio"}},
 		{Refusal: capabilities.Refusal{ID: "api-think", Endpoints: []string{"/api/chat", "/api/generate"},
-			When: "think is set", Message: "does not separate a reasoning block from the reply"},
-			probe: `{"model":"m","messages":[{"role":"user","content":"hi"}],"think":true}`},
+			When: "think is neither a bool nor high, medium or low", Message: "think is true, false"},
+			probe: `{"model":"m","messages":[{"role":"user","content":"hi"}],"think":"max"}`},
 		{Refusal: capabilities.Refusal{ID: "api-template", Endpoints: []string{"/api/generate"},
 			When: "template is set", Message: "runs no template a request carries"},
 			probe: `{"model":"m","prompt":"hi","template":"{{ .Prompt }}"}`},
