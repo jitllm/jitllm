@@ -68,9 +68,9 @@ func migrateSource(audio, unfolded bool) *Source {
 			BOS: 0, EOS: -1, Unk: 0, Pad: -1, Sep: -1, Mask: -1},
 	}
 	if audio {
-		src.Vision = &Vision{NEmbd: k, ProjDim: k, Eps: 1e-5, Projector: ProjD1OmniA,
+		src.Vision = &Vision{NEmbd: k, ProjDim: k, Eps: 1e-5, Projector: Projector{Code: 7},
 			Audio: &Audio{NLayer: 1, NEmbd: k, NHead: 1, NFFN: k, ConvKernel: 3, MelBins: 8,
-				SubChannels: 4, ProjDim: k, ResWidth: 4, Eps: 1e-5, Projector: ProjD1OmniA,
+				SubChannels: 4, ProjDim: k, ResWidth: 4, Eps: 1e-5, Projector: Projector{Name: "audio"},
 				SampleRate: 16000, NFFT: 512, Window: 400, Hop: 160}}
 		dwb := func(i int) float32 { return 0.1 * float32(i%7) }
 		scale := func(i int) float32 { return 1 + 0.01*float32(i) }

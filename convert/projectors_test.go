@@ -9,8 +9,10 @@ import (
 )
 
 // TestTheProjectorLibraryReads: projectors.json parses, every expression
-// compiles, and each entry's code is the container's projector of its name
-// (an "as" entry's, the one it names).
+// compiles, a container's label names its entry, and each legacy code -- the
+// number a container written before the label carries -- still names the
+// entry it named (an "as" entry's, the one it names). A code outside the
+// legacy numbers is refused: a new entry states none.
 func TestTheProjectorLibraryReads(t *testing.T) {
 	lib, err := projectorLibrary()
 	if err != nil {
@@ -22,11 +24,30 @@ func TestTheProjectorLibraryReads(t *testing.T) {
 	if len(AudioProjectors()) == 0 {
 		t.Fatal("the library lists no audio tower")
 	}
-	for name, p := range lib {
-		got := jlm.Projector(p.Code).String()
-		if got != name && lib[got] != p {
-			t.Errorf("%s states code %d, which is the container's %s", name, p.Code, got)
+	legacy := []uint16{1, 2, 3, 4, 5, 6, 32, 33, 48, 49, 50, 51, 65530, 65531, 65532, 65533, 65534, 65535}
+	for _, c := range legacy {
+		if NamedProjector(jlm.Projector{Code: c}).Name == "" {
+			t.Errorf("legacy code %d names no entry: a container carrying it no longer reads", c)
 		}
+	}
+	codeless := 0
+	for name, p := range lib {
+		if got := NamedProjector(jlm.Projector{Name: name}); got.Name != name {
+			t.Errorf("%s's label reads as %v", name, got)
+		}
+		if p.Code == 0 {
+			codeless++
+			continue
+		}
+		if !slices.Contains(legacy, p.Code) {
+			t.Errorf("%s states code %d, which no container written before the label carries", name, p.Code)
+		}
+		if got := NamedProjector(jlm.Projector{Code: p.Code}).Name; got != name && lib[got] != p {
+			t.Errorf("%s states code %d, which names %s", name, p.Code, got)
+		}
+	}
+	if codeless == 0 {
+		t.Error("every entry states a code: the gate cannot see an entry that states none")
 	}
 }
 

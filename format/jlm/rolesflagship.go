@@ -1,17 +1,18 @@
 package jlm
 
-// The flagship group's roles, numbered from 300: 200 and 201 are Qwen2.5-VL's
-// tower gate (RoleVFFNGate), and a concurrent addition counting up from the
-// last core role does not reach this far.
+// The roles numbered from 300: 200 and 201 are a tower's gate
+// (RoleVFFNGate), and a concurrent addition counting up from the last core
+// role does not reach this far.
 const (
-	// RoleLayerOutScale is Gemma 4's per-block output scalar (layer_scalar):
+	// RoleLayerOutScale is a per-block output scalar (layer_scalar):
 	// one float the block's whole output row is multiplied by after its last
 	// residual add. A vector of one, read once at load.
 	RoleLayerOutScale Role = 300
 
-	// Gemma 4's mixture block (Flag2DenseMoE). RoleFFNNorm2 is the experts'
-	// pre-norm (pre_feedforward_layernorm_2), RolePostFFNNorm1 the dense
-	// MLP's post-norm and RolePostFFNNorm2 the experts'. RoleRouterNorm is the
+	// A block with a dense MLP beside its mixture (Flag2DenseMoE).
+	// RoleFFNNorm2 is the experts' pre-norm (pre_feedforward_layernorm_2),
+	// RolePostFFNNorm1 the dense MLP's post-norm and RolePostFFNNorm2 the
+	// experts'. RoleRouterNorm is the
 	// router input's RMSNorm weight: router.scale over sqrt(n_embd), folded at
 	// conversion, since the router reads rmsnorm(x) * scale * n_embd^-1/2.
 	// RoleExpScale is one factor per expert multiplying its renormalised
@@ -22,8 +23,8 @@ const (
 	RoleRouterNorm   Role = 304
 	RoleExpScale     Role = 305
 
-	// Gemma 4's per-layer embeddings (E2B/E4B; Config.PLEDim). RolePLETokEmbd
-	// is the second token table, NLayer*PLEDim wide per token; RolePLEModelProj
+	// The per-layer embeddings (Config.PLEDim). RolePLETokEmbd is the second
+	// token table, NLayer*PLEDim wide per token; RolePLEModelProj
 	// projects the scaled embedding to the same width and RolePLEProjNorm
 	// RMSNorms each layer's PLEDim slice of it. Per block, RolePLEGate
 	// (n_embd -> PLEDim) gates the slice, RolePLEProj (PLEDim -> n_embd)
@@ -35,7 +36,7 @@ const (
 	RolePLEProj      Role = 310
 	RolePLEPostNorm  Role = 311
 
-	// DeepSeek V3.2's lightning indexer (ArchDeepseek32), per block.
+	// The indexer (Config.IdxHeads), per block.
 	// RoleIdxQB projects the query latent (the normed q_a output) to
 	// IdxHeads*IdxHeadDim; RoleIdxK projects the block input to one
 	// IdxHeadDim key, LayerNormed by RoleIdxKNorm/RoleIdxKNormB; RoleIdxProj
@@ -46,8 +47,8 @@ const (
 	RoleIdxKNormB Role = 315
 	RoleIdxProj   Role = 316
 
-	// Predicted residual streams (Config.PredStreams, Gemma 3n's AltUp) and a
-	// low-rank side branch (its LAuReL). RoleStreamExpand projects the scaled
+	// Predicted residual streams (Config.PredStreams) and a low-rank side
+	// branch. RoleStreamExpand projects the scaled
 	// embedding to the other PredStreams-1 streams, their rows stacked
 	// (stream k's at (k-1)*n_embd); RoleStreamCollapse1..3 project stream k
 	// back before the streams are averaged for the head.
@@ -73,15 +74,15 @@ const (
 	RoleLowRankOut         Role = 327
 	RoleLowRankNorm        Role = 328
 
-	// MiniMax Sparse Attention's indexer (ArchMiniMaxM3), per sparse block.
+	// A block-selecting indexer (Config.IdxBlock), per sparse block.
 	// RoleIdxQ projects the block's normed input to IdxHeads*IdxHeadDim (one
 	// head per kv group) and RoleIdxQNorm RMSNorms each head; the key is
-	// RoleIdxK with RoleIdxKNorm, the roles DeepSeek V3.2's indexer key uses,
-	// here an RMSNorm with no bias.
+	// RoleIdxK with RoleIdxKNorm, the per-position indexer's key roles, here
+	// an RMSNorm with no bias.
 	RoleIdxQ     Role = 329
 	RoleIdxQNorm Role = 330
 
-	// DeepSeek V4 (ArchDeepseek4). Each block's two hyper-connections, at the
+	// Hyper-connections (Config.HCMult). Each block's two, at the
 	// attention and at the FFN: RoleHC*Fn projects the RMS-normed
 	// concatenation of the HCMult streams to (2+HCMult)*HCMult mixes, and
 	// RoleHC*Base/RoleHC*Scale (that many, and three) turn them into the
@@ -108,7 +109,7 @@ const (
 	// bias added to the gate (the compression rate's rows), and RoleCompNorm
 	// RMSNorms each entry. RoleIdxComp* are a CSA block's indexer compressor,
 	// at IdxHeadDim; the indexer's query is RoleIdxQB on the query latent and
-	// its head weights RoleIdxProj, DeepSeek V3.2's roles.
+	// its head weights RoleIdxProj, the per-position indexer's roles.
 	RoleCompKV      Role = 341
 	RoleCompGate    Role = 342
 	RoleCompAPE     Role = 343
@@ -122,8 +123,8 @@ const (
 	// is not a weight type here).
 	RoleHashExperts Role = 349
 
-	// Kimi-K3 (ArchKimiK3). RoleAttnResScore and RoleFFNResScore are a
-	// block's two residual-attention score vectors (n_embd): each checkpoint
+	// Residual attention (Config.AttnResBlock). RoleAttnResScore and
+	// RoleFFNResScore are a block's two residual-attention score vectors (n_embd): each checkpoint
 	// in the bank and the running residual scores sum(w * rmsnorm(v)), and
 	// the sublayer reads their softmax mix. Each is the reference's
 	// <x>_res_norm.weight times <x>_res_proj.weight, which a GGUF
@@ -140,7 +141,7 @@ const (
 	RoleFFNRoutedUp   Role = 354
 	RoleFFNRoutedNorm Role = 355
 
-	// Qwen3.8-Flash-Next (ArchQwen4Exp). Each block's two hyper-connections,
+	// Low-rank hyper-connections (Config.HCLowRank). Each block's two,
 	// at the attention and at the FFN: RoleHC*Norm is the grouped RMSNorm's
 	// weight (HCMult rows of n_embd, the +1 folded), RoleHC*Down
 	// (HCMult*n_embd -> HCLowRank) and RoleHC*Up (HCLowRank -> HCMult*n_embd)

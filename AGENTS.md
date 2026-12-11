@@ -419,6 +419,12 @@ Further rules for every entry:
   before v31 carries its old code as an opaque number, which the migration
   reads from a table of numbers (`jlm.Stating`, `convert.LegacyStated`); the
   numbers must not move, since a pre-v31 container's code is read by number.
+- **A projector is a label, written as data**: the container carries the
+  name its `convert/projectors.json` entry is keyed by (`jlm.Projector`), and
+  `format/jlm` holds no projector's name or constant
+  (`srcgate.TestNoFamilyCode`). An entry's `code` is the number a container
+  written before the label carries, read by `convert.NamedProjector`; the
+  existing codes must not move, and a new entry states none.
 
 ### The architectures and projectors
 

@@ -235,9 +235,9 @@ func TestComposedGPUGridRows(t *testing.T) {
 				w1, n1 := composer.RandRow(rng, g.E*g.C, 1/math.Sqrt(float64(g.C))), composer.RandRow(rng, g.E, 1)
 				w2 := composer.RandRow(rng, g.C*g.E, 1/math.Sqrt(float64(g.E)))
 				want := composer.GridRowsWant(g, x, filt, w1, n1, w2)
-				roles := map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt, jlm.RoleVMNPwExp: w1, jlm.RoleVMNPwExpNorm: n1, jlm.RoleVMNPwProj: w2}
-				formats := map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32, jlm.RoleVMNPwExp: jlm.TypeF32,
-					jlm.RoleVMNPwExpNorm: jlm.TypeF32, jlm.RoleVMNPwProj: jlm.TypeF32}
+				roles := map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt, jlm.RoleVInvPwExp: w1, jlm.RoleVInvPwExpNorm: n1, jlm.RoleVInvPwProj: w2}
+				formats := map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32, jlm.RoleVInvPwExp: jlm.TypeF32,
+					jlm.RoleVInvPwExpNorm: jlm.TypeF32, jlm.RoleVInvPwProj: jlm.TypeF32}
 				step := composer.Step{Rows: g.H * g.W, Page: 64, Keys: 1}
 				run := func(r *composer.Registry, gr *graph.Graph) ([]float32, error) {
 					_, codes, err := r.Form(composer.Request{Graph: gr, Formats: formats, Step: step, Device: dev})
@@ -323,7 +323,7 @@ func TestComposedGPUUnfold(t *testing.T) {
 					res.Rows = g.Out()
 				}
 				u := b.Emit(graph.OpUnfold, []graph.ValueID{xv}, []graph.Result{res}, nil, graph.Attrs{Taps: g.K, GridW: g.W, Stride: g.S}, nil, nil)[0]
-				b.Out(b.MatVec(u, jlm.RoleVMNConvExp, g.E))
+				b.Out(b.MatVec(u, jlm.RoleVEdgeExp, g.E))
 				x := composer.RandRow(rng, g.H*g.W*g.C, 1)
 				wt := composer.RandRow(rng, g.E*kp, 1/math.Sqrt(float64(g.K*g.K*g.C)))
 				for o := range g.E {
@@ -334,13 +334,13 @@ func TestComposedGPUUnfold(t *testing.T) {
 				want := make([]float32, g.Out()*g.E)
 				oracle.Conv32(want, x, g.H, g.W, g.C, g.K, g.S, wt, g.E, kp)
 				step := composer.Step{Rows: g.H * g.W, Page: 64, Keys: 1}
-				_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVMNConvExp: jlm.TypeF32}, Step: step, Device: dev})
+				_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleVEdgeExp: jlm.TypeF32}, Step: step, Device: dev})
 				if err != nil {
 					t.Errorf("%v: %v", g, err)
 					continue
 				}
 				run := func(wt []float32) ([]float32, error) {
-					return runGPUGraph(d, codes, b.G, gridRowsOf(b.G, step.Rows), x, map[jlm.Role][]float32{jlm.RoleVMNConvExp: wt}, nil)
+					return runGPUGraph(d, codes, b.G, gridRowsOf(b.G, step.Rows), x, map[jlm.Role][]float32{jlm.RoleVEdgeExp: wt}, nil)
 				}
 				got, err := run(wt)
 				if err != nil {

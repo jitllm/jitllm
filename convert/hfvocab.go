@@ -272,7 +272,7 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 }
 
 // hfBertShape reads a WordPiece tokenizer.json's normalizer and
-// pre-tokenizer as the one stage tok runs for them (jlm.PreBert): a
+// pre-tokenizer as the one stage tok runs for them (jlm.PreWordPiece): a
 // BertNormalizer that cleans the text and splits CJK ideographs, then a
 // BertPreTokenizer. strip_accents absent or null follows lowercase, as in the
 // tokenizers library. Anything else is refused by name.
@@ -308,7 +308,7 @@ func hfBertShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, error) 
 	if n.StripAccents != nil {
 		strip = *n.StripAccents
 	}
-	return jlm.PreOp{Kind: jlm.PreBert, CaseFold: lower, LetterMarks: !strip}, nil
+	return jlm.PreOp{Kind: jlm.PreWordPiece, CaseFold: lower, LetterMarks: !strip}, nil
 }
 
 // wordPieceText writes WordPiece's pieces as tok matches them: a

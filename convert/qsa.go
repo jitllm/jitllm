@@ -14,16 +14,16 @@ import (
 // whole compressed blocks. Any other pattern is refused.
 func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 	if rs != nil {
-		c.QSARatio = 0
+		c.SparseRatio = 0
 		for _, r := range rs {
 			if r == 0 {
 				continue
 			}
-			if c.QSARatio != 0 && uint64(c.QSARatio) != r {
+			if c.SparseRatio != 0 && uint64(c.SparseRatio) != r {
 				return fmt.Errorf("QSA blocks of %d and %d positions: one ratio is %w",
-					c.QSARatio, r, ErrNotImplemented)
+					c.SparseRatio, r, ErrNotImplemented)
 			}
-			c.QSARatio = uint32(r)
+			c.SparseRatio = uint32(r)
 		}
 		if uint64(len(rs)) < uint64(c.NLayer) {
 			return fmt.Errorf("%d compress ratios for %d blocks", len(rs), c.NLayer)
@@ -34,23 +34,23 @@ func stateQSA(f *meta.File, c *Config, rs []uint64) error {
 		// attention, which this model runs as QSA; the tensors decide (RULE
 		// 7m).
 		trunk := int(c.NLayer) - int(f.UintKey("nextn_predict_layers", 0))
-		for i := trunk; i < int(c.NLayer) && i < len(rs) && c.QSARatio != 0; i++ {
+		for i := trunk; i < int(c.NLayer) && i < len(rs) && c.SparseRatio != 0; i++ {
 			if _, idx := f.Get("blk." + itoa(i) + ".indexer.k_proj.weight"); idx && rs[i] == 0 {
-				rs[i] = uint64(c.QSARatio)
+				rs[i] = uint64(c.SparseRatio)
 			}
 		}
 		for i := 0; i < int(c.NLayer); i++ {
 			_, linear := f.Get("blk." + itoa(i) + ".ssm_conv1d.weight")
-			if linear == (rs[i] != 0) && (linear || c.QSARatio != 0) {
+			if linear == (rs[i] != 0) && (linear || c.SparseRatio != 0) {
 				return fmt.Errorf("block %d (linear %v) has compress ratio %d: QSA is every "+
 					"attention block at one ratio: %w", i, linear, rs[i], ErrNotImplemented)
 			}
 		}
 	}
-	if c.QSARatio != 0 {
-		if c.IdxHeads == 0 || c.IdxHeadDim == 0 || c.IdxTopK == 0 || c.IdxTopK%c.QSARatio != 0 {
+	if c.SparseRatio != 0 {
+		if c.IdxHeads == 0 || c.IdxHeadDim == 0 || c.IdxTopK == 0 || c.IdxTopK%c.SparseRatio != 0 {
 			return fmt.Errorf("QSA indexer: %d heads of %d, a budget of %d at a ratio of %d",
-				c.IdxHeads, c.IdxHeadDim, c.IdxTopK, c.QSARatio)
+				c.IdxHeads, c.IdxHeadDim, c.IdxTopK, c.SparseRatio)
 		}
 		if c.NRot > c.IdxHeadDim {
 			return fmt.Errorf("a rotary of %d on an indexer key of %d", c.NRot, c.IdxHeadDim)

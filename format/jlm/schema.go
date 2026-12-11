@@ -221,7 +221,7 @@ const (
 	RoleOutput     Role = 2 // the head; absent when the embedding is tied
 	RoleOutputNorm Role = 3
 
-	// An encoder's embedding stage (ArchBERT): the token-type table, the
+	// An encoder's embedding stage: the token-type table, the
 	// learned absolute position table, and the LayerNorm over their sum.
 	RoleTokenTypes        Role = 4 // [k=n_embd, rows=n_token_types]; row 0 is "sentence A"
 	RolePosEmbd           Role = 5 // [k=n_embd, rows=n_ctx]
@@ -270,7 +270,7 @@ const (
 	RoleFFNDown     Role = 35
 	RolePostFFNNorm Role = 36
 
-	// A post-norm encoder block (ArchBERT): the LayerNorm over x + attention
+	// A post-norm encoder block: the LayerNorm over x + attention
 	// and the one over x + ffn, and the MLP's two biases.
 	// Not RolePostAttnNorm/RolePostFFNNorm: gemma's post-norms apply to the
 	// sublayer output before it joins the residual, BERT's to the residual
@@ -833,7 +833,7 @@ func roleName(r Role) (string, bool) {
 // walks every code.
 func roleGroups() []func(Role) (string, bool) {
 	return []func(Role) (string, bool){
-		bitnetRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
+		subNormRoleName, visionRoleName, moe2RoleName, flagshipRoleName,
 		decisionRoleName, audioRoleName, visionFamRoleName, loopRoleName, gainRoleName, motionRoleName,
 	}
 }

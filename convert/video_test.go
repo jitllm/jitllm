@@ -380,7 +380,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(jlm.ProjIdefics3)
+	lt, _, err := libraryTower(jlm.Projector{Name: "idefics3"})
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}
@@ -465,12 +465,8 @@ func TestEveryVideoProcessorIsStated(t *testing.T) {
 		"qwen3vl_merger": "Qwen3VLVideoProcessor", "resampler": "",
 	}
 	gaps := map[string]bool{"paddleocr": true}
-	lib, err := projectorLibrary()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range Projectors() {
-		p := jlm.Projector(lib[name].Code)
+		p := jlm.Projector{Name: name}
 		if !StatesTower(p) {
 			continue
 		}

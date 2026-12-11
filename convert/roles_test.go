@@ -167,7 +167,7 @@ func TestGLM4VMergerHasNoBiases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := towerVocabOf(&jlm.Vision{Projector: jlm.ProjGLM4V, NLayer: 2}, vocab)
+	names, err := towerVocabOf(&jlm.Vision{Projector: jlm.Projector{Name: "glm4v"}, NLayer: 2}, vocab)
 	if err != nil {
 		t.Fatal(err)
 	}

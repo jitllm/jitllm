@@ -37,7 +37,7 @@ type wpmState struct {
 func newWPM(vc *jlm.Vocab, v *Vocab) error {
 	w := &wpmState{lower: true, strip: true}
 	for _, op := range vc.Pre {
-		if op.Kind == jlm.PreBert {
+		if op.Kind == jlm.PreWordPiece {
 			w.lower, w.strip = op.CaseFold, !op.LetterMarks
 		}
 	}

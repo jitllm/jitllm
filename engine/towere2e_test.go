@@ -544,7 +544,7 @@ func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32,
 	D := m.Cfg.NEmbd
 	last := m.Container.Vision().Tower.Head.Ops[len(m.Container.Vision().Tower.Head.Ops)-1]
 	for _, x := range m.TowerDense.Vecs {
-		if x.Role == jlm.RoleVMNHardEmbd {
+		if x.Role == jlm.RoleVMarkerEmbd {
 			return append(slices.Clone(rows), x.V[int(last.Offset)*D:(int(last.Offset)+1)*D]...)
 		}
 	}
