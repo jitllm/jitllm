@@ -2040,15 +2040,17 @@ type devShared struct {
 	// kvCap is the scratch's position capacity: what every kernel in g.bs
 	// bakes as its stride and score-row width. Every session shares the one
 	// scratch, so it grows toward the longest context any session asked for
-	// (maxSeqAsked); the histories themselves are paged and are each
-	// session's own.
-	//
-	// It starts at one KV page and doubles, so a session costs the positions
-	// it reached rather than the full context the caller asked for.
+	// (maxSeqAsked), at the first call of a session that asked past it
+	// (askedBy); the histories themselves are paged and are each session's
+	// own.
 	kvCap int
 	// maxSeqAsked is the longest context any session asked for: the ceiling
 	// kvCap grows toward and never past.
 	maxSeqAsked int
+	// askedBy is the longest context each session asked for on this
+	// device's blocks: a session's step grows the scratch only past its own
+	// ask, never to one a block given back left behind (Instance.reclaim).
+	askedBy map[uint64]int
 	// paged is set by the first text plan: every attention history is
 	// paged (pagedPlan). kvp is the pool
 	// every session's history lives in, and kvCap is the whole context,

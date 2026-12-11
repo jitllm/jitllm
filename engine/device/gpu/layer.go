@@ -1594,6 +1594,12 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	if !p.NonCausal && g.kvCap != 0 && p.MaxSeq > g.maxSeqAsked {
 		g.maxSeqAsked = p.MaxSeq
 	}
+	if !p.NonCausal && p.MaxSeq > g.askedBy[sid] {
+		if g.askedBy == nil {
+			g.askedBy = map[uint64]int{}
+		}
+		g.askedBy[sid] = p.MaxSeq
+	}
 	if r := g.planConflict(sp); r != "" {
 		g.fail(fmt.Sprintf("block %d: %s", li, r))
 		return false
@@ -2914,7 +2920,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 		}
 		return g.submit(sid, bs, lo, hi, pos, x, cs, nil)
 	}
-	if !g.ensureKVCap(pos + n) {
+	if !g.ensureKVCap(sid, pos+n) {
 		return false
 	}
 	// Paged history takes the chunk's pages now, before any block is paged in
@@ -5099,6 +5105,7 @@ func (g *devTier) dropSession(sid uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.hostFns, sid)
+	delete(g.askedBy, sid)
 	freed := false
 	for li, l := range g.layers {
 		freed = g.dropHistory(li, l, sid) || freed
@@ -5733,17 +5740,23 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	return q
 }
 
-// ensureKVCap makes the scratch cover the longest context a session has asked
-// for (prepLayer raises maxSeqAsked). The history has no capacity -- it is
-// paged -- so only the scratch's bound moves, and rebuilding it drops the
-// graph, which cannot happen inside a Session (a CUDA deadlock): Layers calls
-// this before entering one. Callers must NOT hold g.mu.
-func (g *devTier) ensureKVCap(pos int) bool {
+// ensureKVCap makes the scratch cover the longest context session sid has
+// asked for, growing it to the longest any session has (prepLayer raises
+// maxSeqAsked). The history has no capacity -- it is paged -- so only the
+// scratch's bound moves, and rebuilding it drops the graph, which cannot
+// happen inside a Session (a CUDA deadlock): Layers calls this before
+// entering one. Callers must NOT hold g.mu.
+func (g *devTier) ensureKVCap(sid uint64, pos int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// A session attached to blocks it did not place asked nothing here.
+	want, ok := g.askedBy[sid]
+	if !ok {
+		want = g.maxSeqAsked
+	}
 	// Per lane: a lane built before the growth still has the old bound,
 	// whichever lane grew first.
-	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked && g.bs.p.MaxSeq >= g.maxSeqAsked {
+	if !g.paged || g.bs == nil || g.kvCap >= g.maxSeqAsked && g.bs.p.MaxSeq >= g.maxSeqAsked || g.bs.p.MaxSeq >= want {
 		return true
 	}
 	g.kvCap = g.maxSeqAsked
