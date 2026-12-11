@@ -100,13 +100,18 @@ jitllmd stats -addr 127.0.0.1:4242
 
 ```text
 model m-...   0 session(s)   16 tok generated, 5 prefilled
-  resident 900.00 KiB of 4.16 GiB budget   5 of 5 block(s) in 5 frame(s)   FITS -- nothing is ever evicted, so a token reads nothing
-  pager    5 page-in(s), 0 eviction(s), 920.00 KiB read in 6 request(s)
+  resident 900.00 KiB of 4.16 GiB budget   5 of 5 block(s) in 5 frame(s)   FITS -- the host's budget evicts nothing
+  pager    5 page-in(s), 0 eviction(s), 0 dropped with room to keep them
+  read     920.00 KiB from the file in 6 request(s), every device's frames
   batch    0 live / 0 waiting (width 512)   17 step(s), 0 joint
 ```
 
-Evictions that keep climbing while you decode mean the budget holds fewer blocks
-than a token reads: every token is paying disk reads. `FITS` means it is not.
+Evictions that keep climbing while you decode mean the host's budget holds fewer
+blocks than a token reads: every token is paying disk reads. `FITS` means the
+host's budget is not. A block a card runs leaves the host once the card holds a
+copy (dropped), and a card keeps the experts it streams in frames of its own;
+`read` counts what every device's frames read, so a figure that climbs while
+you decode under `FITS` is a card reading from the disk.
 `jitllmd stats -watch` streams the same counters. `jitllmd devices` is what
 each device has free; `jitllmd place -model ID` the pager budget; [Memory
 budgets and device placement](memory-and-placement.md) changes them.
