@@ -77,14 +77,6 @@ func measuredDecode(t *testing.T, st *engine.Instance, prompt []int32, warm, n i
 // are the process's (taskset one socket's cores where the table's profile
 // was probed on one).
 func TestEstimateMatchesTheMeasuredStep(t *testing.T) {
-	name, err := probe.HostName()
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, ok := cost.Known(name, runtime.GOARCH)
-	if !ok {
-		t.Fatalf("no profile of %q on %s in the hardware table (%s)", name, runtime.GOARCH, cost.HardwareCommand)
-	}
 	for _, file := range measuredModels() {
 		t.Run(strings.TrimSuffix(file, ".jlm"), func(t *testing.T) {
 			path := testmodels.Path(file)
@@ -92,6 +84,7 @@ func TestEstimateMatchesTheMeasuredStep(t *testing.T) {
 			if _, err := os.Stat(path); err != nil {
 				testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS)", err)
 			}
+			host := measuredHost(t)
 			m, err := model.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -118,7 +111,7 @@ func TestEstimateMatchesTheMeasuredStep(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				hold(t, name, est, got)
+				hold(t, host.Name, est, got)
 			})
 			t.Run("card", func(t *testing.T) {
 				g, err := gpu.OpenWith(gpu.WithAdmit(testdevices.Admit()), gpu.WithDevices(testdevices.Like(t, "cuda:0")), gpu.WithDeviceTune(gpu.TuneOff))
@@ -171,22 +164,15 @@ func hold(t *testing.T, device string, est cost.Cost, got float64) {
 // error, relative to the step, of the placements it did not observe below
 // its mean error before it observed any.
 func TestBookTracksTheMeasuredStep(t *testing.T) {
-	name, err := probe.HostName()
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, ok := cost.Known(name, runtime.GOARCH)
-	if !ok {
-		t.Fatalf("no profile of %q on %s in the hardware table", name, runtime.GOARCH)
-	}
-	host.Device.Device = cpudev.Target(cpu.Probe().ISA(), len(sched.DecodeCores()))
-	host.Device.Device.Launch = host.Device.LaunchWords()
 	file := measuredModels()[0]
 	path := testmodels.Path(file)
 	fresh.Must(t, path)
 	if _, err := os.Stat(path); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS)", err)
 	}
+	host := measuredHost(t)
+	host.Device.Device = cpudev.Target(cpu.Probe().ISA(), len(sched.DecodeCores()))
+	host.Device.Device.Launch = host.Device.LaunchWords()
 	m, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -262,4 +248,21 @@ func TestBookTracksTheMeasuredStep(t *testing.T) {
 	if after >= before {
 		t.Errorf("observing the ends left the held-out error at %.1f%%, from %.1f%%", after*100, before*100)
 	}
+}
+
+// measuredHost is the hardware table's profile of this host. It is read after
+// the model is found, so a host with no model reads MODEL MISSING first; a
+// host with the model and no profile fails, since the profile is the gate's
+// other half.
+func measuredHost(t *testing.T) cost.Profile {
+	t.Helper()
+	name, err := probe.HostName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, ok := cost.Known(name, runtime.GOARCH)
+	if !ok {
+		t.Fatalf("no profile of %q on %s in the hardware table (%s)", name, runtime.GOARCH, cost.HardwareCommand)
+	}
+	return host
 }
