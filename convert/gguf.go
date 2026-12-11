@@ -175,6 +175,11 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		if err := towerFFNByShape(s); err != nil {
 			return nil, err
 		}
+		edge := vf.UintKey("vision.preproc_image_size", 0)
+		if edge > math.MaxInt32 {
+			return nil, fmt.Errorf("convert: %s resizes a picture's longer side to %d pixels", mmproj, edge)
+		}
+		o.longestEdge = int32(edge)
 		if err := o.applyProcessorConfig(s.Vision); err != nil {
 			return nil, err
 		}
