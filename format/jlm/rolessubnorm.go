@@ -10,7 +10,7 @@ const (
 	RoleFFNSubNorm  Role = 502
 )
 
-func bitnetRoleName(r Role) (string, bool) {
+func subNormRoleName(r Role) (string, bool) {
 	switch r {
 	case RoleAttnSubNorm:
 		return "attn_sub_norm", true

@@ -1414,6 +1414,15 @@ func (m *Model) PageBytes(li int) uint64 {
 	return m.Container.PageBytes(m.Container.PageOf(li))
 }
 
+// PageDrops is the pages the frames gave up with room to keep them
+// (jlm.Frames.Dropped).
+func (m *Model) PageDrops(fr *jlm.Frames) int64 {
+	if m.Container == nil || fr == nil {
+		return 0
+	}
+	return fr.Dropped()
+}
+
 // PageStats is the budget in pages and what it has cost so far.
 func (m *Model) PageStats(fr *jlm.Frames) (frames int, in, out int64) {
 	if m.Container == nil || fr == nil {

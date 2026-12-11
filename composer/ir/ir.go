@@ -212,6 +212,10 @@ const (
 	// OpPackHalves is the low binary16 halves of Args[0] and Args[1] in one
 	// u32, Args[0]'s low; with Imm 1 their high halves.
 	OpPackHalves
+	// OpPerm is the bytes of Args[0] (bytes 0-3) and Args[1] (bytes 4-7)
+	// each four bits of Args[2]'s low sixteen select, by its low three, into
+	// one u32, Args[2]'s fourth bits clear: PTX's prmt.b32.
+	OpPerm
 	nKind
 )
 
@@ -343,6 +347,8 @@ func (k Kind) String() string {
 		return "tile.scale"
 	case OpPackHalves:
 		return "pack.halves"
+	case OpPerm:
+		return "perm"
 	}
 	return ""
 }
@@ -509,6 +515,12 @@ func (b *Builder) CvtF16H(x Value) Value {
 // PackF16 rounds a and b to binary16 and packs them into one u32, a low.
 func (b *Builder) PackF16(lo, hi Value) Value {
 	return b.emit(Op{Kind: OpPackF16, Type: U32, Args: [3]Value{lo, hi}})
+}
+
+// Perm is the bytes of x and y, x's first, that sel's low four nibbles name
+// by their low three bits (OpPerm).
+func (b *Builder) Perm(x, y, sel Value) Value {
+	return b.emit(Op{Kind: OpPerm, Type: U32, Args: [3]Value{x, y, sel}})
 }
 
 // SubF16x2 is a-b on two packed binary16 halves.

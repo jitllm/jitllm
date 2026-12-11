@@ -165,15 +165,37 @@ func TestModelLibraryParses(t *testing.T) {
 		t.Fatal("the library is empty -- this gate proved nothing")
 	}
 	classes := HFClasses()
+	files, err := libraryFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for c, mj := range lib {
-		if _, err := mj.hfArch(); err != nil {
+		ha, err := mj.hfArch()
+		if err != nil {
 			t.Errorf("%s: %v", c, err)
+			continue
 		}
 		if !slices.Contains(classes, c) {
 			t.Errorf("%s is in the library and not in HFClasses", c)
 		}
-		if g, ok := GraphOf(c); !ok || g == "" {
+		g, ok := GraphOf(c)
+		if !ok || g == "" {
 			t.Errorf("%s: GraphOf %q %v", c, g, ok)
+			continue
+		}
+		runs := mj.name
+		if ha.graph == nil {
+			i := slices.IndexFunc(files, func(f *modelJSON) bool {
+				_, own := f.Container[ha.name]
+				return own || slices.Contains(f.GGUF, ha.name)
+			})
+			if i < 0 {
+				t.Fatalf("%s converts as %s, which no file states a graph for", c, ha.name)
+			}
+			runs = files[i].name
+		}
+		if runs != "convert/models/"+g+".json" {
+			t.Errorf("%s: GraphOf names %s, and it converts to %s's graph", c, g, runs)
 		}
 	}
 	if g, _ := GraphOf("Qwen3_5ForConditionalGeneration"); g != "qwen3_5" {
@@ -1224,5 +1246,41 @@ func TestLibraryGraphsAreUsed(t *testing.T) {
 	}
 	if err := libraryUses(dangling); err == nil || !strings.Contains(err.Error(), "no_such_graph") {
 		t.Errorf("a use naming no file: %v, want a refusal", err)
+	}
+}
+
+// TestUint64sKeysHoldHashConstants: a uint64s key is a list of counts each
+// held exactly, the n-gram hash's multipliers (about 2.4e13) among them,
+// which no 32-bit list holds; a count no number holds exactly, a negative and
+// a fraction are refused.
+func TestUint64sKeysHoldHashConstants(t *testing.T) {
+	mj := &modelJSON{name: "t"}
+	mj.Config.Keys = map[string]mjKey{
+		"mul":    {Uint64s: "[23703573157769, 20109073645365, 8052911324071]"},
+		"mul32":  {Int32s: "[23703573157769, 20109073645365, 8052911324071]"},
+		"over":   {Uint64s: "[9007199254740994]"},
+		"neg":    {Uint64s: "[-1]"},
+		"frac":   {Uint64s: "[1.5]"},
+		"scalar": {Uint64s: "7"},
+	}
+	eval := func(_, src string) (any, error) {
+		n, err := parseExpr(src)
+		if err != nil {
+			return nil, err
+		}
+		return evalMJ(n, func(string) any { return nil })
+	}
+	v, err := mj.keyValue("t", "mul", eval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := v.Uint64s()
+	if err != nil || !slices.Equal(got, []uint64{23703573157769, 20109073645365, 8052911324071}) {
+		t.Fatalf("the multipliers read back as %v (%v)", got, err)
+	}
+	for _, k := range []string{"mul32", "over", "neg", "frac", "scalar"} {
+		if v, err := mj.keyValue("t", k, eval); err == nil {
+			t.Errorf("%s was accepted as %s", k, v.Short())
+		}
 	}
 }

@@ -120,7 +120,7 @@ func (w WorkFuse) phase(k, m *Kernel, outer []int) {
 		if nd.Op == OpIter || nd.Op == OpFold {
 			nd.At = loopOf[nd.At]
 		}
-		if nd.Op == OpLoad {
+		if nd.Op.readsBuf() {
 			nd.Buf = k.bufLike(m.Bufs[nd.Buf])
 		}
 		nodeOf[i] = k.add(Node{})

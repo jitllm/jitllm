@@ -228,8 +228,11 @@ type mjKey struct {
 	Uint   string `json:"uint"`
 	Float  string `json:"float"`
 	Int32s string `json:"int32s"`
-	Bool   string `json:"bool"`
-	Str    string `json:"string"`
+	// Uint64s is a list of unsigned integers, each held exactly by the
+	// expression's number (at most 2^53).
+	Uint64s string `json:"uint64s"`
+	Bool    string `json:"bool"`
+	Str     string `json:"string"`
 	// If, where set, is a boolean expression: the key is written only where
 	// it holds, as a reference that writes the key only when it has one.
 	If string `json:"if"`
@@ -1200,7 +1203,7 @@ func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, 
 	spec := mj.Config.Keys[k]
 	var src string
 	n := 0
-	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Bool, spec.Str} {
+	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Uint64s, spec.Bool, spec.Str} {
 		if s != "" {
 			src, n = s, n+1
 		}
@@ -1247,6 +1250,17 @@ func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, 
 	list, ok := v.([]any)
 	if !ok {
 		return meta.Value{}, fmt.Errorf("convert: %s: %s is %s, not a list", path, k, exprKind(v))
+	}
+	if spec.Uint64s != "" {
+		out := make([]uint64, len(list))
+		for i, x := range list {
+			u, err := exprUint(fmt.Sprintf("%s[%d]", k, i), x)
+			if err != nil || u > 1<<53 {
+				return meta.Value{}, fmt.Errorf("convert: %s: %s[%d] is %v, not a count a number holds exactly", path, k, i, x)
+			}
+			out[i] = u
+		}
+		return meta.MakeUint64s(out), nil
 	}
 	out := make([]int32, len(list))
 	for i, x := range list {

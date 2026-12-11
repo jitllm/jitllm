@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/convert/gguf"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/tok"
+	"github.com/jitllm/jitllm/tok/pretok"
 )
 
 // TestTiktokenVocabMatchesLlamaCpp builds Kimi's vocabulary from tiktoken.model
@@ -127,5 +129,28 @@ func TestTiktokenVocabEncodesLikeMoonshot(t *testing.T) {
 	}
 	if differ == 0 {
 		t.Fatal("no case tells the two arms apart: the corpus writes no special")
+	}
+}
+
+// TestTiktokenPresNamePreTokenizers holds tiktoken.json to the pre-tokenizers
+// the tokenizer runs: a sha256 of a vocabulary, each naming one pretok knows.
+func TestTiktokenPresNamePreTokenizers(t *testing.T) {
+	var pres map[string]string
+	if err := json.Unmarshal(tiktokenPresJSON, &pres); err != nil || len(pres) == 0 {
+		t.Fatalf("tiktoken.json: %v, %d entries", err, len(pres))
+	}
+	for sum, pre := range pres {
+		if len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
+			t.Errorf("%q is not a sha256", sum)
+		}
+		if _, ok := pretok.PreOps(pre); !ok {
+			t.Errorf("%s pairs with %q, which pretok does not know", sum, pre)
+		}
+	}
+	if _, ok := pretok.PreOps("kimi-k2-unlisted"); ok {
+		t.Fatal("pretok knows a made-up name: the gate proves nothing")
+	}
+	if pre, ok, err := tiktokenPre("b6c497a7469b33ced9c38afb1ad6e47f03f5e5dc05f15930799210ec050c5103"); err != nil || !ok || pre != "kimi-k2" {
+		t.Errorf("Kimi's vocabulary reads %q %v %v", pre, ok, err)
 	}
 }

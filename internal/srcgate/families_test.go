@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,14 +45,16 @@ func familyGeneric(s string) bool {
 // reads its architecture type or constants, nothing asks an architecture
 // what it means (a method on an Arch value but its name and validity),
 // format/jlm declares no architecture (no type, constant, name table or field
-// named for one), and no file, type, function, method, field, variable or
+// named for one), nothing in it is named for a family or a projector and no
+// literal in it is a projector's label (the converter writes the label as
+// data, jlm.Projector), and no file, type, function, method, field, variable or
 // constant under familyDirs is named for a family. The names are the
 // library's GGUF architectures' (qwen4exp, its stem qwen; kimi-k3 is kimik3,
 // its stem kimi) and familyShort. A string is read where it is branched on: compared, a switch
 // case, or matched by the strings package. The violations -- the converter
 // imported in a model, an architecture read and asked there, an architecture
-// declared in format/jlm, a family's field, a family's file, a branch on a
-// family's name -- are seen.
+// declared in format/jlm, a projector table in format/jlm, a family's field,
+// a family's file, a branch on a family's name -- are seen.
 func TestNoFamilyCode(t *testing.T) {
 	testmodels.SourceTree(t)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -99,6 +102,10 @@ func TestNoFamilyCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	labels := projectorLabels()
+	if len(labels) < 15 {
+		t.Fatalf("read %d projector labels: the gate read nothing", len(labels))
+	}
 	read := 0
 	for _, p := range jf {
 		if strings.HasSuffix(p, "_test.go") {
@@ -111,6 +118,9 @@ func TestNoFamilyCode(t *testing.T) {
 		rel, _ := filepath.Rel(root, p)
 		read++
 		for _, b := range declaresArch(rel, src) {
+			t.Errorf("%s", b)
+		}
+		for _, b := range fam.inContainer(rel, src, labels) {
 			t.Errorf("%s", b)
 		}
 	}
@@ -159,6 +169,25 @@ type Config struct{ Arch uint16 }
 `
 	if bad := declaresArch("format/jlm/viol.go", []byte(jviol)); len(bad) != 4 {
 		t.Errorf("an architecture declared in format/jlm gave %v, want 4 findings (a type, a constant, a table, a field)", bad)
+	}
+	pviol := `package jlm
+
+const ProjQwen3VL Projector = 48
+
+const ProjPaddleOCR = 52
+
+type Config struct{ KimiK3 uint32 }
+
+func projName(p uint16) string {
+	switch p {
+	case 52:
+		return "paddleocr"
+	}
+	return "qwen3vl_merger"
+}
+`
+	if bad := fam.inContainer("format/jlm/viol.go", []byte(pviol), labels); len(bad) != 5 {
+		t.Errorf("a projector table in format/jlm gave %v, want 5 findings (two constants, a field, two labels)", bad)
 	}
 	for _, n := range []string{"q4erun.go", "gemma4.go", "k3run.go"} {
 		if !fam.fileNamed(n) {
@@ -322,6 +351,82 @@ func declaresArch(rel string, src []byte) []string {
 				if named(nm.Name) {
 					at(nm.Pos(), "a field", nm.Name)
 				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// projectorLabels are the labels the converter writes for a tower's
+// projectors, its audio towers and its motion denoisers: their names in
+// convert/projectors.json.
+func projectorLabels() []string {
+	return slices.Concat(convert.Projectors(), convert.AudioProjectors(), convert.MotionDenoisers())
+}
+
+// inContainer is every declaration in format/jlm source named for a family
+// or holding a projector's label (its letters and digits, five or more), and
+// every string literal that is a projector's label: the container carries a
+// projector's label as data (jlm.Projector), never a constant or a table of
+// them.
+func (f families) inContainer(rel string, src []byte, labels []string) []string {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, rel, src, 0)
+	if err != nil {
+		return []string{rel + ": " + err.Error()}
+	}
+	alnum := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	named := func(n string) bool {
+		if f.identNamed(n) {
+			return true
+		}
+		for _, l := range labels {
+			if k := alnum(l); len(k) >= 5 && strings.Contains(alnum(n), k) {
+				return true
+			}
+		}
+		return false
+	}
+	var out []string
+	at := func(p token.Pos, what, n string) {
+		out = append(out, fset.Position(p).String()+": "+what+" "+n+": the container holds no family")
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncDecl:
+			if named(x.Name.Name) {
+				at(x.Pos(), "a function", x.Name.Name)
+			}
+		case *ast.TypeSpec:
+			if named(x.Name.Name) {
+				at(x.Pos(), "a type", x.Name.Name)
+			}
+		case *ast.ValueSpec:
+			for _, nm := range x.Names {
+				if named(nm.Name) {
+					at(nm.Pos(), "a value", nm.Name)
+				}
+			}
+		case *ast.Field:
+			for _, nm := range x.Names {
+				if named(nm.Name) {
+					at(nm.Pos(), "a field", nm.Name)
+				}
+			}
+		case *ast.BasicLit:
+			if x.Kind != token.STRING {
+				break
+			}
+			if v, err := strconv.Unquote(x.Value); err == nil && slices.Contains(labels, v) {
+				at(x.Pos(), "a projector's label", x.Value)
 			}
 		}
 		return true

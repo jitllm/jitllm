@@ -7,15 +7,15 @@ a GGUF architecture, Hugging Face class or vision projector that is not here is 
 by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the code part; rerun
 `go run ./scripts/genmodels docs/models.md`.
 
-- **72** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
-- **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **28** graphs, **5** of them reached only from safetensors
-- **36** graphs in all (`convert.GraphOf`, each a library file)
-- **19** vision projectors (`clip.projector_type`, `convert.Projectors`)
+- **73** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
+- **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **32** graphs, **8** of them reached only from safetensors
+- **39** graphs in all (`convert.GraphOf`, each a library file)
+- **20** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
 - **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
-- **88** models in the download catalogue (`jitllm library`), **9** of them with a vision tower
+- **89** models in the download catalogue (`jitllm library`), **10** of them with a vision tower
 
 ## Text architectures
 
@@ -30,7 +30,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `compressed` | `deepseek4` | -- | DeepSeek V4 |
 | `dots1` | `bailingmoe2`, `dots1` | `Dots1ForCausalLM` | `bailingmoe2`: Ling 2.0 and Ring 2.0; `dots1`: dots.llm1 |
 | `ergo` | -- | `ErgoForCausalLM` | Ergo, its experts MXFP4 as published (safetensors only) |
-| `ernie4_5` | `ernie4_5` | -- | ERNIE 4.5 dense models |
+| `ernie4_5` | `ernie4_5`, `paddleocr` | `Ernie4_5ForCausalLM` | `ernie4_5`: ERNIE 4.5 dense models; `paddleocr`: the text model of PaddleOCR-VL |
 | `ernie4_5_moe` | `ernie4_5-moe` | `Ernie4_5_MoeForCausalLM` | ERNIE 4.5 mixtures (21B-A3B, 300B-A47B) |
 | `exaone4` | `exaone4` | `Exaone4ForCausalLM` | EXAONE 4.0 |
 | `gemma` | `gemma` | `GemmaForCausalLM` | Gemma 1 |
@@ -42,9 +42,12 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `inkling2` | -- | `Inkling2LoopForConditionalGeneration` | Inkling 2 Mini, its text model (safetensors only) |
 | `latent` | `deepseek2`, `deepseek32` | `DeepseekV2ForCausalLM`, `DeepseekV3ForCausalLM`, `Glm4MoeLiteForCausalLM` | `deepseek2`: DeepSeek-V2, V2-Lite, Coder-V2, V3, R1; Kimi-K2; Moonlight; Kimi-VL's text model; `deepseek32`: DeepSeek V3.2 |
 | `latent_delta` | `kimi-k3`, `kimi-linear` | `KimiK3ForConditionalGeneration`, `KimiLinearForCausalLM` | `kimi-k3`: Kimi-K3; `kimi-linear`: Kimi-Linear 48B-A3B (Kimi Delta Attention beside MLA) |
-| `mixtral` | `bitnet-b1.58`, `gpt-oss`, `granite`, `granitemoe`, `hunyuan-dense`, `hunyuan-moe`, `hunyuan_vl`, `llama`, `llama4`, `minimax-m2`, `minimax-m3`, `mistral3` | `BitNetForCausalLM`, `Ernie4_5ForCausalLM`, `GraniteForCausalLM`, `GraniteMoeForCausalLM`, `HunYuanDenseV1ForCausalLM`, `HunYuanMoEV1ForCausalLM`, `LlamaEncoderModel`, `LlamaForCausalLM`, `Ministral3ForCausalLM`, `MixtralForCausalLM` | `bitnet-b1.58`: BitNet b1.58 2B-4T (its I2_S, F16 and F32 GGUFs); `gpt-oss`: gpt-oss 20B, 120B; `granite`: Granite 3.x and 4.0 dense; `granitemoe`: Granite 3.x mixtures; `hunyuan-dense`: Hunyuan dense (0.5B to 7B); `hunyuan-moe`: Hunyuan-A13B; `hunyuan_vl`: HunyuanOCR's text model (XD-RoPE); `llama`: Llama 2, 3, 3.1, 3.2, 3.3; Mistral 7B; Mixtral; SmolLM2; TinyLlama; the text model of SmolVLM, LLaVA and Janus-Pro; `llama4`: Llama 4 Scout, Maverick; `minimax-m2`: MiniMax-M2, M2.1, M2.5; `minimax-m3`: MiniMax-M3; `mistral3`: Ministral 3 |
+| `llama` | -- | `LlamaForCausalLM` | Llama 2 and 3, Mistral 7B, SmolLM2, TinyLlama |
+| `llama_encoder` | -- | `LlamaEncoderModel` | LLM2Vec's bidirectional Llama 3 text encoders, their LoRA adapters merged at conversion (Kimodo's text encoder) |
+| `mixtral` | `bitnet-b1.58`, `gpt-oss`, `granite`, `granitemoe`, `hunyuan-dense`, `hunyuan-moe`, `hunyuan_vl`, `llama`, `llama4`, `minimax-m2`, `minimax-m3`, `mistral3` | `BitNetForCausalLM`, `GraniteForCausalLM`, `GraniteMoeForCausalLM`, `HunYuanDenseV1ForCausalLM`, `HunYuanMoEV1ForCausalLM`, `Ministral3ForCausalLM`, `MixtralForCausalLM` | `bitnet-b1.58`: BitNet b1.58 2B-4T (its I2_S, F16 and F32 GGUFs); `gpt-oss`: gpt-oss 20B, 120B; `granite`: Granite 3.x and 4.0 dense; `granitemoe`: Granite 3.x mixtures; `hunyuan-dense`: Hunyuan dense (0.5B to 7B); `hunyuan-moe`: Hunyuan-A13B; `hunyuan_vl`: HunyuanOCR's text model (XD-RoPE); `llama`: Llama 2, 3, 3.1, 3.2, 3.3; Mistral 7B; Mixtral; SmolLM2; TinyLlama; the text model of SmolVLM, LLaVA and Janus-Pro; `llama4`: Llama 4 Scout, Maverick; `minimax-m2`: MiniMax-M2, M2.1, M2.5; `minimax-m3`: MiniMax-M3; `mistral3`: Ministral 3 |
 | `olmo` | `olmo` | `OlmoForCausalLM` | OLMo (the first; OLMo 2 is olmo2) |
-| `olmo2` | `olmo2` | `Olmo2ForCausalLM`, `Olmo3ForCausalLM` | OLMo 2; OLMo 3 (its sliding window makes it the olmo3 graph) |
+| `olmo2` | `olmo2` | `Olmo2ForCausalLM` | OLMo 2; OLMo 3 (its sliding window makes it the olmo3 graph) |
+| `olmo3` | -- | `Olmo3ForCausalLM` | OLMo 3 (its sliding window makes it the olmo3 graph) |
 | `olmoe` | `olmoe` | `OlmoeForCausalLM` | OLMoE |
 | `opt` | -- | `OPTForCausalLM` | OPT 125M to 66B with pre-norm blocks (safetensors only) |
 | `phi3` | `phi3` | `Phi3ForCausalLM` | Phi-3, Phi-3.5, Phi-4, Phi-4-mini |
@@ -76,7 +79,7 @@ classes; any other is refused, and `model_type` is not a fallback.
 | `DeepseekV3ForCausalLM` | `latent` | DeepSeek-V3, R1, Kimi-K2, Moonlight |
 | `Dots1ForCausalLM` | `dots1` | dots.llm1 |
 | `ErgoForCausalLM` | `ergo` | Ergo, its experts MXFP4 as published (safetensors only) |
-| `Ernie4_5ForCausalLM` | `mixtral` | ERNIE 4.5 dense models |
+| `Ernie4_5ForCausalLM` | `ernie4_5` | ERNIE 4.5 dense models |
 | `Ernie4_5_MoeForCausalLM` | `ernie4_5_moe` | ERNIE 4.5 mixtures |
 | `Exaone4ForCausalLM` | `exaone4` | EXAONE 4.0 |
 | `GPTJForCausalLM` | `gptj` | GPT-J (safetensors only) |
@@ -92,14 +95,14 @@ classes; any other is refused, and `model_type` is not a fallback.
 | `Inkling2LoopForConditionalGeneration` | `inkling2` | Inkling 2 Mini, its text model (safetensors only) |
 | `KimiK3ForConditionalGeneration` | `latent_delta` | Kimi-K3's text model, its experts compressed-tensors MXFP4 |
 | `KimiLinearForCausalLM` | `latent_delta` | Kimi Linear (Kimi Delta Attention beside MLA) |
-| `LlamaEncoderModel` | `mixtral` | LLM2Vec's bidirectional Llama 3 text encoders, their LoRA adapters merged at conversion (Kimodo's text encoder) |
-| `LlamaForCausalLM` | `mixtral` | Llama 2 and 3, Mistral 7B, SmolLM2, TinyLlama |
+| `LlamaEncoderModel` | `llama_encoder` | LLM2Vec's bidirectional Llama 3 text encoders, their LoRA adapters merged at conversion (Kimodo's text encoder) |
+| `LlamaForCausalLM` | `llama` | Llama 2 and 3, Mistral 7B, SmolLM2, TinyLlama |
 | `Ministral3ForCausalLM` | `mixtral` | Ministral 3's text model |
 | `MixtralForCausalLM` | `mixtral` | Mixtral 8x7B, 8x22B |
 | `ModernBertForTokenClassification` | `classic` | ModernBERT token classifiers (named entities, PII tags), a label a token |
 | `OPTForCausalLM` | `opt` | OPT 125M to 66B with pre-norm blocks (safetensors only) |
 | `Olmo2ForCausalLM` | `olmo2` | OLMo 2 |
-| `Olmo3ForCausalLM` | `olmo2` | OLMo 3 (its sliding window makes it the olmo3 graph) |
+| `Olmo3ForCausalLM` | `olmo3` | OLMo 3 (its sliding window makes it the olmo3 graph) |
 | `OlmoForCausalLM` | `olmo` | OLMo |
 | `OlmoeForCausalLM` | `olmoe` | OLMoE |
 | `Phi3ForCausalLM` | `phi3` | Phi-3, Phi-3.5, Phi-4 |
@@ -134,6 +137,7 @@ convert together, the text model one of the architectures above. The projector i
 | `lfm2` | LFM2-VL, LFM2.5-VL and d1-3B (SigLIP2 NaFlex, tiles and a thumbnail) |
 | `llama4` | Llama 4 Scout, Maverick |
 | `mlp` | LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3 |
+| `paddleocr` | PaddleOCR-VL |
 | `phi4` | Phi-4-reasoning-vision-15B |
 | `pixtral` | Pixtral-12B, Mistral Small 3.x, Ministral 3 |
 | `qwen2.5vl_merger` | Qwen2.5-VL |
@@ -271,6 +275,7 @@ lists above, each entry downloaded, converted and made to generate before it was
 | `qwen3-vl-2b-instruct` | Qwen3-VL 2B Instruct | `qwen3vl` | 2B | Q4_K_M | yes |
 | `qwen3-vl-30b-a3b-instruct` | Qwen3-VL 30B-A3B Instruct | `qwen3vlmoe` | 30B-A3B | Q4_K_M | yes |
 | `glm-4.6v-flash` | GLM-4.6V Flash | `glm4` | 9B | Q4_K_M | yes |
+| `paddleocr-vl-1.8` | PaddleOCR-VL 1.8 | `paddleocr` | 0.9B | BF16 | yes |
 | `glm-4-9b-0414` | GLM-4 9B 0414 | `glm4` | 9B | Q4_K_M |  |
 | `kimi-vl-a3b-thinking-2506` | Kimi-VL A3B Thinking 2506 | `deepseek2` | 16B-A3B | Q4_K_M | yes |
 | `hunyuanocr` | HunyuanOCR | `hunyuan_vl` | 1B | Q8_0 | yes |

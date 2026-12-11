@@ -1,24 +1,11 @@
 package jlm
 
-// An audio tower: d1-omni's (its audio.py; a GGUF's projector type "d1omni_a"), the
-// container's first. It rides the tower's page array after the vision
-// blocks -- audio block j is tower block Vision.NLayer+j -- and its
-// description is an optional tail of the Vision record (Vision.Audio), so a
-// container with no audio is the bytes it was.
-//
-// The graph: 16 kHz mono samples; NeMo's log-mel front end (preemphasis,
-// |STFT|^2 under a Hann window, a Slaney mel filterbank, log, each feature
-// normalised over the clip); an 8x time subsampling (a 3x3 stride-2
-// convolution of one channel into SubChannels, two depthwise-separable
-// stride-2 ones, each followed by a ReLU, and a linear from the channels and
-// the remaining frequencies into NEmbd); NLayer FastConformer blocks (half
-// a SiLU MLP, Transformer-XL relative-position attention with per-head u and
-// v biases, a convolution module -- pointwise into a GLU, a depthwise
-// ConvKernel-tap convolution, BatchNorm folded into a scale and a shift at
-// conversion, SiLU, pointwise -- the other half MLP and a LayerNorm); then
-// the adapter (LayerNorm, linear, erf GELU, linear into ProjDim) and the
-// residual correction (x + up(GELU(down(LayerNorm(x))))). One embedding row
-// per 80 ms.
+// An audio tower. It rides the tower's page array after the vision blocks
+// -- audio block j is tower block Vision.NLayer+j -- and its description is
+// an optional tail of the Vision record (Vision.Audio), so a container with
+// no audio is the bytes it was. What its blocks compute is its stated tower
+// (Tower); the fields below are the widths and the front end's framing the
+// converter reads off the file.
 type Audio struct {
 	NLayer, NEmbd, NHead, NFFN uint32
 	ConvKernel                 uint32 // the convolution module's depthwise taps
@@ -40,9 +27,6 @@ type Audio struct {
 	// not state it is not heard.
 	Tower *Tower
 }
-
-// ProjD1OmniA is d1-omni's audio half (a GGUF's projector type "d1omni_a"); see Audio.
-const ProjD1OmniA Projector = 65529
 
 // The audio tower's roles. Every one is a tower tensor (Role.Vision) and
 // pages with the tower's blocks; the subsampling, adapter and residual sit
@@ -318,7 +302,7 @@ func encodeAudio(w *wbuf, a *Audio) {
 		w.u32(x)
 	}
 	w.f32(a.Eps)
-	w.u16(uint16(a.Projector))
+	w.u16(a.Projector.Code)
 	for _, x := range []uint32{a.SampleRate, a.NFFT, a.Window, a.Hop} {
 		w.u32(x)
 	}
@@ -331,7 +315,7 @@ func decodeAudio(r *rbuf) *Audio {
 		*p = r.u32()
 	}
 	a.Eps = r.f32()
-	a.Projector = Projector(r.u16())
+	a.Projector = Projector{Code: r.u16()}
 	for _, p := range []*uint32{&a.SampleRate, &a.NFFT, &a.Window, &a.Hop} {
 		*p = r.u32()
 	}

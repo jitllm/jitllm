@@ -295,9 +295,8 @@ type Config struct {
 	LogitScale    float32
 
 	// ClampKQV clamps q, k and v to [-ClampKQV, ClampKQV] after their
-	// projections (and biases) and before any norm or rotary: DBRX's
-	// clip_qkv. Zero means none. A third optional tail, written only for
-	// ArchDBRX; see encodeConfig.
+	// projections (and biases) and before any norm or rotary. Zero means
+	// none. A third optional tail, written when set; see encodeConfig.
 	ClampKQV float32
 
 	// DeltaDecay and DeltaGate are the delta rule's decay over its logits (one
@@ -313,44 +312,42 @@ type Config struct {
 	// Flags2 are the quirks past the 32 bits of Flags, carried in the same
 	// tail. See Flag2VNorm.
 	Flags2 Flags2
-	// Gemma 4's E2B/E4B, in the same tail. NKVShared is how many of the last
+	// In the same tail: NKVShared is how many of the last
 	// layers compute no k and v and attend to the history of the last earlier
 	// layer of their own kind (KVSource). PLEDim is the width of each layer's
 	// slice of the per-layer embeddings (RolePLETokEmbd and friends), zero
 	// for none.
 	NKVShared, PLEDim uint32
 
-	// DeepSeek V3.2's lightning indexer (ArchDeepseek32): IdxHeads heads of
-	// IdxHeadDim score every cached position for each query, and attention
-	// reads the IdxTopK best. Zero heads means none. A fifth optional tail,
-	// written only for ArchDeepseek32; see encodeConfig.
+	// The indexer: IdxHeads heads of IdxHeadDim score every cached position
+	// for each query, and attention reads the IdxTopK best. Zero heads means
+	// none. A fifth optional tail, written when set; see encodeConfig.
 	IdxHeads, IdxHeadDim, IdxTopK uint32
 
 	// PredStreams residual streams each block predicts from all of them and
-	// corrects by its active stream's change (Gemma 3n's AltUp; zero for one,
-	// the ordinary residual), and a gaussian top-k on the gate of the first
-	// NSparse blocks' FFNs, which keeps what lies SparseStd standard
-	// deviations above the gate row's mean. A sixth optional tail, written
-	// only for ArchGemma3n; see encodeConfig.
+	// corrects by its active stream's change (zero for one, the ordinary
+	// residual), and a gaussian top-k on the gate of the first NSparse
+	// blocks' FFNs, which keeps what lies SparseStd standard deviations above
+	// the gate row's mean. A sixth optional tail, written when set; see
+	// encodeConfig.
 	PredStreams, NSparse uint32
 	SparseStd            float32
 
-	// MiniMax Sparse Attention (ArchMiniMaxM3): the indexer scores BLOCKS of
-	// IdxBlock positions, each block by its best position, one selection per
-	// kv group (IdxHeads == NKVHead), and attention reads the IdxTopK best
-	// blocks with the IdxLocal blocks ending at the query's own forced in.
-	// Zero is DeepSeek V3.2's per-position selection. A seventh optional
-	// tail, written only for ArchMiniMaxM3; see encodeConfig.
+	// Block selection: the indexer scores BLOCKS of IdxBlock positions, each
+	// block by its best position, one selection per kv group (IdxHeads ==
+	// NKVHead), and attention reads the IdxTopK best blocks with the IdxLocal
+	// blocks ending at the query's own forced in. Zero is the per-position
+	// selection. A seventh optional tail, written when set; see encodeConfig.
 	IdxBlock, IdxLocal uint32
 
-	// DeepSeek V4 (ArchDeepseek4): HCMult residual streams mixed by
+	// HCMult residual streams mixed by
 	// hyper-connections whose stream mixer is HCIters Sinkhorn rounds at
 	// HCEps; the attention output projected through OGroups groups of
 	// OLoraRank; CompKinds says per block whether it compresses (CompCSA every
 	// CompRateCSA positions, with the indexer; CompHCA every CompRateHCA,
 	// attending to every entry; CompNone a sliding window alone); the first
 	// NHashLayers blocks route by token id. An eighth optional tail, written
-	// only for ArchDeepseek4; see encodeConfig.
+	// when set; see encodeConfig.
 	HCMult, HCIters          uint32
 	HCEps                    float32
 	OGroups, OLoraRank       uint32
@@ -358,7 +355,7 @@ type Config struct {
 	NHashLayers              uint32
 	CompKinds                []CompKind
 
-	// Kimi-K3 (ArchKimiK3): a residual checkpoint every AttnResBlock blocks
+	// A residual checkpoint every AttnResBlock blocks
 	// (zero for none), the routed experts at ExpertLatent (zero for n_embd),
 	// the situ activation's two bounds (SituBeta on the gate, SituLinearBeta
 	// on up; zero SituBeta is no situ), KDA's decay bound (zero for the
@@ -369,11 +366,11 @@ type Config struct {
 	KDALowerBound              float32
 	LatentNormEps              float32
 
-	// Qwen3.8-Flash-Next (ArchQwen4Exp), an eleventh optional tail; see
-	// encodeConfig. HCMult (above) streams mixed through a HCLowRank gate.
-	// QSARatio is the QSA block size (zero: the attention blocks attend every
-	// position), with IdxHeads/IdxHeadDim/IdxTopK the indexer's heads, width
-	// and token budget. NGramBlock is the one-based block that adds the
+	// An eleventh optional tail; see encodeConfig. HCMult (above) streams
+	// mixed through a HCLowRank gate. SparseRatio is the sparse attention's
+	// block size (zero: the attention blocks attend every position), with
+	// IdxHeads/IdxHeadDim/IdxTopK the indexer's heads, width and token
+	// budget. NGramBlock is the one-based block that adds the
 	// n-gram embedding (zero for none): NGram-grams for n = 2..NGram,
 	// NGramHeadsPer heads each, so (NGram-1)*NGramHeadsPer heads of
 	// NGramRowDim; head h of a token reads table row
@@ -385,7 +382,7 @@ type Config struct {
 	// NGramEOS. NGramImage stands in for a picture's rows. NGramConv is the
 	// convolution's taps, at a dilation of NGram.
 	HCLowRank                    uint32
-	QSARatio                     uint32
+	SparseRatio                  uint32
 	NGramBlock, NGram            uint32
 	NGramHeadsPer, NGramRowDim   uint32
 	NGramConv                    uint32
@@ -936,87 +933,24 @@ type Vision struct {
 	Tower *Tower
 }
 
-// Projector is how tower embeddings become language-model tokens.
-type Projector uint16
-
-const (
-	ProjNone     Projector = 0
-	ProjIdefics3 Projector = 1
-	// ProjMLP is llava's: one linear, a GELU, one linear, and no pixel
-	// shuffle. idefics3 groups Scale x Scale patches and runs one matrix;
-	// this runs two over each patch on its own.
-	ProjMLP Projector = 2
-	// ProjQwen2VL is the "qwen2vl_merger": the pixel shuffle and the
-	// two-matrix MLP. Scale x Scale neighbouring patches are concatenated into
-	// one row of NEmbd*Scale^2, then linear, GELU, linear.
-	//
-	// The reference's processor orders the patches so each 2x2 group lands
-	// in consecutive rows; this keeps raster order and groups spatially at the
-	// merger. Attention is permutation-equivariant and the rotary takes each
-	// patch's own (row, column), so the embeddings are the same with no
-	// permutation kernels. The group's internal order must still match:
-	// row-major, dy outer and dx inner, as Qwen2VLImageProcessor's transpose
-	// (grid_h/2, grid_w/2, dy, dx) spells out.
-	ProjQwen2VL Projector = 3
-	// ProjGemma3 is Gemma 3's: the SigLIP grid average-pooled Scale x Scale
-	// (64x64 patches to 16x16 tokens), an RMSNorm, and one matrix with no
-	// bias. Pooling AVERAGES a group where the shuffles above CONCATENATE it,
-	// so its matrix reads NEmbd and not NEmbd*Scale^2.
-	ProjGemma3 Projector = 4
-	// ProjInternVL is InternVL's: the shuffle (the same spatial grouping as
-	// qwen2vl_merger, dy outer and dx inner), a LayerNorm with a bias over the
-	// grouped row, then linear, GELU, linear.
-	ProjInternVL Projector = 5
-	// ProjQwen25VL is the "qwen2.5vl_merger": Qwen2-VL's merger behind a
-	// different tower -- RMSNorm for LayerNorm, a gated SiLU MLP with biases,
-	// and window attention (Vision.WinPattern) -- with the merger's norm an
-	// RMSNorm too. The tower runs its patches in window order, each 2x2 merge
-	// group in four consecutive rows (transformers' window_index), so the merge
-	// groups CONSECUTIVE rows where qwen2vl_merger groups spatial ones, and the
-	// merged rows are put back into raster order at the end.
-	ProjQwen25VL Projector = 6
-	// ProjResampler is MiniCPM-V's (a GGUF's projector type "resampler"): a fixed set of
-	// learned queries cross-attends over the tower's patches, keys carrying a
-	// 2-D sin/cos position, so every image or slice becomes the same number of
-	// tokens whatever its grid. The tower's own positions are a learned table
-	// of PosBuckets x PosBuckets rows indexed by bucketing each patch's
-	// fractional (row, column), so a grid of any shape reads it. 32 and not 4:
-	// three families were added at once and a projector code is the
-	// container's, forever.
-	ProjResampler Projector = 32
-	// ProjJanus is Janus-Pro's aligner: llava's linear, GELU, linear, with no
-	// pixel shuffle -- the same graph as ProjMLP under its own code, because
-	// the file names its second matrix mm.1 where llava's is mm.2, its
-	// picture is letterboxed rather than squashed, and its markers differ.
-	ProjJanus Projector = 33
-)
+// Projector names how a tower's rows become the language model's: Name is
+// the converter's label for it, written by the converter (its key in
+// convert/projectors.json), and Code the number a container written before
+// the label carried in its place, which the converter's library names. It
+// is a label: nothing past the converter reads it but a message.
+type Projector struct {
+	Name string
+	Code uint16
+}
 
 func (p Projector) String() string {
-	switch p {
-	case ProjIdefics3:
-		return "idefics3"
-	case ProjMLP:
-		return "mlp"
-	case ProjQwen2VL:
-		return "qwen2vl_merger"
-	case ProjGemma3:
-		return "gemma3"
-	case ProjInternVL:
-		return "internvl"
-	case ProjQwen25VL:
-		return "qwen2.5vl_merger"
-	case ProjResampler:
-		return "resampler"
-	case ProjJanus:
-		return "janus_pro"
+	switch {
+	case p.Name != "":
+		return p.Name
+	case p.Code != 0:
+		return "projector code " + itoa(uint64(p.Code))
 	}
-	if n, ok := visionFamProjName(p); ok {
-		return n
-	}
-	if n, ok := visionProjName(p); ok {
-		return n
-	}
-	return "projector(" + itoa(uint64(p)) + ")"
+	return "no projector"
 }
 
 // GLU is the bounded gated unit an FFN's activation is, as the container

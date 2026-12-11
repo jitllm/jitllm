@@ -367,11 +367,16 @@ func readsOperand(k *Kernel, o Operand) bool {
 	return false
 }
 
-// sameShapeRead says every load of k at coordinates of producer buffer b's
-// operand is at b's shape: the workgroup array is laid out by b's.
+// sameShapeRead says every load of k of producer buffer b's operand reads
+// b's elements, and every one at coordinates is at b's shape: the workgroup
+// array is laid out by b's. A view of its words as halves is not.
 func sameShapeRead(k *Kernel, b Buf) bool {
 	for _, nd := range k.Nodes {
-		if x := k.Bufs[nd.Buf]; nd.Op == OpLoad && nd.Ax != nil && x.Operand == b.Operand && !slices.Equal(x.Shape, b.Shape) {
+		x := k.Bufs[nd.Buf]
+		if nd.Op != OpLoad || x.Operand != b.Operand {
+			continue
+		}
+		if x.Half != b.Half || x.BF16 != b.BF16 || nd.Ax != nil && !slices.Equal(x.Shape, b.Shape) {
 			return false
 		}
 	}
@@ -518,7 +523,7 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 		if nd.Op == OpIter || nd.Op == OpFold {
 			nd.At = loopOf[nd.At]
 		}
-		if nd.Op == OpLoad {
+		if nd.Op.readsBuf() {
 			nd.Buf = bufOf[nd.Buf]
 		}
 		nodeOf[i] = k.add(Node{})

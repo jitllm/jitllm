@@ -286,7 +286,7 @@ func (g *devTier) releaseModel() {
 	sw.close()
 	// The capacity, the widest block and the retune mark are the model's
 	// plan, read the first time a device sees one.
-	g.kvCap, g.maxSeqAsked, g.paged = 0, 0, false
+	g.kvCap, g.maxSeqAsked, g.paged, g.askedBy = 0, 0, false, nil
 	g.widest = 0
 	g.pinned, g.stream = nil, nil
 	g.dropSwap()

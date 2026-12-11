@@ -24,8 +24,8 @@ func TestComposedCPUGridConcat(t *testing.T) {
 	b := graph.New()
 	x := b.In("x", C)
 	conv := b.Emit(graph.OpConv, []graph.ValueID{x}, []graph.Result{{Name: "conv", Width: C, Rows: Ho * Wo}},
-		[]graph.Binding{{Role: jlm.RoleVMNDwMid, K: C, Rows: K * K}}, graph.Attrs{Taps: K, GridW: W, Stride: S}, nil, nil)[0]
-	up := b.MatVec(conv, jlm.RoleVMNPwExp, E)
+		[]graph.Binding{{Role: jlm.RoleVInvDwMid, K: C, Rows: K * K}}, graph.Attrs{Taps: K, GridW: W, Stride: S}, nil, nil)[0]
+	up := b.MatVec(conv, jlm.RoleVInvPwExp, E)
 	cat := b.Emit(graph.OpConcat, []graph.ValueID{conv, up}, []graph.Result{{Name: "cat", Width: C + E}}, nil, graph.Attrs{}, nil, nil)[0]
 	sl := b.Emit(graph.OpSlice, []graph.ValueID{b.Add(cat, cat)}, []graph.Result{{Name: "sl", Width: C + E - 2}}, nil, graph.Attrs{Offset: 1, Width: C + E - 2}, nil, nil)[0]
 	b.Out(b.Emit(graph.OpReduce, []graph.ValueID{sl}, []graph.Result{{Name: "sum", Width: (C + E - 2) / 2}}, nil, graph.Attrs{Fn: graph.MapAdd, Span: 2}, nil, nil)[0])
@@ -49,8 +49,8 @@ func TestComposedCPUGridConcat(t *testing.T) {
 			want = append(want, 2*row[i]+2*row[i+1])
 		}
 	}
-	roles := map[jlm.Role][]float32{jlm.RoleVMNDwMid: filt, jlm.RoleVMNPwExp: w}
-	formats := map[jlm.Role]jlm.Type{jlm.RoleVMNDwMid: jlm.TypeF32, jlm.RoleVMNPwExp: jlm.TypeF32}
+	roles := map[jlm.Role][]float32{jlm.RoleVInvDwMid: filt, jlm.RoleVInvPwExp: w}
+	formats := map[jlm.Role]jlm.Type{jlm.RoleVInvDwMid: jlm.TypeF32, jlm.RoleVInvPwExp: jlm.TypeF32}
 	step := Step{Rows: H * W, Page: 64, Keys: 1, ActWindow: 32}
 	run := func(r *Registry) ([]float32, error) {
 		_, codes, err := r.Form(Request{Graph: gr, Formats: formats, Step: step, Device: dev})
