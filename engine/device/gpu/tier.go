@@ -760,6 +760,10 @@ type Stats struct {
 	// sequence's table on the card, no byte moved (kvshare.go), and
 	// KVPagesCopied the named pages a write copied first.
 	KVPagesMapped, KVPagesCopied int
+	// KVPagesHomed counts the named pages a release read back for the
+	// host's prefix cache (homeNamed), and KVPagesUploaded the pages a
+	// restore wrote here from it and named (uploadKV).
+	KVPagesHomed, KVPagesUploaded int
 	// KVPositionsMigrated counts the positions of history a migration moved
 	// between the host and this device (pagedMigrate), each layer's apart.
 	KVPositionsMigrated int
@@ -1168,6 +1172,8 @@ func (s *Stats) add(o Stats) {
 	s.KVPagesMapped += o.KVPagesMapped
 	s.HeadChunks += o.HeadChunks
 	s.KVPagesCopied += o.KVPagesCopied
+	s.KVPagesHomed += o.KVPagesHomed
+	s.KVPagesUploaded += o.KVPagesUploaded
 	s.KVPositionsMigrated += o.KVPositionsMigrated
 	s.HistoryCopies += o.HistoryCopies
 	s.HistoryCopyPages += o.HistoryCopyPages
@@ -1256,6 +1262,11 @@ type Pool struct {
 	// under several backends (planSlots), each keeping its swap slot in it
 	// (devTier.keepOf).
 	devs int
+	// members are the devices spending it, of every tier a registry handed
+	// it to (reg, PoolRegistry): another tier's are this device's peers in
+	// fromPeers. Under mu.
+	members []*devShared
+	reg     *PoolRegistry
 	// host marks the pool whose bytes are the host's own memory; its used
 	// bytes are what GPU.HostReserved reads, and so what the host's weight
 	// budget is reduced by.
@@ -1524,7 +1535,7 @@ func (g *devTier) holdWin(n uint64) error {
 	if !g.shared() || n == 0 {
 		return nil
 	}
-	if !g.pool.claim(n) && !(!g.reserving && g.fromPeers(n, true) && g.pool.claim(n)) {
+	if !g.pool.claim(n) && !(!g.reserving && g.fromPeers(n, true, g.streaming()) && g.pool.claim(n)) {
 		if g.claimed < n {
 			return g.shortOf(n)
 		}
@@ -1649,6 +1660,10 @@ type devShared struct {
 	arenaBytes uint64
 	// tabPend are page-table writes waiting for flushTabs (kvpool.go).
 	tabPend []tabWrite
+	// homing says a release hands the named pages it frees to the host
+	// (leaveLayers' home), and homed is what it read back for it.
+	homing bool
+	homed  []homedPage
 	// exclSess is the session whose call holds the device exclusively
 	// (gpuSession.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
@@ -1968,8 +1983,13 @@ type devShared struct {
 	winFoot, winX  int64
 	winRound       uint64
 	winSlack       bool
-	// peers are the other devices spending this device's pool (fromPeers).
+	// peers are the other devices of this tier spending this device's pool
+	// (fromPeers); the pool's members are every tier's.
 	peers []*devShared
+	// seq is the device's place in the order of every device spending a
+	// registry's pools (Pool.join): another tier's device is locked after
+	// this one's lock only when it comes later.
+	seq uint64
 	// why is where limit came from, in words, for the report.
 	why string
 
@@ -2364,6 +2384,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 			d.peers = append(d.peers, o.devShared)
 		}
 	}
+	pool.join(d.devShared)
 }
 
 // label names a device the way a report should: its ordinal in the tier, the

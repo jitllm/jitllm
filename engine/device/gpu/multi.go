@@ -154,6 +154,9 @@ func (g *GPU) Close() {
 	}
 	g.settle()
 	for _, d := range g.devs {
+		d.pool.leave(d.devShared)
+	}
+	for _, d := range g.devs {
 		d.Close()
 	}
 	// The arena last: releasing it unmaps the host memory the device buffers
@@ -556,7 +559,7 @@ func (g *GPU) dropCopy(li int, d *devTier) {
 // leaveCopy lets session sid's history on d's copy of block li go, and the
 // copy with it where no other session's history is left there.
 func (g *GPU) leaveCopy(sid uint64, li int, d *devTier) {
-	if len(d.leaveLayers(sid, li, li+1, true)) == 0 {
+	if len(d.leaveLayers(sid, li, li+1, true, nil)) == 0 {
 		return
 	}
 	g.mu.Lock()
@@ -3192,12 +3195,31 @@ func (g *GPU) refusedBlocks(sid uint64) []int {
 
 // ReleaseLayers is releaseLayers for the zero session: a caller that never attached.
 func (g *GPU) ReleaseLayers(lo, hi int) {
-	g.releaseLayers(0, lo, hi, true)
+	g.releaseLayers(0, lo, hi, true, nil)
+}
+
+// ReleaseLayersHome is ReleaseLayers handing home every page the cards give
+// up that they name for the prefix cache (nn.KVHomeDevice).
+func (g *GPU) ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32)) {
+	g.releaseLayers(0, lo, hi, true, home)
+}
+
+// UploadKV writes the zero session's page of block li from rows and names
+// it there (nn.KVHomeDevice).
+func (g *GPU) UploadKV(li, page int, key string, k, v []float32, end int) bool {
+	return g.uploadKV(0, li, page, key, k, v, end)
+}
+
+func (g *GPU) uploadKV(sid uint64, li, page int, key string, k, v []float32, end int) bool {
+	g.mu.Lock()
+	d := g.at(sid, keyBlock(li))
+	g.mu.Unlock()
+	return d != nil && d.uploadKV(sid, li, page, key, k, v, end)
 }
 
 // ReleaseForms is nn.FormReleaser: ReleaseLayers with the blocks' code let go.
 func (g *GPU) ReleaseForms(lo, hi int) {
-	g.releaseLayers(0, lo, hi, false)
+	g.releaseLayers(0, lo, hi, false, nil)
 }
 
 // releaseLayers hands blocks [lo, hi) back to the host for the calling
@@ -3209,7 +3231,7 @@ func (g *GPU) ReleaseForms(lo, hi int) {
 // re-capture for nothing. The next offer starts at the device holding the
 // block below it (from), so the room the release freed is offered first.
 // keep leaves a released block's code on its device (devTier.releaseBlock).
-func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool) {
+func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home func(li, page int, key string, k, v []float32)) {
 	g.settle()
 	g.mu.Lock()
 	if g.spillFrom != nil && g.spillLi >= lo && g.spillLi < hi {
@@ -3231,7 +3253,7 @@ func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool) {
 	g.mu.Unlock()
 	gone := map[*devTier][]int{}
 	for d := range touched {
-		gone[d] = d.leaveLayers(sid, lo, hi, keep)
+		gone[d] = d.leaveLayers(sid, lo, hi, keep, home)
 		d.framesMu.Lock()
 		fs := make([]*jlm.File, 0, len(d.frames.by))
 		for f := range d.frames.by {

@@ -386,13 +386,25 @@ func (s *gpuSession) HeldBytes() uint64 {
 
 func (s *gpuSession) ReleaseLayers(lo, hi int) {
 	defer s.leave(s.enter())
-	s.g.releaseLayers(s.sid, lo, hi, true)
+	s.g.releaseLayers(s.sid, lo, hi, true, nil)
+}
+
+// ReleaseLayersHome and UploadKV are the tier's for this session
+// (nn.KVHomeDevice).
+func (s *gpuSession) ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32)) {
+	defer s.leave(s.enter())
+	s.g.releaseLayers(s.sid, lo, hi, true, home)
+}
+
+func (s *gpuSession) UploadKV(li, page int, key string, k, v []float32, end int) bool {
+	defer s.leave(s.enter())
+	return s.g.uploadKV(s.sid, li, page, key, k, v, end)
 }
 
 // ReleaseForms is nn.FormReleaser for this session.
 func (s *gpuSession) ReleaseForms(lo, hi int) {
 	defer s.leave(s.enter())
-	s.g.releaseLayers(s.sid, lo, hi, false)
+	s.g.releaseLayers(s.sid, lo, hi, false, nil)
 }
 
 // EmbedRows is nn.EmbedDevice: the rows are gathered on the card holding the

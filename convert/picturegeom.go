@@ -32,13 +32,10 @@ type mjPictures struct {
 // mjPicStep is a step a rule reads: Code its kind where it is a processor's
 // own (0 for the container's step of that name), and the names of its ints
 // and floats, one ending in ? read as 0 where the step omits it.
-// LongestEdge names the int a processor config's size.longest_edge
-// restates.
 type mjPicStep struct {
-	Code        int      `json:"code"`
-	Ints        []string `json:"ints"`
-	Floats      []string `json:"floats"`
-	LongestEdge string   `json:"longest_edge"`
+	Code   int      `json:"code"`
+	Ints   []string `json:"ints"`
+	Floats []string `json:"floats"`
 }
 
 // mjPicRule is one processor's rule: the steps it reads (a picture takes it
@@ -198,9 +195,6 @@ func (l *mjPictures) check() error {
 			return fmt.Errorf("steps %s and %s share code %d", codes[s.Code], n, s.Code)
 		}
 		codes[s.Code] = n
-		if s.LongestEdge != "" && !slices.Contains(s.Ints, s.LongestEdge) {
-			return fmt.Errorf("step %s: its longest edge %q is none of its ints", n, s.LongestEdge)
-		}
 	}
 	seen := map[string]string{}
 	for _, n := range slices.Sorted(maps.Keys(l.Rules)) {
@@ -329,24 +323,6 @@ func videoFrames(l *mjPictures, v *jlm.Video) (*jlm.PictureGeometry, []jlm.PreSt
 		return nil, nil, fmt.Errorf("convert: the video's frames: %w", err)
 	}
 	return g, pre, nil
-}
-
-// restateLongestEdge sets the int each step's kind names its longest edge
-// to edge, a processor config's size.longest_edge.
-func (l *mjPictures) restateLongestEdge(steps []jlm.PreStep, edge int32) {
-	byKind := map[jlm.PreKind]*mjPicStep{}
-	for _, s := range l.Steps {
-		if s.Code != 0 {
-			byKind[jlm.PreKind(s.Code)] = s
-		}
-	}
-	for i := range steps {
-		if d := byKind[steps[i].Kind]; d != nil && d.LongestEdge != "" {
-			if k := slices.Index(d.Ints, d.LongestEdge); k < len(steps[i].Ints) {
-				steps[i].Ints[k] = edge
-			}
-		}
-	}
 }
 
 // picture is the geometry the rule reading exactly steps' processor steps

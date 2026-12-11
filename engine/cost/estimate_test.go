@@ -2,6 +2,7 @@ package cost
 
 import (
 	"testing"
+	"time"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -134,9 +135,17 @@ func TestEstimateReadsTheHeadOnce(t *testing.T) {
 // write and read between kernels. A CPU form deals a weight's rows over
 // its workers' calls and walks them by cursors, one stepping back over the
 // weight for each row: each call and each row reads the weight's places
-// once.
+// once. A k-quant's planes are flat buffers, their scales read a few bytes
+// a run by vector loads that overlap: a plane's distinct bytes are at most
+// its extent's.
 func TestEstimateMovesTheWeightsOnce(t *testing.T) {
-	f := composing(t, "Qwen3-0.6B-Q8_0.jlm")
+	for _, name := range []string{"Qwen3-0.6B-Q8_0.jlm", "Llama-3.2-1B-Instruct-Q4_K_M.jlm"} {
+		t.Run(name, func(t *testing.T) { movesTheWeightsOnce(t, name) })
+	}
+}
+
+func movesTheWeightsOnce(t *testing.T, name string) {
+	f := composing(t, name)
 	var weights int64
 	for _, e := range f.Entries() {
 		n, err := jlm.StoredBytes(e.Type, e.Dims, e.NDim)
@@ -258,3 +267,67 @@ func TestKeptPricesWithoutForming(t *testing.T) {
 		t.Errorf("%d keys: formed %d runs, kept %+v, formed afresh %+v", twice.Keys, n.n-formed, got, want)
 	}
 }
+
+// TestBookPricesEveryK holds a Book of a real model to pricing the first k
+// blocks on a card, for every k, in milliseconds, from its statement alone
+// and from its formed kernels once formed; and the statement's price of
+// each to the formed price within [bookLow, bookHigh], on a host and on a
+// card of the table.
+func TestBookPricesEveryK(t *testing.T) {
+	f := composing(t, "Qwen3-0.6B-Q8_0.jlm")
+	host, ok := Known("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz", "amd64")
+	card, ok2 := Known("Tesla V100-SXM2-16GB", "ptx")
+	if !ok || !ok2 {
+		t.Fatal("the table lost the Xeon E5-2680 v4 or the V100")
+	}
+	b, err := NewBook(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := composer.Step{Rows: 1, Page: 64, Keys: 512}
+	every := func(what string) []Price {
+		t0 := time.Now()
+		ps := b.EveryK(host.Device, card.Device, s)
+		took := time.Since(t0)
+		t.Logf("%s: %d placements priced in %v", what, len(ps), took)
+		if took > bookTook {
+			t.Errorf("%s: %d placements took %v, more than %v", what, len(ps), took, bookTook)
+		}
+		return ps
+	}
+	stated := every("stated")
+	if err := b.Form(composer.Default(), s, host.Device, card.Device); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []Device{host.Device, card.Device} {
+		if n := b.Formed(d); n != len(b.Parts()) {
+			t.Fatalf("%v: %d of %d parts formed", d.Kind, n, len(b.Parts()))
+		}
+	}
+	formed := every("formed")
+	for k := range formed {
+		if formed[k].Formed != formed[k].Parts {
+			t.Errorf("k=%d: %d of %d parts priced from formed kernels", k, formed[k].Formed, formed[k].Parts)
+		}
+		x := stated[k].Seconds / formed[k].Seconds
+		if x < bookLow || x > bookHigh {
+			t.Errorf("k=%d: stated %.3f ms, formed %.3f ms: %.2fx, outside [%.2f, %.2f]", k, stated[k].Seconds*1e3, formed[k].Seconds*1e3, x, bookLow, bookHigh)
+		}
+		if k%7 == 0 || k == len(formed)-1 {
+			t.Logf("k=%d: stated %.3f ms, formed %.3f ms: %.2fx", k, stated[k].Seconds*1e3, formed[k].Seconds*1e3, x)
+		}
+	}
+	whole, err := Estimate(composer.Default(), f, s, func(composer.Part) Device { return card.Device })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("every part on the card: the book's %.3f ms, Estimate's %.3f ms", formed[len(formed)-1].Seconds*1e3, whole.Seconds*1e3)
+}
+
+// bookTook is the most pricing every placement of a model's first k blocks
+// may take; bookLow and bookHigh bound the statement's price against the
+// formed one.
+const (
+	bookTook          = 50 * time.Millisecond
+	bookLow, bookHigh = 0.7, 1.4
+)

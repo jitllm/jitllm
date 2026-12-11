@@ -485,6 +485,9 @@ type kvCache struct {
 	// reading it, where the history's block runs on the CPU device
 	// (Instance.kvCopyAt), by the history's name there, set with devAt.
 	copyAt func(key int) nn.KVShareDevice
+	// convAt is the conversion between floats and a history's format
+	// (Instance.kvConvs), set with devAt.
+	convAt func(f nn.KVFmt) nn.KVConvDevice
 	// keys is each slot's name on a device (nn.HistoryKey): a block's its own
 	// index, a history past a block's rows its block's and its index, so it
 	// is named and mapped where its block runs (dev, key).

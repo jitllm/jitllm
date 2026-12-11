@@ -149,7 +149,7 @@ func (s *Instance) use(sess *Session) error {
 		return err
 	}
 	if s.kv.devAt != nil {
-		s.kv.devAt, s.kv.copyAt = s.devAtFn()
+		s.kv.devAt, s.kv.copyAt, s.kv.convAt = s.devAtFn()
 	}
 	if s.kv.recAt != nil {
 		s.kv.recAt, s.kv.endsAt = s.recFns()
@@ -295,7 +295,7 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 		if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
 			return fmt.Errorf("model: block %d's history would not come to the CPU", li)
 		}
-		s.ld.ReleaseLayers(li, li+1)
+		s.releaseHome(li, li+1)
 		return nil
 	}
 	w, plan := s.offerWeights(li, false), *s.planFor(li)
@@ -355,12 +355,15 @@ func (s *Instance) ownDeviceOf(li int) (string, bool) {
 
 // devAtFn and recFns are s's methods a session's cache asks through, made
 // once per instance so binding a session allocates nothing.
-func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice) {
+func (s *Instance) devAtFn() (func(int) nn.KVShareDevice, func(int) nn.KVShareDevice, func(nn.KVFmt) nn.KVConvDevice) {
 	if s.fnDevAt == nil {
-		s.fnDevAt, s.fnCopyAt = s.kvDevAt, s.kvCopyAt
+		s.fnDevAt, s.fnCopyAt, s.fnConvAt = s.kvDevAt, s.kvCopyAt, s.kvConvAt
 	}
-	return s.fnDevAt, s.fnCopyAt
+	return s.fnDevAt, s.fnCopyAt, s.fnConvAt
 }
+
+// kvConvAt is the conversion between floats and a history of format f.
+func (s *Instance) kvConvAt(f nn.KVFmt) nn.KVConvDevice { return s.kvConvs[f] }
 
 func (s *Instance) recFns() (func(int) bool, func(int) [kvEndSeats]uint8) {
 	if s.fnRecAt == nil {

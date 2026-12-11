@@ -488,8 +488,10 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 	return nil
 }
 
-// visionGeom is a picture tower's geometry, a statement's v.
-func visionGeom(v *jlm.Vision) jinja.Value {
+// visionGeom is a picture tower's geometry, a statement's v: longest_edge
+// the longer side a picture is resized to before it is cut, as the mmproj
+// or the publisher's processor config states it, 0 where neither does.
+func visionGeom(v *jlm.Vision, longestEdge int32) jinja.Value {
 	list := func(xs [3]float32) jinja.Value {
 		out := make([]jinja.Value, len(xs))
 		for i, x := range xs {
@@ -504,6 +506,7 @@ func visionGeom(v *jlm.Vision) jinja.Value {
 		"win_pattern": v.WinPattern, "win_size": v.WinSize, "tile_size": v.TileSize, "widest_picture": widestPicture} {
 		geom.AsDict().Set(k, jinja.NewInt(int64(x)))
 	}
+	geom.AsDict().Set("longest_edge", jinja.NewInt(int64(longestEdge)))
 	geom.AsDict().Set("eps", jinja.NewFloat(float64(v.Eps)))
 	geom.AsDict().Set("tolerance", jinja.NewFloat(float64(v.Tolerance)))
 	geom.AsDict().Set("bicubic", jinja.NewBool(v.Flags.Has(jlm.FlagVisionBicubic)))
@@ -618,10 +621,11 @@ func towerFacts(s *jlm.Source, geom jinja.Value) map[string]jinja.Value {
 		"text": text, "filter": filter, "prec": prec, "token": token, "tokens": tokens}
 }
 
-// state is the picture tower t states for s, refused where s lacks a tensor
-// it requires or its facts fail a requirement.
-func (t *mjTower) state(by string, s *jlm.Source, took func(mjTowerOp) error) (*jlm.Tower, error) {
-	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision), took, nil)
+// state is the picture tower t states for s, its pictures' longest edge
+// longestEdge (visionGeom), refused where s lacks a tensor it requires or its
+// facts fail a requirement.
+func (t *mjTower) state(by string, s *jlm.Source, longestEdge int32, took func(mjTowerOp) error) (*jlm.Tower, error) {
+	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), took, nil)
 }
 
 // programs is each op list t states as a program: its entry, its head, each

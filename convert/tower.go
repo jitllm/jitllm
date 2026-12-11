@@ -28,15 +28,9 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	if lt, err = o.processorTower(lt); err != nil {
 		return nil, err
 	}
-	t, err := lt.state(by, s, towerTook(o.taken, s.Vision.Projector.String()))
+	t, err := lt.state(by, s, o.longestEdge, towerTook(o.taken, s.Vision.Projector.String()))
 	if err != nil {
 		return nil, err
-	}
-	if o.longestEdge > 0 {
-		pics.restateLongestEdge(t.Pre, o.longestEdge)
-		if t.Video != nil {
-			pics.restateLongestEdge(t.Video.Pre, o.longestEdge)
-		}
 	}
 	if o.pictureStep != nil {
 		edit := func(steps []jlm.PreStep) {

@@ -1168,6 +1168,17 @@ type KVShareDevice interface {
 	SharePage(li int) int
 }
 
+// KVHomeDevice is a KVShareDevice whose named pages go home with their
+// block: ReleaseLayersHome is ReleaseLayers, and every page a block gives up
+// that the device names is handed to home first, block li's page by its
+// key, keys and values [P][kvDim] floats each; UploadKV writes such a page
+// into the session's page of block li and names it key there, the
+// sequence then written to end at least, the pages below it the session's.
+type KVHomeDevice interface {
+	ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32))
+	UploadKV(li, page int, key string, k, v []float32, end int) bool
+}
+
 // RecShareDevice is a device that keeps a linear block's restore points where
 // its state lives (engine/device/gpu/recshare.go): SnapRec copies the session's
 // state of block li into the snapshot named key, HasRec says one is kept, and
