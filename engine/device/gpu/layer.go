@@ -1526,8 +1526,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			if why == "" {
 				why = g.unserved(li)
 			}
+			room := false
 			if why == "" {
 				why = g.promptRoomless(li)
+				room = why != ""
 			}
 			formed()
 			if why != "" && !g.sharedBeyond(li, sid) {
@@ -1536,6 +1538,9 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				g.afterRelease()
 				g.Declined++
 				g.fail(why)
+				if room {
+					g.noteCause(nn.FailRoom)
+				}
 				placed = false
 			}
 			// The reserved width the forms above narrowed (narrowReserved),
@@ -1856,8 +1861,11 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.fail(fmt.Sprintf("block %d needs %d bytes, %d of %d used (pool %s: %d of %d); %s",
 				li, need, g.used, g.limit, g.pool.Name(), g.pool.Used(), g.pool.Limit(), why))
 			// Recorded on the final pass only, like Declined.
-			if mayPage && g.DeclineWhy == "" {
-				g.DeclineWhy = why
+			if mayPage {
+				g.noteCause(nn.FailRoom)
+				if g.DeclineWhy == "" {
+					g.DeclineWhy = why
+				}
 			}
 			return false
 		}
@@ -1868,6 +1876,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			g.Declined++
 			g.fail(fmt.Sprintf("block %d needs %d bytes and nothing can be paged out (%d of %d used)",
 				li, need, g.used, g.limit))
+			g.noteCause(nn.FailRoom)
 			if g.DeclineWhy == "" {
 				g.DeclineWhy = "nothing can be paged out"
 			}
@@ -1884,6 +1893,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.Declined++
 		g.fail(fmt.Sprintf("block %d needs %d bytes and its pool %s has %d of %d used by its devices",
 			li, need, g.pool.Name(), g.pool.Used(), g.pool.Limit()))
+		g.noteCause(nn.FailRoom)
 		return false
 	}
 	defer g.unclaim(before)

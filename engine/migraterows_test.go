@@ -341,7 +341,8 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			})
 			if arm.squeeze {
 				// The squeeze holds every block: a block the attach declined
-				// is not one relocation took, and no reclaim brings it back.
+				// is not one relocation took, and the arm tests relocation's
+				// reclaim, not the re-offer (TestDeclinedBlocksAreOfferedAgain).
 				if off := movedOff(st.Instance); st.devCount()+off != c.NLayer {
 					t.Fatalf("the squeezed attach placed %d of %d blocks and relocated %d: %d were declined (%v)",
 						st.devCount(), c.NLayer, off, c.NLayer-st.devCount()-off, st.DeviceDeclines())
@@ -530,11 +531,11 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 }
 
 // movedOff is how many blocks relocation took off the device and reclaim has
-// not brought back.
+// not brought back: not the ones the attach declined (declinedAt).
 func movedOff(in *Instance) int {
 	n := 0
-	for _, m := range in.moved {
-		if m {
+	for li, m := range in.moved {
+		if m && (in.declinedAt == nil || !in.declinedAt[li]) {
 			n++
 		}
 	}

@@ -1,0 +1,333 @@
+package engine
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+)
+
+// reofferN positions run in each re-offer arm, the room coming back before
+// position reofferRaise: inside the card's first page (relocPage), so no
+// history growth moves a block and every block the card takes is a re-offer.
+const reofferN, reofferRaise = 48, 16
+
+// reofferRun forwards ids on st and keeps every position's logits.
+func reofferRun(t *testing.T, st *Instance, ids []int32, at int, room func()) [][]float32 {
+	t.Helper()
+	var out [][]float32
+	for i, id := range ids {
+		if i == at {
+			room()
+		}
+		lg, err := st.Forward(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, append([]float32(nil), lg...))
+	}
+	return out
+}
+
+// reofferCoherent holds every position of got to ref, the same ids on a card
+// that took every block at its attach.
+func reofferCoherent(t *testing.T, ref, got [][]float32) {
+	t.Helper()
+	worst := 0.0
+	for i := range ref {
+		d, ok := coherentWithTheHost(ref[i], got[i])
+		if !ok {
+			t.Fatalf("position %d: NMSE %.3e against the unsqueezed run, argmax %d against %d",
+				i, d, argmaxID(got[i]), argmaxID(ref[i]))
+		}
+		worst = max(worst, d)
+	}
+	t.Logf("every position coherent with the unsqueezed run: worst NMSE %.3e", worst)
+}
+
+// TestDeclinedBlocksAreOfferedAgain attaches an instance to a card squeezed
+// below the model, so the card declines blocks for room, then gives the card
+// room back two ways -- its budget raised, and another model holding part of
+// the card closed (one pool, gpu.WithPoolRegistry) -- and requires every
+// block on the card by the end, each a re-offer (Reoffers) and none a
+// relocation, with every position coherent with a run whose card took every
+// block at its attach.
+//
+// VIOLATION SIGNATURE. WithReoffer(false), each arm's second run: the blocks
+// the attach declined stay on the CPU after the room comes back. Without the
+// pool's room report (GPU.RoomGen leaving out Pool.gen) the card-freed arm
+// keeps them too: another tier's bytes coming back is no report on this one.
+func TestDeclinedBlocksAreOfferedAgain(t *testing.T) {
+	m, ids, used := relocationModel(t)
+	ids = ids[:reofferN]
+	n := m.Cfg.NLayer
+	whole := used + 8<<20
+	blk, _ := m.BlockBytes(n - 1)
+	inst := []Option{WithKVPrewarm(false)}
+
+	g := relocTier(t, used)
+	rs := testInstance(t, m, relocMaxSeq, inst...)
+	rs.SetDevice(g)
+	if rs.GPULayers() != n {
+		t.Fatalf("the unsqueezed card placed %d of %d blocks: %q", rs.GPULayers(), n, g.Err())
+	}
+	ref := reofferRun(t, rs, ids, -1, nil)
+	rs.Close()
+	g.Close()
+
+	// attach places st on g and requires the card to have left blocks on the
+	// CPU for room, each owed it where re-offer is on: the configuration under
+	// test.
+	attach := func(t *testing.T, st *Instance, g *gpu.GPU, reoffer bool) int {
+		t.Helper()
+		if err := st.SetDevice(g); err != nil {
+			t.Fatal(err)
+		}
+		on := st.GPULayers()
+		if on == 0 || on == n {
+			t.Fatalf("the squeezed attach placed %d of %d blocks (%v, %q): the arm leaves nothing to offer again",
+				on, n, st.DeviceDeclines(), g.Err())
+		}
+		owed := 0
+		for li := range st.declinedAt {
+			if st.declinedAt[li] {
+				owed++
+			}
+		}
+		if want := map[bool]int{true: n - on, false: 0}[reoffer]; owed != want {
+			t.Fatalf("the attach placed %d of %d blocks and owes the card %d, not %d (%v, %q)",
+				on, n, owed, want, st.DeviceDeclines(), g.Err())
+		}
+		t.Logf("the attach placed %d of %d blocks, %d owed: %d declined, %q", on, n, owed, len(st.DeviceDeclines()), g.Err())
+		return on
+	}
+	// check is the end of an arm: every block back with re-offer on, the
+	// attach's placement kept with it off, and coherence either way.
+	check := func(t *testing.T, st *Instance, on, before int, reoffer bool, out [][]float32, g *gpu.GPU) {
+		t.Helper()
+		if before != on {
+			t.Fatalf("%d of %d blocks placed before the room came back, %d at the attach: a block came back "+
+				"with no room report", before, n, on)
+		}
+		if st.Relocations() != 0 {
+			t.Fatalf("%d relocation(s): the arm moved a block for history, not for the room it was given", st.Relocations())
+		}
+		if reoffer && (st.GPULayers() != n || st.Reoffers() != n-on) {
+			t.Fatalf("after the room came back: %d of %d blocks placed, %d re-offered of the %d declined (%q)",
+				st.GPULayers(), n, st.Reoffers(), n-on, g.Err())
+		}
+		if !reoffer && (st.GPULayers() != on || st.Reoffers() != 0) {
+			t.Fatalf("WithReoffer(false): %d of %d blocks placed, %d re-offered, where the attach placed %d",
+				st.GPULayers(), n, st.Reoffers(), on)
+		}
+		t.Logf("%d of %d blocks placed at the end, %d re-offered", st.GPULayers(), n, st.Reoffers())
+		reofferCoherent(t, ref, out)
+	}
+
+	for _, reoffer := range []bool{true, false} {
+		t.Run(fmt.Sprintf("budget-raised/reoffer=%v", reoffer), func(t *testing.T) {
+			g, err := openGPU(t, relocOpts(gpu.WithBudget(used-4*blk))...)
+			if err != nil || g == nil {
+				noDevice(t, "device", err)
+			}
+			defer g.Close()
+			st := testInstance(t, m, relocMaxSeq, append(inst, WithReoffer(reoffer))...)
+			defer st.Close()
+			on := attach(t, st, g, reoffer)
+			before := -1
+			out := reofferRun(t, st, ids, reofferRaise, func() {
+				before = st.GPULayers()
+				if _, err := g.SetBudget(whole); err != nil {
+					t.Fatal(err)
+				}
+			})
+			check(t, st, on, before, reoffer, out, g)
+		})
+	}
+
+	for _, reoffer := range []bool{true, false} {
+		t.Run(fmt.Sprintf("card-freed/reoffer=%v", reoffer), func(t *testing.T) {
+			// The first tier to open the card sizes its pool: whole, which
+			// holds this model and no more.
+			reg := gpu.NewPoolRegistry()
+			ga, err := openGPU(t, relocOpts(gpu.WithBudget(whole), gpu.WithPoolRegistry(reg))...)
+			if err != nil || ga == nil {
+				noDevice(t, "device", err)
+			}
+			defer ga.Close()
+			gb, err := openGPU(t, relocOpts(gpu.WithBudget(whole), gpu.WithPoolRegistry(reg))...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A second model on the card: the same container opened again,
+			// four of its blocks on the card.
+			mb, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sb := testInstance(t, mb, 64, inst...)
+			freed := false
+			free := func() {
+				if !freed {
+					freed = true
+					sb.Close()
+					gb.Close()
+					mb.Close()
+				}
+			}
+			defer free()
+			if err := sb.SetDeviceLayers(gb, 4); err != nil {
+				t.Fatal(err)
+			}
+			if sb.GPULayers() != 4 {
+				t.Fatalf("the second model placed %d blocks, not 4: %q", sb.GPULayers(), gb.Err())
+			}
+			st := testInstance(t, m, relocMaxSeq, append(inst, WithReoffer(reoffer))...)
+			defer st.Close()
+			on := attach(t, st, ga, reoffer)
+			before := -1
+			out := reofferRun(t, st, ids, reofferRaise, func() {
+				before = st.GPULayers()
+				free()
+			})
+			check(t, st, on, before, reoffer, out, ga)
+		})
+	}
+}
+
+// TestASmallerOwedBlockTakesPartialRoom: blocks differ in size (a hybrid's
+// linear blocks beside its attention blocks), and room that comes back short
+// of the lowest block the card owes may still hold a smaller one above it.
+// The attach is squeezed until the card owes a block smaller than the lowest
+// it owes, the budget then rises in steps narrower than the difference, a
+// token after each, until a block above the lowest owed one is placed while
+// that one is still owed -- and the rest of the room then brings every block
+// back, every position coherent with an unsqueezed run.
+//
+// VIOLATION SIGNATURE. reclaim stopping at its first refusal (break for the
+// two continues): no block above the lowest owed one is placed before it, and
+// the steps end with the gate's "never placed out of order".
+func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
+	p, ok := existingModel(testmodels.Path("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf"))
+	if !ok {
+		testmodels.Missing(t, "%s", "MODEL MISSING: "+testmodels.Path("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf")+
+			" (set JITLLM_MODELS to the model directory) -- RULE 11")
+	}
+	m, err := model.Open(jlmOf(t, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	n := m.Cfg.NLayer
+	size := make([]uint64, n)
+	var widest uint64
+	for li := range size {
+		size[li], _ = m.BlockBytes(li)
+		widest = max(widest, size[li])
+	}
+	ids := m.Vocab.Encode(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200), true)[:reofferN*4]
+	inst := []Option{WithKVPrewarm(false)}
+
+	probe, err := openGPU(t, relocOpts()...)
+	if err != nil || probe == nil {
+		noDevice(t, "device", err)
+	}
+	rs := testInstance(t, m, relocMaxSeq, inst...)
+	rs.SetDevice(probe)
+	if rs.GPULayers() != n {
+		t.Fatalf("the unsqueezed card placed %d of %d blocks: %q", rs.GPULayers(), n, probe.Err())
+	}
+	ref := reofferRun(t, rs, ids, -1, nil)
+	used := probe.Bytes()
+	rs.Close()
+	probe.Close()
+
+	// The squeeze: the first that leaves the card owing a block smaller than
+	// the lowest it owes, above it.
+	var g *gpu.GPU
+	var st *Instance
+	low, small := -1, -1
+	for k := uint64(1); k <= 6 && small < 0; k++ {
+		g, err = openGPU(t, relocOpts(gpu.WithBudget(used-k*widest))...)
+		if err != nil || g == nil {
+			noDevice(t, "device", err)
+		}
+		st = testInstance(t, m, relocMaxSeq, inst...)
+		if err := st.SetDevice(g); err != nil {
+			t.Fatal(err)
+		}
+		low = -1
+		for li := 0; li < n; li++ {
+			switch {
+			case st.devAt(li):
+			case low < 0:
+				low = li
+			case size[li] < size[low] && (small < 0 || size[li] < size[small]):
+				small = li
+			}
+		}
+		t.Logf("squeeze of %d blocks: %d of %d placed, lowest owed %d (%d bytes), smaller owed above it %d",
+			k, st.GPULayers(), n, low, size[max(low, 0)], small)
+		if small < 0 {
+			st.Close()
+			g.Close()
+		}
+	}
+	if small < 0 {
+		t.Fatalf("no squeeze left the card owing a block smaller than the lowest it owes: the gate tests nothing")
+	}
+	defer g.Close()
+	defer st.Close()
+	if st.Reoffers() != 0 {
+		t.Fatalf("%d re-offer(s) before any room came back", st.Reoffers())
+	}
+	step := max((size[low]-size[small])/4, 64<<10)
+	budget := g.Budgets()[0].Limit
+	var out [][]float32
+	ahead := false
+	for i, id := range ids {
+		if !ahead && i > 0 {
+			budget += step
+		}
+		if ahead && budget < used+8<<20 {
+			budget = used + 8<<20
+		}
+		if _, err := g.SetBudget(budget); err != nil {
+			t.Fatal(err)
+		}
+		lg, err := st.Forward(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, append([]float32(nil), lg...))
+		if !ahead && !st.devAt(low) {
+			for li := low + 1; li < n; li++ {
+				if st.devAt(li) && size[li] < size[low] {
+					ahead = true
+					t.Logf("position %d, budget %d: block %d (%d bytes) placed while block %d (%d bytes) is owed",
+						i, budget, li, size[li], low, size[low])
+					break
+				}
+			}
+		}
+		if ahead && st.GPULayers() == n {
+			ref = ref[:len(out)]
+			break
+		}
+		if !ahead && st.devAt(low) {
+			t.Fatalf("position %d, budget %d: block %d came back before any smaller block above it: the steps "+
+				"never placed out of order (step %d bytes)", i, budget, low, step)
+		}
+	}
+	if !ahead || st.GPULayers() != n {
+		t.Fatalf("%d of %d blocks placed, out of order %v (%q)", st.GPULayers(), n, ahead, g.Err())
+	}
+	if st.Relocations() != 0 {
+		t.Fatalf("%d relocation(s): a block moved for history", st.Relocations())
+	}
+	t.Logf("%d of %d blocks back, %d re-offered", st.GPULayers(), n, st.Reoffers())
+	reofferCoherent(t, ref, out)
+}

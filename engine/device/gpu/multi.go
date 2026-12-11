@@ -270,6 +270,9 @@ func (g *GPU) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 // sat empty: the same tokens at a much worse rate.
 func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
 	g.settle()
+	// A refusal for room says so (nn.FailRoom): the caller may offer the
+	// block again once room comes back.
+	g.resetCause(sid, true)
 	done, ok := g.admit(p.Model, fmt.Sprintf("block %d", li))
 	if !ok {
 		return false
@@ -1569,6 +1572,7 @@ func (g *GPU) prepLayerOn(sid uint64, name string, li int, p *nn.LayerPlan, w *n
 		return false, nil
 	}
 	defer done()
+	g.resetCause(sid, true)
 	return g.moveLayer(sid, d, li, p, w), nil
 }
 
@@ -3149,11 +3153,16 @@ func (g *GPU) trimKV(sid uint64, pos int) bool {
 
 // RoomGen moves whenever any device may have gained room -- memory given back,
 // or a budget raised -- so a caller holding blocks on the host knows when
-// offering them again could succeed, without offering them every token.
+// offering them again could succeed, without offering them every token. A
+// pool another tier spends too (WithPoolRegistry) counts: another model on
+// the card giving its bytes back is room here.
 func (g *GPU) RoomGen() uint64 {
 	var n uint64
 	for _, d := range g.devs {
 		n += d.roomGen.Load()
+	}
+	for _, p := range g.pools {
+		n += p.gen.Load()
 	}
 	return n
 }

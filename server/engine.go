@@ -135,6 +135,10 @@ type Config struct {
 	// false f32, nil the engine's own per-host choice (engine.WithKVF16).
 	KVF16 *bool
 
+	// NoReoffer keeps the blocks a card declined for room at a load on the
+	// CPU once room comes back, on every load (engine.WithReoffer).
+	NoReoffer bool
+
 	// PromptStore is where a session created with PromptCache keeps its
 	// prompt prefixes; nil refuses such a session. jitllmd's -kv-cache is a
 	// engine.FileStore.
@@ -660,6 +664,9 @@ type LoadOptions struct {
 	// PlacementStrict fails the load when a Placement entry cannot be met,
 	// instead of placing that block where the engine would have.
 	PlacementStrict bool
+	// NoReoffer keeps the blocks a card declined for room at the load on
+	// the CPU once room comes back (engine.WithReoffer).
+	NoReoffer bool
 	// Sessions is how many concurrent sessions every placed linear block
 	// reserves a recurrent pair for (gpu.Config.Sessions); attention history
 	// is paged and reserves nothing. 0 and 1 are one: a second session then
@@ -795,6 +802,9 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		opts = append(opts, engine.WithKVF16(*kv))
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
+	if o.NoReoffer || e.cfg.NoReoffer {
+		opts = append(opts, engine.WithReoffer(false))
+	}
 	if o.Placement != "" {
 		pl, err := engine.ParsePlacement(o.Placement, o.PlacementStrict)
 		if err != nil {

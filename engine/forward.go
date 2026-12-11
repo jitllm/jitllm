@@ -343,11 +343,20 @@ type Instance struct {
 	pfStreamed, pfKept int
 	// devSpilled counts blocks relocateFor moved onto a later device.
 	devSpilled int
-	// moved marks the blocks relocation sent home, which are the ones it takes
-	// back when the device reports room (roomSeen is the report last read).
-	moved        []bool
+	// moved marks the blocks the device owes back: the ones relocation sent
+	// home, and the ones it declined for room at the attach (declinedAt), each
+	// offered again when the device reports room (roomSeen is the report last
+	// read).
+	moved      []bool
+	declinedAt []bool
+	// attaching is SetDeviceLayers' placement under way, and refused the
+	// blocks a device declined in it for a reason room does not answer: what
+	// the card does not take then, past those, is owed it (settleDeclined).
+	attaching    bool
+	refused      []bool
 	roomSeen     uint64
 	devReclaimed int
+	devReoffered int
 
 	// hist is the sessions whose history lives under this instance's
 	// placement: each that ran on it and has not left (use, forget). A move
@@ -1015,7 +1024,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 		shareActWindow(s.m, d)
 	}
 	s.clearOnDev()
-	s.moved = nil
+	s.moved, s.declinedAt = nil, nil
 	s.device = d
 	// A device on the host's memory is counted against the model's pages from
 	// here, for what it holds; once the offers below have placed what they
@@ -1099,6 +1108,10 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	s.setLD(ld)
 	s.Session.tier, s.Session.kvRoom = s.ldCand, 0
 	s.applyMemBudget()
+	// What the card does not take from here to the attach's end is owed it
+	// (settleDeclined).
+	s.attaching, s.refused = true, nil
+	defer func() { s.attaching, s.refused = false, nil }()
 	// The whole offer sequence is one decision: bracketed, so two instances
 	// attaching at once do not interleave their offers against one budget.
 	if pl, ok := ld.(nn.Placer); ok {
@@ -1184,7 +1197,35 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 {
 		ss.SizeSpaces()
 	}
+	s.settleDeclined(hi)
 	return nil
+}
+
+// settleDeclined ends an attach of blocks [s.lo, hi): every block of it the
+// card does not hold -- declined for room, above its budget, given up for the
+// head -- is owed it, for reclaim to offer again once the device reports room
+// (WithReoffer), past the ones a device refused for a reason room does not
+// answer (refuse) and the ones a placement names. The room the attach itself
+// gave back is no report: the blocks wait for room that comes after it.
+func (s *Instance) settleDeclined(hi int) {
+	if !s.opt.noReoffer && s.listed(routeLanes) {
+		for li := s.lo; li < hi; li++ {
+			if s.devAt(li) || s.refused != nil && s.refused[li] {
+				continue
+			}
+			if pl, named := s.placeOf(li); named && pl.On != "" {
+				continue
+			}
+			if s.moved == nil {
+				s.moved = make([]bool, len(s.m.Layers))
+			}
+			if s.declinedAt == nil {
+				s.declinedAt = make([]bool, len(s.m.Layers))
+			}
+			s.moved[li], s.declinedAt[li] = true, true
+		}
+	}
+	s.roomSeen = s.roomGen()
 }
 
 // placeOf is the placement WithPlacement names for block li.
@@ -2022,6 +2063,7 @@ func (s *Instance) offerRange(lo, hi int) {
 			}
 			if !took {
 				s.noteDecline(fmt.Sprintf("the device declined block %d's half beside its routed experts, which the placement keeps on the CPU device", li))
+				s.refuse(li, roomCause(adm))
 				continue
 			}
 			s.releasePlacedPage(ld, li)
@@ -2114,6 +2156,7 @@ func (s *Instance) offerRange(lo, hi int) {
 				why = er.Err()
 			}
 			s.noteDecline("the device refused the block after reading its weights: " + why)
+			s.refuse(li, roomCause(adm))
 			// Continue, not return: a decline says nothing about the next
 			// block.
 			continue
@@ -2121,6 +2164,25 @@ func (s *Instance) offerRange(lo, hi int) {
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
 	}
+}
+
+// refuse records block li as declined at the attach for a reason room does
+// not answer, where room says the decline was not for room: settleDeclined
+// owes the card no such block.
+func (s *Instance) refuse(li int, room bool) {
+	if room || !s.attaching {
+		return
+	}
+	if s.refused == nil {
+		s.refused = make([]bool, len(s.m.Layers))
+	}
+	s.refused[li] = true
+}
+
+// roomCause reports that d's last refusal was for room.
+func roomCause(d nn.LayerDevice) bool {
+	c, ok := d.(nn.CauseReporter)
+	return ok && c.ErrCause() == nn.FailRoom
 }
 
 // prepOffered offers block li to the device MoveBlocks names (offerOn), or to
@@ -2566,7 +2628,7 @@ func (s *Instance) demoteAll() bool {
 		s.ld.ReleaseLayers(r[0], r[1])
 	}
 	s.clearOnDev()
-	s.moved = nil
+	s.moved, s.declinedAt = nil, nil
 	// Do not walk straight back into the card that just refused. Growing again
 	// is a decision for whoever handles the report, not for the next token.
 	s.gpuTarget, s.seam = 0, nil
@@ -2611,6 +2673,10 @@ func (s *Instance) Spills() int { return s.devSpilled }
 // Reclaims is how many of those the device has since taken back.
 func (s *Instance) Reclaims() int { return s.devReclaimed }
 
+// Reoffers is how many blocks the device declined for room at the attach and
+// has since taken (WithReoffer).
+func (s *Instance) Reoffers() int { return s.devReoffered }
+
 // relocateFor is SetRelocate's pre-flight: while the device cannot hold `pos`
 // positions of history, a block comes home -- the highest one on the device
 // that refused.
@@ -2637,11 +2703,14 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	sp := s.ldSpill
 	// The CPU is a destination only where the caller listed it.
 	toCPU := s.relocate && s.listed(routeLanes)
+	// What the device owes the CPU comes back first, wherever the CPU is
+	// listed: a block declined at the attach is owed with or without
+	// SetRelocate.
+	if s.listed(routeLanes) {
+		s.reclaim(pos)
+	}
 	if !toCPU && sp == nil {
 		return
-	}
-	if toCPU {
-		s.reclaim(pos)
 	}
 	defer func() { s.roomSeen = s.roomGen() }() // our own moves are not news
 	for s.devCount() > 0 && !fits() {
@@ -2714,23 +2783,40 @@ func (s *Instance) relocateOff(li int) {
 		s.moved = make([]bool, len(s.m.Layers))
 	}
 	s.moved[li] = true
+	if s.declinedAt != nil {
+		s.declinedAt[li] = false
+	}
 	s.devRelocated++
 }
 
-// reclaim offers the device back the blocks relocation took off it, lowest
-// first, when the device reports room it did not have when they left.
+// reclaim offers the device back the blocks it owes -- the ones relocation
+// took off it, and the ones it did not take at the attach (settleDeclined) --
+// lowest first, when the device reports room it did not have when they left.
 //
 // Only on a room report, never every token: offering a block the card cannot
 // hold reads its page for nothing. The report moves when another session
 // detaches, a budget is raised, or a shorter fresh prompt shrinks the history
 // (relocateFresh), not when this session's own relocation frees room. A block
-// that fits but leaves no room for pos is given straight back.
+// that fits but leaves no room for pos is given straight back. For the same
+// read, a block that did not come back stops every offer of a block at least
+// its size until the next report; a smaller one is still offered, since
+// blocks differ in size (a mixture's beside a dense one, a recurrent block's
+// beside an attention block's) and partial room may hold it.
 func (s *Instance) reclaim(pos int) {
 	if s.moved == nil || s.roomGen() == s.roomSeen {
 		return
 	}
+	refused := uint64(math.MaxUint64)
 	for li, was := range s.moved {
 		if !was {
+			continue
+		}
+		if s.devAt(li) {
+			// Placed since by another call: owed nothing.
+			s.moved[li] = false
+			if s.declinedAt != nil {
+				s.declinedAt[li] = false
+			}
 			continue
 		}
 		// A KV-sharing group comes back whole (kvSpan), as it left, where it
@@ -2741,13 +2827,18 @@ func (s *Instance) reclaim(pos int) {
 		if s.crossable(li) {
 			lo, hi = li, li+1
 		}
+		size := s.offerBytes(lo, hi)
+		if size >= refused {
+			continue
+		}
 		was := make([]bool, hi-lo)
 		for b := lo; b < hi; b++ {
 			was[b-lo] = s.devAt(b)
 		}
 		s.offerRange(lo, hi)
 		if !s.devAt(li) {
-			break
+			refused = size
+			continue
 		}
 		ok := true
 		for b := lo; b < hi && ok; b++ {
@@ -2764,16 +2855,41 @@ func (s *Instance) reclaim(pos int) {
 					s.unmarkOnDev(b)
 				}
 			}
-			break
+			refused = size
+			continue
 		}
+		// A span counts as its block left: relocated, or declined at the
+		// attach with the group fixKVGroups brought home beside it.
+		reoffer := s.declinedAt != nil && s.declinedAt[li]
 		for b := lo; b < hi; b++ {
 			if !was[b-lo] && s.devAt(b) {
 				s.moved[b] = false
-				s.devReclaimed++
+				if s.declinedAt != nil {
+					s.declinedAt[b] = false
+				}
+				if reoffer {
+					s.devReoffered++
+				} else {
+					s.devReclaimed++
+				}
 			}
 		}
 	}
 	s.roomSeen = s.roomGen()
+}
+
+// offerBytes is what the blocks [lo, hi) keep resident on a card: each
+// block's bytes, its routed bank's left out where its experts page apart.
+func (s *Instance) offerBytes(lo, hi int) uint64 {
+	var n uint64
+	for b := lo; b < hi; b++ {
+		total, bank := s.m.BlockBytes(b)
+		if s.pagesExpertsAt(b) {
+			total -= bank
+		}
+		n += total
+	}
+	return n
 }
 
 // relocateFresh is what a sequence starting at position zero with a prompt of
@@ -3076,7 +3192,7 @@ func (s *Instance) SetGPULayers(n int) int {
 	}
 	// An explicit seam overrides what relocation remembers: the caller has
 	// said where the blocks go.
-	s.moved = nil
+	s.moved, s.declinedAt = nil, nil
 	// Every placed block from n up, not the prefix: relocation can leave a
 	// host block between two runs. A pinned one refuses the move.
 	for _, li := range s.placedFrom(n) {

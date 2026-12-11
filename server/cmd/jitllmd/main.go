@@ -184,6 +184,9 @@ func serve(args []string) {
 	orchestrate := fs.Bool("orchestrate", true,
 		"move blocks between the host and the devices on the server's own initiative: a session that "+
 			"generates is promoted onto a card, idle ones demoted to make room (.notes/design/orchestrator.md)")
+	reoffer := fs.Bool("reoffer", true,
+		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
+			"another model or session on it closed")
 	turnLeases := fs.Int("turn-leases", 0,
 		"share a card among the models loaded on it alone a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
@@ -350,6 +353,7 @@ func serve(args []string) {
 		NoOnDemand:       !*onDemand,
 		Stores:           stores,
 		KVF16:            kvWidth,
+		NoReoffer:        !*reoffer,
 		OffHeap:          goheap.OffHeap,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
 		PromptStore:      store,

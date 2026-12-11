@@ -1260,6 +1260,9 @@ type Pool struct {
 	// bytes are what GPU.HostReserved reads, and so what the host's weight
 	// budget is reduced by.
 	host bool
+	// gen moves whenever the pool may have gained room: bytes given back or
+	// the limit raised, by any tier spending it (GPU.RoomGen).
+	gen atomic.Uint64
 }
 
 // NewPool is a named budget. limit 0 means unbounded, which is what a caller
@@ -1290,6 +1293,9 @@ func (p *Pool) Limit() uint64 { return p.limit }
 func (p *Pool) SetLimit(n uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if n > p.limit || n == 0 {
+		p.gen.Add(1)
+	}
 	p.limit = n
 }
 
@@ -1337,6 +1343,9 @@ func (p *Pool) claim(n uint64) bool {
 func (p *Pool) give(n uint64) {
 	if p == nil {
 		return
+	}
+	if n > 0 {
+		p.gen.Add(1)
 	}
 	p.mu.Lock()
 	if p.used >= n {

@@ -65,6 +65,9 @@ type modelOpts struct {
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
+	// noReoffer keeps the blocks a card declined for room at the attach on
+	// the CPU device (WithReoffer).
+	noReoffer bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -301,6 +304,13 @@ func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSpl
 // (nn.KVPrewarmer), so its first prompt does not grow them inside its own
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
+
+// WithReoffer sets whether the blocks a card declined for room when the
+// instance attached are offered to it again once it reports room -- a budget
+// raised, another instance or model on the card closed -- as the blocks
+// relocation took are (Instance.reclaim). On by default; off keeps them on
+// the CPU device until a placement call moves them.
+func WithReoffer(on bool) Option { return func(l *loadOpts) { l.opt.noReoffer = !on } }
 
 // WithTailRows sets whether a prompt chunk of at most four rows, every block
 // and the head on one device that runs ragged rows, runs as one ragged step
