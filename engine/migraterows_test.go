@@ -244,21 +244,29 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			}
 			// The squeezed budget is measured: every block and half the rows'
 			// history, from an attach with room for all of it.
-			var squeezed, limit, floorKept uint64
-			paged := false
+			var squeezed, limit, floorKept, whole uint64
+			paged, wholePlaced := false, 0
 			if arm.squeeze {
 				pg := open()
 				ps := newSessBatch(m, rows, arm.seq, instOpts...)
 				if err := ps.SetDeviceLayers(pg, arm.start); err != nil {
 					t.Fatal(err)
 				}
+				// The card's whole budget holds every block where this attach
+				// placed them all: the budget comes back to it at the first
+				// move, and every block must then be back.
+				wholePlaced, whole = ps.devCount(), pg.Bytes()
 				squeezed, limit = pg.Bytes()-pg.Stats().KVBytes/2, pg.Budgets()[0].Limit
 				if sd, ok := ps.ld.(nn.SeqKVDevice); ok && sd.PerSequenceKV() {
 					// Paged: the squeeze is the attach without every page its
 					// pool holds for no row -- the seats' floor too -- or,
-					// where no block relocates under that by the first move or
+					// where no block relocates under that by the first move,
 					// every block does (the device then ran none of the rows'
-					// history), with the floor kept: what a step grows on a
+					// history), or the attach under it does not place every
+					// block (each block's place holds its first pages:
+					// Hunyuan-0.5B's pool held 251682816 of its 847077792
+					// bytes, and an attach without them placed 13 of its 24
+					// blocks), with the floor kept: what a step grows on a
 					// squeezed card differs by family (synth-deepseek32 its
 					// per-row head's scratch, synth-kimik3 its recurrent
 					// rows), and an MLA's
@@ -294,6 +302,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			if paged {
 				// The steps before the first move, under the strict squeeze.
 				attach(squeezed)
+				placed := st.devCount()
 				for step := range first {
 					switch step {
 					case 3:
@@ -312,9 +321,10 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 				relocated, kept := st.Relocations(), st.devCount()
 				st.Close()
 				g.Close()
-				if relocated == 0 || kept == 0 {
-					t.Logf("%d block(s) relocated, %d of %d placed under a squeeze of %d bytes (%q): the seats' floor stays, %d",
-						relocated, kept, c.NLayer, squeezed, g.Err(), floorKept)
+				if relocated == 0 || kept == 0 || placed < c.NLayer {
+					t.Logf("%d of %d placed at attach, %d block(s) relocated and %d placed by the first move under a "+
+						"squeeze of %d bytes (%q): the seats' floor stays, %d",
+						placed, c.NLayer, relocated, kept, squeezed, g.Err(), floorKept)
 					squeezed = floorKept
 				}
 			}
@@ -329,6 +339,14 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					g.Close()
 				}
 			})
+			if arm.squeeze {
+				// The squeeze holds every block: a block the attach declined
+				// is not one relocation took, and no reclaim brings it back.
+				if off := movedOff(st.Instance); st.devCount()+off != c.NLayer {
+					t.Fatalf("the squeezed attach placed %d of %d blocks and relocated %d: %d were declined (%v)",
+						st.devCount(), c.NLayer, off, c.NLayer-st.devCount()-off, st.DeviceDeclines())
+				}
+			}
 			if arm.squeeze && !paged {
 				// Relocation is the configuration under test: the attach must
 				// have handed blocks home, and the rest of the rows' history
@@ -419,7 +437,13 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 					t.Fatalf("no block was reclaimed after the budget came back (%d placed): "+
 						"the arm tested no move onto the device (%q)", st.devCount(), g.Err())
 				}
-				t.Logf("%d block(s) reclaimed, %d of %d placed at the end", st.Reclaims(), st.devCount(), c.NLayer)
+				t.Logf("%d block(s) reclaimed, %d of %d placed at the end, %d bytes charged of %d (%d placed in %d)",
+					st.Reclaims(), st.devCount(), c.NLayer, g.Bytes(), limit, wholePlaced, whole)
+				if wholePlaced == c.NLayer && st.devCount() != c.NLayer {
+					t.Fatalf("%d of %d blocks placed after the budget came back to %d bytes, which held every block "+
+						"in %d: %d relocated block(s) stayed on the CPU (%q)",
+						st.devCount(), c.NLayer, limit, whole, movedOff(st.Instance), g.Err())
+				}
 			}
 			if len(arm.moves) > 0 && arm.start < 0 {
 				// A round trip ends where it started: every block placed, three
@@ -503,6 +527,18 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			}
 		})
 	}
+}
+
+// movedOff is how many blocks relocation took off the device and reclaim has
+// not brought back.
+func movedOff(in *Instance) int {
+	n := 0
+	for _, m := range in.moved {
+		if m {
+			n++
+		}
+	}
+	return n
 }
 
 // kvLegalCut reports that a seam at n keeps every KV-sharing block on the
