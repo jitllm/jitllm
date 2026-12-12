@@ -227,11 +227,13 @@ type Ctx struct {
 	// dispatches counts vkCmdDispatch recorded; see Dispatches.
 	dispatches atomic.Uint64
 	budget     bool // VK_EXT_memory_budget is supported and enabled
-	// memq is Mem's budget struct, which the driver fills through a pNext
-	// uintptr: on the heap with the Ctx, one caller at a time.
+	// memq is Mem's budget struct and the properties it chains from, which
+	// the driver fills through a pNext uintptr: on the heap with the Ctx, one
+	// caller at a time, so a read allocates nothing.
 	memq struct {
 		sync.Mutex
-		b memBudgetEXT
+		b  memBudgetEXT
+		p2 memProps2
 	}
 	// tiles reports that VK_KHR_cooperative_matrix is present and every feature
 	// the tile kernels' SPIR-V declares was enabled at vkCreateDevice. Both,

@@ -111,5 +111,6 @@ Every request's reply says where it ran:
 | `★ OVER BUDGET` and a slow token | the budget holds fewer blocks than a token reads | raise `-maxmem`, or accept disk speed |
 | `device_blocks` is 0 with a GPU present | `-devices cpu`, a device that measured slower, a model too big for its free memory, or a software Vulkan device (declined) | `jitllm hardware` lists what was found; name the device with `-devices` and give it a budget |
 | the GPU's free memory is tiny | another process holds the card | `jitllmd devices` shows free, not total; close the other process or lower `-vram` |
+| another process needs memory back while jitllm runs | jitllm holds what it was budgeted | `-keep-free 2G` (or per device, `cuda:0=2G,cpu=4G`): below the floor, blocks leave that device and come back when the memory does |
 | out-of-memory kills the process | the cgroup's limit is below what jitllm was told | lower `-maxmem` to the cgroup's limit less the KV cache |
 | a 200 long-context request is slow | KV pages grow with the context and may push blocks home (`-relocate`) | see `jitllmd stats` for page-ins and evictions |

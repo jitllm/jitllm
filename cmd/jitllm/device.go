@@ -24,11 +24,11 @@ type openedDevices struct {
 // openDevicesBeside starts openDevices on a goroutine of its own and returns
 // the wait for what it opened: a card's driver takes up to seconds to bring
 // it up, and the caller composes meanwhile.
-func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepRows int) func() openedDevices {
+func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) func() openedDevices {
 	ch := make(chan openedDevices, 1)
 	go func() {
 		var o openedDevices
-		o.dev, o.close, o.name, o.err = openDevices(spec, vram, hostBudget, streamGroups, stepRows)
+		o.dev, o.close, o.name, o.err = openDevices(spec, vram, hostBudget, streamGroups, stepRows, extra...)
 		ch <- o
 	}()
 	return sync.OnceValue(func() openedDevices { return <-ch })
@@ -57,7 +57,9 @@ func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepR
 // streamGroups is the container's own answer (jlm.streamGroupsFor), or 0 to let
 // the tier choose; the environment override in gpuOptions runs after this and
 // wins.
-func openDevices(spec string, vram, hostBudget uint64, streamGroups, stepRows int) (nn.LayerDevice, func(), string, error) {
+//
+// extra is options the caller adds, such as -keep-free's (gpu.WithKeepFree).
+func openDevices(spec string, vram, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) (nn.LayerDevice, func(), string, error) {
 	if hostBudget == 0 {
 		hostBudget = gcPlan().Budget()
 	}
@@ -85,6 +87,7 @@ func openDevices(spec string, vram, hostBudget uint64, streamGroups, stepRows in
 	if stepRows > 0 {
 		base = append(base, gpu.WithConfig(func(c *gpu.Config) { c.StepRows = stepRows }))
 	}
+	base = append(base, extra...)
 	g, err := gpu.OpenWith(append(base, gpuOptions()...)...)
 	if err != nil {
 		// auto is the only spec for which a missing GPU is not an error:
@@ -203,6 +206,10 @@ func deviceBudgets(d nn.LayerDevice) string {
 	for _, x := range g.Budgets() {
 		fmt.Fprintf(&b, "\n          %-30s budget %6.2f GiB  (%s)", x.Device,
 			float64(x.Limit)/(1<<30), x.Why)
+		if x.Floor > 0 {
+			fmt.Fprintf(&b, "\n          %-30s   keeping %.2f GiB of it free, watched while it runs", "",
+				float64(x.Floor)/(1<<30))
+		}
 		if x.Pool != "" {
 			fmt.Fprintf(&b, "\n          %-30s   from pool %q, %.2f GiB", "",
 				x.Pool, float64(x.PoolLimit)/(1<<30))

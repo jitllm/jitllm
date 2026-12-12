@@ -968,6 +968,11 @@ func (c *cudaDev) Mem() (free, total uint64, err error) {
 	return
 }
 
+// FreeMem is Mem on the calling thread rather than the owner's: the context
+// is bound there and the driver asked, with nothing allocated
+// (FreeReader). The caller locks its goroutine to its OS thread.
+func (c *cudaDev) FreeMem() (free, total uint64, err error) { return c.d.Mem() }
+
 // Close destroys the context on the owner goroutine and only then releases it,
 // so the OS thread that held the context outlives the context; see
 // cuda.Device.Close.

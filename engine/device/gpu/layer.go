@@ -5112,6 +5112,9 @@ func (g *devTier) reserveKV(sid uint64, pos int) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.squeezeRefuses() {
+		return false
+	}
 	g.asking = true
 	defer func() { g.asking = false }()
 	// No paged history is no attention history here (a tower's keys live for

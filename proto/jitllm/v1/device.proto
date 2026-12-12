@@ -71,6 +71,15 @@ message Device {
   // priced with: unset where the table holds none.
   string hardware = 16;
   CostProfile cost_profile = 17;
+
+  // The memory the server leaves free on this device (-keep-free, the host's
+  // on the cpu entry), and the weight budget a load would plan with it out of
+  // `free_memory`: unset where no floor is set. While a model runs, memory
+  // another process takes below the floor moves its blocks off the device.
+  ByteSize keep_free = 18;
+  ByteSize budget = 19;
+  // How `budget` was worked out, in words.
+  string budget_why = 20;
 }
 
 message HostMemory {
