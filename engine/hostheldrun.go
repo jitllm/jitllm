@@ -56,21 +56,33 @@ func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 
 // holdOn makes o the device route r holds the model on (nn.ModelOwner),
 // letting the one it held go: a device keeps what the model placed until the
-// last instance holding it lets it go, and that release hands the pages the
-// prefix cache names there to the store the instance's sessions share
-// (kvHome) before they are freed.
+// last instance holding it lets it go.
 func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 	if o == s.owners[r] {
 		return
 	}
-	if h, ok := s.owners[r].(nn.ModelHomeOwner); ok && s.homeStore != nil {
-		h.ReleaseModelHome(s.m.Id, s.kvHome)
-	} else if s.owners[r] != nil {
+	if s.owners[r] != nil {
 		s.owners[r].ReleaseModel(s.m.Id)
 	}
 	s.owners[r] = o
 	if o != nil {
 		o.HoldModel(s.m.Id)
+	}
+}
+
+// letGo is a closing instance's release of route r's device (nn.ModelCloser):
+// the last gives the card back whole, the pages the prefix cache names there
+// handed to the store its sessions share (kvHome) before they are freed.
+func (s *Instance) letGo(r int) {
+	o := s.owners[r]
+	s.owners[r] = nil
+	switch c, ok := o.(nn.ModelCloser); {
+	case ok && s.homeStore != nil:
+		c.CloseModel(s.m.Id, s.kvHome)
+	case ok:
+		c.CloseModel(s.m.Id, nil)
+	case o != nil:
+		o.ReleaseModel(s.m.Id)
 	}
 }
 

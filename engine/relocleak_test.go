@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -138,17 +140,20 @@ func hostMemNow(t *testing.T) hostMem {
 
 // relocSlack is how far a count may sit past its baseline and still be the
 // same state. The ledgers are exact: a byte more is a byte held. The driver's
-// free bytes move in its own allocations' granules beside ours (a context's
-// lazily grown heaps, a launch's local memory), and the Go heap holds what the
-// runtime and the test's own slices keep; each bound is below what one block,
-// one page of history or one frame leaves behind in the models run here.
+// free bytes move in its own allocations' 2 MiB granules beside ours (a
+// context's lazily grown heaps, a launch's local memory, the sub-allocator
+// under small buffers, which keeps a few granules past their last buffer and
+// gives them back: the streamed arm's card sat up to 6 MiB below its second
+// cycle over twelve cycles, its buffers, kernels and recordings level, and
+// came back), and the Go heap holds what the runtime and the test's own slices
+// keep. The buffers, kernels and recordings are counted exactly beside it.
 type relocSlack struct {
 	driverFree, heap uint64
 }
 
 // grew is every count of now past base by more than the slack, named by its
 // device or the host's part and the bytes.
-func (now relocMem) grew(base relocMem, sl relocSlack) []string {
+func (now relocMem) grew(base relocMem, sl relocSlack, final bool) []string {
 	var out []string
 	for i := range now.dev {
 		if i >= len(base.dev) {
@@ -165,7 +170,10 @@ func (now relocMem) grew(base relocMem, sl relocSlack) []string {
 			case devKVFree:
 				continue
 			case devFree:
-				if b.v[f] > d.v[f]+sl.driverFree+pool {
+				// The driver's free bytes swing as a pool grows and shrinks
+				// beneath it, and come back: a drop is a leak once it holds
+				// at the last cycle.
+				if final && b.v[f] > d.v[f]+sl.driverFree+pool {
 					out = append(out, fmt.Sprintf("%s: %d bytes fewer %s (%d -> %d)", d.name, b.v[f]-d.v[f], devFieldName(f), b.v[f], d.v[f]))
 				}
 				continue
@@ -192,8 +200,9 @@ func (now relocMem) grew(base relocMem, sl relocSlack) []string {
 	if now.host.goroutines > base.host.goroutines {
 		out = append(out, fmt.Sprintf("host: goroutines %d -> %d", base.host.goroutines, now.host.goroutines))
 	}
-	if now.owned != base.owned {
-		out = append(out, fmt.Sprintf("driver objects owned %+v -> %+v", base.owned, now.owned))
+	o, b := now.owned, base.owned
+	if o.Devices != b.Devices || o.Queues != b.Queues || o.Kernels > b.Kernels || o.Recordings > b.Recordings {
+		out = append(out, fmt.Sprintf("driver objects owned %+v -> %+v", b, o))
 	}
 	return out
 }
@@ -205,21 +214,24 @@ func (r relocMem) String() string {
 			d.name, d.v[devAllocated], d.v[devCharged], d.v[devKV], d.v[devKVPool], d.v[devKVFree], d.v[devRec], d.v[devHead],
 			d.v[devScratch], d.v[devComposed], d.v[devFree])
 	}
-	fmt.Fprintf(&sb, "host[mapped %d resident %d code %d driver %d heap %d goroutines %d]",
-		r.host.mapped, r.host.resident, r.host.code, r.host.driver, r.host.heap, r.host.goroutines)
+	fmt.Fprintf(&sb, "host[mapped %d resident %d code %d driver %d heap %d goroutines %d] owned%+v",
+		r.host.mapped, r.host.resident, r.host.code, r.host.driver, r.host.heap, r.host.goroutines, r.owned)
 	return sb.String()
 }
 
 // leakArm is one model the relocation leak gate cycles: how it opens, its
 // instance's and its tier's options, and the paths it takes.
 type leakArm struct {
-	name   string
-	path   func(t *testing.T) string
-	inst   func(m *model.Model) []Option
-	tier   func(m *model.Model) []gpu.Option
+	name string
+	path func(t *testing.T) string
+	inst func(m *model.Model) []Option
+	tier func(m *model.Model) []gpu.Option
 	// prefix: a cached prompt each cycle, its sessions sharing a store;
 	// restores: and its prefix restored from the second on.
 	prefix, restores bool
+	// selected names what the arm is for missing from what the card holds
+	// once a cycle has run, "" when it is there.
+	selected func(st gpu.Stats, in *Instance) string
 }
 
 func relocLeakArms() []leakArm {
@@ -234,38 +246,51 @@ func relocLeakArms() []leakArm {
 		// Windowed layers and KV-sharing groups read across the cards.
 		{name: "windowed", path: at("gemma4/google_gemma-4-E2B-it-Q4_K_M.gguf"), prefix: true},
 		// Recurrent state beside attention.
-		{name: "hybrid", path: at("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf")},
+		{name: "hybrid", path: at("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf"),
+			selected: func(st gpu.Stats, _ *Instance) string {
+				return missingIf(st.RecBytes == 0, "no recurrent state on the card")
+			}},
 		// Latent attention's history, and a mixture.
-		{name: "latent", path: at("synth-deepseek-lite" + q8Suffix)},
+		{name: "latent", path: at("synth-deepseek-lite" + q8Suffix),
+			selected: func(_ gpu.Stats, in *Instance) string {
+				return missingIf(!slices.ContainsFunc(in.kv.layers, func(l kvPages) bool { return l.latent }), "no latent history")
+			}},
 		// Experts streamed through the card's pages.
 		{name: "streamed", path: at(mixedSpaceModel),
 			inst: func(*model.Model) []Option { return []Option{WithSplitSelection(false)} },
-			tier: func(m *model.Model) []gpu.Option { return streamedSpace(m.Cfg.NExpertUsed + 1) }},
+			tier: func(m *model.Model) []gpu.Option { return streamedSpace(m.Cfg.NExpertUsed + 1) },
+			selected: func(st gpu.Stats, _ *Instance) string {
+				return missingIf(st.StreamFills == 0, "no streamed expert bank filled")
+			}},
 	}
 }
 
 // TestRelocationLeavesNothingBehind cycles every relocation a serving process
 // makes, with sessions decoding between the moves, and requires every count
-// of memory back at the cycle's level after each cycle, on each side of each
-// move: the cards' buffers by the backend's own count, the tier's ledger and
-// its parts (history, its pool, recurrent state, the projection, scratch,
-// composed parts, expert banks), the driver's free bytes, and on the host the
-// off-heap mappings ([anon:jitllm]) and what of them is resident, the
-// generated code's mappings, the driver's mappings, the Go live heap and the
-// goroutines. And at close, the tier's ledgers back to before the model
-// opened and every host and driver count back to the first round's close.
+// of memory, on each side of each move, back at the second cycle's level
+// after every later one (the first two warm what a first use grows: a pool,
+// a driver's heaps): the cards' buffers by the backend's own count, the
+// tier's ledger and its parts (history, its pool past its free pages,
+// recurrent state, the projection, scratch, composed parts, expert banks),
+// the driver's free bytes, and on the host the off-heap mappings
+// ([anon:jitllm]) and what of them is resident, the generated code's
+// mappings, the driver's mappings, the Go live heap and the goroutines. And
+// at each close, the tier's ledgers back to before the model opened, and
+// every host and driver count back to the first round's close.
 //
 // A cycle: two sequences decoding in one batch; every block to the CPU and
 // back; the projection to the CPU and back; the upper half to the CPU
-// prepared beside the decode and committed; a session parked while its blocks
-// go to the CPU and back, then resumed; the seam shrunk and grown; the card's
-// budget squeezed (its blocks demoted) and given back (re-offered). With two
-// cards: every block to the other card and back, the projection with it, the
-// upper half split across the cards (a history read across them), a prepared
-// move straight between the cards, and a second instance running a block on
-// the other card, closed after its moves. The arms that share a prefix run a
-// cached prompt each cycle whose card pages go home with their blocks and come
-// back. The tower arm moves a tower's blocks between pictures.
+// prepared beside the decode and committed, and a move prepared and
+// cancelled; a session parked while its blocks go to the CPU and back, then
+// resumed; the seam shrunk and grown; the card's budget squeezed (its blocks
+// demoted or paged out) and given back (offered again). With two cards: every
+// block to the other card and back, the projection with it, the upper half
+// split across the cards (a history read across them), a prepared move
+// straight between the cards and one cancelled, and a second instance running
+// a block on the other card, closed after its moves. The arms that share a
+// prefix run a cached prompt each cycle whose card pages go home with their
+// blocks and come back. The tower arm moves a tower's blocks between
+// pictures.
 //
 // VIOLATION SIGNATURE: a free skipped on a move path fails the cycle after
 // it, naming the device and the bytes ("cuda:1: 20971520 bytes more buffers
@@ -273,9 +298,6 @@ func relocLeakArms() []leakArm {
 func TestRelocationLeavesNothingBehind(t *testing.T) {
 	if testing.Short() {
 		t.Skip("cycles real models through every relocation")
-	}
-	if os.Getenv("JITLLM_LEAK_PROFILES") != "" {
-		runtime.MemProfileRate = 1024
 	}
 	for _, arm := range relocLeakArms() {
 		for _, cards := range []int{1, 2} {
@@ -287,7 +309,9 @@ func TestRelocationLeavesNothingBehind(t *testing.T) {
 	}
 }
 
-const relocLeakCycles, relocLeakRoundsN = 5, 2
+const relocLeakRoundsN = 2
+
+const relocLeakCycles = 5
 
 func relocLeakRun(t *testing.T, arm leakArm, cards int) {
 	path := arm.path(t)
@@ -300,16 +324,16 @@ func relocLeakRun(t *testing.T, arm leakArm, cards int) {
 		gopts = arm.tier(probe)
 		probe.Close()
 	}
-	relocLeakRounds(t, cards, gopts, func(g *gpu.GPU, devs []string, sl relocSlack) {
-		relocLeakRound(t, g, path, arm, devs, sl)
+	relocLeakRounds(t, cards, gopts, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
+		relocLeakRound(t, g, path, arm, devs, sl, watch)
 	})
 }
 
 // relocLeakRounds opens a tier of cards devices and runs round on it
-// relocLeakRounds times, each opening and closing its model: the tier's
+// relocLeakRoundsN times, each opening and closing its model: the tier's
 // ledgers back to before the first after each, and every count back to the
 // first round's close after the second.
-func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *gpu.GPU, devs []string, sl relocSlack)) {
+func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch)) {
 	t.Helper()
 	var devs []string
 	if cards == 2 {
@@ -327,12 +351,21 @@ func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *
 	if cards == 2 {
 		distinctCards(t, g)
 	}
-	sl := relocSlack{driverFree: 2 << 20, heap: 1 << 20}
+	sl := relocSlack{driverFree: 8 << 20, heap: 1 << 20}
 	pre := relocMemNow(t, g)
 	var firstClose relocMem
 	for r := 0; r < relocLeakRoundsN; r++ {
-		round(g, devs, sl)
+		var watched []string
+		var gone []func() bool
+		round(g, devs, sl, func(what string, g func() bool) {
+			watched, gone = append(watched, what), append(gone, g)
+		})
 		post := relocMemNow(t, g)
+		for i, isGone := range gone {
+			if !isGone() {
+				t.Errorf("round %d closed: %s is still reachable, and everything it holds on the heap", r, watched[i])
+			}
+		}
 		relocLeakProfile(t, "close"+strconv.Itoa(r))
 		t.Logf("round %d closed: %v", r, post)
 		for i := range post.dev {
@@ -351,10 +384,20 @@ func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *
 			firstClose = post
 			continue
 		}
-		for _, e := range post.grew(firstClose, sl) {
+		for _, e := range post.grew(firstClose, sl, true) {
 			t.Errorf("round %d closed, against round 0's close: %s", r, e)
 		}
 	}
+}
+
+// relocWatch is told an object a round makes and how to ask whether the
+// collector has taken it.
+type relocWatch func(what string, gone func() bool)
+
+// goneOnce is whether p is unreachable, asked after a collection.
+func goneOnce[T any](p *T) func() bool {
+	w := weak.Make(p)
+	return func() bool { return w.Value() == nil }
 }
 
 // relocLeakProfile writes the heap's profile as what into the directory
@@ -364,6 +407,9 @@ func relocLeakProfile(t *testing.T, what string) {
 	if dir == "" {
 		return
 	}
+	// Every allocation from here on is sampled: the model's open and
+	// composition before the first profile are what a profile need not name.
+	runtime.MemProfileRate = 1
 	f, err := os.Create(filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "_")+"."+what+".heap"))
 	if err != nil {
 		t.Logf("no heap profile: %v", err)
@@ -386,18 +432,19 @@ func relocLeakCheck(t *testing.T, g *gpu.GPU, sl relocSlack, base *relocMem, c i
 		}
 		return
 	}
-	for _, e := range now.grew(*base, sl) {
+	for _, e := range now.grew(*base, sl, c == relocLeakCycles-1) {
 		t.Errorf("cycle %d, against cycle 1: %s", c, e)
 	}
 }
 
 // relocLeakRound opens the model, cycles it and closes it.
-func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []string, sl relocSlack) {
+func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []string, sl relocSlack, watch relocWatch) {
 	m, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer m.Close()
+	watch("the model", goneOnce(m))
 	a := devs[0]
 	var opts []Option
 	if arm.inst != nil {
@@ -417,6 +464,7 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 		t.Fatal(err)
 	}
 	defer in.Close()
+	watch("the instance", goneOnce(in))
 	if err := in.SetDevice(g); err != nil {
 		t.Fatal(err)
 	}
@@ -464,8 +512,21 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 			t.Fatalf("cycle %d ends with %d of %d blocks and the projection on %q, not every one on %s: the cycles are not one state",
 				c, len(got), in.hi-in.lo, in.headOn(), a)
 		}
+		if arm.selected != nil && c == 0 {
+			if why := arm.selected(g.Stats(), in); why != "" {
+				t.Fatalf("the %s arm ran with %s: it covers nothing of its own", arm.name, why)
+			}
+		}
 		relocLeakCheck(t, g, sl, &base, c)
 	}
+}
+
+// missingIf is why when bad, else "".
+func missingIf(bad bool, why string) string {
+	if bad {
+		return why
+	}
+	return ""
 }
 
 // headOn is the device the output projection is on, "" for the CPU.
@@ -559,6 +620,14 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 	place("the projection back", head(a))
 	place("the upper half to the CPU, prepared", prepared(ulo, uhi, nn.CPU))
 	place("the upper half back, prepared", prepared(ulo, uhi, a))
+	place("a move to the CPU prepared and cancelled", func(in *Instance) error {
+		pm, err := in.PrepareMove(lo, hi, nn.CPU)
+		if err != nil {
+			return err
+		}
+		pm.Cancel()
+		return nil
+	})
 
 	// A session parked while its blocks go away and come back.
 	p := seqs[0].sess
@@ -593,14 +662,22 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 	// The card's budget squeezed below its blocks, then given back: blocks
 	// demoted to the CPU, and offered again.
 	limit := g.Budgets()[0].Limit
+	outs, reoffers := g.DevStats()[0].PageOuts, in.Reoffers()
 	if _, err := g.SetBudget(g.DevStats()[0].BudgetUsed / 2); err != nil {
 		t.Fatalf("cycle %d: squeezing the budget: %v", c, err)
 	}
 	step("the budget squeezed", 3)
+	demoted := n - len(in.placedOn(a))
+	if paged := g.DevStats()[0].PageOuts - outs; demoted == 0 && paged == 0 {
+		t.Fatalf("cycle %d: the budget squeezed to half demoted no block and paged none out: the squeeze moved nothing", c)
+	} else {
+		t.Logf("cycle %d: the squeeze demoted %d block(s) and paged %d out", c, demoted, paged)
+	}
 	if _, err := g.SetBudget(limit); err != nil {
 		t.Fatalf("cycle %d: giving the budget back: %v", c, err)
 	}
 	step("the budget given back", 3)
+	t.Logf("cycle %d: %d block(s) offered again", c, in.Reoffers()-reoffers)
 	if got := in.placedOn(a); len(got) != n {
 		place("the blocks the squeeze demoted, back", func(in *Instance) error {
 			if got := in.SetGPULayers(n); got != n {
@@ -624,6 +701,14 @@ func relocLeakCycle(t *testing.T, g *gpu.GPU, m *model.Model, in *Instance, bt *
 		place("the split half back", move(slo, shi, a))
 		place("every block to the other card, prepared", prepared(lo, hi, b))
 		place("every block back, prepared", prepared(lo, hi, a))
+		place("a move to the other card prepared and cancelled", func(in *Instance) error {
+			pm, err := in.PrepareMove(lo, hi, b)
+			if err != nil {
+				return err
+			}
+			pm.Cancel()
+			return nil
+		})
 		relocLeakSecond(t, g, m, in, prompts[1], a, b, c)
 		step("a second instance closed", 2)
 	}
@@ -736,9 +821,10 @@ func relocLeakPrefix(t *testing.T, px *Instance, prefix []int32, devs []string, 
 // and between the cards, a picture encoded after each move.
 func relocLeakTower(t *testing.T, cards int) {
 	const name = "synth-qwen2vl"
-	relocLeakRounds(t, cards, nil, func(g *gpu.GPU, devs []string, sl relocSlack) {
+	relocLeakRounds(t, cards, nil, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
 		m, gold, opts := openQVLTower(t, name)
 		defer m.Close()
+		watch("the model", goneOnce(m))
 		img := rgbPicture(gold.Image.RGB, gold.Image.W, gold.Image.H)
 		s, err := NewInstance(m, 64, opts...)
 		if err != nil {

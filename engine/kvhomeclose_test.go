@@ -12,7 +12,7 @@ import (
 // card whose prefix the card names for the store its sessions share, and
 // requires the card to hold nothing of the model afterwards -- its blocks,
 // head, scratch and pool gone, by the backend's own count -- with the named
-// pages handed to the store as they went (GPU.ReleaseModelHome): a second
+// pages handed to the store as they went (GPU.CloseModel): a second
 // instance of the model restores the prefix from the store, uploading it to
 // the card, and continues as a cold run does.
 //

@@ -160,21 +160,25 @@ func (g *GPU) HoldModel(model uint64) {
 // gives back everything model placed: every block on every device with every
 // session's history on it, the head, and what each device built from the
 // model's plan -- its scratch, its KV pool, its argmax -- so the next model
-// starts from a device that has seen nothing. The pages the prefix cache
-// names go with it: nothing could restore them once no instance holds the
-// model (ReleaseModelHome hands them to the host first). A model that does
-// not hold the tier releases nothing; a refused one never placed anything.
-func (g *GPU) ReleaseModel(model uint64) { g.releaseModel(model, nil) }
+// starts from a device that has seen nothing. Pages the prefix cache names
+// hold the model as an instance does while the instance lives, so a later
+// placement restores them: a model they alone hold keeps the tier until
+// another model is admitted or an instance of it closes (CloseModel). A
+// model that does not hold the tier releases nothing; a refused one never
+// placed anything.
+func (g *GPU) ReleaseModel(model uint64) { g.releaseModel(model, false, nil) }
 
-// ReleaseModelHome is ReleaseModel whose last release hands every page the
-// prefix cache names to home as the card gives it up, as a block's release
-// does (ReleaseLayersHome): the host's cache keeps what the card held, and a
-// later instance restores it there or uploads it (nn.ModelHomeOwner).
-func (g *GPU) ReleaseModelHome(model uint64, home func(li, page int, key string, k, v []float32)) {
-	g.releaseModel(model, home)
+// CloseModel is the release of an instance that is closing (nn.ModelCloser).
+// Its last release gives everything back, the named pages too, which no
+// instance placed later would find once the model closes (a model's id is
+// its open's); home, when set, is handed each of them first, as a block's
+// release does (ReleaseLayersHome), so the host's cache keeps what the card
+// held.
+func (g *GPU) CloseModel(model uint64, home func(li, page int, key string, k, v []float32)) {
+	g.releaseModel(model, true, home)
 }
 
-func (g *GPU) releaseModel(model uint64, home func(li, page int, key string, k, v []float32)) {
+func (g *GPU) releaseModel(model uint64, closing bool, home func(li, page int, key string, k, v []float32)) {
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
 	if g.holdsOf[model] > 1 {
@@ -182,10 +186,21 @@ func (g *GPU) releaseModel(model uint64, home func(li, page int, key string, k, 
 		return
 	}
 	delete(g.holdsOf, model)
-	if !g.held || g.model != model {
+	if !g.held || g.model != model || !closing && g.named() {
 		return
 	}
 	g.releaseHeld(home)
+}
+
+// named reports that some device names a page of the held model for the
+// prefix cache. Callers hold g.ownMu.
+func (g *GPU) named() bool {
+	for _, d := range g.devs {
+		if d.namesPages() {
+			return true
+		}
+	}
+	return false
 }
 
 // releaseHeld gives back everything the held model placed (ReleaseModel's
@@ -213,8 +228,8 @@ func (g *GPU) releaseHeld(home func(li, page int, key string, k, v []float32)) {
 // model's.
 func (s *gpuSession) HoldModel(model uint64)    { s.g.HoldModel(model) }
 func (s *gpuSession) ReleaseModel(model uint64) { s.g.ReleaseModel(model) }
-func (s *gpuSession) ReleaseModelHome(model uint64, home func(li, page int, key string, k, v []float32)) {
-	s.g.ReleaseModelHome(model, home)
+func (s *gpuSession) CloseModel(model uint64, home func(li, page int, key string, k, v []float32)) {
+	s.g.CloseModel(model, home)
 }
 
 // releaseModel is ReleaseModel for one device: Close's walk without closing

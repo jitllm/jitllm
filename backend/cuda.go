@@ -678,6 +678,7 @@ func (s *cudaSession) EndRecord() (Recording, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.c.ctr.ownedRecordings.Add(1)
 	return &cudaGraph{g: g, dev: s.c, marks: marks}, nil
 }
 
@@ -760,12 +761,14 @@ func (t *replayTimes) add(busyMs, gapMs float32) {
 // does, because destroying a graph is a driver call like any other while the
 // caller releasing one is the tier, on whatever goroutine decode runs on.
 type cudaGraph struct {
+	once
 	g     *cuda.Graph
 	dev   *cudaDev
 	marks []kernMark // SetCUDAKernelTiming's event nodes, if it was armed
 }
 
 func (g *cudaGraph) Free() {
+	g.release(&g.dev.ctr.ownedRecordings)
 	g.dev.do(func() {
 		g.g.Destroy()
 		if len(g.marks) > 0 && len(g.dev.lastMarks) > 0 && &g.dev.lastMarks[0] == &g.marks[0] {
@@ -1158,6 +1161,7 @@ func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 		return nil, &GroupTooWide{Kernel: k.Name, Want: k.Group[0], Allowed: a.MaxThreads, Why: fmt.Sprintf("%d registers a thread", a.Regs)}
 	}
 	ck.m = m
+	c.ctr.ownedKernels.Add(1)
 	if attrsOK {
 		ck.res = KernelResources{Name: k.Name, API: "cuda", Group: k.Group[0], Regs: a.Regs,
 			SpillBytes: a.Local, SharedBytes: a.Shared, MaxGroup: a.MaxThreads,
@@ -1412,6 +1416,7 @@ func (r *cudaCopy) run() {
 }
 
 type cudaKern struct {
+	once
 	m    *cuda.Module
 	dev  *cudaDev
 	name string // ir.Kernel.Name, for SetCUDAKernelTiming and checkWidth
@@ -1468,7 +1473,10 @@ func (k *cudaKern) Launch(groups, width int, bufs ...Buf) error {
 	return err
 }
 
-func (k *cudaKern) Close() { k.dev.do(func() { k.m.Unload() }) }
+func (k *cudaKern) Close() {
+	k.release(&k.dev.ctr.ownedKernels)
+	k.dev.do(func() { k.m.Unload() })
+}
 
 func (k *cudaKern) Name() string { return k.name }
 

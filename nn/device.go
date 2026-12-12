@@ -1335,12 +1335,11 @@ type ModelOwner interface {
 	ReleaseModel(model uint64)
 }
 
-// ModelHomeOwner is a ModelOwner whose last release can hand the pages the
-// prefix cache names there to home first, as a KVHomeDevice's block release
-// does (ReleaseLayersHome): what the device held of the cache goes to the
-// host's as the model leaves it.
-type ModelHomeOwner interface {
-	ReleaseModelHome(model uint64, home func(li, page int, key string, k, v []float32))
+// ModelCloser is a ModelOwner told when an instance holding it closes: the
+// last such release gives back everything the model placed, the pages the
+// prefix cache names there too, handing each to home first when it is set.
+type ModelCloser interface {
+	CloseModel(model uint64, home func(li, page int, key string, k, v []float32))
 }
 
 // ModelTier is a device that serves several models by handing each its own

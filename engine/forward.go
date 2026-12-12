@@ -901,9 +901,7 @@ func (s *Instance) Close() error {
 	s.tower, s.audio, s.motion = nil, nil, nil
 	if s.root {
 		defer func() {
-			if s.owners[routeLanes] != nil {
-				s.holdOn(routeLanes, nil)
-			}
+			s.letGo(routeLanes)
 			if s.eng.ownCPU {
 				s.eng.dev.Close()
 			}
@@ -926,7 +924,7 @@ func (s *Instance) Close() error {
 	// The card this instance holds the model on lets it go before the
 	// instance's pages go back to the pool: the last release hands the
 	// card's named prefix pages to the store through them (kvHome).
-	s.holdOn(routeView, nil)
+	s.letGo(routeView)
 	// The history the device gave back was host memory on an integrated GPU,
 	// and the model's pages get it back once no instance holds the device.
 	s.watchSystem(nil)
