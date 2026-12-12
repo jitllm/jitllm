@@ -422,12 +422,11 @@ func (c *Ctx) Mem() (free, total uint64, err error) {
 	}
 	c.memq.Lock()
 	defer c.memq.Unlock()
-	b := &c.memq.b
+	b, p2 := &c.memq.b, &c.memq.p2
 	*b = memBudgetEXT{sType: stMemBudgetEXT}
-	var p2 memProps2
-	p2.sType = stPhysDevMemProps2
+	*p2 = memProps2{sType: stPhysDevMemProps2}
 	p2.pNext = uintptr(up(b))
-	c.l.vkGetPhysicalDeviceMemoryProperties2(c.phys, up(&p2))
+	c.l.vkGetPhysicalDeviceMemoryProperties2(c.phys, up(p2))
 
 	// The budget query returns the core properties too; take the heap size from
 	// the same call so size and budget cannot come from two different reads.

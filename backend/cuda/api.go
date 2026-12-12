@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sync"
 	"unsafe"
 )
 
@@ -18,6 +19,9 @@ type Device struct {
 	drv *Driver
 	dev CUdevice
 	ctx CUctx
+	// memNow is Mem's free and total, written by the driver under memMu.
+	memMu  sync.Mutex
+	memNow [2]uint64
 	// ord is the CUDA ordinal this context was opened on, and name is what
 	// cuDeviceGetName said about it. Target is not an identity (a generation
 	// shares one sm_XX), and two identical cards share a name, so both are
@@ -365,12 +369,19 @@ func (d *Device) Close() error {
 // cuMemGetInfo takes no device argument and answers for whatever context is
 // current, so this binds the device's context first; placement spends bytes
 // on this number.
+//
+// The driver writes into the device's own scratch, under its lock, so a read
+// allocates nothing (a watch reads it every second: gpu.WithKeepFree).
 func (d *Device) Mem() (free, total uint64, err error) {
 	if err = d.bind(); err != nil {
 		return 0, 0, err
 	}
-	err = d.drv.call(d.drv.cuMemGetInfo(&free, &total), "cuMemGetInfo")
-	return
+	d.memMu.Lock()
+	defer d.memMu.Unlock()
+	if err = d.drv.call(d.drv.cuMemGetInfo(&d.memNow[0], &d.memNow[1]), "cuMemGetInfo"); err != nil {
+		return 0, 0, err
+	}
+	return d.memNow[0], d.memNow[1], nil
 }
 
 // bind makes this device's context current on the calling thread.

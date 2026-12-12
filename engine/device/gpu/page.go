@@ -1070,6 +1070,13 @@ func (g *devTier) pinBytes() uint64 {
 func (g *devTier) SetBudget(bytes uint64) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.setBudget(bytes, true)
+}
+
+// setBudget is SetBudget under g.mu. Without pageOut a lowered budget gives
+// back the history pools' free pages and pages no weights out: the blocks
+// over it are the caller's to move (squeeze), or settleSqueeze's to page.
+func (g *devTier) setBudget(bytes uint64, pageOut bool) int {
 	if bytes > g.limit {
 		g.roomGen.Add(1)
 		g.forgetRefusals()
@@ -1092,6 +1099,20 @@ func (g *devTier) SetBudget(bytes uint64) int {
 			}
 		}
 	}
+	if lowered && !pageOut {
+		return g.pagesIn
+	}
+	g.pageToBudget()
+	// A raised budget is the tier tuned, outside any step: the per-row head
+	// a squeeze held back for room forms in the room it makes.
+	if !lowered {
+		g.prepRowsReserved()
+	}
+	return g.pagesIn
+}
+
+// pageToBudget pages out what the budget no longer covers. Callers hold g.mu.
+func (g *devTier) pageToBudget() {
 	// Give back whatever the new budget no longer covers. A block paged out
 	// here is demoted, not released: it keeps its owner and history and pages
 	// back in on the next token if there is a slot.
@@ -1107,12 +1128,6 @@ func (g *devTier) SetBudget(bytes uint64) int {
 		g.pageOut(v)
 	}
 	g.Slots = g.slots()
-	// A raised budget is the tier tuned, outside any step: the per-row head
-	// a squeeze held back for room forms in the room it makes.
-	if !lowered {
-		g.prepRowsReserved()
-	}
-	return g.pagesIn
 }
 
 // ReleasesHostPage reports whether block li's weights are a real copy on the

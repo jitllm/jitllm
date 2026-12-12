@@ -152,6 +152,7 @@ func (g *GPU) Close() {
 	for _, s := range sibs {
 		s.Close()
 	}
+	g.stopWatch()
 	g.settle()
 	for _, d := range g.devs {
 		d.pool.leave(d.devShared)

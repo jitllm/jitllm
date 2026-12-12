@@ -86,7 +86,7 @@ func TestABareBackendNameIsEveryDeviceOfIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			o := openOpts{spec: tc.spec, kb: knobs{tune: TuneOff}, back: b}
-			devs, asks, names, err := openEntries(es, o)
+			devs, asks, names, _, err := openEntries(es, o)
 			if err != nil {
 				t.Fatal(err)
 			}
