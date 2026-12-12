@@ -17,6 +17,7 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/internal/localserver"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // tagCmd is `jitllm tag <model.jlm|NAME> <text...>`: a token classifier's
@@ -108,7 +109,7 @@ func tagCmd(args []string, redact bool) error {
 		return err
 	}
 	defer tg.Close()
-	g, closeDev, devName, err := openDevices(*dev, 0, 0, m.StreamGroups(), 0)
+	g, closeDev, devName, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), 0)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
@@ -153,7 +154,7 @@ func TestPagesMoveWhileADeviceHoldsBlocks(t *testing.T) {
 		defer m.Close()
 		var budgeted []Option
 		if frames > 0 {
-			budgeted = append(budgeted, WithPageBudget(uint64(frames)*m.PageSize()))
+			budgeted = append(budgeted, WithPageBudget(sched.Bytes(uint64(frames)*m.PageSize())))
 		}
 		in := m.Vocab.Encode("The capital of France is", true)
 		st := testInstance(t, m, len(in)+ntok+1, budgeted...)

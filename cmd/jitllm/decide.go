@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // decideCmd is `jitllm decide <model.jlm> <request.json|->`: a decision
@@ -42,7 +43,7 @@ func decideCmd(args []string) error {
 		return err
 	}
 	defer in.Close()
-	g, closeDev, devName, err := openDevices(*dev, 0, 0, m.StreamGroups(), 0)
+	g, closeDev, devName, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), 0)
 	if err != nil {
 		return err
 	}

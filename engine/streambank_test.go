@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestAReleasedStreamedBlockGivesBackItsBank streams two mixtures of
@@ -54,7 +55,7 @@ func TestAReleasedStreamedBlockGivesBackItsBank(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return m, []Option{WithPageBudget(2 * m.PageSize())}
+		return m, []Option{WithPageBudget(sched.Bytes(2 * m.PageSize()))}
 	}
 	g := open()
 	m, opts := nemotron()

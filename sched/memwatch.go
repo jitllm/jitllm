@@ -8,17 +8,18 @@ func HostFree() (free, total uint64) {
 	return w.Read()
 }
 
-// BudgetLeaving is Budget with floor bytes of the host's memory left free:
-// the same eight tenths, of what is free less the floor. A floor never raises
+// BudgetLeaving is Budget with keep of the host's memory left free (a share
+// is of the total HostFree reports): the same eight tenths, of what is free less the floor. A floor never raises
 // the budget, and a floor the host's free memory does not cover leaves the
 // smallest budget there is, one byte, since zero is "unknown" to every caller.
-func (g GCPlan) BudgetLeaving(floor uint64) uint64 {
+func (g GCPlan) BudgetLeaving(keep Mem) uint64 {
 	b := g.Budget()
-	if floor == 0 {
+	if keep.Zero() {
 		return b
 	}
-	free, _ := HostFree()
-	if free == 0 {
+	free, total := HostFree()
+	floor := keep.Of(total)
+	if free == 0 || floor == 0 {
 		return b
 	}
 	s := uint64(1)

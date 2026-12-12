@@ -173,3 +173,34 @@ func TestDoctorErrorIsStructured(t *testing.T) {
 		t.Fatal("the exit codes are not distinct")
 	}
 }
+
+// TestDoctorShowsTheShareAsked: a floor asked as a share reports the bytes it
+// resolved to and the share beside them, in the text and the JSON; a share
+// of a device that reports no total is a problem, not a silent zero.
+func TestDoctorShowsTheShareAsked(t *testing.T) {
+	env := fakeEnv()
+	env.keepFree, env.keepAsked = 1<<30, "6.25%"
+	env.devices = []doctorDevice{
+		{Backend: "cuda", Name: "card", FreeBytes: 12 << 30, TotalBytes: 16 << 30,
+			KeepFreeBytes: 1600 << 20, KeepFreeAsked: "10%", BudgetBytes: 9 << 30, BudgetWhy: "test"},
+		{Backend: "vulkan", Name: "blind", KeepFreeAsked: "10%"},
+	}
+	r, err := diagnose(env, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	doctorPrint(&b, false, r)
+	for _, want := range []string{"keeping 1.0 GiB of it free (-keep-free, 6.25% asked)", "keeping 1.6 GiB free, 10% asked: budget"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the report does not say %q:\n%s", want, b.String())
+		}
+	}
+	_, back := codeOf(t, r)
+	if back.Memory.KeepFreeAsked != "6.25%" || back.Devices[0].KeepFreeAsked != "10%" || back.Devices[0].KeepFreeBytes != 1600<<20 {
+		t.Errorf("the JSON lost the share: %+v %+v", back.Memory, back.Devices[0])
+	}
+	if !strings.Contains(problemCodes(r), "keep-free-share-of-unknown") {
+		t.Errorf("a share of a device with no total: problems %s", problemCodes(r))
+	}
+}

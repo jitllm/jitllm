@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -53,7 +54,7 @@ func TestFirstPromptDoesNotGrowTheKVPool(t *testing.T) {
 		defer m.Close()
 		opts := []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff)}
 		if budget > 0 {
-			opts = append(opts, gpu.WithBudget(budget))
+			opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 		}
 		g, err := openGPU(t, opts...)
 		if err != nil || g == nil {
@@ -228,7 +229,7 @@ func TestANearLimitPromptCopiesEachPoolOnce(t *testing.T) {
 	run := func(budget uint64) arm {
 		opts := []gpu.Option{gpu.WithDeviceTune(gpu.TuneOff)}
 		if budget > 0 {
-			opts = append(opts, gpu.WithBudget(budget))
+			opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 		}
 		g, err := openGPU(t, opts...)
 		if err != nil || g == nil {

@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestStreamedVerbatimBankMatchesTheResidentOne is the streamed-bank gate
@@ -49,7 +50,7 @@ func TestStreamedVerbatimBankMatchesTheResidentOne(t *testing.T) {
 			noDevice(t, "device", err)
 		}
 		defer g.Close()
-		s := testInstance(t, m, 16, WithPageBudget(budget), WithSplitSelection(false))
+		s := testInstance(t, m, 16, WithPageBudget(sched.Bytes(budget)), WithSplitSelection(false))
 		defer s.Close()
 		s.SetDeviceLayers(g, m.Cfg.NLayer)
 		placed := s.GPULayers()

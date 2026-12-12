@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -31,7 +32,7 @@ func TestMLARunsUnderAPageBudget(t *testing.T) {
 
 			// One byte is one frame, the tightest the reader has: every block
 			// is re-bound at every layer of every token.
-			instOpts2 := []Option{WithKVF16(false), WithPageBudget(1)}
+			instOpts2 := []Option{WithKVF16(false), WithPageBudget(sched.Bytes(1))}
 			tight, err := model.Open(src)
 			if err != nil {
 				t.Fatalf("Open under a one-page budget: %v", err)

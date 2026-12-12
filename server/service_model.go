@@ -190,10 +190,20 @@ func (s *ModelService) LoadModel(ctx context.Context, req *connect.Request[v1.Lo
 	if m.Path == "" {
 		return nil, invalid("load: path is required")
 	}
+	budget := m.PageBudgetBytes
+	if p := m.PageBudgetPercent; p != 0 {
+		if budget != 0 {
+			return nil, invalid("load: page_budget_bytes and page_budget_percent both name the budget; pass one")
+		}
+		var err error
+		if budget, err = hostPercent("load: page_budget_percent", p); err != nil {
+			return nil, err
+		}
+	}
 	o := LoadOptions{
 		Path:            m.Path,
 		ModelID:         m.ModelId,
-		PageBudgetBytes: m.PageBudgetBytes,
+		PageBudgetBytes: budget,
 		DeviceIDs:       m.DeviceIds,
 		MaxDeviceBlocks: -1,
 		Keep:            m.Keep,

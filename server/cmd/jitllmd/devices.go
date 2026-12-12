@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -73,8 +74,12 @@ func printDevice(w io.Writer, d *v1.Device, verbose bool) {
 		id, trunc(d.GetName(), 30), deviceKindName(d.GetKind()),
 		bytesOf(d.GetTotalMemory()), bytesOf(d.GetFreeMemory()))
 	if k := d.GetKeepFree(); k != nil {
-		fmt.Fprintf(w, "          keeps %s free (-keep-free): a load's budget %s (%s)\n",
-			bytesOf(k), bytesOf(d.GetBudget()), d.GetBudgetWhy())
+		asked := ""
+		if p := d.GetKeepFreePercent(); p > 0 {
+			asked = ", " + strconv.FormatFloat(p, 'f', -1, 64) + "% asked"
+		}
+		fmt.Fprintf(w, "          keeps %s free (-keep-free%s): a load's budget %s (%s)\n",
+			bytesOf(k), asked, bytesOf(d.GetBudget()), d.GetBudgetWhy())
 	}
 
 	if d.GetCountsTowardHostBudget() && d.GetKind() != v1.DeviceKind_DEVICE_KIND_CPU {

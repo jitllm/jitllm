@@ -5,6 +5,7 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -67,7 +68,7 @@ func openHonoursAPageBudget(t *testing.T, src string) {
 	// And the paged model answers identically: residency is a memory decision,
 	// never an arithmetic one.
 	ids := []int32{1, 7, 3, 11}
-	a, b := testInstance(t, full, 16), testInstance(t, tight, 16, WithPageBudget(1))
+	a, b := testInstance(t, full, 16), testInstance(t, tight, 16, WithPageBudget(sched.Bytes(1)))
 	defer a.Close()
 	defer b.Close()
 	// What the instances' quotas made of their frames' budgets.
@@ -153,7 +154,7 @@ func forwardBatchFaultsItsBlocksIn(t *testing.T, path string, opts ...Option) {
 		testmodels.Missing(t, "model not present: %s", path)
 	}
 	src := jlmOf(t, p)
-	instOpts := append([]Option{WithKVF16(false), WithPageBudget(1)}, opts...)
+	instOpts := append([]Option{WithKVF16(false), WithPageBudget(sched.Bytes(1))}, opts...)
 	tight, err := model.Open(src)
 	if err != nil {
 		t.Fatalf("Open under a one-page budget: %v", err)

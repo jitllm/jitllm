@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -78,7 +79,7 @@ func relocRun(t *testing.T, m *model.Model, g *gpu.GPU, ids []int32, batched boo
 // (2 MiB a block) does not fit.
 func relocTier(t *testing.T, used uint64) *gpu.GPU {
 	t.Helper()
-	g, err := openGPU(t, relocOpts(gpu.WithBudget(used+8<<20))...)
+	g, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(used+8<<20)))...)
 	if err != nil || g == nil {
 		noDevice(t, "device", err)
 	}

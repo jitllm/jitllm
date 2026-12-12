@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestRelocationHasNoDowntime holds a move to the shape of weights are
@@ -156,7 +157,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		for li := range n / 2 {
 			half += m.Container.PageBytes(m.Container.PageOf(li))
 		}
-		opts = append(opts, WithPageBudget(half))
+		opts = append(opts, WithPageBudget(sched.Bytes(half)))
 	}
 	src, dst := devName(from), devName(to)
 

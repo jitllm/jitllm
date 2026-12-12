@@ -6,6 +6,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // decisionPrompts are every question variant's prompt ids of both requests,
@@ -52,7 +53,7 @@ func TestDecisionPagesWithTheSameAnswer(t *testing.T) {
 				var opts []Option
 				blocks := m.Container.NPages()
 				if budget {
-					opts = append(opts, WithPageBudget(uint64(blocks/2)*m.PageSize()))
+					opts = append(opts, WithPageBudget(sched.Bytes(uint64(blocks/2)*m.PageSize())))
 				}
 				in, err := NewInstance(m, 4096, opts...)
 				if err != nil {

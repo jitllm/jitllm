@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestARequestReadsTheHostOnce: a model_id request on a model with its memory
@@ -16,7 +17,7 @@ import (
 // reads it four times.
 func TestARequestReadsTheHostOnce(t *testing.T) {
 	path := modelPath(t, deviceModel)
-	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Version: "test", HostBudget: 8 << 30}))
+	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Version: "test", HostBudget: sched.Bytes(8 << 30)}))
 	var reads atomic.Int64
 	e.hostAvail = func() uint64 { reads.Add(1); return 4 << 30 }
 	t.Cleanup(e.Close)

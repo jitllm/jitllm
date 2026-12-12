@@ -5,6 +5,8 @@ package engine
 import (
 	"slices"
 	"testing"
+
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestPhaseMeterAccountsForEveryByte checks the phase rows account for the
@@ -18,7 +20,7 @@ func TestPhaseMeterAccountsForEveryByte(t *testing.T) {
 		t.Skip("no container: there is no pager to split")
 	}
 	// One frame for eight blocks, so decode re-faults and the row is not zero.
-	st := testInstance(t, m, 64, append(slices.Clip(openOpts), WithPageBudget(m.Container.PageBytes(0)))...)
+	st := testInstance(t, m, 64, append(slices.Clip(openOpts), WithPageBudget(sched.Bytes(m.Container.PageBytes(0))))...)
 	defer st.Close()
 
 	before := m.PagedBytes()

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/model"
 
@@ -35,7 +36,7 @@ func TestThePoolParksOnlyWhileTokensPage(t *testing.T) {
 	for i := 0; i < c.NPages(); i++ {
 		total += c.PageBytes(i)
 	}
-	st := testInstance(t, m, 96, WithPageBudget(total-c.H.ExpPageSize))
+	st := testInstance(t, m, 96, WithPageBudget(sched.Bytes(total-c.H.ExpPageSize)))
 	defer st.Close()
 	if !st.fr.CanEvict() {
 		t.Fatal("a budget one page short of the model and the pager cannot evict: this proved nothing")

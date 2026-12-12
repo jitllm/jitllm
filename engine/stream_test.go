@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestStreamedExpertBankMatchesTheResidentOne compares a mixture's routed bank
@@ -299,7 +300,7 @@ func TestRatePagesWhatCannotFit(t *testing.T) {
 	}
 	// Between the base and the whole block, with room for scratch: every
 	// mixture block is refused resident and fits streamed.
-	budget := gpu.WithBudget(biggest - 1)
+	budget := gpu.WithBudget(sched.Bytes(biggest - 1))
 	t.Logf("mixture block %d bytes, base %d; device budget %d", biggest, base, biggest-1)
 	// The auto arm sizes its cache after placement, so it holds the same
 	// blocks as the forced arm, which streams them with no cache at all.
@@ -343,7 +344,7 @@ func TestRatePagesWhatCannotFit(t *testing.T) {
 	// multiple of the block leaves out the scratch and composed parts the
 	// streamed blocks need.
 	{
-		_, rs2, rp2 := run(gpu.WithBudget(ss.BudgetUsed + biggest - base))
+		_, rs2, rp2 := run(gpu.WithBudget(sched.Bytes(ss.BudgetUsed + biggest - base)))
 		if rs2.StreamBlocks == 0 || rp2 < 2 {
 			t.Fatalf("a card with room for one resident block: %d placed, %d streamed -- the "+
 				"blocks refused for room went to the host", rp2, rs2.StreamBlocks)

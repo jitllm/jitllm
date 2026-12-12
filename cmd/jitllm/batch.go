@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine"
 )
@@ -54,7 +55,7 @@ func batchCmd(args []string) error {
 	}
 	defer m.Close()
 	ids := m.Vocab.EncodeSpecial(strings.Join(fs.Args()[1:], " "), true)
-	d, closeDev, name, err := openDevices(*dev, 0, 0, m.StreamGroups(), 0)
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), 0)
 	if err != nil {
 		return err
 	}

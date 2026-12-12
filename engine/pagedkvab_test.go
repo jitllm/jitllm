@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/dev/bench"
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -77,7 +78,7 @@ func TestPagedKVAB(t *testing.T) {
 		// JITLLM_AB_BUDGET (MiB) splits a small card evenly: the arm opened
 		// first otherwise takes what it can and the second gets the rest.
 		if mib := num("JITLLM_AB_BUDGET", 0); mib > 0 {
-			opts = append(opts, gpu.WithBudget(uint64(mib)<<20))
+			opts = append(opts, gpu.WithBudget(sched.Bytes(uint64(mib)<<20)))
 		}
 		g, err := openGPU(t, opts...)
 		if err != nil || g == nil {

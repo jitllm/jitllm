@@ -15,6 +15,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 	"github.com/jitllm/jitllm/tok"
 )
 
@@ -726,7 +727,7 @@ func tagPagesWithTheSameAnswer(t *testing.T, path string) {
 		defer m.Close()
 		var opts []Option
 		if frames > 0 {
-			opts = append(opts, WithPageBudget(uint64(frames)*m.PageSize()))
+			opts = append(opts, WithPageBudget(sched.Bytes(uint64(frames)*m.PageSize())))
 		}
 		tg, err := NewTagger(m, opts...)
 		if err != nil {
@@ -775,7 +776,7 @@ func tagOpenHonoursAPageBudget(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	b, err := NewTagger(tight, WithPageBudget(1))
+	b, err := NewTagger(tight, WithPageBudget(sched.Bytes(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +807,7 @@ func tagLeaseFaultsItsBlocksIn(t *testing.T, path string) {
 	if !budgetEvicts(m, 1) {
 		t.Fatalf("%d block(s): one frame holds the model", m.Cfg.NLayer)
 	}
-	in, err := NewInstance(m, TagMaxTokens(m), WithPageBudget(1))
+	in, err := NewInstance(m, TagMaxTokens(m), WithPageBudget(sched.Bytes(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -851,7 +852,7 @@ func tagLeaseFaultsItsBlocksIn(t *testing.T, path string) {
 // TagIDs calls make zero engine allocations, on the host (g nil) and with
 // every block on g.
 func tagAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
-	tg, err := NewTagger(m, WithKVF16(false), WithPageBudget(1<<40))
+	tg, err := NewTagger(m, WithKVF16(false), WithPageBudget(sched.Bytes(1<<40)))
 	if err != nil {
 		t.Fatal(err)
 	}

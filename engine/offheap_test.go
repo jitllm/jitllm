@@ -35,7 +35,7 @@ func offHeapGate(t *testing.T, path string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := testInstance(t, m, 64, WithPageBudget(1))
+		s := testInstance(t, m, 64, WithPageBudget(sched.Bytes(1)))
 		c := s.fr
 		if got := c.MappedBytes() > 0; got != off {
 			s.Close()
@@ -164,7 +164,7 @@ func TestTwoPagedModelsShareTheProcess(t *testing.T) {
 		return fr
 	}
 	decode := func(m *model.Model) []int32 {
-		st := testInstance(t, m, 64, WithCPU(cd), WithPageBudget(3*m.PageSize()))
+		st := testInstance(t, m, 64, WithCPU(cd), WithPageBudget(sched.Bytes(3*m.PageSize())))
 		defer st.Close()
 		lg, err := st.Prefill(m.Vocab.Encode("The capital of France is", true))
 		if err != nil {

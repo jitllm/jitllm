@@ -14,6 +14,7 @@ import (
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // shareCmd serves several models from one device and measures the share of
@@ -74,7 +75,7 @@ func shareCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, closeDev, name, err := openDevices(*dev, 0, 0, 0, 0)
+	d, closeDev, name, err := openDevices(*dev, sched.Mem{}, 0, 0, 0)
 	if err != nil {
 		return err
 	}

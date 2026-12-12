@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestLayaPagesWithTheSameAnswer holds Laya to the paging principle: under a
@@ -32,7 +33,7 @@ func TestLayaPagesWithTheSameAnswer(t *testing.T) {
 				pages := m.Container.NPages()
 				var opts []Option
 				if budget {
-					opts = append(opts, WithPageBudget(m.PageSize()))
+					opts = append(opts, WithPageBudget(sched.Bytes(m.PageSize())))
 				}
 				if m.IsEmbedding() {
 					e, err := NewEmbedder(m, opts...)

@@ -23,6 +23,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // devMem is what one device holds, each count by the one who keeps it: the
@@ -242,7 +243,7 @@ func relocLeakArms() []leakArm {
 		// Dense, its host blocks paged under a budget below the model: every
 		// move to the CPU faults frames in and evicts.
 		{name: "paged", path: at("tinyllama-1.1b-q3_K_M.gguf"), prefix: true, restores: true,
-			inst: func(m *model.Model) []Option { return []Option{WithPageBudget(4 * m.PageSize())} }},
+			inst: func(m *model.Model) []Option { return []Option{WithPageBudget(sched.Bytes(4 * m.PageSize()))} }},
 		// Windowed layers and KV-sharing groups read across the cards.
 		{name: "windowed", path: at("gemma4/google_gemma-4-E2B-it-Q4_K_M.gguf"), prefix: true},
 		// Recurrent state beside attention.

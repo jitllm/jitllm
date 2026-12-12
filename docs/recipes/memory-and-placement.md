@@ -34,7 +34,10 @@ jitllm convert stories260K.gguf models/stories260K.jlm
 
 ## 2. A host budget below the model
 
-`-maxmem` is the host weight budget. This one holds two of the model's five
+`-maxmem` is the host weight budget, in bytes or as a percent of the host's
+total memory (`-maxmem 50%`, the total the cgroup and the NUMA node bound);
+`-vram`, `-devices cuda:0=80%` and `-keep-free 10%` take a percent of each
+device's own total the same way. This one holds two of the model's five
 blocks, so every token reads the rest from disk, and the answer is unchanged:
 
 ```sh
@@ -111,6 +114,6 @@ Every request's reply says where it ran:
 | `★ OVER BUDGET` and a slow token | the budget holds fewer blocks than a token reads | raise `-maxmem`, or accept disk speed |
 | `device_blocks` is 0 with a GPU present | `-devices cpu`, a device that measured slower, a model too big for its free memory, or a software Vulkan device (declined) | `jitllm hardware` lists what was found; name the device with `-devices` and give it a budget |
 | the GPU's free memory is tiny | another process holds the card | `jitllmd devices` shows free, not total; close the other process or lower `-vram` |
-| another process needs memory back while jitllm runs | jitllm holds what it was budgeted | `-keep-free 2G` (or per device, `cuda:0=2G,cpu=4G`): below the floor, blocks leave that device and come back when the memory does |
+| another process needs memory back while jitllm runs | jitllm holds what it was budgeted | `-keep-free 2G` or `-keep-free 10%` (a tenth of each device's total), or per device (`cuda:0=2G,cpu=5%`): below the floor, blocks leave that device and come back when the memory does |
 | out-of-memory kills the process | the cgroup's limit is below what jitllm was told | lower `-maxmem` to the cgroup's limit less the KV cache |
 | a 200 long-context request is slow | KV pages grow with the context and may push blocks home (`-relocate`) | see `jitllmd stats` for page-ins and evictions |

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/cost"
@@ -124,12 +125,20 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 		Hardware:               d.Hardware,
 		CostProfile:            pbCostProfile(d.Profile),
 	}
-	if f := e.cfg.KeepFree.For(d.ID); f > 0 {
-		b, why := gpu.BudgetFrom(d.FreeMemory, d.TotalMemory, f)
+	if f := e.cfg.KeepFree.For(d.ID); !f.Zero() {
+		total := d.TotalMemory
 		if d.ID == CPUGateID {
-			b, why = e.cfg.GC.BudgetLeaving(f), "eight tenths of the host's free memory less the floor"
+			_, total = sched.HostFree()
 		}
-		out.KeepFree, out.Budget, out.BudgetWhy = pbBytes(f), pbBytes(b), why
+		floor := f.Of(total)
+		b, why := gpu.BudgetFrom(d.FreeMemory, d.TotalMemory, floor)
+		if d.ID == CPUGateID {
+			b, why = e.cfg.GC.BudgetLeaving(sched.Bytes(floor)), "eight tenths of the host's free memory less the floor"
+		}
+		out.KeepFree, out.Budget, out.BudgetWhy = pbBytes(floor), pbBytes(b), why
+		if f.Share() {
+			out.KeepFreePercent = f.Percent
+		}
 	}
 	return out
 }

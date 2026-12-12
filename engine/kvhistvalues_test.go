@@ -11,6 +11,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // pastTheRows is g with its rows' history (history 0) kept as history h
@@ -176,7 +177,7 @@ func historyPastTheRowsHoldsItsValues(t *testing.T, c valuesCase) {
 	t.Run("paged", func(t *testing.T) { valuesPaged(t, base, mv) })
 	t.Run("allocs", func(t *testing.T) {
 		m := open(t, true)
-		decodeAllocs(t, m, nil, WithPageBudget(1<<40))
+		decodeAllocs(t, m, nil, WithPageBudget(sched.Bytes(1<<40)))
 	})
 	card := func(t *testing.T) *gpu.GPU {
 		g, err := openGPU(t, gpu.WithDevices(testdevices.Like(t, "cuda:0")), gpu.WithDeviceTune(gpu.TuneOff),
@@ -206,7 +207,7 @@ func historyPastTheRowsHoldsItsValues(t *testing.T, c valuesCase) {
 			noDevice(t, "device", err)
 		}
 		t.Cleanup(g.Close)
-		decodeAllocs(t, open(t, true), g, WithPageBudget(1<<40))
+		decodeAllocs(t, open(t, true), g, WithPageBudget(sched.Bytes(1<<40)))
 	})
 	t.Run("card/evicted", func(t *testing.T) {
 		eg := evictGateOn(t, open(t, true))

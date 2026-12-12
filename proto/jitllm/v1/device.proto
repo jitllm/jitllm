@@ -80,6 +80,9 @@ message Device {
   ByteSize budget = 19;
   // How `budget` was worked out, in words.
   string budget_why = 20;
+  // The share of `total_memory` -keep-free asked (10 for 10%), where it asked
+  // one: `keep_free` is that share resolved against the total.
+  double keep_free_percent = 21;
 }
 
 message HostMemory {

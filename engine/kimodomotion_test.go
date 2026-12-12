@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // kimodoMotion is the one Kimodo container: the encoder, with the
@@ -506,7 +507,7 @@ func TestKimodoMotionPages(t *testing.T) {
 		defer m.Close()
 		var opts []Option
 		if budget > 0 {
-			opts = append(opts, WithPageBudget(budget))
+			opts = append(opts, WithPageBudget(sched.Bytes(budget)))
 		}
 		s := testInstance(t, m, 64, opts...)
 		defer s.Close()

@@ -57,6 +57,8 @@ type fakeDev struct {
 	// closed counts Close calls, so a device closed twice and one never
 	// closed are both visible.
 	closed int
+	// memReads counts Mem calls.
+	memReads int
 	// unified makes this device report UnifiedMemory like an integrated GPU.
 	// See poolsFor.
 	unified bool
@@ -110,6 +112,7 @@ func (d *fakeDev) Identity() backend.Identity {
 
 // Mem reports the fake's memory, as every backend.Device does.
 func (d *fakeDev) Mem() (free, total uint64, err error) {
+	d.memReads++
 	if d.total == 0 {
 		return 0, 0, fmt.Errorf("fake: this device does not report its memory")
 	}

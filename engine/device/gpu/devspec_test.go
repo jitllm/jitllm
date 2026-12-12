@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // fakeHost stands three CUDA cards and a Vulkan list behind the backend
@@ -102,8 +103,8 @@ func TestABareBackendNameIsEveryDeviceOfIt(t *testing.T) {
 			}
 			if tc.spec == "cuda=3G" {
 				for i, a := range asks {
-					if a != 3<<30 {
-						t.Fatalf("cuda=3G gave device %d a budget of %d, want 3 GiB on every card", i, a)
+					if a != sched.Bytes(3<<30) {
+						t.Fatalf("cuda=3G gave device %d a budget of %v, want 3 GiB on every card", i, a)
 					}
 				}
 			}

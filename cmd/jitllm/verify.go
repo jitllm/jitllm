@@ -35,8 +35,8 @@ func verifyCmd(args []string) error {
 	dev := fs.String("devices", "auto", "which device(s) to verify; the -devices grammar")
 	n := fs.Int("n", 32, "tokens to generate")
 	// 0 asks the device, like run's.
-	vram := bytesFlag(fs, "vram", 0, "device weight budget, bytes or 3G/512M; 0 asks the device")
-	maxmem := bytesFlag(fs, "maxmem", 0, "host weight residency budget, bytes or 3G/512M; 0 works it out")
+	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
+	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
 	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff")
@@ -55,7 +55,11 @@ func verifyCmd(args []string) error {
 	}
 	// The same option set every other command gets: the model and nn packages
 	// read no environment, so JITLLM_* reaches them only through here.
-	mo, io := loadOpts(nil, *maxmem)
+	hostMax, err := hostBytes("-maxmem", *maxmem)
+	if err != nil {
+		return err
+	}
+	mo, io := loadOpts(nil, hostMax)
 	m, err := model.Open(fs.Arg(0), mo...)
 	if err != nil {
 		return err
