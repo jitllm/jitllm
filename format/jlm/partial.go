@@ -140,6 +140,12 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 	t0 := time.Now()
 	defer func() { atomic.AddInt64(&f.waitNs, int64(time.Since(t0))) }()
 
+	if src := f.source.Load(); src != nil {
+		rs := f.runRanges(pl, base, psize, runs)
+		if f.fromSource(src, b, page, base, rs) {
+			return f.markFilled(b, runs, nil)
+		}
+	}
 	errs := f.readRuns(pl, page, base, psize, runs)
 	return f.markFilled(b, runs, errs)
 }
@@ -295,7 +301,9 @@ func (f *Frames) unpin(b int) {
 }
 
 // markFilled records the runs that landed, clears their busy marks whatever
-// happened, and wakes the callers that joined them.
+// happened, and wakes the callers that joined them. errs is each run's read,
+// nil for runs copied from the source, which the file's counters do not
+// count.
 func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -306,7 +314,11 @@ func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 	f.landedGen++
 	defer f.landed.Broadcast()
 	var first error
-	for ri, err := range errs {
+	for ri := range runs {
+		var err error
+		if errs != nil {
+			err = errs[ri]
+		}
 		if err != nil {
 			if first == nil {
 				first = fmt.Errorf("jlm: block %d run %d: %w", b, ri, err)
@@ -322,8 +334,10 @@ func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 		for k := runs[ri].lo; k < runs[ri].hi && k < len(f.filled[b]); k++ {
 			f.filled[b][k] = true
 		}
-		f.chunkIn += int64(runs[ri].hi - runs[ri].lo)
-		f.file.pagedBytes.Add(int64(runs[ri].hi-runs[ri].lo) * int64(f.chunkSize()))
+		if errs != nil {
+			f.chunkIn += int64(runs[ri].hi - runs[ri].lo)
+			f.file.pagedBytes.Add(int64(runs[ri].hi-runs[ri].lo) * int64(f.chunkSize()))
+		}
 	}
 	return first
 }

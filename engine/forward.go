@@ -1064,7 +1064,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 	c := s.c
 	p := nn.LayerPlan{
 		// Whose blocks these are: a device holds one model's at a time.
-		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(),
+		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(), HostFrames: s.fr,
 		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
 		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.maxSeq, Vocab: c.NVocab,
 		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,

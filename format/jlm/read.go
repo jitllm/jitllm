@@ -90,6 +90,7 @@ type Frames struct {
 // their frames, the readers, the pins and the free frames. holders[i] is the
 // views retaining page i, views every view made.
 type frameCore struct {
+	sourceCore
 	holders []uint64
 	views   []*Frames
 	// use is the readers' lock (Enter): shared while the frames fit, held
@@ -585,6 +586,16 @@ func (f *File) sheetExtents(e *Entry, ext []uint64) error {
 // ExpertPageBytes is what one of block li's expert pages takes in a frame,
 // the extent of its sheets, or 0 where the block has no expert pages.
 func (f *File) ExpertPageBytes(li int) uint64 {
+	if p := f.FirstExpertPage(li); p >= 0 {
+		_, n := f.pageAt(p)
+		return n
+	}
+	return 0
+}
+
+// FirstExpertPage is the page holding block li's expert 0, expert x's being
+// x pages on, or -1 where the block has no expert pages.
+func (f *File) FirstExpertPage(li int) int {
 	b := f.PageOf(li)
 	for i := range f.tab {
 		e := &f.tab[i]
@@ -592,11 +603,10 @@ func (f *File) ExpertPageBytes(li int) uint64 {
 			continue
 		}
 		if p := f.ExpertPage(e, 0); p >= 0 {
-			_, n := f.pageAt(p)
-			return n
+			return p
 		}
 	}
-	return 0
+	return -1
 }
 
 // expertPage reports whether page index li is in the expert array.

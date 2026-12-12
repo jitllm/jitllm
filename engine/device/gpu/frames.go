@@ -92,6 +92,9 @@ func (g *devTier) offerFrames(li int, p *nn.LayerPlan, w *nn.LayerWeights) (*jlm
 		g.framesMu.Lock()
 		g.frames.capped[p.File] = p.FrameBudget
 		g.framesMu.Unlock()
+		if p.HostFrames != nil && fr.Source() != p.HostFrames {
+			err = fr.SetSource(p.HostFrames)
+		}
 	}
 	if err != nil || w.Bind == nil {
 		return fr, jlm.Lease{}, err
