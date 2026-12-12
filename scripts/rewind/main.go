@@ -18,6 +18,11 @@
 //	Removes: <path> (reason)
 //
 // A path ending in / covers everything under it.
+//
+// A file .gitattributes marks linguist-generated on the base is not judged:
+// it is rebuilt whole from its sources (the web UI's bundle), so its lines
+// say nothing about whose work it carries, and its own check keeps it
+// current.
 package main
 
 import (
@@ -45,6 +50,7 @@ type checker struct {
 	base  string
 	since int64 // author time of the PR's first commit
 	times map[string]int64
+	gen   map[string]bool
 }
 
 func (c *checker) git(args ...string) (string, error) {
@@ -84,6 +90,16 @@ func (c *checker) blame(rev, path string) (map[int]string, error) {
 	return m, nil
 }
 
+func (c *checker) generated(path string) bool {
+	if g, ok := c.gen[path]; ok {
+		return g
+	}
+	out, err := c.git("check-attr", "--source="+c.base, "linguist-generated", "--", path)
+	g := err == nil && strings.HasSuffix(strings.TrimSpace(out), ": set")
+	c.gen[path] = g
+	return g
+}
+
 func (c *checker) commitTime(sha string) int64 {
 	if t, ok := c.times[sha]; ok {
 		return t
@@ -105,7 +121,7 @@ func (c *checker) describe(sha string) (commit, merge string) {
 }
 
 func check(dir, base, head, body string, min int) ([]finding, error) {
-	c := &checker{dir: dir, base: base, times: map[string]int64{}}
+	c := &checker{dir: dir, base: base, times: map[string]int64{}, gen: map[string]bool{}}
 	mbOut, err := c.git("merge-base", base, head)
 	if err != nil {
 		return nil, err
@@ -154,7 +170,7 @@ func check(dir, base, head, body string, min int) ([]finding, error) {
 			if g[2] != "" {
 				count, _ = strconv.Atoi(g[2])
 			}
-			if count == 0 || covered(allowed, oldPath) {
+			if count == 0 || covered(allowed, oldPath) || c.generated(oldPath) {
 				continue
 			}
 			bl, ok := blames[oldPath]
