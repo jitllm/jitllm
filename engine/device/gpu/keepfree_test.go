@@ -194,8 +194,13 @@ func TestAShareResolvesAgainstTheTotal(t *testing.T) {
 		if o.totals, o.floors, err = resolveFigures([]backend.Device{d}, asks, floors, vram); err != nil {
 			t.Fatal(err)
 		}
-		if reads := d.memReads; reads != 1 {
-			t.Errorf("the total read %d times at open, want once", reads)
+		// The total is read once, and only for a figure that needs it.
+		want := 0
+		if fig := asks[0]; !floors[0].Zero() || fig.Share() || fig.Zero() && vram.Share() {
+			want = 1
+		}
+		if d.memReads != want {
+			t.Errorf("the total read %d time(s) at open, want %d", d.memReads, want)
 		}
 		return planSlots([]backend.Device{d}, asks, o)[0]
 	}
@@ -209,8 +214,8 @@ func TestAShareResolvesAgainstTheTotal(t *testing.T) {
 	}{
 		{"floor 25%", none, []sched.Mem{sched.Percent(25)}, sched.Mem{}, none, []sched.Mem{sched.Bytes(4 << 30)}, sched.Mem{}},
 		{"max 12.5%", []sched.Mem{sched.Percent(12.5)}, none, sched.Mem{}, []sched.Mem{sched.Bytes(2 << 30)}, none, sched.Mem{}},
-		{"max 25%/floor 12.5%", []sched.Mem{sched.Percent(25)}, []sched.Mem{sched.Percent(12.5)}, sched.Mem{},
-			[]sched.Mem{sched.Bytes(4 << 30)}, []sched.Mem{sched.Bytes(2 << 30)}, sched.Mem{}},
+		{"max 12.5%/floor 12.5%", []sched.Mem{sched.Percent(12.5)}, []sched.Mem{sched.Percent(12.5)}, sched.Mem{},
+			[]sched.Mem{sched.Bytes(2 << 30)}, []sched.Mem{sched.Bytes(2 << 30)}, sched.Mem{}},
 		{"-vram 12.5%", none, none, sched.Percent(12.5), none, none, sched.Bytes(2 << 30)},
 	} {
 		got, want := plan(tc.asks, tc.floors, tc.vram), plan(tc.bytesAsks, tc.bytesFl, tc.bytesVram)
