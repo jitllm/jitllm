@@ -35,9 +35,9 @@ func rawDevice(t *testing.T, spec string) backend.Device {
 		if aerr != nil {
 			t.Fatalf("%s: want cuda:N", spec)
 		}
-		d, err = backend.OpenCUDA(n)
+		d, err = backend.OpenCUDAWith(n, backend.Opts{Admit: testdevices.Admit()})
 	case "vulkan":
-		d, err = backend.OpenVulkan(sel)
+		d, err = backend.OpenVulkanWith(sel, backend.Opts{Admit: testdevices.Admit()})
 	default:
 		t.Skipf("%s: the raw allocation opens CUDA or Vulkan devices by ordinal", spec)
 	}

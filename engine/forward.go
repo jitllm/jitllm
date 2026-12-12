@@ -215,9 +215,9 @@ type Instance struct {
 	// unlimited; its record on the CPU device is the CPU executor's
 	// (cpudev.Exec.Quota), a root's alone.
 	pageQuota atomic.Uint64
-	// hostKeep is the watch over the host's free memory (WithKeepFree), nil
+	// pageKeep is the watch over the host's free memory (WithKeepFree), nil
 	// without a floor.
-	hostKeep *hostKeep
+	pageKeep *pageWatch
 	// fr is the CPU device's frames for the model (cpudev.CPU.Frames): the
 	// memory the blocks this instance runs on the CPU are read into. dense
 	// is the instance's own copy of the model's dense tensors, bound at fr.
@@ -659,7 +659,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pageQuota.Store(pq)
-			s.watchHost(pq)
+			s.watchPageFloor(pq)
 			if lo.attach == nil {
 				return s, nil
 			}
@@ -910,7 +910,7 @@ func (s *Instance) Close() error {
 	s.audio.close()
 	s.motion.close()
 	s.tower, s.audio, s.motion = nil, nil, nil
-	s.stopHost()
+	s.stopPageFloor()
 	if s.root {
 		defer func() {
 			if s.owners[routeLanes] != nil {
