@@ -267,6 +267,9 @@ the percent (`page_budget_percent`, `budget_percent`) and the server
 resolves it against its own host. `jitllmd devices` prints each floor in
 bytes and the percent asked beside it (`Device.keep_free_percent`); in the
 library, `server.Config.HostBudget` and `gpu.KeepFree` take a `sched.Mem`.
+Every model's tier spends a card through one pool registry, so a card's
+floor is kept once across the models on it: the shortfall is divided between
+them, not given back by each.
 
 ### The `/api` wire format
 

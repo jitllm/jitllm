@@ -15,6 +15,12 @@ import (
 // included: Every for a device Named does not name, Named by the name a
 // placement calls the device ("cuda:0", "vulkan:1", "metal", "cpu").
 //
+// A card is one floor, whichever tiers spend it: every tier a PoolRegistry
+// hands the card's pool keeps it together, its free memory read once a
+// period and the shortfall, or the memory that came back, divided between
+// them (Pool.planKeep). Tiers on one card without a registry share no pool,
+// so each reacts to the whole shortfall: a server always passes one.
+//
 // A floor is bytes, or a share of the device's total memory (sched.Mem),
 // resolved once against the total the device reports when it opens. A floor
 // is memory the device does not have: the budget is what the device would be
@@ -239,6 +245,7 @@ func (g *GPU) watchFloors() {
 	if every <= 0 {
 		every = keepFreeEvery
 	}
+	setWatched(ds, true)
 	w := &keepWatch{stop: make(chan struct{}), done: make(chan struct{})}
 	g.keep = w
 	go func() {
@@ -272,13 +279,158 @@ func (g *GPU) stopWatch() {
 		close(w.stop)
 		<-w.done
 		g.keep = nil
+		setWatched(g.devs, false)
 	}
 }
 
-// keepFloor reads d's free memory once and moves its budget to what the
-// device holds and the free memory past the floor and keepBand: down when
-// free memory is under the floor; up, to at most the budget it opened with,
-// when that is keepBand past the budget.
+// setWatched marks ds watched or not in their pools' plans.
+func setWatched(ds []*devTier, on bool) {
+	for _, d := range ds {
+		d.pool.keepMu.Lock()
+		d.keepWatched = on && d.floor > 0
+		d.pool.keepMu.Unlock()
+	}
+}
+
+// keepOp is what a floor plan asks of one device.
+type keepOp int8
+
+const (
+	keepNone keepOp = iota
+	keepSqueeze
+	keepRaise
+)
+
+// keepPlan is d's part of its card's floor plan: the budget to squeeze or
+// raise d to, the card's free memory as the plan read it and the floor it
+// keeps. A device that took the last plan reads the card's free memory for
+// the next and divides it between every watched member of the pool; the
+// others take what it gave them. So each card is read once a period
+// however many tiers spend it, and the members together give back the
+// shortfall once. ok is false when the read failed.
+func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool) {
+	p.keepMu.Lock()
+	defer p.keepMu.Unlock()
+	if d.keepSeen == p.keepGen {
+		f, err := freeOf(d.dev)
+		if err != nil {
+			return keepNone, 0, 0, 0, false
+		}
+		p.planKeep(f, d.devShared)
+		d.mu.Lock()
+		d.KeepFreeReads++
+		d.mu.Unlock()
+	}
+	d.keepSeen = p.keepGen
+	if d.keepGen != p.keepGen {
+		return keepNone, 0, p.keepFree, p.keepFloor, true
+	}
+	return d.keepOp, d.keepTo, p.keepFree, p.keepFloor, true
+}
+
+// planKeep divides the card's shortfall below its floor, or the memory past
+// it, between the pool's watched members, from one reading of its free
+// memory. The floor is the strictest member's; by is the device reading,
+// a member whether a watch runs for it or a caller asks. Under keepMu.
+//
+// Below the floor, what the members' budgets already take below what they
+// hold is on its way off the card and is not asked again; the rest, the
+// shortfall and keepBand, comes off each member's held bytes in proportion
+// to them. Past the floor and twice keepBand, the members squeezed below the
+// budget they opened with are raised: what their budgets already grant past
+// what they hold is on its way back, and the rest of the free memory past
+// the floor and keepBand is divided in proportion to what each lacks of its
+// opening budget. With one member this is the device's own watch: the
+// budget it holds and the free memory past the floor and keepBand.
+func (p *Pool) planKeep(free uint64, by *devShared) {
+	p.mu.Lock()
+	ms := p.keepMs[:0]
+	for _, m := range p.members {
+		if m.keepWatched || m == by {
+			ms = append(ms, m)
+		}
+	}
+	p.mu.Unlock()
+	p.keepGen++
+	var floor uint64
+	for _, m := range ms {
+		m.mu.Lock()
+		m.keepUsed, m.keepLimit = m.used, m.limit
+		m.mu.Unlock()
+		m.keepGen, m.keepOp, m.keepTo = p.keepGen, keepNone, 0
+		floor = max(floor, m.floor)
+	}
+	p.keepFree, p.keepFloor = free, floor
+	switch {
+	case free < floor:
+		var pending, base uint64
+		for _, m := range ms {
+			b := min(m.keepUsed, m.keepLimit)
+			pending += m.keepUsed - b
+			base += b
+		}
+		need := sat(sat(floor+keepBand, free), pending)
+		left := need
+		for i, m := range ms {
+			if need == 0 {
+				break
+			}
+			b := min(m.keepUsed, m.keepLimit)
+			share := left
+			if i < len(ms)-1 && base > 0 {
+				share = min(left, uint64(float64(need)*float64(b)/float64(base)))
+			}
+			left -= share
+			if to := max(sat(b, share), 1); to < m.keepLimit {
+				m.keepOp, m.keepTo = keepSqueeze, to
+			}
+		}
+	case free > floor+2*keepBand:
+		var claim, lack uint64
+		for _, m := range ms {
+			if m.keepLimit < m.keepCap {
+				b := max(m.keepLimit, m.keepUsed)
+				claim += b - m.keepUsed
+				lack += sat(m.keepCap, b)
+			}
+		}
+		avail := sat(free-floor-keepBand, claim)
+		left, grant, capped := avail, uint64(0), false
+		for i, m := range ms {
+			if m.keepLimit >= m.keepCap || avail == 0 || lack == 0 {
+				continue
+			}
+			b := max(m.keepLimit, m.keepUsed)
+			l := sat(m.keepCap, b)
+			g := min(left, l)
+			if avail < lack && i < len(ms)-1 {
+				g = min(g, uint64(float64(avail)*float64(l)/float64(lack)))
+			}
+			left -= g
+			if to := b + g; to > m.keepLimit {
+				m.keepOp, m.keepTo = keepRaise, to
+				grant += to - m.keepLimit
+				capped = capped || to == m.keepCap
+			}
+		}
+		// A raise waits for keepBand of budget across the card, or for a
+		// member's whole opening budget, so a card at its floor does not
+		// grow and shrink on every read.
+		if grant <= keepBand && !capped {
+			for _, m := range ms {
+				if m.keepOp == keepRaise && m.keepTo != m.keepCap {
+					m.keepOp = keepNone
+				}
+			}
+		}
+	}
+	clear(ms)
+	p.keepMs = ms
+}
+
+// keepFloor moves d's budget as its card's floor plan asks (Pool.keepPlan):
+// down when the card's free memory is under the floor; up, to at most the
+// budget it opened with, when the memory came back.
 // A squeeze no step has moved blocks off for keepSettleAfter -- a model
 // nobody is running -- pages its weights out where they are, so the floor
 // holds without a token; since is when d's squeeze began, zero for none.
@@ -298,24 +450,12 @@ func (g *GPU) keepFloor(d *devTier, since *time.Time, now time.Time) {
 		})
 		*since = time.Time{}
 	}
-	free, err := freeOf(d.dev)
-	if err != nil {
-		return
-	}
-	d.mu.Lock()
-	d.KeepFreeReads++
-	used, limit := d.used, d.limit
-	d.mu.Unlock()
-	switch {
-	case free < d.floor:
-		target := max(sat(used+free, d.floor+keepBand), 1)
-		if target < limit {
-			g.squeeze(d, target, free)
-		}
-	case free > d.floor+2*keepBand && limit < d.keepCap:
-		if t := min(d.keepCap, sat(used+free, d.floor+keepBand)); t > limit+keepBand || t > limit && t == d.keepCap {
-			g.raise(d, t, free)
-		}
+	switch op, to, free, floor, ok := d.pool.keepPlan(d); {
+	case !ok:
+	case op == keepSqueeze:
+		g.squeeze(d, to, free, floor)
+	case op == keepRaise:
+		g.raise(d, to, free, floor)
 	}
 }
 
@@ -352,10 +492,10 @@ func (g *GPU) exclusive(d *devTier, f func()) {
 // history a step reserves, so the engine moves its blocks off (relocation,
 // naming the CPU or a later card) or, with nowhere to move them, pages them
 // (SettleSqueeze).
-func (g *GPU) squeeze(d *devTier, target, free uint64) {
+func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() {
-			if pt := max(sat(p.Used()+free, d.floor+keepBand), 1); pt < p.Limit() || p.Limit() == 0 {
+			if pt := max(sat(p.Used()+free, floor+keepBand), 1); pt < p.Limit() || p.Limit() == 0 {
 				p.SetLimit(pt)
 			}
 		}
@@ -369,10 +509,10 @@ func (g *GPU) squeeze(d *devTier, target, free uint64) {
 
 // raise gives d back budget up to target, and the room it reports brings the
 // blocks that left back (the engine's reclaim).
-func (g *GPU) raise(d *devTier, target, free uint64) {
+func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() && d.keepPool > 0 {
-			if pt := min(d.keepPool, p.Used()+sat(free, d.floor+keepBand)); pt > p.Limit() {
+			if pt := min(d.keepPool, p.Used()+sat(free, floor+keepBand)); pt > p.Limit() {
 				p.SetLimit(pt)
 			}
 		}
@@ -411,12 +551,15 @@ func (g *GPU) SettleSqueeze() {
 
 // squeezeRefuses reports, under g.mu, that a floor's squeeze still has this
 // device over its budget, so a reservation refuses and the caller moves a
-// block; once under, the squeeze is over.
+// block; once under, the squeeze is over. A device of a shared pool answers
+// for its own budget, its part of the card's shortfall (planKeep): the pool
+// is over until every member has moved, and the first to step would give
+// the others' parts too.
 func (g *devTier) squeezeRefuses() bool {
 	if !g.squeezed.Load() {
 		return false
 	}
-	if !g.over() {
+	if over := g.over(); g.shared() && g.used <= g.limit || !over {
 		g.squeezed.Store(false)
 		return false
 	}

@@ -58,7 +58,13 @@ process takes memory and a card drops below its floor, the card's budget
 falls and its blocks move to the CPU, or page through the card when the CPU
 is not listed. When the host drops below its floor, its page budget falls and
 pages are evicted. When the memory comes back, the budgets rise again and the
-blocks return to the card. `jitllm doctor -keep-free ...` and `jitllmd devices`
+blocks return to the card. A card is one floor however many models spend
+it: `jitllmd` opens every model's tier with one `gpu.PoolRegistry`, so the
+card's free memory is read once a second and the shortfall, or the memory
+that came back, is divided between the models in proportion to what each
+holds. A library caller putting several tiers on one card passes them the
+same registry (`gpu.WithPoolRegistry`); without it each tier reads the card
+alone and gives back the whole shortfall. `jitllm doctor -keep-free ...` and `jitllmd devices`
 show each floor and the budget it gives, in bytes, with the percent asked
 beside it where it was one.
 

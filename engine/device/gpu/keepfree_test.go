@@ -265,3 +265,104 @@ func TestTheWatchMovesTheBudget(t *testing.T) {
 		t.Fatalf("the memory back: budget %d, want the %d it opened with (%d grow(s))", limit(), opened, g.Stats().KeepFreeGrows)
 	}
 }
+
+// TestACardKeepsOneFloorAcrossItsTiers: two tiers spending one card's pool,
+// as a registry hands it, read the card's free memory once a period and give
+// back the shortfall and the band once between them, in proportion to what
+// each holds; once those bytes leave the card neither grows back, and when
+// the memory returns both rise to what they opened with. The violation is
+// two pools, each tier reading the card: each gives back the whole
+// shortfall, twice it together, and they grow back.
+func TestACardKeepsOneFloorAcrossItsTiers(t *testing.T) {
+	const floor, opened, short = 2 << 30, 4 << 30, 1 << 30
+	held := [2]uint64{3 << 30, 1 << 30}
+	for _, shared := range []bool{true, false} {
+		t.Run(map[bool]string{true: "one-pool", false: "violation-a-pool-each"}[shared], func(t *testing.T) {
+			fd := &fakeDev{free: 10 << 30, total: 16 << 30}
+			var pool *Pool
+			if shared {
+				pool = NewPool("card", 2*opened)
+			}
+			var gs [2]*GPU
+			for i := range gs {
+				p := pool
+				if p == nil {
+					p = NewPool("card", opened)
+				}
+				g, err := New([]Slot{{Dev: fd, Bytes: opened, Floor: floor, Pool: p}}, WithDeviceTune(TuneOff), WithoutKeepFreeWatch())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer g.Close()
+				setWatched(g.devs, true)
+				d := g.devs[0]
+				d.mu.Lock()
+				d.used = held[i]
+				d.mu.Unlock()
+				gs[i] = g
+			}
+			var since [2]time.Time
+			tick := func() {
+				for i, g := range gs {
+					g.keepFloor(g.devs[0], &since[i], time.Now())
+				}
+			}
+			sum := func(f func(Stats) int) (n int) {
+				for _, g := range gs {
+					n += f(g.Stats())
+				}
+				return n
+			}
+			fd.free = floor - short
+			tick()
+			var given uint64
+			for i, g := range gs {
+				b := g.Budgets()[0]
+				given += sat(held[i], b.Limit)
+				t.Logf("tier %d: holds %d, budget %d", i, held[i], b.Limit)
+			}
+			reads, shrinks := sum(func(s Stats) int { return s.KeepFreeReads }), sum(func(s Stats) int { return s.KeepFreeShrinks })
+			t.Logf("%d bytes short: %d given back, %d read(s), %d shrink(s)", uint64(short), given, reads, shrinks)
+			once := given >= short+keepBand && given <= short+keepBand+2
+			if shared != once || shared != (reads == 1) || shrinks != 2 {
+				t.Fatalf("one pool %v: %d given back for %d short and the band, %d read(s) of the card, %d shrink(s)",
+					shared, given, uint64(short), reads, shrinks)
+			}
+			if shared {
+				a, b := sat(held[0], gs[0].Budgets()[0].Limit), sat(held[1], gs[1].Budgets()[0].Limit)
+				if a < 2*b || a > 4*b {
+					t.Errorf("the tier holding three times the other gave back %d, the other %d", a, b)
+				}
+			}
+			// The bytes leave the card: each holds its budget, and what
+			// they gave back is free again.
+			for i, g := range gs {
+				d := g.devs[0]
+				d.mu.Lock()
+				d.used = d.limit
+				d.mu.Unlock()
+				held[i] = d.limit
+			}
+			fd.free += given
+			for range 4 {
+				tick()
+			}
+			grows := sum(func(s Stats) int { return s.KeepFreeGrows })
+			if shared != (grows == 0) || sum(func(s Stats) int { return s.KeepFreeShrinks }) != 2 {
+				t.Fatalf("one pool %v: the shortfall left the card and the budgets grew %d time(s), shrank %d",
+					shared, grows, sum(func(s Stats) int { return s.KeepFreeShrinks }))
+			}
+			if !shared {
+				t.Logf("a pool each: %d bytes given back for %d short, and %d grow(s) after", given, uint64(short), grows)
+				return
+			}
+			fd.free = 12 << 30
+			tick()
+			for i, g := range gs {
+				if b := g.Budgets()[0]; b.Limit != opened || g.Stats().KeepFreeGrows != 1 {
+					t.Fatalf("tier %d: the memory back and its budget %d, want the %d it opened with (%d grow(s))", i, b.Limit, uint64(opened), g.Stats().KeepFreeGrows)
+				}
+			}
+		})
+	}
+}
