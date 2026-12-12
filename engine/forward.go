@@ -2785,6 +2785,23 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		}
 		s.relocateOff(li)
 	}
+	if s.devCount() == 0 {
+		s.squeezeHeadHome()
+	}
+}
+
+// squeezeHeadHome takes the projection the engine placed home once a floor's
+// squeeze has moved every block off the card and still has it over: the
+// projection is then the card's last weight, and reclaim takes it back with
+// the first block (headBack).
+func (s *Instance) squeezeHeadHome() {
+	q, ok := s.ld.(nn.Squeezer)
+	if !ok || !q.Squeezed() || s.head == nil || s.headNamed {
+		return
+	}
+	s.releaseHead()
+	s.headHome = true
+	q.SettleSqueeze()
 }
 
 // relocateOff moves block li to the CPU device for this instance and
@@ -2897,7 +2914,26 @@ func (s *Instance) reclaim(pos int) {
 			}
 		}
 	}
+	s.headReclaim()
 	s.roomSeen = s.roomGen()
+}
+
+// headReclaim places the projection a squeeze took home (squeezeHeadHome) on
+// the card the first block reclaim brought back sits on.
+func (s *Instance) headReclaim() {
+	nd, ok := s.ld.(nn.NamedDevice)
+	if !s.headHome || s.head != nil || !ok {
+		return
+	}
+	for li := s.lo; li < s.hi; li++ {
+		if !s.devAt(li) {
+			continue
+		}
+		if to, on := nd.DeviceOf(li); on {
+			s.headBack(to)
+		}
+		return
+	}
 }
 
 // offerBytes is what the blocks [lo, hi) keep resident on a card: each

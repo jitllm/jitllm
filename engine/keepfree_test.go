@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -204,8 +205,9 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 	ref.Close()
 	bound := max(1e-3, 10*band)
 
-	for _, watch := range []bool{true, false} {
-		t.Run(map[bool]string{true: "watched", false: "violation-unwatched"}[watch], func(t *testing.T) {
+	for _, mode := range []string{"watched", "whole", "violation-unwatched"} {
+		watch, whole := mode != "violation-unwatched", mode == "whole"
+		t.Run(mode, func(t *testing.T) {
 			// The floor leaves the tier room for the whole model and 2 GiB.
 			floor := freeOn(t, raw) - (used + 2<<30)
 			o := []gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20 * time.Millisecond),
@@ -222,10 +224,12 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 			defer st.Close()
 			st.SetDevice(g)
 			st.SetRelocate(true)
-			if st.GPULayers() != m.Cfg.NLayer {
-				t.Fatalf("%d of %d blocks placed under a floor that leaves room for them all", st.GPULayers(), m.Cfg.NLayer)
+			if st.GPULayers() != m.Cfg.NLayer || !st.HeadOnDevice() {
+				t.Fatalf("%d of %d blocks placed under a floor that leaves room for them all, projection there %v", st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice())
 			}
-			var out [][]float32
+			// Each position's distance from the host, measured as it runs:
+			// the rows themselves would be heap the ledger counts.
+			errs := make([]float64, 0, len(ids))
 			pos := 0
 			step := func(k int) {
 				for ; k > 0 && pos < len(ids); k-- {
@@ -233,7 +237,7 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					out = append(out, append([]float32(nil), lg[:min(len(lg), swaSlice)]...))
+					errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
 					pos++
 				}
 			}
@@ -249,9 +253,13 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 			var base keepLedger
 			for cycle := 0; cycle < 3; cycle++ {
 				s0 := g.Stats()
-				// Half the model's bytes below the floor, past the band a
-				// squeeze leaves.
-				take := freeOn(t, raw) - floor + used/2
+				// A quarter of what the model holds below the floor: less
+				// than its blocks, so moving some of them keeps it. Whole,
+				// more than the model: every block and the projection go.
+				take := freeOn(t, raw) - floor + used/4
+				if whole {
+					take = freeOn(t, raw) - floor + used + 256<<20
+				}
 				release := hold(t, raw, take)
 				shrunk := wait("shrink", func(s gpu.Stats) bool { return s.KeepFreeShrinks > s0.KeepFreeShrinks })
 				r0 := st.Relocations()
@@ -265,12 +273,12 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					t.Logf("unwatched: %.2f GiB taken below the floor, nothing moved -- the floor was broken", float64(take)/(1<<30))
 					return
 				}
-				if !shrunk || went == 0 || st.GPULayers() >= m.Cfg.NLayer {
+				if !shrunk || went == 0 || went >= m.Cfg.NLayer != whole || whole && st.HeadOnDevice() {
 					release()
-					t.Fatalf("cycle %d: %.2f GiB taken below the floor: shrink %v, %d block(s) relocated, %d of %d on the card (%q)",
-						cycle, float64(take)/(1<<30), shrunk, went, st.GPULayers(), m.Cfg.NLayer, g.Err())
+					t.Fatalf("cycle %d: %.2f GiB taken below the floor: shrink %v, %d block(s) relocated, %d of %d on the card, projection there %v (%q)",
+						cycle, float64(take)/(1<<30), shrunk, went, st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
 				}
-				if f := freeOn(t, raw); f < floor {
+				if f := freeOn(t, raw); !whole && f < floor {
 					t.Errorf("cycle %d: after %d block(s) left, %.2f GiB free under a %.2f GiB floor",
 						cycle, went, float64(f)/(1<<30), float64(floor)/(1<<30))
 				}
@@ -279,9 +287,9 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					t.Fatalf("cycle %d: the memory came back and the budget did not rise", cycle)
 				}
 				step(8)
-				if st.GPULayers() != m.Cfg.NLayer || st.Reclaims() != st.Relocations() {
-					t.Fatalf("cycle %d: memory back: %d of %d on the card, %d reclaimed of %d relocated (%q)",
-						cycle, st.GPULayers(), m.Cfg.NLayer, st.Reclaims(), st.Relocations(), g.Err())
+				if st.GPULayers() != m.Cfg.NLayer || st.Reclaims() != st.Relocations() || !st.HeadOnDevice() {
+					t.Fatalf("cycle %d: memory back: %d of %d on the card, %d reclaimed of %d relocated, projection there %v (%q)",
+						cycle, st.GPULayers(), m.Cfg.NLayer, st.Reclaims(), st.Relocations(), st.HeadOnDevice(), g.Err())
 				}
 				l := ledgerOf(g, m, st)
 				t.Logf("cycle %d: %d block(s) to the CPU and back; card ledger %d, backend %d, pool %d, frames %d, heap %d",
@@ -294,8 +302,9 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					t.Errorf("cycle %d left memory behind: %s", cycle, d)
 				}
 			}
-			d := swaMedian(out, host[:len(out)], 0)
-			t.Logf("%d positions through three squeezes; vs host %.2e (band %.2e)", len(out), d, band)
+			slices.Sort(errs)
+			d := errs[len(errs)/2]
+			t.Logf("%d positions through three squeezes; vs host %.2e (band %.2e)", len(errs), d, band)
 			if d > bound {
 				t.Fatalf("the squeezed run parts from the host by %.2e, past %.2e", d, bound)
 			}
@@ -345,11 +354,19 @@ func TestAHostFloorPagesTheFramesAndBack(t *testing.T) {
 				}
 				return false
 			}
-			var got [][]float32
-			pos := 0
+			// Each row against the static run's as it comes: the rows
+			// themselves would be heap the ledger counts.
+			pos, differs := 0, -1
 			step := func(k int) {
-				got = append(got, teacherForced(t, st, ids[pos:pos+k])...)
-				pos += k
+				for end := pos + k; pos < end; pos++ {
+					lg, err := st.Forward(ids[pos])
+					if err != nil {
+						t.Fatal(err)
+					}
+					if differs < 0 && !slices.Equal(lg, static[pos]) {
+						differs = pos
+					}
+				}
 			}
 			step(8)
 			if h := st.fr.Held(); h < 2*keepBand {
@@ -389,8 +406,8 @@ func TestAHostFloorPagesTheFramesAndBack(t *testing.T) {
 					t.Errorf("cycle %d left memory behind: %s", cycle, d)
 				}
 			}
-			if at := sameRows(got, static[:len(got)]); at >= 0 {
-				t.Fatalf("paging the frames under the floor changed the answer at position %d", at)
+			if differs >= 0 {
+				t.Fatalf("paging the frames under the floor changed the answer at position %d", differs)
 			}
 		})
 	}
