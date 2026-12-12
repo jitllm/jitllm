@@ -37,8 +37,8 @@ const (
 	keepBand      = 256 << 20
 )
 
-// hostKeep is an instance's watch over the host's free memory.
-type hostKeep struct {
+// pageWatch is an instance's watch over the host's free memory.
+type pageWatch struct {
 	floor uint64
 	// read is the host's free and total memory, a MemWatch's or a test's.
 	read func() (free, total uint64)
@@ -57,7 +57,7 @@ type KeepFreeStats struct {
 
 // KeepFreeStats is this instance's host watch's counts; zero without a floor.
 func (s *Instance) KeepFreeStats() KeepFreeStats {
-	k := s.hostKeep
+	k := s.pageKeep
 	if k == nil {
 		return KeepFreeStats{}
 	}
@@ -123,13 +123,13 @@ func sat(a, b uint64) uint64 {
 	return 0
 }
 
-// watchHost starts the host watch over floor, in bytes, with the quota the
-// caller asked.
-func (s *Instance) watchHost(asked, floor uint64) {
+// watchPageFloor starts the host watch over floor, in bytes, with the quota
+// the caller asked.
+func (s *Instance) watchPageFloor(asked, floor uint64) {
 	if floor == 0 {
 		return
 	}
-	k := &hostKeep{floor: floor, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
+	k := &pageWatch{floor: floor, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
 	k.asked.Store(asked)
 	var w *sched.MemWatch
 	if k.read == nil {
@@ -140,7 +140,7 @@ func (s *Instance) watchHost(asked, floor uint64) {
 	if every <= 0 {
 		every = keepFreeEvery
 	}
-	s.hostKeep = k
+	s.pageKeep = k
 	go func() {
 		defer close(k.done)
 		if w != nil {
@@ -154,16 +154,16 @@ func (s *Instance) watchHost(asked, floor uint64) {
 				return
 			case <-t.C:
 			}
-			s.keepHost(k)
+			s.keepPageFloor(k)
 		}
 	}()
 }
 
-// keepHost reads the host's free memory once and moves the quota to what
+// keepPageFloor reads the host's free memory once and moves the quota to what
 // the frames hold and the free memory past the floor and keepBand: down when
 // free memory is under the floor, to a page at least; up, to at most what the
 // caller asked, when that is keepBand past the quota.
-func (s *Instance) keepHost(k *hostKeep) {
+func (s *Instance) keepPageFloor(k *pageWatch) {
 	free, _ := k.read()
 	k.reads.Add(1)
 	if free == 0 {
@@ -175,7 +175,7 @@ func (s *Instance) keepHost(k *hostKeep) {
 	case free < k.floor:
 		t = max(t, s.m.PageSize())
 		if q == 0 || t < q {
-			s.setHostQuota(t)
+			s.setPageQuota(t)
 			k.shrinks.Add(1)
 		}
 	case free > k.floor+2*keepBand && q != 0:
@@ -183,25 +183,25 @@ func (s *Instance) keepHost(k *hostKeep) {
 			t = min(t, a)
 		}
 		if t > q+keepBand || t > q && t == k.asked.Load() {
-			s.setHostQuota(t)
+			s.setPageQuota(t)
 			k.grows.Add(1)
 		}
 	}
 }
 
-// setHostQuota is the CPU device's share of SetPageBudget: the quota its
+// setPageQuota is the CPU device's share of SetPageBudget: the quota its
 // frames keep, the caller's own figure left as it asked.
-func (s *Instance) setHostQuota(bytes uint64) {
+func (s *Instance) setPageQuota(bytes uint64) {
 	s.pageQuota.Store(bytes)
 	s.applyQuota()
 }
 
-// stopHost ends the host watch and waits for it.
-func (s *Instance) stopHost() {
-	if k := s.hostKeep; k != nil {
+// stopPageFloor ends the host watch and waits for it.
+func (s *Instance) stopPageFloor() {
+	if k := s.pageKeep; k != nil {
 		close(k.stop)
 		<-k.done
-		s.hostKeep = nil
+		s.pageKeep = nil
 	}
 }
 

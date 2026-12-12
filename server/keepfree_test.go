@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -17,7 +18,7 @@ func TestDevicesReportTheirFloor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Probe: func() ([]DeviceInfo, error) { return nil, nil }})
+	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Admit: testdevices.Admit(), Probe: func() ([]DeviceInfo, error) { return nil, nil }})
 	t.Cleanup(e.Close)
 	card := e.pbDevice(DeviceInfo{ID: "cuda:0", Backend: "cuda", FreeMemory: 20 << 30, TotalMemory: 32 << 30, Available: true})
 	want, why := gpu.BudgetFrom(20<<30, 32<<30, 4<<30)
@@ -44,7 +45,7 @@ func TestDevicesReportTheShareAsked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Probe: func() ([]DeviceInfo, error) { return nil, nil }})
+	e := New(Config{ModelDir: t.TempDir(), KeepFree: keep, Admit: testdevices.Admit(), Probe: func() ([]DeviceInfo, error) { return nil, nil }})
 	t.Cleanup(e.Close)
 	card := e.pbDevice(DeviceInfo{ID: "cuda:0", Backend: "cuda", FreeMemory: 20 << 30, TotalMemory: 32 << 30, Available: true})
 	want, why := gpu.BudgetFrom(20<<30, 32<<30, 4<<30)

@@ -43,7 +43,7 @@ func (s *Instance) applyQuota() {
 // placement moves it (followSystem). It returns the pages the CPU device's
 // frames hold.
 func (s *Instance) SetPageBudget(bytes uint64) int {
-	if k := s.hostKeep; k != nil {
+	if k := s.pageKeep; k != nil {
 		k.asked.Store(bytes)
 	}
 	s.pageQuota.Store(bytes)
