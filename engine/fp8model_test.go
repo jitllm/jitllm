@@ -14,6 +14,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // The arms fp8Restated states.
@@ -190,7 +191,7 @@ func TestFP8WeightsRunOnEveryDevice(t *testing.T) {
 	if !budgetEvicts(tight, 1) {
 		t.Fatal("a one-frame budget evicts nothing: the paging arm proved nothing")
 	}
-	if p := run(tight, WithPageBudget(1)); maxAbsDiff(p, got) != 0 {
+	if p := run(tight, WithPageBudget(sched.Bytes(1))); maxAbsDiff(p, got) != 0 {
 		t.Fatalf("paged through one frame: %.3g from the resident run", maxAbsDiff(p, got))
 	}
 

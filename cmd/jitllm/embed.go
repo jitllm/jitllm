@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/internal/localserver"
@@ -82,7 +83,7 @@ func embedCmd(args []string) error {
 		return err
 	}
 	defer e.Close()
-	g, closeDev, devName, err := openDevices(*dev, 0, 0, m.StreamGroups(), 0)
+	g, closeDev, devName, err := openDevices(*dev, sched.Mem{}, 0, m.StreamGroups(), 0)
 	if err != nil {
 		return err
 	}

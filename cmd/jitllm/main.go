@@ -16,7 +16,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"image"
 	_ "image/gif" // a GIF's first frame, which image.Decode returns
 	_ "image/jpeg"
@@ -33,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/internal/cmd/goheap"
@@ -225,10 +226,12 @@ run flags:
                          host-resident packed copy a page-in is a DMA from; unset, a streaming
                          placement sizes it itself.
   -maxmem BYTES          host weight residency budget (default: the cgroup limit
-                         or MemAvailable, whichever is smaller, less headroom)
-  -keep-free FLOOR       memory to leave free on every device and the host (2G), or per
-                         device (cuda:0=2G,cpu=4G); -devices cuda:0=12G/2G gives one card
-                         a maximum and a floor. The budgets are planned with it, and while
+                         or MemAvailable, whichever is smaller, less headroom); a
+                         percent (50%) is of the host's total, as the cgroup bounds it
+  -keep-free FLOOR       memory to leave free on every device and the host (2G, or 10%
+                         of each one's total), or per device (cuda:0=2G,cpu=5%);
+                         -devices cuda:0=12G/2G (or =80%/10%) gives one card a maximum
+                         and a floor. The budgets are planned with it, and while
                          the model runs, memory another process takes below a floor moves
                          blocks off that device (and pages the host's frames out); they
                          come back when the memory does
@@ -404,7 +407,7 @@ func systemErr(err error) error {
 	return err
 }
 
-func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram, maxmem uint64, keep gpu.KeepFree, grow, tuneSeam, noFallback, relocate bool, sm *engine.Sampler, media mediaSpec, topts []tok.Option, chat *chatSpec, kvCacheDir string, kvCacheMaxBytes, kvBudget uint64, place *engine.Placement, specOpts []engine.SpecOption, open ...engine.Option) error {
+func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram sched.Mem, maxmem uint64, keep gpu.KeepFree, grow, tuneSeam, noFallback, relocate bool, sm *engine.Sampler, media mediaSpec, topts []tok.Option, chat *chatSpec, kvCacheDir string, kvCacheMaxBytes, kvBudget uint64, place *engine.Placement, specOpts []engine.SpecOption, open ...engine.Option) error {
 	if v := os.Getenv("JITLLM_N"); v != "" {
 		if p, err := strconv.Atoi(v); err == nil {
 			n = p
@@ -420,7 +423,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	}
 	// A floor on the host's memory lowers the budget, never raises it, and
 	// the engine's watch keeps it while the model runs (engine.WithKeepFree).
-	hostFloor, err := gpu.HostFloor(devSpec, keep)
+	// A share is of the total sched.HostFree reports, resolved here once.
+	floorFig, err := gpu.HostFloor(devSpec, keep)
+	if err != nil {
+		return err
+	}
+	hostFloor, err := hostBytes("-keep-free", floorFig)
 	if err != nil {
 		return err
 	}
@@ -429,8 +437,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			return fmt.Errorf("-keep-free: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
 				float64(hostFloor)/(1<<30), float64(total)/(1<<30))
 		}
-		maxmem = min(maxmem, gcPlan().BudgetLeaving(hostFloor))
-		open = append(open[:len(open):len(open)], engine.WithKeepFree(hostFloor))
+		maxmem = min(maxmem, gcPlan().BudgetLeaving(sched.Bytes(hostFloor)))
+		open = append(open[:len(open):len(open)], engine.WithKeepFree(sched.Bytes(hostFloor)))
 	}
 	goheap.Cap()
 	loaded := goheap.Loading()
@@ -469,7 +477,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 				maxmem = raised
 			}
 			if hostFloor > 0 {
-				maxmem = min(maxmem, gcPlan().BudgetLeaving(hostFloor))
+				maxmem = min(maxmem, gcPlan().BudgetLeaving(sched.Bytes(hostFloor)))
 			}
 		}
 	}
@@ -1463,10 +1471,10 @@ func runCmd(args []string) error {
 	relocate := fs.Bool("relocate", true, "move blocks to the host when the device cannot grow the context, rather than demoting every block; on wherever -devices admits the host (auto, or a list with cpu)")
 	// 0 means "ask the device": free memory less headroom, per device, rather
 	// than one constant for every card on every machine. See tier.budgetFor.
-	vram := bytesFlag(fs, "vram", 0, "device weight budget, bytes or 3G/512M; 0 asks each device what it has free")
+	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of each device's total (80%); 0 asks each device what it has free")
 	// 0 means "work it out": the cgroup limit or MemAvailable, whichever binds.
-	maxmem := bytesFlag(fs, "maxmem", 0, "host weight residency budget, bytes or 3G/512M")
-	keepFree := fs.String("keep-free", "", "memory to leave free, kept while the model runs: one figure for every device and the host (2G), or per device (cuda:0=2G,cpu=4G)")
+	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total (50%)")
+	keepFree := fs.String("keep-free", "", "memory to leave free, kept while the model runs: one figure for every device and the host (2G, or 10% of each one's total), or per device (cuda:0=2G,cpu=5%)")
 	n := fs.Int("n", 0, "tokens to generate; 0 runs until the model ends its reply or fills its context")
 	chat := fs.Bool("chat", false, "wrap the prompt in the model's own chat template (instruct models)")
 	system := fs.String("system", "", "a system message, with -chat")
@@ -1517,6 +1525,10 @@ func runCmd(args []string) error {
 		return err
 	}
 	keep, err := gpu.ParseKeepFree(*keepFree)
+	if err != nil {
+		return err
+	}
+	hostMax, err := hostBytes("-maxmem", *maxmem)
 	if err != nil {
 		return err
 	}
@@ -1600,7 +1612,7 @@ func runCmd(args []string) error {
 	} else if *placeStrict {
 		return fmt.Errorf("-placement-strict needs -placement")
 	}
-	return run(path, prompt, *n, *depth, *dev, *layers, *vram, *maxmem, keep, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, regionLabels(*cpuProf != "")...)
+	return run(path, prompt, *n, *depth, *dev, *layers, *vram, hostMax, keep, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, regionLabels(*cpuProf != "")...)
 }
 
 // tokenizerOption turns a -tokenizer path into the tok.Option it names, plus the
@@ -1677,7 +1689,7 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	}
 	mo = append(mo, model.WithGCPlan(gcPlan()))
 	if budget > 0 {
-		o = append(o, engine.WithPageBudget(budget))
+		o = append(o, engine.WithPageBudget(sched.Bytes(budget)))
 	}
 	if p := poolOptions(); len(p) > 0 {
 		o = append(o, engine.WithPool(p...))

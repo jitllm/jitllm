@@ -182,10 +182,11 @@ func serve(args []string) {
 		"devices for -load: auto (the default: every device, as many blocks as fit)|all|cpu (the host alone)|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated; "+
 			"a bare gpu, cuda or vulkan is every such device, a :DEVICE selector pins one")
 	maxmem := fs.String("maxmem", "",
-		"page budget for -load, e.g. 8G (default: the engine's own budget)")
+		"page budget for -load, e.g. 8G or 50% of the host's total (default: the engine's own budget)")
 	keepFree := fs.String("keep-free", "",
-		"memory every load leaves free, kept while models run: one figure for every device and the host (2G), "+
-			"or per device (cuda:0=2G,cpu=4G); -devices cuda:0=12G/2G gives one card a maximum and a floor")
+		"memory every load leaves free, kept while models run: one figure for every device and the host (2G, or 10% "+
+			"of each one's total), or per device (cuda:0=2G,cpu=5%); -devices cuda:0=12G/2G (or =80%/10%) gives one "+
+			"card a maximum and a floor")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	sessions := fs.Int("sessions", 1, "concurrent sessions each linear device block reserves a recurrent state for, for -load (attention history is paged)")
 	maxSeq := fs.Int("max-seq", 0, "default KV capacity per session, in positions (default: the model's context length)")
@@ -235,7 +236,7 @@ func serve(args []string) {
 		"bound each model's memory cache, e.g. 2G (default: an eighth of the model's host share, "+
 			"and no more than an eighth of what the host has free)")
 	hostMem := fs.String("host-mem", "",
-		"host memory the loaded models divide, e.g. 64G (default: re-read at each load, eight tenths "+
+		"host memory the loaded models divide, e.g. 64G or 75% of the host's total (default: re-read at each load, eight tenths "+
 			"of the smallest of the cgroup limit, the bound NUMA nodes' memory and what is available)")
 	maxQueue := fs.Int("max-queue", 0,
 		"requests one model holds, running or waiting, before it answers 429; 0 is 64, -1 unbounded")
@@ -275,7 +276,7 @@ func serve(args []string) {
 
 	var budget uint64
 	if *maxmem != "" {
-		b, err := gpu.ParseBytes(*maxmem)
+		b, err := hostFigure(*maxmem)
 		if err != nil {
 			fatal("-maxmem: %v", err)
 		}
@@ -320,13 +321,16 @@ func serve(args []string) {
 		fatal("-image-fetch-allow: %v", err)
 	}
 
-	var hostBytes uint64
+	var hostBudget sched.Mem
 	if *hostMem != "" {
-		b, err := gpu.ParseBytes(*hostMem)
+		m, err := gpu.ParseMem(*hostMem)
+		if err == nil && m.Share() {
+			_, err = hostFigure(*hostMem)
+		}
 		if err != nil {
 			fatal("-host-mem: %v", err)
 		}
-		hostBytes = b
+		hostBudget = m
 	}
 
 	joint, ok := map[string]server.JointSteps{
@@ -392,7 +396,7 @@ func serve(args []string) {
 
 		NoMemCache:    *noStore,
 		MemCacheBytes: storeBytes,
-		HostBudget:    hostBytes,
+		HostBudget:    hostBudget,
 		MaxQueue:      *maxQueue,
 		RetryAfter:    *retry,
 		WarmLoads:     *warm,
@@ -548,4 +552,19 @@ func hostOf(addr string) string {
 func fatal(format string, a ...any) {
 	fmt.Fprintf(os.Stderr, "jitllmd: "+format+"\n", a...)
 	os.Exit(1)
+}
+
+// hostFigure reads a figure of the host's memory: bytes, or a share of the
+// host's total as sched.HostFree reports it, which the cgroup and the NUMA
+// node bound -- resolved here, once.
+func hostFigure(s string) (uint64, error) {
+	m, err := gpu.ParseMem(s)
+	if err != nil || !m.Share() {
+		return m.Bytes, err
+	}
+	_, total := sched.HostFree()
+	if total == 0 {
+		return 0, fmt.Errorf("this host reports no total memory to take %s of; give it in bytes", m)
+	}
+	return m.Of(total), nil
 }

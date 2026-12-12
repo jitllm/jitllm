@@ -9,6 +9,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestEveryListedDeviceComposesEveryBlock holds the CPU device and the card
@@ -254,12 +255,12 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						t.Fatalf("%s composed no code from plans", spec)
 					}
 					for _, budget := range []uint64{bare.BudgetUsed + code/2, bare.BudgetUsed + code - 1} {
-						g0 = open(gpu.WithBudget(budget), gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
+						g0 = open(gpu.WithBudget(sched.Bytes(budget)), gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
 						st = place(g0, headCPU, lower...)
 						wantRows, wantHead = card(g0).ReservedRows, st.HeadOnDevice()
 						st.Close()
 						g0.Close()
-						g0 = open(gpu.WithBudget(budget))
+						g0 = open(gpu.WithBudget(sched.Bytes(budget)))
 						st = place(g0, headCPU, lower...)
 						tight := card(g0)
 						if tight.ReservedRows != wantRows || st.HeadOnDevice() != wantHead {

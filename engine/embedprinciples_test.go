@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // embedPrincipleModels are the embedding models the five principles' gates
@@ -144,7 +145,7 @@ func embedPagesWithTheSameAnswer(t *testing.T, path string) {
 		defer m.Close()
 		var opts []Option
 		if frames > 0 {
-			opts = append(opts, WithPageBudget(uint64(frames)*m.PageSize()))
+			opts = append(opts, WithPageBudget(sched.Bytes(uint64(frames)*m.PageSize())))
 		}
 		e, err := NewEmbedder(m, opts...)
 		if err != nil {
@@ -200,7 +201,7 @@ func embedOpenHonoursAPageBudget(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	b, err := NewEmbedder(tight, WithPageBudget(1))
+	b, err := NewEmbedder(tight, WithPageBudget(sched.Bytes(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func embedLeaseFaultsItsBlocksIn(t *testing.T, path string) {
 	if !budgetEvicts(m, 1) {
 		t.Fatalf("%d block(s): one frame holds the model, so this gate proved nothing", m.Cfg.NLayer)
 	}
-	in, err := NewInstance(m, min(m.Cfg.NCtx, model.EmbedMaxSeq), WithPageBudget(1))
+	in, err := NewInstance(m, min(m.Cfg.NCtx, model.EmbedMaxSeq), WithPageBudget(sched.Bytes(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +297,7 @@ func embedLeaseFaultsItsBlocksIn(t *testing.T, path string) {
 // of the texts makes zero engine allocations, on the host (g nil) and with
 // every block on g, whose submissions show the blocks ran there.
 func embedAllocs(t *testing.T, m *model.Model, g *gpu.GPU) {
-	e, err := NewEmbedder(m, WithKVF16(false), WithPageBudget(1<<40))
+	e, err := NewEmbedder(m, WithKVF16(false), WithPageBudget(sched.Bytes(1<<40)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +663,7 @@ func embedBlocksComeBack(t *testing.T, path string) {
 		t.Fatal("no block holds a history: nothing can outgrow the card")
 	}
 	budget := used + max(grow/4, 8<<20)
-	g, err := openGPU(t, relocOpts(gpu.WithBudget(budget))...)
+	g, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(budget)))...)
 	if err != nil || g == nil {
 		noDevice(t, "device", err)
 	}

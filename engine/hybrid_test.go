@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 
@@ -312,7 +313,7 @@ func hybridModelOpt(t *testing.T, o hyOpt) (*model.Model, []Option) {
 	}
 	instOpts := slices.Clip(o.extra)
 	if o.budget > 0 {
-		instOpts = append(instOpts, WithPageBudget(o.budget))
+		instOpts = append(instOpts, WithPageBudget(sched.Bytes(o.budget)))
 	}
 	m, err := model.Open(dst, mo...)
 	if err != nil {
@@ -989,7 +990,7 @@ func TestHybridSecondSessionOnAFullCard(t *testing.T) {
 		t.Skipf("the device took no block of this fixture: %d placed, %d bytes", placed, used)
 	}
 
-	g, err := openGPU(t, gpu.WithDevices("gpu:0"), gpu.WithBudget(used),
+	g, err := openGPU(t, gpu.WithDevices("gpu:0"), gpu.WithBudget(sched.Bytes(used)),
 		gpu.WithDeviceTune(gpu.TuneOff))
 	if err != nil || g == nil {
 		noDevice(t, "device", err)
@@ -1337,7 +1338,7 @@ func TestMoEDeviceReadsOnlyTheBanksItTakes(t *testing.T) {
 	chunks := func(budget uint64) (int64, int) {
 		m, openOpts2 := hybridModelOpt(t, opt)
 		defer m.Close()
-		g, err := openGPU(t, gpu.WithDevices("gpu:0"), gpu.WithBudget(budget),
+		g, err := openGPU(t, gpu.WithDevices("gpu:0"), gpu.WithBudget(sched.Bytes(budget)),
 			gpu.WithDeviceTune(gpu.TuneOff), noReserve)
 		if err != nil || g == nil {
 			noDevice(t, "device", err)

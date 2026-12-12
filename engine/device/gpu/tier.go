@@ -25,6 +25,7 @@ import (
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/offheap"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
@@ -1284,6 +1285,14 @@ type Pool struct {
 	// gen moves whenever the pool may have gained room: bytes given back or
 	// the limit raised, by any tier spending it (GPU.RoomGen).
 	gen atomic.Uint64
+	// keepMu guards the card's floor plan (planKeep): keepGen counts the
+	// plans, keepFree is the last one's reading of the card's free memory
+	// and keepFloor the strictest floor of the members it divided, keepMs
+	// the members it read, reused.
+	keepMu              sync.Mutex
+	keepGen             uint64
+	keepFree, keepFloor uint64
+	keepMs              []*devShared
 }
 
 // NewPool is a named budget. limit 0 means unbounded, which is what a caller
@@ -1540,9 +1549,12 @@ func (g *devTier) winSpend(n uint64) {
 // the pool, from the other devices' idle blocks (fromPeers) unless the
 // window is a width placement probes (reserveScratch), or from the
 // operation the window runs in, which held room for what it allocates.
-// Callers hold g.mu inside a window.
+// A device a floor squeezed holds nothing, as a device alone in its pool
+// does: the squeeze set the pool below what its devices hold, and the
+// window is what moving a block off the card stages through. Callers hold
+// g.mu inside a window.
 func (g *devTier) holdWin(n uint64) error {
-	if !g.shared() || n == 0 {
+	if !g.shared() || n == 0 || g.squeezed.Load() {
 		return nil
 	}
 	if !g.pool.claim(n) && !(!g.reserving && g.fromPeers(n, true, g.streaming()) && g.pool.claim(n)) {
@@ -1976,6 +1988,15 @@ type devShared struct {
 	// the budget it opened with and keepPool its pool's limit then, the most
 	// a raise of the watch gives back (keepFloor).
 	floor, keepCap, keepPool uint64
+	// keepWatched says a watch keeps this device's floor; keepSeen is the
+	// last of its pool's plans (Pool.keepGen) it took, and keepGen, keepOp
+	// and keepTo the plan's answer for it -- squeeze or raise, to that
+	// budget -- from its used and limit as the plan read them, keepUsed and
+	// keepLimit (Pool.planKeep). Under the pool's keepMu.
+	keepWatched               bool
+	keepOp                    keepOp
+	keepSeen, keepGen, keepTo uint64
+	keepUsed, keepLimit       uint64
 	// claimed is what this device took from its pool ahead of the charges
 	// an admission, a page-in or a history's growth is about to make
 	// (claim): spent by them first, the rest given back when the operation
@@ -2291,7 +2312,7 @@ func poolsFor(devs []backend.Device, bytes uint64) []Slot {
 	if bytes == 0 {
 		bytes = defaultBudget
 	}
-	return planSlots(devs, nil, openOpts{budget: bytes})
+	return planSlots(devs, nil, openOpts{budget: sched.Bytes(bytes)})
 }
 
 // New builds a tier over the given devices, in the order given, and takes

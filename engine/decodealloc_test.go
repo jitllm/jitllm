@@ -29,7 +29,7 @@ import (
 // other, the readers' card holding a copy of it appended every token. It is a
 // gate of two cards, never one card under two backends (distinctCards).
 func TestDecodeDoesNotAllocateAcrossCards(t *testing.T) {
-	resident := WithPageBudget(1 << 40)
+	resident := WithPageBudget(sched.Bytes(1 << 40))
 	for _, name := range []string{"synth-gemma4-e.gguf", "synth-gemma3n.gguf"} {
 		t.Run(name, func(t *testing.T) {
 			p := testmodels.Path(name)
@@ -72,7 +72,7 @@ func TestDecodeDoesNotAllocateAcrossCards(t *testing.T) {
 // past its own (readsTwoFixture) copies those. Every byte the card holds
 // after an arm is in its ledger, the copies' staging included.
 func TestDecodeDoesNotAllocateAcrossTheCPU(t *testing.T) {
-	resident := WithPageBudget(1 << 40)
+	resident := WithPageBudget(sched.Bytes(1 << 40))
 	for _, name := range []string{"synth-gemma4-e.gguf", "synth-gemma3n.gguf", "synth-gemma3n.gguf@past", readsTwoFixture} {
 		for _, c := range []struct{ readersUp, f16 bool }{{true, false}, {false, false}, {true, true}, {false, true}} {
 			for _, d := range testdevices.Specs("cuda:0", "vulkan:0") {
@@ -168,7 +168,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 	// pages and allocated a read goroutine for each. A budget the model fits
 	// is a choice of this gate, not a second path: paging is gated elsewhere
 	// (TestPagingDoesNotChangeTheAnswer), and scripts/cap bounds what it holds.
-	resident := WithPageBudget(1 << 40)
+	resident := WithPageBudget(sched.Bytes(1 << 40))
 	// Every embedding model's warm call (embedprinciples_test.go).
 	eachEmbedModel(t, func(t *testing.T, path string) { embedDoesNotAllocate(t, path, specs) })
 	eachTagModel(t, func(t *testing.T, path string) { tagDoesNotAllocate(t, path, specs) })
@@ -272,7 +272,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					defer w.Close()
 					var reads atomic.Int64
 					read := func() (uint64, uint64) { reads.Add(1); return w.Read() }
-					o := append(append([]Option(nil), instOpts2...), WithKeepFree(1), withHostFree(read),
+					o := append(append([]Option(nil), instOpts2...), WithKeepFree(sched.Percent(0.001)), withHostFree(read),
 						WithKeepFreeEvery(time.Millisecond))
 					r0 := reads.Load()
 					decodeAllocs(t, m, nil, o...)
@@ -283,7 +283,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				for _, spec := range specs {
 					t.Run(spec+"/keep-free", func(t *testing.T) {
 						g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec),
-							gpu.WithKeepFree(gpu.KeepFree{Every: 1}), gpu.WithKeepFreeEvery(time.Millisecond)}, testTierOpts(t)...)...)
+							gpu.WithKeepFree(gpu.KeepFree{Every: sched.Percent(0.001)}), gpu.WithKeepFreeEvery(time.Millisecond)}, testTierOpts(t)...)...)
 						if err != nil || g == nil {
 							noDevice(t, spec, err)
 						}
@@ -1041,7 +1041,7 @@ func TestStepAllocsUnderABudget(t *testing.T) {
 	spec := testdevices.One("vulkan")
 	for _, mib := range []uint64{112, 128} {
 		t.Run(fmt.Sprint(mib, "MiB"), func(t *testing.T) {
-			g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithBudget(mib << 20)},
+			g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), gpu.WithBudget(sched.Bytes(mib << 20))},
 				testTierOpts(t)...)...)
 			if err != nil || g == nil {
 				noDevice(t, spec, err)
@@ -1067,7 +1067,7 @@ func TestPagedDecodeDoesNotAllocate(t *testing.T) {
 			}
 			page, nb := probe.PageSize(), uint64(probe.Cfg.NLayer)
 			probe.Close()
-			instOpts := []Option{WithPageBudget(page * max(nb/3, 2))}
+			instOpts := []Option{WithPageBudget(sched.Bytes(page * max(nb/3, 2)))}
 			m, err := model.Open(src)
 			if err != nil {
 				t.Fatal(err)

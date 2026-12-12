@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestInstancesPageInTheirOwnOrder holds two instances of one model on one
@@ -25,13 +26,13 @@ func TestInstancesPageInTheirOwnOrder(t *testing.T) {
 			defer m.Close()
 			h := m.Container.H
 			quota := uint64(h.PageSize) * uint64(max(h.NBlocks/2, 1))
-			solo := testInstance(t, m, len(ids)+1, WithPageBudget(quota))
+			solo := testInstance(t, m, len(ids)+1, WithPageBudget(sched.Bytes(quota)))
 			want := teacherForced(t, solo, ids)
 			solo.Close()
 			cpu := sharedCPU(t)
-			x := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(quota))
+			x := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(sched.Bytes(quota)))
 			defer x.Close()
-			y := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(quota))
+			y := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(sched.Bytes(quota)))
 			defer y.Close()
 			var got [2][][]float32
 			var wg sync.WaitGroup

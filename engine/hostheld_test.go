@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -143,7 +144,7 @@ func TestPageBudgetFollowsARealIntegratedGPU(t *testing.T) {
 		t.Fatalf("open the integrated GPU: %v", err)
 	}
 	defer g.Close()
-	st := testInstance(t, m, 64, WithPageBudget(budget))
+	st := testInstance(t, m, 64, WithPageBudget(sched.Bytes(budget)))
 	defer st.Close()
 
 	// held is what the device's ledger says it holds of the host's memory.

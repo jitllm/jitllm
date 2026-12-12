@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -290,7 +291,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			var st *sessBatch
 			attach := func(budget uint64) {
 				if arm.squeeze {
-					g = open(gpu.WithBudget(budget))
+					g = open(gpu.WithBudget(sched.Bytes(budget)))
 				} else {
 					g = open()
 				}

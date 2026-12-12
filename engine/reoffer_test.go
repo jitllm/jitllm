@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // reofferN positions run in each re-offer arm, the room coming back before
@@ -130,7 +131,7 @@ func TestDeclinedBlocksAreOfferedAgain(t *testing.T) {
 
 	for _, reoffer := range []bool{true, false} {
 		t.Run(fmt.Sprintf("budget-raised/reoffer=%v", reoffer), func(t *testing.T) {
-			g, err := openGPU(t, relocOpts(gpu.WithBudget(used-4*blk))...)
+			g, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(used-4*blk)))...)
 			if err != nil || g == nil {
 				noDevice(t, "device", err)
 			}
@@ -154,12 +155,12 @@ func TestDeclinedBlocksAreOfferedAgain(t *testing.T) {
 			// The first tier to open the card sizes its pool: whole, which
 			// holds this model and no more.
 			reg := gpu.NewPoolRegistry()
-			ga, err := openGPU(t, relocOpts(gpu.WithBudget(whole), gpu.WithPoolRegistry(reg))...)
+			ga, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
 			if err != nil || ga == nil {
 				noDevice(t, "device", err)
 			}
 			defer ga.Close()
-			gb, err := openGPU(t, relocOpts(gpu.WithBudget(whole), gpu.WithPoolRegistry(reg))...)
+			gb, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -252,7 +253,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	var st *Instance
 	low, small := -1, -1
 	for k := uint64(1); k <= 6 && small < 0; k++ {
-		g, err = openGPU(t, relocOpts(gpu.WithBudget(used-k*widest))...)
+		g, err = openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(used-k*widest)))...)
 		if err != nil || g == nil {
 			noDevice(t, "device", err)
 		}

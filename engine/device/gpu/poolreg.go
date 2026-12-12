@@ -53,9 +53,14 @@ func (p *Pool) join(d *devShared) {
 		d.seq = r.seq
 		r.mu.Unlock()
 	}
+	// The floor's plan reads the members into keepMs: grown here, so the
+	// watch that fills it allocates nothing.
+	p.keepMu.Lock()
 	p.mu.Lock()
 	p.members = append(p.members, d)
+	p.keepMs = slices.Grow(p.keepMs[:0], len(p.members))
 	p.mu.Unlock()
+	p.keepMu.Unlock()
 }
 
 // leave takes d out of p's members, before its tier closes.

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/common/hardware"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // The spec picker is only worth having if it agrees with the engine, so the
@@ -79,6 +80,23 @@ func TestValidateBudgetWarnsOnlyWhenItIsOverTheCollectorsCap(t *testing.T) {
 func TestValidateBudgetRefusesSomethingThatIsNotAByteCount(t *testing.T) {
 	if got, err := hardware.ValidateBudget("plenty", 8<<30, 0); err == nil {
 		t.Errorf("ValidateBudget(\"plenty\") = %q, want an error", got)
+	}
+	if got, err := hardware.ValidateBudget("100%", 8<<30, 0); err == nil {
+		t.Errorf("ValidateBudget(\"100%%\") = %q, want an error", got)
+	}
+}
+
+// A share is of the host's total, and the line says so beside the bytes.
+func TestValidateBudgetTakesAShareOfTheHost(t *testing.T) {
+	if _, total := sched.HostFree(); total == 0 {
+		t.Skip("this host reports no total memory")
+	}
+	got, err := hardware.ValidateBudget("50%", 8<<30, 0)
+	if err != nil || !strings.Contains(got, "(50% of ") {
+		t.Errorf("ValidateBudget(50%%) = %q, %v", got, err)
+	}
+	if got, err := hardware.ValidateSpec("cuda:0=80%"); err != nil || !strings.Contains(got, "80% of its memory") {
+		t.Errorf("ValidateSpec(cuda:0=80%%) = %q, %v", got, err)
 	}
 }
 
