@@ -42,7 +42,7 @@ func engineRun(t *testing.T, e *Engine, lm *LoadedModel, pics ...[]byte) (string
 		}
 		sp = append(sp, p)
 	}
-	spans, err := lm.m.ChatSpans([]model.ChatMessage{{Role: "user", Content: askPicture, Images: len(pics)}}, sp, true)
+	spans, err := lm.m.ChatSpans([]model.ChatMessage{{Role: "user", Content: askPicture, Images: len(pics)}}, sp, nil, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

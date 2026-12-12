@@ -93,7 +93,7 @@ func TestIgnoreEOSRunsToMaxTokens(t *testing.T) {
 
 	// The legacy endpoint takes the same conversation as token ids, rendered
 	// by the model's own template.
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestIgnoreEOSRunsToMaxTokensBatched(t *testing.T) {
 	}
 	requireWholeOnDevice(t, e, lm)
 	c := serveEngine(t, e)
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestIgnoreEOSRunsToMaxTokensBatched(t *testing.T) {
 // ends on one of them, with ignore_eos or without.
 func TestIgnoreEOSRunsToTheGrammarsEnd(t *testing.T) {
 	e, lm, c := loadedEngine(t, instructModel, "inst", LoadOptions{})
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

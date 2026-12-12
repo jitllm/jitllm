@@ -108,7 +108,7 @@ func TestChatPromptMatchesTransformers(t *testing.T) {
 				}
 				tools = conv.Tools[shape]
 			}
-			got, err := model.RenderChatTemplate(src, e.BOS, e.EOS, clock, msgs, tools, c.Gen)
+			got, err := model.RenderChatTemplate(src, e.BOS, e.EOS, clock, msgs, model.ChatOptions{Tools: tools, AddGenerationPrompt: c.Gen})
 			name := e.File + "/" + c.Name
 			probe := map[string]any{"tools": nil, "documents": nil, "bos_token": e.BOS, "eos_token": e.EOS}
 			if tools != nil {

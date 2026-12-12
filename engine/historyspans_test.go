@@ -23,7 +23,7 @@ func TestHistorySpansRebuildTheHistory(t *testing.T) {
 	msgs := []model.ChatMessage{{Role: "user", Content: "What is in this picture?", Images: 1}}
 	chat := func(sp model.Span) []model.Span {
 		t.Helper()
-		spans, err := m.ChatSpans(msgs, []model.Span{sp}, true)
+		spans, err := m.ChatSpans(msgs, []model.Span{sp}, nil, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			t.Fatal(err)
 		}

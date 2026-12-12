@@ -42,7 +42,7 @@ func TestChatTemplateIsAppliedAndSpecialsAreNotDoubled(t *testing.T) {
 			}
 			checked++
 
-			text, err := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hello"}}, true)
+			text, err := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hello"}}, model.ChatOptions{AddGenerationPrompt: true})
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				return
@@ -52,7 +52,7 @@ func TestChatTemplateIsAppliedAndSpecialsAreNotDoubled(t *testing.T) {
 					name, text)
 			}
 
-			ids, err := m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "hello"}}, true)
+			ids, err := m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "hello"}}, model.ChatOptions{AddGenerationPrompt: true})
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				return
@@ -132,7 +132,7 @@ func TestBaseModelRefusesAChatTemplate(t *testing.T) {
 	if m.HasChatTemplate() {
 		t.Skip("stories15M has a chat template now; pick another base model")
 	}
-	if _, err := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hi"}}, true); err == nil {
+	if _, err := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hi"}}, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Fatal("a base model rendered a chat prompt; it must refuse by name")
 	}
 }

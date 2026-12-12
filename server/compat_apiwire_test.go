@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/model"
 )
 
 // The /api wire format's gates against the format's published examples
@@ -396,13 +398,13 @@ func TestAPIOptionsMapOntoTheDraw(t *testing.T) {
 			t.Errorf("%s: %d %s, want a 400 naming %q", body, status, b, want)
 		}
 	}
-	for think, want := range map[string]string{`false`: `{"enable_thinking":false}`, `"low"`: `{"reasoning_effort":"low"}`} {
+	for think, want := range map[string]model.TemplateVars{`false`: {"enable_thinking": false}, `"low"`: {"reasoning_effort": "low"}} {
 		body := `{"model":"m-1","prompt":"hi","stream":false,"think":` + think + `}`
 		if status, _, lines := apiDo(t, s, http.MethodPost, "/api/generate", body); status != 200 {
 			t.Fatalf("%s: %d %q", body, status, lines)
 		}
-		if ch := f.last.Prompt.Chat; ch == nil || string(ch.Vars) != want || !f.last.Reasoning {
-			t.Errorf("think %s: the template's variables %+v, want %s and the reasoning apart", think, ch, want)
+		if ch := f.last.Prompt.Chat; ch == nil || !maps.Equal(ch.Vars, want) || !f.last.Reasoning {
+			t.Errorf("think %s: the template's variables %+v, want %v and the reasoning apart", think, ch, want)
 		}
 	}
 	f.card.Template = ""

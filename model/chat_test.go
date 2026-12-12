@@ -26,7 +26,7 @@ const chatMLTemplate = `{% for message in messages %}{{ '<|im_start|>' + message
 // without the system text and gives no error.
 func TestASystemPromptIsRefusedWhereTheTemplateHasNoSystemRole(t *testing.T) {
 	render := func(src string, msgs []ChatMessage) (string, error) {
-		return RenderChatTemplate(src, "<s>", "</s>", nil, msgs, nil, true)
+		return RenderChatTemplate(src, "<s>", "</s>", nil, msgs, ChatOptions{AddGenerationPrompt: true})
 	}
 	sys := []ChatMessage{{Role: "system", Content: "be terse"}, {Role: "user", Content: "hi"}}
 	late := []ChatMessage{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"},

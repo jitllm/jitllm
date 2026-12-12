@@ -616,7 +616,11 @@ func promptOf(req session.ChatRequest) (*v1.PromptInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}}}, nil
+	cp := &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}
+	if cp.TemplateVars, err = client.TemplateVars(req.TemplateVars); err != nil {
+		return nil, err
+	}
+	return &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}}, nil
 }
 
 func chatOf(req session.ChatRequest, images bool) ([]*v1.ChatMessage, error) {

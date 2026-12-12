@@ -700,7 +700,7 @@
         },
         {
           "name": "think",
-          "type": "array",
+          "type": "interface",
           "note": "true or false reaches the model's chat template as enable_thinking, \"high\", \"medium\" or \"low\" as reasoning_effort; the reply's reasoning comes back as thinking, apart from its answer"
         }
       ]
@@ -775,7 +775,7 @@
         },
         {
           "name": "think",
-          "type": "array",
+          "type": "interface",
           "note": "true or false reaches the model's chat template as enable_thinking, \"high\", \"medium\" or \"low\" as reasoning_effort; the reply's reasoning comes back as thinking, apart from its answer"
         }
       ]

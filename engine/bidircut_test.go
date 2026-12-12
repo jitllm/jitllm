@@ -42,7 +42,7 @@ func TestBidirRunIsNeverCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 9) + "Describe this image."
-	spans, err := m.ChatSpans([]model.ChatMessage{{Role: "user", Content: ask, Images: 1}}, []model.Span{pspan}, true)
+	spans, err := m.ChatSpans([]model.ChatMessage{{Role: "user", Content: ask, Images: 1}}, []model.Span{pspan}, nil, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -334,7 +334,7 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 	msgs := []model.ChatMessage{{Role: "user", Content: "What differs?", Images: 2}}
 	// before is the token run ahead of each picture's rows.
 	before := func() [][]int32 {
-		spans, err := m.ChatSpans(msgs, []model.Span{sp, sp}, true)
+		spans, err := m.ChatSpans(msgs, []model.Span{sp, sp}, nil, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			t.Fatal(err)
 		}
