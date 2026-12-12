@@ -28,6 +28,11 @@ type modelOpts struct {
 	// pageBudget and pageBudgetSet are WithPageBudget's.
 	pageBudget    uint64
 	pageBudgetSet bool
+	// keepFree and keepEvery are WithKeepFree's and WithKeepFreeEvery's;
+	// hostFree, a test's, replaces the host's free-memory read.
+	keepFree  uint64
+	keepEvery time.Duration
+	hostFree  func() (free, total uint64)
 	// devSample is WithDeviceSample's setting (devsample.go).
 	devSample DeviceSampleMode
 	// profile arms the per-op nanosecond counters OpProfile reports. The

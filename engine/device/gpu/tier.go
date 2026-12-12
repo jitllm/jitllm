@@ -395,6 +395,12 @@ type Stats struct {
 	DeclineWhy string
 	LastErr    string
 	Declined   int // tensors refused because the VRAM budget was already spent
+	// KeepFreeReads counts the watch's reads of this device's free memory,
+	// KeepFreeShrinks the budget cuts a floor made, and KeepFreeGrows the
+	// raises when the memory came back (KeepFree).
+	// KeepFreePaged counts the squeezes the watch paged out itself, no step
+	// having moved the blocks off.
+	KeepFreeReads, KeepFreeShrinks, KeepFreeGrows, KeepFreePaged int
 	// ConvBlocks is convolutional tower blocks run on the device.
 	ConvBlocks int64
 	NoRoom     int // tensors the DEVICE refused: something else is using the card
@@ -990,6 +996,10 @@ func (s *Stats) add(o Stats) {
 		s.AttendLaunches[i] += o.AttendLaunches[i]
 		s.PartsReplayed[i] += o.PartsReplayed[i]
 	}
+	s.KeepFreeReads += o.KeepFreeReads
+	s.KeepFreeShrinks += o.KeepFreeShrinks
+	s.KeepFreeGrows += o.KeepFreeGrows
+	s.KeepFreePaged += o.KeepFreePaged
 	s.UnformedAtStep += o.UnformedAtStep
 	s.CodeReformed += o.CodeReformed
 	s.CodeBytes += o.CodeBytes
@@ -1875,6 +1885,9 @@ type devShared struct {
 	// a budget raised. A caller that gave blocks up reads it to know when
 	// asking for them back could succeed. See GPU.RoomGen.
 	roomGen atomic.Uint64
+	// squeezed says the watch lowered the budget below what the device
+	// holds and its blocks have not left yet (squeezeRefuses).
+	squeezed atomic.Bool
 	// cause is what kind of refusal the last call was (nn.FailCause), written
 	// by the code that met it and cleared at the head of every call.
 	cause atomic.Uint32
@@ -1959,6 +1972,10 @@ type devShared struct {
 	mvPartCap int
 	used      uint64
 	limit     uint64
+	// floor is the memory this device keeps free (Slot.Floor); keepCap is
+	// the budget it opened with and keepPool its pool's limit then, the most
+	// a raise of the watch gives back (keepFloor).
+	floor, keepCap, keepPool uint64
 	// claimed is what this device took from its pool ahead of the charges
 	// an admission, a page-in or a history's growth is about to make
 	// (claim): spent by them first, the rest given back when the operation
@@ -2114,6 +2131,13 @@ type GPU struct {
 	// with every device (gpuSession.enter), so the devices a step picked stay
 	// the ones it runs on.
 	calls sync.RWMutex
+	// keep is the watch over the devices' free memory (watchFloors), nil
+	// when no device keeps any free.
+	keep *keepWatch
+	// keepEvery and keepOff are WithKeepFreeEvery's and
+	// WithoutKeepFreeWatch's.
+	keepEvery time.Duration
+	keepOff   bool
 	// model is the model whose blocks this tier holds (nn.ModelOwner), and
 	// held says the tier has taken one at all. ownMu is held across a whole
 	// offer, so two models cannot both find the tier free. See owner.go.
@@ -2251,6 +2275,9 @@ type Slot struct {
 	// "metal", "gpu:0"): the -devices entry that opened it. Empty for a device
 	// opened by all or auto, which a placement cannot name.
 	Name string
+	// Floor is the memory the device keeps free (KeepFree), 0 none: Bytes
+	// was planned with it, and the tier's watch keeps it while it runs.
+	Floor uint64
 }
 
 // defaultBudget is the budget when neither the caller nor the device says:
@@ -2326,6 +2353,8 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		}
 		g.addSlot(i, s)
 	}
+	g.keepEvery, g.keepOff = o.keepEvery, o.keepNoWatch
+	g.watchFloors()
 	return g, nil
 }
 
@@ -2357,6 +2386,9 @@ func (g *GPU) addSlot(i int, s Slot) {
 		name:   DeviceName(s.Name),
 		res:    map[resKey]*resident{},
 		limit:  limit,
+		floor:  s.Floor,
+		// The pool's limit is read below, once it is the pool's.
+		keepCap: limit,
 	}))
 	// The zero-copy path is guarded on UnifiedMemory, not on the extension:
 	// a discrete card may also advertise VK_EXT_external_memory_host, and
@@ -2385,6 +2417,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		}
 	}
 	pool.join(d.devShared)
+	d.keepPool = pool.Limit()
 }
 
 // label names a device the way a report should: its ordinal in the tier, the

@@ -67,7 +67,7 @@ func resolve(t *testing.T, b *hostBackends, spec, rocm string) ([]backend.Device
 	}
 	o := openOpts{spec: spec, kb: knobs{tune: TuneOff}, back: b}
 	o.hip.Path = rocm
-	devs, _, names, err := openEntries(es, o)
+	devs, _, names, _, err := openEntries(es, o)
 	return devs, names, err
 }
 

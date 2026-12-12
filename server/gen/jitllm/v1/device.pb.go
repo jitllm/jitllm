@@ -67,8 +67,16 @@ type Device struct {
 	// The hardware model the cost table keys this device on (a GPU's name
 	// without its ordinal or architecture; the CPU's model), and the row it is
 	// priced with: unset where the table holds none.
-	Hardware      string       `protobuf:"bytes,16,opt,name=hardware,proto3" json:"hardware,omitempty"`
-	CostProfile   *CostProfile `protobuf:"bytes,17,opt,name=cost_profile,json=costProfile,proto3" json:"cost_profile,omitempty"`
+	Hardware    string       `protobuf:"bytes,16,opt,name=hardware,proto3" json:"hardware,omitempty"`
+	CostProfile *CostProfile `protobuf:"bytes,17,opt,name=cost_profile,json=costProfile,proto3" json:"cost_profile,omitempty"`
+	// The memory the server leaves free on this device (-keep-free, the host's
+	// on the cpu entry), and the weight budget a load would plan with it out of
+	// `free_memory`: unset where no floor is set. While a model runs, memory
+	// another process takes below the floor moves its blocks off the device.
+	KeepFree *ByteSize `protobuf:"bytes,18,opt,name=keep_free,json=keepFree,proto3" json:"keep_free,omitempty"`
+	Budget   *ByteSize `protobuf:"bytes,19,opt,name=budget,proto3" json:"budget,omitempty"`
+	// How `budget` was worked out, in words.
+	BudgetWhy     string `protobuf:"bytes,20,opt,name=budget_why,json=budgetWhy,proto3" json:"budget_why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -220,6 +228,27 @@ func (x *Device) GetCostProfile() *CostProfile {
 		return x.CostProfile
 	}
 	return nil
+}
+
+func (x *Device) GetKeepFree() *ByteSize {
+	if x != nil {
+		return x.KeepFree
+	}
+	return nil
+}
+
+func (x *Device) GetBudget() *ByteSize {
+	if x != nil {
+		return x.Budget
+	}
+	return nil
+}
+
+func (x *Device) GetBudgetWhy() string {
+	if x != nil {
+		return x.BudgetWhy
+	}
+	return ""
 }
 
 type HostMemory struct {
@@ -641,7 +670,7 @@ var File_jitllm_v1_device_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_device_proto_rawDesc = "" +
 	"\n" +
-	"\x16jitllm/v1/device.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\xe3\x05\n" +
+	"\x16jitllm/v1/device.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\xe1\x06\n" +
 	"\x06Device\x12&\n" +
 	"\x03ref\x18\x01 \x01(\v2\x14.jitllm.v1.DeviceRefR\x03ref\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12)\n" +
@@ -662,7 +691,11 @@ const file_jitllm_v1_device_proto_rawDesc = "" +
 	"physicalId\x12$\n" +
 	"\x0esame_device_as\x18\x0f \x01(\tR\fsameDeviceAs\x12\x1a\n" +
 	"\bhardware\x18\x10 \x01(\tR\bhardware\x129\n" +
-	"\fcost_profile\x18\x11 \x01(\v2\x16.jitllm.v1.CostProfileR\vcostProfile\"\xc2\x02\n" +
+	"\fcost_profile\x18\x11 \x01(\v2\x16.jitllm.v1.CostProfileR\vcostProfile\x120\n" +
+	"\tkeep_free\x18\x12 \x01(\v2\x13.jitllm.v1.ByteSizeR\bkeepFree\x12+\n" +
+	"\x06budget\x18\x13 \x01(\v2\x13.jitllm.v1.ByteSizeR\x06budget\x12\x1d\n" +
+	"\n" +
+	"budget_why\x18\x14 \x01(\tR\tbudgetWhy\"\xc2\x02\n" +
 	"\n" +
 	"HostMemory\x128\n" +
 	"\rweight_budget\x18\x01 \x01(\v2\x13.jitllm.v1.ByteSizeR\fweightBudget\x12)\n" +
@@ -729,26 +762,28 @@ var file_jitllm_v1_device_proto_depIdxs = []int32{
 	11, // 3: jitllm.v1.Device.free_memory:type_name -> jitllm.v1.ByteSize
 	12, // 4: jitllm.v1.Device.execution:type_name -> jitllm.v1.ExecutionMode
 	13, // 5: jitllm.v1.Device.cost_profile:type_name -> jitllm.v1.CostProfile
-	11, // 6: jitllm.v1.HostMemory.weight_budget:type_name -> jitllm.v1.ByteSize
-	11, // 7: jitllm.v1.HostMemory.total:type_name -> jitllm.v1.ByteSize
-	11, // 8: jitllm.v1.HostMemory.available:type_name -> jitllm.v1.ByteSize
-	1,  // 9: jitllm.v1.MemoryTopology.host:type_name -> jitllm.v1.HostMemory
-	0,  // 10: jitllm.v1.MemoryTopology.devices:type_name -> jitllm.v1.Device
-	11, // 11: jitllm.v1.MemoryTopology.spendable_total:type_name -> jitllm.v1.ByteSize
-	0,  // 12: jitllm.v1.ListDevicesResponse.devices:type_name -> jitllm.v1.Device
-	0,  // 13: jitllm.v1.GetDeviceResponse.device:type_name -> jitllm.v1.Device
-	2,  // 14: jitllm.v1.GetMemoryTopologyResponse.topology:type_name -> jitllm.v1.MemoryTopology
-	3,  // 15: jitllm.v1.DeviceService.ListDevices:input_type -> jitllm.v1.ListDevicesRequest
-	5,  // 16: jitllm.v1.DeviceService.GetDevice:input_type -> jitllm.v1.GetDeviceRequest
-	7,  // 17: jitllm.v1.DeviceService.GetMemoryTopology:input_type -> jitllm.v1.GetMemoryTopologyRequest
-	4,  // 18: jitllm.v1.DeviceService.ListDevices:output_type -> jitllm.v1.ListDevicesResponse
-	6,  // 19: jitllm.v1.DeviceService.GetDevice:output_type -> jitllm.v1.GetDeviceResponse
-	8,  // 20: jitllm.v1.DeviceService.GetMemoryTopology:output_type -> jitllm.v1.GetMemoryTopologyResponse
-	18, // [18:21] is the sub-list for method output_type
-	15, // [15:18] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	11, // 6: jitllm.v1.Device.keep_free:type_name -> jitllm.v1.ByteSize
+	11, // 7: jitllm.v1.Device.budget:type_name -> jitllm.v1.ByteSize
+	11, // 8: jitllm.v1.HostMemory.weight_budget:type_name -> jitllm.v1.ByteSize
+	11, // 9: jitllm.v1.HostMemory.total:type_name -> jitllm.v1.ByteSize
+	11, // 10: jitllm.v1.HostMemory.available:type_name -> jitllm.v1.ByteSize
+	1,  // 11: jitllm.v1.MemoryTopology.host:type_name -> jitllm.v1.HostMemory
+	0,  // 12: jitllm.v1.MemoryTopology.devices:type_name -> jitllm.v1.Device
+	11, // 13: jitllm.v1.MemoryTopology.spendable_total:type_name -> jitllm.v1.ByteSize
+	0,  // 14: jitllm.v1.ListDevicesResponse.devices:type_name -> jitllm.v1.Device
+	0,  // 15: jitllm.v1.GetDeviceResponse.device:type_name -> jitllm.v1.Device
+	2,  // 16: jitllm.v1.GetMemoryTopologyResponse.topology:type_name -> jitllm.v1.MemoryTopology
+	3,  // 17: jitllm.v1.DeviceService.ListDevices:input_type -> jitllm.v1.ListDevicesRequest
+	5,  // 18: jitllm.v1.DeviceService.GetDevice:input_type -> jitllm.v1.GetDeviceRequest
+	7,  // 19: jitllm.v1.DeviceService.GetMemoryTopology:input_type -> jitllm.v1.GetMemoryTopologyRequest
+	4,  // 20: jitllm.v1.DeviceService.ListDevices:output_type -> jitllm.v1.ListDevicesResponse
+	6,  // 21: jitllm.v1.DeviceService.GetDevice:output_type -> jitllm.v1.GetDeviceResponse
+	8,  // 22: jitllm.v1.DeviceService.GetMemoryTopology:output_type -> jitllm.v1.GetMemoryTopologyResponse
+	20, // [20:23] is the sub-list for method output_type
+	17, // [17:20] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_device_proto_init() }

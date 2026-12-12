@@ -29,7 +29,7 @@ func (g *GPU) AddDevices(spec string, options ...Option) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	devs, asks, names, err := openEntries(es, o)
+	devs, asks, names, floors, err := openEntries(es, o)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,16 @@ func (g *GPU) AddDevices(spec string, options ...Option) ([]string, error) {
 		closeNew()
 		return nil, fmt.Errorf("tier: %w (a device the tier already holds)", err)
 	}
+	if err := refuseFloors(devs, floors); err != nil {
+		closeNew()
+		return nil, err
+	}
+	o.floors = floors
 	slots := planSlots(devs, asks, o)
+	// The watch reads the device list: it stops across the change and
+	// starts again over the new list.
+	g.stopWatch()
+	defer g.watchFloors()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	base := len(g.devs)

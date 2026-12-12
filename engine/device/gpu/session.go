@@ -285,6 +285,16 @@ func (s *gpuSession) MigrateHistory(li, h int, e []float32, pos int, toDevice bo
 // per-sequence state.
 func (s *gpuSession) PerSequenceKV() bool { return s.g.PerSequenceKV() }
 
+// Squeezed forwards GPU.Squeezed: the budget is the device's, not the
+// session's.
+func (s *gpuSession) Squeezed() bool { return s.g.Squeezed() }
+
+// SettleSqueeze is GPU.SettleSqueeze with no step on the devices.
+func (s *gpuSession) SettleSqueeze() {
+	defer s.leave(s.enter())
+	s.g.SettleSqueeze()
+}
+
 func (s *gpuSession) ReserveKVSeqs(bases, ends []int) bool {
 	defer s.leave(s.step())
 	return s.g.reserveKVSeqs(s.sid, bases, ends)

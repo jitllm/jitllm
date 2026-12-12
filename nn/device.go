@@ -1569,6 +1569,16 @@ type Spiller interface{ SpillAfter(li int) bool }
 // RoomReporter moves whenever any device may have gained room.
 type RoomReporter interface{ RoomGen() uint64 }
 
+// Squeezer is a device whose budget a floor on its free memory lowered below
+// what it holds: until its blocks leave, Squeezed is true and it refuses the
+// history a step reserves, so the caller relocates them. A caller with
+// nowhere to move them calls SettleSqueeze, and the device pages its weights
+// out to the lowered budget instead.
+type Squeezer interface {
+	Squeezed() bool
+	SettleSqueeze()
+}
+
 // KVTrimmer shrinks a session's device history to what pos needs.
 type KVTrimmer interface{ TrimKV(pos int) bool }
 

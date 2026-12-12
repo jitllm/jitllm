@@ -1241,6 +1241,9 @@ func (g *devTier) reserveKVSeqs(sid uint64, bases, ends []int) bool {
 	g = g.bareView(sid)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.squeezeRefuses() {
+		return false
+	}
 	g.asking = true
 	defer func() { g.asking = false }()
 	if !g.paged {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestDecodeDoesNotAllocateAcrossCards holds a warm decode token at zero
@@ -261,6 +263,39 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 				}
 				decodeAllocs(t, m, nil, q8Opts...)
 			})
+			// A free-memory floor's watches read while the tokens run, every
+			// millisecond: the host's through the instance's quota, the
+			// card's through the tier's.
+			if name == "Llama-3.2-1B-Instruct-Q4_K_M.gguf" {
+				t.Run("host-keep-free", func(t *testing.T) {
+					w := sched.NewMemWatch()
+					defer w.Close()
+					var reads atomic.Int64
+					read := func() (uint64, uint64) { reads.Add(1); return w.Read() }
+					o := append(append([]Option(nil), instOpts2...), WithKeepFree(1), withHostFree(read),
+						WithKeepFreeEvery(time.Millisecond))
+					r0 := reads.Load()
+					decodeAllocs(t, m, nil, o...)
+					if n := reads.Load() - r0; n < 8 {
+						t.Fatalf("the host's watch read %d times while the tokens ran", n)
+					}
+				})
+				for _, spec := range specs {
+					t.Run(spec+"/keep-free", func(t *testing.T) {
+						g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec),
+							gpu.WithKeepFree(gpu.KeepFree{Every: 1}), gpu.WithKeepFreeEvery(time.Millisecond)}, testTierOpts(t)...)...)
+						if err != nil || g == nil {
+							noDevice(t, spec, err)
+						}
+						defer g.Close()
+						r0 := g.Stats().KeepFreeReads
+						decodeAllocs(t, m, g, instOpts2...)
+						if n := g.Stats().KeepFreeReads - r0; n < 8 {
+							t.Fatalf("the card's watch read %d times while the tokens ran", n)
+						}
+					})
+				}
+			}
 			for _, spec := range specs {
 				t.Run(spec, func(t *testing.T) {
 					g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, testTierOpts(t)...)...)

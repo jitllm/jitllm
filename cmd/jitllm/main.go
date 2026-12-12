@@ -226,6 +226,12 @@ run flags:
                          placement sizes it itself.
   -maxmem BYTES          host weight residency budget (default: the cgroup limit
                          or MemAvailable, whichever is smaller, less headroom)
+  -keep-free FLOOR       memory to leave free on every device and the host (2G), or per
+                         device (cuda:0=2G,cpu=4G); -devices cuda:0=12G/2G gives one card
+                         a maximum and a floor. The budgets are planned with it, and while
+                         the model runs, memory another process takes below a floor moves
+                         blocks off that device (and pages the host's frames out); they
+                         come back when the memory does
   -n N                   tokens to generate; 0 (the default) runs until the model ends its reply
   -depth N               pad the prompt to N tokens, so decode is measured at that context length
   -tune-seam             measure whether fewer device blocks are faster, and relocate
@@ -398,7 +404,7 @@ func systemErr(err error) error {
 	return err
 }
 
-func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram, maxmem uint64, grow, tuneSeam, noFallback, relocate bool, sm *engine.Sampler, media mediaSpec, topts []tok.Option, chat *chatSpec, kvCacheDir string, kvCacheMaxBytes, kvBudget uint64, place *engine.Placement, specOpts []engine.SpecOption, open ...engine.Option) error {
+func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram, maxmem uint64, keep gpu.KeepFree, grow, tuneSeam, noFallback, relocate bool, sm *engine.Sampler, media mediaSpec, topts []tok.Option, chat *chatSpec, kvCacheDir string, kvCacheMaxBytes, kvBudget uint64, place *engine.Placement, specOpts []engine.SpecOption, open ...engine.Option) error {
 	if v := os.Getenv("JITLLM_N"); v != "" {
 		if p, err := strconv.Atoi(v); err == nil {
 			n = p
@@ -411,6 +417,20 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	asked := maxmem
 	if maxmem == 0 {
 		maxmem = gcPlan().Budget()
+	}
+	// A floor on the host's memory lowers the budget, never raises it, and
+	// the engine's watch keeps it while the model runs (engine.WithKeepFree).
+	hostFloor, err := gpu.HostFloor(devSpec, keep)
+	if err != nil {
+		return err
+	}
+	if hostFloor > 0 {
+		if _, total := sched.HostFree(); total > 0 && hostFloor >= total {
+			return fmt.Errorf("-keep-free: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
+				float64(hostFloor)/(1<<30), float64(total)/(1<<30))
+		}
+		maxmem = min(maxmem, gcPlan().BudgetLeaving(hostFloor))
+		open = append(open[:len(open):len(open)], engine.WithKeepFree(hostFloor))
 	}
 	goheap.Cap()
 	loaded := goheap.Loading()
@@ -448,6 +468,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 			if raised > maxmem {
 				maxmem = raised
 			}
+			if hostFloor > 0 {
+				maxmem = min(maxmem, gcPlan().BudgetLeaving(hostFloor))
+			}
 		}
 	}
 	if err != nil {
@@ -472,7 +495,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram,
 	}
 	// The devices open beside the instance's composition below, which reads
 	// none of them.
-	devices := openDevicesBeside(devSpec, vram, maxmem, m.StreamGroups(), stepRows)
+	devices := openDevicesBeside(devSpec, vram, maxmem, m.StreamGroups(), stepRows, gpu.WithKeepFree(keep))
 	defer func() {
 		if o := devices(); o.err == nil {
 			o.close()
@@ -1443,6 +1466,7 @@ func runCmd(args []string) error {
 	vram := bytesFlag(fs, "vram", 0, "device weight budget, bytes or 3G/512M; 0 asks each device what it has free")
 	// 0 means "work it out": the cgroup limit or MemAvailable, whichever binds.
 	maxmem := bytesFlag(fs, "maxmem", 0, "host weight residency budget, bytes or 3G/512M")
+	keepFree := fs.String("keep-free", "", "memory to leave free, kept while the model runs: one figure for every device and the host (2G), or per device (cuda:0=2G,cpu=4G)")
 	n := fs.Int("n", 0, "tokens to generate; 0 runs until the model ends its reply or fills its context")
 	chat := fs.Bool("chat", false, "wrap the prompt in the model's own chat template (instruct models)")
 	system := fs.String("system", "", "a system message, with -chat")
@@ -1490,6 +1514,10 @@ func runCmd(args []string) error {
 		return err
 	}
 	if err := misplacedFlag(fs); err != nil {
+		return err
+	}
+	keep, err := gpu.ParseKeepFree(*keepFree)
+	if err != nil {
 		return err
 	}
 	specOpts, err := spec.options()
@@ -1572,7 +1600,7 @@ func runCmd(args []string) error {
 	} else if *placeStrict {
 		return fmt.Errorf("-placement-strict needs -placement")
 	}
-	return run(path, prompt, *n, *depth, *dev, *layers, *vram, *maxmem, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, regionLabels(*cpuProf != "")...)
+	return run(path, prompt, *n, *depth, *dev, *layers, *vram, *maxmem, keep, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, regionLabels(*cpuProf != "")...)
 }
 
 // tokenizerOption turns a -tokenizer path into the tok.Option it names, plus the
