@@ -56,12 +56,16 @@ func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 
 // holdOn makes o the device route r holds the model on (nn.ModelOwner),
 // letting the one it held go: a device keeps what the model placed until the
-// last instance holding it lets it go.
+// last instance holding it lets it go, and that release hands the pages the
+// prefix cache names there to the store the instance's sessions share
+// (kvHome) before they are freed.
 func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 	if o == s.owners[r] {
 		return
 	}
-	if s.owners[r] != nil {
+	if h, ok := s.owners[r].(nn.ModelHomeOwner); ok && s.homeStore != nil {
+		h.ReleaseModelHome(s.m.Id, s.kvHome)
+	} else if s.owners[r] != nil {
 		s.owners[r].ReleaseModel(s.m.Id)
 	}
 	s.owners[r] = o

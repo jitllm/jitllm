@@ -909,8 +909,6 @@ func (s *Instance) Close() error {
 			}
 		}()
 	}
-	// The card this instance holds the model on lets it go first.
-	defer s.holdOn(routeView, nil)
 	// A move prepared and never committed gives its target's copies back.
 	if s.pending != nil {
 		s.pending.Cancel()
@@ -925,6 +923,10 @@ func (s *Instance) Close() error {
 	if d, ok := s.ld.(nn.Session); ok {
 		d.Detach()
 	}
+	// The card this instance holds the model on lets it go before the
+	// instance's pages go back to the pool: the last release hands the
+	// card's named prefix pages to the store through them (kvHome).
+	s.holdOn(routeView, nil)
 	// The history the device gave back was host memory on an integrated GPU,
 	// and the model's pages get it back once no instance holds the device.
 	s.watchSystem(nil)

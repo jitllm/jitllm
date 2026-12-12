@@ -1335,6 +1335,14 @@ type ModelOwner interface {
 	ReleaseModel(model uint64)
 }
 
+// ModelHomeOwner is a ModelOwner whose last release can hand the pages the
+// prefix cache names there to home first, as a KVHomeDevice's block release
+// does (ReleaseLayersHome): what the device held of the cache goes to the
+// host's as the model leaves it.
+type ModelHomeOwner interface {
+	ReleaseModelHome(model uint64, home func(li, page int, key string, k, v []float32))
+}
+
 // ModelTier is a device that serves several models by handing each its own
 // tier over the same hardware: ForModel is the device model's blocks are
 // offered to, the same one for every instance of the model.
