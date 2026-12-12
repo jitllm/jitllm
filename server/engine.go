@@ -303,8 +303,10 @@ type Engine struct {
 	preempt preemptStats
 	// orch is the orchestrator's record of the moves it made.
 	orch orchestrator
-	// pools is the per-card budget every tier the engine opens shares.
+	// pools is the per-card budget every tier the engine opens shares, and
+	// floor the host's floor every model's instance keeps with the others.
 	pools *gpu.PoolRegistry
+	floor *engine.PageFloor
 
 	// devices is the hardware probe, taken once. See devices.go for why it is
 	// not re-taken on every list.
@@ -344,6 +346,7 @@ func New(cfg Config) *Engine {
 	return &Engine{
 		hostBudget: hostBudget,
 		pools:      gpu.NewPoolRegistry(),
+		floor:      engine.NewPageFloor(),
 		crews:      sched.NewCrews(),
 		vk:         vk,
 		cfg:        cfg,
@@ -840,7 +843,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
 	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && !f.Zero() {
-		opts = append(opts, engine.WithKeepFree(f))
+		opts = append(opts, engine.WithKeepFree(f), engine.WithPageFloor(e.floor))
 	}
 	if o.NoReoffer || e.cfg.NoReoffer {
 		opts = append(opts, engine.WithReoffer(false))

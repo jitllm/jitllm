@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -135,9 +137,13 @@ type Faults struct {
 		on      bool
 		dropped atomic.Int64
 	}
-	// paged, rec, rows and room name one violation each (SetPagedFault,
-	// SetRecFault, SetRowsFault, SetRoomFault); "" is none.
-	paged, rec, rows, room string
+	// paged, rec, rows, room and floor name one violation each
+	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
+	// SetFloorFault); "" is none.
+	paged, rec, rows, room, floor string
+	// leaked is what the floor's "leak" kept.
+	leakMu sync.Mutex
+	leaked []backend.Buf
 	// block fails the call-th submission that reaches block at, there
 	// (SetBlockFault); call 0 arms none. reached counts the submissions that
 	// reached it since it was armed.
@@ -433,6 +439,38 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 func (f *Faults) SetRoomFault(v string) { f.room = v }
 
 func (c *Config) roomFaulted(f string) bool { return c.fault != nil && c.fault.room == f }
+
+// SetFloorFault names a deliberate error in a free-memory floor's wiring, so
+// its gates can run the violation and demand it fails (RULE 10):
+//
+//	"sibling" a sibling tier (ForModel) borrows its parent's devices without
+//	          their floors: no watch keeps its blocks to the card's floor
+//	"leak"    every raise of a floor keeps floorLeak bytes on its device,
+//	          allocated and charged, never given back: what a relocation
+//	          that leaves a buffer behind each cycle looks like
+//
+// SetFloorFault arms one violation for the calls after it; "" disarms.
+func (f *Faults) SetFloorFault(v string) { f.floor = v }
+
+func (c *Config) floorFaulted(f string) bool { return c.fault != nil && c.fault.floor == f }
+
+// floorLeak is what the "leak" floor fault keeps per raise.
+const floorLeak = 8 << 20
+
+// leakFault is the "leak" floor fault. Callers hold g.mu.
+func (g *devTier) leakFault() {
+	if !g.floorFaulted("leak") {
+		return
+	}
+	b, err := g.alloc(floorLeak)
+	if err != nil {
+		return
+	}
+	g.charge(floorLeak)
+	g.fault.leakMu.Lock()
+	g.fault.leaked = append(g.fault.leaked, b)
+	g.fault.leakMu.Unlock()
+}
 
 // SetGrowBeside holds every growth of a KV pool ahead of a prompt
 // (growKVLayerIn's ahead) until a submission is in flight on its device, up

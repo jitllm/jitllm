@@ -69,9 +69,12 @@ func (g *GPU) AddDevices(spec string, options ...Option) ([]string, error) {
 	}
 	g.ownMu.Lock()
 	for _, s := range g.sibs {
+		s.stopWatch()
 		for i := base; i < len(g.devs); i++ {
 			s.devs = append(s.devs, s.borrow(g.devs[i], i))
+			s.Config.cards.devs = append(s.Config.cards.devs, s.devs[i].devShared)
 		}
+		s.watchFloors()
 	}
 	g.ownMu.Unlock()
 	return added, nil

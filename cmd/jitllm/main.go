@@ -422,7 +422,8 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		maxmem = gcPlan().Budget()
 	}
 	// A floor on the host's memory lowers the budget, never raises it, and
-	// the engine's watch keeps it while the model runs (engine.WithKeepFree).
+	// the engine's watch keeps it while the model runs (engine.WithKeepFree),
+	// once across every instance the command makes (engine.WithPageFloor).
 	// A share is of the total sched.HostFree reports, resolved here once.
 	floorFig, err := gpu.HostFloor(devSpec, keep)
 	if err != nil {
@@ -438,7 +439,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				float64(hostFloor)/(1<<30), float64(total)/(1<<30))
 		}
 		maxmem = min(maxmem, gcPlan().BudgetLeaving(sched.Bytes(hostFloor)))
-		open = append(open[:len(open):len(open)], engine.WithKeepFree(sched.Bytes(hostFloor)))
+		open = append(open[:len(open):len(open)], engine.WithKeepFree(sched.Bytes(hostFloor)), engine.WithPageFloor(engine.NewPageFloor()))
 	}
 	goheap.Cap()
 	loaded := goheap.Loading()

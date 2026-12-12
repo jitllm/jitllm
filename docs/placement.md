@@ -64,7 +64,15 @@ card's free memory is read once a second and the shortfall, or the memory
 that came back, is divided between the models in proportion to what each
 holds. A library caller putting several tiers on one card passes them the
 same registry (`gpu.WithPoolRegistry`); without it each tier reads the card
-alone and gives back the whole shortfall. `jitllm doctor -keep-free ...` and `jitllmd devices`
+alone and gives back the whole shortfall. A tier a second model is given on
+a tier's devices (`gpu.GPU.ForModel`) keeps its parent's floors and shares
+its cards' pools, so it is part of the same plan. The host is one floor the
+same way: `jitllmd` gives every model's instance one `engine.PageFloor`, so
+the host's free memory is read once a second and the shortfall divided
+between the models' page budgets in proportion to the frames each holds. A
+library caller holding several instances passes them the same one
+(`engine.WithPageFloor`); without it each instance reads the host alone and
+gives back the whole shortfall. `jitllm doctor -keep-free ...` and `jitllmd devices`
 show each floor and the budget it gives, in bytes, with the percent asked
 beside it where it was one.
 

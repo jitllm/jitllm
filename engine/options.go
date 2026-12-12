@@ -34,6 +34,8 @@ type modelOpts struct {
 	keepFree  sched.Mem
 	keepEvery time.Duration
 	hostFree  func() (free, total uint64)
+	// pageFloor is WithPageFloor's.
+	pageFloor *PageFloor
 	// devSample is WithDeviceSample's setting (devsample.go).
 	devSample DeviceSampleMode
 	// profile arms the per-op nanosecond counters OpProfile reports. The
