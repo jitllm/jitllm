@@ -253,10 +253,11 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 			var base keepLedger
 			for cycle := 0; cycle < 3; cycle++ {
 				s0 := g.Stats()
-				// A quarter of what the model holds below the floor: less
-				// than its blocks, so moving some of them keeps it. Whole,
-				// more than the model: every block and the projection go.
-				take := freeOn(t, raw) - floor + used/4
+				// A sixteenth of what the model holds below the floor: with
+				// the watch's band, less than its blocks, so moving some of
+				// them keeps it. Whole, more than the model: every block and
+				// the projection go.
+				take := freeOn(t, raw) - floor + used/16
 				if whole {
 					take = freeOn(t, raw) - floor + used + 256<<20
 				}

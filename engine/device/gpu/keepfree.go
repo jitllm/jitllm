@@ -243,9 +243,11 @@ func (g *GPU) watchFloors() {
 		defer close(w.done)
 		// A driver's free-memory query answers for the context current on
 		// the calling thread (cuda.Device.Mem binds it first): the read
-		// and the bind must be one thread's.
+		// and the bind must be one thread's. The thread is never unlocked,
+		// so it ends with the watch: handed back to the runtime it would
+		// keep this tier's context current after the tier destroys it, and
+		// the next driver call that swaps contexts there faults.
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
 		t := time.NewTicker(every)
 		defer t.Stop()
 		since := make([]time.Time, len(ds))

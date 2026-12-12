@@ -96,6 +96,9 @@ type BufferLimited interface {
 // FreeReader is a Device whose free and total memory can be read from any
 // goroutine locked to its OS thread without allocating, the read a watch
 // makes every second (gpu.WithKeepFree). A Device without it answers Mem.
+// The read may leave the device's context current on that thread, so the
+// thread must end with its goroutine (locked, never unlocked) rather than
+// outlive the device.
 type FreeReader interface {
 	FreeMem() (free, total uint64, err error)
 }
