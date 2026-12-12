@@ -373,12 +373,16 @@ template reads. `/v1/chat/completions` hands `chat_template_kwargs` (an
 object) and `reasoning_effort` to the template as its variables, as
 `apply_chat_template` takes keyword arguments; `/api/chat` and
 `/api/generate` hand it `think`, `/apply-template` takes the first two, and
-the Connect API takes `ChatPrompt.template_vars`, a `google.protobuf.Struct`
-(it replaced the JSON string `template_vars_json`; a Struct's numbers are
-doubles, so a whole number reaches the template as a float). A template that reads
+the Connect API takes `ChatPrompt.template_vars`, a map of `TemplateValue`
+(null, bool, int, float, string, list or map; a whole number stays whole, and a
+value with no kind set is refused), beside `ChatPrompt.think`, the `Think`
+enum (`THINK_ON` and `THINK_OFF` set `enable_thinking`, `THINK_LOW`,
+`THINK_MEDIUM` and `THINK_HIGH` `reasoning_effort`). A template that reads
 none of them renders as without them. A name the render binds itself
 (`messages`, `tools`, `add_generation_prompt`, the special tokens) is
-refused, and so is `reasoning_effort` given both ways with two values.
+refused, and so is a variable given both ways with two values
+(`reasoning_effort` and `chat_template_kwargs.reasoning_effort`, or `think`
+and `template_vars`).
 
 ```sh
 curl -s localhost:4242/v1/chat/completions -d '{"model": "Qwen3-0.6B-Q8_0",
@@ -434,7 +438,7 @@ the same text, finish reason, usage, log-probabilities and tool calls.
 | `max_tokens`, `max_completion_tokens` | `max_tokens` | |
 | `ignore_eos`, `echo` | `ignore_eos`, `echo_prompt` | |
 | `jitllm_speculate`, `jitllm_priority` | `speculation`, `priority` | |
-| `chat_template_kwargs`, `reasoning_effort` | `ChatPrompt.template_vars` | one `google.protobuf.Struct` of the template's variables; `ApplyChatTemplateRequest.template_vars` renders with them |
+| `chat_template_kwargs`, `reasoning_effort` | `ChatPrompt.template_vars`, `think` | a map of `TemplateValue`, the template's variables, and `/api/chat`'s `think` as a `Think`; `ApplyChatTemplateRequest.template_vars` and `think` render with them |
 | reply `reasoning_content` | `reasoning_apart`; `GenerateToken.reasoning`, `CompleteChoice.reasoning` | the OpenAI route always sets it apart; a Connect request asks |
 | `usage.prompt_tokens`, `completion_tokens`, `total_tokens`, `prompt_tokens_details.cached_tokens` | `CompleteResponse.usage`; a `GenerateUsage` event when `include_usage` is set | the prompt is counted once for `n` choices; per choice, `GenerateFinished.cached_tokens` |
 | `/v1/models` `max_model_len`, `aliases`, `loaded` | `ModelInfo.default_max_seq`, `aliases`; `ListModels.loaded` and `files` | |

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/common.proto.
  */
 export const file_jitllm_v1_common: GenFile = /*@__PURE__*/
-  fileDesc("ChZqaXRsbG0vdjEvY29tbW9uLnByb3RvEglqaXRsbG0udjEiSwoJRGV2aWNlUmVmEgoKAmlkGAEgASgJEiMKB2JhY2tlbmQYAiABKA4yEi5qaXRsbG0udjEuQmFja2VuZBINCgVpbmRleBgDIAEoBSKeAwoOU2FtcGxpbmdQYXJhbXMSGAoLdGVtcGVyYXR1cmUYASABKAJIAIgBARISCgV0b3BfcBgCIAEoAkgBiAEBEhIKBXRvcF9rGAMgASgFSAKIAQESEQoEc2VlZBgEIAEoBEgDiAEBEhsKDnJlcGVhdF9wZW5hbHR5GAUgASgCSASIAQESGgoNcmVwZWF0X2xhc3RfbhgGIAEoBUgFiAEBEhIKBW1pbl9wGAcgASgCSAaIAQESHQoQcHJlc2VuY2VfcGVuYWx0eRgIIAEoAkgHiAEBEh4KEWZyZXF1ZW5jeV9wZW5hbHR5GAkgASgCSAiIAQESFgoJdHlwaWNhbF9wGAogASgCSAmIAQFCDgoMX3RlbXBlcmF0dXJlQggKBl90b3BfcEIICgZfdG9wX2tCBwoFX3NlZWRCEQoPX3JlcGVhdF9wZW5hbHR5QhAKDl9yZXBlYXRfbGFzdF9uQggKBl9taW5fcEITChFfcHJlc2VuY2VfcGVuYWx0eUIUChJfZnJlcXVlbmN5X3BlbmFsdHlCDAoKX3R5cGljYWxfcCI6ChFTcGVjdWxhdGlvblBhcmFtcxIPCgdlbmFibGVkGAEgASgIEhQKDGRyYWZ0X3Rva2VucxgCIAEoBSIoCghCeXRlU2l6ZRINCgVieXRlcxgBIAEoBBINCgVodW1hbhgCIAEoCSLqAgoLQ29zdFByb2ZpbGUSDAoEbmFtZRgBIAEoCRILCgNhcGkYAiABKAkSDgoGc291cmNlGAMgASgJEg0KBXVuaXRzGAQgASgFEhEKCWJhbmR3aWR0aBgFIAEoARIYChB0aHJlYWRfYmFuZHdpZHRoGAYgASgBEhYKDmxhdW5jaF9zZWNvbmRzGAcgASgBEhYKDmxpbmtfYmFuZHdpZHRoGAggASgBEhcKD2xhdGVuY3lfc2Vjb25kcxgJIAEoARIVCg1zdGFydF9zZWNvbmRzGAogASgBEhUKDWZsb29yX3NlY29uZHMYCyABKAESDwoHb3ZlcmxhcBgMIAEoARIkCgZjYWNoZXMYDSADKAsyFC5qaXRsbG0udjEuQ29zdENhY2hlEiIKBXJhdGVzGA4gAygLMhMuaml0bGxtLnYxLkNvc3RSYXRlEiIKBWlzc3VlGA8gASgLMhMuaml0bGxtLnYxLkNvc3RSYXRlIqYBCglDb3N0Q2FjaGUSDQoFYnl0ZXMYASABKAMSGAoQdGhyZWFkX2JhbmR3aWR0aBgCIAEoARIRCgliYW5kd2lkdGgYAyABKAESFwoPbGF0ZW5jeV9zZWNvbmRzGAQgASgBEhUKDXN0YXJ0X3NlY29uZHMYBSABKAESDgoGcmV0YWluGAYgASgBEg0KBWN5Y2xlGAcgASgBEg4KBmtlcm5lbBgIIAEoCCJPCghDb3N0UmF0ZRINCgVjbGFzcxgBIAEoCRIOCgZ0aHJlYWQYAiABKAESDQoFdG90YWwYAyABKAESFQoNZGVsYXlfc2Vjb25kcxgEIAEoASJaCgpEZXZpY2VDb3N0EhEKCWRldmljZV9pZBgBIAEoCRIQCghoYXJkd2FyZRgCIAEoCRInCgdwcm9maWxlGAMgASgLMhYuaml0bGxtLnYxLkNvc3RQcm9maWxlKn0KB0JhY2tlbmQSFwoTQkFDS0VORF9VTlNQRUNJRklFRBAAEg8KC0JBQ0tFTkRfQ1BVEAESEAoMQkFDS0VORF9DVURBEAISEgoOQkFDS0VORF9WVUxLQU4QAxIRCg1CQUNLRU5EX01FVEFMEAQSDwoLQkFDS0VORF9ISVAQBSp0CgpEZXZpY2VLaW5kEhsKF0RFVklDRV9LSU5EX1VOU1BFQ0lGSUVEEAASEwoPREVWSUNFX0tJTkRfQ1BVEAESGAoUREVWSUNFX0tJTkRfRElTQ1JFVEUQAhIaChZERVZJQ0VfS0lORF9JTlRFR1JBVEVEEAMqYgoNQmxvY2tMb2NhdGlvbhIeChpCTE9DS19MT0NBVElPTl9VTlNQRUNJRklFRBAAEhYKEkJMT0NLX0xPQ0FUSU9OX0NQVRABEhkKFUJMT0NLX0xPQ0FUSU9OX0RFVklDRRACKm8KCUJsb2NrS2luZBIaChZCTE9DS19LSU5EX1VOU1BFQ0lGSUVEEAASGAoUQkxPQ0tfS0lORF9BVFRFTlRJT04QARIVChFCTE9DS19LSU5EX0xJTkVBUhACEhUKEUJMT0NLX0tJTkRfVklTSU9OEAMqawoNRXhlY3V0aW9uTW9kZRIeChpFWEVDVVRJT05fTU9ERV9VTlNQRUNJRklFRBAAEhsKF0VYRUNVVElPTl9NT0RFX1BBUkFMTEVMEAESHQoZRVhFQ1VUSU9OX01PREVfU0VSSUFMSVNFRBACKs4BCgxGaW5pc2hSZWFzb24SHQoZRklOSVNIX1JFQVNPTl9VTlNQRUNJRklFRBAAEhYKEkZJTklTSF9SRUFTT05fU1RPUBABEhwKGEZJTklTSF9SRUFTT05fTUFYX1RPS0VOUxACEhUKEUZJTklTSF9SRUFTT05fRU9TEAMSGwoXRklOSVNIX1JFQVNPTl9DQU5DRUxMRUQQBBIXChNGSU5JU0hfUkVBU09OX0VSUk9SEAUSHAoYRklOSVNIX1JFQVNPTl9UT09MX0NBTExTEAZCmQEKDWNvbS5qaXRsbG0udjFCC0NvbW1vblByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw");
+  fileDesc("ChZqaXRsbG0vdjEvY29tbW9uLnByb3RvEglqaXRsbG0udjEiSwoJRGV2aWNlUmVmEgoKAmlkGAEgASgJEiMKB2JhY2tlbmQYAiABKA4yEi5qaXRsbG0udjEuQmFja2VuZBINCgVpbmRleBgDIAEoBSKeAwoOU2FtcGxpbmdQYXJhbXMSGAoLdGVtcGVyYXR1cmUYASABKAJIAIgBARISCgV0b3BfcBgCIAEoAkgBiAEBEhIKBXRvcF9rGAMgASgFSAKIAQESEQoEc2VlZBgEIAEoBEgDiAEBEhsKDnJlcGVhdF9wZW5hbHR5GAUgASgCSASIAQESGgoNcmVwZWF0X2xhc3RfbhgGIAEoBUgFiAEBEhIKBW1pbl9wGAcgASgCSAaIAQESHQoQcHJlc2VuY2VfcGVuYWx0eRgIIAEoAkgHiAEBEh4KEWZyZXF1ZW5jeV9wZW5hbHR5GAkgASgCSAiIAQESFgoJdHlwaWNhbF9wGAogASgCSAmIAQFCDgoMX3RlbXBlcmF0dXJlQggKBl90b3BfcEIICgZfdG9wX2tCBwoFX3NlZWRCEQoPX3JlcGVhdF9wZW5hbHR5QhAKDl9yZXBlYXRfbGFzdF9uQggKBl9taW5fcEITChFfcHJlc2VuY2VfcGVuYWx0eUIUChJfZnJlcXVlbmN5X3BlbmFsdHlCDAoKX3R5cGljYWxfcCI6ChFTcGVjdWxhdGlvblBhcmFtcxIPCgdlbmFibGVkGAEgASgIEhQKDGRyYWZ0X3Rva2VucxgCIAEoBSIoCghCeXRlU2l6ZRINCgVieXRlcxgBIAEoBBINCgVodW1hbhgCIAEoCSLqAgoLQ29zdFByb2ZpbGUSDAoEbmFtZRgBIAEoCRILCgNhcGkYAiABKAkSDgoGc291cmNlGAMgASgJEg0KBXVuaXRzGAQgASgFEhEKCWJhbmR3aWR0aBgFIAEoARIYChB0aHJlYWRfYmFuZHdpZHRoGAYgASgBEhYKDmxhdW5jaF9zZWNvbmRzGAcgASgBEhYKDmxpbmtfYmFuZHdpZHRoGAggASgBEhcKD2xhdGVuY3lfc2Vjb25kcxgJIAEoARIVCg1zdGFydF9zZWNvbmRzGAogASgBEhUKDWZsb29yX3NlY29uZHMYCyABKAESDwoHb3ZlcmxhcBgMIAEoARIkCgZjYWNoZXMYDSADKAsyFC5qaXRsbG0udjEuQ29zdENhY2hlEiIKBXJhdGVzGA4gAygLMhMuaml0bGxtLnYxLkNvc3RSYXRlEiIKBWlzc3VlGA8gASgLMhMuaml0bGxtLnYxLkNvc3RSYXRlIqYBCglDb3N0Q2FjaGUSDQoFYnl0ZXMYASABKAMSGAoQdGhyZWFkX2JhbmR3aWR0aBgCIAEoARIRCgliYW5kd2lkdGgYAyABKAESFwoPbGF0ZW5jeV9zZWNvbmRzGAQgASgBEhUKDXN0YXJ0X3NlY29uZHMYBSABKAESDgoGcmV0YWluGAYgASgBEg0KBWN5Y2xlGAcgASgBEg4KBmtlcm5lbBgIIAEoCCJPCghDb3N0UmF0ZRINCgVjbGFzcxgBIAEoCRIOCgZ0aHJlYWQYAiABKAESDQoFdG90YWwYAyABKAESFQoNZGVsYXlfc2Vjb25kcxgEIAEoASJaCgpEZXZpY2VDb3N0EhEKCWRldmljZV9pZBgBIAEoCRIQCghoYXJkd2FyZRgCIAEoCRInCgdwcm9maWxlGAMgASgLMhYuaml0bGxtLnYxLkNvc3RQcm9maWxlIvwBCg1UZW1wbGF0ZVZhbHVlEi0KCm51bGxfdmFsdWUYASABKAsyFy5qaXRsbG0udjEuVGVtcGxhdGVOdWxsSAASFAoKYm9vbF92YWx1ZRgCIAEoCEgAEhMKCWludF92YWx1ZRgDIAEoA0gAEhUKC2Zsb2F0X3ZhbHVlGAQgASgBSAASFgoMc3RyaW5nX3ZhbHVlGAUgASgJSAASLQoKbGlzdF92YWx1ZRgGIAEoCzIXLmppdGxsbS52MS5UZW1wbGF0ZUxpc3RIABIrCgltYXBfdmFsdWUYByABKAsyFi5qaXRsbG0udjEuVGVtcGxhdGVNYXBIAEIGCgRraW5kIg4KDFRlbXBsYXRlTnVsbCI3CgxUZW1wbGF0ZUxpc3QSJwoFaXRlbXMYASADKAsyGC5qaXRsbG0udjEuVGVtcGxhdGVWYWx1ZSKKAQoLVGVtcGxhdGVNYXASMgoGZmllbGRzGAEgAygLMiIuaml0bGxtLnYxLlRlbXBsYXRlTWFwLkZpZWxkc0VudHJ5GkcKC0ZpZWxkc0VudHJ5EgsKA2tleRgBIAEoCRInCgV2YWx1ZRgCIAEoCzIYLmppdGxsbS52MS5UZW1wbGF0ZVZhbHVlOgI4ASp9CgdCYWNrZW5kEhcKE0JBQ0tFTkRfVU5TUEVDSUZJRUQQABIPCgtCQUNLRU5EX0NQVRABEhAKDEJBQ0tFTkRfQ1VEQRACEhIKDkJBQ0tFTkRfVlVMS0FOEAMSEQoNQkFDS0VORF9NRVRBTBAEEg8KC0JBQ0tFTkRfSElQEAUqdAoKRGV2aWNlS2luZBIbChdERVZJQ0VfS0lORF9VTlNQRUNJRklFRBAAEhMKD0RFVklDRV9LSU5EX0NQVRABEhgKFERFVklDRV9LSU5EX0RJU0NSRVRFEAISGgoWREVWSUNFX0tJTkRfSU5URUdSQVRFRBADKmIKDUJsb2NrTG9jYXRpb24SHgoaQkxPQ0tfTE9DQVRJT05fVU5TUEVDSUZJRUQQABIWChJCTE9DS19MT0NBVElPTl9DUFUQARIZChVCTE9DS19MT0NBVElPTl9ERVZJQ0UQAipvCglCbG9ja0tpbmQSGgoWQkxPQ0tfS0lORF9VTlNQRUNJRklFRBAAEhgKFEJMT0NLX0tJTkRfQVRURU5USU9OEAESFQoRQkxPQ0tfS0lORF9MSU5FQVIQAhIVChFCTE9DS19LSU5EX1ZJU0lPThADKmsKDUV4ZWN1dGlvbk1vZGUSHgoaRVhFQ1VUSU9OX01PREVfVU5TUEVDSUZJRUQQABIbChdFWEVDVVRJT05fTU9ERV9QQVJBTExFTBABEh0KGUVYRUNVVElPTl9NT0RFX1NFUklBTElTRUQQAirOAQoMRmluaXNoUmVhc29uEh0KGUZJTklTSF9SRUFTT05fVU5TUEVDSUZJRUQQABIWChJGSU5JU0hfUkVBU09OX1NUT1AQARIcChhGSU5JU0hfUkVBU09OX01BWF9UT0tFTlMQAhIVChFGSU5JU0hfUkVBU09OX0VPUxADEhsKF0ZJTklTSF9SRUFTT05fQ0FOQ0VMTEVEEAQSFwoTRklOSVNIX1JFQVNPTl9FUlJPUhAFEhwKGEZJTklTSF9SRUFTT05fVE9PTF9DQUxMUxAGKmwKBVRoaW5rEhUKEVRISU5LX1VOU1BFQ0lGSUVEEAASDAoIVEhJTktfT04QARINCglUSElOS19PRkYQAhINCglUSElOS19MT1cQAxIQCgxUSElOS19NRURJVU0QBBIOCgpUSElOS19ISUdIEAVCmQEKDWNvbS5qaXRsbG0udjFCC0NvbW1vblByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw");
 
 /**
  * DeviceRef names one compute resource. `id` is the stable string form the CLI
@@ -414,6 +414,118 @@ export const DeviceCostSchema: GenMessage<DeviceCost> = /*@__PURE__*/
   messageDesc(file_jitllm_v1_common, 7);
 
 /**
+ * TemplateValue is one value a chat template reads: a JSON value, with a
+ * whole number apart from a float so the template sees `3` and `range(n)`
+ * takes it. A value with no kind set is refused.
+ *
+ * @generated from message jitllm.v1.TemplateValue
+ */
+export type TemplateValue = Message<"jitllm.v1.TemplateValue"> & {
+  /**
+   * @generated from oneof jitllm.v1.TemplateValue.kind
+   */
+  kind: {
+    /**
+     * @generated from field: jitllm.v1.TemplateNull null_value = 1;
+     */
+    value: TemplateNull;
+    case: "nullValue";
+  } | {
+    /**
+     * @generated from field: bool bool_value = 2;
+     */
+    value: boolean;
+    case: "boolValue";
+  } | {
+    /**
+     * @generated from field: int64 int_value = 3;
+     */
+    value: bigint;
+    case: "intValue";
+  } | {
+    /**
+     * @generated from field: double float_value = 4;
+     */
+    value: number;
+    case: "floatValue";
+  } | {
+    /**
+     * @generated from field: string string_value = 5;
+     */
+    value: string;
+    case: "stringValue";
+  } | {
+    /**
+     * @generated from field: jitllm.v1.TemplateList list_value = 6;
+     */
+    value: TemplateList;
+    case: "listValue";
+  } | {
+    /**
+     * @generated from field: jitllm.v1.TemplateMap map_value = 7;
+     */
+    value: TemplateMap;
+    case: "mapValue";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message jitllm.v1.TemplateValue.
+ * Use `create(TemplateValueSchema)` to create a new message.
+ */
+export const TemplateValueSchema: GenMessage<TemplateValue> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 8);
+
+/**
+ * TemplateNull is the template's none: JSON's null.
+ *
+ * @generated from message jitllm.v1.TemplateNull
+ */
+export type TemplateNull = Message<"jitllm.v1.TemplateNull"> & {
+};
+
+/**
+ * Describes the message jitllm.v1.TemplateNull.
+ * Use `create(TemplateNullSchema)` to create a new message.
+ */
+export const TemplateNullSchema: GenMessage<TemplateNull> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 9);
+
+/**
+ * @generated from message jitllm.v1.TemplateList
+ */
+export type TemplateList = Message<"jitllm.v1.TemplateList"> & {
+  /**
+   * @generated from field: repeated jitllm.v1.TemplateValue items = 1;
+   */
+  items: TemplateValue[];
+};
+
+/**
+ * Describes the message jitllm.v1.TemplateList.
+ * Use `create(TemplateListSchema)` to create a new message.
+ */
+export const TemplateListSchema: GenMessage<TemplateList> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 10);
+
+/**
+ * @generated from message jitllm.v1.TemplateMap
+ */
+export type TemplateMap = Message<"jitllm.v1.TemplateMap"> & {
+  /**
+   * @generated from field: map<string, jitllm.v1.TemplateValue> fields = 1;
+   */
+  fields: { [key: string]: TemplateValue };
+};
+
+/**
+ * Describes the message jitllm.v1.TemplateMap.
+ * Use `create(TemplateMapSchema)` to create a new message.
+ */
+export const TemplateMapSchema: GenMessage<TemplateMap> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_common, 11);
+
+/**
  * Backend is the code generator a device is driven by. CPU is a first-class
  * member: the CPU is a placement target exactly as a card is, which is the
  * whole point of the engine's block-placement model.
@@ -655,4 +767,49 @@ export enum FinishReason {
  */
 export const FinishReasonSchema: GenEnum<FinishReason> = /*@__PURE__*/
   enumDesc(file_jitllm_v1_common, 5);
+
+/**
+ * Think is how a chat template reasons, the /api/chat surface's think: ON and
+ * OFF set its enable_thinking, LOW, MEDIUM and HIGH its reasoning_effort.
+ * UNSPECIFIED sets neither.
+ *
+ * @generated from enum jitllm.v1.Think
+ */
+export enum Think {
+  /**
+   * @generated from enum value: THINK_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: THINK_ON = 1;
+   */
+  ON = 1,
+
+  /**
+   * @generated from enum value: THINK_OFF = 2;
+   */
+  OFF = 2,
+
+  /**
+   * @generated from enum value: THINK_LOW = 3;
+   */
+  LOW = 3,
+
+  /**
+   * @generated from enum value: THINK_MEDIUM = 4;
+   */
+  MEDIUM = 4,
+
+  /**
+   * @generated from enum value: THINK_HIGH = 5;
+   */
+  HIGH = 5,
+}
+
+/**
+ * Describes the enum jitllm.v1.Think.
+ */
+export const ThinkSchema: GenEnum<Think> = /*@__PURE__*/
+  enumDesc(file_jitllm_v1_common, 6);
 

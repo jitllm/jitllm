@@ -245,10 +245,14 @@ func generateOptionsWith(ctx context.Context, m *v1.GenerateRequest, p ImagePoli
 // chatInput is a chat prompt as the engine takes it: its messages, pictures
 // and tools.
 func chatInput(ctx context.Context, in *v1.ChatPrompt, p ImagePolicy) (*ChatInput, error) {
+	vars, err := wireVars(in.GetTemplateVars(), in.GetThink())
+	if err != nil {
+		return nil, connectErr(err)
+	}
 	c := &ChatInput{
 		AddGenerationPrompt: in.GetAddGenerationPrompt(),
 		TemplateName:        in.GetTemplateName(),
-		Vars:                structVars(in.GetTemplateVars()),
+		Vars:                vars,
 	}
 	if in.System != nil {
 		c.System, c.HasSystem = in.GetSystem(), true

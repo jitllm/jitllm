@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package jitllm.v1;
 
-import "google/protobuf/struct.proto";
 import "jitllm/v1/common.proto";
 
 // ModelService is model lifecycle: what is on disk, what is loaded, and how a
@@ -336,7 +335,9 @@ message ApplyChatTemplateRequest {
   reserved 5;
   reserved "template_vars_json";
   // The template's own variables (ChatPrompt.template_vars).
-  google.protobuf.Struct template_vars = 6;
+  map<string, TemplateValue> template_vars = 6;
+  // ChatPrompt.think.
+  Think think = 7;
 }
 
 message ApplyChatTemplateResponse {

@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package jitllm.v1;
 
-import "google/protobuf/struct.proto";
 import "jitllm/v1/common.proto";
 import "jitllm/v1/model.proto";
 
@@ -68,7 +67,10 @@ message ChatPrompt {
   // surface's chat_template_kwargs and reasoning_effort
   // (`{"enable_thinking": false}`, `{"reasoning_effort": "low"}`). A name
   // the render binds itself (messages, tools) is refused.
-  google.protobuf.Struct template_vars = 8;
+  map<string, TemplateValue> template_vars = 8;
+  // The /api/chat surface's think, set as the template variable it names.
+  // A template_vars entry of that name that disagrees is refused.
+  Think think = 9;
 }
 
 // Tool is one function the model may call: the OpenAI API's

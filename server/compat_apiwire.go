@@ -482,22 +482,31 @@ func apiFormat(raw json.RawMessage) (string, error) {
 	return src, nil
 }
 
-// apiThink is think as the template's variables: true or false is
-// enable_thinking, "high", "medium" or "low" reasoning_effort. Either way the
-// reply's reasoning comes back as thinking, apart from its answer.
+// apiThink is think as the template's variables. The reply's reasoning
+// comes back as thinking, apart from its answer.
 func apiThink(think any) (model.TemplateVars, error) {
+	v, err := thinkVar(think)
+	if err != nil || v.name == "" {
+		return nil, err
+	}
+	return model.TemplateVars{v.name: v.value}, nil
+}
+
+// thinkVar is think as the template variable it sets: true or false is
+// enable_thinking, "high", "medium" or "low" reasoning_effort, nil none.
+func thinkVar(think any) (templateVar, error) {
 	switch v := think.(type) {
 	case nil:
-		return nil, nil
+		return templateVar{}, nil
 	case bool:
-		return model.TemplateVars{"enable_thinking": v}, nil
+		return templateVar{"think", "enable_thinking", v}, nil
 	case string:
 		switch v {
 		case "high", "medium", "low":
-			return model.TemplateVars{"reasoning_effort": v}, nil
+			return templateVar{"think", "reasoning_effort", v}, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: think is true, false, \"high\", \"medium\" or \"low\", not %s", ErrInvalid, varText(think))
+	return templateVar{}, fmt.Errorf("%w: think is true, false, \"high\", \"medium\" or \"low\", not %s", ErrInvalid, varText(think))
 }
 
 // apiImage decodes one base64 picture (a data: URL is taken too).

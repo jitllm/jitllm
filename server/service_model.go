@@ -379,7 +379,10 @@ func (s *ModelService) ApplyChatTemplate(ctx context.Context, req *connect.Reque
 		}
 		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content})
 	}
-	vars := structVars(req.Msg.GetTemplateVars())
+	vars, err := wireVars(req.Msg.GetTemplateVars(), req.Msg.GetThink())
+	if err != nil {
+		return nil, connectErr(err)
+	}
 	prompt, err := lm.m.ChatPrompt(msgs, model.ChatOptions{Vars: vars, AddGenerationPrompt: req.Msg.AddGenerationPrompt})
 	if err != nil {
 		return nil, connectErr(chatErr(err))

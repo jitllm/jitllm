@@ -521,7 +521,7 @@ func (c *compat) llamaApplyTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vars, err := templateVars(body["chat_template_kwargs"], "chat_template_kwargs",
-		templateVar{"reasoning_effort", effort})
+		templateVar{"reasoning_effort", "reasoning_effort", effort})
 	if err != nil {
 		llFailErr(w, err)
 		return
