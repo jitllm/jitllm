@@ -280,6 +280,23 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 						t.Fatalf("the host's watch read %d times while the tokens ran", n)
 					}
 				})
+				// The same, the floor kept with a second instance's: the
+				// plan reads both and divides between them.
+				t.Run("host-keep-free-shared", func(t *testing.T) {
+					w := sched.NewMemWatch()
+					defer w.Close()
+					var reads atomic.Int64
+					read := func() (uint64, uint64) { reads.Add(1); return w.Read() }
+					o := append(append([]Option(nil), instOpts2...), WithKeepFree(sched.Percent(0.001)), withHostFree(read),
+						WithKeepFreeEvery(time.Millisecond), WithPageFloor(NewPageFloor()))
+					other := testInstance(t, m, 8, o...)
+					defer other.Close()
+					r0 := reads.Load()
+					decodeAllocs(t, m, nil, o...)
+					if n := reads.Load() - r0; n < 8 {
+						t.Fatalf("the host's watches read %d times while the tokens ran", n)
+					}
+				})
 				for _, spec := range specs {
 					t.Run(spec+"/keep-free", func(t *testing.T) {
 						g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec),

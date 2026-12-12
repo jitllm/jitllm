@@ -19,7 +19,8 @@ import (
 // hands the card's pool keeps it together, its free memory read once a
 // period and the shortfall, or the memory that came back, divided between
 // them (Pool.planKeep). Tiers on one card without a registry share no pool,
-// so each reacts to the whole shortfall: a server always passes one.
+// so each reacts to the whole shortfall: a server always passes one. A
+// sibling tier (ForModel) spends its parent's pools and keeps its floors.
 //
 // A floor is bytes, or a share of the device's total memory (sched.Mem),
 // resolved once against the total the device reports when it opens. A floor
@@ -521,6 +522,7 @@ func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 		d.setBudget(target, true)
 		d.squeezed.Store(d.over())
 		d.KeepFreeGrows++
+		d.leakFault()
 	})
 }
 
@@ -551,15 +553,15 @@ func (g *GPU) SettleSqueeze() {
 
 // squeezeRefuses reports, under g.mu, that a floor's squeeze still has this
 // device over its budget, so a reservation refuses and the caller moves a
-// block; once under, the squeeze is over. A device of a shared pool answers
-// for its own budget, its part of the card's shortfall (planKeep): the pool
-// is over until every member has moved, and the first to step would give
-// the others' parts too.
+// block; once under, the squeeze is over. A device of a pool other devices
+// spend answers for its own budget, its part of the card's shortfall
+// (planKeep): the pool is over until every member has moved, and the first
+// to step would give the others' parts too.
 func (g *devTier) squeezeRefuses() bool {
 	if !g.squeezed.Load() {
 		return false
 	}
-	if over := g.over(); g.shared() && g.used <= g.limit || !over {
+	if over := g.over(); (g.shared() || g.pool.spentBeside()) && g.used <= g.limit || !over {
 		g.squeezed.Store(false)
 		return false
 	}

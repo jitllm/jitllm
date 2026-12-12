@@ -1270,14 +1270,16 @@ type Pool struct {
 	used  uint64
 	limit uint64
 	// devs is how many devices spend this pool: more than one is one card
-	// under several backends (planSlots), each keeping its swap slot in it
-	// (devTier.keepOf).
-	devs int
+	// under several backends (planSlots), or several tiers a registry hands
+	// one card, each keeping its swap slot in it (devTier.keepOf).
+	devs atomic.Int32
 	// members are the devices spending it, of every tier a registry handed
 	// it to (reg, PoolRegistry): another tier's are this device's peers in
 	// fromPeers. Under mu.
 	members []*devShared
 	reg     *PoolRegistry
+	// seq orders the members of a pool no registry holds (join).
+	seq uint64
 	// host marks the pool whose bytes are the host's own memory; its used
 	// bytes are what GPU.HostReserved reads, and so what the host's weight
 	// budget is reduced by.
@@ -1443,8 +1445,8 @@ func (g *devTier) poolTake(n uint64) {
 }
 
 // shared reports that another device spends this device's pool: one card
-// under two backends (planSlots).
-func (g *devTier) shared() bool { return g.pool != nil && g.pool.devs > 1 }
+// under two backends (planSlots), or another tier a registry gave the card.
+func (g *devTier) shared() bool { return g.pool != nil && g.pool.devs.Load() > 1 }
 
 // alloc is an n-byte buffer on the device. Inside a scratch window on a
 // shared pool its footprint is held first (winTake): the window charges what
@@ -2390,7 +2392,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 	if pool == nil {
 		pool = NewPool(s.Dev.Name(), limit)
 	}
-	pool.devs++
+	pool.devs.Add(1)
 	why := s.Why
 	if why == "" {
 		why = "the caller set it"

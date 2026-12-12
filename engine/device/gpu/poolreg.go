@@ -45,7 +45,8 @@ func (r *PoolRegistry) poolFor(key string, p *Pool) *Pool {
 // tier's members are its peers too (fromPeers). A device of a registry's pool
 // takes its place in the registry's order, which a tier's devices take in
 // their own order, so a device locking another tier's in that order keeps
-// the one lock order lockPair keeps within a tier.
+// the one lock order lockPair keeps within a tier; a pool no registry holds
+// orders its own members, a sibling's after its parent's.
 func (p *Pool) join(d *devShared) {
 	if r := p.reg; r != nil {
 		r.mu.Lock()
@@ -57,10 +58,22 @@ func (p *Pool) join(d *devShared) {
 	// watch that fills it allocates nothing.
 	p.keepMu.Lock()
 	p.mu.Lock()
+	if p.reg == nil {
+		p.seq++
+		d.seq = p.seq
+	}
 	p.members = append(p.members, d)
 	p.keepMs = slices.Grow(p.keepMs[:0], len(p.members))
 	p.mu.Unlock()
 	p.keepMu.Unlock()
+}
+
+// spentBeside reports that more than one device spends p: another tier's,
+// a sibling's, or another backend's of the card.
+func (p *Pool) spentBeside() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.members) > 1
 }
 
 // leave takes d out of p's members, before its tier closes.
