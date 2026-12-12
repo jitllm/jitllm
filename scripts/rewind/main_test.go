@@ -148,6 +148,19 @@ func TestADeclaredRemovalPasses(t *testing.T) {
 	}
 }
 
+// A generated file is rebuilt whole, so an older copy of it is not a rewind;
+// the rest of the commit still is.
+func TestAGeneratedFileIsNotJudged(t *testing.T) {
+	r, oldMain := fixture(t)
+	r.write(".gitattributes", []string{"a.txt linguist-generated"})
+	r.git(t2, "add", "-A")
+	r.git(t2, "commit", "-qm", "a.txt is generated")
+	fs := run(t, r, rewindCommit(r, oldMain), "")
+	if len(fs) != 1 || fs[0].Path != "f.go" {
+		t.Fatalf("want only f.go flagged: %+v", fs)
+	}
+}
+
 func TestRemovesLines(t *testing.T) {
 	got := removes("x\nRemoves: a/b.go (why)\n  Removes: no\nRemoves: dir/\n")
 	if strings.Join(got, ",") != "a/b.go,dir/" {
