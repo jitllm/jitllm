@@ -215,7 +215,7 @@ func (f *Frames) specWorker() {
 		q.mu.Unlock()
 		off, size := f.file.pageAt(p)
 		rs[0] = Range{Off: off, N: size}
-		switch err := v.ensureRanges(p, rs, true); {
+		switch err := v.ensureRanges(p, rs, claimSpec); {
 		case err == nil:
 		case errors.Is(err, errSpecFull):
 			q.skipped.Add(1)
@@ -261,6 +261,32 @@ func (f *Frames) EnsureExperts(e *Entry, sel []uint32) error {
 	if !cold {
 		return nil
 	}
+	// A page the source holds is a copy, not a read: copied in turn, here,
+	// with nothing to overlap and nothing allocated. The file's pages are
+	// read concurrently.
+	src := f.source.Load()
+	reads := false
+	for _, x := range sel {
+		p := f.file.ExpertPage(e, int(x))
+		switch {
+		case f.demandWarm(p):
+		case src != nil && src.Filled(p):
+			if err := f.EnsurePage(p); err != nil {
+				return err
+			}
+		default:
+			reads = true
+		}
+	}
+	if !reads {
+		return nil
+	}
+	return f.readExperts(e, sel)
+}
+
+// readExperts reads the pages of sel's experts not in memory, one on the
+// caller and the rest concurrently.
+func (f *Frames) readExperts(e *Entry, sel []uint32) error {
 	var (
 		wg    sync.WaitGroup
 		errMu sync.Mutex

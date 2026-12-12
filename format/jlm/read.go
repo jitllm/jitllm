@@ -203,6 +203,9 @@ type frameCore struct {
 	// recycledSpare is the array flushRecycled handed back, kept for the next
 	// retire so a page-in does not grow a fresh one. Guarded by mu.
 	recycledSpare [][]byte
+	// flushMu orders flushRecycled's callers, so the two arrays they swap
+	// are never both out and a third made.
+	flushMu sync.Mutex
 	// freeFilled holds the validity maps of evicted pages for claim to reuse:
 	// a paged decode claims a frame per block per token. Guarded by mu.
 	freeFilled [][]bool
@@ -1085,6 +1088,9 @@ func (f *Frames) DropPage(i int) {
 func (f *Frames) dropFilled(i int) {
 	if f.filled == nil || f.filled[i] == nil {
 		return
+	}
+	if f.freeFilled == nil {
+		f.freeFilled = make([][]bool, 0, len(f.pages))
 	}
 	f.freeFilled = append(f.freeFilled, f.filled[i])
 	f.filled[i] = nil

@@ -226,6 +226,41 @@ type streamBank struct {
 	// seen marks the experts a step's misses counted (missed), at mark.
 	seen []uint32
 	mark uint32
+	// first is the page of the block's expert 0 in fr's file, -1 for none,
+	// found once (firstPage).
+	first    int
+	firstSet bool
+}
+
+// firstPage is st.first, found the first time it is asked.
+func (st *streamBank) firstPage() int {
+	if !st.firstSet {
+		st.first, st.firstSet = -1, true
+		if st.fr != nil {
+			st.first = st.fr.File().FirstExpertPage(st.li)
+		}
+	}
+	return st.first
+}
+
+// dropStaged lets the card's frames give up the expert pages a fill sent,
+// where the host's frames they copy them from (jlm.Frames.SetSource) hold
+// them: the host holds each page once, and the card's copy was staging for
+// the transfer alone. A page the host had no room for stays in the staging.
+func (st *streamBank) dropStaged() {
+	if st.fr == nil {
+		return
+	}
+	src := st.fr.Source()
+	p0 := st.firstPage()
+	if src == nil || p0 < 0 {
+		return
+	}
+	for _, it := range st.items {
+		if p := p0 + int(it.e); src.Filled(p) {
+			st.fr.DropPage(p)
+		}
+	}
 }
 
 // growF32 returns s resized to n, reusing its array when it is big enough.
@@ -366,6 +401,11 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 			g.TStreamPut += time.Since(t1)
 		}
 	}
+	st.dropStaged()
+	// The staging's frames were handed out again under this submission's
+	// lock, so their ranges were queued (forget): applied here, the queue
+	// is as long as one fill's frames and never grows.
+	g.applyForgets()
 	return err
 }
 

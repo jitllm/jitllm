@@ -1836,9 +1836,12 @@ type devShared struct {
 	// held, possibly by the very call whose page-in asked (forget.go); every
 	// lookup by pointer applies them first. forgetPend says there are any,
 	// so that lookup costs one atomic load when there are none.
-	forgetMu   sync.Mutex
-	forgets    [][2]uintptr
-	forgetPend atomic.Bool
+	forgetMu sync.Mutex
+	forgets  [][2]uintptr
+	// forgetSpare is the array applyForgets last emptied, for the next
+	// queue: a stream's staging recycles a frame every miss.
+	forgetSpare [][2]uintptr
+	forgetPend  atomic.Bool
 	// packing is every prewarm pack running outside g.mu, by its source
 	// address, so a forget covering it spoils it. Guarded by mu.
 	packing []*packing

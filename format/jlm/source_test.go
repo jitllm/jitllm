@@ -10,11 +10,14 @@ import (
 
 // TestFramesReadThroughTheirSource: frames with a source over the same file
 // (jlm.Frames.SetSource: a card's staging over the host's frames) copy every
-// page the source holds and read only what it does not. Every copy is held
-// to the file's bytes.
+// page the source holds and read only what it does not; an expert page they
+// read is handed to the source while the source has room for it without
+// evicting, and kept out of it otherwise. Admit fills spare room alone. Every
+// copy is held to the file's bytes.
 //
 // VIOLATION SIGNATURE. Frames that ignore their source read the file for the
-// page the source holds (the read count moves).
+// page the source holds (the read count moves), and a source that adopts
+// nothing leaves the expert page the frames read out of host memory.
 func TestFramesReadThroughTheirSource(t *testing.T) {
 	src, _ := mixedExpertSource(t)
 	dst := filepath.Join(t.TempDir(), "m.jlm")
@@ -40,10 +43,10 @@ func TestFramesReadThroughTheirSource(t *testing.T) {
 	}
 	block := c.PageOf(0)
 	e0 := c.FirstExpertPage(0)
-	if e0 < 0 {
+	if e0 < 0 || h.NExpPages < 3 {
 		t.Fatalf("the fixture's block 0 has no expert pages (first %d, %d in all)", e0, h.NExpPages)
 	}
-	wBlock, wE0 := want(block), want(e0)
+	wBlock, wE0, wE1, wE2 := want(block), want(e0), want(e0+1), want(e0+2)
 
 	host, err := jlm.NewFrames(c, jlm.Budget(uint64(len(wBlock))+2*h.ExpPageSize))
 	if err != nil {
@@ -78,11 +81,42 @@ func TestFramesReadThroughTheirSource(t *testing.T) {
 		t.Fatal("the copied page is not the file's")
 	}
 
-	reads = c.Reads()
-	if err := card.EnsurePage(e0); err != nil {
+	// An expert page the host lacks: the card reads it and the host takes it
+	// in, room allowing; the next one fits, the third does not.
+	for i, p := range []int{e0, e0 + 1, e0 + 2} {
+		if err := card.EnsurePage(p); err != nil {
+			t.Fatal(err)
+		}
+		w := [][]byte{wE0, wE1, wE2}[i]
+		if !bytes.Equal(card.Page(p), w) {
+			t.Fatalf("expert page %d read by the card is not the file's", p)
+		}
+		switch kept := host.Filled(p); {
+		case i < 2 && !kept:
+			t.Fatalf("expert page %d: the host had room and did not take what the card read", p)
+		case i < 2 && !bytes.Equal(host.Page(p), w):
+			t.Fatalf("expert page %d handed to the host is not the file's", p)
+		case i == 2 && host.Resident(p):
+			t.Fatalf("expert page %d: the host took a page past its budget", p)
+		}
+	}
+	if got := host.Adopted(); got != int64(len(wE0)+len(wE1)) {
+		t.Fatalf("the host took in %d bytes, the two pages it had room for are %d", got, len(wE0)+len(wE1))
+	}
+
+	// Admit fills spare room and never evicts: the host is full.
+	if ok, err := host.Admit(e0 + 2); err != nil || ok {
+		t.Fatalf("Admit into a full budget: %v, %v", ok, err)
+	}
+	if !host.Resident(e0) || !host.Resident(e0+1) || !host.Resident(block) {
+		t.Fatal("Admit evicted a page")
+	}
+	free, err := jlm.NewFrames(c)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Reads() == reads || !bytes.Equal(card.Page(e0), wE0) {
-		t.Fatal("a page the source does not hold was not read from the file")
+	defer free.Close()
+	if ok, err := free.Admit(e0 + 2); err != nil || !ok || !bytes.Equal(free.Page(e0+2), wE2) {
+		t.Fatalf("Admit with room: %v, %v", ok, err)
 	}
 }

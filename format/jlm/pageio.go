@@ -46,8 +46,10 @@ type ioPlan struct {
 	pieces []ioPiece
 	errs   []error
 	wg     sync.WaitGroup
-	// ranges is a page-in's runs as file ranges (fromSource).
+	// ranges and adopt are a page-in's runs as file ranges and as the
+	// chunks its source takes in (fromSource, adopt).
 	ranges []Range
+	adopt  []run
 }
 
 func (f *Frames) getPlan() *ioPlan {
