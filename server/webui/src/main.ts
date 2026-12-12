@@ -1,9 +1,9 @@
 import { create } from "@bufbuild/protobuf";
 import { GenerateRequestSchema } from "./gen/jitllm/v1/inference_pb";
-import { FinishReason } from "./gen/jitllm/v1/common_pb";
+import { FinishReason, Think } from "./gen/jitllm/v1/common_pb";
 import { h, clear } from "./dom.ts";
 import { markdown } from "./md.ts";
-import { parseStop, optNumber, requestMessages, splitThink, human } from "./chat.ts";
+import { parseStop, optNumber, requestMessages, splitThink, human, thinksOf, thinkFor, nextThink } from "./chat.ts";
 import { infer, errText, isUnauth, keepKey, hasKey, isCancel, models as modelsApi } from "./api.ts";
 import { live, start, subscribe, refreshLists, changed, loadedIds } from "./live.ts";
 import { settings, saveSettings, allChats, newChat, touch, dropChat, saveChats, type Chat, type Msg, type Meta } from "./store.ts";
@@ -26,6 +26,20 @@ let stick = true;
 // whose model is not loaded has none to run on until its model comes back or
 // another is chosen for it.
 const chatModel = () => (chat.model && loadedIds().includes(chat.model) ? chat.model : "");
+// The thinking settings the chat's model takes, and the one a turn asks for.
+const chatThinks = () => thinksOf(live.list?.loaded.find((m) => m.modelId === chatModel())?.capabilities);
+const chatThink = () => thinkFor(settings.think, chatThinks());
+const THINK: Record<string, Think> = { on: Think.ON, off: Think.OFF, low: Think.LOW, medium: Think.MEDIUM, high: Think.HIGH };
+function setThink(arg: string) {
+  const thinks = chatThinks();
+  if (thinks.length === 0) { toast("This model's template takes no thinking setting", true); return; }
+  if (arg === "") settings.think = nextThink(chatThink(), thinks);
+  else if (arg === "auto") settings.think = "";
+  else if (thinks.includes(arg)) settings.think = arg;
+  else { toast("This model takes thinking " + ["auto", ...thinks].join(", "), true); return; }
+  saveSettings(); drawFoot();
+  toast("Thinking " + (settings.think || "auto"));
+}
 function defaultModel(): string {
   const ids = loadedIds();
   const last = allChats().find((c) => c !== chat && c.model && ids.includes(c.model));
@@ -39,7 +53,7 @@ function setChatModel(id: string) {
   sess.ensure(chat.id, id).catch((e) => toast(errText(e), true));
   if (had) toast("This chat now continues on " + id);
   panel.followChat();
-  drawHeader(); drawChats(); changed();
+  drawHeader(); drawChats(); drawFoot(); changed();
 }
 function ensureSession() {
   const model = chatModel();
@@ -297,10 +311,20 @@ function drawComposer() {
       ta,
       busy ? h("button", { class: "send stop", title: "Stop (Esc)", text: "■", on: { click: stop } })
         : h("button", { class: "send", title: "Send (Enter)", text: "↑", on: { click: send } })),
-    h("div", { class: "foot dim small" }, h("span", { text: settings.chat ? "chat template" : "raw completion" }), h("span", { text: "Enter sends · Shift+Enter newline · Esc stops" })));
+    h("div", { id: "foot", class: "foot dim small" }));
+  drawFoot();
   drawThumbs();
   function grow() { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; }
   grow();
+}
+// The line under the prompt: the mode, the model's thinking setting where its
+// template takes one, and the keys. Redrawn alone, so the prompt keeps focus.
+function drawFoot() {
+  const f = document.getElementById("foot");
+  if (!f) return;
+  f.replaceChildren(h("span", { text: settings.chat ? "chat template" : "raw completion" }),
+    ...(settings.chat && chatThinks().length ? [h("button", { class: "link", text: "thinking: " + (chatThink() || "auto"), title: "The model's thinking setting: click for the next (/thinking)", on: { click: () => setThink("") } })] : []),
+    h("span", { text: "Enter sends · Shift+Enter newline · Esc stops" }));
 }
 function drawThumbs() {
   const t = document.getElementById("thumbs");
@@ -328,6 +352,7 @@ const COMMANDS: Cmd[] = [
   { name: "/chat", help: "apply the chat template", run: () => setChat(true) },
   { name: "/completion", help: "raw completion of the prompt", run: () => setChat(false) },
   { name: "/think", help: "show or hide thinking", run: toggleThink },
+  { name: "/thinking", help: "the model's thinking setting: /thinking auto|on|off|low|medium|high", run: setThink },
   { name: "/system", help: "set the system prompt: /system text", run: (a) => { settings.system = a; saveSettings(); toast(a ? "System prompt set" : "System prompt cleared"); } },
   { name: "/copy", help: "copy the last reply", run: copyLast },
   { name: "/panel", help: "show or hide the engine panel", run: togglePanel },
@@ -404,7 +429,7 @@ async function run() {
       ...(optNumber(settings.seed) !== undefined ? { seed: BigInt(Math.trunc(optNumber(settings.seed)!)) } : {}),
     },
     prompt: { input: settings.chat
-      ? { case: "chat", value: { addGenerationPrompt: true, messages: reqMsgs, ...(settings.system.trim() ? { system: settings.system.trim() } : {}) } }
+      ? { case: "chat", value: { addGenerationPrompt: true, messages: reqMsgs, ...(settings.system.trim() ? { system: settings.system.trim() } : {}), ...(chatThink() ? { think: THINK[chatThink()] } : {}) } }
       : { case: "text", value: lastUser.content } },
   });
 
@@ -584,11 +609,12 @@ drawAll();
 let lastList = "";
 subscribe(() => {
   // The header and the empty state follow the loaded list; the chat itself is left alone while a reply streams.
-  const sig = JSON.stringify([loadedIds(), live.connected, live.info?.version, live.needKey]);
+  const sig = JSON.stringify([loadedIds(), live.connected, live.info?.version, live.needKey, !!live.list]);
   if (sig !== lastList) {
     lastList = sig;
     drawHeader();
     drawKey();
+    drawFoot();
     ensureSession();
     if (!busy && chat.msgs.length === 0) drawLog();
   } else {

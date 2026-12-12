@@ -65,6 +65,9 @@ type env struct {
 	where engine.Where
 	// hub is the Hub downloads read from; "" is huggingface.co.
 	hub string
+	// think is the thinking setting the next turn asks for
+	// (session.ChatRequest.Think); "" is the template's default.
+	think string
 }
 
 // syncAPI starts, restarts or stops the API to match the settings, and

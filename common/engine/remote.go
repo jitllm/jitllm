@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/jitllm/jitllm/common/session"
 	"github.com/jitllm/jitllm/internal/localserver"
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/server/client"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -368,12 +371,14 @@ func (r *Remote) activate(path string) {
 	r.active, r.session, r.window = path, resp.Msg.GetSession().GetSessionId(), window
 	r.publishModels()
 	chatOK, vision, own := info.GetChatCapable(), info.GetHasVisionTower(), info.GetStatedSampling()
+	thinks := model.Thinks(slices.Contains(info.GetCapabilities(), "thinking"), slices.Contains(info.GetCapabilities(), "reasoning_effort"))
 	r.sh.Post(func() {
 		if !chatOK {
 			r.st.Chat.Set(false)
 		}
 		r.st.ChatCapable.Set(chatOK)
 		r.st.Vision.Set(vision)
+		r.st.Thinks.Set(thinks)
 		r.st.Own.Set(ownOf(own))
 		r.st.ModelPath.Set(path)
 		r.st.Loaded.Set(true)
@@ -507,6 +512,7 @@ func (r *Remote) Unload(path string) {
 				r.st.ModelPath.Set("")
 				r.st.ModelSummary.Set("")
 				r.st.Vision.Set(false)
+				r.st.Thinks.Set(nil)
 				r.st.Own.Set(session.Sampling{})
 				r.st.BlockMap.Set(nil)
 				r.st.Alloc.Set(session.Allocation{})
@@ -617,10 +623,42 @@ func promptOf(req session.ChatRequest) (*v1.PromptInput, error) {
 		return nil, err
 	}
 	cp := &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}
-	if cp.TemplateVars, err = client.TemplateVars(req.TemplateVars); err != nil {
+	if cp.TemplateVars, cp.Think, err = varsOf(req); err != nil {
 		return nil, err
 	}
 	return &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}}, nil
+}
+
+// varsOf is the request's template variables and thinking setting as the
+// service takes them. The service sets think's variable itself, so an entry
+// of the same name, which Think is set over, is left out.
+func varsOf(req session.ChatRequest) (map[string]*v1.TemplateValue, v1.Think, error) {
+	think := thinkOf(req.Think)
+	vars := req.TemplateVars
+	if tv := model.ThinkVars(req.Think); tv != nil && len(vars) > 0 {
+		vars = maps.Clone(vars)
+		for k := range tv {
+			delete(vars, k)
+		}
+	}
+	m, err := client.TemplateVars(vars)
+	return m, think, err
+}
+
+func thinkOf(think string) v1.Think {
+	switch think {
+	case "on":
+		return v1.Think_THINK_ON
+	case "off":
+		return v1.Think_THINK_OFF
+	case "low":
+		return v1.Think_THINK_LOW
+	case "medium":
+		return v1.Think_THINK_MEDIUM
+	case "high":
+		return v1.Think_THINK_HIGH
+	}
+	return v1.Think_THINK_UNSPECIFIED
 }
 
 func chatOf(req session.ChatRequest, images bool) ([]*v1.ChatMessage, error) {
@@ -651,10 +689,14 @@ func (r *Remote) opensThinking(req session.ChatRequest) bool {
 	if err != nil {
 		return false
 	}
+	vars, think, err := varsOf(req)
+	if err != nil {
+		return false
+	}
 	ctx, cancel := bg()
 	defer cancel()
 	resp, err := r.c.Model.ApplyChatTemplate(ctx, connect.NewRequest(&v1.ApplyChatTemplateRequest{
-		ModelId: r.ids[r.active], Messages: msgs, AddGenerationPrompt: true}))
+		ModelId: r.ids[r.active], Messages: msgs, AddGenerationPrompt: true, TemplateVars: vars, Think: think}))
 	if err != nil {
 		return false
 	}

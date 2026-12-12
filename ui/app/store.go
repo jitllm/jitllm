@@ -75,7 +75,13 @@ type Store struct {
 	// ChatCapable is false for a base model, which has no chat template. The
 	// control is disabled rather than allowed to fail once per turn.
 	ChatCapable state.Signal[bool]
-	System      state.Signal[string]
+	// Thinks are the thinking settings the loaded model's template takes
+	// (model.Thinks); the session's thinking control offers them.
+	Thinks state.Signal[[]string]
+	// Think is the setting the next turn asks for, one of Thinks; "" is the
+	// template's own default.
+	Think  state.Signal[string]
+	System state.Signal[string]
 
 	// --- telemetry ---
 	PromptTokS  state.Signal[float64]
@@ -201,6 +207,8 @@ func NewStore() *Store {
 		Draft:       state.NewSignal(""),
 		Attach:      state.NewSignal([]string(nil)),
 		Vision:      state.NewSignal(false),
+		Thinks:      state.NewSignal([]string(nil)),
+		Think:       state.NewSignal(""),
 		Chat:        state.NewSignal(false),
 		System:      state.NewSignal(""),
 
