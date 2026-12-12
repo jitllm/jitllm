@@ -53,25 +53,30 @@ func (g *GPU) claimFree() bool {
 }
 
 // sibling is a tier over g's devices for another model: their memory pools,
-// counters and options, and blocks, scratch, KV, packed arena and head of its
-// own. Callers hold g.ownMu.
+// floors, counters and options, and blocks, scratch, KV, packed arena and
+// head of its own. Its devices spend their cards' pools beside g's, so each
+// card keeps one floor across the two (Pool.planKeep), read by a watch of
+// the sibling's own. Callers hold g.ownMu.
 func (g *GPU) sibling() *GPU {
 	cfg := *g.Config
 	cfg.arena = NewArena(g.Config.arena.Limit())
 	cfg.cards = &cardList{}
 	s := &GPU{Config: &cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: g.counters,
-		parent: g, pools: g.pools, hostPool: g.hostPool}
+		parent: g, pools: g.pools, hostPool: g.hostPool, keepEvery: g.keepEvery, keepOff: g.keepOff}
 	for i, d := range g.devs {
 		s.devs = append(s.devs, s.borrow(d, i))
 		cfg.cards.devs = append(cfg.cards.devs, s.devs[i].devShared)
 	}
+	s.watchFloors()
 	return s
 }
 
-// borrow is s's device over d's: the same backend device, pool and budget,
-// a state of its own.
+// borrow is s's device over d's: the same backend device, pool, budget and
+// floor, a state of its own, a member of the pool as another tier's device
+// is. It keeps no swap slot in the pool (Pool.devs): the two models take the
+// card in turns.
 func (s *GPU) borrow(d *devTier, ord int) *devTier {
-	dv := newDevice(&devShared{
+	sh := &devShared{
 		Config:   s.Config,
 		tot:      Stats{Device: d.tot.Device},
 		dev:      d.dev,
@@ -83,8 +88,13 @@ func (s *GPU) borrow(d *devTier, ord int) *devTier {
 		res:      map[resKey]*resident{},
 		limit:    d.limit,
 		borrowed: true,
-	})
+	}
+	if !s.Config.floorFaulted("sibling") {
+		sh.floor, sh.keepCap, sh.keepPool = d.floor, d.keepCap, d.keepPool
+	}
+	dv := newDevice(sh)
 	dv.imp, dv.impAlign = d.imp, d.impAlign
+	d.pool.join(dv.devShared)
 	return dv
 }
 

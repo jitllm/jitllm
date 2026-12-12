@@ -7,6 +7,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestAPromptTakesOnlyTheSlotsItsHistoryNeeds: a card whose expert page
@@ -90,7 +91,7 @@ func TestAPromptTakesOnlyTheSlotsItsHistoryNeeds(t *testing.T) {
 				t.Fatalf("the unbudgeted space holds %d of %d pages, shrunk %d time(s): not a reference", whole.StreamCacheSize, m.Cfg.NExpert*m.Cfg.NLayer, whole.SpaceShrinks)
 			}
 			budget := whole.BudgetUsed - whole.CacheBytes + pages*stride
-			got, placed, st := run(append(streamedSpace(0), gpu.WithBudget(budget)))
+			got, placed, st := run(append(streamedSpace(0), gpu.WithBudget(sched.Bytes(budget))))
 			t.Logf("budget %d: placed with a space of %d of %d pages (%d-byte slots); after %d positions %d bytes held in the space, %d shrink(s), %d block(s) dropped, %d of %d streamed blocks in it; hits %d -> %d, %d forms asked at a step",
 				budget, placed.StreamCacheSize, m.Cfg.NExpert*m.Cfg.NLayer, stride, len(prompt)+len(decode), st.CacheBytes, st.SpaceShrinks, st.CachesDropped,
 				st.SpaceBlocks, st.Streaming, placed.StreamCacheHits, st.StreamCacheHits, st.UnformedAtStep)
@@ -189,7 +190,7 @@ func TestAStreamedMixtureComposesEachBlockOnce(t *testing.T) {
 			stride := whole.CacheBytes / uint64(whole.StreamCacheSize)
 			budget := whole.BudgetUsed - whole.CacheBytes + uint64(m.Cfg.NExpert*nl/3)*stride
 
-			g = open(append(streamedSpace(0), gpu.WithBudget(budget))...)
+			g = open(append(streamedSpace(0), gpu.WithBudget(sched.Bytes(budget)))...)
 			defer g.Close()
 			s = testInstance(t, m, 4096)
 			defer s.Close()

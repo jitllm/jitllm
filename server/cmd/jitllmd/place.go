@@ -42,7 +42,7 @@ func cmdPlace(ctx context.Context, c cli, args []string) error {
 	perRun := fs.Int("tokens", 0, "tokens to time per run, with -tune-seam")
 	rounds := fs.Int("rounds", 0, "interleaved rounds, with -tune-seam")
 
-	maxmem := fs.String("maxmem", "", "a new page budget for -model, e.g. 8G")
+	maxmem := fs.String("maxmem", "", "a new page budget for -model, e.g. 8G, or 50% of the server host's total")
 
 	promote := fs.Bool("promote", false, "place -model on its cards as a generate's promotion does, demoting less deserving models")
 	detach := fs.Bool("detach", false, "take -model off every card, its head and scratch with its blocks")
@@ -258,12 +258,12 @@ func pagerBudget(ctx context.Context, c cli, cn *conn, modelID, maxmem string) e
 		printResidency(c.out, "  ", resp.Msg.GetResidency())
 		return nil
 	}
-	b, err := gpu.ParseBytes(maxmem)
+	b, err := gpu.ParseMem(maxmem)
 	if err != nil {
 		return usagef("-maxmem: %v", err)
 	}
 	resp, err := cn.Placement.SetPageBudget(ctx, connect.NewRequest(&v1.SetPageBudgetRequest{
-		ModelId: modelID, BudgetBytes: b,
+		ModelId: modelID, BudgetBytes: b.Bytes, BudgetPercent: b.Percent,
 	}))
 	if err != nil {
 		return clientError("setting the page budget", cn.base, err)

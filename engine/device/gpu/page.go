@@ -703,7 +703,7 @@ func (g *devTier) fitsFor(n uint64, pool bool) bool {
 // Nothing is kept past a budget lowered under the device (trim). Callers
 // hold g.mu.
 func (g *devTier) keepOf(li int) uint64 {
-	if g.pool == nil || g.pool.devs < 2 || g.over() {
+	if g.pool == nil || g.pool.devs.Load() < 2 || g.over() {
 		return 0
 	}
 	k := g.slotKeep(li)
@@ -723,7 +723,7 @@ func (g *devTier) keepOf(li int) uint64 {
 // not it: a narrow page out left a wide one's page-in short, and neither
 // held the rounding and slack the page-in asks. Callers hold g.mu.
 func (g *devTier) slotKeep(li int) uint64 {
-	if g.pool == nil || g.pool.devs < 2 || g.over() {
+	if g.pool == nil || g.pool.devs.Load() < 2 || g.over() {
 		return 0
 	}
 	var w, in uint64

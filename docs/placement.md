@@ -32,15 +32,24 @@ needed resident and re-reads what it evicted from the container.
 
 | Flag | Meaning |
 |---|---|
-| `-maxmem BYTES` | host weight residency budget (default: what the cgroup or the machine has, less headroom) |
-| `-vram BYTES`, `-devices dev=BYTES` | device weight budgets (default: what each device reports free, less headroom) |
-| `-keep-free FLOOR` | memory to leave free: one figure for every device and the host (`2G`), or per device (`cuda:0=2G,cpu=4G`); `-devices cuda:0=12G/2G` gives one card a maximum and a floor, `cpu=/4G` the host a floor |
+| `-maxmem MEM` | host weight residency budget (default: what the cgroup or the machine has, less headroom) |
+| `-vram MEM`, `-devices dev=MEM` | device weight budgets (default: what each device reports free, less headroom) |
+| `-keep-free FLOOR` | memory to leave free: one figure for every device and the host (`2G`, `10%`), or per device (`cuda:0=2G,cpu=5%`); `-devices cuda:0=12G/2G` (or `=80%/10%`) gives one card a maximum and a floor, `cpu=/4G` the host a floor |
 | `-placement MAP` | where each block and the head run, per block or range |
 | `-gpu-layers N` | cap the blocks offered to the devices |
 | `-gpu-grow` | start on the CPU and move blocks onto the device while serving |
 | `-relocate` | when the device cannot grow the context, hand its last block to the host |
 | `-tune-seam` | measure whether fewer device blocks are faster, and move the seam |
 | `-kv-cache DIR`, `-kv-cache-max BYTES` | the prefix cache and its size (default 8 GiB) |
+
+Every memory figure (`MEM`, `FLOOR`) is bytes (`3G`, `512M`) or a percent of
+that device's total memory (`80%`, `12.5%`). A percent is resolved once, when
+the device opens, against the total its driver reports, and for the host
+against the total the engine reads, which the cgroup and the NUMA node bound;
+from then on everything is compared in bytes. A bare percent is per device,
+so `-keep-free 10%` keeps a tenth of each card and of the host free. A
+maximum or a floor of 100% or more is refused, and so is a percent of a device
+that reports no total memory.
 
 A floor is memory the device does not have: its budget is planned from what
 it has free less the floor, and a maximum caps that. While the model runs,
@@ -49,14 +58,31 @@ process takes memory and a card drops below its floor, the card's budget
 falls and its blocks move to the CPU, or page through the card when the CPU
 is not listed. When the host drops below its floor, its page budget falls and
 pages are evicted. When the memory comes back, the budgets rise again and the
-blocks return to the card. `jitllm doctor -keep-free ...` and `jitllmd devices`
-show each floor and the budget it gives.
+blocks return to the card. A card is one floor however many models spend
+it: `jitllmd` opens every model's tier with one `gpu.PoolRegistry`, so the
+card's free memory is read once a second and the shortfall, or the memory
+that came back, is divided between the models in proportion to what each
+holds. A library caller putting several tiers on one card passes them the
+same registry (`gpu.WithPoolRegistry`); without it each tier reads the card
+alone and gives back the whole shortfall. A tier a second model is given on
+a tier's devices (`gpu.GPU.ForModel`) keeps its parent's floors and shares
+its cards' pools, so it is part of the same plan. The host is one floor the
+same way: `jitllmd` gives every model's instance one `engine.PageFloor`, so
+the host's free memory is read once a second and the shortfall divided
+between the models' page budgets in proportion to the frames each holds. A
+library caller holding several instances passes them the same one
+(`engine.WithPageFloor`); without it each instance reads the host alone and
+gives back the whole shortfall. `jitllm doctor -keep-free ...` and `jitllmd devices`
+show each floor and the budget it gives, in bytes, with the percent asked
+beside it where it was one.
 
 ```sh
 # Keep 2 GiB free on every card and 4 GiB on the host while serving.
 ./jitllm run -keep-free 2G,cpu=4G models/model.jlm "Hello"
 # At most 12 GiB of cuda:0, and never less than 2 GiB of it free.
 ./jitllm run -devices cuda:0=12G/2G,cpu models/model.jlm "Hello"
+# A tenth of every card and 5% of the host free; cuda:0 at most 80% full.
+./jitllm run -keep-free 10%,cpu=5% -devices cuda:0=80%,cpu models/model.jlm "Hello"
 ```
 
 Shared CPU/GPU memory (an integrated GPU, Apple silicon) is counted once.

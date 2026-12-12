@@ -9,6 +9,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // turnModels are the two models TestTwoModelsTakeTurnsOnACard shares a card
@@ -56,7 +57,7 @@ func TestTwoModelsTakeTurnsOnACard(t *testing.T) {
 		t.Helper()
 		opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
 		if budget > 0 {
-			opts = append(opts, gpu.WithBudget(budget))
+			opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 		}
 		g, err := openGPU(t, opts...)
 		if err != nil || g == nil {

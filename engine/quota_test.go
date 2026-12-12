@@ -5,6 +5,7 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestAQuotaBudgetsTheFramesFromTheirFirstRead: an instance's page quota
@@ -35,7 +36,7 @@ func TestAQuotaBudgetsTheFramesFromTheirFirstRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		st := testInstance(t, m, 8, WithPageBudget(all/2))
+		st := testInstance(t, m, 8, WithPageBudget(sched.Bytes(all/2)))
 		defer st.Close()
 		if err := st.fr.WaitPreload(); err != nil {
 			t.Fatal(err)
@@ -87,9 +88,9 @@ func TestAQuotaBudgetsTheFramesFromTheirFirstRead(t *testing.T) {
 	}
 	defer m.Close()
 	cpu := sharedCPU(t)
-	a := testInstance(t, m, 8, cpu, WithPageBudget(all/4))
+	a := testInstance(t, m, 8, cpu, WithPageBudget(sched.Bytes(all/4)))
 	defer a.Close()
-	b := testInstance(t, m, 8, cpu, WithPageBudget(all/2))
+	b := testInstance(t, m, 8, cpu, WithPageBudget(sched.Bytes(all/2)))
 	if a.fr == b.fr {
 		t.Fatal("two instances on one CPU device page through one view of the frames: one order and one budget for both")
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // One binary: importing engine/device/gpu costs only libc and libdl, since the CUDA,
@@ -24,7 +25,7 @@ type openedDevices struct {
 // openDevicesBeside starts openDevices on a goroutine of its own and returns
 // the wait for what it opened: a card's driver takes up to seconds to bring
 // it up, and the caller composes meanwhile.
-func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) func() openedDevices {
+func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) func() openedDevices {
 	ch := make(chan openedDevices, 1)
 	go func() {
 		var o openedDevices
@@ -59,7 +60,7 @@ func openDevicesBeside(spec string, vram, hostBudget uint64, streamGroups, stepR
 // wins.
 //
 // extra is options the caller adds, such as -keep-free's (gpu.WithKeepFree).
-func openDevices(spec string, vram, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) (nn.LayerDevice, func(), string, error) {
+func openDevices(spec string, vram sched.Mem, hostBudget uint64, streamGroups, stepRows int, extra ...gpu.Option) (nn.LayerDevice, func(), string, error) {
 	if hostBudget == 0 {
 		hostBudget = gcPlan().Budget()
 	}

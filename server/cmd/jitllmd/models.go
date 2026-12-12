@@ -29,7 +29,7 @@ func cmdModels(ctx context.Context, c cli, args []string) error {
 	devices := fs.String("devices", "",
 		"devices for -load: auto|all|cpu|gpu[:N]|(cuda|vulkan|metal)[:DEVICE][=BYTES], comma-separated; "+
 			"a bare gpu, cuda or vulkan is every such device, a :DEVICE selector pins one")
-	maxmem := fs.String("maxmem", "", "page budget for -load, e.g. 8G")
+	maxmem := fs.String("maxmem", "", "page budget for -load, e.g. 8G, or 50% of the server host's total")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	kvF16 := fs.Bool("kv-f16", false, "force an f16 KV cache for -load (default: the engine's per-tier choice)")
 	keep := fs.Bool("keep", false, "with -load: never demote the model to make room for another")
@@ -174,12 +174,13 @@ type loadOpts struct {
 func loadModel(ctx context.Context, c cli, cn *conn, o loadOpts) error {
 	req := &v1.LoadModelRequest{Path: o.path, ModelId: o.id, DeviceIds: csv(o.devices), Keep: o.keep}
 	if o.maxmem != "" {
-		// gpu.ParseBytes, so -maxmem means what it means to `jitllm run`.
-		b, err := gpu.ParseBytes(o.maxmem)
+		// gpu.ParseMem, so -maxmem means what it means to `jitllm run`; a
+		// share is of the server's host, which the server resolves.
+		m, err := gpu.ParseMem(o.maxmem)
 		if err != nil {
 			return usagef("-maxmem: %v", err)
 		}
-		req.PageBudgetBytes = b
+		req.PageBudgetBytes, req.PageBudgetPercent = m.Bytes, m.Percent
 	}
 	if o.gpuLayersSet {
 		v := int32(o.gpuLayers)

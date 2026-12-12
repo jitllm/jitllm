@@ -1320,7 +1320,11 @@ type SetPageBudgetRequest struct {
 	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
 	// The model's budget, pinned: the other loaded models divide what is left.
 	// Zero releases the pin and the model takes a share again.
-	BudgetBytes   uint64 `protobuf:"varint,2,opt,name=budget_bytes,json=budgetBytes,proto3" json:"budget_bytes,omitempty"`
+	BudgetBytes uint64 `protobuf:"varint,2,opt,name=budget_bytes,json=budgetBytes,proto3" json:"budget_bytes,omitempty"`
+	// The budget as a share of the host's total memory, resolved once by the
+	// server against the total it reads; set in place of budget_bytes. Below
+	// 100.
+	BudgetPercent float64 `protobuf:"fixed64,3,opt,name=budget_percent,json=budgetPercent,proto3" json:"budget_percent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1365,6 +1369,13 @@ func (x *SetPageBudgetRequest) GetModelId() string {
 func (x *SetPageBudgetRequest) GetBudgetBytes() uint64 {
 	if x != nil {
 		return x.BudgetBytes
+	}
+	return 0
+}
+
+func (x *SetPageBudgetRequest) GetBudgetPercent() float64 {
+	if x != nil {
+		return x.BudgetPercent
 	}
 	return 0
 }
@@ -1935,10 +1946,11 @@ const file_jitllm_v1_placement_proto_rawDesc = "" +
 	"\x13GetResidencyRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\"J\n" +
 	"\x14GetResidencyResponse\x122\n" +
-	"\tresidency\x18\x01 \x01(\v2\x14.jitllm.v1.ResidencyR\tresidency\"T\n" +
+	"\tresidency\x18\x01 \x01(\v2\x14.jitllm.v1.ResidencyR\tresidency\"{\n" +
 	"\x14SetPageBudgetRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12!\n" +
-	"\fbudget_bytes\x18\x02 \x01(\x04R\vbudgetBytes\"_\n" +
+	"\fbudget_bytes\x18\x02 \x01(\x04R\vbudgetBytes\x12%\n" +
+	"\x0ebudget_percent\x18\x03 \x01(\x01R\rbudgetPercent\"_\n" +
 	"\x15SetPageBudgetResponse\x122\n" +
 	"\tresidency\x18\x01 \x01(\v2\x14.jitllm.v1.ResidencyR\tresidency\x12\x12\n" +
 	"\x04fits\x18\x02 \x01(\bR\x04fits\".\n" +

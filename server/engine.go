@@ -170,10 +170,12 @@ type Config struct {
 	// together; zero is DefaultTagMaxBytes.
 	TagMaxBytes int
 	// HostBudget is the host memory every loaded model's share is divided
-	// from. Zero asks the host at each load: sched.MemBudget, the smallest of
+	// from: bytes, or a share of the host's total as sched.HostFree reports
+	// it, resolved once by New. Zero -- and a share of a host that reports no
+	// total -- asks the host at each load: sched.MemBudget, the smallest of
 	// the cgroup's limit, the bound NUMA nodes' memory and what is available,
 	// less a slice, plus what this engine's models already hold.
-	HostBudget uint64
+	HostBudget sched.Mem
 	// MaxQueue is how many requests one model holds, running or waiting,
 	// before it refuses the next with ErrOverloaded: zero is 64, negative
 	// unbounded.
@@ -249,6 +251,8 @@ func (c *Config) withDefaults() {
 type Engine struct {
 	cfg     Config
 	started time.Time
+	// hostBudget is Config.HostBudget in bytes, resolved by New.
+	hostBudget uint64
 	// crews is the worker crews every model the server loads runs its CPU
 	// device's pools on, so two models on the same cores run one set of
 	// workers, taking turns, and their prefills' GOMAXPROCS are held together.
@@ -299,8 +303,10 @@ type Engine struct {
 	preempt preemptStats
 	// orch is the orchestrator's record of the moves it made.
 	orch orchestrator
-	// pools is the per-card budget every tier the engine opens shares.
+	// pools is the per-card budget every tier the engine opens shares, and
+	// floor the host's floor every model's instance keeps with the others.
 	pools *gpu.PoolRegistry
+	floor *engine.PageFloor
 
 	// devices is the hardware probe, taken once. See devices.go for why it is
 	// not re-taken on every list.
@@ -332,16 +338,23 @@ func New(cfg Config) *Engine {
 	// One fetch bound for the whole server, shared by every surface.
 	cfg.Images = cfg.Images.ready()
 	vk, _ := backend.NewVulkanDriver(backend.Opts{Admit: cfg.Admit})
+	hostBudget := cfg.HostBudget.Bytes
+	if cfg.HostBudget.Share() {
+		_, total := sched.HostFree()
+		hostBudget = cfg.HostBudget.Of(total)
+	}
 	return &Engine{
-		pools:    gpu.NewPoolRegistry(),
-		crews:    sched.NewCrews(),
-		vk:       vk,
-		cfg:      cfg,
-		started:  time.Now(),
-		models:   map[string]*LoadedModel{},
-		sessions: map[string]*Session{},
-		gates:    map[string]*gate{},
-		aliases:  map[string]string{},
+		hostBudget: hostBudget,
+		pools:      gpu.NewPoolRegistry(),
+		floor:      engine.NewPageFloor(),
+		crews:      sched.NewCrews(),
+		vk:         vk,
+		cfg:        cfg,
+		started:    time.Now(),
+		models:     map[string]*LoadedModel{},
+		sessions:   map[string]*Session{},
+		gates:      map[string]*gate{},
+		aliases:    map[string]string{},
 	}
 }
 
@@ -785,7 +798,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	// asked again first: what it has to give moved since the last load.
 	hostBudget := o.PageBudgetBytes
 	e.mu.Lock()
-	if e.cfg.HostBudget == 0 {
+	if e.hostBudget == 0 {
 		e.rereadHostLocked()
 	}
 	e.mu.Unlock()
@@ -823,14 +836,14 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		return nil, &DeviceError{err}
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
-	opts := []engine.Option{engine.WithPageBudget(hostBudget), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews)))}
+	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews)))}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
-	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && f > 0 {
-		opts = append(opts, engine.WithKeepFree(f))
+	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && !f.Zero() {
+		opts = append(opts, engine.WithKeepFree(f), engine.WithPageFloor(e.floor))
 	}
 	if o.NoReoffer || e.cfg.NoReoffer {
 		opts = append(opts, engine.WithReoffer(false))

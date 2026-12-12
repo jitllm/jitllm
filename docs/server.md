@@ -248,7 +248,7 @@ prompt store a Speculator does not use).
 
 | `jitllmd` verb | What it does |
 |---|---|
-| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-keep-free`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
+| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-host-mem`, `-keep-free`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
 | `run` | stream a generation from a running daemon |
 | `models` | list, describe, load and unload models (`-unload ID -force` closes sessions holding it instead of refusing) |
 | `devices` | the hardware and the memory that is actually spendable |
@@ -256,6 +256,21 @@ prompt store a Speculator does not use).
 | `place` | read and move the CPU/device seam and the pager budget |
 | `stats` | engine counters, once or streamed (`-watch`) |
 | `service` | `install`, `uninstall`, `start`, `stop`, `status`: jitllmd as this person's background service |
+
+Memory figures (`-maxmem`, `-host-mem`, `-keep-free`, the `-devices`
+maximum and floor) are bytes (`8G`) or a percent of the device's total
+memory (`50%`, `cuda:0=10%,cpu=5%`), as in `jitllm run`: a share of a card
+is of the total its driver reports, a share of the host of the total the
+server reads, which the cgroup and the NUMA node bound, each resolved once.
+`jitllmd models -load ... -maxmem 50%` and `jitllmd place -maxmem 50%` send
+the percent (`page_budget_percent`, `budget_percent`) and the server
+resolves it against its own host. `jitllmd devices` prints each floor in
+bytes and the percent asked beside it (`Device.keep_free_percent`); in the
+library, `server.Config.HostBudget` and `gpu.KeepFree` take a `sched.Mem`.
+Every model's tier spends a card through one pool registry, and every
+model's instance keeps the host's floor through one `engine.PageFloor`, so a
+card's floor and the host's are each kept once across the models: the
+shortfall is divided between them, not given back by each.
 
 ### The `/api` wire format
 

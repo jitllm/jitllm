@@ -13,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestSystemIsRefusedWhereTheTemplateHasNoSystemRole: -system to a model whose
@@ -36,7 +37,7 @@ func TestSystemIsRefusedWhereTheTemplateHasNoSystemRole(t *testing.T) {
 	}
 	chat := func(system string) error {
 		_, _, err := capture(t, func() error {
-			return run(dst, "hi", 2, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false, false, false, &engine.Sampler{},
+			return run(dst, "hi", 2, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false, &engine.Sampler{},
 				mediaSpec{}, nil, &chatSpec{system: system}, "", 0, 0, nil, nil)
 		})
 		return err

@@ -2,6 +2,8 @@ package server
 
 import (
 	"fmt"
+
+	"github.com/jitllm/jitllm/sched"
 )
 
 // backgroundShare is the fraction of the host budget that all backgrounded
@@ -92,8 +94,8 @@ func shares(total uint64, paths []string, active string, priority bool, pins map
 // Config.HostBudget when the caller named one, else what the host offered at
 // the last load (rereadHost). Guarded by e.mu.
 func (e *Engine) hostTotal() uint64 {
-	if e.cfg.HostBudget > 0 {
-		return e.cfg.HostBudget
+	if e.hostBudget > 0 {
+		return e.hostBudget
 	}
 	if e.total == 0 {
 		e.rereadHostLocked()
@@ -260,4 +262,19 @@ func (e *Engine) prioritise(lm *LoadedModel, p string) error {
 		e.rebudget()
 	}
 	return nil
+}
+
+// hostPercent is percent of the host's total memory in bytes, the total as
+// sched.HostFree reports it (the cgroup and the NUMA node bound it): a
+// request's share, resolved once when it is applied. what names the field
+// for the refusal.
+func hostPercent(what string, percent float64) (uint64, error) {
+	if !(percent > 0 && percent < 100) {
+		return 0, invalid("%s: %v%% is not a share of the host's memory; want one above 0 and below 100", what, percent)
+	}
+	_, total := sched.HostFree()
+	if total == 0 {
+		return 0, invalid("%s: this host reports no total memory to take %v%% of; give it in bytes", what, percent)
+	}
+	return sched.Percent(percent).Of(total), nil
 }

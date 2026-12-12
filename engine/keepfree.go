@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -9,15 +11,19 @@ import (
 	"github.com/jitllm/jitllm/sched"
 )
 
-// WithKeepFree keeps floor bytes of the host's memory free: the instance's
+// WithKeepFree keeps floor of the host's memory free -- bytes, or a share of
+// the host's total memory as sched.HostFree reports it, resolved once when
+// the instance is made -- the instance's
 // page quota is what the host would give were its free memory that much
 // smaller (sched.GCPlan.BudgetLeaving), under WithPageBudget's where one is
 // given, and while the instance runs a watch reads the host's free memory and
 // lowers the quota when another process takes it below the floor -- the
 // frames evict -- and raises it back, to at most what was asked, when the
-// memory returns. A card's floor is the tier's (gpu.WithKeepFree). Zero, the
-// default, keeps none and starts no watch.
-func WithKeepFree(floor uint64) Option {
+// memory returns. Instances given one PageFloor keep the floor together
+// (WithPageFloor); each without one reacts to the whole shortfall. A card's
+// floor is the tier's (gpu.WithKeepFree). Zero, the default, keeps none and
+// starts no watch.
+func WithKeepFree(floor sched.Mem) Option {
 	return func(l *loadOpts) { l.opt.keepFree = floor }
 }
 
@@ -37,6 +43,7 @@ const (
 
 // pageWatch is an instance's watch over the host's free memory.
 type pageWatch struct {
+	in    *Instance
 	floor uint64
 	// read is the host's free and total memory, a MemWatch's or a test's.
 	read func() (free, total uint64)
@@ -45,6 +52,202 @@ type pageWatch struct {
 	asked                 atomic.Uint64
 	reads, shrinks, grows atomic.Int64
 	stop, done            chan struct{}
+	// set is the floor this watch keeps with the others of its PageFloor;
+	// seen is the last of its plans this watch took, and gen, op and to the
+	// plan's answer for it from the frames' held bytes, the quota and the
+	// asked quota it read, held, quota and most (PageFloor.divide). Under
+	// set.mu.
+	set               *PageFloor
+	seen, gen, to     uint64
+	op                floorOp
+	held, quota, most uint64
+}
+
+// floorOp is what a floor's plan asks of one instance's quota.
+type floorOp int8
+
+const (
+	floorNone floorOp = iota
+	floorSqueeze
+	floorRaise
+)
+
+// PageFloor is the host's one floor across every instance opened with it
+// (WithPageFloor): the host's free memory read once a period, and the
+// shortfall below the floor, or the memory past it that came back, divided
+// between the instances' page quotas (divide). Instances without one each
+// react to the whole shortfall, so a process holding several models -- a
+// server -- passes one to every instance it makes. The zero value is
+// ready.
+type PageFloor struct {
+	mu      sync.Mutex
+	gen     uint64
+	members []*pageWatch
+}
+
+// NewPageFloor is a floor no instance keeps yet.
+func NewPageFloor() *PageFloor { return &PageFloor{} }
+
+// WithPageFloor has the instance keep its host floor (WithKeepFree) with
+// every other instance f was given: one reading of the host's free memory a
+// period, its shortfall given back once between them.
+func WithPageFloor(f *PageFloor) Option {
+	return func(l *loadOpts) { l.opt.pageFloor = f }
+}
+
+func (f *PageFloor) join(k *pageWatch) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k.set = f
+	f.members = append(f.members, k)
+}
+
+func (f *PageFloor) leave(k *pageWatch) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i := slices.Index(f.members, k); i >= 0 {
+		f.members = slices.Delete(f.members, i, i+1)
+	}
+}
+
+// plan is k's part of the floor's plan: a watch that took the last plan
+// reads the host's free memory for the next and divides it between every
+// member; the others take what it gave them. So the host is read once a
+// period however many instances keep its floor, and they together give the
+// shortfall back once.
+func (f *PageFloor) plan(k *pageWatch) (floorOp, uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k.seen == f.gen {
+		free, _ := k.read()
+		k.reads.Add(1)
+		if free == 0 {
+			return floorNone, 0
+		}
+		f.divide(free)
+	}
+	k.seen = f.gen
+	if k.gen != f.gen {
+		return floorNone, 0
+	}
+	return k.op, k.to
+}
+
+// divide divides the host's shortfall below its floor, or the memory past
+// it, between the members' quotas, from one reading of its free memory. The
+// floor is the strictest member's. Under mu.
+//
+// Below the floor, what the members' quotas already take below what their
+// frames hold is on its way out and is not asked again; the rest, the
+// shortfall and keepBand, comes off each member's held bytes in proportion
+// to them, to a page at least. Past the floor and twice keepBand, the members
+// whose quota is under what was asked are raised: what their quotas grant
+// past what they hold is on its way in, and the rest of the free memory past
+// the floor and keepBand is divided in proportion to what each lacks of what
+// it asked, never past it. With one member this is the instance's own
+// watch: the frames it holds and the free memory past the floor and
+// keepBand.
+func (f *PageFloor) divide(free uint64) {
+	f.gen++
+	ms := f.members
+	var floor uint64
+	for _, m := range ms {
+		m.held, m.quota, m.most = m.in.fr.Held(), m.in.pageQuota.Load(), m.asked.Load()
+		m.gen, m.op, m.to = f.gen, floorNone, 0
+		floor = max(floor, m.floor)
+	}
+	switch {
+	case free < floor:
+		var pending, base uint64
+		for _, m := range ms {
+			b := m.under()
+			pending += m.held - b
+			base += b
+		}
+		need := sat(sat(floor+keepBand, free), pending)
+		left := need
+		for i, m := range ms {
+			if need == 0 {
+				break
+			}
+			b := m.under()
+			share := left
+			if i < len(ms)-1 && base > 0 {
+				share = min(left, uint64(float64(need)*float64(b)/float64(base)))
+			}
+			left -= share
+			if to := max(sat(b, share), m.in.m.PageSize()); m.quota == 0 || to < m.quota {
+				m.op, m.to = floorSqueeze, to
+			}
+		}
+	case free > floor+2*keepBand:
+		var claim uint64
+		for _, m := range ms {
+			if m.short() {
+				claim += max(m.quota, m.held) - m.held
+			}
+		}
+		avail := sat(free-floor-keepBand, claim)
+		var lack uint64
+		for _, m := range ms {
+			if m.short() {
+				lack += m.lack(avail)
+			}
+		}
+		left, grant, capped := avail, uint64(0), false
+		for i, m := range ms {
+			if !m.short() || avail == 0 || lack == 0 {
+				continue
+			}
+			b, l := max(m.quota, m.held), m.lack(avail)
+			g := min(left, l)
+			if avail < lack && i < len(ms)-1 {
+				g = min(g, uint64(float64(avail)*float64(l)/float64(lack)))
+			}
+			left -= g
+			to := b + g
+			if m.most != 0 {
+				to = min(to, m.most)
+			}
+			if to > m.quota {
+				m.op, m.to = floorRaise, to
+				grant += to - m.quota
+				capped = capped || to == m.most
+			}
+		}
+		// A raise waits for keepBand of quota across the instances, or for
+		// a member's whole asked quota, so a host at its floor does not
+		// grow and shrink on every read.
+		if grant <= keepBand && !capped {
+			for _, m := range ms {
+				if m.op == floorRaise && m.to != m.most {
+					m.op = floorNone
+				}
+			}
+		}
+	}
+}
+
+// under is what the member's frames hold within its quota, as divide read
+// them: a quota of 0 is none.
+func (k *pageWatch) under() uint64 {
+	if k.quota == 0 {
+		return k.held
+	}
+	return min(k.held, k.quota)
+}
+
+// short reports that the member's quota is below what was asked of it: a
+// raise could give it more.
+func (k *pageWatch) short() bool { return k.quota != 0 && (k.most == 0 || k.quota < k.most) }
+
+// lack is what the member's quota, or the frames past it, lack of what was
+// asked; a member asked no cap lacks all of avail.
+func (k *pageWatch) lack(avail uint64) uint64 {
+	if k.most == 0 {
+		return avail
+	}
+	return sat(k.most, max(k.quota, k.held))
 }
 
 // KeepFreeStats is the host watch's reads of free memory, the quota cuts its
@@ -62,35 +265,55 @@ func (s *Instance) KeepFreeStats() KeepFreeStats {
 	return KeepFreeStats{Reads: k.reads.Load(), Shrinks: k.shrinks.Load(), Grows: k.grows.Load()}
 }
 
-// keepQuota is the page quota a floor leaves: what the host would give were
-// its free memory floor smaller (sched.GCPlan.BudgetLeaving), under asked
-// where the caller asked one. A
-// floor at or above the host's whole memory is refused: it is not keeping
-// memory free but not running.
-func keepQuota(opt modelOpts, g sched.GCPlan, asked uint64, set bool) (uint64, error) {
-	if opt.keepFree == 0 {
-		return asked, nil
+// keepQuota is the instance's page quota and the host's floor, in bytes:
+// WithPageBudget's figure where the caller set one, else the model's plan
+// (g.Budget), and under a floor what the host would give were its free memory
+// floor smaller (sched.GCPlan.BudgetLeaving), under the caller's figure. A
+// share of the host's total is resolved here, once, against the total the
+// host reports; a share of a host that reports none is refused. A floor at
+// or above the host's whole memory is refused: it is not keeping memory free
+// but not running.
+func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
+	asked, set := opt.pageBudget, opt.pageBudgetSet
+	if opt.keepFree.Zero() && !asked.Share() {
+		if set {
+			return asked.Bytes, 0, nil
+		}
+		return g.Budget(), 0, nil
 	}
 	read := opt.hostFree
 	if read == nil {
 		read = sched.HostFree
 	}
 	free, total := read()
-	if total > 0 && opt.keepFree >= total {
-		return 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
-			float64(opt.keepFree)/(1<<30), float64(total)/(1<<30))
+	for _, m := range []sched.Mem{opt.keepFree, asked} {
+		if m.Share() && total == 0 {
+			return 0, 0, fmt.Errorf("engine: the host reports no total memory, so %s of it is no figure; give it in bytes", m)
+		}
 	}
-	q := max(sat(free, opt.keepFree)/10*8, 1)
+	quota = g.Budget()
+	if set {
+		quota = asked.Of(total)
+	}
+	floor = opt.keepFree.Of(total)
+	if floor == 0 {
+		return quota, 0, nil
+	}
+	if total > 0 && floor >= total {
+		return 0, 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
+			float64(floor)/(1<<30), float64(total)/(1<<30))
+	}
+	q := max(sat(free, floor)/10*8, 1)
 	if cap := g.Cap(); cap > 0 && cap < q {
 		q = cap
 	}
 	if b := g.Budget(); b > 0 && b < q {
 		q = b
 	}
-	if set && asked > 0 && asked < q {
-		q = asked
+	if set && quota > 0 && quota < q {
+		q = quota
 	}
-	return q, nil
+	return q, floor, nil
 }
 
 // sat is a-b, or 0 below it.
@@ -101,12 +324,14 @@ func sat(a, b uint64) uint64 {
 	return 0
 }
 
-// watchPageFloor starts the host watch with the quota the caller asked.
-func (s *Instance) watchPageFloor(asked uint64) {
-	if s.opt.keepFree == 0 {
+// watchPageFloor starts the host watch over floor, in bytes, with the quota
+// the caller asked, keeping it with the instances of WithPageFloor's set or
+// alone.
+func (s *Instance) watchPageFloor(asked, floor uint64) {
+	if floor == 0 {
 		return
 	}
-	k := &pageWatch{floor: s.opt.keepFree, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
+	k := &pageWatch{in: s, floor: floor, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
 	k.asked.Store(asked)
 	var w *sched.MemWatch
 	if k.read == nil {
@@ -117,9 +342,15 @@ func (s *Instance) watchPageFloor(asked uint64) {
 	if every <= 0 {
 		every = keepFreeEvery
 	}
+	set := s.opt.pageFloor
+	if set == nil {
+		set = NewPageFloor()
+	}
+	set.join(k)
 	s.pageKeep = k
 	go func() {
 		defer close(k.done)
+		defer set.leave(k)
 		if w != nil {
 			defer w.Close()
 		}
@@ -136,33 +367,17 @@ func (s *Instance) watchPageFloor(asked uint64) {
 	}()
 }
 
-// keepPageFloor reads the host's free memory once and moves the quota to what
-// the frames hold and the free memory past the floor and keepBand: down when
-// free memory is under the floor, to a page at least; up, to at most what the
-// caller asked, when that is keepBand past the quota.
+// keepPageFloor moves the quota as the floor's plan asks (PageFloor.plan):
+// down when the host's free memory is under the floor; up, to at most what
+// the caller asked, when the memory came back.
 func (s *Instance) keepPageFloor(k *pageWatch) {
-	free, _ := k.read()
-	k.reads.Add(1)
-	if free == 0 {
-		return
-	}
-	q := s.pageQuota.Load()
-	t := sat(s.fr.Held()+free, k.floor+keepBand)
-	switch {
-	case free < k.floor:
-		t = max(t, s.m.PageSize())
-		if q == 0 || t < q {
-			s.setPageQuota(t)
-			k.shrinks.Add(1)
-		}
-	case free > k.floor+2*keepBand && q != 0:
-		if a := k.asked.Load(); a != 0 {
-			t = min(t, a)
-		}
-		if t > q+keepBand || t > q && t == k.asked.Load() {
-			s.setPageQuota(t)
-			k.grows.Add(1)
-		}
+	switch op, to := k.set.plan(k); op {
+	case floorSqueeze:
+		s.setPageQuota(to)
+		k.shrinks.Add(1)
+	case floorRaise:
+		s.setPageQuota(to)
+		k.grows.Add(1)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -97,7 +98,7 @@ func pagingDoesNotChangeTheAnswer(t *testing.T, path string, opts ...Option) {
 		defer m.Close()
 		budgeted := slices.Clip(instOpts)
 		if frames > 0 {
-			budgeted = append(budgeted, WithPageBudget(uint64(frames)*m.PageSize()))
+			budgeted = append(budgeted, WithPageBudget(sched.Bytes(uint64(frames)*m.PageSize())))
 		}
 		in := m.Vocab.Encode("The capital of France is", true)
 		st := testInstance(t, m, len(in)+8+1, budgeted...)

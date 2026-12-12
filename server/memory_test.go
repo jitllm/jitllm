@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/jitllm/jitllm/sched"
 )
 
 // serveModel is the 1B model jitllmd served when four of them on one NUMA
@@ -61,7 +63,7 @@ func TestAServerUnderLoadStaysUnderItsBound(t *testing.T) {
 	}
 	const avail = 512 << 20
 	e := New(admitConfig(Config{ModelDir: filepath.Dir(path), Probe: oneCardProbe, Version: "test",
-		HostBudget: 190 << 30, MaxBatchRows: 64, WarmLoads: true}))
+		HostBudget: sched.Bytes(190 << 30), MaxBatchRows: 64, WarmLoads: true}))
 	e.hostAvail = func() uint64 { return avail }
 	t.Cleanup(e.Close)
 	lm, err := e.LoadModel(LoadOptions{Path: path, ModelID: "m", DeviceIDs: []string{CPUGateID}})

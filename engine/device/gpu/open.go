@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ type Option func(*openOpts)
 
 type openOpts struct {
 	spec    string
-	budget  uint64
+	budget  sched.Mem
 	host    uint64
 	hostSet bool
 	slots   []Slot
@@ -48,8 +49,9 @@ type openOpts struct {
 	keep        KeepFree
 	keepEvery   time.Duration
 	keepNoWatch bool
-	// floors is each opened device's floor, in planSlots' order.
-	floors []uint64
+	// floors is each opened device's floor and totals its total memory,
+	// read once at open (0 unknown), in planSlots' order.
+	floors, totals []uint64
 
 	// The knobs that were environment variables; see knobs.go.
 	kb          knobs
@@ -82,9 +84,10 @@ type openOpts struct {
 func WithDevices(spec string) Option { return func(o *openOpts) { o.spec = spec } }
 
 // WithBudget caps the resident weights on every device that the spec did not
-// give a budget of its own (`cuda:0=3G`). Zero, the default, asks each device
-// how much memory it has; see budgetFor.
-func WithBudget(bytes uint64) Option { return func(o *openOpts) { o.budget = bytes } }
+// give a budget of its own (`cuda:0=3G`): bytes, or a share of each device's
+// total memory. Zero, the default, asks each device how much memory it has;
+// see budgetFor.
+func WithBudget(m sched.Mem) Option { return func(o *openOpts) { o.budget = m } }
 
 // WithHostBudget states the host's weight budget, out of which the devices whose
 // memory is the host's are carved. An integrated GPU reports the host's free
@@ -146,7 +149,7 @@ func OpenWith(options ...Option) (*GPU, error) {
 	}
 	err = noDuplicates(devs, o.spec)
 	if err == nil {
-		err = refuseFloors(devs, floors)
+		o.totals, o.floors, err = resolveFigures(devs, asks, floors, o.budget)
 	}
 	if err != nil {
 		for _, d := range devs {
@@ -154,7 +157,6 @@ func OpenWith(options ...Option) (*GPU, error) {
 		}
 		return nil, err
 	}
-	o.floors = floors
 	slots := planSlots(devs, asks, o)
 	for i := range slots {
 		slots[i].Name = names[i]
@@ -171,17 +173,17 @@ func OpenWith(options ...Option) (*GPU, error) {
 //	cpu                  no device; the host runs the whole model
 //	gpu                  every GPU, as all; a machine with none is an error
 //	gpu:N                the Nth device backend.Open reports, counting from 0
-//	cuda[=BYTES]         every CUDA device, fastest first
-//	cuda:ORD[=BYTES]     one CUDA device by driver ordinal
-//	vulkan[=BYTES]       every Vulkan GPU (software rasterisers left out),
+//	cuda[=MAX]           every CUDA device, fastest first
+//	cuda:ORD[=MAX]       one CUDA device by driver ordinal
+//	vulkan[=MAX]         every Vulkan GPU (software rasterisers left out),
 //	                     fastest first; one alone when the Vulkan config pins it
-//	vulkan:SEL[=BYTES]   one Vulkan device by enumeration index or name substring
-//	metal[=BYTES]        the system default Metal device
-//	hip[=BYTES]          every AMD device ROCm reports, fastest first
-//	hip:ORD[=BYTES]      one AMD device by HIP ordinal (also rocm, amdgcn); an
+//	vulkan:SEL[=MAX]     one Vulkan device by enumeration index or name substring
+//	metal[=MAX]          the system default Metal device
+//	hip[=MAX]            every AMD device ROCm reports, fastest first
+//	hip:ORD[=MAX]        one AMD device by HIP ordinal (also rocm, amdgcn); an
 //	                     ordinal ROCm does not have, or no ROCm, is an error
 //
-// =BYTES is the most the device may hold; =BYTES/FLOOR also keeps FLOOR of its
+// =MAX is the most the device may hold; =MAX/FLOOR also keeps FLOOR of its
 // memory free (KeepFree), and =/FLOOR keeps the floor without a maximum. cpu
 // takes a floor alone (cpu=/4G): the host's maximum is -maxmem.
 //
@@ -192,7 +194,10 @@ func OpenWith(options ...Option) (*GPU, error) {
 // inside that order. The names jitllm's own reports print (ptx, spirv, msl)
 // are accepted too.
 //
-// BYTES is a byte count with an optional unit: 3G, 3GiB, 3.5g, 512M, 800000000.
+// MAX and FLOOR are each a byte count with an optional unit (3G, 3GiB, 3.5g,
+// 512M, 800000000) or a share of the device's total memory below 100% (80%,
+// 12.5%), resolved once against the total the device reports at open
+// (ParseMem).
 //
 // cpu lists the CPU as a device: alone it offers the model to no card, and
 // beside cards it is one more device a block may be placed on. A list without
@@ -221,12 +226,12 @@ func ParseDevices(spec string) ([]Entry, error) {
 				}
 				e.Floor, fig = n, most
 			}
-			if strings.TrimSpace(fig) != "" || e.Floor == 0 {
-				n, err := ParseBytes(fig)
+			if strings.TrimSpace(fig) != "" || e.Floor.Zero() {
+				n, err := ParseMem(fig)
 				if err != nil {
 					return nil, fmt.Errorf("tier: -devices %q: %w", spec, err)
 				}
-				e.Bytes = n
+				e.Max = n
 			}
 			body = body[:j]
 		}
@@ -278,7 +283,7 @@ func ParseDevices(spec string) ([]Entry, error) {
 				}
 			}
 		}
-		if e.API == "cpu" && e.Bytes > 0 {
+		if e.API == "cpu" && !e.Max.Zero() {
 			return nil, fmt.Errorf("tier: -devices %q: %q gives the host a DEVICE budget; "+
 				"the host's own budget is -maxmem", spec, text)
 		}
@@ -302,7 +307,7 @@ func ParseDevices(spec string) ([]Entry, error) {
 	return out, nil
 }
 
-const grammar = "auto | all | cpu[:sse|novnni|nodotprod|perfmap[+...]][=/FLOOR] | gpu[:N] | (cuda|hip|vulkan|metal)[:DEVICE][=BYTES[/FLOOR]], comma-separated"
+const grammar = "auto | all | cpu[:sse|novnni|nodotprod|perfmap[+...]][=/FLOOR] | gpu[:N] | (cuda|hip|vulkan|metal)[:DEVICE][=MAX[/FLOOR]], comma-separated"
 
 // Entry is one parsed device spec.
 type Entry struct {
@@ -313,11 +318,11 @@ type Entry struct {
 	// name substring for Vulkan. HasSel separates "no selector" from ":0".
 	Sel    string
 	HasSel bool
-	// Bytes is this device's weight budget from `=BYTES`, or 0 for "not said".
-	Bytes uint64
-	// Floor is the memory it keeps free, from `=BYTES/FLOOR` or `=/FLOOR`, or
-	// 0 for "not said".
-	Floor uint64
+	// Max is this device's weight budget from `=MAX`, zero for "not said".
+	Max sched.Mem
+	// Floor is the memory it keeps free, from `=MAX/FLOOR` or `=/FLOOR`, zero
+	// for "not said".
+	Floor sched.Mem
 	// Text is the entry as written, so an error and a report can quote what the
 	// caller actually typed.
 	Text string
@@ -415,21 +420,91 @@ func ParseBytes(s string) (uint64, error) {
 	return uint64(n), nil
 }
 
+// ParseMem reads a maximum: a byte count as ParseBytes reads one, or a share
+// of the device's total memory ("80%", "12.5%") below 100%, which the device
+// resolves once against the total it reports.
+func ParseMem(s string) (sched.Mem, error) {
+	if p, ok := strings.CutSuffix(strings.TrimSpace(s), "%"); ok {
+		f, err := parsePercent(s, p)
+		switch {
+		case err != nil:
+			return sched.Mem{}, err
+		case f == 0:
+			return sched.Mem{}, fmt.Errorf("%q is no memory at all, which is not a budget", s)
+		case f >= 100:
+			return sched.Mem{}, fmt.Errorf("%q is all of the device's memory or more, which leaves it no headroom; "+
+				"a maximum is a share below 100%%, and none at all takes what the device has free", s)
+		}
+		return sched.Percent(f), nil
+	}
+	n, err := ParseBytes(s)
+	if err != nil {
+		return sched.Mem{}, err
+	}
+	return sched.Bytes(n), nil
+}
+
+// parsePercent is the number before a percent sign: s is the figure as
+// written, p the number.
+func parsePercent(s, p string) (float64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+	if err != nil || f < 0 || math.IsNaN(f) {
+		return 0, fmt.Errorf("%q is not a share of the device's memory; want a percent such as 10%% or 12.5%%", s)
+	}
+	return f, nil
+}
+
+// resolveFigures reads each device's total memory once and resolves the
+// figures that are shares of it: the floors, to bytes, and the totals the
+// maxima (asks, the -vram budget) are resolved against in planSlots. A floor
+// at or above the total is refused: it would leave the device nothing, which
+// is not keeping memory free but not using the device. A share of a device
+// that reports no total is refused too, naming it.
+func resolveFigures(devs []backend.Device, asks, floors []sched.Mem, vram sched.Mem) (totals, bytes []uint64, err error) {
+	totals, bytes = make([]uint64, len(devs)), make([]uint64, len(devs))
+	for i, d := range devs {
+		fl := floors[i]
+		fig := asks[i]
+		if fig.Zero() {
+			fig = vram
+		}
+		if fl.Zero() && !fig.Share() {
+			continue
+		}
+		_, total, err := d.Mem()
+		if err != nil {
+			total = 0
+		}
+		for _, m := range []sched.Mem{fl, fig} {
+			if m.Share() && total == 0 {
+				return nil, nil, fmt.Errorf("tier: %s reports no total memory, so %s of it is no figure; give it in bytes",
+					deviceRef(d), m)
+			}
+		}
+		totals[i], bytes[i] = total, fl.Of(total)
+		if total > 0 && bytes[i] >= total {
+			return nil, nil, fmt.Errorf("tier: keeping %.2f GiB free on %s leaves it nothing: it has %.2f GiB",
+				float64(bytes[i])/(1<<30), deviceRef(d), float64(total)/(1<<30))
+		}
+	}
+	return totals, bytes, nil
+}
+
 // openEntries opens every device the entries name, in the order written, and
 // closes the ones it did open if a later one fails: a half-opened list is a
 // leak (a context, a locked OS thread, an owner goroutine), not a partial
 // success.
-func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, []uint64, error) {
+func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []string, []sched.Mem, error) {
 	do := o.devOpts()
 	b := realBackends()
 	if o.back != nil {
 		b = *o.back
 	}
 	var out []backend.Device
-	var asks []uint64
+	var asks []sched.Mem
 	var names []string
-	var floors []uint64
-	fail := func(err error) ([]backend.Device, []uint64, []string, []uint64, error) {
+	var floors []sched.Mem
+	fail := func(err error) ([]backend.Device, []sched.Mem, []string, []sched.Mem, error) {
 		for _, d := range out {
 			d.Close()
 		}
@@ -441,7 +516,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, 
 	took := func(e Entry, ds ...backend.Device) {
 		for _, d := range ds {
 			out = append(out, d)
-			asks = append(asks, e.Bytes)
+			asks = append(asks, e.Max)
 			names = append(names, e.name(len(ds)))
 			floors = append(floors, floorOf(o, d, e.name(len(ds)), e.Floor))
 		}
@@ -811,14 +886,15 @@ const hostPoolName = "host RAM"
 const minBudget = 64 << 20
 
 // planSlots gives every device a budget and the pool it spends from. asks[i] is
-// device i's own `=BYTES` from the spec, or 0 when it said nothing.
+// device i's own `=MAX` from the spec, zero when it said nothing, a share
+// resolved against o.totals[i].
 //
 // The pool is the heap, not the device (see Pool): an integrated GPU's memory
 // is system memory, so its budget and the host's are claims on the same bytes.
 // Devices land on the host pool if they answer UnifiedMemory, a shared card
 // pool when one card is reached through two APIs, and a pool of their own
 // otherwise.
-func planSlots(devs []backend.Device, asks []uint64, o openOpts) []Slot {
+func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 	host := o.host
 	if !o.hostSet {
 		host = sched.GCPlan{}.BudgetLeaving(o.keep.Host())
@@ -826,12 +902,24 @@ func planSlots(devs []backend.Device, asks []uint64, o openOpts) []Slot {
 	if host == 0 {
 		host = unifiedTotal(devs)
 	}
-	share := hostShare(host, o.budget)
+	vram := o.budget.Bytes
+	if o.budget.Share() {
+		vram = o.budget.Of(unifiedTotal(devs))
+	}
+	share := hostShare(host, vram)
 	slots := make([]Slot, len(devs))
 	for i, d := range devs {
-		ask, src := o.budget, "-vram"
-		if i < len(asks) && asks[i] > 0 {
-			ask, src = asks[i], "the spec"
+		var total uint64
+		if i < len(o.totals) {
+			total = o.totals[i]
+		}
+		fig, src := o.budget, "-vram"
+		if i < len(asks) && !asks[i].Zero() {
+			fig, src = asks[i], "the spec"
+		}
+		ask := fig.Of(total)
+		if fig.Share() {
+			src = fmt.Sprintf("%s's %s of %.2f GiB", src, fig, float64(total)/(1<<30))
 		}
 		var floor uint64
 		if i < len(o.floors) {
@@ -967,7 +1055,7 @@ func unifiedTotal(devs []backend.Device) uint64 {
 }
 
 func whyShare(o openOpts) string {
-	if o.budget > 0 {
+	if !o.budget.Zero() {
 		return "-vram, shared by every device on the host's memory"
 	}
 	return "the host budget less its headroom, shared by every device on the host's memory"

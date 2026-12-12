@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
@@ -26,13 +27,15 @@ type modelOpts struct {
 	// sched is WithScheduler's.
 	sched Scheduler
 	// pageBudget and pageBudgetSet are WithPageBudget's.
-	pageBudget    uint64
+	pageBudget    sched.Mem
 	pageBudgetSet bool
 	// keepFree and keepEvery are WithKeepFree's and WithKeepFreeEvery's;
 	// hostFree, a test's, replaces the host's free-memory read.
-	keepFree  uint64
+	keepFree  sched.Mem
 	keepEvery time.Duration
 	hostFree  func() (free, total uint64)
+	// pageFloor is WithPageFloor's.
+	pageFloor *PageFloor
 	// devSample is WithDeviceSample's setting (devsample.go).
 	devSample DeviceSampleMode
 	// profile arms the per-op nanosecond counters OpProfile reports. The
@@ -455,16 +458,19 @@ func WithDevices(specs ...string) Option {
 	return func(l *loadOpts) { l.devices = append([]string(nil), specs...) }
 }
 
-// WithPageBudget is the instance's page quota in bytes (Instance.SetPageBudget):
-// what the model's frames on its CPU device may keep for it, 0 for unlimited.
+// WithPageBudget is the instance's page quota (Instance.SetPageBudget): what
+// the model's frames on its CPU device may keep for it, 0 for unlimited; bytes,
+// or a share of the host's total memory as sched.HostFree reports it (the
+// cgroup's or the NUMA node's where those bind), resolved once when the
+// instance is made.
 // It has to be known when the instance is made, before its first page is
 // read: a container larger than the machine's memory read its whole size
 // first when the budget came after (placement.md, "Measurements once cited
 // in engine/model's comments"). With none, the quota is the model's memory
 // plan (model.WithGCPlan): MemAvailable or the cgroup limit, whichever
 // binds, times eight tenths. A quota that holds every block never evicts.
-func WithPageBudget(bytes uint64) Option {
-	return func(l *loadOpts) { l.opt.pageBudget, l.opt.pageBudgetSet = bytes, true }
+func WithPageBudget(m sched.Mem) Option {
+	return func(l *loadOpts) { l.opt.pageBudget, l.opt.pageBudgetSet = m, true }
 }
 
 // WithKVF16 forces the cache width, overriding the device's default and the

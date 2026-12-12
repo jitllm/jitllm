@@ -13,6 +13,7 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // gpuOptions turns the device tier's environment variables into gpu.Options.
@@ -207,6 +208,52 @@ func (b *byteCount) Set(s string) error {
 	}
 	*b = byteCount(n)
 	return nil
+}
+
+// memFlag is a flag holding a memory figure: a byte count as byteCount reads
+// one, a share of the device's total memory ("80%", gpu.ParseMem), or 0 for
+// "work it out".
+type memFlag sched.Mem
+
+func (m *memFlag) String() string {
+	if sched.Mem(*m).Zero() {
+		return "0"
+	}
+	return sched.Mem(*m).String()
+}
+
+func (m *memFlag) Set(s string) error {
+	if strings.TrimSpace(s) == "0" {
+		*m = memFlag{}
+		return nil
+	}
+	v, err := gpu.ParseMem(s)
+	if err != nil {
+		return err
+	}
+	*m = memFlag(v)
+	return nil
+}
+
+// memoryFlag defines a memory-figure flag on fs and returns where it lands.
+func memoryFlag(fs *flag.FlagSet, name, usage string) *sched.Mem {
+	var m memFlag
+	fs.Var(&m, name, usage)
+	return (*sched.Mem)(&m)
+}
+
+// hostBytes is m in bytes on this host: a share is of the total
+// sched.HostFree reports, which the cgroup and the NUMA node bound, as the
+// engine's own floor is.
+func hostBytes(name string, m sched.Mem) (uint64, error) {
+	if !m.Share() {
+		return m.Bytes, nil
+	}
+	_, total := sched.HostFree()
+	if total == 0 {
+		return 0, fmt.Errorf("%s %s: this host reports no total memory to take a share of; give it in bytes", name, m)
+	}
+	return m.Of(total), nil
 }
 
 // bytesFlag defines a byte-count flag on fs, defaulting to def, and returns

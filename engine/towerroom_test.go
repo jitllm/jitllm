@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestATowerPictureTheCardCannotHoldRuns places HunyuanOCR's tower on each
@@ -66,7 +67,7 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Helper()
 				opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff)}
 				if budget > 0 {
-					opts = append(opts, gpu.WithBudget(budget))
+					opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 				}
 				d, err := openGPU(t, opts...)
 				if err != nil || d == nil {

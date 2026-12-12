@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // transitionModels are the step 6 gates' models: a dense one, and a mixture
@@ -193,17 +194,17 @@ func TestAnInstanceOnTheCPUAndOneOnACardShareTheFrames(t *testing.T) {
 				}
 			}
 
-			alone := testInstance(t, m, len(ids)+1, WithPageBudget(all/2))
+			alone := testInstance(t, m, len(ids)+1, WithPageBudget(sched.Bytes(all/2)))
 			wantCPU := teacherForced(t, alone, ids)
 			alone.Close()
-			alone = testInstance(t, m, len(ids)+len(more)+1, WithPageBudget(all/2))
+			alone = testInstance(t, m, len(ids)+len(more)+1, WithPageBudget(sched.Bytes(all/2)))
 			seam(alone)
 			wantCard := teacherForced(t, alone, append(slices.Clone(ids), more...))
 			alone.Close()
 
 			cpu := sharedCPU(t)
-			x := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(all/2))
-			y := testInstance(t, m, len(ids)+len(more)+1, cpu, WithPageBudget(all/2))
+			x := testInstance(t, m, len(ids)+1, cpu, WithPageBudget(sched.Bytes(all/2)))
+			y := testInstance(t, m, len(ids)+len(more)+1, cpu, WithPageBudget(sched.Bytes(all/2)))
 			defer y.Close()
 			seam(y)
 			if !x.fr.Shares(y.fr) {
