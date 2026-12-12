@@ -19,7 +19,7 @@ const contextFullSeq = 64
 // the context holds are both cut to the room the prompt left.
 func runsToTheEndOfTheContext(t *testing.T, c clients, lm *LoadedModel, wantBatched bool) {
 	t.Helper()
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: ignoreEOSQuestion}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

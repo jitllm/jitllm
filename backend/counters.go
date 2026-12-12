@@ -26,7 +26,7 @@ type Counters struct {
 	postedCalls  atomic.Int64
 	ownerCalls   atomic.Int64
 
-	ownedDevices, ownedQueues atomic.Int64
+	ownedDevices, ownedQueues, ownedKernels, ownedRecordings atomic.Int64
 
 	orphans struct {
 		sync.Mutex
@@ -114,7 +114,8 @@ func (c *Counters) OwnerCalls() int64 { return c.ownerCalls.Load() }
 // OwnedNow is the count of live driver objects these devices hold, every
 // backend together.
 func (c *Counters) OwnedNow() Owned {
-	return Owned{Devices: c.ownedDevices.Load(), Queues: c.ownedQueues.Load()}
+	return Owned{Devices: c.ownedDevices.Load(), Queues: c.ownedQueues.Load(),
+		Kernels: c.ownedKernels.Load(), Recordings: c.ownedRecordings.Load()}
 }
 
 // Orphans is the entry point of every Vulkan kernel a device's Close found its

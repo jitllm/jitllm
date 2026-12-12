@@ -1707,6 +1707,15 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		g.layers = map[int]*layer{}
 	}
 	l := &layer{nonCausal: p.NonCausal, windowed: p.Windowed, geo: geoOf(p), vFromK: p.VFromK, graph: p.Graph, cut: p.Cut}
+	// A block refused after its norms, biases or row table were made -- a
+	// staged block whose history source is not here yet -- frees them; they
+	// are charged only once it is placed.
+	defer func() {
+		if g.layers[li] != l {
+			l.auxBytes = 0
+			g.dropLayerLocal(l)
+		}
+	}()
 	l.share, l.shareK, l.shareW = splitShareOf(p.Graph)
 	l.win, l.chunked = p.Graph.AttendWindow()
 	mkw := func(slot int, x nn.Weight) *resident {

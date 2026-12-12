@@ -15,6 +15,11 @@ type ChatRequest struct {
 	// carries its own specials and must be encoded with addSpecial=false.
 	Messages []ChatMessage
 
+	// TemplateVars are the chat template's own variables, handed to the
+	// render beside Messages: Qwen3's enable_thinking, a reasoning model's
+	// reasoning_effort. nil renders without any.
+	TemplateVars map[string]any
+
 	// Prompt is the raw text the user typed. On the completion path it is the
 	// prompt; on the chat path it is carried only so the engine can report it.
 	Prompt string

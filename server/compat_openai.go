@@ -475,7 +475,7 @@ func (e *compat) openAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if chat.Vars, err = templateVars(req.ChatTemplateKwargs, "chat_template_kwargs",
-		templateVar{"reasoning_effort", req.ReasoningEffort}); err != nil {
+		templateVar{"reasoning_effort", "reasoning_effort", req.ReasoningEffort}); err != nil {
 		oaFailErr(w, err)
 		return
 	}

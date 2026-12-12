@@ -954,7 +954,7 @@ func (e *Engine) promptIDs(r session.ChatRequest) ([]int32, error) {
 	if !r.Chat {
 		return e.m.Vocab.EncodeSpecial(r.Prompt, true), nil
 	}
-	return e.m.ChatIDs(chatMessages(r), true)
+	return e.m.ChatIDs(chatMessages(r), chatOptions(r))
 }
 
 // chatMessages is the request's conversation in the model's terms.
@@ -964,6 +964,11 @@ func chatMessages(r session.ChatRequest) []model.ChatMessage {
 		msgs = append(msgs, model.ChatMessage{Role: m.Role, Content: m.Content, Images: len(m.Images)})
 	}
 	return msgs
+}
+
+// chatOptions is what the request's chat renders with beside its messages.
+func chatOptions(r session.ChatRequest) model.ChatOptions {
+	return model.ChatOptions{Vars: r.TemplateVars, AddGenerationPrompt: true}
 }
 
 // hasImages reports whether any turn of the request carries a picture.
@@ -998,7 +1003,7 @@ func (e *Engine) imageSpans(r session.ChatRequest) ([]model.Span, error) {
 			pics = append(pics, sp)
 		}
 	}
-	return e.m.ChatSpans(chatMessages(r), pics, true)
+	return e.m.ChatSpans(chatMessages(r), pics, nil, chatOptions(r))
 }
 
 // decodePicture is the picture in the file at path.
@@ -1139,7 +1144,7 @@ func (e *Engine) templateOpensThinking(r session.ChatRequest) bool {
 	if !r.Chat || e.m == nil {
 		return false
 	}
-	rendered, err := e.m.ChatPrompt(chatMessages(r), true)
+	rendered, err := e.m.ChatPrompt(chatMessages(r), chatOptions(r))
 	if err != nil {
 		return false
 	}

@@ -371,6 +371,67 @@ func (FinishReason) EnumDescriptor() ([]byte, []int) {
 	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{5}
 }
 
+// Think is how a chat template reasons, the /api/chat surface's think: ON and
+// OFF set its enable_thinking, LOW, MEDIUM and HIGH its reasoning_effort.
+// UNSPECIFIED sets neither.
+type Think int32
+
+const (
+	Think_THINK_UNSPECIFIED Think = 0
+	Think_THINK_ON          Think = 1
+	Think_THINK_OFF         Think = 2
+	Think_THINK_LOW         Think = 3
+	Think_THINK_MEDIUM      Think = 4
+	Think_THINK_HIGH        Think = 5
+)
+
+// Enum value maps for Think.
+var (
+	Think_name = map[int32]string{
+		0: "THINK_UNSPECIFIED",
+		1: "THINK_ON",
+		2: "THINK_OFF",
+		3: "THINK_LOW",
+		4: "THINK_MEDIUM",
+		5: "THINK_HIGH",
+	}
+	Think_value = map[string]int32{
+		"THINK_UNSPECIFIED": 0,
+		"THINK_ON":          1,
+		"THINK_OFF":         2,
+		"THINK_LOW":         3,
+		"THINK_MEDIUM":      4,
+		"THINK_HIGH":        5,
+	}
+)
+
+func (x Think) Enum() *Think {
+	p := new(Think)
+	*p = x
+	return p
+}
+
+func (x Think) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Think) Descriptor() protoreflect.EnumDescriptor {
+	return file_jitllm_v1_common_proto_enumTypes[6].Descriptor()
+}
+
+func (Think) Type() protoreflect.EnumType {
+	return &file_jitllm_v1_common_proto_enumTypes[6]
+}
+
+func (x Think) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Think.Descriptor instead.
+func (Think) EnumDescriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{6}
+}
+
 // DeviceRef names one compute resource. `id` is the stable string form the CLI
 // already uses ("cpu", "cuda:0", "vulkan:1", "metal:0") so a caller can hand
 // the same token to the API and to `jitllm run -devices`.
@@ -1082,6 +1143,296 @@ func (x *DeviceCost) GetProfile() *CostProfile {
 	return nil
 }
 
+// TemplateValue is one value a chat template reads: a JSON value, with a
+// whole number apart from a float so the template sees `3` and `range(n)`
+// takes it. A value with no kind set is refused.
+type TemplateValue struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Kind:
+	//
+	//	*TemplateValue_NullValue
+	//	*TemplateValue_BoolValue
+	//	*TemplateValue_IntValue
+	//	*TemplateValue_FloatValue
+	//	*TemplateValue_StringValue
+	//	*TemplateValue_ListValue
+	//	*TemplateValue_MapValue
+	Kind          isTemplateValue_Kind `protobuf_oneof:"kind"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateValue) Reset() {
+	*x = TemplateValue{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateValue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateValue) ProtoMessage() {}
+
+func (x *TemplateValue) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateValue.ProtoReflect.Descriptor instead.
+func (*TemplateValue) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *TemplateValue) GetKind() isTemplateValue_Kind {
+	if x != nil {
+		return x.Kind
+	}
+	return nil
+}
+
+func (x *TemplateValue) GetNullValue() *TemplateNull {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_NullValue); ok {
+			return x.NullValue
+		}
+	}
+	return nil
+}
+
+func (x *TemplateValue) GetBoolValue() bool {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_BoolValue); ok {
+			return x.BoolValue
+		}
+	}
+	return false
+}
+
+func (x *TemplateValue) GetIntValue() int64 {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_IntValue); ok {
+			return x.IntValue
+		}
+	}
+	return 0
+}
+
+func (x *TemplateValue) GetFloatValue() float64 {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_FloatValue); ok {
+			return x.FloatValue
+		}
+	}
+	return 0
+}
+
+func (x *TemplateValue) GetStringValue() string {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_StringValue); ok {
+			return x.StringValue
+		}
+	}
+	return ""
+}
+
+func (x *TemplateValue) GetListValue() *TemplateList {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_ListValue); ok {
+			return x.ListValue
+		}
+	}
+	return nil
+}
+
+func (x *TemplateValue) GetMapValue() *TemplateMap {
+	if x != nil {
+		if x, ok := x.Kind.(*TemplateValue_MapValue); ok {
+			return x.MapValue
+		}
+	}
+	return nil
+}
+
+type isTemplateValue_Kind interface {
+	isTemplateValue_Kind()
+}
+
+type TemplateValue_NullValue struct {
+	NullValue *TemplateNull `protobuf:"bytes,1,opt,name=null_value,json=nullValue,proto3,oneof"`
+}
+
+type TemplateValue_BoolValue struct {
+	BoolValue bool `protobuf:"varint,2,opt,name=bool_value,json=boolValue,proto3,oneof"`
+}
+
+type TemplateValue_IntValue struct {
+	IntValue int64 `protobuf:"varint,3,opt,name=int_value,json=intValue,proto3,oneof"`
+}
+
+type TemplateValue_FloatValue struct {
+	FloatValue float64 `protobuf:"fixed64,4,opt,name=float_value,json=floatValue,proto3,oneof"`
+}
+
+type TemplateValue_StringValue struct {
+	StringValue string `protobuf:"bytes,5,opt,name=string_value,json=stringValue,proto3,oneof"`
+}
+
+type TemplateValue_ListValue struct {
+	ListValue *TemplateList `protobuf:"bytes,6,opt,name=list_value,json=listValue,proto3,oneof"`
+}
+
+type TemplateValue_MapValue struct {
+	MapValue *TemplateMap `protobuf:"bytes,7,opt,name=map_value,json=mapValue,proto3,oneof"`
+}
+
+func (*TemplateValue_NullValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_BoolValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_IntValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_FloatValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_StringValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_ListValue) isTemplateValue_Kind() {}
+
+func (*TemplateValue_MapValue) isTemplateValue_Kind() {}
+
+// TemplateNull is the template's none: JSON's null.
+type TemplateNull struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateNull) Reset() {
+	*x = TemplateNull{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateNull) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateNull) ProtoMessage() {}
+
+func (x *TemplateNull) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateNull.ProtoReflect.Descriptor instead.
+func (*TemplateNull) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{9}
+}
+
+type TemplateList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*TemplateValue       `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateList) Reset() {
+	*x = TemplateList{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateList) ProtoMessage() {}
+
+func (x *TemplateList) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateList.ProtoReflect.Descriptor instead.
+func (*TemplateList) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *TemplateList) GetItems() []*TemplateValue {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type TemplateMap struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Fields        map[string]*TemplateValue `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateMap) Reset() {
+	*x = TemplateMap{}
+	mi := &file_jitllm_v1_common_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateMap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateMap) ProtoMessage() {}
+
+func (x *TemplateMap) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_common_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateMap.ProtoReflect.Descriptor instead.
+func (*TemplateMap) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_common_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *TemplateMap) GetFields() map[string]*TemplateValue {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
 var File_jitllm_v1_common_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_common_proto_rawDesc = "" +
@@ -1155,7 +1506,28 @@ const file_jitllm_v1_common_proto_rawDesc = "" +
 	"DeviceCost\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
 	"\bhardware\x18\x02 \x01(\tR\bhardware\x120\n" +
-	"\aprofile\x18\x03 \x01(\v2\x16.jitllm.v1.CostProfileR\aprofile*}\n" +
+	"\aprofile\x18\x03 \x01(\v2\x16.jitllm.v1.CostProfileR\aprofile\"\xca\x02\n" +
+	"\rTemplateValue\x128\n" +
+	"\n" +
+	"null_value\x18\x01 \x01(\v2\x17.jitllm.v1.TemplateNullH\x00R\tnullValue\x12\x1f\n" +
+	"\n" +
+	"bool_value\x18\x02 \x01(\bH\x00R\tboolValue\x12\x1d\n" +
+	"\tint_value\x18\x03 \x01(\x03H\x00R\bintValue\x12!\n" +
+	"\vfloat_value\x18\x04 \x01(\x01H\x00R\n" +
+	"floatValue\x12#\n" +
+	"\fstring_value\x18\x05 \x01(\tH\x00R\vstringValue\x128\n" +
+	"\n" +
+	"list_value\x18\x06 \x01(\v2\x17.jitllm.v1.TemplateListH\x00R\tlistValue\x125\n" +
+	"\tmap_value\x18\a \x01(\v2\x16.jitllm.v1.TemplateMapH\x00R\bmapValueB\x06\n" +
+	"\x04kind\"\x0e\n" +
+	"\fTemplateNull\">\n" +
+	"\fTemplateList\x12.\n" +
+	"\x05items\x18\x01 \x03(\v2\x18.jitllm.v1.TemplateValueR\x05items\"\x9e\x01\n" +
+	"\vTemplateMap\x12:\n" +
+	"\x06fields\x18\x01 \x03(\v2\".jitllm.v1.TemplateMap.FieldsEntryR\x06fields\x1aS\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12.\n" +
+	"\x05value\x18\x02 \x01(\v2\x18.jitllm.v1.TemplateValueR\x05value:\x028\x01*}\n" +
 	"\aBackend\x12\x17\n" +
 	"\x13BACKEND_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vBACKEND_CPU\x10\x01\x12\x10\n" +
@@ -1189,7 +1561,15 @@ const file_jitllm_v1_common_proto_rawDesc = "" +
 	"\x11FINISH_REASON_EOS\x10\x03\x12\x1b\n" +
 	"\x17FINISH_REASON_CANCELLED\x10\x04\x12\x17\n" +
 	"\x13FINISH_REASON_ERROR\x10\x05\x12\x1c\n" +
-	"\x18FINISH_REASON_TOOL_CALLS\x10\x06B\x99\x01\n" +
+	"\x18FINISH_REASON_TOOL_CALLS\x10\x06*l\n" +
+	"\x05Think\x12\x15\n" +
+	"\x11THINK_UNSPECIFIED\x10\x00\x12\f\n" +
+	"\bTHINK_ON\x10\x01\x12\r\n" +
+	"\tTHINK_OFF\x10\x02\x12\r\n" +
+	"\tTHINK_LOW\x10\x03\x12\x10\n" +
+	"\fTHINK_MEDIUM\x10\x04\x12\x0e\n" +
+	"\n" +
+	"THINK_HIGH\x10\x05B\x99\x01\n" +
 	"\rcom.jitllm.v1B\vCommonProtoP\x01Z6github.com/jitllm/jitllm/server/gen/jitllm/v1;jitllmv1\xa2\x02\x03JXX\xaa\x02\tJitllm.V1\xca\x02\tJitllm\\V1\xe2\x02\x15Jitllm\\V1\\GPBMetadata\xea\x02\n" +
 	"Jitllm::V1b\x06proto3"
 
@@ -1205,8 +1585,8 @@ func file_jitllm_v1_common_proto_rawDescGZIP() []byte {
 	return file_jitllm_v1_common_proto_rawDescData
 }
 
-var file_jitllm_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_jitllm_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_jitllm_v1_common_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
+var file_jitllm_v1_common_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_jitllm_v1_common_proto_goTypes = []any{
 	(Backend)(0),              // 0: jitllm.v1.Backend
 	(DeviceKind)(0),           // 1: jitllm.v1.DeviceKind
@@ -1214,26 +1594,38 @@ var file_jitllm_v1_common_proto_goTypes = []any{
 	(BlockKind)(0),            // 3: jitllm.v1.BlockKind
 	(ExecutionMode)(0),        // 4: jitllm.v1.ExecutionMode
 	(FinishReason)(0),         // 5: jitllm.v1.FinishReason
-	(*DeviceRef)(nil),         // 6: jitllm.v1.DeviceRef
-	(*SamplingParams)(nil),    // 7: jitllm.v1.SamplingParams
-	(*SpeculationParams)(nil), // 8: jitllm.v1.SpeculationParams
-	(*ByteSize)(nil),          // 9: jitllm.v1.ByteSize
-	(*CostProfile)(nil),       // 10: jitllm.v1.CostProfile
-	(*CostCache)(nil),         // 11: jitllm.v1.CostCache
-	(*CostRate)(nil),          // 12: jitllm.v1.CostRate
-	(*DeviceCost)(nil),        // 13: jitllm.v1.DeviceCost
+	(Think)(0),                // 6: jitllm.v1.Think
+	(*DeviceRef)(nil),         // 7: jitllm.v1.DeviceRef
+	(*SamplingParams)(nil),    // 8: jitllm.v1.SamplingParams
+	(*SpeculationParams)(nil), // 9: jitllm.v1.SpeculationParams
+	(*ByteSize)(nil),          // 10: jitllm.v1.ByteSize
+	(*CostProfile)(nil),       // 11: jitllm.v1.CostProfile
+	(*CostCache)(nil),         // 12: jitllm.v1.CostCache
+	(*CostRate)(nil),          // 13: jitllm.v1.CostRate
+	(*DeviceCost)(nil),        // 14: jitllm.v1.DeviceCost
+	(*TemplateValue)(nil),     // 15: jitllm.v1.TemplateValue
+	(*TemplateNull)(nil),      // 16: jitllm.v1.TemplateNull
+	(*TemplateList)(nil),      // 17: jitllm.v1.TemplateList
+	(*TemplateMap)(nil),       // 18: jitllm.v1.TemplateMap
+	nil,                       // 19: jitllm.v1.TemplateMap.FieldsEntry
 }
 var file_jitllm_v1_common_proto_depIdxs = []int32{
 	0,  // 0: jitllm.v1.DeviceRef.backend:type_name -> jitllm.v1.Backend
-	11, // 1: jitllm.v1.CostProfile.caches:type_name -> jitllm.v1.CostCache
-	12, // 2: jitllm.v1.CostProfile.rates:type_name -> jitllm.v1.CostRate
-	12, // 3: jitllm.v1.CostProfile.issue:type_name -> jitllm.v1.CostRate
-	10, // 4: jitllm.v1.DeviceCost.profile:type_name -> jitllm.v1.CostProfile
-	5,  // [5:5] is the sub-list for method output_type
-	5,  // [5:5] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	12, // 1: jitllm.v1.CostProfile.caches:type_name -> jitllm.v1.CostCache
+	13, // 2: jitllm.v1.CostProfile.rates:type_name -> jitllm.v1.CostRate
+	13, // 3: jitllm.v1.CostProfile.issue:type_name -> jitllm.v1.CostRate
+	11, // 4: jitllm.v1.DeviceCost.profile:type_name -> jitllm.v1.CostProfile
+	16, // 5: jitllm.v1.TemplateValue.null_value:type_name -> jitllm.v1.TemplateNull
+	17, // 6: jitllm.v1.TemplateValue.list_value:type_name -> jitllm.v1.TemplateList
+	18, // 7: jitllm.v1.TemplateValue.map_value:type_name -> jitllm.v1.TemplateMap
+	15, // 8: jitllm.v1.TemplateList.items:type_name -> jitllm.v1.TemplateValue
+	19, // 9: jitllm.v1.TemplateMap.fields:type_name -> jitllm.v1.TemplateMap.FieldsEntry
+	15, // 10: jitllm.v1.TemplateMap.FieldsEntry.value:type_name -> jitllm.v1.TemplateValue
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_common_proto_init() }
@@ -1242,13 +1634,22 @@ func file_jitllm_v1_common_proto_init() {
 		return
 	}
 	file_jitllm_v1_common_proto_msgTypes[1].OneofWrappers = []any{}
+	file_jitllm_v1_common_proto_msgTypes[8].OneofWrappers = []any{
+		(*TemplateValue_NullValue)(nil),
+		(*TemplateValue_BoolValue)(nil),
+		(*TemplateValue_IntValue)(nil),
+		(*TemplateValue_FloatValue)(nil),
+		(*TemplateValue_StringValue)(nil),
+		(*TemplateValue_ListValue)(nil),
+		(*TemplateValue_MapValue)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_common_proto_rawDesc), len(file_jitllm_v1_common_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   8,
+			NumEnums:      7,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

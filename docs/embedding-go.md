@@ -27,7 +27,7 @@ func main() {
 
     ids, err := m.ChatIDs([]model.ChatMessage{
         {Role: "user", Content: "Why is the sky blue?"},
-    }, true)
+    }, model.ChatOptions{AddGenerationPrompt: true})
     if err != nil {
         log.Fatal(err)
     }

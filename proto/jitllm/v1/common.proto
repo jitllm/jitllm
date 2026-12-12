@@ -196,3 +196,41 @@ message DeviceCost {
   // Unset where the table holds no row for it.
   CostProfile profile = 3;
 }
+
+// TemplateValue is one value a chat template reads: a JSON value, with a
+// whole number apart from a float so the template sees `3` and `range(n)`
+// takes it. A value with no kind set is refused.
+message TemplateValue {
+  oneof kind {
+    TemplateNull null_value = 1;
+    bool bool_value = 2;
+    int64 int_value = 3;
+    double float_value = 4;
+    string string_value = 5;
+    TemplateList list_value = 6;
+    TemplateMap map_value = 7;
+  }
+}
+
+// TemplateNull is the template's none: JSON's null.
+message TemplateNull {}
+
+message TemplateList {
+  repeated TemplateValue items = 1;
+}
+
+message TemplateMap {
+  map<string, TemplateValue> fields = 1;
+}
+
+// Think is how a chat template reasons, the /api/chat surface's think: ON and
+// OFF set its enable_thinking, LOW, MEDIUM and HIGH its reasoning_effort.
+// UNSPECIFIED sets neither.
+enum Think {
+  THINK_UNSPECIFIED = 0;
+  THINK_ON = 1;
+  THINK_OFF = 2;
+  THINK_LOW = 3;
+  THINK_MEDIUM = 4;
+  THINK_HIGH = 5;
+}

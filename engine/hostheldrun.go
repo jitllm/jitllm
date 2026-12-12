@@ -73,6 +73,22 @@ func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 	}
 }
 
+// letGo is a closing instance's release of route r's device (nn.ModelCloser):
+// the last gives the card back whole, the pages the prefix cache names there
+// handed to the store its sessions share (kvHome) before they are freed.
+func (s *Instance) letGo(r int) {
+	o := s.owners[r]
+	s.owners[r] = nil
+	switch c, ok := o.(nn.ModelCloser); {
+	case ok && s.homeStore != nil:
+		c.CloseModel(s.m.Id, s.kvHome)
+	case ok:
+		c.CloseModel(s.m.Id, nil)
+	case o != nil:
+		o.ReleaseModel(s.m.Id)
+	}
+}
+
 // followSystem re-reads what the attached device holds of the system's memory and,
 // when it moved, re-divides the two budgets that pay for it: this instance's
 // expert residency and the model's pages. It runs after every placement call

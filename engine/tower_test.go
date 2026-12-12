@@ -331,7 +331,7 @@ func describePicture(t *testing.T, m *model.Model, pic image.Image, n int, io ..
 		t.Fatal(err)
 	}
 	spans, err := m.ChatSpans([]model.ChatMessage{{Role: "user", Content: "Describe this image in one sentence.", Images: 1}},
-		[]model.Span{pspan}, true)
+		[]model.Span{pspan}, nil, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestChatSpansFollowTheTemplate(t *testing.T) {
 	defer m.Close()
 	rows := make([]float32, m.Tower.Out*m.Cfg.NEmbd)
 	one := []model.ChatMessage{{Role: "user", Content: "Describe the image.", Images: 1}}
-	spans, err := m.ChatSpans(one, []model.Span{{Embd: rows}}, true)
+	spans, err := m.ChatSpans(one, []model.Span{{Embd: rows}}, nil, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,20 +430,20 @@ func TestChatSpansFollowTheTemplate(t *testing.T) {
 	}
 	// The refusals, each of which would otherwise put a picture on the wrong
 	// turn or none at all.
-	if _, err := m.ChatSpans(one, nil, true); err == nil {
+	if _, err := m.ChatSpans(one, nil, nil, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Error("one image and no picture was accepted")
 	}
 	lit := []model.ChatMessage{{Role: "user", Content: "what is <image>?", Images: 1}}
-	if _, err := m.ChatSpans(lit, []model.Span{{Embd: rows}}, true); err == nil {
+	if _, err := m.ChatSpans(lit, []model.Span{{Embd: rows}}, nil, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Error("user text holding the placeholder shifted the picture count and was accepted")
 	}
-	if _, err := m.ChatSpans(one, []model.Span{{Embd: rows[:len(rows)-1]}}, true); err == nil {
+	if _, err := m.ChatSpans(one, []model.Span{{Embd: rows[:len(rows)-1]}}, nil, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Error("a picture of a ragged row was accepted")
 	}
-	if _, err := m.ChatIDs(one, true); err == nil {
+	if _, err := m.ChatIDs(one, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Error("ChatIDs tokenized an image placeholder as text")
 	}
-	if _, err := m.ChatPrompt(one, true); err == nil {
+	if _, err := m.ChatPrompt(one, model.ChatOptions{AddGenerationPrompt: true}); err == nil {
 		t.Error("ChatPrompt rendered an image part as text")
 	}
 }
@@ -727,7 +727,7 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				spans, err := m.ChatSpans([]model.ChatMessage{{Role: "user", Content: "Describe this image in one sentence.",
-					Images: 1}}, []model.Span{{Embd: rows}}, true)
+					Images: 1}}, []model.Span{{Embd: rows}}, nil, model.ChatOptions{AddGenerationPrompt: true})
 				if err != nil {
 					t.Fatal(err)
 				}

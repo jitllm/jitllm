@@ -78,7 +78,7 @@ func TestReleaseReturnsTheBudget(t *testing.T) {
 		t.Errorf("after releasing every block, used = %d, want only what the kept code holds, %d (KV %d, recurrent %d, the next pool %d)",
 			g.used, g.keptForCode(), g.KVBytes, g.RecBytes, g.recNextBytes)
 	}
-	g.releaseModel()
+	g.releaseModel(nil)
 	if g.used != 0 {
 		t.Errorf("after releasing the model, used = %d, want 0 (leaked %d bytes: scratch %d, composed %d of it the arenas' %d, KV %d, recurrent %d, the next pool %d)",
 			g.used, g.used, g.scratch, g.instBytes, g.arenaBytes, g.KVBytes, g.RecBytes, g.recNextBytes)

@@ -46,7 +46,7 @@ func TestASharedPictureRestoresPastIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spans, err := m.ChatSpans(msgs, []model.Span{sp}, true)
+		spans, err := m.ChatSpans(msgs, []model.Span{sp}, nil, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -30,7 +30,7 @@ func TestChatStopsAtTheTurnsEnd(t *testing.T) {
 	if !ok {
 		t.Fatal("no <｜hy_Assistant｜> in the vocabulary")
 	}
-	ids, err := m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "What is the capital of France?"}}, true)
+	ids, err := m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "What is the capital of France?"}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

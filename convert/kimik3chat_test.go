@@ -92,7 +92,7 @@ func TestKimiK3ChatTemplateMatchesItsRenderer(t *testing.T) {
 				return
 			}
 			engine++
-			out, err := model.RenderChatTemplate(k3Template(t), "", "", nil, msgs, nil, c.AddGenerationPrompt)
+			out, err := model.RenderChatTemplate(k3Template(t), "", "", nil, msgs, model.ChatOptions{AddGenerationPrompt: c.AddGenerationPrompt})
 			if err != nil {
 				t.Fatal(err)
 			}

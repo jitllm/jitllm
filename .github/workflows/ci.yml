@@ -209,6 +209,7 @@ jobs:
       - name: disassemblers (linux)
         if: runner.os == 'Linux'
         run: |
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f
           sudo apt-get update -qq
           # binutils-x86-64-linux-gnu: the x86 encoder's objdump gate runs on
           # the arm64 runner too.
@@ -318,6 +319,7 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: ui
         run: |
+          sudo grep -rlZ packages.microsoft.com /etc/apt/sources.list.d | sudo xargs -0r rm -f
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends xvfb xauth mesa-vulkan-drivers imagemagick
           export VK_DRIVER_FILES

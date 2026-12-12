@@ -24,6 +24,7 @@ func mapAligned(n int) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, hostErr(err)
 	}
+	name(b)
 	return b, true, nil
 }
 
@@ -52,6 +53,7 @@ func ReserveOffHeap(n int) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, hostErr(err)
 	}
+	name(b)
 	return b, true, nil
 }
 

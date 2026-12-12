@@ -29,7 +29,7 @@ func TestSpeculationMatchesPlainGreedy(t *testing.T) {
 			"while the farmer watches from the old wooden fence.",
 	}
 	for _, q := range questions {
-		conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: q}}, nil, true)
+		conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: q}}, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,8 +73,8 @@ func TestSpeculationMatchesPlainGreedy(t *testing.T) {
 // prompt whose drafts the trunk accepts.
 func TestSpeculationKeepsLogprobs(t *testing.T) {
 	e, lm, _ := loadedEngine(t, instructModel, "inst", LoadOptions{})
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: "Repeat this sentence twice, word for " +
-		"word: the quick brown fox jumps over the lazy dog while the farmer watches from the old wooden fence."}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "Repeat this sentence twice, word for " +
+		"word: the quick brown fox jumps over the lazy dog while the farmer watches from the old wooden fence."}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +120,8 @@ func TestSpeculationRefusesAContinuePastItsRound(t *testing.T) {
 		Speculation: Speculation{Enabled: true, Draft: 6}}); err != nil {
 		t.Fatal(err)
 	}
-	conv, err := lm.m.ChatIDsTools([]model.ChatMessage{{Role: "user", Content: "Repeat this sentence twice: " +
-		"one two three four five six seven eight nine ten."}}, nil, true)
+	conv, err := lm.m.ChatIDs([]model.ChatMessage{{Role: "user", Content: "Repeat this sentence twice: " +
+		"one two three four five six seven eight nine ten."}}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

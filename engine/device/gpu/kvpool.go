@@ -614,11 +614,14 @@ func (g *devTier) flushTabs() error {
 	}
 	// The session's body is made once and kept: a prompt that maps or
 	// copies pages writes tables every call, and a closure a call is an
-	// allocation a call.
+	// allocation a call. It is the device's, so it holds the device's state
+	// and not the view that first flushed: a view kept by it keeps its
+	// session's blocks, and through them the instance and its model.
 	if g.flushFn == nil {
+		sh := g.devShared
 		g.flushFn = func(s backend.Session) {
-			for _, w := range g.tabPend {
-				if g.flushErr = s.WriteAt(w.tab, w.off*4, u32view(w.ids)); g.flushErr != nil {
+			for _, w := range sh.tabPend {
+				if sh.flushErr = s.WriteAt(w.tab, w.off*4, u32view(w.ids)); sh.flushErr != nil {
 					return
 				}
 			}

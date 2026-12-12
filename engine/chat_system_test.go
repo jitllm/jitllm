@@ -30,13 +30,13 @@ func TestEveryChatModelTakesOrRefusesASystemPrompt(t *testing.T) {
 			checked++
 			name := filepath.Base(p)
 			msgs := []model.ChatMessage{{Role: "system", Content: "be terse"}, {Role: "user", Content: "hello"}}
-			out, err := m.ChatPrompt(msgs, true)
+			out, err := m.ChatPrompt(msgs, model.ChatOptions{AddGenerationPrompt: true})
 			var sr *model.SystemRoleError
 			switch {
 			case errors.As(err, &sr):
 				refused++
 				t.Logf("%s: no system role; a system prompt is refused", name)
-				if out, err := m.ChatPrompt(msgs[1:], true); err != nil || !strings.Contains(out, "hello") {
+				if out, err := m.ChatPrompt(msgs[1:], model.ChatOptions{AddGenerationPrompt: true}); err != nil || !strings.Contains(out, "hello") {
 					t.Errorf("%s: the conversation without its system message: %q (%v)", name, out, err)
 				}
 			case err != nil:

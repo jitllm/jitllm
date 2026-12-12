@@ -80,7 +80,7 @@ func TestChatTemplateOptionReplacesTheGGUFs(t *testing.T) {
 	}
 	render := func(m *model.Model, msgs []model.ChatMessage) string {
 		t.Helper()
-		out, err := m.ChatPrompt(msgs, true)
+		out, err := m.ChatPrompt(msgs, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +107,7 @@ func TestChatTemplateOptionReplacesTheGGUFs(t *testing.T) {
 		t.Error("the GGUF's template takes a system role; this gate's control proved nothing")
 	}
 	var sr *model.SystemRoleError
-	if out, err := gg.ChatPrompt(sys, true); !errors.As(err, &sr) || sr.Message != 0 {
+	if out, err := gg.ChatPrompt(sys, model.ChatOptions{AddGenerationPrompt: true}); !errors.As(err, &sr) || sr.Message != 0 {
 		t.Errorf("the GGUF's template: %q (%v), want the system prompt refused", out, err)
 	}
 	if got, want := render(gg, sys[1:]), "<s>[INST] hi [/INST]"; got != want {
