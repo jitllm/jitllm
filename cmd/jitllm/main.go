@@ -532,7 +532,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		// ChatIDs renders AND tokenizes, because the two cannot be paired
 		// wrongly: the rendered text carries its own specials and must be
 		// encoded with addSpecial=false. See model.ChatPrompt.
-		if ids, err = m.ChatIDs(msgs, true); err != nil {
+		if ids, err = m.ChatIDs(msgs, model.ChatOptions{AddGenerationPrompt: true}); err != nil {
 			return systemErr(err)
 		}
 	}
@@ -2094,7 +2094,7 @@ func mediaSpans(m *model.Model, media mediaSpec, prompt string, chat *chatSpec) 
 		msgs = append(msgs, model.ChatMessage{Role: "system", Content: chat.system})
 	}
 	msgs = append(msgs, model.ChatMessage{Role: "user", Content: prompt, Images: len(pics), Videos: len(videos)})
-	sp, err := m.ChatSpansMedia(msgs, pics, videos, nil, model.ToolChoice{}, nil, true)
+	sp, err := m.ChatSpans(msgs, pics, videos, model.ChatOptions{AddGenerationPrompt: true})
 	return sp, systemErr(err)
 }
 

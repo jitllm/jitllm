@@ -192,8 +192,8 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := m.ChatSpansMedia([]model.ChatMessage{{Role: "user", Content: "Describe the video.", Videos: 1}}, nil,
-		[]model.VideoParts{vp}, nil, model.ToolChoice{}, nil, true)
+	chat, err := m.ChatSpans([]model.ChatMessage{{Role: "user", Content: "Describe the video.", Videos: 1}}, nil,
+		[]model.VideoParts{vp}, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

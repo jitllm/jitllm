@@ -144,7 +144,7 @@ func repl(m *model.Model, st *engine.Instance, sm *engine.Sampler, system string
 			continue
 		}
 		turn := append(msgs, model.ChatMessage{Role: "user", Content: text})
-		ids, err := m.ChatIDs(turn, true)
+		ids, err := m.ChatIDs(turn, model.ChatOptions{AddGenerationPrompt: true})
 		if err != nil {
 			return systemErr(err)
 		}

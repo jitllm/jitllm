@@ -1832,10 +1832,10 @@ type ChatInput struct {
 	// tool-call syntax around the tool's schema (tools.go); every choice is
 	// handed to a template that reads tool_choice.
 	ToolChoice model.ToolChoice
-	// Vars are the request's own template variables, a JSON object handed
-	// to the chat template beside its messages (model.ChatPromptToolChoice):
-	// chat_template_kwargs, reasoning_effort, think. nil for none.
-	Vars []byte
+	// Vars are the request's own template variables, handed to the chat
+	// template beside its messages (model.ChatOptions): chat_template_kwargs,
+	// reasoning_effort, think. nil for none.
+	Vars model.TemplateVars
 }
 
 // Prompt is what a generate runs: the member Kind names is the one read. A
@@ -3042,8 +3042,7 @@ func (e *Engine) encode(lm *LoadedModel, p Prompt, name string) ([]int32, error)
 				"would run as a RAW COMPLETION -- which produces fluent output and no signal at all; "+
 				"send a text prompt instead", ErrInvalid, lm.called(name))
 		}
-		ids, err := lm.m.ChatIDsToolChoice(p.Chat.messages(), p.Chat.Tools, p.Chat.ToolChoice, p.Chat.Vars,
-			p.Chat.AddGenerationPrompt)
+		ids, err := lm.m.ChatIDs(p.Chat.messages(), p.Chat.options())
 		return ids, chatErr(p.Chat.named(err))
 	case PromptNone, PromptSpans:
 		return nil, nil
@@ -3059,6 +3058,12 @@ func (ch *ChatInput) carriesSystem() bool {
 	return ch != nil && (ch.HasSystem || slices.ContainsFunc(ch.Messages, func(x model.ChatMessage) bool {
 		return x.Role == "system"
 	}))
+}
+
+// options is what the chat renders with beside its messages.
+func (ch *ChatInput) options() model.ChatOptions {
+	return model.ChatOptions{Tools: ch.Tools, Choice: ch.ToolChoice, Vars: ch.Vars,
+		AddGenerationPrompt: ch.AddGenerationPrompt}
 }
 
 // messages is the chat as the template takes it: a system prompt sent apart
@@ -3112,7 +3117,7 @@ func pictureSpans(s *Session, o GenerateOptions) ([]model.Span, error) {
 		}
 		videos[i] = vp
 	}
-	sp, err := m.ChatSpansMedia(ch.messages(), pics, videos, ch.Tools, ch.ToolChoice, ch.Vars, ch.AddGenerationPrompt)
+	sp, err := m.ChatSpans(ch.messages(), pics, videos, ch.options())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, ch.named(err))
 	}
