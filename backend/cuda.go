@@ -475,13 +475,16 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	}
 	m := ck.m
 	var args []unsafe.Pointer
+	var rec *cuda.LaunchRecord
 	if s.q != nil {
-		// The module's argument array is shared by every caller of the kernel,
-		// and two queues launch it at once: a queued session fills its own.
+		// The module's argument array and launch record are shared by every
+		// caller of the kernel, and two queues launch it at once: a queued
+		// session fills its own.
 		if len(bufs) > len(s.q.args) {
 			s.q.args = make([]unsafe.Pointer, len(bufs))
 		}
 		args = s.q.args[:len(bufs)]
+		rec = &s.q.rec
 	} else {
 		args = m.Args(len(bufs))
 	}
@@ -509,7 +512,7 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 			t0 = e
 		}
 	}
-	if err := m.LaunchArgs(st, groups, width, args); err != nil {
+	if err := m.LaunchArgs(st, groups, width, args, rec); err != nil {
 		return err
 	}
 	ck.noteRan()
@@ -1485,15 +1488,17 @@ func (k *cudaKern) Close() {
 
 func (k *cudaKern) Name() string { return k.name }
 
-// cudaQueue is one non-blocking stream, with the argument array its sessions
-// launch from (cuda.Module's own is shared by every caller of the kernel)
-// and the session SessionOn hands out, reused so a call allocates nothing.
+// cudaQueue is one non-blocking stream, with the argument array and launch
+// record its sessions launch from (cuda.Module's own are shared by every
+// caller of the kernel) and the session SessionOn hands out, reused so a call
+// allocates nothing.
 type cudaQueue struct {
 	once
 	c    *cudaDev
 	st   *cuda.Stream
 	mu   sync.Mutex
 	args []unsafe.Pointer
+	rec  cuda.LaunchRecord
 	s    cudaSession
 	// prev is the context a Session on the queue found current (Swap).
 	prev cuda.CUctx

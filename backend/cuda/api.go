@@ -587,8 +587,16 @@ type Module struct {
 	// dynShared is the dynamic shared memory every launch asks for; see
 	// SetDynamicShared.
 	dynShared int
-	// cfg and coop are cuLaunchKernelEx's launch and its cooperative
-	// attribute, reused as args is.
+	// rec is the launch record of a caller that brings none; see LaunchArgs.
+	rec LaunchRecord
+}
+
+// LaunchRecord is cuLaunchKernelEx's launch and its cooperative attribute,
+// filled by LaunchArgs and read by the driver during the call. Two callers
+// launching one module at once each need their own: sharing it lets one's
+// stream go into the other's launch, so a kernel runs on a stream its
+// caller's reads do not wait on.
+type LaunchRecord struct {
 	cfg  launchConfig
 	coop launchAttr
 }
@@ -636,16 +644,18 @@ func (m *Module) Launch(grid, block int, bufs ...*Buffer) error {
 	for i := range bufs {
 		args[i] = bufs[i].Arg()
 	}
-	return m.LaunchArgs(0, grid, block, args)
+	return m.LaunchArgs(0, grid, block, args, nil)
 }
 
 // LaunchArgs runs the kernel on st -- the legacy stream when st is zero -- with
 // an argument array the caller already built.
 //
-// The stream is a parameter only for capture: a graph cannot be recorded from
-// the legacy stream. Everything else, including every memcpy, stays on the
-// legacy stream.
-func (m *Module) LaunchArgs(st CUstream, grid, block int, args []unsafe.Pointer) error {
+// st is a capture's stream (a graph cannot be recorded from the legacy
+// stream) or a queue's (backend.Queued).
+//
+// rec is the caller's launch record; nil takes the module's own, which only
+// the goroutine that owns the module's other scratch (Args) may use.
+func (m *Module) LaunchArgs(st CUstream, grid, block int, args []unsafe.Pointer, rec *LaunchRecord) error {
 	if len(args) == 0 {
 		return fmt.Errorf("cuda: launch with no arguments")
 	}
@@ -665,14 +675,17 @@ func (m *Module) LaunchArgs(st CUstream, grid, block int, args []unsafe.Pointer)
 		return fmt.Errorf("cuda: launch of %d blocks; this device takes at most %d along x", grid, limit)
 	}
 	if m.drv.cuLaunchKernelEx != nil {
-		m.cfg = launchConfig{gridX: uint32(grid), gridY: 1, gridZ: 1, blockX: uint32(block), blockY: 1, blockZ: 1,
+		if rec == nil {
+			rec = &m.rec
+		}
+		rec.cfg = launchConfig{gridX: uint32(grid), gridY: 1, gridZ: 1, blockX: uint32(block), blockY: 1, blockZ: 1,
 			shared: uint32(m.dynShared), stream: st}
 		if m.Coop {
-			m.coop = launchAttr{id: launchAttrCooperative}
-			m.coop.value[0] = 1
-			m.cfg.attrs, m.cfg.nAttrs = &m.coop, 1
+			rec.coop = launchAttr{id: launchAttrCooperative}
+			rec.coop.value[0] = 1
+			rec.cfg.attrs, rec.cfg.nAttrs = &rec.coop, 1
 		}
-		return m.drv.call(m.drv.cuLaunchKernelEx(&m.cfg, m.f, unsafe.Pointer(&args[0]), nil), "cuLaunchKernelEx")
+		return m.drv.call(m.drv.cuLaunchKernelEx(&rec.cfg, m.f, unsafe.Pointer(&args[0]), nil), "cuLaunchKernelEx")
 	}
 	if m.Coop {
 		// The driver refuses a cooperative grid it cannot hold resident
