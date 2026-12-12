@@ -1316,7 +1316,7 @@ func (p *Pool) Host() bool { return p != nil && p.host }
 
 func (p *Pool) Used() uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.used }
 
-func (p *Pool) Limit() uint64 { return p.limit }
+func (p *Pool) Limit() uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.limit }
 
 // SetLimit retargets the heap this pool stands for, at runtime. It does not
 // evict: a pool is an account, not an owner, and only a device knows which of
@@ -1325,6 +1325,11 @@ func (p *Pool) Limit() uint64 { return p.limit }
 func (p *Pool) SetLimit(n uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.setLimit(n)
+}
+
+// setLimit is SetLimit under mu.
+func (p *Pool) setLimit(n uint64) {
 	if n > p.limit || n == 0 {
 		p.gen.Add(1)
 	}
@@ -1335,12 +1340,12 @@ func (p *Pool) SetLimit(n uint64) {
 // prices a whole block before uploading any of it (see blockBytes), so the
 // check and the charge are separate operations.
 func (p *Pool) room(n uint64) bool {
-	if p == nil || p.limit == 0 {
+	if p == nil {
 		return true
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.used+n <= p.limit
+	return p.limit == 0 || p.used+n <= p.limit
 }
 
 // take charges n bytes whether or not they fit, and reports whether the pool
