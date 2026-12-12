@@ -140,7 +140,7 @@ func (e *Engine) availNow() uint64 {
 	if e.hostAvail != nil {
 		return e.hostAvail()
 	}
-	return e.cfg.GC.Budget()
+	return e.cfg.GC.BudgetLeaving(e.cfg.KeepFree.Host())
 }
 
 // sharesLocked divides the host budget between the loaded models, plus extra

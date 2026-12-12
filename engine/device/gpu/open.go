@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/nn"
@@ -42,6 +43,13 @@ type openOpts struct {
 	host    uint64
 	hostSet bool
 	slots   []Slot
+	// keep, keepEvery and keepNoWatch are WithKeepFree's,
+	// WithKeepFreeEvery's and WithoutKeepFreeWatch's.
+	keep        KeepFree
+	keepEvery   time.Duration
+	keepNoWatch bool
+	// floors is each opened device's floor, in planSlots' order.
+	floors []uint64
 
 	// The knobs that were environment variables; see knobs.go.
 	kb          knobs
@@ -129,19 +137,24 @@ func OpenWith(options ...Option) (*GPU, error) {
 	if err != nil {
 		return nil, err
 	}
-	devs, asks, names, err := openEntries(es, o)
+	devs, asks, names, floors, err := openEntries(es, o)
 	if err != nil {
 		return nil, err
 	}
 	if len(devs) == 0 {
 		return nil, fmt.Errorf("tier: -devices %q asks for no device at all", specText(o.spec))
 	}
-	if err := noDuplicates(devs, o.spec); err != nil {
+	err = noDuplicates(devs, o.spec)
+	if err == nil {
+		err = refuseFloors(devs, floors)
+	}
+	if err != nil {
 		for _, d := range devs {
 			d.Close()
 		}
 		return nil, err
 	}
+	o.floors = floors
 	slots := planSlots(devs, asks, o)
 	for i := range slots {
 		slots[i].Name = names[i]
@@ -167,6 +180,10 @@ func OpenWith(options ...Option) (*GPU, error) {
 //	hip[=BYTES]          every AMD device ROCm reports, fastest first
 //	hip:ORD[=BYTES]      one AMD device by HIP ordinal (also rocm, amdgcn); an
 //	                     ordinal ROCm does not have, or no ROCm, is an error
+//
+// =BYTES is the most the device may hold; =BYTES/FLOOR also keeps FLOOR of its
+// memory free (KeepFree), and =/FLOOR keeps the floor without a maximum. cpu
+// takes a floor alone (cpu=/4G): the host's maximum is -maxmem.
 //
 // A bare backend name is every device of that backend, and the router decides
 // how many of them a model's blocks use (multi.go offers each block fastest
@@ -196,11 +213,22 @@ func ParseDevices(spec string) ([]Entry, error) {
 		e := Entry{Text: text}
 		body := text
 		if j := strings.IndexByte(body, '='); j >= 0 {
-			n, err := ParseBytes(body[j+1:])
-			if err != nil {
-				return nil, fmt.Errorf("tier: -devices %q: %w", spec, err)
+			fig := body[j+1:]
+			if most, floor, ok := strings.Cut(fig, "/"); ok {
+				n, err := parseFloor(floor)
+				if err != nil {
+					return nil, fmt.Errorf("tier: -devices %q: %q: the floor after the slash: %w", spec, text, err)
+				}
+				e.Floor, fig = n, most
 			}
-			e.Bytes, body = n, body[:j]
+			if strings.TrimSpace(fig) != "" || e.Floor == 0 {
+				n, err := ParseBytes(fig)
+				if err != nil {
+					return nil, fmt.Errorf("tier: -devices %q: %w", spec, err)
+				}
+				e.Bytes = n
+			}
+			body = body[:j]
 		}
 		if j := strings.IndexByte(body, ':'); j >= 0 {
 			e.Sel, e.HasSel, body = body[j+1:], true, body[:j]
@@ -274,7 +302,7 @@ func ParseDevices(spec string) ([]Entry, error) {
 	return out, nil
 }
 
-const grammar = "auto | all | cpu[:sse|novnni|nodotprod|perfmap[+...]] | gpu[:N] | (cuda|hip|vulkan|metal)[:DEVICE][=BYTES], comma-separated"
+const grammar = "auto | all | cpu[:sse|novnni|nodotprod|perfmap[+...]][=/FLOOR] | gpu[:N] | (cuda|hip|vulkan|metal)[:DEVICE][=BYTES[/FLOOR]], comma-separated"
 
 // Entry is one parsed device spec.
 type Entry struct {
@@ -287,6 +315,9 @@ type Entry struct {
 	HasSel bool
 	// Bytes is this device's weight budget from `=BYTES`, or 0 for "not said".
 	Bytes uint64
+	// Floor is the memory it keeps free, from `=BYTES/FLOOR` or `=/FLOOR`, or
+	// 0 for "not said".
+	Floor uint64
 	// Text is the entry as written, so an error and a report can quote what the
 	// caller actually typed.
 	Text string
@@ -388,7 +419,7 @@ func ParseBytes(s string) (uint64, error) {
 // closes the ones it did open if a later one fails: a half-opened list is a
 // leak (a context, a locked OS thread, an owner goroutine), not a partial
 // success.
-func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, error) {
+func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, []uint64, error) {
 	do := o.devOpts()
 	b := realBackends()
 	if o.back != nil {
@@ -397,11 +428,12 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, 
 	var out []backend.Device
 	var asks []uint64
 	var names []string
-	fail := func(err error) ([]backend.Device, []uint64, []string, error) {
+	var floors []uint64
+	fail := func(err error) ([]backend.Device, []uint64, []string, []uint64, error) {
 		for _, d := range out {
 			d.Close()
 		}
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	// took records the entry's own `=BYTES` against every device it opened, so
 	// `all=3G` gives three devices 3G each and `cuda:0=3G,vulkan:1=8G` gives one
@@ -411,6 +443,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, 
 			out = append(out, d)
 			asks = append(asks, e.Bytes)
 			names = append(names, e.name(len(ds)))
+			floors = append(floors, floorOf(o, d, e.name(len(ds)), e.Floor))
 		}
 	}
 	for _, e := range es {
@@ -506,7 +539,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []uint64, []string, 
 			took(e, d)
 		}
 	}
-	return out, asks, names, nil
+	return out, asks, names, floors, nil
 }
 
 // noDuplicates refuses a spec that named the same device twice: two contexts
@@ -788,7 +821,7 @@ const minBudget = 64 << 20
 func planSlots(devs []backend.Device, asks []uint64, o openOpts) []Slot {
 	host := o.host
 	if !o.hostSet {
-		host = sched.MemBudget()
+		host = sched.GCPlan{}.BudgetLeaving(o.keep.Host())
 	}
 	if host == 0 {
 		host = unifiedTotal(devs)
@@ -800,14 +833,18 @@ func planSlots(devs []backend.Device, asks []uint64, o openOpts) []Slot {
 		if i < len(asks) && asks[i] > 0 {
 			ask, src = asks[i], "the spec"
 		}
-		limit, why := budgetFor(d, ask, src)
+		var floor uint64
+		if i < len(o.floors) {
+			floor = o.floors[i]
+		}
+		limit, why := budgetFor(d, ask, src, floor)
 		if unified(d) && limit > share {
 			// The carve-out is the ceiling: the device reports the host's free
 			// memory, and a budget derived from that would hand one device most
 			// of the machine.
 			limit, why = share, whyShare(o)
 		}
-		slots[i] = Slot{Dev: d, Bytes: limit, Why: why}
+		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor}
 	}
 	// One pool per heap, in two passes: group the devices that share bytes
 	// (every unified device shares the host's; devices reporting the same
@@ -947,16 +984,35 @@ func whyShare(o openOpts) string {
 // most 1 GiB" is because an eighth of a big card is a whole block: on a 16 GiB
 // card it cost a large mixture two blocks to the host, while the peak beyond
 // the charged budget (with the widest batched mixture scratch) was ~0.5 GiB.
-func budgetFor(d backend.Device, ask uint64, src string) (uint64, string) {
-	if ask > 0 {
+//
+// A floor (KeepFree) is memory the device does not have: the rule runs on free
+// less the floor, and a maximum asked caps what it gives.
+func budgetFor(d backend.Device, ask uint64, src string, floor uint64) (uint64, string) {
+	if ask > 0 && floor == 0 {
 		return ask, src
 	}
 	free, total, err := d.Mem()
 	if err != nil {
+		if ask > 0 {
+			return ask, src
+		}
 		return defaultBudget, fmt.Sprintf("the default: %v", err)
 	}
+	return budgetFrom(free, total, ask, src, floor)
+}
+
+// budgetFrom is budgetFor on a device that reports free of total.
+func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, string) {
+	if floor > 0 {
+		limit, why := budgetFrom(sat(free, floor), total, 0, "", 0)
+		why = fmt.Sprintf("%s, keeping %.2f GiB free", why, float64(floor)/(1<<30))
+		if ask > 0 && ask < limit {
+			return ask, fmt.Sprintf("%s (under the %.2f GiB %s leaves)", src, float64(limit)/(1<<30), why)
+		}
+		return limit, why
+	}
 	if free == 0 {
-		return minBudget, fmt.Sprintf("the floor: the device reports 0 of %.2f GiB free",
+		return minBudget, fmt.Sprintf("the smallest budget: the device reports 0 of %.2f GiB free",
 			float64(total)/(1<<30))
 	}
 	head := min(free/8, maxHeadroom)
@@ -997,10 +1053,14 @@ type Budget struct {
 	Limit  uint64 // resident weight bytes this device may hold
 	Used   uint64 // what it has charged against Limit
 	Why    string // where Limit came from, in words
-	Pool   string // the heap Limit is spent from
+	// Floor is the memory the device keeps free (KeepFree), 0 none.
+	Floor uint64
+	Pool  string // the heap Limit is spent from
 	// PoolLimit is what that heap allows in total. It is smaller than the sum of
 	// its devices' limits exactly when the devices share bytes.
 	PoolLimit uint64
+	// PoolUsed is what every device spending that heap has charged to it.
+	PoolUsed uint64
 	// Host is set when the pool is the host's memory, so these bytes come off
 	// the host's own budget.
 	Host bool
@@ -1072,10 +1132,10 @@ func (g *GPU) Budgets() []Budget {
 	out := make([]Budget, 0, len(g.devs))
 	for _, d := range g.devs {
 		d.mu.Lock()
-		b := Budget{Device: d.Stats.Device, Name: d.name, Limit: d.limit, Used: d.used, Why: d.why}
+		b := Budget{Device: d.Stats.Device, Name: d.name, Limit: d.limit, Used: d.used, Why: d.why, Floor: d.floor}
 		d.mu.Unlock()
 		if d.pool != nil {
-			b.Pool, b.PoolLimit, b.Host = d.pool.Name(), d.pool.Limit(), d.pool.Host()
+			b.Pool, b.PoolLimit, b.PoolUsed, b.Host = d.pool.Name(), d.pool.Limit(), d.pool.Used(), d.pool.Host()
 		}
 		out = append(out, b)
 	}

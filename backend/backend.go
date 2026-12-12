@@ -93,6 +93,13 @@ type BufferLimited interface {
 	MaxBuffer() uint64
 }
 
+// FreeReader is a Device whose free and total memory can be read from any
+// goroutine locked to its OS thread without allocating, the read a watch
+// makes every second (gpu.WithKeepFree). A Device without it answers Mem.
+type FreeReader interface {
+	FreeMem() (free, total uint64, err error)
+}
+
 // Unified is a Device that can say whether its memory is the host's (an
 // integrated GPU, Apple Silicon): a budget for it is a slice of the host's,
 // subtracted rather than added.

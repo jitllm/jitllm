@@ -17,6 +17,7 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/capabilities"
 )
@@ -69,6 +70,9 @@ type doctorMemory struct {
 	// available memory, a cgroup limit and the bound NUMA nodes, less
 	// headroom. 0 when unknown.
 	Budget uint64 `json:"budget_bytes"`
+	// KeepFree is the host memory -keep-free leaves free; Budget is
+	// planned with it.
+	KeepFree uint64 `json:"keep_free_bytes,omitempty"`
 }
 
 type doctorDevice struct {
@@ -78,6 +82,12 @@ type doctorDevice struct {
 	FreeBytes  uint64 `json:"free_bytes"`
 	TotalBytes uint64 `json:"total_bytes"`
 	Unified    bool   `json:"unified_memory,omitempty"`
+	// KeepFreeBytes is the memory -keep-free leaves free on it, and
+	// BudgetBytes and BudgetWhy the budget the tier would open it with
+	// and why; set where -keep-free names a floor for it.
+	KeepFreeBytes uint64 `json:"keep_free_bytes,omitempty"`
+	BudgetBytes   uint64 `json:"budget_bytes,omitempty"`
+	BudgetWhy     string `json:"budget_why,omitempty"`
 }
 
 type doctorBackend struct {
@@ -116,19 +126,24 @@ type doctorEnv struct {
 	hostErr   error // cpu.Baseline
 	totalRAM  uint64
 	budget    uint64
+	keepFree  uint64 // the host's -keep-free floor
 	devices   []doctorDevice
 	hipAbsent string // backend.HIPMissing: why ROCm was not loaded, "" when it was
 }
 
 // realDoctorEnv probes this machine the way `jitllm hardware` does.
-func realDoctorEnv() doctorEnv {
+//
+// keep is -keep-free's floors: the host budget and each device's are
+// reported as they would be planned with them.
+func realDoctorEnv(keep gpu.KeepFree) doctorEnv {
 	env := doctorEnv{
-		version: buildVersion(),
-		cpuName: cpuBrand(),
-		form:    engine.CPUForm(),
-		jit:     composer.LowersCPU(uint64(cpu.Probe().ISA())),
-		hostErr: cpu.New().Baseline(),
-		budget:  gcPlan().Budget(),
+		version:  buildVersion(),
+		cpuName:  cpuBrand(),
+		form:     engine.CPUForm(),
+		jit:      composer.LowersCPU(uint64(cpu.Probe().ISA())),
+		hostErr:  cpu.New().Baseline(),
+		budget:   gcPlan().BudgetLeaving(keep.Host()),
+		keepFree: keep.Host(),
 	}
 	if b, ok := totalRAM(); ok {
 		env.totalRAM = b
@@ -143,6 +158,10 @@ func realDoctorEnv() doctorEnv {
 		}
 		if u, ok := d.(backend.Unified); ok {
 			dd.Unified = u.UnifiedMemory()
+		}
+		if f := keep.For(gpu.DeviceRef(d)); f > 0 {
+			dd.KeepFreeBytes = f
+			dd.BudgetBytes, dd.BudgetWhy = gpu.PlannedBudget(d, 0, f)
 		}
 		env.devices = append(env.devices, dd)
 		d.Close()
@@ -170,7 +189,7 @@ func diagnose(env doctorEnv, container string) (doctorReport, error) {
 	r := doctorReport{
 		Build:    capabilities.Identity(env.version),
 		Host:     doctorHost{OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: env.cpuName, Form: env.form, JIT: env.jit},
-		Memory:   doctorMemory{Total: env.totalRAM, Budget: env.budget},
+		Memory:   doctorMemory{Total: env.totalRAM, Budget: env.budget, KeepFree: env.keepFree},
 		Devices:  env.devices,
 		Problems: []doctorProblem{},
 		Notes:    []string{},
@@ -185,6 +204,18 @@ func diagnose(env doctorEnv, container string) (doctorReport, error) {
 	} else if env.hostErr != nil {
 		r.Problems = append(r.Problems, doctorProblem{Code: "cpu-below-baseline", Message: env.hostErr.Error(),
 			Next: "run on a CPU with the extensions named (x86-64 needs SSE4.1 and SSSE3)"})
+	}
+	if env.keepFree > 0 && env.totalRAM > 0 && env.keepFree >= env.totalRAM {
+		r.Problems = append(r.Problems, doctorProblem{Code: "keep-free-above-memory",
+			Message: fmt.Sprintf("-keep-free leaves the host %s free and it has %s in all", gib(env.keepFree), gib(env.totalRAM)),
+			Next:    "ask for a floor below the host's memory"})
+	}
+	for _, d := range env.devices {
+		if d.KeepFreeBytes > 0 && d.TotalBytes > 0 && d.KeepFreeBytes >= d.TotalBytes {
+			r.Problems = append(r.Problems, doctorProblem{Code: "keep-free-above-memory",
+				Message: fmt.Sprintf("-keep-free leaves %s %s free and it has %s in all", d.Name, gib(d.KeepFreeBytes), gib(d.TotalBytes)),
+				Next:    "ask for a floor below the device's memory"})
+		}
 	}
 	if env.budget == 0 {
 		r.Notes = append(r.Notes, "the host memory budget is unknown on this platform; pass -maxmem to size the page frames")
@@ -292,6 +323,7 @@ func doctorCmd(args []string) int {
 	set := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	asJSON := set.Bool("json", false, "print the report as JSON on stdout")
+	keepFree := set.String("keep-free", "", "report the budgets as -keep-free's floors would plan them: one figure, or per device (cuda:0=2G,cpu=4G)")
 	if err := set.Parse(args); err != nil {
 		// A parse failure leaves the flag unset; a -json among the arguments
 		// still asks for a JSON error.
@@ -300,7 +332,11 @@ func doctorCmd(args []string) int {
 	if set.NArg() > 1 {
 		return doctorFail(os.Stdout, *asJSON, "usage", fmt.Errorf("jitllm doctor takes at most one container, got %d arguments", set.NArg()))
 	}
-	r, err := diagnose(realDoctorEnv(), set.Arg(0))
+	keep, err := gpu.ParseKeepFree(*keepFree)
+	if err != nil {
+		return doctorFail(os.Stdout, *asJSON, "usage", err)
+	}
+	r, err := diagnose(realDoctorEnv(keep), set.Arg(0))
 	if err != nil {
 		return doctorFail(os.Stdout, *asJSON, "inspect", err)
 	}
@@ -345,8 +381,14 @@ func doctorPrint(w io.Writer, asJSON bool, r doctorReport) int {
 	fmt.Fprintf(w, "host      %s/%s  %s\n", r.Host.OS, r.Host.Arch, r.Host.CPU)
 	fmt.Fprintf(w, "          composer %s; code generator %v\n", r.Host.Form, r.Host.JIT)
 	fmt.Fprintf(w, "memory    %s total, budget %s\n", gib(r.Memory.Total), gib(r.Memory.Budget))
+	if r.Memory.KeepFree > 0 {
+		fmt.Fprintf(w, "          keeping %s of it free (-keep-free)\n", gib(r.Memory.KeepFree))
+	}
 	for _, d := range r.Devices {
 		fmt.Fprintf(w, "device    %-6s %s  %s free of %s\n", d.Backend, d.Name, gib(d.FreeBytes), gib(d.TotalBytes))
+		if d.KeepFreeBytes > 0 {
+			fmt.Fprintf(w, "          keeping %s free: budget %s (%s)\n", gib(d.KeepFreeBytes), gib(d.BudgetBytes), d.BudgetWhy)
+		}
 	}
 	for _, b := range r.Backends {
 		if b.Usable {

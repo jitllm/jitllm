@@ -140,6 +140,13 @@ type Config struct {
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
 
+	// KeepFree is the memory every load leaves free on each device and on
+	// the host (gpu.WithKeepFree, engine.WithKeepFree): budgets are planned
+	// with it, and while a model runs, memory another process takes below a
+	// floor moves blocks off that device and pages the host's frames out,
+	// back when the memory returns. jitllmd's -keep-free.
+	KeepFree gpu.KeepFree
+
 	// PromptStore is where a session created with PromptCache keeps its
 	// prompt prefixes; nil refuses such a session. jitllmd's -kv-cache is a
 	// engine.FileStore.
@@ -822,6 +829,9 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		opts = append(opts, engine.WithKVF16(*kv))
 	}
 	opts = append(opts, engine.WithDeviceSample(o.DeviceSample))
+	if f, err := gpu.HostFloor(strings.Join(o.DeviceIDs, ","), e.cfg.KeepFree); err == nil && f > 0 {
+		opts = append(opts, engine.WithKeepFree(f))
+	}
 	if o.NoReoffer || e.cfg.NoReoffer {
 		opts = append(opts, engine.WithReoffer(false))
 	}
@@ -1076,6 +1086,7 @@ func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBud
 		gpu.WithROCm(e.cfg.ROCm),
 		gpu.WithAdmit(e.cfg.Admit),
 		gpu.WithHostBudget(hostBudget),
+		gpu.WithKeepFree(e.cfg.KeepFree),
 		// Every model's tier spends one card's memory once, so the room one
 		// model gives back is the next one's (orchestrate.go).
 		gpu.WithPoolRegistry(e.pools),

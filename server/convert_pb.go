@@ -9,6 +9,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
@@ -100,7 +101,7 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 	}
 	e.mu.RUnlock()
 
-	return &v1.Device{
+	out := &v1.Device{
 		Ref: &v1.DeviceRef{
 			Id:      d.ID,
 			Backend: pbBackend(d.Backend),
@@ -123,6 +124,14 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 		Hardware:               d.Hardware,
 		CostProfile:            pbCostProfile(d.Profile),
 	}
+	if f := e.cfg.KeepFree.For(d.ID); f > 0 {
+		b, why := gpu.BudgetFrom(d.FreeMemory, d.TotalMemory, f)
+		if d.ID == CPUGateID {
+			b, why = e.cfg.GC.BudgetLeaving(f), "eight tenths of the host's free memory less the floor"
+		}
+		out.KeepFree, out.Budget, out.BudgetWhy = pbBytes(f), pbBytes(b), why
+	}
+	return out
 }
 
 // pbCostProfile is p on the wire, nil for nil.

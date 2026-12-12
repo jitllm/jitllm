@@ -128,7 +128,7 @@ func TestBudgetComesFromTheDevice(t *testing.T) {
 		{"full", 0, 4 << 30, minBudget, minBudget, []string{"reports 0 of"}},
 	} {
 		d := &fakeDev{name: tc.name, free: tc.free, total: tc.total}
-		got, why := budgetFor(d, 0, "-vram")
+		got, why := budgetFor(d, 0, "-vram", 0)
 		t.Logf("%-12s free %5.2f GiB -> budget %5.2f GiB (%s)",
 			tc.name, float64(tc.free)/(1<<30), float64(got)/(1<<30), why)
 		if got < tc.lo || got > tc.hi {
@@ -144,13 +144,13 @@ func TestBudgetComesFromTheDevice(t *testing.T) {
 		}
 	}
 	// A backend that cannot say falls back to the constant and says so.
-	got, why := budgetFor(&fakeDev{name: "silent"}, 0, "-vram")
+	got, why := budgetFor(&fakeDev{name: "silent"}, 0, "-vram", 0)
 	if got != defaultBudget || !strings.Contains(why, "does not report") {
 		t.Errorf("a device with no memory report got %d (%s), want the %d default with a reason",
 			got, why, uint64(defaultBudget))
 	}
 	// An explicit ask wins over both, and says which flag set it.
-	if got, why := budgetFor(&fakeDev{free: 24 << 30, total: 24 << 30}, 1<<30, "the spec"); got != 1<<30 || why != "the spec" {
+	if got, why := budgetFor(&fakeDev{free: 24 << 30, total: 24 << 30}, 1<<30, "the spec", 0); got != 1<<30 || why != "the spec" {
 		t.Errorf("an explicit budget gave %d (%s), want 1 GiB from the spec", got, why)
 	}
 }
@@ -218,7 +218,7 @@ func TestHostAndIntegratedDeviceDoNotDoubleSpendTheMachine(t *testing.T) {
 		if !unified(d) {
 			continue
 		}
-		b, _ := budgetFor(d, 0, "-vram")
+		b, _ := budgetFor(d, 0, "-vram", 0)
 		naive += b
 	}
 	t.Logf("the same plan with a budget PER DEVICE: %.2f GiB on a %.2f GiB machine", gib(naive), gib(boxRAM))
@@ -616,7 +616,7 @@ func TestUnifiedDeviceGetsTheSharedPool(t *testing.T) {
 			slots[1].Pool.Name(), gib(slots[1].Pool.Limit()), gib(got))
 	}
 	// Discrete: unchanged by construction, budgetFor's figure on its own pool.
-	want, _ := budgetFor(card, 0, "-vram")
+	want, _ := budgetFor(card, 0, "-vram", 0)
 	if slots[0].Bytes != want || slots[0].Pool.Host() {
 		t.Fatalf("the discrete card got %d on pool %q, want budgetFor's %d on its own",
 			slots[0].Bytes, slots[0].Pool.Name(), want)

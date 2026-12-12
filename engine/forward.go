@@ -215,6 +215,9 @@ type Instance struct {
 	// unlimited; its record on the CPU device is the CPU executor's
 	// (cpudev.Exec.Quota), a root's alone.
 	pageQuota atomic.Uint64
+	// hostKeep is the watch over the host's free memory (WithKeepFree), nil
+	// without a floor.
+	hostKeep *hostKeep
 	// fr is the CPU device's frames for the model (cpudev.CPU.Frames): the
 	// memory the blocks this instance runs on the CPU are read into. dense
 	// is the instance's own copy of the model's dense tensors, bound at fr.
@@ -641,6 +644,13 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	if lo.opt.pageBudgetSet {
 		pq = lo.opt.pageBudget
 	}
+	if pq, err = keepQuota(lo.opt, m.Gc, pq, lo.opt.pageBudgetSet); err != nil {
+		g.dev.ReleaseModel(m.Id)
+		if g.ownCPU {
+			g.dev.Close()
+		}
+		return nil, err
+	}
 	q := g.dev.NewQuota(m.Id, pq)
 	fr, err := g.dev.Frames(q, m.Id, m.NewFrames)
 	if err == nil {
@@ -649,6 +659,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pageQuota.Store(pq)
+			s.watchHost(pq)
 			if lo.attach == nil {
 				return s, nil
 			}
@@ -899,6 +910,7 @@ func (s *Instance) Close() error {
 	s.audio.close()
 	s.motion.close()
 	s.tower, s.audio, s.motion = nil, nil, nil
+	s.stopHost()
 	if s.root {
 		defer func() {
 			if s.owners[routeLanes] != nil {
@@ -2715,6 +2727,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		s.reclaim(pos)
 	}
 	if !toCPU && sp == nil {
+		s.settleSqueeze()
 		return
 	}
 	defer func() { s.roomSeen = s.roomGen() }() // our own moves are not news
@@ -2736,7 +2749,10 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		}
 		li := s.relocationVictim()
 		if li < 0 {
-			return // every device block is pinned: the token takes the refusal
+			// Every device block is pinned: the token takes the refusal,
+			// and a floor's squeeze pages the weights instead.
+			s.settleSqueeze()
+			return
 		}
 		// The history comes home before the weights go, as in SetGPULayers. A
 		// block whose history cannot move stays, and the token takes the
@@ -2764,6 +2780,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		// A block on its new card without its history would attend over
 		// nothing, so that one comes home even without SetRelocate.
 		if !toCPU && !spilled {
+			s.settleSqueeze()
 			return
 		}
 		s.relocateOff(li)

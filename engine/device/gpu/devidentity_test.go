@@ -285,7 +285,7 @@ func TestAnExplicitVulkanSpecStillOpensVulkan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseDevices(%q): %v", spec, err)
 	}
-	devs, _, _, err := openEntries(es, openOpts{})
+	devs, _, _, _, err := openEntries(es, openOpts{})
 	if err != nil {
 		t.Fatalf("openEntries(%q): %v", spec, err)
 	}

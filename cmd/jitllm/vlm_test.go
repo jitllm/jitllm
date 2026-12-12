@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
 // TestImageRunsThroughTheTower runs `jitllm run -image` on SmolVLM-256M, on
@@ -38,7 +39,7 @@ func TestImageRunsThroughTheTower(t *testing.T) {
 	ask := func(img, cache string) string {
 		t.Helper()
 		out, stderr, err := capture(t, func() error {
-			return run(path, "Describe this image in one sentence.", 32, 0, "cpu", -1, 0, 1<<30, false, false,
+			return run(path, "Describe this image in one sentence.", 32, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false,
 				false, false, &engine.Sampler{}, mediaSpec{image: img}, nil, nil, cache, 0, 0, nil, nil)
 		})
 		if err != nil {

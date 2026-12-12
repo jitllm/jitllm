@@ -183,6 +183,9 @@ func serve(args []string) {
 			"a bare gpu, cuda or vulkan is every such device, a :DEVICE selector pins one")
 	maxmem := fs.String("maxmem", "",
 		"page budget for -load, e.g. 8G (default: the engine's own budget)")
+	keepFree := fs.String("keep-free", "",
+		"memory every load leaves free, kept while models run: one figure for every device and the host (2G), "+
+			"or per device (cuda:0=2G,cpu=4G); -devices cuda:0=12G/2G gives one card a maximum and a floor")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	sessions := fs.Int("sessions", 1, "concurrent sessions each linear device block reserves a recurrent state for, for -load (attention history is paged)")
 	maxSeq := fs.Int("max-seq", 0, "default KV capacity per session, in positions (default: the model's context length)")
@@ -279,6 +282,11 @@ func serve(args []string) {
 		budget = b
 	}
 
+	keep, err := gpu.ParseKeepFree(*keepFree)
+	if err != nil {
+		fatal("-keep-free: %v", err)
+	}
+
 	var storeBytes uint64
 	if *storeMax != "" {
 		b, err := gpu.ParseBytes(*storeMax)
@@ -359,6 +367,7 @@ func serve(args []string) {
 		Stores:           stores,
 		KVF16:            kvWidth,
 		NoReoffer:        !*reoffer,
+		KeepFree:         keep,
 		OffHeap:          goheap.OffHeap,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
 		PromptStore:      store,

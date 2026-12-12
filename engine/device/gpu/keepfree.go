@@ -1,0 +1,452 @@
+package gpu
+
+import (
+	"fmt"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jitllm/jitllm/backend"
+)
+
+// KeepFree is how much of each device's memory jitllm leaves free, the CPU's
+// included: Every for a device Named does not name, Named by the name a
+// placement calls the device ("cuda:0", "vulkan:1", "metal", "cpu").
+//
+// A floor is memory the device does not have: the budget is what the device
+// would be given were its free memory that much smaller, and a maximum
+// (-devices' =BYTES, -vram) caps it. While the tier runs, a device whose free
+// memory falls below its floor -- another process took memory -- lowers its
+// budget and its blocks leave it; when free memory returns, the budget rises
+// again and the blocks are offered back.
+type KeepFree struct {
+	Every uint64
+	Named map[string]uint64
+}
+
+// For is the floor of the device a placement calls name.
+func (k KeepFree) For(name string) uint64 {
+	if n, ok := k.Named[DeviceName(name)]; ok {
+		return n
+	}
+	return k.Every
+}
+
+// Host is the CPU's floor: the host memory jitllm leaves free.
+func (k KeepFree) Host() uint64 { return k.For("cpu") }
+
+// Zero reports that no floor is set anywhere.
+func (k KeepFree) Zero() bool {
+	if k.Every > 0 {
+		return false
+	}
+	for _, n := range k.Named {
+		if n > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (k KeepFree) String() string {
+	var parts []string
+	if k.Every > 0 || len(k.Named) == 0 {
+		parts = append(parts, bytesText(k.Every))
+	}
+	names := make([]string, 0, len(k.Named))
+	for n := range k.Named {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		parts = append(parts, n+"="+bytesText(k.Named[n]))
+	}
+	return strings.Join(parts, ",")
+}
+
+func bytesText(n uint64) string { return fmt.Sprintf("%.2fG", float64(n)/(1<<30)) }
+
+// ParseKeepFree reads -keep-free: one figure for every device ("2G"), or
+// NAME=BYTES entries, comma-separated ("cuda:0=2G,cpu=4G"), a bare figure
+// among them being every device's that is not named. NAME is cpu or a device
+// as -devices names one; BYTES is ParseBytes' or 0.
+func ParseKeepFree(s string) (KeepFree, error) {
+	var k KeepFree
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return k, nil
+	}
+	bare := false
+	for _, raw := range strings.Split(s, ",") {
+		text := strings.TrimSpace(raw)
+		name, fig, named := strings.Cut(text, "=")
+		if !named {
+			if bare {
+				return KeepFree{}, fmt.Errorf("tier: -keep-free %q: two figures for every device; name the device each is for (cuda:0=2G)", s)
+			}
+			n, err := parseFloor(text)
+			if err != nil {
+				return KeepFree{}, fmt.Errorf("tier: -keep-free %q: %w", s, err)
+			}
+			k.Every, bare = n, true
+			continue
+		}
+		dev, err := floorName(name)
+		if err != nil {
+			return KeepFree{}, fmt.Errorf("tier: -keep-free %q: %w", s, err)
+		}
+		n, err := parseFloor(fig)
+		if err != nil {
+			return KeepFree{}, fmt.Errorf("tier: -keep-free %q: %s: %w", s, dev, err)
+		}
+		if k.Named == nil {
+			k.Named = map[string]uint64{}
+		}
+		if _, dup := k.Named[dev]; dup {
+			return KeepFree{}, fmt.Errorf("tier: -keep-free %q names %s twice", s, dev)
+		}
+		k.Named[dev] = n
+	}
+	return k, nil
+}
+
+// parseFloor is ParseBytes, where 0 is a floor: none.
+func parseFloor(s string) (uint64, error) {
+	if t := strings.TrimSpace(s); t == "0" {
+		return 0, nil
+	} else if t == "" {
+		return 0, fmt.Errorf("a floor needs a figure; want a number with an optional K/M/G/T")
+	}
+	return ParseBytes(s)
+}
+
+// floorName is the name a floor is for, as a placement calls the device: cpu,
+// or one device -devices can name.
+func floorName(s string) (string, error) {
+	t := strings.ToLower(strings.TrimSpace(s))
+	if t == "cpu" {
+		return "cpu", nil
+	}
+	es, err := ParseDevices(t)
+	if err != nil || len(es) != 1 {
+		return "", fmt.Errorf("%q names no device; want cpu or one device as -devices names it (cuda:0, vulkan:1, metal, hip:0)", s)
+	}
+	e := es[0]
+	switch {
+	case e.API == "auto" || e.API == "all" || e.API == "gpu" && !e.HasSel:
+		return "", fmt.Errorf("%q names no one device; give the figure alone for every device", s)
+	case e.API == "cpu":
+		return "cpu", nil
+	}
+	return DeviceName(e.name(1)), nil
+}
+
+// WithKeepFree sets the memory each device keeps free (see KeepFree). The
+// tier reads the devices' own floors; the CPU's is the engine's
+// (engine.WithKeepFree), and a unified device's memory is the host's, so its
+// floor applies at placement and the host's watch keeps it after.
+func WithKeepFree(k KeepFree) Option { return func(o *openOpts) { o.keep = k } }
+
+// WithKeepFreeEvery is how often the tier reads the free memory of each
+// device with a floor; zero is keepFreeEvery.
+func WithKeepFreeEvery(d time.Duration) Option { return func(o *openOpts) { o.keepEvery = d } }
+
+// WithoutKeepFreeWatch applies the floors at placement and never reads free
+// memory again: a gate's violation, where nothing must move.
+func WithoutKeepFreeWatch() Option { return func(o *openOpts) { o.keepNoWatch = true } }
+
+// keepFreeEvery is the watch's default period: a driver's free-memory query
+// costs microseconds, and a second is well inside what another process takes
+// to fill a card.
+const keepFreeEvery = time.Second
+
+// keepSettleAfter is how long a squeeze waits for a step to move blocks off
+// the device before the watch pages them out itself.
+const keepSettleAfter = 2 * time.Second
+
+// keepBand is the watch's hysteresis: a squeeze leaves this much above the
+// floor, and a raise waits for twice it, so a device at its floor does not
+// shrink and grow on every read.
+const keepBand = 256 << 20
+
+// floorOf is the floor of the device s opened, named in the spec (=MAX/FLOOR)
+// or by WithKeepFree, by the placement's name or the backend's ("cuda:1").
+func floorOf(o openOpts, d backend.Device, name string, spec uint64) uint64 {
+	if spec > 0 {
+		return spec
+	}
+	if name != "" {
+		if n, ok := o.keep.Named[DeviceName(name)]; ok {
+			return n
+		}
+	}
+	if n, ok := o.keep.Named[deviceRef(d)]; ok {
+		return n
+	}
+	return o.keep.Every
+}
+
+// deviceRef is the backend and ordinal a device was reached by ("cuda:1",
+// "vulkan:0", "metal"), the backend and name where it reports no ordinal.
+func deviceRef(d backend.Device) string {
+	if o := ordinalOf(d); o >= 0 {
+		return DeviceName(d.API() + ":" + fmt.Sprint(o))
+	}
+	return DeviceName(d.API()) + ":" + d.Name()
+}
+
+// refuseFloors refuses a floor at or above a device's whole memory: it would
+// leave the device nothing, which is not keeping memory free but not using
+// the device.
+func refuseFloors(devs []backend.Device, floors []uint64) error {
+	for i, d := range devs {
+		if floors[i] == 0 {
+			continue
+		}
+		_, total, err := d.Mem()
+		if err == nil && total > 0 && floors[i] >= total {
+			return fmt.Errorf("tier: keeping %.2f GiB free on %s leaves it nothing: it has %.2f GiB",
+				float64(floors[i])/(1<<30), deviceRef(d), float64(total)/(1<<30))
+		}
+	}
+	return nil
+}
+
+// keepWatch is the tier's reading of its floored devices' free memory.
+type keepWatch struct {
+	stop, done chan struct{}
+}
+
+// watchFloors starts the watch over every discrete device with a floor, at
+// the period New was given, unless it was told not to watch.
+func (g *GPU) watchFloors() {
+	if g.keepOff {
+		return
+	}
+	every := g.keepEvery
+	var ds []*devTier
+	for _, d := range g.devs {
+		if d.floor > 0 && !unified(d.dev) {
+			ds = append(ds, d)
+		}
+	}
+	if len(ds) == 0 {
+		return
+	}
+	if every <= 0 {
+		every = keepFreeEvery
+	}
+	w := &keepWatch{stop: make(chan struct{}), done: make(chan struct{})}
+	g.keep = w
+	go func() {
+		defer close(w.done)
+		// A driver's free-memory query answers for the context current on
+		// the calling thread (cuda.Device.Mem binds it first): the read
+		// and the bind must be one thread's.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		t := time.NewTicker(every)
+		defer t.Stop()
+		since := make([]time.Time, len(ds))
+		for {
+			select {
+			case <-w.stop:
+				return
+			case now := <-t.C:
+				for i, d := range ds {
+					g.keepFloor(d, &since[i], now)
+				}
+			}
+		}
+	}()
+}
+
+// stopWatch ends the watch and waits for it.
+func (g *GPU) stopWatch() {
+	if w := g.keep; w != nil {
+		close(w.stop)
+		<-w.done
+		g.keep = nil
+	}
+}
+
+// keepFloor reads d's free memory once and moves its budget to what the
+// device holds and the free memory past the floor and keepBand: down when
+// free memory is under the floor; up, to at most the budget it opened with,
+// when that is keepBand past the budget.
+// A squeeze no step has moved blocks off for keepSettleAfter -- a model
+// nobody is running -- pages its weights out where they are, so the floor
+// holds without a token; since is when d's squeeze began, zero for none.
+func (g *GPU) keepFloor(d *devTier, since *time.Time, now time.Time) {
+	switch {
+	case !d.squeezed.Load():
+		*since = time.Time{}
+	case since.IsZero():
+		*since = now
+	case now.Sub(*since) >= keepSettleAfter:
+		g.exclusive(d, func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			d.pageToBudget()
+			d.squeezed.Store(false)
+			d.KeepFreePaged++
+		})
+		*since = time.Time{}
+	}
+	free, err := freeOf(d.dev)
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	d.KeepFreeReads++
+	used, limit := d.used, d.limit
+	d.mu.Unlock()
+	switch {
+	case free < d.floor:
+		target := max(sat(used+free, d.floor+keepBand), 1)
+		if target < limit {
+			g.squeeze(d, target, free)
+		}
+	case free > d.floor+2*keepBand && limit < d.keepCap:
+		if t := min(d.keepCap, sat(used+free, d.floor+keepBand)); t > limit+keepBand || t > limit && t == d.keepCap {
+			g.raise(d, t, free)
+		}
+	}
+}
+
+// freeOf is d's free memory as a watch reads it: without allocating where
+// the backend can (backend.FreeReader).
+func freeOf(d backend.Device) (uint64, error) {
+	if r, ok := d.(backend.FreeReader); ok {
+		free, _, err := r.FreeMem()
+		return free, err
+	}
+	free, _, err := d.Mem()
+	return free, err
+}
+
+// sat is a-b, or 0 below it.
+func sat(a, b uint64) uint64 {
+	if a > b {
+		return a - b
+	}
+	return 0
+}
+
+// exclusive runs f with no step of any session on the tier.
+func (g *GPU) exclusive(d *devTier, f func()) {
+	g.calls.Lock()
+	defer g.calls.Unlock()
+	d.busy.Lock()
+	defer d.busy.Unlock()
+	f()
+}
+
+// squeeze lowers d's budget to target without paging: its history pools give
+// back their free pages, and while it holds more than target it refuses the
+// history a step reserves, so the engine moves its blocks off (relocation,
+// naming the CPU or a later card) or, with nowhere to move them, pages them
+// (SettleSqueeze).
+func (g *GPU) squeeze(d *devTier, target, free uint64) {
+	g.exclusive(d, func() {
+		if p := d.pool; p != nil && !p.Host() {
+			if pt := max(sat(p.Used()+free, d.floor+keepBand), 1); pt < p.Limit() || p.Limit() == 0 {
+				p.SetLimit(pt)
+			}
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.setBudget(target, false)
+		d.squeezed.Store(d.over())
+		d.KeepFreeShrinks++
+	})
+}
+
+// raise gives d back budget up to target, and the room it reports brings the
+// blocks that left back (the engine's reclaim).
+func (g *GPU) raise(d *devTier, target, free uint64) {
+	g.exclusive(d, func() {
+		if p := d.pool; p != nil && !p.Host() && d.keepPool > 0 {
+			if pt := min(d.keepPool, p.Used()+sat(free, d.floor+keepBand)); pt > p.Limit() {
+				p.SetLimit(pt)
+			}
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.setBudget(target, true)
+		d.squeezed.Store(d.over())
+		d.KeepFreeGrows++
+	})
+}
+
+// Squeezed reports that a floor lowered a device's budget below what it
+// holds and its blocks have not left yet (nn.Squeezer).
+func (g *GPU) Squeezed() bool {
+	for _, d := range g.devs {
+		if d.squeezed.Load() {
+			return true
+		}
+	}
+	return false
+}
+
+// SettleSqueeze pages every squeezed device's weights out to its budget: the
+// caller had nowhere to move its blocks (nn.Squeezer).
+func (g *GPU) SettleSqueeze() {
+	for _, d := range g.devs {
+		if !d.squeezed.Load() {
+			continue
+		}
+		d.mu.Lock()
+		d.pageToBudget()
+		d.squeezed.Store(false)
+		d.mu.Unlock()
+	}
+}
+
+// squeezeRefuses reports, under g.mu, that a floor's squeeze still has this
+// device over its budget, so a reservation refuses and the caller moves a
+// block; once under, the squeeze is over.
+func (g *devTier) squeezeRefuses() bool {
+	if !g.squeezed.Load() {
+		return false
+	}
+	if !g.over() {
+		g.squeezed.Store(false)
+		return false
+	}
+	g.failRoom(fmt.Sprintf("%.2f GiB held over a %.2f GiB budget its free-memory floor left",
+		float64(g.used)/(1<<30), float64(g.limit)/(1<<30)))
+	return true
+}
+
+// DeviceRef is the name a floor finds a device by when -devices did not name
+// it ("cuda:1", "vulkan:0", "metal").
+func DeviceRef(d backend.Device) string { return deviceRef(d) }
+
+// PlannedBudget is what the tier would budget device d at open, and why:
+// most its maximum (0 none) and floor what it keeps free (0 none).
+func PlannedBudget(d backend.Device, most, floor uint64) (uint64, string) {
+	return budgetFor(d, most, "the maximum asked", floor)
+}
+
+// BudgetFrom is PlannedBudget on a device that reported free of total.
+func BudgetFrom(free, total, floor uint64) (uint64, string) {
+	return budgetFrom(free, total, 0, "", floor)
+}
+
+// HostFloor is the host memory jitllm keeps free under a -devices spec and
+// a -keep-free: the spec's cpu=/FLOOR, else k's cpu figure.
+func HostFloor(spec string, k KeepFree) (uint64, error) {
+	es, err := ParseDevices(spec)
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range es {
+		if e.API == "cpu" && e.Floor > 0 {
+			return e.Floor, nil
+		}
+	}
+	return k.Host(), nil
+}

@@ -176,6 +176,10 @@ func (v *vkDev) Close() {
 // physical-device query with no context to be current on.
 func (v *vkDev) Mem() (free, total uint64, err error) { return v.c.Mem() }
 
+// FreeMem is Mem: the budget query takes no thread and allocates nothing
+// (FreeReader).
+func (v *vkDev) FreeMem() (free, total uint64, err error) { return v.c.Mem() }
+
 // UnifiedMemory says the bytes Mem reports are the host's bytes -- true for an
 // integrated GPU and for a CPU device. A caller that budgets host and device
 // memory separately must subtract rather than add when this is set; see
