@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
@@ -136,7 +137,7 @@ func TestPagedModelOpenCloseDoesNotLeak(t *testing.T) {
 		return m, nil
 	}
 	// A budget below the model forces frames, eviction and re-reads.
-	tight := func(m *model.Model) Option { return WithPageBudget(4 * m.PageSize()) }
+	tight := func(m *model.Model) Option { return WithPageBudget(sched.Bytes(4 * m.PageSize())) }
 	for i := 0; i < 2; i++ {
 		m, err := open()
 		if err != nil {

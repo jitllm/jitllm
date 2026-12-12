@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -96,7 +97,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						t.Helper()
 						instOpts := []Option{WithSplitSelection(byCost)}
 						if budget {
-							instOpts = append(instOpts, WithPageBudget(1))
+							instOpts = append(instOpts, WithPageBudget(sched.Bytes(1)))
 						}
 						m, err := model.Open(src)
 						if err != nil {
@@ -326,7 +327,7 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 						med, bandRatio, worst, bandWorst, widest)
 				}
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(1))
+			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
 			if pagedIn <= residentIn {
 				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
 			}
@@ -335,7 +336,7 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 					t.Fatalf("step %d: under a one-page budget the composed logits differ from the resident run's (NMSE %.3e)", i, nmseF32(got[i], paged[i]))
 				}
 			}
-			bad, _ := run(cpuFaultExpert, WithPageBudget(1))
+			bad, _ := run(cpuFaultExpert, WithPageBudget(sched.Bytes(1)))
 			far := 0.0
 			for i := range got {
 				far = max(far, logitNMSE(got[i], bad[i]))
@@ -532,7 +533,7 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				t.Fatalf("the composed CPU's mixture prompts leave the band: median ratio %.3f (bound %.1f), worst %.3g (bound %.1f x %.3g)",
 					med, bandRatio, worst, bandWorst, widest)
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(1))
+			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
 			if pagedIn <= residentIn {
 				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
 			}
@@ -547,7 +548,7 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				f    cpuFault
 				opts []Option
 			}{
-				{"another expert's page held", cpuFaultExpert, []Option{WithPageBudget(1)}},
+				{"another expert's page held", cpuFaultExpert, []Option{WithPageBudget(sched.Bytes(1))}},
 				{"a row given another row's picks", cpuFaultPicks, nil},
 				{"each row's first pick's weight dropped", cpuFaultWeight, nil},
 			} {
@@ -779,7 +780,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 					}
 				}), width}
 			if b > 0 {
-				opts = append(opts, gpu.WithBudget(b))
+				opts = append(opts, gpu.WithBudget(sched.Bytes(b)))
 			}
 			g, err := openGPU(t, append(opts, testTierOpts(t)...)...)
 			if err != nil || g == nil {
@@ -890,7 +891,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		t.Logf("experts under a budget: %d bytes resident (scratch %d, composed %d, KV pool %d), %d streamed over %d mixture blocks, %d of slack; "+
 			"the budget %d streams %d block(s) and %d fills (%d tries)", resident, rs.ScratchBytes, rs.ComposedBytes, rs.KVPoolBytes, streamed, mixed, rs.Slack, budget, streams, at.StreamFills, len(tries))
 		*near = budget
-		return []gpu.Option{gpu.WithBudget(budget), width}
+		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width}
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {

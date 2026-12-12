@@ -8,25 +8,28 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // KeepFree is how much of each device's memory jitllm leaves free, the CPU's
 // included: Every for a device Named does not name, Named by the name a
 // placement calls the device ("cuda:0", "vulkan:1", "metal", "cpu").
 //
-// A floor is memory the device does not have: the budget is what the device
-// would be given were its free memory that much smaller, and a maximum
-// (-devices' =BYTES, -vram) caps it. While the tier runs, a device whose free
+// A floor is bytes, or a share of the device's total memory (sched.Mem),
+// resolved once against the total the device reports when it opens. A floor
+// is memory the device does not have: the budget is what the device would be
+// given were its free memory that much smaller, and a maximum (-devices'
+// =MAX, -vram) caps it. While the tier runs, a device whose free
 // memory falls below its floor -- another process took memory -- lowers its
 // budget and its blocks leave it; when free memory returns, the budget rises
 // again and the blocks are offered back.
 type KeepFree struct {
-	Every uint64
-	Named map[string]uint64
+	Every sched.Mem
+	Named map[string]sched.Mem
 }
 
 // For is the floor of the device a placement calls name.
-func (k KeepFree) For(name string) uint64 {
+func (k KeepFree) For(name string) sched.Mem {
 	if n, ok := k.Named[DeviceName(name)]; ok {
 		return n
 	}
@@ -34,15 +37,15 @@ func (k KeepFree) For(name string) uint64 {
 }
 
 // Host is the CPU's floor: the host memory jitllm leaves free.
-func (k KeepFree) Host() uint64 { return k.For("cpu") }
+func (k KeepFree) Host() sched.Mem { return k.For("cpu") }
 
 // Zero reports that no floor is set anywhere.
 func (k KeepFree) Zero() bool {
-	if k.Every > 0 {
+	if !k.Every.Zero() {
 		return false
 	}
 	for _, n := range k.Named {
-		if n > 0 {
+		if !n.Zero() {
 			return false
 		}
 	}
@@ -51,8 +54,8 @@ func (k KeepFree) Zero() bool {
 
 func (k KeepFree) String() string {
 	var parts []string
-	if k.Every > 0 || len(k.Named) == 0 {
-		parts = append(parts, bytesText(k.Every))
+	if !k.Every.Zero() || len(k.Named) == 0 {
+		parts = append(parts, k.Every.String())
 	}
 	names := make([]string, 0, len(k.Named))
 	for n := range k.Named {
@@ -60,17 +63,16 @@ func (k KeepFree) String() string {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		parts = append(parts, n+"="+bytesText(k.Named[n]))
+		parts = append(parts, n+"="+k.Named[n].String())
 	}
 	return strings.Join(parts, ",")
 }
 
-func bytesText(n uint64) string { return fmt.Sprintf("%.2fG", float64(n)/(1<<30)) }
-
-// ParseKeepFree reads -keep-free: one figure for every device ("2G"), or
-// NAME=BYTES entries, comma-separated ("cuda:0=2G,cpu=4G"), a bare figure
+// ParseKeepFree reads -keep-free: one figure for every device ("2G", "10%"),
+// or NAME=FLOOR entries, comma-separated ("cuda:0=2G,cpu=5%"), a bare figure
 // among them being every device's that is not named. NAME is cpu or a device
-// as -devices names one; BYTES is ParseBytes' or 0.
+// as -devices names one; FLOOR is ParseMem's, or 0. A share is of each
+// device's own total, so "10%" keeps a tenth of every device free.
 func ParseKeepFree(s string) (KeepFree, error) {
 	var k KeepFree
 	s = strings.TrimSpace(s)
@@ -101,7 +103,7 @@ func ParseKeepFree(s string) (KeepFree, error) {
 			return KeepFree{}, fmt.Errorf("tier: -keep-free %q: %s: %w", s, dev, err)
 		}
 		if k.Named == nil {
-			k.Named = map[string]uint64{}
+			k.Named = map[string]sched.Mem{}
 		}
 		if _, dup := k.Named[dev]; dup {
 			return KeepFree{}, fmt.Errorf("tier: -keep-free %q names %s twice", s, dev)
@@ -111,14 +113,31 @@ func ParseKeepFree(s string) (KeepFree, error) {
 	return k, nil
 }
 
-// parseFloor is ParseBytes, where 0 is a floor: none.
-func parseFloor(s string) (uint64, error) {
-	if t := strings.TrimSpace(s); t == "0" {
-		return 0, nil
-	} else if t == "" {
-		return 0, fmt.Errorf("a floor needs a figure; want a number with an optional K/M/G/T")
+// parseFloor is ParseMem, where 0 (or 0%) is a floor: none, and a share is
+// refused at 100%, which would leave the device nothing.
+func parseFloor(s string) (sched.Mem, error) {
+	t := strings.TrimSpace(s)
+	switch {
+	case t == "0":
+		return sched.Mem{}, nil
+	case t == "":
+		return sched.Mem{}, fmt.Errorf("a floor needs a figure; want a number with an optional K/M/G/T, or a percent")
 	}
-	return ParseBytes(s)
+	if p, ok := strings.CutSuffix(t, "%"); ok {
+		f, err := parsePercent(s, p)
+		switch {
+		case err != nil:
+			return sched.Mem{}, err
+		case f >= 100:
+			return sched.Mem{}, fmt.Errorf("keeping %q of a device free leaves it nothing; a floor is a share below 100%%", s)
+		}
+		return sched.Percent(f), nil
+	}
+	n, err := ParseBytes(s)
+	if err != nil {
+		return sched.Mem{}, err
+	}
+	return sched.Bytes(n), nil
 }
 
 // floorName is the name a floor is for, as a placement calls the device: cpu,
@@ -172,8 +191,8 @@ const keepBand = 256 << 20
 
 // floorOf is the floor of the device s opened, named in the spec (=MAX/FLOOR)
 // or by WithKeepFree, by the placement's name or the backend's ("cuda:1").
-func floorOf(o openOpts, d backend.Device, name string, spec uint64) uint64 {
-	if spec > 0 {
+func floorOf(o openOpts, d backend.Device, name string, spec sched.Mem) sched.Mem {
+	if !spec.Zero() {
 		return spec
 	}
 	if name != "" {
@@ -194,23 +213,6 @@ func deviceRef(d backend.Device) string {
 		return DeviceName(d.API() + ":" + fmt.Sprint(o))
 	}
 	return DeviceName(d.API()) + ":" + d.Name()
-}
-
-// refuseFloors refuses a floor at or above a device's whole memory: it would
-// leave the device nothing, which is not keeping memory free but not using
-// the device.
-func refuseFloors(devs []backend.Device, floors []uint64) error {
-	for i, d := range devs {
-		if floors[i] == 0 {
-			continue
-		}
-		_, total, err := d.Mem()
-		if err == nil && total > 0 && floors[i] >= total {
-			return fmt.Errorf("tier: keeping %.2f GiB free on %s leaves it nothing: it has %.2f GiB",
-				float64(floors[i])/(1<<30), deviceRef(d), float64(total)/(1<<30))
-		}
-	}
-	return nil
 }
 
 // keepWatch is the tier's reading of its floored devices' free memory.
@@ -428,9 +430,16 @@ func (g *devTier) squeezeRefuses() bool {
 func DeviceRef(d backend.Device) string { return deviceRef(d) }
 
 // PlannedBudget is what the tier would budget device d at open, and why:
-// most its maximum (0 none) and floor what it keeps free (0 none).
-func PlannedBudget(d backend.Device, most, floor uint64) (uint64, string) {
-	return budgetFor(d, most, "the maximum asked", floor)
+// most its maximum (zero none) and floor what it keeps free (zero none),
+// shares resolved against the total d reports.
+func PlannedBudget(d backend.Device, most, floor sched.Mem) (uint64, string) {
+	var total uint64
+	if most.Share() || floor.Share() {
+		if _, t, err := d.Mem(); err == nil {
+			total = t
+		}
+	}
+	return budgetFor(d, most.Of(total), "the maximum asked", floor.Of(total))
 }
 
 // BudgetFrom is PlannedBudget on a device that reported free of total.
@@ -440,13 +449,13 @@ func BudgetFrom(free, total, floor uint64) (uint64, string) {
 
 // HostFloor is the host memory jitllm keeps free under a -devices spec and
 // a -keep-free: the spec's cpu=/FLOOR, else k's cpu figure.
-func HostFloor(spec string, k KeepFree) (uint64, error) {
+func HostFloor(spec string, k KeepFree) (sched.Mem, error) {
 	es, err := ParseDevices(spec)
 	if err != nil {
-		return 0, err
+		return sched.Mem{}, err
 	}
 	for _, e := range es {
-		if e.API == "cpu" && e.Floor > 0 {
+		if e.API == "cpu" && !e.Floor.Zero() {
 			return e.Floor, nil
 		}
 	}

@@ -781,6 +781,11 @@ type LoadModelRequest struct {
 	// budget, divided between the loaded models. A budget that lands one page short of fitting is
 	// a cliff and not a gradient, so this is worth setting deliberately.
 	PageBudgetBytes uint64 `protobuf:"varint,3,opt,name=page_budget_bytes,json=pageBudgetBytes,proto3" json:"page_budget_bytes,omitempty"`
+	// The page budget as a share of the host's total memory (50 for half),
+	// resolved once by the server against the total it reads, which the
+	// cgroup and the NUMA node bound; set in place of page_budget_bytes.
+	// Below 100.
+	PageBudgetPercent float64 `protobuf:"fixed64,8,opt,name=page_budget_percent,json=pageBudgetPercent,proto3" json:"page_budget_percent,omitempty"`
 	// Devices to offer blocks to, in preference order, as DeviceRef ids.
 	// Empty means every available device, as many blocks as fit (`auto`: host
 	// only when the machine has none). ["cpu"] asks for the host alone.
@@ -844,6 +849,13 @@ func (x *LoadModelRequest) GetModelId() string {
 func (x *LoadModelRequest) GetPageBudgetBytes() uint64 {
 	if x != nil {
 		return x.PageBudgetBytes
+	}
+	return 0
+}
+
+func (x *LoadModelRequest) GetPageBudgetPercent() float64 {
+	if x != nil {
+		return x.PageBudgetPercent
 	}
 	return 0
 }
@@ -1825,11 +1837,12 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\x0fGetModelRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\">\n" +
 	"\x10GetModelResponse\x12*\n" +
-	"\x05model\x18\x01 \x01(\v2\x14.jitllm.v1.ModelInfoR\x05model\"\x8e\x02\n" +
+	"\x05model\x18\x01 \x01(\v2\x14.jitllm.v1.ModelInfoR\x05model\"\xbe\x02\n" +
 	"\x10LoadModelRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x19\n" +
 	"\bmodel_id\x18\x02 \x01(\tR\amodelId\x12*\n" +
-	"\x11page_budget_bytes\x18\x03 \x01(\x04R\x0fpageBudgetBytes\x12\x1d\n" +
+	"\x11page_budget_bytes\x18\x03 \x01(\x04R\x0fpageBudgetBytes\x12.\n" +
+	"\x13page_budget_percent\x18\b \x01(\x01R\x11pageBudgetPercent\x12\x1d\n" +
 	"\n" +
 	"device_ids\x18\x04 \x03(\tR\tdeviceIds\x12/\n" +
 	"\x11max_device_blocks\x18\x05 \x01(\x05H\x00R\x0fmaxDeviceBlocks\x88\x01\x01\x12\x1a\n" +

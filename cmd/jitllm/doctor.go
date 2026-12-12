@@ -20,6 +20,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/capabilities"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // `jitllm doctor [-json] [model.jlm]` says whether this machine and this build
@@ -71,8 +72,10 @@ type doctorMemory struct {
 	// headroom. 0 when unknown.
 	Budget uint64 `json:"budget_bytes"`
 	// KeepFree is the host memory -keep-free leaves free; Budget is
-	// planned with it.
-	KeepFree uint64 `json:"keep_free_bytes,omitempty"`
+	// planned with it. KeepFreeAsked is the share asked ("10%"), where it
+	// was one: KeepFree is that share of the total the engine reads.
+	KeepFree      uint64 `json:"keep_free_bytes,omitempty"`
+	KeepFreeAsked string `json:"keep_free_asked,omitempty"`
 }
 
 type doctorDevice struct {
@@ -84,8 +87,10 @@ type doctorDevice struct {
 	Unified    bool   `json:"unified_memory,omitempty"`
 	// KeepFreeBytes is the memory -keep-free leaves free on it, and
 	// BudgetBytes and BudgetWhy the budget the tier would open it with
-	// and why; set where -keep-free names a floor for it.
+	// and why; set where -keep-free names a floor for it. KeepFreeAsked
+	// is the share of TotalBytes asked ("10%"), where it was one.
 	KeepFreeBytes uint64 `json:"keep_free_bytes,omitempty"`
+	KeepFreeAsked string `json:"keep_free_asked,omitempty"`
 	BudgetBytes   uint64 `json:"budget_bytes,omitempty"`
 	BudgetWhy     string `json:"budget_why,omitempty"`
 }
@@ -127,6 +132,7 @@ type doctorEnv struct {
 	totalRAM  uint64
 	budget    uint64
 	keepFree  uint64 // the host's -keep-free floor
+	keepAsked string // the share it was asked as, "" for bytes
 	devices   []doctorDevice
 	hipAbsent string // backend.HIPMissing: why ROCm was not loaded, "" when it was
 }
@@ -137,13 +143,19 @@ type doctorEnv struct {
 // reported as they would be planned with them.
 func realDoctorEnv(keep gpu.KeepFree) doctorEnv {
 	env := doctorEnv{
-		version:  buildVersion(),
-		cpuName:  cpuBrand(),
-		form:     engine.CPUForm(),
-		jit:      composer.LowersCPU(uint64(cpu.Probe().ISA())),
-		hostErr:  cpu.New().Baseline(),
-		budget:   gcPlan().BudgetLeaving(keep.Host()),
-		keepFree: keep.Host(),
+		version: buildVersion(),
+		cpuName: cpuBrand(),
+		form:    engine.CPUForm(),
+		jit:     composer.LowersCPU(uint64(cpu.Probe().ISA())),
+		hostErr: cpu.New().Baseline(),
+		budget:  gcPlan().BudgetLeaving(keep.Host()),
+	}
+	if h := keep.Host(); !h.Zero() {
+		_, total := sched.HostFree()
+		env.keepFree = h.Of(total)
+		if h.Share() {
+			env.keepAsked = h.String()
+		}
 	}
 	if b, ok := totalRAM(); ok {
 		env.totalRAM = b
@@ -159,14 +171,25 @@ func realDoctorEnv(keep gpu.KeepFree) doctorEnv {
 		if u, ok := d.(backend.Unified); ok {
 			dd.Unified = u.UnifiedMemory()
 		}
-		if f := keep.For(gpu.DeviceRef(d)); f > 0 {
-			dd.KeepFreeBytes = f
-			dd.BudgetBytes, dd.BudgetWhy = gpu.PlannedBudget(d, 0, f)
+		if f := keep.For(gpu.DeviceRef(d)); !f.Zero() {
+			dd.KeepFreeBytes = f.Of(dd.TotalBytes)
+			if f.Share() {
+				dd.KeepFreeAsked = f.String()
+			}
+			dd.BudgetBytes, dd.BudgetWhy = gpu.PlannedBudget(d, sched.Mem{}, f)
 		}
 		env.devices = append(env.devices, dd)
 		d.Close()
 	}
 	return env
+}
+
+// askedText is ", 10% asked" for a share asked, "" for bytes.
+func askedText(share string) string {
+	if share == "" {
+		return ""
+	}
+	return ", " + share + " asked"
 }
 
 // backendName is a device's backend as -devices spells it.
@@ -189,7 +212,7 @@ func diagnose(env doctorEnv, container string) (doctorReport, error) {
 	r := doctorReport{
 		Build:    capabilities.Identity(env.version),
 		Host:     doctorHost{OS: runtime.GOOS, Arch: runtime.GOARCH, CPU: env.cpuName, Form: env.form, JIT: env.jit},
-		Memory:   doctorMemory{Total: env.totalRAM, Budget: env.budget, KeepFree: env.keepFree},
+		Memory:   doctorMemory{Total: env.totalRAM, Budget: env.budget, KeepFree: env.keepFree, KeepFreeAsked: env.keepAsked},
 		Devices:  env.devices,
 		Problems: []doctorProblem{},
 		Notes:    []string{},
@@ -211,6 +234,11 @@ func diagnose(env doctorEnv, container string) (doctorReport, error) {
 			Next:    "ask for a floor below the host's memory"})
 	}
 	for _, d := range env.devices {
+		if d.KeepFreeAsked != "" && d.KeepFreeBytes == 0 {
+			r.Problems = append(r.Problems, doctorProblem{Code: "keep-free-share-of-unknown",
+				Message: fmt.Sprintf("-keep-free asks %s of %s, which reports no total memory", d.KeepFreeAsked, d.Name),
+				Next:    "give that device's floor in bytes"})
+		}
 		if d.KeepFreeBytes > 0 && d.TotalBytes > 0 && d.KeepFreeBytes >= d.TotalBytes {
 			r.Problems = append(r.Problems, doctorProblem{Code: "keep-free-above-memory",
 				Message: fmt.Sprintf("-keep-free leaves %s %s free and it has %s in all", d.Name, gib(d.KeepFreeBytes), gib(d.TotalBytes)),
@@ -323,7 +351,7 @@ func doctorCmd(args []string) int {
 	set := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	set.SetOutput(os.Stderr)
 	asJSON := set.Bool("json", false, "print the report as JSON on stdout")
-	keepFree := set.String("keep-free", "", "report the budgets as -keep-free's floors would plan them: one figure, or per device (cuda:0=2G,cpu=4G)")
+	keepFree := set.String("keep-free", "", "report the budgets as -keep-free's floors would plan them: one figure, or per device (cuda:0=2G,cpu=5%); a percent is of each device's total")
 	if err := set.Parse(args); err != nil {
 		// A parse failure leaves the flag unset; a -json among the arguments
 		// still asks for a JSON error.
@@ -382,12 +410,12 @@ func doctorPrint(w io.Writer, asJSON bool, r doctorReport) int {
 	fmt.Fprintf(w, "          composer %s; code generator %v\n", r.Host.Form, r.Host.JIT)
 	fmt.Fprintf(w, "memory    %s total, budget %s\n", gib(r.Memory.Total), gib(r.Memory.Budget))
 	if r.Memory.KeepFree > 0 {
-		fmt.Fprintf(w, "          keeping %s of it free (-keep-free)\n", gib(r.Memory.KeepFree))
+		fmt.Fprintf(w, "          keeping %s of it free (-keep-free%s)\n", gib(r.Memory.KeepFree), askedText(r.Memory.KeepFreeAsked))
 	}
 	for _, d := range r.Devices {
 		fmt.Fprintf(w, "device    %-6s %s  %s free of %s\n", d.Backend, d.Name, gib(d.FreeBytes), gib(d.TotalBytes))
 		if d.KeepFreeBytes > 0 {
-			fmt.Fprintf(w, "          keeping %s free: budget %s (%s)\n", gib(d.KeepFreeBytes), gib(d.BudgetBytes), d.BudgetWhy)
+			fmt.Fprintf(w, "          keeping %s free%s: budget %s (%s)\n", gib(d.KeepFreeBytes), askedText(d.KeepFreeAsked), gib(d.BudgetBytes), d.BudgetWhy)
 		}
 	}
 	for _, b := range r.Backends {

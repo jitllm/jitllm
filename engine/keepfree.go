@@ -9,7 +9,9 @@ import (
 	"github.com/jitllm/jitllm/sched"
 )
 
-// WithKeepFree keeps floor bytes of the host's memory free: the instance's
+// WithKeepFree keeps floor of the host's memory free -- bytes, or a share of
+// the host's total memory as sched.HostFree reports it, resolved once when
+// the instance is made -- the instance's
 // page quota is what the host would give were its free memory that much
 // smaller (sched.GCPlan.BudgetLeaving), under WithPageBudget's where one is
 // given, and while the instance runs a watch reads the host's free memory and
@@ -17,7 +19,7 @@ import (
 // frames evict -- and raises it back, to at most what was asked, when the
 // memory returns. A card's floor is the tier's (gpu.WithKeepFree). Zero, the
 // default, keeps none and starts no watch.
-func WithKeepFree(floor uint64) Option {
+func WithKeepFree(floor sched.Mem) Option {
 	return func(l *loadOpts) { l.opt.keepFree = floor }
 }
 
@@ -62,35 +64,55 @@ func (s *Instance) KeepFreeStats() KeepFreeStats {
 	return KeepFreeStats{Reads: k.reads.Load(), Shrinks: k.shrinks.Load(), Grows: k.grows.Load()}
 }
 
-// keepQuota is the page quota a floor leaves: what the host would give were
-// its free memory floor smaller (sched.GCPlan.BudgetLeaving), under asked
-// where the caller asked one. A
-// floor at or above the host's whole memory is refused: it is not keeping
-// memory free but not running.
-func keepQuota(opt modelOpts, g sched.GCPlan, asked uint64, set bool) (uint64, error) {
-	if opt.keepFree == 0 {
-		return asked, nil
+// keepQuota is the instance's page quota and the host's floor, in bytes:
+// WithPageBudget's figure where the caller set one, else the model's plan
+// (g.Budget), and under a floor what the host would give were its free memory
+// floor smaller (sched.GCPlan.BudgetLeaving), under the caller's figure. A
+// share of the host's total is resolved here, once, against the total the
+// host reports; a share of a host that reports none is refused. A floor at
+// or above the host's whole memory is refused: it is not keeping memory free
+// but not running.
+func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
+	asked, set := opt.pageBudget, opt.pageBudgetSet
+	if opt.keepFree.Zero() && !asked.Share() {
+		if set {
+			return asked.Bytes, 0, nil
+		}
+		return g.Budget(), 0, nil
 	}
 	read := opt.hostFree
 	if read == nil {
 		read = sched.HostFree
 	}
 	free, total := read()
-	if total > 0 && opt.keepFree >= total {
-		return 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
-			float64(opt.keepFree)/(1<<30), float64(total)/(1<<30))
+	for _, m := range []sched.Mem{opt.keepFree, asked} {
+		if m.Share() && total == 0 {
+			return 0, 0, fmt.Errorf("engine: the host reports no total memory, so %s of it is no figure; give it in bytes", m)
+		}
 	}
-	q := max(sat(free, opt.keepFree)/10*8, 1)
+	quota = g.Budget()
+	if set {
+		quota = asked.Of(total)
+	}
+	floor = opt.keepFree.Of(total)
+	if floor == 0 {
+		return quota, 0, nil
+	}
+	if total > 0 && floor >= total {
+		return 0, 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
+			float64(floor)/(1<<30), float64(total)/(1<<30))
+	}
+	q := max(sat(free, floor)/10*8, 1)
 	if cap := g.Cap(); cap > 0 && cap < q {
 		q = cap
 	}
 	if b := g.Budget(); b > 0 && b < q {
 		q = b
 	}
-	if set && asked > 0 && asked < q {
-		q = asked
+	if set && quota > 0 && quota < q {
+		q = quota
 	}
-	return q, nil
+	return q, floor, nil
 }
 
 // sat is a-b, or 0 below it.
@@ -101,12 +123,13 @@ func sat(a, b uint64) uint64 {
 	return 0
 }
 
-// watchHost starts the host watch with the quota the caller asked.
-func (s *Instance) watchHost(asked uint64) {
-	if s.opt.keepFree == 0 {
+// watchHost starts the host watch over floor, in bytes, with the quota the
+// caller asked.
+func (s *Instance) watchHost(asked, floor uint64) {
+	if floor == 0 {
 		return
 	}
-	k := &hostKeep{floor: s.opt.keepFree, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
+	k := &hostKeep{floor: floor, read: s.opt.hostFree, stop: make(chan struct{}), done: make(chan struct{})}
 	k.asked.Store(asked)
 	var w *sched.MemWatch
 	if k.read == nil {

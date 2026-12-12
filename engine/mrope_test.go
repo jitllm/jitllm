@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
@@ -584,7 +585,7 @@ func mRopeKeepsTheFivePrinciples(t *testing.T, name string) {
 	t.Run("paging", func(t *testing.T) {
 		m1, _, openOpts2 := openQVL(t, name)
 		defer m1.Close()
-		st := testInstance(t, m1, n, append(slices.Clip(openOpts2), WithPageBudget(m1.PageSize()))...)
+		st := testInstance(t, m1, n, append(slices.Clip(openOpts2), WithPageBudget(sched.Bytes(m1.PageSize())))...)
 		defer st.Close()
 		w, flips := qvlWorst(g, qvlRun(t, st, g, true))
 		frames, faults, _ := m1.PageStats(st.fr)

@@ -10,6 +10,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestPagesPlacedByUseRate: a device is filled with pages in order of use
@@ -76,7 +77,7 @@ func pagesByRateOnOneCard(t *testing.T, path, spec string) {
 			rate1.used, rate1.st.Streaming, mix, whole.used, experts)
 	}
 	budget := rate1.used + (whole.used-rate1.used)/2
-	r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(budget))
+	r := pagesRun(t, m, spec, maxSeq, -1, pagesIDs, cpu, io, tune, gpu.WithBudget(sched.Bytes(budget)))
 	t.Logf("budget %d (rate-1 %d, whole %d, %d routed): %d of %d blocks on the card, %d of %d mixtures streaming, %d in a space of %d sheets (%d bytes), %d made, %d head(s) from the space, %d dropped, %d hits, %d misses",
 		budget, rate1.used, whole.used, experts, r.on, m.Cfg.NLayer, r.st.Streaming, mix, r.st.SpaceBlocks, r.st.StreamCacheSize, r.st.StreamCacheBytes, r.st.SpacesMade, r.st.SpaceYields, r.st.CachesDropped, r.st.StreamCacheHits, r.st.StreamCacheMisses)
 	ratedFirst(t, r, m.Cfg.NLayer, mix, m.Cfg.NExpertUsed)

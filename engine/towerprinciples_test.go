@@ -14,6 +14,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // towerSources are the audit models a picture tower converts with, the
@@ -108,7 +109,7 @@ func TestTowersPageWithTheirRows(t *testing.T) {
 				}
 				var opts []Option
 				if budget > 0 {
-					opts = append(opts, WithPageBudget(budget))
+					opts = append(opts, WithPageBudget(sched.Bytes(budget)))
 				}
 				s := testInstance(t, m, 64, opts...)
 				defer s.Close()

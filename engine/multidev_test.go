@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -38,7 +39,7 @@ func TestTwoDevicesAgreeWithTheHost(t *testing.T) {
 	// fixture still splits.
 	cap3 := m.PageSize()*uint64(m.Cfg.NLayer)/3 + m.PageSize()
 	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(cap3))
+		gpu.WithBudget(sched.Bytes(cap3)))
 	if err != nil || g == nil {
 		noDevice(t, "devices", err)
 	}
@@ -125,7 +126,7 @@ func TestTheSeamMovesAcrossTwoDevices(t *testing.T) {
 	// migration bug on a short prompt.
 	ref := func() ([][]float32, []int) {
 		g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff),
-			gpu.WithBudget(cap3))
+			gpu.WithBudget(sched.Bytes(cap3)))
 		if err != nil || g == nil {
 			noDevice(t, "devices", err)
 		}
@@ -153,7 +154,7 @@ func TestTheSeamMovesAcrossTwoDevices(t *testing.T) {
 	}
 
 	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(cap3))
+		gpu.WithBudget(sched.Bytes(cap3)))
 	if err != nil || g == nil {
 		noDevice(t, "devices", err)
 	}
@@ -265,7 +266,7 @@ func TestTheHeadRidesTheRightDeviceOfTwo(t *testing.T) {
 	devs := a + "," + b
 	cap2 := headBesideHalf(t, m, devs, instOpts)
 	g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(cap2))
+		gpu.WithBudget(sched.Bytes(cap2)))
 	if err != nil || g == nil {
 		noDevice(t, devs, err)
 	}
@@ -344,7 +345,7 @@ func TestTheHeadGetsItsOwnSubmissionWhenItIsNotOnTheLastDevice(t *testing.T) {
 	devs := a + "," + b
 	cap2 := headBesideHalf(t, m, devs, instOpts)
 	g, err := openGPU(t, gpu.WithDevices(devs), gpu.WithDeviceTune(gpu.TuneOff),
-		gpu.WithBudget(cap2))
+		gpu.WithBudget(sched.Bytes(cap2)))
 	if err != nil || g == nil {
 		noDevice(t, devs, err)
 	}
@@ -452,7 +453,7 @@ func TestAWidePromptPipelinesAcrossTwoDevices(t *testing.T) {
 	pst.Close()
 	probe.Close()
 	cap3 := whole - uint64(m.Cfg.NLayer/2-2)*m.PageSize()
-	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(cap3))
+	g, err := openGPU(t, gpu.WithDevices("all"), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithBudget(sched.Bytes(cap3)))
 	if err != nil || g == nil {
 		noDevice(t, "devices", err)
 	}

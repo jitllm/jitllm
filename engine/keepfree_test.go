@@ -14,6 +14,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // withHostFree replaces the host's free-memory read, for the host watch's
@@ -76,6 +77,18 @@ func freeOn(t *testing.T, d backend.Device) uint64 {
 		t.Fatalf("the card's free memory: %v", err)
 	}
 	return free
+}
+
+// shareOf is floor bytes as a share of d's total memory, and the bytes that
+// share resolves back to there.
+func shareOf(t *testing.T, d backend.Device, floor uint64) (sched.Mem, uint64) {
+	t.Helper()
+	_, total, err := d.Mem()
+	if err != nil || total == 0 {
+		t.Fatalf("the card's total memory: %d, %v", total, err)
+	}
+	m := sched.Percent(float64(floor) / float64(total) * 100)
+	return m, m.Of(total)
 }
 
 // keepLedger is what a relocation could leave behind: the card's ledger,
@@ -170,7 +183,7 @@ func TestAFloorPlacesOnlyWhatItLeaves(t *testing.T) {
 	free := freeOn(t, raw)
 	g.Close()
 	floor := free - (used/2 + 256<<20)
-	got, n, b := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]uint64{gpu.DeviceName(spec): floor}}),
+	got, n, b := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}),
 		gpu.WithoutKeepFreeWatch())
 	t.Logf("%.2f GiB free with a tier open, floor %.2f GiB: budget %.2f GiB (%s), %d of %d blocks placed",
 		float64(free)/(1<<30), float64(floor)/(1<<30), float64(b.Limit)/(1<<30), b.Why, n, m.Cfg.NLayer)
@@ -184,6 +197,20 @@ func TestAFloorPlacesOnlyWhatItLeaves(t *testing.T) {
 	t.Logf("partial seam vs host %.2e; every block on the card %.2e", d, band)
 	if bound := max(1e-3, 10*band); d > bound {
 		t.Fatalf("the floored placement parts from the host by %.2e, past %.2e", d, bound)
+	}
+	// The same floor as a share of the card's total memory resolves to the
+	// same bytes and places the same blocks; resolved against free memory
+	// instead it keeps less and places more.
+	pct, pb := shareOf(t, raw, floor)
+	_, np, bp := run(gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): pct}}),
+		gpu.WithoutKeepFreeWatch())
+	t.Logf("as %v of the card: floor %.2f GiB, budget %.2f GiB (%s), %d of %d blocks placed",
+		pct, float64(bp.Floor)/(1<<30), float64(bp.Limit)/(1<<30), bp.Why, np, m.Cfg.NLayer)
+	if bp.Floor != pb || sat(max(pb, floor), min(pb, floor)) > 1<<10 {
+		t.Fatalf("%v of the card keeps %d bytes, want %d (the %d-byte floor it stands for)", pct, bp.Floor, pb, floor)
+	}
+	if np != n {
+		t.Fatalf("%v of the card placed %d blocks, its %d bytes %d", pct, np, floor, n)
 	}
 }
 
@@ -208,10 +235,16 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 	for _, mode := range []string{"watched", "whole", "violation-unwatched"} {
 		watch, whole := mode != "violation-unwatched", mode == "whole"
 		t.Run(mode, func(t *testing.T) {
-			// The floor leaves the tier room for the whole model and 2 GiB.
+			// The floor leaves the tier room for the whole model and 2 GiB:
+			// as a share of the card's total, where the whole card goes
+			// by bytes.
 			floor := freeOn(t, raw) - (used + 2<<30)
+			fig := sched.Bytes(floor)
+			if !whole {
+				fig, floor = shareOf(t, raw, floor)
+			}
 			o := []gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20 * time.Millisecond),
-				gpu.WithKeepFree(gpu.KeepFree{Named: map[string]uint64{gpu.DeviceName(spec): floor}})}
+				gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): fig}})}
 			if !watch {
 				o = append(o, gpu.WithoutKeepFreeWatch())
 			}
@@ -325,8 +358,9 @@ func TestAHostFloorPagesTheFramesAndBack(t *testing.T) {
 	static := teacherForced(t, ref, ids)
 	ref.Close()
 	const floor = 4 << 30
-	for _, watch := range []bool{true, false} {
-		t.Run(map[bool]string{true: "watched", false: "violation-unwatched"}[watch], func(t *testing.T) {
+	for _, mode := range []string{"watched", "watched-share", "violation-unwatched"} {
+		watch := mode != "violation-unwatched"
+		t.Run(mode, func(t *testing.T) {
 			// The host's free memory is what another party and the frames
 			// leave of 64 GiB: frames evicted come back as free memory.
 			const total = 64 << 30
@@ -340,8 +374,12 @@ func TestAHostFloorPagesTheFramesAndBack(t *testing.T) {
 				return sat(total, used), total
 			}
 			o := []Option{withHostFree(read), WithKeepFreeEvery(10 * time.Millisecond)}
-			if watch {
-				o = append(o, WithKeepFree(floor))
+			switch mode {
+			case "watched":
+				o = append(o, WithKeepFree(sched.Bytes(floor)))
+			case "watched-share":
+				// 6.25% of the 64 GiB total is the same 4 GiB.
+				o = append(o, WithKeepFree(sched.Percent(6.25)))
 			}
 			st := testInstance(t, m, relocMaxSeq, o...)
 			defer st.Close()
@@ -418,8 +456,44 @@ func TestAHostFloorPagesTheFramesAndBack(t *testing.T) {
 // not memory kept free but nothing to run in, and the instance says so.
 func TestAFloorAboveTheHostIsRefused(t *testing.T) {
 	m, _, _ := relocationModel(t)
-	_, err := NewInstance(m, 64, WithKeepFree(64<<30), withHostFree(func() (uint64, uint64) { return 8 << 30, 16 << 30 }))
+	_, err := NewInstance(m, 64, WithKeepFree(sched.Bytes(64<<30)), withHostFree(func() (uint64, uint64) { return 8 << 30, 16 << 30 }))
 	if err == nil || !strings.Contains(err.Error(), "leaves it nothing") {
 		t.Fatalf("a 64 GiB floor on a 16 GiB host: %v", err)
+	}
+	_, err = NewInstance(m, 64, WithKeepFree(sched.Percent(10)), withHostFree(func() (uint64, uint64) { return 0, 0 }))
+	if err == nil || !strings.Contains(err.Error(), "reports no total memory") {
+		t.Fatalf("10%% of a host that reports no total: %v", err)
+	}
+}
+
+// TestAHostShareIsOfTheTotal: a share of the host's memory -- the floor and
+// the page quota -- resolves against the total the host reports, not what is
+// free: on a host with 8 of 16 GiB free, 25% keeps 4 GiB and a 12.5% quota is
+// 2 GiB. Resolved against free memory, the violation, they are half that.
+func TestAHostShareIsOfTheTotal(t *testing.T) {
+	half := func() (uint64, uint64) { return 8 << 30, 16 << 30 }
+	var g sched.GCPlan
+	for _, tc := range []struct {
+		name         string
+		keep, budget sched.Mem
+		set          bool
+		floor, quota uint64
+	}{
+		{"floor", sched.Percent(25), sched.Mem{}, false, 4 << 30, 0},
+		{"quota", sched.Mem{}, sched.Percent(12.5), true, 0, 2 << 30},
+		{"both", sched.Percent(25), sched.Percent(12.5), true, 4 << 30, 2 << 30},
+		{"bytes", sched.Bytes(4 << 30), sched.Bytes(2 << 30), true, 4 << 30, 2 << 30},
+	} {
+		opt := modelOpts{keepFree: tc.keep, pageBudget: tc.budget, pageBudgetSet: tc.set, hostFree: half}
+		q, f, err := keepQuota(opt, g)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if f != tc.floor {
+			t.Errorf("%s: floor %d, want %d", tc.name, f, tc.floor)
+		}
+		if tc.quota > 0 && q != tc.quota {
+			t.Errorf("%s: quota %d, want %d", tc.name, q, tc.quota)
+		}
 	}
 }

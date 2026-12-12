@@ -288,7 +288,16 @@ func (s *PlacementService) SetPageBudget(ctx context.Context, req *connect.Reque
 	// Residency.budget reports what was actually
 	// applied, so the response is never a repeat of the request. Zero releases
 	// the pin back to the engine's division of the host budget.
-	if err := s.E.Pin(lm.id, req.Msg.BudgetBytes); err != nil {
+	budget := req.Msg.BudgetBytes
+	if p := req.Msg.BudgetPercent; p != 0 {
+		if budget != 0 {
+			return nil, invalid("set page budget: budget_bytes and budget_percent both name the budget; pass one")
+		}
+		if budget, err = hostPercent("set page budget: budget_percent", p); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.E.Pin(lm.id, budget); err != nil {
 		return nil, connectErr(err)
 	}
 	res := pbResidency(lm)

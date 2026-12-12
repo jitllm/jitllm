@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -602,7 +603,7 @@ func pagesWithTheSameAnswer(t *testing.T, ids []int32, src string) {
 		return out, in
 	}
 	want, residentIn := run()
-	got, pagedIn := run(WithPageBudget(1))
+	got, pagedIn := run(WithPageBudget(sched.Bytes(1)))
 	if pagedIn <= residentIn {
 		t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged, "+
 			"this gate proved nothing", pagedIn, residentIn)

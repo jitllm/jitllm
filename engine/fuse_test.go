@@ -109,7 +109,7 @@ func TestFusedBlocksMatchPerOp(t *testing.T) {
 						m.Close()
 						continue
 					}
-					io = append(io, WithPageBudget(2*m.PageSize()))
+					io = append(io, WithPageBudget(sched.Bytes(2*m.PageSize())))
 				}
 				per := fusedDecode(t, m, false, n, false, io...)
 				fu := fusedDecode(t, m, true, n, false, io...)

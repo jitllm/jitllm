@@ -25,6 +25,7 @@ import (
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/internal/offheap"
+	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
@@ -2291,7 +2292,7 @@ func poolsFor(devs []backend.Device, bytes uint64) []Slot {
 	if bytes == 0 {
 		bytes = defaultBudget
 	}
-	return planSlots(devs, nil, openOpts{budget: bytes})
+	return planSlots(devs, nil, openOpts{budget: sched.Bytes(bytes)})
 }
 
 // New builds a tier over the given devices, in the order given, and takes

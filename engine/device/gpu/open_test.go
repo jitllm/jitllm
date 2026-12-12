@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // The spec grammar, the budget defaults, the pool arithmetic and the rule that
@@ -29,8 +30,8 @@ func TestDeviceSpecGrammar(t *testing.T) {
 		{"vulkan:iris", []Entry{{API: "spirv", Sel: "iris", HasSel: true, Text: "vulkan:iris"}}},
 		// A per-device byte budget.
 		{"cuda:0=3G, vulkan:1=8G", []Entry{
-			{API: "ptx", Sel: "0", HasSel: true, Bytes: 3 << 30, Text: "cuda:0=3G"},
-			{API: "spirv", Sel: "1", HasSel: true, Bytes: 8 << 30, Text: "vulkan:1=8G"},
+			{API: "ptx", Sel: "0", HasSel: true, Max: sched.Bytes(3 << 30), Text: "cuda:0=3G"},
+			{API: "spirv", Sel: "1", HasSel: true, Max: sched.Bytes(8 << 30), Text: "vulkan:1=8G"},
 		}},
 		// cpu beside a device is explicit, not a contradiction.
 		{"cpu,cuda:0,vulkan:1", []Entry{
@@ -242,7 +243,7 @@ func TestIntegratedDeviceStillTakesBlocks(t *testing.T) {
 	// two blocks are sized on its own API: a PTX device's prompt chunk takes
 	// the m16n8 GEMM, whose binary16 activation scratch the others lack.
 	twoCard := twoBlockBytesOn(t, &fakeDev{api: card.api}, p)
-	slots := planSlots([]backend.Device{card, igpu}, []uint64{twoCard, two},
+	slots := planSlots([]backend.Device{card, igpu}, []sched.Mem{sched.Bytes(twoCard), sched.Bytes(two)},
 		openOpts{host: boxHost, hostSet: true})
 	g, err := New(slots, WithDeviceTune(TuneOff))
 	if err != nil {
@@ -343,7 +344,7 @@ func TestUnifiedBudgetIsCarvedFromTheHostBudget(t *testing.T) {
 		t.Errorf("provenance %q does not say the budget came off the host's", slots[0].Why)
 	}
 	// An explicit -vram is taken at face value.
-	slots = planSlots([]backend.Device{igpu}, nil, openOpts{host: boxHost, hostSet: true, budget: 3 << 30})
+	slots = planSlots([]backend.Device{igpu}, nil, openOpts{host: boxHost, hostSet: true, budget: sched.Bytes(3 << 30)})
 	if slots[0].Bytes != 3<<30 || slots[0].Pool.Limit() != 3<<30 {
 		t.Errorf("-vram 3G gave the device %d in a pool of %d, want 3 GiB in both",
 			slots[0].Bytes, slots[0].Pool.Limit())
@@ -622,7 +623,7 @@ func TestUnifiedDeviceGetsTheSharedPool(t *testing.T) {
 			slots[0].Bytes, slots[0].Pool.Name(), want)
 	}
 	// An explicit -vram still wins on both.
-	slots = planSlots([]backend.Device{card, m4}, nil, openOpts{host: host, hostSet: true, budget: 1 << 30})
+	slots = planSlots([]backend.Device{card, m4}, nil, openOpts{host: host, hostSet: true, budget: sched.Bytes(1 << 30)})
 	if slots[0].Bytes != 1<<30 || slots[1].Bytes != 1<<30 {
 		t.Fatalf("-vram 1G gave %d and %d", slots[0].Bytes, slots[1].Bytes)
 	}

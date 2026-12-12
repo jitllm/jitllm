@@ -267,6 +267,10 @@ message SetPageBudgetRequest {
   // The model's budget, pinned: the other loaded models divide what is left.
   // Zero releases the pin and the model takes a share again.
   uint64 budget_bytes = 2;
+  // The budget as a share of the host's total memory, resolved once by the
+  // server against the total it reads; set in place of budget_bytes. Below
+  // 100.
+  double budget_percent = 3;
 }
 
 message SetPageBudgetResponse {

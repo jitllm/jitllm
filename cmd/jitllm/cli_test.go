@@ -17,6 +17,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/internal/testmodels/fresh"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // The command line: which subcommand runs, what a bad flag does, and the
@@ -196,7 +197,7 @@ func runSmall(t *testing.T, n int, maxmem uint64) (stdout, stderr string) {
 	path := modelPath(t, "stories260K.jlm")
 	sm := &engine.Sampler{RepeatPen: 1, RepeatLastN: 64}
 	stdout, stderr, err := capture(t, func() error {
-		return run(path, "Once upon a time", n, 0, "cpu", -1, 0, maxmem, gpu.KeepFree{}, false, false, false, false,
+		return run(path, "Once upon a time", n, 0, "cpu", -1, sched.Mem{}, maxmem, gpu.KeepFree{}, false, false, false, false,
 			sm, mediaSpec{}, nil, nil, "", 0, 0, nil, nil)
 	})
 	if err != nil {
@@ -388,21 +389,21 @@ func TestSubcommandsRefuseAModelTheyCannotUse(t *testing.T) {
 		t.Errorf("batch with no device: %v", err)
 	}
 	_, stderr, err := capture(t, func() error {
-		return run(path, "hi", 2, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false, false, false,
+		return run(path, "hi", 2, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false,
 			&engine.Sampler{}, mediaSpec{}, nil, &chatSpec{}, "", 0, 0, nil, nil)
 	})
 	if err == nil || !strings.Contains(err.Error(), "carries no chat template") {
 		t.Errorf("-chat on a base model: %v\n%s", err, stderr)
 	}
 	_, _, err = capture(t, func() error {
-		return run(path, "hi", 2, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false, false, false,
+		return run(path, "hi", 2, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false,
 			&engine.Sampler{}, mediaSpec{image: "x.png"}, nil, nil, "", 0, 0, nil, nil)
 	})
 	if err == nil || !strings.Contains(err.Error(), "carries no vision tower") {
 		t.Errorf("-image: %v", err)
 	}
 	_, _, err = capture(t, func() error {
-		return run(path, "", 2, 8, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false, false, false,
+		return run(path, "", 2, 8, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false,
 			&engine.Sampler{}, mediaSpec{}, nil, nil, "", 0, 0, nil, nil)
 	})
 	// An empty prompt still carries the BOS, so -depth has something to
@@ -411,7 +412,7 @@ func TestSubcommandsRefuseAModelTheyCannotUse(t *testing.T) {
 		t.Errorf("-depth over an empty prompt: %v", err)
 	}
 	_, _, err = capture(t, func() error {
-		return run(path, "hi", 2, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false, false, false,
+		return run(path, "hi", 2, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false,
 			&engine.Sampler{}, mediaSpec{}, nil, nil, "", 0, 1<<20, nil, nil)
 	})
 	if err == nil || !strings.Contains(err.Error(), "-kv-budget needs -kv-cache") {

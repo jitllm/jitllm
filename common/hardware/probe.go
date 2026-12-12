@@ -225,8 +225,11 @@ func ValidateSpec(spec string) (string, error) {
 		if e.HasSel {
 			p += ":" + e.Sel
 		}
-		if e.Bytes > 0 {
-			p += fmt.Sprintf(" at %s", session.Bytes(e.Bytes))
+		switch {
+		case e.Max.Share():
+			p += " at " + e.Max.String() + " of its memory"
+		case e.Max.Bytes > 0:
+			p += fmt.Sprintf(" at %s", session.Bytes(e.Max.Bytes))
 		}
 		parts = append(parts, p)
 	}
@@ -292,11 +295,19 @@ func ValidateBudget(text string, fallback, gcCap uint64) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "default: " + session.Bytes(fallback), nil
 	}
-	n, err := gpu.ParseBytes(text)
+	m, err := gpu.ParseMem(text)
 	if err != nil {
 		return "", err
 	}
-	s := session.Bytes(n)
+	n, s := m.Bytes, session.Bytes(m.Bytes)
+	if m.Share() {
+		_, total := sched.HostFree()
+		if total == 0 {
+			return "", fmt.Errorf("this host reports no total memory to take %s of; give it in bytes", m)
+		}
+		n = m.Of(total)
+		s = fmt.Sprintf("%s (%s of %s)", session.Bytes(n), m, session.Bytes(total))
+	}
 	if gcCap > 0 && n > gcCap {
 		// A live heap on its goal costs a large share of the CPU in GC.
 		s += fmt.Sprintf("  -- above the collector cap (%s): the engine will spend much of its time freeing memory",

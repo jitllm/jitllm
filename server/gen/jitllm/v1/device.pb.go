@@ -76,9 +76,12 @@ type Device struct {
 	KeepFree *ByteSize `protobuf:"bytes,18,opt,name=keep_free,json=keepFree,proto3" json:"keep_free,omitempty"`
 	Budget   *ByteSize `protobuf:"bytes,19,opt,name=budget,proto3" json:"budget,omitempty"`
 	// How `budget` was worked out, in words.
-	BudgetWhy     string `protobuf:"bytes,20,opt,name=budget_why,json=budgetWhy,proto3" json:"budget_why,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BudgetWhy string `protobuf:"bytes,20,opt,name=budget_why,json=budgetWhy,proto3" json:"budget_why,omitempty"`
+	// The share of `total_memory` -keep-free asked (10 for 10%), where it asked
+	// one: `keep_free` is that share resolved against the total.
+	KeepFreePercent float64 `protobuf:"fixed64,21,opt,name=keep_free_percent,json=keepFreePercent,proto3" json:"keep_free_percent,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Device) Reset() {
@@ -249,6 +252,13 @@ func (x *Device) GetBudgetWhy() string {
 		return x.BudgetWhy
 	}
 	return ""
+}
+
+func (x *Device) GetKeepFreePercent() float64 {
+	if x != nil {
+		return x.KeepFreePercent
+	}
+	return 0
 }
 
 type HostMemory struct {
@@ -670,7 +680,7 @@ var File_jitllm_v1_device_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_device_proto_rawDesc = "" +
 	"\n" +
-	"\x16jitllm/v1/device.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\xe1\x06\n" +
+	"\x16jitllm/v1/device.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\x8d\a\n" +
 	"\x06Device\x12&\n" +
 	"\x03ref\x18\x01 \x01(\v2\x14.jitllm.v1.DeviceRefR\x03ref\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12)\n" +
@@ -695,7 +705,8 @@ const file_jitllm_v1_device_proto_rawDesc = "" +
 	"\tkeep_free\x18\x12 \x01(\v2\x13.jitllm.v1.ByteSizeR\bkeepFree\x12+\n" +
 	"\x06budget\x18\x13 \x01(\v2\x13.jitllm.v1.ByteSizeR\x06budget\x12\x1d\n" +
 	"\n" +
-	"budget_why\x18\x14 \x01(\tR\tbudgetWhy\"\xc2\x02\n" +
+	"budget_why\x18\x14 \x01(\tR\tbudgetWhy\x12*\n" +
+	"\x11keep_free_percent\x18\x15 \x01(\x01R\x0fkeepFreePercent\"\xc2\x02\n" +
 	"\n" +
 	"HostMemory\x128\n" +
 	"\rweight_budget\x18\x01 \x01(\v2\x13.jitllm.v1.ByteSizeR\fweightBudget\x12)\n" +

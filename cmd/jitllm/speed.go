@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"flag"
 	"fmt"
-	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"maps"
 	"os"
 	"runtime"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jitllm/jitllm/engine/device/cpudev"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine"
@@ -35,7 +36,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	p := fs.Int("p", 512, "prompt tokens")
 	n := fs.Int("n", 128, "generated tokens")
 	reps := fs.Int("r", 3, "timed repetitions")
-	vram := bytesFlag(fs, "vram", 0, "device weight budget, bytes or 3G/512M; 0 asks each device what it has free")
+	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of each device's total (80%); 0 asks each device what it has free")
 	cpuProf := fs.String("cpuprofile", "", "write a CPU profile of the timed prompts (not the warm-up or the decodes) here")
 	tgProf := fs.String("tgprofile", "", "write a CPU profile of the timed decodes here")
 	gcStats := fs.Bool("gcstats", false, "print what the Go collector did during each timed prompt and decode: allocations a token, cycles, pauses, GC CPU")

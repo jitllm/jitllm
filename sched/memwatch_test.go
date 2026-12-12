@@ -25,17 +25,46 @@ func TestMemWatchReadsWithoutAllocating(t *testing.T) {
 
 func TestBudgetLeavingTakesTheFloorOff(t *testing.T) {
 	var g GCPlan
-	free, _ := HostFree()
+	free, total := HostFree()
 	if free == 0 {
 		t.Skip("this host reports no free memory")
 	}
-	if g.BudgetLeaving(0) != g.Budget() {
+	if g.BudgetLeaving(Mem{}) != g.Budget() {
 		t.Fatal("no floor moved the budget")
 	}
-	if b := g.BudgetLeaving(free / 2); b == 0 || b > (free-free/2)/10*8+(64<<20) || b > g.Budget() && g.Budget() > 0 {
+	if b := g.BudgetLeaving(Bytes(free / 2)); b == 0 || b > (free-free/2)/10*8+(64<<20) || b > g.Budget() && g.Budget() > 0 {
 		t.Fatalf("half the free memory kept: %d of %d free, budget %d without", b, free, g.Budget())
 	}
-	if b := g.BudgetLeaving(free * 2); b != 1 {
+	if b := g.BudgetLeaving(Bytes(free * 2)); b != 1 {
 		t.Fatalf("a floor past the free memory: %d, want the smallest budget", b)
+	}
+	// A share is of the total, not of what is free: 99% of the total is past
+	// the free memory of any host running this test, and 99% of its free
+	// memory is not.
+	if b := g.BudgetLeaving(Percent(99)); b != 1 {
+		t.Fatalf("99%% of %d kept: %d, want the smallest budget", total, b)
+	}
+}
+
+func TestAShareResolvesAgainstTheTotal(t *testing.T) {
+	for _, c := range []struct {
+		m     Mem
+		total uint64
+		want  uint64
+	}{
+		{Bytes(3 << 30), 16 << 30, 3 << 30},
+		{Bytes(3 << 30), 0, 3 << 30},
+		{Percent(10), 16 << 30, 16 << 30 / 10},
+		{Percent(12.5), 16 << 30, 2 << 30},
+		{Percent(0.000001), 1 << 20, 1},
+		{Percent(10), 0, 0},
+		{Mem{}, 16 << 30, 0},
+	} {
+		if got := c.m.Of(c.total); got != c.want {
+			t.Errorf("%v of %d: %d, want %d", c.m, c.total, got, c.want)
+		}
+	}
+	if s := Percent(12.5).String(); s != "12.5%" {
+		t.Errorf("12.5%% prints %q", s)
 	}
 }

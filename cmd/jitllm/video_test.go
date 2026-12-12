@@ -11,6 +11,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // writeFrames writes frames into a new directory, frame i under names[i].
@@ -58,7 +59,7 @@ func TestVideoRunsThroughTheTower(t *testing.T) {
 	ask := func(dir string) (string, error) {
 		t.Helper()
 		out, stderr, err := capture(t, func() error {
-			return run(path, "What happens in the video?", 12, 0, "cpu", -1, 0, 1<<30, gpu.KeepFree{}, false, false,
+			return run(path, "What happens in the video?", 12, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false,
 				false, false, &engine.Sampler{}, mediaSpec{video: dir}, nil, nil, "", 0, 0, nil, nil)
 		})
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestAMixtureBlockStreamsTheBlocksBelowIt places synth-ernie45moe under a
@@ -36,7 +37,7 @@ func TestAMixtureBlockStreamsTheBlocksBelowIt(t *testing.T) {
 						}
 					})}
 				if budget > 0 {
-					opts = append(opts, gpu.WithBudget(budget))
+					opts = append(opts, gpu.WithBudget(sched.Bytes(budget)))
 				}
 				g, err := openGPU(t, append(opts, testTierOpts(t)...)...)
 				if err != nil || g == nil {

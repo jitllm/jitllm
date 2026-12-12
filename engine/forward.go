@@ -640,11 +640,8 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	g.host = g.dev.Attached(m.Id, func() any { return &hostShared{} }).(*hostShared)
 	// The page quota is the caller's, or the model's memory plan, recorded
 	// before the frames are made: it budgets them from their first read.
-	pq := m.Gc.Budget()
-	if lo.opt.pageBudgetSet {
-		pq = lo.opt.pageBudget
-	}
-	if pq, err = keepQuota(lo.opt, m.Gc, pq, lo.opt.pageBudgetSet); err != nil {
+	pq, floor, err := keepQuota(lo.opt, m.Gc)
+	if err != nil {
 		g.dev.ReleaseModel(m.Id)
 		if g.ownCPU {
 			g.dev.Close()
@@ -659,7 +656,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pageQuota.Store(pq)
-			s.watchHost(pq)
+			s.watchHost(pq, floor)
 			if lo.attach == nil {
 				return s, nil
 			}
