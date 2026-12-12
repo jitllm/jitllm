@@ -9,6 +9,7 @@ package jitllmv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -293,13 +294,13 @@ type ChatPrompt struct {
 	// API's `tools`. Withheld when `tool_choice` is NONE.
 	Tools      []*Tool     `protobuf:"bytes,5,rep,name=tools,proto3" json:"tools,omitempty"`
 	ToolChoice *ToolChoice `protobuf:"bytes,6,opt,name=tool_choice,json=toolChoice,proto3" json:"tool_choice,omitempty"`
-	// The chat template's own variables, a JSON object, beside its messages:
-	// the OpenAI surface's chat_template_kwargs and reasoning_effort
+	// The chat template's own variables beside its messages: the OpenAI
+	// surface's chat_template_kwargs and reasoning_effort
 	// (`{"enable_thinking": false}`, `{"reasoning_effort": "low"}`). A name
 	// the render binds itself (messages, tools) is refused.
-	TemplateVarsJson string `protobuf:"bytes,7,opt,name=template_vars_json,json=templateVarsJson,proto3" json:"template_vars_json,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	TemplateVars  *structpb.Struct `protobuf:"bytes,8,opt,name=template_vars,json=templateVars,proto3" json:"template_vars,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChatPrompt) Reset() {
@@ -374,11 +375,11 @@ func (x *ChatPrompt) GetToolChoice() *ToolChoice {
 	return nil
 }
 
-func (x *ChatPrompt) GetTemplateVarsJson() string {
+func (x *ChatPrompt) GetTemplateVars() *structpb.Struct {
 	if x != nil {
-		return x.TemplateVarsJson
+		return x.TemplateVars
 	}
-	return ""
+	return nil
 }
 
 // Tool is one function the model may call: the OpenAI API's
@@ -2214,14 +2215,14 @@ var File_jitllm_v1_inference_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\n" +
-	"\x19jitllm/v1/inference.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\x1a\x15jitllm/v1/model.proto\"\x8d\x01\n" +
+	"\x19jitllm/v1/inference.proto\x12\tjitllm.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x16jitllm/v1/common.proto\x1a\x15jitllm/v1/model.proto\"\x8d\x01\n" +
 	"\vPromptInput\x12\x14\n" +
 	"\x04text\x18\x01 \x01(\tH\x00R\x04text\x122\n" +
 	"\ttoken_ids\x18\x02 \x01(\v2\x13.jitllm.v1.TokenIDsH\x00R\btokenIds\x12+\n" +
 	"\x04chat\x18\x03 \x01(\v2\x15.jitllm.v1.ChatPromptH\x00R\x04chatB\a\n" +
 	"\x05input\"\x1c\n" +
 	"\bTokenIDs\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\x05R\x03ids\"\xce\x02\n" +
+	"\x03ids\x18\x01 \x03(\x05R\x03ids\"\xf8\x02\n" +
 	"\n" +
 	"ChatPrompt\x122\n" +
 	"\bmessages\x18\x01 \x03(\v2\x16.jitllm.v1.ChatMessageR\bmessages\x12\x1b\n" +
@@ -2230,9 +2231,9 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\x12%\n" +
 	"\x05tools\x18\x05 \x03(\v2\x0f.jitllm.v1.ToolR\x05tools\x126\n" +
 	"\vtool_choice\x18\x06 \x01(\v2\x15.jitllm.v1.ToolChoiceR\n" +
-	"toolChoice\x12,\n" +
-	"\x12template_vars_json\x18\a \x01(\tR\x10templateVarsJsonB\t\n" +
-	"\a_system\"\x8d\x01\n" +
+	"toolChoice\x12<\n" +
+	"\rtemplate_vars\x18\b \x01(\v2\x17.google.protobuf.StructR\ftemplateVarsB\t\n" +
+	"\a_systemJ\x04\b\a\x10\bR\x12template_vars_json\"\x8d\x01\n" +
 	"\x04Tool\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12'\n" +
@@ -2454,10 +2455,11 @@ var file_jitllm_v1_inference_proto_goTypes = []any{
 	(*Embedding)(nil),         // 24: jitllm.v1.Embedding
 	(*EmbedResponse)(nil),     // 25: jitllm.v1.EmbedResponse
 	(*ChatMessage)(nil),       // 26: jitllm.v1.ChatMessage
-	(*SamplingParams)(nil),    // 27: jitllm.v1.SamplingParams
-	(*SpeculationParams)(nil), // 28: jitllm.v1.SpeculationParams
-	(*ToolCall)(nil),          // 29: jitllm.v1.ToolCall
-	(FinishReason)(0),         // 30: jitllm.v1.FinishReason
+	(*structpb.Struct)(nil),   // 27: google.protobuf.Struct
+	(*SamplingParams)(nil),    // 28: jitllm.v1.SamplingParams
+	(*SpeculationParams)(nil), // 29: jitllm.v1.SpeculationParams
+	(*ToolCall)(nil),          // 30: jitllm.v1.ToolCall
+	(FinishReason)(0),         // 31: jitllm.v1.FinishReason
 }
 var file_jitllm_v1_inference_proto_depIdxs = []int32{
 	3,  // 0: jitllm.v1.PromptInput.token_ids:type_name -> jitllm.v1.TokenIDs
@@ -2465,46 +2467,47 @@ var file_jitllm_v1_inference_proto_depIdxs = []int32{
 	26, // 2: jitllm.v1.ChatPrompt.messages:type_name -> jitllm.v1.ChatMessage
 	5,  // 3: jitllm.v1.ChatPrompt.tools:type_name -> jitllm.v1.Tool
 	6,  // 4: jitllm.v1.ChatPrompt.tool_choice:type_name -> jitllm.v1.ToolChoice
-	0,  // 5: jitllm.v1.ToolChoice.mode:type_name -> jitllm.v1.ToolChoiceMode
-	1,  // 6: jitllm.v1.ResponseFormat.type:type_name -> jitllm.v1.ResponseFormat.Type
-	2,  // 7: jitllm.v1.GenerateRequest.prompt:type_name -> jitllm.v1.PromptInput
-	27, // 8: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
-	28, // 9: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
-	7,  // 10: jitllm.v1.GenerateRequest.response_format:type_name -> jitllm.v1.ResponseFormat
-	15, // 11: jitllm.v1.GenerateResponse.started:type_name -> jitllm.v1.GenerateStarted
-	16, // 12: jitllm.v1.GenerateResponse.token:type_name -> jitllm.v1.GenerateToken
-	17, // 13: jitllm.v1.GenerateResponse.finished:type_name -> jitllm.v1.GenerateFinished
-	10, // 14: jitllm.v1.GenerateResponse.tool_calls:type_name -> jitllm.v1.GenerateToolCalls
-	12, // 15: jitllm.v1.GenerateResponse.usage:type_name -> jitllm.v1.GenerateUsage
-	29, // 16: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
-	11, // 17: jitllm.v1.GenerateUsage.usage:type_name -> jitllm.v1.Usage
-	14, // 18: jitllm.v1.TokenLogprob.top:type_name -> jitllm.v1.TopLogprob
-	13, // 19: jitllm.v1.GenerateToken.logprob:type_name -> jitllm.v1.TokenLogprob
-	30, // 20: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
-	15, // 21: jitllm.v1.CompleteResponse.started:type_name -> jitllm.v1.GenerateStarted
-	17, // 22: jitllm.v1.CompleteResponse.finished:type_name -> jitllm.v1.GenerateFinished
-	19, // 23: jitllm.v1.CompleteResponse.choices:type_name -> jitllm.v1.CompleteChoice
-	11, // 24: jitllm.v1.CompleteResponse.usage:type_name -> jitllm.v1.Usage
-	15, // 25: jitllm.v1.CompleteChoice.started:type_name -> jitllm.v1.GenerateStarted
-	29, // 26: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
-	13, // 27: jitllm.v1.CompleteChoice.logprobs:type_name -> jitllm.v1.TokenLogprob
-	17, // 28: jitllm.v1.CompleteChoice.finished:type_name -> jitllm.v1.GenerateFinished
-	3,  // 29: jitllm.v1.EmbedInput.token_ids:type_name -> jitllm.v1.TokenIDs
-	22, // 30: jitllm.v1.EmbedRequest.inputs:type_name -> jitllm.v1.EmbedInput
-	24, // 31: jitllm.v1.EmbedResponse.embeddings:type_name -> jitllm.v1.Embedding
-	8,  // 32: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
-	8,  // 33: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
-	20, // 34: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
-	23, // 35: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
-	9,  // 36: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
-	18, // 37: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
-	21, // 38: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
-	25, // 39: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
-	36, // [36:40] is the sub-list for method output_type
-	32, // [32:36] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	27, // 5: jitllm.v1.ChatPrompt.template_vars:type_name -> google.protobuf.Struct
+	0,  // 6: jitllm.v1.ToolChoice.mode:type_name -> jitllm.v1.ToolChoiceMode
+	1,  // 7: jitllm.v1.ResponseFormat.type:type_name -> jitllm.v1.ResponseFormat.Type
+	2,  // 8: jitllm.v1.GenerateRequest.prompt:type_name -> jitllm.v1.PromptInput
+	28, // 9: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
+	29, // 10: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
+	7,  // 11: jitllm.v1.GenerateRequest.response_format:type_name -> jitllm.v1.ResponseFormat
+	15, // 12: jitllm.v1.GenerateResponse.started:type_name -> jitllm.v1.GenerateStarted
+	16, // 13: jitllm.v1.GenerateResponse.token:type_name -> jitllm.v1.GenerateToken
+	17, // 14: jitllm.v1.GenerateResponse.finished:type_name -> jitllm.v1.GenerateFinished
+	10, // 15: jitllm.v1.GenerateResponse.tool_calls:type_name -> jitllm.v1.GenerateToolCalls
+	12, // 16: jitllm.v1.GenerateResponse.usage:type_name -> jitllm.v1.GenerateUsage
+	30, // 17: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
+	11, // 18: jitllm.v1.GenerateUsage.usage:type_name -> jitllm.v1.Usage
+	14, // 19: jitllm.v1.TokenLogprob.top:type_name -> jitllm.v1.TopLogprob
+	13, // 20: jitllm.v1.GenerateToken.logprob:type_name -> jitllm.v1.TokenLogprob
+	31, // 21: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
+	15, // 22: jitllm.v1.CompleteResponse.started:type_name -> jitllm.v1.GenerateStarted
+	17, // 23: jitllm.v1.CompleteResponse.finished:type_name -> jitllm.v1.GenerateFinished
+	19, // 24: jitllm.v1.CompleteResponse.choices:type_name -> jitllm.v1.CompleteChoice
+	11, // 25: jitllm.v1.CompleteResponse.usage:type_name -> jitllm.v1.Usage
+	15, // 26: jitllm.v1.CompleteChoice.started:type_name -> jitllm.v1.GenerateStarted
+	30, // 27: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
+	13, // 28: jitllm.v1.CompleteChoice.logprobs:type_name -> jitllm.v1.TokenLogprob
+	17, // 29: jitllm.v1.CompleteChoice.finished:type_name -> jitllm.v1.GenerateFinished
+	3,  // 30: jitllm.v1.EmbedInput.token_ids:type_name -> jitllm.v1.TokenIDs
+	22, // 31: jitllm.v1.EmbedRequest.inputs:type_name -> jitllm.v1.EmbedInput
+	24, // 32: jitllm.v1.EmbedResponse.embeddings:type_name -> jitllm.v1.Embedding
+	8,  // 33: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
+	8,  // 34: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
+	20, // 35: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
+	23, // 36: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
+	9,  // 37: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
+	18, // 38: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
+	21, // 39: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
+	25, // 40: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
+	37, // [37:41] is the sub-list for method output_type
+	33, // [33:37] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_inference_proto_init() }

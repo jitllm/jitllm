@@ -50,7 +50,7 @@ type LlamaBackend interface {
 	// ApplyTemplate renders messages (and tools, a JSON array, and the
 	// template's variables, a JSON object) through the model's chat template
 	// with the generation prompt, as /apply-template.
-	ApplyTemplate(model string, msgs []model.ChatMessage, tools, vars []byte) (string, error)
+	ApplyTemplate(model string, msgs []model.ChatMessage, tools []byte, vars model.TemplateVars) (string, error)
 	// Slots is the sessions of a model, read only.
 	Slots(model string) []LlamaSlot
 }

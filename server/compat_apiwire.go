@@ -59,7 +59,7 @@ type apiChatRequest struct {
 	Options   map[string]json.RawMessage `json:"options"`
 	Stream    *bool                      `json:"stream"`
 	KeepAlive json.RawMessage            `json:"keep_alive"`
-	Think     json.RawMessage            `json:"think"`
+	Think     any                        `json:"think"`
 }
 
 type apiGenerateRequest struct {
@@ -75,7 +75,7 @@ type apiGenerateRequest struct {
 	Options   map[string]json.RawMessage `json:"options"`
 	Stream    *bool                      `json:"stream"`
 	KeepAlive json.RawMessage            `json:"keep_alive"`
-	Think     json.RawMessage            `json:"think"`
+	Think     any                        `json:"think"`
 }
 
 // apiStats is a finished reply's counts and durations, in nanoseconds.
@@ -485,22 +485,19 @@ func apiFormat(raw json.RawMessage) (string, error) {
 // apiThink is think as the template's variables: true or false is
 // enable_thinking, "high", "medium" or "low" reasoning_effort. Either way the
 // reply's reasoning comes back as thinking, apart from its answer.
-func apiThink(raw json.RawMessage) ([]byte, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+func apiThink(think any) (model.TemplateVars, error) {
+	switch v := think.(type) {
+	case nil:
 		return nil, nil
-	}
-	var on bool
-	if json.Unmarshal(raw, &on) == nil {
-		return templateVars(nil, "", templateVar{"enable_thinking", on})
-	}
-	var effort string
-	if json.Unmarshal(raw, &effort) == nil {
-		switch effort {
+	case bool:
+		return model.TemplateVars{"enable_thinking": v}, nil
+	case string:
+		switch v {
 		case "high", "medium", "low":
-			return templateVars(nil, "", templateVar{"reasoning_effort", effort})
+			return model.TemplateVars{"reasoning_effort": v}, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: think is true, false, \"high\", \"medium\" or \"low\", not %s", ErrInvalid, raw)
+	return nil, fmt.Errorf("%w: think is true, false, \"high\", \"medium\" or \"low\", not %s", ErrInvalid, varText(think))
 }
 
 // apiImage decodes one base64 picture (a data: URL is taken too).

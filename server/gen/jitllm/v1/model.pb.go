@@ -9,6 +9,7 @@ package jitllmv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -1631,10 +1632,10 @@ type ApplyChatTemplateRequest struct {
 	AddGenerationPrompt bool                   `protobuf:"varint,3,opt,name=add_generation_prompt,json=addGenerationPrompt,proto3" json:"add_generation_prompt,omitempty"`
 	// Template name. Empty takes the container's default.
 	TemplateName string `protobuf:"bytes,4,opt,name=template_name,json=templateName,proto3" json:"template_name,omitempty"`
-	// The template's own variables, a JSON object (ChatPrompt.template_vars_json).
-	TemplateVarsJson string `protobuf:"bytes,5,opt,name=template_vars_json,json=templateVarsJson,proto3" json:"template_vars_json,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The template's own variables (ChatPrompt.template_vars).
+	TemplateVars  *structpb.Struct `protobuf:"bytes,6,opt,name=template_vars,json=templateVars,proto3" json:"template_vars,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ApplyChatTemplateRequest) Reset() {
@@ -1695,11 +1696,11 @@ func (x *ApplyChatTemplateRequest) GetTemplateName() string {
 	return ""
 }
 
-func (x *ApplyChatTemplateRequest) GetTemplateVarsJson() string {
+func (x *ApplyChatTemplateRequest) GetTemplateVars() *structpb.Struct {
 	if x != nil {
-		return x.TemplateVarsJson
+		return x.TemplateVars
 	}
-	return ""
+	return nil
 }
 
 type ApplyChatTemplateResponse struct {
@@ -1758,7 +1759,7 @@ var File_jitllm_v1_model_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\n" +
-	"\x15jitllm/v1/model.proto\x12\tjitllm.v1\x1a\x16jitllm/v1/common.proto\"\x9f\x01\n" +
+	"\x15jitllm/v1/model.proto\x12\tjitllm.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x16jitllm/v1/common.proto\"\x9f\x01\n" +
 	"\x16SetModelOptionsRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vadd_aliases\x18\x02 \x03(\tR\n" +
@@ -1893,13 +1894,13 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x10\n" +
-	"\x03url\x18\x03 \x01(\tR\x03url\"\xf0\x01\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\"\x9a\x02\n" +
 	"\x18ApplyChatTemplateRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x122\n" +
 	"\bmessages\x18\x02 \x03(\v2\x16.jitllm.v1.ChatMessageR\bmessages\x122\n" +
 	"\x15add_generation_prompt\x18\x03 \x01(\bR\x13addGenerationPrompt\x12#\n" +
-	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\x12,\n" +
-	"\x12template_vars_json\x18\x05 \x01(\tR\x10templateVarsJson\"P\n" +
+	"\rtemplate_name\x18\x04 \x01(\tR\ftemplateName\x12<\n" +
+	"\rtemplate_vars\x18\x06 \x01(\v2\x17.google.protobuf.StructR\ftemplateVarsJ\x04\b\x05\x10\x06R\x12template_vars_json\"P\n" +
 	"\x19ApplyChatTemplateResponse\x12\x16\n" +
 	"\x06prompt\x18\x01 \x01(\tR\x06prompt\x12\x1b\n" +
 	"\ttoken_ids\x18\x02 \x03(\x05R\btokenIds2\xd4\x05\n" +
@@ -1959,6 +1960,7 @@ var file_jitllm_v1_model_proto_goTypes = []any{
 	(*ByteSize)(nil),                  // 23: jitllm.v1.ByteSize
 	(*SamplingParams)(nil),            // 24: jitllm.v1.SamplingParams
 	(*DeviceCost)(nil),                // 25: jitllm.v1.DeviceCost
+	(*structpb.Struct)(nil),           // 26: google.protobuf.Struct
 }
 var file_jitllm_v1_model_proto_depIdxs = []int32{
 	2,  // 0: jitllm.v1.SetModelOptionsResponse.file:type_name -> jitllm.v1.ModelFile
@@ -1976,29 +1978,30 @@ var file_jitllm_v1_model_proto_depIdxs = []int32{
 	20, // 12: jitllm.v1.ChatMessage.images:type_name -> jitllm.v1.ChatImage
 	19, // 13: jitllm.v1.ChatMessage.tool_calls:type_name -> jitllm.v1.ToolCall
 	18, // 14: jitllm.v1.ApplyChatTemplateRequest.messages:type_name -> jitllm.v1.ChatMessage
-	4,  // 15: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
-	6,  // 16: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
-	8,  // 17: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
-	10, // 18: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
-	12, // 19: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
-	14, // 20: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
-	16, // 21: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
-	21, // 22: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
-	0,  // 23: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
-	5,  // 24: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
-	7,  // 25: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
-	9,  // 26: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
-	11, // 27: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
-	13, // 28: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
-	15, // 29: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
-	17, // 30: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
-	22, // 31: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
-	1,  // 32: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
-	24, // [24:33] is the sub-list for method output_type
-	15, // [15:24] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	26, // 15: jitllm.v1.ApplyChatTemplateRequest.template_vars:type_name -> google.protobuf.Struct
+	4,  // 16: jitllm.v1.ModelService.ListModels:input_type -> jitllm.v1.ListModelsRequest
+	6,  // 17: jitllm.v1.ModelService.GetModel:input_type -> jitllm.v1.GetModelRequest
+	8,  // 18: jitllm.v1.ModelService.LoadModel:input_type -> jitllm.v1.LoadModelRequest
+	10, // 19: jitllm.v1.ModelService.UnloadModel:input_type -> jitllm.v1.UnloadModelRequest
+	12, // 20: jitllm.v1.ModelService.Convert:input_type -> jitllm.v1.ConvertRequest
+	14, // 21: jitllm.v1.ModelService.Tokenize:input_type -> jitllm.v1.TokenizeRequest
+	16, // 22: jitllm.v1.ModelService.Detokenize:input_type -> jitllm.v1.DetokenizeRequest
+	21, // 23: jitllm.v1.ModelService.ApplyChatTemplate:input_type -> jitllm.v1.ApplyChatTemplateRequest
+	0,  // 24: jitllm.v1.ModelService.SetModelOptions:input_type -> jitllm.v1.SetModelOptionsRequest
+	5,  // 25: jitllm.v1.ModelService.ListModels:output_type -> jitllm.v1.ListModelsResponse
+	7,  // 26: jitllm.v1.ModelService.GetModel:output_type -> jitllm.v1.GetModelResponse
+	9,  // 27: jitllm.v1.ModelService.LoadModel:output_type -> jitllm.v1.LoadModelResponse
+	11, // 28: jitllm.v1.ModelService.UnloadModel:output_type -> jitllm.v1.UnloadModelResponse
+	13, // 29: jitllm.v1.ModelService.Convert:output_type -> jitllm.v1.ConvertResponse
+	15, // 30: jitllm.v1.ModelService.Tokenize:output_type -> jitllm.v1.TokenizeResponse
+	17, // 31: jitllm.v1.ModelService.Detokenize:output_type -> jitllm.v1.DetokenizeResponse
+	22, // 32: jitllm.v1.ModelService.ApplyChatTemplate:output_type -> jitllm.v1.ApplyChatTemplateResponse
+	1,  // 33: jitllm.v1.ModelService.SetModelOptions:output_type -> jitllm.v1.SetModelOptionsResponse
+	25, // [25:34] is the sub-list for method output_type
+	16, // [16:25] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_model_proto_init() }

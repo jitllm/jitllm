@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/jitllm/jitllm/common/session"
 	"github.com/jitllm/jitllm/internal/localserver"
@@ -616,7 +617,13 @@ func promptOf(req session.ChatRequest) (*v1.PromptInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}}}, nil
+	cp := &v1.ChatPrompt{Messages: msgs, AddGenerationPrompt: true}
+	if len(req.TemplateVars) > 0 {
+		if cp.TemplateVars, err = structpb.NewStruct(req.TemplateVars); err != nil {
+			return nil, fmt.Errorf("template variables: %w", err)
+		}
+	}
+	return &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: cp}}, nil
 }
 
 func chatOf(req session.ChatRequest, images bool) ([]*v1.ChatMessage, error) {

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package jitllm.v1;
 
+import "google/protobuf/struct.proto";
 import "jitllm/v1/common.proto";
 import "jitllm/v1/model.proto";
 
@@ -61,11 +62,13 @@ message ChatPrompt {
   repeated Tool tools = 5;
   ToolChoice tool_choice = 6;
 
-  // The chat template's own variables, a JSON object, beside its messages:
-  // the OpenAI surface's chat_template_kwargs and reasoning_effort
+  reserved 7;
+  reserved "template_vars_json";
+  // The chat template's own variables beside its messages: the OpenAI
+  // surface's chat_template_kwargs and reasoning_effort
   // (`{"enable_thinking": false}`, `{"reasoning_effort": "low"}`). A name
   // the render binds itself (messages, tools) is refused.
-  string template_vars_json = 7;
+  google.protobuf.Struct template_vars = 8;
 }
 
 // Tool is one function the model may call: the OpenAI API's

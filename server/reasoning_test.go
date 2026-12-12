@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -63,6 +64,7 @@ func TestTemplateVariablesReachTheTemplate(t *testing.T) {
 	}{
 		{"none", `{` + user + `}`, "<|assistant|><think>"},
 		{"chat_template_kwargs", `{` + user + `,"chat_template_kwargs":{"probe":"zz"}}`, "<|assistant|>[zz]<think>"},
+		{"a whole number", `{` + user + `,"chat_template_kwargs":{"probe":3}}`, "<|assistant|>[3]<think>"},
 		{"enable_thinking", `{` + user + `,"chat_template_kwargs":{"enable_thinking":false}}`, "<|assistant|><think></think>"},
 		{"reasoning_effort", `{` + user + `,"reasoning_effort":"low"}`, "<|assistant|><think></think>"},
 		{"both agree", `{` + user + `,"reasoning_effort":"low","chat_template_kwargs":{"reasoning_effort":"low"}}`,
@@ -227,7 +229,7 @@ func TestReasoningComesApartFromTheAnswer(t *testing.T) {
 	}
 }
 
-// TestTheNativeAPIReasonsAsTheOpenAIRoute: template_vars_json and
+// TestTheNativeAPIReasonsAsTheOpenAIRoute: template_vars and
 // reasoning_apart are chat_template_kwargs and reasoning_content on the
 // Connect surface, the same reply in the same words; without
 // reasoning_apart the text is the reply as written, reasoning included.
@@ -235,11 +237,11 @@ func TestTheNativeAPIReasonsAsTheOpenAIRoute(t *testing.T) {
 	c := thinkingEngine(t)
 	ctx := context.Background()
 	msgs := []*v1.ChatMessage{{Role: "user", Content: "Once upon a time"}}
-	complete := func(vars string, apart bool) *v1.CompleteChoice {
+	complete := func(vars map[string]any, apart bool) *v1.CompleteChoice {
 		t.Helper()
 		resp, err := c.inference.Complete(ctx, req(&v1.GenerateRequest{ModelId: "m", MaxTokens: 12, ReasoningApart: apart,
 			Prompt: &v1.PromptInput{Input: &v1.PromptInput_Chat{Chat: &v1.ChatPrompt{Messages: msgs,
-				AddGenerationPrompt: true, TemplateVarsJson: vars}}}}))
+				AddGenerationPrompt: true, TemplateVars: protoStruct(t, vars)}}}}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,11 +249,13 @@ func TestTheNativeAPIReasonsAsTheOpenAIRoute(t *testing.T) {
 	}
 	const body = `{"model":"m","max_tokens":12,"temperature":0,%s"messages":[{"role":"user","content":"Once upon a time"}]}`
 	for _, r := range []struct {
-		name, vars, kwargs string
-		reasons            bool
+		name    string
+		vars    map[string]any
+		kwargs  string
+		reasons bool
 	}{
-		{"open", "", "", true},
-		{"enable_thinking false", `{"enable_thinking":false}`, `"chat_template_kwargs":{"enable_thinking":false},`, false},
+		{"open", nil, "", true},
+		{"enable_thinking false", map[string]any{"enable_thinking": false}, `"chat_template_kwargs":{"enable_thinking":false},`, false},
 	} {
 		got := complete(r.vars, true)
 		want := openAIReply(t, c.url, fmt.Sprintf(body, r.kwargs), false)
@@ -260,15 +264,35 @@ func TestTheNativeAPIReasonsAsTheOpenAIRoute(t *testing.T) {
 				want.answer, want.reasoning)
 		}
 	}
-	if whole := complete("", false); whole.Reasoning != "" || whole.Text == "" {
+	if whole := complete(nil, false); whole.Reasoning != "" || whole.Text == "" {
 		t.Errorf("without reasoning_apart: text %q reasoning %q, want the reply as text", whole.Text, whole.Reasoning)
 	}
 	ap, err := c.model.ApplyChatTemplate(ctx, req(&v1.ApplyChatTemplateRequest{ModelId: "m", Messages: msgs,
-		AddGenerationPrompt: true, TemplateVarsJson: `{"reasoning_effort":"low"}`}))
+		AddGenerationPrompt: true, TemplateVars: protoStruct(t, map[string]any{"reasoning_effort": "low"})}))
 	if err != nil || !strings.HasSuffix(ap.Msg.Prompt, "<think></think>") {
 		t.Errorf("ApplyChatTemplate with reasoning_effort low: %v, %q", err, ap.Msg.GetPrompt())
 	}
+	// A Struct's numbers are doubles: a whole number reaches the template as
+	// a float.
+	ap, err = c.model.ApplyChatTemplate(ctx, req(&v1.ApplyChatTemplateRequest{ModelId: "m", Messages: msgs,
+		AddGenerationPrompt: true, TemplateVars: protoStruct(t, map[string]any{"probe": 3, "enable_thinking": false})}))
+	if err != nil || !strings.HasSuffix(ap.Msg.Prompt, "[3.0]<think></think>") {
+		t.Errorf("ApplyChatTemplate with probe 3 and enable_thinking false: %v, %q", err, ap.Msg.GetPrompt())
+	}
 	_, err = c.model.ApplyChatTemplate(ctx, req(&v1.ApplyChatTemplateRequest{ModelId: "m", Messages: msgs,
-		AddGenerationPrompt: true, TemplateVarsJson: `{"tools":[]}`}))
+		AddGenerationPrompt: true, TemplateVars: protoStruct(t, map[string]any{"tools": []any{}})}))
 	wantCode(t, "ApplyChatTemplate binding tools", err, connect.CodeInvalidArgument)
+}
+
+// protoStruct is vars as the Connect surface carries them, nil for none.
+func protoStruct(t *testing.T, vars map[string]any) *structpb.Struct {
+	t.Helper()
+	if vars == nil {
+		return nil
+	}
+	s, err := structpb.NewStruct(vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }

@@ -29,7 +29,7 @@ func TestChatCapableAgreesWithChatPrompt(t *testing.T) {
 			defer m.Close()
 
 			got := m.ChatCapable()
-			_, perr := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hi"}}, true)
+			_, perr := m.ChatPrompt([]model.ChatMessage{{Role: "user", Content: "hi"}}, model.ChatOptions{AddGenerationPrompt: true})
 			// The two must agree: the cheap question and the expensive one.
 			if got != (perr == nil) {
 				t.Errorf("ChatCapable=%v but ChatPrompt err=%v", got, perr)

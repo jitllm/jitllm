@@ -118,11 +118,11 @@ func readSyntaxTemplate(t *testing.T, file string) string {
 func renderedCall(t *testing.T, src string) (reply, prompt string) {
 	user := model.ChatMessage{Role: "user", Content: "What is the weather in Zürich for the next 3 days?"}
 	call := model.ChatMessage{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "a1b2c3d4e", Name: "get_weather", Arguments: syntaxArgs}}}
-	p, err := model.RenderChatTemplate(src, "<s>", "</s>", nil, []model.ChatMessage{user}, []byte(syntaxTools), true)
+	p, err := model.RenderChatTemplate(src, "<s>", "</s>", nil, []model.ChatMessage{user}, model.ChatOptions{Tools: []byte(syntaxTools), AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatalf("generation prompt: %v", err)
 	}
-	f, err := model.RenderChatTemplate(src, "<s>", "</s>", nil, []model.ChatMessage{user, call}, []byte(syntaxTools), false)
+	f, err := model.RenderChatTemplate(src, "<s>", "</s>", nil, []model.ChatMessage{user, call}, model.ChatOptions{Tools: []byte(syntaxTools)})
 	if err != nil {
 		t.Fatalf("the call: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestToolChoiceReachesTheTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		out, err := model.RenderCompiled(tpl, src, "", "", nil, user, []byte(syntaxTools), c, nil, true, false, "")
+		out, err := model.RenderCompiled(tpl, src, "", "", nil, user, model.ChatOptions{Tools: []byte(syntaxTools), Choice: c, AddGenerationPrompt: true}, false, "")
 		if err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}

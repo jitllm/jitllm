@@ -78,14 +78,14 @@ func TestAToolsRequestRendersWithToolUse(t *testing.T) {
 	// Command-R's tool_use template reads Cohere's own tool shape.
 	tools := []byte(`[{"name": "get_weather", "description": "the weather in a city",
 		"parameter_definitions": {"city": {"description": "the city", "type": "str", "required": true}}}]`)
-	with, err := m.ChatPromptTools(msgs, tools, true)
+	with, err := m.ChatPrompt(msgs, model.ChatOptions{Tools: tools, AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatalf("with tools: %v", err)
 	}
 	if !strings.Contains(with, "get_weather") {
 		t.Errorf("the tools request does not name its tool:\n%s", with)
 	}
-	without, err := m.ChatPrompt(msgs, true)
+	without, err := m.ChatPrompt(msgs, model.ChatOptions{AddGenerationPrompt: true})
 	if err != nil {
 		t.Fatal(err)
 	}

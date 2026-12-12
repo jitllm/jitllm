@@ -138,10 +138,10 @@ func TestToolPromptMatchesTransformers(t *testing.T) {
 			// with no system role refuses the fixture's system message, and the
 			// rest of the conversation is served the form.
 			msgs := toolFixtureMessages()
-			got, err := m.ChatPromptTools(msgs, []byte(toolFixtureTools), true)
+			got, err := m.ChatPrompt(msgs, model.ChatOptions{Tools: []byte(toolFixtureTools), AddGenerationPrompt: true})
 			var sr *model.SystemRoleError
 			if errors.As(err, &sr) && sr.Message == 0 {
-				got, err = m.ChatPromptTools(msgs[1:], []byte(toolFixtureTools), true)
+				got, err = m.ChatPrompt(msgs[1:], model.ChatOptions{Tools: []byte(toolFixtureTools), AddGenerationPrompt: true})
 			}
 			m.Close()
 			if err != nil || !strings.Contains(got, "Respond in JSON format, either with `tool_call`") {
@@ -155,7 +155,7 @@ func TestToolPromptMatchesTransformers(t *testing.T) {
 			m.Close()
 			t.Fatalf("%s: %v -- run JITLLM_TOOLGOLD=dump, then scripts/toolgold.py (RULE 11)", name, err)
 		}
-		got, err := m.ChatPromptTools(toolFixtureMessages(), []byte(toolFixtureTools), true)
+		got, err := m.ChatPrompt(toolFixtureMessages(), model.ChatOptions{Tools: []byte(toolFixtureTools), AddGenerationPrompt: true})
 		m.Close()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

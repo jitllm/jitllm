@@ -248,12 +248,8 @@ func chatInput(ctx context.Context, in *v1.ChatPrompt, p ImagePolicy) (*ChatInpu
 	c := &ChatInput{
 		AddGenerationPrompt: in.GetAddGenerationPrompt(),
 		TemplateName:        in.GetTemplateName(),
+		Vars:                structVars(in.GetTemplateVars()),
 	}
-	vars, err := templateVars(json.RawMessage(in.GetTemplateVarsJson()), "template_vars_json")
-	if err != nil {
-		return nil, errInvalid(err)
-	}
-	c.Vars = vars
 	if in.System != nil {
 		c.System, c.HasSystem = in.GetSystem(), true
 	}
