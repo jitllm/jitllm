@@ -1335,6 +1335,13 @@ type ModelOwner interface {
 	ReleaseModel(model uint64)
 }
 
+// ModelCloser is a ModelOwner told when an instance holding it closes: the
+// last such release gives back everything the model placed, the pages the
+// prefix cache names there too, handing each to home first when it is set.
+type ModelCloser interface {
+	CloseModel(model uint64, home func(li, page int, key string, k, v []float32))
+}
+
 // ModelTier is a device that serves several models by handing each its own
 // tier over the same hardware: ForModel is the device model's blocks are
 // offered to, the same one for every instance of the model.
