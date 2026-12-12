@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -402,6 +403,7 @@ func (e *Engine) activate(en *entry) error {
 	summary := e.headerNow().String()
 	chatOK := m.ChatCapable()
 	vision := m.SeesPictures()
+	thinks := model.Thinks(m.Thinking())
 	own := ownSampling(m.Cfg.Generation, e.sessMax)
 	var blocks []byte
 	var alloc session.Allocation
@@ -419,6 +421,7 @@ func (e *Engine) activate(en *entry) error {
 		}
 		e.st.ChatCapable.Set(chatOK)
 		e.st.Vision.Set(vision)
+		e.st.Thinks.Set(thinks)
 		e.st.Own.Set(own)
 		e.st.ModelPath.Set(path)
 		e.st.ModelSummary.Set(summary)
@@ -447,6 +450,7 @@ func (e *Engine) unpublish() {
 		e.st.ModelPath.Set("")
 		e.st.ModelSummary.Set("")
 		e.st.Vision.Set(false)
+		e.st.Thinks.Set(nil)
 		e.st.Own.Set(session.Sampling{})
 		e.st.BlockMap.Set(nil)
 		e.st.Alloc.Set(session.Allocation{})
@@ -968,7 +972,13 @@ func chatMessages(r session.ChatRequest) []model.ChatMessage {
 
 // chatOptions is what the request's chat renders with beside its messages.
 func chatOptions(r session.ChatRequest) model.ChatOptions {
-	return model.ChatOptions{Vars: r.TemplateVars, AddGenerationPrompt: true}
+	vars := r.TemplateVars
+	if tv := model.ThinkVars(r.Think); tv != nil {
+		vars = make(model.TemplateVars, len(r.TemplateVars)+len(tv))
+		maps.Copy(vars, r.TemplateVars)
+		maps.Copy(vars, tv)
+	}
+	return model.ChatOptions{Vars: vars, AddGenerationPrompt: true}
 }
 
 // hasImages reports whether any turn of the request carries a picture.

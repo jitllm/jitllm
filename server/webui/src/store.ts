@@ -6,6 +6,7 @@ import { titleOf } from "./chat.ts";
 export interface Settings {
   chat: boolean; // the chat template, or a raw completion of the prompt
   showThink: boolean;
+  think: string; // the thinking setting turns ask for; "" is the template's default
   system: string;
   temperature: string; topP: string; topK: string; minP: string;
   repeatPenalty: string; presence: string; frequency: string; seed: string;
@@ -14,7 +15,7 @@ export interface Settings {
   bigText: boolean;
 }
 export const DEFAULTS: Settings = {
-  chat: true, showThink: true, system: "",
+  chat: true, showThink: true, think: "", system: "",
   temperature: "", topP: "", topK: "", minP: "", repeatPenalty: "", presence: "", frequency: "", seed: "",
   maxTokens: "1024", stop: "", panel: true, tab: "engine", chats: true, model: "", bigText: false,
 };

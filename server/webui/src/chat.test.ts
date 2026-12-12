@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseStop, optNumber, requestMessages, rate, takeKey, splitThink, withoutThink } from "./chat.ts";
+import { parseStop, optNumber, requestMessages, rate, takeKey, splitThink, withoutThink, thinksOf, thinkFor, nextThink } from "./chat.ts";
 
 test("stop strings drop blank lines", () => {
   assert.deepEqual(parseStop("a\n\n  b \n"), ["a", "b"]);
@@ -52,4 +52,21 @@ test("history carries the answer, not the reasoning", () => {
   assert.equal(withoutThink("<think>x</think>y"), "y");
   const m = requestMessages([{ role: "user", content: "q" }, { role: "assistant", content: "<think>x</think>" }]);
   assert.equal(m.length, 1);
+});
+test("a model's thinking settings come from its capabilities", () => {
+  assert.deepEqual(thinksOf(["chat", "thinking"]), ["on", "off"]);
+  assert.deepEqual(thinksOf(["reasoning_effort", "chat"]), ["low", "medium", "high"]);
+  assert.deepEqual(thinksOf(["chat"]), []);
+  assert.deepEqual(thinksOf(undefined), []);
+});
+test("the thinking control cycles through the default and each setting", () => {
+  const thinks = ["on", "off"];
+  assert.equal(nextThink("", thinks), "on");
+  assert.equal(nextThink("on", thinks), "off");
+  assert.equal(nextThink("off", thinks), "");
+  assert.equal(nextThink("", []), "");
+});
+test("a setting another model takes is not sent to this one", () => {
+  assert.equal(thinkFor("high", ["on", "off"]), "");
+  assert.equal(thinkFor("off", ["on", "off"]), "off");
 });

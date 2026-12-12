@@ -62,74 +62,125 @@ func CompileExpr(source string) (*Expr, error) {
 // knows its variables refuses a name it does not hold rather than reading it
 // as undefined.
 func (x *Expr) Names() []string {
-	var out []string
-	seen := map[string]bool{}
-	var walk func(ex expr)
-	walk = func(ex expr) {
-		switch n := ex.(type) {
-		case *nameExpr:
-			if !seen[n.name] {
-				seen[n.name] = true
-				out = append(out, n.name)
+	var n names
+	n.expr(x.ex)
+	return n.out
+}
+
+// Names are the variables the template reads anywhere, each once, in the
+// order first read. A name the template binds itself (a loop variable, a set
+// target, a macro parameter) is listed where it is read too: the list answers
+// whether a template reads a variable, not which ones a caller must supply.
+func (t *Template) Names() []string {
+	var n names
+	n.nodes(t.nodes)
+	return n.out
+}
+
+type names struct {
+	out  []string
+	seen map[string]bool
+}
+
+func (n *names) add(s string) {
+	if n.seen == nil {
+		n.seen = map[string]bool{}
+	}
+	if !n.seen[s] {
+		n.seen[s] = true
+		n.out = append(n.out, s)
+	}
+}
+
+func (n *names) nodes(ns []node) {
+	for _, x := range ns {
+		switch x := x.(type) {
+		case *outputNode:
+			n.expr(x.expression)
+		case *ifNode:
+			for _, b := range x.branches {
+				n.expr(b.condition)
+				n.nodes(b.body)
 			}
-		case *attrExpr:
-			walk(n.obj)
-		case *itemExpr:
-			walk(n.obj)
-			walk(n.key)
-		case *sliceExpr:
-			for _, e := range []expr{n.obj, n.start, n.stop, n.step} {
-				if e != nil {
-					walk(e)
-				}
+		case *forNode:
+			n.expr(x.iter)
+			n.expr(x.filterExpr)
+			n.nodes(x.body)
+			n.nodes(x.elseBody)
+		case *setNode:
+			n.expr(x.value)
+		case *setBlockNode:
+			n.nodes(x.body)
+		case *macroNode:
+			for _, p := range x.params {
+				n.expr(p.defaultVal)
 			}
-		case *unaryExpr:
-			walk(n.operand)
-		case *binExpr:
-			walk(n.left)
-			walk(n.right)
-		case *condExpr:
-			walk(n.trueExpr)
-			walk(n.condition)
-			if n.falseExpr != nil {
-				walk(n.falseExpr)
-			}
-		case *callExpr:
-			walk(n.fn)
-			for _, a := range n.args {
-				walk(a)
-			}
-			for _, k := range n.kwargs {
-				walk(k.value)
-			}
-		case *filterExpr:
-			walk(n.expr)
-			for _, a := range n.args {
-				walk(a)
-			}
-			for _, k := range n.kwargs {
-				walk(k.value)
-			}
-		case *testExpr:
-			walk(n.expr)
-			for _, a := range n.args {
-				walk(a)
-			}
-		case *starExpr:
-			walk(n.x)
-		case *listExpr:
-			for _, a := range n.items {
-				walk(a)
-			}
-		case *dictExpr:
-			for _, p := range n.pairs {
-				walk(p.key)
-				walk(p.value)
-			}
+			n.nodes(x.body)
+		case *callNode:
+			n.expr(x.expr)
+			n.nodes(x.body)
+		case *filterBlockNode:
+			n.expr(x.filter)
+			n.nodes(x.body)
 		}
 	}
-	walk(x.ex)
-	return out
+}
+
+func (n *names) expr(ex expr) {
+	switch x := ex.(type) {
+	case *nameExpr:
+		n.add(x.name)
+	case *attrExpr:
+		n.expr(x.obj)
+	case *itemExpr:
+		n.expr(x.obj)
+		n.expr(x.key)
+	case *sliceExpr:
+		for _, e := range []expr{x.obj, x.start, x.stop, x.step} {
+			n.expr(e)
+		}
+	case *unaryExpr:
+		n.expr(x.operand)
+	case *binExpr:
+		n.expr(x.left)
+		n.expr(x.right)
+	case *condExpr:
+		n.expr(x.trueExpr)
+		n.expr(x.condition)
+		n.expr(x.falseExpr)
+	case *callExpr:
+		n.expr(x.fn)
+		for _, a := range x.args {
+			n.expr(a)
+		}
+		for _, k := range x.kwargs {
+			n.expr(k.value)
+		}
+	case *filterExpr:
+		n.expr(x.expr)
+		for _, a := range x.args {
+			n.expr(a)
+		}
+		for _, k := range x.kwargs {
+			n.expr(k.value)
+		}
+	case *testExpr:
+		n.expr(x.expr)
+		for _, a := range x.args {
+			n.expr(a)
+		}
+	case *starExpr:
+		n.expr(x.x)
+	case *listExpr:
+		for _, a := range x.items {
+			n.expr(a)
+		}
+	case *dictExpr:
+		for _, p := range x.pairs {
+			n.expr(p.key)
+			n.expr(p.value)
+		}
+	}
 }
 
 // Eval is the expression's value over vars, in at most steps steps.

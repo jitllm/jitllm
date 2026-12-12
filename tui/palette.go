@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/jitllm/jitllm/common/engine"
+	"github.com/jitllm/jitllm/common/session"
 	"github.com/sahilm/fuzzy"
 )
 
@@ -72,6 +73,12 @@ func actions(r *root) []action {
 			st.ShowThinking.Set(!st.ShowThinking.Get())
 			return nil
 		}},
+	}
+	if thinks := st.Thinks.Get(); len(thinks) > 0 {
+		cur := session.ThinkFor(r.env.think, thinks)
+		next := session.NextThink(cur, thinks)
+		as = append(as, action{"chat", "Thinking " + session.ThinkLabel(cur) + ": switch to " + session.ThinkLabel(next), "/thinking",
+			func(r *root) tea.Cmd { return setThink(r.env, session.ThinkLabel(next)) }})
 	}
 	if r.env.cfg.Chat {
 		as = append(as, action{"chat", "Switch to raw completion", "/completion", func(r *root) tea.Cmd { return setChat(r.env, false) }})
