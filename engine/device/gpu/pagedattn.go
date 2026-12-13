@@ -695,7 +695,8 @@ func (g *devTier) typedSeats(li int, bl *layer) int {
 
 // pagedLayerBytes is what placing another attention block costs: a layer at
 // the working set its sessions bring, one session's first pages among them,
-// and its table arena.
+// its table arena, and the staging of its pages' conversion where no block
+// formed it yet (formConv). Callers hold g.mu.
 func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 	geom := g.kvGeomOf(p)
 	words := 256
@@ -705,6 +706,9 @@ func (g *devTier) pagedLayerBytes(p *nn.LayerPlan) uint64 {
 	pages := g.sessions() + uint64(g.firstPages(p))
 	n := uint64(geom.kWords(g.kvPage())+geom.vWords(g.kvPage()))*4*pages + uint64(words)*4 +
 		kvStageBytes(geom, g.kvPage())
+	if c, ok := geom.convOf(g.kvPage()); ok && g.convs[c] == nil {
+		n += c.stageBytes()
+	}
 	return n
 }
 
@@ -1007,6 +1011,9 @@ func (g *devTier) pagedMigrateFrom(sid uint64, li, base, from int, k, v []float3
 		}
 		kp.written[s] = max(kp.written[s], pos)
 		return nil
+	}
+	if err := g.homeFault(); err != nil {
+		return err
 	}
 	// The pages read back are j0 onwards, the one holding from first.
 	j0 := from / P

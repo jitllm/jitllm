@@ -93,7 +93,7 @@ func (s *Instance) sealRecLayer(li, pos int) bool {
 	// A block whose device keeps its restore points: copied there, on the
 	// card.
 	if d := s.recDev(li); d != nil {
-		return d.SnapRec(li, key)
+		return d.SnapRec(li, idx, key)
 	}
 	conv, state := s.recStaged(li)
 	if !s.recIO(li, conv, state, false) {
@@ -168,7 +168,7 @@ func (s *Instance) recChunkPoint(slot, pos int) {
 // sealRecOnDevice keeps the point at pos of every block whose device keeps
 // its restore points, in one call (nn.RecShareDevice.SnapRecs).
 func (s *Instance) sealRecOnDevice(pos int) bool {
-	key, _ := s.recPointKey(pos)
+	key, idx := s.recPointKey(pos)
 	if key == "" {
 		return false
 	}
@@ -183,7 +183,7 @@ func (s *Instance) sealRecOnDevice(pos int) bool {
 			s.recBatch = append(s.recBatch, int32(li))
 		}
 	}
-	return d == nil || d.SnapRecs(s.recBatch, key)
+	return d == nil || d.SnapRecs(s.recBatch, idx, key)
 }
 
 // recPointAt reports whether every linear block's summary for position pos is

@@ -791,8 +791,10 @@ type Stats struct {
 	// device writes (histhost.go), each layer's apart.
 	HostCopyPages, HostReadPages int
 	// RecPointsKept and RecPointsLoaded count a linear block's restore
-	// points copied into a snapshot on the card and back (recshare.go).
-	RecPointsKept, RecPointsLoaded int
+	// points copied into a snapshot on the card and back (recshare.go), and
+	// RecPointsHomed those a release read back for the host's prefix cache
+	// (homeRecs).
+	RecPointsKept, RecPointsLoaded, RecPointsHomed int
 	// KVStreamPasses counts attention passes over evicted history.
 	KVStreamPasses int
 	// KVStreamJoint counts calls streaming the evicted history of more
@@ -1200,6 +1202,7 @@ func (s *Stats) add(o Stats) {
 	s.HostCopyPages += o.HostCopyPages
 	s.HostReadPages += o.HostReadPages
 	s.RecPointsKept += o.RecPointsKept
+	s.RecPointsHomed += o.RecPointsHomed
 	s.RecPointsLoaded += o.RecPointsLoaded
 	s.KVStreamPasses += o.KVStreamPasses
 	s.KVStreamJoint += o.KVStreamJoint
@@ -1324,7 +1327,7 @@ func (p *Pool) Host() bool { return p != nil && p.host }
 
 func (p *Pool) Used() uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.used }
 
-func (p *Pool) Limit() uint64 { return p.limit }
+func (p *Pool) Limit() uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.limit }
 
 // SetLimit retargets the heap this pool stands for, at runtime. It does not
 // evict: a pool is an account, not an owner, and only a device knows which of
@@ -1333,6 +1336,11 @@ func (p *Pool) Limit() uint64 { return p.limit }
 func (p *Pool) SetLimit(n uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.setLimit(n)
+}
+
+// setLimit is SetLimit under mu.
+func (p *Pool) setLimit(n uint64) {
 	if n > p.limit || n == 0 {
 		p.gen.Add(1)
 	}
@@ -1343,12 +1351,12 @@ func (p *Pool) SetLimit(n uint64) {
 // prices a whole block before uploading any of it (see blockBytes), so the
 // check and the charge are separate operations.
 func (p *Pool) room(n uint64) bool {
-	if p == nil || p.limit == 0 {
+	if p == nil {
 		return true
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.used+n <= p.limit
+	return p.limit == 0 || p.used+n <= p.limit
 }
 
 // take charges n bytes whether or not they fit, and reports whether the pool
@@ -1461,6 +1469,9 @@ func (g *devTier) shared() bool { return g.pool != nil && g.pool.devs.Load() > 1
 // it allocated only at its close, and the other device would spend the bytes
 // between.
 func (g *devTier) alloc(n int) (backend.Buf, error) {
+	if err := g.allocFault(); err != nil {
+		return nil, err
+	}
 	if g.winDepth > 0 && g.shared() {
 		if err := g.winTake(g.footprint(n)); err != nil {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)
@@ -1692,10 +1703,12 @@ type devShared struct {
 	arenaBytes uint64
 	// tabPend are page-table writes waiting for flushTabs (kvpool.go).
 	tabPend []tabWrite
-	// homing says a release hands the named pages it frees to the host
-	// (leaveLayers' home), and homed is what it read back for it.
-	homing bool
-	homed  []homedPage
+	// homing says a release hands the named pages and the restore points it
+	// frees to the host (leaveLayers' home), and homed and homedRecs are
+	// what it read back for it.
+	homing    bool
+	homed     []homedPage
+	homedRecs []homedRec
 	// exclSess is the session whose call holds the device exclusively
 	// (gpuSession.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
