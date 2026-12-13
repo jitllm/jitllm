@@ -2469,7 +2469,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	}
 	if g.pagedPlan(p) {
 		if err := g.initPagedScratch(bs); err != nil {
-			g.fail("paged attention: " + err.Error())
+			g.failRoom("paged attention: " + err.Error())
 			return nil
 		}
 	}
