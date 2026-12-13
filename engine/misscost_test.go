@@ -17,6 +17,11 @@ func hostMisses() gpu.Option { return gpu.WithMissRates(1e3, 1e12) }
 // uploadMisses prices them so the card is sent them.
 func uploadMisses() gpu.Option { return gpu.WithMissRates(1e12, 1e3) }
 
+// splitDecodeMisses prices an upload at half the host's rate: a decoded
+// row's one miss runs on the host, and a call's misses upload where their
+// union is at most half its rows' (a prompt's).
+func splitDecodeMisses() gpu.Option { return gpu.WithMissRates(1e3, 2e3) }
+
 // TestMissesFollowTheMeasuredCost: a step whose selection misses the card's
 // page space uploads the missed pages or runs them on the host where they
 // are, whichever the rates price lower (devTier.missUploads): the union of

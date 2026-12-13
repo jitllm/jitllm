@@ -168,7 +168,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if arm.budget {
 								return
 							}
-							for _, f := range []gpu.PageFault{gpu.PageFaultSwap, gpu.PageFaultStale} {
+							for _, f := range []gpu.PageFault{gpu.PageFaultAlias, gpu.PageFaultStale} {
 								bad, _, _ := decode(t, false, false, stream(arm.slots), gpu.WithPageFault(f))
 								far := 0.0
 								for i := range want {
@@ -758,6 +758,14 @@ const (
 // fixture's banks are kilobytes, where the card's allocation pieces can make
 // a streamed block cost what a resident one does, which no budget then tells
 // apart.
+//
+// Whether a step's missed pages are uploaded or run on the host is priced by
+// the rates the tier measures (devTier.missUploads), which one run and the
+// next, or a run and its poisoned twin, measure apart: synth-llama4-q8's
+// budget arm on Vulkan uploaded at 112 decoded steps in one run and at none
+// in the next. Each arm pins them: the budget arm uploads every miss, so it
+// streams at decode, and the cache uploads a prompt's misses and runs a
+// decoded row's on the host (splitDecodeMisses).
 func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
@@ -778,7 +786,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 					if stream {
 						c.StreamExperts, c.SpacePages = true, -1
 					}
-				}), width}
+				}), width, uploadMisses()}
 			if b > 0 {
 				opts = append(opts, gpu.WithBudget(sched.Bytes(b)))
 			}
@@ -891,12 +899,12 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		t.Logf("experts under a budget: %d bytes resident (scratch %d, composed %d, KV pool %d), %d streamed over %d mixture blocks, %d of slack; "+
 			"the budget %d streams %d block(s) and %d fills (%d tries)", resident, rs.ScratchBytes, rs.ComposedBytes, rs.KVPoolBytes, streamed, mixed, rs.Slack, budget, streams, at.StreamFills, len(tries))
 		*near = budget
-		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width}
+		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width, uploadMisses()}
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
 			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
-		})}
+		}), splitDecodeMisses()}
 	}
 	return nil
 }
