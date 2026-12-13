@@ -18,6 +18,15 @@ import (
 // computes its placement in registers it owns.
 const goffiLayout = "github.com/go-webgpu/goffi/internal/arch/arm64.layoutArgs"
 
+// goffiWords is the allocation goffi v0.6.8's System V amd64 call makes for a
+// call passing words on the stack, the first such call each pooled argument
+// block takes: a block the pool makes anew, after a collection emptied it, has
+// no room for stack words, and CallNFloatErrno makes it outside the pool. A
+// warm block makes none. Every Vulkan kernel a warm decode records passes
+// stack words (vkCmdPipelineBarrier's ten arguments, vkCmdBindDescriptorSets'
+// eight), so after each collection a token pays it.
+const goffiWords = "github.com/go-webgpu/goffi/internal/syscall.CallNFloatErrno"
+
 // TestCallArgumentsStayOnTheStack is the gate on the one invariant this package
 // can break silently: a heap object must never hold a pointer into a goroutine
 // stack.
@@ -27,8 +36,9 @@ const goffiLayout = "github.com/go-webgpu/goffi/internal/arch/arm64.layoutArgs"
 // that the frames are reused: building the arguments per call, in the
 // wrapper's frame or a new object, reads one allocation or more of this
 // package's. Each allocation a call makes is attributed to the function that
-// made it, and the only one allowed is goffiLayout, exactly once per call on
-// arm64.
+// made it, and the only ones allowed are goffiLayout, exactly once per call on
+// arm64, and goffiWords, exactly once per call passing stack words on amd64
+// when each call finds goffi's pool emptied by a collection.
 //
 // The count is only meaningful uninstrumented: -race reads 0, but
 // -gcflags=all=-d=checkptr=2 instruments every unsafe.Pointer conversion and
@@ -54,16 +64,36 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 		t.Fatalf("memcmp of equal bytes = %d", got)
 	}
 
+	// Seven integer arguments: the seventh, flags, goes on the stack on amd64.
+	// 127.0.0.1 named with NI_NUMERICHOST is formatted without a lookup, so
+	// the host reads back only if flags arrived.
+	getnameinfo := Fn7[int32, unsafe.Pointer, uint32, unsafe.Pointer, uint32, unsafe.Pointer, uint32, int32](lib, "getnameinfo")
+	sa := [16]byte{0: 2, 4: 127, 7: 1}
+	numericHost := int32(1)
+	if runtime.GOOS == "darwin" {
+		sa[0], sa[1] = 16, 2
+		numericHost = 2
+	}
+	var host [64]byte
+	name := func() int32 {
+		return getnameinfo(unsafe.Pointer(&sa[0]), 16, unsafe.Pointer(&host[0]), uint32(len(host)), nil, 0, numericHost)
+	}
+	if got := name(); got != 0 || string(host[:9]) != "127.0.0.1" || host[9] != 0 {
+		t.Fatalf("getnameinfo(127.0.0.1, NI_NUMERICHOST) = %d, %q, so this is measuring a call that does not work", got, host[:10])
+	}
+
 	goffis := 0.0
 	if runtime.GOARCH == "arm64" {
 		goffis = 1
 	}
 	for _, c := range []struct {
-		name string
-		f    func()
+		name  string
+		stack bool
+		f     func()
 	}{
-		{"Fn1", func() { abs(-1) }},
-		{"Fn3", func() { memcmp(unsafe.Pointer(&a[0]), unsafe.Pointer(&b[0]), uint64(len(a))) }},
+		{"Fn1", false, func() { abs(-1) }},
+		{"Fn3", false, func() { memcmp(unsafe.Pointer(&a[0]), unsafe.Pointer(&b[0]), uint64(len(a))) }},
+		{"Fn7", runtime.GOARCH == "amd64", func() { name() }},
 	} {
 		if n := testing.AllocsPerRun(2000, c.f); n != goffis {
 			t.Errorf("%s: %.3f allocations per call, where goffi makes %.0f on %s -- the "+
@@ -71,8 +101,14 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 				"a goroutine stack", c.name, n, goffis, runtime.GOARCH)
 		}
 		const calls = 500
-		for site, n := range callAllocs(calls, c.f) {
-			if site == goffiLayout && float64(n) == goffis*calls {
+		sites := callAllocs(calls, c.f)
+		if c.stack && sites[goffiWords] != calls {
+			t.Errorf("%s: %d allocations in %d calls at %s, where goffi v0.6.8 makes one a call: "+
+				"a goffi that keeps a refilled block's stack words in the block puts goffiWords "+
+				"back out of this gate", c.name, sites[goffiWords], calls, goffiWords)
+		}
+		for site, n := range sites {
+			if site == goffiLayout && float64(n) == goffis*calls || site == goffiWords && c.stack {
 				continue
 			}
 			t.Errorf("%s: %d allocations in %d calls at %s", c.name, n, calls, site)
@@ -82,9 +118,10 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 
 // callAllocs runs f n times with every allocation profiled and counts the
 // allocations made under a binding's wrapper by the function that made them.
-// A sync.Pool refilling after the profile's collections emptied it (goffi's
-// argument block) is a cache, not a call's: AllocsPerRun, which collects
-// nothing, reads none of it.
+// Each call follows two collections, which empty goffi's pool of argument
+// blocks, so each refills it: the block itself, made inside sync.Pool, is a
+// cache, not a call's, and AllocsPerRun, which collects nothing, reads none of
+// it; what a refilling call makes outside the pool is counted.
 func callAllocs(n int, f func()) map[string]int64 {
 	was := runtime.MemProfileRate
 	runtime.MemProfileRate = 1
@@ -92,6 +129,8 @@ func callAllocs(n int, f func()) map[string]int64 {
 	resample()
 	before := memRecords()
 	for range n {
+		runtime.GC()
+		runtime.GC()
 		f()
 	}
 	after := memRecords()
