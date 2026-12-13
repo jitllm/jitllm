@@ -579,23 +579,26 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error {
 	d, c := sp.d, sp.d.m.Cfg
 	n := len(toks)
-	// The block's page: its projection is read on the host even where the block
-	// itself runs on a device, and the page stays (offerRange keeps it).
-	if _, err := d.pageIn(sp.mli); err != nil {
-		return err
-	}
 	// [tnorm(embed(x)) ; hnorm(h)] per row through the projection, the composed
 	// entry (mtpEntryGraph). Over a residual of every stream the block takes
 	// the trunk's, every stream: the projection runs once per (row, stream), and its
-	// rows are the draft's residual streams.
+	// rows are the draft's residual streams. It runs where the block does
+	// (entrycard.go); on the CPU device it reads the block's page, kept
+	// while the block runs on a device that does not run the entry.
 	st := c.Streams()
 	d0 := c.NEmbd
 	sp.ze = grow32(sp.ze, n*st*d0)
-	if why := d.mtpEntry(sp.ze[:n*st*d0], hs[:n*st*d0], toks, n); why != nn.DeclineServes {
-		if why == nn.DeclineNotFormed && d.prepErr() != nil {
-			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+	onDev := d.deviceEntry(sp.ze[:n*st*d0], hs[:n*st*d0], toks, n)
+	// A head on the CPU device reads the block's tensors too.
+	if !onDev || d.head == nil {
+		if _, err := d.pageIn(sp.mli); err != nil {
+			return err
 		}
-		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+	}
+	if !onDev {
+		if err := sp.cpuEntry(toks, hs, n); err != nil {
+			return err
+		}
 	}
 	if st > 1 {
 		d.draftIn = sp.ze[:n*st*d0]
@@ -605,6 +608,19 @@ func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error 
 		sp.noTok = append(sp.noTok, -1)
 	}
 	return d.stepRows(rowSrc{tok: sp.noTok[:n], given: []givenRun{{rows: sp.ze[:n*c.NEmbd]}}}, out)
+}
+
+// cpuEntry is draftRows' entry on the CPU device's part.
+func (sp *Speculator) cpuEntry(toks []int32, hs []float32, n int) error {
+	d, c := sp.d, sp.d.m.Cfg
+	w := c.Streams() * c.NEmbd
+	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != nn.DeclineServes {
+		if why == nn.DeclineNotFormed && d.prepErr() != nil {
+			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+		}
+		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+	}
+	return nil
 }
 
 // Next runs one round and returns the tokens it decided, in order: the

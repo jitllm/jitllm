@@ -102,7 +102,7 @@ func (g *devTier) applyForget(lo, hi uintptr) {
 	if rows {
 		g.eachLane(func(l *lane) {
 			for sk, sv := range l.served {
-				if sk.kind == nn.PartRows {
+				if sk.kind == nn.PartRows || sk.kind == nn.PartMTP {
 					delete(l.served, sk)
 					g.dropPart(sv)
 				}
