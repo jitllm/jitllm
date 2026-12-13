@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -176,9 +177,9 @@ func (e *Engine) PlaceModel(id string) (int, error) {
 		limit = min(limit, lm.maxBlocks)
 	}
 	e.makeRoom(lm, lm.inst, "", lm.id, limit, whyAsked)
-	e.settle(lm, nil)
+	err = e.settle(lm, nil)
 	e.applyPageBudget(lm, nil)
-	return instBlocks(lm), nil
+	return instBlocks(lm), err
 }
 
 // DetachModel takes model id off every card, as the orchestrator demotes a
@@ -205,7 +206,9 @@ func (e *Engine) DetachModel(id string) (int, error) {
 	start := time.Now()
 	n, err := detach(lm, lm.inst)
 	for _, s := range ss {
-		lm.inst.Settle(s.ms)
+		if serr := lm.inst.Settle(s.ms); errors.Is(serr, engine.ErrNotHome) {
+			err = errors.Join(err, serr)
+		}
 		s.refresh()
 		s.mu.Unlock()
 	}
@@ -347,7 +350,7 @@ func (e *Engine) demote(v *Session, forID string) bool {
 	// Every idle session of the instance moves its history to the CPU too, or
 	// its device view would keep the blocks on the card: v's under the lock
 	// held here.
-	e.settle(v.lm, v)
+	err = errors.Join(err, e.settle(v.lm, v))
 	if n == 0 {
 		return false
 	}
@@ -421,27 +424,30 @@ func (e *Engine) demoteIdle(o *LoadedModel, forID string) bool {
 
 // settle brings every idle session of lm under its instance's placement
 // (engine.Instance.Settle) and refreshes what it reports; held is one whose
-// lock the caller holds.
-func (e *Engine) settle(lm *LoadedModel, held *Session) {
+// lock the caller holds. The error is each history that would not leave a
+// device the instance left (engine.ErrNotHome); one with no room on the
+// card comes there at its session's next run.
+func (e *Engine) settle(lm *LoadedModel, held *Session) error {
 	e.mu.RLock()
 	ss := make([]*Session, 0, len(lm.sessions))
 	for _, s := range lm.sessions {
 		ss = append(ss, s)
 	}
 	e.mu.RUnlock()
+	var err error
 	for _, s := range ss {
-		if s == held {
-			lm.inst.Settle(s.ms)
-			s.refresh()
+		if s != held && !s.mu.TryLock() {
 			continue
 		}
-		if !s.mu.TryLock() {
-			continue
+		if serr := lm.inst.Settle(s.ms); errors.Is(serr, engine.ErrNotHome) {
+			err = errors.Join(err, fmt.Errorf("session %s: %w", s.id, serr))
 		}
-		lm.inst.Settle(s.ms)
 		s.refresh()
-		s.mu.Unlock()
+		if s != held {
+			s.mu.Unlock()
+		}
 	}
+	return err
 }
 
 // anyRunning says some session of lm is generating.

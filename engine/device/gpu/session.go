@@ -234,14 +234,14 @@ func (s *gpuSession) MapKV(li, page int, key string, end int) bool {
 
 // SnapRec, HasRec and LoadRec are the tier's for this session's state
 // (nn.RecShareDevice, recshare.go).
-func (s *gpuSession) SnapRec(li int, key string) bool {
+func (s *gpuSession) SnapRec(li, n int, key string) bool {
 	defer s.leave(s.enter())
-	return s.g.recShare(s.sid, li, key, 0)
+	return s.g.recShare(s.sid, li, n, key, 0)
 }
 
-func (s *gpuSession) SnapRecs(lis []int32, key string) bool {
+func (s *gpuSession) SnapRecs(lis []int32, n int, key string) bool {
 	defer s.leave(s.enter())
-	return s.g.snapRecs(s.sid, lis, key)
+	return s.g.snapRecs(s.sid, lis, n, key)
 }
 
 // SharePage is the tier's page of block li for this session (nn.KVShareDevice).
@@ -257,12 +257,12 @@ func (s *gpuSession) PublishKVs(lis, pages []int32, keys []string) bool {
 
 func (s *gpuSession) HasRec(li int, key string) bool {
 	defer s.leave(s.enter())
-	return s.g.recShare(s.sid, li, key, 1)
+	return s.g.recShare(s.sid, li, 0, key, 1)
 }
 
 func (s *gpuSession) LoadRec(li int, key string) bool {
 	defer s.leave(s.enter())
-	return s.g.recShare(s.sid, li, key, 2)
+	return s.g.recShare(s.sid, li, 0, key, 2)
 }
 
 func (s *gpuSession) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool {
@@ -401,7 +401,7 @@ func (s *gpuSession) ReleaseLayers(lo, hi int) {
 
 // ReleaseLayersHome and UploadKV are the tier's for this session
 // (nn.KVHomeDevice).
-func (s *gpuSession) ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32)) {
+func (s *gpuSession) ReleaseLayersHome(lo, hi int, home nn.Homer) {
 	defer s.leave(s.enter())
 	s.g.releaseLayers(s.sid, lo, hi, true, home)
 }
