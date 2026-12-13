@@ -139,9 +139,10 @@ type Code struct {
 	size        int
 	desc        string
 	nanos, runs int64
-	// pcalls, pcallNs, pstartNs and pmaxNs are its calls under WithProfile:
-	// their count, time, start after the launch's and each launch's last start.
-	pcalls, pcallNs, pstartNs, pmaxNs int64
+	// pcalls, pcallNs, pstartNs, pmaxNs and pcallMax are its calls under
+	// WithProfile: their count, time, start after the launch's, each
+	// launch's last start and the longest call.
+	pcalls, pcallNs, pstartNs, pmaxNs, pcallMax int64
 	// rd and wr are the buffers the kernel's calls read and write, as the
 	// call site binds them; join is how many kernels after it run in its
 	// pool phase, none reading or writing what another of the phase writes,
@@ -156,6 +157,12 @@ type Code struct {
 	// share is the code's hold on a weight's rows sized at the launch
 	// (composer.Code.Share).
 	share composer.Code
+	// work is a call's work as the composer counted it, marked that the
+	// composer marked it long (composer.Code.Long), and long that its calls
+	// enter its code as system calls: marked, unless Forms.EnterLong turned
+	// that off.
+	work         int64
+	marked, long bool
 }
 
 type bufSlice struct {
@@ -321,7 +328,7 @@ func BuildForm(h *cpu.Target, gr *graph.Graph, tables []jlm.Role, codes []compos
 			f.Close()
 			return nil, fmt.Errorf("%s has no CPU code", c.Name)
 		}
-		cc := Code{calls: c.Calls, n: 1, name: c.Name, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
+		cc := Code{work: c.CallWork, marked: c.Long, long: c.Long, calls: c.Calls, n: 1, name: c.Name, regs: c.Regs, size: len(c.CPU), share: composer.Code{Share: c.Share, ShareUnit: c.ShareUnit}}
 		if c.Share > 0 && len(c.Calls) != 1 {
 			f.Close()
 			return nil, fmt.Errorf("%s: a share of rows over calls %v", c.Name, c.Calls)

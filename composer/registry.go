@@ -106,6 +106,10 @@ type Device struct {
 	// (groupMost) once one was built (a Metal pipeline's
 	// maxTotalThreadsPerThreadgroup, which register use lowers).
 	Group int
+	// LongCall, on a CPU, is the work of one call (Code.CallWork) at and
+	// past which the call enters its code as a system call (Code.Long);
+	// 0 enters every call directly.
+	LongCall int64
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every
@@ -219,6 +223,10 @@ type Registry struct {
 	Decompositions map[graph.OpKind]Decomposition
 	Profiles       map[DeviceKind]Profile
 	Lowerings      map[DeviceKind]Lowering
+	// CallWork, where set, is the work one call of host kernel k does at
+	// step s on device d, as an estimate counts it: Form's codes carry it
+	// (Code.CallWork).
+	CallWork func(k *Kernel, s Step, d Device) int64
 	// cache is what Form formed, by Key; nil forms every request afresh. A
 	// copy of the registry shares it: the profile and the lowering are in
 	// the Key.
