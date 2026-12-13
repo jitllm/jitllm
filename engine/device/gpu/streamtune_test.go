@@ -3,6 +3,9 @@ package gpu
 import (
 	"testing"
 	"time"
+
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // TestGroupTunerClimbsToTheKnee feeds the fill tuner a cost curve with its
@@ -77,5 +80,57 @@ func TestGroupTunerClimbsToTheKnee(t *testing.T) {
 	}
 	if f.streamGroups(3) != 2 {
 		t.Fatal("a stated group count was tuned")
+	}
+}
+
+// namedCard is a card with a UUID and a driver, all the tune store reads of
+// one.
+type namedCard struct {
+	backend.Device
+	uuid, driver string
+}
+
+func (c namedCard) API() string { return "ptx" }
+func (c namedCard) Identity() backend.Identity {
+	return backend.Identity{Key: "uuid:" + c.uuid, Source: "test"}
+}
+func (c namedCard) DriverVersion() string { return c.driver }
+
+// TestTheFillTunerResumesItsAnswers tunes the fill's three ladders on one
+// card into a tune store, then holds a second tier on the same card, driver
+// and sheet bytes to starting at those answers with no fill timed, and one
+// on another driver or of other sheets to tuning again.
+func TestTheFillTunerResumesItsAnswers(t *testing.T) {
+	st := tune.New(tune.NewMemory())
+	gcost := map[int]time.Duration{1: 180, 2: 120, 4: 100, 8: 130, 16: 200}
+	hcost := map[int]time.Duration{4 << 20: 130, 8 << 20: 100, 12 << 20: 110, 16 << 20: 120, 32 << 20: 150}
+	dcost := map[int]time.Duration{256 << 10: 80, 512 << 10: 90, 1 << 20: 100, 2 << 20: 105, 4 << 20: 110}
+	run := func(dev backend.Device, sheet int) *devTier {
+		g := newDevice(&devShared{Config: &Config{kb: knobs{store: st}}})
+		g.dev, g.fillSheet = dev, sheet
+		for i := 0; i < 1200; i++ {
+			g.streamGroups(3)
+			g.fillDone((gcost[g.streamGroups(3)] + hcost[g.pinHalfBytes()] + dcost[g.directBytes()]) * time.Millisecond)
+		}
+		return g
+	}
+	a := namedCard{uuid: "aa", driver: "cuda13000"}
+	first := run(a, 1<<20)
+	if first.StreamTuneFills == 0 || first.StreamGroupsTuned != 4 || first.StreamPinHalfTuned != 8<<20 || first.StreamDirectTuned == 0 {
+		t.Fatalf("the first tier timed %d fills and settled on %d groups, a %d-byte half, %d direct",
+			first.StreamTuneFills, first.StreamGroupsTuned, first.StreamPinHalfTuned, first.StreamDirectTuned)
+	}
+	second := run(a, 1<<20)
+	if second.StreamTuneFills != 0 || second.streamGroups(3) != 4 || second.pinHalfBytes() != 8<<20 || second.directBytes() != first.StreamDirectTuned {
+		t.Fatalf("the second tier timed %d fills and runs %d groups, a %d-byte half, %d direct",
+			second.StreamTuneFills, second.streamGroups(3), second.pinHalfBytes(), second.directBytes())
+	}
+	for _, x := range []struct {
+		dev   backend.Device
+		sheet int
+	}{{namedCard{uuid: "aa", driver: "cuda13010"}, 1 << 20}, {namedCard{uuid: "bb", driver: "cuda13000"}, 1 << 20}, {a, 2 << 20}} {
+		if g := run(x.dev, x.sheet); g.StreamTuneFills == 0 {
+			t.Fatalf("%+v at %d sheet bytes timed no fill", x.dev, x.sheet)
+		}
 	}
 }

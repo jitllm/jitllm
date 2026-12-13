@@ -1,6 +1,7 @@
 package cost
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -331,3 +332,61 @@ const (
 	bookTook          = 50 * time.Millisecond
 	bookLow, bookHigh = 0.7, 1.4
 )
+
+// TestBookStartsFromAPrior observes a model's steps on the host at twice
+// their price, and holds a second book given the first's scales (Prior) to
+// pricing at that scale before it observes anything, where a book given
+// none prices at one; a later run's steps still move a prior; and a scale
+// that is not finite and positive is no prior.
+func TestBookStartsFromAPrior(t *testing.T) {
+	f := composing(t, composeModel()+".jlm")
+	host := testCPU()
+	s := composer.Step{Rows: 1, Page: 64, Keys: 64}
+	first, err := NewBook(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := first.FirstOn(0, false, host, host)
+	base := first.Price(all, s).Seconds
+	for range 40 {
+		first.Observe(all, s, 2*base)
+	}
+	got := first.Scales()[host]
+	if got.Steps != 40 || got.Scale < 1.9 || got.Scale > 2.05 {
+		t.Fatalf("observed %+v, want a scale near 2 over 40 steps", got)
+	}
+	fresh, err := NewBook(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := fresh.Price(all, s).Seconds / base; x != 1 {
+		t.Fatalf("a book with no prior prices at %.3f of the statement", x)
+	}
+	second, err := NewBook(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Prior(host, got)
+	if x := second.Price(all, s).Seconds / base; x < 1.9 || x > 2.05 {
+		t.Fatalf("a book given the prior prices at %.3f of the statement, want its scale", x)
+	}
+	for range 40 {
+		second.Observe(all, s, 3*base)
+	}
+	if x := second.Price(all, s).Seconds / base; x < 2.2 || x > 3 {
+		t.Fatalf("forty steps at 3x moved the prior of 2x to %.3f", x)
+	}
+	if sc := second.Scales()[host]; sc.Steps != 80 {
+		t.Fatalf("the second book's scale is over %d steps, want its 40 and the prior's 40", sc.Steps)
+	}
+	for _, bad := range []Scale{{Scale: 0, Steps: 4}, {Scale: math.Inf(1), Steps: 4}, {Scale: math.NaN(), Steps: 4}, {Scale: 2, Steps: 0}} {
+		b, err := NewBook(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Prior(host, bad)
+		if x := b.Price(all, s).Seconds / base; x != 1 {
+			t.Fatalf("prior %+v priced at %.3f", bad, x)
+		}
+	}
+}

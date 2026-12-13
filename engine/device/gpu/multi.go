@@ -27,11 +27,12 @@ import (
 //
 // TuneOff keeps the given order, for tests that want a deterministic placement
 // (and for fakeTier, whose instant answers would order it by noise).
-func order(devs []backend.Device, tune TuneMode, verbose bool) []backend.Device {
-	if len(devs) < 2 || tune == TuneOff {
+func order(devs []backend.Device, kb knobs) []backend.Device {
+	if len(devs) < 2 || kb.tune == TuneOff {
 		return devs
 	}
-	_, rates := probe(devs)
+	kb.store.Measure(nil, devs, kb.tune == TuneForce)
+	_, rates := probe(devs, kb.store)
 	idx := make([]int, len(devs))
 	for i := range idx {
 		idx[i] = i
@@ -44,7 +45,7 @@ func order(devs []backend.Device, tune TuneMode, verbose bool) []backend.Device 
 	for i, j := range idx {
 		out[i] = devs[j]
 	}
-	if verbose {
+	if kb.verbose {
 		for i, j := range idx {
 			fmt.Fprintf(os.Stderr, "jitllm: order %d %-6s %-40s %8.1f Gmac/s\n",
 				i, devs[j].API(), devs[j].Name(), rates[j])

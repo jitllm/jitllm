@@ -562,6 +562,9 @@ func (g *devTier) stopReaders() {
 // upload. One group is the unpipelined path and is what a host with no
 // PrefetchExperts gets.
 func (st *streamBank) groups(g *devTier, k int) [][2]int {
+	if g.ftune == nil {
+		g.fillSheet = st.pageBytes()
+	}
 	n := g.streamGroups(g.StreamBlocks)
 	if st.pre == nil || n < 2 || k < 2 {
 		st.grp = append(st.grp[:0], [2]int{0, k})

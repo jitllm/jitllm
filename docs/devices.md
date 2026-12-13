@@ -21,3 +21,39 @@ measuring; `all` (or a bare `gpu`) uses every distinct device, and a bare `cuda`
 or `vulkan` every device of that backend, the fastest filled first; `cuda:1`,
 `vulkan:1`, `hip:1` or `gpu:1` pins one; `metal` is the system's Metal device; `cpu` uses
 none. Releases are built for Linux, macOS and Windows on x86-64 and ARM64.
+
+## Measured once, then kept
+
+jitllm measures each device it uses the first time it meets it, and keeps the
+measurement in its tune store. The host CPU is measured at its first
+composition, in about 5 s on a Xeon E5-2680 v4. Every card a tier opens is
+measured at the open, in about 6.5 s on a V100, all the cards at once. The CPU
+is never measured at the same time as a card. The start that measures prints
+one line naming what it measures and where it saves it, and later starts read
+the measurement. The estimator prices a device from its own measurement ahead
+of the hardware table compiled into the build. The table is still used for a
+device never measured, and for pricing hardware the machine does not have.
+
+The store also keeps the tuners' answers: the streamed fill's group count,
+page-locked half and direct-send threshold on each card; the seam tuner's
+block count when `-tune-seam` decides one; and, in `jitllmd`, how each
+model's decode steps compared with their price on each device. Each answer is
+kept by device (its UUID; the CPU by its model, instruction set and workers),
+by driver, and by the model's or the step's shape. An entry made on another
+device or under another driver is never read, and the next measurement
+replaces it. A file that does not parse is read as empty. Processes that
+share the store take turns measuring, so two starting at once measure the
+machine once.
+
+| | |
+|---|---|
+| `JITLLM_TUNE_STORE=DIR` | where `jitllm` keeps it; unset, `jitllm` under the user's cache directory (`~/.cache/jitllm` on Linux) |
+| `JITLLM_TUNE_STORE=off` | keep nothing, measure nothing, and price every device from the table |
+| `jitllm probe` | measure the host and every card again, and print what was measured |
+| `jitllmd serve -tune-store DIR` | the same for the server (`off` keeps nothing; the default is `JITLLM_TUNE_STORE`, then the cache directory) |
+| `JITLLM_GPU_TUNE=1` | measure the cards a tier opens again; `0` measures nothing and keeps the order the devices were given |
+
+In Go, `tune.Open(dir)` is the store, and `engine.WithTuneStore`,
+`gpu.WithTuneStore` and `server.Config.TuneStore` pass it in. A nil store
+keeps nothing, which is the libraries' default. Give each arm of an A/B its
+own directory, so that one arm's answers do not tune the other.

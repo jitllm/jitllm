@@ -11,6 +11,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -24,6 +25,10 @@ import (
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
 // at Open and onto the Tower beside it, so two models cannot collide.
 type modelOpts struct {
+	// tune is the instance's tune store, and seamPeer the store's name of
+	// the CPU device the seam tuner keys its answer by (seamKey).
+	tune     *tune.Store
+	seamPeer string
 	// sched is WithScheduler's.
 	sched Scheduler
 	// pageBudget and pageBudgetSet are WithPageBudget's.
@@ -176,6 +181,8 @@ type loadOpts struct {
 	// attach and attachMax are WithAttach's.
 	attach    func() (nn.LayerDevice, error)
 	attachMax int
+	// store is WithTuneStore's.
+	store *tune.Store
 }
 
 // WithAttach has NewInstance place the instance's blocks on the device open
@@ -212,6 +219,15 @@ func WithTrace(fn func(layer int, name string, v []float32)) Option {
 // it an instance opens a CPU device of its own, from WithDevices' cpu spec
 // and WithPool, and closes it with itself.
 func WithCPU(c *cpudev.CPU) Option { return func(l *loadOpts) { l.cpu = c } }
+
+// WithTuneStore is the tune store of an instance and of the CPU device it
+// opens itself (no WithCPU; OpenCPU): the CPU keeps its measured profile
+// there, which prices it ahead of the hardware table's row of its model,
+// measured on its first composition where the store holds none, and the
+// seam tuner its answer. An instance given no store takes its CPU
+// device's. nil (the default) keeps nothing and prices the CPU from the
+// table. A card's store is its tier's (gpu.WithTuneStore).
+func WithTuneStore(s *tune.Store) Option { return func(l *loadOpts) { l.store = s } }
 
 // defaultOpts is what the environment variable's absence used to mean.
 func defaultOpts() modelOpts {

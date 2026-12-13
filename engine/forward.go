@@ -633,6 +633,13 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		}
 		g.ownCPU = true
 	}
+	if lo.store == nil {
+		lo.store = c.Tune
+	}
+	lo.opt.tune = lo.store
+	if k, ok := lo.store.HostKey(c.Target, "seam", seamRev, ""); ok {
+		lo.opt.seamPeer = k.Device
+	}
 	g.dev = c.Execs(lo.opt.cpuFloat, !lo.opt.noServingSplit)
 	// The CPU device keeps the model's forms, arenas and frames while an
 	// instance holds it there: this one's hold goes at its Close.
@@ -693,6 +700,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
+	c.Tune = lo.store
 	return c, nil
 }
 
