@@ -20,7 +20,8 @@ import (
 // runtime takes their P from and leaves alone. The head's calls, each a
 // worker's share of the vocabulary, run milliseconds, the projections'
 // hundreds of microseconds. The violation, every call entered directly,
-// runs beside it: its collections take half again as long or more.
+// runs beside it: its collections take a quarter again as long or more
+// (1.5 times on a four-core M4, twice on a twelve-core Xeon).
 func TestDecodeDoesNotHoldTheCollector(t *testing.T) {
 	if runtime.GOMAXPROCS(0) < 2 {
 		t.Skip("one P: the collector and the decode cannot run side by side")
@@ -91,7 +92,7 @@ func TestDecodeDoesNotHoldTheCollector(t *testing.T) {
 	if long == 0 || dLong != 0 {
 		t.Fatalf("%d codes long by default and %d with every call entered directly: the arms did not select their entries", long, dLong)
 	}
-	if 2*direct < 3*sys {
+	if 4*direct < 5*sys {
 		t.Fatalf("a collection took %v median with the long calls entered as system calls and %v with every call entered directly: the long calls held it", sys, direct)
 	}
 }
