@@ -896,7 +896,9 @@ func apiDetailsOf(card ModelCard) apiDetails {
 	return apiDetails{Format: "jlm", ParameterSize: apiSize(card.Params), QuantizationLevel: card.Quant}
 }
 
-// apiCaps are the card's capabilities in the format's words.
+// apiCaps are the card's capabilities in the format's words. Its think takes
+// true or false and a level alike, so a template reading either thinking
+// variable is "thinking", once.
 func apiCaps(card ModelCard) []string {
 	out := []string{}
 	for _, c := range card.Capabilities {
@@ -905,6 +907,10 @@ func apiCaps(card ModelCard) []string {
 			out = append(out, c)
 		case "embeddings":
 			out = append(out, "embedding")
+		case "thinking", "reasoning_effort":
+			if !slices.Contains(out, "thinking") {
+				out = append(out, "thinking")
+			}
 		}
 	}
 	return out

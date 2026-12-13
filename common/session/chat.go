@@ -20,6 +20,12 @@ type ChatRequest struct {
 	// reasoning_effort. nil renders without any.
 	TemplateVars map[string]any
 
+	// Think is the thinking setting the turn asks for, one the loaded model
+	// takes (the engine's State.Thinks): "on" or "off" sets enable_thinking,
+	// "low", "medium" or "high" reasoning_effort. "" leaves the template's
+	// own default. It is set over a TemplateVars entry of the same name.
+	Think string
+
 	// Prompt is the raw text the user typed. On the completion path it is the
 	// prompt; on the chat path it is carried only so the engine can report it.
 	Prompt string
@@ -96,4 +102,42 @@ func ChatMessages(system string, turns []Turn, prompt string, images ...string) 
 		out = append(out, ChatMessage{Role: "user", Content: p, Images: images})
 	}
 	return out
+}
+
+// ThinkFor is the setting a turn asks for: think when the loaded model takes
+// it (thinks, the engine's State.Thinks), else the template's default, "".
+// A setting chosen for another model does not follow the user to this one.
+func ThinkFor(think string, thinks []string) string {
+	for _, t := range thinks {
+		if t == think {
+			return think
+		}
+	}
+	return ""
+}
+
+// NextThink is the setting after think in a thinking control's cycle: the
+// template's default, then each of thinks in turn.
+func NextThink(think string, thinks []string) string {
+	for i, t := range thinks {
+		if t == think {
+			if i+1 < len(thinks) {
+				return thinks[i+1]
+			}
+			return ""
+		}
+	}
+	if len(thinks) > 0 {
+		return thinks[0]
+	}
+	return ""
+}
+
+// ThinkLabel is a setting as a control shows it: "auto" for the template's
+// default.
+func ThinkLabel(think string) string {
+	if think == "" {
+		return "auto"
+	}
+	return think
 }

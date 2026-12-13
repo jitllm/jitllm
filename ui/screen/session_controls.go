@@ -18,6 +18,7 @@ import (
 	"github.com/gogpu/ui/state"
 	"github.com/gogpu/ui/widget"
 
+	"github.com/jitllm/jitllm/common/session"
 	"github.com/jitllm/jitllm/ui/app"
 	"github.com/jitllm/jitllm/ui/widgets"
 )
@@ -172,6 +173,20 @@ func sessionComposer(sh *app.Shell, o SessionOptions) widget.Widget {
 		chip.OnClick(func() { st.SetAllThinkOpen(!st.ShowThinking.Get()) }),
 		chip.PainterOpt(sh.P.Chip),
 	)
+	// The thinking setting the next turn asks for: a click steps through the
+	// template's default and each setting the model's template takes. A model
+	// that takes none shows no control.
+	think := widgets.Hide(state.NewComputed(func() bool { return len(st.Thinks.Get()) > 0 }, st.Thinks.AsReadonly()),
+		chip.New(
+			chip.LabelReadonlySignal(state.NewComputed(func() string {
+				return "Think: " + session.ThinkLabel(session.ThinkFor(st.Think.Get(), st.Thinks.Get()))
+			}, st.Think.AsReadonly(), st.Thinks.AsReadonly())),
+			chip.OnClick(func() {
+				st.Think.Set(session.NextThink(session.ThinkFor(st.Think.Get(), st.Thinks.Get()), st.Thinks.Get()))
+			}),
+			chip.DisabledReadonlySignal(busy),
+			chip.PainterOpt(sh.P.Chip),
+		))
 	// Chat wraps the prompt in the model's own template; Completion continues
 	// the text as given. Two chips, because both should be visible at once.
 	modeChip := func(label string, chat bool) widget.Widget {
@@ -201,7 +216,7 @@ func sessionComposer(sh *app.Shell, o SessionOptions) widget.Widget {
 		sessionAttachments(sh),
 		field,
 		primitives.HBox(
-			image, fromFile, reasoning, modeChip("Chat", true), modeChip("Completion", false),
+			image, fromFile, reasoning, think, modeChip("Chat", true), modeChip("Completion", false),
 			primitives.Expanded(primitives.Box()),
 			widgets.Hide(sessionNot(busy), send),
 			widgets.Hide(busy, stop),

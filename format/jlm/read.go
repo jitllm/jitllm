@@ -726,29 +726,34 @@ func (f *Frames) take(size uint64) []byte {
 		f.freeBytes -= size
 		return b
 	}
-	// Blocks of a model come in a few sizes (a Q4_K_M mixes Q6_K into some),
-	// so a frame a little larger serves too: reusing it costs its slack, a
-	// fresh one costs page faults and leaves this one to be unmapped.
-	// a quarter is the slack allowed; a size-classed pool if the
-	// sizes of one model ever spread wider.
-	best := uint64(0)
-	for n, l := range f.free {
-		if len(l) > 0 && n > size && n <= size+size/4 && (best == 0 || n < best) &&
-			(f.bound() == 0 || f.resident+n <= f.bound()) {
-			best = n
+	// Blocks of a model come in a few sizes (a Q4_K_M mixes Q6_K into some).
+	// A page takes a frame of its own size wherever the budget lets it: while
+	// there is room for a fresh one beside the free frames, and whenever the
+	// budget holds every page. Only a budget below the pages with no room
+	// left lends it a free frame up to a quarter larger: reusing that costs
+	// its slack, a fresh one costs page faults and an unmap to make room, on
+	// every page-in of a paged decode. The slack stays only while the budget
+	// is below the pages (dropSlack). A size-classed pool if the sizes of one
+	// model ever spread wider.
+	if bd := f.bound(); bd > 0 && f.resident+f.freeBytes+size > bd {
+		best := uint64(0)
+		for n, l := range f.free {
+			if len(l) > 0 && n > size && n <= size+size/4 && (best == 0 || n < best) && f.resident+n <= bd {
+				best = n
+			}
 		}
-	}
-	if best > 0 {
-		l := f.free[best]
-		b := l[len(l)-1]
-		f.free[best] = l[:len(l)-1]
-		f.freeBytes -= best
-		return b[:size]
-	}
-	// No frame of this size: free frames of other sizes give way first, so a
-	// mixture evicting expert pages to fit a block page does not hold both.
-	if b := f.bound(); b > 0 && f.resident+size <= b {
-		f.trimFree(b - f.resident - size)
+		if best > 0 && f.canEvict.Load() {
+			l := f.free[best]
+			b := l[len(l)-1]
+			f.free[best] = l[:len(l)-1]
+			f.freeBytes -= best
+			return b[:size]
+		}
+		// Free frames of other sizes give way first, so a mixture evicting
+		// expert pages to fit a block page does not hold both.
+		if f.resident+size <= bd {
+			f.trimFree(bd - f.resident - size)
+		}
 	}
 	f.fresh++
 	b := f.buf(int(size))
@@ -1102,13 +1107,19 @@ func (f *Frames) takeFilled(n int) []bool {
 // than itself. Callers hold f.mu.
 func (f *Frames) unhold(i int) {
 	b := f.pages[i]
-	n := uint64(cap(b))
 	f.unspec(i)
 	if f.inExp(b) {
 		f.dropExp(b)
 	} else {
-		f.putFree(n, b[:n])
+		f.putFree(uint64(cap(b)), b[:cap(b)])
 	}
+	f.forget(i)
+}
+
+// forget is page i no longer held by any view, its frame gone wherever the
+// caller sent it. Callers hold f.mu.
+func (f *Frames) forget(i int) {
+	n := uint64(cap(f.pages[i]))
 	for _, v := range f.views {
 		if f.holders[i]&v.bit != 0 {
 			v.held -= min(v.held, n)
@@ -1359,10 +1370,39 @@ func (f *Frames) fit() {
 			break
 		}
 	}
+	if !f.canEvict.Load() {
+		f.dropSlack()
+	}
 	if b := f.bound(); b > 0 && f.resident < b {
 		f.trimFree(b - f.resident)
 	} else if b > 0 {
 		f.trimFree(0)
+	}
+}
+
+// dropSlack lets go of every page held in a frame larger than itself, frame
+// and all, once the budget holds every page. A budget below the pages lends a
+// page such a frame (take), and with every page fitting nothing evicts it, so
+// the slack a squeeze left would stay: the frames would settle above where
+// they were before it. Read again, each page comes back in a frame of its own
+// size. Callers hold f.mu, with no reader in.
+func (f *Frames) dropSlack() {
+	for i, b := range f.pages {
+		if b == nil || f.holders[i] == 0 || f.pinned(i) || f.inExp(b) {
+			continue
+		}
+		if _, size := f.file.pageAt(i); uint64(cap(b)) <= size {
+			continue
+		}
+		for _, v := range f.views {
+			if v.recent == i {
+				v.recent = -1
+			}
+		}
+		f.unspec(i)
+		f.forget(i)
+		f.release(b)
+		f.dropped++
 	}
 }
 
