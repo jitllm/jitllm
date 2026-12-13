@@ -144,7 +144,7 @@ func TestADeviceWithNoIdentityIsNotMerged(t *testing.T) {
 // only the real probe shows whether the backends agree on a UUID and whether
 // probeDevices fills PhysicalID at all.
 func TestTheRealProbeCountsEachCardOnce(t *testing.T) {
-	devs, err := probeDevices(os.Getenv("JITLLM_ROCM"), testdevices.Admit())
+	devs, err := probeDevices(os.Getenv("JITLLM_ROCM"), testdevices.Admit(), nil)
 	if err != nil {
 		t.Fatalf("probeDevices: %v", err)
 	}

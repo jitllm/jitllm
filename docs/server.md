@@ -537,8 +537,10 @@ left where it is by the orchestrator; `PlaceModel` keeps its cap.
 Each device carries what the estimator prices it with: `DeviceInfo.Hardware`
 is the hardware model the cost table keys it on (a card's name without its
 ordinal or architecture; the CPU's model, which is also the CPU entry's
-name), and `DeviceInfo.Profile` that table's `cost.Profile`, nil where the
-table holds none. `LoadedModel.Profiles()` is the same for the devices a
+name), and `DeviceInfo.Profile` its `cost.Profile`: the tune store's
+measurement of the device where it holds one (`-tune-store`,
+[devices.md](devices.md#measured-once-then-kept)), else the table's row, nil
+where neither has one. `LoadedModel.Profiles()` is the same for the devices a
 model runs on, the CPU first. On the wire they are `Device.hardware`,
 `Device.cost_profile` and `ModelInfo.device_costs`; `jitllmd devices` and
 `jitllmd models M` print them.

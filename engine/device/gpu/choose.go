@@ -5,13 +5,13 @@ import (
 	"os"
 
 	"github.com/jitllm/jitllm/backend"
-	"github.com/jitllm/jitllm/engine/cost"
 	hw "github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // choose picks which GPU API to run on when a host offers more than one.
 //
-// The answer is the devices' measured profiles (cost.Known), not an
+// The answer is the devices' measured profiles (tune.Store.Card), not an
 // assumption: which API is faster depends on the card and the driver, and an
 // integrated GPU sharing host memory can be slower than the CPU. WithAPI pins
 // it; TuneOff takes the first device.
@@ -53,7 +53,8 @@ func choose(devs []backend.Device, kb knobs) backend.Device {
 	for i, j := range cand {
 		sub[i] = devs[j]
 	}
-	best, rates := probe(sub)
+	kb.store.Measure(nil, sub, kb.tune == TuneForce)
+	best, rates := probe(sub, kb.store)
 	if kb.verbose {
 		for i, d := range sub {
 			fmt.Fprintf(os.Stderr, "jitllm: profile %-6s %-40s %8.1f GB/s\n", d.API(), d.Name(), rates[i]/1e9)
@@ -68,13 +69,13 @@ const probeSet = 256 << 20
 
 // probe is each device's memory read rate, and the fastest: decode reads
 // every weight once a token, so the rate a card's memory serves is the rate it
-// decodes at. A device's measured profile states it; one with none is
-// measured here (a read of probeSet bytes), and one that cannot be reads 0,
-// behind the rest in enumeration order.
-func probe(devs []backend.Device) (best int, rates []float64) {
+// decodes at. A device's profile states it (store's, else the table's); one
+// with none is measured here (a read of probeSet bytes), and one that cannot
+// be reads 0, behind the rest in enumeration order.
+func probe(devs []backend.Device, store *tune.Store) (best int, rates []float64) {
 	rates = make([]float64, len(devs))
 	for i, d := range devs {
-		if p, ok := cost.Known(hw.GPUName(d), d.API()); ok {
+		if p, ok := store.Card(d); ok {
 			rates[i] = p.Device.Bandwidth
 		} else if r, err := hw.ReadRate(d, probeSet, 3); err == nil {
 			rates[i] = r

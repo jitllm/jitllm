@@ -1,8 +1,13 @@
 package gpu
 
 import (
+	"fmt"
+	"os"
 	"sort"
+	"strconv"
 	"time"
+
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // The streamed fill's knobs are measured, not tabulated: how many groups a
@@ -61,6 +66,23 @@ func (t *ladderTuner) value() int     { return t.vals[t.cur] }
 func (t *ladderTuner) settled() bool  { return t.chal < 0 }
 func (t *ladderTuner) bestValue() int { return t.vals[t.best] }
 
+// The ladder as a tune.Search: the store resumes its answer and keeps it.
+func (t *ladderTuner) Setting() int            { return t.value() }
+func (t *ladderTuner) Observe(seconds float64) { t.done(time.Duration(seconds * float64(time.Second))) }
+func (t *ladderTuner) Settled() bool           { return t.settled() }
+func (t *ladderTuner) Best() int               { return t.bestValue() }
+
+// Settle ends the ladder at rung value v, false where no rung is v.
+func (t *ladderTuner) Settle(v int) bool {
+	for i, x := range t.vals {
+		if x == v {
+			t.best, t.cur, t.chal = i, i, -1
+			return true
+		}
+	}
+	return false
+}
+
 // done charges one fill's wall and moves the tuner on at the end of a run.
 func (t *ladderTuner) done(d time.Duration) {
 	if t.settled() {
@@ -102,20 +124,41 @@ func (t *ladderTuner) done(d time.Duration) {
 	}
 }
 
-// fillTune is the device's three ladders, tuned in turn.
+// fillTune is the device's three ladders, tuned in turn, and the keys their
+// answers are kept under in the tune store, none where the store or the
+// card's identity is not known.
 type fillTune struct {
 	groups, half, direct *ladderTuner
+	keys                 [3]tune.Key
+	keep                 bool
 }
 
+// fillRev is the fill ladders' revision in the tune store.
+const fillRev = 1
+
 // tune returns the fill tuner, made on first use; per is the device's
-// streamed blocks, one run's worth of fills.
+// streamed blocks, one run's worth of fills. Each ladder starts settled at
+// the answer the tune store holds of this card, its driver and the sheet
+// bytes a fill moves (g.fillSheet), where it holds one.
 func (g *devTier) tune(per int) *fillTune {
 	if g.ftune == nil {
-		g.ftune = &fillTune{
+		f := &fillTune{
 			groups: newLadder([]int{1, 2, 4, 8, streamGroupsTop}, max(g.StreamGroupsStart, 1)),
 			half:   newLadder([]int{4 << 20, 8 << 20, 12 << 20, 16 << 20, 32 << 20}, pinHalf),
 			direct: newLadder([]int{256 << 10, 512 << 10, 1 << 20, 2 << 20, 4 << 20}, directSheet),
 		}
+		if g.kb.store != nil && g.dev != nil {
+			shape := "sheet=" + strconv.Itoa(g.fillSheet)
+			for i, name := range []string{"gpu.fill.groups", "gpu.fill.half", "gpu.fill.direct"} {
+				f.keys[i], f.keep = tune.CardKey(g.dev, name, fillRev, shape)
+			}
+		}
+		for i, l := range f.ladders() {
+			if f.keep {
+				tune.Resume(g.kb.store.Entries(), f.keys[i], l)
+			}
+		}
+		g.ftune = f
 	}
 	f := g.ftune
 	for _, l := range []*ladderTuner{f.groups, f.half, f.direct} {
@@ -186,12 +229,30 @@ func (g *devTier) fillDone(d time.Duration) {
 		if step > 0 && l.step < 0 {
 			g.StreamTuneDescents++
 		}
+		if l.settled() && f.keep {
+			f.kept(g, l)
+		}
 	}
 	if g.StreamGroups == 0 {
 		g.StreamGroupsTuned = f.groups.bestValue()
 	}
 	g.StreamPinHalfTuned = f.half.bestValue()
 	g.StreamDirectTuned = f.direct.bestValue()
+}
+
+// ladders is the three ladders, in the order they are tuned.
+func (f *fillTune) ladders() [3]*ladderTuner { return [3]*ladderTuner{f.groups, f.half, f.direct} }
+
+// kept saves ladder l's answer, just settled, in the tune store; a save that
+// fails leaves the next start to tune it again.
+func (f *fillTune) kept(g *devTier, l *ladderTuner) {
+	for i, x := range f.ladders() {
+		if x == l {
+			if err := tune.Keep(g.kb.store.Entries(), f.keys[i], l); err != nil && g.kb.verbose {
+				fmt.Fprintf(os.Stderr, "jitllm: the fill tuner's answer was not kept: %v\n", err)
+			}
+		}
+	}
 }
 
 func medianIQRf(v []float64) (med, iqr float64) {

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // rocmDir is the ROCm library directory to name to the device tier, or "" for
@@ -20,4 +23,30 @@ func rocmDir() string {
 		}
 	}
 	return ""
+}
+
+// tuneDir is the tune store's directory by default: JITLLM_TUNE_STORE, else
+// jitllm under the user's cache directory, "off" where there is none.
+func tuneDir() string {
+	if v := os.Getenv("JITLLM_TUNE_STORE"); v != "" {
+		return v
+	}
+	if c, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(c, "jitllm")
+	}
+	return "off"
+}
+
+// openTuneStore is the tune store in dir, nil for "off" or one that cannot
+// be made, which keeps nothing.
+func openTuneStore(dir string) *tune.Store {
+	if dir == "off" || dir == "" {
+		return nil
+	}
+	s, err := tune.Open(dir, tune.WithLog(os.Stderr))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jitllmd: the tune store in %s: %v; nothing is kept\n", dir, err)
+		return nil
+	}
+	return s
 }

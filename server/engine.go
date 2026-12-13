@@ -33,6 +33,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/capabilities"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -127,6 +128,13 @@ type Config struct {
 	// ROCm is the ROCm library directory the AMD backend loads from, or empty
 	// for the default search (backend/hip). jitllmd fills it from JITLLM_ROCM.
 	ROCm string
+
+	// TuneStore is where the engine keeps what it measures and tunes on this
+	// machine (tune.Store): each device's profile, measured once and pricing
+	// it ahead of the hardware table, the tuners' answers and each model's
+	// observed step scales. nil keeps nothing and prices every device from
+	// the table. jitllmd fills it from -tune-store.
+	TuneStore *tune.Store
 
 	// DefaultMaxSeq is the KV capacity a session gets when it asks for none.
 	// Zero takes the model's own context length.
@@ -836,7 +844,8 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		return nil, &DeviceError{err}
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
-	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews)))}
+	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
+		engine.WithTuneStore(e.cfg.TuneStore)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
@@ -1097,6 +1106,7 @@ func (lm *LoadedModel) placeAll(in *engine.Instance, f func(in *engine.Instance,
 func (e *Engine) tierOptions(sessions int, tierConfig func(*gpu.Config), hostBudget uint64) []gpu.Option {
 	return []gpu.Option{
 		gpu.WithROCm(e.cfg.ROCm),
+		gpu.WithTuneStore(e.cfg.TuneStore),
 		gpu.WithAdmit(e.cfg.Admit),
 		gpu.WithHostBudget(hostBudget),
 		gpu.WithKeepFree(e.cfg.KeepFree),
