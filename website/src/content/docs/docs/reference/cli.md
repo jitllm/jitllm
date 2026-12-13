@@ -52,7 +52,8 @@ Every size, on `jitllm` and `jitllmd` alike, is a byte count or a number with a 
 | `-depth N` | 0 | pad the prompt to N tokens, to measure decode at that context length |
 | `-tokenizer FILE` | | a `tokenizer.json` whose pre-tokenizer replaces the model's |
 | `-spec MODE` | | speculative decoding, verified in one pass: `mtp` drafts with the model's own multi-token-prediction block, `lookup` with the tokens that followed the sequence's last n-gram earlier in it (any model, greedy only), `auto` the first of the two the model can use; see [Speculative decoding](/docs/guides/run/#speculative-decoding) |
-| `-spec-k N` | 0 | tokens drafted a round; 0 chooses each round from the measured acceptance and timing |
+| `-spec-k N` | 0 | tokens drafted a round; 0 chooses each round from the measured acceptance and timing, starting from the tune store's count for the placement |
+| `-spec-tuned` | true | with `-spec-k 0`, start from the tune store's count for this placement and keep this session's there; `false` measures from nothing |
 | `-spec-min-p F` | 0 | stop a round's drafting at the first draft below this probability |
 | `-spec-rollback MODE` | `auto` | how a hybrid's recurrent state is taken back after a rejected draft: `auto`, `rows` or `replay` |
 | `-temp`, `-top-k`, `-top-p`, `-min-p`, `-repeat-penalty`, `-repeat-last-n`, `-seed` | greedy | sampling, named as in llama.cpp; see [Sampling](/docs/guides/run/#sampling) |
@@ -72,7 +73,7 @@ Every size, on `jitllm` and `jitllmd` alike, is a byte count or a number with a 
 | `-gcstats` | off | what the Go collector did during each timed phase: allocations a token, cycles, pauses, GC CPU |
 | `-cpuprofile FILE`, `-tgprofile FILE` | | a CPU profile of the timed prompts, or of the timed decodes |
 | `-memprofile PREFIX` | | allocation profiles around the first timed prompt and decode |
-| `-spec`, `-spec-k`, `-spec-min-p`, `-spec-rollback` | | speculative decoding, as for `run` |
+| `-spec`, `-spec-k`, `-spec-tuned`, `-spec-min-p`, `-spec-rollback` | | speculative decoding, as for `run` |
 
 ### batch
 

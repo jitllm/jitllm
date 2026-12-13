@@ -97,7 +97,8 @@ func (t *seamTuner) resume() {
 const seamRev = 1
 
 // tuneKeyed is a device that keys its cards' answers in the tune store
-// (gpu.GPU.TuneKey).
+// (gpu.GPU.TuneKey): the device SetDeviceLayers was handed, since the
+// session view Attach makes of it keys nothing.
 type tuneKeyed interface {
 	TuneKey(i int, tuner string, rev int, shape string) (tune.Key, bool)
 }
@@ -107,7 +108,7 @@ type tuneKeyed interface {
 // and the blocks the card took; false where the store or either device is
 // not known.
 func (s *Instance) seamKey(full int) (tune.Key, bool) {
-	tk, ok := s.ld.(tuneKeyed)
+	tk, ok := s.device.(tuneKeyed)
 	if s.opt.seamPeer == "" || !ok {
 		return tune.Key{}, false
 	}
