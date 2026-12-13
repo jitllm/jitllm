@@ -371,6 +371,8 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 	// without being told of it.
 	ps := s.newPrefillStreamer(chunks, bidir || len(s.bidir) > 0)
 	defer func() { ps.finish(s.seqPos(slot)) }()
+	var fold headFold
+	defer fold.undo()
 	for base := 0; base < total; {
 		if s.interrupt != nil && s.interrupt(s.seqPos(slot)) {
 			return nil, ErrPrefillInterrupted
@@ -539,12 +541,8 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 				fh = s.head
 				// A speculation step folds the head only over the rows it
 				// wants; otherwise the host projects them after the loop.
-				if s.rows != nil {
-					if undo, ok := s.rows.foldHead(fh, base, n); ok {
-						defer undo()
-					} else {
-						fh = nil
-					}
+				if s.rows != nil && !s.rows.foldHead(fh, base, n, &fold) {
+					fh = nil
 				}
 			}
 			// A chunk of a few rows over the whole model is one ragged step
