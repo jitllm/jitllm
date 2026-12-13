@@ -342,8 +342,9 @@ const writerEnv = "JITLLM_TUNE_TEST_WRITER"
 
 // TestConcurrentWritersKeepEveryEntry has eight processes and eight stores
 // in this one save to one directory at once, each forty entries of its own:
-// every entry of every writer reads back, and a reader of the file's bytes
-// beside them (readBeside) finds it whole every time it is there.
+// every entry of every writer reads back, a reader of the file's bytes
+// beside them (readBeside) finds it whole every time it is there, and a
+// store opened over and over beside them reads each entry as saved.
 func TestConcurrentWritersKeepEveryEntry(t *testing.T) {
 	if v := os.Getenv(writerEnv); v != "" {
 		dir, i, ok := cutWriter(v)
@@ -392,16 +393,40 @@ func TestConcurrentWritersKeepEveryEntry(t *testing.T) {
 			}
 		}
 	}()
+	var loads, wrong int
+	loaded := make(chan struct{})
+	go func() {
+		defer close(loaded)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			f, err := tune.OpenFile(dir)
+			if err != nil {
+				continue
+			}
+			loads++
+			if v, ok := f.Load(writerKey(procs, 0)); ok && string(v) != "0" {
+				wrong++
+			}
+		}
+	}()
 	wg.Wait()
 	close(stop)
 	<-read
+	<-loaded
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
+	}
+	if loads == 0 || wrong > 0 {
+		t.Fatalf("a store beside the writers read a wrong entry %d times in %d loads", wrong, loads)
 	}
 	if reads == 0 || torn > 0 {
 		t.Fatalf("a reader beside the writers found the file torn %d times in %d reads", torn, reads)
 	}
-	t.Logf("%d reads beside the writers, every one whole", reads)
+	t.Logf("%d reads and %d loads beside the writers, every one whole", reads, loads)
 	f, err := tune.OpenFile(dir)
 	if err != nil {
 		t.Fatal(err)
