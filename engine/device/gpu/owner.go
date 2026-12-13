@@ -77,17 +77,18 @@ func (g *GPU) sibling() *GPU {
 // card in turns.
 func (s *GPU) borrow(d *devTier, ord int) *devTier {
 	sh := &devShared{
-		Config:   s.Config,
-		tot:      Stats{Device: d.tot.Device},
-		dev:      d.dev,
-		cnt:      d.cnt,
-		pool:     d.pool,
-		why:      d.why,
-		ord:      ord,
-		name:     d.name,
-		res:      map[resKey]*resident{},
-		limit:    d.limit,
-		borrowed: true,
+		Config:     s.Config,
+		tot:        Stats{Device: d.tot.Device},
+		dev:        d.dev,
+		cnt:        d.cnt,
+		pool:       d.pool,
+		why:        d.why,
+		ord:        ord,
+		name:       d.name,
+		res:        map[resKey]*resident{},
+		limit:      d.limit,
+		unitShared: d.unitShared,
+		borrowed:   true,
 	}
 	if !s.Config.floorFaulted("sibling") {
 		sh.floor, sh.keepCap, sh.keepPool = d.floor, d.keepCap, d.keepPool

@@ -323,6 +323,21 @@ func (g *devTier) askPart(r *composer.Registry, sl *composedPart, rows int) (com
 	return r.Form(req)
 }
 
+// composerDevice is the device as the composer is told of it, its
+// subgroups lanes wide.
+func (g *devTier) composerDevice(lanes int) composer.Device {
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
+		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
+		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
+		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
+		UnitShared: g.unitShared, Launch: g.launchWords(), Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
+	if dev.Matrix[0] > 0 {
+		dev.Fragment = backend.Fragment(g.dev)
+		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
+	}
+	return dev
+}
+
 // partRequest is what the composer is asked for part sl at rows rows on the
 // device.
 func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) (composer.Request, error) {
@@ -331,15 +346,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 		return composer.Request{}, err
 	}
 	g.Stats.ComposedLanes = lanes
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
-		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
-		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
-		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev), Launch: g.launchWords(),
-		Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
-	if dev.Matrix[0] > 0 {
-		dev.Fragment = backend.Fragment(g.dev)
-		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
-	}
+	dev := g.composerDevice(lanes)
 	dev.Tile = g.matrixTile(r, dev, rows)
 	return composer.Request{
 		Graph:    sl.graph,

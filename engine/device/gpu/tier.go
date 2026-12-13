@@ -1933,7 +1933,10 @@ type devShared struct {
 	stages  int
 	stageMu sync.Mutex
 	dev     backend.Device
-	pool    *Pool
+	// unitShared is the workgroup memory one of dev's units holds, measured
+	// where its backend states its units but not that (measuredUnitShared).
+	unitShared int
+	pool       *Pool
 	// ord is this device's place in the tier's order, fastest first, and part
 	// of its label.
 	ord int
@@ -2466,6 +2469,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		g.hostPool = pool
 	}
 	d := g.devs[len(g.devs)-1]
+	d.unitShared = measuredUnitShared(cfg.kb, s.Dev)
 	cfg.cards.devs = append(cfg.cards.devs, d.devShared)
 	for _, o := range g.devs[:len(g.devs)-1] {
 		if o.pool == pool {

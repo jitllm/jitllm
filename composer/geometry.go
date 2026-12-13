@@ -181,14 +181,17 @@ func (w Workgroups) parts(g workGeom, h Heads, keys int, d Device) Partitions {
 
 // wave is the workgroups of geometry g a device's units hold at once, by
 // their threads and the workgroup memory g's partitions side by side
-// declare; 0 where the device states neither its units nor its workgroup
-// memory.
+// declare, of what a unit holds as the device states it or as it was
+// measured (UnitShared); 0 where neither its units nor that is known.
 func (w Workgroups) wave(g workGeom, h Heads, d Device) int {
-	bytes := 4 * g.sideBySide(h, d.Lanes)
-	if d.Units <= 0 || d.Shared <= 0 || d.Slots <= 0 || bytes <= 0 {
+	bytes, shared := 4*g.sideBySide(h, d.Lanes), d.Shared
+	if shared <= 0 {
+		shared = d.UnitShared
+	}
+	if d.Units <= 0 || shared <= 0 || d.Slots <= 0 || bytes <= 0 {
 		return 0
 	}
-	per := min(d.Slots/d.Units/(g.warps*d.Lanes), d.Shared/bytes)
+	per := min(d.Slots/d.Units/(g.warps*d.Lanes), shared/bytes)
 	return d.Units * per
 }
 

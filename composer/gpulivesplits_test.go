@@ -10,6 +10,8 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/composer/ir"
+	"github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/format/quant"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testlock"
@@ -133,6 +135,66 @@ func TestSplitWaveIsWhatTheCardHolds(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Skip("no CUDA device: the driver's occupancy is the gate's reference")
+	}
+}
+
+// TestSplitWaveIsMeasuredWhereTheCardStatesNone holds a split's wave on a
+// device whose runtime states its units but not the workgroup memory a unit
+// holds (Vulkan's vendor extensions) to what the card holds, measured: the
+// unit's memory the probe measures (probe.UnitShared) makes the wave as
+// many of the stage's workgroups as the card runs at once, by a walk of the
+// stage's threads and workgroup memory (probe.Resident). A wave of 0 there
+// left a count of a chunk a partition, a wave and a fraction: Qwen3-0.6B on
+// the V100 read 0.944 of the bound's count at a 30k history.
+func TestSplitWaveIsMeasuredWhereTheCardStatesNone(t *testing.T) {
+	testlock.GPU(t)
+	devs := openDevices()
+	defer func() {
+		for _, d := range devs {
+			d.Close()
+		}
+	}()
+	ran := 0
+	for _, d := range devs {
+		m, ok := d.(backend.MultiprocessorDevice)
+		if _, states := d.(backend.SharedMemoryDevice); !ok || m.Multiprocessors() == 0 || states {
+			continue
+		}
+		shared, err := probe.UnitShared(d)
+		if err != nil {
+			t.Fatalf("%s: %v", d.Name(), err)
+		}
+		dev := gpuDevice(d)
+		dev.UnitShared = shared
+		t.Logf("%s (%s): %d units, a unit holds %d bytes of workgroup memory", d.Name(), d.API(), m.Multiprocessors(), shared)
+		for _, sh := range [][3]int{{16, 8, 128}, {8, 2, 256}} {
+			got := composer.SplitWave(1, sh[0], sh[1], sh[2], dev)
+			f := formDecode(t, d, sh, 1, 40960)
+			for _, c := range f.codes {
+				if c.GPU.Name != "stage" {
+					continue
+				}
+				ran++
+				bytes := 0
+				for _, o := range c.GPU.Ops {
+					if o.Kind == ir.OpShared {
+						bytes += 4 * int(o.Imm)
+					}
+				}
+				want, err := probe.Resident(d, c.GPU.Group[0], bytes)
+				if err != nil {
+					t.Fatalf("%s: %v", d.Name(), err)
+				}
+				if got == 0 || got != want {
+					t.Errorf("%s: %dq%dkv%dd: partitions counted in waves of %d workgroups, the card holds %d of the stage's (%d threads, %d bytes of workgroup memory)",
+						d.Name(), sh[0], sh[1], sh[2], got, want, c.GPU.Group[0], bytes)
+				}
+			}
+			f.close()
+		}
+	}
+	if ran == 0 {
+		t.Skip("no device states its units and not a unit's workgroup memory")
 	}
 }
 
