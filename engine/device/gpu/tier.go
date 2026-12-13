@@ -687,6 +687,13 @@ type Stats struct {
 	// halves (sendPieces), and StreamFromFrame those sent from a frame that is
 	// page-locked itself.
 	StreamDirect, StreamGathered, StreamPinned, StreamFromFrame int
+	// StreamStaged is the bytes a fill copied on the host before sending
+	// them: gathered into the staging buffer or packed into the page-locked
+	// halves. A sheet in a page-locked frame -- the card's own, or the
+	// host's it has registered -- is sent as it lies, with no copy.
+	// HostLocked is the host memory a card has page-locked for its sends
+	// (hostlock.go).
+	StreamStaged, HostLocked int64
 	// StreamCacheHits and StreamCacheMisses count selected experts found in
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
@@ -1138,6 +1145,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamGathered += o.StreamGathered
 	s.StreamPinned += o.StreamPinned
 	s.StreamFromFrame += o.StreamFromFrame
+	s.StreamStaged += o.StreamStaged
+	s.HostLocked += o.HostLocked
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
@@ -2553,6 +2562,7 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
+	s.HostLocked = d.hostLocked()
 	var formats [][3]layout.Quant
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil {

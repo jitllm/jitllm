@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,12 @@ import (
 //     first miss run on the host, which reads the chunks of the block's own
 //     page the host's share needs (the host let the page go when the card
 //     took the block): a read with no such page newly in the host fails.
+//     The card sends each miss from the host's frame it lies in: on a card
+//     that page-locks host memory (CUDA) the frames are registered with it
+//     (hostlock.go) and the measured tokens copy no byte on the host
+//     (Stats.StreamStaged); the same arm with the host's frames left
+//     pageable (StreamPageableFrames) must copy some, or the counter counts
+//     nothing.
 //   - part: half the expert pages. The pages the host has no room for are
 //     read from the file, and the answer is the same: each token's logits
 //     bit-equal to the holds arm's, and within the card's band of the CPU's
@@ -38,7 +45,10 @@ import (
 // holding the streamed banks (main before this gate): with the misses run
 // on the host, the host's budget left after the card's banks cannot hold
 // the pages the host reads, so the measured tokens read the file, and the
-// pages the host read are held twice.
+// pages the host read are held twice. The card copying each miss out of
+// the host's pageable frames into page-locked staging before sending it
+// (this branch before the host's frames were registered): the measured
+// tokens copy every miss.
 func TestStreamedExpertsComeFromTheHost(t *testing.T) {
 	for _, name := range oneSpaceModels() {
 		t.Run(name, func(t *testing.T) {
@@ -83,20 +93,40 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 		return costRun(t, s, prompt, ids, nil)
 	}()
 	type budget struct {
-		name  string
-		bytes uint64
-		holds bool
+		name     string
+		bytes    uint64
+		holds    bool
+		pageable bool
 	}
+	locks := strings.HasPrefix(spec, "cuda")
 	for _, rate := range []struct {
 		name string
 		opt  gpu.Option
 	}{{"host-cheaper", hostMisses()}, {"upload-cheaper", uploadMisses()}} {
 		t.Run(rate.name, func(t *testing.T) {
 			var holds costLogits
-			for _, b := range []budget{{"holds", total + total/4, true}, {"part", experts / 2, false}} {
+			bs := []budget{{"holds", total + total/4, true, false}, {"part", experts / 2, false, false}}
+			if locks && rate.name == "upload-cheaper" {
+				bs = append(bs, budget{"holds, pageable", total + total/4, true, true})
+			}
+			for _, b := range bs {
 				t.Run(b.name, func(t *testing.T) {
-					got := hostExpertsArm(t, m, spec, rate.opt, b.bytes, b.holds, maxSeq, prompt, warm, meas)
+					opts := []gpu.Option{rate.opt}
+					if b.pageable {
+						opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.StreamPageableFrames = true }))
+					}
+					got, staged, locked := hostExpertsArm(t, m, spec, opts, b.bytes, b.holds, maxSeq, prompt, warm, meas)
 					checkCardLogits(t, got, cpu, !real)
+					switch {
+					case b.pageable && staged == 0:
+						t.Fatalf("the host's frames left pageable, the measured tokens copied nothing on the host: the staging counter counts nothing")
+					case b.pageable:
+						return
+					case b.holds && staged != 0:
+						t.Fatalf("with a budget that holds every page, the measured tokens copied %d bytes on the host before sending them: a miss is staged, not sent from its frame", staged)
+					case b.holds && locks && locked == 0:
+						t.Fatalf("%s registered none of the host's frames: the misses were not sent from page-locked memory", spec)
+					}
 					if b.holds {
 						holds = got
 						return
@@ -120,9 +150,9 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 // hostExpertsArm runs prompt, warm and meas teacher-forced on an instance of
 // page budget bytes with every block on the card streaming its experts, and
 // holds the arm to what its budget promises (TestStreamedExpertsComeFromTheHost).
-func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, bytes uint64, holds bool, maxSeq int, prompt, warm, meas []int32) costLogits {
+func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option, bytes uint64, holds bool, maxSeq int, prompt, warm, meas []int32) (r costLogits, staged, locked int64) {
 	t.Helper()
-	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), rate}, streamedSpace(splitSlots(m))...)...)
+	g, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, opts...), streamedSpace(splitSlots(m))...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
@@ -139,7 +169,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, 
 	}
 	settleWarm(g)
 	f := m.Container
-	r := costRun(t, s, prompt, warm, nil)
+	r = costRun(t, s, prompt, warm, nil)
 	card := g.FramesOf(spec, f)
 	if card == nil {
 		t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
@@ -150,6 +180,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, 
 		had[p] = s.fr.Resident(p)
 	}
 	reads, paged, cardIn := f.Reads(), f.PagedBytes(), card.ChunksIn()
+	staged0 := g.Stats().StreamStaged
 	for _, id := range meas {
 		l, err := s.Forward(id)
 		if err != nil {
@@ -159,6 +190,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, 
 	}
 	dReads, dPaged, dCard := f.Reads()-reads, f.PagedBytes()-paged, card.ChunksIn()-cardIn
 	st := g.Stats()
+	staged, locked = st.StreamStaged-staged0, st.HostLocked
 	copied, handed := g.HostSourced()
 	var touched int
 	for p := range had {
@@ -176,13 +208,13 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, 
 			twice++
 		}
 	}
-	t.Logf("%d misses, %d hits, %d on the host; the measured tokens read the file %d time(s), %d bytes, %d chunk(s) of it into the card's frames, %d block page(s) the host had let go; %d bytes copied from the host's frames, %d handed to them; %d of %d expert pages on the host, %d also in the card's frames",
-		st.StreamCacheMisses, st.StreamCacheHits, st.MissHosted[0]+st.MissHosted[1], dReads, dPaged, dCard, touched, copied, handed, host, f.NPages()-nb, twice)
+	t.Logf("%d misses, %d hits, %d on the host; the measured tokens read the file %d time(s), %d bytes, %d chunk(s) of it into the card's frames, %d block page(s) the host had let go, and copied %d bytes on the host before sending; %d bytes copied from the host's frames, %d handed to them; %d of %d expert pages on the host, %d also in the card's frames, %d bytes of them page-locked",
+		st.StreamCacheMisses, st.StreamCacheHits, st.MissHosted[0]+st.MissHosted[1], dReads, dPaged, dCard, touched, staged, copied, handed, host, f.NPages()-nb, twice, locked)
 	if st.StreamCacheMisses == 0 {
 		t.Fatal("no miss: the space was never short of a page, so nothing streamed")
 	}
 	if !holds {
-		return r
+		return r, staged, locked
 	}
 	switch {
 	case dCard != 0:
@@ -194,7 +226,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, rate gpu.Option, 
 	case host != f.NPages()-nb:
 		t.Fatalf("%d of %d expert pages on the host with room for every one: the host did not keep what the card streams", host, f.NPages()-nb)
 	}
-	return r
+	return r, staged, locked
 }
 
 // settleWarm waits for the warm read behind placement to stop reading.

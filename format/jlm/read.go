@@ -91,6 +91,7 @@ type Frames struct {
 // views retaining page i, views every view made.
 type frameCore struct {
 	sourceCore
+	lockCore
 	holders []uint64
 	views   []*Frames
 	// use is the readers' lock (Enter): shared while the frames fit, held
@@ -1276,6 +1277,23 @@ func (f *Frames) HoldFilled(b int) (Lease, bool) {
 	return Lease{f: f, b: b}, true
 }
 
+// HoldResident pins block b and reports true when it has a frame, however
+// much of its page is read in -- a cut block's frame holds only the ranges
+// its host share reads (Model.PageInRanges) -- and does nothing and reports
+// false otherwise: a page nobody brought in is not claimed for the pin.
+func (f *Frames) HoldResident(b int) (Lease, bool) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return Lease{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pages[b] == nil || f.claim(b) != nil {
+		return Lease{}, false
+	}
+	f.hold(b)
+	return Lease{f: f, b: b}, true
+}
+
 // Release drops the pin. It is idempotent so a deferred Release is safe beside
 // an early one.
 func (l *Lease) Release() {
@@ -1502,6 +1520,10 @@ func (f *File) Close() error {
 func (f *Frames) Close() {
 	f.stopPreload()
 	f.stopSpec()
+	f.mu.Lock()
+	l := f.locker
+	f.mu.Unlock()
+	f.UnlockExperts(l)
 	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()

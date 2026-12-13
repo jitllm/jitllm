@@ -1858,8 +1858,11 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	if li < c.TextSpace() {
 		// Only when it is in: a block whose base runs on a device gave its
 		// page back, and claiming a frame for it here would hold a block's
-		// worth of host budget empty for the experts' sake.
-		if lb, ok := cf.HoldFilled(c.PageOf(li)); ok {
+		// worth of host budget empty for the experts' sake. In, however much
+		// of it: a split block's frame holds only the ranges its host share
+		// reads (the cut's plan), and its kernels read them after these
+		// faults, which would otherwise evict the frame from under them.
+		if lb, ok := cf.HoldResident(c.PageOf(li)); ok {
 			h.leases = append(h.leases, lb)
 		}
 	}

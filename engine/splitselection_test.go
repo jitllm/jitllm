@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // splitSlots is a page space holding each mixture block's first selection:
@@ -141,7 +142,100 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string) {
 	if a.SplitMisses == b.SplitMisses {
 		t.Fatal("the warm tokens left nothing to the host: the allocation count measured no split")
 	}
-	if allocs != 0 {
+	// Under -race the count is the instrumented build's, which allocates
+	// where the ordinary one does not (dozens a token, before and after the
+	// host kept the streamed experts); the gate counts in every ordinary
+	// build, as hostleak_test.go's measures RSS only there.
+	if allocs != 0 && !raceEnabled {
 		t.Fatalf("a warm split token made %.1f allocations", allocs)
+	}
+}
+
+// TestSplitRunsAtAnyPageBudget: a split step's host share runs at the
+// smallest page budget the host can be given, one byte, every page it reads
+// evicted as soon as nothing holds it, with the answer of a budget that
+// holds the model. A split block's page on the host is a frame holding only
+// the ranges its share reads (the cut's plan), and its kernels read them
+// after the selected experts are faulted in: the faults must not evict it
+// from under them (model.Model.EnsureExperts holds it, jlm.Frames.
+// HoldResident). The pager admits what is held past its budget, as it does
+// a card's selection being sent, so there is no budget below which a split
+// must be refused: a page held is the working set, and the budget is what
+// stays once it is let go. synth-hf-ergo, every block on the card, its
+// experts streamed through a space of one selection a block, the misses
+// priced to the host: at one byte and at one expert page, each token's
+// logits bit-equal to the unbudgeted run's, the host running misses and
+// reading pages in the window.
+//
+// VIOLATION SIGNATURE. The block page held only when its whole page is in
+// (HoldFilled, before this gate): the experts' faults evict the cut frame
+// and its kernels read freed memory -- a SIGSEGV in a generated kernel
+// under RunSplit, or logits that are not the unbudgeted run's.
+func TestSplitRunsAtAnyPageBudget(t *testing.T) {
+	path := jlmOf(t, testmodels.Path("synth-hf-ergo"))
+	for _, spec := range testdevices.Specs("cuda:0") {
+		t.Run(spec, func(t *testing.T) { splitAtAnyBudget(t, path, spec) })
+	}
+}
+
+func splitAtAnyBudget(t *testing.T, path, spec string) {
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	f := m.Container
+	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	if f.NPages() <= nb {
+		t.Fatal("the fixture has no expert pages: the host's share reads nothing it can evict")
+	}
+	_, expPage := f.PageBounds(nb)
+	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
+	run := func(budget uint64) ([][]float32, int, int64) {
+		g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), hostMisses()}, streamedSpace(splitSlots(m))...)...)
+		if err != nil || g == nil {
+			noDevice(t, spec, err)
+		}
+		defer g.Close()
+		io := []Option{WithKVF16(false)}
+		if budget > 0 {
+			io = append(io, WithPageBudget(sched.Bytes(budget)))
+		}
+		s := testInstance(t, m, len(ids)+16, io...)
+		defer s.Close()
+		if err := s.SetDevice(g); err != nil {
+			t.Fatal(err)
+		}
+		if s.GPULayers() != m.Cfg.NLayer {
+			t.Fatalf("%d of %d blocks on %s (%s)", s.GPULayers(), m.Cfg.NLayer, spec, declinesOf(g.Stats()))
+		}
+		b, reads := g.Stats(), f.Reads()
+		out := make([][]float32, len(ids))
+		for i, id := range ids {
+			l, err := s.Forward(id)
+			if err != nil {
+				t.Fatalf("budget %d, pos %d: %v (%s)", budget, i, err, g.Err())
+			}
+			out[i] = append([]float32(nil), l...)
+		}
+		return out, g.Stats().SplitMisses - b.SplitMisses, f.Reads() - reads
+	}
+	want, _, _ := run(0)
+	for _, budget := range []uint64{1, expPage} {
+		got, misses, reads := run(budget)
+		t.Logf("budget %d bytes: %d experts run on the host, the file read %d time(s)", budget, misses, reads)
+		switch {
+		case misses == 0:
+			t.Fatalf("budget %d bytes: no expert ran on the host: no split step ran", budget)
+		case reads == 0:
+			t.Fatalf("budget %d bytes: the file was never read: the budget held the pages", budget)
+		}
+		for p := range got {
+			for i := range got[p] {
+				if got[p][i] != want[p][i] {
+					t.Fatalf("budget %d bytes, pos %d logit %d: %v, %v unbudgeted", budget, p, i, got[p][i], want[p][i])
+				}
+			}
+		}
 	}
 }

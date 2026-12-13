@@ -26,6 +26,9 @@ type cardFrames struct {
 	stage, capped, held map[*jlm.File]uint64
 	// whole says held is every streamed bank, uncapped (warmStreams).
 	whole map[*jlm.File]bool
+	// locks is the host's frames this card has page-locked, by frames
+	// (hostlock.go).
+	locks map[*jlm.Frames]*hostLocker
 }
 
 // stagePages is how many of a file's largest pages a card's frames keep
@@ -202,8 +205,8 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 
 // warmStreams reads every expert of every block this card streams into its
 // frames, where they hold every streamed bank (sizeFrames), or into the
-// host's frames its frames copy them from, while the host's budget has room
-// for them (jlm.Frames.Admit): a block's experts are read on first
+// host's frames a block streams out of (streamBank.host), while the host's
+// budget has room for them (jlm.Frames.Admit): a block's experts are read on first
 // selection otherwise, from the disk inside a token -- a prompt's first
 // tokens and every expert decode meets first. It reads behind the caller,
 // so placement does not wait for the banks: a demanded read of a page it is
@@ -220,8 +223,8 @@ func (g *devTier) warmStreams() {
 		}
 		if st := l.stream; st.pre != nil && st.fr != nil && st.nExpert > 0 {
 			w := warmBank{pre: st.pre, fr: st.fr, n: st.nExpert}
-			if src := st.fr.Source(); src != nil {
-				w.src, w.first = src, src.File().FirstExpertPage(st.li)
+			if st.host {
+				w.src, w.first = st.fr, st.fr.File().FirstExpertPage(st.li)
 			}
 			ws = append(ws, w)
 		}
@@ -245,8 +248,8 @@ func (g *devTier) warmStreams() {
 }
 
 // warmBank is one streamed bank warmStreams reads in: through the fill's
-// read into fr, or, where fr's expert pages come from src, its n expert
-// pages from first on into src.
+// read into fr, or, for a block streaming out of the host's frames src, its
+// n expert pages from first on into src.
 type warmBank struct {
 	pre   func([]uint32, *jlm.Frames) error
 	fr    *jlm.Frames
@@ -338,9 +341,12 @@ func (g *devTier) framesHeld() uint64 {
 func (g *devTier) closeFrames() {
 	g.stopWarm()
 	g.framesMu.Lock()
-	by := g.frames.by
+	by, locks := g.frames.by, g.frames.locks
 	g.frames = cardFrames{}
 	g.framesMu.Unlock()
+	for _, h := range locks {
+		h.stop()
+	}
 	// The model's next instance on the card reads the same pages: their
 	// page-locked buffers stay for it (pinnedSet.park).
 	g.pinnedFr.park(true)

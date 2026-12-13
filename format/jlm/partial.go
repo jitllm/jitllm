@@ -461,6 +461,9 @@ func (f *Frames) place(b int, size uint64) error {
 			return err
 		}
 		f.pages[b] = fr
+		if fr != nil {
+			f.lockPlaced(b)
+		}
 		if bd := f.bound(); f.pages[b] != nil && bd > 0 {
 			// An expert page takes no free frame: those beside it give way
 			// as they would to a fresh one (take).
