@@ -5308,10 +5308,11 @@ func (g *devTier) migrateRec(sid uint64, li int, conv, state []float32, toDevice
 	}
 	if !toDevice {
 		rd := func(b backend.Buf, v []float32, w int, name string) bool {
-			// A buffer reads from its start, so a seat above slot 0 is first
-			// copied to a buffer of its own on the device: reading the pool
-			// directly would bring every other session's state below it to the CPU
-			// too.
+			// A buffer reads from its start, so a seat above slot 0 is read
+			// through a view at its offset: reading the pool directly would
+			// bring every other session's state below it to the CPU too. A
+			// backend that binds no view there copies the seat to a buffer
+			// of its own on the device first.
 			err := func() error {
 				if len(v) == 0 {
 					// A block with no state of this kind (a short
@@ -5321,6 +5322,10 @@ func (g *devTier) migrateRec(sid uint64, li int, conv, state []float32, toDevice
 				}
 				if st.base == 0 {
 					return b.Read(f32b(v))
+				}
+				if at, err := backend.View(b, st.base*w*4, len(v)*4); err == nil {
+					defer at.Free()
+					return at.Read(f32b(v))
 				}
 				tmp, err := g.alloc(len(v) * 4)
 				if err != nil {

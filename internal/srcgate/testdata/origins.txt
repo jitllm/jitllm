@@ -890,6 +890,7 @@ input	engine/decideio.go	"state must be provided"
 context	engine/decideio.go	"the request is not JSON: %w"
 input	engine/decideio.go	"the request must be a JSON object"
 fault	engine/deltarun.go	"model: the recurrent state on the device could not be reset%s"
+fault	engine/devfail.go	"model: a session's history would not leave its device"
 context	engine/devfail.go	"model: the device declined block %d: %s"	the device's reason
 limit	engine/devfail.go	"model: the device has no room for the call's history now"	a device's memory: a call's history past the card's free pages after the instance moved blocks to the CPU until it fit (reserveMoving), so only where nothing can move; the server parks the row while other rows hold pages (parkForRoom)
 limit	engine/device/cpu/baseline.go	"cpu: %s cannot run here: this host lacks %s"	the host's instructions (RULE 8, nn.HostRefusal)
@@ -1006,7 +1007,9 @@ bug	engine/device/gpu/histmove.go	"the sequence holds %d entry page(s) and %d po
 fault	engine/device/gpu/fault.go	"injected block failure (SetBlockFault)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected device failure (JITLLM_DEVICE_FAIL_AT)"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected form failure (SetFormFault)"	fault injection, under the jitllmfault tag
+fault	engine/device/gpu/fault.go	"injected full card (SetRoomFault \"full\")"	fault injection, under the jitllmfault tag
 fault	engine/device/gpu/fault.go	"injected panic in submission %d (JITLLM_DEVICE_PANIC_AT)"	fault injection, under the jitllmfault tag
+fault	engine/device/gpu/fault.go	"injected read-back failure (SetPagedFault \"nohome\")"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/frames.go	"gpu: %s: frames over %s: %w"
 fault	engine/device/gpu/frames.go	"reading the entry into the card's frames failed"
 context	engine/device/gpu/headplanes.go	"the head's mix: %v: %w"
@@ -1588,8 +1591,8 @@ input	engine/scheduler.go	"model: phase %d is not a phase"
 bug	engine/scheduler.go	"model: the instance's history is %v and the pool's %v"
 bug	engine/scheduler.go	"model: the session holds no logits: it runs only as a row of a step whose logits nobody reads"	the caller opens a row session (NewRowSession) only for a step's rows that want no logits
 fault	engine/session.go	"model: block %d's history of %d positions would not go from %v to %v"
-fault	engine/session.go	"model: block %d's history would not come to the CPU"
-fault	engine/session.go	"model: block %d's history would not leave its device"
+fault	engine/session.go	"model: block %d's history would not come to the CPU%s: %w"
+fault	engine/session.go	"model: block %d's history would not leave its device%s: %w"
 fault	engine/session.go	"model: block %d's history would not move to its device"
 input	engine/session.go	"model: position %d holds a picture's rows, and no span of them is given"
 input	engine/session.go	"model: positions %d to %d hold rows other than the given picture's"

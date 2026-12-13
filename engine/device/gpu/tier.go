@@ -1453,6 +1453,9 @@ func (g *devTier) shared() bool { return g.pool != nil && g.pool.devs.Load() > 1
 // it allocated only at its close, and the other device would spend the bytes
 // between.
 func (g *devTier) alloc(n int) (backend.Buf, error) {
+	if err := g.allocFault(); err != nil {
+		return nil, err
+	}
 	if g.winDepth > 0 && g.shared() {
 		if err := g.winTake(g.footprint(n)); err != nil {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -989,14 +990,17 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 //
 // WithPlacement's map is applied here. The error reports a placement that
 // named a device not attached, a strict one that could not be met (nothing is
-// placed then), and a device this instance cannot move onto at all.
-func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
+// placed then), a device this instance cannot move onto at all, and a
+// session's history that would not leave the device attached now
+// (ErrNotHome): the device stays attached, every block on the CPU, and the
+// history on it until Settle or the session's next run brings it.
+func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// A device serving several models gives this one its own tier, and every
 	// call below reaches that one.
 	if mt, ok := d.(nn.ModelTier); ok {
 		d = mt.ForModel(s.m.Id)
 	}
-	defer s.settleHist()
+	defer func() { err = s.settled(err) }()
 	// Blocks a placement on an unlisted CPU left unprepared are prepared
 	// there once the offers below have taken what they will.
 	later := slices.Contains(s.unprepped, true)
@@ -1036,6 +1040,13 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 			// would silently discard it.
 			return fmt.Errorf("model: %d block(s) stay on the device attached now "+
 				"(pinned, or its history would not come home)", s.devCount())
+		}
+	}
+	// Another session's history the device still holds keeps it attached
+	// too: letting the device go gives back every session's history on it.
+	if s.ld != nil {
+		if err := s.settleHist(); errors.Is(err, ErrNotHome) {
+			return err
 		}
 	}
 	// A borrowed JIT is the text instance's, attached to its device by it.
