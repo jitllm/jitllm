@@ -696,14 +696,11 @@ func secondModel(t *testing.T) *model.Model {
 // takes below it comes off their page quotas together once -- the shortfall
 // and the band, a page or so each, about half from each -- and while it is
 // held neither quota grows back; released, both quotas return to what was
-// asked and the tokens are a static run's bit for bit. (The frames' own
-// ledger is TestAHostFloorPagesTheFramesAndBack's: a page read back may take
-// a free frame up to a quarter larger than itself (jlm.Frames.take), so
-// after a partial squeeze the frames settle a little above where the first
-// cycle left them -- 14 MB of 590 here, by the second cycle, and no further
-// over ten.) The violation is the same
-// two instances each keeping the floor alone: each reads the host and gives
-// back the whole shortfall, twice it together, and the quotas grow back.
+// asked, the tokens are a static run's bit for bit, and each instance's
+// frames and the heap come back to where the first cycle left them. The
+// violation is the same two instances each keeping the floor alone: each
+// reads the host and gives back the whole shortfall, twice it together, and
+// the quotas grow back.
 func TestTwoModelsKeepOneHostFloor(t *testing.T) {
 	ma, ids, _ := relocationModel(t)
 	ids = ids[:96]
@@ -779,6 +776,7 @@ func TestTwoModelsKeepOneHostFloor(t *testing.T) {
 				}
 			}
 			step(8)
+			var base [2]keepLedger
 			for cycle := 0; cycle < 3; cycle++ {
 				k0 := stats()
 				var each [2]uint64
@@ -844,7 +842,15 @@ func TestTwoModelsKeepOneHostFloor(t *testing.T) {
 				}
 				step(8)
 				for i, st := range sts {
-					t.Logf("cycle %d: instance %d holds %d bytes of frames, %d mapped", cycle, i, st.fr.Held(), st.m.MappedBytes(st.fr))
+					l := ledgerOf(nil, st.m, st)
+					t.Logf("cycle %d: instance %d holds %d bytes of frames, %d mapped, %d resident, %d free", cycle, i, st.fr.Held(), l.mapped, st.fr.ResidentBytes(), st.fr.FreeBytes())
+					if cycle == 0 {
+						base[i] = l
+						continue
+					}
+					if d := l.differs(base[i]); d != "" {
+						t.Errorf("cycle %d: instance %d left memory behind: %s", cycle, i, d)
+					}
 				}
 			}
 			if differs >= 0 {
