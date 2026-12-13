@@ -118,12 +118,18 @@ func (v *vkDev) Identity() Identity {
 		"VkPhysicalDeviceIDProperties.deviceUUID")
 }
 
-// Metal reports an unknown identity: nothing specifies that MoltenVK's
-// deviceUUID derives from MTLDevice's registryID, so a match would be a guess.
-// Leaving it distinct double-counts nothing, because Apple hardware is unified
-// memory and both entries come off the host budget.
+// Metal's identity is its device's IORegistry path (metal.Ctx.Identity):
+// Metal states no UUID, and its registryID is an entry ID that changes at a
+// reboot. The key is never a UUID key, so the device stays distinct from
+// MoltenVK's view of it: nothing specifies that MoltenVK's deviceUUID derives
+// from the registry, and both entries come off the host budget anyway, since
+// Apple hardware is unified memory.
 func (m *mtlDev) Identity() Identity {
-	return Identity{Source: "Metal reports no UUID that MoltenVK's deviceUUID is specified to match"}
+	const source = "the IOService-plane path of MTLDevice.registryID's IORegistry entry"
+	if p := m.c.Identity(); p != "" {
+		return Identity{Key: "ioreg:" + p, Source: source}
+	}
+	return Identity{Source: source + ", which could not be read"}
 }
 
 // Driven is the optional interface a backend implements when it can name the
@@ -139,3 +145,10 @@ func (c *cudaDev) DriverVersion() string {
 }
 
 func (v *vkDev) DriverVersion() string { return fmt.Sprintf("vk%08x", v.c.DriverVersion()) }
+
+func (m *mtlDev) DriverVersion() string {
+	if b := m.c.Driver(); b != "" {
+		return "macos" + b
+	}
+	return ""
+}

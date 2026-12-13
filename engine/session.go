@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -33,8 +34,8 @@ type Session struct {
 	pos int
 	// logits is what the session's last step ended on.
 	logits []float32
-	// argmax is the greedy token a joint step's head left for the session's
-	// last row in place of its logits (Run.Argmax), where argmaxSet.
+	// argmax is the token the session's last step left for its last row in
+	// place of its logits (Run.Argmax, Run.Draw), where argmaxSet.
 	argmax    int32
 	argmaxSet bool
 	// parked is Park's: the session is preempted. ParkedOut and ParkedIn
@@ -262,7 +263,7 @@ func (s *Instance) attachTier() error {
 				continue
 			}
 			if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
-				return fmt.Errorf("model: block %d's history would not leave its device", li)
+				return fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
 			}
 			sess.ld.ReleaseLayers(li, li+1)
 			sess.held[li] = routeLanes
@@ -293,7 +294,7 @@ func (s *Instance) moveHistory(li int, dev bool) error {
 	s.kvRoom = 0
 	if !dev {
 		if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
-			return fmt.Errorf("model: block %d's history would not come to the CPU", li)
+			return fmt.Errorf("model: block %d's history would not come to the CPU%s: %w", li, s.devWhy(), ErrNotHome)
 		}
 		s.releaseHome(li, li+1)
 		return nil
@@ -457,7 +458,9 @@ func (s *Instance) headTo(sess *Session) {
 // each block, and binds the bound one again: a move of the instance's
 // blocks moves its sessions' histories with it, and no view keeps a block
 // the instance moved off. A session whose history would not move stays away
-// and comes back at its next run (use).
+// and comes back at its next run (use). The error is the first history that
+// would not leave its device (ErrNotHome), else the first that would not
+// move.
 func (s *Instance) settleHist() error {
 	cur := s.Session
 	if s.settling || s.own == nil {
@@ -466,27 +469,38 @@ func (s *Instance) settleHist() error {
 	s.settling = true
 	defer func() { s.settling = false }()
 	var err error
+	keep := func(e error) {
+		if e != nil && (err == nil || errors.Is(e, ErrNotHome) && !errors.Is(err, ErrNotHome)) {
+			err = e
+		}
+	}
 	for _, o := range s.hist {
 		if o == cur || o.parked || o.ld == nil && o.tier == nil {
 			continue
 		}
-		if e := s.use(o); e != nil && err == nil {
-			err = e
-		}
+		keep(s.use(o))
 	}
 	if o := s.own; o != cur && o.ld != nil {
-		if e := s.use(o); e != nil && err == nil {
-			err = e
-		}
+		keep(s.use(o))
 	}
 	switch {
 	case s.Session == cur:
 	case cur == s.own:
 		s.bindOwn()
 	default:
-		if e := s.use(cur); e != nil && err == nil {
-			err = e
-		}
+		keep(s.use(cur))
+	}
+	return err
+}
+
+// settled is a placement call's error err, settleHist run after it: a
+// history that would not leave a device the instance no longer runs it on
+// (ErrNotHome) is the call's error too. One with no room where the instance
+// now places it stays where it is and comes back at its session's next run
+// (use).
+func (s *Instance) settled(err error) error {
+	if e := s.settleHist(); errors.Is(e, ErrNotHome) && !errors.Is(err, ErrNotHome) {
+		return errors.Join(err, e)
 	}
 	return err
 }
@@ -585,7 +599,7 @@ func (s *Instance) vacate(lo, hi int) error {
 				continue
 			}
 			if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
-				return fmt.Errorf("model: block %d's history would not leave its device", li)
+				return fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
 			}
 			o.ld.ReleaseLayers(li, li+1)
 			o.held[li] = routeLanes

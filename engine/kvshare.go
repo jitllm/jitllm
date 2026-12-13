@@ -1088,7 +1088,36 @@ func (s *Instance) releaseHome(lo, hi int) {
 		s.ld.ReleaseLayers(lo, hi)
 		return
 	}
-	h.ReleaseLayersHome(lo, hi, s.kvHome)
+	h.ReleaseLayersHome(lo, hi, instHome{s})
+}
+
+// instHome is the instance's nn.Homer: what a card gives up of the prefix
+// cache goes into the store its sessions share, a page by kvHome and a
+// restore point by recHome.
+type instHome struct{ s *Instance }
+
+func (h instHome) HomeKV(li, n int, key string, k, v []float32) { h.s.kvHome(li, n, key, k, v) }
+
+func (h instHome) HomeRec(li, n int, key string, conv, state []float32) {
+	h.s.recHome(li, n, key, conv, state)
+}
+
+// recHome puts linear block li's restore point, which a card gave up under
+// key at the store index n, into the home store as a block on the CPU keeps
+// one (sealRecLayer): a restore with the block on the card again finds it
+// there (faultRecurrentAt).
+func (s *Instance) recHome(li, n int, key string, conv, state []float32) {
+	nc, ns := s.recLens(li)
+	if !s.keepsRec(li) || key == "" || len(conv) != nc || len(state) != ns {
+		return
+	}
+	c, st := s.recStaged(li)
+	copy(c, conv)
+	copy(st, state)
+	s.recRd.Reset(kvBytesOf(s.recBuf[:nc+ns]))
+	if s.homeStore.Set(key, s.recurrentLayer(li), n, &s.recRd) == nil {
+		s.kv.stored++
+	}
 }
 
 // kvHome puts block li's page n, which a card gave up under key, into the

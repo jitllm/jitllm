@@ -6,6 +6,7 @@
 |---|---|
 | `jitllm hardware` | the CPU tier, the GPUs each backend sees, and their memory |
 | `jitllm doctor [-json] [model.jlm]` | can this machine and build run (and run this container); exit 0 ok, 2 missing, 1 error |
+| `jitllm probe [-host=false] [-cards=false]` | measure the host and every card again into the tune store, and print what was measured ([devices.md](devices.md#measured-once-then-kept)) |
 | `jitllm capabilities [-json]` | what this build converts, runs and serves ([capabilities.md](capabilities.md)) |
 | `jitllm library` | the models `convert` can fetch by name |
 | `jitllm convert` | GGUF, a Hugging Face directory, a URL or a catalog name to `.jlm` |

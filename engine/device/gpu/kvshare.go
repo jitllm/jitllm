@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+
+	"github.com/jitllm/jitllm/nn"
 )
 
 // Prefix sharing on the card: the engine's prefix cache (engine.SharedStore,
@@ -452,12 +454,17 @@ func (g *devTier) homeNamed(li int, l *kvLayerPool) {
 
 // sendHome hands what the release read back to home and forgets it.
 // Callers hold g.mu.
-func (g *devTier) sendHome(home func(li, page int, key string, k, v []float32)) {
+func (g *devTier) sendHome(home nn.Homer) {
 	for i, h := range g.homed {
-		home(h.li, h.page, h.key, h.k, h.v)
+		home.HomeKV(h.li, h.page, h.key, h.k, h.v)
 		g.homed[i] = homedPage{}
 	}
 	g.homed = g.homed[:0]
+	for i, h := range g.homedRecs {
+		home.HomeRec(h.li, h.n, h.key, h.conv, h.state)
+		g.homedRecs[i] = homedRec{}
+	}
+	g.homedRecs = g.homedRecs[:0]
 }
 
 // uploadKV writes session sid's page j of block li from the rows k and v

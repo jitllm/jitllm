@@ -225,7 +225,10 @@ type Ctx struct {
 	rt    *objc
 	stats *Stats
 	// cores is the GPU's core count as the IORegistry states it; see GPUCores.
+	// path is its IORegistry path, and build the system's; see Identity.
 	cores int
+	path  string
+	build string
 	dev   ID
 	name  string
 	// unretained selects -commandBufferWithUnretainedReferences; see
@@ -276,6 +279,8 @@ func OpenWith(o Opts) (*Ctx, error) {
 		rt:         rt,
 		stats:      o.stats(),
 		cores:      readGPUCores(),
+		path:       registryPath(rt.sendU64(d, rt.sel("registryID"))),
+		build:      osBuild(),
 		dev:        d,
 		name:       rt.gostr(rt.send0(d, rt.sel("name"))),
 		unified:    rt.sendBool(d, rt.sel("hasUnifiedMemory")).ok(),
@@ -313,6 +318,18 @@ func (rt *objc) strictMath(fast bool) ID {
 }
 
 func (c *Ctx) Name() string { return c.name }
+
+// Identity is the device's path in the IORegistry's IOService plane, "" where
+// it cannot be read. -registryID is the device's IORegistry entry ID, which
+// IOKitLib.h states "is valid only until the machine reboots"; the path is
+// the entry's attachment in the plane, each component a registry entry's
+// name and its location (a device-tree unit address, a PCI slot), so it
+// names the same hardware at every boot and two devices never share it.
+func (c *Ctx) Identity() string { return c.path }
+
+// Driver is the system's build (kern.osversion): Metal's driver and its
+// shader compiler ship with the system, so a build names both.
+func (c *Ctx) Driver() string { return c.build }
 
 // Mem reports device memory in bytes, satisfying the same optional interface
 // cuda.Device and vulkan.Ctx do.

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -211,6 +212,10 @@ type Instance struct {
 	// (holdOn): the attached device, and the CPU device for a root instance;
 	// each goes at Close.
 	owners [2]nn.ModelOwner
+	// released are the devices holdOn let go while the instance lived, where
+	// the pages the prefix cache names may keep the model: holding one again
+	// or Close forgets it (nn.ModelCloser.ForgetModel).
+	released []nn.ModelCloser
 	// pageQuota is this instance's page budget (SetPageBudget), 0 for
 	// unlimited; its record on the CPU device is the CPU executor's
 	// (cpudev.Exec.Quota), a root's alone.
@@ -570,8 +575,10 @@ type Instance struct {
 	endWord [1]float32
 	// recBatch is sealRecOnDevice's block list, kept.
 	recBatch []int32
-	// recStage is faultRecurrentAt's staging, a buffer a linear block.
+	// recStage is faultRecurrentAt's staging, a buffer a linear block, and
+	// recOnDev says the block's point is on its device rather than staged.
 	recStage [][]float32
+	recOnDev []bool
 }
 
 // shareActWindow hands device d model m's activation window where d
@@ -633,6 +640,13 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		}
 		g.ownCPU = true
 	}
+	if lo.store == nil {
+		lo.store = c.Tune
+	}
+	lo.opt.tune = lo.store
+	if k, ok := lo.store.HostKey(c.Target, "seam", seamRev, ""); ok {
+		lo.opt.seamPeer = k.Device
+	}
 	g.dev = c.Execs(lo.opt.cpuFloat, !lo.opt.noServingSplit)
 	// The CPU device keeps the model's forms, arenas and frames while an
 	// instance holds it there: this one's hold goes at its Close.
@@ -693,6 +707,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
+	c.Tune = lo.store
 	return c, nil
 }
 
@@ -934,6 +949,7 @@ func (s *Instance) Close() error {
 	// instance's pages go back to the pool: the last release hands the
 	// card's named prefix pages to the store through them (kvHome).
 	s.letGo(routeView)
+	s.forgetLeft()
 	// The history the device gave back was host memory on an integrated GPU,
 	// and the model's pages get it back once no instance holds the device.
 	s.watchSystem(nil)
@@ -984,14 +1000,17 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 //
 // WithPlacement's map is applied here. The error reports a placement that
 // named a device not attached, a strict one that could not be met (nothing is
-// placed then), and a device this instance cannot move onto at all.
-func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
+// placed then), a device this instance cannot move onto at all, and a
+// session's history that would not leave the device attached now
+// (ErrNotHome): the device stays attached, every block on the CPU, and the
+// history on it until Settle or the session's next run brings it.
+func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// A device serving several models gives this one its own tier, and every
 	// call below reaches that one.
 	if mt, ok := d.(nn.ModelTier); ok {
 		d = mt.ForModel(s.m.Id)
 	}
-	defer s.settleHist()
+	defer func() { err = s.settled(err) }()
 	// Blocks a placement on an unlisted CPU left unprepared are prepared
 	// there once the offers below have taken what they will.
 	later := slices.Contains(s.unprepped, true)
@@ -1031,6 +1050,13 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) error {
 			// would silently discard it.
 			return fmt.Errorf("model: %d block(s) stay on the device attached now "+
 				"(pinned, or its history would not come home)", s.devCount())
+		}
+	}
+	// Another session's history the device still holds keeps it attached
+	// too: letting the device go gives back every session's history on it.
+	if s.ld != nil {
+		if err := s.settleHist(); errors.Is(err, ErrNotHome) {
+			return err
 		}
 	}
 	// A borrowed JIT is the text instance's, attached to its device by it.

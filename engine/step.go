@@ -56,12 +56,20 @@ type Run struct {
 	// joint step whose every such run says so, on a device whose head sets
 	// each row's greedy token (nn.RowTokens), reads no logits back, hands
 	// back nil for the run and leaves the token in the session
-	// (Session.StepArgmax).
+	// (Session.StepArgmax). A run of one token that steps alone does the
+	// same through Instance.ForwardGreedy.
 	Argmax bool
+	// Draw, on a run that wants its logits for its next token alone, is the
+	// sampler that draws it. A run of one token that steps alone draws it
+	// in the step (Instance.ForwardSample), where a device holding the head
+	// selects the candidates, and leaves it as Argmax does; a joint step
+	// hands the logits back as before. Draw takes the call's uniform only
+	// where it draws.
+	Draw *Sampler
 }
 
-// StepArgmax is the greedy token the session's last step left in place of
-// its logits (Run.Argmax), false where that step read its logits back.
+// StepArgmax is the token the session's last step left in place of its
+// logits (Run.Argmax, Run.Draw), false where that step read its logits back.
 func (s *Session) StepArgmax() (int32, bool) { return s.argmax, s.argmaxSet }
 
 // MaxStepRows is the most rows -- every run's tokens together -- one joint
@@ -346,9 +354,26 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 				return nil, err
 			}
 		}
-		if len(r.Tokens) == 1 && !r.Instance.restoredTail() {
+		se := r.sess()
+		se.argmaxSet = false
+		switch one := len(r.Tokens) == 1 && !r.Instance.restoredTail(); {
+		case one && r.Logits && (r.Draw != nil || r.Argmax):
+			// The token alone, left as a joint step's head leaves it: where
+			// the device holds the head, the logits stay there.
+			var tok int32
+			if r.Draw != nil {
+				tok, err = r.Instance.ForwardSample(r.Tokens[0], r.Draw)
+			} else {
+				tok, err = r.Instance.ForwardGreedy(r.Tokens[0])
+			}
+			if err != nil {
+				return nil, err
+			}
+			se.argmax, se.argmaxSet = tok, true
+			continue
+		case one:
 			lg, err = r.Instance.Forward(r.Tokens[0])
-		} else {
+		default:
 			lg, err = r.Instance.Prefill(r.Tokens)
 		}
 		if err != nil {

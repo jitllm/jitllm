@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/internal/filelock"
 	"github.com/jitllm/jitllm/internal/testdevices"
 )
 
@@ -44,12 +45,12 @@ func GPU(t testing.TB) {
 		if err != nil {
 			continue
 		}
-		if err := lock(f); err != nil {
+		if err := filelock.Lock(f); err != nil {
 			f.Close()
 			continue
 		}
 		t.Cleanup(func() {
-			unlock(f)
+			filelock.Unlock(f)
 			f.Close()
 		})
 	}

@@ -203,9 +203,14 @@ type batchCounters struct {
 	// promptRowsFed counts, per step, the prompting rows it fed: a gate reads
 	// it against the prompting rows the step had.
 	promptRowsFed, promptRowsHad atomic.Int64
-	// postedTokens is tokens whose text and event the helper produced while
-	// their step ran.
-	postedTokens atomic.Int64
+	// postedTokens is tokens whose text and event the helper (stepPost) was
+	// handed beside their step; postedBack is those of them the loop made
+	// itself after the step, the helper not having reached them.
+	postedTokens, postedBack atomic.Int64
+	// tokenSteps counts the decode tokens a step left in place of their
+	// logits (engine.Run.Argmax, engine.Run.Draw): none of their logits came
+	// home.
+	tokenSteps atomic.Int64
 	// groupRounds counts the times the decoding rows were dealt into decode
 	// groups, groupSteps the steps those groups ran (batchgroups.go).
 	groupRounds, groupSteps atomic.Int64
@@ -271,7 +276,7 @@ func newStepLoop(e *Engine, lm *LoadedModel) *stepLoop {
 	none, cancel := context.WithCancel(context.Background())
 	cancel()
 	lp.none = none
-	lp.post = newStepPost(&lp.stats.postedTokens)
+	lp.post = newStepPost(&lp.stats.postedTokens, &lp.stats.postedBack)
 	lp.apartBudget.cur = max(lp.apartBudget.cur, lp.apartBudget.ceiling/apartStart)
 	lp.chunkOf = func(r *row) int {
 		n := 0
@@ -358,10 +363,10 @@ type row struct {
 	slice, resumedAt int
 	parked           bool
 	held             []float32
-	// tok is the greedy token the row's last step left in place of its
-	// logits (engine.Run.Argmax), set where tokSet: what the next token is
-	// taken from when the step read no logits back, held through a park as
-	// the logits are.
+	// tok is the token the row's last step left in place of its logits
+	// (engine.Run.Argmax, engine.Run.Draw), set where tokSet: what the next
+	// token is taken from when the step read no logits back, held through a
+	// park as the logits are.
 	tok    int32
 	tokSet bool
 	// refeed says the row's next token was sampled and sent before a step
@@ -742,6 +747,9 @@ type unit struct {
 	// argmax is a decoding row that takes its greedy token alone
 	// (stepLoop.argmaxRow): its step may leave the logits on the device.
 	argmax bool
+	// draw is a decoding row's sampler where its next token is all it reads
+	// of the logits (stepLoop.drawRow): a step it takes alone draws it.
+	draw   *engine.Sampler
 	prompt bool
 	// alone is a prompt chunk that runs as its instance's own prefill, never
 	// as rows of the joint step: a pipelined chunk (piped), or one the step's
@@ -881,11 +889,11 @@ func (lp *stepLoop) decodeUnits() []unit {
 		}
 		if r.refeed {
 			r.refeed = false
-			units = append(units, unit{r: r, tokens: r.next[:], logits: true, argmax: lp.argmaxRow(r)})
+			units = append(units, lp.decodeUnit(r))
 			continue
 		}
 		if lp.nextToken(r) {
-			units = append(units, unit{r: r, tokens: r.next[:], logits: true, argmax: lp.argmaxRow(r)})
+			units = append(units, lp.decodeUnit(r))
 		}
 	}
 	return units
@@ -974,7 +982,22 @@ func (lp *stepLoop) nextToken(r *row) bool {
 // nothing else reads them: a greedy sampler with nothing moving the row, no
 // logprobs and no tap.
 func (lp *stepLoop) argmaxRow(r *row) bool {
-	return r.sampler.Argmax() && r.logprobs == nil && !r.sampled && lp.sampleTap == nil
+	return r.sampler.Argmax() && lp.drawRow(r)
+}
+
+// drawRow reports a row whose sampler is the only reader of its logits: no
+// logprobs, no post-sampling probabilities and no tap.
+func (lp *stepLoop) drawRow(r *row) bool {
+	return r.logprobs == nil && !r.sampled && lp.sampleTap == nil
+}
+
+// decodeUnit is decoding row r's unit for its next token, r.next.
+func (lp *stepLoop) decodeUnit(r *row) unit {
+	u := unit{r: r, tokens: r.next[:], logits: true, argmax: lp.argmaxRow(r)}
+	if lp.drawRow(r) {
+		u.draw = &r.sampler
+	}
+	return u
 }
 
 // promptUnits is admission: the admitted prompts' next chunks, the fairness
@@ -1183,7 +1206,8 @@ func (lp *stepLoop) step(units []unit) {
 		solo = append(solo, joint...)
 	}
 	for _, u := range solo {
-		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits}})
+		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits, Argmax: u.argmax,
+			Draw: u.draw}})
 		if err != nil {
 			if !lp.parkForRoom(u, err) {
 				lp.finish(u.r, FinishError, "", err)
@@ -1258,7 +1282,7 @@ func (lp *stepLoop) stepJoint(units []unit) bool {
 	defer func() { clear(runs); lp.runs = runs[:0] }()
 	rows := 0
 	for _, u := range units {
-		runs = append(runs, engine.Run{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits, Argmax: u.argmax})
+		runs = append(runs, engine.Run{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits, Argmax: u.argmax, Draw: u.draw})
 		rows += len(u.tokens)
 	}
 	gpu := lp.lm.gpuTier()
@@ -1334,7 +1358,9 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 	r := u.r
 	r.tok, r.tokSet = 0, false
 	if logits == nil && u.logits {
-		r.tok, r.tokSet = r.s.ms.StepArgmax()
+		if r.tok, r.tokSet = r.s.ms.StepArgmax(); r.tokSet {
+			lp.stats.tokenSteps.Add(1)
+		}
 	}
 	if !u.prompt {
 		r.logits = logits

@@ -1,12 +1,14 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // The model's price book (cost.Book): what a decode step costs with its
@@ -14,10 +16,80 @@ import (
 // the IR its parts form where FormPrices formed it, and scaled by the
 // decode steps the model was seen to run.
 
-// book is lm's price book, made at its first use.
+// book is lm's price book, made at its first use, its devices' scales
+// starting where earlier runs on this machine left them (scaleKeys).
 func (lm *LoadedModel) book() (*cost.Book, error) {
-	lm.bookOnce.Do(func() { lm.bk, lm.bkErr = cost.NewBook(lm.m.Composing()) })
+	lm.bookOnce.Do(func() {
+		lm.bk, lm.bkErr = cost.NewBook(lm.m.Composing())
+		if lm.bkErr == nil {
+			lm.priorScales(lm.bk)
+		}
+	})
 	return lm.bk, lm.bkErr
+}
+
+// scaleRev is the book scales' revision in the tune store.
+const scaleRev = 1
+
+// scaleKeys is the tune store's keys of lm's book's scales on its host and
+// on its card, by the model's shape (tune.ModelShape), each with the
+// device it is the scale of; none where the store or a device's identity
+// is not known.
+func (lm *LoadedModel) scaleKeys() ([]tune.Key, []cost.Device) {
+	store := lm.cpu.Tune
+	if store == nil {
+		return nil, nil
+	}
+	host, card, hasCard, err := lm.pricedDevices()
+	if err != nil {
+		return nil, nil
+	}
+	shape := tune.ModelShape(lm.m.Container)
+	var keys []tune.Key
+	var devs []cost.Device
+	if k, ok := store.HostKey(lm.cpu.Target, "book.scale", scaleRev, shape); ok {
+		keys, devs = append(keys, k), append(devs, host)
+	}
+	if g := lm.gpuTier(); hasCard && g != nil {
+		if k, ok := g.TuneKey(0, "book.scale", scaleRev, shape); ok {
+			keys, devs = append(keys, k), append(devs, card)
+		}
+	}
+	return keys, devs
+}
+
+// priorScales gives b the scales the tune store holds of lm's devices.
+func (lm *LoadedModel) priorScales(b *cost.Book) {
+	keys, devs := lm.scaleKeys()
+	for i, k := range keys {
+		v, ok := lm.cpu.Tune.Entries().Load(k)
+		var sc cost.Scale
+		if ok && json.Unmarshal(v, &sc) == nil {
+			b.Prior(devs[i], sc)
+		}
+	}
+}
+
+// keepScales saves b's scales of lm's devices in the tune store, where its
+// observed steps reached a power of two: a few writes early, fewer as the
+// scales settle.
+func (lm *LoadedModel) keepScales(b *cost.Book) {
+	if n := b.Observed(); n&(n-1) != 0 {
+		return
+	}
+	keys, devs := lm.scaleKeys()
+	scales := b.Scales()
+	for i, k := range keys {
+		sc, ok := scales[devs[i]]
+		if !ok {
+			continue
+		}
+		if v, err := json.Marshal(sc); err == nil {
+			// A save that fails leaves the next run to observe the scale
+			// again; nothing here waits on it.
+			lm.cpu.Tune.Entries().Save(k, v)
+		}
+	}
 }
 
 // pricedDevices is the profiles lm's host and its card are priced with
@@ -113,4 +185,5 @@ func (lm *LoadedModel) observe(n, pos int, decode time.Duration) {
 	}
 	s := composer.Step{Rows: 1, Page: 64, Keys: max(1, pos-n/2)}
 	b.Observe(b.FirstOn(k, head && k > 0, host, card), s, decode.Seconds()/float64(n))
+	lm.keepScales(b)
 }

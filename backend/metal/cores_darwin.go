@@ -3,6 +3,8 @@
 package metal
 
 import (
+	"bytes"
+	"syscall"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend/ffi"
@@ -58,4 +60,47 @@ func readGPUCores() int {
 		return 0
 	}
 	return int(n)
+}
+
+// registryPath is the IOService-plane path of the IORegistry entry whose ID
+// is id (Ctx.Identity), "" where it cannot be read.
+func registryPath(id uint64) string {
+	if id == 0 {
+		return ""
+	}
+	iokit, err := ffi.Open("/System/Library/Frameworks/IOKit.framework/IOKit")
+	if err != nil {
+		return ""
+	}
+	idMatching := ffi.Fn1[unsafe.Pointer, uint64](iokit, "IORegistryEntryIDMatching")
+	getService := ffi.Fn2[uint32, uint32, unsafe.Pointer](iokit, "IOServiceGetMatchingService")
+	getPath := ffi.Fn3[int32, uint32, *byte, *byte](iokit, "IORegistryEntryGetPath")
+	release := ffi.Fn1[int32, uint32](iokit, "IOObjectRelease")
+	m := idMatching(id)
+	if m == nil {
+		return ""
+	}
+	svc := getService(0, m)
+	if svc == 0 {
+		return ""
+	}
+	defer release(svc)
+	plane := []byte("IOService\x00")
+	var path [512]byte // io_string_t
+	if getPath(svc, &plane[0], &path[0]) != 0 {
+		return ""
+	}
+	if i := bytes.IndexByte(path[:], 0); i >= 0 {
+		return string(path[:i])
+	}
+	return ""
+}
+
+// osBuild is the system's build (Ctx.Driver), "" where it cannot be read.
+func osBuild() string {
+	v, err := syscall.Sysctl("kern.osversion")
+	if err != nil {
+		return ""
+	}
+	return v
 }

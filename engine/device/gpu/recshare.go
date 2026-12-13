@@ -11,10 +11,12 @@ import "github.com/jitllm/jitllm/backend"
 // the oldest reused for the next (recSnapCap), freed with the block.
 
 // recSnap is one snapshot: the convolution window and the delta state of one
-// sequence, its block's recC and recS floats, and the bytes it is charged.
+// sequence, its block's recC and recS floats, the store index the host keeps
+// the point under, and the bytes it is charged.
 type recSnap struct {
 	c, s  backend.Buf
 	key   string
+	n     int
 	bytes uint64
 }
 
@@ -40,9 +42,9 @@ func (g *devTier) recSeatOf(sid uint64, li int) (*layer, *recPair, recSeat, bool
 	return l, rp, st, true
 }
 
-// snapRec copies session sid's state on block li into the snapshot named key.
-// Callers hold g.mu, outside any submission.
-func (g *devTier) snapRec(sid uint64, li int, key string) bool {
+// snapRec copies session sid's state on block li into the snapshot named key,
+// the host's store index n. Callers hold g.mu, outside any submission.
+func (g *devTier) snapRec(sid uint64, li, n int, key string) bool {
 	l, rp, st, ok := g.recSeatOf(sid, li)
 	if !ok {
 		return false
@@ -55,6 +57,7 @@ func (g *devTier) snapRec(sid uint64, li int, key string) bool {
 		sn.key = key
 		g.recSnaps[li] = append(g.recSnaps[li], sn)
 	}
+	sn.n = n
 	sh := rp.cur
 	if g.recShared {
 		sh = 0
@@ -166,6 +169,33 @@ func (g *devTier) loadRec(sid uint64, li int, key string) bool {
 	return true
 }
 
+// homedRec is a restore point a release read back for the host
+// (homeRecs): block li's, under key at the store index n.
+type homedRec struct {
+	li, n       int
+	key         string
+	conv, state []float32
+}
+
+// homeRecs reads block li's snapshots back before they are freed, for the
+// release's home: what the card gives up of the prefix cache's restore
+// points goes to the host's, as its named pages do (homeNamed). A snapshot
+// it cannot read is let go, as it would have been. Callers hold g.mu.
+func (g *devTier) homeRecs(li int) {
+	l := g.layers[li]
+	if l == nil {
+		return
+	}
+	for _, sn := range g.recSnaps[li] {
+		h := homedRec{li: li, n: sn.n, key: sn.key, conv: make([]float32, l.recC), state: make([]float32, l.recS)}
+		if l.recC > 0 && sn.c.Read(f32b(h.conv)) != nil || l.recS > 0 && sn.s.Read(f32b(h.state)) != nil {
+			continue
+		}
+		g.homedRecs = append(g.homedRecs, h)
+		g.RecPointsHomed++
+	}
+}
+
 // freeRecSnaps frees block li's snapshots. Callers hold g.mu.
 func (g *devTier) freeRecSnaps(li int) {
 	for _, sn := range g.recSnaps[li] {
@@ -176,9 +206,9 @@ func (g *devTier) freeRecSnaps(li int) {
 }
 
 // SnapRecs is snapRec for every block of lis, under one lock.
-func (g *devTier) SnapRecs(lis []int32, key string) bool { return g.snapRecs(0, lis, key) }
+func (g *devTier) SnapRecs(lis []int32, n int, key string) bool { return g.snapRecs(0, lis, n, key) }
 
-func (g *devTier) snapRecs(sid uint64, lis []int32, key string) bool {
+func (g *devTier) snapRecs(sid uint64, lis []int32, n int, key string) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -188,7 +218,7 @@ func (g *devTier) snapRecs(sid uint64, lis []int32, key string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, li := range lis {
-		if !g.snapRec(sid, int(li), key) {
+		if !g.snapRec(sid, int(li), n, key) {
 			return g.flushSnaps(false)
 		}
 	}
@@ -196,12 +226,13 @@ func (g *devTier) snapRecs(sid uint64, lis []int32, key string) bool {
 }
 
 // SnapRec, HasRec and LoadRec are the zero session's (nn.RecShareDevice).
-func (g *devTier) SnapRec(li int, key string) bool { return g.recShareCall(0, li, key, 0) }
-func (g *devTier) HasRec(li int, key string) bool  { return g.recShareCall(0, li, key, 1) }
-func (g *devTier) LoadRec(li int, key string) bool { return g.recShareCall(0, li, key, 2) }
+func (g *devTier) SnapRec(li, n int, key string) bool { return g.recShareCall(0, li, n, key, 0) }
+func (g *devTier) HasRec(li int, key string) bool     { return g.recShareCall(0, li, 0, key, 1) }
+func (g *devTier) LoadRec(li int, key string) bool    { return g.recShareCall(0, li, 0, key, 2) }
 
-// recShareCall runs op (0 snap, 1 has, 2 load) for session sid.
-func (g *devTier) recShareCall(sid uint64, li int, key string, op int) bool {
+// recShareCall runs op (0 snap at the store index n, 1 has, 2 load) for
+// session sid.
+func (g *devTier) recShareCall(sid uint64, li, n int, key string, op int) bool {
 	sv := g.as(sid)
 	if sv == nil {
 		return false
@@ -212,7 +243,7 @@ func (g *devTier) recShareCall(sid uint64, li int, key string, op int) bool {
 	defer g.mu.Unlock()
 	switch op {
 	case 0:
-		return g.flushSnaps(g.snapRec(sid, li, key))
+		return g.flushSnaps(g.snapRec(sid, li, n, key))
 	case 1:
 		return g.hasRec(li, key)
 	}

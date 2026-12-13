@@ -171,11 +171,11 @@ func (g *GPU) HoldModel(model uint64) {
 // session's history on it, the head, and what each device built from the
 // model's plan -- its scratch, its KV pool, its argmax -- so the next model
 // starts from a device that has seen nothing. Pages the prefix cache names
-// hold the model as an instance does while the instance lives, so a later
-// placement restores them: a model they alone hold keeps the tier until
-// another model is admitted or an instance of it closes (CloseModel). A
-// model that does not hold the tier releases nothing; a refused one never
-// placed anything.
+// hold the model while an instance that let it go lives, so a later placement
+// restores them: a model they alone hold keeps the tier until another model
+// is admitted, an instance of it closes holding it (CloseModel), or the last
+// live instance that let it go forgets it (ForgetModel). A model that does
+// not hold the tier releases nothing; a refused one never placed anything.
 func (g *GPU) ReleaseModel(model uint64) { g.releaseModel(model, false, nil) }
 
 // CloseModel is the release of an instance that is closing (nn.ModelCloser).
@@ -184,13 +184,37 @@ func (g *GPU) ReleaseModel(model uint64) { g.releaseModel(model, false, nil) }
 // its open's); home, when set, is handed each of them first, as a block's
 // release does (ReleaseLayersHome), so the host's cache keeps what the card
 // held.
-func (g *GPU) CloseModel(model uint64, home func(li, page int, key string, k, v []float32)) {
+func (g *GPU) CloseModel(model uint64, home nn.Homer) {
 	g.releaseModel(model, true, home)
 }
 
-func (g *GPU) releaseModel(model uint64, closing bool, home func(li, page int, key string, k, v []float32)) {
+// ForgetModel is an instance that let model go here (ReleaseModel) no longer
+// keeping what it left (nn.ModelCloser): it holds the model again, or it is
+// closing. Once no instance holds the model and none that let it go lives,
+// what the named pages kept goes, each handed to home first when it is set.
+func (g *GPU) ForgetModel(model uint64, home nn.Homer) {
 	g.ownMu.Lock()
 	defer g.ownMu.Unlock()
+	if g.leftOf[model] > 1 {
+		g.leftOf[model]--
+		return
+	}
+	delete(g.leftOf, model)
+	if g.holdsOf[model] > 0 || !g.held || g.model != model {
+		return
+	}
+	g.releaseHeld(home)
+}
+
+func (g *GPU) releaseModel(model uint64, closing bool, home nn.Homer) {
+	g.ownMu.Lock()
+	defer g.ownMu.Unlock()
+	if !closing {
+		if g.leftOf == nil {
+			g.leftOf = map[uint64]int{}
+		}
+		g.leftOf[model]++
+	}
 	if g.holdsOf[model] > 1 {
 		g.holdsOf[model]--
 		return
@@ -216,7 +240,7 @@ func (g *GPU) named() bool {
 // releaseHeld gives back everything the held model placed (ReleaseModel's
 // last release), its named pages to home when it is set. Callers hold
 // g.ownMu.
-func (g *GPU) releaseHeld(home func(li, page int, key string, k, v []float32)) {
+func (g *GPU) releaseHeld(home nn.Homer) {
 	for _, d := range g.devs {
 		d.releaseModel(home)
 		d.closeFrames()
@@ -231,6 +255,7 @@ func (g *GPU) releaseHeld(home func(li, page int, key string, k, v []float32)) {
 	g.split = false
 	clear(g.geo)
 	g.mu.Unlock()
+	delete(g.leftOf, g.model)
 	g.held = false
 }
 
@@ -238,14 +263,18 @@ func (g *GPU) releaseHeld(home func(li, page int, key string, k, v []float32)) {
 // model's.
 func (s *gpuSession) HoldModel(model uint64)    { s.g.HoldModel(model) }
 func (s *gpuSession) ReleaseModel(model uint64) { s.g.ReleaseModel(model) }
-func (s *gpuSession) CloseModel(model uint64, home func(li, page int, key string, k, v []float32)) {
+func (s *gpuSession) CloseModel(model uint64, home nn.Homer) {
 	s.g.CloseModel(model, home)
+}
+
+func (s *gpuSession) ForgetModel(model uint64, home nn.Homer) {
+	s.g.ForgetModel(model, home)
 }
 
 // releaseModel is ReleaseModel for one device: Close's walk without closing
 // the device or its kernel caches, which are keyed by shape and serve any
 // model. home, when set, is given every named page it frees (homeNamed).
-func (g *devTier) releaseModel(home func(li, page int, key string, k, v []float32)) {
+func (g *devTier) releaseModel(home nn.Homer) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
