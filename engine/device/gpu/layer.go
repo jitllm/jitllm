@@ -3401,6 +3401,19 @@ const scoreGrain = 128
 func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	excl := g.waitTurn(sid, g.rag, lo, hi, bs)
+	g.prologueHeld = true
+	defer func() { g.prologueHeld = false }()
+	g.subs = append(g.subs[:0], submitArgs{})
+	if !g.prologue(&g.subs[0], sid, bs, lo, hi, pos, x, cs, head, false) {
+		return false
+	}
+	return g.runSubs(sid, excl, x)
+}
+
+// waitTurn waits for the submission's turn on the device and reports
+// whether it runs alone. Callers hold g.mu.
+func (g *devTier) waitTurn(sid uint64, rag *ragStep, lo, hi int, bss ...*blockScratch) bool {
 	// Every wait comes first. The prologue below reads what other sessions
 	// change -- this session's pages, whether any are in host memory, the blocks --
 	// into the submission's descriptors, and a wait after it would let one of
@@ -3410,20 +3423,28 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	// here to the submission nothing lets g.mu go (prologueHeld).
 	// The question is asked again after every wait: another session's
 	// prologue may have sent this session's history to host memory meanwhile.
-	var excl bool
 	for {
-		if excl = g.exclusiveRange(lo, hi, g.rag, bs) || g.evictedFor(sid, g.rag); excl {
+		excl := g.evictedFor(sid, rag)
+		for _, bs := range bss {
+			excl = excl || g.exclusiveRange(lo, hi, rag, bs)
+		}
+		if excl {
 			// Running alone is right whatever changes while it waits.
 			g.quiesce()
-			break
+			return true
 		}
 		if g.quiet == 0 && g.alone == 0 {
-			break
+			return false
 		}
 		g.idle.Wait()
 	}
-	g.prologueHeld = true
-	defer func() { g.prologueHeld = false }()
+}
+
+// prologue reads what submission a of blocks [lo, hi) in scratch bs needs
+// into it: its checks, its staging and its recording's key. A chained
+// submission's input is the segment before it, on the device.
+// Callers hold g.mu.
+func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head, chained bool) bool {
 	// An empty range is legal only with a head: the projection under a partial
 	// seam. Every refusal records why, since the instance's answer to false is a
 	// silent restart on the host.
@@ -3434,7 +3455,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	switch {
 	case bs == nil:
 		return refuse("no scratch for this submission")
-	case lo > hi || (lo == hi && head == nil):
+	case lo > hi || (lo == hi && head == nil && !a.lead):
 		return refuse("an empty block range [%d,%d) with no head", lo, hi)
 	case pos >= bs.p.MaxSeq:
 		return refuse("position %d is past this device's capacity of %d (asked for %d)",
@@ -3518,7 +3539,9 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 			return refuse("block %d: a ragged step over a latent block needs the paged cache", li)
 		}
 	}
-	g.Submits++
+	if !chained {
+		g.Submits++
+	}
 	p := &bs.p
 	// The cache row; see initScratch.
 
@@ -3918,7 +3941,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 		// would retire each other's recording on every call.
 		key.scoreN = 0
 	}
-	if _, live := g.recs[key]; !live {
+	if _, live := g.recs[key]; !live && !chained {
 		for k, r := range g.recs {
 			// The same call at another position grain: its score count and
 			// its history's key count are the positions'.
@@ -3934,7 +3957,7 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	// A backstop, not the policy above, and per session: several sessions
 	// taking turns each hold their own few keys, and a session over the bound
 	// loses its least recently used.
-	if bound := g.graphBound(); len(g.recs) > bound {
+	if bound := g.graphBound(); len(g.recs) > bound && !chained {
 		var mine []graphKey
 		for k := range g.recs {
 			if k.sid == sid {
@@ -3957,8 +3980,8 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	g.freeStale()
 
 	g.subBytes.pn = pn
-	t0 := time.Now()
-	g.sub = submitArgs{
+	lead := a.lead
+	*a = submitArgs{
 		bs: bs, hb: hb, head: head, lo: lo, hi: hi, pos: pos, x: x,
 		hx: hx, hcs: hcs, hcsAt: hcsAt, pn: pn,
 		p: p, rag: rag, pe: pe, key: key, R: R, nrow: nrow, toks: toks,
@@ -3967,23 +3990,39 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 		fold: fold, argmax: argmax, sampleK: sampleK, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
+		persist: persistOn, chained: chained, lead: lead, gbs: g.bs,
 	}
+	return true
+}
+
+// runSubs runs the submissions the prologues filled in (g.subs) in one
+// Session, the last reading back x or the head's answer, and settles each.
+// excl says the call runs alone (waitTurn). Callers hold g.mu.
+func (g *devTier) runSubs(sid uint64, excl bool, x []float32) bool {
+	t0 := time.Now()
 	if g.subFn == nil {
 		g.subFn = g.layersSession
 	}
 	// Read here, under g.mu: a page-in another session makes changes it.
-	g.sub.paging = g.pagesIn < len(g.layers)
-	g.sub.persist = persistOn
-	g.sessQueue()
-	// The prologue streams this call's history only when some of it was at
-	// in host memory before the prologue began (evictedFor), which made the call one
-	// to run alone; nothing can have gone to host memory since, so this is a check of
-	// that reasoning and not a path.
-	if !excl && g.exclusiveRange(lo, hi, rag, bs) {
-		return refuse("a submission that must run alone was prepared to run beside others")
+	paging := g.pagesIn < len(g.layers)
+	alone := excl && g.quiet == 0
+	for i := range g.subs {
+		a := &g.subs[i]
+		a.paging = paging
+		// The prologue streams this call's history only when some of it was at
+		// in host memory before the prologue began (evictedFor), which made the call one
+		// to run alone; nothing can have gone to host memory since, so this is a check of
+		// that reasoning and not a path.
+		if !excl && g.exclusiveRange(a.lo, a.hi, a.rag, a.bs) {
+			g.fail("a submission that must run alone was prepared to run beside others")
+			return false
+		}
+		alone = alone && g.aloneUnlocked(a.lo, a.hi, a.rag, a.bs, sid)
 	}
+	g.sessQueue()
 	g.prologueHeld = false
-	if excl && g.quiet == 0 && g.aloneUnlocked(lo, hi, rag, bs, sid) {
+	g.subErr, g.subDirect = nil, false
+	if alone {
 		// Alone, but with g.mu let go for the run: a step over several
 		// sessions' rows, or over linear blocks, writes nothing of the
 		// device's that another session changes without quiescing, so no
@@ -4023,9 +4062,10 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 		g.endSub(t)
 		g.freeStale()
 	}
-	err, direct := g.sub.err, g.sub.direct
-	g.sub = submitArgs{}
+	err, direct := g.subErr, g.subDirect
+	g.subErr = nil
 	if err != nil {
+		clear(g.subs)
 		g.fail(err.Error())
 		if nn.IsBuildError(err) {
 			g.noteCause(nn.FailBuild)
@@ -4034,6 +4074,19 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 		}
 		return false
 	}
+	for i := range g.subs {
+		a := &g.subs[i]
+		g.Blocks += a.hi - a.lo
+		// The submission has completed (its readback waited for it), so pages
+		// released before it are no longer read by anything in flight, and the
+		// rows it wrote are history eviction may send to host memory.
+		if pk := a.bs.pkv; pk != nil && pk.held && g.kvp != nil {
+			g.kvp.wrote(pk.rows)
+		}
+	}
+	last := &g.subs[len(g.subs)-1]
+	head, hb, bs, p, nrow, R := last.head, last.hb, last.bs, last.p, last.nrow, last.R
+	clear(g.subs)
 	if head != nil && !direct {
 		for i := range head.Logits {
 			head.Logits[i] = hb.hOut[i]
@@ -4042,13 +4095,6 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 		streamRows(x, bs.hout, p, nrow, R)
 	}
 	g.TLayer += time.Since(t0)
-	g.Blocks += hi - lo
-	// The submission has completed (its readback waited for it), so pages
-	// released before it are no longer read by anything in flight, and the
-	// rows it wrote are history eviction may send to host memory.
-	if pk := bs.pkv; pk != nil && pk.held && g.kvp != nil {
-		g.kvp.wrote(pk.rows)
-	}
 	if g.kvp != nil {
 		for _, l := range g.kvp.layers {
 			l.fence()
@@ -4106,9 +4152,13 @@ type submitArgs struct {
 	// pickHeadSrv and pickSrv say the composer picks the labels: its head
 	// over the picked rows alone, or its gather over the logits.
 	pickHeadSrv, pickSrv bool
-	// What the session hands back.
-	err    error
-	direct bool
+	// chained says the submission is a segment of a chain (chain.go) after
+	// its first: its input is the segment before it, copied on the device,
+	// not uploaded. lead says it is a chain's first segment, which only
+	// gathers the input rows (an empty range with no head). gbs is the
+	// decode scratch of the set it runs in, whose input rows it gathers.
+	chained, lead bool
+	gbs           *blockScratch
 }
 
 // layersSession is the device side of layersOnce: the staging writes, the
@@ -4119,7 +4169,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	// which issues what the launcher holds before any other call on the
 	// session. Entered again rather than s reassigned below: a reassigned
 	// parameter that closures capture moves to the heap, five objects a token.
-	if g.sub.persist && g.sub.R == 1 && g.sub.rag == nil && g.launchTo.ps != nil &&
+	if a0 := &g.subs[0]; len(g.subs) == 1 && a0.persist && a0.R == 1 && a0.rag == nil && g.launchTo.ps != nil &&
 		g.launchTo.ps.sync != nil && g.launchTo.psess.Session == nil {
 		g.launchTo.psess = persistSession{Session: s, t: &g.launchTo, g: g}
 		g.layersSession(&g.launchTo.psess)
@@ -4127,27 +4177,14 @@ func (g *devTier) layersSession(s backend.Session) {
 		return
 	}
 	g.injectedPanic()
-	a := &g.sub
+	// The segments: one, or a chain's (chain.go), each its own scratch
+	// set's, the last reading back.
+	segs := g.subs
 	// The session the submission runs for, carried in its recording's key.
-	sid := a.key.sid
-	bs, hb, head, lo, hi, pos, x := a.bs, a.hb, a.head, a.lo, a.hi, a.pos, a.x
-	hx, hcs, hcsAt, pn := a.hx, a.hcs, &a.hcsAt, a.pn
-	p, rag, pe, key := a.p, a.rag, a.pe, a.key
-	R, nrow := a.R, a.nrow
-	fold, argmax, sampleK, pick := a.fold, a.argmax, a.sampleK, a.pick
-	tableSrv, sampleSrv, embedSrv, raxes := a.tableSrv, a.sampleSrv, a.embedSrv, a.raxes
-	gridSrv := a.gridSrv
-	ragHead, parOK, allRows, hVecs := a.ragHead, a.parOK, a.allRows, a.hVecs
-	pickOnly := a.pickOnly
-	pickHeadSrv := a.pickHeadSrv
-	// A call whose last block is a first half reads the cut back, not x.
-	cutW := 0
-	if l := g.layers[hi-1]; hi > lo && l != nil {
-		cutW = l.cut
-	}
+	sid := segs[0].key.sid
 	var err error
 	direct := false
-	defer func() { a.err, a.direct = err, direct }()
+	defer func() { g.subErr, g.subDirect = err, direct }()
 	w := func(b backend.Buf, p []byte) {
 		if err == nil {
 			t := time.Now()
@@ -4175,18 +4212,22 @@ func (g *devTier) layersSession(s backend.Session) {
 	// Scanned rather than counted on the tier, so no release path can let a
 	// counter drift.
 	streamed := false
-	for li := lo; li < hi && !streamed; li++ {
-		// A batched mixture reads its selection back too, and a block
-		// gathering a row table's rows its ids (cutRun).
-		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0 || (R > 1 && l.holds(jlm.RoleRouter))) {
-			streamed = true
+	for i := range segs {
+		a := &segs[i]
+		for li := a.lo; li < a.hi && !streamed; li++ {
+			// A block gathering a row table's rows reads its ids back too
+			// (cutRun). A resident mixture routes on the card at any row
+			// count and reads nothing back.
+			if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0) {
+				streamed = true
+			}
 		}
-	}
-	// A split's input rows are made before emit: a capture meeting them
-	// unmade is dropped and the step issued again.
-	for li := lo; li < hi && err == nil; li++ {
-		if l := g.layers[li]; l != nil && l.share >= 0 {
-			err = g.shareScratch(s, bs, l.shareK, l.shareW)
+		// A split's input rows are made before emit: a capture meeting them
+		// unmade is dropped and the step issued again.
+		for li := a.lo; li < a.hi && err == nil; li++ {
+			if l := g.layers[li]; l != nil && l.share >= 0 {
+				err = g.shareScratch(s, a.bs, l.shareK, l.shareW)
+			}
 		}
 	}
 	if err != nil {
@@ -4197,270 +4238,287 @@ func (g *devTier) layersSession(s backend.Session) {
 	// cannot differ from the launches it replaces.
 	emit := func() {
 		g.flips = g.flips[:0]
-		// The rotary table first: every block reads it and nothing writes it again.
-		// Both launches are pure functions of buffers, so a replay rebuilds it from
-		// whatever bs.rpos holds this token.
-		switch {
-		case gridSrv:
-			sv, serr := g.servedGridTable(bs, R)
-			if serr == nil {
-				serr = sv.run(g, lc, sv.inst, nil, nil)
+		for i := range segs {
+			a := &segs[i]
+			bs, hb, head, lo, hi, p, rag, R, nrow := a.bs, a.hb, a.head, a.lo, a.hi, a.p, a.rag, a.R, a.nrow
+			fold, argmax, sampleK, pick := a.fold, a.argmax, a.sampleK, a.pick
+			tableSrv, sampleSrv, gridSrv := a.tableSrv, a.sampleSrv, a.gridSrv
+			ragHead, allRows, hVecs, pickOnly, pickHeadSrv := a.ragHead, a.allRows, a.hVecs, a.pickOnly, a.pickHeadSrv
+			// A chained segment's input is the segment before it, copied on
+			// the card inside the recording.
+			if a.chained && err == nil {
+				err = g.chainTake(lc, &segs[i-1], a)
 			}
-			if err == nil {
-				err = serr
+			// The composer's gather of the input rows, whose ids staging
+			// wrote, inside the recording.
+			if a.embedSrv && err == nil {
+				err = g.gatherRows(lc, a)
 			}
-		case tableSrv:
-			for i := range bs.tableCount() {
-				cs, planes, at := g.tableBinds(bs, i)
-				sv, serr := g.servedTable(scratchTable(bs, p, i), R, p.RopeMarks, cs, planes, at)
+			// The rotary table first: every block reads it and nothing writes it again.
+			// Both launches are pure functions of buffers, so a replay rebuilds it from
+			// whatever bs.rpos holds this token.
+			switch {
+			case gridSrv:
+				sv, serr := g.servedGridTable(bs, R)
 				if serr == nil {
 					serr = sv.run(g, lc, sv.inst, nil, nil)
 				}
 				if err == nil {
 					err = serr
 				}
-			}
-		}
-		for li := lo; li < hi; li++ {
-			l := g.layers[li]
-			// The previous block's held launches go out; this block's are
-			// held when it is one the path takes.
-			lc.persistBlock(persist && !streamed && persistable(l, bs))
-			// The block the composer serves whole: its graph from the model's
-			// front end, formed as one unit and launched on the block's own
-			// weights and history -- a decode step's, or a prompt's at its
-			// rows (nn.ComposedPrompt): a chunk, or a one-row call of the prompt
-			// (nn.PromptDevice), never counted as a step.
-			// A ragged step's rows are a decode step of several sessions,
-			// each row at its own position and history (its descriptor):
-			// its blocks are asked as decode's, at the step's rows, and a
-			// prompt's ragged rows as the prompt's.
-			kind := g.rowsKind(R, rag != nil)
-			// A non-causal call is a picture's rows, one run: its blocks are
-			// asked whole, at the call's rows.
-			if l.nonCausal {
-				kind = nn.PartTower
-			}
-			if berr := g.blockServes(l, li, p, bs, kind == nn.PartPrompt); berr != nil {
-				if err == nil {
-					err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %w", li, R, berr)
-				}
-				continue
-			}
-			why := partServes
-			if R > 1 && l.stream != nil && nrow > l.pagedRows() {
-				// pagedCall holds every composed call to the rows a streamed
-				// block's pages hold.
-				if err == nil {
-					err = fmt.Errorf("block %d: a call of %d rows reached a streamed block whose pages hold %d: it was not cut (pagedCall)",
-						li, nrow, l.pagedRows())
-				}
-				continue
-			}
-			var sv, cp *servedPart
-			var inst *partInst
-			if why == partServes {
-				var serr error
-				g.keeping = l.linear && g.keepStep(rag, l)
-				sv, inst, cp, serr = g.servedStep(bs, l, li, p, R, rag == nil || rag.oneSequence())
-				if serr != nil {
-					g.keeping = false
+			case tableSrv:
+				for i := range bs.tableCount() {
+					cs, planes, at := g.tableBinds(bs, i)
+					sv, serr := g.servedTable(scratchTable(bs, p, i), R, p.RopeMarks, cs, planes, at)
+					if serr == nil {
+						serr = sv.run(g, lc, sv.inst, nil, nil)
+					}
 					if err == nil {
 						err = serr
 					}
-					continue
 				}
-				bound := !l.linear || g.bindRec(sv, bs, sid, l)
-				g.keeping = false
-				if !bound {
+			}
+			for li := lo; li < hi; li++ {
+				l := g.layers[li]
+				// The previous block's held launches go out; this block's are
+				// held when it is one the path takes.
+				lc.persistBlock(persist && !streamed && persistable(l, bs))
+				// The block the composer serves whole: its graph from the model's
+				// front end, formed as one unit and launched on the block's own
+				// weights and history -- a decode step's, or a prompt's at its
+				// rows (nn.ComposedPrompt): a chunk, or a one-row call of the prompt
+				// (nn.PromptDevice), never counted as a step.
+				// A ragged step's rows are a decode step of several sessions,
+				// each row at its own position and history (its descriptor):
+				// its blocks are asked as decode's, at the step's rows, and a
+				// prompt's ragged rows as the prompt's.
+				kind := g.rowsKind(R, rag != nil)
+				// A non-causal call is a picture's rows, one run: its blocks are
+				// asked whole, at the call's rows.
+				if l.nonCausal {
+					kind = nn.PartTower
+				}
+				if berr := g.blockServes(l, li, p, bs, kind == nn.PartPrompt); berr != nil {
 					if err == nil {
-						err = fmt.Errorf("tier: block %d at %d rows: its recurrent state is not bound to the step's slots", li, R)
+						err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %w", li, R, berr)
 					}
 					continue
 				}
+				why := partServes
+				if R > 1 && l.stream != nil && nrow > l.pagedRows() {
+					// pagedCall holds every composed call to the rows a streamed
+					// block's pages hold.
+					if err == nil {
+						err = fmt.Errorf("block %d: a call of %d rows reached a streamed block whose pages hold %d: it was not cut (pagedCall)",
+							li, nrow, l.pagedRows())
+					}
+					continue
+				}
+				var sv, cp *servedPart
+				var inst *partInst
+				if why == partServes {
+					var serr error
+					g.keeping = l.linear && g.keepStep(rag, l)
+					sv, inst, cp, serr = g.servedStep(bs, l, li, p, R, rag == nil || rag.oneSequence())
+					if serr != nil {
+						g.keeping = false
+						if err == nil {
+							err = serr
+						}
+						continue
+					}
+					bound := !l.linear || g.bindRec(sv, bs, sid, l)
+					g.keeping = false
+					if !bound {
+						if err == nil {
+							err = fmt.Errorf("tier: block %d at %d rows: its recurrent state is not bound to the step's slots", li, R)
+						}
+						continue
+					}
+					if inst == nil {
+						why = partNoRoom
+					}
+					if sv != nil {
+						sv.keys = a.nCap
+						sv.form, sv.formCalls = g.formOf(R, nrow, rag), bs.formCalls
+					}
+					if R > 1 && sv != nil {
+						sv.rows = nrow
+						if cp != nil && !sv.f.apartAt(len(l.graph.Out), nrow) {
+							cp = nil
+						}
+						if cp != nil {
+							cp.rows = nrow
+							cp.form, cp.formCalls = sv.form, sv.formCalls
+						}
+					}
+				}
+				if why != partServes {
+					g.Steps.Decline(kind, why)
+				}
+				// The composer is the only path: a block it does not serve is
+				// refused, never run on the tier's own kernels.
 				if inst == nil {
-					why = partNoRoom
+					if err == nil {
+						err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %s", li, R, DeclineName(int(why)))
+						if why == partNoRoom && g.LastErr != "" {
+							err = fmt.Errorf("%w (%s)", err, g.LastErr)
+						}
+					}
+					continue
 				}
-				if sv != nil {
-					sv.keys = a.nCap
-					sv.form, sv.formCalls = g.formOf(R, nrow, rag), bs.formCalls
-				}
-				if R > 1 && sv != nil {
-					sv.rows = nrow
-					if cp != nil && !sv.f.apartAt(len(l.graph.Out), nrow) {
-						cp = nil
+				{
+					var inA [2]backend.Buf
+					var outA [1]backend.Buf
+					in, outs, ioErr := g.blockIO(s, bs, l, cp != nil, R, &inA, &outA)
+					if ioErr != nil {
+						if err == nil {
+							err = ioErr
+						}
+						continue
+					}
+					// A failure injected at this block (jitllmfault): it and the
+					// blocks after it do not run, as a kernel failing here leaves
+					// them.
+					if ferr := g.blockFault(li); ferr != nil {
+						if err == nil {
+							err = ferr
+						}
+						continue
+					}
+					var serr error
+					switch {
+					case sv.f.rowSplit > 0 || sv.f.split > 0:
+						serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
+					case len(sv.f.sweeps) > 0:
+						serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs, nil)
+					default:
+						serr = sv.runAs(g, lc, inst, kind, in, outs)
+					}
+					if err == nil {
+						err = serr
 					}
 					if cp != nil {
-						cp.rows = nrow
-						cp.form, cp.formCalls = sv.form, sv.formCalls
+						if serr := cp.run(g, lc, cp.inst, []backend.Buf{bs.h}, []backend.Buf{bs.x}); err == nil {
+							err = serr
+						}
 					}
-				}
-			}
-			if why != partServes {
-				g.Steps.Decline(kind, why)
-			}
-			// The composer is the only path: a block it does not serve is
-			// refused, never run on the tier's own kernels.
-			if inst == nil {
-				if err == nil {
-					err = fmt.Errorf("tier: the composer does not serve block %d at %d rows: %s", li, R, DeclineName(int(why)))
-					if why == partNoRoom && g.LastErr != "" {
-						err = fmt.Errorf("%w (%s)", err, g.LastErr)
-					}
-				}
-				continue
-			}
-			{
-				var inA [2]backend.Buf
-				var outA [1]backend.Buf
-				in, outs, ioErr := g.blockIO(s, bs, l, cp != nil, R, &inA, &outA)
-				if ioErr != nil {
-					if err == nil {
-						err = ioErr
+					// The form wrote the other half: the session reads it next,
+					// once the submission is through (commitFlips).
+					if l.linear && err == nil {
+						if g.recFaulted("emitflip") {
+							g.stepFlip(sid, l)
+							g.recSteps++
+						} else {
+							g.flips = append(g.flips, l)
+						}
 					}
 					continue
 				}
-				// A failure injected at this block (jitllmfault): it and the
-				// blocks after it do not run, as a kernel failing here leaves
-				// them.
-				if ferr := g.blockFault(li); ferr != nil {
-					if err == nil {
-						err = ferr
-					}
-					continue
-				}
-				var serr error
-				switch {
-				case sv.f.rowSplit > 0 || sv.f.split > 0:
-					serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
-				case len(sv.f.sweeps) > 0:
-					serr = sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, outs, nil)
-				default:
-					serr = sv.runAs(g, lc, inst, kind, in, outs)
-				}
-				if err == nil {
-					err = serr
-				}
-				if cp != nil {
-					if serr := cp.run(g, lc, cp.inst, []backend.Buf{bs.h}, []backend.Buf{bs.x}); err == nil {
-						err = serr
-					}
-				}
-				// The form wrote the other half: the session reads it next,
-				// once the submission is through (commitFlips).
-				if l.linear && err == nil {
-					if g.recFaulted("emitflip") {
-						g.stepFlip(sid, l)
-						g.recSteps++
-					} else {
-						g.flips = append(g.flips, l)
-					}
-				}
-				continue
 			}
-		}
-		// The last block's held launches go out before the head's: a
-		// persistent plan is one block's, composed at its placement
-		// (persistPlaceBlock), and the head is not part of it.
-		lc.persistBlock(false)
-		// The head the composer serves: the step fails if it does not
-		// form, every stage its graph states applied.
-		if head != nil && (rag != nil || allRows) {
-			// The wanted rows (they lead) at their own count.
-			// The first of them the logits hold; the rest are headChunk's,
-			// after the submission.
-			out := bs.ragLogits
-			rows := min(ragHead, bs.ragRows)
-			if g.rowsFaulted("headrow") {
-				rows = 1
-			}
-			// The head of the logits' capacity, its rows the wanted ones: one
-			// form whatever the count.
-			sv, serr := g.servedHead(hb, headOf(head), hVecs, bs.ragRows)
-			var ins []backend.Buf
-			if serr == nil {
-				ins, serr = g.headIns(bs, R)
-			}
-			if serr == nil {
-				sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = rows, bs.headCalls
-				serr = sv.runHead(g, lc, ins, out, bs.h)
-			}
-			if err == nil {
-				err = serr
-			}
-			if err == nil {
-				err = g.ragTokens(lc, bs, hb, min(ragHead, bs.ragRows), sampleSrv)
-			}
-		} else if fold {
-			// The chunk's last row of every plane, into the decode
-			// scratch's planes, and decode's head on them.
-			err = g.foldTake(lc, bs, hb, R)
-			out := hb.logits
-			src, srcRows := hb, 1
-			if g.rowsFaulted("foldrow") {
-				// The chunk's first row of every plane, not its last.
-				src, srcRows = bs, R
-			}
-			if pickHeadSrv {
-				if err == nil {
-					err = g.runPickHead(lc, hb, hVecs, src.x)
+			// The last block's held launches go out before the head's: a
+			// persistent plan is one block's, composed at its placement
+			// (persistPlaceBlock), and the head is not part of it.
+			lc.persistBlock(false)
+			// The head the composer serves: the step fails if it does not
+			// form, every stage its graph states applied.
+			if head != nil && (rag != nil || allRows) {
+				// The wanted rows (they lead) at their own count.
+				// The first of them the logits hold; the rest are headChunk's,
+				// after the submission.
+				out := bs.ragLogits
+				rows := min(ragHead, bs.ragRows)
+				if g.rowsFaulted("headrow") {
+					rows = 1
 				}
-			} else {
-				sv, serr := g.servedHead(hb, headOf(head), hVecs, 1)
-				var ins []backend.Buf
-				if serr == nil {
-					ins, serr = g.headIns(src, srcRows)
-				}
-				if serr == nil {
-					serr = sv.runHead(g, lc, ins, out, hb.h)
-				}
-				if err == nil {
-					err = serr
-				}
-				if pick && err == nil {
-					err = g.runPick(lc, hb)
-				}
-			}
-			g.HeadFolds++
-		} else if head != nil {
-			// The output norm and the vocabulary projection, in the same
-			// submission: the residual stream is never read back.
-			if pickHeadSrv {
-				if err == nil {
-					err = g.runPickHead(lc, bs, hVecs, bs.x)
-				}
-			} else {
-				out := bs.logits
-				sv, serr := g.servedHead(bs, headOf(head), hVecs, 1)
+				// The head of the logits' capacity, its rows the wanted ones: one
+				// form whatever the count.
+				sv, serr := g.servedHead(hb, headOf(head), hVecs, bs.ragRows)
 				var ins []backend.Buf
 				if serr == nil {
 					ins, serr = g.headIns(bs, R)
 				}
 				if serr == nil {
+					sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = rows, bs.headCalls
 					serr = sv.runHead(g, lc, ins, out, bs.h)
 				}
 				if err == nil {
 					err = serr
 				}
-			}
-			switch {
-			case argmax && sampleSrv && err == nil:
-				sv, serr := g.servedSample(bs.sampleGraph)
-				if serr == nil {
-					serr = sv.run(g, lc, sv.inst, []backend.Buf{bs.headOut()}, []backend.Buf{g.argmaxOut})
+				if err == nil {
+					err = g.ragTokens(lc, bs, hb, min(ragHead, bs.ragRows), sampleSrv)
 				}
-				err = serr
-			}
-			switch {
-			case sampleK > 0 && sampleSrv && err == nil:
-				sv, serr := g.servedSample(bs.sampleWalk)
-				if serr == nil {
-					serr = sv.run(g, lc, sv.inst, []backend.Buf{bs.headOut(), g.sampleWindow, g.samplePenalty, g.sampleWalk}, []backend.Buf{g.argmaxOut})
+			} else if fold {
+				// The chunk's last row of every plane, into the decode
+				// scratch's planes, and decode's head on them.
+				err = g.foldTake(lc, bs, hb, R)
+				out := hb.logits
+				src, srcRows := hb, 1
+				if g.rowsFaulted("foldrow") {
+					// The chunk's first row of every plane, not its last.
+					src, srcRows = bs, R
 				}
-				err = serr
-			}
-			if pick && !pickOnly && err == nil {
-				err = g.runPick(lc, bs)
+				if pickHeadSrv {
+					if err == nil {
+						err = g.runPickHead(lc, hb, hVecs, src.x)
+					}
+				} else {
+					sv, serr := g.servedHead(hb, headOf(head), hVecs, 1)
+					var ins []backend.Buf
+					if serr == nil {
+						ins, serr = g.headIns(src, srcRows)
+					}
+					if serr == nil {
+						serr = sv.runHead(g, lc, ins, out, hb.h)
+					}
+					if err == nil {
+						err = serr
+					}
+					if pick && err == nil {
+						err = g.runPick(lc, hb)
+					}
+				}
+				g.HeadFolds++
+			} else if head != nil {
+				// The output norm and the vocabulary projection, in the same
+				// submission: the residual stream is never read back.
+				if pickHeadSrv {
+					if err == nil {
+						err = g.runPickHead(lc, bs, hVecs, bs.x)
+					}
+				} else {
+					out := bs.logits
+					sv, serr := g.servedHead(bs, headOf(head), hVecs, 1)
+					var ins []backend.Buf
+					if serr == nil {
+						ins, serr = g.headIns(bs, R)
+					}
+					if serr == nil {
+						serr = sv.runHead(g, lc, ins, out, bs.h)
+					}
+					if err == nil {
+						err = serr
+					}
+				}
+				switch {
+				case argmax && sampleSrv && err == nil:
+					sv, serr := g.servedSample(bs.sampleGraph)
+					if serr == nil {
+						serr = sv.run(g, lc, sv.inst, []backend.Buf{bs.headOut()}, []backend.Buf{g.argmaxOut})
+					}
+					err = serr
+				}
+				switch {
+				case sampleK > 0 && sampleSrv && err == nil:
+					sv, serr := g.servedSample(bs.sampleWalk)
+					if serr == nil {
+						serr = sv.run(g, lc, sv.inst, []backend.Buf{bs.headOut(), g.sampleWindow, g.samplePenalty, g.sampleWalk}, []backend.Buf{g.argmaxOut})
+					}
+					err = serr
+				}
+				if pick && !pickOnly && err == nil {
+					err = g.runPick(lc, bs)
+				}
 			}
 		}
 		// What the last block held goes out inside emit, so a recording
@@ -4499,14 +4557,14 @@ func (g *devTier) layersSession(s backend.Session) {
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.
 		// - A step keeping its rows: its keep slots are its session's.
-		if (R > 1 && rag == nil) || !parOK || g.NoGraph || g.graphOff || g.PerLayerSubmit || g.keepArmed(rag) ||
-			a.paging || streamed || bs.pkv != nil && bs.pkv.st != nil || g.blockFaultArmed() {
+		// A chain is recorded where each of its segments would be.
+		if !g.recordable(segs, streamed) {
 			te := time.Now()
 			emit()
 			g.TEmit += time.Since(te)
 			return
 		}
-		cur, have := g.recs[key]
+		cur, have := g.recordingOf(segs)
 		if !have {
 			tc := time.Now()
 			parts := g.Steps.Served
@@ -4547,175 +4605,164 @@ func (g *devTier) layersSession(s backend.Session) {
 				emit()
 				return
 			}
-			if g.recs == nil {
-				g.recs = make(map[graphKey]backend.Recording)
-			}
-			g.recs[key], cur = r, r
-			g.Captures++
-			if g.recParts == nil {
-				g.recParts = map[graphKey][nn.NumParts]int{}
-			}
 			for i := range parts {
 				parts[i] = g.Steps.Served[i] - parts[i]
 			}
-			g.recParts[key] = parts
+			g.keepRecording(segs, r, parts)
+			cur = r
+			g.Captures++
 		}
 		if e := rec.Replay(cur); e != nil {
 			g.graphOff = true
 			g.fail("graphs disabled: " + e.Error())
 			g.stale = append(g.stale, cur)
-			delete(g.recs, key)
+			g.forgetRecording(segs)
 			emit()
 		} else {
-			if g.recUsed == nil {
-				g.recUsed = map[graphKey]uint64{}
-			}
-			g.recTick++
-			g.recUsed[key] = g.recTick
+			parts := g.replayed(segs)
 			if have {
-				g.replayRecurrent(sid, lo, hi)
-				for i, n := range g.recParts[key] {
+				for i := range segs {
+					g.replayRecurrent(sid, segs[i].lo, segs[i].hi)
+				}
+				for i, n := range parts {
 					g.PartsReplayed[i] += n
 				}
 			}
 		}
 	}
 
-	// Position state is per token, not per block: written once here rather
-	// than 54 times across 18 blocks.
-	if fold {
-		w(hb.foldReq, g.foldWords(nrow-1))
-	}
-	// The rows' tokens, to the set in use and to the set the blocks run on
-	// (a prompt step's batch set), whose token table they bind.
-	if !embedSrv && a.toks != nil {
-		w(g.bs.embTok, a.toks)
-		if bs != g.bs && bs.embTok != nil {
-			w(bs.embTok, a.toks)
+	for i := range segs {
+		a := &segs[i]
+		bs, hb, head, pos, p, rag, R, nrow, pe := a.bs, a.hb, a.head, a.pos, a.p, a.rag, a.R, a.nrow, a.pe
+		hx, hcs, hcsAt, pn, raxes := a.hx, a.hcs, &a.hcsAt, a.pn, a.raxes
+		fold, sampleK, pick, ragHead := a.fold, a.sampleK, a.pick, a.ragHead
+		gridSrv, sampleSrv, embedSrv := a.gridSrv, a.sampleSrv, a.embedSrv
+		// Position state is per token, not per block: written once here rather
+		// than 54 times across 18 blocks.
+		if fold {
+			w(hb.foldReq, g.foldWords(nrow-1))
 		}
-	}
-	if embedSrv {
-		tok, at := g.embedWords(pe, R)
-		w(g.bs.embTok, tok)
-		if bs != g.bs && bs.embTok != nil {
-			w(bs.embTok, tok)
-		}
-		if g.bs.posW != nil {
-			w(g.bs.embPos, at)
-		}
-		if pe.kind == nn.PartEmbedRows {
-			g.EmbedLaunches++
-		}
-		sv, serr := g.servedEmbed(g.bs, R)
-		var outs []backend.Buf
-		if serr == nil {
-			outs, serr = bs.embedOuts(g.bs.embStreams(), R, g.bs.embWritesSide())
-		}
-		if serr == nil && err == nil {
-			serr = sv.runAs(g, lc, sv.inst, pe.kind, nil, outs)
-		}
-		if err == nil {
-			err = serr
-		}
-	} else {
-		rows, d := min(nrow, R), p.NEmbd
-		for k := range p.Streams() {
-			at := k * R * d
-			wAt(bs.x, 4*at, f32b(hx[at:at+rows*d]))
-		}
-	}
-	// Served input rows write the per-layer inputs too (embedOuts).
-	if bs.rowPos != nil {
-		w(bs.rowPos, g.rowPosWords(pos, nrow, R, rag))
-	}
-	// Side rows the input rows served here do not write are the caller's.
-	if bs.pleIn != nil && (!embedSrv || !g.bs.embWritesSide()) {
-		w(bs.pleIn, f32b(g.pleRows(R*p.SideW)))
-	}
-	if bs.req != nil && len(g.reqHost) > 0 {
-		w(bs.req, u32b(g.reqWords(composer.RequestRows+R)))
-	}
-	switch {
-	case raxes != nil:
-		w(bs.ropeRows, raxes)
-	case gridSrv:
-		w(bs.gridPos, g.gridCells)
-		w(bs.gridReq, g.gridReq)
-	default:
-		if bs.cs != nil {
-			// nil for a block with no rotary; nothing reads it and there is
-			// no buffer to write into.
-			w(bs.cs, f32b(hcs))
-		}
-		for i, t := range bs.csAt {
-			if t != nil {
-				w(t, f32b(hcsAt[i]))
+		// The rows' tokens, to the set in use and to the set the blocks run on
+		// (a prompt step's batch set), whose token table they bind.
+		if !embedSrv && a.toks != nil {
+			w(a.gbs.embTok, a.toks)
+			if bs != a.gbs && bs.embTok != nil {
+				w(bs.embTok, a.toks)
 			}
 		}
-	}
-	w(bs.n, pn)
-	if bs.calls != nil && R > 1 {
-		binary.LittleEndian.PutUint32(g.subBytes.calls[:], uint32(nrow))
-		w(bs.calls, g.subBytes.calls[:])
-	}
-	if f := g.formOf(R, nrow, rag); f > 0 && bs.formCalls != nil {
-		binary.LittleEndian.PutUint32(g.subBytes.form[:], uint32(f))
-		w(bs.formCalls, g.subBytes.form[:])
-	}
-	if bs.pics != nil {
-		w(bs.pics, bs.picDesc(pos, nrow, g.ncPhase, g.ncKeys, g.rowsFaulted("piccausal")))
-		w(bs.picsW, bs.picWinDesc(pos, nrow, g.ncPhase, g.ncKeys, g.winRuns, g.winPerRow, g.rowsFaulted("piccausal")))
-	}
-	if bs.headCalls != nil && R > 1 && ragHead > 0 {
-		hr := ragHead
-		if bs.ragRows > 0 {
-			hr = min(hr, bs.ragRows)
+		if embedSrv {
+			tok, at := g.embedWords(pe, R)
+			w(a.gbs.embTok, tok)
+			if bs != a.gbs && bs.embTok != nil {
+				w(bs.embTok, tok)
+			}
+			if a.gbs.posW != nil {
+				w(a.gbs.embPos, at)
+			}
+			if pe.kind == nn.PartEmbedRows {
+				g.EmbedLaunches++
+			}
+		} else if !a.chained {
+			rows, d := min(nrow, R), p.NEmbd
+			for k := range p.Streams() {
+				at := k * R * d
+				wAt(bs.x, 4*at, f32b(hx[at:at+rows*d]))
+			}
 		}
-		if g.rowsFaulted("headrow") {
-			hr = 1
+		// Served input rows write the per-layer inputs too (embedOuts).
+		if bs.rowPos != nil {
+			w(bs.rowPos, g.rowPosWords(pos, nrow, R, rag))
 		}
-		binary.LittleEndian.PutUint32(g.subBytes.headCalls[:], uint32(hr))
-		w(bs.headCalls, g.subBytes.headCalls[:])
-	}
-	switch {
-	case sampleK > 0 && sampleSrv:
-		// The composed sampler reads the penalties, the window where they
-		// apply (penalties that are off leave the row whatever the window
-		// holds) and the walk's words.
-		for i, p := range head.SamplePenalty {
-			binary.LittleEndian.PutUint32(g.subBytes.penalty[4*i:], math.Float32bits(p))
+		// Side rows the input rows served here do not write are the caller's.
+		if bs.pleIn != nil && (!embedSrv || !a.gbs.embWritesSide()) && !(a.chained && segs[i-1].bs.pleIn != nil) {
+			w(bs.pleIn, f32b(g.pleRows(R*p.SideW)))
 		}
-		w(g.samplePenalty, g.subBytes.penalty[:])
-		if !head.SamplePenalty.Off() {
-			w(g.sampleWindow, f32b(head.SampleWindow))
+		if bs.req != nil && len(g.reqHost) > 0 {
+			w(bs.req, u32b(g.reqWords(composer.RequestRows+R)))
 		}
-		w(g.sampleWalk, f32b(head.WalkArgs[:]))
-	}
-	if pick {
-		// The ids change every question; the recording reads them.
-		w(g.pickIDs, g.pickStage(head))
-	}
-	if bs.dRows != nil {
-		// The recurrent descriptor (see emitLinear), staged here outside any
-		// recording: written inside emit it was a memcpy mid-capture, which
-		// invalidates a CUDA stream capture. Its row count is nrow, the
-		// caller's rows, not the grid R: padding rows must not go through
-		// the convolution's shift and the delta rule as tokens. Its slots
-		// are where each sequence's state is in the pools, which a
-		// recording therefore does not bake.
-		w(bs.dRows, g.recDesc(sid, nrow, false))
-		if g.recShared && bs.cRows != nil {
-			w(bs.cRows, g.recDesc(sid, nrow, true))
+		switch {
+		case raxes != nil:
+			w(bs.ropeRows, raxes)
+		case gridSrv:
+			w(bs.gridPos, g.gridCells)
+			w(bs.gridReq, g.gridReq)
+		default:
+			if bs.cs != nil {
+				// nil for a block with no rotary; nothing reads it and there is
+				// no buffer to write into.
+				w(bs.cs, f32b(hcs))
+			}
+			for i, t := range bs.csAt {
+				if t != nil {
+					w(t, f32b(hcsAt[i]))
+				}
+			}
 		}
-	}
-	if pk := bs.pkv; pk != nil && pk.held {
-		w(pk.pRow, u32view(pk.desc))
-		if len(pk.descW) > 0 {
-			w(pk.pRowW, u32view(pk.descW))
+		w(bs.n, pn)
+		if bs.calls != nil && R > 1 {
+			binary.LittleEndian.PutUint32(g.subBytes.calls[:], uint32(nrow))
+			w(bs.calls, g.subBytes.calls[:])
 		}
-		if pk.st != nil {
-			pk.st.writes(w)
+		if f := g.formOf(R, nrow, rag); f > 0 && bs.formCalls != nil {
+			binary.LittleEndian.PutUint32(g.subBytes.form[:], uint32(f))
+			w(bs.formCalls, g.subBytes.form[:])
 		}
+		if bs.pics != nil {
+			w(bs.pics, bs.picDesc(pos, nrow, g.ncPhase, g.ncKeys, g.rowsFaulted("piccausal")))
+			w(bs.picsW, bs.picWinDesc(pos, nrow, g.ncPhase, g.ncKeys, g.winRuns, g.winPerRow, g.rowsFaulted("piccausal")))
+		}
+		if bs.headCalls != nil && R > 1 && ragHead > 0 {
+			hr := ragHead
+			if bs.ragRows > 0 {
+				hr = min(hr, bs.ragRows)
+			}
+			if g.rowsFaulted("headrow") {
+				hr = 1
+			}
+			binary.LittleEndian.PutUint32(g.subBytes.headCalls[:], uint32(hr))
+			w(bs.headCalls, g.subBytes.headCalls[:])
+		}
+		switch {
+		case sampleK > 0 && sampleSrv:
+			// The composed sampler reads the penalties, the window where they
+			// apply (penalties that are off leave the row whatever the window
+			// holds) and the walk's words.
+			for i, p := range head.SamplePenalty {
+				binary.LittleEndian.PutUint32(g.subBytes.penalty[4*i:], math.Float32bits(p))
+			}
+			w(g.samplePenalty, g.subBytes.penalty[:])
+			if !head.SamplePenalty.Off() {
+				w(g.sampleWindow, f32b(head.SampleWindow))
+			}
+			w(g.sampleWalk, f32b(head.WalkArgs[:]))
+		}
+		if pick {
+			// The ids change every question; the recording reads them.
+			w(g.pickIDs, g.pickStage(head))
+		}
+		if bs.dRows != nil {
+			// The recurrent descriptor (see emitLinear), staged here outside any
+			// recording: written inside emit it was a memcpy mid-capture, which
+			// invalidates a CUDA stream capture. Its row count is nrow, the
+			// caller's rows, not the grid R: padding rows must not go through
+			// the convolution's shift and the delta rule as tokens. Its slots
+			// are where each sequence's state is in the pools, which a
+			// recording therefore does not bake.
+			w(bs.dRows, g.recDesc(sid, nrow, false))
+			if g.recShared && bs.cRows != nil {
+				w(bs.cRows, g.recDesc(sid, nrow, true))
+			}
+		}
+		if pk := bs.pkv; pk != nil && pk.held {
+			w(pk.pRow, u32view(pk.desc))
+			if len(pk.descW) > 0 {
+				w(pk.pRowW, u32view(pk.descW))
+			}
+			if pk.st != nil {
+				pk.st.writes(w)
+			}
+		}
+
 	}
 
 	submit()
@@ -4723,6 +4770,15 @@ func (g *devTier) layersSession(s backend.Session) {
 
 	if err != nil {
 		return
+	}
+	a := &segs[len(segs)-1]
+	bs, hb, head, p, rag, R, nrow, x, key := a.bs, a.hb, a.head, a.p, a.rag, a.R, a.nrow, a.x, a.key
+	fold, argmax, sampleK, pick, ragHead, allRows, hVecs := a.fold, a.argmax, a.sampleK, a.pick, a.ragHead, a.allRows, a.hVecs
+	sampleSrv, embedSrv := a.sampleSrv, a.embedSrv
+	// A call whose last block is a first half reads the cut back, not x.
+	cutW := 0
+	if l := g.layers[a.hi-1]; a.hi > a.lo && l != nil {
+		cutW = l.cut
 	}
 	// Read straight into the caller's slice when the lengths agree: copying
 	// out of bs.hRaw was a measurable cost for a large vocabulary, and
@@ -4754,8 +4810,8 @@ func (g *devTier) layersSession(s backend.Session) {
 		// The first chunk's tokens and logits, in ragTok and ragLogits
 		// [ragRows][vocab]; the wanted rows lead.
 		n := min(ragHead, bs.ragRows)
-		if err = g.readHeadChunk(s, bs, head, 0, n, p.NEmbd, false); err == nil && head.RowLogits && len(head.Logits) < ragHead*g.bs.head.nrows {
-			err = fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), ragHead, g.bs.head.nrows)
+		if err = g.readHeadChunk(s, bs, head, 0, n, p.NEmbd, false); err == nil && head.RowLogits && len(head.Logits) < ragHead*a.gbs.head.nrows {
+			err = fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), ragHead, a.gbs.head.nrows)
 		}
 		for k := n; err == nil && k < ragHead; k += bs.ragRows {
 			err = g.headChunk(s, lc, bs, hb, hVecs, head, k, min(bs.ragRows, ragHead-k), p.NEmbd, sampleSrv)
@@ -4804,7 +4860,7 @@ func (g *devTier) layersSession(s backend.Session) {
 	// Input rows gathered here wrote the per-layer inputs on this device
 	// alone; blocks after the call's, on another device, upload them from
 	// the session's own (pleRows), as from a gather of its own (readPLE).
-	if w := nrow * p.SideW; err == nil && embedSrv && head == nil && g.bs.embWritesSide() && w > 0 && len(g.pleHost) >= w {
+	if w := nrow * p.SideW; err == nil && embedSrv && head == nil && a.gbs.embWritesSide() && w > 0 && len(g.pleHost) >= w {
 		err = s.Read(bs.pleIn, f32b(g.pleHost[:w]))
 	}
 }
@@ -6040,7 +6096,7 @@ func (g *devTier) headChunk(s backend.Session, lc *launcher, bs, hb *blockScratc
 // tokens, their logits where the call asks for every row's, and their normed
 // rows (nn.Head.Hidden) where hidden says the chunk wrote them.
 func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.Head, k, n, nembd int, hidden bool) error {
-	tb := slices.Grow(g.subBytes.tok[:0], 4*bs.ragRows)[:4*bs.ragRows]
+	tb := slices.Grow(g.subBytes.tok[:0], 4*n)[:4*n]
 	g.subBytes.tok = tb
 	if err := s.Read(bs.ragTok, tb); err != nil {
 		return err

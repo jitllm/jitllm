@@ -79,7 +79,8 @@ const spillSlots = 31
 
 // spillOffset is slot s's displacement from the stack pointer. A kernel runs
 // on its caller's goroutine stack below the NOSPLIT trampoline's frame
-// (engine/device/cpu, callKernel), where the stack guard the caller checked leaves
+// (engine/device/cpu, callKernel, entered directly or through the nosplit
+// callLong), where the stack guard the caller checked leaves
 // 800 bytes to nosplit frames; the slots past the red zone's sit below the
 // lowerings' vector temporaries (onesSlot, sseSlot, a64Save) and end 440
 // bytes down.

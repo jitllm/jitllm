@@ -110,6 +110,13 @@ type Code struct {
 	// Reach is Kernel.Reach: the operands each call reaches only its own
 	// leading rows of.
 	Reach []Reach
+	// CallWork is the work one call of a host kernel does at the request's
+	// step (Registry.CallWork), 0 where nothing counted it; Long is a call
+	// of at least its device's LongCall, which enters its code as a system
+	// call: a stop of the world does not wait for a call no signal can
+	// preempt.
+	CallWork int64
+	Long     bool
 }
 
 // Writes reports whether the kernel writes operand o.

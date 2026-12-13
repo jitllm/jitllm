@@ -390,6 +390,7 @@ func (r *sessReq) call() {
 	r.s = cudaSession{c: r.c}
 	r.f(&r.s)
 	if r.c.hasQueues() {
+		r.c.ctr.syncs.Add(1)
 		r.c.drv.SyncLegacy()
 	}
 }
@@ -433,6 +434,7 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
 		return s.q.write(b.(*cudaBuf).b, off, p)
 	}
@@ -445,6 +447,7 @@ func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
 		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
 	}
@@ -514,6 +517,9 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	}
 	if err := m.LaunchArgs(st, groups, width, args, rec); err != nil {
 		return err
+	}
+	if s.stream == 0 {
+		s.c.ctr.launches.Add(1)
 	}
 	ck.noteRan()
 	name := ck.name
@@ -605,6 +611,7 @@ func (t *kernTotals) add(name string, us float32) {
 }
 
 func (s *cudaSession) Sync() error {
+	s.c.ctr.syncs.Add(1)
 	if s.q != nil {
 		return s.q.sync()
 	}
@@ -699,6 +706,7 @@ func (s *cudaSession) Replay(r Recording) error {
 	if s.q != nil {
 		st = s.q.st
 	}
+	s.c.ctr.replays.Add(1)
 	if !s.c.ctr.cudaTiming.Load() || !s.c.drv.EventsAvailable() {
 		return cg.g.Launch(st)
 	}
