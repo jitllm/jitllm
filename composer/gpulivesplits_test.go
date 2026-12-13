@@ -26,7 +26,10 @@ import (
 // launch the same workgroups -- the step's history, not the form's bound,
 // sizes the work -- and no more partitions do work than the history's
 // partitions (Partitions.Of). A form whose partitions followed its bound
-// launches and fills its bound's at every history.
+// launches and fills its bound's at every history. A device whose step runs
+// a row's partitions in order in one workgroup (Running) is held to the
+// definition and to the same launch at both bounds; a CUDA card runs them
+// side by side, and the gate fails where none did.
 func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -38,7 +41,7 @@ func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 	if len(devs) == 0 {
 		t.Skip("no GPU")
 	}
-	ran := 0
+	ran, apart := 0, map[string]int{}
 	for _, d := range devs {
 		for _, sh := range [][3]int{{16, 8, 128}, {8, 2, 256}} {
 			for _, rows := range []int{1, 8} {
@@ -48,6 +51,9 @@ func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 					for _, bound := range []int{4096, 262144} {
 						f := formDecode(t, d, sh, rows, bound)
 						defer f.close()
+						if len(f.parts.Count) > 0 {
+							apart[d.API()]++
+						}
 						hists := []int{1, 2, 37, 1000, 3000, bound - 1, bound}
 						for _, from := range f.parts.From {
 							if from <= 20000 {
@@ -81,6 +87,11 @@ func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Fatal("no history ran")
+	}
+	for _, d := range devs {
+		if d.API() == "ptx" && apart["ptx"] == 0 {
+			t.Fatal("no CUDA form ran its partitions side by side: the gate counted nothing on the device the split's launch serves")
+		}
 	}
 }
 
@@ -130,8 +141,8 @@ func formDecode(t *testing.T, d backend.Device, sh [3]int, rows, bound int) *dec
 		}
 	}
 	if len(f.parts.Count) == 0 || f.part.Name == "" {
-		f.close()
-		t.Fatalf("bound %d: no code takes its partitions by the history: the gate did not select the split's partitions side by side", bound)
+		f.parts = composer.Partitions{}
+		t.Logf("bound %d: one workgroup a row runs the partitions in order (Running), the chunks its history holds: held to the definition, its launch the call's rows'", bound)
 	}
 	return f
 }
@@ -244,7 +255,7 @@ func (f *decodeForm) run(t *testing.T, n int) (worked, groups int) {
 			g = c.LiveGroups(1)
 		}
 		g = c.Parts.Launch(g, n)
-		if len(c.Parts.Count) > 0 {
+		if len(c.Parts.Count) > 0 || len(f.parts.Count) == 0 {
 			groups += g
 		}
 		if err := f.kerns[ci].Launch(g, c.GPU.Group[0], args...); err != nil {
@@ -304,6 +315,9 @@ func (f *decodeForm) run(t *testing.T, n int) (worked, groups int) {
 	// A partial a row and head is the weighted sums padded to 32, then 32
 	// copies of the maximum and 32 of the sum (mainWorkgroups), a slot a
 	// partition.
+	if len(f.parts.Count) == 0 {
+		return 0, groups
+	}
 	part := read(scratchKey(f.part), int(scratch[scratchKey(f.part)]/4))
 	stride := (D+31)/32*32 + 64
 	for p := range f.parts.Of(0) {

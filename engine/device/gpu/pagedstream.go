@@ -477,5 +477,6 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 	g.AttendLaunches[kind] += m0.attend + m.attend
 	g.SplitAttends += m0.split + m.split
 	g.WholeAttends += m0.whole + m.whole
+	g.SplitGroups += m0.parts + m.parts
 	return nil
 }

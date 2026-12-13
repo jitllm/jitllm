@@ -461,7 +461,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 	}
 	for ci, c := range codes {
 		geom := composer.Code{Groups: c.Groups, Live: c.Live, LiveUnits: c.LiveUnits, LiveInner: c.LiveInner,
-			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys}
+			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,
 			matrix: slices.Contains(c.Passes, "matrix") && slices.ContainsFunc(c.GPU.Ops, func(o ir.Op) bool { return o.Kind == ir.OpTileMMA || o.Kind == ir.OpMMA }),
 			attend: slices.Contains(c.Passes, "flash"), split: c.Keys.Past > 0, whole: c.Keys.Upto > 0, sweep: c.Sweep})
@@ -1065,11 +1065,13 @@ func (sv *servedPart) launch(lc *launcher, inst *partInst, in, out []backend.Buf
 
 // unitLaunches is the launches of a form's kernels on the matrix unit: of
 // its matrices, of its attentions, and of those its split's and its whole
-// form's where it has both.
-type unitLaunches struct{ matrix, attend, split, whole int }
+// form's where it has both; and the workgroups launched of splits whose
+// partitions follow the call's history (composer.Partitions).
+type unitLaunches struct{ matrix, attend, split, whole, parts int }
 
 func (u *unitLaunches) add(m unitLaunches) {
 	u.matrix, u.attend, u.split, u.whole = u.matrix+m.matrix, u.attend+m.attend, u.split+m.split, u.whole+m.whole
+	u.parts += m.parts
 }
 
 // launchCodes is launch of the form's codes [lo, hi).
@@ -1121,7 +1123,10 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 		if sv.rows > 0 {
 			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
 		}
-		groups = fc.geom.Parts.Launch(groups, sv.keys)
+		if len(fc.geom.Parts.Count) > 0 {
+			groups = fc.geom.Parts.Launch(groups, sv.keys)
+			matrix.parts += groups
+		}
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
 		}
@@ -1775,6 +1780,7 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 	g.AttendLaunches[kind] += matrix.attend
 	g.SplitAttends += matrix.split
 	g.WholeAttends += matrix.whole
+	g.SplitGroups += matrix.parts
 	return nil
 }
 
@@ -1837,6 +1843,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	g.AttendLaunches[kind] += ran.attend
 	g.SplitAttends += ran.split
 	g.WholeAttends += ran.whole
+	g.SplitGroups += ran.parts
 	return nil
 }
 
