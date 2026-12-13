@@ -62,7 +62,7 @@ func (g *GPU) sibling() *GPU {
 	cfg.arena = NewArena(g.Config.arena.Limit())
 	cfg.cards = &cardList{}
 	s := &GPU{Config: &cfg, own: map[int]*devTier{}, geo: map[int]geoKey{}, counters: g.counters,
-		parent: g, pools: g.pools, hostPool: g.hostPool, keepEvery: g.keepEvery, keepOff: g.keepOff}
+		parent: g, pools: g.pools, hostPool: g.hostPool, keepEvery: g.keepEvery, keepTicks: g.keepTicks, keepOff: g.keepOff}
 	for i, d := range g.devs {
 		s.devs = append(s.devs, s.borrow(d, i))
 		cfg.cards.devs = append(cfg.cards.devs, s.devs[i].devShared)
