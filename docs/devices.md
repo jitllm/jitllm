@@ -38,8 +38,9 @@ The store also keeps the tuners' answers: the streamed fill's group count,
 page-locked half and direct-send threshold on each card; the seam tuner's
 block count when `-tune-seam` decides one; and, in `jitllmd`, how each
 model's decode steps compared with their price on each device. Each answer is
-kept by device (its UUID; the CPU by its model, instruction set and workers),
-by driver, and by the model's or the step's shape. An entry made on another
+kept by device (a card's UUID, a Metal device's IORegistry path; the CPU by
+its model, instruction set and workers), by driver (Metal's is the macOS
+build), and by the model's or the step's shape. An entry made on another
 device or under another driver is never read, and the next measurement
 replaces it. A file that does not parse is read as empty. Processes that
 share the store take turns measuring, so two starting at once measure the
