@@ -22,3 +22,5 @@ require (
 replace github.com/jitllm/jitllm => ../
 
 replace github.com/jitllm/jitllm/server => ../server
+
+replace github.com/go-webgpu/goffi => github.com/samyfodil/goffi v0.6.9-0.20261212235914-52e4e546d537
