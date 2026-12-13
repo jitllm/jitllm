@@ -97,7 +97,8 @@ type Kernel struct {
 	Unrolls int
 	// Rows is 1 + the node of how many of the leading axis's rows are live;
 	// Clamp, where a pass set it, 1 + the node of the elements a launch
-	// holds its threads to.
+	// holds its threads to -- on a workgroup kernel of a split's partitions
+	// (Parts), the workgroups of one partition.
 	Rows, Clamp int
 	// Spans, where set, is the elements of the last axis's runs the kernel
 	// sums over (OpSpanSum): a thread past the last element takes its place
@@ -135,6 +136,12 @@ type Kernel struct {
 	// Keys is the history positions of a call the kernel is launched at,
 	// where its form runs another way past them (Flash's split).
 	Keys Band
+	// Parts, where SplitRange set it, is the partitions a launch of the
+	// split's workgroups takes by the call's history; LiveParts, on a split
+	// whose partitions one workgroup runs in order, 1 + the node of those
+	// its row's live span takes.
+	Parts     Partitions
+	LiveParts int
 	// price is a matrix kernel's model (crossing): its form, depth and
 	// segments.
 	price matrixPrice
@@ -207,8 +214,9 @@ type Positions struct {
 	// Blocks is the range's (Range.Blocks).
 	Blocks bool
 	// Span and Part, where a split set them, are 1 + the nodes of the live
-	// positions in the partition and of the partition's coordinate.
-	Span, Part int
+	// positions in the partition and of the partition's coordinate, Parts
+	// of the partitions the row's live positions take.
+	Span, Part, Parts int
 }
 
 // Loop runs Trip times, or where Count is set node Count-1's value times;

@@ -141,6 +141,27 @@ func (w Workgroups) splits(g workGeom, h Heads, keys int, d Device) int {
 	return S
 }
 
+// parts is splits at every history up to keys, a step's partitions taken
+// by its own history rather than the form's: splits grows with the keys,
+// so each count holds from the least history that takes it.
+func (w Workgroups) parts(g workGeom, h Heads, keys int, d Device) Partitions {
+	var p Partitions
+	for at := 1; at <= keys; {
+		s := w.splits(g, h, at, d)
+		p.From, p.Count = append(p.From, at), append(p.Count, s)
+		lo, hi := at, keys+1
+		for lo+1 < hi {
+			if mid := (lo + hi) / 2; w.splits(g, h, mid, d) > s {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		at = hi
+	}
+	return p
+}
+
 // wave is the workgroups of geometry g a device's units hold at once, by
 // their threads and the workgroup memory g declares; 0 where the device
 // states neither its units nor its workgroup memory.

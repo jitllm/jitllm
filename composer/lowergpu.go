@@ -257,16 +257,35 @@ func (e *lowerer) run() (*ir.Kernel, error) {
 // workCoords is a workgroup's coordinates from its index: an axis of one
 // extent zero, the outermost other axis held to its extent, the rest its
 // remainders.
+//
+// A split's workgroups whose partitions a launch takes by the call's
+// history (Kernel.Parts) number the partition slowest, its rows and heads
+// the call's (Clamp) or every one: a launch of a call's first partitions
+// is whole, and a surplus workgroup takes the last partition.
 func (e *lowerer) workCoords() []ir.Value {
 	n, b := e.n, e.b
+	space := n.Space
+	c := make([]ir.Value, len(space))
+	rest := b.CTAID()
+	if last := len(space) - 1; len(n.Parts.Count) > 0 && last > 0 {
+		inner := 1
+		for _, x := range space[:last] {
+			inner *= x
+		}
+		per := b.Const(ir.U32, int64(inner))
+		if n.Clamp > 0 {
+			per = e.get(n.Clamp - 1)
+		}
+		c[last] = b.Min(ir.U32, b.Div(ir.U32, rest, per), b.Const(ir.U32, int64(space[last]-1)))
+		rest = b.Rem(ir.U32, rest, per)
+		space = space[:last]
+	}
 	outer := 0
-	for outer < len(n.Space)-1 && n.Space[outer] == 1 {
+	for outer < len(space)-1 && space[outer] == 1 {
 		outer++
 	}
-	c := make([]ir.Value, len(n.Space))
-	rest := b.CTAID()
-	for d := len(n.Space) - 1; d >= 0; d-- {
-		ext := int64(n.Space[d])
+	for d := len(space) - 1; d >= 0; d-- {
+		ext := int64(space[d])
 		switch {
 		case ext == 1:
 			c[d] = b.Const(ir.U32, 0)

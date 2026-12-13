@@ -1121,6 +1121,7 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 		if sv.rows > 0 {
 			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
 		}
+		groups = fc.geom.Parts.Launch(groups, sv.keys)
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
 		}

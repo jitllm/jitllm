@@ -83,6 +83,9 @@ type Code struct {
 	// Keys is the history positions of a call the code is launched at
 	// (Kernel.Keys).
 	Keys Band
+	// Parts is the partitions a launch takes by the call's history
+	// (Kernel.Parts).
+	Parts Partitions
 	// Args is a host call's argument words.
 	Args []CallArg
 	// Calls is a host kernel's calls' space, the outermost first: the
@@ -370,6 +373,9 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 		}
 		c := Code{Name: k.Name, Passes: k.Passes, Lowered: l, Groups: k.groups(), Work: k.Work, Scan: k.Kind == PrimScan, Matrix: k.Matrix,
 			Sweep: k.Sweep, Cut: k.Cut, Keys: k.Keys}
+		if k.Work {
+			c.Parts = k.Parts
+		}
 		if l.CPU != nil && !k.Work && k.Group <= 0 {
 			c.Calls = append([]int(nil), k.Space...)
 			c.Share, c.ShareUnit = k.Share, k.ShareUnit
