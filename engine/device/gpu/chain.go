@@ -1,0 +1,530 @@
+package gpu
+
+import (
+	"time"
+
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/nn"
+)
+
+// A chain is one submission over runs of blocks in several scratch sets of
+// one device (geomsets.go). A model whose blocks attend at more than one
+// geometry runs each in its own set, and a token's runs were a submission
+// each: the residual read back after one, uploaded before the next, a
+// recording replayed per run -- a hybrid alternating three linear blocks
+// and one attention block over 48 was 25 of them a token, each a driver
+// crossing and a wait. Chained, each run is a segment of one submission:
+// every segment's staging is written first, the segments' launches are one
+// recording, each segment after the first takes its input rows from the one
+// before it by a composed copy on the card, and only the last reads back --
+// the head's answer, or x.
+//
+// A chain is a decode token's: one row, no ragged step, every block
+// resident and run whole on the card. Anything else is declined before it
+// runs and the runs go one by one, as before.
+
+// chainRec is a chain's recording, keyed by every segment's key in order.
+type chainRec struct {
+	keys  []graphKey
+	rec   backend.Recording
+	used  uint64
+	parts [nn.NumParts]int
+}
+
+// layersChain runs session sid's runs rs of this device -- consecutive,
+// each in its own scratch set, the last an empty one carrying the head
+// where the head runs apart -- as one submission. taken is false where the
+// chain was declined before anything ran: the caller then submits the runs
+// one by one.
+func (g *devTier) layersChain(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	v := g.as(sid)
+	if v == nil {
+		return false, false
+	}
+	defer v.done()
+	ok, taken = v.chainCall(sid, rs, pos, x, cs, head)
+	if taken {
+		v.dropEmbed()
+	}
+	return ok, taken
+}
+
+// chainable reports whether runs rs, the head's pointer head, can be one
+// chained submission, run i in scratch bss[i]. Callers hold g.mu.
+func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
+	if g.NoChain || g.Persist || g.PerLayerSubmit || len(g.bidir) > 0 || g.winPerRow ||
+		g.runPhase != 0 || g.ncPhase != 0 || g.headPg != nil && !g.headPg.in {
+		return false
+	}
+	for i, r := range rs {
+		if r.lo == r.hi && (head == nil || i != len(rs)-1 || r.geo != (geoKey{})) {
+			return false
+		}
+		bs := bss[i]
+		if bs == nil || bs.rows != bss[0].rows || bs.p.ResidW() != bss[0].p.ResidW() ||
+			i > 0 && bs.pleIn != nil && bss[i-1].pleIn == nil {
+			return false
+		}
+		for li := r.lo; li < r.hi; li++ {
+			l := g.layers[li]
+			if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || l.stream != nil || len(l.rowTabs) > 0 {
+				return false
+			}
+		}
+	}
+	// The copies a segment takes its input by, formed at placement
+	// (prewarmChain): a step forms nothing.
+	return g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) && (bss[0].pleIn == nil || g.rowCopyFormed(bss[0].p.SideW, bss[0].rows))
+}
+
+// rowCopyFormed says the lane holds the copy of rows rows of w floats
+// formed (servedRowCopy). Callers hold g.mu.
+func (g *devTier) rowCopyFormed(w, rows int) bool {
+	gr := g.copyGraphs[w]
+	if gr == nil {
+		return false
+	}
+	sv, ok := g.served[servedKey{kind: nn.PartCopy, graph: gr, rows: rows}]
+	return ok && sv != nil
+}
+
+// setScratch is set k's decode scratch, the set in use or not. Callers hold
+// g.mu.
+func (g *devTier) setScratch(k geoKey) *blockScratch {
+	if k == g.geoCur {
+		return g.bs
+	}
+	return g.geoSets[k].bs
+}
+
+// chainCall is layersChain in session sid's view.
+func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	g.mu.Lock()
+	g.chainBS = g.chainBS[:0]
+	for _, r := range rs {
+		g.chainBS = append(g.chainBS, g.setScratch(r.geo))
+	}
+	if g.rag != nil || g.chainBS[0] == nil || g.chainBS[0].rows != 1 || !g.chainable(rs, g.chainBS, head) {
+		g.mu.Unlock()
+		return false, false
+	}
+	g.mu.Unlock()
+	if g.injectedFail() {
+		return false, true
+	}
+	if !g.ensureKVCap(sid, pos+1) {
+		return false, true
+	}
+	g.pgRows = g.pagedRows(sid, g.pgRows, 1, 1, pos, nil)
+	if !g.pagedAppendRows(sid, g.pgRows) {
+		return false, true
+	}
+	return g.chainRun(sid, rs, pos, x, cs, head), true
+}
+
+// chainRun runs the chain of runs rs, run i in scratch g.chainBS[i], once
+// its pages are taken. Callers do not hold g.mu.
+func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
+	lo, hi := rs[0].lo, rs[len(rs)-1].hi
+	if head != nil && !g.headHold(hi, lo, hi, true) {
+		return false
+	}
+	if head != nil {
+		defer g.headLetGo()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.recSteps = 0
+	// Every block held for the submission, so no other session's page-in
+	// sends one away before it reads it.
+	for i, r := range rs {
+		if !g.holdPages(r.lo, r.hi) {
+			for _, o := range rs[:i] {
+				g.dropPages(o.lo, o.hi)
+			}
+			g.fail("a chained block was paged out before its submission")
+			return false
+		}
+	}
+	defer func() {
+		for _, r := range rs {
+			g.dropPages(r.lo, r.hi)
+		}
+	}()
+	for _, r := range rs {
+		g.keepMarkHalves(sid, r.lo, r.hi)
+	}
+	// The input rows gathered where they were promised: a set other than
+	// the first run's gathers them in a segment of its own, which leads. A
+	// ragged step's are made real (layersOnce).
+	lead := g.rag == nil && g.embPend != nil && g.embPend.geo != rs[0].geo
+	n := len(rs)
+	if lead {
+		n++
+		g.chainBS = append(g.chainBS, nil)
+		copy(g.chainBS[1:], g.chainBS)
+		g.chainBS[0] = g.setScratch(g.embPend.geo)
+	}
+	excl := g.waitTurn(sid, g.rag, lo, hi, g.chainBS...)
+	g.prologueHeld = true
+	defer func() { g.prologueHeld = false }()
+	prev := g.geoCur
+	defer g.useGeom(prev)
+	if len(g.segBytes) < n {
+		g.segBytes = append(g.segBytes, make([]stagingBytes, n-len(g.segBytes))...)
+	}
+	g.subs = append(g.subs[:0], make([]submitArgs, n)...)
+	seg := 0
+	if lead {
+		g.useGeom(g.embPend.geo)
+		g.subs[0].lead = true
+		if !g.segPrologue(0, sid, lo, lo, pos, x, cs, nil, false) {
+			return false
+		}
+		seg++
+	}
+	for i, r := range rs {
+		g.useGeom(r.geo)
+		h := (*nn.Head)(nil)
+		if i == len(rs)-1 {
+			h = head
+		}
+		if !g.segPrologue(seg, sid, r.lo, r.hi, pos, x, r.tables(cs), h, seg > 0) {
+			return false
+		}
+		seg++
+	}
+	g.retireChains(sid)
+	t0 := time.Now()
+	ok := g.runSubs(sid, excl, x)
+	if ok {
+		g.noteSubmit(g.chainBS[0].rows, hi-lo, time.Since(t0))
+		g.Chains++
+		g.ChainSegments += n
+	}
+	return ok
+}
+
+// segPrologue is the prologue of the chain's segment i, its staging bytes
+// its own: every segment's are written in the one session, after every
+// prologue. Callers hold g.mu.
+func (g *devTier) segPrologue(i int, sid uint64, lo, hi, pos int, x []float32, cs nn.RopeTables, head *nn.Head, chained bool) bool {
+	g.subBytes, g.segBytes[i] = g.segBytes[i], g.subBytes
+	ok := g.prologue(&g.subs[i], sid, g.chainBS[i], lo, hi, pos, x, cs, head, chained)
+	g.subBytes, g.segBytes[i] = g.segBytes[i], g.subBytes
+	return ok
+}
+
+// chainTake is segment cur's input: the segment before it's rows, x and the
+// per-layer inputs, copied on the card by the composer's copy.
+func (g *devTier) chainTake(lc *launcher, prev, cur *submitArgs) error {
+	sv, err := g.servedRowCopy(cur.p.ResidW(), cur.R)
+	if err != nil {
+		return err
+	}
+	g.chainIn[0], g.chainOut[0] = prev.bs.x, cur.bs.x
+	if err := sv.run(g, lc, sv.inst, g.chainIn[:], g.chainOut[:]); err != nil {
+		return err
+	}
+	if cur.bs.pleIn == nil || prev.bs.pleIn == nil {
+		return nil
+	}
+	sv, err = g.servedRowCopy(cur.p.SideW, cur.R)
+	if err != nil {
+		return err
+	}
+	g.chainIn[0], g.chainOut[0] = prev.bs.pleIn, cur.bs.pleIn
+	return sv.run(g, lc, sv.inst, g.chainIn[:], g.chainOut[:])
+}
+
+// prewarmChain forms the copies a chain's segments take their input by
+// (chainTake) at bs's rows, at placement: a step composes nothing. Callers
+// hold g.mu.
+func (g *devTier) prewarmChain(bs *blockScratch) {
+	if !g.geoUsed || bs == nil || bs.rows < 1 {
+		return
+	}
+	if _, err := g.servedRowCopy(bs.p.ResidW(), bs.rows); err != nil {
+		g.fail("a chain's copy: " + err.Error())
+	}
+	if bs.pleIn != nil {
+		if _, err := g.servedRowCopy(bs.p.SideW, bs.rows); err != nil {
+			g.fail("a chain's copy: " + err.Error())
+		}
+	}
+}
+
+// recordable reports whether the submission's segments may be recorded
+// and replayed: each would be on its own.
+func (g *devTier) recordable(segs []submitArgs, streamed bool) bool {
+	if g.NoGraph || g.graphOff || g.PerLayerSubmit || streamed || g.blockFaultArmed() {
+		return false
+	}
+	for i := range segs {
+		a := &segs[i]
+		if a.R > 1 && a.rag == nil || !a.parOK || g.keepArmed(a.rag) || a.paging || a.bs.pkv != nil && a.bs.pkv.st != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// chainAt is the lane's recording of a chain of segs' keys, or -1.
+func (l *lane) chainAt(segs []submitArgs) int {
+	for i := range l.chains {
+		if sameKeys(l.chains[i].keys, segs) {
+			return i
+		}
+	}
+	return -1
+}
+
+// sameKeys says segs are keyed ks, in order.
+func sameKeys(ks []graphKey, segs []submitArgs) bool {
+	if len(ks) != len(segs) {
+		return false
+	}
+	for j := range segs {
+		if ks[j] != segs[j].key {
+			return false
+		}
+	}
+	return true
+}
+
+// recordingOf is the recording that serves segs.
+func (g *devTier) recordingOf(segs []submitArgs) (backend.Recording, bool) {
+	if len(segs) == 1 {
+		r, ok := g.recs[segs[0].key]
+		return r, ok
+	}
+	if i := g.chainAt(segs); i >= 0 {
+		return g.chains[i].rec, true
+	}
+	return nil, false
+}
+
+// keepRecording keeps r, which holds parts, as segs' recording.
+func (g *devTier) keepRecording(segs []submitArgs, r backend.Recording, parts [nn.NumParts]int) {
+	if len(segs) == 1 {
+		if g.recs == nil {
+			g.recs = make(map[graphKey]backend.Recording)
+		}
+		if g.recParts == nil {
+			g.recParts = map[graphKey][nn.NumParts]int{}
+		}
+		g.recs[segs[0].key] = r
+		g.recParts[segs[0].key] = parts
+		return
+	}
+	ks := make([]graphKey, len(segs))
+	for j := range segs {
+		ks[j] = segs[j].key
+	}
+	g.chains = append(g.chains, chainRec{keys: ks, rec: r, parts: parts})
+}
+
+// forgetRecording drops segs' recording, which its caller has retired.
+func (g *devTier) forgetRecording(segs []submitArgs) {
+	if len(segs) == 1 {
+		delete(g.recs, segs[0].key)
+		return
+	}
+	if i := g.chainAt(segs); i >= 0 {
+		g.chains = append(g.chains[:i], g.chains[i+1:]...)
+	}
+}
+
+// replayed marks segs' recording used now and returns the parts it holds.
+func (g *devTier) replayed(segs []submitArgs) [nn.NumParts]int {
+	g.recTick++
+	if len(segs) == 1 {
+		if g.recUsed == nil {
+			g.recUsed = map[graphKey]uint64{}
+		}
+		g.recUsed[segs[0].key] = g.recTick
+		return g.recParts[segs[0].key]
+	}
+	if i := g.chainAt(segs); i >= 0 {
+		g.chains[i].used = g.recTick
+		return g.chains[i].parts
+	}
+	return [nn.NumParts]int{}
+}
+
+// retireChains retires, before a chain of g.subs misses its recording, the
+// lane's recordings of the same chain at another position grain, whose
+// score and key counts are the positions', and past the session's bound its
+// least recently used. Callers hold g.mu, outside a Session.
+func (g *devTier) retireChains(sid uint64) {
+	if g.chainAt(g.subs) >= 0 {
+		return
+	}
+	for i := 0; i < len(g.chains); {
+		if g.olderChain(g.chains[i].keys) {
+			g.stale = append(g.stale, g.chains[i].rec)
+			g.chains = append(g.chains[:i], g.chains[i+1:]...)
+			continue
+		}
+		i++
+	}
+	for {
+		mine, lru := 0, -1
+		for i := range g.chains {
+			if g.chains[i].keys[0].sid != sid {
+				continue
+			}
+			mine++
+			if lru < 0 || g.chains[i].used < g.chains[lru].used {
+				lru = i
+			}
+		}
+		if mine < maxGraphs {
+			break
+		}
+		g.stale = append(g.stale, g.chains[lru].rec)
+		g.chains = append(g.chains[:lru], g.chains[lru+1:]...)
+	}
+	g.freeStale()
+}
+
+// olderChain says ks is g.subs' chain at another position grain.
+func (g *devTier) olderChain(ks []graphKey) bool {
+	if len(ks) != len(g.subs) {
+		return false
+	}
+	for j := range ks {
+		k := ks[j]
+		k.scoreN, k.keys = g.subs[j].key.scoreN, g.subs[j].key.keys
+		if k != g.subs[j].key {
+			return false
+		}
+	}
+	return true
+}
+
+// dropChains retires the lane's chain recordings, session sid's or, with
+// all, every one. Callers hold g.mu.
+func (l *lane) dropChains(sid uint64, all bool) {
+	for i := 0; i < len(l.chains); {
+		if all || l.chains[i].keys[0].sid == sid {
+			l.stale = append(l.stale, l.chains[i].rec)
+			l.chains = append(l.chains[:i], l.chains[i+1:]...)
+			continue
+		}
+		i++
+	}
+}
+
+// gatherRows is submission a's input rows gathered by the composer's form
+// (nn.ComposedEmbed) into its scratch, from the ids staging wrote.
+func (g *devTier) gatherRows(lc *launcher, a *submitArgs) error {
+	sv, err := g.servedEmbed(a.gbs, a.R)
+	if err != nil {
+		return err
+	}
+	outs, err := a.bs.embedOuts(a.gbs.embStreams(), a.R, a.gbs.embWritesSide())
+	if err != nil {
+		return err
+	}
+	return sv.runAs(g, lc, sv.inst, a.pe.kind, nil, outs)
+}
+
+// rowsChain is layersRows over runs rs of this device, a ragged step's rows
+// st in each, as one chained submission; taken is false where the step was
+// declined before anything ran. Callers hold the view (as) and not g.mu.
+func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	pos, sid := st.pos, st.self
+	n := len(pos)
+	if n < 1 || len(st.slot) != n || g.NoBatch || g.rowsFaulted("noswa") {
+		return false, false
+	}
+	g.mu.Lock()
+	prev := g.geoCur
+	g.chainBS = g.chainBS[:0]
+	linear, fit, pad := false, true, 0
+	for i, r := range rs {
+		g.useGeom(r.geo)
+		h := (*nn.Head)(nil)
+		if i == len(rs)-1 {
+			h = head
+		}
+		composed := g.rowsComposed(r.lo, r.hi) || r.lo == r.hi && g.headReserved()
+		grp, w := g.pagedCall(r.lo, r.hi, n), g.promptW
+		if composed {
+			grp = min(grp, max(g.promptW, 1))
+		} else {
+			w = g.rowsWidth(r.lo, n)
+		}
+		if grp < n || w > batchWidth || g.bs == nil || h != nil && (g.bs.head == nil || !g.bs.head.ok) {
+			fit = false
+			break
+		}
+		if !composed {
+			w = g.batchFor(w)
+		}
+		if w <= 0 || !g.prepRagged(g.bbs[w], h, n) {
+			fit = false
+			break
+		}
+		lin := g.linearIn(r.lo, r.hi)
+		if lin && !g.prepRecRows(sid, r.lo, r.hi, st) {
+			fit = false
+			break
+		}
+		linear = linear || lin
+		pad += w - n
+		g.chainBS = append(g.chainBS, g.bbs[w])
+	}
+	g.useGeom(prev)
+	if !fit || !g.chainable(rs, g.chainBS, head) {
+		g.mu.Unlock()
+		return false, false
+	}
+	var err error
+	if linear || st.sid != nil {
+		err = g.groupRuns(sid, st)
+	}
+	if err != nil {
+		g.fail("rows: " + err.Error())
+		g.mu.Unlock()
+		return false, true
+	}
+	g.RowsSteps += len(rs)
+	g.RowsPadded += pad
+	g.mu.Unlock()
+	g.pgRows = g.pagedRows(sid, g.pgRows, n, n, 0, st)
+	if !g.pagedAppendRows(sid, g.pgRows) {
+		return false, true
+	}
+	if head != nil && len(head.Tokens) < n {
+		head.Tokens = make([]int32, n)
+	}
+	g.mu.Lock()
+	g.rag = st
+	g.mu.Unlock()
+	ok = g.chainRun(sid, rs, 0, x, cs, head)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.rag = nil
+	if !ok {
+		return false, true
+	}
+	if st.sid != nil {
+		g.SessionRows += n
+	}
+	for _, r := range rs {
+		nl := 0
+		for li := r.lo; li < r.hi; li++ {
+			if l := g.layers[li]; l.linear {
+				nl++
+			} else if l.mla {
+				g.RowsLatent++
+			}
+		}
+		if nl > 0 {
+			g.RecChainRows += (n - len(st.runs)) * nl
+		}
+	}
+	return true, true
+}
