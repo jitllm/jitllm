@@ -19,6 +19,7 @@ import (
 	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/internal/filelock"
 )
 
 // card is a card as the store sees one: its model, backend, UUID and driver.
@@ -342,7 +343,7 @@ const writerEnv = "JITLLM_TUNE_TEST_WRITER"
 // TestConcurrentWritersKeepEveryEntry has eight processes and eight stores
 // in this one save to one directory at once, each forty entries of its own:
 // every entry of every writer reads back, and a reader of the file's bytes
-// beside them, holding no lock, finds it whole every time it is there.
+// beside them (readBeside) finds it whole every time it is there.
 func TestConcurrentWritersKeepEveryEntry(t *testing.T) {
 	if v := os.Getenv(writerEnv); v != "" {
 		dir, i, ok := cutWriter(v)
@@ -381,7 +382,7 @@ func TestConcurrentWritersKeepEveryEntry(t *testing.T) {
 				return
 			default:
 			}
-			b, err := os.ReadFile(filepath.Join(dir, "tune.json"))
+			b, err := readBeside(dir)
 			if err != nil {
 				continue
 			}
@@ -416,6 +417,26 @@ func TestConcurrentWritersKeepEveryEntry(t *testing.T) {
 	if err != nil || len(left) != 0 {
 		t.Fatalf("temporary files left: %v %v", left, err)
 	}
+}
+
+// readBeside is the file's bytes, read holding no lock, so a writer that
+// replaced it in place would be seen torn. On Windows the reader takes the
+// readers' lock, as File.Load does: there a handle open to read refuses the
+// writers' rename over the file.
+func readBeside(dir string) ([]byte, error) {
+	if runtime.GOOS != "windows" {
+		return os.ReadFile(filepath.Join(dir, "tune.json"))
+	}
+	lk, err := os.OpenFile(filepath.Join(dir, "tune.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	defer lk.Close()
+	if err := filelock.RLock(lk); err != nil {
+		return nil, err
+	}
+	defer filelock.Unlock(lk)
+	return os.ReadFile(filepath.Join(dir, "tune.json"))
 }
 
 func cutWriter(v string) (string, int, bool) {

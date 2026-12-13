@@ -31,12 +31,15 @@ const (
 )
 
 // File is Entries kept in a directory, shared by every process naming it.
-// A Load reads the file again where it changed since it was read; a Save
-// takes the directory's lock, reads the file again, so another process's
-// entries written since are kept, and replaces it whole (a temporary file
-// renamed into place), so a reader sees the old file or the new one, never
-// part of either. A file that cannot be read, does not parse or is of
-// another version is read as empty, and the next save replaces it.
+// A Load takes the directory's lock shared and reads the file again where it
+// changed since it was read; a Save takes the lock alone, reads the file
+// again, so another process's entries written since are kept, and replaces
+// it whole (a temporary file renamed into place), so even a reader holding
+// no lock sees the old file or the new one, never part of either. Readers
+// lock because Windows refuses a rename over a file another handle has open
+// for reading (Go opens files without FILE_SHARE_DELETE). A file that
+// cannot be read, does not parse or is of another version is read as
+// empty, and the next save replaces it.
 type File struct {
 	dir string
 	mu  sync.Mutex
@@ -75,6 +78,10 @@ func (f *File) Path() string { return filepath.Join(f.dir, fileName) }
 func (f *File) Load(k Key) ([]byte, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A directory the lock cannot be made in has no writer to wait for.
+	if done, err := f.lock(lockName, filelock.RLock); err == nil {
+		defer done()
+	}
 	if at := f.stamp(); !f.got || !at.same(f.at) {
 		f.m, f.at, f.got = f.read(), at, true
 	}
@@ -89,15 +96,11 @@ func (f *File) Save(k Key, v []byte) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	lk, err := os.OpenFile(filepath.Join(f.dir, lockName), os.O_CREATE|os.O_RDWR, 0o644)
+	done, err := f.lock(lockName, filelock.Lock)
 	if err != nil {
 		return err
 	}
-	defer lk.Close()
-	if err := filelock.Lock(lk); err != nil {
-		return err
-	}
-	defer filelock.Unlock(lk)
+	defer done()
 	m, order := f.readOrdered()
 	maps.DeleteFunc(m, func(o Key, _ json.RawMessage) bool { return o.slot() == k.slot() })
 	order = slices.DeleteFunc(order, func(o Key) bool { return o.slot() == k.slot() })
@@ -117,12 +120,16 @@ func (f *File) Save(k Key, v []byte) error {
 // Exclusive takes the directory's measurement lock, held until the
 // returned function is called: one measurement of the machine at a time,
 // across processes.
-func (f *File) Exclusive() (func(), error) {
-	lk, err := os.OpenFile(filepath.Join(f.dir, measureName), os.O_CREATE|os.O_RDWR, 0o644)
+func (f *File) Exclusive() (func(), error) { return f.lock(measureName, filelock.Lock) }
+
+// lock takes the lock file name in the directory with take, held until the
+// returned function is called.
+func (f *File) lock(name string, take func(*os.File) error) (func(), error) {
+	lk, err := os.OpenFile(filepath.Join(f.dir, name), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	if err := filelock.Lock(lk); err != nil {
+	if err := take(lk); err != nil {
 		lk.Close()
 		return nil, err
 	}
@@ -138,6 +145,10 @@ func (f *File) stamp() fileStamp {
 	if err != nil {
 		return fileStamp{}
 	}
+	// Windows reads a FileInfo's file identity at its first comparison, by
+	// path, from whatever file is there then: compared now, it is the file
+	// stamped.
+	os.SameFile(fi, fi)
 	return fileStamp{mod: fi.ModTime(), size: fi.Size(), fi: fi}
 }
 
