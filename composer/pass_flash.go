@@ -387,6 +387,23 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	}
 	b := flashBuild{c: c, dt: dt, sc: sc, g: g, G: G, Dk: Dk, Dv: Dv, R: R, H: H, tm: tm, tn: tn, tk: tk, qx: qx, kx: kx, vx: vx,
 		tq: map[int]int{}, tr: map[int]int{}, scale: d.ScaleRows, scaleAdd: d.ScaleAdd && !d.ScaleRows, rest: p.Remainders, windowed: windowed, keysAdjacent: keysAdjacent, NC: 1}
+	hm := *h
+	hm.Rows, hm.Query, hm.Dim = R, H, Dv
+	no := c.last.Bufs[c.last.Stores[0].Buf].Operand
+	if c.last.Folds {
+		// A pass of a form over passes: its fold reads the pass's maximum,
+		// sum and weighted sums, so the tile leaves them in a partial of one
+		// slot and the fold reads that (SplitRange.merge).
+		b.part = Operand{Kind: OperandScratch, Name: no.Name + ".flashpart", Of: no.Of}
+		b.stride = flashParts().stride(Dv)
+		k := b.kernel()
+		mg := SplitRange{Work: flashParts()}.merge(c.last, hm, R, 1, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out)
+		if mg == nil {
+			return nil, false
+		}
+		mg.Of, mg.Capacity = c.last.Of, c.last.Capacity
+		return []*Kernel{k, mg}, true
+	}
 	k := b.kernel()
 	nc, past := p.Split, 0
 	if nc == 0 {
@@ -401,12 +418,9 @@ func (p Flash) form(c expChain, d Device) ([]*Kernel, bool) {
 	whole := k
 	b.m, b.tq, b.tr, b.sums = nil, map[int]int{}, map[int]int{}, nil
 	b.NC = nc
-	no := c.last.Bufs[c.last.Stores[0].Buf].Operand
 	b.part = Operand{Kind: OperandScratch, Name: no.Name + ".flashpart", Of: no.Of}
 	b.stride = flashParts().stride(Dv)
 	k = b.kernel()
-	hm := *h
-	hm.Rows, hm.Query, hm.Dim = R, H, Dv
 	mg := SplitRange{Work: flashParts()}.merge(c.last, hm, R, b.NC, b.stride, b.part, c.vl.out, c.sm.out, c.mx.out)
 	mg.Of, mg.Capacity = c.last.Of, c.last.Capacity
 	if past == 0 {
@@ -806,7 +820,7 @@ func (b *flashBuild) kernel() *Kernel {
 		space = append(space, b.NC)
 	}
 	m := &Kernel{Name: "flash", Kind: PrimMatrix, Work: true, Group: 32 * g.TR * g.S / b.tm, Space: space,
-		Part: last.Part, Of: last.Of, Apart: last.Apart, Capacity: last.Capacity, RowsHeld: last.Capacity > 0}
+		Part: last.Part, Of: last.Of, Apart: last.Apart, Capacity: last.Capacity, RowsHeld: last.Capacity > 0, Sweep: last.Sweep}
 	b.m = m
 	b.st = m.buf(Buf{Kind: BufShared, Elem: U, Size: g.total, Operand: Operand{Kind: OperandScratch, Name: c.vl.out.Name + ".flash"}})
 	b.t = m.add(Node{Op: OpThread, Type: U})
@@ -1262,7 +1276,7 @@ func (b *flashBuild) rescaled(f, u int) int {
 func (b *flashBuild) output() {
 	U, F, m, g, last := ir.U32, ir.F32, b.m, b.g, b.c.last
 	st := last.Stores[0]
-	if b.NC > 1 {
+	if b.part.Name != "" {
 		b.partials()
 		return
 	}
@@ -1300,15 +1314,22 @@ func (b *flashBuild) output() {
 	}
 }
 
-// partials is a split's output: each of the thread's weighted sums into its
-// row and head's slot of the workgroup's share, and beside them the row's
-// maximum and sum, each element's thread writing the row's same two. An
-// empty share's slot holds no weight: its maximum the least, its sums 0.
+// partials is a split's output, or a pass's (NC 1): each of the thread's
+// weighted sums into its row and head's slot of the workgroup's share, and
+// beside them the row's maximum and sum, each element's thread writing the
+// row's same two. An empty share's slot holds no weight: its maximum the
+// least, its sums 0.
 func (b *flashBuild) partials() {
 	U, F, m, g := ir.U32, ir.F32, b.m, b.g
 	pb := m.buf(Buf{Kind: BufOut, Elem: F, Operand: b.part, Extent: b.R * b.H * b.NC * b.stride})
-	c := m.add(Node{Op: OpCoord, A: 2, Type: U})
-	pick := func(none, v int) int { return m.add(Node{Op: OpSelect, Type: F, A: b.empty, B: none, C: v}) }
+	var c int
+	pick := func(_, v int) int { return v }
+	if b.NC > 1 {
+		c = m.add(Node{Op: OpCoord, A: 2, Type: U})
+		pick = func(none, v int) int { return m.add(Node{Op: OpSelect, Type: F, A: b.empty, B: none, C: v}) }
+	} else {
+		c = m.u32(0)
+	}
 	zero := m.f32(0)
 	for u, f := range b.sums {
 		rloc, dd := b.split(u, g.TR*b.Dv, b.Dv)

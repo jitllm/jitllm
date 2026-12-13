@@ -552,7 +552,95 @@ func (g *devTier) holdFor(n uint64, keep *kvLayerPool, slot bool) (uint64, error
 			return before, nil
 		}
 	}
+	if lent := g.lendRoom(n); lent > 0 {
+		if g.room(n) && (!slot || g.keepsSlot(n)) {
+			if before, ok := g.claim(n); ok {
+				return before, nil
+			}
+		}
+		g.returnLend(lent)
+	}
 	return g.claimed, g.shortOf(n)
+}
+
+// lendRoom raises the budget for n bytes of state that cannot be re-read
+// -- history, a recurrent summary -- into the headroom the budget opened
+// without (Slot.Lend), where the device's free memory, read now, keeps
+// minHeadroom and its floor past them, and reports the bytes lent, 0 for
+// none. The headroom is a guess at open of what the driver takes beside the
+// budget; a reading at the growth replaces the guess where the history
+// would otherwise go to host memory and stream back every call (kvevict.go).
+// What the device stops spending goes back (giveLend). Callers hold g.mu.
+func (g *devTier) lendRoom(n uint64) uint64 {
+	short := g.lendShort(n)
+	if short == 0 {
+		return 0
+	}
+	g.limit += short
+	g.lent += short
+	if p := g.pool; g.pooled() {
+		p.SetLimit(p.Limit() + short)
+		g.lentPool = p.Limit()
+	}
+	g.HeadroomLends++
+	g.HeadroomLent = max(g.HeadroomLent, g.lent)
+	return short
+}
+
+// lendShort is what lendRoom would lend for n bytes, 0 where it lends
+// nothing. Callers hold g.mu.
+func (g *devTier) lendShort(n uint64) uint64 {
+	if g.lend <= g.lent {
+		return 0
+	}
+	g.settleRounding()
+	need := n + g.reserved() + g.slack()
+	short := sat(g.used+need, g.limit)
+	if p := g.pool; g.pooled() {
+		short = max(short, sat(p.Used()+sat(need, g.claimed), p.Limit()))
+	}
+	if short == 0 || g.lent+short > g.lend {
+		return 0
+	}
+	free, err := freeOf(g.dev)
+	if err != nil || free < n+minHeadroom+g.floor {
+		return 0
+	}
+	return short
+}
+
+// pooled reports whether g's budget is also its device pool's, a device
+// heap with a limit of its own. Callers hold g.mu.
+func (g *devTier) pooled() bool {
+	p := g.pool
+	return p != nil && !p.Host() && p.Limit() > 0
+}
+
+// giveLend gives back the lent budget the device no longer spends, once no
+// operation holds room (claimed). Callers hold g.mu.
+func (g *devTier) giveLend() {
+	if g.lent == 0 || g.claimed > 0 || g.lendHeld {
+		return
+	}
+	g.returnLend(g.lent - min(g.lent, sat(g.used, g.limit-g.lent)))
+}
+
+// returnLend lowers the budget by back of what it lent, and the pool's limit
+// with it while no one has set the pool's since. Callers hold g.mu.
+func (g *devTier) returnLend(back uint64) {
+	back = min(back, g.lent)
+	if back == 0 {
+		return
+	}
+	g.limit -= back
+	g.lent -= back
+	if p := g.pool; p != nil && g.lentPool != 0 && p.Limit() == g.lentPool {
+		p.SetLimit(p.Limit() - back)
+		g.lentPool = p.Limit()
+	}
+	if g.lent == 0 {
+		g.lentPool = 0
+	}
 }
 
 // roomHold is room with the pool's bytes taken in the same step (claim).
@@ -1070,6 +1158,9 @@ func (g *devTier) pinBytes() uint64 {
 func (g *devTier) SetBudget(bytes uint64) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// A figure the caller sets is the most the device spends: nothing is
+	// lent past it (Slot.Lend).
+	g.lend = 0
 	return g.setBudget(bytes, true)
 }
 
@@ -1083,6 +1174,8 @@ func (g *devTier) setBudget(bytes uint64, pageOut bool) int {
 	}
 	lowered := bytes < g.limit
 	g.limit = bytes
+	// A budget set is the budget: whatever was lent into the headroom ends.
+	g.lent, g.lentPool = 0, 0
 	g.kvTight = false
 	// A lowered budget is paid from the KV pools' free pages first: every
 	// layer gives back what its sequences do not hold (shrinkKVLayer), so a

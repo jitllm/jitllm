@@ -753,6 +753,10 @@ type Stats struct {
 	Captures int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
+	// HeadroomLends counts the times history grew into the headroom the
+	// budget held back (lendRoom), and HeadroomLent is the most lent at once.
+	HeadroomLends int
+	HeadroomLent  uint64
 	// KVStageReads counts page reads the card refused a buffer for, which
 	// was read back through the pool's reserve (readStaged).
 	KVStageReads int
@@ -794,8 +798,9 @@ type Stats struct {
 	// than one sequence (pagedStreamPrep).
 	KVStreamJoint int
 	// ComposedStreamPasses counts the passes of composed blocks over
-	// evicted history (streamRun).
-	ComposedStreamPasses int
+	// evicted history (streamRun), and ComposedStreamCalls the block calls
+	// that ran them.
+	ComposedStreamPasses, ComposedStreamCalls int
 	// PipelinePieces counts the pieces of pipelined prompt chunks this device
 	// ran (GPU.pipeline).
 	PipelinePieces int
@@ -1179,6 +1184,8 @@ func (s *Stats) add(o Stats) {
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
 	s.KVEvictions += o.KVEvictions
+	s.HeadroomLends += o.HeadroomLends
+	s.HeadroomLent = max(s.HeadroomLent, o.HeadroomLent)
 	s.KVStageReads += o.KVStageReads
 	s.KVWindowReleased += o.KVWindowReleased
 	s.KVPagesMapped += o.KVPagesMapped
@@ -1198,6 +1205,7 @@ func (s *Stats) add(o Stats) {
 	s.KVStreamPasses += o.KVStreamPasses
 	s.KVStreamJoint += o.KVStreamJoint
 	s.ComposedStreamPasses += o.ComposedStreamPasses
+	s.ComposedStreamCalls += o.ComposedStreamCalls
 	s.PipelinePieces += o.PipelinePieces
 	s.RunPhases += o.RunPhases
 	s.HaloPieces += o.HaloPieces
@@ -1436,6 +1444,7 @@ func (g *devTier) unclaim(before uint64) {
 		g.pool.give(g.claimed - before)
 		g.claimed = before
 	}
+	g.giveLend()
 }
 
 // poolTake charges n bytes to the pool, from the open scratch window's
@@ -1628,6 +1637,7 @@ func (g *devTier) refundTo(n uint64, held bool) {
 		g.pool.give(n - k)
 	}
 	g.settleRounding()
+	g.giveLend()
 }
 
 // keepFreed takes what the page-out under way keeps (keepBack) of n bytes it
@@ -2001,6 +2011,14 @@ type devShared struct {
 	mvPartCap int
 	used      uint64
 	limit     uint64
+	// lend is the most the budget may rise past limit for state that
+	// cannot be re-read (Slot.Lend), lent the part of limit lent now, and
+	// lentPool the pool's limit the last lend left, which a give-back
+	// lowers only while no one else has set it (lendRoom).
+	lend, lent, lentPool uint64
+	// lendHeld keeps what was lent while a growth of every layer at once is
+	// under way (expectKV).
+	lendHeld bool
 	// floor is the memory this device keeps free (Slot.Floor); keepCap is
 	// the budget it opened with and keepPool its pool's limit then, the most
 	// a raise of the watch gives back (keepFloor).
@@ -2322,6 +2340,11 @@ type Slot struct {
 	// Floor is the memory the device keeps free (KeepFree), 0 none: Bytes
 	// was planned with it, and the tier's watch keeps it while it runs.
 	Floor uint64
+	// Lend is how far history may grow past Bytes into memory the device
+	// reports free when it grows (devTier.lendRoom): the headroom a budget
+	// read from the device's free memory held back. 0 lends nothing, as for
+	// a figure the caller asked for.
+	Lend uint64
 }
 
 // defaultBudget is the budget when neither the caller nor the device says:
@@ -2443,6 +2466,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		res:    map[resKey]*resident{},
 		limit:  limit,
 		floor:  s.Floor,
+		lend:   s.Lend,
 		// The pool's limit is read below, once it is the pool's.
 		keepCap: limit,
 	}))

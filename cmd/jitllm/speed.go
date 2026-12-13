@@ -318,9 +318,9 @@ func speedCmd(procStart time.Time, args []string) error {
 				len(busy), medianF32(busy), medianF32(gap), float64(tg.Microseconds())/float64(*n))
 		}
 		if timed && d != nil {
-			fmt.Printf("device %s: prompt on %d/%d blocks, decode on %d, %d spill(s), %d relocation(s)+reclaim(s), %s\n", name,
+			fmt.Printf("device %s: prompt on %d/%d blocks, decode on %d, %d spill(s), %d relocation(s)+reclaim(s), %s%s\n", name,
 				ppOn, m.Cfg.NLayer, st2.GPULayers(), spills+st2.Spills(),
-				moves+st2.Relocations()+st2.Reclaims(), deviceStats(d))
+				moves+st2.Relocations()+st2.Reclaims(), deviceStats(d), deviceBudgets(d))
 			// JITLLM_SPEED_WALL=1: the decode as a fraction of the card's read
 			// wall, measured here (RULE 1). The bytes are the resident
 			// weights, each read once a token by a dense decode.

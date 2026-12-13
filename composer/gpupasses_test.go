@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 
@@ -153,6 +154,23 @@ func attendInPasses(t *testing.T, d backend.Device, c passCase) {
 		return codes
 	}
 	whole, inPasses := form(false), form(true)
+	if c.matrix {
+		// On the matrix unit a prompt chunk's attention is the flash form,
+		// over the whole history and pass by pass alike: a pass left to the
+		// staged kernels writes every row's scores for every key of the pass.
+		flashIn := func(codes []composer.Code) int {
+			n := 0
+			for _, cd := range codes {
+				if slices.Contains(cd.Passes, "flash") {
+					n++
+				}
+			}
+			return n
+		}
+		if fw, fp := flashIn(whole), flashIn(inPasses); fw == 0 || fp == 0 {
+			t.Fatalf("flash codes: %d over the whole history, %d over passes; both must run the flash form", fw, fp)
+		}
+	}
 
 	rng := rand.New(rand.NewSource(5))
 	w, qw := kvh*dim, heads*dim

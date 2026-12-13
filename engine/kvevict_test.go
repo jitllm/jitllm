@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/nn"
 )
 
 // evictRun is one arm of the eviction gate: the model placed whole on the
@@ -27,6 +28,8 @@ type evictRun struct {
 	// turnPasses is how many streamed passes the second prompt took, and
 	// turnAfter the blocks on the card after it.
 	turnPasses, turnAfter int
+	// prompt is what the second prompt's chunks alone ran.
+	prompt streamCounts
 	// squeeze is what an unconstrained arm measured for the squeezed arms of
 	// its configuration.
 	squeeze evictSqueeze
@@ -123,7 +126,7 @@ func evictGateOn(t *testing.T, m *model.Model) *evictGate {
 		}
 		eg.host = append(eg.host, append([]float32(nil), lg...))
 	}
-	eg.hostTurn = eg.second(t, st)
+	eg.hostTurn = eg.second(t, st, nil)
 	return eg
 }
 
@@ -133,11 +136,15 @@ func (eg *evictGate) seq() int {
 	return len(eg.prompt) + evictDecode + len(eg.turn) + evictTurnSteps + 1
 }
 
-// second runs the second prompt and evictTurnSteps greedy steps after it.
-func (eg *evictGate) second(t *testing.T, st *Instance) [][]float32 {
+// second runs the second prompt and evictTurnSteps greedy steps after it;
+// prompted, where set, is called after the prompt and before the steps.
+func (eg *evictGate) second(t *testing.T, st *Instance, prompted func()) [][]float32 {
 	lg, err := st.Prefill(eg.turn)
 	if err != nil {
 		t.Fatalf("the second prompt: %v", err)
+	}
+	if prompted != nil {
+		prompted()
 	}
 	out := [][]float32{append([]float32(nil), lg...)}
 	for range evictTurnSteps {
@@ -237,14 +244,30 @@ func (eg *evictGate) run(t *testing.T, sq *evictSqueeze, cfg func(*gpu.Config), 
 	}
 	r.squeeze.end = g.Stats().KVBytes
 	r.after = st.devCount()
-	before := g.Stats().KVStreamPasses
-	r.logits = append(r.logits, eg.second(t, st)...)
+	s1 := g.Stats()
+	before := s1.KVStreamPasses
+	r.logits = append(r.logits, eg.second(t, st, func() { r.prompt = countsOf(g.Stats()).since(countsOf(s1)) })...)
 	r.st, r.turnAfter = g.Stats(), st.devCount()
 	if sq == nil {
 		r.squeeze.rest = max(r.squeeze.rest, evictRest(r.st)-min(evictRest(r.st), evictRest(s0)))
 	}
 	r.turnPasses = r.st.KVStreamPasses - before
 	return r
+}
+
+// streamCounts is what a run's streamed calls ran: the block calls that
+// read their history in passes, their passes, those of them that uploaded
+// evicted pages, and the attention launches on the matrix unit's flash form.
+type streamCounts struct {
+	calls, passes, uploads, flash int
+}
+
+func countsOf(s gpu.Stats) streamCounts {
+	return streamCounts{s.ComposedStreamCalls, s.ComposedStreamPasses, s.KVStreamPasses, s.AttendPart(nn.EveryPart)}
+}
+
+func (c streamCounts) since(o streamCounts) streamCounts {
+	return streamCounts{c.calls - o.calls, c.passes - o.passes, c.uploads - o.uploads, c.flash - o.flash}
 }
 
 // stepSpread is the 90th percentile and the largest of got's per-step logit
