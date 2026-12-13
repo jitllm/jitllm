@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -59,18 +61,46 @@ func (s *Instance) PageBudget() uint64 { return s.pageQuota.Load() }
 
 // holdOn makes o the device route r holds the model on (nn.ModelOwner),
 // letting the one it held go: a device keeps what the model placed until the
-// last instance holding it lets it go.
+// last instance holding it lets it go, and what the pages the prefix cache
+// names there keep until each instance that let it go forgets it
+// (forgetLeft).
 func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 	if o == s.owners[r] {
 		return
 	}
 	if s.owners[r] != nil {
 		s.owners[r].ReleaseModel(s.m.Id)
+		if c, ok := s.owners[r].(nn.ModelCloser); ok {
+			s.released = append(s.released, c)
+		}
 	}
 	s.owners[r] = o
-	if o != nil {
-		o.HoldModel(s.m.Id)
+	if o == nil {
+		return
 	}
+	o.HoldModel(s.m.Id)
+	if c, ok := o.(nn.ModelCloser); ok {
+		if i := slices.Index(s.released, c); i >= 0 {
+			s.released = slices.Delete(s.released, i, i+1)
+			c.ForgetModel(s.m.Id, nil)
+		}
+	}
+}
+
+// forgetLeft tells every device the instance let go while it lived that it is
+// closing (nn.ModelCloser.ForgetModel): what the pages the prefix cache
+// names kept there goes once no instance holds the model and none that let
+// it go lives, the pages handed to the store its sessions share first
+// (kvHome).
+func (s *Instance) forgetLeft() {
+	for _, c := range s.released {
+		if s.homeStore != nil {
+			c.ForgetModel(s.m.Id, instHome{s})
+		} else {
+			c.ForgetModel(s.m.Id, nil)
+		}
+	}
+	s.released = nil
 }
 
 // letGo is a closing instance's release of route r's device (nn.ModelCloser):
@@ -81,7 +111,7 @@ func (s *Instance) letGo(r int) {
 	s.owners[r] = nil
 	switch c, ok := o.(nn.ModelCloser); {
 	case ok && s.homeStore != nil:
-		c.CloseModel(s.m.Id, s.kvHome)
+		c.CloseModel(s.m.Id, instHome{s})
 	case ok:
 		c.CloseModel(s.m.Id, nil)
 	case o != nil:

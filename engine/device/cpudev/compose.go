@@ -2,14 +2,12 @@ package cpudev
 
 import (
 	"errors"
-	"runtime"
 	"sync"
 	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer"
-	hw "github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
-	"github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -21,6 +19,8 @@ import (
 type Composer struct {
 	forms   *Forms
 	isa     cpu.ISA
+	target  *cpu.Target
+	store   *tune.Store
 	workers int
 	float   bool
 	launch  int
@@ -38,10 +38,11 @@ func (c *Composer) Place() func() {
 	return func() { c.placing.Add(-1) }
 }
 
-// NewComposer is a composition through forms for a CPU of ISA isa and
-// workers workers; float forms the float reference.
-func NewComposer(forms *Forms, isa cpu.ISA, workers int, float bool) *Composer {
-	return &Composer{forms: forms, isa: isa, workers: workers, float: float}
+// NewComposer is a composition through forms for the CPU t states and
+// workers workers, priced from its profile in store (tune.Store.Host);
+// float forms the float reference.
+func NewComposer(forms *Forms, t *cpu.Target, workers int, float bool, store *tune.Store) *Composer {
+	return &Composer{forms: forms, isa: t.ISA(), target: t, store: store, workers: workers, float: float}
 }
 
 // Target is the composer's description of a CPU of ISA isa and workers
@@ -60,10 +61,11 @@ func (c *Composer) ISA() cpu.ISA { return c.isa }
 func (c *Composer) Device() composer.Device {
 	d := Target(c.isa, c.workers)
 	if !c.probed {
-		if name, err := probe.HostName(); err == nil {
-			if p, ok := hw.Known(name, runtime.GOARCH); ok {
-				c.launch = p.Device.LaunchWords()
-			}
+		// The first composition on a CPU the store holds no profile of
+		// measures it (tune.Store.Measure).
+		c.store.Measure(c.target, nil, false)
+		if p, ok := c.store.Host(c.target); ok {
+			c.launch = p.Device.LaunchWords()
 		}
 		c.probed = true
 	}

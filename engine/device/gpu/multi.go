@@ -27,11 +27,12 @@ import (
 //
 // TuneOff keeps the given order, for tests that want a deterministic placement
 // (and for fakeTier, whose instant answers would order it by noise).
-func order(devs []backend.Device, tune TuneMode, verbose bool) []backend.Device {
-	if len(devs) < 2 || tune == TuneOff {
+func order(devs []backend.Device, kb knobs) []backend.Device {
+	if len(devs) < 2 || kb.tune == TuneOff {
 		return devs
 	}
-	_, rates := probe(devs)
+	kb.store.Measure(nil, devs, kb.tune == TuneForce)
+	_, rates := probe(devs, kb.store)
 	idx := make([]int, len(devs))
 	for i := range idx {
 		idx[i] = i
@@ -44,7 +45,7 @@ func order(devs []backend.Device, tune TuneMode, verbose bool) []backend.Device 
 	for i, j := range idx {
 		out[i] = devs[j]
 	}
-	if verbose {
+	if kb.verbose {
 		for i, j := range idx {
 			fmt.Fprintf(os.Stderr, "jitllm: order %d %-6s %-40s %8.1f Gmac/s\n",
 				i, devs[j].API(), devs[j].Name(), rates[j])
@@ -2785,13 +2786,13 @@ func (g *GPU) MapKV(li, page int, key string, end int) bool { return g.mapKV(0, 
 
 // SnapRec, HasRec and LoadRec are the zero session's restore points of
 // block li, on the device holding it (nn.RecShareDevice).
-func (g *GPU) SnapRec(li int, key string) bool { return g.recShare(0, li, key, 0) }
-func (g *GPU) HasRec(li int, key string) bool  { return g.recShare(0, li, key, 1) }
-func (g *GPU) LoadRec(li int, key string) bool { return g.recShare(0, li, key, 2) }
+func (g *GPU) SnapRec(li, n int, key string) bool { return g.recShare(0, li, n, key, 0) }
+func (g *GPU) HasRec(li int, key string) bool     { return g.recShare(0, li, 0, key, 1) }
+func (g *GPU) LoadRec(li int, key string) bool    { return g.recShare(0, li, 0, key, 2) }
 
 // SnapRecs and PublishKVs are the zero session's batches (nn.RecShareDevice,
 // nn.KVShareDevice).
-func (g *GPU) SnapRecs(lis []int32, key string) bool { return g.snapRecs(0, lis, key) }
+func (g *GPU) SnapRecs(lis []int32, n int, key string) bool { return g.snapRecs(0, lis, n, key) }
 func (g *GPU) PublishKVs(lis, pages []int32, keys []string) bool {
 	return g.publishKVsBatch(0, lis, pages, keys)
 }
@@ -2813,12 +2814,12 @@ func (g *GPU) ownerOf(sid uint64, lis []int32) *devTier {
 	return d
 }
 
-func (g *GPU) snapRecs(sid uint64, lis []int32, key string) bool {
+func (g *GPU) snapRecs(sid uint64, lis []int32, n int, key string) bool {
 	if d := g.ownerOf(sid, lis); d != nil {
-		return d.snapRecs(sid, lis, key)
+		return d.snapRecs(sid, lis, n, key)
 	}
 	for _, li := range lis {
-		if !g.recShare(sid, int(li), key, 0) {
+		if !g.recShare(sid, int(li), n, key, 0) {
 			return false
 		}
 	}
@@ -2844,11 +2845,11 @@ func (g *GPU) publishKVsBatch(sid uint64, lis, pages []int32, keys []string) boo
 	return ok
 }
 
-func (g *GPU) recShare(sid uint64, li int, key string, op int) bool {
+func (g *GPU) recShare(sid uint64, li, n int, key string, op int) bool {
 	g.mu.Lock()
 	d := g.at(sid, li)
 	g.mu.Unlock()
-	return d != nil && d.recShareCall(sid, li, key, op)
+	return d != nil && d.recShareCall(sid, li, n, key, op)
 }
 
 func (g *GPU) publishKV(sid uint64, li, page int, key string) bool {
@@ -3201,7 +3202,7 @@ func (g *GPU) ReleaseLayers(lo, hi int) {
 
 // ReleaseLayersHome is ReleaseLayers handing home every page the cards give
 // up that they name for the prefix cache (nn.KVHomeDevice).
-func (g *GPU) ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32)) {
+func (g *GPU) ReleaseLayersHome(lo, hi int, home nn.Homer) {
 	g.releaseLayers(0, lo, hi, true, home)
 }
 
@@ -3232,7 +3233,7 @@ func (g *GPU) ReleaseForms(lo, hi int) {
 // re-capture for nothing. The next offer starts at the device holding the
 // block below it (from), so the room the release freed is offered first.
 // keep leaves a released block's code on its device (devTier.releaseBlock).
-func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home func(li, page int, key string, k, v []float32)) {
+func (g *GPU) releaseLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) {
 	g.settle()
 	g.mu.Lock()
 	if g.spillFrom != nil && g.spillLi >= lo && g.spillLi < hi {

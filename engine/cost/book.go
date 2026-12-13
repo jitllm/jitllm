@@ -33,6 +33,16 @@ type Book struct {
 	formed map[bookKey]formedPrice
 	obs    []observation
 	scale  map[Device]float64
+	// steps is the steps observed on each device, prior what earlier runs
+	// observed of it (Prior).
+	steps map[Device]int
+	prior map[Device]Scale
+}
+
+// Scale is a device's observed scale and the steps it was observed over.
+type Scale struct {
+	Scale float64
+	Steps int
 }
 
 type bookKey struct {
@@ -61,7 +71,8 @@ func NewBook(f composer.Model) (*Book, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Book{f: f, parts: parts, keys: composer.NewStorageKeys(parts), formed: map[bookKey]formedPrice{}, scale: map[Device]float64{}}
+	b := &Book{f: f, parts: parts, keys: composer.NewStorageKeys(parts), formed: map[bookKey]formedPrice{}, scale: map[Device]float64{},
+		steps: map[Device]int{}, prior: map[Device]Scale{}}
 	for _, p := range parts {
 		b.st = append(b.st, stating(f, p))
 	}
@@ -193,13 +204,50 @@ func (b *Book) split(p Placement, s composer.Step) (map[Device]float64, float64,
 	return on, seams, total, formed
 }
 
-// scaleOf is device d's observed scale, 1 where nothing was observed on it.
-// Its caller holds mu.
+// scaleOf is device d's observed scale: its prior where nothing was
+// observed on it in this book, 1 where nothing was ever. Its caller holds
+// mu.
 func (b *Book) scaleOf(d Device) float64 {
 	if x, ok := b.scale[d]; ok {
 		return x
 	}
+	if p, ok := b.prior[d]; ok {
+		return p.Scale
+	}
 	return 1
+}
+
+// Scales is each device's observed scale and the steps behind it, its
+// prior's among them: what a later run on this machine starts from
+// (Prior).
+func (b *Book) Scales() map[Device]Scale {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[Device]Scale{}
+	for d, p := range b.prior {
+		out[d] = p
+	}
+	for d, n := range b.steps {
+		out[d] = Scale{Scale: b.scaleOf(d), Steps: n + b.prior[d].Steps}
+	}
+	return out
+}
+
+// priorSteps is the most steps a prior weighs as, so this run's steps still
+// move a scale earlier runs settled.
+const priorSteps = 32
+
+// Prior is what earlier runs observed of device d, p: d's scale starts at
+// it, and the fit holds it there as p.Steps observed steps would (at most
+// priorSteps), in place of holding it toward one. A scale that is not
+// finite and positive, or no steps, is no prior.
+func (b *Book) Prior(d Device, p Scale) {
+	if !(p.Scale > 0) || math.IsInf(p.Scale, 0) || p.Steps < 1 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.prior[d] = Scale{Scale: min(max(p.Scale, 0.1), 10), Steps: p.Steps}
 }
 
 // Observe notes that placement p's step s was seen to take seconds, and
@@ -214,6 +262,9 @@ func (b *Book) Observe(p Placement, s composer.Step, seconds float64) {
 	defer b.mu.Unlock()
 	on, seams, _, _ := b.split(p, s)
 	b.obs = append(b.obs, observation{on: on, seams: seams, seconds: seconds})
+	for d := range on {
+		b.steps[d]++
+	}
 	b.fit()
 }
 
@@ -242,10 +293,17 @@ func (b *Book) fit() {
 	}
 	n := len(devs)
 	a := make([][]float64, n)
-	for i := range a {
+	for i, d := range devs {
 		a[i] = make([]float64, n+1)
-		a[i][i] = observedHold
-		a[i][n] = observedHold
+		// A step weighs (x/seconds)^2, about one over the scale squared: a
+		// prior of k steps holds its scale as k such steps would.
+		hold, toward := observedHold, 1.0
+		if p, ok := b.prior[d]; ok {
+			hold += float64(min(p.Steps, priorSteps)) / (p.Scale * p.Scale)
+			toward = p.Scale
+		}
+		a[i][i] = hold
+		a[i][n] = hold * toward
 	}
 	for _, o := range b.obs {
 		w := 1 / (o.seconds * o.seconds)

@@ -134,6 +134,7 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 		pro, dem, up, home := e.OrchCounts()
 		t.Logf("%v held=%v moved=%v: turn 1 restored %d of %d, turn 2 %d of %d, again %d of %d; orchestrator %d promotions, %d demotions, %d up, %d home",
 			ids, held, moved, a1.finished, a1.promptTokens, a2.finished, a2.promptTokens, a3.finished, a3.promptTokens, pro, dem, up, home)
+		unloadDemoted(t, e, sid, moved)
 		return turns{a1.finished, a2.finished, a3.finished, a2.ids}
 	}
 	for _, held := range []bool{false, true} {
@@ -163,4 +164,53 @@ func TestACardReusesAConversationsPrefixBesideOtherModels(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unloadDemoted demotes the chat model again when moved -- a model sent home
+// for another and never promoted after -- and unloads it, its session
+// closed first. Its card must hold nothing of it afterwards, by the backend's
+// count, and the pages the card still named for its prefix must have gone
+// home first: a demoted instance's close gives back what the named pages kept on
+// the card though it no longer holds it (gpu.GPU.ForgetModel).
+func unloadDemoted(t *testing.T, e *Engine, sid string, moved bool) {
+	t.Helper()
+	lm, err := e.resolveModel("Qwen3-0.6B-Q8_0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := lm.gpuTier()
+	if g == nil {
+		return
+	}
+	if moved {
+		moves := len(e.OrchMoves())
+		if s, err := e.Session(sid); err == nil {
+			e.demote(s, "test")
+		} else {
+			e.demoteIdle(lm, "test")
+		}
+		mv := e.OrchMoves()
+		if len(mv) == moves {
+			t.Fatalf("the chat model's second demotion moved nothing")
+		}
+		if err := mv[len(mv)-1].Err; err != nil {
+			t.Errorf("the chat model's second demotion: %v", err)
+		}
+	}
+	held := g.Stats()
+	if sid != "" {
+		if err := e.CloseSession(sid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.UnloadModel(lm.id, true); err != nil {
+		t.Fatal(err)
+	}
+	st := g.Stats()
+	if st.Allocated != 0 || held.Allocated != 0 && st.KVPagesHomed == held.KVPagesHomed {
+		t.Errorf("moved=%v: unloading the chat model left %d bytes on its card by the backend's count (%d before) "+
+			"and homed %d of the pages the card named", moved, st.Allocated, held.Allocated, st.KVPagesHomed-held.KVPagesHomed)
+	}
+	t.Logf("moved=%v: unloaded, %d bytes left on the card of %d, %d named pages homed",
+		moved, st.Allocated, held.Allocated, st.KVPagesHomed-held.KVPagesHomed)
 }

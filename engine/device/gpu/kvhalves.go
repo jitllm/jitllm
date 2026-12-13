@@ -94,6 +94,12 @@ func newConvSizes(c convPage) *pageConv {
 	return &pageConv{fBytes: c.rows * c.w * 4, hBytes: c.rows * c.pool.Words(c.w) * 4}
 }
 
+// stageBytes is what c's staging holds on the card: a page's floats and its
+// words.
+func (c convPage) stageBytes() uint64 {
+	return uint64(c.rows*c.w*4 + c.rows*c.pool.Words(c.w)*4)
+}
+
 // stage makes the page's staging on the card.
 func (c *pageConv) stage() error {
 	var err error
@@ -118,7 +124,9 @@ func (c *pageConv) close() {
 
 // formConv forms, at a placement, the page conversion c a history copy or
 // a move runs (keptConv): the device's, held on a lane of its own and run under
-// g.mu, its staging made at its first run. Callers hold g.mu.
+// g.mu, its staging made with it and charged to the pool as the device's own
+// buffers (scratchWin). A move off a full card reads through that staging:
+// it needs no room of its own. Callers hold g.mu.
 func (g *devTier) formConv(c convPage) error {
 	if g.convs[c] != nil {
 		return nil
@@ -133,6 +141,11 @@ func (g *devTier) formConv(c convPage) error {
 		pc.widen, err = v.servedConv(c, true)
 	}
 	g.prewarming = was
+	if err == nil {
+		win := g.scratchWin()
+		err = pc.stage()
+		win.close()
+	}
 	if err != nil {
 		v.dropLaneParts(v.lane)
 		return err
@@ -153,21 +166,12 @@ func (g *devTier) formGeomConv(k kvGeom, p int) error {
 	return nil
 }
 
-// keptConv is the conversion formConv formed, staged at the first call
-// and charged to the pool as the device's own buffers (scratchWin).
-// Callers hold g.mu.
+// keptConv is the conversion formConv formed with its staging. Callers hold
+// g.mu.
 func (g *devTier) keptConv(c convPage) (*pageConv, error) {
 	pc := g.convs[c]
 	if pc == nil {
 		return nil, fmt.Errorf("a history page's conversion of %d rows of %d floats into %+v was not formed at placement", c.rows, c.w, c.pool)
-	}
-	if pc.f == nil {
-		win := g.scratchWin()
-		err := pc.stage()
-		win.close()
-		if err != nil {
-			return nil, err
-		}
 	}
 	return pc, nil
 }

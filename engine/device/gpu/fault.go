@@ -141,6 +141,8 @@ type Faults struct {
 	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
 	// SetFloorFault); "" is none.
 	paged, rec, rows, room, floor string
+	// refused counts the allocations the "full" room fault refused.
+	refused atomic.Int64
 	// leaked is what the floor's "leak" kept.
 	leakMu sync.Mutex
 	leaked []backend.Buf
@@ -357,6 +359,8 @@ func (c *Config) formFaultedAsDevice() bool {
 //	"histtype" a block's pool keys drop the history type (kvpool.go's
 //	          typedKey): a session holding another type than the block's
 //	          first is seated in the first's pool and runs its forms
+//	"nohome"  a history's read back to the host fails: a move of it off
+//	          the card does not complete
 //
 // SetPagedFault arms one violation for the calls after it; "" disarms.
 func (f *Faults) SetPagedFault(v string) { f.paged = v }
@@ -434,11 +438,38 @@ func (c *Config) rowsFaulted(f string) bool { return c.fault != nil && c.fault.r
 //	                  the error and the step is refused by name
 //	"nobuild-room"    the same, and RowsRoom reads it as no room, so the
 //	                  blocks move to the CPU and the step runs on the host
+//	"full"            the card has no byte left: every allocation on it is
+//	                  refused (AllocsRefused counts them)
 //
 // SetRoomFault arms one shortage for the calls after it; "" disarms.
 func (f *Faults) SetRoomFault(v string) { f.room = v }
 
 func (c *Config) roomFaulted(f string) bool { return c.fault != nil && c.fault.room == f }
+
+// AllocsRefused is how many allocations the "full" room fault refused.
+func (f *Faults) AllocsRefused() int64 { return f.refused.Load() }
+
+const errInjectedFull tierError = "injected full card (SetRoomFault \"full\")"
+
+// allocFault is the "full" room fault's refusal of an allocation.
+func (g *devTier) allocFault() error {
+	if !g.roomFaulted("full") {
+		return nil
+	}
+	g.fault.refused.Add(1)
+	return errInjectedFull
+}
+
+const errInjectedNoHome tierError = "injected read-back failure (SetPagedFault \"nohome\")"
+
+// homeFault is the "nohome" paged fault's failure of a history's read back
+// to the host.
+func (g *devTier) homeFault() error {
+	if g.pagedFaulted("nohome") {
+		return errInjectedNoHome
+	}
+	return nil
+}
 
 // SetFloorFault names a deliberate error in a free-memory floor's wiring, so
 // its gates can run the violation and demand it fails (RULE 10):

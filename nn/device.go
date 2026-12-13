@@ -1170,23 +1170,33 @@ type KVShareDevice interface {
 
 // KVHomeDevice is a KVShareDevice whose named pages go home with their
 // block: ReleaseLayersHome is ReleaseLayers, and every page a block gives up
-// that the device names is handed to home first, block li's page by its
-// key, keys and values [P][kvDim] floats each; UploadKV writes such a page
-// into the session's page of block li and names it key there, the
-// sequence then written to end at least, the pages below it the session's.
+// that the device names, and every restore point it keeps (RecShareDevice),
+// is handed to home first; UploadKV writes such a page into the session's
+// page of block li and names it key there, the sequence then written to end
+// at least, the pages below it the session's.
 type KVHomeDevice interface {
-	ReleaseLayersHome(lo, hi int, home func(li, page int, key string, k, v []float32))
+	ReleaseLayersHome(lo, hi int, home Homer)
 	UploadKV(li, page int, key string, k, v []float32, end int) bool
+}
+
+// Homer takes what a device gives up of the prefix cache, read back as it
+// frees it: HomeKV block li's page by its key, keys and values [P][kvDim]
+// floats each; HomeRec linear block li's restore point by its key and the
+// store index SnapRec named it with, its convolution rows and its summary.
+type Homer interface {
+	HomeKV(li, page int, key string, k, v []float32)
+	HomeRec(li, n int, key string, conv, state []float32)
 }
 
 // RecShareDevice is a device that keeps a linear block's restore points where
 // its state lives (engine/device/gpu/recshare.go): SnapRec copies the session's
-// state of block li into the snapshot named key, HasRec says one is kept, and
-// LoadRec copies it into the session's state. Nothing crosses the bus.
+// state of block li into the snapshot named key, at the store index n the
+// host keeps such a point under, HasRec says one is kept, and LoadRec copies
+// it into the session's state. Nothing crosses the bus.
 type RecShareDevice interface {
-	SnapRec(li int, key string) bool
+	SnapRec(li, n int, key string) bool
 	// SnapRecs is SnapRec for every block of lis at one point, in one call.
-	SnapRecs(lis []int32, key string) bool
+	SnapRecs(lis []int32, n int, key string) bool
 	HasRec(li int, key string) bool
 	LoadRec(li int, key string) bool
 }
@@ -1338,8 +1348,14 @@ type ModelOwner interface {
 // ModelCloser is a ModelOwner told when an instance holding it closes: the
 // last such release gives back everything the model placed, the pages the
 // prefix cache names there too, handing each to home first when it is set.
+// ForgetModel is an instance that let the device go while it lived
+// (ReleaseModel), and so kept what the pages the prefix cache name there,
+// no longer keeping it: it holds the model again, or it is closing. Once no
+// instance holds the model and none that let it go lives, what they kept
+// goes, as CloseModel's last release does.
 type ModelCloser interface {
-	CloseModel(model uint64, home func(li, page int, key string, k, v []float32))
+	CloseModel(model uint64, home Homer)
+	ForgetModel(model uint64, home Homer)
 }
 
 // ModelTier is a device that serves several models by handing each its own

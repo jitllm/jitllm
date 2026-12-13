@@ -10,6 +10,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/sched"
 )
@@ -24,7 +25,11 @@ type CPU struct {
 	// execs are the CPU as instances open it, one per option set (Execs).
 	execs  map[[2]bool]*Execs
 	Target *cpu.Target
-	pool   []cpu.PoolOption
+	// Tune is where the CPU's profile is kept, measured on the first
+	// composition where it holds none; nil prices it from the hardware
+	// table.
+	Tune *tune.Store
+	pool []cpu.PoolOption
 
 	mu     sync.Mutex
 	models map[uint64]*modelOn

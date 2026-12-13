@@ -450,7 +450,7 @@ type Setup struct {
 // seat on c, given up when it closes.
 func (c *CPU) Attach(st Setup) *Exec {
 	workers := cpu.NewPool(append(c.PoolOptions(), cpu.WithServingSplit(st.Split))...)
-	e := NewExec(workers, NewComposer(c.Forms(st.Model), c.Target.ISA(), workers.Workers(), st.Float))
+	e := NewExec(workers, NewComposer(c.Forms(st.Model), c.Target, workers.Workers(), st.Float, c.Tune))
 	e.cpu, e.seat = c, c.Sit()
 	e.useFrames(st.Frames)
 	e.fuseOff, e.tries, e.opened = st.NoFuse, st.Tries, st.Runs
