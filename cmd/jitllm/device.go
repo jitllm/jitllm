@@ -181,6 +181,20 @@ func deviceStats(d nn.LayerDevice) string {
 	if st.PageIns > 0 || st.PageOuts > 0 {
 		s += fmt.Sprintf("; %d slot(s), %d page-in(s), %d page-out(s)", st.Slots, st.PageIns, st.PageOuts)
 	}
+	// A history pool's growths copy every page it holds, through the host
+	// where the card has no room for both copies, and history the card had
+	// no room for streams back every call: either otherwise looks like a slow
+	// attention kernel.
+	if st.KVGrows > 0 {
+		s += fmt.Sprintf("; history pool: %d growth(s), %d through host memory", st.KVGrows, st.KVHostCopies)
+	}
+	if st.HeadroomLends > 0 {
+		s += fmt.Sprintf(", %d into the headroom (at most %.2f GiB)", st.HeadroomLends, float64(st.HeadroomLent)/(1<<30))
+	}
+	if st.KVEvictions > 0 || st.KVStreamPasses > 0 || st.ComposedStreamPasses > 0 {
+		s += fmt.Sprintf("; history: %d layer-page(s) sent to host memory, %d upload pass(es), %d composed pass(es)",
+			st.KVEvictions, st.KVStreamPasses, st.ComposedStreamPasses)
+	}
 	return s
 }
 

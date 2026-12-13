@@ -12,20 +12,22 @@ import (
 
 // Attention over a history whose oldest pages are in host memory (kvevict.go).
 //
-// The history goes in passes of w pages. A pass over evicted pages first
-// uploads them into w of the layer's free ids and points the sequence's table
-// at them; every pass then runs the staged decode kernels over its keys alone
-// (its descriptors clipped to them) into the scratch's partials, which fold
-// into a running partial (kernels.FlashAttentionMergeRun); the last fold is
-// finished, sinks and all, into the layer's output. It is the chunk-and-merge
-// contract prefill's passes already keep. A prompt chunk streams the same way:
-// every row has its own descriptor, so a pass clipped to its keys serves each
-// row's causal end, and the evicted prefix goes up once a layer for the whole
-// chunk rather than once a row.
+// The history goes in passes. A pass over evicted pages first uploads w of
+// them into w of the layer's free ids and points the sequence's table at
+// them; a pass over the resident history reads its pages where they are, as
+// many keys as the form is formed for. Every pass runs the composer's form
+// over passes (composer.History.Passes) over its keys alone -- its
+// descriptors clipped to them -- into a partial, which folds into a running
+// partial; the last fold is finished, sinks and all, into the layer's
+// output. A prompt chunk streams the same way: every row has its own
+// descriptor, so a pass clipped to its keys serves each row's causal end, and
+// the evicted prefix goes up once a layer for the whole chunk rather than
+// once a row.
 //
 // Uploads into ids a pass is still reading would race it, so a pass that
-// uploads waits for the one before (Session.Sync). The pass width is every id
-// the layers have free, so a pool with room streams in few passes.
+// uploads waits for the one before (Session.Sync). An evicted pass is as
+// wide as the ids the layers have free, so a pool with room streams in few
+// passes.
 //
 // A streamed call re-uploads its whole evicted prefix every call (a decode
 // token, a prompt chunk). That is the ceiling of streaming from the host; a
@@ -41,7 +43,7 @@ type pagedStream struct {
 	seqs    []streamSeq
 	evicted int
 	// passes is how many: first a pass a run of at most w of one sequence's
-	// evicted pages (up), then the resident history w pages at a time.
+	// evicted pages (up), then the resident history a form's keys at a time.
 	passes, w int
 	up        []streamUp
 	desc      [2][]backend.Buf
@@ -60,7 +62,7 @@ type streamSeq struct {
 }
 
 // streamUp is a pass's upload: sequence seqs[k]'s evicted pages p0 to p1, or
-// for k < 0 none -- a pass over the resident history from position p0.
+// for k < 0 none -- a pass over the resident history from position p0 to p1.
 type streamUp struct{ k, p0, p1 int }
 
 // writes stages every pass's descriptors with the call's other writes.
@@ -143,24 +145,34 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 	if w < 1 {
 		return fmt.Errorf("%w: no free page to stream %d evicted page(s) through", ErrKVCapacity, e)
 	}
-	keys := w * kp.p
 	up := st.up[:0]
 	for k, q := range seqs {
 		for p0 := 0; p0 < q.evicted; p0 += w {
 			up = append(up, streamUp{k: k, p0: p0, p1: min(p0+w, q.evicted)})
 		}
 	}
-	// The resident passes start at the lowest position a row reads past its
-	// sequence's evicted prefix.
+	// The resident passes read their pages where they are and take no free
+	// id, so each is as wide as the form is formed for (passKeys), not as
+	// the free ids: they reach from the lowest position a row reads past its
+	// sequence's evicted prefix to the furthest row, tiled down from the
+	// furthest row's page, so a prompt chunk no wider than a pass lies in
+	// the last one and every row reads some of every pass.
 	lo0 := far + 1
 	for _, r := range rows {
 		if !r.pad {
 			lo0 = min(lo0, kp.evicted[r.s]*kp.p)
 		}
 	}
-	for lo := lo0 / keys * keys; lo <= far; lo += keys {
-		up = append(up, streamUp{k: -1, p0: lo})
+	top := (far/kp.p + 1) * kp.p
+	rk := g.stagedPassKeys(bs)
+	if rk == 0 {
+		rk = top
 	}
+	res := len(up)
+	for hi := top; hi > lo0; hi -= rk {
+		up = append(up, streamUp{k: -1, p0: max(hi-rk, 0), p1: hi})
+	}
+	slices.Reverse(up[res:])
 	st.g, st.evicted, st.w, st.up, st.passes, st.ids = g, e, w, up, len(up), st.ids[:0]
 	if len(seqs) > 1 {
 		g.KVStreamJoint++
@@ -191,7 +203,7 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 						hi = lo // another sequence's row attends nothing here
 					}
 				default:
-					lo, hi = uint32(u.p0), uint32(u.p0+keys)
+					lo, hi = uint32(u.p0), uint32(u.p1)
 					if ri < len(rows) && !rows[ri].pad {
 						lo = min(max(lo, uint32(kp.evicted[rows[ri].s]*kp.p)), hi)
 					}
@@ -473,6 +485,7 @@ func (sv *servedPart) streamRun(g *devTier, lc *launcher, s backend.Session, ins
 		return err
 	}
 	g.Steps.Serve(kind)
+	g.ComposedStreamCalls++
 	g.MatrixLaunches[kind] += m0.matrix + m.matrix
 	g.AttendLaunches[kind] += m0.attend + m.attend
 	g.SplitAttends += m0.split + m.split

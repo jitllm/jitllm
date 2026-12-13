@@ -255,22 +255,11 @@ func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 }
 
 // ForPasses is r for forms over a history read in passes (History.Passes) on
-// device kind: no split, whose merge normalizes the whole history, and no
-// Flash, whose fused normalization leaves no pass maximum, sum or weighted
-// values for the fold. It shares r's cache.
+// device kind: no split, whose merge normalizes the whole history. A flash
+// form there leaves its pass's maximum, sum and weighted sums in a partial
+// the fold reads (Flash over a fold). It shares r's cache.
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
-	fr := r.WithoutSplits(kind)
-	p := fr.Profiles[kind]
-	flash := func(x Pass) bool {
-		_, ok := x.(Flash)
-		return ok
-	}
-	p.Passes = slices.DeleteFunc(p.Passes, flash)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(p.Narrow, flash)
-	}
-	fr.Profiles[kind] = p
-	return fr
+	return r.WithoutSplits(kind)
 }
 
 // WithoutSplits is r with no sum, range or extreme cut into segments on

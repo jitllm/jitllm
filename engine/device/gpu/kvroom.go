@@ -137,21 +137,41 @@ func (g *devTier) expectKV(positions int) {
 		return
 	}
 	pages := (positions + kp.p - 1) / kp.p
-	if g.aheadFits(kp, pages, 0) {
-		g.growAhead(positions, 0)
-		return
+	// Past the budget the history takes the headroom the device has free now
+	// (lendRoom), as the prompt's own chunks would: once and ahead of them,
+	// rather than a copy of every layer at each chunk past the budget.
+	fits := func(p int) bool {
+		if g.aheadFits(kp, p, 0) {
+			return true
+		}
+		grown, ok := g.aheadBytes(kp, p)
+		return ok && g.lendShort(grown) > 0 && g.keepsSlot(grown)
 	}
-	lo, hi := 0, pages
-	for lo+1 < hi {
-		if mid := (lo + hi) / 2; g.aheadFits(kp, mid, 0) {
-			lo = mid
-		} else {
-			hi = mid
+	lo := pages
+	if !fits(pages) {
+		lo = 0
+		for hi := pages; lo+1 < hi; {
+			if mid := (lo + hi) / 2; fits(mid) {
+				lo = mid
+			} else {
+				hi = mid
+			}
 		}
 	}
-	if lo > 0 {
-		g.growAhead(lo*kp.p, 0)
+	if lo == 0 {
+		return
 	}
+	// The lend is held until every layer has grown: the first growth alone
+	// leaves the budget's own bytes unspent, and a give-back there would
+	// leave the last layers no room.
+	if !g.aheadFits(kp, lo, 0) {
+		grown, _ := g.aheadBytes(kp, lo)
+		g.lendRoom(grown)
+	}
+	g.lendHeld = true
+	g.growAhead(min(positions, lo*kp.p), 0)
+	g.lendHeld = false
+	g.giveLend()
 }
 
 // aheadFits reports whether every layer of kp can grow to pages free pages
@@ -160,6 +180,14 @@ func (g *devTier) expectKV(positions int) {
 // through the host (compactViaHost), once, which costs less than the growths
 // chunk by chunk it saves. Callers hold g.mu.
 func (g *devTier) aheadFits(kp *kvPool, pages int, hold uint64) bool {
+	grown, ok := g.aheadBytes(kp, pages)
+	return ok && (grown == 0 || g.room(grown+hold) && g.keepsSlot(grown))
+}
+
+// aheadBytes is what every layer of kp growing to pages free pages
+// (growAhead) adds to the budget, the driver's rounding with it; false where
+// a layer would pass the backend's buffer limit. Callers hold g.mu.
+func (g *devTier) aheadBytes(kp *kvPool, pages int) (uint64, bool) {
 	var grown uint64
 	for _, l := range kp.layers {
 		need := g.aheadPages(kp, l, pages)
@@ -168,11 +196,11 @@ func (g *devTier) aheadFits(kp *kvPool, pages int, hold uint64) bool {
 		}
 		want := max(l.n+need-len(l.free), 2*l.n)
 		if want > kp.maxPages(l) {
-			return false
+			return 0, false
 		}
 		grown += kp.pageBytes(l)*uint64(want-l.n) + g.kvRound(kp, l, want)
 	}
-	return grown == 0 || g.room(grown+hold) && g.keepsSlot(grown)
+	return grown, true
 }
 
 // aheadPages is the pages layer l holds for a sequence pages pages long: a

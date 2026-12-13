@@ -312,11 +312,32 @@ func (s SplitRange) copies(h Heads, rows, S, slots, stride int, part, maxes, sum
 // merge is the normalization last with its reads of the weighted sums and
 // the sums the split's combine, the partitions weighted by exp of their
 // maximum less the greatest, and its reads of the maximum the greatest.
+// last may span more than the rows' heads' weighted sums -- a pass's fold
+// into the running partial (foldsAPass), its rows' heads each the weighted
+// sums, the maximum and the sum -- where it spans rows by heads by its own
+// width: each read of the weighted sums is then the combine at the element
+// it reads. nil where last is of neither shape.
 func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, values, sums, maxes Operand) *Kernel {
 	U, F := ir.U32, ir.F32
-	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{h.Rows * h.Query * h.Dim}, Heads: &h, Part: last.Part, Apart: last.Apart}
+	n := 1
+	for _, x := range last.Space {
+		n *= x
+	}
+	wide := n != h.Rows*h.Query*h.Dim
+	if wide && (len(last.Space) != 3 || last.Space[0] != h.Rows || last.Space[1] != h.Query) {
+		return nil
+	}
+	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{n}, Heads: &h, Part: last.Part, Apart: last.Apart,
+		Sweep: last.Sweep, Folds: last.Folds}
 	e := k.add(Node{Op: OpCoord, A: 0, Type: U})
-	rh, d := k.bin(OpDiv, U, e, k.u32(h.Dim)), k.bin(OpRem, U, e, k.u32(h.Dim))
+	var rh, d int
+	var coords []int
+	if wide {
+		coords = k.decode(e, last.Space)
+		rh = k.bin(OpAdd, U, k.bin(OpMul, U, coords[0], k.u32(h.Query)), coords[1])
+	} else {
+		rh, d = k.bin(OpDiv, U, e, k.u32(h.Dim)), k.bin(OpRem, U, e, k.u32(h.Dim))
+	}
 	pb := k.buf(Buf{Kind: BufIn, Elem: F, Operand: part, Extent: rows * h.Query * S * stride})
 	at := func(p, off int) int {
 		return k.bin(OpAdd, U, k.bin(OpMul, U, k.bin(OpAdd, U, k.bin(OpMul, U, rh, k.u32(S)), k.u32(p)), k.u32(stride)), k.u32(off))
@@ -329,22 +350,44 @@ func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, valu
 		big = k.bin(OpMax, F, big, maxv[p])
 	}
 	L, N := k.f32(0), k.f32(0)
+	xs := make([]int, S)
 	for p := 0; p < S; p++ {
-		x := k.un(OpExp, F, k.bin(OpSub, F, maxv[p], big))
-		L = k.add(Node{Op: OpFma, Type: F, A: sumsv[p], B: x, C: L})
-		num := k.load(pb, k.bin(OpAdd, U, at(p, 0), d))
-		N = k.add(Node{Op: OpFma, Type: F, A: num, B: x, C: N})
+		xs[p] = k.un(OpExp, F, k.bin(OpSub, F, maxv[p], big))
+		L = k.add(Node{Op: OpFma, Type: F, A: sumsv[p], B: xs[p], C: L})
+		if !wide {
+			num := k.load(pb, k.bin(OpAdd, U, at(p, 0), d))
+			N = k.add(Node{Op: OpFma, Type: F, A: num, B: xs[p], C: N})
+		}
 	}
-	coords := k.decode(e, last.Space)
+	// combined is the partitions' weighted sums combined at element dd of
+	// the row's head.
+	combined := func(dd int) int {
+		N := k.f32(0)
+		for p := 0; p < S; p++ {
+			num := k.load(pb, k.bin(OpAdd, U, at(p, 0), dd))
+			N = k.add(Node{Op: OpFma, Type: F, A: num, B: xs[p], C: N})
+		}
+		return N
+	}
+	if !wide {
+		coords = k.decode(e, last.Space)
+	}
 	st := last.Stores[0]
+	// A read's operands are copied before it reaches leaf: its coordinates
+	// are k's.
 	leaf := func(i int, nd Node) (int, bool) {
 		switch {
 		case nd.Op == OpCoord:
 			return coords[nd.A], true
 		case nd.Op == OpLoad && last.Bufs[nd.Buf].Operand == sums:
 			return L, true
-		case nd.Op == OpLoad && last.Bufs[nd.Buf].Operand == values:
+		case nd.Op == OpLoad && last.Bufs[nd.Buf].Operand == values && !wide:
 			return N, true
+		case nd.Op == OpLoad && last.Bufs[nd.Buf].Operand == values:
+			if len(nd.Ax) == 3 {
+				return combined(nd.Ax[2]), true
+			}
+			return combined(k.bin(OpRem, U, nd.A, k.u32(h.Dim))), true
 		case nd.Op == OpLoad && last.Bufs[nd.Buf].Operand == maxes:
 			return big, true
 		}

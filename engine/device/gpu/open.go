@@ -934,7 +934,7 @@ func planSlots(devs []backend.Device, asks []sched.Mem, o openOpts) []Slot {
 			// of the machine.
 			limit, why = share, whyShare(o)
 		}
-		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor}
+		slots[i] = Slot{Dev: d, Bytes: limit, Why: why, Floor: floor, Lend: lendFor(d, ask, floor, limit)}
 	}
 	// One pool per heap, in two passes: group the devices that share bytes
 	// (every unified device shares the host's; devices reporting the same
@@ -1106,8 +1106,8 @@ func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, stri
 			float64(total)/(1<<30))
 	}
 	head := min(free/8, maxHeadroom)
-	if head < 256<<20 {
-		head = 256 << 20
+	if head < minHeadroom {
+		head = minHeadroom
 	}
 	if head > free/2 {
 		head = free / 2
@@ -1120,8 +1120,28 @@ func budgetFrom(free, total, ask uint64, src string, floor uint64) (uint64, stri
 		float64(free)/(1<<30), float64(head)/(1<<30))
 }
 
-// maxHeadroom caps budgetFor's headroom; see there.
-const maxHeadroom = 1 << 30
+// maxHeadroom caps budgetFor's headroom and minHeadroom is its least; see
+// there. minHeadroom is also what history leaves free when it grows into the
+// headroom (lendRoom).
+const (
+	maxHeadroom = 1 << 30
+	minHeadroom = 256 << 20
+)
+
+// lendFor is how far history may grow past limit, budgetFor's budget for d,
+// into memory d reports free when it grows (Slot.Lend): the headroom the
+// rule held back, where the budget is the rule's -- not a figure the caller
+// asked for, nor a carve-out of the host's memory.
+func lendFor(d backend.Device, ask, floor, limit uint64) uint64 {
+	if unified(d) || ask > 0 && (floor == 0 || ask <= limit) {
+		return 0
+	}
+	free, _, err := d.Mem()
+	if err != nil {
+		return 0
+	}
+	return sat(sat(free, floor), limit)
+}
 
 func unified(d backend.Device) bool {
 	u, ok := d.(backend.Unified)
