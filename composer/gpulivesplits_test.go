@@ -95,6 +95,47 @@ func TestDecodeSplitFollowsTheHistory(t *testing.T) {
 	}
 }
 
+// TestSplitWaveIsWhatTheCardHolds forms a decode step's attention on every
+// CUDA device and holds the wave its partitions are counted in to the
+// driver's occupancy of the compiled stage: a wave the card does not hold
+// leaves the last one part empty (on a V100, 320 workgroups where it holds
+// 240 at once ran 13% slower than 240).
+func TestSplitWaveIsWhatTheCardHolds(t *testing.T) {
+	testlock.GPU(t)
+	devs := openDevices()
+	defer func() {
+		for _, d := range devs {
+			d.Close()
+		}
+	}()
+	ran := 0
+	for _, d := range devs {
+		m, ok := d.(backend.MultiprocessorDevice)
+		if d.API() != "ptx" || !ok {
+			continue
+		}
+		for _, sh := range [][3]int{{16, 8, 128}, {8, 2, 256}} {
+			f := formDecode(t, d, sh, 1, 40960)
+			for _, k := range f.kerns {
+				r, ok := backend.KernelResourcesOf(k)
+				if !ok || r.Name != "stage" {
+					continue
+				}
+				ran++
+				want := m.Multiprocessors() * r.Resident
+				if got := composer.SplitWave(1, sh[0], sh[1], sh[2], gpuDevice(d)); got != want {
+					t.Errorf("%dq%dkv%dd: partitions counted in waves of %d workgroups, the card holds %d (%d a unit, %d bytes of workgroup memory)",
+						sh[0], sh[1], sh[2], got, want, r.Resident, r.SharedBytes)
+				}
+			}
+			f.close()
+		}
+	}
+	if ran == 0 {
+		t.Skip("no CUDA device: the driver's occupancy is the gate's reference")
+	}
+}
+
 // decodeForm is a decode attention's codes compiled on a device.
 type decodeForm struct {
 	d          backend.Device

@@ -10,15 +10,17 @@ import "math"
 // a partition at most Chunk positions; about SlotThreads threads a slot of
 // the device; a step of keys split near the square root of keys/PerSplit;
 // a partition's partial its weighted sums padded to Pad, then Copies
-// copies of its maximum and of its sum (SplitRange). On a device stating
-// its workgroup memory (Device.Shared), the plane holds what the rest of
-// the workgroup's memory leaves.
+// copies of its maximum and of its sum (SplitRange); a merge over a row's
+// own partitions reading Merge of them a trip. On a device stating its
+// workgroup memory (Device.Shared), the plane holds what the rest of the
+// workgroup's memory leaves.
 type Workgroups struct {
 	MinWarps, MaxWarps int
 	Shared             int
 	Chunk, SlotThreads int
 	PerSplit           int
 	Pad, Copies        int
+	Merge              int
 }
 
 // stride is the words of a partition's partial a row and head of dim.
@@ -63,6 +65,21 @@ func (w Workgroups) budget(d Device) int {
 // partial and running ones, and the plane of its chunk.
 func (g workGeom) declares(w Workgroups, h Heads, lanes int) int {
 	return g.group*(2*lanes*g.warps+g.warps*h.Dim+3*w.stride(h.Dim)) + g.chunk*g.group*g.wd
+}
+
+// sideBySide is the words of workgroup memory geometry g's partitions
+// declare where they run side by side, not one workgroup's in order: each
+// head's two combines over the workgroup, Bind's per-trip sums where a
+// warp's slice of the head is wider than its lanes (warpsWide; a narrower
+// one's share the plane), and the plane of its chunk. declares, which
+// sizes the geometry, holds every form's; this is what the device holds
+// resident.
+func (g workGeom) sideBySide(h Heads, lanes int) int {
+	words := 2 * lanes * g.warps
+	if g.ds > lanes {
+		words += g.warps * h.Dim
+	}
+	return g.group*words + g.chunk*g.group*g.wd
 }
 
 // geometryAt is geometry at warps warps.
@@ -163,10 +180,11 @@ func (w Workgroups) parts(g workGeom, h Heads, keys int, d Device) Partitions {
 }
 
 // wave is the workgroups of geometry g a device's units hold at once, by
-// their threads and the workgroup memory g declares; 0 where the device
-// states neither its units nor its workgroup memory.
+// their threads and the workgroup memory g's partitions side by side
+// declare; 0 where the device states neither its units nor its workgroup
+// memory.
 func (w Workgroups) wave(g workGeom, h Heads, d Device) int {
-	bytes := 4 * g.declares(w, h, d.Lanes)
+	bytes := 4 * g.sideBySide(h, d.Lanes)
 	if d.Units <= 0 || d.Shared <= 0 || d.Slots <= 0 || bytes <= 0 {
 		return 0
 	}

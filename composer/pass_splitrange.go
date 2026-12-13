@@ -435,21 +435,36 @@ func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, valu
 			N = k.add(Node{Op: OpFma, Type: F, A: num, B: x, C: N})
 		}
 	} else {
-		n := live(k, coords) + 1
-		trips := func() (int, int) {
-			l := k.loop(S, -1)
-			k.Loops[l].Count, k.Loops[l].Capped = n, true
-			return l, k.add(Node{Op: OpIter, At: l, Type: U})
-		}
-		l, p := trips()
+		// One pass over the row's partitions, Merge of them a trip, each a
+		// load of its own so their latencies overlap: a trip's greatest
+		// maximum rescales the sums carried so far once, and the last
+		// trip's surplus reads the row's last partition again and weighs
+		// it nothing.
+		n := live(k, coords)
+		u := min(max(s.Work.Merge, 1), S)
+		end := k.bin(OpSub, U, n, k.u32(1))
+		l := k.loop((S+u-1)/u, -1)
+		k.Loops[l].Count, k.Loops[l].Capped = k.bin(OpDiv, U, k.bin(OpAdd, U, n, k.u32(u-1)), k.u32(u))+1, true
+		t := k.bin(OpMul, U, k.add(Node{Op: OpIter, At: l, Type: U}), k.u32(u))
 		big = k.add(Node{Op: OpFold, At: l, Type: F, B: least})
-		k.Nodes[big].A = k.bin(OpMax, F, big, k.load(pb, at(p, stride-2*s.Work.Copies)))
-		l, p = trips()
-		x := k.un(OpExp, F, k.bin(OpSub, F, k.load(pb, at(p, stride-2*s.Work.Copies)), big))
 		L = k.add(Node{Op: OpFold, At: l, Type: F, B: k.f32(0)})
-		k.Nodes[L].A = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, at(p, stride-s.Work.Copies)), B: x, C: L})
 		N = k.add(Node{Op: OpFold, At: l, Type: F, B: k.f32(0)})
-		k.Nodes[N].A = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, k.bin(OpAdd, U, at(p, 0), d)), B: x, C: N})
+		ps, ms := make([]int, u), make([]int, u)
+		m := big
+		for j := range u {
+			ps[j] = k.bin(OpMin, U, k.bin(OpAdd, U, t, k.u32(j)), end)
+			ms[j] = k.load(pb, at(ps[j], stride-2*s.Work.Copies))
+			m = k.bin(OpMax, F, m, ms[j])
+		}
+		r := k.un(OpExp, F, k.bin(OpSub, F, big, m))
+		lv, nv := k.bin(OpMul, F, L, r), k.bin(OpMul, F, N, r)
+		for j, p := range ps {
+			in := k.add(Node{Op: OpLess, Type: ir.Pred, A: k.bin(OpAdd, U, t, k.u32(j)), B: n})
+			x := k.add(Node{Op: OpSelect, Type: F, A: in, B: k.un(OpExp, F, k.bin(OpSub, F, ms[j], m)), C: k.f32(0)})
+			lv = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, at(p, stride-s.Work.Copies)), B: x, C: lv})
+			nv = k.add(Node{Op: OpFma, Type: F, A: k.load(pb, k.bin(OpAdd, U, at(p, 0), d)), B: x, C: nv})
+		}
+		k.Nodes[big].A, k.Nodes[L].A, k.Nodes[N].A = m, lv, nv
 	}
 	st := last.Stores[0]
 	leaf := func(i int, nd Node) (int, bool) {
