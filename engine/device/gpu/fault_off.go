@@ -38,6 +38,10 @@ func (*Config) floorFaulted(string) bool { return false }
 
 func (g *devTier) leakFault() {}
 
+func (g *devTier) allocFault() error { return nil }
+
+func (g *devTier) homeFault() error { return nil }
+
 func (g *devTier) rewriteComposer(*composer.Registry) {}
 
 func (*Config) formFaultedAsDevice() bool { return false }

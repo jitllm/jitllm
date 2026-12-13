@@ -3022,23 +3022,23 @@ func (s *Instance) faultRecurrentAt(n int, key string, apply bool) bool {
 	}
 	// A block whose restore points live on its device (nn.RecShareDevice)
 	// is asked there; its state is loaded there, by apply, after every
-	// block has answered.
+	// block has answered. A point the device does not keep may be in the
+	// store, which a release of the block handed it to (recHome).
+	if s.recStage == nil {
+		s.recStage = make([][]float32, s.c.NLayer)
+		s.recOnDev = make([]bool, s.c.NLayer)
+	}
 	for li := range s.c.NLayer {
-		if !s.keepsRec(li) {
-			continue
-		}
-		if d := s.recDev(li); d != nil && !d.HasRec(li, key) {
-			return false
+		s.recOnDev[li] = false
+		if d := s.recDev(li); d != nil && s.keepsRec(li) {
+			s.recOnDev[li] = d.HasRec(li, key)
 		}
 	}
 	// Staged in buffers the instance keeps, one a block, and applied only once
 	// every layer has answered, so a failure half way leaves the session's
 	// own summaries untouched.
-	if s.recStage == nil {
-		s.recStage = make([][]float32, s.c.NLayer)
-	}
 	for li := range s.c.NLayer {
-		if !s.keepsRec(li) || s.recDev(li) != nil {
+		if !s.keepsRec(li) || s.recOnDev[li] {
 			continue
 		}
 		nc, ns := s.recLens(li)
@@ -3062,8 +3062,8 @@ func (s *Instance) faultRecurrentAt(n int, key string, apply bool) bool {
 		if !s.keepsRec(li) {
 			continue
 		}
-		if d := s.recDev(li); d != nil {
-			if !d.LoadRec(li, key) {
+		if s.recOnDev[li] {
+			if !s.recDev(li).LoadRec(li, key) {
 				return false
 			}
 			continue

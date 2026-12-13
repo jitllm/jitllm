@@ -119,8 +119,8 @@ type PendingMove struct {
 // reading a history across the CPU and a card reads a copy on its own side
 // (histcross.go). A group whose copies cannot be kept so (crossable) comes
 // to a card whole (groupWhole) and home whole (fixKVGroups).
-func (s *Instance) MoveBlocks(lo, hi int, to string) (BlockMove, error) {
-	defer s.settleHist()
+func (s *Instance) MoveBlocks(lo, hi int, to string) (mv BlockMove, err error) {
+	defer func() { err = s.settled(err) }()
 	if lo < s.lo || hi > s.hi || lo >= hi {
 		return BlockMove{}, fmt.Errorf("model: blocks %d..%d are outside this instance's %d..%d", lo, hi-1, s.lo, s.hi-1)
 	}
@@ -145,7 +145,6 @@ func (s *Instance) MoveBlocks(lo, hi int, to string) (BlockMove, error) {
 			return BlockMove{}, err
 		}
 	}
-	var mv BlockMove
 	t0 := time.Now()
 	if len(cpu) > 0 {
 		placed, err := s.placeOnto(lo, hi, to, nil)
@@ -609,7 +608,7 @@ func (p *PendingMove) Commit() (mv BlockMove, err error) {
 		}
 		mv.Pause, mv.Waited, mv.Beside, mv.Staged, mv.Prepare = time.Since(t0), waited, p.beside, staged, p.prep
 	}()
-	defer s.settleHist()
+	defer func() { err = s.settled(err) }()
 	<-p.done
 	waited = time.Since(t0)
 	p.closed = true

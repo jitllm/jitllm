@@ -189,8 +189,12 @@ func unloadDemoted(t *testing.T, e *Engine, sid string, moved bool) {
 		} else {
 			e.demoteIdle(lm, "test")
 		}
-		if len(e.OrchMoves()) == moves {
+		mv := e.OrchMoves()
+		if len(mv) == moves {
 			t.Fatalf("the chat model's second demotion moved nothing")
+		}
+		if err := mv[len(mv)-1].Err; err != nil {
+			t.Errorf("the chat model's second demotion: %v", err)
 		}
 	}
 	held := g.Stats()

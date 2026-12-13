@@ -286,7 +286,7 @@ func TestFasterDeviceGoesFirst(t *testing.T) {
 	// Not TuneOff: this test is about the probe.
 	slow := &fakeDev{name: "slow", launchCost: 500 * time.Microsecond}
 	fast := &fakeDev{name: "fast"}
-	got := order([]backend.Device{slow, fast}, TuneAuto, false)
+	got := order([]backend.Device{slow, fast}, knobs{})
 	names := []string{got[0].Name(), got[1].Name()}
 	if got[0] != backend.Device(fast) {
 		t.Fatalf("order ranked %v, and the first one is where the first blocks go", names)
@@ -524,7 +524,7 @@ func TestRealDevicesBothTakeBlocks(t *testing.T) {
 		}
 		t.Skipf("this box enumerates %d distinct GPU device(s) across every backend; two are needed (%v)", len(devs), err)
 	}
-	devs = order(devs, TuneAuto, false)
+	devs = order(devs, knobs{})
 	for _, d := range devs[2:] {
 		d.Close()
 	}

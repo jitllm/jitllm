@@ -7,7 +7,9 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device/cpu"
 	hw "github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -88,7 +90,7 @@ func (e *Engine) Devices(refresh bool) ([]DeviceInfo, error) {
 	}
 	probe := e.cfg.Probe
 	if probe == nil {
-		probe = func() ([]DeviceInfo, error) { return probeDevices(e.cfg.ROCm, e.cfg.Admit) }
+		probe = func() ([]DeviceInfo, error) { return probeDevices(e.cfg.ROCm, e.cfg.Admit, e.cfg.TuneStore) }
 	}
 	e.devices, e.devErr = probe()
 	// Dedupe whatever the probe returned, injected probes included.
@@ -107,8 +109,8 @@ func (e *Engine) snapshotDevices() []DeviceInfo {
 	return out
 }
 
-func probeDevices(rocm string, admit backend.Restriction) ([]DeviceInfo, error) {
-	hostHW, hostProfile := hostHardware()
+func probeDevices(rocm string, admit backend.Restriction, store *tune.Store) ([]DeviceInfo, error) {
+	hostHW, hostProfile := hostHardware(store, nil)
 	out := []DeviceInfo{{
 		ID:                     CPUGateID,
 		Backend:                "cpu",
@@ -162,7 +164,7 @@ func probeDevices(rocm string, admit backend.Restriction) ([]DeviceInfo, error) 
 			continue
 		}
 		d.Name, d.Available = hd.Name(), true
-		d.Hardware, d.Profile = gpuHardware(hd)
+		d.Hardware, d.Profile = gpuHardware(store, hd)
 		d.PhysicalID = backend.IdentityOf(hd).Key
 		if free, total, ok := deviceMem(hd); ok {
 			d.FreeMemory, d.TotalMemory = free, total
@@ -193,7 +195,7 @@ func probeDevices(rocm string, admit backend.Restriction) ([]DeviceInfo, error) 
 				if out[i].Backend != "vulkan" || out[i].Name != d.Name() {
 					continue
 				}
-				out[i].Hardware, out[i].Profile = gpuHardware(d)
+				out[i].Hardware, out[i].Profile = gpuHardware(store, d)
 				if ok {
 					out[i].FreeMemory, out[i].TotalMemory = free, total
 				}
@@ -208,7 +210,7 @@ func probeDevices(rocm string, admit backend.Restriction) ([]DeviceInfo, error) 
 			Available:  true,
 			PhysicalID: backend.IdentityOf(d).Key,
 		}
-		info.Hardware, info.Profile = gpuHardware(d)
+		info.Hardware, info.Profile = gpuHardware(store, d)
 		// CUDA's Name already carries the ordinal, and a CUDA device opened by
 		// backend.Open is always ordinal 0.
 		if free, total, ok := deviceMem(d); ok {
@@ -325,36 +327,35 @@ func SpendableTotal(host HostInfo, devs []DeviceInfo) uint64 {
 	return total
 }
 
-// priced is the row of the hardware table for hardware name on api, nil
-// where it holds none.
-func priced(name, api string) *cost.Profile {
-	if p, ok := cost.Known(name, api); ok {
-		return &p
-	}
-	return nil
-}
-
-// hostHardware is the CPU's model and the profile the CPU device is priced
-// with (cpudev.Composer.Device): "" and nil where the host will not say.
-func hostHardware() (string, *cost.Profile) {
+// hostHardware is the CPU's model and the profile the CPU t states is
+// priced with (cpudev.Composer.Device): the store's measurement of it, else
+// the table's row; "" and nil where the host will not say. A nil t is the
+// host's default CPU.
+func hostHardware(store *tune.Store, t *cpu.Target) (string, *cost.Profile) {
 	name, err := hw.HostName()
 	if err != nil || name == "" {
 		return "", nil
 	}
-	return name, priced(name, runtime.GOARCH)
+	if p, ok := store.Host(t); ok {
+		return name, &p
+	}
+	return name, nil
 }
 
 // gpuHardware is device d's model and the profile a tier prices it with
-// (gpu.GPU.Priced).
-func gpuHardware(d backend.Device) (string, *cost.Profile) {
+// (gpu.GPU.Priced): the store's measurement of it, else the table's row.
+func gpuHardware(store *tune.Store, d backend.Device) (string, *cost.Profile) {
 	name := hw.GPUName(d)
-	return name, priced(name, d.API())
+	if p, ok := store.Card(d); ok {
+		return name, &p
+	}
+	return name, nil
 }
 
 // hostName is the CPU's entry's name: its model where the host says, else
 // the platform and its logical CPUs.
 func hostName() string {
-	if name, _ := hostHardware(); name != "" {
+	if name, err := hw.HostName(); err == nil && name != "" {
 		return name
 	}
 	return runtime.GOOS + "/" + runtime.GOARCH + " host, " + strconv.Itoa(runtime.NumCPU()) + " logical CPUs"
@@ -372,7 +373,7 @@ type DeviceProfile struct {
 // Profiles is the profile of every device lm runs on: the CPU device, then
 // its tier's devices fastest first.
 func (lm *LoadedModel) Profiles() []DeviceProfile {
-	name, p := hostHardware()
+	name, p := hostHardware(lm.cpu.Tune, lm.cpu.Target)
 	out := []DeviceProfile{{ID: CPUGateID, Hardware: name, Profile: p}}
 	g := lm.gpuTier()
 	if g == nil {

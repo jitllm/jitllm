@@ -2,9 +2,18 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/device/cpu"
+	"github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testdevices"
 )
 
@@ -57,4 +66,98 @@ func TestPlacementPricesEveryK(t *testing.T) {
 	if after[len(after)-1] == before[len(before)-1] {
 		t.Errorf("the observed step left the card's price at %.3f ms", after[len(after)-1]*1e3)
 	}
+}
+
+// TestTheBookStartsWhereTheLastRunLeftIt has a model observe a generate's
+// decode with a tune store, which keeps the book's scale of each device the
+// decode ran on; a second engine over the same store starts the model's book at
+// those scales before it observes a step, and one with no store at none.
+//
+// VIOLATION SIGNATURE. A book that does not take the store's scales
+// (priorScales not called) starts with none.
+func TestTheBookStartsWhereTheLastRunLeftIt(t *testing.T) {
+	card := testdevices.Take(t, 1, "cuda:0")
+	dir := t.TempDir()
+	run := func(store bool, generate bool) *cost.Book {
+		c := Config{Version: "test", NoMemCache: true}
+		if store {
+			s, err := tune.Open(dir, tune.WithLog(testLog{t}), tableProbes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.TuneStore = s
+		}
+		e := New(admitConfig(c))
+		defer e.Close()
+		lm := e.mustLoad(t, "a", "Qwen3-0.6B-Q8_0.jlm", card[0])
+		b, err := lm.book()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if generate {
+			err := e.Generate(context.Background(), GenerateOptions{ModelID: "a",
+				Prompt: Prompt{Kind: PromptText, Text: "Once upon a time"}, MaxTokens: 2 * observedTokens},
+				func(Event) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Observed() == 0 {
+				t.Fatal("the generate left no step observed")
+			}
+		}
+		return b
+	}
+	first := run(true, true).Scales()
+	if len(first) == 0 {
+		t.Fatal("the first run's book scales no device")
+	}
+	second := run(true, false)
+	if second.Observed() != 0 {
+		t.Fatal("the second run observed a step before it generated")
+	}
+	got := second.Scales()
+	if len(got) != len(first) {
+		t.Fatalf("the second run's book starts at %v, want the first's %v", got, first)
+	}
+	for d, sc := range first {
+		if g, ok := got[d]; !ok || math.Abs(g.Scale-min(max(sc.Scale, 0.1), 10)) > 1e-9 || g.Steps != sc.Steps {
+			t.Fatalf("the second run's book starts %+v at %+v, want the first's %+v; it starts %+v", d, g, sc, got)
+		}
+	}
+	if s := run(false, false).Scales(); len(s) != 0 {
+		t.Fatalf("with no store the book starts at %v", s)
+	}
+}
+
+// testLog is a tune store's log in a test's.
+type testLog struct{ t *testing.T }
+
+func (l testLog) Write(b []byte) (int, error) {
+	l.t.Log(strings.TrimSpace(string(b)))
+	return len(b), nil
+}
+
+// tableProbes measures each device as the hardware table's row of its
+// model: the book's gate needs a profile that is the same at each start,
+// which a probe under the race detector need not measure.
+func tableProbes() tune.Option {
+	return tune.WithProbes(
+		func(*cpu.Target) (cost.Device, error) {
+			name, err := probe.HostName()
+			if err != nil {
+				return cost.Device{}, err
+			}
+			p, ok := cost.Known(name, runtime.GOARCH)
+			if !ok {
+				return cost.Device{}, fmt.Errorf("the table holds no row of %s", name)
+			}
+			return p.Device, nil
+		},
+		func(d backend.Device) (cost.Device, error) {
+			p, ok := cost.Known(probe.GPUName(d), d.API())
+			if !ok {
+				return cost.Device{}, fmt.Errorf("the table holds no row of %s", d.Name())
+			}
+			return p.Device, nil
+		})
 }

@@ -307,9 +307,28 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 							noDevice(t, spec, err)
 						}
 						defer g.Close()
-						r0 := g.Stats().KeepFreeReads
-						decodeAllocs(t, m, g, instOpts2...)
-						if n := g.Stats().KeepFreeReads - r0; n < 8 {
+						// A device sharing the host's memory has no card watch:
+						// its floor is the host's, kept by the host's watch.
+						unified := false
+						for _, b := range g.Budgets() {
+							unified = unified || b.Host
+						}
+						opts := instOpts2
+						var reads atomic.Int64
+						if unified {
+							w := sched.NewMemWatch()
+							defer w.Close()
+							read := func() (uint64, uint64) { reads.Add(1); return w.Read() }
+							opts = append(append([]Option(nil), instOpts2...), WithKeepFree(sched.Percent(0.001)), withHostFree(read),
+								WithKeepFreeEvery(time.Millisecond))
+						}
+						r0, h0 := g.Stats().KeepFreeReads, reads.Load()
+						decodeAllocs(t, m, g, opts...)
+						n, h := g.Stats().KeepFreeReads-r0, reads.Load()-h0
+						switch {
+						case unified && (n != 0 || h < 8):
+							t.Fatalf("%s shares the host's memory: the card's watch read %d times and the host's %d while the tokens ran, want 0 and the host's", spec, n, h)
+						case !unified && n < 8:
 							t.Fatalf("the card's watch read %d times while the tokens ran", n)
 						}
 					})

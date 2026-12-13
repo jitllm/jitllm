@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/backend"
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // This package, and backend, vulkan and kernels below it, read no
@@ -18,35 +19,39 @@ import (
 // knobs are the measurement and bisection switches that are not Config fields.
 // Zero is the shipping default for every one of them.
 type knobs struct {
-	api           string     // pin the backend by API name
-	verbose       bool       // trace the opens, the device probe and the ordering
-	tune          TuneMode   // probe the devices, or keep the order given
-	lanes         int        // pin the subgroup width: 0 ask, 1, or 32
-	poisonKV      bool       // fill a fresh KV cache with NaN (RULE 13)
-	poisonScratch bool       // and the block scratch, its twin
-	dropSegments  bool       // every composed split sums all but its last segment
-	ropeFault     [2]int     // the rotary tables read each row at k times its position plus d
-	batch         BatchShape // the batched prefill's tile shape
-	mmaMT         int        // warp-matrix tile, rows
-	mmaNT         int        // warp-matrix tile, columns
-	arena         uint64     // packed-arena retention budget
-	scaleFault    ScaleFault // drop one of Granite's scales on purpose
-	pageFault     PageFault  // read a routed expert's wrong page on purpose
-	missRates     [2]float64 // a miss's upload and host rates, bytes a second, in place of the measured
+	api           string      // pin the backend by API name
+	verbose       bool        // trace the opens, the device probe and the ordering
+	tune          TuneMode    // probe the devices, or keep the order given
+	lanes         int         // pin the subgroup width: 0 ask, 1, or 32
+	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
+	poisonScratch bool        // and the block scratch, its twin
+	dropSegments  bool        // every composed split sums all but its last segment
+	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
+	batch         BatchShape  // the batched prefill's tile shape
+	mmaMT         int         // warp-matrix tile, rows
+	mmaNT         int         // warp-matrix tile, columns
+	arena         uint64      // packed-arena retention budget
+	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
+	pageFault     PageFault   // read a routed expert's wrong page on purpose
+	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
 // TuneMode is whether the tier measures the devices it was given.
 type TuneMode int
 
 const (
-	// TuneAuto probes each backend with a real matvec and reads the cached
-	// answer when one is on disk. The default.
+	// TuneAuto ranks the devices by their profiles: the tune store's
+	// measurement of each (WithTuneStore), a device it holds none of measured
+	// once and saved, else the hardware table's row, else a read timed here.
+	// The default.
 	TuneAuto TuneMode = iota
 	// TuneOff keeps the order it was given and takes the first device. A test
 	// that wants a deterministic placement sets this, and so does fakeTier:
 	// timing a device that answers instantly orders it by noise.
 	TuneOff
-	// TuneForce re-probes, ignoring the on-disk answer.
+	// TuneForce measures every device again, in place of what the tune store
+	// holds.
 	TuneForce
 )
 
@@ -75,6 +80,13 @@ func WithAPI(s string) Option { return func(o *openOpts) { o.kb.api = s } }
 // WithDeviceTune decides whether the tier probes the devices it opened. See
 // TuneMode.
 func WithDeviceTune(m TuneMode) Option { return func(o *openOpts) { o.kb.tune = m } }
+
+// WithTuneStore is where the tier reads and saves what it measures and
+// tunes on this machine: each card's profile, measured once, which prices
+// the card ahead of the hardware table's row, and the fill tuner's answers.
+// nil (the default) keeps nothing: every card is priced from the table and
+// every tuner starts again.
+func WithTuneStore(s *tune.Store) Option { return func(o *openOpts) { o.kb.store = s } }
 
 // WithVerbose traces every backend's open attempt, the device probe and the
 // ordering to stderr, for this tier's opens.
