@@ -11,9 +11,10 @@ import "math"
 // the device; a step of keys split near the square root of keys/PerSplit;
 // a partition's partial its weighted sums padded to Pad, then Copies
 // copies of its maximum and of its sum (SplitRange); a merge over a row's
-// own partitions reading Merge of them a trip. On a device stating its
-// workgroup memory (Device.Shared), the plane holds what the rest of the
-// workgroup's memory leaves.
+// own partitions reading Merge of them a trip; a lane taking up to Jam
+// elements of the values' weighted sum a trip (AxisJam's Run). On a device
+// stating its workgroup memory (Device.Shared), the plane holds what the
+// rest of the workgroup's memory leaves.
 type Workgroups struct {
 	MinWarps, MaxWarps int
 	Shared             int
@@ -21,6 +22,7 @@ type Workgroups struct {
 	PerSplit           int
 	Pad, Copies        int
 	Merge              int
+	Jam                int
 }
 
 // stride is the words of a partition's partial a row and head of dim.
@@ -69,17 +71,28 @@ func (g workGeom) declares(w Workgroups, h Heads, lanes int) int {
 
 // sideBySide is the words of workgroup memory geometry g's partitions
 // declare where they run side by side, not one workgroup's in order: each
-// head's two combines over the workgroup, Bind's per-trip sums where a
-// warp's slice of the head is wider than its lanes (warpsWide; a narrower
-// one's share the plane), and the plane of its chunk. declares, which
-// sizes the geometry, holds every form's; this is what the device holds
-// resident.
-func (g workGeom) sideBySide(h Heads, lanes int) int {
+// head's two combines over the workgroup, Bind's per-trip sums where the
+// values' sum takes more trips than a warp has lanes once AxisJam gives a
+// lane its elements a trip (warpsWide; fewer share the plane), and the
+// plane of its chunk. declares, which sizes the geometry, holds every
+// form's; this is what the device holds resident.
+func (w Workgroups) sideBySide(g workGeom, h Heads, lanes int) int {
 	words := 2 * lanes * g.warps
-	if g.ds > lanes {
+	if h.Dim/w.jammed(h.Dim, lanes) > lanes {
 		words += g.warps * h.Dim
 	}
 	return g.group*words + g.chunk*g.group*g.wd
+}
+
+// jammed is the elements of an axis of dim a lane takes a trip under
+// AxisJam at a run of Jam: the most doublings up to Jam that leave the axis
+// whole runs of a warp's lanes.
+func (w Workgroups) jammed(dim, lanes int) int {
+	e := 1
+	for lanes > 1 && dim > lanes && e*2 <= w.Jam && dim%(e*2*lanes) == 0 {
+		e *= 2
+	}
+	return e
 }
 
 // geometryAt is geometry at warps warps.
@@ -184,7 +197,7 @@ func (w Workgroups) parts(g workGeom, h Heads, keys int, d Device) Partitions {
 // declare, of what a unit holds as the device states it or as it was
 // measured (UnitShared); 0 where neither its units nor that is known.
 func (w Workgroups) wave(g workGeom, h Heads, d Device) int {
-	bytes, shared := 4*g.sideBySide(h, d.Lanes), d.Shared
+	bytes, shared := 4*w.sideBySide(g, h, d.Lanes), d.Shared
 	if shared <= 0 {
 		shared = d.UnitShared
 	}

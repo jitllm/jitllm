@@ -176,11 +176,14 @@ func TestSplitWaveIsMeasuredWhereTheCardStatesNone(t *testing.T) {
 				}
 				ran++
 				bytes := 0
+				var arrays []int
 				for _, o := range c.GPU.Ops {
 					if o.Kind == ir.OpShared {
 						bytes += 4 * int(o.Imm)
+						arrays = append(arrays, int(o.Imm))
 					}
 				}
+				t.Logf("%dq%dkv%dd: the stage's workgroup arrays %v words, passes %v", sh[0], sh[1], sh[2], arrays, c.Passes)
 				want, err := probe.Resident(d, c.GPU.Group[0], bytes)
 				if err != nil {
 					t.Fatalf("%s: %v", d.Name(), err)
