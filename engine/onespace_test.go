@@ -241,7 +241,9 @@ func spaceTakesABlockBack(t *testing.T, path, spec string) {
 // spaceKeepsAPagedBlock runs a model whose every block streams into one
 // space under a budget that pages blocks out at every step: each block paged
 // out and in reads the space again at its page-in, the logits the space's
-// without a budget bit for bit.
+// without a budget bit for bit. Every miss uploads (uploadMisses): a miss
+// the host ran would compute that expert on the CPU, and which pages miss
+// differs between the two runs.
 func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 	m, err := model.Open(path)
 	if err != nil {
@@ -251,8 +253,9 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 	k := m.Cfg.NExpertUsed
 	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45}
 	io := []Option{WithKVF16(false)}
-	want, _ := oneSpaceRun(t, m, spec, len(ids)+8, ids, streamedSpace(2*k-1), io...)
-	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, streamedSpace(2*k-1)...)...)
+	opts := append([]gpu.Option{uploadMisses()}, streamedSpace(2*k-1)...)
+	want, ws := oneSpaceRun(t, m, spec, len(ids)+8, ids, opts, io...)
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, opts...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
@@ -297,6 +300,8 @@ func spaceKeepsAPagedBlock(t *testing.T, path, spec string) {
 	t.Logf("slack %d; budget %d: %d page-outs of streamed blocks, %d page-ins reading the space again; %d of %d streamed blocks in %d space(s), %d dropped; hits %d -> %d",
 		full.Slack, full.BudgetUsed-1, st.StreamPageOuts, st.SpaceRejoins, st.SpaceBlocks, st.Streaming, st.SpacesMade, st.CachesDropped, mid.StreamCacheHits, st.StreamCacheHits)
 	switch {
+	case ws.SplitMisses != 0 || st.SplitMisses != 0:
+		t.Fatalf("%d and %d misses ran on the host: the rates did not send every miss to the card", ws.SplitMisses, st.SplitMisses)
 	case st.StreamPageOuts-mid.StreamPageOuts < len(ids)-2:
 		t.Fatalf("%d page-outs of streamed blocks over %d steps: the budget paged no streamed block at a step", st.StreamPageOuts-mid.StreamPageOuts, len(ids)-2)
 	case st.SpaceRejoins == 0:

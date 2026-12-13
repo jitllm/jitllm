@@ -32,6 +32,7 @@ type impDev struct {
 func (d *impDev) Name() string        { return "imp" }
 func (d *impDev) UnifiedMemory() bool { return d.unified }
 func (d *impDev) ImportAlign() int    { return d.align }
+func (d *impDev) Reserve(int)         {}
 func (d *impDev) Mem() (uint64, uint64, error) {
 	return 0, 0, fmt.Errorf("imp: does not report memory")
 }

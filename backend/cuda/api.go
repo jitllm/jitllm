@@ -460,22 +460,33 @@ func (d *Device) ImportAlign() int {
 // bytes: across the link on a discrete card, in place on an integrated one.
 // The caller owns the memory and must keep it alive past Free.
 func (d *Device) Import(p unsafe.Pointer, n int) (*Buffer, error) {
-	a := d.ImportAlign()
-	if a == 0 {
-		return nil, fmt.Errorf("cuda: device #%d cannot map host memory", d.ord)
-	}
-	if n <= 0 || uintptr(p)%uintptr(a) != 0 || n%a != 0 {
-		return nil, fmt.Errorf("cuda: importing %d bytes at %p: both must be %d-aligned", n, p, a)
-	}
-	if err := d.drv.call(d.drv.cuMemHostRegister(p, uint64(n), 1|2), "cuMemHostRegister"); err != nil {
-		return nil, err
-	}
-	b := &Buffer{drv: d.drv, n: uint64(n), host: p}
-	if err := d.drv.call(d.drv.cuMemHostGetDevicePointer(&b.p, p, 0), "cuMemHostGetDevicePointer"); err != nil {
-		d.drv.cuMemHostUnregister(p)
+	b := &Buffer{}
+	if err := d.ImportInto(b, p, n); err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+// ImportInto is Import into a buffer the caller keeps, so a caller that
+// registers host memory over and over reuses its buffers.
+func (d *Device) ImportInto(b *Buffer, p unsafe.Pointer, n int) error {
+	a := d.ImportAlign()
+	if a == 0 {
+		return fmt.Errorf("cuda: device #%d cannot map host memory", d.ord)
+	}
+	if n <= 0 || uintptr(p)%uintptr(a) != 0 || n%a != 0 {
+		return fmt.Errorf("cuda: importing %d bytes at %p: both must be %d-aligned", n, p, a)
+	}
+	if err := d.drv.call(d.drv.cuMemHostRegister(p, uint64(n), 1|2), "cuMemHostRegister"); err != nil {
+		return err
+	}
+	*b = Buffer{drv: d.drv, n: uint64(n), host: p}
+	if err := d.drv.call(d.drv.cuMemHostGetDevicePointer(&b.p, p, 0), "cuMemHostGetDevicePointer"); err != nil {
+		d.drv.cuMemHostUnregister(p)
+		*b = Buffer{}
+		return err
+	}
+	return nil
 }
 
 func (d *Device) Alloc(n int) (*Buffer, error) {
