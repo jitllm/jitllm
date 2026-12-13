@@ -176,7 +176,6 @@ func (f *Frames) RunLocks() {
 				// Placed again while it was being unlocked, into the memory
 				// it had: locked again as any page placed.
 				f.lockSt[p] = lockQueued
-				f.lockQ = append(f.lockQ, p)
 			}
 		}
 		f.mu.Unlock()
@@ -292,9 +291,12 @@ func (f *Frames) LockStats() (locked, queued, refused int) {
 }
 
 // lockPlaced queues page p, placed in its frame, to be locked where it is
-// wanted. A page evicted while locked and placed again before its unlock
-// ran is in the memory it had, still registered: locked again as it is.
-// Callers hold f.mu.
+// wanted. The locker does not take it: a page placed is locked by the
+// device that sends it (Locked), so a fill never finds it half registered
+// by the locker, and a page nothing sends is never registered. A page
+// evicted while locked and placed again before its unlock ran is in the
+// memory it had, still registered: locked again as it is. Callers hold
+// f.mu.
 func (f *Frames) lockPlaced(p int) {
 	if f.locker == nil || !f.lockWant[p] {
 		return
@@ -309,8 +311,6 @@ func (f *Frames) lockPlaced(p int) {
 		return
 	}
 	f.lockSt[p] = lockQueued
-	f.lockQ = append(f.lockQ, p)
-	f.locker.Due()
 }
 
 // lockDropped reports whether expert frame b, evicted, is locked or being

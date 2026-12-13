@@ -39,7 +39,8 @@ import (
 //   - part: half the expert pages. The pages the host has no room for are
 //     read from the file, and the answer is the same: each token's logits
 //     bit-equal to the holds arm's, and within the card's band of the CPU's
-//     with the same greedy ids.
+//     with the same greedy ids. On CUDA a page read in for a miss is locked
+//     before it is sent, so these tokens copy no byte on the host either.
 //
 // VIOLATION SIGNATURE. The card's frames reading the file themselves and
 // holding the streamed banks (main before this gate): with the misses run
@@ -48,7 +49,9 @@ import (
 // pages the host read are held twice. The card copying each miss out of
 // the host's pageable frames into page-locked staging before sending it
 // (this branch before the host's frames were registered): the measured
-// tokens copy every miss.
+// tokens copy every miss. A page read in for a miss left to the locker's
+// goroutine, which the fill races (this branch before Locked took it): the
+// part arm copies a third of what the pageable arm does.
 func TestStreamedExpertsComeFromTheHost(t *testing.T) {
 	for _, name := range oneSpaceModels() {
 		t.Run(name, func(t *testing.T) {
@@ -124,6 +127,8 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 						return
 					case b.holds && staged != 0:
 						t.Fatalf("with a budget that holds every page, the measured tokens copied %d bytes on the host before sending them: a miss is staged, not sent from its frame", staged)
+					case locks && staged != 0:
+						t.Fatalf("with half the experts held, the measured tokens copied %d bytes on the host before sending them: a page read in for a miss was not locked before its send", staged)
 					case b.holds && locks && locked == 0:
 						t.Fatalf("%s registered none of the host's frames: the misses were not sent from page-locked memory", spec)
 					}

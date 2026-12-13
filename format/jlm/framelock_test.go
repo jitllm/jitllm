@@ -61,9 +61,9 @@ func (l *fakeLocker) registered() int {
 
 // TestFramesLockTheirExpertPages: frames page-locking their expert pages for
 // a device (jlm.Frames.LockExperts) register each page of the range once
-// while it is resident, the resident pages when they are asked and each page
-// placed after; a page the device is about to send is registered on the
-// caller (Locked); an evicted page is unregistered (RunLocks) before its
+// while it is resident: the resident pages when they are asked, on the
+// locker (RunLocks), and each page placed after on the device about to send
+// it (Locked), never on the locker; an evicted page is unregistered (RunLocks) before its
 // memory goes, and one placed again before that is locked as it is, with no
 // second registration; a refused registration leaves the page unlocked and
 // readable; UnlockExperts undoes every one. Every page reads the file's
@@ -149,8 +149,11 @@ func TestFramesLockTheirExpertPages(t *testing.T) {
 		t.Fatalf("%d registered before RunLocks ran, want 2: the eviction undid a registration on the reader", l.registered())
 	}
 	fr.RunLocks()
-	if _, ok := l.regs[e0]; ok || l.registered() != 2 {
-		t.Fatalf("after RunLocks: page %d still registered %v, %d registered", e0, ok, l.registered())
+	if _, ok := l.regs[e0]; ok || l.registered() != 1 {
+		t.Fatalf("after RunLocks: page %d still registered %v, %d registered (want 1: the page placed is the sender's to lock)", e0, ok, l.registered())
+	}
+	if !fr.Locked(fr.Page(e0+2)) || l.registered() != 2 {
+		t.Fatalf("page %d placed: locked on the caller %v, %d registered", e0+2, fr.Locked(fr.Page(e0+2)), l.registered())
 	}
 	check("placed", e0+2)
 	// Evicted and placed again before RunLocks: the same memory, locked as
@@ -167,9 +170,14 @@ func TestFramesLockTheirExpertPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	fr.RunLocks()
-	if !fr.Locked(fr.Page(evicted)) || l.locks != locks+1 || l.doubles != 0 {
-		t.Fatalf("a page placed again before its unlock: locked %v, %d registrations (want %d), %d refused as doubles",
-			fr.Locked(fr.Page(evicted)), l.locks-locks, 1, l.doubles)
+	if !fr.Locked(fr.Page(evicted)) || l.locks != locks || l.doubles != 0 {
+		t.Fatalf("a page placed again before its unlock: locked %v, %d registrations (want 0), %d refused as doubles",
+			fr.Locked(fr.Page(evicted)), l.locks-locks, l.doubles)
+	}
+	// A page placed is left to the device that sends it: RunLocks did not
+	// register e0, and the send does.
+	if !fr.Locked(fr.Page(e0)) || l.locks != locks+1 {
+		t.Fatalf("page %d placed: locked on the caller %v, %d registrations (want 1)", e0, fr.Locked(fr.Page(e0)), l.locks-locks)
 	}
 	check("placed again", evicted)
 	check("placed", e0)
@@ -181,9 +189,10 @@ func TestFramesLockTheirExpertPages(t *testing.T) {
 		if err := fr.EnsurePage(p); err != nil {
 			t.Fatal(err)
 		}
+		fr.Locked(fr.Page(p))
 		check("refused", p)
+		fr.RunLocks()
 	}
-	fr.RunLocks()
 	if _, _, refused := fr.LockStats(); refused == 0 {
 		t.Fatal("no registration was refused: the refusal arm did not run")
 	}
