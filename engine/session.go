@@ -33,8 +33,8 @@ type Session struct {
 	pos int
 	// logits is what the session's last step ended on.
 	logits []float32
-	// argmax is the greedy token a joint step's head left for the session's
-	// last row in place of its logits (Run.Argmax), where argmaxSet.
+	// argmax is the token the session's last step left for its last row in
+	// place of its logits (Run.Argmax, Run.Draw), where argmaxSet.
 	argmax    int32
 	argmaxSet bool
 	// parked is Park's: the session is preempted. ParkedOut and ParkedIn
