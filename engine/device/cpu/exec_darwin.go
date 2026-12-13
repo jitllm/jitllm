@@ -84,3 +84,14 @@ func (c *Code) Call(args *Args) {
 	runtime.KeepAlive(c)
 	runtime.KeepAlive(args)
 }
+
+// CallLong is Call entered as a system call (callLong): for a call long
+// enough that a stop of the world must not wait for it.
+func (c *Code) CallLong(args *Args) {
+	if c.entry == nil {
+		panic("jit: Call on closed code")
+	}
+	callLong(c.entry, args)
+	runtime.KeepAlive(c)
+	runtime.KeepAlive(args)
+}
