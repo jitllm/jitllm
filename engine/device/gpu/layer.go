@@ -4173,9 +4173,10 @@ func (g *devTier) layersSession(s backend.Session) {
 	// counter drift.
 	streamed := false
 	for li := lo; li < hi && !streamed; li++ {
-		// A batched mixture reads its selection back too, and a block
-		// gathering a row table's rows its ids (cutRun).
-		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0 || (R > 1 && l.holds(jlm.RoleRouter))) {
+		// A block gathering a row table's rows reads its ids back too
+		// (cutRun). A resident mixture routes on the card at any row
+		// count and reads nothing back.
+		if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0) {
 			streamed = true
 		}
 	}
