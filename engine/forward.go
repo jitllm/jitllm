@@ -2749,6 +2749,9 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.listed(routeLanes) {
 		s.reclaim(pos)
 	}
+	if s.devCount() > 0 && s.askRoom(fits) {
+		return
+	}
 	if !toCPU && sp == nil {
 		s.settleSqueeze()
 		return
@@ -2811,6 +2814,22 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.devCount() == 0 {
 		s.squeezeHeadHome()
 	}
+}
+
+// askRoom asks the caller's room maker (WithRoomMaker) for room until fits
+// says the history has it or the maker made none, and reports whether it
+// fits.
+func (s *Instance) askRoom(fits func() bool) bool {
+	if s.opt.roomMaker == nil {
+		return false
+	}
+	for !fits() {
+		// A kernel that did not build is not room (relocateUntil).
+		if s.devCause() == nn.FailBuild || !s.opt.roomMaker() {
+			return false
+		}
+	}
+	return true
 }
 
 // squeezeHeadHome takes the projection the engine placed home once a floor's
