@@ -6030,7 +6030,7 @@ func (g *devTier) headChunk(s backend.Session, lc *launcher, bs, hb *blockScratc
 // tokens, their logits where the call asks for every row's, and their normed
 // rows (nn.Head.Hidden) where hidden says the chunk wrote them.
 func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.Head, k, n, nembd int, hidden bool) error {
-	tb := slices.Grow(g.subBytes.tok[:0], 4*bs.ragRows)[:4*bs.ragRows]
+	tb := slices.Grow(g.subBytes.tok[:0], 4*n)[:4*n]
 	g.subBytes.tok = tb
 	if err := s.Read(bs.ragTok, tb); err != nil {
 		return err
