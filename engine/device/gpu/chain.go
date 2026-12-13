@@ -441,9 +441,22 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 		return false, false
 	}
 	g.mu.Lock()
+	// The step's runs are grouped before any block's recurrent pools are
+	// readied for them (prepRecRows reads the sessions they name).
+	linear := false
+	for _, r := range rs {
+		linear = linear || g.linearIn(r.lo, r.hi)
+	}
+	if linear || st.sid != nil {
+		if err := g.groupRuns(sid, st); err != nil {
+			g.fail("rows: " + err.Error())
+			g.mu.Unlock()
+			return false, true
+		}
+	}
 	prev := g.geoCur
 	g.chainBS = g.chainBS[:0]
-	linear, fit, pad := false, true, 0
+	fit, pad := true, 0
 	for i, r := range rs {
 		g.useGeom(r.geo)
 		h := (*nn.Head)(nil)
@@ -468,12 +481,10 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 			fit = false
 			break
 		}
-		lin := g.linearIn(r.lo, r.hi)
-		if lin && !g.prepRecRows(sid, r.lo, r.hi, st) {
+		if g.linearIn(r.lo, r.hi) && !g.prepRecRows(sid, r.lo, r.hi, st) {
 			fit = false
 			break
 		}
-		linear = linear || lin
 		pad += w - n
 		g.chainBS = append(g.chainBS, g.bbs[w])
 	}
@@ -481,15 +492,6 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 	if !fit || !g.chainable(rs, g.chainBS, head) {
 		g.mu.Unlock()
 		return false, false
-	}
-	var err error
-	if linear || st.sid != nil {
-		err = g.groupRuns(sid, st)
-	}
-	if err != nil {
-		g.fail("rows: " + err.Error())
-		g.mu.Unlock()
-		return false, true
 	}
 	g.RowsSteps += len(rs)
 	g.RowsPadded += pad
