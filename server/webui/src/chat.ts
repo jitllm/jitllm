@@ -86,3 +86,24 @@ export function human(bytes: number): string {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return (i === 0 ? v.toFixed(0) : v.toFixed(v < 10 ? 2 : 1)) + " " + u[i];
 }
+
+// The thinking settings a model takes, from its listed capabilities:
+// "thinking" (its template reads enable_thinking) gives on and off,
+// "reasoning_effort" low, medium and high. "" is always the template's own
+// default and is not listed.
+export function thinksOf(capabilities: readonly string[] | undefined): string[] {
+  const out: string[] = [];
+  if (capabilities?.includes("thinking")) out.push("on", "off");
+  if (capabilities?.includes("reasoning_effort")) out.push("low", "medium", "high");
+  return out;
+}
+// The setting a turn asks for: the chosen one when this model takes it, else
+// the template's default. A choice made for another model does not follow.
+export function thinkFor(think: string, thinks: readonly string[]): string {
+  return thinks.includes(think) ? think : "";
+}
+// The setting after think in the control's cycle: the default, then each.
+export function nextThink(think: string, thinks: readonly string[]): string {
+  const i = thinks.indexOf(think);
+  return i + 1 < thinks.length ? thinks[i + 1] : "";
+}

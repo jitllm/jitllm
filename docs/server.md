@@ -457,7 +457,7 @@ the same text, finish reason, usage, log-probabilities and tool calls.
 | reply `reasoning_content` | `reasoning_apart`; `GenerateToken.reasoning`, `CompleteChoice.reasoning` | the OpenAI route always sets it apart; a Connect request asks |
 | `usage.prompt_tokens`, `completion_tokens`, `total_tokens`, `prompt_tokens_details.cached_tokens` | `CompleteResponse.usage`; a `GenerateUsage` event when `include_usage` is set | the prompt is counted once for `n` choices; per choice, `GenerateFinished.cached_tokens` |
 | `/v1/models` `max_model_len`, `aliases`, `loaded` | `ModelInfo.default_max_seq`, `aliases`; `ListModels.loaded` and `files` | |
-| (none) | `ModelInfo.capabilities`, `ModelFile.capabilities`, `context_length` | `completion`, `chat`, `tools`, `json_schema`, `logprobs`, `vision`, `embeddings`; an encoder has `embeddings` alone; a file's come from its header, without loading it |
+| (none) | `ModelInfo.capabilities`, `ModelFile.capabilities`, `context_length` | `completion`, `chat`, `tools`, `thinking` (the template reads `enable_thinking`: `think` on or off), `reasoning_effort` (it reads `reasoning_effort`: low, medium, high), `json_schema`, `logprobs`, `vision`, `embeddings`; an encoder has `embeddings` alone; a file's come from its header, without loading it |
 | `/v1/embeddings` `input`, `dimensions` | `EmbedRequest.inputs`, `dimensions` | an empty input or a negative width is refused in the same words; the vectors are the same bytes |
 
 Left to the surface they belong to: `encoding_format: "base64"` (a transport

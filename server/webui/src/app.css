@@ -133,6 +133,7 @@ code.ic{font:.88em var(--mono);background:var(--surface-2);border:1px solid var(
 .send{width:2.2rem;height:2.2rem;flex:none;border-radius:11px;border:0;background:var(--brand);color:var(--brand-ink);font-size:18px;font-weight:800}
 .send.stop{background:var(--err);color:#2a0a10;font-size:13px}
 .foot{display:flex;justify-content:space-between;padding:.35rem .5rem 0}
+.foot button.link{background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted}
 #thumbs{display:flex;gap:.5rem;flex-wrap:wrap;padding:0 .3rem}
 #thumbs:not(:empty){padding-bottom:.5rem}
 .thumb{position:relative}.thumb img{height:64px;border-radius:8px;border:1px solid var(--line-strong);display:block}

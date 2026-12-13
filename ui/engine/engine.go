@@ -54,6 +54,7 @@ func StateOf(st *app.Store) core.State {
 		Stream:       st.Stream,
 		StreamThink:  st.StreamThink,
 		Vision:       st.Vision,
+		Thinks:       st.Thinks,
 		Chat:         st.Chat,
 		ChatCapable:  st.ChatCapable,
 		Own:          st.Own,

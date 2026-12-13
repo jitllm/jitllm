@@ -61,8 +61,15 @@ reasoning, `ctrl+y` copies the last reply, `ctrl+n` starts a chat and
 
 A prompt that starts with `/` is a command, completed with `tab`: `/new`,
 `/delete`, `/chat`, `/completion`, `/system <text>`, `/temp <value>`,
-`/seam <blocks>` (that many blocks on the device), `/think`, `/copy`,
+`/seam <blocks>` (that many blocks on the device), `/think` (show or fold
+the reasoning), `/thinking [auto|on|off|low|medium|high]`, `/copy`,
 `/models`, `/engine` and `/quit`.
+
+`/thinking` sets what the next turns ask of the model's reasoning, where its
+chat template takes a setting: `on` or `off` for a template that reads
+`enable_thinking`, `low`, `medium` or `high` for one that reads
+`reasoning_effort`, `auto` for the template's own default. With no setting
+it steps to the next one; the palette (`ctrl+k`) offers the same.
 
 A block moved between the CPU and the GPU takes its KV cache and recurrent
 state with it, so the conversation keeps its history ([devices](devices.md),

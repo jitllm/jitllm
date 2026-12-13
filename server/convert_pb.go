@@ -225,6 +225,7 @@ func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 			}
 		}
 	}
+	thinking, effort := lm.m.Thinking()
 	var names []string
 	if lm.m.HasChatTemplate() {
 		// The container may carry several templates; the default is the first
@@ -265,7 +266,7 @@ func (e *Engine) pbModelInfo(lm *LoadedModel) *v1.ModelInfo {
 		DefaultMaxSeq:     int32(e.defaultMaxSeq(lm)),
 		StatedSampling:    pbStatedSampling(lm, e.defaultMaxSeq(lm)),
 		Capabilities: modelCapabilities(lm.m.ChatCapable(), lm.m.Tower != nil,
-			lm.m.IsEmbedding(), c.NonCausal),
+			lm.m.IsEmbedding(), c.NonCausal, thinking, effort),
 		Keep:        lm.Keep(),
 		DeviceCosts: pbDeviceCosts(lm),
 	}

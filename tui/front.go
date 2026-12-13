@@ -228,6 +228,7 @@ func newState(fr *front, deviceSpec, placement string, maxSeq int, chat, kvCache
 		Stream:       newValue(fr, fStream, ""),
 		StreamThink:  newValue(fr, fStream, ""),
 		Vision:       newValue(fr, fOther, false),
+		Thinks:       newValue[[]string](fr, fOther, nil),
 		Chat:         newValue(fr, fOther, chat),
 		ChatCapable:  newValue(fr, fOther, false),
 		Own:          newValue(fr, fOther, session.Sampling{}),

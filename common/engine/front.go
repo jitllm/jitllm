@@ -59,6 +59,9 @@ type State struct {
 	Vision       session.Value[bool]
 	Chat         session.Value[bool]
 	ChatCapable  session.Value[bool]
+	// Thinks are the thinking settings the loaded model's template takes
+	// (model.Thinks): "on" and "off", "low", "medium" and "high", or none.
+	Thinks session.Value[[]string]
 	// Own is the open model's stated draw as settings (Own set), what the
 	// knobs show while the settings are the model's own; none (Own false)
 	// where the model states none or the service does not say.
