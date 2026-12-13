@@ -2167,8 +2167,10 @@ type GPU struct {
 	ownMu sync.Mutex
 	model uint64
 	held  bool
-	// holdsOf counts the instances holding each model on the tier (HoldModel).
-	holdsOf map[uint64]int
+	// holdsOf counts the instances holding each model on the tier (HoldModel),
+	// and leftOf the live ones that let it go (ReleaseModel) and have not
+	// forgotten it (ForgetModel).
+	holdsOf, leftOf map[uint64]int
 	// claim is the model ForModel gave this tier to; sibs is the tier of each
 	// other model that asked while it was held, and parent, on one of those,
 	// the tier whose devices it borrows. Under ownMu. See owner.go.
