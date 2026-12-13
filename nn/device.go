@@ -819,6 +819,9 @@ type ExecutionSetup struct {
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	// LongCall is the work of a host call that enters its code as a system
+	// call: 0 the device's, negative none.
+	LongCall int64
 }
 
 // ExecutionAttacher attaches an instance's execution to a device.

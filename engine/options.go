@@ -57,6 +57,8 @@ type modelOpts struct {
 	// prefillChunk pins a prompt chunk's rows on the CPU device; see
 	// WithPrefillChunk.
 	prefillChunk int
+	// longCall is WithLongCalls'.
+	longCall int64
 	// residFold adds the o and down projections into the residual inside
 	// their groups; see WithResidualFold.
 	residFold bool
@@ -267,6 +269,13 @@ func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroup
 // WithPrefillChunk pins the rows a prompt chunk carries on the CPU device;
 // 0 takes the rows its forms are composed at.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
+
+// WithLongCalls sets the work of a CPU call (the instructions the composer
+// counts it issues) at and past which it enters its generated code as a
+// system call, so a stop of the world -- a collection's among them -- does
+// not wait for it: 0 the CPU device's (cpudev.LongCall), negative none,
+// every call entered directly.
+func WithLongCalls(work int64) Option { return func(l *loadOpts) { l.opt.longCall = work } }
 
 // WithResidualFold sets whether a fused run's o and down groups add their rows
 // into the residual as each worker makes them, rather than in an add of its
