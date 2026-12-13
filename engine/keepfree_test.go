@@ -364,7 +364,11 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 // the floor holds, and
 // while the memory is held neither budget grows back; released, every block
 // returns to both, twice, and neither tier's ledger grows past where the
-// first cycle left it. The violation is the same two tiers without the registry: each
+// first cycle left it. The watches run on the test's clock
+// (gpu.WithKeepFreeTicks), a read every 20 ms of it, which moves only when the
+// test reads: how long a step takes on the wall, under -race or not, never
+// lets a squeeze settle in place (keepSettleAfter), and no tier's weights
+// are paged there. The violation is the same two tiers without the registry: each
 // reads the card alone and gives back the whole shortfall, twice it
 // together, and the budgets grow back.
 func TestTwoTiersOnACardShareItsFloor(t *testing.T) {
@@ -395,8 +399,10 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 	floor := freeOn(t, raw) - (2*used + 2<<30)
 	var gs [2]*gpu.GPU
 	var sts [2]*Instance
+	var ticks [2]chan time.Time
 	for i := range gs {
-		o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20 * time.Millisecond),
+		ticks[i] = make(chan time.Time)
+		o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeTicks(ticks[i]),
 			gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}})}, opts...)
 		if reg != nil {
 			o = append(o, gpu.WithPoolRegistry(reg))
@@ -414,6 +420,19 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 			t.Fatalf("tier %d: %d of %d blocks placed under a floor that leaves room for both models (%q)", i, st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
 		gs[i], sts[i] = g, st
+	}
+	// A send returns once the tier's watch has finished the read before it.
+	now := time.Now()
+	tick := func() {
+		t.Helper()
+		now = now.Add(20 * time.Millisecond)
+		for i, c := range ticks {
+			select {
+			case c <- now:
+			case <-time.After(time.Minute):
+				t.Fatalf("tier %d's watch took no read for a minute", i)
+			}
+		}
 	}
 	pos := 0
 	step := func(k int) {
@@ -459,14 +478,17 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 			}
 			return stat(func(s gpu.Stats) int { return s.KeepFreeShrinks }) > shrinks
 		}
-		for end := time.Now().Add(5 * time.Second); !both() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for i := 0; i < 8 && !both(); i++ {
+			tick()
 		}
 		step(8)
-		// Held while the tokens run: a second of reads, every 20 ms.
-		for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		// Held while the tokens run: forty reads, two a token.
+		for i := 0; i < 20; i++ {
 			step(1)
-			time.Sleep(50 * time.Millisecond)
+			tick()
+			tick()
 		}
+		tick()
 		given := sat(h0, held())
 		for i, g := range gs {
 			each[i] = sat(each[i], g.Budgets()[0].Used)
@@ -489,7 +511,8 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		// its own blocks rather than the first to step moving the
 		// card's share and the other paging.
 		even := min(each[0], each[1]) >= need/4 && max(sts[0].GPULayers(), sts[1].GPULayers()) <= min(sts[0].GPULayers(), sts[1].GPULayers())+2
-		if !once || regrew != 0 || free < floor || !even {
+		paged := stat(func(s gpu.Stats) int { return s.KeepFreePaged })
+		if !once || regrew != 0 || free < floor || !even || paged != 0 {
 			release()
 			for i, g := range gs {
 				b, s := g.Budgets()[0], g.Stats()
@@ -497,16 +520,18 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 					i, b.Used, b.Limit, b.PoolUsed, b.PoolLimit, b.Floor, s.KeepFreeReads, s.KeepFreeShrinks, s.KeepFreeGrows,
 					s.KeepFreePaged, g.Squeezed(), sts[i].Relocations(), g.Err())
 			}
-			t.Fatalf("cycle %d: %.2f GiB given back for %.2f short (%.2f and %.2f GiB), %d grow(s) while held, %.2f GiB free under a %.2f GiB floor",
+			t.Fatalf("cycle %d: %.2f GiB given back for %.2f short (%.2f and %.2f GiB), %d grow(s) while held, %.2f GiB free under a %.2f GiB floor, %d squeeze(s) paged in place",
 				cycle, float64(given)/(1<<30), float64(need)/(1<<30), float64(each[0])/(1<<30), float64(each[1])/(1<<30),
-				regrew, float64(free)/(1<<30), float64(floor)/(1<<30))
+				regrew, float64(free)/(1<<30), float64(floor)/(1<<30), paged)
 		}
 		release()
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for i := 0; i < 8; i++ {
+			tick()
 			if gs[0].Stats().KeepFreeGrows > 0 && gs[1].Stats().KeepFreeGrows > 0 && stat(func(s gpu.Stats) int { return s.KeepFreeGrows }) > grows {
 				break
 			}
 		}
+		tick()
 		step(8)
 		for i, st := range sts {
 			if st.GPULayers() != m.Cfg.NLayer || st.Reclaims() != st.Relocations() {

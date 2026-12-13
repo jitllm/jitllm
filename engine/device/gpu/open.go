@@ -45,10 +45,11 @@ type openOpts struct {
 	host    uint64
 	hostSet bool
 	slots   []Slot
-	// keep, keepEvery and keepNoWatch are WithKeepFree's,
-	// WithKeepFreeEvery's and WithoutKeepFreeWatch's.
+	// keep, keepEvery, keepTicks and keepNoWatch are WithKeepFree's,
+	// WithKeepFreeEvery's, WithKeepFreeTicks' and WithoutKeepFreeWatch's.
 	keep        KeepFree
 	keepEvery   time.Duration
+	keepTicks   <-chan time.Time
 	keepNoWatch bool
 	// floors is each opened device's floor and totals its total memory,
 	// read once at open (0 unknown), in planSlots' order.
