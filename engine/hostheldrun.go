@@ -95,7 +95,7 @@ func (s *Instance) holdOn(r int, o nn.ModelOwner) {
 func (s *Instance) forgetLeft() {
 	for _, c := range s.released {
 		if s.homeStore != nil {
-			c.ForgetModel(s.m.Id, s.kvHome)
+			c.ForgetModel(s.m.Id, instHome{s})
 		} else {
 			c.ForgetModel(s.m.Id, nil)
 		}
@@ -111,7 +111,7 @@ func (s *Instance) letGo(r int) {
 	s.owners[r] = nil
 	switch c, ok := o.(nn.ModelCloser); {
 	case ok && s.homeStore != nil:
-		c.CloseModel(s.m.Id, s.kvHome)
+		c.CloseModel(s.m.Id, instHome{s})
 	case ok:
 		c.CloseModel(s.m.Id, nil)
 	case o != nil:

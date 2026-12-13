@@ -178,6 +178,14 @@ func WithKeepFree(k KeepFree) Option { return func(o *openOpts) { o.keep = k } }
 // device with a floor; zero is keepFreeEvery.
 func WithKeepFreeEvery(d time.Duration) Option { return func(o *openOpts) { o.keepEvery = d } }
 
+// WithKeepFreeTicks makes the watch read at each time c delivers, taken as
+// the time, instead of at a period: a caller's clock, which the squeeze's
+// settle (keepSettleAfter) is measured on too. A send on an unbuffered c
+// returns once the watch has finished the read before it; a closed c ends
+// the reads. A sibling tier's watch reads the same c, each time driving one
+// of them.
+func WithKeepFreeTicks(c <-chan time.Time) Option { return func(o *openOpts) { o.keepTicks = c } }
+
 // WithoutKeepFreeWatch applies the floors at placement and never reads free
 // memory again: a gate's violation, where nothing must move.
 func WithoutKeepFreeWatch() Option { return func(o *openOpts) { o.keepNoWatch = true } }
@@ -258,14 +266,22 @@ func (g *GPU) watchFloors() {
 		// keep this tier's context current after the tier destroys it, and
 		// the next driver call that swaps contexts there faults.
 		runtime.LockOSThread()
-		t := time.NewTicker(every)
-		defer t.Stop()
+		ticks := g.keepTicks
+		if ticks == nil {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			ticks = t.C
+		}
 		since := make([]time.Time, len(ds))
 		for {
 			select {
 			case <-w.stop:
 				return
-			case now := <-t.C:
+			case now, ok := <-ticks:
+				if !ok {
+					ticks = nil
+					continue
+				}
 				for i, d := range ds {
 					g.keepFloor(d, &since[i], now)
 				}
@@ -337,7 +353,10 @@ func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool)
 // Below the floor, what the members' budgets already take below what they
 // hold is on its way off the card and is not asked again; the rest, the
 // shortfall and keepBand, comes off each member's held bytes in proportion
-// to them. Past the floor and twice keepBand, the members squeezed below the
+// to them. A squeeze planned that a member has not applied yet -- its watch
+// has not read the plan, or waits for a step to end -- is on its way as one
+// applied is, and is asked of it again: planned anew beside it, the
+// member that applied its part would be asked the other's part too. Past the floor and twice keepBand, the members squeezed below the
 // budget they opened with are raised: what their budgets already grant past
 // what they hold is on its way back, and the rest of the free memory past
 // the floor and keepBand is divided in proportion to what each lacks of its
@@ -355,11 +374,16 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 	p.keepGen++
 	var floor uint64
 	for _, m := range ms {
+		floor = max(floor, m.floor)
+	}
+	for _, m := range ms {
 		m.mu.Lock()
 		m.keepUsed, m.keepLimit = m.used, m.limit
 		m.mu.Unlock()
 		m.keepGen, m.keepOp, m.keepTo = p.keepGen, keepNone, 0
-		floor = max(floor, m.floor)
+		if free >= floor || m.keepLimit <= m.keepPlanned {
+			m.keepPlanned = 0
+		}
 	}
 	p.keepFree, p.keepFloor = free, floor
 	switch {
@@ -367,23 +391,29 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 		var pending, base uint64
 		for _, m := range ms {
 			b := min(m.keepUsed, m.keepLimit)
+			if m.keepPlanned > 0 {
+				b = min(b, m.keepPlanned)
+			}
 			pending += m.keepUsed - b
 			base += b
 		}
 		need := sat(sat(floor+keepBand, free), pending)
 		left := need
 		for i, m := range ms {
-			if need == 0 {
-				break
-			}
 			b := min(m.keepUsed, m.keepLimit)
+			if m.keepPlanned > 0 {
+				b = min(b, m.keepPlanned)
+			}
 			share := left
 			if i < len(ms)-1 && base > 0 {
 				share = min(left, uint64(float64(need)*float64(b)/float64(base)))
 			}
 			left -= share
-			if to := max(sat(b, share), 1); to < m.keepLimit {
-				m.keepOp, m.keepTo = keepSqueeze, to
+			switch to := max(sat(b, share), 1); {
+			case need > 0 && to < m.keepLimit:
+				m.keepOp, m.keepTo, m.keepPlanned = keepSqueeze, to, to
+			case m.keepPlanned > 0:
+				m.keepOp, m.keepTo = keepSqueeze, m.keepPlanned
 			}
 		}
 	case free > floor+2*keepBand:
@@ -496,9 +526,7 @@ func (g *GPU) exclusive(d *devTier, f func()) {
 func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() {
-			if pt := max(sat(p.Used()+free, floor+keepBand), 1); pt < p.Limit() || p.Limit() == 0 {
-				p.SetLimit(pt)
-			}
+			p.keepLower(free, floor)
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -513,9 +541,7 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() && d.keepPool > 0 {
-			if pt := min(d.keepPool, p.Used()+sat(free, floor+keepBand)); pt > p.Limit() {
-				p.SetLimit(pt)
-			}
+			p.keepLift(d.keepPool, free, floor)
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -524,6 +550,28 @@ func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 		d.KeepFreeGrows++
 		d.leakFault()
 	})
+}
+
+// keepLower lowers the pool's limit to what it holds and the free memory
+// past the floor and keepBand, the check and the set in one step: the
+// watches of every tier spending one card's pool move it at once, and a
+// check made on a limit another watch has since moved would undo its move.
+func (p *Pool) keepLower(free, floor uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pt := max(sat(p.used+free, floor+keepBand), 1); pt < p.limit || p.limit == 0 {
+		p.setLimit(pt)
+	}
+}
+
+// keepLift raises the pool's limit, up to opened, to what it holds and the
+// free memory past the floor and keepBand; one step, as keepLower.
+func (p *Pool) keepLift(opened, free, floor uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pt := min(opened, p.used+sat(free, floor+keepBand)); pt > p.limit {
+		p.setLimit(pt)
+	}
 }
 
 // Squeezed reports that a floor lowered a device's budget below what it

@@ -92,6 +92,12 @@ const ErrNoRoom roomError = "model: the device has no room for the call's histor
 
 type roomError string
 
+// ErrNotHome is a session's history that would not leave a device the
+// instance no longer runs its block on: the history, and the device's room
+// it holds, stay there until a move of it succeeds (Settle, or the
+// session's next run).
+const ErrNotHome modelError = "model: a session's history would not leave its device"
+
 func (e roomError) Error() string { return string(e) }
 
 // Evacuations is every way work left a device since the instance began, by why.

@@ -371,3 +371,61 @@ func TestACardKeepsOneFloorAcrossItsTiers(t *testing.T) {
 		})
 	}
 }
+
+// TestACardsFloorPlanCountsWhatIsOnItsWay: two tiers on one card's pool,
+// one reading the card twice before the other has applied the first plan --
+// its watch slower to read it ("unread"), or waiting for a step to end to
+// apply it ("unapplied"), as under load: the second plan counts the other's
+// squeeze as on its way, asks it again, and asks the first nothing more, so
+// the shortfall and the band come off once, in proportion to what each
+// holds. The violation, a plan that reads only the budgets applied, asks the
+// first tier the other's part too.
+func TestACardsFloorPlanCountsWhatIsOnItsWay(t *testing.T) {
+	const floor, opened, short = 2 << 30, 4 << 30, 1 << 30
+	for _, late := range []string{"unread", "unapplied"} {
+		t.Run(late, func(t *testing.T) {
+			held := [2]uint64{3 << 30, 1 << 30}
+			fd := &fakeDev{free: floor - short, total: 16 << 30}
+			pool := NewPool("card", 2*opened)
+			var gs [2]*GPU
+			for i := range gs {
+				g, err := New([]Slot{{Dev: fd, Bytes: opened, Floor: floor, Pool: pool}}, WithDeviceTune(TuneOff), WithoutKeepFreeWatch())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer g.Close()
+				setWatched(g.devs, true)
+				d := g.devs[0]
+				d.mu.Lock()
+				d.used = held[i]
+				d.mu.Unlock()
+				gs[i] = g
+			}
+			var since [2]time.Time
+			read := func(i int) { gs[i].keepFloor(gs[i].devs[0], &since[i], time.Now()) }
+			read(0)
+			switch late {
+			case "unread":
+				read(0)
+				read(1)
+			case "unapplied":
+				d := gs[1].devs[0]
+				op, to, free, fl, ok := d.pool.keepPlan(d)
+				if !ok || op != keepSqueeze {
+					t.Fatalf("tier 1's part of the plan: op %d, ok %v", op, ok)
+				}
+				read(0)
+				gs[1].squeeze(d, to, free, fl)
+				read(1)
+			}
+			a, b := sat(held[0], gs[0].Budgets()[0].Limit), sat(held[1], gs[1].Budgets()[0].Limit)
+			t.Logf("%d bytes short: the tier holding %d gave back %d, the tier holding %d gave back %d", uint64(short), held[0], a, held[1], b)
+			if a+b < short+keepBand || a+b > short+keepBand+2 {
+				t.Errorf("%d given back for %d short and the band", a+b, uint64(short))
+			}
+			if a < 2*b || a > 4*b {
+				t.Errorf("the tier holding three times the other gave back %d, the other %d", a, b)
+			}
+		})
+	}
+}
