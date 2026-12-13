@@ -26,6 +26,9 @@ type cardFrames struct {
 	stage, capped, held map[*jlm.File]uint64
 	// whole says held is every streamed bank, uncapped (warmStreams).
 	whole map[*jlm.File]bool
+	// locks is the host's frames this card has page-locked, by frames
+	// (hostlock.go).
+	locks map[*jlm.Frames]*hostLocker
 }
 
 // stagePages is how many of a file's largest pages a card's frames keep
@@ -92,6 +95,9 @@ func (g *devTier) offerFrames(li int, p *nn.LayerPlan, w *nn.LayerWeights) (*jlm
 		g.framesMu.Lock()
 		g.frames.capped[p.File] = p.FrameBudget
 		g.framesMu.Unlock()
+		if p.HostFrames != nil && fr.Source() != p.HostFrames {
+			err = fr.SetSource(p.HostFrames)
+		}
 	}
 	if err != nil || w.Bind == nil {
 		return fr, jlm.Lease{}, err
@@ -161,7 +167,9 @@ func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 // sizeFrames sizes this card's frames over f to their staging and the banks
 // of the blocks it streams or has streamed -- a streamed block's experts are
 // read every token, and frames that keep them are what keeps that read off
-// the disk -- capped at the plan's page budget.
+// the disk -- capped at the plan's page budget. Frames whose expert pages
+// come from the host's frames (jlm.Frames.SetSource) keep their staging
+// alone: the host holds the banks, once, within its own budget.
 func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
@@ -173,6 +181,13 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 	fr := g.frames.by[f]
 	if fr == nil {
 		g.framesMu.Unlock()
+		return
+	}
+	if fr.Source() != nil {
+		g.frames.held[f], g.frames.whole[f] = 0, false
+		b := g.frames.stage[f]
+		g.framesMu.Unlock()
+		fr.SetBudget(b)
 		return
 	}
 	// A bank no block streams now keeps its frames while the cap allows: the
@@ -189,13 +204,15 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 }
 
 // warmStreams reads every expert of every block this card streams into its
-// frames, where they hold every streamed bank (sizeFrames): a block's
-// experts are read on first selection otherwise, from the disk inside a
-// token -- a prompt's first tokens and every expert decode meets first. It
-// reads behind the caller, so placement does not wait for the banks: a
-// demanded read of a page it is reading joins it (jlm.Frames.EnsurePage).
-// The read is the fill's own (streamBank.pre), warmChunk experts at a time,
-// and a page already there costs a check. A warm under way stops first.
+// frames, where they hold every streamed bank (sizeFrames), or into the
+// host's frames a block streams out of (streamBank.host), while the host's
+// budget has room for them (jlm.Frames.Admit): a block's experts are read on first
+// selection otherwise, from the disk inside a token -- a prompt's first
+// tokens and every expert decode meets first. It reads behind the caller,
+// so placement does not wait for the banks: a demanded read of a page it is
+// reading joins it (jlm.Frames.EnsurePage). The read is the fill's own
+// (streamBank.pre), warmChunk experts at a time, and a page already there
+// costs a check. A warm under way stops first.
 func (g *devTier) warmStreams() {
 	g.stopWarm()
 	var ws []warmBank
@@ -205,14 +222,18 @@ func (g *devTier) warmStreams() {
 			continue
 		}
 		if st := l.stream; st.pre != nil && st.fr != nil && st.nExpert > 0 {
-			ws = append(ws, warmBank{st.pre, st.fr, st.nExpert})
+			w := warmBank{pre: st.pre, fr: st.fr, n: st.nExpert}
+			if st.host {
+				w.src, w.first = st.fr, st.fr.File().FirstExpertPage(st.li)
+			}
+			ws = append(ws, w)
 		}
 	}
 	g.mu.Unlock()
 	g.framesMu.Lock()
 	n := 0
 	for _, w := range ws {
-		if g.frames.whole[w.fr.File()] {
+		if g.frames.whole[w.fr.File()] || w.src != nil && w.first >= 0 {
 			ws[n] = w
 			n++
 		}
@@ -226,11 +247,15 @@ func (g *devTier) warmStreams() {
 	go g.warm(ws[:n])
 }
 
-// warmBank is one streamed bank warmStreams reads in.
+// warmBank is one streamed bank warmStreams reads in: through the fill's
+// read into fr, or, for a block streaming out of the host's frames src, its
+// n expert pages from first on into src.
 type warmBank struct {
-	pre func([]uint32, *jlm.Frames) error
-	fr  *jlm.Frames
-	n   int
+	pre   func([]uint32, *jlm.Frames) error
+	fr    *jlm.Frames
+	n     int
+	src   *jlm.Frames
+	first int
 }
 
 // warmChunk is how many of a bank's experts one warming read asks for: a
@@ -254,6 +279,13 @@ func (g *devTier) warm(ws []warmBank) {
 				return
 			}
 			hi := min(lo+warmChunk, w.n)
+			if w.src != nil {
+				if !admitPages(w.src, w.first+lo, w.first+hi) {
+					return
+				}
+				g.warmed.Add(int64(hi - lo))
+				continue
+			}
 			for e := lo; e < hi; e++ {
 				ids[e-lo] = uint32(e)
 			}
@@ -263,6 +295,18 @@ func (g *devTier) warm(ws []warmBank) {
 			g.warmed.Add(int64(hi - lo))
 		}
 	}
+}
+
+// admitPages reads pages [lo, hi) into src while src has room for them
+// without evicting anything, and reports whether every one is there: the
+// host's spare room filled, nothing it holds given up.
+func admitPages(src *jlm.Frames, lo, hi int) bool {
+	for p := lo; p < hi; p++ {
+		if ok, err := src.Admit(p); !ok || err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // warmYield is how long the warm read waits before looking again for a
@@ -297,9 +341,12 @@ func (g *devTier) framesHeld() uint64 {
 func (g *devTier) closeFrames() {
 	g.stopWarm()
 	g.framesMu.Lock()
-	by := g.frames.by
+	by, locks := g.frames.by, g.frames.locks
 	g.frames = cardFrames{}
 	g.framesMu.Unlock()
+	for _, h := range locks {
+		h.stop()
+	}
 	// The model's next instance on the card reads the same pages: their
 	// page-locked buffers stay for it (pinnedSet.park).
 	g.pinnedFr.park(true)
@@ -462,4 +509,24 @@ func (s *pinnedSet) holds(p []byte) bool {
 		i--
 	}
 	return i >= 0 && lo+uintptr(len(p)) <= s.buf[i][1]
+}
+
+// HostSourced is the bytes the cards' frames copied from the host's frames
+// rather than read from the file (jlm.Frames.SetSource), and the bytes the
+// host's frames took in from pages the cards read.
+func (g *GPU) HostSourced() (copied, handed int64) {
+	var srcs [8]*jlm.Frames
+	seen := srcs[:0]
+	for _, d := range g.devs {
+		d.framesMu.Lock()
+		for _, fr := range d.frames.by {
+			copied += fr.Sourced()
+			if s := fr.Source(); s != nil && !slices.Contains(seen, s) {
+				seen = append(seen, s)
+				handed += s.Adopted()
+			}
+		}
+		d.framesMu.Unlock()
+	}
+	return copied, handed
 }

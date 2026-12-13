@@ -325,6 +325,11 @@ type HostImport interface {
 	// ownership of the memory and must outlive the buffer: freeing the buffer
 	// releases the wrapper, never the pages.
 	Import(p unsafe.Pointer, n int) (Buf, error)
+	// Reserve readies n more registrations ahead of the Imports that take
+	// them, so memory registered page by page as it is paged in (the host's
+	// expert frames) allocates nothing on the path that pages it in. A
+	// backend whose Import keeps nothing to reuse does nothing.
+	Reserve(n int)
 }
 
 // ImportAlign asks a device what a host pointer must satisfy to be imported. 0

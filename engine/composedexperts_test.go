@@ -32,20 +32,19 @@ func pagedExpertModels() []string {
 		"synth-deepseek-lite" + q8Suffix, "synth-gptoss.gguf", "synth-llama4-q8.gguf"}
 }
 
-// TestComposedExpertPagesServe serves each mixture's blocks composed with
-// its routed banks in pages on the card (gpu.Config.StreamExperts): every
-// token's selection read back, its experts sent to the block's pages from
-// the host's pager, and the composed form reading each through the step's
-// page table. A compact bank of the selection, re-read every token, and an
-// expert cache holding a quarter of the experts, evicting the least
-// recently used, under the host pager's budget of one page too (every
-// expert faulted in from the file and evicted again): each must give the
-// whole banks' composed logits, every block served and none declined, the
-// fills, the cache's misses and the host's page-ins counted. With a page
-// read from the wrong expert, or an eviction not re-read, it must not.
-// Those arms send every miss; the cache once more with the split on and the
-// measured cost choosing (the default) runs some on the host, each step
-// filled or split, in the card's band.
+// TestComposedExpertPagesServe serves each mixture's blocks composed with its
+// routed banks in pages on the card (gpu.Config.StreamExperts): every token's
+// selection read back, its experts sent to the block's pages from the host's
+// pager, and the composed form reading each through the step's page table. A
+// compact bank of the selection, re-read every token, and an expert cache
+// holding a quarter of the experts, evicting the least recently used, under
+// the host pager's budget of one page too (every expert faulted in from the
+// file and evicted again): each must give the whole banks' composed logits,
+// every block served and none declined, the fills, the cache's misses and the
+// bytes read from the file counted. With a page read from the wrong expert, or
+// an eviction not re-read, it must not. Those arms send every miss; the cache
+// once more with the split on and the measured cost choosing (the default)
+// runs some on the host, each step filled or split, in the card's band.
 func TestComposedExpertPagesServe(t *testing.T) {
 	models := pagedExpertModels()
 	// JITLLM_PAGED_EXPERTS adds checkpoints past one card of 16 GiB,
@@ -105,8 +104,10 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						}
 						defer m.Close()
 						got, st, _ := composedDecode(t, m, instOpts, dev, ids, toks, nn.ComposedBlock, false, false, opts...)
-						in := m.PageFaults()
-						return got, st, in
+						// Bytes read from the file, not frames claimed: the card's
+						// staging claims a frame for every page it sends, copied
+						// from the host's frames where they hold it.
+						return got, st, int64(m.Container.PagedBytes())
 					}
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
@@ -133,7 +134,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						budget bool
 					}{{"compact", -1, false}, {"compact under one page", -1, true}, {"cache", slots, false}, {"cache under one page", slots, true}} {
 						t.Run(arm.name, func(t *testing.T) {
-							got, st, pageIns := decode(t, arm.budget, false, stream(arm.slots))
+							got, st, read := decode(t, arm.budget, false, stream(arm.slots))
 							served, declined := st.ServedPart(nn.ComposedBlock)
 							switch {
 							case st.StreamBlocks < moe:
@@ -158,12 +159,12 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if worst > 1e-10 {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
-							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, %d host page-ins: worst NMSE %.3e against the whole banks",
-								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, pageIns, worst)
+							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, %d bytes read from the file: worst NMSE %.3e against the whole banks",
+								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read, worst)
 							if !arm.budget {
-								resident[arm.slots] = pageIns
-							} else if pageIns <= resident[arm.slots] {
-								t.Fatalf("a one-page budget took %d page-ins against %d resident: the host evicted nothing", pageIns, resident[arm.slots])
+								resident[arm.slots] = read
+							} else if read <= resident[arm.slots] {
+								t.Fatalf("a one-page budget read %d bytes from the file against %d resident: the host evicted nothing", read, resident[arm.slots])
 							}
 							if arm.budget {
 								return

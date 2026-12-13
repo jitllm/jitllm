@@ -1094,6 +1094,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					ds.StreamPinHalfTuned>>10, ds.StreamDirectTuned>>10,
 					ds.StreamTuneFills, ds.StreamTuneChal, ds.StreamTuneBelow, ds.StreamTuneDescents)
 			}
+			if copied, handed := g.HostSourced(); copied > 0 || handed > 0 || ds.StreamStaged > 0 || ds.HostLocked > 0 {
+				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames, %.2f GiB of what the cards read kept there; "+
+					"%.2f GiB staged on the host before a send; %.2f GiB of the host's frames page-locked for the cards\n",
+					float64(copied)/(1<<30), float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
+			}
 			if ds.StreamCacheHits+ds.StreamCacheMisses > 0 || ds.StreamCacheShort > 0 {
 				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
