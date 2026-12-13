@@ -800,6 +800,10 @@ type Stats struct {
 	// ComposedStreamPasses counts the passes of composed blocks over
 	// evicted history (streamRun).
 	ComposedStreamPasses int
+	// KVStreamDescWrites counts passes over evicted history whose
+	// descriptors were written into a buffer another pass had held, a call
+	// with more passes than its scratch has buffers (pagedStream.point).
+	KVStreamDescWrites int
 	// PipelinePieces counts the pieces of pipelined prompt chunks this device
 	// ran (GPU.pipeline).
 	PipelinePieces int
@@ -1205,6 +1209,7 @@ func (s *Stats) add(o Stats) {
 	s.KVStreamPasses += o.KVStreamPasses
 	s.KVStreamJoint += o.KVStreamJoint
 	s.ComposedStreamPasses += o.ComposedStreamPasses
+	s.KVStreamDescWrites += o.KVStreamDescWrites
 	s.PipelinePieces += o.PipelinePieces
 	s.RunPhases += o.RunPhases
 	s.HaloPieces += o.HaloPieces

@@ -361,6 +361,9 @@ func (c *Config) formFaultedAsDevice() bool {
 //	          first is seated in the first's pool and runs its forms
 //	"nohome"  a history's read back to the host fails: a move of it off
 //	          the card does not complete
+//	"descreuse" a call with more passes over evicted history than its
+//	          scratch has descriptor buffers writes none again: a pass
+//	          reads the descriptors another pass left (pagedStream.point)
 //
 // SetPagedFault arms one violation for the calls after it; "" disarms.
 func (f *Faults) SetPagedFault(v string) { f.paged = v }
