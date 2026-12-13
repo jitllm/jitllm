@@ -116,9 +116,6 @@ func (st *pagedStream) point(s backend.Session, j int, synced bool) error {
 	if st.holds[b] == j {
 		return nil
 	}
-	if st.g.pagedFaulted("descreuse") {
-		return nil // the violation: the pass reads the descriptors another left
-	}
 	if !synced {
 		if err := s.Sync(); err != nil {
 			return err

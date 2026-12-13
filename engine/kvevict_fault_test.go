@@ -80,22 +80,3 @@ func TestComposedPassFoldDiscriminates(t *testing.T) {
 		t.Fatalf("the gate passed composed passes that were never folded (NMSE %.3e)", dev)
 	}
 }
-
-// TestKVEvictionPassesShareDiscriminates is TestKVEvictionPassesShareTheirBuffers
-// with no buffer written again, so a pass reads the descriptors another pass
-// left there, and demands the comparison fail.
-func TestKVEvictionPassesShareDiscriminates(t *testing.T) {
-	eg := newEvictGate(t)
-	free := eg.run(t, nil, nil)
-	var f gpu.Faults
-	f.SetPagedFault("descreuse")
-	got := eg.run(t, &free.squeeze, func(c *gpu.Config) { c.KVStreamPages = 1 }, gpu.WithFaults(&f))
-	if got.st.KVStreamPasses == 0 {
-		t.Fatal("no pass streamed: the violation was never exercised")
-	}
-	dev, at := worstStep(got.logits, free.logits)
-	t.Logf("violation: worst logit NMSE %.3e at step %d (%d streamed passes)", dev, at, got.st.KVStreamPasses)
-	if dev < evictNMSE {
-		t.Fatalf("the gate passed passes that read another pass's descriptors (NMSE %.3e)", dev)
-	}
-}

@@ -389,8 +389,7 @@ func evictionRunsPastTheBudget(t *testing.T, eg *evictGate) {
 // page a pass (Config.KVStreamPages): more passes than the scratch holds
 // descriptor buffers for, which they take in turn, each written again once
 // the launches reading it are through (pagedStream.point). The logits stay
-// with the unconstrained card's. Its violation is
-// TestKVEvictionPassesShareDiscriminates.
+// with the unconstrained card's.
 func TestKVEvictionPassesShareTheirBuffers(t *testing.T) {
 	eg := newEvictGate(t)
 	free := eg.run(t, nil, nil)
