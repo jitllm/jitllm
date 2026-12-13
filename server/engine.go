@@ -144,6 +144,12 @@ type Config struct {
 	// false f32, nil the engine's own per-host choice (engine.WithKVF16).
 	KVF16 *bool
 
+	// NoHistoryRoom keeps every model's blocks on its card when another
+	// model's history there cannot grow: that history's own blocks go to the
+	// CPU instead (engine.SetRelocate). By default the orchestrator moves an
+	// idle model off the card first (historyRoom).
+	NoHistoryRoom bool
+
 	// NoReoffer keeps the blocks a card declined for room at a load on the
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
@@ -467,6 +473,9 @@ type LoadedModel struct {
 	// keep is a model the orchestrator never demotes to make room for
 	// another (Engine.SetKeep), its sessions and its idle instance alike.
 	keep atomic.Bool
+	// gaveWay is the model whose history this one's blocks left a card for
+	// (historyRoom), until this one generates with that one not generating.
+	gaveWay atomic.Pointer[LoadedModel]
 	// noDevice is why a load that let the server choose its devices opened
 	// none, every block running on the CPU device; empty when it opened one.
 	noDevice string
@@ -918,6 +927,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 		callerPlaced: o.MaxDeviceBlocks >= 0 || len(o.DeviceIDs) == 1 && o.DeviceIDs[0] == "cpu",
 	}
 	lm.keep.Store(o.Keep)
+	lm.io = append(lm.io, engine.WithRoomMaker(func() bool { return e.historyRoom(lm) }))
 	{
 		if err := e.makeInstance(lm); err != nil {
 			lm.closeModel()

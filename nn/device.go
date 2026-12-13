@@ -619,10 +619,15 @@ type LayerPlan struct {
 	// while the first's are there. File is the container its pages are read
 	// from: a device pages the block into frames of its own (Bind, Ensure),
 	// keeping between uses no more than FrameBudget bytes of it -- the
-	// instance's page budget, 0 for unlimited.
+	// instance's page budget, 0 for unlimited. HostFrames is the host's
+	// frames over File, the instance's: a device's frames copy a page the
+	// host holds from them rather than read the file, and hand them an
+	// expert page they read, so the host holds each expert page once
+	// (jlm.Frames.SetSource); nil where the host pages nothing of the model.
 	Model       uint64
 	File        *jlm.File
 	FrameBudget uint64
+	HostFrames  *jlm.Frames
 	// Vocab is the output projection's rows. A device that reserves a ragged
 	// step's per-row logits at placement sizes them from it, because the
 	// head is offered after the blocks; 0 leaves them to the first step.

@@ -1090,7 +1090,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	c := s.c
 	p := nn.LayerPlan{
 		// Whose blocks these are: a device holds one model's at a time.
-		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(),
+		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(), HostFrames: s.fr,
 		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
 		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.maxSeq, Vocab: c.NVocab,
 		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,
@@ -2749,6 +2749,9 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.listed(routeLanes) {
 		s.reclaim(pos)
 	}
+	if s.devCount() > 0 && s.askRoom(fits) {
+		return
+	}
 	if !toCPU && sp == nil {
 		s.settleSqueeze()
 		return
@@ -2811,6 +2814,22 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.devCount() == 0 {
 		s.squeezeHeadHome()
 	}
+}
+
+// askRoom asks the caller's room maker (WithRoomMaker) for room until fits
+// says the history has it or the maker made none, and reports whether it
+// fits.
+func (s *Instance) askRoom(fits func() bool) bool {
+	if s.opt.roomMaker == nil {
+		return false
+	}
+	for !fits() {
+		// A kernel that did not build is not room (relocateUntil).
+		if s.devCause() == nn.FailBuild || !s.opt.roomMaker() {
+			return false
+		}
+	}
+	return true
 }
 
 // squeezeHeadHome takes the projection the engine placed home once a floor's
