@@ -4917,7 +4917,7 @@ func (g *devTier) ReleaseLayers(lo, hi int) {
 // their code kept where keep is set (releaseBlock). home, when set, is
 // given every page a block released here names for the prefix cache, read
 // back as the card gives it up (homeNamed).
-func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home func(li, page int, key string, k, v []float32)) []int {
+func (g *devTier) leaveLayers(sid uint64, lo, hi int, keep bool, home nn.Homer) []int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.dropGraph()
@@ -4962,6 +4962,9 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	g.stopWarm()
 	l := g.layers[li]
 	delete(g.stagedFor, li)
+	if g.homing {
+		g.homeRecs(li)
+	}
 	g.freeRecSnaps(li)
 	if l == nil {
 		return

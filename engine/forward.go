@@ -575,8 +575,10 @@ type Instance struct {
 	endWord [1]float32
 	// recBatch is sealRecOnDevice's block list, kept.
 	recBatch []int32
-	// recStage is faultRecurrentAt's staging, a buffer a linear block.
+	// recStage is faultRecurrentAt's staging, a buffer a linear block, and
+	// recOnDev says the block's point is on its device rather than staged.
 	recStage [][]float32
+	recOnDev []bool
 }
 
 // shareActWindow hands device d model m's activation window where d

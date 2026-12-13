@@ -785,8 +785,10 @@ type Stats struct {
 	// device writes (histhost.go), each layer's apart.
 	HostCopyPages, HostReadPages int
 	// RecPointsKept and RecPointsLoaded count a linear block's restore
-	// points copied into a snapshot on the card and back (recshare.go).
-	RecPointsKept, RecPointsLoaded int
+	// points copied into a snapshot on the card and back (recshare.go), and
+	// RecPointsHomed those a release read back for the host's prefix cache
+	// (homeRecs).
+	RecPointsKept, RecPointsLoaded, RecPointsHomed int
 	// KVStreamPasses counts attention passes over evicted history.
 	KVStreamPasses int
 	// KVStreamJoint counts calls streaming the evicted history of more
@@ -1192,6 +1194,7 @@ func (s *Stats) add(o Stats) {
 	s.HostCopyPages += o.HostCopyPages
 	s.HostReadPages += o.HostReadPages
 	s.RecPointsKept += o.RecPointsKept
+	s.RecPointsHomed += o.RecPointsHomed
 	s.RecPointsLoaded += o.RecPointsLoaded
 	s.KVStreamPasses += o.KVStreamPasses
 	s.KVStreamJoint += o.KVStreamJoint
@@ -1687,10 +1690,12 @@ type devShared struct {
 	arenaBytes uint64
 	// tabPend are page-table writes waiting for flushTabs (kvpool.go).
 	tabPend []tabWrite
-	// homing says a release hands the named pages it frees to the host
-	// (leaveLayers' home), and homed is what it read back for it.
-	homing bool
-	homed  []homedPage
+	// homing says a release hands the named pages and the restore points it
+	// frees to the host (leaveLayers' home), and homed and homedRecs are
+	// what it read back for it.
+	homing    bool
+	homed     []homedPage
+	homedRecs []homedRec
 	// exclSess is the session whose call holds the device exclusively
 	// (gpuSession.enter), nil between such calls: the session a reason the
 	// device's own view records is that call's (devTier.fail).
