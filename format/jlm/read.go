@@ -90,6 +90,8 @@ type Frames struct {
 // their frames, the readers, the pins and the free frames. holders[i] is the
 // views retaining page i, views every view made.
 type frameCore struct {
+	sourceCore
+	lockCore
 	holders []uint64
 	views   []*Frames
 	// use is the readers' lock (Enter): shared while the frames fit, held
@@ -166,6 +168,9 @@ type frameCore struct {
 	specHeld int
 	specCap  int
 	spec     specSvc
+	// demand reads a demanded selection's pages beside its caller
+	// (readsvc.go).
+	demand demandSvc
 
 	rowReads atomic.Int64
 	chunkIn  int64
@@ -202,9 +207,16 @@ type frameCore struct {
 	// recycledSpare is the array flushRecycled handed back, kept for the next
 	// retire so a page-in does not grow a fresh one. Guarded by mu.
 	recycledSpare [][]byte
-	// freeFilled holds the validity maps of evicted pages for claim to reuse:
-	// a paged decode claims a frame per block per token. Guarded by mu.
-	freeFilled [][]bool
+	// flushMu orders flushRecycled's callers, so the two arrays they swap
+	// are never both out and a third made.
+	flushMu sync.Mutex
+	// fillFlat and busyFlat are every page's validity and busy maps, page b's
+	// chunks at mapOff[b]..mapOff[b+1], made once for mapChunk's chunk size
+	// (chunkMaps): a page-in takes its maps from them and allocates none.
+	// Guarded by mu.
+	fillFlat, busyFlat []bool
+	mapOff             []int
+	mapChunk           uint64
 	// io is the page reader's worker pool (pageio.go), started on the first
 	// page-in and stopped at Close.
 	io pageIO
@@ -585,6 +597,16 @@ func (f *File) sheetExtents(e *Entry, ext []uint64) error {
 // ExpertPageBytes is what one of block li's expert pages takes in a frame,
 // the extent of its sheets, or 0 where the block has no expert pages.
 func (f *File) ExpertPageBytes(li int) uint64 {
+	if p := f.FirstExpertPage(li); p >= 0 {
+		_, n := f.pageAt(p)
+		return n
+	}
+	return 0
+}
+
+// FirstExpertPage is the page holding block li's expert 0, expert x's being
+// x pages on, or -1 where the block has no expert pages.
+func (f *File) FirstExpertPage(li int) int {
 	b := f.PageOf(li)
 	for i := range f.tab {
 		e := &f.tab[i]
@@ -592,11 +614,10 @@ func (f *File) ExpertPageBytes(li int) uint64 {
 			continue
 		}
 		if p := f.ExpertPage(e, 0); p >= 0 {
-			_, n := f.pageAt(p)
-			return n
+			return p
 		}
 	}
-	return 0
+	return -1
 }
 
 // expertPage reports whether page index li is in the expert array.
@@ -1075,31 +1096,35 @@ func (f *Frames) DropPage(i int) {
 	}
 }
 
-// dropFilled forgets page i's validity map, keeping it for takeFilled.
-// Callers hold f.mu.
+// dropFilled forgets page i's validity map. Callers hold f.mu.
 func (f *Frames) dropFilled(i int) {
-	if f.filled == nil || f.filled[i] == nil {
-		return
+	if f.filled != nil {
+		f.filled[i] = nil
 	}
-	f.freeFilled = append(f.freeFilled, f.filled[i])
-	f.filled[i] = nil
 }
 
-// takeFilled is a cleared validity map of n chunks, reused from an evicted
-// page where one is long enough. Callers hold f.mu.
-func (f *Frames) takeFilled(n int) []bool {
-	for k := len(f.freeFilled) - 1; k >= 0; k-- {
-		if m := f.freeFilled[k]; cap(m) >= n {
-			last := len(f.freeFilled) - 1
-			f.freeFilled[k] = f.freeFilled[last]
-			f.freeFilled[last] = nil
-			f.freeFilled = f.freeFilled[:last]
-			m = m[:n]
-			clear(m)
-			return m
-		}
+// chunkMaps makes the flat maps for the chunk size in force, once.
+// Callers hold f.mu.
+func (f *Frames) chunkMaps() {
+	if f.mapOff != nil && f.mapChunk == f.chunkSize() {
+		return
 	}
-	return make([]bool, n)
+	f.mapChunk = f.chunkSize()
+	f.mapOff = make([]int, len(f.pages)+1)
+	for b := range f.pages {
+		f.mapOff[b+1] = f.mapOff[b] + f.chunksFor(b)
+	}
+	n := f.mapOff[len(f.pages)]
+	f.fillFlat, f.busyFlat = make([]bool, n), make([]bool, n)
+	f.busy = nil
+}
+
+// fillMap is page b's validity map, cleared. Callers hold f.mu.
+func (f *Frames) fillMap(b int) []bool {
+	f.chunkMaps()
+	m := f.fillFlat[f.mapOff[b]:f.mapOff[b+1]:f.mapOff[b+1]]
+	clear(m)
+	return m
 }
 
 // unhold moves page i's frame to the free list and refunds what it was
@@ -1265,6 +1290,23 @@ func (f *Frames) HoldFilled(b int) (Lease, bool) {
 		}
 	}
 	if f.claim(b) != nil {
+		return Lease{}, false
+	}
+	f.hold(b)
+	return Lease{f: f, b: b}, true
+}
+
+// HoldResident pins block b and reports true when it has a frame, however
+// much of its page is read in -- a cut block's frame holds only the ranges
+// its host share reads (Model.PageInRanges) -- and does nothing and reports
+// false otherwise: a page nobody brought in is not claimed for the pin.
+func (f *Frames) HoldResident(b int) (Lease, bool) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return Lease{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pages[b] == nil || f.claim(b) != nil {
 		return Lease{}, false
 	}
 	f.hold(b)
@@ -1526,6 +1568,11 @@ func (f *File) Close() error {
 func (f *Frames) Close() {
 	f.stopPreload()
 	f.stopSpec()
+	f.stopDemand()
+	f.mu.Lock()
+	l := f.locker
+	f.mu.Unlock()
+	f.UnlockExperts(l)
 	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -23,6 +23,15 @@ import (
 // whose load named its placement is never moved; and nothing is refused: a
 // promotion that does not fit runs where it is. PlaceModel and DetachModel
 // are the same moves asked for a model by name.
+//
+// A history is a reason too (historyRoom): when a card cannot grow the
+// history of a model it holds, the least deserving of the other models on
+// that card is demoted, one at a time, before any of the talking model's own
+// blocks leaves it. A model demoted for a history stays on the CPU while the
+// model it gave way to generates, so two models do not swap one card token
+// by token; it is promoted again at its first generate after that, or when
+// PlaceModel asks. Config.NoHistoryRoom turns this off; Pin and SetKeep keep
+// a session or a model on its card.
 
 // orchLogSize bounds the move log the stats carry.
 const orchLogSize = 256
@@ -36,6 +45,7 @@ const (
 	whyMakeRoom                  // demote: room for the session named in For
 	whyAsked                     // promote: PlaceModel
 	whyDetach                    // demote: DetachModel
+	whyHistory                   // demote: room for the history of the model named in For
 )
 
 func (w orchWhy) String() string {
@@ -50,6 +60,8 @@ func (w orchWhy) String() string {
 		return "promote: asked"
 	case whyDetach:
 		return "detach: asked"
+	case whyHistory:
+		return "make room: history"
 	}
 	return ""
 }
@@ -229,7 +241,7 @@ func (e *Engine) promote(s *Session) error {
 		return nil
 	}
 	n := lm.m.Cfg.NLayer
-	if instBlocks(lm) >= n {
+	if instBlocks(lm) >= n || e.givingWay(lm) {
 		return nil
 	}
 	if err := e.bindSessionLocked(s); err != nil {
@@ -248,11 +260,11 @@ func (e *Engine) promote(s *Session) error {
 func (e *Engine) makeRoom(lm *LoadedModel, in *engine.Instance, session, forID string, limit int, why orchWhy) {
 	e.place(lm, in, session, limit, why)
 	for instBlocks(lm) < limit {
-		if v := e.demotionVictim(lm); v != nil {
+		if v := e.demotionVictim(lm, false); v != nil {
 			if !e.demote(v, forID) {
 				continue
 			}
-		} else if o := e.idleVictim(lm); o != nil {
+		} else if o := e.idleVictim(lm, false); o != nil {
 			if !e.demoteIdle(o, forID) {
 				break
 			}
@@ -306,15 +318,16 @@ func (e *Engine) place(lm *LoadedModel, in *engine.Instance, session string, lim
 // demotionVictim is the least deserving session holding device blocks that
 // is not of lm, not running, not pinned, not of a kept or caller-placed model
 // and of a model whose devices list the CPU (the one destination demote
-// moves blocks to): the lowest priority, then the one idle longest. nil when
-// there is none. One pass, no list.
-func (e *Engine) demotionVictim(lm *LoadedModel) *Session {
+// moves blocks to): the lowest priority, then the one idle longest; with
+// card set, only one of a model on a card of lm's. nil when there is none.
+// One pass, no list.
+func (e *Engine) demotionVictim(lm *LoadedModel, card bool) *Session {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var best *Session
 	for _, v := range e.sessions {
 		// One instance a model: demoting a session of lm's is demoting lm.
-		if v.lm == lm || v.closed.Load() || v.running.Load() || v.pinned.Load() || v.lm.keep.Load() || v.lm.callerPlaced || v.lm.turns != nil ||
+		if v.lm == lm || card && !v.lm.sharesCard(lm) || v.closed.Load() || v.running.Load() || v.pinned.Load() || v.lm.keep.Load() || v.lm.callerPlaced || v.lm.turns != nil ||
 			!v.lm.cpuListed || v.snapDevBlocks.Load() == 0 || v.lm.anyRunning() {
 			continue
 		}
@@ -341,6 +354,10 @@ func lessDeserving(a, b *Session, lm *LoadedModel) bool {
 // session named for, when v's lock is free (an idle session; a busy one is skipped, never
 // waited on). It reports whether it moved anything.
 func (e *Engine) demote(v *Session, forID string) bool {
+	return e.demoteFor(v, forID, whyMakeRoom)
+}
+
+func (e *Engine) demoteFor(v *Session, forID string, why orchWhy) bool {
 	if !v.mu.TryLock() {
 		return false
 	}
@@ -354,7 +371,7 @@ func (e *Engine) demote(v *Session, forID string) bool {
 	if n == 0 {
 		return false
 	}
-	e.orch.note(OrchMove{At: start, Session: v.id, Model: v.lm.id, Blocks: n, To: nn.CPU, Why: whyMakeRoom, For: forID, Err: err,
+	e.orch.note(OrchMove{At: start, Session: v.id, Model: v.lm.id, Blocks: n, To: nn.CPU, Why: why, For: forID, Err: err,
 		Millis: float64(time.Since(start).Microseconds()) / 1000})
 	return true
 }
@@ -391,12 +408,12 @@ func detach(lm *LoadedModel, in *engine.Instance) (int, error) {
 // and no session -- placed at its load and not talked to since, or one that
 // only decides or embeds -- whose devices list the CPU, whose placement no
 // caller named and that is not kept: a demotion victim when no session is
-// one. nil when there is none.
-func (e *Engine) idleVictim(lm *LoadedModel) *LoadedModel {
+// one; with card set, only one on a card of lm's. nil when there is none.
+func (e *Engine) idleVictim(lm *LoadedModel, card bool) *LoadedModel {
 	e.mu.RLock()
 	var cand []*LoadedModel
 	for _, o := range e.models {
-		if o != lm && !o.callerPlaced && !o.keep.Load() && o.turns == nil && o.cpuListed && len(o.sessions) == 0 && o.device() != nil {
+		if o != lm && (!card || o.sharesCard(lm)) && !o.callerPlaced && !o.keep.Load() && o.turns == nil && o.cpuListed && len(o.sessions) == 0 && o.device() != nil {
 			cand = append(cand, o)
 		}
 	}
@@ -412,14 +429,66 @@ func (e *Engine) idleVictim(lm *LoadedModel) *LoadedModel {
 // demoteIdle detaches the idle model o's instance from its card for the
 // session named for (detach).
 func (e *Engine) demoteIdle(o *LoadedModel, forID string) bool {
+	return e.demoteIdleFor(o, forID, whyMakeRoom)
+}
+
+func (e *Engine) demoteIdleFor(o *LoadedModel, forID string, why orchWhy) bool {
 	start := time.Now()
 	n, err := detach(o, o.inst)
 	if n == 0 {
 		return false
 	}
-	e.orch.note(OrchMove{At: start, Model: o.id, Blocks: n, To: nn.CPU, Why: whyMakeRoom, For: forID, Err: err,
+	e.orch.note(OrchMove{At: start, Model: o.id, Blocks: n, To: nn.CPU, Why: why, For: forID, Err: err,
 		Millis: float64(time.Since(start).Microseconds()) / 1000})
 	return true
+}
+
+// historyRoom is lm's instances' room maker (engine.WithRoomMaker), asked when
+// a card of lm's cannot grow its history: it demotes the least deserving
+// other model on that card as makeRoom would -- an idle session's, then a
+// model with none -- and reports whether one moved. The model demoted gives
+// way to lm (givingWay). A model the orchestrator does not place makes no
+// room, nor does any where Config.NoHistoryRoom is set.
+func (e *Engine) historyRoom(lm *LoadedModel) bool {
+	if e.cfg.NoOrchestrate || e.cfg.NoHistoryRoom || lm.callerPlaced || lm.turns != nil {
+		return false
+	}
+	if v := e.demotionVictim(lm, true); v != nil && e.demoteFor(v, lm.id, whyHistory) {
+		v.lm.gaveWay.Store(lm)
+		return true
+	}
+	if o := e.idleVictim(lm, true); o != nil && e.demoteIdleFor(o, lm.id, whyHistory) {
+		o.gaveWay.Store(lm)
+		return true
+	}
+	return false
+}
+
+// givingWay reports that lm's blocks left a card for the history of a model
+// that is still generating (historyRoom): lm then runs where it is. Once that
+// model is not generating, lm is promoted as any other.
+func (e *Engine) givingWay(lm *LoadedModel) bool {
+	to := lm.gaveWay.Load()
+	if to == nil {
+		return false
+	}
+	e.mu.RLock()
+	running := to.anyRunning()
+	e.mu.RUnlock()
+	if !running {
+		lm.gaveWay.CompareAndSwap(to, nil)
+	}
+	return running
+}
+
+// sharesCard reports that lm and o hold a device by one id.
+func (lm *LoadedModel) sharesCard(o *LoadedModel) bool {
+	for _, id := range o.devIDs() {
+		if id != nn.CPU && lm.holds(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // settle brings every idle session of lm under its instance's placement

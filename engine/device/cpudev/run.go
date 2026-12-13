@@ -122,13 +122,27 @@ func (d *Device) launch(b *Call, c *Code) {
 		a := &d.args[0]
 		for i := range max(n, 1) {
 			d.words(a, b, c, c.callAt(i, live))
-			c.code.Call(a)
+			if d.Prof {
+				d.profCall(c, a)
+				continue
+			}
+			c.call(a)
 		}
 		return
 	}
 	r := &d.run
 	r.d, r.b, r.c, r.live = d, b, c, live
 	d.workers.DoLabeled(c.label, n, 1, r.fn)
+}
+
+// call enters the kernel for one call with words a: as a system call
+// where its calls are long (Code.long), else directly.
+func (c *Code) call(a *cpu.Args) {
+	if c.long {
+		c.code.CallLong(a)
+		return
+	}
+	c.code.Call(a)
 }
 
 // callAt is the call the i-th of a kernel's calls runs: in order, or for a
@@ -182,17 +196,24 @@ func (r *phase) region(w, lo, hi int) {
 			r.d.profCall(r.c, a)
 			continue
 		}
-		r.c.code.Call(a)
+		r.c.call(a)
 	}
 }
 
 func (d *Device) profCall(c *Code, a *cpu.Args) {
 	t := time.Now()
-	c.code.Call(a)
+	c.call(a)
 	off := int64(t.Sub(d.t0))
+	dt := int64(time.Since(t))
 	atomic.AddInt64(&c.pcalls, 1)
-	atomic.AddInt64(&c.pcallNs, int64(time.Since(t)))
+	atomic.AddInt64(&c.pcallNs, dt)
 	atomic.AddInt64(&c.pstartNs, off)
+	for {
+		m := atomic.LoadInt64(&c.pcallMax)
+		if dt <= m || atomic.CompareAndSwapInt64(&c.pcallMax, m, dt) {
+			break
+		}
+	}
 	for {
 		m := atomic.LoadInt64(&d.maxStart)
 		if off <= m || atomic.CompareAndSwapInt64(&d.maxStart, m, off) {
@@ -220,6 +241,7 @@ func (d *Device) Calls(b *Call, cs []Code) {
 				continue
 			}
 			t0 := time.Now()
+			d.t0, d.maxStart = t0, 0
 			d.chain(b, g, c.units)
 			c.nanos += int64(time.Since(t0))
 			c.runs++
@@ -296,7 +318,11 @@ func (d *Device) chainRun(a *cpu.Args, b *Call, g []Code, units, lo, hi int) {
 			q := g[k].n / units
 			for at := u * q; at < (u+1)*q; at++ {
 				d.words(a, b, &g[k], at)
-				g[k].code.Call(a)
+				if d.Prof {
+					d.profCall(&g[k], a)
+					continue
+				}
+				g[k].call(a)
 			}
 		}
 	}
@@ -325,7 +351,7 @@ func (d *Device) groupRun(a *cpu.Args, b *Call, g []Code, lo, hi int) {
 			d.profCall(&g[k], a)
 			continue
 		}
-		g[k].code.Call(a)
+		g[k].call(a)
 	}
 }
 
@@ -392,7 +418,8 @@ func (d *Device) words(a *cpu.Args, b *Call, k *Code, at int) {
 // what it writes, its calls' space and count, whether they run one at a
 // time, its code's bytes, how many kernels after it its phase joins or
 // chains, and its time and launches, then its calls' count, time, start
-// after the launch's and each launch's last start.
+// after the launch's and each launch's last start, and its longest call;
+// a call's work as the composer counted it, and whether it is long.
 type Profile struct {
 	Name                              string
 	Calls                             []int
@@ -402,19 +429,22 @@ type Profile struct {
 	Join, Chain                       int
 	Nanos, Runs                       int64
 	CallCount, CallNs, StartNs, MaxNs int64
+	CallMaxNs                         int64
+	Work                              int64
+	Long                              bool
 }
 
 // Profile is kernel c's launches as Device.Prof counted them.
 func (c *Code) Profile() Profile {
 	return Profile{Name: c.name + c.desc, Calls: c.calls, N: c.n, Serial: c.serial, Bytes: c.code.Size, Join: c.join, Chain: c.chain,
-		Nanos: c.nanos, Runs: c.runs, CallCount: c.pcalls, CallNs: c.pcallNs, StartNs: c.pstartNs, MaxNs: c.pmaxNs}
+		Nanos: c.nanos, Runs: c.runs, CallCount: c.pcalls, CallNs: c.pcallNs, StartNs: c.pstartNs, MaxNs: c.pmaxNs, CallMaxNs: c.pcallMax, Work: c.work, Long: c.long}
 }
 
 // ResetProfile zeroes the counters of every kernel of f.
 func (f *Form) ResetProfile() {
 	for i := range f.Codes {
 		c := &f.Codes[i]
-		c.nanos, c.runs, c.pcalls, c.pcallNs, c.pstartNs, c.pmaxNs = 0, 0, 0, 0, 0, 0
+		c.nanos, c.runs, c.pcalls, c.pcallNs, c.pstartNs, c.pmaxNs, c.pcallMax = 0, 0, 0, 0, 0, 0, 0
 	}
 }
 

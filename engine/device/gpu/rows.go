@@ -703,6 +703,9 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		g.startRest(self, rs, 0)
 		return false
 	}
+	if ok, taken := g.rowsChain(c, self, rs, pos, slot, sid, seqLen, x, cs, head); taken {
+		return ok
+	}
 	for i, r := range rs {
 		var h *nn.Head
 		if i == len(rs)-1 {
@@ -759,6 +762,49 @@ func (g *GPU) layersRows(c *rowsCall, self uint64, lo, hi int, pos, slot []int, 
 		}
 	}
 	return true
+}
+
+// rowsChain runs a step's runs rs, every one on one device, as one chained
+// submission there (chain.go). taken is false where the step is not one to
+// chain, or the device declined it before running anything: the runs then
+// go one by one.
+func (g *GPU) rowsChain(c *rowsCall, self uint64, rs []run, pos, slot []int, sid []uint64, seqLen int, x []float32, cs nn.RopeTables, head *nn.Head) (ok, taken bool) {
+	if len(rs) < 2 || slices.ContainsFunc(rs, func(o run) bool { return o.dev != rs[0].dev }) {
+		return false, false
+	}
+	d := rs[0].dev
+	refused := func() (bool, bool) {
+		why := fmt.Sprintf("%s, blocks [%d,%d): %s", label(d.dev, d.ord), rs[0].lo, rs[len(rs)-1].hi, d.reasonOf(self))
+		g.mu.Lock()
+		c.err = why
+		g.mu.Unlock()
+		return false, true
+	}
+	for _, r := range rs {
+		if !g.appendRows(self, d, r.lo, r.hi, pos, slot, sid) {
+			return refused()
+		}
+	}
+	g.stageBegin(d)
+	defer g.stageEnd(d)
+	d.startCall(self)
+	if c.in != nil {
+		c.in.inputsOn(d)
+	}
+	v := d.as(self)
+	if v == nil {
+		return false, false
+	}
+	st := &v.stepRS
+	st.pos, st.slot, st.sid, st.self, st.seqLen, st.again = pos, slot, sid, self, seqLen, false
+	ok, taken = v.rowsChain(rs, st, x, cs, head)
+	v.done()
+	st.pos, st.slot, st.sid = nil, nil, nil
+	st.runs, st.runSid, st.runSeat, st.sess = st.runs[:0], st.runSid[:0], st.runSeat[:0], st.sess[:0]
+	if taken && !ok {
+		return refused()
+	}
+	return ok, taken
 }
 
 // startRows starts a rows call of session self over rs on the devices it

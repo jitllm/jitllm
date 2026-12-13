@@ -57,6 +57,8 @@ type modelOpts struct {
 	// prefillChunk pins a prompt chunk's rows on the CPU device; see
 	// WithPrefillChunk.
 	prefillChunk int
+	// longCall is WithLongCalls'.
+	longCall int64
 	// residFold adds the o and down projections into the residual inside
 	// their groups; see WithResidualFold.
 	residFold bool
@@ -81,6 +83,8 @@ type modelOpts struct {
 	// noReoffer keeps the blocks a card declined for room at the attach on
 	// the CPU device (WithReoffer).
 	noReoffer bool
+	// roomMaker is WithRoomMaker's.
+	roomMaker func() bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -268,6 +272,13 @@ func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroup
 // 0 takes the rows its forms are composed at.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
 
+// WithLongCalls sets the work of a CPU call (the instructions the composer
+// counts it issues) at and past which it enters its generated code as a
+// system call, so a stop of the world -- a collection's among them -- does
+// not wait for it: 0 the CPU device's (cpudev.LongCall), negative none,
+// every call entered directly.
+func WithLongCalls(work int64) Option { return func(l *loadOpts) { l.opt.longCall = work } }
+
 // WithResidualFold sets whether a fused run's o and down groups add their rows
 // into the residual as each worker makes them, rather than in an add of its
 // own. The same bits either way (TestFusedBlocksMatchPerOp runs both). Off by
@@ -335,6 +346,14 @@ func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewar
 // relocation took are (Instance.reclaim). On by default; off keeps them on
 // the CPU device until a placement call moves them.
 func WithReoffer(on bool) Option { return func(l *loadOpts) { l.opt.noReoffer = !on } }
+
+// WithRoomMaker gives the instances the caller's way to make room on their
+// cards: when a card cannot grow a history, fn is asked before any block
+// leaves it, again while it reports room made and the history still does not
+// fit. A server running several models on one card frees the room another
+// model holds there; which model holds a card is its choice. Unset, or once
+// fn reports nothing made, blocks move as they did (SetRelocate).
+func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roomMaker = fn } }
 
 // WithTailRows sets whether a prompt chunk of at most four rows, every block
 // and the head on one device that runs ragged rows, runs as one ragged step

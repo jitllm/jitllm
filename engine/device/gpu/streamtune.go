@@ -3,7 +3,7 @@ package gpu
 import (
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -55,7 +55,7 @@ func newLadder(vals []int, start int) *ladderTuner {
 			b = i
 		}
 	}
-	t := &ladderTuner{vals: vals, best: b, chal: b + 1, start: b, cur: b, step: 1}
+	t := &ladderTuner{vals: vals, best: b, chal: b + 1, start: b, cur: b, step: 1, rat: make([]float64, 0, ladderRound+1)}
 	if t.chal >= len(vals) {
 		t.chal, t.step = b-1, -1
 	}
@@ -255,9 +255,9 @@ func (f *fillTune) kept(g *devTier, l *ladderTuner) {
 	}
 }
 
+// medianIQRf sorts v in place: a fill's tuner reads its ratios once.
 func medianIQRf(v []float64) (med, iqr float64) {
-	c := append([]float64(nil), v...)
-	sort.Float64s(c)
-	at := func(f float64) float64 { return c[int(f*float64(len(c)-1))] }
+	slices.Sort(v)
+	at := func(f float64) float64 { return v[int(f*float64(len(v)-1))] }
 	return at(0.5), at(0.75) - at(0.25)
 }

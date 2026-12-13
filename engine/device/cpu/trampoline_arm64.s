@@ -46,8 +46,9 @@
 //
 // Note what is NOT here: no stack switch and no call into the runtime. That is
 // what keeps entry cheap -- and it is also why a kernel cannot be
-// async-preempted while it runs, which is what forces the per-call execution
-// budget in budget.go.
+// async-preempted while it runs: a stop of the world waits for it to return. A
+// call long enough for that to matter enters through callLong (trampoline.go),
+// as a system call.
 TEXT ·callKernel(SB), NOSPLIT, $16-16
 	NO_LOCAL_POINTERS
 	MOVD code+0(FP), R1

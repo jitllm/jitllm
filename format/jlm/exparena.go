@@ -74,7 +74,9 @@ func (f *Frames) inExp(b []byte) bool {
 // hold f.mu.
 func (f *Frames) dropExp(b []byte) {
 	f.retire(b)
-	f.expCom.Drop(b[:cap(b)])
+	if !f.lockDropped(b) {
+		f.expCom.Drop(b[:cap(b)])
+	}
 	f.expHeld -= uint64(cap(b))
 }
 

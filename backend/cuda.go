@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,6 +98,9 @@ type cudaDev struct {
 	// reqFree is Session's free list; see Session.
 	reqMu   sync.Mutex
 	reqFree []*sessReq
+	// impFree is Import's free list (cudaImport).
+	impMu   sync.Mutex
+	impFree []*cudaImport
 	// peers is, per other device a CopyPeer has read from, whether peer
 	// access is enabled between the two: asked once (peerTo).
 	peerMu sync.Mutex
@@ -390,6 +394,7 @@ func (r *sessReq) call() {
 	r.s = cudaSession{c: r.c}
 	r.f(&r.s)
 	if r.c.hasQueues() {
+		r.c.ctr.syncs.Add(1)
 		r.c.drv.SyncLegacy()
 	}
 }
@@ -433,6 +438,7 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
 		return s.q.write(b.(*cudaBuf).b, off, p)
 	}
@@ -445,6 +451,7 @@ func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
 	if len(p) == 0 {
 		return nil
 	}
+	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
 		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
 	}
@@ -514,6 +521,9 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	}
 	if err := m.LaunchArgs(st, groups, width, args, rec); err != nil {
 		return err
+	}
+	if s.stream == 0 {
+		s.c.ctr.launches.Add(1)
 	}
 	ck.noteRan()
 	name := ck.name
@@ -605,6 +615,7 @@ func (t *kernTotals) add(name string, us float32) {
 }
 
 func (s *cudaSession) Sync() error {
+	s.c.ctr.syncs.Add(1)
 	if s.q != nil {
 		return s.q.sync()
 	}
@@ -699,6 +710,7 @@ func (s *cudaSession) Replay(r Recording) error {
 	if s.q != nil {
 		st = s.q.st
 	}
+	s.c.ctr.replays.Add(1)
 	if !s.c.ctr.cudaTiming.Load() || !s.c.drv.EventsAvailable() {
 		return cg.g.Launch(st)
 	}
@@ -1064,13 +1076,72 @@ func (c *cudaDev) hostAlloc(n int) ([]byte, error) {
 func (c *cudaDev) ImportAlign() int { return c.d.ImportAlign() }
 
 func (c *cudaDev) Import(p unsafe.Pointer, n int) (Buf, error) {
-	var b *cuda.Buffer
-	var err error = errCUDAClosed
-	c.do(func() { b, err = c.d.Import(p, n) })
-	if err != nil {
+	r := c.takeImport()
+	r.p, r.n, r.err = p, n, errCUDAClosed
+	c.do(r.reg)
+	if err := r.err; err != nil {
+		c.putImport(r)
 		return nil, err
 	}
-	return &cudaBuf{b: b, dev: c}, nil
+	return &r.buf, nil
+}
+
+// cudaImport is one host registration: the buffer Import answers and the
+// calls that register and unregister it, each built once. A freed
+// registration goes back on the device's free list (impFree), so memory
+// registered over and over, as a pager's frames are, allocates nothing once
+// the list holds as many as are registered at once.
+type cudaImport struct {
+	c          *cudaDev
+	buf        cudaBuf
+	b          cuda.Buffer
+	p          unsafe.Pointer
+	n          int
+	err        error
+	reg, unreg func()
+}
+
+func (r *cudaImport) register() { r.err = r.c.d.ImportInto(&r.b, r.p, r.n) }
+
+func (r *cudaImport) unregister() { r.b.Free() }
+
+func (c *cudaDev) takeImport() *cudaImport {
+	c.impMu.Lock()
+	defer c.impMu.Unlock()
+	if n := len(c.impFree); n > 0 {
+		r := c.impFree[n-1]
+		c.impFree = c.impFree[:n-1]
+		return r
+	}
+	return c.newImport()
+}
+
+func (c *cudaDev) newImport() *cudaImport {
+	r := &cudaImport{c: c}
+	r.buf = cudaBuf{b: &r.b, dev: c, imp: r}
+	r.reg, r.unreg = r.register, r.unregister
+	return r
+}
+
+// Reserve puts n more registrations on the free list, with room on it for
+// every one to come back.
+func (c *cudaDev) Reserve(n int) {
+	if n <= 0 {
+		return
+	}
+	c.impMu.Lock()
+	defer c.impMu.Unlock()
+	c.impFree = slices.Grow(c.impFree, n)
+	for range n {
+		c.impFree = append(c.impFree, c.newImport())
+	}
+}
+
+func (c *cudaDev) putImport(r *cudaImport) {
+	r.p, r.n, r.err, r.b = nil, 0, nil, cuda.Buffer{}
+	c.impMu.Lock()
+	c.impFree = append(c.impFree, r)
+	c.impMu.Unlock()
 }
 
 // UnifiedMemory is CU_DEVICE_ATTRIBUTE_INTEGRATED: a Jetson's memory is the
@@ -1198,6 +1269,8 @@ type cudaBuf struct {
 	// for a buffer of its own.
 	piece *smallPiece[*cuda.Buffer]
 	off   int
+	// imp is the registration an imported buffer is (Import); nil otherwise.
+	imp *cudaImport
 }
 
 // Write and Read are real device copies here, unlike the mapped backends. That
@@ -1308,6 +1381,11 @@ func (b *cudaBuf) Free() {
 		b.piece = nil
 		b.acc.give()
 		b.dev.freeSmall(p, b.off)
+		return
+	}
+	if r := b.imp; r != nil {
+		b.dev.do(r.unreg)
+		b.dev.putImport(r)
 		return
 	}
 	b.dev.do(func() { b.b.Free() })

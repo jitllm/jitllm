@@ -443,6 +443,9 @@ type Setup struct {
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	// LongCall is the work of a call that enters as a system call
+	// (Composer.SetLongCall): 0 the device's, negative none.
+	LongCall int64
 }
 
 // Attach makes an instance's execution on c from st: its workers, its
@@ -450,7 +453,9 @@ type Setup struct {
 // seat on c, given up when it closes.
 func (c *CPU) Attach(st Setup) *Exec {
 	workers := cpu.NewPool(append(c.PoolOptions(), cpu.WithServingSplit(st.Split))...)
-	e := NewExec(workers, NewComposer(c.Forms(st.Model), c.Target, workers.Workers(), st.Float, c.Tune))
+	comp := NewComposer(c.Forms(st.Model), c.Target, workers.Workers(), st.Float, c.Tune)
+	comp.SetLongCall(st.LongCall)
+	e := NewExec(workers, comp)
 	e.cpu, e.seat = c, c.Sit()
 	e.useFrames(st.Frames)
 	e.fuseOff, e.tries, e.opened = st.NoFuse, st.Tries, st.Runs

@@ -228,7 +228,7 @@ func decomposeExpertMatVec(o graph.Op, c *Context) ([]Prim, error) {
 		out = Operand{Kind: OperandScratch, Name: out.Name + ".unbiased", Temp: true}
 	}
 	var prims []Prim
-	if c.matrix && len(o.In) == 2 && wo.Format != jlm.TypeF32 && groupedRows(c.Step.Rows*P, E) <= groupSlack*c.Step.Rows*P {
+	if c.matrix && len(o.In) == 2 && wo.Format != jlm.TypeF32 && groupedRows(c.Step.Rows*P, E, groupRows) <= groupSlack*c.Step.Rows*P {
 		ps, err := expertGrouped(o, c, wo, out)
 		if err != nil {
 			return nil, err
@@ -480,16 +480,35 @@ func expertWeight(o graph.Op, c *Context, wo Operand, x *exprs, inp *[]Operand, 
 // one expert's weight.
 const groupRows = 64
 
-// groupedRows is the grouped rows a step of q pairs over e experts reserves:
-// the pairs, and each run they can reach padded to groupRows, rounded to it.
-func groupedRows(q, e int) int {
-	return (q + min(q, e)*(groupRows-1) + groupRows - 1) / groupRows * groupRows
+// groupFor is the rows a run of one expert's pairs is padded to at a step
+// of q pairs over e experts: the power of two at or above the pairs an
+// expert averages, at least the unit's tile rows (tm) and at most
+// groupRows. Every block reads its expert's weight whole, so a run cut in
+// blocks narrower than its pairs reads it once a block; a run padded past
+// its pairs multiplies the padding. A mixture of many experts at a
+// prompt's rows (512 of them at 512 rows, ten pairs a row) averages ten
+// pairs an expert: padded to 64, the unit ran six rows of padding for
+// every pair.
+func groupFor(q, e, tm int) int {
+	g := max(tm, 1)
+	for g < groupRows && g*e < q {
+		g *= 2
+	}
+	return min(g, groupRows)
+}
+
+// groupedRows is the grouped rows a step of q pairs over e experts reserves
+// in runs padded to g: the pairs, and each run they can reach padded to g,
+// rounded to it.
+func groupedRows(q, e, g int) int {
+	return (q + min(q, e)*(g-1) + g - 1) / g * g
 }
 
 // groupSlack is how many grouped rows a pair may cost before the grouped
 // form gives way to the per-pair one: the matrix unit runs a padded row for
 // less than the pair form runs a pair, but not for a fraction of it. A
-// choice of this code, not a measured rate.
+// choice of this code, not a measured rate, priced at runs of groupRows
+// whatever runs the grouping pads to (groupFor).
 const groupSlack = 16
 
 // rankBlock is the pairs a block of a grouping's ranks counts its experts
@@ -511,9 +530,10 @@ const rankBlock = 64
 func expertGrouped(o graph.Op, c *Context, wo Operand, out Operand) ([]Prim, error) {
 	w := o.Weight[0]
 	E, P, K, rows := w.Sheets, pairsOf(o, c), w.K, w.Rows
-	R, G := c.Step.Rows, groupRows
+	R := c.Step.Rows
 	Q := R * P
-	most := groupedRows(Q, E)
+	G := groupFor(Q, E, c.tileRows)
+	most := groupedRows(Q, E, G)
 	stride := pairStride(o)
 	W := (P-1)*stride + K
 	U, F := ir.U32, ir.F32

@@ -642,7 +642,8 @@ func TestNativeListsWhatTheOpenAIRouteLists(t *testing.T) {
 	}
 	var file *v1.ModelFile
 	for _, f := range lr.Msg.Files {
-		if f.Name == smallModel || strings.TrimSuffix(f.Name, ".jlm") == strings.TrimSuffix(smallModel, ".jlm") {
+		// The GGUF it was converted from may sit beside it under the same name.
+		if strings.HasSuffix(f.Path, ".jlm") && (f.Name == smallModel || f.Name == strings.TrimSuffix(smallModel, ".jlm")) {
 			file = f
 		}
 	}

@@ -234,6 +234,10 @@ func (k *mtlKern) IR() *ir.Kernel { return k.src }
 // other side.
 func (m *mtlDev) ImportAlign() int { return m.c.ImportAlign() }
 
+// Reserve does nothing: a Metal device's memory is the host's, so the tier
+// imports its weights once and pages nothing in through Import.
+func (m *mtlDev) Reserve(int) {}
+
 func (m *mtlDev) Import(p unsafe.Pointer, n int) (Buf, error) {
 	b, err := m.c.Import(p, n)
 	if err != nil {

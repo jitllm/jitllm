@@ -2,6 +2,8 @@
 
 package cpu
 
+import _ "unsafe" // go:linkname
+
 // Args is what a generated kernel reads. The kernel receives one pointer — in
 // RDI on amd64, x0 on arm64 — and reaches everything through this struct at
 // fixed offsets. The struct itself is architecture-neutral: every field is
@@ -95,3 +97,27 @@ type Args struct {
 //
 //go:noescape
 func callKernel(code *byte, args *Args)
+
+// callLong is callKernel entered as a system call, the way the syscall
+// package and cgo enter foreign code: the runtime takes the goroutine's P
+// for the call's length, so a stop of the world -- every runtime.GC() among
+// them -- does not wait for a kernel no signal can preempt. The kernel runs
+// on the goroutine's stack as callKernel's does: no switch to the system
+// stack, whose bytes below the frame callKernel's caller checked are the
+// ones it uses today.
+//
+// Nothing between entersyscall and exitsyscall may grow the stack, so
+// callLong and everything it calls is nosplit.
+//
+//go:nosplit
+func callLong(code *byte, args *Args) {
+	entersyscall()
+	callKernel(code, args)
+	exitsyscall()
+}
+
+//go:linkname entersyscall runtime.entersyscall
+func entersyscall()
+
+//go:linkname exitsyscall runtime.exitsyscall
+func exitsyscall()

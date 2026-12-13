@@ -1858,8 +1858,11 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 	if li < c.TextSpace() {
 		// Only when it is in: a block whose base runs on a device gave its
 		// page back, and claiming a frame for it here would hold a block's
-		// worth of host budget empty for the experts' sake.
-		if lb, ok := cf.HoldFilled(c.PageOf(li)); ok {
+		// worth of host budget empty for the experts' sake. In, however much
+		// of it: a split block's frame holds only the ranges its host share
+		// reads (the cut's plan), and its kernels read them after these
+		// faults, which would otherwise evict the frame from under them.
+		if lb, ok := cf.HoldResident(c.PageOf(li)); ok {
 			h.leases = append(h.leases, lb)
 		}
 	}
@@ -1874,35 +1877,32 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 		}
 		h.pages = append(h.pages, p)
 	}
-	// A page already resident is pinned inline. Only a cold one goes out as a
-	// read of its own: on a model whose experts stay resident that is none of
-	// them, and a goroutine per selected expert per layer was most of a
-	// mixture token's allocations.
-	h.held = slices.Grow(h.held[:0], k)[:len(sel)]
-	h.errs = slices.Grow(h.errs[:0], k)[:len(sel)]
-	for i, p := range h.pages {
-		h.errs[i] = nil
+	// A page already resident is pinned inline. The cold ones are read
+	// together, one on the caller and the rest on the pager's demand
+	// workers (jlm.Frames.ReadPages), then pinned; one evicted again between
+	// its read and its pin is read once more under the pin.
+	h.cold = slices.Grow(h.cold[:0], k)
+	for _, p := range h.pages {
 		if lp, ok := cf.HoldFilled(p); ok {
-			h.held[i] = lp
+			h.leases = append(h.leases, lp)
 			continue
 		}
-		off, size := c.PageBounds(p)
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			h.held[i], h.errs[i] = cf.Hold(p, []jlm.Range{{Off: off, N: size}})
-		}()
+		h.cold = append(h.cold, p)
 	}
-	h.wg.Wait()
-	for i := range h.held {
-		if h.errs[i] == nil {
-			h.leases = append(h.leases, h.held[i])
-		}
+	if err := cf.ReadPages(h.cold); err != nil {
+		return err
 	}
-	for _, err := range h.errs {
-		if err != nil {
-			return err
+	for _, p := range h.cold {
+		lp, ok := cf.HoldFilled(p)
+		if !ok {
+			off, size := c.PageBounds(p)
+			h.rng[0] = jlm.Range{Off: off, N: size}
+			var err error
+			if lp, err = cf.Hold(p, h.rng[:]); err != nil {
+				return err
+			}
 		}
+		h.leases = append(h.leases, lp)
 	}
 	for _, x := range sel {
 		v := &l.Experts[x]
@@ -1919,10 +1919,8 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 type ExpertHold struct {
 	leases []jlm.Lease
 	pages  []int
-	held   []jlm.Lease
-	errs   []error
-	// wg is here and not on the stack because the reads capture it.
-	wg sync.WaitGroup
+	cold   []int
+	rng    [1]jlm.Range
 }
 
 // release drops every pin taken since the last release.
