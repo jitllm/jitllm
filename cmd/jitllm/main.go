@@ -120,7 +120,7 @@ func main() {
 	// These subcommands take no model: they describe the machine, the build
 	// or the catalogue rather than a file (doctor's container is optional).
 	if len(os.Args) < 2 || (len(os.Args) < 3 && os.Args[1] != "hardware" && os.Args[1] != "library" && os.Args[1] != "version" &&
-		os.Args[1] != "capabilities" && os.Args[1] != "doctor") {
+		os.Args[1] != "capabilities" && os.Args[1] != "doctor" && os.Args[1] != "probe") {
 		usage()
 	}
 	var err error
@@ -133,6 +133,8 @@ func main() {
 		err = capabilitiesCmd(os.Args[2:], os.Stdout)
 	case "doctor":
 		os.Exit(doctorCmd(os.Args[2:]))
+	case "probe":
+		err = probeCmd(os.Args[2:])
 	case "info":
 		err = info(os.Args[2], len(os.Args) > 3 && os.Args[3] == "-kv")
 	case "bench":
@@ -180,6 +182,7 @@ func usage() {
   jitllm hardware
   jitllm capabilities [-json]   what this build converts, runs and serves (docs/capabilities.json)
   jitllm doctor [-json] [model.jlm]   can this machine and build run; exit 0 ok, 2 missing, 1 error
+  jitllm probe [-host=false] [-cards=false]   measure this machine into the tune store again (JITLLM_TUNE_STORE)
   jitllm info <model.gguf>
   jitllm tokenize [-tokenizer FILE] <model.jlm> <text...>
   jitllm run [flags] <model.jlm> <prompt...>
@@ -1802,7 +1805,7 @@ func gcPlan() sched.GCPlan {
 // modelOptions turns the graph tier's environment variables into model.Options.
 // They are read here and nowhere else; see jitOptions.
 func modelOptions() []engine.Option {
-	var o []engine.Option
+	o := []engine.Option{engine.WithTuneStore(tuneStore())}
 	if os.Getenv("JITLLM_PROFILE") != "" {
 		o = append(o, engine.WithProfile(true))
 	}

@@ -75,11 +75,15 @@ func probeContainer(path string) details {
 	d := details{version: uint32(jlm.Version)}
 	if c := h.Config(); c != nil {
 		chat := false
+		var thinking, effort bool
 		if v := h.Vocab(); v != nil {
-			_, chat = v.Template("")
+			var src string
+			if src, chat = v.Template(""); chat {
+				thinking, effort = model.TemplateThinking(src)
+			}
 		}
 		d.ctx = int32(c.NCtx)
-		d.caps = modelCapabilities(chat, h.VisionBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal))
+		d.caps = modelCapabilities(chat, h.VisionBlocks() > 0, c.Flags.Pooling() != jlm.PoolNone, c.Flags.Has(jlm.FlagNonCausal), thinking, effort)
 		d.embd, d.blocks, d.vocab, d.generation = int(c.NEmbd), int(c.NLayer), int(c.NVocab), c.Generation
 	}
 	if v := h.Vocab(); v != nil {
@@ -130,13 +134,21 @@ func (c *detailsCache) get(path string, probe func(string) details) details {
 // container states (ModelInfo.capabilities). A name is added, never renamed.
 // An encoder has no decoder session, so embeddings is all it offers; a
 // decoder can complete, and chat, tools and json_schema ride on the same
-// generate path, with chat needing the container's template.
-func modelCapabilities(chat, vision, pooled, encoder bool) []string {
+// generate path, with chat needing the container's template. thinking and
+// effort are the thinking variables the template reads
+// (model.TemplateThinking).
+func modelCapabilities(chat, vision, pooled, encoder, thinking, effort bool) []string {
 	var out []string
 	if !encoder {
 		out = append(out, "completion", "json_schema", "logprobs")
 		if chat {
 			out = append(out, "chat", "tools")
+			if thinking {
+				out = append(out, "thinking")
+			}
+			if effort {
+				out = append(out, "reasoning_effort")
+			}
 		}
 		if vision {
 			out = append(out, "vision")

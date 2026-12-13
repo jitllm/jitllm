@@ -3,8 +3,12 @@ package engine
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
+	"strconv"
 	"time"
+
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // The seam tuner: how many blocks belong on the device, decided by measurement.
@@ -39,6 +43,14 @@ type seamTuner struct {
 	warming  bool
 	warmLeft int
 	counting bool // a timed run is under way
+	// runs counts the timed runs; key is its answer's in the tune store,
+	// keep whether there is one, resumed whether it started from it.
+	runs    int
+	store   tune.Entries
+	key     tune.Key
+	keep    bool
+	resumed bool
+	placed  bool
 }
 
 // SeamTuneMargin is how much faster a challenger must be to be adopted. It is
@@ -68,6 +80,54 @@ func (s *Instance) initSeamTuner() {
 		rounds:  s.opt.seamRounds,
 		verbose: s.opt.seamVerbose,
 	}
+	s.seam.key, s.seam.keep = s.seamKey(full)
+	s.seam.store = s.opt.tune.Entries()
+	s.seam.resume()
+}
+
+// resume settles the tuner on the tune store's answer, where it holds one.
+func (t *seamTuner) resume() {
+	if t.keep && tune.Resume(t.store, t.key, t) {
+		t.resumed = true
+		t.why = "the tune store's answer"
+	}
+}
+
+// seamRev is the seam tuner's revision in the tune store.
+const seamRev = 1
+
+// tuneKeyed is a device that keys its cards' answers in the tune store
+// (gpu.GPU.TuneKey).
+type tuneKeyed interface {
+	TuneKey(i int, tuner string, rev int, shape string) (tune.Key, bool)
+}
+
+// seamKey is the seam tuner's answer's key in the tune store: the
+// instance's first card, its driver, the CPU beside it, the model's shape
+// and the blocks the card took; false where the store or either device is
+// not known.
+func (s *Instance) seamKey(full int) (tune.Key, bool) {
+	tk, ok := s.ld.(tuneKeyed)
+	if s.opt.seamPeer == "" || !ok {
+		return tune.Key{}, false
+	}
+	return tk.TuneKey(0, "seam", seamRev, tune.ModelShape(s.m.Container)+"|blocks="+strconv.Itoa(full)+"|"+s.opt.seamPeer)
+}
+
+// The seam tuner as a tune.Search over its candidates: the store resumes
+// and keeps its answer. A run is the engine's, its rate in tokens a second.
+func (t *seamTuner) Setting() int            { return t.armWant() }
+func (t *seamTuner) Observe(seconds float64) { t.observe(nil, 1/seconds) }
+func (t *seamTuner) Settled() bool           { return t.settled }
+func (t *seamTuner) Best() int               { return t.best }
+
+// Settle ends the search at candidate v, false where v is not one.
+func (t *seamTuner) Settle(v int) bool {
+	if !slices.Contains(t.cands, v) {
+		return false
+	}
+	t.best, t.settled = v, true
+	return true
 }
 
 // SetSeamTuning turns automatic relocation on or off.
@@ -113,10 +173,26 @@ func (s *Instance) SeamTuned() (blocks int, settled bool) {
 	return s.seam.best, s.seam.settled
 }
 
+// SeamRuns is how many runs of tokens the seam tuner timed: none where it
+// resumed the tune store's answer.
+func (s *Instance) SeamRuns() int {
+	if s.seam == nil {
+		return 0
+	}
+	return s.seam.runs
+}
+
 // seamStep runs one token's worth of the tuner. Called once per token, after
 // the token is complete.
 func (s *Instance) seamStep() {
 	t := s.seam
+	if t != nil && t.resumed && !t.placed {
+		// A resumed answer is put in force at the first token, as a settled
+		// tuner's is.
+		t.placed = true
+		t.place(s, t.best)
+		return
+	}
 	if t == nil || !t.on || t.settled {
 		return
 	}
@@ -129,7 +205,7 @@ func (s *Instance) seamStep() {
 	if !t.counting && !t.warming {
 		if !t.place(s, t.armWant()) {
 			// The card would not give us this arm; drop it and settle.
-			t.finish(s, "the device refused the candidate placement")
+			t.finish(s, "the device refused the candidate placement", false)
 			return
 		}
 		// A migrated placement starts cold -- pages to re-read, an expert
@@ -152,6 +228,7 @@ func (s *Instance) seamStep() {
 	}
 	rate := float64(t.runN) / time.Since(t.runFrom).Seconds()
 	t.runN, t.counting = 0, false
+	t.runs++
 	t.observe(s, rate)
 }
 
@@ -186,11 +263,11 @@ func (t *seamTuner) observe(s *Instance, rate float64) {
 	t.ratios = t.ratios[:0]
 	// A dispersed measurement keeps what it has rather than guessing.
 	if iqr/med > 0.10 {
-		t.finish(s, fmt.Sprintf("IQR/median %.3f is too wide to decide", iqr/med))
+		t.finish(s, fmt.Sprintf("IQR/median %.3f is too wide to decide", iqr/med), false)
 		return
 	}
 	if med <= SeamTuneMargin {
-		t.finish(s, fmt.Sprintf("%s is not %.0f%% better (%.3f)", t.name(t.chal), (SeamTuneMargin-1)*100, med))
+		t.finish(s, fmt.Sprintf("%s is not %.0f%% better (%.3f)", t.name(t.chal), (SeamTuneMargin-1)*100, med), true)
 		return
 	}
 	t.best = t.chal
@@ -198,7 +275,7 @@ func (t *seamTuner) observe(s *Instance, rate float64) {
 		t.chal = n
 		return
 	}
-	t.finish(s, "no candidate left below the winner")
+	t.finish(s, "no candidate left below the winner", true)
 }
 
 // next is the candidate after c, skipping the incumbent, or -1.
@@ -222,9 +299,16 @@ func (t *seamTuner) name(c int) string { return fmt.Sprintf("%d blocks", c) }
 // place puts candidate c in force and reports whether the device gave it.
 func (t *seamTuner) place(s *Instance, c int) bool { return s.SetGPULayers(c) == c }
 
-func (t *seamTuner) finish(s *Instance, why string) {
+// finish settles the tuner on its incumbent for why; decided says the
+// measurement chose it, and only then is it kept in the tune store: a
+// refused arm or a dispersed measurement is the next start's to tune again.
+func (t *seamTuner) finish(s *Instance, why string, decided bool) {
 	t.settled = true
 	t.why = why
+	if decided && t.keep {
+		// A save that fails leaves the next start to tune again.
+		tune.Keep(t.store, t.key, t)
+	}
 	if t.verbose {
 		fmt.Fprintf(os.Stderr, "seam: settled on %s (%s)\n", t.name(t.best), why)
 	}

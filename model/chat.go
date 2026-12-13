@@ -52,6 +52,70 @@ func (m *Model) HasChatTemplate() bool {
 	return ok
 }
 
+// TemplateThinking reports which thinking variables a chat template reads:
+// enable_thinking (thinking on or off) and reasoning_effort (low, medium or
+// high). A template that does not compile reads neither.
+func TemplateThinking(src string) (thinking, effort bool) {
+	t, err := jinja.Compile(src)
+	if err != nil {
+		return false, false
+	}
+	return readsThinking(t)
+}
+
+func readsThinking(t *jinja.Template) (thinking, effort bool) {
+	for _, n := range t.Names() {
+		switch n {
+		case "enable_thinking":
+			thinking = true
+		case "reasoning_effort":
+			effort = true
+		}
+	}
+	return thinking, effort
+}
+
+// Thinks are the thinking settings a template reading those variables takes,
+// as a request's think names them: "on" and "off" for enable_thinking, "low",
+// "medium" and "high" for reasoning_effort.
+func Thinks(thinking, effort bool) []string {
+	var out []string
+	if thinking {
+		out = append(out, "on", "off")
+	}
+	if effort {
+		out = append(out, "low", "medium", "high")
+	}
+	return out
+}
+
+// ThinkVars is think, one of Thinks' settings, as the template variable it
+// sets; nil for "" (the template's own default) or a name Thinks does not
+// give.
+func ThinkVars(think string) TemplateVars {
+	switch think {
+	case "on", "off":
+		return TemplateVars{"enable_thinking": think == "on"}
+	case "low", "medium", "high":
+		return TemplateVars{"reasoning_effort": think}
+	}
+	return nil
+}
+
+// Thinking is TemplateThinking of the model's default chat template, compiled
+// once (CompiledTemplate); neither without a template.
+func (m *Model) Thinking() (thinking, effort bool) {
+	src, ok := m.ChatTemplate("")
+	if !ok {
+		return false, false
+	}
+	t, err := m.CompiledTemplate(src)
+	if err != nil {
+		return false, false
+	}
+	return readsThinking(t)
+}
+
 // ChatCapable reports whether this container carries a chat template, which is
 // the difference between an instruct model and a base one, so a caller can ask
 // instead of finding out by failing.

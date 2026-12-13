@@ -211,6 +211,10 @@ type Instance struct {
 	// (holdOn): the attached device, and the CPU device for a root instance;
 	// each goes at Close.
 	owners [2]nn.ModelOwner
+	// released are the devices holdOn let go while the instance lived, where
+	// the pages the prefix cache names may keep the model: holding one again
+	// or Close forgets it (nn.ModelCloser.ForgetModel).
+	released []nn.ModelCloser
 	// pageQuota is this instance's page budget (SetPageBudget), 0 for
 	// unlimited; its record on the CPU device is the CPU executor's
 	// (cpudev.Exec.Quota), a root's alone.
@@ -633,6 +637,13 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		}
 		g.ownCPU = true
 	}
+	if lo.store == nil {
+		lo.store = c.Tune
+	}
+	lo.opt.tune = lo.store
+	if k, ok := lo.store.HostKey(c.Target, "seam", seamRev, ""); ok {
+		lo.opt.seamPeer = k.Device
+	}
 	g.dev = c.Execs(lo.opt.cpuFloat, !lo.opt.noServingSplit)
 	// The CPU device keeps the model's forms, arenas and frames while an
 	// instance holds it there: this one's hold goes at its Close.
@@ -693,6 +704,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: %w", err)
 	}
+	c.Tune = lo.store
 	return c, nil
 }
 
@@ -934,6 +946,7 @@ func (s *Instance) Close() error {
 	// instance's pages go back to the pool: the last release hands the
 	// card's named prefix pages to the store through them (kvHome).
 	s.letGo(routeView)
+	s.forgetLeft()
 	// The history the device gave back was host memory on an integrated GPU,
 	// and the model's pages get it back once no instance holds the device.
 	s.watchSystem(nil)

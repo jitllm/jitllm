@@ -77,3 +77,7 @@ func (c *Ctx) CounterSets() []string                   { return nil }
 
 // GPUCores is 0 off darwin.
 func (c *Ctx) GPUCores() int { return 0 }
+
+// Identity and Driver are "" off darwin.
+func (c *Ctx) Identity() string { return "" }
+func (c *Ctx) Driver() string   { return "" }

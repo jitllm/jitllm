@@ -1,6 +1,10 @@
 package engine
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jitllm/jitllm/engine/tune"
+)
 
 // TestSeamTunerAdoptsOnlyPastTheMargin drives the seam tuner's decision
 // with rates: a host arm clearly faster than the incumbent is adopted, one inside SeamTuneMargin is not (the two must not flap), a slower
@@ -54,5 +58,52 @@ func TestSeamScheduleReachesTheSessionsTuner(t *testing.T) {
 	}
 	if a, b := runs(0), runs(6); b <= a {
 		t.Fatalf("six rounds decided in %d runs, three in %d: the session's rounds did not reach the tuner", b, a)
+	}
+}
+
+// TestSeamTunerResumesItsAnswer has a seam tuner decide that the host is
+// faster and keep the answer in a tune store; a second tuner under the same
+// key starts settled on it, timing no run; one under another key (another
+// card, driver, model or seam) tunes again; and a dispersed measurement
+// keeps nothing.
+func TestSeamTunerResumesItsAnswer(t *testing.T) {
+	e := tune.NewMemory()
+	k := tune.Key{Tuner: "seam", Rev: seamRev, Device: "ptx|uuid:aa", Driver: "cuda13000", Shape: "jlm:x|blocks=93|cpu|y"}
+	tuner := func(k tune.Key) *seamTuner {
+		tu := &seamTuner{on: true, cands: []int{93, 0}, best: 93, chal: 0, rounds: 3, store: e, key: k, keep: true}
+		tu.resume()
+		return tu
+	}
+	decide := func(tu *seamTuner, host []float64) int {
+		runs := 0
+		for r := 0; !tu.settled; r++ {
+			for q := 0; q < 4 && !tu.settled; q++ {
+				if q == 1 || q == 2 {
+					tu.observe(nil, host[r%len(host)])
+				} else {
+					tu.observe(nil, 0.28)
+				}
+				runs++
+			}
+		}
+		return runs
+	}
+	first := tuner(k)
+	if first.resumed || decide(first, []float64{0.33, 0.331, 0.329}) == 0 || first.best != 0 {
+		t.Fatalf("the first tuner settled on %d (%s)", first.best, first.why)
+	}
+	second := tuner(k)
+	if !second.resumed || !second.settled || second.best != 0 || second.runs != 0 {
+		t.Fatalf("the second tuner resumed %v settled %v on %d after %d runs", second.resumed, second.settled, second.best, second.runs)
+	}
+	other := k
+	other.Driver = "cuda13010"
+	if tu := tuner(other); tu.resumed || tu.settled {
+		t.Fatal("a tuner under another driver resumed the answer")
+	}
+	noisy := k
+	noisy.Shape = "jlm:z|blocks=93|cpu|y"
+	if tu := tuner(noisy); decide(tu, []float64{0.20, 0.45, 0.30}) == 0 || tuner(noisy).resumed {
+		t.Fatal("a dispersed measurement was kept")
 	}
 }

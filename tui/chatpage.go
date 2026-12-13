@@ -170,6 +170,7 @@ func (c *chatPage) send(text string) {
 		Reply:     env.f.appendTurn(session.Turn{Role: session.RoleAssistant, Model: name, Colour: colour}),
 		MaxTokens: session.DefaultMaxTokens,
 		Sampling:  env.cfg.Sampling,
+		Think:     session.ThinkFor(env.think, env.f.st.Thinks.Get()),
 	}
 	if env.cfg.Chat {
 		req.Messages = session.ChatMessages(env.cfg.System, hist, text)
@@ -312,6 +313,9 @@ func slashCmds() []slashCmd {
 			c.env.f.st.ShowThinking.Set(!c.env.f.st.ShowThinking.Get())
 			return nil
 		}},
+		{"thinking", "[auto|on|off|low|medium|high]", "the model's thinking setting", func(c *chatPage, a string) tea.Cmd {
+			return setThink(c.env, a)
+		}},
 		{"quit", "", "leave", func(*chatPage, string) tea.Cmd { return tea.Quit }},
 	}
 }
@@ -347,6 +351,27 @@ func (c *chatPage) slash(text string) tea.Cmd {
 type seamMsg struct{ n int }
 
 func seamTo(n int) tea.Cmd { return func() tea.Msg { return seamMsg{n} } }
+
+// setThink sets the thinking setting the next turns ask for: the named one,
+// "auto" for the template's default, or with no name the next the model
+// takes.
+func setThink(env *env, name string) tea.Cmd {
+	thinks := env.f.st.Thinks.Get()
+	if len(thinks) == 0 {
+		return notify("this model's template takes no thinking setting")
+	}
+	switch {
+	case name == "":
+		env.think = session.NextThink(session.ThinkFor(env.think, thinks), thinks)
+	case name == "auto":
+		env.think = ""
+	case session.ThinkFor(name, thinks) == name:
+		env.think = name
+	default:
+		return notify("this model takes thinking " + strings.Join(append([]string{"auto"}, thinks...), ", "))
+	}
+	return notify("thinking " + session.ThinkLabel(env.think))
+}
 
 func setChat(env *env, on bool) tea.Cmd {
 	env.cfg.Chat = on

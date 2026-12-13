@@ -34,7 +34,7 @@ func (f *Frames) fakeIn(i int, mark byte) {
 	b := f.take(size)
 	b[0] = mark
 	f.pages[i], f.recent = b, i
-	f.resident += size
+	f.resident += uint64(cap(b))
 	f.retain(i)
 }
 
@@ -154,5 +154,62 @@ func TestBudgetBelowOnePageStillServesIt(t *testing.T) {
 	f.fakeIn(0, 1)
 	if !f.Resident(0) {
 		t.Fatal("a budget below one page served no page at all")
+	}
+}
+
+// TestASqueezedBudgetComesBackToItsFrames: a budget squeezed below its pages
+// and given back, cycle after cycle, with pages of two sizes paging through
+// while it is squeezed, holds every page in a frame of its own size once they
+// all fit again, and its frames where the first cycle left them. The
+// violation is the slack a squeezed budget lends a page (a free frame up to a
+// quarter larger, take) staying once the budget holds every page: the larger
+// page maps a fresh frame and the frames creep up.
+func TestASqueezedBudgetComesBackToItsFrames(t *testing.T) {
+	const small, large = 32 * Align, 36 * Align
+	for _, sizes := range [][]uint64{
+		{large, small, small, large, small, large, small, small},
+		{small, large, small, small, large, small, large, large},
+		{small, small, small, large, large, small, large, small, small, large, small},
+	} {
+		f := newFake(uint64(len(sizes)), large, 0, Align)
+		f.file.extent = sizes
+		var total uint64
+		for _, s := range sizes {
+			total += s
+		}
+		round := func() {
+			for i := range sizes {
+				f.fakeIn(i, byte(i+1))
+				if f.pages[i][0] != byte(i+1) {
+					t.Fatalf("block %d reads %d", i, f.pages[i][0])
+				}
+			}
+		}
+		// Asked for twice the pages, as an instance's quota is well above
+		// its model; squeezed to five eighths of them.
+		f.SetBudget(2 * total)
+		round()
+		var base uint64
+		for cycle := 0; cycle < 4; cycle++ {
+			f.SetBudget(total * 5 / 8)
+			round()
+			round()
+			round()
+			f.SetBudget(2 * total)
+			round()
+			round()
+			r, fb := f.ResidentBytes(), f.FreeBytes()
+			t.Logf("%d pages, cycle %d: %d bytes resident and %d free for %d of pages, %d fresh frames", len(sizes), cycle, r, fb, total, f.FreshFrames())
+			if r != total {
+				t.Errorf("%d pages, cycle %d: %d bytes resident for %d of pages", len(sizes), cycle, r, total)
+			}
+			if cycle == 0 {
+				base = r + fb
+				continue
+			}
+			if r+fb != base {
+				t.Errorf("%d pages, cycle %d: %d bytes of frames, %d after the first cycle", len(sizes), cycle, r+fb, base)
+			}
+		}
 	}
 }

@@ -153,6 +153,9 @@ message ModelInfo {
   //   "completion"   Generate on a text or token prompt
   //   "chat"         Generate on a chat prompt (the container has a template)
   //   "tools"        chat with tools and tool_choice
+  //   "thinking"     the template reads enable_thinking: think ON or OFF
+  //   "reasoning_effort"  the template reads reasoning_effort: think LOW,
+  //                  MEDIUM or HIGH
   //   "json_schema"  response_format / json_schema constrained output
   //   "logprobs"     per-token log-probabilities
   //   "vision"       chat pictures (the container carries a vision tower)

@@ -17,6 +17,7 @@ import (
 	"github.com/jitllm/jitllm/backend/vulkan"
 	"github.com/jitllm/jitllm/engine/cost"
 	hw "github.com/jitllm/jitllm/engine/probe"
+	"github.com/jitllm/jitllm/engine/tune"
 )
 
 // This file is the opening half of the tier: which devices, what each one may
@@ -561,14 +562,14 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 			if err != nil {
 				return fail(err)
 			}
-			took(e, order(devs, o.kb.tune, o.kb.verbose)...)
+			took(e, order(devs, o.kb)...)
 		case "ptx":
 			if !e.HasSel {
 				devs, err := b.everyCUDA(do)
 				if err != nil {
 					return fail(fmt.Errorf("tier: -devices %q: %w", e.Text, err))
 				}
-				took(e, order(devs, o.kb.tune, o.kb.verbose)...)
+				took(e, order(devs, o.kb)...)
 				continue
 			}
 			ord, _ := strconv.Atoi(e.Sel)
@@ -583,7 +584,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 				if err != nil {
 					return fail(fmt.Errorf("tier: -devices %q: %w", e.Text, err))
 				}
-				took(e, order(devs, o.kb.tune, o.kb.verbose)...)
+				took(e, order(devs, o.kb)...)
 				continue
 			}
 			d, err := b.openVulkan(e.Sel, do)
@@ -597,7 +598,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 				if err != nil {
 					return fail(fmt.Errorf("tier: -devices %q: %w", e.Text, err))
 				}
-				took(e, order(devs, o.kb.tune, o.kb.verbose)...)
+				took(e, order(devs, o.kb)...)
 				continue
 			}
 			ord, _ := strconv.Atoi(e.Sel)
@@ -1213,6 +1214,12 @@ func (g *GPU) Priced(i int) (name string, p cost.Profile, ok bool) {
 		p, ok = g.Profile(d)
 	}
 	return hw.GPUName(d), p, ok
+}
+
+// TuneKey is tuner's key in the tune store, at revision rev and shape
+// shape, for an answer measured on device i of the tier (tune.CardKey).
+func (g *GPU) TuneKey(i int, tuner string, rev int, shape string) (tune.Key, bool) {
+	return tune.CardKey(g.devs[i].dev, tuner, rev, shape)
 }
 
 // Budgets is every device's allowance, fastest first.

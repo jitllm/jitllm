@@ -1679,6 +1679,10 @@ limit	engine/towerrun.go	"the tower's blocks turn by the picture's grid on a dev
 bug	engine/towerrun.go	"model: libvips resizes a %dx%d picture to %dx%d, not the square's %dx%d"	the passes end at the size they are asked for
 bug	engine/towerrun.go	"model: libvips' pass %d writes %d rows of %d taps, past the class's %d of %d"	the class is formed for the passes of the largest picture
 context	engine/towerrun.go	"model: libvips' pass %d: %w"
+input	engine/tune/entries.go	"tune: an entry's key names no tuner or device, or a field longer than 512 bytes"
+input	engine/tune/entries.go	"tune: an entry's value is not JSON of at most 64 KiB"
+input	engine/tune/file.go	"tune: the file is longer than 4 MiB or of another version"
+fault	engine/tune/store.go	"tune: the probe of %s measured no sound profile"
 input	engine/wav.go	"audio: a WAV data chunk before its fmt chunk"
 input	engine/wav.go	"audio: a WAV fmt chunk of %d bytes"
 input	engine/wav.go	"audio: a WAV of %d channel(s) at %d Hz"

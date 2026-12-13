@@ -179,6 +179,7 @@ func sessionSend(sh *app.Shell, o SessionOptions) {
 		Reply:     reply,
 		MaxTokens: o.MaxTokens,
 		Sampling:  st.Sampling.Get(),
+		Think:     session.ThinkFor(st.Think.Get(), st.Thinks.Get()),
 	}
 	switch {
 	case chat:

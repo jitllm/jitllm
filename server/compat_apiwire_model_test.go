@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/color"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -144,7 +145,7 @@ func TestAPIMatchesTheV1Path(t *testing.T) {
 	}
 	tmpl, _ := lm.m.ChatTemplate("")
 	if show.Template != tmpl || show.Details.QuantizationLevel == "" || show.Details.ParameterSize == "" ||
-		!strings.Contains(strings.Join(show.Capabilities, ","), "tools") {
+		!strings.Contains(strings.Join(show.Capabilities, ","), "tools") || !slices.Contains(show.Capabilities, "thinking") {
 		t.Errorf("show: details %+v, capabilities %v, template %d bytes (the model's %d)", show.Details, show.Capabilities, len(show.Template), len(tmpl))
 	}
 	t.Logf("show: %+v %v\n%s", show.Details, show.Capabilities, show.Parameters)

@@ -79,6 +79,7 @@ type testStore struct {
 	Stream       *val[string]
 	StreamThink  *val[string]
 	Vision       *val[bool]
+	Thinks       *val[[]string]
 	Chat         *val[bool]
 	ChatCapable  *val[bool]
 	Own          *val[session.Sampling]
@@ -119,6 +120,7 @@ func newTestStore() *testStore {
 		Stream:       newVal(""),
 		StreamThink:  newVal(""),
 		Vision:       newVal(false),
+		Thinks:       newVal[[]string](nil),
 		Chat:         newVal(false),
 		ChatCapable:  newVal(true),
 		Own:          newVal(session.Sampling{}),
@@ -212,7 +214,7 @@ func (sh *testShell) state() State {
 		ModelSummary: st.ModelSummary, Loaded: st.Loaded, Busy: st.Busy,
 		Streaming: st.Streaming, Loads: st.Loads,
 		Revision: st.Revision, ShowThinking: st.ShowThinking, Stream: st.Stream,
-		StreamThink: st.StreamThink, Vision: st.Vision, Chat: st.Chat,
+		StreamThink: st.StreamThink, Vision: st.Vision, Thinks: st.Thinks, Chat: st.Chat,
 		ChatCapable: st.ChatCapable, Own: st.Own,
 		PromptTokS: st.PromptTokS, DecodeTokS: st.DecodeTokS,
 		BytesPerTok: st.BytesPerTok, GBs: st.GBs,

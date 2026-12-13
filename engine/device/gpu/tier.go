@@ -30,7 +30,6 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/cost"
-	hw "github.com/jitllm/jitllm/engine/probe"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -1729,8 +1728,11 @@ type devShared struct {
 	// hostFns is each session's host side for its hybrid blocks, by block
 	// (hostFor); a session's go when it detaches. Under mu.
 	hostFns map[uint64]map[int]hostSide
-	// ftune measures the streamed fill's knobs (streamtune.go).
-	ftune *fillTune
+	// ftune measures the streamed fill's knobs (streamtune.go), and
+	// fillSheet is the bytes a fill's sheets hold, its answers' shape in the
+	// tune store.
+	ftune     *fillTune
+	fillSheet int
 	// sheetStage is the streamed fill's gather buffer per (matrix, plane);
 	// see streamStage.
 	sheetStage [9][]byte
@@ -2179,8 +2181,10 @@ type GPU struct {
 	ownMu sync.Mutex
 	model uint64
 	held  bool
-	// holdsOf counts the instances holding each model on the tier (HoldModel).
-	holdsOf map[uint64]int
+	// holdsOf counts the instances holding each model on the tier (HoldModel),
+	// and leftOf the live ones that let it go (ReleaseModel) and have not
+	// forgotten it (ForgetModel).
+	holdsOf, leftOf map[uint64]int
 	// claim is the model ForModel gave this tier to; sibs is the tier of each
 	// other model that asked while it was held, and parent, on one of those,
 	// the tier whose devices it borrows. Under ownMu. See owner.go.
@@ -2353,9 +2357,21 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		links: newLinkTable(o.links),
 		cards: &cardList{},
 	}
-	cfg.Profile = func(d backend.Device) (cost.Profile, bool) { return cost.Known(hw.GPUName(d), d.API()) }
+	cfg.Profile = o.kb.store.Card
 	for _, f := range o.cfg {
 		f(cfg)
+	}
+	if o.kb.tune != TuneOff {
+		devs := make([]backend.Device, 0, len(slots))
+		for _, s := range slots {
+			if s.Dev != nil {
+				devs = append(devs, s.Dev)
+			}
+		}
+		// A card the store holds no profile of is measured now, before a
+		// block is placed; a probe that fails leaves it priced from the
+		// table, and the store's log says why.
+		o.kb.store.Measure(nil, devs, false)
 	}
 	closeAll := func() {
 		for _, s := range slots {

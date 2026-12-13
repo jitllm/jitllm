@@ -20,6 +20,12 @@
       "module": "server", "packages": ["."], "run": "TestAPIManifestIsGenerated|TestAPIManifestCoversEveryField|TestRouteTableIsWhatIsServed|TestCapabilitiesEndpoint|TestRefusalsAreRefused", "cap": "8G",
       "note": "the server's half of the manifest against its route table and handlers"
     },
+    "tune": {
+      "module": ".",
+      "packages": ["./engine/tune/...", "./internal/filelock/..."],
+      "cap": "8G",
+      "note": "the tune store: round trip, reuse on a second start, identity and driver keys, corrupt files, concurrent writers, the estimator from the saved profile"
+    },
     "checks-map": {
       "module": ".", "packages": ["./scripts/checks"], "cap": "4G",
       "note": "this map covers the tree and names gates that exist"
@@ -148,6 +154,7 @@
     {"prefix": "composer/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "composed", "vet"]},
     {"prefix": "graph/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "composed", "vet"]},
     {"prefix": "engine/cost/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "vet"]},
+    {"prefix": "engine/tune/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["tune", "composer", "vet"]},
     {"prefix": "engine/probe/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "vet"]},
     {"prefix": "format/jlm/", "evidence": ".notes/engineering-history/placement.md", "checks": ["format", "five-principles", "model-correctness", "device-model", "capabilities", "vet"]},
     {"prefix": "format/quant/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["format", "jit-cpu", "capabilities", "srcgate", "vet"]},
