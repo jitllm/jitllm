@@ -32,11 +32,13 @@ type FrameLocker interface {
 
 // A page's lock state.
 const (
-	lockNone     uint8 = iota
-	lockQueued         // to be locked
-	lockBusy           // being locked
-	lockHeld           // locked
-	lockDropping       // evicted while locked or being locked: to be unlocked, then its memory dropped
+	lockNone      uint8 = iota
+	lockQueued          // to be locked
+	lockBusy            // being locked
+	lockBusyGone        // evicted while being locked: to be unlocked once it is
+	lockHeld            // locked
+	lockDropping        // evicted while locked: queued to be unlocked, then its memory dropped
+	lockUnlocking       // being unlocked
 )
 
 // lockCore is the frames' page locking. Guarded by mu, but lockRun.
@@ -128,7 +130,7 @@ func (f *Frames) UnlockExperts(l FrameLocker) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, p := range ps {
-		if f.lockSt[p] == lockDropping && f.pages[p] == nil {
+		if (f.lockSt[p] == lockDropping || f.lockSt[p] == lockBusyGone) && f.pages[p] == nil {
 			f.dropSlot(p)
 		}
 		f.lockSt[p] = lockNone
@@ -150,15 +152,22 @@ func (f *Frames) RunLocks() {
 			return
 		}
 		f.unlockQ, f.lockQ = f.unlockQs[:0], f.lockQs[:0]
-		f.mu.Unlock()
+		// A page placed again before its unlock ran kept its memory, and its
+		// registration with it (lockPlaced): it is not unlocked.
+		n := 0
 		for _, p := range uq {
+			if f.lockSt[p] == lockDropping {
+				f.lockSt[p] = lockUnlocking
+				uq[n] = p
+				n++
+			}
+		}
+		f.mu.Unlock()
+		for _, p := range uq[:n] {
 			l.UnlockFrame(p)
 		}
 		f.mu.Lock()
-		for _, p := range uq {
-			if f.lockSt[p] != lockDropping {
-				continue
-			}
+		for _, p := range uq[:n] {
 			f.lockSt[p] = lockNone
 			switch {
 			case f.pages[p] == nil:
@@ -227,11 +236,33 @@ func (f *Frames) claimLock(p int) []byte {
 }
 
 // landLock records page p's registration and reports whether the page is
-// locked now. A page evicted while it was registered is to be unlocked
-// already (lockDropped).
+// locked now. A page evicted while it was being registered kept its memory
+// (lockDropped): placed again, it is locked as it is; else the registration
+// is queued to be undone and the memory dropped after it.
 func (f *Frames) landLock(p int, ok bool) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockSt[p] == lockBusyGone {
+		switch {
+		case ok && f.pages[p] != nil:
+			f.lockSt[p] = lockHeld
+			f.lockedN++
+			return true
+		case ok:
+			f.lockSt[p] = lockDropping
+			f.unlockQ = append(f.unlockQ, p)
+			if f.locker != nil {
+				f.locker.Due()
+			}
+		case f.pages[p] == nil:
+			f.lockSt[p] = lockNone
+			f.dropSlot(p)
+		default:
+			f.lockSt[p] = lockNone
+			f.lockPlaced(p)
+		}
+		return false
+	}
 	if f.lockSt[p] != lockBusy {
 		return false
 	}
@@ -261,9 +292,20 @@ func (f *Frames) LockStats() (locked, queued, refused int) {
 }
 
 // lockPlaced queues page p, placed in its frame, to be locked where it is
-// wanted. Callers hold f.mu.
+// wanted. A page evicted while locked and placed again before its unlock
+// ran is in the memory it had, still registered: locked again as it is.
+// Callers hold f.mu.
 func (f *Frames) lockPlaced(p int) {
-	if f.locker == nil || !f.lockWant[p] || f.lockSt[p] != lockNone {
+	if f.locker == nil || !f.lockWant[p] {
+		return
+	}
+	switch f.lockSt[p] {
+	case lockDropping:
+		f.lockSt[p] = lockHeld
+		f.lockedN++
+		return
+	case lockNone:
+	default:
 		return
 	}
 	f.lockSt[p] = lockQueued
@@ -291,7 +333,12 @@ func (f *Frames) lockDropped(b []byte) bool {
 		return false
 	case lockHeld:
 		f.lockedN--
-	case lockDropping:
+	case lockBusy:
+		// Its registration lands as lockDropping and queues the unlock
+		// (landLock).
+		f.lockSt[p] = lockBusyGone
+		return true
+	default:
 		return true
 	}
 	f.lockSt[p] = lockDropping
