@@ -63,11 +63,13 @@ func (g *devTier) kvRoom() (positions, page int) {
 			grow = min(grow, free-kvTightMargin)
 		}
 	}
-	if g.pool != nil && g.pool.limit > 0 {
+	if g.pool != nil {
 		g.pool.mu.Lock()
-		if g.pool.used < g.pool.limit {
+		switch {
+		case g.pool.limit == 0:
+		case g.pool.used < g.pool.limit:
 			grow = min(grow, g.pool.limit-g.pool.used)
-		} else {
+		default:
 			grow = 0
 		}
 		g.pool.mu.Unlock()

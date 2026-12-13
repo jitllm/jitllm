@@ -496,9 +496,7 @@ func (g *GPU) exclusive(d *devTier, f func()) {
 func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() {
-			if pt := max(sat(p.Used()+free, floor+keepBand), 1); pt < p.Limit() || p.Limit() == 0 {
-				p.SetLimit(pt)
-			}
+			p.keepLower(free, floor)
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -513,9 +511,7 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() && d.keepPool > 0 {
-			if pt := min(d.keepPool, p.Used()+sat(free, floor+keepBand)); pt > p.Limit() {
-				p.SetLimit(pt)
-			}
+			p.keepLift(d.keepPool, free, floor)
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -524,6 +520,28 @@ func (g *GPU) raise(d *devTier, target, free, floor uint64) {
 		d.KeepFreeGrows++
 		d.leakFault()
 	})
+}
+
+// keepLower lowers the pool's limit to what it holds and the free memory
+// past the floor and keepBand, the check and the set in one step: the
+// watches of every tier spending one card's pool move it at once, and a
+// check made on a limit another watch has since moved would undo its move.
+func (p *Pool) keepLower(free, floor uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pt := max(sat(p.used+free, floor+keepBand), 1); pt < p.limit || p.limit == 0 {
+		p.setLimit(pt)
+	}
+}
+
+// keepLift raises the pool's limit, up to opened, to what it holds and the
+// free memory past the floor and keepBand; one step, as keepLower.
+func (p *Pool) keepLift(opened, free, floor uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pt := min(opened, p.used+sat(free, floor+keepBand)); pt > p.limit {
+		p.setLimit(pt)
+	}
 }
 
 // Squeezed reports that a floor lowered a device's budget below what it
