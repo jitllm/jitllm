@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1104,10 +1105,28 @@ func (c *cudaDev) takeImport() *cudaImport {
 		c.impFree = c.impFree[:n-1]
 		return r
 	}
+	return c.newImport()
+}
+
+func (c *cudaDev) newImport() *cudaImport {
 	r := &cudaImport{c: c}
 	r.buf = cudaBuf{b: &r.b, dev: c, imp: r}
 	r.reg, r.unreg = r.register, r.unregister
 	return r
+}
+
+// Reserve puts n more registrations on the free list, with room on it for
+// every one to come back.
+func (c *cudaDev) Reserve(n int) {
+	if n <= 0 {
+		return
+	}
+	c.impMu.Lock()
+	defer c.impMu.Unlock()
+	c.impFree = slices.Grow(c.impFree, n)
+	for range n {
+		c.impFree = append(c.impFree, c.newImport())
+	}
 }
 
 func (c *cudaDev) putImport(r *cudaImport) {

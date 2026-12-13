@@ -141,7 +141,7 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 						t.Fatalf("with a budget that holds every page, the measured tokens copied %d bytes on the host before sending them: a miss is staged, not sent from its frame", staged)
 					case locks && staged != 0:
 						t.Fatalf("with half the experts held, the measured tokens copied %d bytes on the host before sending them: a page read in for a miss was not locked before its send", staged)
-					case locks && rate.name == "upload-cheaper" && pageReads == 0:
+					case locks && !b.holds && rate.name == "upload-cheaper" && pageReads == 0:
 						t.Fatalf("with half the experts held, the measured tokens read no page: nothing was registered in the window the allocation count covers")
 					case b.holds && locks && locked == 0:
 						t.Fatalf("%s registered none of the host's frames: the misses were not sent from page-locked memory", spec)

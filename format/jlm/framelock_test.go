@@ -115,7 +115,7 @@ func TestFramesLockTheirExpertPages(t *testing.T) {
 	if err := fr.EnsurePage(e0); err != nil {
 		t.Fatal(err)
 	}
-	if !fr.LockExperts(l, e0, e0+3) {
+	if added, ok := fr.LockExperts(l, e0, e0+3); !ok || added != 3 {
 		t.Fatal("the frames took no locker: the fixture's expert pages are not in the reservation, and this gate proves nothing")
 	}
 	if _, queued, _ := fr.LockStats(); queued != 1 {

@@ -60,21 +60,22 @@ type lockCore struct {
 // LockExperts has expert pages [lo, hi) page-locked by l while they are
 // resident, from the pages resident now on, and reports whether l locks
 // these frames: only where the expert pages lie in the host's reservation
-// (exparena.go), and one locker at a time.
-func (f *Frames) LockExperts(l FrameLocker, lo, hi int) bool {
+// (exparena.go), and one locker at a time; added is how many of the pages
+// were not wanted locked before.
+func (f *Frames) LockExperts(l FrameLocker, lo, hi int) (added int, ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed || l == nil || f.locker != nil && f.locker != l {
-		return false
+		return 0, false
 	}
 	lo, hi = max(lo, 0), min(hi, len(f.pages))
 	if f.exp == nil && !f.expNone && lo < hi {
 		if _, err := f.expFrame(lo, 0); err != nil {
-			return false
+			return 0, false
 		}
 	}
 	if f.exp == nil {
-		return false
+		return 0, false
 	}
 	if f.lockSt == nil {
 		n := len(f.pages)
@@ -88,7 +89,10 @@ func (f *Frames) LockExperts(l FrameLocker, lo, hi int) bool {
 		if !f.file.expertPage(p) {
 			continue
 		}
-		f.lockWant[p] = true
+		if !f.lockWant[p] {
+			f.lockWant[p] = true
+			added++
+		}
 		if f.pages[p] != nil && f.inExp(f.pages[p]) && f.lockSt[p] == lockNone {
 			f.lockSt[p] = lockQueued
 			f.lockQ = append(f.lockQ, p)
@@ -98,7 +102,7 @@ func (f *Frames) LockExperts(l FrameLocker, lo, hi int) bool {
 	if queued {
 		l.Due()
 	}
-	return true
+	return added, true
 }
 
 // UnlockExperts unlocks every page l locked and stops locking: the device

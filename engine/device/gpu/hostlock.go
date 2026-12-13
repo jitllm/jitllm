@@ -58,7 +58,9 @@ func (g *devTier) lockHost(fr *jlm.Frames, lo, hi int) {
 	g.framesMu.Lock()
 	defer g.framesMu.Unlock()
 	if h := g.frames.locks[fr]; h != nil {
-		fr.LockExperts(h, lo, hi)
+		if added, ok := fr.LockExperts(h, lo, hi); ok {
+			imp.Reserve(added)
+		}
 		return
 	}
 	n := fr.File().NPages()
@@ -67,10 +69,13 @@ func (g *devTier) lockHost(fr *jlm.Frames, lo, hi int) {
 	h.done.Add(1)
 	go h.run()
 	// Frames another card locks already are page-locked for this one too.
-	if !fr.LockExperts(h, lo, hi) {
+	added, ok := fr.LockExperts(h, lo, hi)
+	if !ok {
 		h.stop()
 		return
 	}
+	// A registration made as a page is paged in takes one of these.
+	imp.Reserve(added)
 	if g.frames.locks == nil {
 		g.frames.locks = map[*jlm.Frames]*hostLocker{}
 	}
