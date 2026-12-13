@@ -19,9 +19,10 @@ import (
 // before it by a composed copy on the card, and only the last reads back --
 // the head's answer, or x.
 //
-// A chain is a decode token's: one row, no ragged step, every block
-// resident and run whole on the card. Anything else is declined before it
-// runs and the runs go one by one, as before.
+// A chain is a decode token's (layersChain) or a ragged step's rows
+// (rowsChain), every run on one card and every block resident there and
+// run whole. Anything else is declined before it runs and the runs go one
+// by one, as before.
 
 // chainRec is a chain's recording, keyed by every segment's key in order.
 type chainRec struct {
