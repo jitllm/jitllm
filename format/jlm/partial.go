@@ -349,8 +349,13 @@ func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 
 // busyOf is block b's in-flight map, sized to its chunks. Callers hold f.mu.
 func (f *Frames) busyOf(b, nc int) []bool {
+	f.chunkMaps()
 	if f.busy == nil {
 		f.busy = make([][]bool, len(f.pages))
+		for i := range f.busy {
+			f.busy[i] = f.busyFlat[f.mapOff[i]:f.mapOff[i+1]:f.mapOff[i+1]]
+		}
+		clear(f.busyFlat)
 	}
 	if len(f.busy[b]) != nc {
 		f.busy[b] = make([]bool, nc)
@@ -487,7 +492,7 @@ func (f *Frames) place(b int, size uint64) error {
 	if !f.file.expertPage(b) {
 		f.recent = b
 	}
-	f.filled[b] = f.takeFilled(f.chunksFor(b))
+	f.filled[b] = f.fillMap(b)
 	return nil
 }
 

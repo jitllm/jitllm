@@ -168,6 +168,9 @@ type frameCore struct {
 	specHeld int
 	specCap  int
 	spec     specSvc
+	// demand reads a demanded selection's pages beside its caller
+	// (readsvc.go).
+	demand demandSvc
 
 	rowReads atomic.Int64
 	chunkIn  int64
@@ -207,9 +210,13 @@ type frameCore struct {
 	// flushMu orders flushRecycled's callers, so the two arrays they swap
 	// are never both out and a third made.
 	flushMu sync.Mutex
-	// freeFilled holds the validity maps of evicted pages for claim to reuse:
-	// a paged decode claims a frame per block per token. Guarded by mu.
-	freeFilled [][]bool
+	// fillFlat and busyFlat are every page's validity and busy maps, page b's
+	// chunks at mapOff[b]..mapOff[b+1], made once for mapChunk's chunk size
+	// (chunkMaps): a page-in takes its maps from them and allocates none.
+	// Guarded by mu.
+	fillFlat, busyFlat []bool
+	mapOff             []int
+	mapChunk           uint64
 	// io is the page reader's worker pool (pageio.go), started on the first
 	// page-in and stopped at Close.
 	io pageIO
@@ -1089,34 +1096,35 @@ func (f *Frames) DropPage(i int) {
 	}
 }
 
-// dropFilled forgets page i's validity map, keeping it for takeFilled.
-// Callers hold f.mu.
+// dropFilled forgets page i's validity map. Callers hold f.mu.
 func (f *Frames) dropFilled(i int) {
-	if f.filled == nil || f.filled[i] == nil {
-		return
+	if f.filled != nil {
+		f.filled[i] = nil
 	}
-	if f.freeFilled == nil {
-		f.freeFilled = make([][]bool, 0, len(f.pages))
-	}
-	f.freeFilled = append(f.freeFilled, f.filled[i])
-	f.filled[i] = nil
 }
 
-// takeFilled is a cleared validity map of n chunks, reused from an evicted
-// page where one is long enough. Callers hold f.mu.
-func (f *Frames) takeFilled(n int) []bool {
-	for k := len(f.freeFilled) - 1; k >= 0; k-- {
-		if m := f.freeFilled[k]; cap(m) >= n {
-			last := len(f.freeFilled) - 1
-			f.freeFilled[k] = f.freeFilled[last]
-			f.freeFilled[last] = nil
-			f.freeFilled = f.freeFilled[:last]
-			m = m[:n]
-			clear(m)
-			return m
-		}
+// chunkMaps makes the flat maps for the chunk size in force, once.
+// Callers hold f.mu.
+func (f *Frames) chunkMaps() {
+	if f.mapOff != nil && f.mapChunk == f.chunkSize() {
+		return
 	}
-	return make([]bool, n)
+	f.mapChunk = f.chunkSize()
+	f.mapOff = make([]int, len(f.pages)+1)
+	for b := range f.pages {
+		f.mapOff[b+1] = f.mapOff[b] + f.chunksFor(b)
+	}
+	n := f.mapOff[len(f.pages)]
+	f.fillFlat, f.busyFlat = make([]bool, n), make([]bool, n)
+	f.busy = nil
+}
+
+// fillMap is page b's validity map, cleared. Callers hold f.mu.
+func (f *Frames) fillMap(b int) []bool {
+	f.chunkMaps()
+	m := f.fillFlat[f.mapOff[b]:f.mapOff[b+1]:f.mapOff[b+1]]
+	clear(m)
+	return m
 }
 
 // unhold moves page i's frame to the free list and refunds what it was
@@ -1560,6 +1568,7 @@ func (f *File) Close() error {
 func (f *Frames) Close() {
 	f.stopPreload()
 	f.stopSpec()
+	f.stopDemand()
 	f.mu.Lock()
 	l := f.locker
 	f.mu.Unlock()
