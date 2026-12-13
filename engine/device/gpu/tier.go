@@ -234,6 +234,10 @@ type Config struct {
 	// PerLayerSubmit issues one submission per block instead of one for the
 	// whole prefix, which is the other arm of that comparison.
 	PerLayerSubmit bool
+	// NoChain submits a token's runs in several scratch sets one by one,
+	// each reading x back, instead of as one chained submission (chain.go):
+	// the other arm of that comparison.
+	NoChain bool
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
@@ -971,6 +975,9 @@ type Stats struct {
 	// contiguous run of resident blocks, so one per token on a model that fits
 	// and one per hole in the resident set when paging.
 	Submits int
+	// Chains is the submissions that ran several scratch sets' runs as one
+	// (chain.go), and ChainSegments the runs they carried.
+	Chains, ChainSegments int
 }
 
 // add sums another device's counters into this one. Four kinds do not sum: a
@@ -1239,6 +1246,8 @@ func (s *Stats) add(o Stats) {
 	// them. DevStats still says where they are.
 	s.Slots += o.Slots
 	s.Submits += o.Submits
+	s.Chains += o.Chains
+	s.ChainSegments += o.ChainSegments
 	s.PageIns += o.PageIns
 	s.PageOuts += o.PageOuts
 	s.HeadPageIns += o.HeadPageIns
@@ -2891,6 +2900,7 @@ func (g *devTier) dropGraph() {
 			l.stale = append(l.stale, r)
 			delete(l.recs, k)
 		}
+		l.dropChains(0, true)
 		freeStaleOf(l)
 	})
 }

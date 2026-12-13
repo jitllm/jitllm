@@ -2385,7 +2385,8 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		g.useHead(sid)
 	}
 	g.mu.Unlock()
-	defer g.putRuns(rs)
+	// A closure: a chain grows rs by the head's run, which the pool keeps.
+	defer func() { g.putRuns(rs) }()
 	if !ok {
 		return false
 	}
@@ -2456,6 +2457,9 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		}
 		return true
 	}
+	if ok, taken := g.chain(sid, &rs, hd, pos, n, x, cs, head, ride); taken {
+		return ok
+	}
 	for i, r := range rs {
 		h := (*nn.Head)(nil)
 		if i == len(rs)-1 {
@@ -2475,6 +2479,39 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		return hd.layersFor(sid, hi, hi, pos, n, x, cs, head)
 	}
 	return true
+}
+
+// chain runs a decode token's runs rs, every one on one device, and the
+// head's own submission where it would have one, as one chained submission
+// (chain.go). taken is false where the token is not one to chain, or the
+// device declined it before running anything.
+func (g *GPU) chain(sid uint64, rsp *[]run, hd *devTier, pos, n int, x []float32, cs nn.RopeTables, head, ride *nn.Head) (ok, taken bool) {
+	rs := *rsp
+	apart := head != nil && ride == nil
+	if n != 1 || len(rs) < 2 && !apart || apart && hd != rs[0].dev {
+		return false, false
+	}
+	d := rs[0].dev
+	for _, r := range rs[1:] {
+		if r.dev != d {
+			return false, false
+		}
+	}
+	for _, r := range rs {
+		if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
+			return false, true
+		}
+	}
+	if apart {
+		hi := rs[len(rs)-1].hi
+		*rsp = append(rs, run{dev: hd, lo: hi, hi: hi, split: g.split})
+		rs = *rsp
+	}
+	ok, taken = d.layersChain(sid, rs, pos, x, cs, head)
+	if apart {
+		*rsp = rs[:len(rs)-1]
+	}
+	return ok, taken
 }
 
 // cutsRun reports whether rows [pos, pos+n) of session sid over runs rs are
