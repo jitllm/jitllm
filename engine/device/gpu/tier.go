@@ -751,6 +751,10 @@ type Stats struct {
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
 	Captures int
+	// RangeWalks counts the blocks rangeComposed asked composedBlock of, the
+	// answer not held (composedHeld): once a block and placement, never a
+	// step.
+	RangeWalks int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
 	// KVStageReads counts page reads the card refused a buffer for, which
@@ -1178,6 +1182,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVStageReads += o.KVStageReads
 	s.KVWindowReleased += o.KVWindowReleased
@@ -1682,10 +1687,8 @@ type devShared struct {
 	// composed prompt instance or the head changes: what GPU.RowsComposed's
 	// answer rests on, read without the lock.
 	placeGen atomic.Uint64
-	// rangeAt and reservedAt hold rangeComposed's and reservedBlocks' last
-	// true answers until placeGen moves: a step asks them every call, for
-	// every block, and only a placement changes them.
-	rangeAt    composedAt
+	// reservedAt holds reservedBlocks' last true answer until placeGen
+	// moves: a step asks it every call, and only a placement changes it.
 	reservedAt composedAt
 	// instBytes is what the composed parts' instances charge
 	// (Stats.ComposedBytes).
