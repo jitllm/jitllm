@@ -194,8 +194,12 @@ func (f *decodeForm) close() {
 	}
 }
 
-// liveKey and liveVal are position p's element e of the history's factors.
-func liveKey(p, e int) float32 { return float32(math.Sin(float64(p)*0.7311+float64(e)*1.913) * 1.5) }
+// liveKey and liveVal are position p's element e of the history's factors:
+// the keys double over the first 2048 positions, so a later partition's
+// maximum passes an earlier one's and the merge's rescaling is load-bearing.
+func liveKey(p, e int) float32 {
+	return float32(math.Sin(float64(p)*0.7311+float64(e)*1.913) * 0.75 * (1 + float64(min(p, 2048))/2048))
+}
 func liveVal(p, e int) float32 { return float32(math.Cos(float64(p)*1.137 + float64(e)*0.377)) }
 
 // run launches the form at a history of n positions, the last appended by
