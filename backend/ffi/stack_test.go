@@ -10,23 +10,6 @@ import (
 	"unsafe"
 )
 
-// goffiLayout is the one allocation a call makes that is not this package's:
-// goffi's arm64 Execute (v0.6.8) returns each call's argument placement from
-// layoutArgs in a new []argLoc. argLoc holds registers, offsets and sizes and
-// no pointer, so the slice is a noscan object and cannot hold an address of a
-// goroutine stack. A zero-argument call makes none (an empty make), and amd64
-// computes its placement in registers it owns.
-const goffiLayout = "github.com/go-webgpu/goffi/internal/arch/arm64.layoutArgs"
-
-// goffiWords is the allocation goffi v0.6.8's System V amd64 call makes for a
-// call passing words on the stack, the first such call each pooled argument
-// block takes: a block the pool makes anew, after a collection emptied it, has
-// no room for stack words, and CallNFloatErrno makes it outside the pool. A
-// warm block makes none. Every Vulkan kernel a warm decode records passes
-// stack words (vkCmdPipelineBarrier's ten arguments, vkCmdBindDescriptorSets'
-// eight), so after each collection a token pays it.
-const goffiWords = "github.com/go-webgpu/goffi/internal/syscall.CallNFloatErrno"
-
 // TestCallArgumentsStayOnTheStack is the gate on the one invariant this package
 // can break silently: a heap object must never hold a pointer into a goroutine
 // stack.
@@ -36,9 +19,9 @@ const goffiWords = "github.com/go-webgpu/goffi/internal/syscall.CallNFloatErrno"
 // that the frames are reused: building the arguments per call, in the
 // wrapper's frame or a new object, reads one allocation or more of this
 // package's. Each allocation a call makes is attributed to the function that
-// made it, and the only ones allowed are goffiLayout, exactly once per call on
-// arm64, and goffiWords, exactly once per call passing stack words on amd64
-// when each call finds goffi's pool emptied by a collection.
+// made it, and none is allowed, goffi's included: a call that finds goffi's
+// pool emptied by a collection refills it inside sync.Pool, and makes nothing
+// outside it.
 //
 // The count is only meaningful uninstrumented: -race reads 0, but
 // -gcflags=all=-d=checkptr=2 instruments every unsafe.Pointer conversion and
@@ -82,35 +65,20 @@ func TestCallArgumentsStayOnTheStack(t *testing.T) {
 		t.Fatalf("getnameinfo(127.0.0.1, NI_NUMERICHOST) = %d, %q, so this is measuring a call that does not work", got, host[:10])
 	}
 
-	goffis := 0.0
-	if runtime.GOARCH == "arm64" {
-		goffis = 1
-	}
 	for _, c := range []struct {
-		name  string
-		stack bool
-		f     func()
+		name string
+		f    func()
 	}{
-		{"Fn1", false, func() { abs(-1) }},
-		{"Fn3", false, func() { memcmp(unsafe.Pointer(&a[0]), unsafe.Pointer(&b[0]), uint64(len(a))) }},
-		{"Fn7", runtime.GOARCH == "amd64", func() { name() }},
+		{"Fn1", func() { abs(-1) }},
+		{"Fn3", func() { memcmp(unsafe.Pointer(&a[0]), unsafe.Pointer(&b[0]), uint64(len(a))) }},
+		{"Fn7", func() { name() }},
 	} {
-		if n := testing.AllocsPerRun(2000, c.f); n != goffis {
-			t.Errorf("%s: %.3f allocations per call, where goffi makes %.0f on %s -- the "+
-				"argument array left the frame, so a heap object now holds pointers into "+
-				"a goroutine stack", c.name, n, goffis, runtime.GOARCH)
+		if n := testing.AllocsPerRun(2000, c.f); n != 0 {
+			t.Errorf("%s: %.3f allocations per call on %s -- the argument array left the "+
+				"frame, or goffi allocates per call", c.name, n, runtime.GOARCH)
 		}
 		const calls = 500
-		sites := callAllocs(calls, c.f)
-		if c.stack && sites[goffiWords] != calls {
-			t.Errorf("%s: %d allocations in %d calls at %s, where goffi v0.6.8 makes one a call: "+
-				"a goffi that keeps a refilled block's stack words in the block puts goffiWords "+
-				"back out of this gate", c.name, sites[goffiWords], calls, goffiWords)
-		}
-		for site, n := range sites {
-			if site == goffiLayout && float64(n) == goffis*calls || site == goffiWords && c.stack {
-				continue
-			}
+		for site, n := range callAllocs(calls, c.f) {
 			t.Errorf("%s: %d allocations in %d calls at %s", c.name, n, calls, site)
 		}
 	}
