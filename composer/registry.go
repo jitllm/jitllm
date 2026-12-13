@@ -167,8 +167,10 @@ type Context struct {
 	// split is the run's expressions formed a map a term.
 	split *exprSplit
 	// matrix is a step of rows the device's matrix unit runs a projection
-	// over (Device.Matrix): its weight decoded, its input float.
-	matrix bool
+	// over (Device.Matrix): its weight decoded, its input float. tileRows
+	// is the rows of the unit's tile (Device.Matrix[0]).
+	matrix   bool
+	tileRows int
 	// Rotaries is the part's segment's rotaries, each a table of the step,
 	// the first named the model's RotaryBase'th (tableName).
 	Rotaries   []graph.Rotary
@@ -378,7 +380,7 @@ func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *e
 func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, rots []graph.Rotary, s Step, d Device) *Context {
 	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.Profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
-		scanLoops: r.Profiles[d.Kind].ScanLoops, byteTable: r.Profiles[d.Kind].ByteTable || d.BytePerm}
+		tileRows: d.Matrix[0], scanLoops: r.Profiles[d.Kind].ScanLoops, byteTable: r.Profiles[d.Kind].ByteTable || d.BytePerm}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow
