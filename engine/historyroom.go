@@ -164,15 +164,15 @@ func (s *Instance) histLook() {
 	}
 }
 
-// histToCPU is the CPU device's place as a destination: listed and
+// blocksCanLeave says a block has a device to move to: one listed, and
 // relocation on.
-func (s *Instance) histToCPU() bool { return s.relocate && s.listed(routeLanes) }
+func (s *Instance) blocksCanLeave() bool { return s.relocate && s.listed(routeLanes) }
 
 // keepsHistory says this instance's asks for history room keep the history
 // on the card, blocks moving for the room instead: where the choice is
 // blocks, the device can keep it, and a block has somewhere to go.
 func (s *Instance) keepsHistory() bool {
-	if s.ldKeep == nil || s.hr.letHome || !s.histToCPU() {
+	if s.ldKeep == nil || s.hr.letHome || !s.blocksCanLeave() {
 		return false
 	}
 	switch s.opt.historyRoom {
@@ -226,7 +226,7 @@ func (s *Instance) roomAhead(pos int) int {
 // the caller asks again.
 func (s *Instance) histShort() bool {
 	h := &s.hr
-	if s.opt.historyRoom != HistoryMeasured || h.phase != histIdle || !s.histToCPU() {
+	if s.opt.historyRoom != HistoryMeasured || h.phase != histIdle || !s.blocksCanLeave() {
 		return false
 	}
 	if s.ldKeep == nil {
