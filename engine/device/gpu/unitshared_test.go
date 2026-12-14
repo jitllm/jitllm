@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testdevices"
 )
@@ -16,6 +17,9 @@ import (
 // measurement is kept in the tune store, and a second tier on the store
 // reads it.
 func TestTheTierMeasuresWhatAUnitHolds(t *testing.T) {
+	if infos, err := backend.VulkanDevicesWith(backend.Opts{Admit: testdevices.Admit()}); err != nil || len(infos) == 0 {
+		t.Skipf("no Vulkan here: %v", err)
+	}
 	ran := 0
 	for _, spec := range testdevices.Specs("vulkan:0") {
 		if !strings.HasPrefix(spec, "vulkan") {
