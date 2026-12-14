@@ -1242,8 +1242,13 @@ func (g *devTier) dropPart(sv *servedPart) {
 				drop(s.bs, s.bbs)
 			}
 		})
-		delete(g.servedForms, sv.f.key)
-		sv.f.close()
+		// The form stays compiled for the next part of its Key, a block
+		// coming back among them: code is not paged, and goes with the
+		// model (partsClose).
+		if g.kb.freeIdleCode {
+			delete(g.servedForms, sv.f.key)
+			sv.f.close()
+		}
 	}
 }
 
@@ -1284,17 +1289,23 @@ func (g *devTier) dropPromptInst(bs *blockScratch, f *partForm) {
 	}
 }
 
-// partsClose frees every lane's served parts and every form. Callers hold
-// g.mu.
+// partsClose frees every lane's served parts and every form: the model's
+// code goes with the model, or the device. Callers hold g.mu.
 func (g *devTier) partsClose() {
-	// A page conversion's forms are among them: it goes too, and the next
-	// placement forms it again (formConv).
-	g.freeConvs()
-	g.eachLane(func(l *lane) { g.dropLaneParts(l) })
+	g.partsDrop()
 	for k, f := range g.servedForms {
 		f.close()
 		delete(g.servedForms, k)
 	}
+}
+
+// partsDrop frees every lane's served parts, their forms kept compiled.
+// Callers hold g.mu.
+func (g *devTier) partsDrop() {
+	// A page conversion's parts are among them: it goes too, and the next
+	// placement forms it again (formConv).
+	g.freeConvs()
+	g.eachLane(func(l *lane) { g.dropLaneParts(l) })
 	if g.everyRows != nil {
 		g.everyRows.Free()
 		g.everyRows = nil
@@ -1707,6 +1718,10 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 		}
 		var ok bool
 		if f, ok = g.servedForms[key]; ok {
+			if f.refs == 0 {
+				g.FormsKept++
+				g.KernelsKept += len(f.codes)
+			}
 			break
 		}
 		if f, err = g.compilePart(&sl, codes, sk.rows); err == nil {
@@ -1726,7 +1741,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	// (streamPart).
 	if sk.kind != nn.PartPrompt && !sk.stream {
 		if in, err = g.instance(f); err != nil {
-			if f.refs == 0 {
+			if f.refs == 0 && g.kb.freeIdleCode {
 				delete(g.servedForms, key)
 				f.close()
 			}

@@ -26,6 +26,7 @@ type knobs struct {
 	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
 	poisonScratch bool        // and the block scratch, its twin
 	dropSegments  bool        // every composed split sums all but its last segment
+	freeIdleCode  bool        // close a form's kernels once no part launches them
 	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
 	batch         BatchShape  // the batched prefill's tile shape
 	mmaMT         int         // warp-matrix tile, rows
@@ -177,6 +178,12 @@ func WithLanes(n int) Option { return func(o *openOpts) { o.kb.lanes = n } }
 // WithPoisonKV fills a fresh KV cache with NaN instead of trusting the
 // allocator, so a kernel reading memory nothing wrote fails a gate (RULE 13).
 func WithPoisonKV(on bool) Option { return func(o *openOpts) { o.kb.poisonKV = on } }
+
+// WithIdleCodeFreed closes a composed form's kernels once no part launches
+// them, in place of keeping them compiled until the model closes: a block
+// coming back to a device compiles its code again. The violation the
+// relocation gates fail on.
+func WithIdleCodeFreed(on bool) Option { return func(o *openOpts) { o.kb.freeIdleCode = on } }
 
 // WithPoisonScratch fills every block scratch buffer with NaN at allocation,
 // WithPoisonKV's twin. The scratch is per device and outlives a session, so a

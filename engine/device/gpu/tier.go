@@ -569,6 +569,11 @@ type Stats struct {
 	// running beside another built (cloneLane): lane0's forms, composing
 	// and compiling nothing, sized by how many sessions run at once.
 	PartsFormed, PartKernels, ScratchBuilds, LaneBuilds int
+	// FormsKept counts the forms a part was served from that no part
+	// launched any more, kept compiled since (a block coming back to a
+	// device it left), and KernelsKept their kernels: the compiles a
+	// relocation did not make again.
+	FormsKept, KernelsKept int
 	// FormAsks counts the forms asked of the device's form cache, a
 	// compiled one among them: what a placement, a relocation or a lane
 	// forming a part moves, and no warm step does. FormTook is the time
@@ -1067,6 +1072,8 @@ func (s *Stats) add(o Stats) {
 	s.FormedInWalk += o.FormedInWalk
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
+	s.FormsKept += o.FormsKept
+	s.KernelsKept += o.KernelsKept
 	s.ScratchBuilds += o.ScratchBuilds
 	s.NarrowedGroups += o.NarrowedGroups
 	s.LaneBuilds += o.LaneBuilds
@@ -1990,8 +1997,10 @@ type devShared struct {
 	// recCap caches whether sessions can capture: 0 unknown, 1 yes, -1 no.
 	recCap int
 	// servedForms are the forms of the parts the composer serves, by the
-	// composer's Key, every lane's (served.go). prewarming says a placement
-	// or PrepHead is forming them (Stats.UnformedAtStep).
+	// composer's Key, every lane's (served.go), and the forms no part
+	// launches any more, kept compiled until the model or the device closes
+	// (Stats.FormsKept). prewarming says a placement or PrepHead is forming
+	// them (Stats.UnformedAtStep).
 	servedForms map[composer.Key]*partForm
 	prewarming  bool
 	// codeOnly says the block forming holds no weights here (composeCode),
