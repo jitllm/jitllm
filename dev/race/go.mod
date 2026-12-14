@@ -1,6 +1,6 @@
 module github.com/jitllm/jitllm/dev/race
 
-go 1.26
+go 1.27.0
 
 require (
 	github.com/charmbracelet/bubbletea v1.3.10
@@ -31,3 +31,5 @@ require (
 )
 
 replace github.com/jitllm/jitllm => ../../
+
+replace github.com/go-webgpu/goffi => github.com/samyfodil/goffi v0.6.9-0.20261214232016-0f31e86b4e46
