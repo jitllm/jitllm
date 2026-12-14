@@ -524,6 +524,10 @@ type Stats struct {
 	// those same attentions' whole forms, launched below it. A call
 	// launches one or the other.
 	SplitAttends, WholeAttends int
+	// SplitGroups counts the workgroups launched of splits whose partitions
+	// follow the call's history (composer.Partitions), as each launch is
+	// issued.
+	SplitGroups int
 	// ComposedLanes is the subgroup the composer formed the served parts for
 	// (Config.ComposedLanes, else the device's lanes): the selection check of
 	// a gate that narrows it.
@@ -1029,6 +1033,7 @@ func (s *Stats) add(o Stats) {
 	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends
 	s.WholeAttends += o.WholeAttends
+	s.SplitGroups += o.SplitGroups
 	for i := range s.UnformedAtStepParts {
 		s.UnformedAtStepParts[i] += o.UnformedAtStepParts[i]
 	}
@@ -1957,7 +1962,10 @@ type devShared struct {
 	stages  int
 	stageMu sync.Mutex
 	dev     backend.Device
-	pool    *Pool
+	// unitShared is the workgroup memory one of dev's units holds, measured
+	// where its backend states its units but not that (measuredUnitShared).
+	unitShared int
+	pool       *Pool
 	// ord is this device's place in the tier's order, fastest first, and part
 	// of its label.
 	ord int
@@ -2494,6 +2502,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		g.hostPool = pool
 	}
 	d := g.devs[len(g.devs)-1]
+	d.unitShared = measuredUnitShared(cfg.kb, s.Dev)
 	cfg.cards.devs = append(cfg.cards.devs, d.devShared)
 	for _, o := range g.devs[:len(g.devs)-1] {
 		if o.pool == pool {

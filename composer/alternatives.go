@@ -21,6 +21,43 @@ func (b Band) Runs(rows int) bool {
 	return b.Past == 0 || rows <= 0 || rows > b.Past
 }
 
+// Partitions is a split's partitions a launch takes by the positions of the
+// call's history: Count[i] from From[i] positions on, ascending, the last
+// the form's. A workgroup of the split's takes its partition coordinate
+// slowest, so a launch's first Of(keys) partitions are whole.
+type Partitions struct {
+	From, Count []int
+}
+
+// Of is the partitions a call reading keys positions of history takes: the
+// form's where keys is 0 (unstated).
+func (p Partitions) Of(keys int) int {
+	n := len(p.Count)
+	if n == 0 {
+		return 1
+	}
+	if keys <= 0 {
+		return p.Count[n-1]
+	}
+	s := p.Count[0]
+	for i, f := range p.From {
+		if keys >= f {
+			s = p.Count[i]
+		}
+	}
+	return s
+}
+
+// Launch is the workgroups a launch of groups at the form's partitions
+// takes at a call reading keys positions of history.
+func (p Partitions) Launch(groups, keys int) int {
+	n := len(p.Count)
+	if n == 0 || p.Count[n-1] < 2 {
+		return groups
+	}
+	return groups / p.Count[n-1] * p.Of(keys)
+}
+
 // Cut is a matrix form's k cut at launch by the call's rows: at most Most
 // segments over Units row tiles of Tile rows at a capacity of Live rows.
 // Sums marks the combine, which a call cut in one segment does not run.

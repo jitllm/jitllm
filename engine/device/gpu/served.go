@@ -323,6 +323,21 @@ func (g *devTier) askPart(r *composer.Registry, sl *composedPart, rows int) (com
 	return r.Form(req)
 }
 
+// composerDevice is the device as the composer is told of it, its
+// subgroups lanes wide.
+func (g *devTier) composerDevice(lanes int) composer.Device {
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
+		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
+		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
+		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
+		UnitShared: g.unitShared, Launch: g.launchWords(), Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
+	if dev.Matrix[0] > 0 {
+		dev.Fragment = backend.Fragment(g.dev)
+		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
+	}
+	return dev
+}
+
 // partRequest is what the composer is asked for part sl at rows rows on the
 // device.
 func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) (composer.Request, error) {
@@ -331,15 +346,7 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 		return composer.Request{}, err
 	}
 	g.Stats.ComposedLanes = lanes
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
-		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
-		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
-		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev), Launch: g.launchWords(),
-		Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
-	if dev.Matrix[0] > 0 {
-		dev.Fragment = backend.Fragment(g.dev)
-		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
-	}
+	dev := g.composerDevice(lanes)
 	dev.Tile = g.matrixTile(r, dev, rows)
 	return composer.Request{
 		Graph:    sl.graph,
@@ -461,7 +468,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 	}
 	for ci, c := range codes {
 		geom := composer.Code{Groups: c.Groups, Live: c.Live, LiveUnits: c.LiveUnits, LiveInner: c.LiveInner,
-			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys}
+			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,
 			matrix: slices.Contains(c.Passes, "matrix") && slices.ContainsFunc(c.GPU.Ops, func(o ir.Op) bool { return o.Kind == ir.OpTileMMA || o.Kind == ir.OpMMA }),
 			attend: slices.Contains(c.Passes, "flash"), split: c.Keys.Past > 0, whole: c.Keys.Upto > 0, sweep: c.Sweep})
@@ -1065,11 +1072,13 @@ func (sv *servedPart) launch(lc *launcher, inst *partInst, in, out []backend.Buf
 
 // unitLaunches is the launches of a form's kernels on the matrix unit: of
 // its matrices, of its attentions, and of those its split's and its whole
-// form's where it has both.
-type unitLaunches struct{ matrix, attend, split, whole int }
+// form's where it has both; and the workgroups launched of splits whose
+// partitions follow the call's history (composer.Partitions).
+type unitLaunches struct{ matrix, attend, split, whole, parts int }
 
 func (u *unitLaunches) add(m unitLaunches) {
 	u.matrix, u.attend, u.split, u.whole = u.matrix+m.matrix, u.attend+m.attend, u.split+m.split, u.whole+m.whole
+	u.parts += m.parts
 }
 
 // launchCodes is launch of the form's codes [lo, hi).
@@ -1120,6 +1129,10 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 		groups := fc.groups
 		if sv.rows > 0 {
 			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
+		}
+		if len(fc.geom.Parts.Count) > 0 {
+			groups = fc.geom.Parts.Launch(groups, sv.keys)
+			matrix.parts += groups
 		}
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
@@ -1774,6 +1787,7 @@ func (sv *servedPart) runAs(g *devTier, lc *launcher, inst *partInst, kind nn.Pa
 	g.AttendLaunches[kind] += matrix.attend
 	g.SplitAttends += matrix.split
 	g.WholeAttends += matrix.whole
+	g.SplitGroups += matrix.parts
 	return nil
 }
 
@@ -1836,6 +1850,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	g.AttendLaunches[kind] += ran.attend
 	g.SplitAttends += ran.split
 	g.WholeAttends += ran.whole
+	g.SplitGroups += ran.parts
 	return nil
 }
 

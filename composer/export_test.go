@@ -157,6 +157,19 @@ func PartitionsInOrder(rows, heads, kvh, dim int, d Device) bool {
 	return false
 }
 
+// SplitWave is the workgroups of the default profile's split of an
+// attention of rows rows, heads heads over kvh key heads, dim wide, that d
+// holds at once (Workgroups.wave).
+func SplitWave(rows, heads, kvh, dim int, d Device) int {
+	for _, p := range gpuProfile().Passes {
+		if s, ok := p.(SplitRange); ok {
+			h := Heads{Rows: rows, Query: heads, Key: kvh, Dim: dim}
+			return s.Work.wave(s.Work.geometry(h, d), h, d)
+		}
+	}
+	return 0
+}
+
 // VectorCounted reports whether the model holds vector counts for role in
 // req (vectorCounts).
 func VectorCounted(r *Registry, req Request, role jlm.Role) bool {

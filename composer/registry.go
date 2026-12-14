@@ -44,6 +44,10 @@ type Device struct {
 	// Shared, where known, is the bytes of workgroup memory a unit holds for
 	// the workgroups resident on it.
 	Shared int
+	// UnitShared, where Shared is not stated, is the same measured on the
+	// device (probe.UnitShared). It counts a split's wave alone: Shared
+	// also bounds one workgroup's memory, which a unit's does not state.
+	UnitShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
