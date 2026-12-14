@@ -784,6 +784,7 @@ limit	composer/ptx/tile.go	"ptx: no collective tile below sm_70 (this is sm_%d):
 bug	composer/registry.go	"op %d (%s) has no decomposition"
 bug	composer/registry.go	"op %d (%s) over a grid of rows of its own"
 context	composer/registry.go	"op %d (%s): %w"
+bug	composer/resident.go	"composer: a resident walk of %d threads over %d words, %d trips and %d elements"
 bug	composer/spirv/lower.go	"no lowering for %s"	an op past the lowering's switch: every op the composer forms for Vulkan is lowered (the census on Vulkan)
 limit	composer/spirv/lower.go	"spirv: no integer matrix instruction: %s needs VK_KHR_cooperative_matrix and a fragment-opaque kernel"
 bug	composer/spirv/lower.go	"spirv: op %d: %s: dependency counters are not lowered for SPIR-V"
@@ -1216,6 +1217,7 @@ bug	engine/device/gpu/pagedstream.go	"block %d has %d free page(s) to stream %d 
 bug	engine/device/gpu/pagedstream.go	"block %d has no graph to read its history in passes"
 bug	engine/device/gpu/pagedstream.go	"block %d holds %d page(s) of sequence %v at home and the pool counts %d"
 bug	engine/device/gpu/pagedstream.go	"block %d reads a history it attends none of"
+bug	engine/device/gpu/pagedstream.go	"the scratch of %d rows holds no buffer for a pass's descriptors"
 limit	engine/device/gpu/persist.go	"%s states no co-residency guarantee (only a CUDA cooperative launch does)"	only a CUDA cooperative launch guarantees co-residency (RULE 13)
 bug	engine/device/gpu/pick.go	"the label pick's buffers: %v"
 context	engine/device/gpu/picrows.go	"%v: %w"
@@ -1584,6 +1586,8 @@ bug	engine/probe/hostforms.go	"probe: no step of the %v class"
 bug	engine/probe/hostforms.go	"probe: the read form issues no load"
 fault	engine/probe/name_linux.go	"probe: /proc/cpuinfo names no model"	the host states no figure; the probe measures without it
 fault	engine/probe/name_other.go	"probe: no host name on %s"	the host states no figure; the probe measures without it
+fault	engine/probe/resident.go	"probe: %s holds no workgroup of %d bytes of workgroup memory beside another walk"	the device measures no figure; its splits are counted without a wave
+bug	engine/probe/resident.go	"probe: %s states no units to count its residency over"
 context	engine/route.go	" across sessions"
 input	engine/route.go	"model: row %d is of another model's session"
 context	engine/route.go	"model: the device refused blocks [%d,%d) for %d rows%s: %s"	the device's reason, recorded where it declines

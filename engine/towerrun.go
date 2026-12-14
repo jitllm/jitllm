@@ -907,7 +907,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 		out := tr.act[(i+1)%2][:o.Rows*o.Width]
 		if dev := tr.chainDev(i); dev != nil {
 			n := g.Values[g.In[0]].Rows
-			if !dev.RunRows(tr.chainParts[i], n, tr.req[:tr.blockReq], tr.posTab[:n+1], cur, out) {
+			if !dev.RunRows(tr.chainParts[i], n, tr.req[:tr.blockReq], tr.posTab[:n+1], nil, cur, out) {
 				return fmt.Errorf("the tower's block %d did not run on its device", i)
 			}
 		} else {

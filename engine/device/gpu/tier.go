@@ -524,6 +524,10 @@ type Stats struct {
 	// those same attentions' whole forms, launched below it. A call
 	// launches one or the other.
 	SplitAttends, WholeAttends int
+	// SplitGroups counts the workgroups launched of splits whose partitions
+	// follow the call's history (composer.Partitions), as each launch is
+	// issued.
+	SplitGroups int
 	// ComposedLanes is the subgroup the composer formed the served parts for
 	// (Config.ComposedLanes, else the device's lanes): the selection check of
 	// a gate that narrows it.
@@ -762,6 +766,10 @@ type Stats struct {
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
 	Captures int
+	// RangeWalks counts the blocks rangeComposed asked composedBlock of, the
+	// answer not held (composedHeld): once a block and placement, never a
+	// step.
+	RangeWalks int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
 	// KVPagesBack counts pages brought back from host memory onto the card
@@ -1029,6 +1037,7 @@ func (s *Stats) add(o Stats) {
 	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends
 	s.WholeAttends += o.WholeAttends
+	s.SplitGroups += o.SplitGroups
 	for i := range s.UnformedAtStepParts {
 		s.UnformedAtStepParts[i] += o.UnformedAtStepParts[i]
 	}
@@ -1202,6 +1211,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVPagesBack += o.KVPagesBack
 	s.KVHomePages += o.KVHomePages
@@ -1711,10 +1721,8 @@ type devShared struct {
 	// composed prompt instance or the head changes: what GPU.RowsComposed's
 	// answer rests on, read without the lock.
 	placeGen atomic.Uint64
-	// rangeAt and reservedAt hold rangeComposed's and reservedBlocks' last
-	// true answers until placeGen moves: a step asks them every call, for
-	// every block, and only a placement changes them.
-	rangeAt    composedAt
+	// reservedAt holds reservedBlocks' last true answer until placeGen
+	// moves: a step asks it every call, and only a placement changes it.
 	reservedAt composedAt
 	// instBytes is what the composed parts' instances charge
 	// (Stats.ComposedBytes).
@@ -1960,7 +1968,10 @@ type devShared struct {
 	stages  int
 	stageMu sync.Mutex
 	dev     backend.Device
-	pool    *Pool
+	// unitShared is the workgroup memory one of dev's units holds, measured
+	// where its backend states its units but not that (measuredUnitShared).
+	unitShared int
+	pool       *Pool
 	// ord is this device's place in the tier's order, fastest first, and part
 	// of its label.
 	ord int
@@ -2497,6 +2508,7 @@ func (g *GPU) addSlot(i int, s Slot) {
 		g.hostPool = pool
 	}
 	d := g.devs[len(g.devs)-1]
+	d.unitShared = measuredUnitShared(cfg.kb, s.Dev)
 	cfg.cards.devs = append(cfg.cards.devs, d.devShared)
 	for _, o := range g.devs[:len(g.devs)-1] {
 		if o.pool == pool {

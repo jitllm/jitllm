@@ -115,6 +115,10 @@ func (r *Registry) form(req Request) ([]Code, error) {
 			}
 			br := req
 			if b.vec > 0 {
+				br.Device.SplitRows = b.upto
+				if i > 0 {
+					br.Device.SplitPast = bs[i-1].upto
+				}
 				br.Device.Matrix, br.Device.Tile, br.Device.RowTile, br.Device.OutTile = [3]int{}, MatrixTile{}, b.vec, b.out
 			} else {
 				br.Device.Tile = b.tile
@@ -144,11 +148,12 @@ const raggedRows = 2
 // capacity's partitions in order.
 func (r *Registry) formRagged(req Request) ([]*Kernel, []PartCode, error) {
 	ks, codes, err := r.formCodes(req)
-	if err != nil || req.Device.Kind != DeviceGPU || req.Step.Seqs != 0 || req.Step.Rows <= raggedRows {
+	if err != nil || req.Device.Kind != DeviceGPU || req.Step.Seqs != 0 || req.Step.Rows <= raggedRows ||
+		req.Device.SplitRows > 0 && req.Device.SplitRows <= raggedRows {
 		return ks, codes, err
 	}
 	br := req
-	br.Device.SplitRows = raggedRows
+	br.Device.SplitRows, br.Device.SplitPast = raggedRows, 0
 	_, bc, err := r.formCodes(br)
 	if err != nil {
 		return nil, nil, err

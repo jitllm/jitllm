@@ -187,6 +187,12 @@ type Instance struct {
 	// entry is the device writing a prediction block's entry rows, nil on an
 	// instance that starts at no prediction block.
 	entry nn.EntryDevice
+	// entryDev is the device the prediction block's entry is formed on
+	// beside the block (entrycard.go), entryRows that part and entryToks a
+	// call's tokens.
+	entryDev  nn.PictureRowsDevice
+	entryRows *nn.RowsPart
+	entryToks []uint32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
 	tables  nn.TablesDevice
@@ -540,8 +546,8 @@ type Instance struct {
 	// partsWait, where placeLanes left the CPU's parts forming beside a
 	// WithAttach placement, waits for them; attachBeside places them.
 	partsWait func()
-	// rowsPos is a stream model's speculation step's positions and slots
-	// (stepRowsStreams).
+	// rowsPos is a speculation step's row order, positions and slots
+	// (stepRowsDevice, stepRowsStreams).
 	rowsPos []int
 	// draftIn is a prediction block's draft rows over a residual of every
 	// stream, each row every stream, which a chunk lays out stream-major
@@ -1847,7 +1853,8 @@ func (s *Instance) newHead() *nn.Head {
 		h.PosEmbd = model.Wt(s.dense.PosEmbd)
 	}
 	h.Streams = s.streamsPart(f.Embed, -1)
-	for li := range c.NLayer {
+	// From the instance's own blocks: a draft's are past the trunk's.
+	for li := s.lo; li < s.hi; li++ {
 		if p := s.planFor(li); p.HomeGeom() {
 			h.Plan = p
 			break
@@ -2281,10 +2288,11 @@ func (s *Instance) releasePlacedPage(ld nn.LayerDevice, li int) {
 	// The block is on the card, so the host gives up its page; pageIn
 	// re-reads it if the seam later moves the block back. Asked, not
 	// assumed: a unified device's buffers alias host memory.
-	// A prediction block keeps its page: its projection runs on the host every
-	// draft step (Speculator.draftRows), and re-reading the page for it
-	// would cost a block of I/O a step.
-	if r, ok := ld.(nn.HostPageReleaser); ok && r.ReleasesHostPage(li) && l.Mtp == nil {
+	// A prediction block's page goes too where its entry runs beside it on
+	// the device (entryOnDevice); where it does not, the entry runs on the
+	// CPU device every draft step (Speculator.draftRows) and the page stays,
+	// as re-reading it would cost a block of I/O a step.
+	if r, ok := ld.(nn.HostPageReleaser); ok && r.ReleasesHostPage(li) && (l.Mtp == nil || s.entryOnDevice(li)) {
 		// Under bind, as pageIn binds: a move's staging may be binding this
 		// block's spans while the instance places it. The page itself stays
 		// while another instance runs the block from host memory (Keep): it
@@ -3723,12 +3731,10 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// Not a defer inside the loop: one there takes every defer in this
 	// function off the open-coded path, and a heap defer record costs a decode
 	// token an allocation whenever the runtime's per-P pool runs dry.
-	var unhide func()
+	var hidden *nn.Head
 	defer func() {
 		s.closeRuns(nil)
-		if unhide != nil {
-			unhide()
-		}
+		s.rows.unhide(hidden)
 	}()
 	for li := s.lo; li < s.hi; li++ {
 		// A run of blocks on one device is one call, whichever device: the
@@ -3742,7 +3748,8 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 		var fold *nn.Head
 		if folded && hi == s.hi {
 			fold = s.head
-			unhide = s.rows.hiddenOf(fold)
+			hidden = fold
+			s.rows.hiddenOf(fold)
 		}
 		if err := s.openRun(r); err != nil {
 			return nil, err
@@ -3826,7 +3833,8 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	if s.head != nil && !folded {
 		s.closeRuns(nil)
 		if !c.ResidStreams() { // its hidden state is the residual, taken in tapStreams
-			defer s.rows.hiddenOf(s.head)()
+			s.rows.hiddenOf(s.head)
+			defer s.rows.unhide(s.head)
 		}
 		if s.ld.Layers(s.gpuLayers, s.gpuLayers, s.pos, 1, s.resid(), s.cs, s.head) {
 			done = true

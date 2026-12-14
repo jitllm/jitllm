@@ -243,9 +243,14 @@ type Speculator struct {
 	dlog, dhid []float32
 	started    bool
 
-	// Scratch, grown to the widest round.
-	tout, dout rowsOut
-	ze         []float32
+	// Scratch, grown to the widest round: cout a replay's commit, vrows a
+	// verification's rows, out the tokens a round returns, given a draft
+	// step's given rows, vsort choose's sorted times.
+	tout, dout, cout rowsOut
+	ze               []float32
+	vrows, out       []int32
+	given            [1]givenRun
+	vsort            []time.Duration
 	// noTok is a draft step's rows' tokens: none, its rows given (draftRows).
 	noTok  []int32
 	rowTok []int32
@@ -340,6 +345,9 @@ const (
 	faultKeepRejectedKV
 	// faultKeepRejectedRec leaves the recurrent state stepped over them.
 	faultKeepRejectedRec
+	// faultAllocRound hands back a round's tokens in a slice of their own,
+	// as every round once did (TestDecodeDoesNotAllocate's spec/ arms).
+	faultAllocRound
 )
 
 // Speculate makes a Speculator over this session. The session must be a
@@ -579,23 +587,26 @@ func (sp *Speculator) trunkPrompt(prompt []int32) ([]float32, []float32, error) 
 func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error {
 	d, c := sp.d, sp.d.m.Cfg
 	n := len(toks)
-	// The block's page: its projection is read on the host even where the block
-	// itself runs on a device, and the page stays (offerRange keeps it).
-	if _, err := d.pageIn(sp.mli); err != nil {
-		return err
-	}
 	// [tnorm(embed(x)) ; hnorm(h)] per row through the projection, the composed
 	// entry (mtpEntryGraph). Over a residual of every stream the block takes
 	// the trunk's, every stream: the projection runs once per (row, stream), and its
-	// rows are the draft's residual streams.
+	// rows are the draft's residual streams. It runs where the block does
+	// (entrycard.go); on the CPU device it reads the block's page, kept
+	// while the block runs on a device that does not run the entry.
 	st := c.Streams()
 	d0 := c.NEmbd
 	sp.ze = grow32(sp.ze, n*st*d0)
-	if why := d.mtpEntry(sp.ze[:n*st*d0], hs[:n*st*d0], toks, n); why != nn.DeclineServes {
-		if why == nn.DeclineNotFormed && d.prepErr() != nil {
-			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+	onDev := d.deviceEntry(sp.ze[:n*st*d0], hs[:n*st*d0], toks, n)
+	// A head on the CPU device reads the block's tensors too.
+	if !onDev || d.head == nil {
+		if _, err := d.pageIn(sp.mli); err != nil {
+			return err
 		}
-		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+	}
+	if !onDev {
+		if err := sp.cpuEntry(toks, hs, n); err != nil {
+			return err
+		}
 	}
 	if st > 1 {
 		d.draftIn = sp.ze[:n*st*d0]
@@ -604,12 +615,27 @@ func (sp *Speculator) draftRows(toks []int32, hs []float32, out *rowsOut) error 
 	for len(sp.noTok) < n {
 		sp.noTok = append(sp.noTok, -1)
 	}
-	return d.stepRows(rowSrc{tok: sp.noTok[:n], given: []givenRun{{rows: sp.ze[:n*c.NEmbd]}}}, out)
+	sp.given[0] = givenRun{rows: sp.ze[:n*c.NEmbd]}
+	return d.stepRows(rowSrc{tok: sp.noTok[:n], given: sp.given[:]}, out)
+}
+
+// cpuEntry is draftRows' entry on the CPU device's part.
+func (sp *Speculator) cpuEntry(toks []int32, hs []float32, n int) error {
+	d, c := sp.d, sp.d.m.Cfg
+	w := c.Streams() * c.NEmbd
+	if why := d.mtpEntry(sp.ze[:n*w], hs[:n*w], toks, n); why != nn.DeclineServes {
+		if why == nn.DeclineNotFormed && d.prepErr() != nil {
+			return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s (the first: %w)", sp.mli, nn.DeclineName(int(why)), d.prepErr())
+		}
+		return fmt.Errorf("model: the composer does not serve prediction block %d's entry on the CPU: %s", sp.mli, nn.DeclineName(int(why)))
+	}
+	return nil
 }
 
 // Next runs one round and returns the tokens it decided, in order: the
 // drafts the trunk accepted and one token from the trunk's own logits. sm
 // chooses as Sample would (nil is greedy) and observes every returned token.
+// The slice is the Speculator's, valid until the next call.
 func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	if !sp.started {
 		return nil, fmt.Errorf("model: Next before Start")
@@ -677,7 +703,7 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	for i := 0; i < k; i++ {
 		if i > 0 {
 			sp.dout = rowsOut{from: 0, logits: sp.dlog, hidden: sp.dhid}
-			if err := sp.draftRows([]int32{drafts[i-1]}, sp.dhid, &sp.dout); err != nil {
+			if err := sp.draftRows(drafts[i-1:i], sp.dhid, &sp.dout); err != nil {
 				return nil, err
 			}
 		}
@@ -746,8 +772,8 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 	// rollback needs the state from before it (replay) or after each row
 	// (rows).
 	t1 := time.Now()
-	rows := make([]int32, 0, r+1+kd)
-	rows = append(append(append(rows, sp.replay...), sp.next), drafts...)
+	sp.vrows = append(append(append(sp.vrows[:0], sp.replay...), sp.next), drafts...)
+	rows := sp.vrows
 	nr := len(rows)
 	// The rows wanted are next's and the drafts', behind the replayed ones.
 	from := r
@@ -884,8 +910,8 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 			// every rejection. They are run now instead, as one chunk with no
 			// head: one more pass, and the next round starts clean.
 			if r > 0 {
-				commit := rowsOut{noHead: true}
-				if err := t.stepRows(tokenRows(nextReplay), &commit); err != nil {
+				sp.cout = rowsOut{noHead: true}
+				if err := t.stepRows(tokenRows(nextReplay), &sp.cout); err != nil {
 					return nil, err
 				}
 				nextReplay = nextReplay[:0]
@@ -926,8 +952,12 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		}
 	}
 	copy(sp.h, hid(a))
-	out := append(append([]int32(nil), drafts[:a]...), y)
-	sp.replay = append(nextReplay[:0:0], nextReplay...)
+	sp.out = append(append(sp.out[:0], drafts[:a]...), y)
+	out := sp.out
+	if sp.fault == faultAllocRound {
+		out = append([]int32(nil), out...)
+	}
+	sp.replay = append(sp.replay[:0], nextReplay...)
 	sp.next = y
 	if sp.d == nil {
 		sp.hist = append(sp.hist, out...)
@@ -976,7 +1006,8 @@ func (sp *Speculator) decode(sm *Sampler, greedy bool) ([]int32, error) {
 	sp.stats.Rounds++
 	sp.stats.Emitted++
 	sp.stats.Verify += time.Since(t0)
-	return []int32{y}, nil
+	sp.out = append(sp.out[:0], y)
+	return sp.out, nil
 }
 
 // catchUp runs the owed rows through the prediction block, the last row's
@@ -1128,9 +1159,9 @@ func (sp *Speculator) choose() int {
 		return 1
 	}
 	priced := func(j int) float64 {
-		v := slices.Clone(sp.vRecent[j])
-		slices.Sort(v)
-		return float64(v[len(v)/2])
+		sp.vsort = append(sp.vsort[:0], sp.vRecent[j]...)
+		slices.Sort(sp.vsort)
+		return float64(sp.vsort[len(sp.vsort)/2])
 	}
 	tv := func(rows int) float64 {
 		lo, hi := -1, -1 // the measured counts nearest rows from below and above

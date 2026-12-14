@@ -29,6 +29,11 @@ import (
 
 // layer is one block's device-resident state.
 type layer struct {
+	// composed holds the device's last answers to whether the composer
+	// serves the block in the reserved width (composedHeld), composedNext
+	// the one to replace.
+	composed     [2]composedAt
+	composedNext int
 	// cut, where set, is the width of the block's crossing row: the layer
 	// is the first half of a block cut in two (nn.LayerPlan.Cut), writing
 	// its rows to the scratch's cut, read back to the session's (SetCut).
@@ -3973,12 +3978,13 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	// taking turns each hold their own few keys, and a session over the bound
 	// loses its least recently used.
 	if bound := g.graphBound(); len(g.recs) > bound && !chained {
-		var mine []graphKey
+		mine := g.mineKeys[:0]
 		for k := range g.recs {
 			if k.sid == sid {
 				mine = append(mine, k)
 			}
 		}
+		g.mineKeys = mine
 		if len(mine) > bound {
 			slices.SortFunc(mine, func(a, b graphKey) int { return cmp.Compare(g.recUsed[a], g.recUsed[b]) })
 			for _, k := range mine[:len(mine)-bound] {

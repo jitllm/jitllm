@@ -929,7 +929,7 @@ func (g *devTier) recRewind(sid uint64) bool {
 func (g *devTier) rewindable(sid uint64) ([]*recPair, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var back []*recPair
+	back := g.rewindBack[:0]
 	for _, l := range g.layers {
 		rp := l.recOf(sid)
 		if l == nil || !l.linear || rp == nil {
@@ -950,6 +950,7 @@ func (g *devTier) rewindable(sid uint64) ([]*recPair, bool) {
 		}
 		back = append(back, rp)
 	}
+	g.rewindBack = back
 	return back, true
 }
 

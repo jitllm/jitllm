@@ -44,6 +44,10 @@ type Device struct {
 	// Shared, where known, is the bytes of workgroup memory a unit holds for
 	// the workgroups resident on it.
 	Shared int
+	// UnitShared, where Shared is not stated, is the same measured on the
+	// device (probe.UnitShared). It counts a split's wave alone: Shared
+	// also bounds one workgroup's memory, which a unit's does not state.
+	UnitShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -59,10 +63,14 @@ type Device struct {
 	// RowTile, where set, is the rows a projection's tile holds (RowTiles):
 	// a request's vector form beside its matrix form (alternatives).
 	RowTile int
-	// SplitRows, where set, is the rows a split range's partitions are
-	// sized for (SplitRange): a step of a sequence a row's band of calls of
-	// at most that many rows, beside its form at capacity (raggedBand).
+	// SplitRows, where set, is the most rows a call of a band of the
+	// vector form runs (alternatives, formRagged): the passes that size a launch --
+	// SplitRange's partitions, Split's segments, FloatTiles' and RowTiles'
+	// tiles -- size it for those rows, not the capacity's.
 	SplitRows int
+	// SplitPast is the rows of the band below SplitRows': its calls run
+	// more rows than these.
+	SplitPast int
 	// OutTile, where set, is the outputs such a tile holds a thread beside
 	// its rows (RowTiles.outputs).
 	OutTile int

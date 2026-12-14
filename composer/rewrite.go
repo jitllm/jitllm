@@ -464,7 +464,7 @@ func (k *Kernel) compact() {
 			}
 		}
 	}
-	for _, x := range []int{k.Rows, k.Clamp, k.TileBase, k.TileLast, k.TileFirst} {
+	for _, x := range []int{k.Rows, k.Clamp, k.LiveParts, k.TileBase, k.TileLast, k.TileFirst} {
 		if x > 0 {
 			walk(x - 1)
 		}
@@ -485,7 +485,7 @@ func (k *Kernel) compact() {
 		for _, x := range append(append([]int{p.First, p.End}, p.Live...), p.Pos...) {
 			walk(x)
 		}
-		for _, x := range []int{p.Span, p.Part} {
+		for _, x := range []int{p.Span, p.Part, p.Parts} {
 			if x > 0 {
 				walk(x - 1)
 			}
@@ -531,7 +531,7 @@ func (k *Kernel) compact() {
 			l.Cursors[j].Init = re(l.Cursors[j].Init)
 		}
 	}
-	k.Rows, k.Clamp = re(k.Rows), re(k.Clamp)
+	k.Rows, k.Clamp, k.LiveParts = re(k.Rows), re(k.Clamp), re(k.LiveParts)
 	k.TileBase, k.TileLast, k.TileFirst = re(k.TileBase), re(k.TileLast), re(k.TileFirst)
 	for i := range k.Bufs {
 		k.Bufs[i].Base, k.Bufs[i].Offset = re(k.Bufs[i].Base), re(k.Bufs[i].Offset)
@@ -575,7 +575,7 @@ func (k *Kernel) compact() {
 		for _, x := range p.Pos {
 			q.Pos = append(q.Pos, at[x])
 		}
-		q.Span, q.Part = re(p.Span), re(p.Part)
+		q.Span, q.Part, q.Parts = re(p.Span), re(p.Part), re(p.Parts)
 		k.Positions = &q
 	}
 }

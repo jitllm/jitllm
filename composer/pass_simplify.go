@@ -205,6 +205,7 @@ func (k *Kernel) redirectMany(same map[int]int) {
 	}
 	next(&k.Rows)
 	next(&k.Clamp)
+	next(&k.LiveParts)
 	next(&k.TileBase)
 	next(&k.TileLast)
 	next(&k.TileFirst)
@@ -231,6 +232,7 @@ func (k *Kernel) redirectMany(same map[int]int) {
 		}
 		next(&q.Span)
 		next(&q.Part)
+		next(&q.Parts)
 		k.Positions = &q
 	}
 }
@@ -256,6 +258,7 @@ func (k *Kernel) redirectAll(from, to int) {
 	}
 	re(&k.Rows)
 	re(&k.Clamp)
+	re(&k.LiveParts)
 	re(&k.TileBase)
 	re(&k.TileLast)
 	re(&k.TileFirst)
@@ -288,6 +291,7 @@ func (k *Kernel) redirectAll(from, to int) {
 		}
 		re(&q.Span)
 		re(&q.Part)
+		re(&q.Parts)
 		k.Positions = &q
 	}
 }
