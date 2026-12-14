@@ -92,7 +92,7 @@ func hostLeakRun(t *testing.T, path string, c hostCycle) []string {
 			opts = c.opts(m)
 		}
 		in := cycleInstance(t, m, maxSeq, opts...)
-		reads := m.Container.Reads()
+		reads, hits := m.Container.Reads(), in.PageCache().Stats().Counts.Hits
 		for k := 0; k < tokens; k++ {
 			if _, err := in.Forward(int32(1 + k)); err != nil {
 				t.Fatalf("round %d: %v", r, err)
@@ -102,8 +102,10 @@ func hostLeakRun(t *testing.T, path string, c hostCycle) []string {
 			if h := hostMemNow(t); h.mapped == 0 {
 				t.Fatalf("no [anon:%s] mapping with a model open: the kernel names no mapping, and the host's off-heap bytes are not measured", offheap.MappingName)
 			}
-			if n := m.Container.Reads() - reads; c.paged && n <= int64(m.Cfg.NLayer) {
-				t.Fatalf("%d page read(s) for %d tokens of %d blocks: the budget did not page the model, and the arm proves nothing of the frames", n, tokens, m.Cfg.NLayer)
+			// A page-in is a file read or a page taken back from the page
+			// cache.
+			if n := m.Container.Reads() - reads + in.PageCache().Stats().Counts.Hits - hits; c.paged && n <= int64(m.Cfg.NLayer) {
+				t.Fatalf("%d page-in(s) for %d tokens of %d blocks: the budget did not page the model, and the arm proves nothing of the frames", n, tokens, m.Cfg.NLayer)
 			}
 		}
 		in.Close()

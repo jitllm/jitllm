@@ -50,7 +50,7 @@ func (g *devTier) framesOf(f *jlm.File) (*jlm.Frames, error) {
 	if fr := g.frames.by[f]; fr != nil {
 		return fr, nil
 	}
-	opts := []jlm.FramesOption{jlm.DenseOnDemand()}
+	opts := []jlm.FramesOption{jlm.DenseOnDemand(), jlm.At(jlm.Location{Device: g.dev.Name()})}
 	if hp, ok := g.dev.(backend.HostPinner); ok && !g.StreamNoPin && !g.StreamPageableFrames {
 		opts = append(opts, jlm.WithFrameMemory(pinnedFrames{hp, &g.pinnedFr}))
 	}

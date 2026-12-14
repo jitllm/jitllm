@@ -149,6 +149,13 @@ func (f *Frames) lend(b int, rs []Range) []byte {
 				f.used[b] = f.tick
 			}
 			f.hold(b)
+			if f.cache != nil {
+				var n uint64
+				for _, r := range rs {
+					n += r.N
+				}
+				f.cache.used(f.frameCore, b, n)
+			}
 			return f.pages[b]
 		}
 		gen := f.landedGen
@@ -191,7 +198,11 @@ func (f *Frames) placeAdopted(pl *ioPlan, b int, rs []Range) ([]byte, []run) {
 		return nil, nil
 	}
 	base, psize := f.file.pageAt(b)
-	if !f.roomFor(psize) {
+	if f.isCache() {
+		if !f.cache.admits(f.frameCore, b, psize) {
+			return nil, nil
+		}
+	} else if !f.roomFor(psize) {
 		return nil, nil
 	}
 	nc := f.chunksFor(b)

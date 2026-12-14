@@ -171,6 +171,8 @@ message GetStatsResponse {
   // What the orchestrator has done: its
   // counters, and its most recent moves, oldest first.
   OrchestratorStats orchestrator = 6;
+  // The process's host page cache, shared by every model.
+  HostPageCache host_page_cache = 7;
 }
 
 // OrchestratorStats is the server moving blocks on its own initiative: a

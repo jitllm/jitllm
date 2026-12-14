@@ -146,7 +146,9 @@ func blocksPageOnTheListedCard(t *testing.T, path, spec string) {
 	// its to read.
 	cpuReadNone := func(t *testing.T, st *Instance) {
 		t.Helper()
-		if n, held := st.fr.ChunksIn(), st.fr.ResidentPages(); n != 0 || held != 0 {
+		// Reads are counted per view: the process's page cache may hold
+		// pages within its size, and its reads are not the CPU's.
+		if n, held := st.fr.ChunksIn(), st.fr.RetainedPages(); n != 0 || held != 0 {
 			t.Errorf("the CPU is not listed, and its frames read %d chunk(s) of block pages and hold %d "+
 				"page(s): a card read its blocks through the CPU's memory", n, held)
 		}

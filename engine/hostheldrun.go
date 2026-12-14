@@ -53,7 +53,7 @@ func (s *Instance) SetPageBudget(bytes uint64) int {
 		fb.SetFrameBudget(s.m.Container, bytes)
 	}
 	s.applyQuota()
-	return s.fr.ResidentPages()
+	return s.fr.RetainedPages()
 }
 
 // PageBudget is this instance's page quota (SetPageBudget).
