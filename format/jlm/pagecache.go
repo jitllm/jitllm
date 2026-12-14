@@ -57,9 +57,6 @@ type Location struct {
 	Device string
 }
 
-// Host is the host's memory.
-var Host = Location{}
-
 // AutoSize is a pool's size when it takes whatever room its memory's
 // ceiling leaves (CachePool.SetCeiling).
 const AutoSize = ^uint64(0)
@@ -111,7 +108,7 @@ type PoolStats struct {
 // NewPageCache is a cache of size bytes in the host's memory (AutoSize, or
 // 0 for none), holding nothing yet.
 func NewPageCache(size uint64) *PageCache {
-	return &PageCache{pools: []*CachePool{{Loc: Host, size: size}}, kick: make(chan struct{}, 1)}
+	return &PageCache{pools: []*CachePool{{Loc: Location{}, size: size}}, kick: make(chan struct{}, 1)}
 }
 
 // host is the host pool. Every cached page lives there today.
@@ -1017,7 +1014,7 @@ func (c *PageCache) Source(f *File, p int, dst Location) PageSource {
 	if !held {
 		return PageSource{Copy: CopyRead}
 	}
-	return PageSource{From: Host, Copy: CopyHost}
+	return PageSource{From: Location{}, Copy: CopyHost}
 }
 
 // Retains reports whether this view retains page p.
