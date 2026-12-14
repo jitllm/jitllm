@@ -63,10 +63,14 @@ type Device struct {
 	// RowTile, where set, is the rows a projection's tile holds (RowTiles):
 	// a request's vector form beside its matrix form (alternatives).
 	RowTile int
-	// SplitRows, where set, is the rows a split range's partitions are
-	// sized for (SplitRange): a step of a sequence a row's band of calls of
-	// at most that many rows, beside its form at capacity (raggedBand).
+	// SplitRows, where set, is the most rows a call of a band of the
+	// vector form runs (alternatives, formRagged): the passes that size a launch --
+	// SplitRange's partitions, Split's segments, FloatTiles' and RowTiles'
+	// tiles -- size it for those rows, not the capacity's.
 	SplitRows int
+	// SplitPast is the rows of the band below SplitRows': its calls run
+	// more rows than these.
+	SplitPast int
 	// OutTile, where set, is the outputs such a tile holds a thread beside
 	// its rows (RowTiles.outputs).
 	OutTile int

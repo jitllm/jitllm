@@ -73,10 +73,15 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	T, E, limit := n.Loops[c].Trip, n.cutElements(), s.groupThreads(d)
+	T, E, limit := n.Loops[c].Trip, n.bandElements(d), s.groupThreads(d)
 	most := s.Max
 	if s.Floats > most && readsFloats(n) {
 		most = s.Floats
+		if d.SplitRows > 0 {
+			// A band's few rows of float words fill the device only cut as
+			// finely as a workgroup holds.
+			most = max(most, d.groupMost())
+		}
 	}
 	for g := most; g > 1; g-- {
 		if G := groupWidth(g, d); T%g == 0 && E*g < limit && groupFits(n.Elements(), T, g, G) {
@@ -193,7 +198,7 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		S, G, ok := s.groupSegments(n, d)
 		switch {
 		case !ok:
-			T, E, slots := n.Loops[c].Trip, n.cutElements(), s.slots(d)
+			T, E, slots := n.Loops[c].Trip, n.bandElements(d), s.slots(d)
 			for S = 1; S < s.Max && E*S < 2*slots && T%(s.Block*S*2) == 0; S *= 2 {
 			}
 			G = groupWidth(S, d)
@@ -214,7 +219,7 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 	if n.Work || !covers(s.Kinds, n.Kind) || s.Matrix && !readsMatrix(n) {
 		return nil, false, nil
 	}
-	T, E := n.Loops[c].Trip, n.cutElements()
+	T, E := n.Loops[c].Trip, n.bandElements(d)
 	slots := s.slots(d)
 	S := 1
 	if s.Parts > 0 {
@@ -340,6 +345,30 @@ func (n *Kernel) cutElements() int {
 		return e / p.Rows * p.Of
 	}
 	return e
+}
+
+// bandElements is cutElements at the most rows a call of d's band takes
+// (Device.SplitRows): a form of a capacity run at a few of its rows has
+// their elements to fill the device with, not the capacity's.
+func (n *Kernel) bandElements(d Device) int {
+	e := n.cutElements()
+	if r := d.SplitRows; r > 0 && r < n.Capacity && len(n.Space) > 0 && n.Space[0] > 0 {
+		return max(1, e/n.Space[0]*liveUnits(r, n.Space[0], n.Capacity, n.RowsPer))
+	}
+	return e
+}
+
+// bandRows is the rows of k's leading axis a call of d's band reaches: the
+// band's (Device.SplitRows) where k is a form of a capacity above them,
+// else the axis's.
+func bandRows(k *Kernel, d Device) int {
+	if r := d.SplitRows; r > 0 && k.Capacity > r && len(k.Space) > 0 {
+		return min(k.Space[0], r)
+	}
+	if len(k.Space) == 0 {
+		return 0
+	}
+	return k.Space[0]
 }
 
 // groupSplit is n's sum over loop c in S segments within one workgroup:
@@ -569,14 +598,18 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	K, U := n.Loops[c].Trip, n.Space[0]
 	E := n.Elements() / U
-	S = s.tileSegments(E, K, T*O, O, d)
+	S = s.tileSegments(E, K, T*O, O, readsFloats(n), d)
 	if S == 1 {
 		return 0, 0, false // rows wide enough to fill the device whole
 	}
 	// A workgroup's segments hold whole elements of one unit: fewer
-	// elements than a 128-thread workgroup's share take a narrower one.
-	G = groupWidth(S, d)
-	for G > 32*S && E%(G/S) != 0 {
+	// elements than a workgroup's share take a narrower one, in a band of
+	// few rows down to a thread a segment of one element.
+	G, least := groupWidth(S, d), 32*S
+	if d.SplitRows > 0 {
+		least = S
+	}
+	for G > least && E%(G/S) != 0 {
 		G /= 2
 	}
 	return S, G, true
@@ -606,10 +639,16 @@ func rowSegmentsAt(n *Kernel, S, G int) int {
 // outs outputs sums a segment outs times shorter, its work and live
 // values a trip what one output's are), the trips divide into Block-wide
 // blocks a segment, and every thread's partials fit the workgroup memory a
-// split holds.
-func (s Split) tileSegments(E, K, cells, outs int, d Device) int {
+// split holds. In a band of few rows (Device.SplitRows) a sum over float
+// words (floats) is cut as groupSegments cuts one: up to Floats segments, a
+// word a trip, its threads under the workgroup split's.
+func (s Split) tileSegments(E, K, cells, outs int, floats bool, d Device) int {
+	most, block, limit := s.Max, s.Block, 2*outs*s.slots(d)
+	if floats && d.SplitRows > 0 && s.Floats > most {
+		most, block, limit = s.Floats, 1, max(limit, s.groupThreads(d))
+	}
 	S := 1
-	for S < s.Max && E*S < 2*outs*s.slots(d) && K%(s.Block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
+	for S < most && E*S < limit && K%(block*S*2) == 0 && groupWidth(S*2, d)*cells <= splitShared {
 		S *= 2
 	}
 	return S

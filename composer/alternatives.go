@@ -222,7 +222,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 			}
 			for _, s := range splits {
 				if s.tiles(v.kind) {
-					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, max(o.out, 1), d)
+					x.segments = s.tileSegments(x.elements(), v.trips, o.vec*o.out, max(o.out, 1), x.bits >= 256, d)
 					break
 				}
 			}
@@ -462,6 +462,15 @@ func weightBits(k *Kernel) int {
 	return 512
 }
 
+// appendRunning is out and c, where some call runs c: a code a narrower
+// band holds at fewer rows than its other band starts at runs at none.
+func appendRunning(out []PartCode, c PartCode) []PartCode {
+	if c.Band.Upto > 0 && c.Band.Upto <= c.Band.Past {
+		return out
+	}
+	return append(out, c)
+}
+
 // alternatives is one form of a request formed two ways at one capacity:
 // vec (the vector form, or a narrower band's tile) and mat. The codes the
 // two share, in order, run at every call; between them, vec's run at calls
@@ -489,12 +498,14 @@ func alternatives(vec, mat []PartCode, r int) []PartCode {
 	var gv, gm []PartCode
 	flush := func() {
 		for _, c := range gv {
-			c.Band = Band{Upto: r}
-			out = append(out, c)
+			if c.Band.Upto == 0 || c.Band.Upto > r {
+				c.Band.Upto = r
+			}
+			out = appendRunning(out, c)
 		}
 		for _, c := range gm {
 			c.Band.Past = max(c.Band.Past, r)
-			out = append(out, c)
+			out = appendRunning(out, c)
 		}
 		gv, gm = gv[:0], gm[:0]
 	}
