@@ -1236,6 +1236,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		// chunk size is the File's own, so this reports what the pager did.
 		fmt.Fprintf(os.Stderr, "pages    %d frame(s), %d page-in(s), %d eviction(s), %d fresh frame(s), %.2f GiB read in %d request(s) at %d KiB chunks\n",
 			fr, in, evict, m.FreshFrames(cfr), float64(m.BytesRead(cfr))/(1<<30), m.PagerReads(), m.ChunkBytes(cfr)>>10)
+		fmt.Fprintf(os.Stderr, "         %s\n", st.PageCache().Stats())
 		// The same total split by phase: the whole-run figure is dominated by
 		// admission on a streamed model. Each phase's rate is over its own
 		// wall, which includes compute, so it is a floor.
@@ -1484,6 +1485,8 @@ func runCmd(args []string) error {
 	// 0 means "work it out": the cgroup limit or MemAvailable, whichever binds.
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total (50%)")
 	keepFree := fs.String("keep-free", "", "memory to leave free, kept while the model runs: one figure for every device and the host (2G, or 10% of each one's total), or per device (cuda:0=2G,cpu=5%)")
+	hostCache := fs.String("host-page-cache", os.Getenv("JITLLM_HOST_PAGE_CACHE"),
+		"host memory kept for pages no instance holds, so a card or a later instance takes them back without a read: auto (the default, the room the host's budget leaves), off, bytes (64G) or a share of the host's memory (25%); $JITLLM_HOST_PAGE_CACHE")
 	n := fs.Int("n", 0, "tokens to generate; 0 runs until the model ends its reply or fills its context")
 	chat := fs.Bool("chat", false, "wrap the prompt in the model's own chat template (instruct models)")
 	system := fs.String("system", "", "a system message, with -chat")
@@ -1536,6 +1539,10 @@ func runCmd(args []string) error {
 	keep, err := gpu.ParseKeepFree(*keepFree)
 	if err != nil {
 		return err
+	}
+	cacheSize, err := engine.ParsePageCache(*hostCache)
+	if err != nil {
+		return fmt.Errorf("-host-page-cache: %w", err)
 	}
 	hostMax, err := hostBytes("-maxmem", *maxmem)
 	if err != nil {
@@ -1621,7 +1628,11 @@ func runCmd(args []string) error {
 	} else if *placeStrict {
 		return fmt.Errorf("-placement-strict needs -placement")
 	}
-	return run(path, prompt, *n, *depth, *dev, *layers, *vram, hostMax, keep, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, regionLabels(*cpuProf != "")...)
+	// One cache for the process: every model and instance this command opens
+	// pages through it.
+	pc := engine.NewPageCache(cacheSize)
+	defer pc.Close()
+	return run(path, prompt, *n, *depth, *dev, *layers, *vram, hostMax, keep, *grow, *tuneSeam, *noFallback, *relocate, sm, mediaSpec{image: *imgPath, video: *videoDir, fps: *videoFps}, topts, cs, *kvCache, *kvCacheMax, *kvBudget, place, specOpts, append(regionLabels(*cpuProf != ""), engine.WithPageCache(pc))...)
 }
 
 // tokenizerOption turns a -tokenizer path into the tok.Option it names, plus the
