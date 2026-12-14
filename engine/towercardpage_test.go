@@ -84,7 +84,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 				if nb, on := len(m.Tower.Blocks), s.tower.s.GPULayers(); on != nb {
 					t.Fatalf("budget %d: %d of the tower's %d blocks on %s, the CPU not listed (%s)", budget, on, nb, dev, g.Err())
 				}
-				if n, held := s.fr.ChunksIn(), s.fr.ResidentPages(); n != 0 || held != 0 {
+				if n, held := s.fr.ChunksIn(), s.fr.RetainedPages(); n != 0 || held != 0 {
 					t.Fatalf("budget %d: the CPU is not listed, and its frames read %d chunk(s) and hold %d page(s)", budget, n, held)
 				}
 				a.st = g.Stats()

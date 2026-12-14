@@ -144,7 +144,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 			t.Fatal(err)
 		}
 		other := a + b - li
-		if fr.Resident(other) {
+		if fr.Retains(other) {
 			t.Fatalf("under a budget of one block, block %d stayed resident after block %d paged in", other, li)
 		}
 	}

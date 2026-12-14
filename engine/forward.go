@@ -229,6 +229,10 @@ type Instance struct {
 	// pageKeep is the watch over the host's free memory (WithKeepFree), nil
 	// without a floor.
 	pageKeep *pageWatch
+	// pc is the page cache the instance's model pages through.
+	pc *PageCache
+	// predicting says the instance runs prediction blocks (useBlocks).
+	predicting bool
 	// fr is the CPU device's frames for the model (cpudev.CPU.Frames): the
 	// memory the blocks this instance runs on the CPU are read into. dense
 	// is the instance's own copy of the model's dense tensors, bound at fr.
@@ -675,7 +679,10 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	g.host = g.dev.Attached(m.Id, func() any { return &hostShared{} }).(*hostShared)
 	// The page quota is the caller's, or the model's memory plan, recorded
 	// before the frames are made: it budgets them from their first read.
-	pq, floor, err := keepQuota(lo.opt, m.Gc)
+	// The cache's pages are memory an instance's page-in takes back
+	// (jlm.PageCache), so the quota counts them as available.
+	pc := pageCacheOf(lo.opt, m)
+	pq, floor, err := keepQuota(lo.opt, m.Gc, pc.Held())
 	if err != nil {
 		g.dev.ReleaseModel(m.Id)
 		if g.ownCPU {
@@ -684,12 +691,14 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		return nil, err
 	}
 	q := g.dev.NewQuota(m.Id, pq)
-	fr, err := g.dev.Frames(q, m.Id, m.NewFrames)
+	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
 		if s, err = newInstanceOver(m, g, fr, lo.opt, m.Cfg, maxSeq, 0, m.Cfg.NLayer, q); err == nil {
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
+			s.pc = pc
+			pc.join(s)
 			s.pageQuota.Store(pq)
 			s.watchPageFloor(pq, floor)
 			if lo.attach == nil {
@@ -793,6 +802,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// requires len(x) == k.
 	s.q = make([]float32, c.MaxQDim())
 	s.initHotness()
+	s.markPredicting()
 	// A sink takes one slot past the last position, so the row grows by one.
 	s.attStride = attStride(maxSeq + m.SinkSlot())
 	s.growPLE()
@@ -947,6 +957,9 @@ func (s *Instance) Close() error {
 	if s.root {
 		defer func() {
 			s.letGo(routeLanes)
+			if s.pc != nil {
+				s.pc.leave(s)
+			}
 			if s.eng.ownCPU {
 				s.eng.dev.Close()
 			}
@@ -1136,6 +1149,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		NFFNShExp: c.NFFNShExp,
 		// The block's own geometry is planFor's.
 		MixedGeom: c.MixedGeom(),
+	}
+	// A caller that did not list the CPU gives the host none of the model's
+	// pages: a card reads every page into frames of its own.
+	if !s.listed(routeLanes) {
+		p.HostFrames = nil
 	}
 	s.plan, s.ldCand = p, ld
 	hi := s.hi
@@ -3442,6 +3460,7 @@ func (s *Instance) setKVFmt(f nn.KVFmt) {
 func (s *Instance) seqPos(slot int) int { return s.bpos[slot] }
 
 func (s *Instance) advance(slot, n int) {
+	s.useBlocks(n)
 	s.bpos[slot] += n
 	if s.bpos[slot] > s.pos {
 		s.pos = s.bpos[slot] // the high water mark; see bpos

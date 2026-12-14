@@ -2069,6 +2069,7 @@
           "TuneSeam",
           "GetResidency",
           "SetPageBudget",
+          "SetHostPageCache",
           "PlaceModel",
           "DetachModel",
           "SetModelKeep",

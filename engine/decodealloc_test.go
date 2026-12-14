@@ -269,6 +269,21 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 			// millisecond: the host's through the instance's quota, the
 			// card's through the tier's.
 			if name == "Llama-3.2-1B-Instruct-Q4_K_M.gguf" {
+				// The instance paging under a budget of three pages, every
+				// page-in out of the process's page cache: a warm token takes
+				// its pages back from the cache and reads nothing.
+				t.Run("host-paged-cached", func(t *testing.T) {
+					pc := NewPageCache(sched.Auto())
+					defer pc.Close()
+					// A CPU device of its own: the held instance's frames
+					// on cd retain every page, and this arm must page.
+					o := []Option{WithPageBudget(sched.Bytes(3 * m.PageSize())), WithPageCache(pc)}
+					h0 := pc.Stats().Counts.Hits
+					decodeAllocs(t, m, nil, o...)
+					if h := pc.Stats().Counts.Hits - h0; h < int64(m.Cfg.NLayer) {
+						t.Fatalf("%d page(s) came from the cache: the arm did not page through it", h)
+					}
+				})
 				t.Run("host-keep-free", func(t *testing.T) {
 					w := sched.NewMemWatch()
 					defer w.Close()

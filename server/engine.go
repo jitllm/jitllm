@@ -166,6 +166,12 @@ type Config struct {
 	// back when the memory returns. jitllmd's -keep-free.
 	KeepFree gpu.KeepFree
 
+	// HostPageCache is the size of the process's host page cache, shared by
+	// every model the engine loads (engine.NewPageCache): nil is auto, the
+	// room the host's budget leaves. jitllmd's -host-page-cache; resized at
+	// run time by SetHostPageCache.
+	HostPageCache *sched.Mem
+
 	// PromptStore is where a session created with PromptCache keeps its
 	// prompt prefixes; nil refuses such a session. jitllmd's -kv-cache is a
 	// engine.FileStore.
@@ -326,6 +332,9 @@ type Engine struct {
 	// floor the host's floor every model's instance keeps with the others.
 	pools *gpu.PoolRegistry
 	floor *engine.PageFloor
+	// cache is the process's host page cache, every model's instances
+	// paging through it.
+	cache *engine.PageCache
 
 	// devices is the hardware probe, taken once. See devices.go for why it is
 	// not re-taken on every list.
@@ -362,10 +371,15 @@ func New(cfg Config) *Engine {
 		_, total := sched.HostFree()
 		hostBudget = cfg.HostBudget.Of(total)
 	}
+	cacheSize := sched.Auto()
+	if cfg.HostPageCache != nil {
+		cacheSize = *cfg.HostPageCache
+	}
 	return &Engine{
 		hostBudget: hostBudget,
 		pools:      gpu.NewPoolRegistry(),
 		floor:      engine.NewPageFloor(),
+		cache:      engine.NewPageCache(cacheSize),
 		crews:      sched.NewCrews(),
 		vk:         vk,
 		cfg:        cfg,
@@ -859,7 +873,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithHistoryRoom(e.cfg.Outgrow)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))
@@ -1333,8 +1347,12 @@ func (e *Engine) Close() {
 		lm.closeModel()
 		lm.closeTiers()
 	}
+	e.cache.Close()
 	e.vk.Close()
 }
+
+// HostPageCache is the process's host page cache.
+func (e *Engine) HostPageCache() *engine.PageCache { return e.cache }
 
 func (lm *LoadedModel) closeLoop() {
 	if lm.loop != nil {

@@ -54,6 +54,9 @@ const (
 	// PlacementServiceSetPageBudgetProcedure is the fully-qualified name of the PlacementService's
 	// SetPageBudget RPC.
 	PlacementServiceSetPageBudgetProcedure = "/jitllm.v1.PlacementService/SetPageBudget"
+	// PlacementServiceSetHostPageCacheProcedure is the fully-qualified name of the PlacementService's
+	// SetHostPageCache RPC.
+	PlacementServiceSetHostPageCacheProcedure = "/jitllm.v1.PlacementService/SetHostPageCache"
 	// PlacementServicePlaceModelProcedure is the fully-qualified name of the PlacementService's
 	// PlaceModel RPC.
 	PlacementServicePlaceModelProcedure = "/jitllm.v1.PlacementService/PlaceModel"
@@ -95,6 +98,11 @@ type PlacementServiceClient interface {
 	// blocks. A budget that lands one page short of fitting is a cliff.
 	GetResidency(context.Context, *connect.Request[v1.GetResidencyRequest]) (*connect.Response[v1.GetResidencyResponse], error)
 	SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error)
+	// Resize the process's host page cache, shared by every loaded model: the
+	// host memory kept for pages no instance holds, so a card or a later
+	// instance takes them back without a read. A smaller size gives memory
+	// back now.
+	SetHostPageCache(context.Context, *connect.Request[v1.SetHostPageCacheRequest]) (*connect.Response[v1.SetHostPageCacheResponse], error)
 	// A model, whatever its sessions: PlaceModel offers its blocks on the CPU
 	// to its cards as a generate's promotion does, demoting less deserving
 	// models to make room; DetachModel takes it off every card, its head and
@@ -162,6 +170,12 @@ func NewPlacementServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(placementServiceMethods.ByName("SetPageBudget")),
 			connect.WithClientOptions(opts...),
 		),
+		setHostPageCache: connect.NewClient[v1.SetHostPageCacheRequest, v1.SetHostPageCacheResponse](
+			httpClient,
+			baseURL+PlacementServiceSetHostPageCacheProcedure,
+			connect.WithSchema(placementServiceMethods.ByName("SetHostPageCache")),
+			connect.WithClientOptions(opts...),
+		),
 		placeModel: connect.NewClient[v1.PlaceModelRequest, v1.PlaceModelResponse](
 			httpClient,
 			baseURL+PlacementServicePlaceModelProcedure,
@@ -191,17 +205,18 @@ func NewPlacementServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // placementServiceClient implements PlacementServiceClient.
 type placementServiceClient struct {
-	getPlacement   *connect.Client[v1.GetPlacementRequest, v1.GetPlacementResponse]
-	setPlacement   *connect.Client[v1.SetPlacementRequest, v1.SetPlacementResponse]
-	relocateBlocks *connect.Client[v1.RelocateBlocksRequest, v1.RelocateBlocksResponse]
-	setRelocation  *connect.Client[v1.SetRelocationRequest, v1.SetRelocationResponse]
-	tuneSeam       *connect.Client[v1.TuneSeamRequest, v1.TuneSeamResponse]
-	getResidency   *connect.Client[v1.GetResidencyRequest, v1.GetResidencyResponse]
-	setPageBudget  *connect.Client[v1.SetPageBudgetRequest, v1.SetPageBudgetResponse]
-	placeModel     *connect.Client[v1.PlaceModelRequest, v1.PlaceModelResponse]
-	detachModel    *connect.Client[v1.DetachModelRequest, v1.DetachModelResponse]
-	setModelKeep   *connect.Client[v1.SetModelKeepRequest, v1.SetModelKeepResponse]
-	setSessionPin  *connect.Client[v1.SetSessionPinRequest, v1.SetSessionPinResponse]
+	getPlacement     *connect.Client[v1.GetPlacementRequest, v1.GetPlacementResponse]
+	setPlacement     *connect.Client[v1.SetPlacementRequest, v1.SetPlacementResponse]
+	relocateBlocks   *connect.Client[v1.RelocateBlocksRequest, v1.RelocateBlocksResponse]
+	setRelocation    *connect.Client[v1.SetRelocationRequest, v1.SetRelocationResponse]
+	tuneSeam         *connect.Client[v1.TuneSeamRequest, v1.TuneSeamResponse]
+	getResidency     *connect.Client[v1.GetResidencyRequest, v1.GetResidencyResponse]
+	setPageBudget    *connect.Client[v1.SetPageBudgetRequest, v1.SetPageBudgetResponse]
+	setHostPageCache *connect.Client[v1.SetHostPageCacheRequest, v1.SetHostPageCacheResponse]
+	placeModel       *connect.Client[v1.PlaceModelRequest, v1.PlaceModelResponse]
+	detachModel      *connect.Client[v1.DetachModelRequest, v1.DetachModelResponse]
+	setModelKeep     *connect.Client[v1.SetModelKeepRequest, v1.SetModelKeepResponse]
+	setSessionPin    *connect.Client[v1.SetSessionPinRequest, v1.SetSessionPinResponse]
 }
 
 // GetPlacement calls jitllm.v1.PlacementService.GetPlacement.
@@ -237,6 +252,11 @@ func (c *placementServiceClient) GetResidency(ctx context.Context, req *connect.
 // SetPageBudget calls jitllm.v1.PlacementService.SetPageBudget.
 func (c *placementServiceClient) SetPageBudget(ctx context.Context, req *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error) {
 	return c.setPageBudget.CallUnary(ctx, req)
+}
+
+// SetHostPageCache calls jitllm.v1.PlacementService.SetHostPageCache.
+func (c *placementServiceClient) SetHostPageCache(ctx context.Context, req *connect.Request[v1.SetHostPageCacheRequest]) (*connect.Response[v1.SetHostPageCacheResponse], error) {
+	return c.setHostPageCache.CallUnary(ctx, req)
 }
 
 // PlaceModel calls jitllm.v1.PlacementService.PlaceModel.
@@ -286,6 +306,11 @@ type PlacementServiceHandler interface {
 	// blocks. A budget that lands one page short of fitting is a cliff.
 	GetResidency(context.Context, *connect.Request[v1.GetResidencyRequest]) (*connect.Response[v1.GetResidencyResponse], error)
 	SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error)
+	// Resize the process's host page cache, shared by every loaded model: the
+	// host memory kept for pages no instance holds, so a card or a later
+	// instance takes them back without a read. A smaller size gives memory
+	// back now.
+	SetHostPageCache(context.Context, *connect.Request[v1.SetHostPageCacheRequest]) (*connect.Response[v1.SetHostPageCacheResponse], error)
 	// A model, whatever its sessions: PlaceModel offers its blocks on the CPU
 	// to its cards as a generate's promotion does, demoting less deserving
 	// models to make room; DetachModel takes it off every card, its head and
@@ -349,6 +374,12 @@ func NewPlacementServiceHandler(svc PlacementServiceHandler, opts ...connect.Han
 		connect.WithSchema(placementServiceMethods.ByName("SetPageBudget")),
 		connect.WithHandlerOptions(opts...),
 	)
+	placementServiceSetHostPageCacheHandler := connect.NewUnaryHandler(
+		PlacementServiceSetHostPageCacheProcedure,
+		svc.SetHostPageCache,
+		connect.WithSchema(placementServiceMethods.ByName("SetHostPageCache")),
+		connect.WithHandlerOptions(opts...),
+	)
 	placementServicePlaceModelHandler := connect.NewUnaryHandler(
 		PlacementServicePlaceModelProcedure,
 		svc.PlaceModel,
@@ -389,6 +420,8 @@ func NewPlacementServiceHandler(svc PlacementServiceHandler, opts ...connect.Han
 			placementServiceGetResidencyHandler.ServeHTTP(w, r)
 		case PlacementServiceSetPageBudgetProcedure:
 			placementServiceSetPageBudgetHandler.ServeHTTP(w, r)
+		case PlacementServiceSetHostPageCacheProcedure:
+			placementServiceSetHostPageCacheHandler.ServeHTTP(w, r)
 		case PlacementServicePlaceModelProcedure:
 			placementServicePlaceModelHandler.ServeHTTP(w, r)
 		case PlacementServiceDetachModelProcedure:
@@ -432,6 +465,10 @@ func (UnimplementedPlacementServiceHandler) GetResidency(context.Context, *conne
 
 func (UnimplementedPlacementServiceHandler) SetPageBudget(context.Context, *connect.Request[v1.SetPageBudgetRequest]) (*connect.Response[v1.SetPageBudgetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.SetPageBudget is not implemented"))
+}
+
+func (UnimplementedPlacementServiceHandler) SetHostPageCache(context.Context, *connect.Request[v1.SetHostPageCacheRequest]) (*connect.Response[v1.SetHostPageCacheResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.PlacementService.SetHostPageCache is not implemented"))
 }
 
 func (UnimplementedPlacementServiceHandler) PlaceModel(context.Context, *connect.Request[v1.PlaceModelRequest]) (*connect.Response[v1.PlaceModelResponse], error) {

@@ -50,7 +50,7 @@ func (g *devTier) framesOf(f *jlm.File) (*jlm.Frames, error) {
 	if fr := g.frames.by[f]; fr != nil {
 		return fr, nil
 	}
-	opts := []jlm.FramesOption{jlm.DenseOnDemand()}
+	opts := []jlm.FramesOption{jlm.DenseOnDemand(), jlm.At(jlm.Location{Device: g.dev.Name()})}
 	if hp, ok := g.dev.(backend.HostPinner); ok && !g.StreamNoPin && !g.StreamPageableFrames {
 		opts = append(opts, jlm.WithFrameMemory(pinnedFrames{hp, &g.pinnedFr}))
 	}
@@ -354,6 +354,22 @@ func (g *devTier) closeFrames() {
 		fr.Close()
 	}
 	g.pinnedFr.park(false)
+}
+
+// trimFrames hands back the free frames of every frames this card holds, as
+// the host's frames do once a range is offered (jlm.Frames.TrimFree): a
+// burst of offers or a move reuses them block to block, and once it ends
+// nothing takes them, so a placement keeps no memory past what it placed.
+func (g *devTier) trimFrames() {
+	g.framesMu.Lock()
+	frs := make([]*jlm.Frames, 0, len(g.frames.by))
+	for _, fr := range g.frames.by {
+		frs = append(frs, fr)
+	}
+	g.framesMu.Unlock()
+	for _, fr := range frs {
+		fr.TrimFree()
+	}
 }
 
 // releasePinned unlocks the page-locked buffers closed frames left spare.

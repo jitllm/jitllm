@@ -367,6 +367,7 @@ func (s *Instance) towerReady() error {
 func (s *Instance) encodePicture(img image.Image, whole bool, dst, deep []float32) ([]float32, error) {
 	tr := s.tower
 	tr.encodes++
+	s.fr.Pictures(1)
 	words, pl, err := model.PictureWords(img, &tr.pad, &tr.ent)
 	if err != nil {
 		return nil, err
@@ -680,6 +681,7 @@ func (ts *Instance) towerSquare(tr *towerRun, sq model.Square, class int, px uin
 func (s *Instance) encodePair(f0, f1 image.Image, sq model.Square, dst, deep []float32) error {
 	tr := s.tower
 	tr.encodes++
+	s.fr.Pictures(1)
 	words, pl, pl1, off, err := model.PairWords(f0, f1, &tr.pad, &tr.ent, &tr.ent2)
 	if err != nil {
 		return err

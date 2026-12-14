@@ -160,7 +160,7 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 	}
 	stats := sp.Stats()
 	e.drafted, e.accepted = stats.Drafted, stats.Accepted
-	e.pageHeld = d.fr.Resident(m.Container.PageOf(d.lo))
+	e.pageHeld = d.fr.Retains(m.Container.PageOf(d.lo))
 	e.resident = d.fr.ResidentBytes()
 	return out[:n], e
 }
@@ -277,7 +277,7 @@ func specBlockRelocates(t *testing.T, name, path string) {
 			if cpu2 != cpu1 || dev2 == dev1 {
 				t.Fatalf("back on %s the CPU ran %d more entry calls and the card %d", spec, cpu2-cpu1, dev2-dev1)
 			}
-			if d.fr.Resident(m.Container.PageOf(d.lo)) {
+			if d.fr.Retains(m.Container.PageOf(d.lo)) {
 				t.Fatalf("the host holds the prediction block's page with the block back on %s", spec)
 			}
 			got := r.out[:n]

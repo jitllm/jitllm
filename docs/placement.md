@@ -35,6 +35,7 @@ needed resident and re-reads what it evicted from the container.
 | `-maxmem MEM` | host weight residency budget (default: what the cgroup or the machine has, less headroom) |
 | `-vram MEM`, `-devices dev=MEM` | device weight budgets (default: what each device reports free, less headroom) |
 | `-keep-free FLOOR` | memory to leave free: one figure for every device and the host (`2G`, `10%`), or per device (`cuda:0=2G,cpu=5%`); `-devices cuda:0=12G/2G` (or `=80%/10%`) gives one card a maximum and a floor, `cpu=/4G` the host a floor |
+| `-host-page-cache SIZE` | host memory kept for pages no instance holds (default `auto`; `off`, bytes, or a percent of the host); `$JITLLM_HOST_PAGE_CACHE` |
 | `-placement MAP` | where each block and the head run, per block or range |
 | `-gpu-layers N` | cap the blocks offered to the devices |
 | `-gpu-grow` | start on the CPU and move blocks onto the device while serving |
@@ -75,6 +76,30 @@ library caller holding several instances passes them the same one
 gives back the whole shortfall. `jitllm doctor -keep-free ...` and `jitllmd devices`
 show each floor and the budget it gives, in bytes, with the percent asked
 beside it where it was one.
+
+## The host page cache
+
+A page no instance holds -- a block a card took, a page an instance's budget
+evicted, the working set of an instance that closed -- stays in host memory
+when there is room for it, so a card refilling its slots, a later instance
+or a second model takes it back without reading the file. There is one cache
+for the process, shared by every model and whatever devices each lists,
+`-devices` without `cpu` included: it is the process's memory, not the CPU
+device's.
+
+Its size is `-host-page-cache` (jitllm `run`, `$JITLLM_HOST_PAGE_CACHE`;
+`jitllmd serve`, and at run time the `SetHostPageCache` call): `auto`, the
+default, is the room the host's weight budget leaves past what the
+instances hold and the devices reserve; `off` is none. A page stays by its
+heat, how often a token, a picture or a selection used it, halved every
+minute so an idle model's pages cool; when the cache is full, a page comes in
+only over a colder one. It gives way before anything else: an instance's
+page-in past the host's budget takes the cache's pages first, and below a
+`-keep-free` floor the cache gives its memory back before any instance's
+page budget moves, and grows back last. Where a card's backend imports host
+memory (CUDA), the cache's expert pages stay page-locked for it. `jitllm run`
+prints the cache's line after the pages line; `jitllmd stats` reports it as
+`host_page_cache`.
 
 ```sh
 # Keep 2 GiB free on every card and 4 GiB on the host while serving.

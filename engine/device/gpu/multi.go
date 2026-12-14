@@ -952,6 +952,9 @@ func (g *GPU) endPlacement() {
 	due := g.headDue
 	g.headDue = false
 	g.mu.Unlock()
+	for _, d := range g.devs {
+		d.trimFrames()
+	}
 	if !g.NoStreamWarm {
 		for _, d := range g.devs {
 			d.warmStreams()

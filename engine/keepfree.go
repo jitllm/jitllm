@@ -95,6 +95,17 @@ func WithPageFloor(f *PageFloor) Option {
 	return func(l *loadOpts) { l.opt.pageFloor = f }
 }
 
+// caches is the members' page caches, each once. Under mu.
+func (f *PageFloor) caches() []*PageCache {
+	var cs []*PageCache
+	for _, m := range f.members {
+		if c := m.in.pc; c != nil && !slices.Contains(cs, c) {
+			cs = append(cs, c)
+		}
+	}
+	return cs
+}
+
 func (f *PageFloor) join(k *pageWatch) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -165,6 +176,11 @@ func (f *PageFloor) divide(free uint64) {
 			base += b
 		}
 		need := sat(sat(floor+keepBand, free), pending)
+		// The page cache gives way first: its pages are no instance's
+		// working set.
+		for _, c := range f.caches() {
+			need -= c.squeeze(need)
+		}
 		left := need
 		for i, m := range ms {
 			if need == 0 {
@@ -192,6 +208,12 @@ func (f *PageFloor) divide(free uint64) {
 		for _, m := range ms {
 			if m.short() {
 				lack += m.lack(avail)
+			}
+		}
+		// The page cache grows back last: once no quota lacks anything.
+		if lack == 0 && claim == 0 && avail > 0 {
+			for _, c := range f.caches() {
+				c.relax(avail)
 			}
 		}
 		left, grant, capped := avail, uint64(0), false
@@ -273,13 +295,13 @@ func (s *Instance) KeepFreeStats() KeepFreeStats {
 // host reports; a share of a host that reports none is refused. A floor at
 // or above the host's whole memory is refused: it is not keeping memory free
 // but not running.
-func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
+func keepQuota(opt modelOpts, g sched.GCPlan, cached uint64) (quota, floor uint64, err error) {
 	asked, set := opt.pageBudget, opt.pageBudgetSet
 	if opt.keepFree.Zero() && !asked.Share() {
 		if set {
 			return asked.Bytes, 0, nil
 		}
-		return g.Budget(), 0, nil
+		return g.BudgetPlus(cached), 0, nil
 	}
 	read := opt.hostFree
 	if read == nil {
@@ -291,7 +313,7 @@ func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
 			return 0, 0, fmt.Errorf("engine: the host reports no total memory, so %s of it is no figure; give it in bytes", m)
 		}
 	}
-	quota = g.Budget()
+	quota = g.BudgetPlus(cached)
 	if set {
 		quota = asked.Of(total)
 	}
@@ -303,11 +325,11 @@ func keepQuota(opt modelOpts, g sched.GCPlan) (quota, floor uint64, err error) {
 		return 0, 0, fmt.Errorf("engine: keeping %.2f GiB of the host's memory free leaves it nothing: it has %.2f GiB",
 			float64(floor)/(1<<30), float64(total)/(1<<30))
 	}
-	q := max(sat(free, floor)/10*8, 1)
+	q := max(sat(free+cached, floor)/10*8, 1)
 	if cap := g.Cap(); cap > 0 && cap < q {
 		q = cap
 	}
-	if b := g.Budget(); b > 0 && b < q {
+	if b := g.BudgetPlus(cached); b > 0 && b < q {
 		q = b
 	}
 	if set && quota > 0 && quota < q {

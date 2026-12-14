@@ -691,7 +691,7 @@ func TestAHostShareIsOfTheTotal(t *testing.T) {
 		{"bytes", sched.Bytes(4 << 30), sched.Bytes(2 << 30), true, 4 << 30, 2 << 30},
 	} {
 		opt := modelOpts{keepFree: tc.keep, pageBudget: tc.budget, pageBudgetSet: tc.set, hostFree: half}
-		q, f, err := keepQuota(opt, g)
+		q, f, err := keepQuota(opt, g, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

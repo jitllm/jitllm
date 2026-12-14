@@ -141,7 +141,7 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 	defer func() { atomic.AddInt64(&f.waitNs, int64(time.Since(t0))) }()
 
 	src := f.source.Load()
-	if src != nil {
+	if src != nil && (src.cache == nil || src.cache.Source(f.file, b, f.loc).Copy == CopyHost) {
 		rs := f.runRanges(pl, base, psize, runs)
 		if f.fromSource(src, b, page, base, rs) {
 			return f.markFilled(b, runs, nil)
@@ -149,8 +149,15 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 	}
 	errs := f.readRuns(pl, page, base, psize, runs)
 	err := f.markFilled(b, runs, errs)
-	if src != nil && err == nil && f.file.expertPage(b) {
-		src.adopt(pl, b, page, pl.ranges)
+	if src != nil && err == nil {
+		// An expert page goes to the source's view, within its budget, as
+		// the host's working set of the experts the card streams; any other
+		// page goes to the cache, which keeps it by its heat.
+		if f.file.expertPage(b) {
+			src.adopt(pl, b, page, pl.ranges)
+		} else if cv := src.cacheView; cv != nil {
+			cv.adopt(pl, b, page, f.runRanges(pl, base, psize, runs))
+		}
 	}
 	return err
 }
@@ -300,6 +307,7 @@ func (f *Frames) planRunsBusy(b int, rs []Range, kind claimKind, runs []run) (pa
 
 // unpin releases the pin planRuns took.
 func (f *Frames) unpin(b int) {
+	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.drop(b)
@@ -340,8 +348,11 @@ func (f *Frames) markFilled(b int, runs []run, errs []error) error {
 			f.filled[b][k] = true
 		}
 		if errs != nil {
-			f.chunkIn += int64(runs[ri].hi - runs[ri].lo)
-			f.file.pagedBytes.Add(int64(runs[ri].hi-runs[ri].lo) * int64(f.chunkSize()))
+			nc := int64(runs[ri].hi - runs[ri].lo)
+			f.chunkIn += nc
+			f.chunksIn += nc
+			f.file.pagedBytes.Add(nc * int64(f.chunkSize()))
+			f.file.noteRead(b, nc*int64(f.chunkSize()))
 		}
 	}
 	return first
@@ -410,7 +421,11 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 		if f.pages[b] != nil {
 			size = uint64(cap(f.pages[b]))
 		}
-		if !f.roomFor(size) {
+		if f.isCache() {
+			if f.pages[b] != nil || !f.cache.admits(f.frameCore, b, size) {
+				return errNoRoom
+			}
+		} else if !f.roomFor(size) {
 			return errNoRoom
 		}
 	}
@@ -424,7 +439,11 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 		}
 		if f.holders[b]&f.bit == 0 {
 			// Another view's page, now this one's too: within this view's
-			// budget, read nothing.
+			// budget, read nothing. A page the cache held is this view's
+			// page-in all the same, out of host memory rather than the file.
+			if cv := f.cacheView; cv != nil && cv != f && f.holders[b]&cv.bit != 0 {
+				f.faults++
+			}
 			f.makeRoom(b, uint64(cap(f.pages[b])))
 			f.retain(b)
 		}
@@ -460,6 +479,7 @@ func (f *Frames) place(b int, size uint64) error {
 		f.filled = make([][]bool, len(f.pages))
 	}
 	f.pages[b] = nil
+	f.yield(size)
 	if f.file.expertPage(b) {
 		fr, err := f.expFrame(b, size)
 		if err != nil {
@@ -506,5 +526,36 @@ func (f *Frames) ChunkBytes() uint64 { return f.chunkSize() }
 func (f *Frames) ChunksIn() int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.chunksIn
+}
+
+// CoreChunksIn is ChunksIn of every view of these frames.
+func (f *Frames) CoreChunksIn() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.chunkIn
 }
+
+// noteRead counts n bytes of page b read from the file, by any frames
+// over it: a read, and a second one where the process read the page
+// before (ReadAgainBytes).
+func (f *File) noteRead(b int, n int64) {
+	f.seenMu.Lock()
+	if f.seen == nil {
+		f.seen = make([]bool, f.NPages())
+	}
+	again := b < len(f.seen) && f.seen[b]
+	if b < len(f.seen) {
+		f.seen[b] = true
+	}
+	f.seenMu.Unlock()
+	f.pageReads.Add(1)
+	if again {
+		f.readAgain.Add(n)
+	}
+}
+
+// PageReads is how many page reads the file served, and ReadAgainBytes the
+// bytes of them for pages the process had read before.
+func (f *File) PageReads() int64      { return f.pageReads.Load() }
+func (f *File) ReadAgainBytes() int64 { return f.readAgain.Load() }
