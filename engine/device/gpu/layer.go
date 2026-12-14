@@ -29,6 +29,11 @@ import (
 
 // layer is one block's device-resident state.
 type layer struct {
+	// composed holds the device's last answers to whether the composer
+	// serves the block in the reserved width (composedHeld), composedNext
+	// the one to replace.
+	composed     [2]composedAt
+	composedNext int
 	// cut, where set, is the width of the block's crossing row: the layer
 	// is the first half of a block cut in two (nn.LayerPlan.Cut), writing
 	// its rows to the scratch's cut, read back to the session's (SetCut).

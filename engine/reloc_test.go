@@ -285,6 +285,8 @@ func TestLayerRelocatesToAnotherDevice(t *testing.T) {
 	// Every encoder's readouts: the embedding models and Laya's fixture
 	// (embedprinciples_test.go).
 	eachEncoder(t, embedRelocatesToAnotherDevice)
+	// Every prediction block, mid-speculation (specentry_test.go).
+	eachSpecModel(t, specBlockRelocates)
 }
 
 // layerRelocatesToAnotherDevice is TestLayerRelocatesToAnotherDevice on one
