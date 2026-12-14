@@ -776,6 +776,12 @@ const copyChunk = 1 << 20
 // (placement.md 16c). Without it each is a pageable transfer from its frame.
 func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) (err error) {
 	g.staged = g.staged[:0]
+	// A staged piece holds its frame's release, which holds the model: the
+	// list keeps none past the send, or a card keeps a closed model.
+	defer func() {
+		clear(g.staged)
+		g.staged = g.staged[:0]
+	}()
 	pw, _ := s.(backend.PinnedWriter)
 	queued := false
 	// A copy queued from a frame reads it after the call returns, and put
