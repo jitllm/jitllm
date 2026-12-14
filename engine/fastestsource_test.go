@@ -44,11 +44,14 @@ import (
 // the host arm; an expert miss faulted from the host only reads
 // PeerExpertPages 0 on b.
 func TestPagesComeFromTheFastestSource(t *testing.T) {
-	a, b := moveDevices(t)
 	t.Run("move", func(t *testing.T) {
+		a, b := peerPair(t)
 		blockPagesFromTheFastest(t, jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")), a, b)
 	})
-	t.Run("expert", func(t *testing.T) { expertPagesFromTheFastest(t, jlmOf(t, testmodels.Path("synth-hf-ergo")), a, b) })
+	t.Run("expert", func(t *testing.T) {
+		a, b := peerPair(t)
+		expertPagesFromTheFastest(t, jlmOf(t, testmodels.Path("synth-hf-ergo")), a, b)
+	})
 	t.Run("vulkan", func(t *testing.T) {
 		from, to := vulkanPair(t)
 		blockPagesThroughTheHost(t, jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")), from, to)
@@ -222,6 +225,28 @@ func blockPagesThroughTheHost(t *testing.T, path, a, b string) {
 	samePages(t, "onto "+b, r, false)
 }
 
+// peerPair is two cards of the one backend that copies card to card, the
+// first two CUDA devices selected: the links the move and expert arms price
+// are measured only between such a pair, and a Vulkan device beside a CUDA
+// card is the vulkan arm's.
+func peerPair(t *testing.T) (string, string) {
+	t.Helper()
+	sel := testdevices.Selection()
+	if sel == nil {
+		sel = []string{"cuda:0", "cuda:1"}
+	}
+	var cu []string
+	for _, s := range sel {
+		if strings.HasPrefix(s, "cuda:") {
+			cu = append(cu, s)
+		}
+	}
+	if len(cu) < 2 {
+		t.Skipf("needs two CUDA cards: %s selects %v", testdevices.Var, sel)
+	}
+	return cu[0], cu[1]
+}
+
 // vulkanPair is a CUDA card and a Vulkan device on another card: the
 // second selected CUDA device and the first Vulkan one, as a lane selects
 // cuda:0,cuda:1,vulkan:N with vulkan:N cuda:0's card; two Vulkan devices
@@ -260,7 +285,9 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 		t.Fatal(err)
 	}
 	defer m.Close()
-	opts := append([]gpu.Option{gpu.WithDevices(a + "," + b)}, streamedSpace(m.Cfg.NExpert*m.Cfg.NLayer)...)
+	// The tuner off, as moveRun's: the arms' logits are compared bit for bit,
+	// and a reduction order each process tunes for itself differs by an ulp.
+	opts := append([]gpu.Option{gpu.WithDevices(a + "," + b), gpu.WithDeviceTune(gpu.TuneOff)}, streamedSpace(m.Cfg.NExpert*m.Cfg.NLayer)...)
 	if stated != nil {
 		opts = append(opts, gpu.WithLinkRates(stated))
 	}
