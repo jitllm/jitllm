@@ -690,6 +690,13 @@ type Stats struct {
 	// halves (sendPieces), and StreamFromFrame those sent from a frame that is
 	// page-locked itself.
 	StreamDirect, StreamGathered, StreamPinned, StreamFromFrame int
+	// StreamStaged is the bytes a fill copied on the host before sending
+	// them: gathered into the staging buffer or packed into the page-locked
+	// halves. A sheet in a page-locked frame -- the card's own, or the
+	// host's it has registered -- is sent as it lies, with no copy.
+	// HostLocked is the host memory a card has page-locked for its sends
+	// (hostlock.go).
+	StreamStaged, HostLocked int64
 	// StreamCacheHits and StreamCacheMisses count selected experts found in
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
@@ -755,6 +762,10 @@ type Stats struct {
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
 	Captures int
+	// RangeWalks counts the blocks rangeComposed asked composedBlock of, the
+	// answer not held (composedHeld): once a block and placement, never a
+	// step.
+	RangeWalks int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
 	// KVStageReads counts page reads the card refused a buffer for, which
@@ -800,6 +811,10 @@ type Stats struct {
 	// ComposedStreamPasses counts the passes of composed blocks over
 	// evicted history (streamRun).
 	ComposedStreamPasses int
+	// KVStreamDescWrites counts passes over evicted history whose
+	// descriptors were written into a buffer another pass had held, a call
+	// with more passes than its scratch has buffers (pagedStream.point).
+	KVStreamDescWrites int
 	// PipelinePieces counts the pieces of pipelined prompt chunks this device
 	// ran (GPU.pipeline).
 	PipelinePieces int
@@ -1146,6 +1161,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamGathered += o.StreamGathered
 	s.StreamPinned += o.StreamPinned
 	s.StreamFromFrame += o.StreamFromFrame
+	s.StreamStaged += o.StreamStaged
+	s.HostLocked += o.HostLocked
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
@@ -1185,6 +1202,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVStageReads += o.KVStageReads
 	s.KVWindowReleased += o.KVWindowReleased
@@ -1205,6 +1223,7 @@ func (s *Stats) add(o Stats) {
 	s.KVStreamPasses += o.KVStreamPasses
 	s.KVStreamJoint += o.KVStreamJoint
 	s.ComposedStreamPasses += o.ComposedStreamPasses
+	s.KVStreamDescWrites += o.KVStreamDescWrites
 	s.PipelinePieces += o.PipelinePieces
 	s.RunPhases += o.RunPhases
 	s.HaloPieces += o.HaloPieces
@@ -1691,10 +1710,8 @@ type devShared struct {
 	// composed prompt instance or the head changes: what GPU.RowsComposed's
 	// answer rests on, read without the lock.
 	placeGen atomic.Uint64
-	// rangeAt and reservedAt hold rangeComposed's and reservedBlocks' last
-	// true answers until placeGen moves: a step asks them every call, for
-	// every block, and only a placement changes them.
-	rangeAt    composedAt
+	// reservedAt holds reservedBlocks' last true answer until placeGen
+	// moves: a step asks it every call, and only a placement changes it.
 	reservedAt composedAt
 	// instBytes is what the composed parts' instances charge
 	// (Stats.ComposedBytes).
@@ -1860,9 +1877,12 @@ type devShared struct {
 	// held, possibly by the very call whose page-in asked (forget.go); every
 	// lookup by pointer applies them first. forgetPend says there are any,
 	// so that lookup costs one atomic load when there are none.
-	forgetMu   sync.Mutex
-	forgets    [][2]uintptr
-	forgetPend atomic.Bool
+	forgetMu sync.Mutex
+	forgets  [][2]uintptr
+	// forgetSpare is the array applyForgets last emptied, for the next
+	// queue: a stream's staging recycles a frame every miss.
+	forgetSpare [][2]uintptr
+	forgetPend  atomic.Bool
 	// packing is every prewarm pack running outside g.mu, by its source
 	// address, so a forget covering it spoils it. Guarded by mu.
 	packing []*packing
@@ -2592,6 +2612,7 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
+	s.HostLocked = d.hostLocked()
 	var formats [][3]layout.Quant
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil {

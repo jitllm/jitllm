@@ -78,6 +78,8 @@ func TestPagingDoesNotChangeTheAnswer(t *testing.T) {
 	// And every embedding model's vectors (embedprinciples_test.go).
 	eachEmbedModel(t, embedPagesWithTheSameAnswer)
 	eachTagModel(t, tagPagesWithTheSameAnswer)
+	// Every prediction block, under the trunk's budget (specentry_test.go).
+	eachSpecModel(t, specPagesWithTheSameAnswer)
 }
 
 // pagingDoesNotChangeTheAnswer is TestPagingDoesNotChangeTheAnswer on one model.

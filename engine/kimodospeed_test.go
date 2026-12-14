@@ -100,7 +100,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			out := tr.act[(b+1)%2][:o.Rows*o.Width]
 			if dev := tr.chainDev(b); dev != nil {
 				n := g.Values[g.In[0]].Rows
-				if !dev.RunRows(tr.chainParts[b], n, tr.req[:tr.blockReq], tr.posTab[:n+1], cur, out) {
+				if !dev.RunRows(tr.chainParts[b], n, tr.req[:tr.blockReq], tr.posTab[:n+1], nil, cur, out) {
 					t.Fatalf("block %d did not run on its device: %s", b, gd.Err())
 				}
 			} else {

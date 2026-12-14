@@ -240,6 +240,10 @@ func (v *vkDev) Compile(k *ir.Kernel) (Kernel, error) {
 // every matvec.
 func (v *vkDev) ImportAlign() int { return v.c.ImportAlign() }
 
+// Reserve does nothing: the tier imports on a Vulkan device only for a
+// unified one's weights, once.
+func (v *vkDev) Reserve(int) {}
+
 func (v *vkDev) Import(p unsafe.Pointer, n int) (Buf, error) {
 	b, err := v.c.Import(p, n)
 	if err != nil {

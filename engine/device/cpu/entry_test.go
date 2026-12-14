@@ -10,7 +10,7 @@ import (
 )
 
 // TestALongCallDoesNotHoldTheWorld times runtime.GC() while another
-// goroutine is inside a generated call of about 300 ms: a call entered as a
+// goroutine is inside a generated call of about a second: a call entered as a
 // system call (CallLong) leaves the stop of the world to proceed, a direct
 // one (Call, the violation, run beside it) holds it until the call returns.
 func TestALongCallDoesNotHoldTheWorld(t *testing.T) {
@@ -19,26 +19,28 @@ func TestALongCallDoesNotHoldTheWorld(t *testing.T) {
 	}
 	code := mustMap(t, spinCode(t))
 	defer code.Close()
-	const want = 300 * time.Millisecond
+	const want = time.Second
 	n := int64(1 << 20)
 	for {
 		args := Args{Rows: n}
 		t0 := time.Now()
 		code.Call(&args)
-		if d := time.Since(t0); d >= want/8 {
+		if d := time.Since(t0); d >= want/4 {
 			n = int64(float64(n) * float64(want) / float64(d))
 			break
 		}
 		n *= 4
 	}
-	held := func(call func(*Args)) time.Duration {
+	// held times runtime.GC() started while call runs, and how long the
+	// call still ran from that start: a held world makes the two equal.
+	held := func(call func(*Args)) (gc, left time.Duration) {
 		var in atomic.Bool
-		done := make(chan struct{})
+		done := make(chan time.Time, 1)
 		go func() {
 			args := Args{Rows: n}
 			in.Store(true)
 			call(&args)
-			close(done)
+			done <- time.Now()
 		}()
 		for !in.Load() {
 			runtime.Gosched()
@@ -46,18 +48,36 @@ func TestALongCallDoesNotHoldTheWorld(t *testing.T) {
 		time.Sleep(want / 10)
 		t0 := time.Now()
 		runtime.GC()
-		d := time.Since(t0)
-		<-done
-		return d
+		gc = time.Since(t0)
+		return gc, (<-done).Sub(t0)
 	}
-	direct := held(code.Call)
-	long := held(code.CallLong)
-	t.Logf("runtime.GC() during a %v call: %v entered directly, %v entered as a system call", want, direct, long)
-	if direct < want/2 {
-		t.Fatalf("a direct call held runtime.GC() %v, under half of its %v: the gate cannot see a held world", direct, want)
+	// A call calibrated on a busy host can run short; lengthen it until the
+	// collection starts well before it ends.
+	measure := func(call func(*Args)) (gc, left time.Duration) {
+		for range 5 {
+			if gc, left = held(call); left >= want/4 {
+				return gc, left
+			}
+			n *= 2
+		}
+		return gc, left
 	}
-	if long > want/10 {
-		t.Fatalf("runtime.GC() took %v during a call entered as a system call: the call held the world", long)
+	direct, dleft := measure(code.Call)
+	long, lleft := measure(code.CallLong)
+	t.Logf("runtime.GC() during a call of about %v: %v of the call's last %v entered directly, %v of its last %v entered as a system call", want, direct, dleft, long, lleft)
+	if dleft < want/4 || lleft < want/4 {
+		t.Fatalf("the calls ran only %v and %v past the collection's start, five times lengthened: nothing was measured", dleft, lleft)
+	}
+	if direct < dleft/2 {
+		t.Fatalf("a direct call held runtime.GC() %v of its last %v: the gate cannot see a held world", direct, dleft)
+	}
+	// Half the call: a held world cannot let the collection finish before
+	// the call returns, so it reads the whole call or more, while a call
+	// entered as a system call reads milliseconds on Linux and, on a loaded
+	// Windows host, where the runtime retakes a P on the system timer's tick,
+	// occasionally a hundred.
+	if long > lleft/2 {
+		t.Fatalf("runtime.GC() took %v of the %v a call entered as a system call still ran: the call held the world", long, lleft)
 	}
 }
 

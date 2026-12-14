@@ -3203,6 +3203,9 @@ func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan
 	keys := p.MaxSeq
 	if bs.inPasses(l) {
 		if run, err = g.runBufs(bs, l, li); err != nil {
+			if !g.prewarming {
+				g.noteRoom(err)
+			}
 			return nil, nil, nil, fmt.Errorf("%w: %w", errStreamForm, err)
 		}
 		keys = g.passKeys(bs, keys)
@@ -3637,6 +3640,7 @@ func (g *devTier) streamServed(l *layer, li int, bb *blockScratch) bool {
 	run, err := g.runBufs(bb, l, li)
 	if err != nil {
 		g.fail(err.Error())
+		bb.instNoRoom = bb.instNoRoom || errors.As(err, new(partRoomError))
 		return false
 	}
 	rcs, qOff := bb.cs, bb.zero

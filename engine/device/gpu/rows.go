@@ -434,20 +434,38 @@ func (g *devTier) prepRagged(bs *blockScratch, rowsHead *nn.Head, n int) bool {
 // A ragged step needs it, and so does a chunk whose head wants every row
 // (nn.Head.RowLogits on Layers). Callers hold g.mu.
 func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool {
+	for {
+		ok, narrowed := g.prepRowsHeadAt(bs, rowsHead, n)
+		if !narrowed {
+			return ok
+		}
+	}
+}
+
+// prepRowsHeadAt is one try of prepRowsHead, in a window of its own: where
+// the per-row logits gave way (narrowHeadRows) it reports narrowed, their
+// buffers given back as its window closes, and the next try holds fewer.
+func (g *devTier) prepRowsHeadAt(bs *blockScratch, rowsHead *nn.Head, n int) (ok, narrowed bool) {
 	defer g.scratchWin().close()
 	R := bs.rows
-	fail := func(err error) bool { g.fail("rows: " + err.Error()); return false }
+	fail := func(err error) (bool, bool) { g.fail("rows: " + err.Error()); return false, false }
 	// A batch's rows read their history through the scratch's paged set
 	// (pagedDecode); what is left to build is the head.
 	if rowsHead == nil {
-		return true
+		return true, false
 	}
 	head := g.bs.head
 	// On a card its paged blocks fill a streamed block goes home for them,
 	// as for the projection itself: the step that needs them forms nothing.
+	// Where none can, placement narrows them as PrepHead does
+	// (narrowHeadRows): the step's rows past them are headed a chunk at a
+	// time (headChunk).
 	// The room found is held for the window's buffers (winAhead): on a shared
 	// pool the other device would spend it before they are made.
 	if need := g.rowsHeadNeed(bs, head.nrows); need > 0 && !g.roomOrReclaim(need) {
+		if g.prewarming && g.narrowHeadRows(head.nrows) {
+			return false, true
+		}
 		return fail(fmt.Errorf("the logits of %d rows need %d bytes, %d of %d used", g.headRows(bs, head.nrows), need, g.used, g.limit))
 	} else if err := g.winAhead(need); err != nil {
 		return fail(fmt.Errorf("the logits of %d rows: %w", g.headRows(bs, head.nrows), err))
@@ -462,7 +480,23 @@ func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool 
 	var err error
 	for _, f := range g.bs.heads {
 		if _, err = g.servedHead(g.bs, f, g.bs.hVecs, H); err != nil {
-			return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+			// A card the blocks filled makes the form's room as it makes the
+			// logits', and where it cannot, the per-row logits give way.
+			var room partRoomError
+			if !errors.As(err, &room) {
+				return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+			}
+			if g.roomOrReclaim(room.need) {
+				_, err = g.servedHead(g.bs, f, g.bs.hVecs, H)
+			}
+			if err != nil {
+				if !g.narrowHeadRows(head.nrows) {
+					return fail(fmt.Errorf("the composed head over %d rows: %w", H, err))
+				}
+				freeRagOut(bs)
+				bs.ragBuilt = false
+				return false, true
+			}
 		}
 	}
 
@@ -499,7 +533,7 @@ func (g *devTier) prepRowsHead(bs *blockScratch, rowsHead *nn.Head, n int) bool 
 	if err != nil {
 		return fail(fmt.Errorf("the composed sample over %d rows: %w", bs.ragRows, err))
 	}
-	return true
+	return true, false
 }
 
 // rowsHeadNeed is what prepRowsHead allocates for bs's per-row logits at a

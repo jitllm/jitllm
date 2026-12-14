@@ -187,6 +187,12 @@ type Instance struct {
 	// entry is the device writing a prediction block's entry rows, nil on an
 	// instance that starts at no prediction block.
 	entry nn.EntryDevice
+	// entryDev is the device the prediction block's entry is formed on
+	// beside the block (entrycard.go), entryRows that part and entryToks a
+	// call's tokens.
+	entryDev  nn.PictureRowsDevice
+	entryRows *nn.RowsPart
+	entryToks []uint32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
 	tables  nn.TablesDevice
@@ -1090,7 +1096,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	c := s.c
 	p := nn.LayerPlan{
 		// Whose blocks these are: a device holds one model's at a time.
-		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(),
+		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(), HostFrames: s.fr,
 		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
 		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.maxSeq, Vocab: c.NVocab,
 		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,
@@ -1832,7 +1838,8 @@ func (s *Instance) newHead() *nn.Head {
 		h.PosEmbd = model.Wt(s.dense.PosEmbd)
 	}
 	h.Streams = s.streamsPart(f.Embed, -1)
-	for li := range c.NLayer {
+	// From the instance's own blocks: a draft's are past the trunk's.
+	for li := s.lo; li < s.hi; li++ {
 		if p := s.planFor(li); p.HomeGeom() {
 			h.Plan = p
 			break
@@ -2266,10 +2273,11 @@ func (s *Instance) releasePlacedPage(ld nn.LayerDevice, li int) {
 	// The block is on the card, so the host gives up its page; pageIn
 	// re-reads it if the seam later moves the block back. Asked, not
 	// assumed: a unified device's buffers alias host memory.
-	// A prediction block keeps its page: its projection runs on the host every
-	// draft step (Speculator.draftRows), and re-reading the page for it
-	// would cost a block of I/O a step.
-	if r, ok := ld.(nn.HostPageReleaser); ok && r.ReleasesHostPage(li) && l.Mtp == nil {
+	// A prediction block's page goes too where its entry runs beside it on
+	// the device (entryOnDevice); where it does not, the entry runs on the
+	// CPU device every draft step (Speculator.draftRows) and the page stays,
+	// as re-reading it would cost a block of I/O a step.
+	if r, ok := ld.(nn.HostPageReleaser); ok && r.ReleasesHostPage(li) && (l.Mtp == nil || s.entryOnDevice(li)) {
 		// Under bind, as pageIn binds: a move's staging may be binding this
 		// block's spans while the instance places it. The page itself stays
 		// while another instance runs the block from host memory (Keep): it
@@ -2749,6 +2757,9 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.listed(routeLanes) {
 		s.reclaim(pos)
 	}
+	if s.devCount() > 0 && s.askRoom(fits) {
+		return
+	}
 	if !toCPU && sp == nil {
 		s.settleSqueeze()
 		return
@@ -2811,6 +2822,22 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	if s.devCount() == 0 {
 		s.squeezeHeadHome()
 	}
+}
+
+// askRoom asks the caller's room maker (WithRoomMaker) for room until fits
+// says the history has it or the maker made none, and reports whether it
+// fits.
+func (s *Instance) askRoom(fits func() bool) bool {
+	if s.opt.roomMaker == nil {
+		return false
+	}
+	for !fits() {
+		// A kernel that did not build is not room (relocateUntil).
+		if s.devCause() == nn.FailBuild || !s.opt.roomMaker() {
+			return false
+		}
+	}
+	return true
 }
 
 // squeezeHeadHome takes the projection the engine placed home once a floor's

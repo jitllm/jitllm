@@ -35,10 +35,11 @@ type Weight struct {
 	Packed *Packed
 }
 
-// RowsPart is a graph over a picture's rows apart from any block's
-// residual -- a vision tower's entry over the picture, its projector over
-// its last block's rows -- formed for Rows rows, and the tensors it binds
-// by role: matrices in Weights, vectors in Vectors.
+// RowsPart is a graph over rows apart from any block's residual -- a
+// vision tower's entry over the picture, its projector over its last
+// block's rows, a prediction block's entry over its tokens and the trunk's
+// hidden rows -- formed for Rows rows, and the tensors it binds by role:
+// matrices in Weights, vectors in Vectors.
 type RowsPart struct {
 	Graph   *graph.Graph
 	Rows    int
@@ -47,16 +48,27 @@ type RowsPart struct {
 	// File is the file the weights are entries of, which a device reads
 	// them from into frames of its own; nil where they are no file's.
 	File *jlm.File
+	// Part is what the device counts a call as (Steps): PartRows where it
+	// is zero.
+	Part Part
+}
+
+// Kind is the part a call of p is counted as.
+func (p *RowsPart) Kind() Part {
+	if p.Part == 0 {
+		return PartRows
+	}
+	return p.Part
 }
 
 // PictureRowsDevice runs a RowsPart over live rows: in the graph's input
-// rows, out its output's, req the request's words and pos the positions'
-// (each nil where the graph reads none); false where the device does not.
-// PrepRows forms p and holds its tensors and a call's buffers, at
-// placement, so no picture forms it; false where the device does not
-// serve it.
+// rows, out its output's, req the request's words, pos the positions' and
+// toks the rows' tokens (each nil where the graph reads none); false where
+// the device does not. PrepRows forms p and holds its tensors and a call's
+// buffers, at placement, so no call forms it; false where the device does
+// not serve it.
 type PictureRowsDevice interface {
-	RunRows(p *RowsPart, live int, req, pos []uint32, in, out []float32) bool
+	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
 	PrepRows(p *RowsPart) bool
 }
 
@@ -619,10 +631,15 @@ type LayerPlan struct {
 	// while the first's are there. File is the container its pages are read
 	// from: a device pages the block into frames of its own (Bind, Ensure),
 	// keeping between uses no more than FrameBudget bytes of it -- the
-	// instance's page budget, 0 for unlimited.
+	// instance's page budget, 0 for unlimited. HostFrames is the host's
+	// frames over File, the instance's: a device's frames copy a page the
+	// host holds from them rather than read the file, and hand them an
+	// expert page they read, so the host holds each expert page once
+	// (jlm.Frames.SetSource); nil where the host pages nothing of the model.
 	Model       uint64
 	File        *jlm.File
 	FrameBudget uint64
+	HostFrames  *jlm.Frames
 	// Vocab is the output projection's rows. A device that reserves a ragged
 	// step's per-row logits at placement sizes them from it, because the
 	// head is offered after the blocks; 0 leaves them to the first step.

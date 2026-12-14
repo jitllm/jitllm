@@ -75,7 +75,7 @@
       "note": "relocation, host <-> device and between devices"
     },
     "device-model": {
-      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce", "cap": "16G",
       "needs": {"models": true, "device": true},
       "note": "every graph feature on the device, every block placed against the host (RULE 11c)"
     },
@@ -156,7 +156,7 @@
     {"prefix": "engine/cost/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "vet"]},
     {"prefix": "engine/tune/", "evidence": ".notes/engineering-history/scheduling-and-measurement.md", "checks": ["tune", "composer", "vet"]},
     {"prefix": "engine/probe/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["composer", "vet"]},
-    {"prefix": "format/jlm/", "evidence": ".notes/engineering-history/placement.md", "checks": ["format", "five-principles", "model-correctness", "capabilities", "vet"]},
+    {"prefix": "format/jlm/", "evidence": ".notes/engineering-history/placement.md", "checks": ["format", "five-principles", "model-correctness", "device-model", "capabilities", "vet"]},
     {"prefix": "format/quant/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["format", "jit-cpu", "capabilities", "srcgate", "vet"]},
     {"prefix": "format/layout/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["format", "gpu-tier", "composer", "five-principles", "vet"]},
     {"prefix": "convert/", "evidence": ".notes/engineering-history/model-correctness.md", "checks": ["convert", "srcgate", "capabilities", "model-correctness", "vet"]},

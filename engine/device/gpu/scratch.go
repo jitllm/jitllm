@@ -623,25 +623,49 @@ func (g *devTier) headReserved() bool {
 // rangeComposed reports whether the composer serves, as part, every block of
 // [lo, hi) in the reserved width (composedBlock).
 func (g *devTier) rangeComposed(lo, hi int, part nn.Parts) bool {
-	gen := g.placeGen.Load()
-	if c := g.rangeAt; c.set && c.gen == gen && c.lo == lo && c.hi == hi && c.part == part && c.as == g.formAs {
-		return true
-	}
 	bb := g.reservedFor(part)
 	if bb == nil || lo >= hi {
 		return false
 	}
-	served := false
+	gen, room := g.placeGen.Load(), g.roomGen.Load()
 	for li := lo; li < hi; li++ {
-		if !g.composedBlock(li, bb) {
+		if !g.composedHeld(li, bb, part, gen, room) {
 			return false
 		}
-		served = true
 	}
-	if served {
-		g.rangeAt = composedAt{set: true, gen: gen, lo: lo, hi: hi, part: part, as: g.formAs}
+	return true
+}
+
+// composedHeld is composedBlock's answer for block li, held on the block
+// (layer.composed) until placeGen moves, and a no also until the device may
+// have gained room (roomGen), where an instance that did not fit may now: a
+// step asks it every call, for every block, and only a placement changes it.
+func (g *devTier) composedHeld(li int, bb *blockScratch, part nn.Parts, gen, room uint64) bool {
+	l := g.layers[li]
+	if l != nil {
+		for _, c := range l.composed {
+			if c.set && c.gen == gen && c.part == part && c.as == g.formAs && c.n == bb.rows && (c.why == "" || c.room == room) {
+				if c.why != "" {
+					g.fail(c.why)
+				}
+				return c.why == ""
+			}
+		}
 	}
-	return served
+	g.RangeWalks++
+	ok := g.composedBlock(li, bb)
+	if l == nil {
+		return ok
+	}
+	at := composedAt{set: true, gen: gen, room: room, n: bb.rows, part: part, as: g.formAs}
+	if !ok {
+		if at.why = g.LastErr; at.why == "" {
+			at.why = fmt.Sprintf("block %d is not composed in the reserved width", li)
+		}
+	}
+	l.composed[l.composedNext%len(l.composed)] = at
+	l.composedNext++
+	return ok
 }
 
 // composedBlock reports whether block li's prompt is the composer's at bb's
@@ -851,16 +875,19 @@ func (g *devTier) reservedBlocks() (int, bool) {
 	return n, true
 }
 
-// composedAt is a true answer of the reserved width's checks at placement
-// generation gen: rangeComposed's over [lo, hi) for part, or reservedBlocks'
-// n blocks.
+// composedAt is an answer of the reserved width's checks at placement
+// generation gen: composedHeld's for a block asked as part at n rows, or
+// reservedBlocks' n blocks.
 type composedAt struct {
 	set       bool
-	gen       uint64
-	lo, hi, n int
+	gen, room uint64
+	n         int
 	part      nn.Parts
 	// as is the history type the answer was asked at (devTier.formAs).
 	as int
+	// why is composedHeld's reason for a no, "" for a yes; room the roomGen
+	// a no was found at.
+	why string
 }
 
 // composedInSet is composedBlock asked in block li's own set, at that set's

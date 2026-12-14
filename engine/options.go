@@ -83,6 +83,8 @@ type modelOpts struct {
 	// noReoffer keeps the blocks a card declined for room at the attach on
 	// the CPU device (WithReoffer).
 	noReoffer bool
+	// roomMaker is WithRoomMaker's.
+	roomMaker func() bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -344,6 +346,14 @@ func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewar
 // relocation took are (Instance.reclaim). On by default; off keeps them on
 // the CPU device until a placement call moves them.
 func WithReoffer(on bool) Option { return func(l *loadOpts) { l.opt.noReoffer = !on } }
+
+// WithRoomMaker gives the instances the caller's way to make room on their
+// cards: when a card cannot grow a history, fn is asked before any block
+// leaves it, again while it reports room made and the history still does not
+// fit. A server running several models on one card frees the room another
+// model holds there; which model holds a card is its choice. Unset, or once
+// fn reports nothing made, blocks move as they did (SetRelocate).
+func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roomMaker = fn } }
 
 // WithTailRows sets whether a prompt chunk of at most four rows, every block
 // and the head on one device that runs ragged rows, runs as one ragged step
