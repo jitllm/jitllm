@@ -47,6 +47,17 @@ type File struct {
 	// readHook stands in for the file read, for a gate that holds or counts
 	// reads; nil reads the file.
 	readHook func(dst []byte, off int64) error
+	// closers run at Close, before the handles go: the page cache's
+	// frames over the file (onClose).
+	closeMu sync.Mutex
+	closers []func()
+	// private is Private's value, under closeMu.
+	private any
+	// seen marks the pages read once already, under seenMu; pageReads and
+	// readAgain count the reads and the bytes read again (noteRead).
+	seenMu               sync.Mutex
+	seen                 []bool
+	pageReads, readAgain atomic.Int64
 
 	f *os.File
 	// direct is a second handle opened O_DIRECT, used for page reads only (see
@@ -84,6 +95,8 @@ type Frames struct {
 	recent int
 	used   []uint64
 	tick   uint64
+	// chunksIn is the chunks this view read from the file (ChunksIn).
+	chunksIn int64
 }
 
 // frameCore is what every view of a model's frames shares: the pages and
@@ -94,6 +107,33 @@ type frameCore struct {
 	lockCore
 	holders []uint64
 	views   []*Frames
+	// cache is the process's page cache these frames are its core of, and
+	// cacheView its view, the pages no instance retains that it keeps
+	// (PageCache.Frames); nil for frames no cache serves. heat is each
+	// expert page's uses and uses the block pages' by class (text, tower,
+	// prediction), class each page's; all of them atomic, so a token
+	// counts without a lock. seen marks the pages read once already
+	// (CacheStats.RereadBytes), under mu. inCache, cUsed and cLeaving are
+	// the cache's books on this file's pages -- which it retains, in its
+	// use order, and which are marked to go at their unpin -- and closing
+	// that the file is closing; under cache.mu. instHeld is the bytes the
+	// instance views retain, published for the cache's arithmetic.
+	cache     *PageCache
+	cacheView *Frames
+	// loc is where these frames are (At).
+	loc   Location
+	heat  []atomic.Uint32
+	uses  [3]atomic.Uint64
+	class []uint8
+	// reads0, paged0 and again0 are the file's read counts when the cache
+	// took it, for CacheStats.
+	reads0, paged0, again0 int64
+	inCache                []bool
+	cSize                  []uint64
+	cUsed                  []uint64
+	cLeaving               []bool
+	closing                bool
+	instHeld               atomic.Uint64
 	// use is the readers' lock (Enter): shared while the frames fit, held
 	// alone while they evict. leave and leaveShared are the releases, bound
 	// once so Enter hands back the same func every call. inside counts the
@@ -266,7 +306,12 @@ type framesOpts struct {
 	offHeap, denseOnDemand bool
 	mem                    FrameMemory
 	budget                 uint64
+	loc                    Location
 }
+
+// At says the frames are a device's at loc (a card's staging): where the
+// page cache sends their pages (PageCache.Source).
+func At(loc Location) FramesOption { return func(o *framesOpts) { o.loc = loc } }
 
 // Budget is the frames' budget from the start (SetBudget), before a page is
 // read: frames whose first reads -- a preload's among them -- come before a
@@ -293,7 +338,7 @@ func NewFrames(f *File, opts ...FramesOption) (*Frames, error) {
 		opt(&o)
 	}
 	h := f.H
-	fr := &Frames{frameCore: &frameCore{file: f, offHeap: o.offHeap, mem: o.mem, denseLazy: o.denseOnDemand}, bit: 1}
+	fr := &Frames{frameCore: &frameCore{file: f, offHeap: o.offHeap, mem: o.mem, denseLazy: o.denseOnDemand, loc: o.loc}, bit: 1}
 	fr.views = []*Frames{fr}
 	// The dense region is resident from here, unless it is read entry by
 	// entry (DenseOnDemand).
@@ -814,7 +859,7 @@ func (f *Frames) evictOne() bool {
 	if victim < 0 {
 		return false
 	}
-	if f.unretain(victim) {
+	if gone, cached := f.unretainKept(victim); gone || cached {
 		f.evicted++
 	}
 	if f.recent == victim {
@@ -829,25 +874,54 @@ func (f *Frames) retains(i int) bool { return f.pages[i] != nil && f.holders[i]&
 // retain charges resident page i to this view, where it is not already.
 // Callers hold f.mu.
 func (f *Frames) retain(i int) {
-	if f.holders[i]&f.bit == 0 {
-		f.holders[i] |= f.bit
-		f.held += uint64(cap(f.pages[i]))
+	if f.holders[i]&f.bit != 0 {
+		return
 	}
+	n := uint64(cap(f.pages[i]))
+	switch cv := f.cacheView; {
+	case cv == nil:
+	case f == cv:
+		f.cache.add(f.frameCore, i, n)
+	case f.holders[i]&cv.bit != 0:
+		// The cache's page, now this view's: a bit, never a copy.
+		f.holders[i] &^= cv.bit
+		cv.held -= min(cv.held, n)
+		f.cache.remove(f.frameCore, i, n, true)
+	}
+	f.holders[i] |= f.bit
+	f.held += n
+	f.noteInst()
 }
 
 // unretain gives page i up for this view; the frame goes back when no view
 // retains it, which it reports. Callers hold f.mu.
 func (f *Frames) unretain(i int) bool {
+	gone, _ := f.unretainKept(i)
+	return gone
+}
+
+// unretainKept is unretain, and also reports whether the cache kept the
+// page no view retains now rather than its frame going back. Callers hold
+// f.mu.
+func (f *Frames) unretainKept(i int) (gone, cached bool) {
 	if f.holders[i]&f.bit == 0 {
-		return false
+		return false, false
 	}
+	n := uint64(cap(f.pages[i]))
 	f.holders[i] &^= f.bit
-	f.held -= min(f.held, uint64(cap(f.pages[i])))
+	f.held -= min(f.held, n)
+	if f.isCache() {
+		f.cache.remove(f.frameCore, i, n, false)
+	}
 	if f.holders[i] != 0 {
-		return false
+		f.noteInst()
+		return false, false
+	}
+	if !f.isCache() && f.offerCache(i) {
+		return false, true
 	}
 	f.unhold(i)
-	return true
+	return true, false
 }
 
 // bound is what the frames hold at most: every view's budget, 0 where one
@@ -855,10 +929,14 @@ func (f *Frames) unretain(i int) bool {
 func (c *frameCore) bound() uint64 {
 	t := uint64(0)
 	for _, v := range c.views {
-		if v.budget == 0 {
+		switch {
+		case v == c.cacheView:
+			t += v.held
+		case v.budget == 0:
 			return 0
+		default:
+			t += v.budget
 		}
-		t += v.budget
 	}
 	return t
 }
@@ -939,6 +1017,19 @@ func (f *Frames) ResidentPages() int {
 	n := 0
 	for i := range f.pages {
 		if f.pages[i] != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// RetainedPages is how many pages this view retains.
+func (f *Frames) RetainedPages() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for i := range f.pages {
+		if f.retains(i) {
 			n++
 		}
 	}
@@ -1073,6 +1164,12 @@ func (f *Frames) ReleasePages() {
 	}
 	f.specOn, f.specHeld, f.busy = nil, 0, nil
 	f.trimFree(0)
+	if c := f.cache; c != nil {
+		for i := range f.pages {
+			c.remove(f.frameCore, i, 0, false)
+		}
+	}
+	f.noteInst()
 }
 
 // DropPage releases block i's memory. The next Span on it reads nil until
@@ -1085,10 +1182,15 @@ func (f *Frames) DropPage(i int) {
 	if i < 0 || i >= len(f.pages) || f.pages[i] == nil || f.pinned(i) || (i < len(f.kept) && f.kept[i] > 0) {
 		return
 	}
-	if f.holders[i] == 0 {
-		f.unhold(i)
-		f.dropped++
-	} else if f.unretain(i) {
+	switch {
+	case f.holders[i] == 0:
+		if !f.offerCache(i) {
+			f.unhold(i)
+			f.dropped++
+		}
+	case f.isCache():
+		// The cache's page goes by its own policy alone (Settle, letGo).
+	case f.unretain(i):
 		f.dropped++
 	}
 	if f.recent == i {
@@ -1150,6 +1252,10 @@ func (f *Frames) forget(i int) {
 			v.held -= min(v.held, n)
 		}
 	}
+	if cv := f.cacheView; cv != nil && f.holders[i]&cv.bit != 0 {
+		f.cache.remove(f.frameCore, i, n, false)
+	}
+	defer f.noteInst()
 	f.holders[i] = 0
 	f.pages[i] = nil
 	f.dropFilled(i)
@@ -1206,6 +1312,10 @@ func (f *Frames) hold(i int) {
 func (f *Frames) drop(i int) {
 	if i >= 0 && i < len(f.pins) && f.pins[i] > 0 {
 		f.pins[i]--
+		// A cached page its policy let go while it was pinned leaves now.
+		if cv := f.cacheView; f.pins[i] == 0 && cv != nil && f.holders[i] == cv.bit && f.cache.leavingNow(f.frameCore, i) {
+			cv.evictCached(i, false)
+		}
 	}
 }
 
@@ -1321,6 +1431,7 @@ func (l *Lease) Release() {
 	}
 	f, b := l.f, l.b
 	l.f = nil
+	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.drop(b)
@@ -1459,7 +1570,7 @@ func (f *Frames) setCanEvict() {
 	}
 	evicts := false
 	for _, v := range f.views {
-		evicts = evicts || v.budget != 0 && v.budget < f.pageTotal
+		evicts = evicts || v != f.cacheView && v.budget != 0 && v.budget < f.pageTotal
 	}
 	f.canEvict.Store(evicts)
 }
@@ -1551,6 +1662,13 @@ func (f *Frames) LoadAll() error {
 // Close closes the container's handles. Its frames are closed apart
 // (Frames.Close), first.
 func (f *File) Close() error {
+	f.closeMu.Lock()
+	cs := f.closers
+	f.closers = nil
+	f.closeMu.Unlock()
+	for _, fn := range cs {
+		fn()
+	}
 	if f.f == nil {
 		return nil
 	}
@@ -1558,6 +1676,13 @@ func (f *File) Close() error {
 	f.f, f.direct = nil, nil
 	closeDirect(d)
 	return h.Close()
+}
+
+// onClose has fn run when f closes.
+func (f *File) onClose(fn func()) {
+	f.closeMu.Lock()
+	defer f.closeMu.Unlock()
+	f.closers = append(f.closers, fn)
 }
 
 // Close gives back every frame, the dense region and the expert pages'
@@ -1820,6 +1945,9 @@ func (h *Header) checkSheets(e *Entry) error {
 func (f *Frames) View(budget uint64) (*Frames, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closed {
+		return nil, fmt.Errorf("jlm: the frames of %s are closed", f.file.Path)
+	}
 	used := uint64(0)
 	for _, v := range f.views {
 		used |= v.bit
@@ -1844,6 +1972,13 @@ func (f *Frames) View(budget uint64) (*Frames, error) {
 // with them: a page no other view retains goes back to the free frames. The
 // frames' own view stays theirs.
 func (f *Frames) Release() {
+	f.release1()
+	if f.cache != nil {
+		f.cache.idle(f.frameCore)
+	}
+}
+
+func (f *Frames) release1() {
 	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1859,6 +1994,13 @@ func (f *Frames) Release() {
 		}
 	}
 	f.setCanEvict()
+}
+
+// Closed reports that the frames were closed.
+func (f *Frames) Closed() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
 }
 
 // Shares says f and g are views of one model's frames: one set of pages,
