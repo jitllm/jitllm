@@ -200,6 +200,9 @@ func serve(args []string) {
 	historyRoom := fs.Bool("history-room", true,
 		"when a card cannot grow the history of a model it holds, demote another model idle on that card "+
 			"before any of the talking model's blocks leaves it; off sends the talking model's blocks to the CPU")
+	outgrow := fs.String("outgrow", "measured",
+		"what makes room for a history that outgrows its card once no other model gives way: cpu moves "+
+			"blocks to the CPU, home sends the oldest history to host memory, measured times both once and keeps the faster")
 	reoffer := fs.Bool("reoffer", true,
 		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
 			"another model or session on it closed")
@@ -365,6 +368,10 @@ func serve(args []string) {
 	if wasSet(fs, "kv-f16") {
 		kvWidth = kvF16
 	}
+	outgrowAs, err := engine.ParseHistoryRoom(*outgrow)
+	if err != nil {
+		fatal("-outgrow: %v", err)
+	}
 	var store engine.KVStore
 	if *kvCache != "" {
 		max, err := gpu.ParseBytes(*kvCacheMax)
@@ -396,6 +403,7 @@ func serve(args []string) {
 		MaxBatchRows:     *maxBatch,
 		NoOrchestrate:    !*orchestrate,
 		NoHistoryRoom:    !*historyRoom,
+		Outgrow:          outgrowAs,
 		TurnLeases:       *turnLeases,
 		TurnTTFT:         *turnTTFT,
 		TurnTBT:          *turnTBT,

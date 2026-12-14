@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jitllm/jitllm/nn"
@@ -11,8 +13,11 @@ import (
 // the blocks of [lo, hi) this instance runs on the CPU go to whichever attached
 // device takes them, with their history, wherever they sit in the stack. A
 // block already on a device is left alone; one every device declines stays
-// on the CPU and the others are still placed. It reports how many blocks it
-// placed.
+// on the CPU and the others are still placed. A block relocation moved off
+// for its history's room, where the instance keeps history on the card
+// (WithHistoryRoom), is not offered: it comes back on a room report
+// (reclaim), not by sending the history it gave way to home. It reports how
+// many blocks it placed.
 //
 // Call it between tokens, like every placement call.
 func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
@@ -24,8 +29,41 @@ func (s *Instance) PlaceBlocks(lo, hi int) (n int, err error) {
 	if lo >= hi {
 		return 0, nil
 	}
-	placed, err := s.placeOnto(lo, hi, "", nil)
-	return len(placed), err
+	if s.moved == nil || !s.keepsHistory() {
+		placed, err := s.placeOnto(lo, hi, "", nil)
+		return len(placed), err
+	}
+	owed := slices.Clone(s.moved)
+	defer func() {
+		for li, was := range owed {
+			if was && !s.devAt(li) {
+				s.markMoved(li)
+			}
+		}
+	}()
+	for a := lo; a < hi; {
+		if owed[a] && !s.devAt(a) {
+			a++
+			continue
+		}
+		b := a + 1
+		for b < hi && !(owed[b] && !s.devAt(b)) {
+			b++
+		}
+		placed, e := s.placeOnto(a, b, "", nil)
+		n += len(placed)
+		err = errors.Join(err, e)
+		a = b
+	}
+	return n, err
+}
+
+// markMoved records block li as one relocation took off the device (reclaim).
+func (s *Instance) markMoved(li int) {
+	if s.moved == nil {
+		s.moved = make([]bool, len(s.m.Layers))
+	}
+	s.moved[li] = true
 }
 
 // placeOnto puts the CPU blocks of [lo, hi) on the device named to ("" the

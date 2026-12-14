@@ -154,6 +154,11 @@ type Config struct {
 	// CPU once room comes back, on every load (engine.WithReoffer).
 	NoReoffer bool
 
+	// Outgrow is what makes room for a history that outgrows its card once
+	// no other model gives way: blocks to the CPU, history to host memory,
+	// or the faster of the two, measured (engine.WithHistoryRoom).
+	Outgrow engine.HistoryRoom
+
 	// KeepFree is the memory every load leaves free on each device and on
 	// the host (gpu.WithKeepFree, engine.WithKeepFree): budgets are planned
 	// with it, and while a model runs, memory another process takes below a
@@ -868,7 +873,7 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 	}
 	mo := []model.Option{model.WithPreload(preloadDepth), model.WithGCPlan(e.cfg.GC)}
 	opts := []engine.Option{engine.WithPageBudget(sched.Bytes(hostBudget)), engine.WithDevices(devs...), engine.WithPool(cpu.WithSched(sched.WithCrews(e.crews))),
-		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache)}
+		engine.WithTuneStore(e.cfg.TuneStore), engine.WithPageCache(e.cache), engine.WithHistoryRoom(e.cfg.Outgrow)}
 	kv := cmp.Or(o.KVF16, e.cfg.KVF16)
 	if kv != nil {
 		opts = append(opts, engine.WithKVF16(*kv))

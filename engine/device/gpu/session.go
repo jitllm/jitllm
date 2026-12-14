@@ -327,8 +327,20 @@ func (s *gpuSession) MigrateRec(li int, conv, state []float32, toDevice bool) bo
 
 func (s *gpuSession) ReserveKV(pos int) bool {
 	defer s.leave(s.step())
-	return s.g.reserveKV(s.sid, pos)
+	return s.g.reserveKV(s.sid, pos, false)
 }
+
+func (s *gpuSession) ReserveKVKept(pos int) bool {
+	defer s.leave(s.step())
+	return s.g.reserveKV(s.sid, pos, true)
+}
+
+func (s *gpuSession) HistoryBack() bool {
+	defer s.leave(s.step())
+	return s.g.historyBack(s.sid)
+}
+
+func (s *gpuSession) HistoryAway() int { return s.g.historyAway(s.sid) }
 
 // ExpectKV grows the pools of the devices this session's blocks are on; see
 // GPU.ExpectKV.

@@ -1450,6 +1450,7 @@ context	engine/histcross.go	"model: block %d's history %d at positions %d..%d wo
 bug	engine/histcross.go	"model: block %d's history %d is read across the CPU and a card, and the CPU device keeps no pages of it"
 bug	engine/histcross.go	"model: block %d's history %d is read across the CPU and a card, and the device keeps no copy of a history"
 bug	engine/histcross.go	"model: no card holds the copy of block %d's history %d a block on it reads"
+input	engine/historyroom.go	"history room %q: want measured, cpu or home"
 input	engine/joint.go	"model: %d questions of %d options into %d logits over %d tokens"
 input	engine/joint.go	"model: %d questions of %d options, and the prompt marks %d spans"
 input	engine/joint.go	"model: %d tokens, and this instance holds %d"
