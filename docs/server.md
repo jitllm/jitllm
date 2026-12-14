@@ -515,8 +515,21 @@ The orchestrator gives the cards to the models that are generating: a
 generate offers its model's blocks on the CPU to the model's cards, and when
 they decline it demotes the least deserving idle models (their blocks, head
 and scratch to the CPU) and offers again. `jitllmd serve -orchestrate=false`
-turns it off. A caller reaches the same moves by model, in Go on
-`server.Engine` and on `PlacementService`:
+turns it off.
+
+A history is a reason too. When a card cannot grow the history of a model
+it holds, the orchestrator demotes the least deserving idle model on that
+card, one at a time, before any of the talking model's own blocks leaves it.
+This happens mid-answer as well as at a generate's start. A model demoted
+this way stays on the CPU while the model it gave way to is generating, so
+two models do not swap one card token by token. It comes back at its first
+generate after that, or on `PlaceModel`. `Config.NoHistoryRoom`
+(`jitllmd serve -history-room=false`) turns this off, and the talking
+model's blocks then go to the CPU instead. A keep or a pin holds a model or
+a session on its card against it.
+
+A caller reaches the same moves by model, in Go on `server.Engine` and on
+`PlacementService`:
 
 | Go | Connect | `jitllmd` | What it does |
 |---|---|---|---|

@@ -1,0 +1,386 @@
+package engine
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/sched"
+)
+
+// TestStreamedExpertsComeFromTheHost: a card streaming a mixture's experts
+// through a page space too small for them reads each expert page from the
+// host's frames, which keep what the card streams while their budget has
+// room (jlm.Frames.SetSource): a miss is a copy from host memory, never a
+// read of the file, and the host holds each expert page once -- for the
+// card and for the misses the host runs itself (hostMisses) alike.
+// synth-hf-ergo and the mixed-format Qwen3 mixture, every block on the
+// card, a space of one selection a block, the misses priced to the host and
+// to the card in turn, under two page budgets:
+//
+//   - holds: every page with room to spare. Once the warm read behind
+//     placement has settled and a prompt and sixteen tokens have run, eight
+//     more tokens read no expert page from the file: the card's frames read
+//     nothing (ChunksIn), and the host holds every expert page, none of them
+//     also in the card's frames. What the file serves them is a block's
+//     first miss run on the host, which reads the chunks of the block's own
+//     page the host's share needs (the host let the page go when the card
+//     took the block): a read with no such page newly in the host fails.
+//     The card sends each miss from the host's frame it lies in: on a card
+//     that page-locks host memory (CUDA) the frames are registered with it
+//     (hostlock.go) and the measured tokens copy no byte on the host
+//     (Stats.StreamStaged); the same arm with the host's frames left
+//     pageable (StreamPageableFrames) must copy some, or the counter counts
+//     nothing.
+//   - part: half the expert pages. The pages the host has no room for are
+//     read from the file, and the answer is the same: each token's logits
+//     bit-equal to the holds arm's, and within the card's band of the CPU's
+//     with the same greedy ids. On CUDA a page read in for a miss is locked
+//     before it is sent, so these tokens copy no byte on the host either.
+//
+// With the misses priced to the card, the measured tokens allocate nothing
+// (the principle: a warm token makes no heap allocation), the part arm's
+// among them: their page-ins read the file (jlm.Frames.ReadPages) and, on
+// CUDA, register each page with the card on its way there
+// (backend.HostImport), and neither allocates. The other arms log their
+// count: a split's first run of a block on the host binds its form
+// (cpudev.Bindings) and grows its scratch, and the pageable control stages
+// through page-locked halves packed on goroutines of their own.
+//
+// VIOLATION SIGNATURE. The card's frames reading the file themselves and
+// holding the streamed banks (main before this gate): with the misses run
+// on the host, the host's budget left after the card's banks cannot hold
+// the pages the host reads, so the measured tokens read the file, and the
+// pages the host read are held twice. The card copying each miss out of
+// the host's pageable frames into page-locked staging before sending it
+// (this branch before the host's frames were registered): the measured
+// tokens copy every miss. A page read in for a miss left to the locker's
+// goroutine, which the fill races (this branch before Locked took it): the
+// part arm copies a third of what the pageable arm does. A registration that
+// allocates its buffer and the call into the card (this branch's Import
+// before cudaImport), or a cold selection read on a goroutine per page
+// (readExperts before ReadPages): the part arm's tokens allocate.
+func TestStreamedExpertsComeFromTheHost(t *testing.T) {
+	for _, name := range oneSpaceModels() {
+		t.Run(name, func(t *testing.T) {
+			path := jlmOf(t, testmodels.Path(name))
+			for _, spec := range testdevices.Specs("cuda:0") {
+				t.Run(spec, func(t *testing.T) { hostExperts(t, path, spec, name == mixedSpaceModel) })
+			}
+		})
+	}
+}
+
+// real says the fixture is a real checkpoint, whose teacher-forced tokens
+// can tie within the card's band of the CPU: there the card is held to the
+// band and not the id.
+func hostExperts(t *testing.T, path, spec string, real bool) {
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	f := m.Container
+	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	var total, experts uint64
+	for p := range f.NPages() {
+		_, n := f.PageBounds(p)
+		total += n
+		if p >= nb {
+			experts += n
+		}
+	}
+	if experts == 0 {
+		t.Fatal("the fixture has no expert pages: nothing streams through the host")
+	}
+	prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
+	warm := []int32{1, 5, 9, 13, 17, 21, 25, 29, 4, 6, 10, 12, 15, 16, 18, 20}
+	meas := []int32{3, 8, 14, 22, 27, 33, 40, 45}
+	ids := append(append([]int32(nil), warm...), meas...)
+	maxSeq := len(prompt) + len(ids) + 8
+	cpu := func() costLogits {
+		s := testInstance(t, m, maxSeq, WithKVF16(false))
+		defer s.Close()
+		return costRun(t, s, prompt, ids, nil)
+	}()
+	type budget struct {
+		name     string
+		bytes    uint64
+		holds    bool
+		pageable bool
+	}
+	locks := strings.HasPrefix(spec, "cuda")
+	for _, rate := range []struct {
+		name string
+		opt  gpu.Option
+	}{{"host-cheaper", hostMisses()}, {"upload-cheaper", uploadMisses()}} {
+		t.Run(rate.name, func(t *testing.T) {
+			var holds costLogits
+			bs := []budget{{"holds", total + total/4, true, false}, {"part", experts / 2, false, false}}
+			if locks && rate.name == "upload-cheaper" {
+				bs = append(bs, budget{"holds, pageable", total + total/4, true, true})
+			}
+			for _, b := range bs {
+				t.Run(b.name, func(t *testing.T) {
+					opts := []gpu.Option{rate.opt}
+					if b.pageable {
+						opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.StreamPageableFrames = true }))
+					}
+					got, staged, locked, pageReads := hostExpertsArm(t, m, spec, opts, b.bytes, b.holds, rate.name == "upload-cheaper" && !b.pageable, maxSeq, prompt, warm, meas)
+					checkCardLogits(t, got, cpu, !real)
+					switch {
+					case b.pageable && staged == 0:
+						t.Fatalf("the host's frames left pageable, the measured tokens copied nothing on the host: the staging counter counts nothing")
+					case b.pageable:
+						return
+					case b.holds && staged != 0:
+						t.Fatalf("with a budget that holds every page, the measured tokens copied %d bytes on the host before sending them: a miss is staged, not sent from its frame", staged)
+					case locks && staged != 0:
+						t.Fatalf("with half the experts held, the measured tokens copied %d bytes on the host before sending them: a page read in for a miss was not locked before its send", staged)
+					case locks && !b.holds && rate.name == "upload-cheaper" && pageReads == 0:
+						t.Fatalf("with half the experts held, the measured tokens read no page: nothing was registered in the window the allocation count covers")
+					case b.holds && locks && locked == 0:
+						t.Fatalf("%s registered none of the host's frames: the misses were not sent from page-locked memory", spec)
+					}
+					if b.holds {
+						holds = got
+						return
+					}
+					if holds.pre == nil {
+						t.Fatal("the holds arm did not run: nothing to hold the part arm to")
+					}
+					for p := range got.toks {
+						for i := range got.toks[p] {
+							if got.toks[p][i] != holds.toks[p][i] {
+								t.Fatalf("token %d logit %d: %v with half the experts held, %v with every one", p, i, got.toks[p][i], holds.toks[p][i])
+							}
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+// hostExpertsArm runs prompt, warm and meas teacher-forced on an instance of
+// page budget bytes with every block on the card streaming its experts, and
+// holds the arm to what its budget promises (TestStreamedExpertsComeFromTheHost).
+func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option, bytes uint64, holds, allocFree bool, maxSeq int, prompt, warm, meas []int32) (r costLogits, staged, locked, pageReads int64) {
+	t.Helper()
+	g, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, opts...), streamedSpace(splitSlots(m))...)...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	s := testInstance(t, m, maxSeq, WithKVF16(false), WithPageBudget(sched.Bytes(bytes)))
+	defer s.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	mix := mixtureBlocks(m)
+	if st := g.Stats(); s.GPULayers() != m.Cfg.NLayer || st.Streaming != mix || st.SpaceBlocks != mix {
+		t.Fatalf("%d of %d blocks on %s, %d of %d mixture blocks streaming, %d in the space: the configuration under test was not selected (%s)",
+			s.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, st.SpaceBlocks, declinesOf(st))
+	}
+	settleWarm(g)
+	f := m.Container
+	r = costRun(t, s, prompt, warm, nil)
+	card := g.FramesOf(spec, f)
+	if card == nil {
+		t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
+	}
+	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	had := make([]bool, nb)
+	for p := range had {
+		had[p] = s.fr.Resident(p)
+	}
+	reads, paged, cardIn := f.Reads(), f.PagedBytes(), card.ChunksIn()
+	staged0 := g.Stats().StreamStaged
+	// The logits are kept in rows made before the window, so what it counts
+	// is the engine's.
+	rows := make([][]float32, len(meas))
+	for i := range rows {
+		rows[i] = make([]float32, m.Cfg.NVocab)
+	}
+	var ferr error
+	w := countAllocs(func() {
+		for i, id := range meas {
+			l, err := s.Forward(id)
+			if err != nil {
+				ferr = err
+				return
+			}
+			copy(rows[i], l)
+		}
+	})
+	if ferr != nil {
+		t.Fatal(ferr)
+	}
+	r.toks = append(r.toks, rows...)
+	dReads, dPaged, dCard := f.Reads()-reads, f.PagedBytes()-paged, card.ChunksIn()-cardIn
+	st := g.Stats()
+	staged, locked = st.StreamStaged-staged0, st.HostLocked
+	copied, handed := g.HostSourced()
+	var touched int
+	for p := range had {
+		if !had[p] && s.fr.Resident(p) {
+			touched++
+		}
+	}
+	var host, twice int
+	for p := nb; p < f.NPages(); p++ {
+		h := s.fr.Resident(p)
+		if h {
+			host++
+		}
+		if h && card.Resident(p) {
+			twice++
+		}
+	}
+	t.Logf("%d misses, %d hits, %d on the host; the measured tokens read the file %d time(s), %d bytes, %d chunk(s) of it into the card's frames, %d block page(s) the host had let go, and copied %d bytes on the host before sending; %d bytes copied from the host's frames, %d handed to them; %d of %d expert pages on the host, %d also in the card's frames, %d bytes of them page-locked",
+		st.StreamCacheMisses, st.StreamCacheHits, st.MissHosted[0]+st.MissHosted[1], dReads, dPaged, dCard, touched, staged, copied, handed, host, f.NPages()-nb, twice, locked)
+	if st.StreamCacheMisses == 0 {
+		t.Fatal("no miss: the space was never short of a page, so nothing streamed")
+	}
+	t.Logf("the measured tokens: %d engine allocation(s), %d unattributed, %d in the runtime's per-P caches",
+		w.engine, max(w.unattributed, 0), w.caches)
+	// A page read in for a miss is registered with the card on its way
+	// there; that, and the page-in itself, allocate nothing.
+	if allocFree && !raceEnabled && (w.engine != 0 || w.unattributed > 0) {
+		t.Fatalf("the measured tokens (%d page read(s), %d bytes page-locked) allocate: %d object(s), of which\n%s"+
+			"and %d the profile did not show", dReads, locked, w.engine+max(w.unattributed, 0), w.where, max(w.unattributed, 0))
+	}
+	if !holds {
+		return r, staged, locked, dReads
+	}
+	switch {
+	case dCard != 0:
+		t.Fatalf("with a budget that holds every page, the card's frames read %d chunk(s) from the file in the measured tokens: a miss is a disk read", dCard)
+	case dReads != 0 && touched == 0:
+		t.Fatalf("with a budget that holds every page, the measured tokens read the file %d time(s), %d bytes, and no block page the host had let go", dReads, dPaged)
+	case twice != 0:
+		t.Fatalf("%d expert page(s) held by both the host's frames and the card's: the host holds the experts twice", twice)
+	case host != f.NPages()-nb:
+		t.Fatalf("%d of %d expert pages on the host with room for every one: the host did not keep what the card streams", host, f.NPages()-nb)
+	}
+	return r, staged, locked, dReads
+}
+
+// settleWarm waits for the warm read behind placement to stop reading.
+func settleWarm(g *gpu.GPU) {
+	last, still := -1, 0
+	for range 300 {
+		n := g.Stats().StreamWarmed
+		if n == last {
+			if still++; still == 5 {
+				return
+			}
+		} else {
+			last, still = n, 0
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// checkCardLogits holds a card's prompt and teacher-forced logits to the
+// CPU's: within the card's band, and with ids the same greedy ids.
+func checkCardLogits(t *testing.T, got, cpu costLogits, ids bool) {
+	t.Helper()
+	if gid, cid := Greedy(got.pre), Greedy(cpu.pre); ids && gid != cid {
+		t.Fatalf("the prompt: the card's greedy id %d, the CPU's %d", gid, cid)
+	}
+	if e := logitNMSE(got.pre, cpu.pre); !(e <= cardBand) {
+		t.Fatalf("the prompt: the card's logits %.3e NMSE from the CPU's (bound %.0e)", e, cardBand)
+	}
+	if len(got.toks) != len(cpu.toks) {
+		t.Fatalf("%d tokens run, the CPU %d", len(got.toks), len(cpu.toks))
+	}
+	for p := range got.toks {
+		if gid, cid := Greedy(got.toks[p]), Greedy(cpu.toks[p]); ids && gid != cid {
+			t.Fatalf("token %d: the card's greedy id %d, the CPU's %d", p, gid, cid)
+		}
+		if e := logitNMSE(got.toks[p], cpu.toks[p]); !(e <= cardBand) {
+			t.Fatalf("token %d: the card's logits %.3e NMSE from the CPU's (bound %.0e)", p, e, cardBand)
+		}
+	}
+}
+
+// TestPlacementReadsEachPageOnce: a model preloaded into the host's frames
+// and placed on a card that streams its experts reads each page of its
+// container from the file once. The card's frames copy every page the host
+// holds -- a placed block's page at its offer, the streamed banks' pages at
+// the warm read behind placement and at every miss -- rather than read it
+// again (jlm.Frames.SetSource). The two fixtures of the one-space gates,
+// every block on the card, the experts streamed through a space of one
+// selection a block, the preload waited for before the placement; once the
+// placement and the warm read behind it have settled, the file's paged
+// bytes (jlm.File.PagedBytes, every frames' fills) are at most its pages'
+// bytes, each rounded up to the fill chunk. A prompt and eight tokens then
+// run, so the copies are read by a forward.
+//
+// VIOLATION SIGNATURE. The card's frames reading the file themselves (main
+// before this gate): the offers read the placed blocks' pages a second time
+// and the warm read every streamed bank a second time, well past the pages'
+// bytes.
+func TestPlacementReadsEachPageOnce(t *testing.T) {
+	for _, name := range oneSpaceModels() {
+		t.Run(name, func(t *testing.T) {
+			path := jlmOf(t, testmodels.Path(name))
+			for _, spec := range testdevices.Specs("cuda:0") {
+				t.Run(spec, func(t *testing.T) { placementReadsOnce(t, path, spec) })
+			}
+		})
+	}
+}
+
+func placementReadsOnce(t *testing.T, path, spec string) {
+	m, err := model.Open(path, model.WithPreload(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	f := m.Container
+	var pages uint64
+	cs := f.H.Chunk
+	for p := range f.NPages() {
+		_, n := f.PageBounds(p)
+		pages += (n + cs - 1) / cs * cs
+	}
+	prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
+	ids := []int32{1, 5, 9, 13, 17, 21, 25, 29}
+	s := testInstance(t, m, len(prompt)+len(ids)+8, WithKVF16(false))
+	defer s.Close()
+	if err := s.fr.WaitPreload(); err != nil {
+		t.Fatal(err)
+	}
+	preloaded := f.PagedBytes()
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, streamedSpace(splitSlots(m))...)...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	mix := mixtureBlocks(m)
+	if st := g.Stats(); s.GPULayers() != m.Cfg.NLayer || st.Streaming != mix {
+		t.Fatalf("%d of %d blocks on %s, %d of %d mixture blocks streaming: the configuration under test was not selected (%s)",
+			s.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, declinesOf(st))
+	}
+	settleWarm(g)
+	read := f.PagedBytes()
+	costRun(t, s, prompt, ids, nil)
+	copied, _ := g.HostSourced()
+	t.Logf("the pages are %d bytes; the preload read %d, and with the placement and the warm read the file was read for %d, with the tokens %d; the card copied %d from the host's frames",
+		pages, preloaded, read, f.PagedBytes(), copied)
+	switch {
+	case preloaded < pages*9/10:
+		t.Fatalf("the preload read %d of the pages' %d bytes: the host did not hold the model before the placement", preloaded, pages)
+	case read > pages:
+		t.Fatalf("the placement read the file for %d bytes, its pages are %d: the card read again what the host held", read, pages)
+	}
+}

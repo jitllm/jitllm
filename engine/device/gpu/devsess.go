@@ -167,10 +167,21 @@ type devSess struct {
 	// flips is the linear blocks the running submission steps: a replay's, or
 	// the last emit's, flipped once the submission is through (commitFlips).
 	flips []*layer
-	// sub is the submission layersOnce hands layersSession, and subBytes its
-	// staging bytes; see submitArgs and stagingBytes.
-	sub      submitArgs
-	subBytes stagingBytes
+	// subs is the submissions layersOnce, or a chain's segments, hand
+	// layersSession, and subBytes their staging bytes; see submitArgs and
+	// stagingBytes. subErr and subDirect are what the session hands back: its
+	// error, and that it read the answer straight into the caller's slice.
+	subs      []submitArgs
+	subBytes  stagingBytes
+	subErr    error
+	subDirect bool
+	// segBytes is each chained segment's staging bytes, which its prologue
+	// writes and the session stages after every segment's prologue
+	// (chain.go); chainBS is the chain's scratch sets, chainIn and chainOut
+	// a copy's buffers.
+	segBytes          []stagingBytes
+	chainBS           []*blockScratch
+	chainIn, chainOut [1]backend.Buf
 	// headX is the head's one input, the residual of one plane (headIns),
 	// and takeIn and takeOut a row take's (servedRowTake): bound by a
 	// submission that runs beside other sessions', so the session's own.
@@ -270,6 +281,9 @@ type lane struct {
 	// recParts is the composer's parts each recording holds, by part, which
 	// a replay of it runs again (Stats.PartsReplayed).
 	recParts map[graphKey][nn.NumParts]int
+	// chains is the recordings of chained submissions (chain.go), each
+	// keyed by its segments' keys, bounded per session as recs is.
+	chains []chainRec
 	// stale holds recordings that were retired from inside a Session and so
 	// could not be destroyed there; see dropGraph.
 	stale []backend.Recording
@@ -458,7 +472,7 @@ func (g *devTier) recoverSub() {
 		return
 	}
 	g.launchTo.psess = persistSession{}
-	g.sub.err = fmt.Errorf("tier: the submission panicked: %v", r)
+	g.subErr = fmt.Errorf("tier: the submission panicked: %v", r)
 }
 
 // sessQueue makes the session's queue if the device has them and it has not
@@ -952,6 +966,7 @@ func (g *devTier) forgetSess(sid uint64) {
 				delete(l.recUsed, k)
 			}
 		}
+		l.dropChains(sid, false)
 		freeStaleOf(l)
 	})
 	if ds := g.sess[sid]; ds != nil {
@@ -1003,6 +1018,7 @@ func (g *devTier) dropLaneGraph() {
 		g.stale = append(g.stale, r)
 		delete(g.recs, k)
 	}
+	g.lane.dropChains(0, true)
 	if !g.inSub {
 		freeStaleOf(g.lane)
 	}

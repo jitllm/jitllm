@@ -171,9 +171,28 @@ func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
 	codes, err := r.Lower(ks, req.Device)
 	r.cache.clock("lower", time.Since(t0))
 	if err == nil {
+		r.callWork(ks, codes, req)
 		codes, err = r.untailed(req, prof, ks, codes)
 	}
 	return ks, codes, err
+}
+
+// callWork marks codes, the lowering of ks, with their calls' work at
+// req's step and whether that makes them long on req's device.
+func (r *Registry) callWork(ks []*Kernel, codes []PartCode, req Request) {
+	if r.CallWork == nil || len(codes) != len(ks) {
+		return
+	}
+	t0 := time.Now()
+	for i, k := range ks {
+		c := &codes[i].Code
+		if c.Lowered.CPU == nil {
+			continue
+		}
+		c.CallWork = r.CallWork(k, req.Step, req.Device)
+		c.Long = req.Device.LongCall > 0 && c.CallWork >= req.Device.LongCall
+	}
+	r.cache.clock("callwork", time.Since(t0))
 }
 
 // FormKernels is req's final IR beside its codes, code i kernel i's
@@ -236,6 +255,7 @@ func (r *Registry) untailed(req Request, prof Profile, ks []*Kernel, codes []Par
 	if err != nil || stackRefs(codes2) >= stackRefs(codes) {
 		return codes, nil
 	}
+	r.callWork(ks2, codes2, req)
 	return codes2, nil
 }
 

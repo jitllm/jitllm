@@ -3413,6 +3413,7 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 				g.fail("the composed block's copy: " + err.Error())
 			}
 		}
+		g.prewarmChain(bs)
 		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
 			return why
 		}
@@ -3424,6 +3425,7 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	// its first chunk or step forms and allocates nothing.
 	for _, bb := range g.bbs {
 		g.prewarmPromptBlock(bb, li)
+		g.prewarmChain(bb)
 	}
 	// A block formed from its plan narrows nothing: its prompt part that
 	// does not fit is its reason to hold no code here.

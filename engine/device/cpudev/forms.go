@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/engine/cost"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -66,6 +67,7 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 	c.mu.Lock()
 	if c.reg == nil {
 		c.reg = composer.Default()
+		c.reg.CallWork = cost.CallIssued
 		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
 	}
 	if c.m == nil {
@@ -97,6 +99,18 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 		b.f.Keys = req.Step.Keys
 	}
 	return b.f, b.err
+}
+
+// EnterLong sets whether the calls the composer marked long enter their
+// code as system calls (on, as composed) or directly, in every form c
+// holds: the arm a measurement of the entry compares against. No step may
+// run while it changes.
+func (c *Forms) EnterLong(on bool) {
+	for _, f := range c.All() {
+		for i := range f.Codes {
+			f.Codes[i].long = f.Codes[i].marked && on
+		}
+	}
 }
 
 // All is every form c holds.

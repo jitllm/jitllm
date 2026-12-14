@@ -193,6 +193,9 @@ func serve(args []string) {
 	orchestrate := fs.Bool("orchestrate", true,
 		"move blocks between the host and the devices on the server's own initiative: a session that "+
 			"generates is promoted onto a card, idle ones demoted to make room (.notes/design/orchestrator.md)")
+	historyRoom := fs.Bool("history-room", true,
+		"when a card cannot grow the history of a model it holds, demote another model idle on that card "+
+			"before any of the talking model's blocks leaves it; off sends the talking model's blocks to the CPU")
 	reoffer := fs.Bool("reoffer", true,
 		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
 			"another model or session on it closed")
@@ -383,6 +386,7 @@ func serve(args []string) {
 		ModelDir:         *models,
 		MaxBatchRows:     *maxBatch,
 		NoOrchestrate:    !*orchestrate,
+		NoHistoryRoom:    !*historyRoom,
 		TurnLeases:       *turnLeases,
 		TurnTTFT:         *turnTTFT,
 		TurnTBT:          *turnTBT,

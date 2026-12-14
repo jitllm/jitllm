@@ -234,6 +234,10 @@ type Config struct {
 	// PerLayerSubmit issues one submission per block instead of one for the
 	// whole prefix, which is the other arm of that comparison.
 	PerLayerSubmit bool
+	// NoChain submits a token's runs in several scratch sets one by one,
+	// each reading x back, instead of as one chained submission (chain.go):
+	// the other arm of that comparison.
+	NoChain bool
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
@@ -686,6 +690,13 @@ type Stats struct {
 	// halves (sendPieces), and StreamFromFrame those sent from a frame that is
 	// page-locked itself.
 	StreamDirect, StreamGathered, StreamPinned, StreamFromFrame int
+	// StreamStaged is the bytes a fill copied on the host before sending
+	// them: gathered into the staging buffer or packed into the page-locked
+	// halves. A sheet in a page-locked frame -- the card's own, or the
+	// host's it has registered -- is sent as it lies, with no copy.
+	// HostLocked is the host memory a card has page-locked for its sends
+	// (hostlock.go).
+	StreamStaged, HostLocked int64
 	// StreamCacheHits and StreamCacheMisses count selected experts found in
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
@@ -751,6 +762,10 @@ type Stats struct {
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
 	Captures int
+	// RangeWalks counts the blocks rangeComposed asked composedBlock of, the
+	// answer not held (composedHeld): once a block and placement, never a
+	// step.
+	RangeWalks int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
 	// KVStageReads counts page reads the card refused a buffer for, which
@@ -971,6 +986,9 @@ type Stats struct {
 	// contiguous run of resident blocks, so one per token on a model that fits
 	// and one per hole in the resident set when paging.
 	Submits int
+	// Chains is the submissions that ran several scratch sets' runs as one
+	// (chain.go), and ChainSegments the runs they carried.
+	Chains, ChainSegments int
 }
 
 // add sums another device's counters into this one. Four kinds do not sum: a
@@ -1139,6 +1157,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamGathered += o.StreamGathered
 	s.StreamPinned += o.StreamPinned
 	s.StreamFromFrame += o.StreamFromFrame
+	s.StreamStaged += o.StreamStaged
+	s.HostLocked += o.HostLocked
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
@@ -1178,6 +1198,7 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVStageReads += o.KVStageReads
 	s.KVWindowReleased += o.KVWindowReleased
@@ -1239,6 +1260,8 @@ func (s *Stats) add(o Stats) {
 	// them. DevStats still says where they are.
 	s.Slots += o.Slots
 	s.Submits += o.Submits
+	s.Chains += o.Chains
+	s.ChainSegments += o.ChainSegments
 	s.PageIns += o.PageIns
 	s.PageOuts += o.PageOuts
 	s.HeadPageIns += o.HeadPageIns
@@ -1682,10 +1705,8 @@ type devShared struct {
 	// composed prompt instance or the head changes: what GPU.RowsComposed's
 	// answer rests on, read without the lock.
 	placeGen atomic.Uint64
-	// rangeAt and reservedAt hold rangeComposed's and reservedBlocks' last
-	// true answers until placeGen moves: a step asks them every call, for
-	// every block, and only a placement changes them.
-	rangeAt    composedAt
+	// reservedAt holds reservedBlocks' last true answer until placeGen
+	// moves: a step asks it every call, and only a placement changes it.
 	reservedAt composedAt
 	// instBytes is what the composed parts' instances charge
 	// (Stats.ComposedBytes).
@@ -1851,9 +1872,12 @@ type devShared struct {
 	// held, possibly by the very call whose page-in asked (forget.go); every
 	// lookup by pointer applies them first. forgetPend says there are any,
 	// so that lookup costs one atomic load when there are none.
-	forgetMu   sync.Mutex
-	forgets    [][2]uintptr
-	forgetPend atomic.Bool
+	forgetMu sync.Mutex
+	forgets  [][2]uintptr
+	// forgetSpare is the array applyForgets last emptied, for the next
+	// queue: a stream's staging recycles a frame every miss.
+	forgetSpare [][2]uintptr
+	forgetPend  atomic.Bool
 	// packing is every prewarm pack running outside g.mu, by its source
 	// address, so a forget covering it spoils it. Guarded by mu.
 	packing []*packing
@@ -2009,11 +2033,14 @@ type devShared struct {
 	// last of its pool's plans (Pool.keepGen) it took, and keepGen, keepOp
 	// and keepTo the plan's answer for it -- squeeze or raise, to that
 	// budget -- from its used and limit as the plan read them, keepUsed and
-	// keepLimit (Pool.planKeep). Under the pool's keepMu.
+	// keepLimit (Pool.planKeep). keepPlanned is the budget the last squeeze
+	// planned for it, until its budget is there, 0 for none. Under the
+	// pool's keepMu.
 	keepWatched               bool
 	keepOp                    keepOp
 	keepSeen, keepGen, keepTo uint64
 	keepUsed, keepLimit       uint64
+	keepPlanned               uint64
 	// claimed is what this device took from its pool ahead of the charges
 	// an admission, a page-in or a history's growth is about to make
 	// (claim): spent by them first, the rest given back when the operation
@@ -2172,9 +2199,10 @@ type GPU struct {
 	// keep is the watch over the devices' free memory (watchFloors), nil
 	// when no device keeps any free.
 	keep *keepWatch
-	// keepEvery and keepOff are WithKeepFreeEvery's and
-	// WithoutKeepFreeWatch's.
+	// keepEvery, keepTicks and keepOff are WithKeepFreeEvery's,
+	// WithKeepFreeTicks' and WithoutKeepFreeWatch's.
 	keepEvery time.Duration
+	keepTicks <-chan time.Time
 	keepOff   bool
 	// model is the model whose blocks this tier holds (nn.ModelOwner), and
 	// held says the tier has taken one at all. ownMu is held across a whole
@@ -2405,7 +2433,7 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		}
 		g.addSlot(i, s)
 	}
-	g.keepEvery, g.keepOff = o.keepEvery, o.keepNoWatch
+	g.keepEvery, g.keepTicks, g.keepOff = o.keepEvery, o.keepTicks, o.keepNoWatch
 	g.watchFloors()
 	return g, nil
 }
@@ -2579,6 +2607,7 @@ func (d *devTier) stats() Stats {
 	s := d.tot
 	s.RanBeside = int(d.ranBeside.Load())
 	s.StreamWarmed = int(d.warmed.Load())
+	s.HostLocked = d.hostLocked()
 	var formats [][3]layout.Quant
 	for _, l := range d.layers {
 		if l == nil || l.stream == nil {
@@ -2887,6 +2916,7 @@ func (g *devTier) dropGraph() {
 			l.stale = append(l.stale, r)
 			delete(l.recs, k)
 		}
+		l.dropChains(0, true)
 		freeStaleOf(l)
 	})
 }

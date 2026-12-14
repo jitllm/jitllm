@@ -69,8 +69,12 @@ func TestThePredictionBlockRunsOnTheCard(t *testing.T) {
 						t.Fatalf("the host holds the prediction block's page (%d bytes resident) with the block on %s",
 							e.resident, spec)
 					}
-					t.Logf("%s %s: %d entry call(s) on the card, %d drafted, %d accepted, %d bytes resident on the host",
-						name, spec, e.cardServed, e.drafted, e.accepted, e.resident)
+					if e.walks != 0 {
+						t.Fatalf("%s walked a range's blocks %d times in %d warm steps over rows: a step asks what "+
+							"placement answered", spec, e.walks, e.steps)
+					}
+					t.Logf("%s %s: %d entry call(s) on the card, %d drafted, %d accepted, %d bytes resident on the host; "+
+						"%d warm steps over rows", name, spec, e.cardServed, e.drafted, e.accepted, e.resident, e.steps)
 
 					home := append(append([]Option(nil), io...), WithPlacement(Placement{
 						Blocks: map[int]Place{m.Cfg.NLayer: {On: nn.CPU}}}))
@@ -100,6 +104,11 @@ type entryRun struct {
 	drafted, accepted     int64
 	pageHeld              bool
 	resident              uint64
+	// walks is how often the card walked a range's blocks to answer whether
+	// the composer serves it in the reserved width, over the warm steps, and
+	// steps the warm steps over rows: the answer is held from placement to
+	// placement, so none.
+	walks, steps int
 }
 
 // specEntry is n tokens through a Speculator whose trunk is on g, and where
@@ -125,14 +134,20 @@ func specEntry(t *testing.T, m *model.Model, io []Option, prompt []int32, n int,
 		t.Fatalf("%v (the device's last error: %s)", err, g.Err())
 	}
 	out := []int32{y}
+	var e entryRun
+	walks, steps := -1, 0
 	for len(out) < n {
 		ys, err := sp.Next(nil)
 		if err != nil {
 			t.Fatalf("%v (the device's last error: %s)", err, g.Err())
 		}
 		out = append(out, ys...)
+		if gs := g.Stats(); walks < 0 {
+			walks, steps = gs.RangeWalks, gs.RowsSteps
+		} else {
+			e.walks, e.steps = gs.RangeWalks-walks, gs.RowsSteps-steps
+		}
 	}
-	var e entryRun
 	e.blockOnCard = d.GPULayers() == 1
 	e.onCard = e.blockOnCard && d.HeadOnDevice()
 	e.where = fmt.Sprintf("the draft: %d block, head %v (%v); %s", d.GPULayers(), d.HeadOnDevice(), d.DeviceDeclines(), g.Err())

@@ -70,3 +70,47 @@ func TestWatchesMoveOneCardsPool(t *testing.T) {
 		t.Fatalf("the memory back: pool limit %d, want %d", pool.Limit(), uint64(4*opened))
 	}
 }
+
+// TestTheWatchSettlesOnTheCallersClock: a watch driven by a caller's clock
+// (WithKeepFreeTicks) measures the squeeze's settle on it, not on the wall: a
+// squeeze no step moves is paged in place once the caller's time is
+// keepSettleAfter past the read that found it, and not a tick before,
+// however long or short the wall time between. A closed clock ends the
+// reads and the tier still closes.
+func TestTheWatchSettlesOnTheCallersClock(t *testing.T) {
+	const floor, opened = 2 << 30, 4 << 30
+	free := &atomic.Uint64{}
+	free.Store(floor - 1<<30)
+	ticks := make(chan time.Time)
+	g, err := New([]Slot{{Dev: swingDev{&fakeDev{total: 16 << 30}, free}, Bytes: opened, Floor: floor}},
+		WithDeviceTune(TuneOff), WithKeepFreeTicks(ticks))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	d := g.devs[0]
+	d.mu.Lock()
+	d.used = 3 << 30
+	d.mu.Unlock()
+	t0 := time.Unix(1<<30, 0)
+	// A send returns once the read before it is done; each time is sent
+	// twice so the first is read when the second's send returns, and the
+	// second, at the same time, decides nothing new.
+	at := func(d time.Duration) {
+		ticks <- t0.Add(d)
+		ticks <- t0.Add(d)
+	}
+	at(0)
+	if !g.Squeezed() || g.Stats().KeepFreeShrinks == 0 {
+		t.Fatalf("1 GiB under the floor and over the budget it left: squeezed %v, %d shrink(s)", g.Squeezed(), g.Stats().KeepFreeShrinks)
+	}
+	at(keepSettleAfter - time.Millisecond)
+	if n := g.Stats().KeepFreePaged; n != 0 {
+		t.Fatalf("the caller's clock %v past the squeeze: the watch paged %d time(s) before keepSettleAfter", keepSettleAfter-time.Millisecond, n)
+	}
+	at(keepSettleAfter)
+	if n := g.Stats().KeepFreePaged; n != 1 {
+		t.Fatalf("the caller's clock keepSettleAfter past the squeeze: the watch paged %d time(s), want 1", n)
+	}
+	close(ticks)
+}

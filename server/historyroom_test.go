@@ -3,9 +3,13 @@ package server
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jitllm/jitllm/engine"
 	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/nn"
 	v1 "github.com/jitllm/jitllm/server/gen/jitllm/v1"
 )
 
@@ -80,4 +84,146 @@ func TestLongPromptHasHistoryRoom(t *testing.T) {
 		}
 		report("two prompts")
 	})
+}
+
+// historyRoomRun is a talking model a, whole on one card, beside an idle
+// model b that holds the rest of it.
+type historyRoomRun struct {
+	e                *Engine
+	c                clients
+	a, b             *LoadedModel
+	relocs, evicts   int
+	history, aBlocks int
+}
+
+// newHistoryRoom loads a whole on one card's pool of 1700 MiB and b beside
+// it, b with a session that has not talked when session is set and with none
+// otherwise.
+func newHistoryRoom(t *testing.T, cfg Config, session bool) *historyRoomRun {
+	devs := testdevices.Take(t, 1, "cuda:0")
+	cfg.Version, cfg.NoMemCache = "test", true
+	e := New(admitConfig(cfg))
+	t.Cleanup(e.Close)
+	spec := devs[0] + "=1700M"
+	r := &historyRoomRun{e: e}
+	var err error
+	if r.a, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+		t.Fatal(err)
+	}
+	if r.b, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{spec, nn.CPU}}); err != nil {
+		t.Fatal(err)
+	}
+	if session {
+		if _, err := e.CreateSession(SessionOptions{ModelID: "b", SessionID: "b", MaxSeq: 160}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+		t.Fatal(err)
+	}
+	if n, all := instBlocks(r.a), int(r.a.m.Cfg.NLayer); n != all || instBlocks(r.b) == 0 {
+		t.Fatalf("a holds %d of %d blocks and b %d at the load: the card does not hold a whole and b beside it, so the gate sees nothing", n, all, instBlocks(r.b))
+	}
+	r.c = serveEngine(t, e)
+	return r
+}
+
+// talk is a's long answer, and what it left: a's blocks on the card, the
+// blocks it sent to the CPU (engine.Instance.Relocations), the history pages
+// its card sent to host memory, and the moves made for its history.
+func (r *historyRoomRun) talk(t *testing.T, tokens int) {
+	t.Helper()
+	prompt := strings.Repeat(story+" there was a little girl who lived in a village near the forest. ", 12)
+	if o := complete(r.c, &v1.GenerateRequest{SessionId: "a", Prompt: text(prompt), MaxTokens: int32(tokens), IgnoreEos: true}); o.err != nil {
+		t.Fatal(o.err)
+	}
+	r.a.inst.With(func(in *engine.Instance) { r.relocs = in.Relocations() })
+	r.evicts = r.a.gpuTier().Stats().KVEvictions
+	r.aBlocks = instBlocks(r.a)
+	r.history = 0
+	for _, m := range r.e.OrchMoves() {
+		if m.Why == whyHistory && m.For == "a" && m.Model == "b" && m.To == nn.CPU {
+			r.history++
+		}
+	}
+	t.Logf("a %d of %d blocks on the card, %d sent to the CPU, %d history pages to host memory; b %d blocks; %d moves for a's history",
+		r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, instBlocks(r.b), r.history)
+}
+
+// TestAHistoryMakesRoomOnItsCard: a talking model holds its card whole, an
+// idle model holds the rest, and the talking model's history outgrows the
+// room left. The idle model -- one never talked to, or one whose session is
+// idle -- is demoted for the history, and the talking model answers with
+// every block on the card, none sent to the CPU and no history page sent to
+// host memory. The idle model does not come back while the talking model
+// generates: its turn then runs on the CPU, and its turn after the talking
+// model is done brings it back.
+//
+// VIOLATION SIGNATURE. With Config.NoHistoryRoom (the off arm, the code
+// before historyRoom) the history has no room: blocks go to the CPU and back
+// or history pages to host memory, and b keeps its blocks. Without the
+// hysteresis (givingWay), b's turn during a's answer takes back the room the
+// history was given ("b holds N blocks during a's answer").
+func TestAHistoryMakesRoomOnItsCard(t *testing.T) {
+	const tokens = 640
+	for _, session := range []bool{false, true} {
+		t.Run(map[bool]string{false: "idle model", true: "idle session"}[session], func(t *testing.T) {
+			t.Run("on", func(t *testing.T) {
+				r := newHistoryRoom(t, Config{}, session)
+				r.talk(t, tokens)
+				if r.aBlocks != int(r.a.m.Cfg.NLayer) || r.relocs != 0 || r.evicts != 0 {
+					t.Fatalf("a's history did not grow on the card: a %d of %d blocks there, %d sent to the CPU, %d history pages to host memory (moves %+v)",
+						r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, r.e.OrchMoves())
+				}
+				if r.history == 0 || instBlocks(r.b) != 0 {
+					t.Fatalf("b holds %d blocks and %d moves were made for a's history: the history never asked for room", instBlocks(r.b), r.history)
+				}
+				if !session {
+					return
+				}
+				// b talks while a answers again: b runs on the CPU and a keeps
+				// the card.
+				done := make(chan completion, 1)
+				go func() {
+					done <- complete(r.c, &v1.GenerateRequest{SessionId: "a", Prompt: text(" and then"), MaxTokens: tokens, IgnoreEos: true})
+				}()
+				sa, err := r.e.Session("a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for !sa.running.Load() {
+					time.Sleep(time.Millisecond)
+				}
+				if o := complete(r.c, &v1.GenerateRequest{SessionId: "b", Prompt: text(story), MaxTokens: 4}); o.err != nil {
+					t.Fatal(o.err)
+				}
+				during, running := instBlocks(r.b), sa.running.Load()
+				if o := <-done; o.err != nil {
+					t.Fatal(o.err)
+				}
+				if !running {
+					t.Fatalf("a's answer ended before b's turn did: the gate saw no turn during it")
+				}
+				if during != 0 {
+					t.Fatalf("b holds %d blocks during a's answer: it took back the room a's history was given", during)
+				}
+				if o := complete(r.c, &v1.GenerateRequest{SessionId: "b", Prompt: text(" and then"), MaxTokens: 4}); o.err != nil {
+					t.Fatal(o.err)
+				}
+				if instBlocks(r.b) == 0 {
+					t.Fatalf("b holds no block after its turn with a done: a model that gave way never comes back (moves %+v)", r.e.OrchMoves())
+				}
+			})
+			t.Run("off", func(t *testing.T) {
+				r := newHistoryRoom(t, Config{NoHistoryRoom: true}, session)
+				r.talk(t, tokens)
+				if r.history != 0 {
+					t.Fatalf("%d moves were made for a's history with NoHistoryRoom set", r.history)
+				}
+				if r.relocs == 0 && r.evicts == 0 {
+					t.Fatalf("a's history found room on the card with no model moved: the card is not short, so the on arm proves nothing")
+				}
+			})
+		})
+	}
 }
