@@ -1150,6 +1150,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		// The block's own geometry is planFor's.
 		MixedGeom: c.MixedGeom(),
 	}
+	// A caller that did not list the CPU gives the host none of the model's
+	// pages: a card reads every page into frames of its own.
+	if !s.listed(routeLanes) {
+		p.HostFrames = nil
+	}
 	s.plan, s.ldCand = p, ld
 	hi := s.hi
 	if max >= 0 && s.lo+max < hi {

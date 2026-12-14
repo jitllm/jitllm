@@ -356,6 +356,22 @@ func (g *devTier) closeFrames() {
 	g.pinnedFr.park(false)
 }
 
+// trimFrames hands back the free frames of every frames this card holds, as
+// the host's frames do once a range is offered (jlm.Frames.TrimFree): a
+// burst of offers or a move reuses them block to block, and once it ends
+// nothing takes them, so a placement keeps no memory past what it placed.
+func (g *devTier) trimFrames() {
+	g.framesMu.Lock()
+	frs := make([]*jlm.Frames, 0, len(g.frames.by))
+	for _, fr := range g.frames.by {
+		frs = append(frs, fr)
+	}
+	g.framesMu.Unlock()
+	for _, fr := range frs {
+		fr.TrimFree()
+	}
+}
+
 // releasePinned unlocks the page-locked buffers closed frames left spare.
 func (g *devTier) releasePinned() {
 	if hp, ok := g.dev.(backend.HostPinner); ok {
