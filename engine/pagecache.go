@@ -217,6 +217,8 @@ func (c *PageCache) join(s *Instance) {
 		c.insts = map[*Instance]struct{}{}
 	}
 	c.insts[s] = struct{}{}
+	// One reserver an instance at most: the tick never grows it.
+	c.resv = slices.Grow(c.resv[:0], len(c.insts))
 	start := !c.running
 	if start {
 		c.running = true
