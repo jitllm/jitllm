@@ -1827,6 +1827,16 @@ func modelOptions() []engine.Option {
 	if v := os.Getenv("JITLLM_KV_F16"); v != "" {
 		o = append(o, engine.WithKVF16(v == "1"))
 	}
+	// JITLLM_OUTGROW=measured|cpu|home is what makes room for a history that
+	// outgrows its card (engine.WithHistoryRoom).
+	if v := os.Getenv("JITLLM_OUTGROW"); v != "" {
+		h, err := engine.ParseHistoryRoom(v)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "jitllm: JITLLM_OUTGROW: %v\n", err)
+			os.Exit(2)
+		}
+		o = append(o, engine.WithHistoryRoom(h))
+	}
 	// The cache's format by name (f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl,
 	// q5_0, q5_1); it overrides JITLLM_KV_F16.
 	if v := os.Getenv("JITLLM_KV_TYPE"); v != "" {

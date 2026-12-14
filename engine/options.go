@@ -29,6 +29,8 @@ type modelOpts struct {
 	// the CPU device the seam tuner keys its answer by (seamKey).
 	tune     *tune.Store
 	seamPeer string
+	// historyRoom is WithHistoryRoom's.
+	historyRoom HistoryRoom
 	// sched is WithScheduler's.
 	sched Scheduler
 	// pageBudget and pageBudgetSet are WithPageBudget's.

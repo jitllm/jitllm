@@ -95,6 +95,7 @@ type Session struct {
 	embRun   [1]nn.KeyRun
 	ldRoom   nn.RoomReporter
 	ldSpill  nn.Spiller
+	ldKeep   nn.HistoryKeeper
 	ldStep   nn.SessionStepper
 	ldRows   nn.RowsDevice
 	ldInputs nn.LayerInputDevice

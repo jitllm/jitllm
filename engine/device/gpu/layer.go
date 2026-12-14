@@ -5173,14 +5173,15 @@ func (g *devTier) forgetRefusals() {
 
 // ReserveKV is reserveKV for the zero session: a caller that never attached.
 func (g *devTier) ReserveKV(pos int) bool {
-	return g.reserveKV(0, pos)
+	return g.reserveKV(0, pos, false)
 }
 
 // reserveKV gives session sid's sequence the pages pos positions of
 // its history need, from outside a submission: growing a layer drops the
 // captured graph, which deadlocks CUDA inside a Session. A restored prefix
-// arrives with no submission at all.
-func (g *devTier) reserveKV(sid uint64, pos int) bool {
+// arrives with no submission at all. keep answers it by growth alone, no
+// history sent home for it (ReserveKVKept).
+func (g *devTier) reserveKV(sid uint64, pos int, keep bool) bool {
 	// No scratch is read: the session's pages are all it touches, so it takes
 	// no lane.
 	g = g.bareView(sid)
@@ -5192,8 +5193,8 @@ func (g *devTier) reserveKV(sid uint64, pos int) bool {
 	if g.squeezeRefuses() {
 		return false
 	}
-	g.asking = true
-	defer func() { g.asking = false }()
+	g.asking, g.noHome = true, keep
+	defer func() { g.asking, g.noHome = false, false }()
 	// No paged history is no attention history here (a tower's keys live for
 	// one encode): nothing to reserve.
 	if !g.paged {

@@ -1613,6 +1613,17 @@ type Squeezer interface {
 // KVTrimmer shrinks a session's device history to what pos needs.
 type KVTrimmer interface{ TrimKV(pos int) bool }
 
+// HistoryKeeper is a device that keeps a session's history on it when asked:
+// ReserveKVKept is ReserveKV answered by growth alone, no history sent to
+// host memory for it, HistoryBack brings the session's history in host
+// memory back, reporting whether none is left there, and HistoryAway is how
+// many of its pages, per block, are in host memory.
+type HistoryKeeper interface {
+	ReserveKVKept(pos int) bool
+	HistoryBack() bool
+	HistoryAway() int
+}
+
 // SessionStepper runs one step for rows that belong to different sessions of
 // one device, row i being sess[i]'s sequence at pos[i]: every block's weights
 // are read once for all of them. sess are the views Attach handed out; each

@@ -764,6 +764,10 @@ type Stats struct {
 	Captures int
 	// KVEvictions counts pages sent to host memory (kvevict.go), one per layer-page.
 	KVEvictions int
+	// KVPagesBack counts pages brought back from host memory onto the card
+	// (HistoryBack), one per layer-page, and KVHomePages the pages in host
+	// memory now.
+	KVPagesBack, KVHomePages int
 	// KVStageReads counts page reads the card refused a buffer for, which
 	// was read back through the pool's reserve (readStaged).
 	KVStageReads int
@@ -1199,6 +1203,8 @@ func (s *Stats) add(o Stats) {
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
 	s.KVEvictions += o.KVEvictions
+	s.KVPagesBack += o.KVPagesBack
+	s.KVHomePages += o.KVHomePages
 	s.KVStageReads += o.KVStageReads
 	s.KVWindowReleased += o.KVWindowReleased
 	s.KVPagesMapped += o.KVPagesMapped
@@ -2641,6 +2647,13 @@ func (d *devTier) stats() Stats {
 		for _, l := range d.kvp.layers {
 			for _, ids := range l.owned {
 				s.KVBytes += uint64(len(residentIDs(nil, ids))) * d.kvp.pageBytes(l)
+			}
+			for _, pages := range l.home {
+				for _, p := range pages {
+					if p != nil {
+						s.KVHomePages++
+					}
+				}
 			}
 		}
 		s.KVPoolBytes = d.kvp.charged()

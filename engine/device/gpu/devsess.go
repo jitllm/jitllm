@@ -65,6 +65,10 @@ type devSess struct {
 	// history sent home, so a caller that relocates can; only a call's own
 	// pages stream blocks (streamForRoom).
 	asking bool
+	// noHome is set beside asking by an ask that sends no history home
+	// (ReserveKVKept): it is answered by growth alone, and the caller
+	// moves blocks for the rest.
+	noHome bool
 	// kept is the session's kept rows of a call (reckeep.go), and keeping
 	// is set while a step that keeps them forms and binds a linear block.
 	kept    *recKeep

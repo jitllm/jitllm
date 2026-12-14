@@ -318,6 +318,21 @@ type Instance struct {
 	// gpuTarget is where the seam is heading; gpuLayers is where it is.
 	gpuTarget int
 	seam      *seamTuner
+	// hr is HistoryMeasured's state (historyroom.go); stepFrom and
+	// stepDecode are the step under way's start and its rows, one a
+	// decoding session, 0 for a step that is not every run's next token
+	// (a prompt's).
+	hr         histRoom
+	stepFrom   time.Time
+	stepDecode int
+	// histAsk is set while relocateUntil makes a history's room
+	// (relocateHistory).
+	histAsk bool
+	// rowsRuns, rowsN and rowsErr are the step under way and its rows'
+	// room, rowsRuns nil outside one (rowsFit).
+	rowsRuns []Run
+	rowsN    int
+	rowsErr  error
 	// prof is m.opt.profile, copied at construction so tick/tock (every op of
 	// every layer) read one field. WithProfile is a load option, so the copy
 	// is exact.
@@ -2729,7 +2744,15 @@ func (s *Instance) relocateFor(pos int) {
 	if s.ld == nil {
 		return
 	}
-	s.relocateUntil(pos, func() bool { return s.ld.ReserveKV(pos) })
+	s.relocateHistory(pos, func() bool { return s.reserveKV(s.Session, pos) })
+}
+
+// relocateHistory is relocateUntil for a history's room, which the history
+// room's measurement times (histShort).
+func (s *Instance) relocateHistory(pos int, fits func() bool) {
+	s.histAsk = true
+	defer func() { s.histAsk = false }()
+	s.relocateUntil(pos, fits)
 }
 
 // relocateUntil moves blocks off the device -- to a later card, or home under
@@ -2747,7 +2770,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 	// listed: a block declined at the attach is owed with or without
 	// SetRelocate.
 	if s.listed(routeLanes) {
-		s.reclaim(pos)
+		s.reclaim(pos, fits)
 	}
 	if s.devCount() > 0 && s.askRoom(fits) {
 		return
@@ -2757,7 +2780,18 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		return
 	}
 	defer func() { s.roomSeen = s.roomGen() }() // our own moves are not news
-	for s.devCount() > 0 && !fits() {
+	// Where blocks were to make the room and none could, the history goes
+	// home after all (histGaveUp).
+	gaveUp := false
+	defer func() {
+		if gaveUp {
+			s.histGaveUp(fits)
+		}
+	}()
+	for first := true; s.devCount() > 0 && !fits(); first = false {
+		if first && s.histAsk && s.histShort() {
+			continue
+		}
 		// A kernel that did not build is not room, and no block's move gives
 		// it one: nothing moves, and the step that needs the kernel meets the
 		// failure and returns it (refusal).
@@ -2777,6 +2811,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		if li < 0 {
 			// Every device block is pinned: the token takes the refusal,
 			// and a floor's squeeze pages the weights instead.
+			gaveUp = true
 			s.settleSqueeze()
 			return
 		}
@@ -2784,6 +2819,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		// block whose history cannot move stays, and the token takes the
 		// device's refusal as it would have without this.
 		if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
+			gaveUp = true
 			return
 		}
 		// A later device first, whether or not SetRelocate is on: moving the
@@ -2806,6 +2842,7 @@ func (s *Instance) relocateUntil(pos int, fits func() bool) {
 		// A block on its new card without its history would attend over
 		// nothing, so that one comes home even without SetRelocate.
 		if !toCPU && !spilled {
+			gaveUp = true
 			s.settleSqueeze()
 			return
 		}
@@ -2860,10 +2897,7 @@ func (s *Instance) relocateOff(li int) {
 	}
 	// -gpu-grow would adopt the block straight back next token.
 	s.gpuTarget = min(s.gpuTarget, s.gpuLayers)
-	if s.moved == nil {
-		s.moved = make([]bool, len(s.m.Layers))
-	}
-	s.moved[li] = true
+	s.markMoved(li)
 	if s.declinedAt != nil {
 		s.declinedAt[li] = false
 	}
@@ -2883,10 +2917,17 @@ func (s *Instance) relocateOff(li int) {
 // its size until the next report; a smaller one is still offered, since
 // blocks differ in size (a mixture's beside a dense one, a recurrent block's
 // beside an attention block's) and partial room may hold it.
-func (s *Instance) reclaim(pos int) {
+//
+// A block comes back only where the card has room for it and for a step's
+// history ahead (roomAhead) with nothing sent home (reserveKept), and the
+// ask it is reclaimed for (fits) still fits: one that pushed the history it
+// gave way to off the card, or the step's room, would be sent back by the
+// same step, nor the room of the step's rows (rowsFit).
+func (s *Instance) reclaim(pos int, fits func() bool) {
 	if s.moved == nil || s.roomGen() == s.roomSeen {
 		return
 	}
+	ahead := s.roomAhead(pos)
 	refused := uint64(math.MaxUint64)
 	for li, was := range s.moved {
 		if !was {
@@ -2927,7 +2968,7 @@ func (s *Instance) reclaim(pos int) {
 				ok = s.migrateKV(b, s.pos, true) && s.migrateRec(b, true)
 			}
 		}
-		if !ok || !s.ld.ReserveKV(pos) {
+		if !ok || !s.reserveKept(ahead) || !fits() || !s.rowsFit() {
 			// The blocks' history is still on the host (MigrateKV copies), so
 			// giving them back loses nothing.
 			for b := lo; b < hi; b++ {
@@ -3496,6 +3537,7 @@ func (s *Instance) ForwardEmbd(e []float32) ([]float32, error) {
 //	    x += Wdown · (act(Wgate h) * Wup h)
 //	logits = Woutput · rmsnorm(x, output_norm)
 func (s *Instance) Forward(token int32) ([]float32, error) {
+	s.stepFrom, s.stepDecode = time.Now(), 1
 	defer s.fr.Enter()()
 	if err := s.marksHeld(); err != nil {
 		return nil, err
@@ -4019,6 +4061,7 @@ func (s *Instance) setLD(ld nn.LayerDevice) {
 	s.setPlace(routeView, ld)
 	s.ldRoom, _ = ld.(nn.RoomReporter)
 	s.ldSpill, _ = ld.(nn.Spiller)
+	s.ldKeep, _ = ld.(nn.HistoryKeeper)
 	s.ldStep, _ = ld.(nn.SessionStepper)
 	s.ldRows, _ = ld.(nn.RowsDevice)
 	s.ldInputs, _ = ld.(nn.LayerInputDevice)

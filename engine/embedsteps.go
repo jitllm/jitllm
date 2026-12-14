@@ -270,6 +270,8 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 	if err := in.use(sess[0]); err != nil {
 		return false, err
 	}
+	in.rowsRuns = runs
+	defer in.rowsDone()
 	if err := reserveRuns(runs); err != nil {
 		return false, err
 	}

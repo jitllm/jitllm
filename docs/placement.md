@@ -85,5 +85,17 @@ beside it where it was one.
 ./jitllm run -keep-free 10%,cpu=5% -devices cuda:0=80%,cpu models/model.jlm "Hello"
 ```
 
+When a conversation's history outgrows a card that nothing else on it can
+give way to, room is made one of two ways: blocks move to the CPU with their
+history, or the history's oldest pages go to host memory and are read back
+in passes at every step. By default the first shortage times a few decode
+steps under each and keeps the faster, blocks unless history in host memory
+is faster by 5%; the answer is kept in the tune store for that card, the CPU
+beside it and the model's shape, and history in host memory is timed again
+whenever its pages there have doubled. Either way the instance settles: a
+block comes back only for room nothing sent home to make. `jitllmd -outgrow
+cpu|home|measured` and `JITLLM_OUTGROW` for `jitllm` force the choice
+(`engine.WithHistoryRoom`).
+
 Shared CPU/GPU memory (an integrated GPU, Apple silicon) is counted once.
 Paging trades memory for reads, so a fast SSD helps when weights exceed RAM.
