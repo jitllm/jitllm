@@ -27,10 +27,10 @@ type splitRest struct{ s *Instance }
 // split by where its pages are: each pick's weight masked to the card's
 // picks and the host's share added to the routed experts' sum before the
 // rest of the block reads it (graph.SplitAdd).
-// Nil where the instance splits nothing or the block's experts cannot be
-// run apart.
+// Nil where the instance splits nothing -- the CPU unlisted runs none of a
+// step -- or the block's experts cannot be run apart.
 func (s *Instance) splitGraph(li int) *graph.Graph {
-	if s.opt.noSplit || !s.c.MoEAt(li) {
+	if s.opt.noSplit || !s.listed(routeLanes) || !s.c.MoEAt(li) {
 		return nil
 	}
 	return s.m.DerivedBlockGraph(li, splitSum, func(g *graph.Graph) *graph.Graph {
@@ -52,7 +52,7 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 func (s *Instance) composeSplits(lo, hi int) {
 	sd, card := s.ld.(nn.SplitDevice)
 	sp, cpu := s.places[routeLanes].(nn.SplitPlacer)
-	if !card || !cpu || s.opt.noSplit || !s.c.MoE() {
+	if !card || !cpu || s.opt.noSplit || !s.listed(routeLanes) || !s.c.MoE() {
 		return
 	}
 	held := false
