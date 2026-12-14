@@ -763,9 +763,9 @@ const (
 // the rates the tier measures (devTier.missUploads), which one run and the
 // next, or a run and its poisoned twin, measure apart: synth-llama4-q8's
 // budget arm on Vulkan uploaded at 112 decoded steps in one run and at none
-// in the next. Each arm pins them: the budget arm uploads every miss, so it
-// streams at decode, and the cache uploads a prompt's misses and runs a
-// decoded row's on the host (splitDecodeMisses).
+// in the next. Each arm pins them to upload every miss, so the budget arm
+// streams at decode; a step whose pages are all held still splits
+// (splitIn), and the host's half of a split is TestMissesFollowTheMeasuredCost's.
 func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
@@ -904,7 +904,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
 			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
-		}), splitDecodeMisses()}
+		}), uploadMisses()}
 	}
 	return nil
 }
