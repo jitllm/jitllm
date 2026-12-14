@@ -33,7 +33,10 @@ import (
 // to b and decodes the first's tokens at the first's positions, so each of
 // its misses is a page a's space holds. Each miss on a, where b held
 // nothing, came from the host; each on b came from a where a's link beats
-// the host's, and from the host where the host is stated faster.
+// the host's, and from the host where the host is stated faster. The split
+// selection is off: a miss a ran on the host (WithSplitSelection) is a page
+// a never held, and a step split by the measured rates runs on the CPU in
+// one arm and not the next.
 //
 // vulkan: a move onto a card of a backend with no card-to-card copy takes
 // every page from the host.
@@ -285,9 +288,7 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 		t.Fatal(err)
 	}
 	defer m.Close()
-	// The tuner off, as moveRun's: the arms' logits are compared bit for bit,
-	// and a reduction order each process tunes for itself differs by an ulp.
-	opts := append([]gpu.Option{gpu.WithDevices(a + "," + b), gpu.WithDeviceTune(gpu.TuneOff)}, streamedSpace(m.Cfg.NExpert*m.Cfg.NLayer)...)
+	opts := append([]gpu.Option{gpu.WithDevices(a + "," + b)}, streamedSpace(m.Cfg.NExpert*m.Cfg.NLayer)...)
 	if stated != nil {
 		opts = append(opts, gpu.WithLinkRates(stated))
 	}
@@ -299,7 +300,7 @@ func expertRun(t *testing.T, path, a, b string, stated gpu.LinkRates) sourceRun 
 	distinctCards(t, g)
 	const ntok = 12
 	prompt := []int32{1, 5, 9, 13, 17, 21}
-	io := []Option{WithKVF16(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
+	io := []Option{WithKVF16(false), WithSplitSelection(false), WithPlacement(Placement{Rest: &Place{On: a}, Head: &Place{On: a}})}
 	open := func() *Instance {
 		s := testInstance(t, m, len(prompt)+ntok+1, io...)
 		if err := s.SetDevice(g); err != nil {
