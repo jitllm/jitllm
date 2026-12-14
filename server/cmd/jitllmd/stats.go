@@ -96,6 +96,7 @@ func printServerInfo(w io.Writer, i *v1.ServerInfo) {
 }
 
 func printStats(w io.Writer, s *v1.GetStatsResponse) {
+	printHostPageCache(w, s.GetHostPageCache())
 	for _, m := range s.GetModels() {
 		fmt.Fprintf(w, "\nmodel %s   %d session(s)   %d tok generated, %d prefilled\n",
 			m.GetModelId(), m.GetSessions(), m.GetTokensGenerated(), m.GetTokensPrefilled())
@@ -173,4 +174,25 @@ func printResidency(w io.Writer, pad string, r *v1.Residency) {
 		pad, r.GetPageIns(), r.GetEvictions(), r.GetDropped())
 	fmt.Fprintf(w, "%sread     %s from the file in %d request(s), every device's frames\n",
 		pad, bytesOf(r.GetBytesRead()), r.GetReadRequests())
+}
+
+// printHostPageCache is the process's host page cache: each pool's bytes, what
+// it served and what was read, and the heat ranking its pages.
+func printHostPageCache(w io.Writer, c *v1.HostPageCache) {
+	if c == nil {
+		return
+	}
+	gib := func(n uint64) float64 { return float64(n) / (1 << 30) }
+	fmt.Fprintf(w, "host page cache")
+	for _, p := range c.GetPools() {
+		fmt.Fprintf(w, "   %s %.2f of %.2f GiB", p.GetLocation(), gib(p.GetHeldBytes()), gib(p.GetEffectiveBytes()))
+		if l := p.GetLockedBytes(); l > 0 {
+			fmt.Fprintf(w, " (%.2f locked)", gib(l))
+		}
+	}
+	fmt.Fprintf(w, "\n  %d hit(s) %.2f GiB, %d read(s) %.2f GiB, %.2f GiB read again; %d admitted, %d refused, %d evicted\n",
+		c.GetHits(), gib(c.GetHitBytes()), c.GetReads(), gib(c.GetReadBytes()), gib(c.GetReadAgainBytes()),
+		c.GetAdmitted(), c.GetRefused(), c.GetEvicted())
+	fmt.Fprintf(w, "  heat half-life %d s, coldest held %.2f/s, hottest out %.2f/s\n",
+		c.GetHalfLifeMillis()/1000, c.GetColdestHeldPerSecond(), c.GetHottestOutPerSecond())
 }

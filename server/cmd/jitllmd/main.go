@@ -187,6 +187,10 @@ func serve(args []string) {
 		"memory every load leaves free, kept while models run: one figure for every device and the host (2G, or 10% "+
 			"of each one's total), or per device (cuda:0=2G,cpu=5%); -devices cuda:0=12G/2G (or =80%/10%) gives one "+
 			"card a maximum and a floor")
+	hostCache := fs.String("host-page-cache", "auto",
+		"host memory kept for pages no loaded model's instance holds, shared by every model, so a card or a later "+
+			"instance takes them back without a read: auto (the room the host's budget leaves), off, bytes (64G) "+
+			"or a share of the host's memory (25%); resized at run time by SetHostPageCache")
 	gpuLayers := fs.Int("gpu-layers", -1, "blocks to place on a device for -load; -1 is as many as fit")
 	sessions := fs.Int("sessions", 1, "concurrent sessions each linear device block reserves a recurrent state for, for -load (attention history is paged)")
 	maxSeq := fs.Int("max-seq", 0, "default KV capacity per session, in positions (default: the model's context length)")
@@ -295,6 +299,10 @@ func serve(args []string) {
 	if err != nil {
 		fatal("-keep-free: %v", err)
 	}
+	cacheSize, err := engine.ParsePageCache(*hostCache)
+	if err != nil {
+		fatal("-host-page-cache: %v", err)
+	}
 
 	var storeBytes uint64
 	if *storeMax != "" {
@@ -380,6 +388,7 @@ func serve(args []string) {
 		KVF16:            kvWidth,
 		NoReoffer:        !*reoffer,
 		KeepFree:         keep,
+		HostPageCache:    &cacheSize,
 		OffHeap:          goheap.OffHeap,
 		GC:               sched.GCPlan{Reserve: goheap.Reserve()},
 		PromptStore:      store,

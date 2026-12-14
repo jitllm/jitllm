@@ -873,7 +873,9 @@ type GetStatsResponse struct {
 	Host       *HostMemory            `protobuf:"bytes,5,opt,name=host,proto3" json:"host,omitempty"`
 	// What the orchestrator has done: its
 	// counters, and its most recent moves, oldest first.
-	Orchestrator  *OrchestratorStats `protobuf:"bytes,6,opt,name=orchestrator,proto3" json:"orchestrator,omitempty"`
+	Orchestrator *OrchestratorStats `protobuf:"bytes,6,opt,name=orchestrator,proto3" json:"orchestrator,omitempty"`
+	// The process's host page cache, shared by every model.
+	HostPageCache *HostPageCache `protobuf:"bytes,7,opt,name=host_page_cache,json=hostPageCache,proto3" json:"host_page_cache,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -946,6 +948,13 @@ func (x *GetStatsResponse) GetHost() *HostMemory {
 func (x *GetStatsResponse) GetOrchestrator() *OrchestratorStats {
 	if x != nil {
 		return x.Orchestrator
+	}
+	return nil
+}
+
+func (x *GetStatsResponse) GetHostPageCache() *HostPageCache {
+	if x != nil {
+		return x.HostPageCache
 	}
 	return nil
 }
@@ -1365,7 +1374,7 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x0fGetStatsRequest\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x02 \x01(\tR\tsessionId\"\xb1\x02\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\"\xf3\x02\n" +
 	"\x10GetStatsResponse\x12\x1f\n" +
 	"\vunix_millis\x18\x01 \x01(\x03R\n" +
 	"unixMillis\x12-\n" +
@@ -1373,7 +1382,8 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\bsessions\x18\x03 \x03(\v2\x17.jitllm.v1.SessionStatsR\bsessions\x12+\n" +
 	"\adevices\x18\x04 \x03(\v2\x11.jitllm.v1.DeviceR\adevices\x12)\n" +
 	"\x04host\x18\x05 \x01(\v2\x15.jitllm.v1.HostMemoryR\x04host\x12@\n" +
-	"\forchestrator\x18\x06 \x01(\v2\x1c.jitllm.v1.OrchestratorStatsR\forchestrator\"\xea\x01\n" +
+	"\forchestrator\x18\x06 \x01(\v2\x1c.jitllm.v1.OrchestratorStatsR\forchestrator\x12@\n" +
+	"\x0fhost_page_cache\x18\a \x01(\v2\x18.jitllm.v1.HostPageCacheR\rhostPageCache\"\xea\x01\n" +
 	"\x11OrchestratorStats\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1e\n" +
 	"\n" +
@@ -1440,6 +1450,7 @@ var file_jitllm_v1_telemetry_proto_goTypes = []any{
 	(*Device)(nil),                // 14: jitllm.v1.Device
 	(*Residency)(nil),             // 15: jitllm.v1.Residency
 	(*HostMemory)(nil),            // 16: jitllm.v1.HostMemory
+	(*HostPageCache)(nil),         // 17: jitllm.v1.HostPageCache
 }
 var file_jitllm_v1_telemetry_proto_depIdxs = []int32{
 	14, // 0: jitllm.v1.ServerInfo.devices:type_name -> jitllm.v1.Device
@@ -1453,19 +1464,20 @@ var file_jitllm_v1_telemetry_proto_depIdxs = []int32{
 	14, // 8: jitllm.v1.GetStatsResponse.devices:type_name -> jitllm.v1.Device
 	16, // 9: jitllm.v1.GetStatsResponse.host:type_name -> jitllm.v1.HostMemory
 	9,  // 10: jitllm.v1.GetStatsResponse.orchestrator:type_name -> jitllm.v1.OrchestratorStats
-	10, // 11: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
-	0,  // 12: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
-	7,  // 13: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
-	11, // 14: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
-	12, // 15: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
-	8,  // 16: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
-	8,  // 17: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
-	13, // 18: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
-	16, // [16:19] is the sub-list for method output_type
-	13, // [13:16] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	17, // 11: jitllm.v1.GetStatsResponse.host_page_cache:type_name -> jitllm.v1.HostPageCache
+	10, // 12: jitllm.v1.OrchestratorStats.moves:type_name -> jitllm.v1.OrchestratorMove
+	0,  // 13: jitllm.v1.GetServerInfoResponse.info:type_name -> jitllm.v1.ServerInfo
+	7,  // 14: jitllm.v1.TelemetryService.GetStats:input_type -> jitllm.v1.GetStatsRequest
+	11, // 15: jitllm.v1.TelemetryService.WatchStats:input_type -> jitllm.v1.WatchStatsRequest
+	12, // 16: jitllm.v1.TelemetryService.GetServerInfo:input_type -> jitllm.v1.GetServerInfoRequest
+	8,  // 17: jitllm.v1.TelemetryService.GetStats:output_type -> jitllm.v1.GetStatsResponse
+	8,  // 18: jitllm.v1.TelemetryService.WatchStats:output_type -> jitllm.v1.GetStatsResponse
+	13, // 19: jitllm.v1.TelemetryService.GetServerInfo:output_type -> jitllm.v1.GetServerInfoResponse
+	17, // [17:20] is the sub-list for method output_type
+	14, // [14:17] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_telemetry_proto_init() }
