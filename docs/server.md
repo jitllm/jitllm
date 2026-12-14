@@ -248,7 +248,7 @@ prompt store a Speculator does not use).
 
 | `jitllmd` verb | What it does |
 |---|---|
-| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-host-mem`, `-keep-free`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
+| `serve` | run the daemon (`-addr`, `-api-key`, `-allow-origin`, `-tls-cert`, `-tls-key`, `-tls-self-signed`, `-models`, `-load`, `-id`, `-devices`, `-maxmem`, `-host-mem`, `-keep-free`, `-host-page-cache`, `-max-batch`, `-max-queue`, `-kv-cache`; `jitllmd serve -h` lists every flag) |
 | `run` | stream a generation from a running daemon |
 | `models` | list, describe, load and unload models (`-unload ID -force` closes sessions holding it instead of refusing) |
 | `devices` | the hardware and the memory that is actually spendable |

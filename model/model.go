@@ -1296,15 +1296,16 @@ func (m *Model) PageFaults() int64 {
 func (m *Model) DirectIO() bool { return m.Container != nil && m.Container.Direct() }
 
 // CPUResidentBlocks is how many of this model's block pages the CPU device's
-// frames currently hold. RSS cannot stand in for it: a released page shows only
-// when the collector runs, and the KV cache dwarfs the weights anyway.
+// frames currently hold: fr's own, not the process's page cache's. RSS cannot
+// stand in for it: a released page shows only when the collector runs, and
+// the KV cache dwarfs the weights anyway.
 func (m *Model) CPUResidentBlocks(fr *jlm.Frames) int {
 	if m.Container == nil || fr == nil {
 		return 0
 	}
 	n := 0
 	for i := 0; i < len(m.Layers); i++ {
-		if fr.Resident(m.Container.PageOf(i)) {
+		if fr.Retains(m.Container.PageOf(i)) {
 			n++
 		}
 	}
@@ -1429,7 +1430,7 @@ func (m *Model) PageStats(fr *jlm.Frames) (frames int, in, out int64) {
 		return 0, 0, 0
 	}
 	in, out = fr.Faults()
-	return fr.ResidentPages(), in, out
+	return fr.RetainedPages(), in, out
 }
 
 // pageIn faults block li in and re-points its weights at the frame it landed

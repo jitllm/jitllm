@@ -107,11 +107,14 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 		defer s.Close()
 		return costRun(t, s, prompt, ids, nil)
 	}()
+	// The part arms run at both of the page cache's ends: at size 0 the
+	// pager re-reads what the budget let go, and at auto the cache keeps it.
 	type budget struct {
 		name     string
 		bytes    uint64
 		holds    bool
 		pageable bool
+		cache    sched.Mem
 	}
 	locks := strings.HasPrefix(spec, "cuda")
 	for _, rate := range []struct {
@@ -120,9 +123,10 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}{{"host-cheaper", hostMisses()}, {"upload-cheaper", uploadMisses()}} {
 		t.Run(rate.name, func(t *testing.T) {
 			var holds costLogits
-			bs := []budget{{"holds", total + total/4, true, false}, {"part", experts / 2, false, false}}
+			bs := []budget{{"holds", total + total/4, true, false, sched.Auto()},
+				{"part", experts / 2, false, false, sched.Mem{}}, {"part, cached", experts / 2, false, false, sched.Auto()}}
 			if locks && rate.name == "upload-cheaper" {
-				bs = append(bs, budget{"holds, pageable", total + total/4, true, true})
+				bs = append(bs, budget{"holds, pageable", total + total/4, true, true, sched.Auto()})
 			}
 			for _, b := range bs {
 				t.Run(b.name, func(t *testing.T) {
@@ -130,7 +134,10 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 					if b.pageable {
 						opts = append(opts, gpu.WithConfig(func(c *gpu.Config) { c.StreamPageableFrames = true }))
 					}
-					got, staged, locked, pageReads := hostExpertsArm(t, m, spec, opts, b.bytes, b.holds, rate.name == "upload-cheaper" && !b.pageable, maxSeq, prompt, warm, meas)
+					pc := NewPageCache(b.cache)
+					defer pc.Close()
+					got, staged, locked, pageReads := hostExpertsArm(t, m, spec, opts, pc, b.bytes, b.holds, rate.name == "upload-cheaper" && !b.pageable, maxSeq, prompt, warm, meas)
+					cached := !b.holds && !b.cache.Zero()
 					checkCardLogits(t, got, cpu, !real)
 					switch {
 					case b.pageable && staged == 0:
@@ -141,7 +148,14 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 						t.Fatalf("with a budget that holds every page, the measured tokens copied %d bytes on the host before sending them: a miss is staged, not sent from its frame", staged)
 					case locks && staged != 0:
 						t.Fatalf("with half the experts held, the measured tokens copied %d bytes on the host before sending them: a page read in for a miss was not locked before its send", staged)
-					case locks && !b.holds && rate.name == "upload-cheaper" && pageReads == 0:
+					case cached && pc.Stats().Counts.Evicted+pc.Stats().Counts.Refused != 0:
+						// The file's earlier arms read every page already, so a
+						// first read here counts as read again; what the cache
+						// let go is what would be read twice.
+						t.Fatalf("with room for every page, the page cache let pages go: %v", pc.Stats())
+					case cached && pc.Stats().Counts.Hits == 0:
+						t.Fatal("the part arm at auto took no page from the cache: the arm did not page through it")
+					case !cached && locks && !b.holds && rate.name == "upload-cheaper" && pageReads == 0:
 						t.Fatalf("with half the experts held, the measured tokens read no page: nothing was registered in the window the allocation count covers")
 					case b.holds && locks && locked == 0:
 						t.Fatalf("%s registered none of the host's frames: the misses were not sent from page-locked memory", spec)
@@ -169,14 +183,14 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 // hostExpertsArm runs prompt, warm and meas teacher-forced on an instance of
 // page budget bytes with every block on the card streaming its experts, and
 // holds the arm to what its budget promises (TestStreamedExpertsComeFromTheHost).
-func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option, bytes uint64, holds, allocFree bool, maxSeq int, prompt, warm, meas []int32) (r costLogits, staged, locked, pageReads int64) {
+func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option, pc *PageCache, bytes uint64, holds, allocFree bool, maxSeq int, prompt, warm, meas []int32) (r costLogits, staged, locked, pageReads int64) {
 	t.Helper()
 	g, err := openGPU(t, append(append([]gpu.Option{gpu.WithDevices(spec)}, opts...), streamedSpace(splitSlots(m))...)...)
 	if err != nil || g == nil {
 		noDevice(t, spec, err)
 	}
 	defer g.Close()
-	s := testInstance(t, m, maxSeq, WithKVF16(false), WithPageBudget(sched.Bytes(bytes)))
+	s := testInstance(t, m, maxSeq, WithKVF16(false), WithPageBudget(sched.Bytes(bytes)), WithPageCache(pc))
 	defer s.Close()
 	if err := s.SetDevice(g); err != nil {
 		t.Fatal(err)
