@@ -412,6 +412,120 @@ func (g *devTier) rewind(sid uint64, kp *kvPool, s seqID, pos int) error {
 	return g.flushTabs()
 }
 
+// historyBack brings session sid's pages in host memory back onto the card,
+// each sequence's whole evicted prefix or none of it, and reports whether
+// none of the session's history is left in host memory. The ids are made by
+// growth alone, as a kept ask's are (ReserveKVKept): nothing goes home for
+// them. Afterwards the session's calls read their history on the card again,
+// in one pass.
+func (g *devTier) historyBack(sid uint64) bool {
+	g = g.bareView(sid)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kp := g.kvPages()
+	if !g.paged || kp == nil {
+		return true
+	}
+	g.quiesce()
+	if err := g.flushTabs(); err != nil {
+		g.fail(err.Error())
+		return false
+	}
+	back := true
+	for s, e := range kp.evicted {
+		if s.sid == sid && e > 0 {
+			back = g.seqBack(kp, s) && back
+		}
+	}
+	return back
+}
+
+// historyAway is the most pages of session sid's history, per block, in host
+// memory here.
+func (g *devTier) historyAway(sid uint64) int {
+	g = g.bareView(sid)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	kp := g.kvPages()
+	if kp == nil {
+		return 0
+	}
+	n := 0
+	for s, e := range kp.evicted {
+		if s.sid == sid {
+			n = max(n, e)
+		}
+	}
+	return n
+}
+
+// seqBack is historyBack for sequence s. Callers hold g.mu, between
+// submissions.
+func (g *devTier) seqBack(kp *kvPool, s seqID) bool {
+	homed := func(l *kvLayerPool) int {
+		n := 0
+		for _, p := range l.home[s] {
+			if p != nil {
+				n++
+			}
+		}
+		return n
+	}
+	for _, l := range kp.layers {
+		n := homed(l)
+		if n == 0 || len(l.free) >= n {
+			continue
+		}
+		l.fence()
+		l.reclaimNamed(n - len(l.free))
+		if len(l.free) >= n {
+			continue
+		}
+		// Each layer grows by its own pages and no more: a doubling would
+		// take the room the next layer's pages need.
+		g.quiesce()
+		if g.growKVLayerBy(kp, l, l.n+n-len(l.free), false, true) != nil {
+			return false
+		}
+	}
+	// One layer's growth may have taken another's free ids back (kvCompact).
+	for _, l := range kp.layers {
+		if len(l.free) < homed(l) {
+			return false
+		}
+	}
+	for _, l := range kp.layers {
+		kw, vw := l.geom.kWords(kp.p), l.geom.vWords(kp.p)
+		for j, page := range l.home[s] {
+			if page == nil {
+				continue
+			}
+			id := l.free[len(l.free)-1]
+			l.free = l.free[:len(l.free)-1]
+			if err := l.k.WriteAt(int(id)*kw*4, f32b(page[:kw])); err != nil {
+				g.fail(err.Error())
+				return false
+			}
+			if vw > 0 {
+				if err := l.v.WriteAt(int(id)*vw*4, f32b(page[kw:])); err != nil {
+					g.fail(err.Error())
+					return false
+				}
+			}
+			l.owned[s][j] = id
+			g.tabPend = append(g.tabPend, tabWrite{l.tab, kp.ranges[s].off + j, l.owned[s][j : j+1]})
+			g.KVPagesBack++
+		}
+		delete(l.home, s)
+	}
+	delete(kp.evicted, s)
+	if err := g.flushTabs(); err != nil {
+		g.fail(err.Error())
+		return false
+	}
+	return true
+}
+
 // forgetFrom drops s's history from page keep on: evicted pages go from host memory
 // and the counts shrink to match. Callers hold g.mu.
 func (kp *kvPool) forgetFrom(s seqID, keep int) {

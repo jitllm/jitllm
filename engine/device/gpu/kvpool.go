@@ -572,7 +572,7 @@ func (g *devTier) freePages(sid uint64, kp *kvPool, l *kvLayerPool, count int) e
 		if err != nil {
 			g.fail("KV growth: " + err.Error())
 		}
-		if err != nil && !g.evictForRoom(sid, kp, l, count) && !(errors.Is(err, ErrKVCapacity) && g.evictForBytes(sid, kp, l, count)) {
+		if err != nil && (g.noHome || !g.evictForRoom(sid, kp, l, count) && !(errors.Is(err, ErrKVCapacity) && g.evictForBytes(sid, kp, l, count))) {
 			if !errors.Is(err, ErrKVCapacity) || g.asking || !g.streamForRoom(kp.pageBytes(l)*uint64(count-min(count, len(l.free)))) {
 				return err
 			}
@@ -659,6 +659,12 @@ func (g *devTier) growKVLayer(kp *kvPool, l *kvLayerPool, want int) error {
 // (growHold): compacting the other layers for it would give back the pages
 // growAhead just grew them.
 func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool) error {
+	return g.growKVLayerBy(kp, l, want, ahead, false)
+}
+
+// growKVLayerBy is growKVLayerIn; exact grows to want and no further, for a
+// growth that must leave the room past it to other layers (seqBack).
+func (g *devTier) growKVLayerBy(kp *kvPool, l *kvLayerPool, want int, ahead, exact bool) error {
 	limit := kp.maxPages(l)
 	if want > limit {
 		return fmt.Errorf("%w: %d page(s) wanted, the backend's buffer limit allows %d", ErrKVCapacity, want, limit)
@@ -677,6 +683,9 @@ func (g *devTier) growKVLayerIn(kp *kvPool, l *kvLayerPool, want int, ahead bool
 	// the batched scratches the admitted rows' steps run in, which a pool
 	// doubled into the whole card refused, padding every step to the widest.
 	grow := l.n * 2
+	if exact {
+		grow = want
+	}
 	if g.kvPromise > 0 {
 		grow = min(grow, l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1)
 	}

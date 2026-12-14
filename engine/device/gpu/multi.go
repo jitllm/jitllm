@@ -3143,19 +3143,57 @@ func (g *GPU) reserveKVSeqs(sid uint64, bases, ends []int) bool {
 
 // ReserveKV is reserveKV for the zero session: a caller that never attached.
 func (g *GPU) ReserveKV(pos int) bool {
-	return g.reserveKV(0, pos)
+	return g.reserveKV(0, pos, false)
+}
+
+// ReserveKVKept is ReserveKV answered by growth alone: no history goes to
+// host memory for it (nn.HistoryKeeper).
+func (g *GPU) ReserveKVKept(pos int) bool {
+	return g.reserveKV(0, pos, true)
+}
+
+// HistoryBack is historyBack for the zero session: a caller that never
+// attached.
+func (g *GPU) HistoryBack() bool {
+	return g.historyBack(0)
+}
+
+// historyBack brings session sid's history in host memory back onto every
+// device holding a block, and reports whether none is left there
+// (devTier.historyBack).
+func (g *GPU) historyBack(sid uint64) bool {
+	var buf [ownersStack]*devTier
+	back := true
+	for _, d := range g.owners(sid, buf[:0]) {
+		back = d.historyBack(sid) && back
+	}
+	return back
+}
+
+// HistoryAway is historyAway for the zero session.
+func (g *GPU) HistoryAway() int { return g.historyAway(0) }
+
+// historyAway is the most pages of session sid's history, per block, any
+// device holding a block keeps in host memory.
+func (g *GPU) historyAway(sid uint64) int {
+	var buf [ownersStack]*devTier
+	n := 0
+	for _, d := range g.owners(sid, buf[:0]) {
+		n = max(n, d.historyAway(sid))
+	}
+	return n
 }
 
 // reserveKV makes every device that holds a block able to take `pos` positions.
 // It is all or nothing: the caller is about to migrate a whole prefix, and a
 // partial reservation would leave one sequence split across two tiers at two
 // different depths.
-func (g *GPU) reserveKV(sid uint64, pos int) bool {
+func (g *GPU) reserveKV(sid uint64, pos int, keep bool) bool {
 	g.resetCause(sid, true)
 	var buf [ownersStack]*devTier
 	var refused *devTier
 	for _, d := range g.owners(sid, buf[:0]) {
-		if !d.reserveKV(sid, pos) {
+		if !d.reserveKV(sid, pos, keep) {
 			refused = d
 			break
 		}

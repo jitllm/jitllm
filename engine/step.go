@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/jitllm/jitllm/model"
 
@@ -142,6 +143,7 @@ func stepRuns(runs []Run, lone bool, out [][]float32) ([][]float32, error) {
 		if err := in.use(runs[0].Session); err != nil {
 			return nil, err
 		}
+		in.stepFrom, in.stepDecode = time.Now(), decodeRows(runs)
 		lg, err := stepRunsOn(runs, lone)
 		if err == nil {
 			// A step is every session's token: the seam's tuner and the grow
@@ -152,6 +154,17 @@ func stepRuns(runs []Run, lone bool, out [][]float32) ([][]float32, error) {
 		return ownList(lg, err, out)
 	}
 	return ownList(stepRunsOn(runs, lone))
+}
+
+// decodeRows is the rows of a step whose every run is its session's next
+// token, 0 for any other.
+func decodeRows(runs []Run) int {
+	for i := range runs {
+		if len(runs[i].Tokens) != 1 || runs[i].Spans != nil {
+			return 0
+		}
+	}
+	return len(runs)
 }
 
 // ownList is a step's run-by-run logits in out where the caller gave one.
@@ -215,8 +228,8 @@ func reserveRuns(runs []Run) error {
 			continue
 		}
 		room := min((need+63)&^63, se.limit)
-		if !se.ld.ReserveKV(room) {
-			if room = need; !se.ld.ReserveKV(room) && !r.Instance.reserveMoving(se, need) {
+		if in := r.Instance; !in.reserveKV(se, room) {
+			if room = need; !in.reserveKV(se, room) && !in.reserveMoving(se, need) {
 				return fmt.Errorf("%w: run %d's %d positions%s", ErrNoRoom, i, need, r.Instance.roomAdvice())
 			}
 		}
@@ -235,53 +248,61 @@ func reserveRuns(runs []Run) error {
 // after another, each prefill in chunks of at most that many.
 func roomRuns(runs []Run, rows int) error {
 	in := runs[0].Instance
+	in.rowsN, in.rowsErr = rows, nil
 	if in.ld == nil || in.devCount() == 0 {
 		return nil
 	}
-	var head *nn.Head
 	end := 0
 	for i := range runs {
-		r := &runs[i]
-		if r.Logits {
-			head = in.head
-		}
-		end = max(end, r.sess().bpos[0]+len(r.Tokens))
+		end = max(end, runs[i].sess().bpos[0]+len(runs[i].Tokens))
 	}
-	var buildErr error
-	room := func() bool {
-		for i := range runs {
-			rr, ok := runs[i].sess().ld.(nn.RowsRoomer)
-			if !ok || buildErr != nil || runs[i].Instance.devCount() == 0 {
-				continue
-			}
-			ok, err := rr.RowsRoom(rows, 1, head)
-			if err != nil {
-				buildErr = err
-				continue
-			}
-			if !ok {
-				return false
-			}
-		}
-		return true
-	}
-	if !room() {
+	if !in.rowsFit() {
 		in.noRoom++
-		in.relocateUntil(end, room)
+		in.relocateUntil(end, in.rowsFit)
 		// Every other session's history follows the blocks that moved.
 		if err := in.settleHist(); err != nil {
 			return err
 		}
 	}
-	return buildErr
+	return in.rowsErr
+}
+
+// rowsDone ends the step's ask for its rows' room.
+func (s *Instance) rowsDone() { s.rowsRuns = nil }
+
+// rowsFit reports whether the step under way (rowsRuns, set for its
+// whole run) has its rows' room on every session's view, true where none
+// is; a scratch that does not build is rowsErr.
+func (s *Instance) rowsFit() bool {
+	var head *nn.Head
+	for i := range s.rowsRuns {
+		if s.rowsRuns[i].Logits {
+			head = s.head
+		}
+	}
+	for i := range s.rowsRuns {
+		rr, ok := s.rowsRuns[i].sess().ld.(nn.RowsRoomer)
+		if !ok || s.rowsErr != nil || s.rowsRuns[i].Instance.devCount() == 0 {
+			continue
+		}
+		ok, err := rr.RowsRoom(s.rowsN, 1, head)
+		if err != nil {
+			s.rowsErr = err
+			continue
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // reserveMoving reserves need positions of se's history on s's device,
 // moving blocks to the CPU, every session's history of each with it, until
 // they fit (relocateUntil); false where they do not.
 func (s *Instance) reserveMoving(se *Session, need int) bool {
-	fits := func() bool { return s.settleHist() == nil && se.ld.ReserveKV(need) }
-	s.relocateUntil(need, fits)
+	fits := func() bool { return s.settleHist() == nil && s.reserveKV(se, need) }
+	s.relocateHistory(need, fits)
 	return fits()
 }
 
@@ -324,6 +345,11 @@ func stepRunsOn(runs []Run, lone bool) ([][]float32, error) {
 		rows += len(r.Tokens)
 		pictures = pictures || r.Spans != nil
 	}
+	// A block coming back through the step leaves its rows their room too
+	// (reclaim).
+	in := runs[0].Instance
+	in.rowsRuns, in.rowsN, in.rowsErr = runs, min(rows, MaxStepRows), nil
+	defer in.rowsDone()
 	if err := reserveRuns(runs); err != nil {
 		return nil, err
 	}

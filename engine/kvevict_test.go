@@ -168,7 +168,8 @@ func (eg *evictGate) open(t *testing.T, sq *evictSqueeze, cfg func(*gpu.Config),
 		noDevice(t, "device", err)
 	}
 	t.Cleanup(g.Close)
-	st := testInstance(t, eg.m, eg.seq())
+	// The history goes home: what this gate runs is its eviction.
+	st := testInstance(t, eg.m, eg.seq(), WithHistoryRoom(HistoryHome))
 	t.Cleanup(func() { st.Close() })
 	if err := st.SetDevice(g); err != nil {
 		t.Fatal(err)
