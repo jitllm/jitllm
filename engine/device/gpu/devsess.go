@@ -191,6 +191,10 @@ type devSess struct {
 	// recDescW is recDesc's words between submissions, recDescC the
 	// composer's in the shared form.
 	recDescW, recDescC []uint32
+	// rewindBack is rewindable's blocks, reused between rewinds, and
+	// mineKeys layersOnce's of this session's recordings.
+	rewindBack []*recPair
+	mineKeys   []graphKey
 	// stepRS is the ragStep GPU.layersRows hands this device, its slices
 	// reused from step to step.
 	stepRS ragStep

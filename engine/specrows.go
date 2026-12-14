@@ -49,36 +49,64 @@ type rowsOut struct {
 }
 
 // hiddenOf points a head's hidden readback at the step's destination for the
-// duration of one call, and returns what puts it back. Callable on a nil
-// rowsOut, which is every call but a speculation step's.
-func (r *rowsOut) hiddenOf(h *nn.Head) func() {
-	if r == nil || h == nil {
-		return func() {}
+// duration of one call, until unhide. Callable on a nil rowsOut, which is
+// every call but a speculation step's.
+func (r *rowsOut) hiddenOf(h *nn.Head) {
+	if r != nil && h != nil {
+		h.Hidden = r.hidden
 	}
-	h.Hidden = r.hidden
-	return func() { h.Hidden = nil }
+}
+
+// unhide puts back what hiddenOf pointed.
+func (r *rowsOut) unhide(h *nn.Head) {
+	if r != nil && h != nil {
+		h.Hidden = nil
+	}
 }
 
 // foldHead readies the head a chunk folds into its submission for a
 // speculation step. The rows it projects are the chunk's last (a draft step's
 // one row) or every row of the chunk (a verification), and only when the rows
 // the step wants are exactly those: anything else is projected on the host
-// after the loop (finishRows), and false says so.
-func (r *rowsOut) foldHead(h *nn.Head, base, n int) (func(), bool) {
+// after the loop (finishRows), and false says so. f records what it changed,
+// for f.undo.
+func (r *rowsOut) foldHead(h *nn.Head, base, n int, f *headFold) bool {
 	end := base + n
 	if r.noHead {
-		return nil, false
+		return false
 	}
 	switch {
 	case r.from == end-1:
+		f.undo()
+		*f = headFold{h: h}
 		h.Hidden = r.hidden
-		return func() { h.Hidden = nil }, true
+		return true
 	case r.from == base:
-		keep := h.Logits
+		f.undo()
+		*f = headFold{h: h, keep: h.Logits, rows: true}
 		h.RowLogits, h.Logits, h.LogitRows, h.Hidden = true, r.logits, 0, r.hidden
-		return func() { h.RowLogits, h.Logits, h.LogitRows, h.Hidden = false, keep, 0, nil }, true
+		return true
 	}
-	return nil, false
+	return false
+}
+
+// headFold is what foldHead changed on a head.
+type headFold struct {
+	h    *nn.Head
+	keep []float32
+	rows bool
+}
+
+// undo puts back what foldHead changed, if anything.
+func (f *headFold) undo() {
+	switch {
+	case f.h == nil:
+	case f.rows:
+		f.h.RowLogits, f.h.Logits, f.h.LogitRows, f.h.Hidden = false, f.keep, 0, nil
+	default:
+		f.h.Hidden = nil
+	}
+	f.h = nil
 }
 
 // stepRows runs src -- rows of slot 0 at the session's next positions, ids
@@ -112,14 +140,13 @@ func (s *Instance) stepRows(src rowSrc, out *rowsOut) error {
 	// tens of milliseconds as a chunk of five to seven rows, against a few
 	// as rows. Whatever rows it wants (stepRowsDevice).
 	if src.len() >= 2 && !out.prompt && s.rowsVerifiable() && true {
-		err := s.stepRowsDevice(src, out)
 		// A refusal (a kernel the ragged path lacks, as a float expert bank)
 		// left positions and every recurrent state where they were, so a
 		// model with no linear block takes the prompt chunk, and its per-row
 		// retry, instead. A hybrid's refusal stands: its step is rolled back
 		// as one pass (prefillSrc).
-		var ref errRowsRefused
-		if !errors.As(err, &ref) || s.recurrent() {
+		err := s.stepRowsDevice(src, out)
+		if err == nil || s.recurrent() || !refusedRows(err) {
 			return err
 		}
 	}
@@ -157,6 +184,12 @@ func (e errRowsRefused) Error() string {
 	return fmt.Sprintf("model: the device refused a %d-row speculation step: %s", e.n, e.why)
 }
 
+// refusedRows reports an error that is the device's refusal of the rows.
+func refusedRows(err error) bool {
+	var ref errRowsRefused
+	return errors.As(err, &ref)
+}
+
 // rowsVerifiable reports a session whose speculation steps can run as ragged
 // rows: every block it runs and the head on one device that runs rows, no
 // block the ragged path refuses (latent attention).
@@ -184,7 +217,10 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 	if p0+n > s.maxSeq {
 		return errFull{s.maxSeq, s.reqSeq}
 	}
-	order := make([]int, n)
+	if len(s.rowsPos) < 3*n {
+		s.rowsPos = make([]int, 3*n)
+	}
+	order, pos, slot := s.rowsPos[:n], s.rowsPos[n:2*n], s.rowsPos[2*n:3*n]
 	for j := range order {
 		order[j] = j
 	}
@@ -210,7 +246,6 @@ func (s *Instance) stepRowsDevice(src rowSrc, out *rowsOut) error {
 		}
 	}
 	s.growRows(n)
-	pos, slot := make([]int, n), make([]int, n)
 	for j, i := range order {
 		pos[j] = p0 + i
 		slot[j] = pos[j] // sequence 0's slots are its positions (nn.RowsDevice)
@@ -363,7 +398,6 @@ func (s *Instance) stepRowsStreams(src rowSrc, out *rowsOut) error {
 	if p0+n > s.maxSeq {
 		return errFull{s.maxSeq, s.reqSeq}
 	}
-	s.growRows(n)
 	s.growRows(n)
 	if len(s.rowsPos) < 3*n {
 		s.rowsPos = make([]int, 3*n)

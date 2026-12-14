@@ -531,8 +531,8 @@ type Instance struct {
 	// partsWait, where placeLanes left the CPU's parts forming beside a
 	// WithAttach placement, waits for them; attachBeside places them.
 	partsWait func()
-	// rowsPos is a stream model's speculation step's positions and slots
-	// (stepRowsStreams).
+	// rowsPos is a speculation step's row order, positions and slots
+	// (stepRowsDevice, stepRowsStreams).
 	rowsPos []int
 	// draftIn is a prediction block's draft rows over a residual of every
 	// stream, each row every stream, which a chunk lays out stream-major
@@ -3689,12 +3689,10 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	// Not a defer inside the loop: one there takes every defer in this
 	// function off the open-coded path, and a heap defer record costs a decode
 	// token an allocation whenever the runtime's per-P pool runs dry.
-	var unhide func()
+	var hidden *nn.Head
 	defer func() {
 		s.closeRuns(nil)
-		if unhide != nil {
-			unhide()
-		}
+		s.rows.unhide(hidden)
 	}()
 	for li := s.lo; li < s.hi; li++ {
 		// A run of blocks on one device is one call, whichever device: the
@@ -3708,7 +3706,8 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 		var fold *nn.Head
 		if folded && hi == s.hi {
 			fold = s.head
-			unhide = s.rows.hiddenOf(fold)
+			hidden = fold
+			s.rows.hiddenOf(fold)
 		}
 		if err := s.openRun(r); err != nil {
 			return nil, err
@@ -3792,7 +3791,8 @@ func (s *Instance) forward(fill func() error) ([]float32, error) {
 	if s.head != nil && !folded {
 		s.closeRuns(nil)
 		if !c.ResidStreams() { // its hidden state is the residual, taken in tapStreams
-			defer s.rows.hiddenOf(s.head)()
+			s.rows.hiddenOf(s.head)
+			defer s.rows.unhide(s.head)
 		}
 		if s.ld.Layers(s.gpuLayers, s.gpuLayers, s.pos, 1, s.resid(), s.cs, s.head) {
 			done = true

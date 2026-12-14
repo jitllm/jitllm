@@ -369,17 +369,74 @@ func specEntryDoesNotAllocate(t *testing.T, name, path string) {
 			}
 			defer g.Close()
 			r := newSpecRun(t, m, io, prompt, 64, g, nil)
-			defer r.close()
 			r.to(t, 8)
 			measure(t, r, true)
-			// The round as a whole, for the record: what a warm round of
-			// three drafts allocates past the entry.
-			a := testing.AllocsPerRun(5, func() {
-				if _, err := r.sp.Next(nil); err != nil {
-					t.Fatal(err)
+			r.close()
+			t.Run("round", func(t *testing.T) { specRoundAllocs(t, m, io, name, prompt, g, specFaultNone) })
+			// The violation: a round that allocates its returned tokens, as
+			// every round once did, must read red -- the window runs the
+			// round's own code.
+			t.Run("round-violation", func(t *testing.T) {
+				if w := specRoundAllocs(t, m, io, name, prompt, g, faultAllocRound); w.engine == 0 {
+					t.Fatal("a round allocating its tokens read zero allocations: the window does not run the round")
 				}
 			})
-			t.Logf("%s %s: a warm speculation round allocates %.1f times", name, spec, a)
 		})
 	}
+	t.Run("cpu/round", func(t *testing.T) { specRoundAllocs(t, m, io, name, prompt, nil, specFaultNone) })
+}
+
+// specRoundAllocs holds a warm speculation round -- the drafts, the
+// verification, the acceptance, the rollback and the catch-up -- at zero
+// engine allocations, on the card g or the CPU device (g nil). The drafts
+// are plain greedy's tokens on a fixture (oracleFor), every oracleCorrupt-th
+// one wrong, so rounds accept all, some and none. The window stays inside one
+// of the card's score grains past the first (decodeAllocs). With fault set it
+// only measures: the caller judges the count.
+func specRoundAllocs(t *testing.T, m *model.Model, io []Option, name string, prompt []int32, g *gpu.GPU, fault specFault) windowAllocs {
+	t.Helper()
+	const warm, rounds, n = 160, 12, 256
+	var dev nn.LayerDevice
+	if g != nil {
+		dev = g
+	}
+	want := plainGreedy(t, m, prompt, n, dev, io...)
+	r := newSpecRun(t, m, io, prompt, n, dev, oracleFor(name, want))
+	defer r.close()
+	for r.st.bpos[0] < warm {
+		r.to(t, len(r.out)+1)
+	}
+	if err := prefaultExperts(r.st, r.sp.Draft()); err != nil {
+		t.Fatal(err)
+	}
+	r.sp.fault = fault
+	var c0 gpu.Stats
+	if g != nil {
+		c0 = g.Stats()
+	}
+	r0, a0 := m.Container.Reads(), r.sp.Stats().Accepted
+	toks := 0
+	w := countAllocs(func() {
+		for range rounds {
+			ys, err := r.sp.Next(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			toks += len(ys)
+		}
+	})
+	if fault != specFaultNone {
+		return w
+	}
+	captures := 0
+	if g != nil {
+		captures = g.Stats().Captures - c0.Captures
+	}
+	acc := r.sp.Stats().Accepted - a0
+	if oracleFor(name, want) != nil && acc == 0 {
+		t.Fatalf("%d rounds accepted no draft: the window never ran an accepting round", rounds)
+	}
+	allocVerdict(t, fmt.Sprintf("%d rounds, %d tokens, %d drafts accepted, positions to %d", rounds, toks, acc, r.st.bpos[0]),
+		w, rounds, m.Container.Reads()-r0, captures)
+	return w
 }
