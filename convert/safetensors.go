@@ -306,7 +306,11 @@ func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
 }
 
 // IsSafetensors reports whether src names a safetensors model -- a directory
-// holding one, or a .safetensors file. It is what cmd/jitllm routes on.
+// holding an index or a .safetensors file, or a .safetensors file. It is what
+// cmd/jitllm routes on. It does not ask whether the shards make one model:
+// hfShards refuses that with its reason, and a directory the safetensors reader
+// refuses must not fall through to the GGUF reader, which can only say it
+// failed to map a directory.
 func IsSafetensors(src string) bool {
 	if strings.HasSuffix(src, ".safetensors") {
 		return true
@@ -315,8 +319,11 @@ func IsSafetensors(src string) bool {
 	if err != nil || !fi.IsDir() {
 		return false
 	}
-	_, shards, err := hfShards(src)
-	return err == nil && len(shards) > 0
+	if fileExists(filepath.Join(src, "model.safetensors.index.json")) {
+		return true
+	}
+	all, err := filepath.Glob(filepath.Join(src, "*.safetensors"))
+	return err == nil && len(all) > 0
 }
 
 // hfShards resolves src to a directory and the .safetensors files that make up

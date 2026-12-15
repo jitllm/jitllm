@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"unsafe"
 
@@ -52,6 +53,12 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *jlm.Source) e
 	// Refused rather than ignored: a GGUF's weights are already quantized.
 	if o.q8 {
 		return fmt.Errorf("convert: WithQ8 quantizes a safetensors model; %s is a GGUF", src)
+	}
+	if fi, err := os.Stat(src); err == nil && fi.IsDir() {
+		if _, _, err := hfShards(src); err != nil {
+			return err
+		}
+		return fmt.Errorf("convert: %s is a safetensors model directory, not a GGUF", src)
 	}
 	f, err := gguf.Open(src)
 	if err != nil {
