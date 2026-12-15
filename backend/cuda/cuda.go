@@ -142,6 +142,9 @@ type Driver struct {
 	cuMemcpyHtoDAsync   func(CUdevptr, unsafe.Pointer, uint64, CUstream) CUresult
 	cuMemcpyDtoHAsync   func(unsafe.Pointer, CUdevptr, uint64, CUstream) CUresult
 	cuStreamSynchronize func(CUstream) CUresult
+	// cuMemcpyBatchAsync is CUDA 13's cuMemcpyBatchAsync_v2, optional: a
+	// driver without it sends a queue's writes one copy each.
+	cuMemcpyBatchAsync func(*CUdevptr, *unsafe.Pointer, *uint64, uint64, *copyAttrs, *uint64, uint64, CUstream) CUresult
 }
 
 func (drv *Driver) loadUUID(lib *ffi.Lib) {
@@ -302,6 +305,7 @@ func Load() (*Driver, error) {
 	drv.loadGraphs(lib)
 	drv.loadCoop(lib)
 	drv.loadQueues(lib)
+	drv.loadBatch(lib)
 	drv.loadEvents(lib)
 	drv.loadUUID(lib)
 	drv.loadFuncAttrs(lib)
