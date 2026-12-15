@@ -1452,8 +1452,9 @@ fault	engine/forward.go	"model: the accelerator failed on block %d; its KV cache
 input	engine/forward.go	"model: the placement names %q for block %d, and this device cannot place a block by name"	a placement or a move naming a card on an instance whose device names none: the caller's check
 input	engine/forward.go	"model: the placement names %q for the head, and this device cannot place it by name"	a placement naming a card on an instance whose device names none (the card tier names every device it holds): the caller's check
 input	engine/forward.go	"model: the placement names block %d of %d"
-context	engine/forward.go	"model: the tower's blocks: %w"
-context	engine/forward.go	"model: the tower's chained blocks: %w"
+context	engine/forward.go	"model: the %s's blocks: %w"
+context	engine/forward.go	"model: the %s's chained blocks: %w"
+context	engine/forward.go	"motion denoiser"
 context	engine/forward.go	"the draw"
 context	engine/forward.go	"the greedy token"
 bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most nn.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
