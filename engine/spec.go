@@ -488,6 +488,10 @@ func (s *Instance) newDraft(beside bool) (*Instance, error) {
 // card the device names, that card is offered it (prepOffered), as a move
 // names one.
 func (s *Instance) attachDraft(d *Instance) error {
+	if pl, named := d.placeOf(d.lo); named && pl.On != "" {
+		// The caller's placement names it: that wins (WithPlacement).
+		return d.SetDevice(s.device)
+	}
 	at := s.WhereIs(s.hi - 1)
 	if onCPU(at) {
 		return d.SetDeviceLayers(s.device, 0)
@@ -500,6 +504,9 @@ func (s *Instance) attachDraft(d *Instance) error {
 // followTrunk moves draft d's prediction block to where the trunk's last
 // block runs, where a relocation of the trunk left it elsewhere.
 func (s *Instance) followTrunk(d *Instance) error {
+	if pl, named := d.placeOf(d.lo); named && pl.On != "" {
+		return nil
+	}
 	at := s.WhereIs(s.hi - 1)
 	if at == "" || d.WhereIs(d.lo) == at {
 		return nil
