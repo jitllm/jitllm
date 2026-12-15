@@ -429,10 +429,7 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 			return errNoRoom
 		}
 	}
-	f.tick++
-	if f.used != nil {
-		f.used[b] = f.tick
-	}
+	f.stamp(b)
 	if f.pages[b] != nil {
 		if !spec {
 			f.unspec(b)
