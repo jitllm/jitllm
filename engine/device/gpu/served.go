@@ -84,6 +84,8 @@ type composedPart struct {
 // lane's.
 type partForm struct {
 	codes []partCode
+	// asks is each served key that asked for this form, named (FormKernels).
+	asks []string
 	// kerns is the device's kernels, which the codes' are taken from and
 	// go back to.
 	kerns *kernCache
@@ -1567,6 +1569,16 @@ type servedKey struct {
 	context int
 }
 
+// String names the ask: its part, block, rows and what else keys it.
+func (sk servedKey) String() string {
+	block := -1
+	if sk.graph != nil {
+		block = sk.graph.Block
+	}
+	return fmt.Sprintf("%s block %d rows %d keys %d page %d seqs %d held %d stream %v latent %v context %d",
+		sk.kind, block, sk.rows, sk.keys, sk.page, sk.seqs, sk.held, sk.stream, sk.latent, sk.context)
+}
+
 // servedPart is a served part and its form, with the arguments its launch
 // binds, reused every step: its own instance, or for a prompt part none,
 // its instance its scratch's (promptInst).
@@ -1786,12 +1798,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 				g.FormsKept++
 				g.KernelsKept += len(f.codes)
 			}
+			f.asks = append(f.asks, sk.String())
 			break
 		}
 		if f, err = g.compilePart(&sl, codes, sk.rows); err == nil {
 			g.PartsFormed++
 			g.PartKernels += len(codes)
 			f.key = key
+			f.asks = append(f.asks, sk.String())
 			g.servedForms[key] = f
 			break
 		}

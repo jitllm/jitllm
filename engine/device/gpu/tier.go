@@ -3860,3 +3860,28 @@ func (g *devTier) residentCompact(q layout.Quant, rows, k, slots int) (*resident
 	g.charge(need)
 	return r, sh, true
 }
+
+// FormKernels is one form a device holds: the asks it serves and its
+// kernels, for a tool that counts which forms' kernels a run launched.
+type FormKernels struct {
+	Device  string
+	Asks    []string
+	Kernels []backend.Kernel
+}
+
+// FormKernels is every form each device holds now.
+func (g *GPU) FormKernels() []FormKernels {
+	var out []FormKernels
+	for _, d := range g.devs {
+		d.mu.Lock()
+		for _, f := range d.servedForms {
+			fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
+			for _, c := range f.codes {
+				fk.Kernels = append(fk.Kernels, c.k)
+			}
+			out = append(out, fk)
+		}
+		d.mu.Unlock()
+	}
+	return out
+}
