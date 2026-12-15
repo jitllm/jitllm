@@ -606,11 +606,6 @@ func (l *Lanes) sessionRows(li int, t Tensors, x []float32, cs nn.RopeTables, po
 // with own, its session's (its sequence that session's 0).
 func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTables, seq, pos []int, own []*SessionLanes, base int) (nn.Decline, error) {
 	n := len(pos)
-	l.order = slices.Grow(l.order[:0], n)[:n]
-	for i := range l.order {
-		l.order[i] = i
-	}
-	slices.SortStableFunc(l.order, func(a, b int) int { return pos[a] - pos[b] })
 	pr := l.prompt
 	if base < 0 {
 		pr = nil
@@ -654,6 +649,11 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 	if n > 1 {
 		l.e.steps.Stepped++
 	}
+	l.order = slices.Grow(l.order[:0], n)[:n]
+	for i := range l.order {
+		l.order[i] = i
+	}
+	slices.SortStableFunc(l.order, func(a, b int) int { return pos[a] - pos[b] })
 	if _, why := l.b.Bind(cb.F, li, t); why != nn.DeclineServes {
 		return why, nil
 	}
