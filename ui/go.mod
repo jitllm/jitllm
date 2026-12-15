@@ -17,7 +17,7 @@ require (
 require (
 	connectrpc.com/connect v1.21.0 // indirect
 	github.com/coregx/signals v0.1.1 // indirect
-	github.com/go-webgpu/goffi v0.6.9 // indirect
+	github.com/go-webgpu/goffi v0.6.10-0.20261215003138-42ff639e7af8 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect
 	github.com/gogpu/gpucontext v0.28.0 // indirect
 	github.com/gogpu/gputypes v0.5.2 // indirect
@@ -32,5 +32,3 @@ replace github.com/jitllm/jitllm => ../
 replace github.com/jitllm/jitllm/common => ../common
 
 replace github.com/jitllm/jitllm/server => ../server
-
-replace github.com/go-webgpu/goffi => github.com/samyfodil/goffi v0.6.9-0.20261214232016-0f31e86b4e46
