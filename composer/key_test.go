@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 func keyRequest() Request {
@@ -282,27 +284,47 @@ func TestTheSuffixIsWalkedOncePerKind(t *testing.T) {
 
 // TestOnlyTheSettersWriteTheKeyedState holds every write of the registry's
 // keyed maps to its setters, which drop the cached suffix: a write anywhere
-// else in the package would form a stale Key.
+// else in the package would form a stale Key. A planted write is found
+// first, so the scan is known to fire.
 func TestOnlyTheSettersWriteTheKeyedState(t *testing.T) {
+	planted := "func (r *Registry) Edit() {\n\tr." + "lowerings[DeviceGPU] = nil\n}\n" +
+		"func (r *Registry) SetLowering(kind DeviceKind, l Lowering) {\n\tr." + "lowerings[kind] = l\n}\n"
+	if got := keyedWrites(planted); !slices.Equal(got, []int{2}) {
+		t.Fatalf("the scan found lines %v of a planted write at line 2", got)
+	}
+	testmodels.SourceTree(t)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	write := regexp.MustCompile(`\.(profiles|lowerings|decomps)(\[[^\]]*\])?\s*=[^=]|delete\(\w+\.(profiles|lowerings|decomps)`)
-	setter := regexp.MustCompile(`^func \(r \*Registry\) Set(Profile|Lowering|Decomposition)\(`)
+	if len(files) == 0 {
+		t.Fatal("no source beside the package to scan")
+	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		in := false
-		for i, ln := range strings.Split(string(b), "\n") {
-			if strings.HasPrefix(ln, "func ") {
-				in = setter.MatchString(ln)
-			}
-			if write.MatchString(ln) && !in {
-				t.Errorf("%s:%d writes the registry's keyed state outside its setters: %s", f, i+1, strings.TrimSpace(ln))
-			}
+		for _, l := range keyedWrites(string(b)) {
+			t.Errorf("%s:%d writes the registry's keyed state outside its setters", f, l)
 		}
 	}
+}
+
+// keyedWrites is the lines of src writing a registry's keyed maps outside
+// its setters.
+func keyedWrites(src string) []int {
+	write := regexp.MustCompile(`\.(profiles|lowerings|decomps)(\[[^\]]*\])?\s*=[^=]|delete\(\w+\.(profiles|lowerings|decomps)`)
+	setter := regexp.MustCompile(`^func \(r \*Registry\) Set(Profile|Lowering|Decomposition)\(`)
+	var lines []int
+	in := false
+	for i, ln := range strings.Split(src, "\n") {
+		if strings.HasPrefix(ln, "func ") {
+			in = setter.MatchString(ln)
+		}
+		if write.MatchString(ln) && !in {
+			lines = append(lines, i+1)
+		}
+	}
+	return lines
 }
