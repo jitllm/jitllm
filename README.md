@@ -331,7 +331,7 @@ them (paging, placement, scheduling).
 
 ## Build
 
-All you need is Go: **Go 1.26 or newer**, no C toolchain, no GPU SDK, no Python.
+All you need is Go: **Go 1.27 or newer**, no C toolchain, no GPU SDK, no Python.
 
 ```sh
 git clone https://github.com/jitllm/jitllm.git && cd jitllm
