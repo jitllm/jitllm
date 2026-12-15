@@ -163,7 +163,7 @@ func (r *Registry) formRagged(req Request) ([]*Kernel, []PartCode, error) {
 
 // formCodes is req's codes formed one way, and the kernels they lower.
 func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
-	prof, ok := r.Profiles[req.Device.Kind]
+	prof, ok := r.profiles[req.Device.Kind]
 	if !ok {
 		return nil, nil, fmt.Errorf("jit: no profile for %s", req.Device.Kind)
 	}
@@ -228,7 +228,7 @@ func (r *Registry) FormKernels(req Request) ([]*Kernel, []Code, error) {
 // formKernels is a request's final IR: its ops decomposed and generated, the
 // device's passes run.
 func (r *Registry) formKernels(req Request) ([]*Kernel, error) {
-	prof, ok := r.Profiles[req.Device.Kind]
+	prof, ok := r.profiles[req.Device.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no profile for %s", req.Device.Kind)
 	}

@@ -42,7 +42,7 @@ func TestCPUCallWordsRunOut(t *testing.T) {
 			x[i] = float32(rng.NormFloat64())
 		}
 		ref := x
-		if Default().Profiles[DeviceCPU].Int8 != nil {
+		if Default().Profile(DeviceCPU).Int8 != nil {
 			ref = int8Row(x, 32)
 		}
 		want := make([]float32, sh.tokens*sh.rows)
@@ -98,7 +98,7 @@ func TestCPUCallWordsRunOut(t *testing.T) {
 // coordinate words in its main argument block.
 func callWords(nc, nx int) *Registry {
 	r := Default()
-	p := r.Profiles[DeviceCPU]
+	p := r.Profile(DeviceCPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, ps := range p.Passes {
 		switch ps := ps.(type) {
@@ -111,7 +111,7 @@ func callWords(nc, nx int) *Registry {
 			p.Passes[i] = ps
 		}
 	}
-	r.Profiles[DeviceCPU] = p
+	r.SetProfile(DeviceCPU, p)
 	return r
 }
 

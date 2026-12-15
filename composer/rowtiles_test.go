@@ -123,9 +123,9 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 					reg = reg.WithoutInt8(composer.DeviceGPU)
 				}
 				if off {
-					p := reg.Profiles[composer.DeviceGPU]
+					p := reg.Profile(composer.DeviceGPU)
 					p.Off = map[string]bool{"rowtiles": true, "siblings": true}
-					reg.Profiles[composer.DeviceGPU] = p
+					reg.SetProfile(composer.DeviceGPU, p)
 				}
 				n, err := composer.WeightLoads(reg, composer.Request{Graph: ffnBlock(2048, 8192), Formats: formats(jlm.TypeQ4S),
 					Step: composer.Step{Rows: 32, Page: 64, Keys: 1, ActWindow: 32}, Device: d})
@@ -266,12 +266,12 @@ func bandTop(codes []composer.Code, calls []int, L int) int {
 }
 
 func withoutFloatTiles(r *composer.Registry) *composer.Registry {
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), func(x composer.Pass) bool {
 		_, ok := x.(composer.FloatTiles)
 		return ok
 	})
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }
 

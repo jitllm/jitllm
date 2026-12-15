@@ -2,7 +2,6 @@ package composer
 
 import (
 	"errors"
-	"maps"
 	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -196,13 +195,12 @@ func (unformedWithoutMatrix) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 // device with no matrix unit.
 func WithUnformedVectorCounts(r *Registry, kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
+	p := fr.Profile(kind)
 	i := slices.IndexFunc(p.Passes, func(x Pass) bool {
 		_, ok := x.(RowTiles)
 		return ok
 	})
 	p.Passes = slices.Insert(slices.Clone(p.Passes), i, Pass(unformedWithoutMatrix{}))
-	fr.Profiles[kind] = p
+	fr.SetProfile(kind, p)
 	return &fr
 }
