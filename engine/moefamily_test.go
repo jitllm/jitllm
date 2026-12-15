@@ -563,11 +563,17 @@ func TestHybridMixturesPageWithTheSameAnswer(t *testing.T) {
 
 // pagesWithTheSameAnswer runs src's decode over ids, their prefill and the
 // batched path in pairs, resident and under a one-page budget, and holds every
-// logit bit for bit; the page-in count is the selection check.
+// logit bit for bit. It runs twice: with the process's page cache at its
+// default size, where an evicted page comes back out of host memory, and with
+// none, where it is read again from the file. The selection checks are the
+// counts against the resident run at the same cache: the cache's hits in the
+// first, the file's page reads in the second.
 func pagesWithTheSameAnswer(t *testing.T, ids []int32, src string) {
 	t.Helper()
-	run := func(io ...Option) ([][]float32, int64) {
-		instOpts := append([]Option{WithKVF16(false)}, io...)
+	run := func(cache sched.Mem, io ...Option) ([][]float32, int64, int64) {
+		pc := NewPageCache(cache)
+		defer pc.Close()
+		instOpts := append([]Option{WithKVF16(false), WithPageCache(pc)}, io...)
 		m, err := model.Open(src)
 		if err != nil {
 			t.Fatal(err)
@@ -599,22 +605,35 @@ func pagesWithTheSameAnswer(t *testing.T, ids []int32, src string) {
 			}
 			out = append(out, slices.Clone(rows[:2*m.Cfg.NVocab]))
 		}
-		in := m.PageFaults()
-		return out, in
+		return out, m.PageFaults(), pc.Stats().Counts.Hits
 	}
-	want, residentIn := run()
-	got, pagedIn := run(WithPageBudget(sched.Bytes(1)))
-	if pagedIn <= residentIn {
-		t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged, "+
-			"this gate proved nothing", pagedIn, residentIn)
-	}
-	for i := range want {
-		if !slices.Equal(got[i], want[i]) {
-			t.Fatalf("row %d: the paged model's logits differ from the resident one's (NMSE %.3e)",
-				i, nmseF32(want[i], got[i]))
+	var want [][]float32
+	for _, arm := range []struct {
+		name  string
+		cache sched.Mem
+	}{{"cache", sched.Auto()}, {"no cache", sched.Mem{}}} {
+		resident, residentIn, residentHits := run(arm.cache)
+		if want == nil {
+			want = resident
 		}
+		got, pagedIn, pagedHits := run(arm.cache, WithPageBudget(sched.Bytes(1)))
+		switch {
+		case arm.cache.Auto && pagedHits <= residentHits:
+			t.Fatalf("%s: a one-page budget took %d hits out of the cache against %d resident: nothing paged, "+
+				"this gate proved nothing", arm.name, pagedHits, residentHits)
+		case !arm.cache.Auto && pagedIn <= residentIn:
+			t.Fatalf("%s: a one-page budget took %d page-ins against %d resident: nothing paged, "+
+				"this gate proved nothing", arm.name, pagedIn, residentIn)
+		}
+		for i := range want {
+			if !slices.Equal(resident[i], want[i]) || !slices.Equal(got[i], want[i]) {
+				t.Fatalf("%s: row %d: the logits differ from the resident model's with the cache (NMSE %.3e resident, %.3e paged)",
+					arm.name, i, nmseF32(want[i], resident[i]), nmseF32(want[i], got[i]))
+			}
+		}
+		t.Logf("%s: %d page-ins and %d cache hits under one page against %d and %d resident; every logit identical",
+			arm.name, pagedIn, pagedHits, residentIn, residentHits)
 	}
-	t.Logf("%d page-ins under one page against %d resident; every logit identical", pagedIn, residentIn)
 }
 
 // nmseF32 is the NMSE of got against want.
