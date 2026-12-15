@@ -4233,7 +4233,12 @@ func (g *devTier) layersSession(s backend.Session) {
 	sid := segs[0].key.sid
 	var err error
 	direct := false
-	defer func() { g.subErr, g.subDirect = err, direct }()
+	defer func() {
+		g.subErr, g.subDirect = err, direct
+		if err != nil {
+			g.winLog = nil
+		}
+	}()
 	w := func(b backend.Buf, p []byte) {
 		if err == nil {
 			t := time.Now()
@@ -4781,7 +4786,23 @@ func (g *devTier) layersSession(s backend.Session) {
 			}
 			w(g.samplePenalty, g.subBytes.penalty[:])
 			if !head.SamplePenalty.Off() {
-				w(g.sampleWindow, f32b(head.SampleWindow))
+				// The card's window moves by the counts the log names since it
+				// was written, where it holds the same log's window; else whole.
+				win, lg := head.SampleWindow, head.SampleLog
+				if lg != nil && g.winLog == lg && lg.Keeps(g.winSeq) {
+					for n := g.winSeq; n < lg.Seq; n++ {
+						id := int(lg.At(n))
+						wAt(g.sampleWindow, 4*id, f32b(win[id:id+1]))
+					}
+					g.SampleWindowBytes += 4 * int64(lg.Seq-g.winSeq)
+				} else {
+					w(g.sampleWindow, f32b(win))
+					g.SampleWindowBytes += 4 * int64(len(win))
+				}
+				g.winLog = lg
+				if lg != nil {
+					g.winSeq = lg.Seq
+				}
 			}
 			w(g.sampleWalk, f32b(head.WalkArgs[:]))
 		}

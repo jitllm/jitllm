@@ -641,6 +641,9 @@ type Stats struct {
 	// SampleReads counts tokens whose sampler ran on the device and read
 	// back k candidates instead of the vocabulary (nn.Head.SampleK).
 	SampleReads int
+	// SampleWindowBytes counts the bytes of the sampler's count window
+	// written to the card: the row once, then the counts that changed.
+	SampleWindowBytes int64
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1149,6 +1152,7 @@ func (s *Stats) add(o Stats) {
 	}
 	s.RagHeadOne += o.RagHeadOne
 	s.SampleReads += o.SampleReads
+	s.SampleWindowBytes += o.SampleWindowBytes
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled

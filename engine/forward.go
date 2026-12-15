@@ -3667,9 +3667,9 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 		k := smp.TopK
 		topp, minp := smp.cuts()
 		h.SampleK, h.SamplePenalty, h.Sampled = k, smp.penalties(), false
-		h.SampleWindow = nil
+		h.SampleWindow, h.SampleLog = nil, nil
 		if !h.SamplePenalty.Off() {
-			h.SampleWindow = smp.window(s.c.NVocab)
+			h.SampleWindow, h.SampleLog = smp.window(s.c.NVocab), smp.wlog
 		}
 		walkXTC := float32(math.Inf(1))
 		if xtc > 0 {

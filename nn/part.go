@@ -260,6 +260,31 @@ type Penalties [3]float32
 // NoPenalties leaves every logit as it is.
 func NoPenalties() Penalties { return Penalties{1, 0, 0} }
 
+// WindowLogLen is the changes a WindowLog keeps.
+const WindowLogLen = 256
+
+// WindowLog is the ids whose counts in a draw's window changed, in order:
+// Seq of them since the window was empty, the last WindowLogLen kept, change
+// n's at IDs[n%WindowLogLen]. A device holding the window as it stood at
+// change m of the same log writes only the counts at the ids since, where
+// the log still keeps them.
+type WindowLog struct {
+	Seq uint64
+	IDs [WindowLogLen]int32
+}
+
+// Note logs a change of id's count.
+func (l *WindowLog) Note(id int32) {
+	l.IDs[l.Seq%WindowLogLen] = id
+	l.Seq++
+}
+
+// Keeps is whether the log holds every change after change m.
+func (l *WindowLog) Keeps(m uint64) bool { return m <= l.Seq && l.Seq-m <= WindowLogLen }
+
+// At is change n's id, n one the log keeps.
+func (l *WindowLog) At(n uint64) int32 { return l.IDs[n%WindowLogLen] }
+
 // Off reports whether p leaves every logit as it is, whatever the window
 // holds.
 func (p Penalties) Off() bool { return p == NoPenalties() }

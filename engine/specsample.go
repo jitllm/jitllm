@@ -57,10 +57,10 @@ func (s *Sampler) mark(m *samplerMark) {
 // restore takes the window back to m, its counts with it.
 func (s *Sampler) restore(m *samplerMark) {
 	for _, t := range s.hist {
-		s.win[t]--
+		s.count(t, -1)
 	}
 	s.hist = append(s.hist[:0], m.hist...)
 	for _, t := range s.hist {
-		s.win[t]++
+		s.count(t, 1)
 	}
 }

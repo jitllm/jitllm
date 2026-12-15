@@ -48,6 +48,7 @@ func (g *devTier) sampleBufs(n int) bool {
 		bufs[i] = b
 	}
 	l.sampleWindow, l.samplePenalty, l.sampleWalk, l.sampleN = bufs[0], bufs[1], bufs[2], n
+	l.winLog = nil
 	return true
 }
 
