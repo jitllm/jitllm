@@ -24,7 +24,10 @@ const spaceAlign = 256
 // The slots each block holds are a list in the order they were last used
 // (pages), so a miss weighs one page a block, not every slot.
 type expSpace struct {
-	buf    backend.Buf
+	buf backend.Buf
+	// host is the memory buf maps where the space is the host's
+	// (Config.SpaceHost); nil on the card.
+	host   []byte
 	stride int
 	owner  []expertPage
 	// used is each slot's last use, in its block's own calls
@@ -144,7 +147,9 @@ func (sp *expSpace) take(v int32, st *streamBank, e uint32) *streamBank {
 	sp.unlink(sp.listOf(v), v)
 	if o.st != nil {
 		o.st.slotOf[o.e] = -1
+		o.st.dsync = false
 	}
+	st.dsync = false
 	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, st.calls
 	sp.push(&st.pages, v)
 	st.slotOf[e] = v
@@ -161,6 +166,7 @@ func (sp *expSpace) drop(st *streamBank) {
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
 	}
+	st.dsync = false
 }
 
 // spaceLayout is where a block's planes lie in a slot, sh being each

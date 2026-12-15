@@ -66,9 +66,14 @@ func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
 			i > 0 && bs.pleIn != nil && bss[i-1].pleIn == nil {
 			return false
 		}
+		// A streamed block chains where it runs on the card alone
+		// (cardhits.go): it reads nothing back mid-block.
+		if !g.cardMode() && g.streamsIn(r.lo, r.hi) {
+			return false
+		}
 		for li := r.lo; li < r.hi; li++ {
 			l := g.layers[li]
-			if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || l.stream != nil || len(l.rowTabs) > 0 {
+			if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || l.stream != nil && !g.cardBlock(l, li, bs) || len(l.rowTabs) > 0 {
 				return false
 			}
 		}
@@ -109,7 +114,16 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 		g.mu.Unlock()
 		return false, false
 	}
+	// The chain's streamed blocks run on the card, as chainable found:
+	// decided once for the call, whatever another session's step settles
+	// meanwhile.
+	for _, r := range rs {
+		if g.streamsIn(r.lo, r.hi) {
+			g.cardForce = 1
+		}
+	}
 	g.mu.Unlock()
+	defer g.unforceCard()
 	if g.injectedFail() {
 		return false, true
 	}
@@ -202,6 +216,10 @@ func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.Rop
 		g.noteSubmit(g.chainBS[0].rows, hi-lo, time.Since(t0))
 		g.Chains++
 		g.ChainSegments += n
+	}
+	if ok && g.hits.miss >= 0 {
+		bss := g.chainBS[len(g.chainBS)-len(rs):]
+		ok = g.cardResume(sid, excl, rs, bss, pos, x, cs, head)
 	}
 	return ok
 }

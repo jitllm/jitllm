@@ -884,11 +884,12 @@ func TestComposedBlocksServe(t *testing.T) {
 									}
 									// Every step runs every block, emitted or replayed in a
 									// recording, so a block the composer did not serve shows
-									// in the count.
+									// in the count; a step run on the card that missed runs
+									// its blocks from the missed one again (CardRedone).
 									blocks, _ := st.ServedPart(nn.ComposedBlock)
-									if replayed := st.ReplayedPart(nn.ComposedBlock); blocks+replayed != len(toks)*m.Cfg.NLayer {
-										t.Fatalf("the composer ran %d block steps (%d of them replayed) where %d steps of %d blocks are %d",
-											blocks+replayed, replayed, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
+									if replayed := st.ReplayedPart(nn.ComposedBlock); blocks+replayed-st.CardRedone != len(toks)*m.Cfg.NLayer {
+										t.Fatalf("the composer ran %d block steps (%d of them replayed, %d run again) where %d steps of %d blocks are %d",
+											blocks+replayed, replayed, st.CardRedone, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
 									}
 									// Every step and every prompt chunk writes every table
 									// the plan states, none declined; a

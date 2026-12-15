@@ -1946,8 +1946,14 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
 		return err
 	}
+	g.MidReads++
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
+	if st.cached() {
+		if union, _ := st.missed(); union > 0 {
+			g.hits.tokMiss = true
+		}
+	}
 	if st.cached() {
 		split, err := sv.byCost(g, s, bs, inst, l)
 		if split || err != nil {
@@ -2109,6 +2115,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			if err := s.Read(inst.bufs[i], f32b(st.stage)); err != nil {
 				return false, err
 			}
+			g.MidReads++
 			for r := range rows {
 				copy(out.Row[r*in+at:r*in+at+hw], st.stage[r*hw:(r+1)*hw])
 			}
@@ -3460,6 +3467,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 			}
 		}
 		g.prewarmChain(bs)
+		if l.stream != nil {
+			g.prewarmCard(bs)
+		}
 		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
 			return why
 		}

@@ -238,6 +238,12 @@ type Config struct {
 	// each reading x back, instead of as one chained submission (chain.go):
 	// the other arm of that comparison.
 	NoChain bool
+	// CardHits says whether a decode step runs a streamed block whose
+	// selection the page space holds on the card alone, its selection read
+	// back once the submission is through rather than mid-block
+	// (cardhits.go): 0 where the device's last streamed step missed nothing,
+	// 1 always, -1 never -- the other arm of that comparison.
+	CardHits int
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
@@ -302,6 +308,12 @@ type Config struct {
 	// stated pages makes the space as large as the room holds
 	// (Stats.StreamCacheShort).
 	SpacePages int
+	// SpaceHost puts the page space in host memory the card maps
+	// (backend.HostImport) rather than in its own: every page its kernels
+	// read crosses the link, and none is charged to the card. A
+	// measurement arm, for what a kernel reading a page in place costs
+	// against uploading it.
+	SpaceHost bool
 	// NoStreamWarm leaves a streamed block's experts to their first
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
@@ -1006,6 +1018,16 @@ type Stats struct {
 	// contiguous run of resident blocks, so one per token on a model that fits
 	// and one per hole in the resident set when paging.
 	Submits int
+	// MidReads counts the reads a submission waits on before its last: a
+	// streamed block's selection read back mid-block (pagesIn). Replays
+	// counts the recordings replayed.
+	MidReads, Replays int
+	// CardBlocks counts the streamed block steps run on the card alone,
+	// every selected expert found in the page space (cardhits.go);
+	// CardResumes the submissions one of whose selections missed, run
+	// again from that block, and CardRedone the blocks they ran again;
+	// CardReads the selection logs read once a submission was through.
+	CardBlocks, CardResumes, CardRedone, CardReads int
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainSegments the runs they carried.
 	Chains, ChainSegments int
@@ -1287,6 +1309,12 @@ func (s *Stats) add(o Stats) {
 	// them. DevStats still says where they are.
 	s.Slots += o.Slots
 	s.Submits += o.Submits
+	s.MidReads += o.MidReads
+	s.Replays += o.Replays
+	s.CardBlocks += o.CardBlocks
+	s.CardResumes += o.CardResumes
+	s.CardRedone += o.CardRedone
+	s.CardReads += o.CardReads
 	s.Chains += o.Chains
 	s.ChainSegments += o.ChainSegments
 	s.PageIns += o.PageIns
@@ -2154,6 +2182,11 @@ type devShared struct {
 	space                  *expSpace
 	formStride, formSheets int
 	unseeded               bool
+	// spaceGen counts the changes to which blocks read the space and through
+	// which views: a recording of blocks run on the card (cardhits.go) is
+	// keyed by it. hits is those blocks' tables and logs. Guarded by mu.
+	spaceGen uint64
+	hits     cardHits
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
 	// stops them at Close.

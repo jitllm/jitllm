@@ -215,6 +215,12 @@ type devSess struct {
 	// token allocates nothing.
 	pgSeqs []seqEnd
 	pgRows []pagedRow
+	// cardForce decides whether the call's streamed blocks run on the card
+	// (cardMode) for its runs: 1 on, -1 off, 0 the device's own choice.
+	// cardRuns and cardBSs are a lone submission's run, for cardResume.
+	cardForce int8
+	cardRuns  [1]run
+	cardBSs   [1]*blockScratch
 	// graphOff is the tier deciding, not the caller: this backend has no
 	// capture, or a capture failed once. Either way, do not keep asking.
 	graphOff bool
