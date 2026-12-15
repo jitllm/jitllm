@@ -2037,9 +2037,9 @@ type devShared struct {
 	// no split where Config.ComposedUnsplit, and flash's remainders where
 	// Config.FlashRemainders.
 	composerFloat *composer.Registry
-	// composerPasses is composer for forms over a history read in passes
-	// (composer.Registry.ForPasses).
-	composerPasses *composer.Registry
+	// composerPasses is composer and composerFloat for forms over a history
+	// read in passes (composer.Registry.ForPasses).
+	composerPasses [2]*composer.Registry
 	// convTo is where a history page's conversion launches (kvhalves.go),
 	// and convGraphs its graphs by pool, width and direction.
 	convTo     launchTo

@@ -249,8 +249,9 @@ type Registry struct {
 	suffix *suffixes
 }
 
-// Profile is device kind's profile, a copy the caller may change and hand
-// back through SetProfile.
+// Profile is device kind's profile, its pass lists, Off and Int8 copied so
+// the caller may change them and hand it back through SetProfile; a pass
+// value's own slices are still the registry's.
 func (r *Registry) Profile(kind DeviceKind) Profile { return r.profiles[kind].clone() }
 
 // SetProfile has device kind form under p.

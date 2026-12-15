@@ -287,10 +287,18 @@ func TestTheSuffixIsWalkedOncePerKind(t *testing.T) {
 // else in the package would form a stale Key. A planted write is found
 // first, so the scan is known to fire.
 func TestOnlyTheSettersWriteTheKeyedState(t *testing.T) {
-	planted := "func (r *Registry) Edit() {\n\tr." + "lowerings[DeviceGPU] = nil\n}\n" +
+	k := "func (r *Registry) Edit() {\n\tr."
+	planted := k + "lowerings[DeviceGPU] = nil\n" +
+		"\tr." + "profiles[DeviceGPU].Passes[0] = nil\n" +
+		"\tm := r." + "decomps\n" +
+		"\tclear(r." + "profiles)\n" +
+		"\tmaps.Copy(r." + "lowerings, nil)\n" +
+		"\tdelete(r." + "decomps, 0)\n" +
+		"\tp := r." + "profiles[DeviceGPU]\n" +
+		"\tif r." + "profiles[DeviceGPU].Int8 == nil {\n\t}\n}\n" +
 		"func (r *Registry) SetLowering(kind DeviceKind, l Lowering) {\n\tr." + "lowerings[kind] = l\n}\n"
-	if got := keyedWrites(planted); !slices.Equal(got, []int{2}) {
-		t.Fatalf("the scan found lines %v of a planted write at line 2", got)
+	if got := keyedWrites(planted); !slices.Equal(got, []int{2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("the scan found lines %v of planted writes at lines 2-7", got)
 	}
 	testmodels.SourceTree(t)
 	files, err := filepath.Glob("*.go")
@@ -312,9 +320,14 @@ func TestOnlyTheSettersWriteTheKeyedState(t *testing.T) {
 }
 
 // keyedWrites is the lines of src writing a registry's keyed maps outside
-// its setters.
+// its setters: an assignment through one, an element of one included, a
+// clear, delete or copy into one, or the map itself taken whole into a
+// variable, through which it could be written unseen.
 func keyedWrites(src string) []int {
-	write := regexp.MustCompile(`\.(profiles|lowerings|decomps)(\[[^\]]*\])?\s*=[^=]|delete\(\w+\.(profiles|lowerings|decomps)`)
+	const keyed = `\.(profiles|lowerings|decomps)\b`
+	write := regexp.MustCompile(keyed + `[^=]*[^=!<>:]=[^=]|` +
+		`(clear|delete|maps\.Copy|maps\.DeleteFunc)\(\w+` + keyed + `|` +
+		`=\s*\w+` + keyed + `\s*$`)
 	setter := regexp.MustCompile(`^func \(r \*Registry\) Set(Profile|Lowering|Decomposition)\(`)
 	var lines []int
 	in := false
