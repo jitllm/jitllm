@@ -295,6 +295,10 @@ type Speculator struct {
 	// next round that drafts, or for a chunk's worth of rows.
 	owedTok []int32
 	owedHid []float32
+	// promptTok and promptHid are the prediction block's prompt rows Start
+	// leaves to the first Next, so the first token is not held behind them.
+	promptTok []int32
+	promptHid []float32
 	// idle is how many rounds in a row choose has chosen no draft, and
 	// probeAt how many it waits before drafting one anyway: a choice of
 	// none stops the measurements that could overturn it, so it is tested
@@ -553,8 +557,9 @@ func (sp *Speculator) Logits(i int) []float32 {
 	return sp.lgs[i]
 }
 
-// Start runs the prompt through the trunk and the prediction block and returns
-// the first generated token, chosen by sm (nil is greedy). It observes the
+// Start runs the prompt through the trunk and returns the first generated
+// token, chosen by sm (nil is greedy); the prediction block reads the prompt
+// at the first Next, so the token is not held behind it. It observes the
 // token into sm, as Next does every token it returns.
 func (sp *Speculator) Start(prompt []int32, sm *Sampler) (int32, error) {
 	t, c := sp.t, sp.t.m.Cfg
@@ -594,30 +599,35 @@ func (sp *Speculator) Start(prompt []int32, sm *Sampler) (int32, error) {
 	}
 	// The draft over the prompt and the first token: row q is (x_q, h_{q-1}),
 	// and the last row, (y, h_{n-1}), proposes the first draft.
-	toks := append(append([]int32(nil), prompt...), y)
-	hs := make([]float32, (n+1)*hw)
-	copy(hs[hw:], hid)
-	// The prompt's rows write the draft's history alone, a prompt chunk with
-	// no head, and the last row proposes as every draft step does, one row
-	// through the head where the block runs: a chunk wanting its last row's
-	// hidden state as the residual (wantsResidual) folds no head, and the
-	// CPU device's would project it.
+	sp.promptTok = append(append(sp.promptTok[:0], prompt...), y)
+	sp.promptHid = grow32(sp.promptHid, (n+1)*hw)
+	clear(sp.promptHid[:hw])
+	copy(sp.promptHid[hw:], hid)
+	sp.next = y
+	copy(sp.h, hid[(n-1)*hw:])
+	sp.started = true
+	return y, nil
+}
+
+// draftPrompt runs the prediction block over the prompt rows Start left it.
+// The prompt's rows write the draft's history alone, a prompt chunk with no
+// head, and the last row proposes as every draft step does, one row through
+// the head where the block runs: a chunk wanting its last row's hidden state
+// as the residual (wantsResidual) folds no head, and the CPU device's would
+// project it.
+func (sp *Speculator) draftPrompt() error {
+	n := len(sp.promptTok) - 1
+	hw := len(sp.promptHid) / len(sp.promptTok)
 	if n >= 2 {
 		sp.dout = rowsOut{noHead: true, prompt: true}
 	} else {
 		sp.dout = rowsOut{logits: sp.dlog, hidden: sp.dhid}
 	}
-	if err := sp.draftRows(toks[:n], hs[:n*hw], &sp.dout); err != nil {
-		return 0, err
+	if err := sp.draftRows(sp.promptTok[:n], sp.promptHid[:n*hw], &sp.dout); err != nil {
+		return err
 	}
 	sp.dout = rowsOut{logits: sp.dlog, hidden: sp.dhid}
-	if err := sp.draftRows(toks[n:], hs[n*hw:], &sp.dout); err != nil {
-		return 0, err
-	}
-	sp.next = y
-	copy(sp.h, hid[(n-1)*hw:])
-	sp.started = true
-	return y, nil
+	return sp.draftRows(sp.promptTok[n:], sp.promptHid[n*hw:], &sp.dout)
 }
 
 // trunkPrompt runs the prompt through the trunk and returns the last
@@ -739,6 +749,13 @@ func (sp *Speculator) Next(sm *Sampler) ([]int32, error) {
 		return sp.decode(sm, greedy)
 	}
 	defer t.fr.Enter()()
+	if len(sp.promptTok) > 0 {
+		err := sp.draftPrompt()
+		sp.promptTok = sp.promptTok[:0]
+		if err != nil {
+			return nil, err
+		}
+	}
 	P := t.bpos[0]
 	r := len(sp.replay)
 	// The verification writes P..P+r+k: it must fit the trunk's context, and
