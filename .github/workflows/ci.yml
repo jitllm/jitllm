@@ -247,8 +247,24 @@ jobs:
           ./scripts/vet server
           ./scripts/vet common
           ./scripts/vet tui
+      # Each top-level test's seconds on this kind of runner, so the next run
+      # deals the sharded packages' tests evenly (scripts/modelfree).
+      - name: restore the test times
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/modelfree-times.json
+          key: modelfree-times-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: modelfree-times-${{ runner.os }}-${{ runner.arch }}-
       - name: model-free tests
+        env:
+          JITLLM_TEST_TIMES: ${{ runner.temp }}/modelfree-times.json
         run: ./.github/scripts/test-model-free.sh
+      - name: save the test times
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/modelfree-times.json
+          key: modelfree-times-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # The desktop app: its own module, built on the three desktop hosts with the
   # jitllm-ui binary, vetted, and its mock-engine tests run -- package stage

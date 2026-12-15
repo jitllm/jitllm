@@ -20,6 +20,11 @@
 // it, so every gate that runs on stories260K runs here, on the CPU. A
 // JITLLM_MODELS already in the environment is replaced, not read.
 //
+// JITLLM_TEST_TIMES, where set, is a file of each top-level test's seconds
+// on this kind of runner: a run deals a sharded package's tests by it and
+// writes this run's times back (CI keeps it in the Actions cache per OS and
+// architecture).
+//
 // Left out: ./dev/bench, the measurements with throughput floors (RULE 4 puts
 // perf floors there), since a shared runner is not a quiet box; ./ui/stage,
 // which CI's ui job runs beside the app's build; and ./backend on
@@ -30,6 +35,7 @@ import (
 	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -60,11 +66,11 @@ func notRun() map[string]string {
 	return m
 }
 
-// sharded names the packages whose one test binary comes near goTest's
-// -timeout on the slowest runner (macOS: the engine at 2581 s and the composer
-// at 2423 s of 2700 on main), and how many binaries each is run as. Each shard
-// holds a share of the package's top-level tests under the same timeout, so a
-// hung test still fails its shard.
+// sharded names the packages whose one test binary would come near goTest's
+// -timeout on the slowest runner (macOS, the one with a GPU), and how many
+// binaries each is run as. Each shard holds a share of the package's
+// top-level tests under the same timeout, so a hung test still fails its
+// shard.
 func sharded() map[string]int {
 	return map[string]int{
 		"github.com/jitllm/jitllm/engine":   4,
@@ -77,9 +83,9 @@ type testRun struct {
 	args      []string
 }
 
-// shards lists pkg's top-level tests and deals them round-robin into n runs,
-// each a -run of the names it holds.
-func shards(dir, pkg string, n int) ([]testRun, error) {
+// shards lists pkg's top-level tests and deals them into n runs (deal), each
+// a -run of the names it holds.
+func shards(dir, pkg string, n int, times map[string]float64) ([]testRun, error) {
 	cmd := exec.Command("go", "test", "-list", ".", pkg)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
@@ -96,10 +102,7 @@ func shards(dir, pkg string, n int) ([]testRun, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("go test -list %s: no tests listed", pkg)
 	}
-	parts := make([][]string, n)
-	for i, t := range names {
-		parts[i%n] = append(parts[i%n], regexp.QuoteMeta(t))
-	}
+	parts := deal(names, n, trimPkg(pkg), times)
 	base := pkg[strings.LastIndex(pkg, "/")+1:]
 	var runs []testRun
 	for i, p := range parts {
@@ -109,6 +112,42 @@ func shards(dir, pkg string, n int) ([]testRun, error) {
 		runs = append(runs, testRun{fmt.Sprintf("%s-%d", base, i+1), dir, []string{"-run", "^(" + strings.Join(p, "|") + ")$", pkg}})
 	}
 	return runs, nil
+}
+
+// deal splits package pkg's tests into n parts: longest first onto the part
+// holding the fewest seconds where times records any of them (a test it
+// lacks counts as the package's mean), round-robin where it records none.
+func deal(names []string, n int, pkg string, times map[string]float64) [][]string {
+	parts := make([][]string, n)
+	var sum float64
+	var known int
+	for _, t := range names {
+		if s, ok := times[pkg+" "+t]; ok {
+			sum += s
+			known++
+		}
+	}
+	if known == 0 {
+		for i, t := range names {
+			parts[i%n] = append(parts[i%n], regexp.QuoteMeta(t))
+		}
+		return parts
+	}
+	secs := func(t string) float64 {
+		if s, ok := times[pkg+" "+t]; ok {
+			return s
+		}
+		return sum / float64(known)
+	}
+	byTime := slices.Clone(names)
+	slices.SortStableFunc(byTime, func(a, b string) int { return cmp.Compare(secs(b), secs(a)) })
+	load := make([]float64, n)
+	for _, t := range byTime {
+		i := slices.Index(load, slices.Min(load))
+		load[i] += secs(t)
+		parts[i] = append(parts[i], regexp.QuoteMeta(t))
+	}
+	return parts
 }
 
 func main() {
@@ -154,6 +193,11 @@ func modelFree() bool {
 	if err != nil {
 		fatal(err)
 	}
+	timesPath := os.Getenv("JITLLM_TEST_TIMES")
+	times, err := readTimes(timesPath)
+	if err != nil {
+		fmt.Printf("::warning::reading the test times: %v; shards are dealt round-robin\n", err)
+	}
 	split := sharded()
 	var rootPkgs []string
 	for _, p := range pkgs {
@@ -165,7 +209,7 @@ func modelFree() bool {
 	}
 	runs := []testRun{{"root", root, rootPkgs}}
 	for _, p := range slices.Sorted(maps.Keys(split)) {
-		sr, err := shards(root, p, split[p])
+		sr, err := shards(root, p, split[p], times)
 		if err != nil {
 			fatal(err)
 		}
@@ -194,6 +238,11 @@ func modelFree() bool {
 		if !ok {
 			fmt.Printf("::error::go test (%s) failed\n", r.name)
 			failed = true
+		}
+	}
+	if timesPath != "" {
+		if err := writeTimes(timesPath, times, results); err != nil {
+			fmt.Printf("::warning::writing the test times: %v\n", err)
 		}
 	}
 	if err := summarize(results, skip); err != nil {
@@ -275,10 +324,7 @@ func goTest(name, dir, out string, args []string) (result, bool) {
 				fmt.Print(strings.Join(buf[k], ""))
 			}
 			if !strings.Contains(e.Test, "/") {
-				r := row{strings.TrimPrefix(e.Package, "github.com/jitllm/jitllm"), e.Test, reason(buf[k])}
-				if r.pkg == "" {
-					r.pkg = "/"
-				}
+				r := row{trimPkg(e.Package), e.Test, reason(buf[k])}
 				if e.Action != "skip" {
 					res.took = append(res.took, timed{r.pkg, r.test, e.Elapsed})
 				}
@@ -389,6 +435,49 @@ func summarize(results []result, skip map[string]string) error {
 		fmt.Fprint(w, "\n</details>\n\n")
 	}
 	return nil
+}
+
+// trimPkg is pkg's path inside the module, "/" for its root.
+func trimPkg(pkg string) string {
+	if p := strings.TrimPrefix(pkg, "github.com/jitllm/jitllm"); p != "" {
+		return p
+	}
+	return "/"
+}
+
+// readTimes is the seconds each top-level test took, by "pkg test", from
+// path; none where path is unset or not written yet.
+func readTimes(path string) (map[string]float64, error) {
+	if path == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]float64
+	return m, json.Unmarshal(b, &m)
+}
+
+// writeTimes writes old with this run's times over it to path.
+func writeTimes(path string, old map[string]float64, results []result) error {
+	m := maps.Clone(old)
+	if m == nil {
+		m = map[string]float64{}
+	}
+	for _, r := range results {
+		for _, t := range r.took {
+			m[t.pkg+" "+t.test] = t.secs
+		}
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
 }
 
 // slowest is the n longest of took, longest first.
