@@ -19,7 +19,7 @@ import (
 func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	m, g, openOpts := openQVLTower(t, "synth-hunyuanvl")
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Line != 1 || tg.Ends != 1 || tg.Frame != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) {
 		t.Fatalf("the tower is %+v: want a grid over 2x2 windows with a newline column and two end rows", tg)
 	}
@@ -60,7 +60,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the picture's grid is %+v (%v), the reference's %+v", gr, err, want)
 	}
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,16 +84,16 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 		}
 	}
 	wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0]
-	swapped, err := m.BuildTowerGraphs()
+	swapped, err := m.BuildSegment(model.InputPixels, 0)
 	wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0]
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	rs := testInstance(t, m, 64, openOpts...)
-	bad, err := rs.EncodePicture(img)
+	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

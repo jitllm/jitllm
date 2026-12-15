@@ -32,7 +32,7 @@ func TestAPictureWiderThanItsTapsRunsInColumns(t *testing.T) {
 	s := testInstance(t, m, 64)
 	defer s.Close()
 	const w, h = 66500, 16
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	sq, _ := squareOf(t, tg, w, h, 0)
 	a := tg.Classes[sq.Class].Pic
 	if composer.PILTapCount(a.Filter, w, sq.Ow) <= a.Taps {
@@ -46,14 +46,14 @@ func TestAPictureWiderThanItsTapsRunsInColumns(t *testing.T) {
 			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = uint8(x*7+y), uint8(x/251), uint8((x^y)*3), 255
 		}
 	}
-	got, err := s.EncodePicture(img)
+	got, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatalf("a %dx%d picture: %v", w, h, err)
 	}
 	got = slices.Clone(got)
-	tw, ok := s.tower.parts.(*cpudev.Tower)
+	tw, ok := runOf(s, model.InputPixels).parts.(*cpudev.Tower)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", s.tower.parts)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, model.InputPixels).parts)
 	}
 	side := min(composer.PicBandRows(model.ColumnPic(a), sq.Pw), a.Taps)
 	rows, cols := (h+side-1)/side, (w+a.Taps-1)/a.Taps
@@ -65,7 +65,7 @@ func TestAPictureWiderThanItsTapsRunsInColumns(t *testing.T) {
 			t.Fatalf("row value %d is %v", i, v)
 		}
 	}
-	black, err := s.EncodePicture(image.NewNRGBA(image.Rect(0, 0, w, h)))
+	black, err := testEncodePicture(s, image.NewNRGBA(image.Rect(0, 0, w, h)))
 	if err != nil {
 		t.Fatal(err)
 	}

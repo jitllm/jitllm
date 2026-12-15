@@ -55,7 +55,7 @@ func TestAVideoPairMixesLayouts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := slices.IndexFunc(spans, func(sp model.Span) bool { return sp.Frame != nil })
+	at := slices.IndexFunc(spans, func(sp model.Span) bool { return frameOf(sp) != nil })
 	if at < 0 {
 		t.Fatal("the video has no pair")
 	}
@@ -68,13 +68,13 @@ func TestAVideoPairMixesLayouts(t *testing.T) {
 		}
 		return g
 	}
-	f0, f1 := layoutsOf(gray(spans[at].Picture)), layoutsOf(gray(spans[at].Frame))
+	f0, f1 := layoutsOf(gray(picOf(spans[at]))), layoutsOf(gray(frameOf(spans[at])))
 	s := testInstance(t, m, 4096)
 	defer s.Close()
 	rows := func(a, b image.Image) []float32 {
 		sp := slices.Clone(spans)
-		sp[at].Picture, sp[at].Frame = a, b
-		enc, err := s.encodePictures(sp, 0)
+		setPair(&sp[at], a, b)
+		enc, err := s.encodeSpans(sp, 0)
 		if err != nil {
 			t.Fatalf("%T beside %T: %v", a, b, err)
 		}

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -27,14 +28,14 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 			defer m.Close()
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			host := testInstance(t, m, 64, opts...)
-			want, err := host.EncodePicture(img)
+			want, encTaps, err := testEncodePictureTaps(host, img)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want = slices.Clone(want)
-			wantDeep := slices.Clone(host.EncodedTaps())
+			wantDeep := slices.Clone(encTaps)
 			host.Close()
-			nb := len(m.Tower.Blocks)
+			nb := len(pixelGraphs(m).Blocks)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
 					d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -45,10 +46,10 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					s := testInstance(t, m, 64, opts...)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					if err := s.towerReady(); err != nil {
+					if err := readyOf(s, model.InputPixels); err != nil {
 						t.Fatal(err)
 					}
-					ts := s.tower.s
+					ts := runOf(s, model.InputPixels).s
 					if err := ts.SetDeviceLayers(d, nb); err != nil {
 						t.Fatal(err)
 					}
@@ -58,11 +59,11 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					at, _ := ts.DeviceOf(ts.lo)
 					encode := func(where string) ([]float32, []float32) {
 						t.Helper()
-						rows, err := s.EncodePicture(img)
+						rows, encTaps, err := testEncodePictureTaps(s, img)
 						if err != nil {
 							t.Fatalf("%s: %v", where, err)
 						}
-						return slices.Clone(rows), slices.Clone(s.EncodedTaps())
+						return slices.Clone(rows), slices.Clone(encTaps)
 					}
 					card, cardDeep := encode("every block on " + dev)
 					if e, _ := nmseOf(card, want); math.IsNaN(e) || e > 1e-3 {
@@ -113,13 +114,13 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 	defer m.Close()
 	clip, _ := voiceClip(t)
 	host := testInstance(t, m, 256)
-	want, err := host.EncodeClip(clip)
+	want, err := testEncodeClip(host, clip)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = slices.Clone(want)
 	host.Close()
-	nb := len(m.Audio.Blocks)
+	nb := len(pcmGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -133,12 +134,12 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.SetDeviceLayers(d, -1); err != nil {
 				t.Fatalf("%v (%s)", err, d.Err())
 			}
-			if n := placedBlocks(s.audio); n != nb {
+			if n := placedBlocks(runOf(s, model.InputPCM)); n != nb {
 				t.Fatalf("%d of the audio tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			encode := func(where string) []float32 {
 				t.Helper()
-				rows, err := s.EncodeClip(clip)
+				rows, err := testEncodeClip(s, clip)
 				if err != nil {
 					t.Fatalf("%s: %v", where, err)
 				}
@@ -154,7 +155,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.PlaceAudioChain(d, 0); err != nil {
 				t.Fatal(err)
 			}
-			if n := placedBlocks(s.audio); n != 0 {
+			if n := placedBlocks(runOf(s, model.InputPCM)); n != 0 {
 				t.Fatalf("%d of the audio tower's blocks are left on %s after a move to the CPU", n, dev)
 			}
 			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {

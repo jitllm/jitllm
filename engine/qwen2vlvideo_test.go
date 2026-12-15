@@ -96,8 +96,8 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 	stride := g.Pos[at+per][0] - g.Pos[at][0]
 	for i, sp := range video[1 : pairs+1] {
 		want := model.ImageGrid{T: pairs, H: g.Video.Grid[1], W: g.Video.Grid[2], Frame: i, Frames: 1, Stride: stride}
-		if sp.Frame == nil || sp.Grid != want {
-			t.Fatalf("pair %d's span holds a second frame %v and grid %+v, want %+v", i, sp.Frame != nil, sp.Grid, want)
+		if frameOf(sp) == nil || sp.Grid != want {
+			t.Fatalf("pair %d's span holds a second frame %v and grid %+v, want %+v", i, frameOf(sp) != nil, sp.Grid, want)
 		}
 	}
 	hi := 0
@@ -194,7 +194,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 			t.Helper()
 			s := mk(64)
 			defer s.Close()
-			enc, err := s.encodePictures(slices.Clone(vid), 0)
+			enc, err := s.encodeSpans(slices.Clone(vid), 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +217,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 		}
 		swapped := slices.Clone(video)
 		for i := 1; i <= pairs; i++ {
-			swapped[i].Picture, swapped[i].Frame = swapped[i].Frame, swapped[i].Picture
+			setPair(&swapped[i], frameOf(swapped[i]), picOf(swapped[i]))
 		}
 		if nb, _ := nmseOf(encode(swapped), g.Video.EmbdA8); !(nb > 100*math.Max(nmse, 1e-12)) {
 			t.Fatalf("VIOLATION: each pair's frames swapped read NMSE %.3e against a clean %.3e", nb, nmse)

@@ -25,7 +25,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	const name = "synth-paddleocrvl"
 	m, g, openOpts := openQVLTower(t, name)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) {
 		t.Fatalf("the tower is %+v: want a grid over 2x2 merges of %d-pixel units", tg, 2*tg.Patch)
 	}
@@ -62,7 +62,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Helper()
 		e := testInstance(t, m, 64, openOpts...)
 		defer e.Close()
-		rows, err := e.EncodePicture(img)
+		rows, err := testEncodePicture(e, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,14 +84,14 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildSegment(model.InputPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		got := encode()
-		m.Tower = tg
+		pixelSeg(m).Graphs = tg
 		nb, _ := nmseOf(got, g.Image.EmbdA8)
 		if !(nb > 10*2e-3) {
 			t.Fatalf("VIOLATION: %s reads NMSE %.3e against a clean %.3e", what, nb, nmse)

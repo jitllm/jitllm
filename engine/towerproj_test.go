@@ -51,10 +51,10 @@ func readF32(t *testing.T, path string) []float32 {
 // CPU device over rows, the head's input grid gw x gh.
 func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, gh int) []float32 {
 	t.Helper()
-	if err := s.towerReady(); err != nil {
+	if err := readyOf(s, model.InputPixels); err != nil {
 		t.Fatal(err)
 	}
-	m, tr := s.m, s.tower
+	m, tr := s.m, runOf(s, model.InputPixels)
 	ts := tr.s
 	h := m.Container.Vision().Tower.Head
 	if to == 0 {
@@ -134,7 +134,7 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			defer m.Close()
 			s := testInstance(t, m, 64)
 			defer s.Close()
-			side, E := m.Tower.Side, int(m.Container.Vision().NEmbd)
+			side, E := pixelGraphs(m).Side, int(m.Container.Vision().NEmbd)
 			x := projectorRows(side*side, E)
 			run := func(x []float32) []float32 {
 				return projectorFrom(t, s, fam.from, 0, append(make([]float32, fam.lead*E), x...), side, side)

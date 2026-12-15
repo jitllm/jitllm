@@ -61,7 +61,7 @@ func openGemma4V(t *testing.T) (*model.Model, *gemma4vGolden) {
 func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	m, g := openGemma4V(t)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
@@ -96,7 +96,7 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	}
 	t.Logf("a %dx%d picture resized to %v patches: every one of %d samples the processor's", g.Image.W, g.Image.H,
 		g.Image.Grid, len(px))
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,16 +121,16 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 		}
 	}
 	swap()
-	bad, err := m.BuildTowerGraphs()
+	bad, err := m.BuildSegment(model.InputPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = bad
+	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
-	brows, err := bs.EncodePicture(img)
+	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -149,14 +149,14 @@ func audioBlocks(v *jlm.Vision) int {
 // matrix a descriptor recorded by its role (layer.mats), which an instance's
 // copy binds (BindDense, BindBlock).
 func (m *Model) bindTower(c *jlm.File) error {
-	if m.TowerBase > c.TextSpace() {
+	if m.segBase > c.TextSpace() {
 		return fmt.Errorf("model: %d text blocks over a block space of %d: the tower's pages would be another block's",
-			m.TowerBase, c.TextSpace())
+			m.segBase, c.TextSpace())
 	}
 	// Blocks the container holds past the text model's (a decision model's
 	// head blocks) keep their pages: the tower's start after them.
 	m.Layers = m.Layers[:c.TextSpace()]
-	m.TowerBase = c.TextSpace()
+	m.segBase = c.TextSpace()
 	v := c.Vision()
 	// The tower's blocks are bound where they live: a matrix is recorded by a
 	// pointer into its layer (layer.mats), which a copy would leave behind.
@@ -332,7 +332,7 @@ func (m *Model) TowerFacts(b int32) graph.Facts {
 func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 	b := int32(jlm.DenseBlock)
 	if g.Block >= 0 {
-		b = int32(g.Block - m.TowerBase)
+		b = int32(g.Block - m.segBase)
 	}
 	out := map[jlm.Role]jlm.Type{}
 	for _, o := range g.Ops {
@@ -377,7 +377,7 @@ func (m *Model) ClipLength(outputs int) int {
 // tower reads them: ffmpeg's resample of its mono mix (composer.SWR,
 // composer.MonoMix), cut and padded (ClipLength).
 func (m *Model) ClipSamples(c Clip) (int, error) {
-	if m.Audio == nil {
+	if !m.Accepts(InputPCM) {
 		return 0, fmt.Errorf("model: the model has no audio tower")
 	}
 	if composer.SoundBytes(c.Format) == 0 || c.Channels < 1 || c.Rate < 1 {
@@ -420,17 +420,16 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 	h.Write(clip.PCM)
 	var k RowsKey
 	h.Sum(k[:0])
-	return Span{Clip: &clip, ClipRows: rows, Key: &k}, nil
+	return Span{Input: &Input{Seg: m.SegmentOf(InputPCM), Src: &clip, Rows: rows}, Key: &k}, nil
 }
 
-// BuildAudioGraphs lowers the container's stated audio tower (jlm.Audio):
+// buildPCMGraphs lowers the container's stated audio tower (jlm.Audio):
 // its entry over the longest clip's frames, a chained tower whose blocks
-// follow the vision tower's in the tower's block space, each block over the
+// sit off blocks into the segments' block space, each block over the
 // rows the subsampling leaves, and the head -- each graph verified against
 // the tensors it binds.
-func (m *Model) BuildAudioGraphs() (*TowerGraphs, error) {
-	v := m.Container.Vision()
-	a := v.Audio
+func (m *Model) buildPCMGraphs(off int) (*TowerGraphs, error) {
+	a := m.Container.Vision().Audio
 	t := a.Tower
 	dense := m.TowerFacts(jlm.DenseBlock)
 	frames := int(a.MaxSamples/a.Hop) + 1
@@ -460,32 +459,24 @@ func (m *Model) BuildAudioGraphs() (*TowerGraphs, error) {
 			first = b.G
 		}
 	}
-	if err := m.chainGraphs(tg, t, int(a.NLayer), int(v.NLayer), first, dense); err != nil {
+	if err := m.chainGraphs(tg, t, int(a.NLayer), off, first, dense); err != nil {
 		return nil, fmt.Errorf("model: the audio %w", err)
 	}
 	return tg, nil
 }
 
-// MotionGraphs is the container's motion denoiser (jlm.Motion) lowered:
-// one denoising step as a chained tower -- its entry over the step's
-// floats, a block for each layer of both stages, its head the guided
-// update -- and the readout of the last step's frames, which is also the
-// tower's entry of class MotionReadout: it reads the step's floats as the
+// MotionReadout is the readout's class among a motion's tower classes: the
+// readout of the last step's frames, which reads the step's floats as the
 // step's entry does.
-type MotionGraphs struct {
-	*TowerGraphs
-	Readout *graph.Graph
-}
-
-// MotionReadout is the readout's class among a motion's tower classes.
 const MotionReadout = 1
 
-// BuildMotionGraphs lowers the container's motion denoiser, its blocks
-// after the vision tower's and the audio tower's in the tower's block
-// space, each graph verified against the tensors it binds.
-func (m *Model) BuildMotionGraphs() (*MotionGraphs, error) {
-	v := m.Container.Vision()
-	mo := v.Motion
+// buildRowsGraphs lowers the container's motion denoiser (jlm.Motion): one
+// denoising step as a chained tower -- its entry over the step's floats, a
+// block for each layer of both stages, its head the guided update -- its
+// blocks off blocks into the segments' block space, and the readout
+// (MotionReadout), each graph verified against the tensors it binds.
+func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
+	mo := m.Container.Vision().Motion
 	t := mo.Tower
 	dense := m.TowerFacts(jlm.DenseBlock)
 	rows := int(t.Chain[0].Rows)
@@ -500,11 +491,7 @@ func (m *Model) BuildMotionGraphs() (*MotionGraphs, error) {
 		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
 	}
 	tg.Classes[0].Entry[0] = b.G
-	base := int(v.NLayer)
-	if v.Audio != nil {
-		base += int(v.Audio.NLayer)
-	}
-	if err := m.chainGraphs(tg, t, mo.MotionBlocks(), base, b.G, dense); err != nil {
+	if err := m.chainGraphs(tg, t, mo.MotionBlocks(), off, b.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's %w", err)
 	}
 	rb := graph.NewBlock(-1)
@@ -517,13 +504,13 @@ func (m *Model) BuildMotionGraphs() (*MotionGraphs, error) {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
 	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(mo.MaxFrames)})
-	return &MotionGraphs{TowerGraphs: tg, Readout: rb.G}, nil
+	return tg, nil
 }
 
-// buildTowerGraphs lowers the container's stated tower, verifying each graph
+// buildPixelGraphs lowers the container's stated vision tower, verifying each graph
 // against the tensors it binds. A container whose tower is not stated has
 // none to lower, and says which family it is so its converter can be told.
-func (m *Model) BuildTowerGraphs() (*TowerGraphs, error) {
+func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 	v := m.Container.Vision()
 	t := v.Tower
 	if t == nil {
@@ -670,7 +657,7 @@ func (m *Model) BuildTowerGraphs() (*TowerGraphs, error) {
 		}
 	} else {
 		for i := range int(v.NLayer) {
-			g, err := towerBlock(m.TowerBase+i, i, t, v, m.TowerFacts(int32(i)))
+			g, err := towerBlock(m.segBase+i, i, t, v, m.TowerFacts(int32(i)))
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's block %d: %w", i, err)
 			}
@@ -1217,27 +1204,10 @@ func towerBlock(li, i int, t *jlm.Tower, v *jlm.Vision, f graph.Facts) (*graph.G
 	return b.G, graph.Verify(b.G, f)
 }
 
-// SegmentDims is the sizes of one segment's blocks (a vision, audio or
-// motion tower's), each as its own container record states them.
-type SegmentDims struct{ NLayer, NEmbd, NFFN int }
-
-// VisionDims is the vision tower's blocks' sizes.
-func (m *Model) VisionDims() SegmentDims {
-	v := m.Container.Vision()
-	return SegmentDims{int(v.NLayer), int(v.NEmbd), int(v.NFFN)}
-}
-
-// AudioDims is the audio tower's blocks' sizes.
-func (m *Model) AudioDims() SegmentDims {
-	a := m.Container.Vision().Audio
-	return SegmentDims{int(a.NLayer), int(a.NEmbd), int(a.NFFN)}
-}
-
-// MotionDims is the motion denoiser's blocks' sizes.
-func (m *Model) MotionDims() SegmentDims {
-	mo := m.Container.Vision().Motion
-	return SegmentDims{int(mo.NLayer), int(mo.NEmbd), int(mo.NFFN)}
-}
+// SegmentDims is the sizes of one segment's blocks, each as its own
+// container record states them, and Out the width of the rows its head
+// writes.
+type SegmentDims struct{ NLayer, NEmbd, NFFN, Out int }
 
 // towerConfig is the tower's segment as a Config: its blocks' geometry,
 // attending both ways, with its own rotary where it turns q and k and no
@@ -1437,29 +1407,31 @@ func PictureWords(img image.Image, pad *[]uint32, ent *[4 * 256]byte) ([]uint32,
 
 // SeesPictures reports whether the model carries a tower, so a prompt may hold
 // a picture.
-func (m *Model) SeesPictures() bool { return m.Tower != nil }
+func (m *Model) SeesPictures() bool { return m.Accepts(InputPixels) }
 
 // PictureSpan is the span a picture stands in a prompt as, for ChatSpans or
 // PrefillMixed: the picture, which the prefill encodes through the tower,
 // the rows it takes, and the key naming them (pictureKey).
 func (m *Model) PictureSpan(img image.Image) (Span, error) {
-	if m.Tower == nil {
+	seg := m.SegmentOf(InputPixels)
+	if seg < 0 {
 		return Span{}, fmt.Errorf("model: the model has no vision tower")
 	}
+	tg := m.Segments[seg].Graphs
 	k, err := pictureKey(img)
 	if err != nil {
 		return Span{}, err
 	}
 	b := img.Bounds()
-	rows, err := m.Tower.PicRows(b.Dx(), b.Dy())
+	rows, err := tg.PicRows(b.Dx(), b.Dy())
 	if err != nil {
 		return Span{}, err
 	}
-	grid, err := m.Tower.SpanGrid(b.Dx(), b.Dy())
+	grid, err := tg.SpanGrid(b.Dx(), b.Dy())
 	if err != nil {
 		return Span{}, err
 	}
-	return Span{Picture: img, PicRows: rows, Grid: grid, Key: k}, nil
+	return Span{Input: &Input{Seg: seg, Src: &PictureInput{Img: img}, Rows: rows}, Grid: grid, Key: k}, nil
 }
 
 // SpanGrid is the grid a w x h picture's rows are for the language model's
@@ -1529,7 +1501,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 			return fmt.Errorf("model: the tower's block %d reads %d rows of %d after %d rows of %d", i, cb.Rows, cb.Width, rows, width)
 		}
 		f := m.TowerFacts(int32(base + i))
-		b := graph.NewBlock(m.TowerBase + base + i)
+		b := graph.NewBlock(m.segBase + base + i)
 		x := b.In("x", width)
 		b.G.Values[x].Rows = rows
 		out, err := graph.LowerProgram(b, t, &cb.Prog, []graph.ValueID{x}, rows, f)

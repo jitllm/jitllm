@@ -64,12 +64,12 @@ func g3nvTap(t *testing.T, name string, n int) []float32 {
 // its 768x768 pixels, [y][x][channel].
 func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	t.Helper()
-	if err := s.towerReady(); err != nil {
+	if err := readyOf(s, model.InputPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, tg := s.tower, s.m.Tower
+	tr, tg := runOf(s, model.InputPixels), pixelGraphs(s.m)
 	ts := tr.s
-	words, pl, err := model.PictureWords(img, &tr.pad, &tr.ent)
+	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	defer m.Close()
 	g, img := readG3nv(t)
 	shapes := gemma3nvShapes(t)
-	tg, v := m.Tower, m.Container.Vision()
+	tg, v := pixelGraphs(m), m.Container.Vision()
 	D := int(v.ProjDim)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
@@ -133,9 +133,9 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		t.Fatal("the preprocessing is not the processor's")
 	}
 
-	tr := s.tower
+	tr := runOf(s, model.InputPixels)
 	ch := tr.parts.(nn.TowerChain)
-	words, pl, err := model.PictureWords(img, &tr.pad, &tr.ent)
+	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,11 +161,11 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	for i := range tg.Blocks {
 		name := fmt.Sprintf("blk%d", i)
 		out := make([]float32, size(name))
-		w, err := tr.lease.Ensure(m.TowerBase + i)
+		w, err := tr.lease.Ensure(m.SegmentBase() + i)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(i, m.TowerBase+i, w, tr.req, tr.posTab, prev, out); err != nil {
+		if err := ch.ChainBlock(i, m.SegmentBase()+i, w, tr.req, tr.posTab, prev, out); err != nil {
 			t.Fatal(err)
 		}
 		ref := g3nvTap(t, name+".a8", len(out))
@@ -185,7 +185,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	encode := func() []float32 {
 		x := testInstance(t, m, 64, WithKVF16(false))
 		defer x.Close()
-		rows, err := x.EncodePicture(img)
+		rows, err := testEncodePicture(x, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,14 +250,14 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		}},
 	} {
 		undo := f.edit()
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildSegment(model.InputPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		br := encode()
-		m.Tower = tg
+		pixelSeg(m).Graphs = tg
 		nb, _ := nmseOf(br[:soft*D], g.Image.EmbdA8)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 100*clean) || !(nb > 1e-3) {

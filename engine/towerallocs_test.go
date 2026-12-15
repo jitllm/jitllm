@@ -43,7 +43,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Tower.Vips == nil {
+		if pixelGraphs(m).Vips == nil {
 			t.Fatal("moondream2's tower resizes by no libvips passes: its config was not read")
 		}
 		return m, rgbPicture(oracle.PILPattern(1600, 1200), 1600, 1200), nil
@@ -64,7 +64,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		s := testInstance(t, m, 256)
 		defer s.Close()
 		encode := func() {
-			if _, err := s.EncodeClip(clip); err != nil {
+			if _, err := testEncodeClip(s, clip); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -86,7 +86,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			s := testInstance(t, m, 64, io...)
 			defer s.Close()
 			encode := func() {
-				if _, err := s.EncodePicture(img); err != nil {
+				if _, err := testEncodePicture(s, img); err != nil {
 					t.Fatal(err)
 				}
 			}

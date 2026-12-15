@@ -840,20 +840,13 @@ type Model struct {
 	load ModelLoad
 	// front is the model's graphs as the composer reads them (front.go).
 	Front frontState
-	// tower is the container's stated vision tower lowered into graphs
-	// (tower.go), nil for a model with none. Its blocks are layers from
-	// towerBase on, after every text and prediction block; towerDense is its
-	// entry's and head's tensors, which no block holds.
-	Tower      *TowerGraphs
-	TowerBase  int
+	// Segments is every segment the container states (Segment), in the
+	// order their blocks follow the text's in the block space, from
+	// segBase on; TowerDense is their entries' and heads' tensors, which no
+	// block holds.
+	Segments   []Segment
+	segBase    int
 	TowerDense Layer
-	// Audio is the container's stated audio tower lowered into graphs
-	// (BuildAudioGraphs), nil for a model with none: a chained tower whose
-	// blocks follow the vision tower's.
-	Audio *TowerGraphs
-	// Motion is the container's motion denoiser lowered into graphs
-	// (BuildMotionGraphs), nil for a model with none.
-	Motion *MotionGraphs
 	// towerTaps is each tap's tensors (jlm.TowerTap): the dense region's at
 	// its block's index.
 	TowerTaps []Layer
@@ -1141,37 +1134,19 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	m.Gc, m.chatClock = lo.gc, lo.ChatClock
 	m.ActWindow = m.ActWindowOf()
 	m.Id = newModelID()
-	m.TowerBase = len(m.Layers)
+	m.segBase = len(m.Layers)
 	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
 		if err := m.bindTower(c); err != nil {
 			c.Close()
 			return nil, err
 		}
 	}
-	// A tower is the container's statement of it (jlm.Tower), lowered into
-	// graphs and verified here; an unstated one is refused by its family's
-	// name.
-	if v := c.Vision(); v != nil && v.Motion != nil {
-		mg, err := m.BuildMotionGraphs()
-		if err != nil {
-			c.Close()
-			return nil, err
-		}
-		m.Motion = mg
-	}
-	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion == nil) {
-		tg, err := m.BuildTowerGraphs()
-		if err != nil {
-			c.Close()
-			return nil, err
-		}
-		m.Tower = tg
-		if a := c.Vision().Audio; a != nil && a.Tower != nil {
-			if m.Audio, err = m.BuildAudioGraphs(); err != nil {
-				c.Close()
-				return nil, err
-			}
-		}
+	// A segment is the container's statement of it (jlm.Tower), lowered
+	// into graphs and verified here; an unstated one is refused by its
+	// family's name.
+	if err := m.buildSegments(); err != nil {
+		c.Close()
+		return nil, err
 	}
 	return m, nil
 }

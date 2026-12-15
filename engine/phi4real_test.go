@@ -49,7 +49,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		}
 		return img
 	}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	rec := m.Container.Vision().Tower
 	pos := -1
 	for i, op := range rec.Entry.Ops {
@@ -66,7 +66,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		op := &rec.Entry.Ops[pos]
 		filter := op.Filter
 		op.Chain, op.Filter = jlm.ResampleAligned, jlm.TapsBilinear
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildSegment(model.InputPixels, 0)
 		op.Chain, op.Filter = jlm.ResampleHalfPixel, filter
 		if err != nil {
 			t.Fatal(err)
@@ -108,7 +108,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			if worst > 1.01/127.5 {
 				t.Fatalf("the pixels are %.5f from the processor's, past one 8-bit step", worst)
 			}
-			rows, err := s.EncodePicture(img)
+			rows, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,11 +118,11 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			if len(rows) != len(emb) || math.IsNaN(ne) || ne > 1e-2 {
 				t.Fatalf("%d values at NMSE %.3e from transformers' %d (bound 1e-2)", len(rows), ne, len(emb))
 			}
-			m.Tower = aligned
+			pixelSeg(m).Graphs = aligned
 			bs := testInstance(t, m, 64, opts...)
-			bad, err := bs.EncodePicture(img)
+			bad, err := testEncodePicture(bs, img)
 			bs.Close()
-			m.Tower = tg
+			pixelSeg(m).Graphs = tg
 			if err != nil {
 				t.Fatal(err)
 			}

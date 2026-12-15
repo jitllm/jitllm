@@ -40,7 +40,7 @@ func TestTwoTurnImageChatRestoresPastThePicture(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !named {
-			rows, err := st.EncodePicture(pic)
+			rows, err := testEncodePicture(st, pic)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -59,14 +59,14 @@ func TestTwoTurnImageChatRestoresPastThePicture(t *testing.T) {
 			r.imgAt += s.N(m.Cfg.NEmbd)
 		}
 		before := 0
-		if st.tower != nil {
-			before = st.tower.encodes
+		if runOf(st, model.InputPixels) != nil {
+			before = runOf(st, model.InputPixels).encodes
 		}
 		lg, err := st.PrefillCachedMixed(spans...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.encodes = st.tower.encodes - before
+		r.encodes = runOf(st, model.InputPixels).encodes - before
 		r.restored, r.n = st.KVRestored(), model.SpanPositions(spans, m.Cfg.NEmbd)
 		for range 8 {
 			id := Greedy(lg)

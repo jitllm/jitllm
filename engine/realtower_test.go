@@ -56,7 +56,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			opts := []Option{WithKVF16(false)}
 			s := testInstance(t, m, 64, opts...)
 			px, sq := towerPixels(t, s, img)
-			P := m.Tower.Patch
+			P := pixelGraphs(m).Patch
 			if len(px) != len(wantPx) {
 				t.Fatalf("the photo resized to %dx%d, %d samples; the processor's %d", sq.Gw*P, sq.Gh*P, len(px), len(wantPx))
 			}
@@ -65,7 +65,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			if math.IsNaN(pn) || pn > 1e-10 || pw > 1e-5 {
 				t.Fatalf("the photo's pixels are not the processor's: NMSE %.3e, max|d| %.2e", pn, pw)
 			}
-			rows, err := s.EncodePicture(img)
+			rows, err := testEncodePicture(s, img)
 			s.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -77,13 +77,13 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 				}
 			}
 			full := rows
-			rows = gridFeatures(m.Tower, sq, rows[:len(rows)-tail*D], D)
+			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)
 			nm, worst := nmseOf(rows, want)
 			t.Logf("%d values: NMSE %.3e, max|d| %.4f against transformers' f32 tower", len(rows), nm, worst)
 			if len(rows) != len(want) || math.IsNaN(nm) || nm > 3e-2 {
 				t.Fatalf("the real tower's %d values read NMSE %.3e against transformers' %d", len(rows), nm, len(want))
 			}
-			towerRunsOnTheCard(t, m, img, withFeatures(m.Tower, sq, full, want, D), 0, opts...)
+			towerRunsOnTheCard(t, m, img, withFeatures(pixelGraphs(m), sq, full, want, D), 0, opts...)
 		})
 	}
 }

@@ -179,7 +179,7 @@ func statedTowerEndToEnd(t *testing.T, c towerE2E) {
 		t.Fatal("the reference's picture attends both ways and the container states its rows causal")
 	}
 	s := testInstance(t, m, 64, WithKVF16(false))
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,8 +231,8 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 		if n := s.GPULayers(); n != m.Cfg.NLayer {
 			t.Fatalf("the card took %d of %d text blocks: %s", n, m.Cfg.NLayer, x.dev.Err())
 		}
-		if n := towerOnCard(s); n != len(m.Tower.Blocks) {
-			t.Fatalf("the card took %d of the tower's %d blocks: %s", n, len(m.Tower.Blocks), x.dev.Err())
+		if n := towerOnCard(s); n != len(pixelGraphs(m).Blocks) {
+			t.Fatalf("the card took %d of the tower's %d blocks: %s", n, len(pixelGraphs(m).Blocks), x.dev.Err())
 		}
 	}
 	lg, err := s.PrefillMixed(model.Span{Tokens: x.pre}, sp, model.Span{Tokens: x.post})
@@ -256,12 +256,12 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 // placed blocks, or a chain's blocks each a part of the device serving
 // picture rows (placeChain).
 func towerOnCard(s *Instance) int {
-	if !s.m.Tower.Chain {
-		return s.tower.s.GPULayers()
+	if !pixelGraphs(s.m).Chain {
+		return runOf(s, model.InputPixels).s.GPULayers()
 	}
 	n := 0
-	for i := range s.m.Tower.Blocks {
-		if s.tower.chainDev(i) != nil {
+	for i := range pixelGraphs(s.m).Blocks {
+		if runOf(s, model.InputPixels).chainDev(i) != nil {
 			n++
 		}
 	}
@@ -499,7 +499,7 @@ func restatedEveryLayerBidir(t *testing.T, src string) *model.Model {
 // container's table's; tiles[i] is the piece in place i.
 func markedLay(t *testing.T, m *model.Model, g *towerE2EGolden, rows []float32, tiles []int) []float32 {
 	t.Helper()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	D := m.Cfg.NEmbd
 	marks := markerTable(t, m, D)
 	_, n := squareOf(t, tg, g.Image.W, g.Image.H, 0)
@@ -528,7 +528,7 @@ func markedLay(t *testing.T, m *model.Model, g *towerE2EGolden, rows []float32, 
 // llama4Violations: the global tile first, as a processor that put the
 // overview ahead (MiniCPM-V's) would lay it out.
 func llama4Violations(x *e2eArm) {
-	_, n := squareOf(x.t, x.m.Tower, x.g.Image.W, x.g.Image.H, 0)
+	_, n := squareOf(x.t, pixelGraphs(x.m), x.g.Image.W, x.g.Image.H, 0)
 	order := []int{n - 1}
 	for i := range n - 1 {
 		order = append(order, i)
@@ -556,7 +556,7 @@ func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32,
 // each merged row but the last.
 func pixtralLay(t *testing.T, m *model.Model, g *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	sq, _ := squareOf(t, tg, g.Image.W, g.Image.H, 0)
 	D, W, H := len(g.Image.Break), sq.Gw/tg.Frame, sq.Gh/tg.Frame
 	if D == 0 || W*H*D != len(rows) {

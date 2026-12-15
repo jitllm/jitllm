@@ -23,7 +23,7 @@ func TestMiniCPMVTowerRunsOnTheCard(t *testing.T) {
 	}
 	D := int(m.Container.Vision().ProjDim)
 	marks := markerTable(t, m, D)
-	emb := readF32n(t, filepath.Join(dir, fmt.Sprintf("%s.p0.emb", "quad-and-disc")), m.Tower.Fixed*D)
+	emb := readF32n(t, filepath.Join(dir, fmt.Sprintf("%s.p0.emb", "quad-and-disc")), pixelGraphs(m).Fixed*D)
 	ref := append(append(append([]float32(nil), marks[:D]...), emb...), marks[D:2*D]...)
 	towerRunsOnTheCard(t, m, decodePNG(t, filepath.Join("testdata", "quad-and-disc.png")), ref, 3e-2)
 }

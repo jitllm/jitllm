@@ -45,20 +45,20 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 	}
 	img := rgbPicture(rgb, w, h)
 	host := testInstance(t, m, 64)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = slices.Clone(want)
 	host.Close()
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	// A refusal's note on what the front end does not state reads a tower
 	// block as the tower's, not as a text block past the model.
-	if u, err := m.UncoveredAt(m.TowerBase + nb - 1); u != model.Covered || err != nil {
+	if u, err := m.UncoveredAt(m.SegmentBase() + nb - 1); u != model.Covered || err != nil {
 		t.Fatalf("the tower's last block reads as %v, %v; want covered", u, err)
 	}
-	sq, _ := squareOf(t, m.Tower, w, h, 0)
-	rows := m.Tower.Lead + sq.Gw*sq.Gh + m.Tower.Tail
+	sq, _ := squareOf(t, pixelGraphs(m), w, h, 0)
+	rows := pixelGraphs(m).Lead + sq.Gw*sq.Gh + pixelGraphs(m).Tail
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			// place opens dev with budget bytes (0: the card's) and places
@@ -75,13 +75,13 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				}
 				s := testInstance(t, m, 64)
 				s.SetDeviceFallback(false)
-				if err := s.towerReady(); err != nil {
+				if err := readyOf(s, model.InputPixels); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.tower.s.SetDeviceLayers(d, nb); err != nil {
+				if err := runOf(s, model.InputPixels).s.SetDeviceLayers(d, nb); err != nil {
 					t.Fatal(err)
 				}
-				if n := s.tower.s.GPULayers(); n != nb {
+				if n := runOf(s, model.InputPixels).s.GPULayers(); n != nb {
 					t.Fatalf("%d of the tower's %d blocks placed on %s with a budget of %d: %s", n, nb, dev, budget, d.Err())
 				}
 				return d, s
@@ -106,7 +106,7 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			d, s := place(0)
 			st := d.Stats()
 			used, first := st.BudgetUsed, st.TowerRows
-			got, err := s.EncodePicture(img)
+			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,26 +121,26 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			t.Logf("%s: %d tower blocks, a set of %d rows placed in %d bytes, a %d-row picture grows it by %d", dev, nb, first, used, rows, grown)
 
 			d, s = place(used + grown/2)
-			got, err = s.EncodePicture(img)
+			got, err = testEncodePicture(s, img)
 			if err != nil {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
 			}
 			held("row-chunked", got)
-			if st := d.Stats(); st.TowerChunked == 0 || st.TowerPhases == 0 || s.tower.s.GPULayers() != nb {
+			if st := d.Stats(); st.TowerChunked == 0 || st.TowerPhases == 0 || runOf(s, model.InputPixels).s.GPULayers() != nb {
 				t.Fatalf("half the set's growth on %s: %d chunked sets, %d phase calls, %d of %d blocks on the card; "+
-					"want the picture row-chunked with every block on the card", dev, st.TowerChunked, st.TowerPhases, s.tower.s.GPULayers(), nb)
+					"want the picture row-chunked with every block on the card", dev, st.TowerChunked, st.TowerPhases, runOf(s, model.InputPixels).s.GPULayers(), nb)
 			}
 			s.Close()
 			d.Close()
 
 			d, s = place(0)
 			tight(d)
-			got, err = s.EncodePicture(img)
+			got, err = testEncodePicture(s, img)
 			if err != nil {
 				t.Fatalf("no room for the set's growth on %s: %v", dev, err)
 			}
 			held("blocks moved to the CPU device", got)
-			ts := s.tower.s
+			ts := runOf(s, model.InputPixels).s
 			if on := ts.GPULayers(); on == nb || on == 0 || ts.Relocations() == 0 || ts.Evacuations().Declined != 0 {
 				t.Fatalf("no room for the set's growth on %s: %d of %d blocks on the card, %d relocated, %d declined; "+
 					"want some moved to the CPU device before the picture and none declined", dev, on, nb, ts.Relocations(), ts.Evacuations().Declined)
@@ -153,8 +153,8 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			tight(d)
 			defer d.Close()
 			defer s.Close()
-			s.tower.s.SetRelocate(false)
-			_, err = s.EncodePicture(img)
+			runOf(s, model.InputPixels).s.SetRelocate(false)
+			_, err = testEncodePicture(s, img)
 			switch {
 			case err == nil:
 				t.Fatalf("no room for the set's growth on %s and relocation off: the picture encoded", dev)

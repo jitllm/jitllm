@@ -73,7 +73,7 @@ func readF32File(t *testing.T, path string) []float32 {
 func TestLFM2VLTowerMatchesTransformers(t *testing.T) {
 	m, g, base := openLFM2VL(t)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	f, err := os.Open(base + ".png")
 	if err != nil {
 		testmodels.Missing(t, "PICTURE MISSING: %v", err)
@@ -111,7 +111,7 @@ func TestLFM2VLTowerMatchesTransformers(t *testing.T) {
 	}
 	t.Logf("%dx%d tiles and a thumbnail: every one of %d samples the processor's", g.Cols, g.Rows, at)
 
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func lfm2E2EGolden(t *testing.T) *towerE2EGolden {
 // the logits by less than the tower's own error does.
 func lfm2Lay(t *testing.T, m *model.Model, g *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
-	D, tg, marks := m.Cfg.NEmbd, m.Tower, tileMarks(t, m)
+	D, tg, marks := m.Cfg.NEmbd, pixelGraphs(m), tileMarks(t, m)
 	var out []float32
 	at := 0
 	_, n := squareOf(t, tg, g.Image.W, g.Image.H, 0)

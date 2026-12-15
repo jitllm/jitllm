@@ -71,10 +71,10 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 	if len(o.Images) > 0 && !lm.m.SeesPictures() {
 		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid, lm.id)
 	}
-	if len(o.Clips) > 0 && lm.m.Audio == nil {
+	if len(o.Clips) > 0 && !lm.m.Accepts(model.InputPCM) {
 		return nil, fmt.Errorf("%w: model %q does not accept audio: it carries no audio tower", ErrInvalid, lm.id)
 	}
-	if len(o.Videos) > 0 && (lm.m.Tower == nil || lm.m.Tower.Video == nil) {
+	if len(o.Videos) > 0 && !lm.m.Accepts(model.InputPixelPair) {
 		return nil, fmt.Errorf("%w: model %q does not accept video: its container states no tower that reads one", ErrInvalid, lm.id)
 	}
 	videos := make([][]model.Span, len(o.Videos))

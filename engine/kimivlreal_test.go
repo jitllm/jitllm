@@ -36,7 +36,7 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 		t.Helper()
 		s := testInstance(t, m, 64, opts...)
 		defer s.Close()
-		rows, err := s.EncodePicture(img)
+		rows, err := testEncodePicture(s, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,20 +54,20 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 	if math.IsNaN(a8) || a8 > 5e-3 {
 		t.Fatalf("the real tower reads %.3e against Moonshot's (bound 5e-3)", a8)
 	}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	rec := m.Container.Vision().Tower
 	runs := slices.Clone(rec.Block.Rope.Runs)
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildTowerGraphs()
+	swapped, err := m.BuildSegment(model.InputPixels, 0)
 	copy(rec.Block.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	bad := encode()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	nb, _ := nmseOf(bad, g.Image.EmbdA8)
 	if !(nb > 10*5e-3) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, a8)

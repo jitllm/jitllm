@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/model"
 )
 
 // TestKimiVLTowerMatchesTransformers holds Kimi-VL's stated tower to
@@ -18,7 +19,7 @@ import (
 func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	m, g, openOpts := openQVLTower(t, "synth-kimivl")
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 0 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) || len(tg.Classes) < 2 {
 		t.Fatalf("the tower is %+v: want rows that advance as text and a picture under a patch limit, padded to 2x2 windows", tg)
 	}
@@ -55,7 +56,7 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	tg.Geometry = stated
 
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,16 +78,16 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildTowerGraphs()
+	swapped, err := m.BuildSegment(model.InputPixels, 0)
 	copy(rec.Block.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	rs := testInstance(t, m, 64, openOpts...)
-	bad, err := rs.EncodePicture(img)
+	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

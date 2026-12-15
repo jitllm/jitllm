@@ -958,7 +958,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   engine has. `.notes/design/vision-as-blocks.md` is the design.
 - **A picture is a span of the prompt, not a stage before it**: the prefill
   encodes it through the tower's instance wherever its rows are not restored
-  (`encodePictures`). It is named by a `RowsKey` (sha256 over what the tower
+  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the tower
   reads, known before a block runs), so the prefix cache names the rows after
   it as it names text, and a restore past the picture runs no tower block
   (`TestTwoTurnImageChatRestoresPastThePicture`).

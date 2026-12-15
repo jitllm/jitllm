@@ -877,11 +877,11 @@ func relocLeakTower(t *testing.T, cards int) {
 		}
 		defer s.Close()
 		s.SetDeviceFallback(false)
-		if err := s.towerReady(); err != nil {
+		if err := readyOf(s, model.InputPixels); err != nil {
 			t.Fatal(err)
 		}
-		ts := s.tower.s
-		nb := len(m.Tower.Blocks)
+		ts := runOf(s, model.InputPixels).s
+		nb := len(pixelGraphs(m).Blocks)
 		if err := ts.SetDeviceLayers(g, nb); err != nil {
 			t.Fatal(err)
 		}
@@ -891,7 +891,7 @@ func relocLeakTower(t *testing.T, cards int) {
 		at, _ := ts.DeviceOf(ts.lo)
 		encode := func(c int, where string) {
 			t.Helper()
-			if _, err := s.EncodePicture(img); err != nil {
+			if _, err := testEncodePicture(s, img); err != nil {
 				t.Fatalf("cycle %d, %s: %v", c, where, err)
 			}
 		}

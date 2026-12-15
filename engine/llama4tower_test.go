@@ -90,7 +90,7 @@ func markerTable(t *testing.T, m *model.Model, D int) []float32 {
 func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	m, g := openLlama4V(t)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
@@ -119,7 +119,7 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	t.Logf("a %dx%d picture on a %dx%d canvas: every one of %d samples of %d tiles the processor's", W, H,
 		g.Aspect[0], g.Aspect[1], len(g.Image.PX), n)
 
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,16 +192,16 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	// The violation: a cell's positions counted from zero.
 	rope := &m.Container.Vision().Tower.Block.Rope
 	rope.Origin = 0
-	bad, err := m.BuildTowerGraphs()
+	bad, err := m.BuildSegment(model.InputPixels, 0)
 	rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = bad
+	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
-	brows, err := bs.EncodePicture(img)
+	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

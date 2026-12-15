@@ -35,7 +35,7 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 	defer m.Close()
 	a := m.Container.Vision().Audio
 	switch {
-	case m.Tower == nil:
+	case pixelGraphs(m) == nil:
 		t.Fatal("Open lowered no vision tower")
 	case a == nil || a.Tower == nil:
 		t.Fatal("the container states no audio tower")
@@ -43,7 +43,7 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatalf("an audio entry from op %d, %d chained blocks of %d, clips of %d samples",
 			a.Tower.Entry.Ops[0].Code, len(a.Tower.Chain), a.NLayer, a.MaxSamples)
 	}
-	ag := m.Audio
+	ag := pcmGraphs(m)
 	if ag == nil || !ag.Chain || len(ag.Blocks) != int(a.NLayer) || ag.Head == nil {
 		t.Fatalf("Open lowered the audio tower to %+v", ag)
 	}
@@ -54,7 +54,7 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatalf("the entry writes %d rows of %d from %d frames, the blocks read %d, the head writes %d of %d",
 			eo.Rows, eo.Width, ag.Rows, in.Rows, ho.Rows, ho.Width)
 	}
-	if got, want := ag.Blocks[0].Block, m.TowerBase+int(m.Container.Vision().NLayer); got != want {
+	if got, want := ag.Blocks[0].Block, m.SegmentBase()+int(m.Container.Vision().NLayer); got != want {
 		t.Fatalf("the audio's first block is block %d of the model, want %d (after the vision tower's)", got, want)
 	}
 }
@@ -125,7 +125,7 @@ func TestD1OmniHearsAsItsReference(t *testing.T) {
 	defer s.Close()
 	clip, want := voiceClip(t)
 	nmse := func(clip model.Clip) (float64, int) {
-		rows, err := s.EncodeClip(clip)
+		rows, err := testEncodeClip(s, clip)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,14 +178,14 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 		return num / den
 	}
 	host := testInstance(t, m, 256)
-	want, err := host.EncodeClip(clip)
+	want, err := testEncodeClip(host, clip)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want = append([]float32(nil), want...)
 	host.Close()
 	bound := max(3*nmse(want), 1e-3)
-	nb := len(m.Audio.Blocks)
+	nb := len(pcmGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -200,7 +200,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
-				got, err := s.EncodeClip(clip)
+				got, err := testEncodeClip(s, clip)
 				if err != nil {
 					s.Close()
 					t.Fatalf("%v (%s)", err, gd.Err())
@@ -210,7 +210,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					s.Close()
 					t.Fatal(err)
 				}
-				back, err := s.EncodeClip(clip)
+				back, err := testEncodeClip(s, clip)
 				s.Close()
 				if err != nil {
 					t.Fatal(err)
