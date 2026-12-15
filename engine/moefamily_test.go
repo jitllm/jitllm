@@ -515,8 +515,10 @@ func TestMoEFamiliesOnEveryDevice(t *testing.T) {
 // TestMoEFamiliesPageWithTheSameAnswer is the paging principle on each
 // family: under a one-page budget every block and every expert page is
 // evicted and re-read, and decode, prefill and the batched path must give the
-// resident model's logits bit for bit. The selection check is the fault
-// count: a budget that held the model would compare it with itself.
+// resident model's logits bit for bit, with the process's page cache and
+// without (pagesWithTheSameAnswer). The selection checks are the cache's hits
+// and the file's page-ins against the resident run's: a budget that held the
+// model would compare it with itself.
 func TestMoEFamiliesPageWithTheSameAnswer(t *testing.T) {
 	for _, fx := range moeFixtures() {
 		t.Run(fx.name, func(t *testing.T) {
@@ -608,10 +610,7 @@ func pagesWithTheSameAnswer(t *testing.T, ids []int32, src string) {
 		return out, m.PageFaults(), pc.Stats().Counts.Hits
 	}
 	var want [][]float32
-	for _, arm := range []struct {
-		name  string
-		cache sched.Mem
-	}{{"cache", sched.Auto()}, {"no cache", sched.Mem{}}} {
+	for _, arm := range pageArms() {
 		resident, residentIn, residentHits := run(arm.cache)
 		if want == nil {
 			want = resident
@@ -634,6 +633,28 @@ func pagesWithTheSameAnswer(t *testing.T, ids []int32, src string) {
 		t.Logf("%s: %d page-ins and %d cache hits under one page against %d and %d resident; every logit identical",
 			arm.name, pagedIn, pagedHits, residentIn, residentHits)
 	}
+}
+
+// pageArm is one way an evicted page comes back to an instance under a
+// one-page budget: out of the process's page cache, or read again from the
+// file with none.
+type pageArm struct {
+	name  string
+	cache sched.Mem
+}
+
+// pageArms are the cache at its default size and no cache.
+func pageArms() []pageArm {
+	return []pageArm{{"cache", sched.Auto()}, {"no cache", sched.Mem{}}}
+}
+
+// reads is the arm's selection count on m run through pc: the cache's hits
+// with a cache, the file's page-ins without.
+func (a pageArm) reads(m *model.Model, pc *PageCache) int64 {
+	if a.cache.Auto {
+		return pc.Stats().Counts.Hits
+	}
+	return m.PageFaults()
 }
 
 // nmseF32 is the NMSE of got against want.
