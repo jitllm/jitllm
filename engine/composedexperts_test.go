@@ -804,12 +804,12 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 			placed = s.GPULayers()
 			if placed == m.Cfg.NLayer {
 				if _, err := s.Prefill(ids); err != nil {
-					t.Fatal(err)
+					t.Fatalf("under a budget of %d bytes: %v", b, err)
 				}
 				decoded = -g.Stats().StreamFills
 				for _, tok := range toks {
 					if _, err := s.Forward(tok); err != nil {
-						t.Fatal(err)
+						t.Fatalf("under a budget of %d bytes: %v", b, err)
 					}
 				}
 				decoded += g.Stats().StreamFills
