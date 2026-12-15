@@ -139,6 +139,8 @@ func printBatch(w io.Writer, pad string, b *v1.BatchStats) {
 		pad, b.GetPromptChunks(), b.GetPromptSteps())
 	fmt.Fprintf(w, "%s         %d admitted, %d ms waiting in all\n",
 		pad, b.GetAdmissions(), b.GetAdmissionWaitMillis())
+	fmt.Fprintf(w, "%s         %d prompt(s) sealed into the memory cache, %d ms in all\n",
+		pad, b.GetSeals(), b.GetSealMillis())
 	if n := b.GetJointRefusals(); n > 0 {
 		fmt.Fprintf(w, "%s         %d joint step(s) refused, last: %s\n", pad, n, b.GetLastRefusal())
 	}
