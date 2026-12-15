@@ -63,6 +63,7 @@ func forwardSampleMatches(t *testing.T, name string, smp func() *Sampler) {
 	defer m.Close()
 	ids := m.Vocab.Encode("Once upon a time", true)
 	const n = 40
+	var winBytes int64
 	run := func(device bool, mode DeviceSampleMode) (out []int32, onDev int64, reads int, allocs float64) {
 		g := swaTier(t)
 		defer g.Close()
@@ -99,7 +100,7 @@ func forwardSampleMatches(t *testing.T, name string, smp func() *Sampler) {
 				}
 			}
 		}
-		onDev, reads = st.SampledOnDevice, g.Stats().SampleReads-reads0
+		onDev, reads, winBytes = st.SampledOnDevice, g.Stats().SampleReads-reads0, g.Stats().SampleWindowBytes
 		if device {
 			// Warm: the same step again allocates nothing on the engine's side.
 			allocs = testing.AllocsPerRun(4, func() {
@@ -131,6 +132,10 @@ func forwardSampleMatches(t *testing.T, name string, smp func() *Sampler) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ForwardSample %v\nSample(Forward) %v", got, want)
+	}
+	// The window crosses once, then each token its two changed counts.
+	if row := 4 * int64(m.Cfg.NVocab); winBytes > row+8*int64(n) {
+		t.Fatalf("the count window took %d bytes to the card over %d tokens: the row (%d) more than once", winBytes, n, row)
 	}
 	t.Logf("%d tokens identical, all drawn on the device; read back per token 4 bytes (the row: %d); "+
 		"warm allocations per token %.1f", n, 4*m.Cfg.NVocab, allocs)

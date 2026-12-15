@@ -267,6 +267,11 @@ type lane struct {
 	// vocabulary (sampleN tokens), the penalty word and a draw's walk words.
 	sampleWindow, samplePenalty, sampleWalk backend.Buf
 	sampleN                                 int
+	// winLog and winSeq are the log and change the card's window stands at
+	// (nn.WindowLog), nil where it stands at none: a write that may not
+	// have landed, or a new buffer.
+	winLog *nn.WindowLog
+	winSeq uint64
 	// The label pick's ids and the logits it gathers (pick.go), made the
 	// first time a call in this lane picks, and the ids' host staging.
 	pickIDs, pickOut backend.Buf

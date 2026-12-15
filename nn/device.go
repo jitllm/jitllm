@@ -314,8 +314,11 @@ type Head struct {
 	// is, whatever the window holds. A tier that serves it sets Token and Sampled and
 	// leaves Logits untouched; one that cannot fills Logits as always. See
 	// engine.Instance.ForwardSample.
-	SampleK       int
-	SampleWindow  []float32
+	SampleK      int
+	SampleWindow []float32
+	// SampleLog, where set, logs SampleWindow's changes, so a tier holding
+	// the window from the same log writes only the counts that changed.
+	SampleLog     *WindowLog
 	SamplePenalty Penalties
 	Sampled       bool
 	WalkArgs      [11]float32
