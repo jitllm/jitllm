@@ -1315,6 +1315,9 @@ type blockScratch struct {
 	// pickGraph and pickHead the label pick over the logits and the head
 	// projecting the picked rows alone (nn.Head.PickGraph, PickHead).
 	sampleGraph, sampleWalk, pickGraph, pickHead *graph.Graph
+	// wholeWalk is the whole row's walk a joint step's rows with no top-k
+	// draw by (nn.Head.Draws).
+	wholeWalk *graph.Graph
 	// headShared says head, mvHead, hVecs and the logits are another
 	// scratch's -- lane0's, borrowed by a clone (shareHead) -- and are not
 	// freed or refunded with this one.
@@ -1368,6 +1371,9 @@ type blockScratch struct {
 	rowWindow, rowPenalty, rowWalk backend.Buf
 	rowWinLog                      []*nn.WindowLog
 	rowWinSeq                      []uint64
+	// rowNone is ragRows words of ragVocab, the token a whole row's walk
+	// hands its row back with, and rowCalls the rows that walk runs.
+	rowNone, rowCalls backend.Buf
 	// headInPlanes is headIn as the head's inputs, a plane each
 	// (stagedIns).
 	headInPlanes []backend.Buf
@@ -2678,6 +2684,7 @@ func (g *devTier) headGraphs(h *nn.Head) {
 				d.holdHead(h)
 				d.sampleGraph, d.embedGraph = h.Sample, h.Embed
 				d.sampleWalk, d.pickGraph, d.pickHead = h.SampleWalk, h.PickGraph, h.PickHead
+				d.wholeWalk = h.Draws[nn.DrawRow]
 			}
 		}
 	})
@@ -3375,8 +3382,10 @@ type graphKey struct {
 	// call with them, nor one of another k.
 	sampleK int
 	// rowDraw says a ragged step's per-row head ends in each row's draw
-	// (nn.Head.RowDraws) in place of its greedy token.
-	rowDraw bool
+	// (nn.Head.RowDraws) in place of its greedy token, rowForms which walks
+	// it runs (drawWalks, drawWholes).
+	rowDraw  bool
+	rowForms uint8
 	// pick says the head ends in the label pick (nn.Head.Pick).
 	pick bool
 	// rag is a LayersRows step's sequence count, 0 for any other call: ragged
@@ -3974,13 +3983,16 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	// Each wanted row's draw (nn.Head.RowDraws), the composer's walk at the
 	// step's rows, where the logits hold every wanted row.
-	rowDraw := rag != nil && ragHead > 0 && sampleSrv && head.RowDraws != nil && ragHead <= bs.ragRows &&
-		hb.sampleWalk != nil && head.SampleWalk == hb.sampleWalk && g.prepRowDraws(head, bs, ragHead)
+	rowDraw, rowForms := false, uint8(0)
+	if rag != nil && ragHead > 0 && sampleSrv && head.RowDraws != nil && ragHead <= bs.ragRows {
+		rowForms = g.prepRowDraws(head, bs, hb, ragHead)
+		rowDraw = rowForms != 0
+	}
 	keys := 0
 	if bs.pkv != nil {
 		keys = bs.pkv.keys
 	}
-	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, pick: pick,
+	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
@@ -4037,7 +4049,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		p: p, rag: rag, pe: pe, key: key, R: R, nrow: nrow, toks: toks,
 		nCap: nCap, rrows: rrows,
 		tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, raxes: raxes,
-		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, pick: pick, ragHead: ragHead, parOK: parOK,
+		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
 		persist: persistOn, chained: chained, lead: lead, gbs: g.bs,
@@ -4192,6 +4204,7 @@ type submitArgs struct {
 	raxes          []byte
 	sampleK        int
 	rowDraw        bool
+	rowForms       uint8
 	pick           bool
 	parOK, allRows bool
 	hVecs          []roleBuf
@@ -4507,7 +4520,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				switch {
 				case err != nil:
 				case a.rowDraw:
-					err = g.ragDraws(lc, bs, hb, min(ragHead, bs.ragRows))
+					err = g.ragDraws(lc, bs, hb, a.rowForms, min(ragHead, bs.ragRows))
 				default:
 					err = g.ragTokens(lc, bs, hb, min(ragHead, bs.ragRows), sampleSrv)
 				}
@@ -6175,8 +6188,16 @@ func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.He
 	vocab := g.bs.head.nrows
 	m := n
 	if head.Sampled && head.RowDraws != nil {
-		// The drawn rows' logits stay on the card; the host's lead.
+		// The drawn rows' logits stay on the card; the host's lead, and a
+		// row the whole row's walk handed back (its token the vocabulary's
+		// size) comes with them, the rows before it too.
 		m = max(0, min(n, head.HostRows-k))
+		for r := m; r < n; r++ {
+			if int(head.Tokens[k+r]) >= vocab {
+				m = r + 1
+				g.RowDrawsBack++
+			}
+		}
 	}
 	if head.RowLogits && m > 0 {
 		if len(head.Logits) < (k+m)*vocab {

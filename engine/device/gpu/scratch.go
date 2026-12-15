@@ -526,7 +526,7 @@ func (g *devTier) ragOutBytes(bs *blockScratch, vocab, nembd int) uint64 {
 // freeRagOut frees a ragged step's per-row logits and tokens.
 func freeRagOut(bs *blockScratch) {
 	bs.headInPlanes = nil
-	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq, &bs.rowWindow, &bs.rowPenalty, &bs.rowWalk} {
+	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq, &bs.rowWindow, &bs.rowPenalty, &bs.rowWalk, &bs.rowNone, &bs.rowCalls} {
 		if *b != nil {
 			(*b).Free()
 			*b = nil

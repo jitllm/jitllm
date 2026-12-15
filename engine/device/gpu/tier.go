@@ -644,6 +644,9 @@ type Stats struct {
 	// SampleWindowBytes counts the bytes of the sampler's count window
 	// written to the card: the row once, then the counts that changed.
 	SampleWindowBytes int64
+	// RowDrawsBack counts a joint step's rows the whole row's walk handed
+	// back, their survivors past its candidates (nn.RowDraw).
+	RowDrawsBack int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1153,6 +1156,7 @@ func (s *Stats) add(o Stats) {
 	s.RagHeadOne += o.RagHeadOne
 	s.SampleReads += o.SampleReads
 	s.SampleWindowBytes += o.SampleWindowBytes
+	s.RowDrawsBack += o.RowDrawsBack
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled

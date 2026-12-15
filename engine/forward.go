@@ -158,6 +158,9 @@ type Instance struct {
 	// SampledOnDevice counts the tokens drawn on the device, whose token
 	// came home in place of the logits.
 	SampledOnDevice int64
+	// SampledBack counts the rows a joint step's device was asked to draw and
+	// handed back with their logits (nn.RowDraw), drawn on the host.
+	SampledBack int64
 	// outNorm and outW are the head this instance projects through: the model's
 	// output norm and projection for a trunk, a prediction block's own head
 	// norm (and the trunk's projection, or the block's own copy) for a draft.
@@ -458,6 +461,10 @@ type Instance struct {
 	stepDraws []nn.RowDraw
 	stepU     [][2]float32
 	stepAt    []int
+	// stepRun and stepRunU are each run's device draw and its uniforms,
+	// taken before the rows are ordered by their forms.
+	stepRun  []nn.RowDraw
+	stepRunU [][2]float32
 	// A step across host sessions (stepRouted) this instance leads: each row's
 	// session, whether the row is its session's furthest (the one that
 	// faults its attention window in), and each row's slot, always 0.
@@ -1868,6 +1875,7 @@ func (s *Instance) newHead() *nn.Head {
 	s.headOwn = li >= 0
 	h := &nn.Head{Model: s.m.Id, File: s.m.Container, Graph: head, HiddenGraph: hidden, Sample: f.CpuSample, SampleWalk: f.CpuWalk, PickGraph: f.Pick, PickHead: f.PickHead, Embed: f.Embed, Vectors: s.headVectors(), W: model.Wt(*s.outW), Logits: s.logits,
 		Embeds: c.TiedEmbd, NoCPU: !s.listed(routeLanes)}
+	h.Draws = [nn.DrawForms]*graph.Graph{nn.DrawWalk: f.CpuWalk, nn.DrawRow: f.RowWalk, nn.DrawCut: f.RowWalk}
 	if p := s.opt.place; p != nil && p.Head != nil {
 		h.Stream = p.Head.Stream
 	}

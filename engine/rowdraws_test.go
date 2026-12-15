@@ -2,7 +2,6 @@ package engine
 
 import (
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
@@ -12,17 +11,23 @@ import (
 
 // TestStepDrawsEachRowsSampler: the rows of a joint step that each draw by
 // their own sampler (Run.Draw) -- top-k with top-p, min-p, typical-p, XTC
-// and a dynamic temperature, the penalties, the penalties under greedy --
-// beside a greedy row (Run.Argmax), a row wanting its logits and a draw of
-// a k past the card's, draw on the card: each row's token is the one the
-// host's sampler draws, at the same seed, from the logits the same step
-// reads back without the draws, and the one the row draws stepping alone
-// (StepJoint). Every arm is fed the read-back arm's tokens. The drawn
-// rows' logits never leave the card: the step reads back the one row
-// wanting them and the host's draw's, under three rows of the vocabulary,
-// where the read-back step reads every row's. The violation: the last drawn
-// row draws by the first drawn row's sampler (rowDrawFault), and its tokens
-// part from its own.
+// and a dynamic temperature, the penalties, the penalties under greedy, and
+// with no top-k a draw over the whole row, one cut by top-p and one by min-p
+// under the penalties -- beside a greedy row (Run.Argmax), a row wanting its
+// logits, a draw of a k past the card's and top-n-sigma, draw on the card:
+// each row's token is the one the host's sampler draws, at the same seed,
+// from the logits the same step reads back without the draws, and its draw
+// stepping alone (StepJoint) is the host's over the logits of the same
+// one-row step read back: a step of more rows may run the blocks in another
+// form, whose logits differ from a one-row step's in the f32 reduction-order
+// band, which moves a draw over a whole row. Every arm is fed the read-back
+// arm's tokens. The drawn rows' logits never leave the card: the step reads
+// back the row wanting them and the host's draws', four rows of the
+// vocabulary, where the read-back step reads every row's; a row with no
+// top-k whose survivors pass the card's candidates comes back with its
+// logits (nn.RowDraw), and most do not. The violation: the last drawn row
+// of each form draws by the first's sampler (rowDrawFault), and the min-p
+// row's and the last top-k row's tokens part from their own.
 func TestStepDrawsEachRowsSampler(t *testing.T) {
 	p := testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.gguf")
 	if _, err := os.Stat(p); err != nil {
@@ -50,6 +55,10 @@ func rowDrawSamplers() []*Sampler {
 		nil,
 		nil,
 		{Temp: 0.9, TopK: 300, Seed: 17},
+		{Temp: 0.6, Seed: 18},
+		{Temp: 0.8, TopP: 0.95, Seed: 19},
+		{Temp: 0.7, MinP: 0.05, RepeatPen: 1.15, RepeatLastN: 64, PresencePen: 0.3, Seed: 20},
+		{Temp: 1, TopNSigma: 1, Seed: 21},
 	}
 }
 
@@ -57,8 +66,15 @@ const (
 	argmaxRow = 4
 	hostRow   = 5
 	// drawnRows is the rows the card draws: every one but the greedy row,
-	// the row wanting its logits and the draw of a k past the card's.
-	drawnRows = 4
+	// the row wanting its logits, the draw of a k past the card's and
+	// top-n-sigma's; hostRows the rows the step reads back.
+	drawnRows = 7
+	hostRows  = 3
+	// lastWalkRow and lastCutRow are the rows the violation gives another
+	// row's sampler: the last walk, the greedy row, and the last cut row
+	// with no top-k.
+	lastWalkRow = argmaxRow
+	lastCutRow  = 9
 )
 
 func rowDraws(t *testing.T, m *model.Model, spec string) {
@@ -72,7 +88,8 @@ func rowDraws(t *testing.T, m *model.Model, spec string) {
 	vocab := uint64(m.Cfg.NVocab)
 	texts := []string{"The capital of France is", "Water boils at a temperature of", "Once upon a time, in a",
 		"The clerk counted barrels of salt on the upper floor, and", "def fibonacci(n):", "My favourite colour is",
-		"The three primary colours are"}
+		"The three primary colours are", "In the morning the market opened with", "She opened the letter and read",
+		"The best way to learn a language is", "Rain fell on the roof all night, and"}
 	type arm struct {
 		sts  []*Instance
 		smp  []*Sampler
@@ -149,10 +166,10 @@ func rowDraws(t *testing.T, m *model.Model, spec string) {
 		}
 		return toks, b1 - b0
 	}
-	alone := func(a *arm) []int32 {
+	alone := func(a *arm, draw bool) []int32 {
 		toks := make([]int32, len(a.sts))
 		for i := range a.sts {
-			out, err := StepJoint([]Run{run(a, i, true)}, nil)
+			out, err := StepJoint([]Run{run(a, i, draw)}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,21 +185,33 @@ func rowDraws(t *testing.T, m *model.Model, spec string) {
 			}
 		}
 	}
-	back, drawn, apart, bad := open(), open(), open(), open(withRowDrawFault())
+	back, drawn, apart, apartBack, bad := open(), open(), open(), open(), open(withRowDrawFault())
 	sampled := func(a *arm) (n int64) {
 		for _, st := range a.sts {
 			n += st.SampledOnDevice
 		}
 		return n
 	}
-	rows0, s0 := g.Stats().SessionRows, sampled(drawn)
-	parted := false
+	handed := func(a *arm) (n int64) {
+		for _, st := range a.sts {
+			n += st.SampledBack
+		}
+		return n
+	}
+	rows0, s0, h0 := g.Stats().SessionRows, sampled(drawn), handed(drawn)
+	parted := map[int]bool{}
 	for s := range steps {
 		want, readBack := together(back, false)
+		b0 := handed(drawn)
 		got, read := together(drawn, true)
-		lone := alone(apart)
+		// A row handed back is read with the rows before it of its form.
+		limit := uint64(hostRows+1) * 4 * vocab
+		if handed(drawn) > b0 {
+			limit = uint64(hostRows+1+drawnRows) * 4 * vocab
+		}
+		lone, loneBack := alone(apart, true), alone(apartBack, false)
 		wrong, _ := together(bad, true)
-		if read >= 3*4*vocab || readBack < uint64(len(texts))*4*vocab {
+		if read >= limit || readBack < uint64(len(texts))*4*vocab {
 			t.Fatalf("step %d: the drawn step read %d bytes back and the read-back step %d, a row of logits is %d",
 				s, read, readBack, 4*vocab)
 		}
@@ -190,22 +219,34 @@ func rowDraws(t *testing.T, m *model.Model, spec string) {
 			if got[i] != want[i] {
 				t.Errorf("step %d row %d: drawn together %d, the host's draw over the step's logits %d", s, i, got[i], want[i])
 			}
-			if lone[i] != want[i] {
-				t.Errorf("step %d row %d: drawn alone %d, together %d", s, i, lone[i], want[i])
+			if lone[i] != loneBack[i] {
+				t.Errorf("step %d row %d: drawn alone %d, the host's draw over the one-row step's logits %d", s, i, lone[i], loneBack[i])
 			}
 		}
-		parted = parted || !slices.Equal(wrong, want)
-		for _, a := range []*arm{back, drawn, apart, bad} {
+		for _, i := range []int{lastWalkRow, lastCutRow} {
+			parted[i] = parted[i] || wrong[i] != want[i]
+		}
+		for _, a := range []*arm{back, drawn, apart, apartBack, bad} {
 			feed(a, want)
 		}
 	}
 	if got := g.Stats().SessionRows - rows0; got < 3*steps*len(texts) {
 		t.Fatalf("%d rows ran as rows of joint steps, want %d: a step went one session after another", got, 3*steps*len(texts))
 	}
-	if n := sampled(drawn) - s0; n != drawnRows*steps {
-		t.Fatalf("the card drew %d rows' tokens over %d steps, want %d: the draws came home", n, steps, drawnRows*steps)
+	n, home := sampled(drawn)-s0, handed(drawn)-h0
+	for i, st := range drawn.sts {
+		if st.SampledBack > 0 {
+			t.Logf("row %d: %d of %d steps handed back", i, st.SampledBack, steps)
+		}
 	}
-	if !parted {
-		t.Fatalf("a row drawn by another row's sampler drew its own tokens over %d steps: the gate cannot see a row's parameters dropped", steps)
+	t.Logf("the card drew %d rows' tokens over %d steps and handed %d back", n, steps, home)
+	if n+home != drawnRows*steps || home*4 > n {
+		t.Fatalf("the card drew %d rows' tokens over %d steps and handed %d back, want %d drawn, a fifth at most back: the draws came home",
+			n, steps, home, drawnRows*steps)
+	}
+	for _, i := range []int{lastWalkRow, lastCutRow} {
+		if !parted[i] {
+			t.Errorf("row %d drawn by another row's sampler drew its own tokens over %d steps: the gate cannot see a row's parameters dropped", i, steps)
+		}
 	}
 }

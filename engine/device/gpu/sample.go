@@ -7,6 +7,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -83,25 +84,50 @@ func (l *lane) freeSample() {
 // rows the host draws or reads alone.
 
 // prepRowDraws readies scratch bs's rows' sampler buffers for the n wanted
-// rows of a ragged step, false where a row's draw is not one the walk
-// serves, the walk is not formed at the step's rows, or the buffers do not
-// fit: the step's rows then read their logits back. Callers hold g.mu,
-// outside any Session.
-func (g *devTier) prepRowDraws(head *nn.Head, bs *blockScratch, n int) bool {
+// rows of a ragged step, false where a row's draw is not one the walk or
+// the whole row's walk serves (nn.Head.Draws), a walk the rows ask is not
+// the head's or not formed at the step's rows, or the buffers do not fit:
+// the step's rows then read their logits back. It returns the walks the
+// step runs, 0 for none. Callers hold g.mu, outside any Session.
+func (g *devTier) prepRowDraws(head *nn.Head, bs, hb *blockScratch, n int) uint8 {
 	v := head.W.Rows
 	if len(head.RowDraws) < n || v != bs.ragVocab {
-		return false
+		return 0
 	}
+	forms := uint8(0)
 	for _, d := range head.RowDraws[:n] {
 		if d.K < 1 || d.K >= v || d.K > sampleMaxK || !d.Penalty.Off() && len(d.Window) != v {
-			return false
+			return 0
+		}
+		switch d.Form {
+		case nn.DrawWalk:
+			forms |= drawWalks
+		case nn.DrawRow, nn.DrawCut:
+			forms |= drawWholes
+		default:
+			return 0
 		}
 	}
-	if sv, ok := g.served[servedKey{kind: nn.PartSample, graph: head.SampleWalk, rows: bs.ragRows}]; !ok || sv == nil {
-		return false
+	formed := func(gr, held *graph.Graph) bool {
+		if gr == nil || gr != held {
+			return false
+		}
+		sv, ok := g.served[servedKey{kind: nn.PartSample, graph: gr, rows: bs.ragRows}]
+		return ok && sv != nil
 	}
-	return g.rowDrawBufs(bs)
+	if forms&drawWalks != 0 && !formed(head.SampleWalk, hb.sampleWalk) ||
+		forms&drawWholes != 0 && !formed(head.Draws[nn.DrawRow], hb.wholeWalk) || !g.rowDrawBufs(bs) {
+		return 0
+	}
+	return forms
 }
+
+// drawWalks and drawWholes are the walks a ragged step's draw runs
+// (prepRowDraws): the walk, the whole row's.
+const (
+	drawWalks uint8 = 1 << iota
+	drawWholes
+)
 
 // rowDrawBufs makes bs's rows' sampler buffers, once, false where they do
 // not fit.
@@ -110,7 +136,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 		return true
 	}
 	rows, n := bs.ragRows, bs.ragVocab
-	sizes := [...]int{4 * rows * n, 4 * rows * len(nn.Penalties{}), 4 * rows * len(nn.RowDraw{}.Walk)}
+	sizes := [...]int{4 * rows * n, 4 * rows * len(nn.Penalties{}), 4 * rows * len(nn.RowDraw{}.Walk), 4 * rows, 4}
 	need := uint64(0)
 	for _, sz := range sizes {
 		need += g.footprint(sz)
@@ -130,6 +156,9 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 		if err == nil && i == 0 {
 			err = g.zeroBuf(b, sz)
 		}
+		if err == nil && i == 3 {
+			err = b.Write(slices.Repeat(binary.LittleEndian.AppendUint32(nil, uint32(n)), rows))
+		}
 		if err != nil {
 			if b != nil {
 				b.Free()
@@ -141,7 +170,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 		}
 		bufs[i] = b
 	}
-	bs.rowWindow, bs.rowPenalty, bs.rowWalk = bufs[0], bufs[1], bufs[2]
+	bs.rowWindow, bs.rowPenalty, bs.rowWalk, bs.rowNone, bs.rowCalls = bufs[0], bufs[1], bufs[2], bufs[3], bufs[4]
 	bs.rowWinLog, bs.rowWinSeq = make([]*nn.WindowLog, rows), make([]uint64, rows)
 	return true
 }
@@ -153,7 +182,7 @@ func (g *devTier) rowDrawBufs(bs *blockScratch) bool {
 func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(backend.Buf, []byte), wAt func(backend.Buf, int, []byte)) {
 	l := g.lane
 	v, np, nw := bs.ragVocab, len(nn.Penalties{}), len(nn.RowDraw{}.Walk)
-	b := slices.Grow(l.rowHost[:0], 4*n*(np+nw))
+	b := slices.Grow(l.rowHost[:0], 4*n*(np+nw)+4)
 	for _, d := range head.RowDraws[:n] {
 		for _, p := range d.Penalty {
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(p))
@@ -164,9 +193,19 @@ func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(b
 			b = binary.LittleEndian.AppendUint32(b, math.Float32bits(x))
 		}
 	}
+	// The whole row's walk runs through the last of its rows, which lead
+	// the walks (nn.RowDraw).
+	whole := 0
+	for r, d := range head.RowDraws[:n] {
+		if d.Form != nn.DrawWalk {
+			whole = r + 1
+		}
+	}
+	b = binary.LittleEndian.AppendUint32(b, uint32(whole))
 	l.rowHost = b
 	w(bs.rowPenalty, b[:4*n*np])
-	w(bs.rowWalk, b[4*n*np:])
+	w(bs.rowWalk, b[4*n*np:4*n*(np+nw)])
+	w(bs.rowCalls, b[4*n*(np+nw):])
 	for r, d := range head.RowDraws[:n] {
 		if d.Penalty.Off() {
 			continue
@@ -190,25 +229,46 @@ func (g *devTier) stageRowDraws(bs *blockScratch, head *nn.Head, n int, w func(b
 }
 
 // ragDraws writes each of a ragged step's n wanted rows' draw into
-// bs.ragTok: the composer's walk at the scratch's rows over the rows'
-// logits and their words (stageRowDraws), its rows the call's (headCalls).
-func (g *devTier) ragDraws(lc *launcher, bs, hb *blockScratch, n int) error {
-	sv, err := g.servedSampleAt(hb.sampleWalk, bs.ragRows)
+// bs.ragTok: the composer's walk at the scratch's rows over the rows' logits
+// and their words (stageRowDraws), its rows the call's (headCalls), where
+// any row draws by it; then the whole row's walk through the last row that
+// draws by it (rowCalls), those rows leading the walks'.
+func (g *devTier) ragDraws(lc *launcher, bs, hb *blockScratch, forms uint8, n int) error {
+	ins := [...]backend.Buf{bs.ragOut(), bs.rowWindow, bs.rowPenalty, bs.rowWalk, bs.rowNone}
+	if forms&drawWalks != 0 {
+		sv, err := g.servedSampleAt(hb.sampleWalk, bs.ragRows)
+		if err != nil {
+			return err
+		}
+		sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, bs.headCalls
+		if err := sv.run(g, lc, sv.inst, ins[:4], []backend.Buf{bs.ragTok}); err != nil {
+			return err
+		}
+	}
+	if forms&drawWholes == 0 {
+		return nil
+	}
+	sv, err := g.servedSampleAt(hb.wholeWalk, bs.ragRows)
 	if err != nil {
 		return err
 	}
-	sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, bs.headCalls
-	return sv.run(g, lc, sv.inst, []backend.Buf{bs.ragOut(), bs.rowWindow, bs.rowPenalty, bs.rowWalk}, []backend.Buf{bs.ragTok})
+	sv.rows, sv.sl.tables[tableKey(composer.TableCall)] = n, bs.rowCalls
+	return sv.run(g, lc, sv.inst, ins[:], []backend.Buf{bs.ragTok})
 }
 
-// prepRowWalk forms the walk at rows rows (ragDraws), at placement: a step
-// forms nothing, and one whose walk did not form reads its rows' logits
-// back (prepRowDraws). Callers hold g.mu.
+// prepRowWalk forms the walk and the whole row's walk at rows rows
+// (ragDraws), at placement: a step forms nothing, and one whose walk did not
+// form reads its rows' logits back (prepRowDraws). Callers hold g.mu.
 func (g *devTier) prepRowWalk(rows int) {
-	if g.bs == nil || g.bs.sampleWalk == nil || !g.prewarming {
+	if g.bs == nil || !g.prewarming {
 		return
 	}
-	if _, err := g.servedSampleAt(g.bs.sampleWalk, rows); err != nil {
-		g.fail("the composed rows walk: " + err.Error())
+	for _, gr := range [...]*graph.Graph{g.bs.sampleWalk, g.bs.wholeWalk} {
+		if gr == nil {
+			continue
+		}
+		if _, err := g.servedSampleAt(gr, rows); err != nil {
+			g.fail("the composed rows walk: " + err.Error())
+		}
 	}
 }
