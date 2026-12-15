@@ -543,11 +543,12 @@ type kvCache struct {
 	// share is the store this session's sealed pages are held once in
 	// (Instance.ShareKV), nil when it shares nothing.
 	share *SharedStore
-	// spent says no call reads a block's history past its own (a tower's
-	// run): each block's pages go when its call is done (Spent). peak is
-	// the most it held as a block's call ended.
-	spent bool
-	peak  uint64
+	// spent says no call reads a block's history past its own: each
+	// block's pages go when its call is done (Spent). With measure set,
+	// peak is the most the history held as a block's call ended; it walks
+	// every page, so a gate sets it and nothing else does.
+	spent, measure bool
+	peak           uint64
 }
 
 // View is the session's view of the CPU device's history (cpudev.History).
@@ -3390,7 +3391,9 @@ func (kv *kvCache) KeyStart(li, pos int) int { return kv.layers[kv.src[li]].keyS
 // block li's pages go once its call is done, so a run holds one block's
 // keys at a time.
 func (kv *kvCache) Spent(li int) {
-	kv.peak = max(kv.peak, kv.Bytes())
+	if kv.measure {
+		kv.peak = max(kv.peak, kv.Bytes())
+	}
 	if !kv.spent || kv.src[li] != li {
 		return
 	}
