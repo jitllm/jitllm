@@ -263,7 +263,7 @@ func (g *devTier) recordable(segs []submitArgs, streamed bool) bool {
 	}
 	for i := range segs {
 		a := &segs[i]
-		if a.R > 1 && a.rag == nil || !a.parOK || g.keepArmed(a.rag) || a.paging || a.bs.pkv != nil && a.bs.pkv.st != nil {
+		if a.R > 1 && a.rag == nil || !a.parOK || a.paging || a.bs.pkv != nil && a.bs.pkv.st != nil {
 			return false
 		}
 	}
