@@ -11,7 +11,7 @@ require (
 )
 
 require (
-	github.com/go-webgpu/goffi v0.6.9 // indirect
+	github.com/go-webgpu/goffi v0.6.10-0.20261215003138-42ff639e7af8 // indirect
 	golang.org/x/text v0.42.0 // indirect
 )
 
@@ -22,5 +22,3 @@ require (
 // not import. AGENTS.md's "scope is jitllm's only defence" is about more than
 // architectures.
 replace github.com/jitllm/jitllm => ../
-
-replace github.com/go-webgpu/goffi => github.com/samyfodil/goffi v0.6.9-0.20261214232016-0f31e86b4e46
