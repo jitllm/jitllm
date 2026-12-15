@@ -28,8 +28,10 @@ func TestALoadReadsEachByteOnce(t *testing.T) {
 			for _, spec := range testdevices.Specs("cuda:0") {
 				t.Run(spec, func(t *testing.T) { loadReadsOnce(t, path, spec, "") })
 			}
-			two := testdevices.Take(t, 2, "cuda:0,cuda:1")
-			t.Run(two[0]+","+two[1], func(t *testing.T) { loadReadsOnce(t, path, two[0], two[1]) })
+			t.Run("two cards", func(t *testing.T) {
+				two := testdevices.Take(t, 2, "cuda:0,cuda:1")
+				loadReadsOnce(t, path, two[0], two[1])
+			})
 		})
 	}
 }
