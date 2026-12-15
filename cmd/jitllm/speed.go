@@ -47,6 +47,10 @@ func speedCmd(procStart time.Time, args []string) error {
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
+	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
+	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
+	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
+	repPen := fs.Float64("repeat-penalty", 1, "with -temp, penalise recently seen tokens; 1 = off")
 	spec := addSpecFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -287,6 +291,14 @@ func speedCmd(procStart time.Time, args []string) error {
 					return 0, 0, err
 				}
 				got += len(toks)
+			}
+		} else if *temp > 0 {
+			sm := &engine.Sampler{Temp: *temp, TopK: *topK, TopP: *topP, RepeatPen: *repPen, RepeatLastN: 64, Seed: 1}
+			for i := 0; i < *n; i++ {
+				sm.Observe(next)
+				if next, err = st2.ForwardSample(next, sm); err != nil {
+					return 0, 0, err
+				}
 			}
 		} else {
 			for i := 0; i < *n; i++ {
