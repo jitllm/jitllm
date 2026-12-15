@@ -381,6 +381,9 @@ func TestComposedGPUSampleGreedyCallRows(t *testing.T) {
 				}
 				for _, c := range codes {
 					cut = cut || c.Cut.Most > 1
+					if n >= 4096 && c.Cut.Most > 1 && !c.Cut.Sums && !slices.Contains(c.Passes, "groupextreme") {
+						t.Fatalf("width %d: %s is cut by the call's rows and is not a workgroup a segment (passes %v)", n, c.Name, c.Passes)
+					}
 				}
 				op, err := compileLone(d, codes)
 				if err != nil {
