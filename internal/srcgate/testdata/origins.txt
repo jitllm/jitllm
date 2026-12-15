@@ -1057,6 +1057,7 @@ bug	engine/device/gpu/layer.go	"%d ragged rows for %d rows of x"
 bug	engine/device/gpu/layer.go	"%d rows at position %d on a scratch of %d rows and capacity %d"
 fault	engine/device/gpu/layer.go	"%d rows on a device holding only 64-row scratch (roomFault)"	fault injection, under the jitllmfault tag
 context	engine/device/gpu/layer.go	"%w (%s)"
+context	engine/device/gpu/layer.go	"tier: the side inputs of %d rows from element %d: %w"
 bug	engine/device/gpu/layer.go	"MigrateHistory: block %d history %d: %v"
 bug	engine/device/gpu/layer.go	"MigrateKV: block %d: %v"
 bug	engine/device/gpu/layer.go	"MigrateRec: block %d %s: %v"
