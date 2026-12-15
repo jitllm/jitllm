@@ -604,9 +604,10 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	// A workgroup's segments hold whole elements of one unit: fewer
 	// elements than a workgroup's share take a narrower one, in a band of
-	// few rows down to a thread a segment of one element.
+	// few rows, or a unit of fewer elements than a subgroup (a few outputs
+	// over a long row), down to a thread a segment of one element.
 	G, least := groupWidth(S, d), 32*S
-	if d.SplitRows > 0 {
+	if d.SplitRows > 0 || E < 32 {
 		least = S
 	}
 	for G > least && E%(G/S) != 0 {
