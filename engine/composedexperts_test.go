@@ -269,11 +269,12 @@ func cpuExpertModels() []string {
 // composed, its banks read in the host's expert pages at a page's stride,
 // teacher-forced, against the CPU's float reference within the GGUF oracle's
 // spread from it (TestComposedCPUBlocksServe's band): every block step served,
-// none declined. Under a one-page budget every expert page is evicted and read
-// again from the file between the steps that use it, and the composed logits
-// are the resident run's bit for bit, the page-ins counted. With the pager made
-// to hold another expert's page than the one a kernel reads, the logits leave
-// the resident run's.
+// none declined. Under a one-page budget every expert page is evicted and
+// comes back between the steps that use it, out of the process's page cache
+// and, with none, from the file (pageArms), and the composed logits are the
+// resident run's bit for bit, the cache's hits and the file's page-ins
+// counted. With the pager made to hold another expert's page than the one a
+// kernel reads, the logits leave the resident run's.
 func TestComposedCPUExpertPagesServe(t *testing.T) {
 	const steps, page = 40, 32
 	names := cpuExpertModels()
@@ -293,17 +294,19 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 			}
 			fm.Close()
 			want, band := cpuReference(t, path, src, page, toks)
-			run := func(f cpuFault, io ...Option) ([][]float32, int64) {
+			arms := pageArms()
+			run := func(f cpuFault, arm pageArm, io ...Option) ([][]float32, int64) {
+				pc := NewPageCache(arm.cache)
+				defer pc.Close()
 				m, err := model.Open(path)
 				if err != nil {
 					t.Fatal(err)
 				}
 				defer m.Close()
-				got := cpuLogits(t, m, toks, f, true, append(io, withKVPage(page))...)
-				in := m.PageFaults()
-				return got, in
+				got := cpuLogits(t, m, toks, f, true, append(io, withKVPage(page), WithPageCache(pc))...)
+				return got, arm.reads(m, pc)
 			}
-			got, residentIn := run(cpuFaultNone)
+			got, gotIn := run(cpuFaultNone, arms[0])
 			if q := q8Golden(t, file, src); q != "" {
 				seq := lcppSeq{toks[:1], toks[1:], nil}
 				d := hfBand(t, q, 0, got, seq)
@@ -328,24 +331,32 @@ func TestComposedCPUExpertPagesServe(t *testing.T) {
 						med, bandRatio, worst, bandWorst, widest)
 				}
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
-			if pagedIn <= residentIn {
-				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
-			}
-			for i := range got {
-				if !slices.Equal(paged[i], got[i]) {
-					t.Fatalf("step %d: under a one-page budget the composed logits differ from the resident run's (NMSE %.3e)", i, nmseF32(got[i], paged[i]))
+			for ai, arm := range arms {
+				resident, residentIn := got, gotIn
+				if ai > 0 {
+					resident, residentIn = run(cpuFaultNone, arm)
 				}
+				paged, pagedIn := run(cpuFaultNone, arm, WithPageBudget(sched.Bytes(1)))
+				if pagedIn <= residentIn {
+					t.Fatalf("%s: a one-page budget read %d pages back against %d resident: nothing paged", arm.name, pagedIn, residentIn)
+				}
+				for i := range got {
+					if !slices.Equal(resident[i], got[i]) || !slices.Equal(paged[i], got[i]) {
+						t.Fatalf("%s: step %d: the composed logits differ from the resident run's with the cache (NMSE %.3e resident, %.3e paged)",
+							arm.name, i, nmseF32(got[i], resident[i]), nmseF32(got[i], paged[i]))
+					}
+				}
+				bad, _ := run(cpuFaultExpert, arm, WithPageBudget(sched.Bytes(1)))
+				far := 0.0
+				for i := range got {
+					far = max(far, logitNMSE(got[i], bad[i]))
+				}
+				if !(far > 1e-6) && !math.IsNaN(far) {
+					t.Fatalf("%s: with another expert's page held the logits are %.3e from the resident run's: the gate cannot see it", arm.name, far)
+				}
+				t.Logf("%s: %d pages read back under one page against %d resident, every logit identical; the wrong page held moves them %.3e",
+					arm.name, pagedIn, residentIn, far)
 			}
-			bad, _ := run(cpuFaultExpert, WithPageBudget(sched.Bytes(1)))
-			far := 0.0
-			for i := range got {
-				far = max(far, logitNMSE(got[i], bad[i]))
-			}
-			if !(far > 1e-6) && !math.IsNaN(far) {
-				t.Fatalf("with another expert's page held the logits are %.3e from the resident run's: the gate cannot see it", far)
-			}
-			t.Logf("%d page-ins under one page against %d resident, every logit identical; the wrong page held moves them %.3e", pagedIn, residentIn, far)
 		})
 	}
 }
@@ -439,7 +450,8 @@ func cpuMixtureRowsModels() []string {
 // experts its rows pick, each once (cpuExperts), every block step served
 // and none declined, the logits within main's own spread (or, for a float
 // mixture, within f32's reduction order); under a one-page budget the
-// experts are evicted and read again mid-prompt and every logit is the
+// experts are evicted and come back mid-prompt, out of the process's page
+// cache and, with none, from the file (pageArms), and every logit is the
 // resident run's bit for bit. Each violation -- another expert's page held
 // than one a row reads, a row given another row's picks, each row's first
 // pick's weight dropped -- moves the prompt's logits.
@@ -494,15 +506,17 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				seqs = append(seqs, lcppSeq{p, steps, nil})
 			}
 			band := lcppBand(t, fixtureSource(testmodels.Path(file)), fm.Cfg.NLayer, want, seqs...)
-			run := func(f cpuFault, io ...Option) ([][]float32, int64) {
+			arms := pageArms()
+			run := func(f cpuFault, arm pageArm, io ...Option) ([][]float32, int64) {
 				t.Helper()
-				m, openOpts2 := open(io...)
+				pc := NewPageCache(arm.cache)
+				defer pc.Close()
+				m, openOpts2 := open(append(io, WithPageCache(pc))...)
 				defer m.Close()
 				got := prompt(m, f, true, openOpts2...)
-				in := m.PageFaults()
-				return got, in
+				return got, arm.reads(m, pc)
 			}
-			got, residentIn := run(cpuFaultNone)
+			got, gotIn := run(cpuFaultNone, arms[0])
 			med, worst, widest := cpuBandTo(t, want, got, band)
 			t.Logf("prompts of %d rows and a batch: %.3f of the band at the median, worst NMSE %.3g where the band's widest is %.3g",
 				pn, med, worst, widest)
@@ -534,26 +548,35 @@ func TestComposedCPUExpertPromptsServe(t *testing.T) {
 				t.Fatalf("the composed CPU's mixture prompts leave the band: median ratio %.3f (bound %.1f), worst %.3g (bound %.1f x %.3g)",
 					med, bandRatio, worst, bandWorst, widest)
 			}
-			paged, pagedIn := run(cpuFaultNone, WithPageBudget(sched.Bytes(1)))
-			if pagedIn <= residentIn {
-				t.Fatalf("a one-page budget took %d page-ins against %d resident: nothing paged", pagedIn, residentIn)
-			}
-			for i := range got {
-				if !slices.Equal(paged[i], got[i]) {
-					t.Fatalf("row %d: under a one-page budget the composed logits differ from the resident run's (NMSE %.3e)", i, nmseF32(got[i], paged[i]))
+			for ai, arm := range arms {
+				resident, residentIn := got, gotIn
+				if ai > 0 {
+					resident, residentIn = run(cpuFaultNone, arm)
 				}
+				paged, pagedIn := run(cpuFaultNone, arm, WithPageBudget(sched.Bytes(1)))
+				if pagedIn <= residentIn {
+					t.Fatalf("%s: a one-page budget read %d pages back against %d resident: nothing paged", arm.name, pagedIn, residentIn)
+				}
+				for i := range got {
+					if !slices.Equal(resident[i], got[i]) || !slices.Equal(paged[i], got[i]) {
+						t.Fatalf("%s: row %d: the composed logits differ from the resident run's with the cache (NMSE %.3e resident, %.3e paged)",
+							arm.name, i, nmseF32(got[i], resident[i]), nmseF32(got[i], paged[i]))
+					}
+				}
+				t.Logf("%s: %d pages read back under one page against %d resident, every logit identical", arm.name, pagedIn, residentIn)
 			}
-			t.Logf("%d page-ins under one page against %d resident, every logit identical", pagedIn, residentIn)
 			for _, v := range []struct {
 				name string
 				f    cpuFault
+				arm  pageArm
 				opts []Option
 			}{
-				{"another expert's page held", cpuFaultExpert, []Option{WithPageBudget(sched.Bytes(1))}},
-				{"a row given another row's picks", cpuFaultPicks, nil},
-				{"each row's first pick's weight dropped", cpuFaultWeight, nil},
+				{"another expert's page held", cpuFaultExpert, arms[0], []Option{WithPageBudget(sched.Bytes(1))}},
+				{"another expert's page held, no cache", cpuFaultExpert, arms[1], []Option{WithPageBudget(sched.Bytes(1))}},
+				{"a row given another row's picks", cpuFaultPicks, arms[0], nil},
+				{"each row's first pick's weight dropped", cpuFaultWeight, arms[0], nil},
 			} {
-				bad, _ := run(v.f, v.opts...)
+				bad, _ := run(v.f, v.arm, v.opts...)
 				far := 0.0
 				for _, i := range promptRows {
 					far = max(far, logitNMSE(got[i], bad[i]))

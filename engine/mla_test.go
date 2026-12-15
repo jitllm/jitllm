@@ -21,54 +21,64 @@ func TestMLARunsUnderAPageBudget(t *testing.T) {
 			src := hfContainer(t, name)
 
 			instOpts := []Option{WithKVF16(false)}
-			full, err := model.Open(src)
+			m, err := model.Open(src)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer full.Close()
-			if !full.Cfg.MLA() {
+			defer m.Close()
+			if !m.Cfg.MLA() {
 				t.Fatalf("%s is not an MLA model -- this gate proved nothing", name)
 			}
 
 			// One byte is one frame, the tightest the reader has: every block
 			// is re-bound at every layer of every token.
 			instOpts2 := []Option{WithKVF16(false), WithPageBudget(sched.Bytes(1))}
-			tight, err := model.Open(src)
-			if err != nil {
-				t.Fatalf("Open under a one-page budget: %v", err)
-			}
-			defer tight.Close()
 
 			// Assert the budget actually evicts. A zero budget is unlimited,
 			// not empty.
-			nb := int(tight.Container.H.NBlocks)
+			nb := int(m.Container.H.NBlocks)
 			var allPages uint64
-			for i := 0; i < tight.Container.NPages(); i++ {
-				allPages += tight.Container.PageBytes(i)
+			for i := 0; i < m.Container.NPages(); i++ {
+				allPages += m.Container.PageBytes(i)
 			}
-			if nb < 2 || !budgetEvicts(tight, 1) {
+			if nb < 2 || !budgetEvicts(m, 1) {
 				t.Fatalf("%d block(s) against %d bytes of pages: nothing "+
 					"is ever evicted, so this gate proved nothing", nb, allPages)
 			}
 
 			ids := []int32{1, 2, 3, 4, 5, 6, 7, 8}
-			want := teacherForce(t, full, ids, instOpts...)
-			got := teacherForce(t, tight, ids, instOpts2...)
-			if in, res := tight.PageFaults(), full.PageFaults(); in <= res {
-				t.Fatalf("a one-page quota took %d page-ins against %d resident: nothing paged, "+
-					"so this gate proved nothing", in, res)
+			force := func(arm pageArm, io ...Option) ([][]float32, int64) {
+				pc := NewPageCache(arm.cache)
+				defer pc.Close()
+				fm, err := model.Open(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer fm.Close()
+				return teacherForce(t, fm, ids, append(io, WithPageCache(pc))...), arm.reads(fm, pc)
 			}
-			t.Logf("%d block(s), %d page-ins under one page against %d resident, %d bytes of pages",
-				nb, tight.PageFaults(), full.PageFaults(), allPages)
-
-			// Bit equality: paging changes which bytes are resident, not the
-			// arithmetic.
-			for p := range want {
-				for i := range want[p] {
-					if want[p][i] != got[p][i] {
-						t.Fatalf("pos %d logit %d: resident %v, paged %v -- "+
-							"a weight moved when its page did",
-							p, i, want[p][i], got[p][i])
+			var want [][]float32
+			for _, arm := range pageArms() {
+				resident, res := force(arm, instOpts...)
+				got, in := force(arm, instOpts2...)
+				if in <= res {
+					t.Fatalf("%s: a one-page quota read %d pages back against %d resident: nothing paged, "+
+						"so this gate proved nothing", arm.name, in, res)
+				}
+				t.Logf("%s: %d block(s), %d pages read back under one page against %d resident, %d bytes of pages",
+					arm.name, nb, in, res, allPages)
+				if want == nil {
+					want = resident
+				}
+				// Bit equality: paging changes which bytes are resident, not the
+				// arithmetic.
+				for p := range want {
+					for i := range want[p] {
+						if want[p][i] != resident[p][i] || want[p][i] != got[p][i] {
+							t.Fatalf("%s: pos %d logit %d: resident with the cache %v, resident %v, paged %v -- "+
+								"a weight moved when its page did",
+								arm.name, p, i, want[p][i], resident[p][i], got[p][i])
+						}
 					}
 				}
 			}
