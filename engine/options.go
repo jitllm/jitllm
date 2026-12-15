@@ -80,6 +80,9 @@ type modelOpts struct {
 	// hostMoves sends every move between devices through the session's cache
 	// and stages nothing ahead (WithDirectMoves).
 	hostMoves bool
+	// noDraftPlace leaves a prediction block to be placed at the
+	// instance's first speculation (WithPredictionPlacement).
+	noDraftPlace bool
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
@@ -342,6 +345,15 @@ func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSpl
 // (nn.KVPrewarmer), so its first prompt does not grow them inside its own
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
+
+// WithPredictionPlacement sets whether an instance over a model with a
+// prediction block places that block in its own placement, where its last
+// block runs, before the history's pool and the expert pages take the card's
+// room (placeDraft). On by default; off places it at the first speculation,
+// in what room is left, and keeps that room for the expert pages until then.
+func WithPredictionPlacement(on bool) Option {
+	return func(l *loadOpts) { l.opt.noDraftPlace = !on }
+}
 
 // WithReoffer sets whether the blocks a card declined for room when the
 // instance attached are offered to it again once it reports room -- a budget

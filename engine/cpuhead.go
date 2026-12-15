@@ -135,17 +135,31 @@ func (s *Instance) topProb(logits []float32, d *specDist) (float32, error) {
 // hidden where it is given, on the device the instance places the head on
 // (nn.HeadDevice.Head), or why not.
 func (s *Instance) headRow(x, logits, hidden []float32) nn.Decline {
-	if s.heads == nil {
+	if s.heads == nil || !s.ownHeadIn() {
 		return nn.DeclineCaller
 	}
 	return s.heads.Head(x, logits, hidden)
+}
+
+// ownHeadIn faults in the page of the block whose own head the CPU device
+// projects through (ownHead): a block placed on a card gives its host page
+// back, and a step the card's head does not serve -- rows whose hidden state
+// is the residual (wantsResidual) -- runs the CPU's over that page. False
+// where the page could not be read.
+func (s *Instance) ownHeadIn() bool {
+	_, _, li := s.ownHead()
+	if li < 0 || !s.devAt(li) {
+		return true
+	}
+	_, err := s.pageIn(li)
+	return err == nil
 }
 
 // headRows is the head over the first n rows of x into the rows of logits,
 // and the norm's rows into hidden where it is given (nn.HeadDevice.HeadRows),
 // or why not.
 func (s *Instance) headRows(x, logits, hidden []float32, n, plane int) nn.Decline {
-	if s.heads == nil {
+	if s.heads == nil || !s.ownHeadIn() {
 		return nn.DeclineCaller
 	}
 	return s.heads.HeadRows(x, logits, hidden, n, plane)
@@ -154,7 +168,7 @@ func (s *Instance) headRows(x, logits, hidden []float32, n, plane int) nn.Declin
 // outNormRows writes the output norm of n rows of x into dst
 // (nn.HeadDevice.OutNorm), or why not.
 func (s *Instance) outNormRows(dst, x []float32, n int) nn.Decline {
-	if s.heads == nil {
+	if s.heads == nil || !s.ownHeadIn() {
 		return nn.DeclineCaller
 	}
 	return s.heads.OutNorm(dst, x, n)
