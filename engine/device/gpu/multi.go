@@ -1368,10 +1368,17 @@ func (g *devTier) unseed(n uint64) {
 // slots are made at: the card's budget in such slots, which no space of
 // that stride passes, fixed at the first space made at the stride. A form
 // reads a slot its page table names, bounded at these sheets, so one form
-// serves the space at every size. Callers hold g.mu.
+// serves the space at every size. The space is one buffer and each plane
+// a view across its slots, so on a device that binds no buffer past some
+// size (backend.BufferLimited) it holds no more slots than that size: a
+// wider view binds short. Callers hold g.mu.
 func (g *devTier) formedFor(stride int) int {
 	if g.formStride != stride || g.formSheets == 0 {
-		g.formStride, g.formSheets = stride, max(int(g.limit/uint64(stride)), 1)
+		n := g.limit / uint64(stride)
+		if mb := g.maxBuffer(); mb > 0 {
+			n = min(n, mb/uint64(stride))
+		}
+		g.formStride, g.formSheets = stride, max(int(n), 1)
 	}
 	return g.formSheets
 }

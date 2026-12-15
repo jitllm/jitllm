@@ -224,10 +224,12 @@ type PageFault int
 const (
 	// PageFaultNone is the engine.
 	PageFaultNone PageFault = iota
-	// PageFaultSwap writes the page table with the step's first two
-	// selected experts' pages swapped: a page read from the wrong expert. A
-	// step selecting one expert reads the next expert's sheets into its page.
-	PageFaultSwap
+	// PageFaultAlias writes every page table, a filled step's and a split
+	// one's, with the step's first selected expert the card reads pointed at
+	// another expert's page: a page read from the wrong expert. A step
+	// selecting one expert with no cache reads the next expert's sheets into
+	// its page.
+	PageFaultAlias
 	// PageFaultStale maps the step's selection onto pages without reading a
 	// missed expert into the page it takes: an eviction not re-read.
 	PageFaultStale

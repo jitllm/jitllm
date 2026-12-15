@@ -1951,7 +1951,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 			return err
 		}
 	}
-	one := g.kb.pageFault == PageFaultSwap && len(st.sel) == 1 && nExpert > 1
+	one := g.kb.pageFault == PageFaultAlias && !st.cached() && len(st.sel) == 1 && nExpert > 1
 	var picked uint32
 	if one {
 		picked, st.sel[0] = st.sel[0], (st.sel[0]+1)%uint32(nExpert)
@@ -1994,13 +1994,38 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}
 	}
 	switch {
-	case g.kb.pageFault == PageFaultSwap && len(st.sel) > 1:
-		a, b := st.sel[0], st.sel[1]
-		st.tab[a], st.tab[b] = st.tab[b], st.tab[a]
 	case one:
 		st.tab[picked] = st.tab[st.sel[0]]
+	case g.kb.pageFault == PageFaultAlias:
+		st.alias()
 	}
 	return s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
+}
+
+// alias points the step's first selected expert the card reads from a page
+// at another page of the block's (PageFaultAlias): another selected
+// expert's, or, where every one the card reads shares its page, any other
+// the space holds for the block. A miss the host runs reads no page.
+func (st *streamBank) alias() {
+	for _, e := range st.sel {
+		if st.cached() && st.slotOf[e] < 0 {
+			continue
+		}
+		own := st.tab[e]
+		for _, o := range st.sel {
+			if st.tab[o] != own && (!st.cached() || st.slotOf[o] >= 0) {
+				st.tab[e] = st.tab[o]
+				return
+			}
+		}
+		for _, slot := range st.slotOf {
+			if slot >= 0 && uint32(slot) != own {
+				st.tab[e] = uint32(slot)
+				return
+			}
+		}
+		return
+	}
 }
 
 // byCost is pagesIn's choice for a step of block l: its missed pages
@@ -2181,6 +2206,9 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			slot = stand
 		}
 		st.tab[e] = uint32(slot)
+	}
+	if g.kb.pageFault == PageFaultAlias {
+		st.alias()
 	}
 	return true, s.WriteAt(inst.bufs[f.table], 0, u32b(st.tab))
 }
