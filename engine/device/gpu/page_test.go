@@ -574,7 +574,7 @@ func TestOnlyAStreamedBlockIsAStreamedVictim(t *testing.T) {
 
 // TestASecondSessionsStateTakesAPageOnAFullCard: a card its paged blocks fill
 // gives a second session's recurrent state the room of a page it sends home,
-// as it gives a growing history room (stateFits): a session is not refused
+// as it gives a growing history room (stateHold): a session is not refused
 // for a state the pager can make room for. Qwen3.6-35B-A3B on a 16 GB V100
 // was, when a second session stepped beside the first. The violation is the
 // state charged with no page sent home.

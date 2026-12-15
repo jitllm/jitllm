@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -219,13 +218,4 @@ func TestServiceModeWithNoServiceIsLost(t *testing.T) {
 	if w := r.Where(); !w.Lost || w.Addr != addr {
 		t.Fatalf("where %+v", w)
 	}
-}
-
-// exeSuffix is the platform's executable suffix: go build -o names the file
-// as given, and Windows runs only one ending in .exe.
-func exeSuffix() string {
-	if runtime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
 }

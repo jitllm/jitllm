@@ -4,15 +4,15 @@ package engine
 
 import (
 	"context"
-	"github.com/jitllm/jitllm/internal/testbin"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jitllm/jitllm/internal/testbin"
 
 	core "github.com/jitllm/jitllm/common/engine"
 	"github.com/jitllm/jitllm/ui/app"
@@ -136,13 +136,4 @@ func TestConnectSwitchesToTheService(t *testing.T) {
 	if sh.Store.EngineMode.Get() != core.ModeService || sh.Store.ServiceAddr.Get() != addr {
 		t.Errorf("the setting is %q at %q", sh.Store.EngineMode.Get(), sh.Store.ServiceAddr.Get())
 	}
-}
-
-// exeSuffix is the platform's executable suffix: go build -o names the file
-// as given, and Windows runs only one ending in .exe.
-func exeSuffix() string {
-	if runtime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
 }

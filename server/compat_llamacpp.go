@@ -84,27 +84,6 @@ type llamaField struct {
 	why string                     // the refusal's reason
 }
 
-func numIs(want float64) func(json.RawMessage) bool {
-	return func(r json.RawMessage) bool {
-		var f float64
-		return json.Unmarshal(r, &f) == nil && f == want
-	}
-}
-
-func numLE(want float64) func(json.RawMessage) bool {
-	return func(r json.RawMessage) bool {
-		var f float64
-		return json.Unmarshal(r, &f) == nil && f <= want
-	}
-}
-
-func boolIs(want bool) func(json.RawMessage) bool {
-	return func(r json.RawMessage) bool {
-		var b bool
-		return json.Unmarshal(r, &b) == nil && b == want
-	}
-}
-
 func emptyJSON(r json.RawMessage) bool {
 	t := strings.TrimSpace(string(r))
 	return t == "null" || t == "[]" || t == "{}" || t == `""`

@@ -38,11 +38,6 @@ const tuningWidth = 340
 // DefaultMaxTokens is re-exported; see [session.DefaultMaxTokens].
 const DefaultMaxTokens = session.DefaultMaxTokens
 
-// Session is the [app.ScreenFunc] main registers. It builds the screen with no
-// engine attached, which is what makes the shell runnable before the engine
-// exists; use [SessionWith] once there is one.
-func Session(sh *app.Shell) widget.Widget { return SessionWith(SessionOptions{})(sh) }
-
 // SessionWith returns the screen with, optionally, the runtime panel beside
 // it. The engine is the shell's ([Attach]):
 //

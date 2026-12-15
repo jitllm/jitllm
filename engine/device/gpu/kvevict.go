@@ -216,7 +216,7 @@ func (g *devTier) evictForRoom(sid uint64, kp *kvPool, l *kvLayerPool, want int)
 
 // evictForBytes sends other layers' spare pages to host memory until layer l
 // can grow by the ids it is short -- count, and one to stream through where
-// it reads what went home -- from the room their pools give back (stateFits'
+// it reads what went home -- from the room their pools give back (stateHold's
 // kvCompact): a layer none of whose own pages can leave, its tail holding its
 // oldest resident one, grows into what the rest of the history leaves. The
 // largest pages go first. All or nothing, as evictForRoom: nothing goes home

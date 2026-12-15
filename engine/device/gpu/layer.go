@@ -57,9 +57,8 @@ type layer struct {
 	// (nn.LayerWeights.Mats), each uploaded as the file stores it: a routed
 	// bank (jlm.ExpertBank) is every expert's sheet, or a streamed block's
 	// compact bank. mats is the block's page in order (tensors).
-	vecs   []roleBuf
-	mats   []roleRes
-	sparse bool
+	vecs []roleBuf
+	mats []roleRes
 	// kvSrc is the block whose history this one attends to: its own index, or
 	// the block its graph reads the history of (graph.Graph.ReadsHistoryOf),
 	// whose cache this block reads and never writes; kvMore the other
@@ -956,25 +955,11 @@ func (g *devTier) copyPiece(dst, src []byte) {
 }
 
 type mv struct {
-	// pad is set on a matvec over a ragged tower's padded width
-	// (nn.LayerPlan.KPad): its activation is the padded int8 rows, so a
-	// batched twin that reads the float rows instead (an f16 conversion
-	// at k) would read them at the wrong stride, and is not taken.
-	pad  bool
 	rows int
-	// slots is 0 for an ordinary matvec and NExpertUsed for an indexed one, in
-	// which case the launch is rows*slots*split threads and the kernel takes a
-	// pSel parameter after pOut.
-	slots int
-	alt   *mv
 	// q/k are the shape this was built from, so the batched twin can be
 	// generated later without re-reading the weight.
 	q layout.Quant
 	k int
-	// experts and slotAct are an indexed matvec's bank size and whether each
-	// slot reads its own activation -- what retuneIndexed rebuilds it from.
-	experts int
-	slotAct bool
 }
 
 // streamStage is the reused host buffer one plane's gathered sheets go into.
@@ -1128,7 +1113,7 @@ func (g *devTier) addSessionRec(sid uint64, l *layer, p *nn.LayerPlan) bool {
 		cost += uint64(slots) * g.recSlotBytes(l, shared)
 	}
 	// A card its pages fill makes room for the state as for a history
-	// growing (stateFits): a page goes home before a session is refused.
+	// growing (stateHold): a page goes home before a session is refused.
 	if cost > 0 {
 		before, why := g.seatHold(cost, len(l.rec), need)
 		if why != nil {
@@ -4962,14 +4947,6 @@ type stagingBytes struct {
 	penalty          [12]byte // the sampler's penalties (nn.Head.SamplePenalty)
 }
 
-// u32b is v as four little-endian bytes in the devTier's own scratch, for a
-// write that completes before the next one: every backend's Write copies p
-// before it returns.
-func (g *devTier) u32b(v uint32) []byte {
-	binary.LittleEndian.PutUint32(g.subBytes.one[:], v)
-	return g.subBytes.one[:]
-}
-
 func u32one(v uint32) []byte {
 	return []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)}
 }
@@ -5605,16 +5582,6 @@ type roleRes struct {
 // with no graph).
 func heldMat(gr *graph.Graph, m nn.RoleWeight) bool {
 	return (len(m.W.Data) != 0 || m.W.Packed != nil) && bindsRole(gr, m.Role)
-}
-
-// holds says the card holds block l's matrix of role r in its page.
-func (l *layer) holds(r jlm.Role) bool {
-	for _, x := range l.mats {
-		if x.role == r {
-			return true
-		}
-	}
-	return false
 }
 
 // takeMats makes l.mats the matrices of w the card holds of the block

@@ -41,9 +41,6 @@ type MoEGate struct {
 	ExpScale []float32
 }
 
-// Grouped reports whether the group phase runs at all.
-func (g MoEGate) Grouped() bool { return g.NGroup > 1 }
-
 // MoERoute is one router call's outputs, in the two orders the engine reads.
 // Sel/Wt are in selection order (descending biased score) and Ord/OWt are the
 // same k experts by ascending id. Sum is the divisor, before Scale.
@@ -86,32 +83,6 @@ const (
 	// The per-expert scale is not applied.
 	MoEFaultNoExpScale
 )
-
-func (f MoEFault) String() string {
-	switch f {
-	case MoEFaultNone:
-		return "none"
-	case MoEFaultLastOfTie:
-		return "a fold that keeps the LAST of a tie"
-	case MoEFaultAscendingSum:
-		return "the divisor summed in ASCENDING id order"
-	case MoEFaultOrdInSelectionOrder:
-		return "ord left in SELECTION order"
-	case MoEFaultBiasedWeights:
-		return "the weights taken from the BIASED scores"
-	case MoEFaultGroupTop1:
-		return "a group scored by its top-1 instead of its top-2"
-	case MoEFaultMaskAfterTopK:
-		return "the groups masked AFTER the global top-k"
-	case MoEFaultScaleBeforeNorm:
-		return "the scaling factor applied BEFORE the renormalisation"
-	case MoEFaultExpScaleByRank:
-		return "the per-expert scale taken by selection RANK, not expert id"
-	case MoEFaultNoExpScale:
-		return "the per-expert scale dropped"
-	}
-	return "?"
-}
 
 // moeSumFloor guards the renormalising divide. It is the composed router's
 // floor and the two are asserted equal by model.TestRouterFloorMatchesTheOracle:

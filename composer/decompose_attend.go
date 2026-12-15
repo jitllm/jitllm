@@ -481,14 +481,6 @@ type history struct {
 	call, rows int
 }
 
-// shared is hs as the history every row of a step of one sequence reads,
-// its descriptor the call's last row's, the call's rows input call of a step
-// of rows rows (0 for none: the first row's).
-func (hs history) shared(call, rows int) history {
-	hs.one, hs.call, hs.rows = true, call, rows
-	return hs
-}
-
 // row is word w of the row's descriptor.
 func (hs history) row(x *exprs, w int) int {
 	U := ir.U32

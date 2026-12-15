@@ -160,17 +160,6 @@ func (s *Instance) use(sess *Session) error {
 	return s.comeBack()
 }
 
-// histWritten reports whether a session under the instance holds history:
-// the instance keeps the format it was written in (SetDeviceLayers).
-func (s *Instance) histWritten() bool {
-	for _, o := range s.hist {
-		if o.pos > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // relayout lays the bound session's history out in the instance's format:
 // one written before the instance stepped its cache down for a device
 // (SetDeviceLayers), or on an instance of another format. What it wrote

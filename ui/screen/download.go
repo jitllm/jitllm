@@ -198,16 +198,3 @@ func (d *downloadScreen) fail(m library.Model, err error) {
 		d.sh.SetStatus("download failed: " + m.Name)
 	})
 }
-
-// ShowDiscover switches to Discover with the named model selected. Call it
-// on the UI goroutine.
-func ShowDiscover(sh *app.Shell, name string) {
-	d := downloadsFor(sh)
-	for i, m := range library.Models() {
-		if m.Name == name {
-			d.picked = true
-			d.sel.Set(i)
-		}
-	}
-	sh.SelectTab(app.TabDownload)
-}

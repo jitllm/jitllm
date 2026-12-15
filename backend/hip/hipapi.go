@@ -14,8 +14,6 @@ type hipError int32
 // by a compiled probe rather than by counting enum lines (WarpSize is 87, not
 // the 89 a count gives).
 const (
-	errNoDevice = 100 // hipErrorNoDevice
-
 	attrIntegrated       = 16 // hipDeviceAttributeIntegrated
 	attrMaxGridDimX      = 29 // hipDeviceAttributeMaxGridDimX
 	attrMaxThreadsPerCU  = 57 // hipDeviceAttributeMaxThreadsPerMultiProcessor
