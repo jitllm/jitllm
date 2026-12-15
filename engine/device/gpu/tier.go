@@ -565,13 +565,14 @@ type Stats struct {
 	// PromptForms is BlockForms for the block's served prompt parts.
 	PromptForms []int
 	// PartsFormed counts the composer's forms the device compiled (a Key it
-	// held no compiled form of), PartKernels their kernels' driver
-	// compiles, and ScratchBuilds the batched scratches built: the census
+	// held no compiled form of), PartKernels their kernels, KernelsShared
+	// those of them a kernel the device held already served (kernCache), no
+	// driver compile made, and ScratchBuilds the batched scratches built: the census
 	// of what a placement composes, which no prompt, step or session after
 	// it moves. LaneBuilds is the scratches a lane cloned for a session
 	// running beside another built (cloneLane): lane0's forms, composing
 	// and compiling nothing, sized by how many sessions run at once.
-	PartsFormed, PartKernels, ScratchBuilds, LaneBuilds int
+	PartsFormed, PartKernels, KernelsShared, ScratchBuilds, LaneBuilds int
 	// FormsKept counts the forms a part was served from that no part
 	// launched any more, kept compiled since (a block coming back to a
 	// device it left), and KernelsKept their kernels: the compiles a
@@ -1083,6 +1084,7 @@ func (s *Stats) add(o Stats) {
 	s.FormedInWalk += o.FormedInWalk
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
+	s.KernelsShared += o.KernelsShared
 	s.FormsKept += o.FormsKept
 	s.KernelsKept += o.KernelsKept
 	s.ScratchBuilds += o.ScratchBuilds
