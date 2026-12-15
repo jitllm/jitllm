@@ -11,6 +11,10 @@
 #   refusal  a feature the engine does not do: the work list, each with why
 #
 # class<TAB>file<TAB>literal[<TAB>why], one line each, by file.
+bug	backend/arch.go	"backend: archs.json: %w"
+input	backend/arch.go	"backend: no %s architecture is described (archs.json: %v)"
+input	backend/arch.go	"backend: %s architecture %q is not described (archs.json: %v)"
+bug	backend/arch.go	"backend: archs.json: %s %s: %w"
 limit	backend/backend.go	"%s does not report a subgroup-width guarantee, so %d lanes cannot be assumed"	a device that promises no subgroup width: its own statement, and the kernel asked has a scalar twin
 bug	backend/backend.go	"backend: %s: %s declares a %dx%dx%d workgroup and was launched %d wide"
 bug	backend/backend.go	"backend: copy of %d bytes from offset %d of a %d-byte buffer"
@@ -212,6 +216,18 @@ context	backend/metal/metal_darwin.go	"newComputePipelineStateWithFunction"
 context	backend/metal/metal_darwin.go	"newLibraryWithSource"
 context	backend/metal/metal_darwin.go	"newResidencySetWithDescriptor"
 limit	backend/metal/metal_other.go	"metal: not available on this platform"	Metal outside Apple's platforms
+input	backend/offline.go	"backend: offline %s: the units (multiprocessors) are the part's, and none were given"
+refusal	backend/offline.go	"backend: offline: %s targets lower through no offline backend yet"	the offline device lowers PTX alone: SPIR-V, MSL, AMDGPU and the CPU tiers each need their lowering and an architecture table
+input	backend/offline.go	"backend: %s: no memory was given"
+input	backend/offline.go	"%s states no occupancy"
+context	backend/offline.go	"backend: offline: %s: %w"
+bug	backend/offline.go	"backend: offline: %s has no grid barrier"
+bug	backend/offline.go	"backend: offline: alloc of %d bytes"
+bug	backend/offline.go	"backend: offline: write of %d bytes at %d into %d"
+bug	backend/offline.go	"backend: offline: read of %d bytes from %d"
+bug	backend/offline.go	"backend: offline: a kernel of another device"
+limit	backend/offline.go	"%d registers a thread"	a register file launching fewer threads than the kernel declares, by the occupancy calculator's rules over the compiler's usage (Arch.Fit): the architecture's limit, which the card forms narrower under
+limit	backend/offline.go	"%s's subgroup is %d lanes; %d cannot be asked for"	the architecture's subgroup width (archs.json lanes): the kernel asked has a scalar twin
 limit	backend/resources.go	"backend: the workgroup is wider than the kernel's registers allow"
 limit	backend/resources.go	"%s: %s wants a %d-thread workgroup and %s allows %d"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
 context	backend/restrict.go	"backend: %w"

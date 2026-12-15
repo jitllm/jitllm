@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1212,14 +1211,13 @@ func (c *cudaDev) lowersTile(s TileShape) error {
 // one call at a time on the context's thread.
 func (c *cudaDev) ConcurrentCompile() bool { return true }
 
+func (c *cudaDev) ptxTarget() string { return c.d.Target }
+
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
-	src, err := ptx.Lower(k, c.d.Target, c.lower...)
+	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)
 	if err != nil {
 		return nil, err
-	}
-	if c.maxRegs > 0 {
-		src = strings.Replace(src, "\n{\n", fmt.Sprintf("\n.maxnreg %d\n{\n", c.maxRegs), 1)
 	}
 	var m *cuda.Module
 	var a cuda.Attrs

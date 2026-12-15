@@ -1,0 +1,27 @@
+{
+  "ptx": {
+    "source": "CUDA Programming Guide, Compute Capabilities, technical specifications per compute capability (7.0 and 7.2 from the CUDA 12 edition, which still lists them); the allocation granules, sub-partitions and per-block reserve from the CUDA toolkit's occupancy calculator, cuda_occupancy.h",
+    "lanes": 32,
+    "unitRegs": 65536,
+    "threadRegs": 255,
+    "groupThreads": 1024,
+    "regGranule": 256,
+    "subPartitions": 4,
+    "regsAllocated": 256,
+    "archs": {
+      "sm_70": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "sharedGranule": 256, "groupReserve": 0},
+      "sm_72": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "sharedGranule": 256, "groupReserve": 0},
+      "sm_75": {"unitThreads": 1024, "unitGroups": 16, "unitShared": 65536, "sharedGranule": 256, "groupReserve": 0},
+      "sm_80": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 167936, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_86": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_87": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 167936, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_89": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_90": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_100": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_103": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_110": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_120": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
+      "sm_121": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024}
+    }
+  }
+}
