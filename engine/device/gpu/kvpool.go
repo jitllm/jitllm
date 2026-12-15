@@ -682,12 +682,17 @@ func (g *devTier) growKVLayerBy(kp *kvPool, l *kvLayerPool, want int, ahead, exa
 	// use and the promise's, with one spare. The budget past it is left to
 	// the batched scratches the admitted rows' steps run in, which a pool
 	// doubled into the whole card refused, padding every step to the widest.
+	// It still grows by a quarter of what the layer holds: a row generating
+	// past its promise beside a smaller one would otherwise grow the layer a
+	// page or two at a time, each growth a copy of the whole history, where a
+	// quarter copies each position four times over the generation and holds
+	// a quarter spare at most.
 	grow := l.n * 2
 	if exact {
 		grow = want
 	}
-	if g.kvPromise > 0 {
-		grow = min(grow, l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1)
+	if g.kvPromise > 0 && !exact {
+		grow = min(grow, max(l.n-len(l.free)+(g.kvPromise+kp.p-1)/kp.p+1, l.n+(l.n+3)/4))
 	}
 	for _, n := range []int{g.shareOf(kp, l, want, min(max(grow, want, 2), limit)), want} {
 		if n < want {
