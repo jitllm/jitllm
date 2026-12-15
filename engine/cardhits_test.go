@@ -60,7 +60,19 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 			if e == 0 || mb == 0 {
 				t.Fatalf("%s holds no routed bank to stream", file)
 			}
-			ids := m.Vocab.Encode("The clerk counted barrels of salt on the upper floor of the old customs house.", true)
+			// A prompt long enough to route through every expert of every
+			// block, so a space holding every expert holds every selection
+			// the steps after it make rather than filling on first use.
+			text, err := os.ReadFile("testdata/prompt-28k.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := m.Vocab.Encode(string(text), true)
+			if n := int(m.Cfg.NCtx); n > 0 {
+				ids = ids[:min(len(ids), 512, n-40)]
+			} else {
+				ids = ids[:min(len(ids), 512)]
+			}
 			toks, _ := trainedToks(t, m, ids, 32)
 			decode := func(t *testing.T, dev string, pages, hits int, misses gpu.Option) ([][]float32, []cardStep, gpu.Stats) {
 				opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), misses,
@@ -160,8 +172,9 @@ func TestStreamedHitsRunOnTheCard(t *testing.T) {
 								replays += c.replays
 							}
 							t.Logf("%s: %d of %d steps whole on the card (%d replays); %d block steps on the card, %d resumes, %d blocks run again; "+
-								"selections read mid-block %d (the old way %d); %d submits", arm.name, whole, len(steps), replays,
-								st.CardBlocks, st.CardResumes, st.CardRedone, st.MidReads, oldMid, st.Submits)
+								"selections read mid-block %d (the old way %d); %d submits; a space of %d pages (%d short, %d shrinks, %d dropped), %d hits, %d misses, %d warmed",
+								arm.name, whole, len(steps), replays, st.CardBlocks, st.CardResumes, st.CardRedone, st.MidReads, oldMid, st.Submits,
+								st.StreamCacheSize, st.StreamCacheShort, st.SpaceShrinks, st.CachesDropped, st.StreamCacheHits, st.StreamCacheMisses, st.StreamWarmed)
 							switch {
 							case arm.hits == 0 && whole < len(steps)/2:
 								t.Fatalf("%d of %d steps ran whole on the card with the space holding every expert", whole, len(steps))
