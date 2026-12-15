@@ -58,14 +58,14 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 					}
 					defer gd.Close()
 					sizes := map[string]int{"tower": 0, "audio": 0, "motion": 0}
-					if m.Tower != nil {
-						sizes["tower"] = len(m.Tower.Blocks)
+					if pixelGraphs(m) != nil {
+						sizes["tower"] = len(pixelGraphs(m).Blocks)
 					}
-					if m.Audio != nil {
-						sizes["audio"] = len(m.Audio.Blocks)
+					if pcmGraphs(m) != nil {
+						sizes["audio"] = len(pcmGraphs(m).Blocks)
 					}
-					if m.Motion != nil {
-						sizes["motion"] = len(m.Motion.Blocks)
+					if rowsGraphs(m) != nil {
+						sizes["motion"] = len(rowsGraphs(m).Blocks)
 					}
 					for _, capped := range []bool{false, true} {
 						o := opts
@@ -77,10 +77,10 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
 						}
-						got := map[string]int{"tower": placedBlocks(s.tower), "audio": placedBlocks(s.audio)}
+						got := map[string]int{"tower": placedBlocks(runOf(s, model.InputPixels)), "audio": placedBlocks(runOf(s, model.InputPCM))}
 						got["motion"] = -1
-						if s.motion != nil {
-							got["motion"] = placedBlocks(s.motion.tr)
+						if runOf(s, model.InputRows).steps != nil {
+							got["motion"] = placedBlocks(runOf(s, model.InputRows).steps.tr)
 						}
 						s.Close()
 						ran := 0
@@ -117,19 +117,19 @@ func TestASegmentReadsItsOwnStatement(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	s := testInstance(t, m, 64)
-	if err := s.audioReady(); err != nil {
+	if err := readyOf(s, model.InputPCM); err != nil {
 		t.Fatal(err)
 	}
-	a, v := s.audio.s, m.Container.Vision()
-	if a.seg == nil || a.seg.g != m.Audio {
+	a, v := runOf(s, model.InputPCM).s, m.Container.Vision()
+	if a.seg == nil || a.seg.Graphs != pcmGraphs(m) {
 		t.Fatal("the audio run's instance is not over the audio tower's graphs")
 	}
 	if v.NEmbd == v.Audio.NEmbd && v.NFFN == v.Audio.NFFN {
 		t.Fatal("the vision and audio towers share their sizes: the arm cannot tell them apart")
 	}
-	if a.c.NEmbd != int(v.Audio.NEmbd) || a.c.NFFN != int(v.Audio.NFFN) || a.c.NLayer != s.audio.base+int(v.Audio.NLayer) {
+	if a.c.NEmbd != int(v.Audio.NEmbd) || a.c.NFFN != int(v.Audio.NFFN) || a.c.NLayer != runOf(s, model.InputPCM).base+int(v.Audio.NLayer) {
 		t.Fatalf("the audio run's config is %d wide, %d ffn, %d layers; the audio tower's are %d, %d, %d",
-			a.c.NEmbd, a.c.NFFN, a.c.NLayer, v.Audio.NEmbd, v.Audio.NFFN, s.audio.base+int(v.Audio.NLayer))
+			a.c.NEmbd, a.c.NFFN, a.c.NLayer, v.Audio.NEmbd, v.Audio.NFFN, runOf(s, model.InputPCM).base+int(v.Audio.NLayer))
 	}
 }
 
@@ -140,14 +140,14 @@ func TestASegmentTurnsByItsOwnRotary(t *testing.T) {
 	m, _, opts := openQVLTower(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
-	if err := s.towerReady(); err != nil {
+	if err := readyOf(s, model.InputPixels); err != nil {
 		t.Fatal(err)
 	}
-	vis := s.tower.s
+	vis := runOf(s, model.InputPixels).s
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := &Instance{m: m, lo: m.TowerBase, seg: &segment{g: &model.TowerGraphs{}, t: &jlm.Tower{}}}
+	bare := &Instance{m: m, lo: m.SegmentBase(), seg: &model.Segment{Graphs: &model.TowerGraphs{}, Stated: &jlm.Tower{}}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}
@@ -168,10 +168,10 @@ func TestEveryEncoderBlockIsWindowless(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	wins := attendWindows(m, 0, len(m.Layers))
-	if len(m.Layers) <= m.TowerBase {
+	if len(m.Layers) <= m.SegmentBase() {
 		t.Fatal("the model has no tower blocks")
 	}
-	for li := m.TowerBase; li < len(m.Layers); li++ {
+	for li := m.SegmentBase(); li < len(m.Layers); li++ {
 		if wins[li].w != 0 || wins[li].chunked {
 			t.Fatalf("block %d of a tower has a window of %d (chunked %v)", li, wins[li].w, wins[li].chunked)
 		}

@@ -590,7 +590,7 @@ func contentValue(text string, images, videos int, parts bool) any {
 // ChatSpans is a conversation's prompt as spans, for a model with a tower: the
 // chat template's text, and in place of each image of the messages, in order,
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
-// already encoded (Instance.EncodePicture), named by their Key where the
+// already encoded (Instance.Encode), named by their Key where the
 // caller knows it -- between the markers the container states the
 // rows are wrapped in (jlm.TowerSpan). The template renders the whole prompt;
 // only what it writes for an image part is replaced, and that text is read
@@ -613,7 +613,8 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		ids, err := m.ChatIDs(msgs, o)
 		return []Span{{Tokens: ids}}, err
 	}
-	if m.Tower == nil {
+	tg := m.pixels()
+	if tg == nil {
 		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model has no vision tower", n, nv)
 	}
 	if m.Vocab == nil {
@@ -621,15 +622,18 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	}
 	for i, p := range pics {
 		switch {
-		case p.Embd == nil && p.Picture != nil:
-			b := p.Picture.Bounds()
-			want, err := m.Tower.PicRows(b.Dx(), b.Dy())
+		case p.Embd == nil && p.Input != nil:
+			if k := p.Input.Src.Kind(); k != InputPixels {
+				return nil, fmt.Errorf("model: picture %d is an input of %v", i, k)
+			}
+			sh := p.Input.Src.Shape()
+			want, err := tg.PicRows(sh.W, sh.H)
 			if err != nil {
 				return nil, fmt.Errorf("model: picture %d: %w", i, err)
 			}
-			if p.PicRows != want {
+			if p.Input.Rows != want {
 				return nil, fmt.Errorf("model: picture %d takes %d rows and the tower writes %d",
-					i, p.PicRows, want)
+					i, p.Input.Rows, want)
 			}
 		case len(p.Embd) == 0 || len(p.Embd)%m.Cfg.NEmbd != 0:
 			return nil, fmt.Errorf("model: picture %d is %d values, not rows of the model's %d",
@@ -648,12 +652,12 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	mark := m.Container.Vision().Tower.Span.Mark
 	var ph, vph string
 	if n > 0 {
-		if ph, err = m.Tower.placeholder(tpl, src, bos, eos, mark, false); err != nil {
+		if ph, err = tg.placeholder(tpl, src, bos, eos, mark, false); err != nil {
 			return nil, err
 		}
 	}
 	if nv > 0 {
-		if vph, err = m.Tower.placeholder(tpl, src, bos, eos, mark, true); err != nil {
+		if vph, err = tg.placeholder(tpl, src, bos, eos, mark, true); err != nil {
 			return nil, err
 		}
 	}
@@ -678,7 +682,7 @@ func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 // its lead and tail joined to the text either side, as the processor
 // expands its placeholder into a string before tokenizing it.
 func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []VideoParts) ([]Span, error) {
-	if m.Tower == nil {
+	if m.pixels() == nil {
 		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model has no vision tower", len(pics), len(videos))
 	}
 	if m.Vocab == nil {

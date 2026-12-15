@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/model"
 )
 
 // TestQwen2VLTowerRunsOnTheCard places the Qwen2-VL family's towers on each
@@ -23,14 +24,14 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 			defer m.Close()
 			img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 			host := testInstance(t, m, 64, openOpts...)
-			want, err := host.EncodePicture(img)
+			want, encTaps, err := testEncodePictureTaps(host, img)
 			if err != nil {
 				t.Fatal(err)
 			}
 			want = slices.Clone(want)
-			wantDeep := slices.Clone(host.EncodedTaps())
+			wantDeep := slices.Clone(encTaps)
 			host.Close()
-			nb := len(m.Tower.Blocks)
+			nb := len(pixelGraphs(m).Blocks)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
 					d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -42,19 +43,19 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 					for _, blocks := range []int{nb, nb / 2} {
 						s := testInstance(t, m, 64, openOpts...)
 						s.SetDeviceFallback(false)
-						if err := s.towerReady(); err != nil {
+						if err := readyOf(s, model.InputPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := s.tower.s.SetDeviceLayers(d, blocks); err != nil {
+						if err := runOf(s, model.InputPixels).s.SetDeviceLayers(d, blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := s.tower.s.GPULayers(); n != blocks {
+						if n := runOf(s, model.InputPixels).s.GPULayers(); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}
-						got, err := s.EncodePicture(img)
+						got, encTaps, err := testEncodePictureTaps(s, img)
 						got = slices.Clone(got)
-						deep := slices.Clone(s.EncodedTaps())
+						deep := slices.Clone(encTaps)
 						s.Close()
 						if err != nil {
 							t.Fatalf("%d blocks on %s: %v", blocks, dev, err)

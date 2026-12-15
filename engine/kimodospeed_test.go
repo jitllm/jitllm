@@ -53,7 +53,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			t.Fatalf("%s: %v", dev, err)
 		}
 		defer gd.Close()
-		if err := s.PlaceMotionChain(gd, len(m.Motion.Blocks)); err != nil {
+		if err := s.PlaceMotionChain(gd, len(rowsGraphs(m).Blocks)); err != nil {
 			t.Fatalf("%s: %v (%s)", dev, err, gd.Err())
 		}
 		where = dev
@@ -61,13 +61,13 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	mo := m.Container.Vision().Motion
 	req := MotionRequest{Text: c.Text, Frames: c.Frames, Steps: steps, CFG: c.CFG, Heading: c.Heading, Noise: c.Noise}
 	t0 := time.Now()
-	if err := s.motionBegin(&req); err != nil {
+	if _, err := s.motionBegin(&req); err != nil {
 		t.Fatal(err)
 	}
 	begin := time.Since(t0)
-	mr := s.motion
+	mr := runOf(s, model.InputRows).steps
 	tr := mr.tr
-	tg := s.m.Motion.TowerGraphs
+	tg := rowsGraphs(s.m)
 	ch := tr.parts.(nn.TowerChain)
 	nl := int(mo.NLayer)
 	var entry, head time.Duration
@@ -133,7 +133,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 	}
 	tr0 := time.Now()
-	if _, err := s.motionReadout(); err != nil {
+	if _, err := runOf(s, model.InputRows).steps.readout(); err != nil {
 		t.Fatal(err)
 	}
 	readout := time.Since(tr0)

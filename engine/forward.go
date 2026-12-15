@@ -127,22 +127,15 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
-	// seg is the segment an instance made for a tower's run is over (nil on
-	// any other): the graphs and statement its blocks and rotary tables read.
-	seg *segment
-	// tower is the instance's run of its model's vision tower (tower.go),
-	// nil for a model with none and, with towerErr why, for one whose tower
-	// did not compose.
-	tower    *towerRun
-	towerErr error
-	// audio is the instance's run of its model's audio tower (audiorun.go),
-	// as tower is of its vision tower.
-	audio    *towerRun
-	audioErr error
-	// motion is the instance's run of its model's motion denoiser
-	// (motionrun.go), as tower is of its vision tower.
-	motion    *motionRun
-	motionErr error
+	// seg is the segment an instance made for a segment's run is over (nil
+	// on any other): the graphs and statement its blocks and rotary tables
+	// read.
+	seg *model.Segment
+	// encoders is the instance's run of each of its model's segments,
+	// indexed like Model.Segments; encSpans a prompt's spans with its
+	// inputs' rows in place (encodeSpans).
+	encoders []encoderRun
+	encSpans []model.Span
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -747,7 +740,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *segment) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Segment) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -850,25 +843,19 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		s.notePrep(err)
 	}
 	s.placeLanes()
-	// A text instance of a model with a tower runs its pictures through a
-	// tower run of its own, composed with it (tower.go); one that does not
+	// A text instance of a model with segments runs their inputs through a
+	// run of each, composed with it (towerrun.go); one that does not
 	// compose, or whose instance did not prepare, keeps its error for the
-	// picture that asks.
-	if c == m.Cfg && m.Tower != nil {
-		if s.towerErr = s.prepErr(); s.towerErr == nil {
-			if s.tower, s.towerErr = s.newTowerRun(s.visionSegment(), m.TowerBase); s.towerErr != nil {
-				s.tower = nil
+	// input that asks.
+	if c == m.Cfg {
+		s.encoders = make([]encoderRun, len(m.Segments))
+		for i := range s.encoders {
+			e := &s.encoders[i]
+			if e.err = s.prepErr(); e.err == nil {
+				if e.run, e.err = s.newSegmentRun(&m.Segments[i]); e.err != nil {
+					e.run = nil
+				}
 			}
-		}
-	}
-	if c == m.Cfg && m.Audio != nil && s.prepErr() == nil {
-		if s.audio, s.audioErr = s.newTowerRun(s.audioSegment(), m.TowerBase+int(m.Container.Vision().NLayer)); s.audioErr != nil {
-			s.audio = nil
-		}
-	}
-	if c == m.Cfg && m.Motion != nil && s.prepErr() == nil {
-		if s.motion, s.motionErr = s.newMotionRun(); s.motionErr != nil {
-			s.motion = nil
 		}
 	}
 	// Read at construction too, because an embedded caller may never call
@@ -951,10 +938,10 @@ func (s *Instance) Close() error {
 		s.draft.Close()
 		s.draft = nil
 	}
-	s.tower.close()
-	s.audio.close()
-	s.motion.close()
-	s.tower, s.audio, s.motion = nil, nil, nil
+	for i := range s.encoders {
+		s.encoders[i].run.close()
+	}
+	s.encoders = nil
 	s.stopPageFloor()
 	if s.root {
 		defer func() {
@@ -1029,33 +1016,25 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// placeSegments offers the blocks of the instance's vision, audio and motion
-// towers to d, each at most WithTowerGPULayers of them, a chained tower's as
-// parts of d's picture rows.
+// placeSegments offers the blocks of each of the instance's segments to d,
+// each at most WithTowerGPULayers of them, a chained segment's as parts of
+// d's picture rows.
 func (s *Instance) placeSegments(d nn.LayerDevice) error {
-	runs := [...]struct {
-		name string
-		tr   *towerRun
-		tg   *model.TowerGraphs
-	}{{"tower", s.tower, s.m.Tower}, {"audio tower", s.audio, s.m.Audio}}
-	for _, r := range runs {
-		if err := s.placeSegment(d, r.name, r.tr, r.tg); err != nil {
+	for i := range s.encoders {
+		if err := s.placeSegment(d, s.encoders[i].run); err != nil {
 			return err
 		}
-	}
-	if s.motion != nil {
-		return s.placeSegment(d, "motion denoiser", s.motion.tr, s.m.Motion.TowerGraphs)
 	}
 	return nil
 }
 
-func (s *Instance) placeSegment(d nn.LayerDevice, name string, tr *towerRun, tg *model.TowerGraphs) error {
+func (s *Instance) placeSegment(d nn.LayerDevice, tr *towerRun) error {
 	if tr == nil {
 		return nil
 	}
-	limit := s.opt.towerGPULayers
+	tg, limit := tr.seg.Graphs, s.opt.towerGPULayers
 	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
-		return fmt.Errorf("model: the %s's blocks: %w", name, err)
+		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Input, err)
 	}
 	if !tg.Chain {
 		return nil
@@ -1068,8 +1047,8 @@ func (s *Instance) placeSegment(d nn.LayerDevice, name string, tr *towerRun, tg 
 	if !ok {
 		n = 0
 	}
-	if err := s.placeChain(tr, tg, dev, n); err != nil {
-		return fmt.Errorf("model: the %s's chained blocks: %w", name, err)
+	if err := s.placeChain(tr, dev, n); err != nil {
+		return fmt.Errorf("model: the chained blocks of the segment reading %v: %w", tr.seg.Input, err)
 	}
 	return nil
 }

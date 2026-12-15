@@ -1415,7 +1415,7 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 	key := s.spanKey(0, spans)
 	s.markRope(0, rows, next-rows)
 	return s.prefillCachedKey(key, rows, func(n int) ([]float32, error) {
-		enc, err := s.encodePictures(spans, n)
+		enc, err := s.encodeSpans(spans, n)
 		if err != nil {
 			return nil, err
 		}

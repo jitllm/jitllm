@@ -228,8 +228,8 @@ type Composing struct {
 func (m *Model) Composing() composer.Model { return Composing{m.Container, m} }
 
 func (c Composing) BlockGraph(li int) *graph.Graph {
-	if t, b := c.m.Tower, c.m.TowerBase; t != nil && li >= b && li < b+len(t.Blocks) {
-		return t.Blocks[li-b]
+	if sg := c.m.segmentAt(li); sg != nil {
+		return sg.Graphs.Blocks[li-sg.Base]
 	}
 	f := c.m.FrontGraphs()
 	if i := li - len(f.Blocks); i >= 0 && i < len(f.mtp) {
@@ -383,7 +383,7 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
-	if t := m.Tower; t != nil && li >= m.TowerBase && li < m.TowerBase+len(t.Blocks) && t.Blocks[li-m.TowerBase] != nil {
+	if sg := m.segmentAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
 		return Covered, nil
 	}
 	f := m.FrontGraphs()

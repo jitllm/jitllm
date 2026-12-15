@@ -21,21 +21,22 @@ func (s *Instance) towered() bool { return s.towerBlock(s.lo) }
 // towerBlock says block li is a tower's: a vision, audio or motion
 // tower's, after the text's block space.
 func (s *Instance) towerBlock(li int) bool {
-	return li >= s.m.TowerBase && s.m.TowerBase < len(s.m.Layers)
+	b := s.m.SegmentBase()
+	return li >= b && b < len(s.m.Layers)
 }
 
-func (sg *segment) graphs() *model.TowerGraphs {
-	if sg == nil {
+func (s *Instance) segGraphs() *model.TowerGraphs {
+	if s.seg == nil {
 		return nil
 	}
-	return sg.g
+	return s.seg.Graphs
 }
 
-func (sg *segment) stated() *jlm.Tower {
-	if sg == nil {
+func (s *Instance) segStated() *jlm.Tower {
+	if s.seg == nil {
 		return nil
 	}
-	return sg.t
+	return s.seg.Stated
 }
 
 // tableGraphs is the rotary tables' graphs the instance's blocks read: its
@@ -45,7 +46,7 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 	if !s.towered() {
 		return s.m.FrontGraphs().Tables
 	}
-	if t := s.seg.graphs(); t != nil && t.Table != nil {
+	if t := s.segGraphs(); t != nil && t.Table != nil {
 		return []*graph.Graph{t.Table}
 	}
 	return nil
@@ -66,7 +67,7 @@ func (s *Instance) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if t := s.seg.graphs(); s.towered() && t != nil {
+	if t := s.segGraphs(); s.towered() && t != nil {
 		return t.Planes
 	}
 	return nil
@@ -79,7 +80,7 @@ func (s *Instance) rotaries() []graph.Rotary {
 	if !s.towered() {
 		return s.m.Composing().Rotaries()
 	}
-	if t := s.seg.stated(); t != nil && len(t.Block.Rope.Runs) > 0 {
+	if t := s.segStated(); t != nil && len(t.Block.Rope.Runs) > 0 {
 		return []graph.Rotary{model.TowerRotaryOf(t)}
 	}
 	return nil
@@ -91,7 +92,7 @@ func (s *Instance) tablePlanes(i int) []float32 {
 	if !s.towered() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
-	if t := s.seg.graphs(); i == 0 && t != nil {
+	if t := s.segGraphs(); i == 0 && t != nil {
 		return t.Planes
 	}
 	return nil

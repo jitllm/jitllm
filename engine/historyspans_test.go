@@ -77,7 +77,7 @@ func TestHistorySpansRebuildTheHistory(t *testing.T) {
 	}
 	c := testInstance(t, m, 2048)
 	defer c.Close()
-	enc, err := c.EncodePicture(img)
+	enc, err := testEncodePicture(c, img)
 	if err != nil {
 		t.Fatal(err)
 	}
