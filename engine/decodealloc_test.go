@@ -362,6 +362,7 @@ func TestDecodeDoesNotAllocate(t *testing.T) {
 					t.Run("step-one-head", func(t *testing.T) { stepAllocs(t, m, g, stepOneHead, instOpts2...) })
 					t.Run("step-chunk", func(t *testing.T) { stepAllocs(t, m, g, stepChunk, instOpts2...) })
 					t.Run("step-solo", func(t *testing.T) { stepAllocs(t, m, g, stepSolo, instOpts2...) })
+					t.Run("step-draw", func(t *testing.T) { stepAllocs(t, m, g, stepDraw, instOpts2...) })
 					t.Run("turns", func(t *testing.T) { turnAllocs(t, m, g, spec, instOpts2...) })
 				})
 				// The mixture's experts streamed into one page space of the
@@ -566,6 +567,7 @@ const (
 	stepOneHead                 // only the first wants logits: the one-row head
 	stepChunk                   // the third feeds a prompt chunk, no logits, beside two decoding
 	stepSolo                    // one run alone, which StepRuns takes through Forward
+	stepDraw                    // every session decodes and draws its token by its own sampler on the card
 )
 
 // stepAllocs is decodeAllocs for StepRuns: three sessions on g, every block
@@ -605,7 +607,12 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 			k, logits = chunk, false
 		}
 		toks[i] = make([]int32, k)
-		runs = append(runs, Run{Instance: st, Tokens: toks[i], Logits: logits})
+		r := Run{Instance: st, Tokens: toks[i], Logits: logits}
+		if mode == stepDraw {
+			r.Draw = &Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, RepeatPen: 1.1, Seed: int64(1 + i)}
+			r.Draw.Prime(ids)
+		}
+		runs = append(runs, r)
 	}
 	if mode == stepSolo {
 		runs = runs[:1]
@@ -640,11 +647,21 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 	}
 	c0, d0 := g.Stats(), g.DevStats()
 	r0 := m.Container.Reads()
+	var drew int64
+	for _, r := range runs {
+		drew -= r.Instance.SampledOnDevice
+	}
 	w := countAllocs(func() {
 		for k := range n {
 			step(warm + k)
 		}
 	})
+	for _, r := range runs {
+		drew += r.Instance.SampledOnDevice
+	}
+	if mode == stepDraw && drew != int64(n*len(runs)) {
+		t.Fatalf("the card drew %d of the window's %d rows' tokens: the arm did not run the draws it names", drew, n*len(runs))
+	}
 	c1 := g.Stats()
 	rows := 0
 	for _, r := range runs {

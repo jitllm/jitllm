@@ -272,6 +272,8 @@ type lane struct {
 	// have landed, or a new buffer.
 	winLog *nn.WindowLog
 	winSeq uint64
+	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
+	rowHost []byte
 	// The label pick's ids and the logits it gathers (pick.go), made the
 	// first time a call in this lane picks, and the ids' host staging.
 	pickIDs, pickOut backend.Buf

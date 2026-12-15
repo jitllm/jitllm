@@ -452,6 +452,12 @@ type Instance struct {
 	chunkTok   []int32
 	stepLogits []float32
 	stepRes    [][]float32
+	// stepDraws is each wanted row's draw (nn.Head.RowDraws), stepU the
+	// uniform and XTC chance a drawn row's sampler gave the step, and
+	// stepAt each run's wanted row, -1 for none.
+	stepDraws []nn.RowDraw
+	stepU     [][2]float32
+	stepAt    []int
 	// A step across host sessions (stepRouted) this instance leads: each row's
 	// session, whether the row is its session's furthest (the one that
 	// faults its attention window in), and each row's slot, always 0.
@@ -3665,23 +3671,12 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 	u := float32(smp.uniform())
 	xtc := smp.xtcDraw()
 	if onDev && smp.TopK > 0 && smp.TopK <= MaxTopK {
-		k := smp.TopK
-		topp, minp := smp.cuts()
-		h.SampleK, h.SamplePenalty, h.Sampled = k, smp.penalties(), false
+		h.SampleK, h.SamplePenalty, h.Sampled = smp.TopK, smp.penalties(), false
 		h.SampleWindow, h.SampleLog = nil, nil
 		if !h.SamplePenalty.Off() {
 			h.SampleWindow, h.SampleLog = smp.window(s.c.NVocab), smp.wlog
 		}
-		walkXTC := float32(math.Inf(1))
-		if xtc > 0 {
-			walkXTC = xtc
-		}
-		rng, ex := smp.dyn()
-		cutT := float32(1 / smp.Temp)
-		if smp.TempLast {
-			cutT = 1
-		}
-		h.WalkArgs, h.Token = [11]float32{float32(k), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}, -1
+		h.WalkArgs, h.Token = walkArgs(smp, u, xtc), -1
 		defer func() { h.SampleK, h.Sampled = 0, false }()
 	}
 	logits, err := s.Forward(token)
@@ -3701,6 +3696,28 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 		tok = t
 	}
 	return tok, nil
+}
+
+// walkArgs is a top-k draw's walk words (nn.Head.WalkArgs) for smp at the
+// call's uniform u and XTC's chance xtc as they fell.
+func walkArgs(smp *Sampler, u, xtc float32) [11]float32 {
+	topp, minp := smp.cuts()
+	walkXTC := float32(math.Inf(1))
+	if xtc > 0 {
+		walkXTC = xtc
+	}
+	rng, ex := smp.dyn()
+	cutT := float32(1 / smp.Temp)
+	if smp.TempLast {
+		cutT = 1
+	}
+	return [11]float32{float32(smp.TopK), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}
+}
+
+// greedyWalk is the walk words of a draw of the largest logit alone, k 1.
+func greedyWalk() [11]float32 {
+	inf := float32(math.Inf(1))
+	return [11]float32{1, 1, inf, 0, 0, inf, inf, 1, 0, 1, 1}
 }
 
 // forward runs one decode step over whatever fill() puts in s.x.
