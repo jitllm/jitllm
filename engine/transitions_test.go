@@ -332,8 +332,10 @@ func TestAQuotaShrinksUnderARunningDecode(t *testing.T) {
 					t.Errorf("out of every reader, instance %d's view holds %d bytes against its budget of %d (want %d)", i, h, b, page)
 				}
 			}
-			if r := x.fr.ResidentBytes(); r > 2*page && x.fr.ResidentPages() > 2 {
-				t.Errorf("out of every reader, the frames hold %d bytes against the two quotas' %d", r, 2*page)
+			// The process's page cache keeps what the quotas let go, within
+			// its own size: the instances hold the rest.
+			if r := x.fr.ResidentBytes() - x.fr.CacheHeld(); r > 2*page && x.fr.ResidentPages() > 2 {
+				t.Errorf("out of every reader, the instances' frames hold %d bytes against the two quotas' %d", r, 2*page)
 			}
 			t.Logf("%d quota changes under two decodes of %d tokens", flips, len(ids))
 		})

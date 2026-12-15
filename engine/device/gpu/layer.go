@@ -1990,7 +1990,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				// still has valid spans; otherwise fill() sends nothing and the FFN
 				// contributes zeros.
 				sfr := fr
-				if h := p.HostFrames; h != nil && fr != nil && h.File() == fr.File() {
+				if h := p.HostFrames; h != nil && fr != nil && h.File() == fr.File() && h.CacheView() != h {
 					if first := fr.File().FirstExpertPage(li); first >= 0 {
 						sfr = h
 						g.lockHost(h, first, first+bank)

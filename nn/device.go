@@ -639,6 +639,10 @@ type LayerPlan struct {
 	// host holds from them rather than read the file, and hand them an
 	// expert page they read, so the host holds each expert page once
 	// (jlm.Frames.SetSource); nil where the host pages nothing of the model.
+	// With the CPU not listed it is the process page cache's view instead
+	// (jlm.Frames.CacheView): the cache is the process's, not the CPU's, so a
+	// card still takes the pages it holds and gives it the ones it reads,
+	// and the instance's own view reads and retains nothing.
 	Model       uint64
 	File        *jlm.File
 	FrameBudget uint64
