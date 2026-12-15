@@ -148,8 +148,18 @@ func hostMemNow(t *testing.T) hostMem {
 // cycle over twelve cycles, its buffers, kernels and recordings level, and
 // came back), and the Go heap holds what the runtime and the test's own slices
 // keep. The buffers, kernels and recordings are counted exactly beside it.
+//
+// driverMaps, across rounds only, is the NVIDIA Vulkan driver's own host
+// mappings of /dev/nvidiactl: it maps them in 4 MiB chunks inside
+// vkCreateComputePipelines and keeps them for the pipelines it makes next
+// until the instance goes. Measured on the windowed arm on two cards over six
+// rounds: 4 MiB more in round 1 and in round 2, then level through round 5,
+// each later round making and destroying its 1220 pipelines in them, and
+// every pipeline, layout, shader module and pool the backend made destroyed
+// at each close (counted at libvulkan); two Vulkan cards took 8 MiB in round
+// 1 and none after, and the CUDA cards alone map nothing past round 0.
 type relocSlack struct {
-	driverFree, heap uint64
+	driverFree, driverMaps, heap uint64
 }
 
 // grew is every count of now past base by more than the slack, named by its
@@ -196,7 +206,7 @@ func (now relocMem) grew(base relocMem, sl relocSlack, final bool) []string {
 	host("off-heap mapped", base.host.mapped, now.host.mapped, 0)
 	host("off-heap resident", base.host.resident, now.host.resident, 0)
 	host("generated code mapped", base.host.code, now.host.code, 0)
-	host("driver device mappings", base.host.driver, now.host.driver, 0)
+	host("driver device mappings", base.host.driver, now.host.driver, sl.driverMaps)
 	host("Go live heap", base.host.heap, now.host.heap, sl.heap)
 	if now.host.goroutines > base.host.goroutines {
 		out = append(out, fmt.Sprintf("host: goroutines %d -> %d", base.host.goroutines, now.host.goroutines))
@@ -388,7 +398,9 @@ func relocLeakRounds(t *testing.T, cards int, gopts []gpu.Option, round func(g *
 			firstClose = post
 			continue
 		}
-		for _, e := range post.grew(firstClose, sl, true) {
+		rs := sl
+		rs.driverMaps = 8 << 20
+		for _, e := range post.grew(firstClose, rs, true) {
 			t.Errorf("round %d closed, against round 0's close: %s", r, e)
 		}
 	}

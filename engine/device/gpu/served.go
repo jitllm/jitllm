@@ -70,6 +70,9 @@ type composedPart struct {
 	// apart says the graph's inputs and outputs are buffers of their own
 	// (composer.Request.Apart).
 	apart bool
+	// sideAt is the element of the rows' side inputs the block's input
+	// binds from (sideFrom), 0 for the first.
+	sideAt int
 }
 
 // partForm is a part's kernels compiled on the device, in launch order, and
@@ -3259,8 +3262,9 @@ func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan
 	return sv, g.promptInst(bs, sv.f), cp, nil
 }
 
-// blockIO is what block l's served part reads and writes at a step of R rows
-// on bs: x and the rows' per-layer inputs (blockServes) in, x out -- h where a
+// blockIO is what block l's served part sv reads and writes at a step of R
+// rows on bs: x and the rows' per-layer inputs (blockServes) in, from the
+// element sv's form reads them at (sideFrom), x out -- h where a
 // copy follows (apart) -- the cut where l is a first half, each stream's
 // rows at its offset in x where its graph has several, and the rows of ones
 // then zeros a split's input reads where the card runs the step whole
@@ -3268,7 +3272,7 @@ func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan
 // both bind from here, so the plan is composed over what the step binds. in
 // and out are the caller's, and bs.shareIn is grown once, so a step
 // allocates nothing. Callers hold g.mu.
-func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, apart bool, R int, in *[2]backend.Buf, out *[1]backend.Buf) ([]backend.Buf, []backend.Buf, error) {
+func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *servedPart, apart bool, R int, in *[2]backend.Buf, out *[1]backend.Buf) ([]backend.Buf, []backend.Buf, error) {
 	*in = [2]backend.Buf{bs.x, bs.pleIn}
 	*out = [1]backend.Buf{bs.x}
 	if apart {
@@ -3291,6 +3295,15 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, apart b
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+	if sv != nil && sv.sl.sideAt > 0 {
+		v, err := bs.sideView(sv.sl.sideAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		bs.sideIns = append(bs.sideIns[:0], ins...)
+		bs.sideIns[len(l.graph.Out)] = v
+		ins = bs.sideIns
 	}
 	if l.share < 0 {
 		return ins, outs, nil
@@ -4001,10 +4014,15 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 	build := func() (composedPart, error) {
 		// The request names no block: blocks of one structure and formats
 		// share a form, each launched on its own bindings, one after
-		// another on the device's queue.
+		// another on the device's queue -- the piece of the side inputs a
+		// block reads among them (sideFrom).
 		gr := *bg
 		gr.Block = 0
-		sl := composedPart{kind: kind, graph: &gr, formats: map[jlm.Role]jlm.Type{},
+		at := 0
+		if bs != nil && bs.pleIn != nil {
+			gr.Ops, at = sideFrom(bg)
+		}
+		sl := composedPart{kind: kind, graph: &gr, sideAt: at, formats: map[jlm.Role]jlm.Type{},
 			weights: map[jlm.Role]*resident{}, vectors: map[jlm.Role]backend.Buf{},
 			tables: map[composer.TableKey]backend.Buf{tableKey(composer.TableAngles): cs, tableKey(composer.TableKeys): kk, tableKey(composer.TableValues): kv, tableKey(composer.TablePages): tab, tableKey(composer.TableRows): rows,
 				tableKey(composer.TableWindows): rowsW, tableKey(composer.TableQOff): qOff, tableKey(composer.TableCall): calls},
@@ -4133,6 +4151,49 @@ func (g *devTier) servedBlockAs(l *layer, li int, cs backend.Buf, pl *kvLayerPoo
 	g.bindRowTables(t, bs)
 	g.bindRotaries(t, bs, cs, readsPlanes(l.graph))
 	return sv, nil
+}
+
+// sideAlign is the elements a block's view of the rows' side inputs starts
+// at a multiple of: 256 bytes, the most minStorageBufferOffsetAlignment
+// the Vulkan specification allows, and a multiple of every other backend's.
+const sideAlign = 64
+
+// sideFrom is g's ops reading its side inputs (the input past its streams,
+// nn.LayerPlan.SideW) from at, and at: where every reader of the side
+// inputs is a slice, the piece the block reads (Gemma's per-layer inputs,
+// one block's at its own offset) is bound as a view from at (blockIO), so
+// the blocks that differ only in their piece share one form. g's ops and 0
+// where the side inputs are read otherwise or from their start.
+func sideFrom(g *graph.Graph) ([]graph.Op, int) {
+	if len(g.In) != len(g.Out)+1 {
+		return g.Ops, 0
+	}
+	v := g.In[len(g.Out)]
+	if slices.Contains(g.Out, v) || g.Values[v].Elem != graph.ElemF32 || g.Values[v].Rows != 0 {
+		return g.Ops, 0
+	}
+	at := -1
+	for _, o := range g.Ops {
+		if !slices.Contains(o.In, v) {
+			continue
+		}
+		if o.Kind != graph.OpSlice || len(o.In) != 1 || len(o.Weight) != 0 || o.Attr.HeadDim != 0 {
+			return g.Ops, 0
+		}
+		if at < 0 || o.Attr.Offset < at {
+			at = o.Attr.Offset
+		}
+	}
+	if at -= at % sideAlign; at <= 0 {
+		return g.Ops, 0
+	}
+	ops := slices.Clone(g.Ops)
+	for i, o := range ops {
+		if len(o.In) == 1 && o.In[0] == v {
+			ops[i].Attr.Offset -= at
+		}
+	}
+	return ops, at
 }
 
 // blockKey is the key servedBlockAs serves block l under at R rows of seqs

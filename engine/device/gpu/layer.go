@@ -1452,8 +1452,11 @@ type blockScratch struct {
 	ropeRows, rowPos backend.Buf
 	// pleIn is the rows' side inputs (nn.LayerPlan.SideW), staged per
 	// submission; each block reads its slice through its graph. nil where
-	// the blocks read none.
-	pleIn backend.Buf
+	// the blocks read none. sideViews are views of it from an element
+	// (sideView), and sideIns a block's inputs with one bound (blockIO).
+	pleIn     backend.Buf
+	sideViews map[int]backend.Buf
+	sideIns   []backend.Buf
 	// cut is a call's rows of a cut block's crossing values (layer.cut),
 	// cutBytes its size, grown to the widest call.
 	cut      backend.Buf
@@ -2531,6 +2534,25 @@ func (g *devTier) pickLanes() int {
 // The softmax is picked by correctness, not speed. A load-time timing probe
 // runs at pos=1, where the choice does not matter; the warp reduction's gain
 // grows with context. `verify -ab softmax` at a long -n is how it is checked.
+
+// sideView is bs's side inputs from element at of the first row to their
+// end: every row's piece past at, at the rows' own stride. Made once an
+// element; a warm step makes nothing.
+func (bs *blockScratch) sideView(at int) (backend.Buf, error) {
+	if v, ok := bs.sideViews[at]; ok {
+		return v, nil
+	}
+	n := bs.rows * bs.p.SideW * 4
+	v, err := backend.View(bs.pleIn, at*4, n-at*4)
+	if err != nil {
+		return nil, fmt.Errorf("tier: the side inputs of %d rows from element %d: %w", bs.rows, at, err)
+	}
+	if bs.sideViews == nil {
+		bs.sideViews = map[int]backend.Buf{}
+	}
+	bs.sideViews[at] = v
+	return v, nil
+}
 
 // headOut is the buffer the head's answer is read from: the capped logits
 // where the model has a final softcap, the projection's own otherwise.
@@ -4397,7 +4419,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				{
 					var inA [2]backend.Buf
 					var outA [1]backend.Buf
-					in, outs, ioErr := g.blockIO(s, bs, l, cp != nil, R, &inA, &outA)
+					in, outs, ioErr := g.blockIO(s, bs, l, sv, cp != nil, R, &inA, &outA)
 					if ioErr != nil {
 						if err == nil {
 							err = ioErr
