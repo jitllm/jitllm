@@ -10,15 +10,17 @@ import (
 // TestStepPostMakesEachTokenOnce: every token a step hands the helper
 // becomes one event on its row, in order, whether the helper ran it beside
 // the step or the loop took it back after (wait). Three rounds of many rows:
-// on one P the helper has no chance before the first wait, so the loop makes
-// every job of that round itself (postedBack); the helper claims every job
-// of the rounds after. The violation: a job run twice or never shows as a
-// row's text, and a wait that leaves the unclaimed jobs to the helper makes
-// none of the first round's.
+// the first round's post has no helper, so the loop makes every job of it
+// itself (postedBack); the helper claims every job of the rounds after. A
+// helper's post cannot stand in for the first round, since the runtime may
+// preempt the loop between start and wait even on one P. The violation: a
+// job run twice or never shows as a row's text, and a wait that leaves the
+// unclaimed jobs to the helper makes none of the first round's.
 func TestStepPostMakesEachTokenOnce(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	v := fakeVocab{pieces: map[int32]string{1: "a", 2: "b", 3: "c"}}
 	var posted, back atomic.Int64
+	alone := &stepPost{work: make(chan struct{}, 1), posted: &posted, back: &back}
 	p := newStepPost(&posted, &back)
 	defer p.close()
 	const rows, rounds = 64, 3
@@ -27,6 +29,10 @@ func TestStepPostMakesEachTokenOnce(t *testing.T) {
 		rs[i] = &row{stream: newStreamText(v.next, nil), notify: make(chan struct{}, 1)}
 	}
 	for round := range rounds {
+		p := p
+		if round == 0 {
+			p = alone
+		}
 		for _, r := range rs {
 			id := int32(round%3 + 1)
 			r.out = append(r.out, id)
@@ -44,7 +50,7 @@ func TestStepPostMakesEachTokenOnce(t *testing.T) {
 		}
 		p.wait()
 		if round == 0 && back.Load() != rows {
-			t.Fatalf("the loop made %d of the %d jobs the helper never reached", back.Load(), rows)
+			t.Fatalf("the loop made %d of the %d jobs no helper could reach", back.Load(), rows)
 		}
 	}
 	if posted.Load() != rows*rounds {
