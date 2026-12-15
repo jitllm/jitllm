@@ -25,6 +25,9 @@ type Counters struct {
 	// launches, replays, hostWrites and syncs are what a session asks of the
 	// driver beside its reads (DriverCalls).
 	launches, replays, hostWrites, syncs atomic.Int64
+	// hostCopies is the driver calls those writes took: a queue's batch of
+	// them is one.
+	hostCopies atomic.Int64
 
 	allocRefused atomic.Int64
 	postedCalls  atomic.Int64
@@ -103,9 +106,10 @@ func (c *Counters) countRead(n int) {
 
 // DriverCalls is what sessions ask of a device's driver beside reading back:
 // kernels launched outside a recording, recordings replayed, host-to-device
-// writes and waits for the device. CUDA counts them.
+// writes and waits for the device. Copies is the driver calls the writes
+// took, fewer where a queue sends them together. CUDA counts them.
 type DriverCalls struct {
-	Launches, Replays, Writes, Syncs int64
+	Launches, Replays, Writes, Copies, Syncs int64
 }
 
 // DriverCalls is what these devices' sessions have asked of their drivers.
@@ -113,7 +117,7 @@ type DriverCalls struct {
 // decode token to.
 func (c *Counters) DriverCalls() DriverCalls {
 	return DriverCalls{Launches: c.launches.Load(), Replays: c.replays.Load(),
-		Writes: c.hostWrites.Load(), Syncs: c.syncs.Load()}
+		Writes: c.hostWrites.Load(), Copies: c.hostCopies.Load(), Syncs: c.syncs.Load()}
 }
 
 // AllocRefused is how many device allocations were refused because the card

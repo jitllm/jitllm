@@ -145,12 +145,17 @@ func tokenSubmits(t *testing.T, m *model.Model, g *gpu.GPU, joint, greedy bool, 
 	subs := per(int64(st0.Submits), int64(st1.Submits))
 	reads := per(int64(r0), int64(r1))
 	bytes := per(int64(b0), int64(b1))
-	t.Logf("a warm token on %s: %.2f submission(s), %.2f replay(s), %.2f launch(es) outside one, %.2f write(s), %.2f sync(s), "+
+	t.Logf("a warm token on %s: %.2f submission(s), %.2f replay(s), %.2f launch(es) outside one, %.2f write(s) in %.2f copies, %.2f sync(s), "+
 		"%.2f read(s) of %.0f bytes, %d capture(s) over %d tokens",
 		g.Name(), subs, per(d0.Replays, d1.Replays), per(d0.Launches, d1.Launches), per(d0.Writes, d1.Writes),
-		per(d0.Syncs, d1.Syncs), reads, bytes, st1.Captures-st0.Captures, n)
+		per(d0.Copies, d1.Copies), per(d0.Syncs, d1.Syncs), reads, bytes, st1.Captures-st0.Captures, n)
 	if subs != 1 {
 		t.Errorf("%.2f submissions a token: the token is cut", subs)
+	}
+	// A queue that batches sends a token's writes as one copy, unless one
+	// meets a place the token wrote already.
+	if w, c := per(d0.Writes, d1.Writes), per(d0.Copies, d1.Copies); c > 1 && c != w {
+		t.Errorf("%.2f writes a token in %.2f copies: a write met one the token made before it", w, c)
 	}
 	if r := per(d0.Replays, d1.Replays); r != 1 {
 		t.Errorf("%.2f recordings replayed a token, want one", r)

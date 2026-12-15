@@ -442,6 +442,7 @@ func (s *cudaSession) WriteAt(b Buf, off int, p []byte) error {
 	if s.q != nil {
 		return s.q.write(b.(*cudaBuf).b, off, p)
 	}
+	s.c.ctr.hostCopies.Add(1)
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
 
@@ -453,8 +454,13 @@ func (s *cudaSession) WriteAtPinned(b Buf, off int, p []byte) error {
 	}
 	s.c.ctr.hostWrites.Add(1)
 	if s.q != nil {
+		if err := s.q.send(); err != nil {
+			return err
+		}
+		s.c.ctr.hostCopies.Add(1)
 		return b.(*cudaBuf).b.WriteAtOn(s.q.st, off, unsafe.Pointer(&p[0]), len(p))
 	}
+	s.c.ctr.hostCopies.Add(1)
 	return b.(*cudaBuf).b.WriteAt(off, unsafe.Pointer(&p[0]), len(p))
 }
 
@@ -483,6 +489,11 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	m := ck.m
 	var args []unsafe.Pointer
 	var rec *cuda.LaunchRecord
+	if s.q != nil && !s.qcap {
+		if err := s.q.send(); err != nil {
+			return err
+		}
+	}
 	if s.q != nil {
 		// The module's argument array and launch record are shared by every
 		// caller of the kernel, and two queues launch it at once: a queued
@@ -633,6 +644,9 @@ func (s *cudaSession) BeginRecord() error {
 	if s.q != nil {
 		// A queue captures on its own stream: it is already not the legacy
 		// stream, and its copies are on it too.
+		if err := s.q.send(); err != nil {
+			return err
+		}
 		s.c.capturing.RLock()
 		if err := s.q.st.BeginCapture(); err != nil {
 			s.c.capturing.RUnlock()
@@ -708,6 +722,9 @@ func (s *cudaSession) Replay(r Recording) error {
 	}
 	st := s.c.cap
 	if s.q != nil {
+		if err := s.q.send(); err != nil {
+			return err
+		}
 		st = s.q.st
 	}
 	s.c.ctr.replays.Add(1)
@@ -1587,6 +1604,11 @@ type cudaQueue struct {
 	// one after another whatever streams they are on.
 	stage []byte
 	used  int
+	// batch is the writes the stream has not been given yet (cuda.Batch),
+	// sent ahead of anything else put on it; sendErr is a send that failed at
+	// a session's end, where nothing could return it.
+	batch   cuda.Batch
+	sendErr error
 }
 
 // stageMin is a queue's first staging arena: a decode token's writes (the
@@ -1602,6 +1624,9 @@ const stageWrites = 8
 // they are not free and growing the arena when n is more than all of it.
 func (q *cudaQueue) room(n int) ([]byte, error) {
 	if q.used+n > len(q.stage) {
+		if err := q.send(); err != nil {
+			return nil, err
+		}
 		if err := q.st.Sync(); err != nil {
 			return nil, err
 		}
@@ -1627,16 +1652,47 @@ func (q *cudaQueue) room(n int) ([]byte, error) {
 	return p, nil
 }
 
+// write stages p and holds the copy in the batch, sent with the others at the
+// stream's next use: a decode token's handful of small writes are then one
+// driver call. A write that partly meets one the batch holds sends the batch
+// first, since the copies within one run in no order. Inside a capture the
+// copy goes on the stream itself, as it would without a batch.
 func (q *cudaQueue) write(b *cuda.Buffer, off int, p []byte) error {
+	batched := q.c.drv.BatchAvailable() && !q.s.qcap
+	if batched && (q.batch.Full() || q.batch.Overlaps(b, off, len(p))) {
+		if err := q.send(); err != nil {
+			return err
+		}
+	}
 	st, err := q.room(len(p))
 	if err != nil {
 		return err
 	}
 	copy(st, p)
+	if batched {
+		return q.batch.Add(b, off, unsafe.Pointer(&st[0]), len(p))
+	}
+	q.c.ctr.hostCopies.Add(1)
 	return b.WriteAtOn(q.st, off, unsafe.Pointer(&st[0]), len(p))
 }
 
+// send gives the stream the writes the batch holds.
+func (q *cudaQueue) send() error {
+	if err := q.sendErr; err != nil {
+		q.sendErr = nil
+		return err
+	}
+	if q.batch.Len() == 0 {
+		return nil
+	}
+	q.c.ctr.hostCopies.Add(1)
+	return q.batch.Send(q.st)
+}
+
 func (q *cudaQueue) read(b *cuda.Buffer, p []byte) error {
+	if err := q.send(); err != nil {
+		return err
+	}
 	st, err := q.room(len(p))
 	if err != nil {
 		return err
@@ -1650,6 +1706,9 @@ func (q *cudaQueue) read(b *cuda.Buffer, p []byte) error {
 }
 
 func (q *cudaQueue) sync() error {
+	if err := q.send(); err != nil {
+		return err
+	}
 	if err := q.st.Sync(); err != nil {
 		return err
 	}
@@ -1746,6 +1805,11 @@ func (c *cudaDev) SessionOn(q Queue, f func(Session)) {
 	defer c.d.Restore(cq.prev)
 	cq.s = cudaSession{c: c, q: cq}
 	f(&cq.s)
+	// Nothing the session wrote waits past it: another thread's syncAll
+	// waits for what is on the stream, not for what is held here.
+	if err := cq.send(); err != nil {
+		cq.sendErr = err
+	}
 }
 
 // qRef is the queue a thread's Session runs on, and how deep.
@@ -1801,7 +1865,13 @@ func (c *cudaDev) curQueue() *cudaQueue {
 // capturing). A thread inside a queue's Session holds the read side already
 // and calls straight through: waiting for itself would never return.
 func (c *cudaDev) syncAll() error {
-	if c.nQueued.Load() == 0 || !c.inQueue(threadID()) {
+	if q := c.curQueue(); q != nil {
+		// The wait covers what is on the streams: the queue's held writes go
+		// on its stream first.
+		if err := q.send(); err != nil {
+			return err
+		}
+	} else {
 		c.capturing.Lock()
 		defer c.capturing.Unlock()
 	}
