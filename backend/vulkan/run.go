@@ -380,17 +380,6 @@ func (c *Ctx) Compile(spv []byte, entry string, nbuf, lanes int) (*Kernel, error
 		return nil, err
 	}
 
-	k.ps = poolSize{kind: descStorageBuffer, count: uint32(nbuf)}
-	dp := descPoolCI{sType: stDescPoolCI, maxSets: 1, nSizes: 1, pSizes: uintptr(up(&k.ps))}
-	if err := check(c.l.vkCreateDescriptorPool(c.dev, up(&dp), nil, up(&k.pool)), "vkCreateDescriptorPool"); err != nil {
-		k.Close()
-		return nil, err
-	}
-	da := descSetAI{sType: stDescSetAlloc, pool: uint64(k.pool), n: 1, pSets: uintptr(up(&k.layout))}
-	if err := check(c.l.vkAllocateDescriptorSets(c.dev, up(&da), up(&k.set)), "vkAllocateDescriptorSets"); err != nil {
-		k.Close()
-		return nil, err
-	}
 	c.kerns.Lock()
 	if c.kerns.live == nil {
 		c.kerns.live = map[*Kernel]struct{}{}
@@ -400,10 +389,36 @@ func (c *Ctx) Compile(spv []byte, entry string, nbuf, lanes int) (*Kernel, error
 	return k, nil
 }
 
+// ownSet makes the kernel's own descriptor set, which only a launch outside
+// a batch binds (a batch binds a set of its recorder's), on its first Bind:
+// a kernel a batch runs makes no pool, and a device compiling a block's
+// kernels at every relocation makes and frees a pool fewer per kernel.
+func (k *Kernel) ownSet() error {
+	if k.pool != 0 {
+		return nil
+	}
+	c := k.c
+	k.ps = poolSize{kind: descStorageBuffer, count: uint32(k.nbuf)}
+	dp := descPoolCI{sType: stDescPoolCI, maxSets: 1, nSizes: 1, pSizes: uintptr(up(&k.ps))}
+	if err := check(c.l.vkCreateDescriptorPool(c.dev, up(&dp), nil, up(&k.pool)), "vkCreateDescriptorPool"); err != nil {
+		return err
+	}
+	da := descSetAI{sType: stDescSetAlloc, pool: uint64(k.pool), n: 1, pSets: uintptr(up(&k.layout))}
+	if err := check(c.l.vkAllocateDescriptorSets(c.dev, up(&da), up(&k.set)), "vkAllocateDescriptorSets"); err != nil {
+		c.l.vkDestroyDescriptorPool(c.dev, k.pool, nil)
+		k.pool = 0
+		return err
+	}
+	return nil
+}
+
 // Bind points the descriptor set at these buffers, in binding order.
 func (k *Kernel) Bind(bufs ...*Buf) error {
 	if len(bufs) != k.nbuf {
 		return fmt.Errorf("vulkan: kernel %q wants %d buffers, got %d", kernName(k), k.nbuf, len(bufs))
+	}
+	if err := k.ownSet(); err != nil {
+		return err
 	}
 	infos := make([]descBufInfo, len(bufs))
 	writes := make([]writeDesc, len(bufs))

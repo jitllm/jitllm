@@ -325,6 +325,9 @@ func relocLeakRun(t *testing.T, arm leakArm, cards int) {
 		gopts = arm.tier(probe)
 		probe.Close()
 	}
+	if os.Getenv("JITLLM_TEST_FREE_IDLE_CODE") == "1" {
+		gopts = append(gopts, gpu.WithIdleCodeFreed(true))
+	}
 	relocLeakRounds(t, cards, gopts, func(g *gpu.GPU, devs []string, sl relocSlack, watch relocWatch) {
 		relocLeakRound(t, g, path, arm, devs, sl, watch)
 	})
@@ -505,7 +508,9 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 
 	var base relocMem
 	for c := 0; c < relocLeakCycles; c++ {
+		st0, c0, t0 := g.Stats(), g.Counters().Compiles(), time.Now()
 		relocLeakCycle(t, g, m, in, bt, prompts, devs, c)
+		took := time.Since(t0)
 		if px != nil {
 			relocLeakPrefix(t, px, prefix, devs, c, arm.restores)
 		}
@@ -519,6 +524,33 @@ func relocLeakRound(t *testing.T, g *gpu.GPU, path string, arm leakArm, devs []s
 			}
 		}
 		relocLeakCheck(t, g, sl, &base, c)
+		relocCodeCheck(t, g, st0, c0, c, len(devs), took)
+	}
+}
+
+// relocCodeCheck holds cycle c to the code its devices kept: from the second
+// cycle on, every block moved back to a device that held it, and every part
+// formed again, runs a form kept compiled there, and nothing compiles. With
+// two cards the blocks leave each card and come back, so kept forms must
+// have served them.
+//
+// VIOLATION SIGNATURE: JITLLM_TEST_FREE_IDLE_CODE=1 (gpu.WithIdleCodeFreed)
+// fails it ("cycle 2 compiled 51 kernels again") beside the driver's
+// mappings growing.
+func relocCodeCheck(t *testing.T, g *gpu.GPU, st0 gpu.Stats, c0 int64, c, cards int, took time.Duration) {
+	t.Helper()
+	st := g.Stats()
+	n, kept := g.Counters().Compiles()-c0, st.KernelsKept-st0.KernelsKept
+	t.Logf("cycle %d took %v, %v of it forming: %d kernels compiled, %d served from kept forms (%d forms)",
+		c, took.Round(time.Millisecond), (st.FormTook - st0.FormTook).Round(time.Millisecond), n, kept, st.FormsKept-st0.FormsKept)
+	if c < 2 {
+		return
+	}
+	if n > 0 {
+		t.Errorf("cycle %d compiled %d kernels again: a device that held a block's code before compiled it again (last asked: %s)", c, n, st.AskedLast)
+	}
+	if cards == 2 && kept == 0 {
+		t.Errorf("cycle %d served no part from a kept form: the blocks that came back to a card did not run its kept code", c)
 	}
 }
 

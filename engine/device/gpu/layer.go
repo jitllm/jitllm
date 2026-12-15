@@ -776,6 +776,12 @@ const copyChunk = 1 << 20
 // (placement.md 16c). Without it each is a pageable transfer from its frame.
 func (g *devTier) sendPieces(s backend.Session, ps []sheetPiece) (err error) {
 	g.staged = g.staged[:0]
+	// A staged piece holds its frame's release, which holds the model: the
+	// list keeps none past the send, or a card keeps a closed model.
+	defer func() {
+		clear(g.staged)
+		g.staged = g.staged[:0]
+	}()
 	pw, _ := s.(backend.PinnedWriter)
 	queued := false
 	// A copy queued from a frame reads it after the call returns, and put
@@ -5110,10 +5116,11 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // dropIfEmpty empties a device left with no block and no head: it holds
 // nothing of its own, so the composed parts (the tables', the row copy's),
 // the scratches and the staging go, refunded -- and the marks arena, unless
-// a session's marks are in it. The next placement forms, builds and
-// reserves them again. A device keeping the model's code (codeHeld, which
-// the model's release gives back) keeps its parts and the scratches they
-// are formed on, and lets go of the rest. Callers hold g.mu.
+// a session's marks are in it. The next placement builds and reserves them
+// again, on the forms the device keeps compiled. A device keeping the
+// model's code (codeHeld, which the model's release gives back) keeps its
+// parts and the scratches they are formed on, and lets go of the rest.
+// Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
@@ -5124,7 +5131,7 @@ func (g *devTier) dropIfEmpty() {
 		g.dropServing()
 		g.dropHeadParts()
 	} else {
-		g.partsClose()
+		g.partsDrop()
 		g.dropAllScratch()
 		if !g.marks.marksPlaced() {
 			g.freeMarks()

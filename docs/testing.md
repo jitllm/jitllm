@@ -14,6 +14,7 @@ commit, all but one: `internal/testmodels/fetch.sh` downloads the rest (see
 | `JITLLM_RECIPE_PYTHON` | the interpreter the recipes' Python blocks run with; one that cannot `import openai` skips them by name | `python3` |
 | `JITLLM_RECIPE_NODE_MODULES` | a `node_modules` holding `openai`, linked into each recipe's directory for its JavaScript blocks | node's own resolution |
 | `JITLLM_LEAK_PROFILES` | a directory `engine.TestRelocationLeavesNothingBehind` writes a heap profile into after each cycle and each close (`<test>.<cycle>.heap`, `<test>.close<round>.heap`), every allocation sampled from the first profile on, for `go tool pprof -base` between two of them | none written |
+| `JITLLM_TEST_FREE_IDLE_CODE` | `1` has `engine.TestRelocationLeavesNothingBehind`'s tiers close a form's kernels once no part launches them (`gpu.WithIdleCodeFreed`): its violation, every block coming back to a card compiling its code again | the code kept |
 
 The fallback is located by walking up from the test's working directory to the
 `go.mod` that declares `github.com/jitllm/jitllm` -- so it is the same
