@@ -745,6 +745,17 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 	return c, nil
 }
 
+// deviceSeq is the context the instance asks its device for: a trunk with a
+// prediction block asks its draft's (newDraft), one position more, so the
+// draft's placement and first step grow no scratch the trunk's placement
+// formed, and compose nothing at a step.
+func (s *Instance) deviceSeq() int {
+	if c := s.c; c.NPredict > 0 && s.hi <= c.NLayer {
+		return min(s.maxSeq+1, c.NCtx)
+	}
+	return s.maxSeq
+}
+
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
@@ -1135,7 +1146,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		// Whose blocks these are: a device holds one model's at a time.
 		Model: s.m.Id, File: s.m.Container, FrameBudget: s.pageQuota.Load(), HostFrames: s.fr,
 		NEmbd: c.NEmbd, NHead: c.NHead, NKVHead: c.NKVHead, HeadDim: c.HeadDim,
-		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.maxSeq, Vocab: c.NVocab,
+		NRot: c.NRot, NFFN: c.NFFN, MaxSeq: s.deviceSeq(), Vocab: c.NVocab,
 		RMSEps: c.RMSEps, RopeBase: c.RopeBase, RopeNeox: c.RopeNeox,
 		// The folded constants the host's rotary kernel reads, each table's,
 		// so the device builds its own and the two tiers agree by
