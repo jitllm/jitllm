@@ -77,6 +77,10 @@ func TestConvertNamesTheMissingIndex(t *testing.T) {
 		}
 	}
 	t.Setenv("JITLLM_MODELS", "")
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("HOME", data)
+	t.Setenv("LOCALAPPDATA", data)
 	dst := filepath.Join(t.TempDir(), "out.jlm")
 	for _, args := range [][]string{{dir, dst}, {"-plan", dir}} {
 		err := convertCmd(args)

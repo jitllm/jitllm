@@ -309,8 +309,8 @@ func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
 // holding an index or a .safetensors file, or a .safetensors file. It is what
 // cmd/jitllm routes on. It does not ask whether the shards make one model:
 // hfShards refuses that with its reason, and a directory the safetensors reader
-// refuses must not fall through to the GGUF reader, which can only say it
-// failed to map a directory.
+// refuses must not fall through to the GGUF reader: the shards' reason is the
+// one the caller needs.
 func IsSafetensors(src string) bool {
 	if strings.HasSuffix(src, ".safetensors") {
 		return true
