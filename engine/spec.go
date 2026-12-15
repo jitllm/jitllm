@@ -1032,7 +1032,7 @@ func (sp *Speculator) decode(sm *Sampler, greedy bool) ([]int32, error) {
 // of rounds that drafted nothing, paid a chunk at a time.
 func (sp *Speculator) catchUp(debt bool) error {
 	t0 := time.Now()
-	n, w := len(sp.owedTok), sp.t.m.Cfg.NEmbd
+	n, w := len(sp.owedTok), sp.t.m.Cfg.SpecHidW()
 	piece := n
 	if debt && sp.d.rowsVerifiable() {
 		piece = max(2, len(sp.vN)-1)
