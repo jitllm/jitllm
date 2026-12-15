@@ -133,7 +133,7 @@ func table(w io.Writer, api, arch string, rows []Row) error {
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 1, ' ', tabwriter.AlignRight)
 	fmt.Fprint(tw, "kernel\tfrom\tdecode\tgroup\tregs\tlocal\tshared\toccup\tinstrs\t")
-	for _, c := range classes {
+	for _, c := range classes() {
 		fmt.Fprintf(tw, "%s\t", c)
 	}
 	fmt.Fprintln(tw)
@@ -149,7 +149,7 @@ func table(w io.Writer, api, arch string, rows []Row) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t", trim(r.Name, 40), trim(r.From, 24), dec, r.Group, r.Regs, r.Local, r.Shared, occ, r.Instrs)
 		cl := r.classes()
-		for _, c := range classes {
+		for _, c := range classes() {
 			fmt.Fprintf(tw, "%d\t", cl[c])
 		}
 		fmt.Fprintln(tw)

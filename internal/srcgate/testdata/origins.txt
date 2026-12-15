@@ -223,6 +223,8 @@ bug	backend/offline.go	"backend: offline: alloc of %d bytes"
 bug	backend/offline.go	"backend: offline: write of %d bytes at %d into %d"
 bug	backend/offline.go	"backend: offline: read of %d bytes from %d"
 bug	backend/offline.go	"backend: offline: a kernel of another device"
+limit	backend/offline.go	"%d registers a thread"	a register file launching fewer threads than the kernel declares, by the occupancy calculator's rules over the compiler's usage (Arch.Fit): the architecture's limit, which the card forms narrower under
+limit	backend/offline.go	"%s's subgroup is %d lanes; %d cannot be asked for"	the architecture's subgroup width (archs.json lanes): the kernel asked has a scalar twin
 limit	backend/resources.go	"backend: the workgroup is wider than the kernel's registers allow"
 limit	backend/resources.go	"%s: %s wants a %d-thread workgroup and %s allows %d"	a pipeline or a register file launching fewer threads than the kernel declares (CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK, maxTotalThreadsPerThreadgroup): the device's limit, which the card forms narrower under
 context	backend/restrict.go	"backend: %w"

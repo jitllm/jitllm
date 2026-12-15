@@ -40,12 +40,6 @@ func exists(p string) bool {
 	return err == nil
 }
 
-var (
-	usedRegs   = regexp.MustCompile(`Used (\d+) registers`)
-	usedShared = regexp.MustCompile(`(\d+) bytes smem`)
-	usedStack  = regexp.MustCompile(`(\d+) bytes stack frame`)
-)
-
 // ptxasUsage is ptxas's registers, static shared memory and stack frame for
 // entry in src at arch.
 func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
@@ -66,7 +60,11 @@ func ptxasUsage(ptxas, arch, src, entry string) (backend.Usage, error) {
 	for _, f := range []struct {
 		re *regexp.Regexp
 		to *int
-	}{{usedRegs, &u.Regs}, {usedShared, &u.Shared}, {usedStack, &u.Local}} {
+	}{
+		{regexp.MustCompile(`Used (\d+) registers`), &u.Regs},
+		{regexp.MustCompile(`(\d+) bytes smem`), &u.Shared},
+		{regexp.MustCompile(`(\d+) bytes stack frame`), &u.Local},
+	} {
 		if m := f.re.FindSubmatch(out); m != nil {
 			*f.to, _ = strconv.Atoi(string(m[1]))
 		}
@@ -172,23 +170,23 @@ func (t *Tools) read(file string, keep func(string) bool) ([]Reading, error) {
 	return rs.list(), nil
 }
 
-var (
-	resFunc  = regexp.MustCompile(`^\s*Function (\S+):\s*$`)
-	resField = regexp.MustCompile(`(REG|STACK|SHARED|LOCAL):(\d+)`)
-	sassFunc = regexp.MustCompile(`^\s*Function : (\S+)\s*$`)
-	sassOp   = regexp.MustCompile(`^\s*/\*[0-9a-f]{4,}\*/\s+(?:@!?U?P\w+\s+)?([A-Z][A-Z0-9_]*)`)
-)
-
 // readings is cuobjdump's resource usage and machine code of each function
 // keep keeps.
 type readings struct {
 	keep  func(string) bool
 	by    map[string]*Reading
 	order []string
+
+	resFunc, resField, sassFunc, sassOp *regexp.Regexp
 }
 
 func newReadings(keep func(string) bool) *readings {
-	return &readings{keep: keep, by: map[string]*Reading{}}
+	return &readings{keep: keep, by: map[string]*Reading{},
+		resFunc:  regexp.MustCompile(`^\s*Function (\S+):\s*$`),
+		resField: regexp.MustCompile(`(REG|STACK|SHARED|LOCAL):(\d+)`),
+		sassFunc: regexp.MustCompile(`^\s*Function : (\S+)\s*$`),
+		sassOp:   regexp.MustCompile(`^\s*/\*[0-9a-f]{4,}\*/\s+(?:@!?U?P\w+\s+)?([A-Z][A-Z0-9_]*)`),
+	}
 }
 
 func (rs *readings) get(n string) *Reading {
@@ -209,14 +207,14 @@ func (rs *readings) res(in io.Reader) {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
-		if m := resFunc.FindStringSubmatch(sc.Text()); m != nil {
+		if m := rs.resFunc.FindStringSubmatch(sc.Text()); m != nil {
 			cur = rs.get(m[1])
 			continue
 		}
 		if cur == nil {
 			continue
 		}
-		for _, f := range resField.FindAllStringSubmatch(sc.Text(), -1) {
+		for _, f := range rs.resField.FindAllStringSubmatch(sc.Text(), -1) {
 			n, _ := strconv.Atoi(f[2])
 			switch f[1] {
 			case "REG":
@@ -237,14 +235,14 @@ func (rs *readings) sass(in io.Reader) {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
-		if m := sassFunc.FindStringSubmatch(sc.Text()); m != nil {
+		if m := rs.sassFunc.FindStringSubmatch(sc.Text()); m != nil {
 			cur = rs.get(m[1])
 			continue
 		}
 		if cur == nil {
 			continue
 		}
-		if m := sassOp.FindStringSubmatch(sc.Text()); m != nil {
+		if m := rs.sassOp.FindStringSubmatch(sc.Text()); m != nil {
 			cur.Ops[m[1]]++
 			cur.Instrs++
 		}
@@ -341,7 +339,11 @@ func class(op string) string {
 	return "other"
 }
 
-var classes = []string{"global ld", "global st", "shared", "local", "mma", "fp32", "fp16x2", "mufu", "convert", "warp", "sync", "branch", "other"}
+// classes is the families class sorts an opcode into, in the order a
+// table shows them.
+func classes() []string {
+	return []string{"global ld", "global st", "shared", "local", "mma", "fp32", "fp16x2", "mufu", "convert", "warp", "sync", "branch", "other"}
+}
 
 func (r Reading) classes() map[string]int {
 	out := map[string]int{}
