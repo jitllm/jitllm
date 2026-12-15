@@ -1120,7 +1120,11 @@ func TestPagedDecodeDoesNotAllocate(t *testing.T) {
 			}
 			page, nb := probe.PageSize(), uint64(probe.Cfg.NLayer)
 			probe.Close()
-			instOpts := []Option{WithPageBudget(sched.Bytes(page * max(nb/3, 2)))}
+			// No page cache: every warm token re-reads from the file. The
+			// cached arm is TestDecodeDoesNotAllocate's host-paged-cached.
+			pc := NewPageCache(sched.Bytes(0))
+			defer pc.Close()
+			instOpts := []Option{WithPageBudget(sched.Bytes(page * max(nb/3, 2))), WithPageCache(pc)}
 			m, err := model.Open(src)
 			if err != nil {
 				t.Fatal(err)
