@@ -20,6 +20,7 @@ import (
 // rows must not be the CPU's to the bit, or the gate could not tell the
 // placements apart.
 func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
+	t.Run("d1-omni-audio", towerAudioBlocksMoveBetweenDevices)
 	for _, name := range []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen3vl", "synth-paddleocrvl"} {
 		t.Run(name, func(t *testing.T) {
 			m, g, opts := openQVLTower(t, name)
@@ -99,6 +100,78 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					t.Logf("%s: %d blocks to the CPU and back, each picture its placement's rows to the bit", dev, nb)
 				})
 			}
+		})
+	}
+}
+
+// towerAudioBlocksMoveBetweenDevices is the same gate over d1-omni's audio
+// chain: placed on a card by the instance's placement, brought to the CPU
+// device and sent back between clips. On the CPU device the rows are a CPU
+// instance's to the bit, back on the card the card's first rows to the bit.
+func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
+	m := d1OmniOpen(t)
+	defer m.Close()
+	clip, _ := voiceClip(t)
+	host := testInstance(t, m, 256)
+	want, err := host.EncodeClip(clip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = slices.Clone(want)
+	host.Close()
+	nb := len(m.Audio.Blocks)
+	for _, dev := range stepDevices() {
+		t.Run(dev, func(t *testing.T) {
+			d, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+			if err != nil || d == nil {
+				noDevice(t, dev, err)
+			}
+			defer d.Close()
+			s := testInstance(t, m, 256)
+			defer s.Close()
+			s.SetDeviceFallback(false)
+			if err := s.SetDeviceLayers(d, -1); err != nil {
+				t.Fatalf("%v (%s)", err, d.Err())
+			}
+			if n := placedBlocks(s.audio); n != nb {
+				t.Fatalf("%d of the audio tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
+			}
+			encode := func(where string) []float32 {
+				t.Helper()
+				rows, err := s.EncodeClip(clip)
+				if err != nil {
+					t.Fatalf("%s: %v", where, err)
+				}
+				return slices.Clone(rows)
+			}
+			card := encode("every block on " + dev)
+			if e, _ := nmseOf(card, want); math.IsNaN(e) || e > 1e-3 {
+				t.Fatalf("the audio tower on %s sits at NMSE %.3e from the CPU device's rows", dev, e)
+			}
+			if slices.Equal(card, want) {
+				t.Fatalf("the audio rows on %s are the CPU device's to the bit: the gate cannot tell them apart", dev)
+			}
+			if err := s.PlaceAudioChain(d, 0); err != nil {
+				t.Fatal(err)
+			}
+			if n := placedBlocks(s.audio); n != 0 {
+				t.Fatalf("%d of the audio tower's blocks are left on %s after a move to the CPU", n, dev)
+			}
+			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {
+				e, _ := nmseOf(cpu, want)
+				t.Fatalf("moved off %s to the CPU device, the rows sit at NMSE %.3e from a CPU instance's", dev, e)
+			}
+			if err := s.PlaceAudioChain(d, nb); err != nil {
+				t.Fatal(err)
+			}
+			if back := encode("moved back to " + dev); !slices.Equal(back, card) {
+				e, _ := nmseOf(back, card)
+				t.Fatalf("back on %s, the rows sit at NMSE %.3e from the card's first rows", dev, e)
+			}
+			if st := d.Stats(); st.UnformedAtStep != 0 {
+				t.Fatalf("%d of the audio's parts formed at a clip on %s", st.UnformedAtStep, dev)
+			}
+			t.Logf("%s: %d audio blocks to the CPU and back, each clip its placement's rows to the bit", dev, nb)
 		})
 	}
 }

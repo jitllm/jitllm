@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -23,6 +24,20 @@ func (s *Instance) towerBlock(li int) bool {
 	return li >= s.m.TowerBase && s.m.TowerBase < len(s.m.Layers)
 }
 
+func (sg *segment) graphs() *model.TowerGraphs {
+	if sg == nil {
+		return nil
+	}
+	return sg.g
+}
+
+func (sg *segment) stated() *jlm.Tower {
+	if sg == nil {
+		return nil
+	}
+	return sg.t
+}
+
 // tableGraphs is the rotary tables' graphs the instance's blocks read: its
 // tower's own (towerRotary), none for a tower that turns nothing, the
 // model's for any other instance.
@@ -30,7 +45,7 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 	if !s.towered() {
 		return s.m.FrontGraphs().Tables
 	}
-	if t := s.m.Tower; t != nil && t.Table != nil {
+	if t := s.seg.graphs(); t != nil && t.Table != nil {
 		return []*graph.Graph{t.Table}
 	}
 	return nil
@@ -51,10 +66,10 @@ func (s *Instance) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if !s.towered() || s.m.Tower == nil {
-		return nil
+	if t := s.seg.graphs(); s.towered() && t != nil {
+		return t.Planes
 	}
-	return s.m.Tower.Planes
+	return nil
 }
 
 // rotaries is every rotary the instance's blocks turn by: its tower's own,
@@ -64,7 +79,7 @@ func (s *Instance) rotaries() []graph.Rotary {
 	if !s.towered() {
 		return s.m.Composing().Rotaries()
 	}
-	if t := s.m.Container.Vision().Tower; t != nil && len(t.Block.Rope.Runs) > 0 {
+	if t := s.seg.stated(); t != nil && len(t.Block.Rope.Runs) > 0 {
 		return []graph.Rotary{model.TowerRotaryOf(t)}
 	}
 	return nil
@@ -76,8 +91,8 @@ func (s *Instance) tablePlanes(i int) []float32 {
 	if !s.towered() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
-	if i == 0 && s.m.Tower != nil {
-		return s.m.Tower.Planes
+	if t := s.seg.graphs(); i == 0 && t != nil {
+		return t.Planes
 	}
 	return nil
 }

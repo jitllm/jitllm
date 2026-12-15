@@ -171,9 +171,74 @@ func TestTowersPageWithTheirRows(t *testing.T) {
 			ran++
 		})
 	}
+	t.Run("d1-omni-audio", towerAudioPagesWithItsRows)
 	if ran == 0 {
 		t.Fatal("no tower ran")
 	}
+}
+
+// towerAudioPagesWithItsRows is the paging gate over d1-omni's audio tower:
+// a clip encoded twice under a budget of the audio blocks' largest page
+// gives the resident rows bit for bit and reads the audio pages again; a
+// resident audio page overwritten gives other rows.
+func towerAudioPagesWithItsRows(t *testing.T) {
+	clip, _ := voiceClip(t)
+	encode := func(budget uint64, spoil bool) (first, second []float32, read int64) {
+		m := d1OmniOpen(t)
+		defer m.Close()
+		var opts []Option
+		if budget > 0 {
+			opts = append(opts, WithPageBudget(sched.Bytes(budget)))
+		}
+		s := testInstance(t, m, 256, opts...)
+		defer s.Close()
+		rows, err := s.EncodeClip(clip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = slices.Clone(rows)
+		if spoil {
+			l := &m.Layers[s.audio.base]
+			if len(l.Mats) == 0 {
+				t.Fatal("the audio tower's first block holds no matrix")
+			}
+			qs, _, _ := s.fr.Span(l.Mats[0].T.E)
+			if len(qs) == 0 {
+				t.Fatal("the audio tower's first block is not resident after a clip")
+			}
+			for i := range qs {
+				qs[i] ^= 0x5a
+			}
+		}
+		_, in0, _ := m.PageStats(s.fr)
+		if rows, err = s.EncodeClip(clip); err != nil {
+			t.Fatal(err)
+		}
+		_, in1, _ := m.PageStats(s.fr)
+		return first, slices.Clone(rows), in1 - in0
+	}
+	want, again, read := encode(0, false)
+	if read != 0 {
+		t.Fatalf("the resident audio tower read %d pages on its second clip", read)
+	}
+	sameWords(t, "the resident audio tower's second clip", again, want)
+	if _, spoilt, _ := encode(0, true); slices.Equal(spoilt, want) {
+		t.Fatal("VIOLATION: a resident audio block's page overwritten encodes the same rows: the rows are not read from the pages")
+	}
+	m := d1OmniOpen(t)
+	base := m.TowerBase + int(m.Container.Vision().NLayer)
+	nb, page := len(m.Audio.Blocks), uint64(0)
+	for li := base; li < base+nb; li++ {
+		page = max(page, m.Container.PageBytes(li))
+	}
+	m.Close()
+	got, got2, read := encode(page, false)
+	sameWords(t, "under one page", got, want)
+	sameWords(t, "under one page, again", got2, want)
+	if read == 0 {
+		t.Fatalf("under a budget of one page (%d bytes) the second clip read no page: the audio tower stayed resident and the arm proved nothing", page)
+	}
+	t.Logf("%d audio blocks: the rows bit for bit under one page of %d bytes, %d pages read again", nb, page, read)
 }
 
 // TestTowersMoveWithTheirRows is the relocation principle for every stated

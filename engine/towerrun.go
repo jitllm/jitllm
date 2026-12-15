@@ -121,19 +121,39 @@ type towerRun struct {
 	vipsOut  [2][]uint32
 }
 
-// newTowerRun is a run of the model's tower tg, stated as t, its blocks the
-// model's from base on.
-func (in *Instance) newTowerRun(tg *model.TowerGraphs, base int, t *jlm.Tower) (*towerRun, error) {
-	v := in.m.Container.Vision()
+// segment is one of the model's towers as an instance runs it: its graphs,
+// the container's statement of it and the sizes of its blocks.
+type segment struct {
+	g    *model.TowerGraphs
+	t    *jlm.Tower
+	dims model.SegmentDims
+}
+
+func (in *Instance) visionSegment() *segment {
+	return &segment{g: in.m.Tower, t: in.m.Container.Vision().Tower, dims: in.m.VisionDims()}
+}
+
+func (in *Instance) audioSegment() *segment {
+	return &segment{g: in.m.Audio, t: in.m.Container.Vision().Audio.Tower, dims: in.m.AudioDims()}
+}
+
+func (in *Instance) motionSegment() *segment {
+	return &segment{g: in.m.Motion.TowerGraphs, t: in.m.Container.Vision().Motion.Tower, dims: in.m.MotionDims()}
+}
+
+// newTowerRun is a run of the segment seg, its blocks the model's from base
+// on.
+func (in *Instance) newTowerRun(seg *segment, base int) (*towerRun, error) {
+	tg := seg.g
 	n := tg.Rows
-	c := model.TowerConfig(base, n, v, t)
+	c := model.TowerConfig(base, n, seg.dims, seg.t)
 	hi := base + len(tg.Blocks)
 	if tg.Chain {
 		// A chain's blocks run as forms over their own grids (chainRun),
 		// not as the instance's blocks over one residual.
 		hi = base
 	}
-	ts, err := newInstanceOver(in.m, in.eng, in.fr, in.opt, c, n, base, hi, nil)
+	ts, err := newInstanceOver(in.m, in.eng, in.fr, in.opt, c, n, base, hi, nil, seg)
 	if err != nil {
 		return nil, err
 	}

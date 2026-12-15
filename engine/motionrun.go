@@ -81,7 +81,7 @@ func (s *Instance) newMotionRun() (*motionRun, error) {
 		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
 	}
 	tg := s.m.Motion.TowerGraphs
-	tr, err := s.newTowerRun(tg, base, mo.Tower)
+	tr, err := s.newTowerRun(s.motionSegment(), base)
 	if err != nil {
 		return nil, err
 	}

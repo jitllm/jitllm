@@ -1217,15 +1217,37 @@ func towerBlock(li, i int, t *jlm.Tower, v *jlm.Vision, f graph.Facts) (*graph.G
 	return b.G, graph.Verify(b.G, f)
 }
 
+// SegmentDims is the sizes of one segment's blocks (a vision, audio or
+// motion tower's), each as its own container record states them.
+type SegmentDims struct{ NLayer, NEmbd, NFFN int }
+
+// VisionDims is the vision tower's blocks' sizes.
+func (m *Model) VisionDims() SegmentDims {
+	v := m.Container.Vision()
+	return SegmentDims{int(v.NLayer), int(v.NEmbd), int(v.NFFN)}
+}
+
+// AudioDims is the audio tower's blocks' sizes.
+func (m *Model) AudioDims() SegmentDims {
+	a := m.Container.Vision().Audio
+	return SegmentDims{int(a.NLayer), int(a.NEmbd), int(a.NFFN)}
+}
+
+// MotionDims is the motion denoiser's blocks' sizes.
+func (m *Model) MotionDims() SegmentDims {
+	mo := m.Container.Vision().Motion
+	return SegmentDims{int(mo.NLayer), int(mo.NEmbd), int(mo.NFFN)}
+}
+
 // towerConfig is the tower's segment as a Config: its blocks' geometry,
 // attending both ways, with its own rotary where it turns q and k and no
 // vocabulary. Its block indices are the model's (base on), so a block is
 // asked by the index it runs at.
-func TowerConfig(base, rows int, v *jlm.Vision, t *jlm.Tower) *Config {
+func TowerConfig(base, rows int, d SegmentDims, t *jlm.Tower) *Config {
 	b := &t.Block
 	r := TowerRotaryOf(t)
-	return &Config{NLayer: base + int(v.NLayer), NEmbd: int(v.NEmbd), NHead: int(b.NHead),
-		NKVHead: int(b.NKVHead), HeadDim: int(b.HeadDim), NFFN: int(v.NFFN), NCtx: rows,
+	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(b.NHead),
+		NKVHead: int(b.NKVHead), HeadDim: int(b.HeadDim), NFFN: d.NFFN, NCtx: rows,
 		RMSEps: float64(b.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
 		NRot: r.NRot, RopeBase: r.Base, RopeNeox: b.Rope.Neox, LayerNorm: b.Norm == jlm.NormLayer}
 }

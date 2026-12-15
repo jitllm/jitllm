@@ -106,11 +106,11 @@ type blockWindow struct {
 }
 
 // attendWindows is each block's window in [lo, hi), as its graph states it. A
-// tower's blocks attend over one picture's rows and slide over none.
+// segment's blocks (a tower's, after the text's) attend over their own rows and slide over none.
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, 0))
 	for li := max(lo, 0); li < len(out); li++ {
-		if t := m.Tower; t != nil && li >= m.TowerBase && li < m.TowerBase+len(t.Blocks) {
+		if li >= m.TowerBase {
 			continue
 		}
 		out[li].w, out[li].chunked = m.Composing().BlockGraph(li).AttendWindow()

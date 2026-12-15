@@ -127,6 +127,9 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
+	// seg is the segment an instance made for a tower's run is over (nil on
+	// any other): the graphs and statement its blocks and rotary tables read.
+	seg *segment
 	// tower is the instance's run of its model's vision tower (tower.go),
 	// nil for a model with none and, with towerErr why, for one whose tower
 	// did not compose.
@@ -694,7 +697,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
-		if s, err = newInstanceOver(m, g, fr, lo.opt, m.Cfg, maxSeq, 0, m.Cfg.NLayer, q); err == nil {
+		if s, err = newInstanceOver(m, g, fr, lo.opt, m.Cfg, maxSeq, 0, m.Cfg.NLayer, q, nil); err == nil {
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pc = pc
@@ -744,7 +747,7 @@ func OpenCPU(opts ...Option) (*cpudev.CPU, error) {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *segment) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -754,7 +757,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s := &Instance{Session: &Session{model: m}, m: m, c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
-		residFold: opt.residFold, opt: opt, eng: g}
+		residFold: opt.residFold, opt: opt, eng: g, seg: seg}
 	s.own = s.Session
 	s.own.on = s
 	s.histOf, s.histMore = historySources(m, hi)
@@ -853,14 +856,13 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// picture that asks.
 	if c == m.Cfg && m.Tower != nil {
 		if s.towerErr = s.prepErr(); s.towerErr == nil {
-			if s.tower, s.towerErr = s.newTowerRun(m.Tower, m.TowerBase, m.Container.Vision().Tower); s.towerErr != nil {
+			if s.tower, s.towerErr = s.newTowerRun(s.visionSegment(), m.TowerBase); s.towerErr != nil {
 				s.tower = nil
 			}
 		}
 	}
 	if c == m.Cfg && m.Audio != nil && s.prepErr() == nil {
-		v := m.Container.Vision()
-		if s.audio, s.audioErr = s.newTowerRun(m.Audio, m.TowerBase+int(v.NLayer), v.Audio.Tower); s.audioErr != nil {
+		if s.audio, s.audioErr = s.newTowerRun(s.audioSegment(), m.TowerBase+int(m.Container.Vision().NLayer)); s.audioErr != nil {
 			s.audio = nil
 		}
 	}
@@ -1027,6 +1029,51 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
+// placeSegments offers the blocks of the instance's vision, audio and motion
+// towers to d, each at most WithTowerGPULayers of them, a chained tower's as
+// parts of d's picture rows.
+func (s *Instance) placeSegments(d nn.LayerDevice) error {
+	runs := [...]struct {
+		name string
+		tr   *towerRun
+		tg   *model.TowerGraphs
+	}{{"tower", s.tower, s.m.Tower}, {"audio tower", s.audio, s.m.Audio}}
+	for _, r := range runs {
+		if err := s.placeSegment(d, r.name, r.tr, r.tg); err != nil {
+			return err
+		}
+	}
+	if s.motion != nil {
+		return s.placeSegment(d, "motion denoiser", s.motion.tr, s.m.Motion.TowerGraphs)
+	}
+	return nil
+}
+
+func (s *Instance) placeSegment(d nn.LayerDevice, name string, tr *towerRun, tg *model.TowerGraphs) error {
+	if tr == nil {
+		return nil
+	}
+	limit := s.opt.towerGPULayers
+	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
+		return fmt.Errorf("model: the %s's blocks: %w", name, err)
+	}
+	if !tg.Chain {
+		return nil
+	}
+	dev, ok := d.(nn.PictureRowsDevice)
+	n := len(tg.Blocks)
+	if limit >= 0 {
+		n = min(n, limit)
+	}
+	if !ok {
+		n = 0
+	}
+	if err := s.placeChain(tr, tg, dev, n); err != nil {
+		return fmt.Errorf("model: the %s's chained blocks: %w", name, err)
+	}
+	return nil
+}
+
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
 // offered. -1 offers all of them and lets the device's own memory decide, which
 // is the useful default; a positive cap is for pinning the split by hand, and
@@ -1051,23 +1098,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if later {
 		defer s.prepLeft()
 	}
-	// The tower's blocks go where the text's do, every one offered (tower.go);
-	// a chain's run as parts of the device that serves picture rows, every
-	// one of them, and come home with a detach.
-	if s.tower != nil {
-		if err := s.tower.s.SetDeviceLayers(d, -1); err != nil {
-			return fmt.Errorf("model: the tower's blocks: %w", err)
-		}
-		if tg := s.m.Tower; tg.Chain {
-			dev, ok := d.(nn.PictureRowsDevice)
-			n := len(tg.Blocks)
-			if !ok {
-				n = 0
-			}
-			if err := s.PlaceTowerChain(dev, n); err != nil {
-				return fmt.Errorf("model: the tower's chained blocks: %w", err)
-			}
-		}
+	// Every tower's blocks go where the text's do, as many as
+	// WithTowerGPULayers allows (tower.go); a chain's run as parts of the
+	// device that serves picture rows, and come home with a detach.
+	if err := s.placeSegments(d); err != nil {
+		return err
 	}
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
 	// (Instance.moveKV).
