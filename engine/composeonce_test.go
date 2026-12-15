@@ -26,9 +26,9 @@ import (
 // the placement left them, and the composer serves every chunk's every block.
 // A prompt longer than the reserved width runs in chunks of it, and the
 // scheduler admits no step wider than it (RowsWidth). Each block is composed
-// once (Stats.BlockForms); a relocation composes its blocks on a
-// destination that never held them, once each, a card they return to
-// composes nothing (it kept their code), and nothing after it composes. The two-card arm
+// once on each card (Stats.BlockForms): every card holds the code of every
+// block of the range, so a relocation, to the CPU and back or to the other
+// card, composes nothing, and nothing after it composes. The two-card arm
 // places the upper half of the blocks and the head on a second card, so the
 // head is on another card than block 0, holds the same census and moves the
 // lower half across.
@@ -182,7 +182,10 @@ func composesOnce(t *testing.T, m *model.Model, g *gpu.GPU, width int, to string
 			}
 		}
 	}
-	forms("the placement", func(int) int { return 1 })
+	// Every card composes every block of the instance's range, the blocks
+	// it holds and, from their plans, the others (gpu.ComposeCode).
+	cards := g.Devices()
+	forms("the placement", func(int) int { return cards })
 	held := func(what string) {
 		t.Helper()
 		t.Logf("%s: %s", what, g.Err())
@@ -300,11 +303,10 @@ func composesOnce(t *testing.T, m *model.Model, g *gpu.GPU, width int, to string
 		}
 	}
 	held("a ragged batch of " + strconv.Itoa(rows) + " prompt rows")
-	forms("the sessions and the batch", func(int) int { return 1 })
+	forms("the sessions and the batch", func(int) int { return cards })
 
-	// The relocation: each block moved is composed on its destination, once,
-	// and nothing composes after it. The other sessions go first: a block
-	// another session holds stays on its card for it.
+	// The relocation, and nothing composes after it. The other sessions go
+	// first: a block another session holds stays on its card for it.
 	sc.Close()
 	s2.Close()
 	closed = true
@@ -330,29 +332,16 @@ func composesOnce(t *testing.T, m *model.Model, g *gpu.GPU, width int, to string
 			t.Fatalf("block %d is on %q after a move to %s (declined %v)", li, at, dest, mv.Declined)
 		}
 	}
-	// A card keeps the code of a block that left it, so blocks moved to the
-	// CPU and back compose nothing more; another card composes them once.
-	moved := 1
-	if to != "" {
-		moved = 2
-	}
-	forms("the relocation", func(li int) int {
-		if li >= lo && li < hi {
-			return moved
-		}
-		return 1
-	})
+	// Every card holds every block's code and keeps a block's that left it,
+	// so a block moved to the CPU and back, or to another card, composes
+	// nothing more.
+	forms("the relocation", func(int) int { return cards })
 	st := g.Stats()
 	t.Logf("the relocation of blocks %d..%d to %s: %d forms (%d kernels), %d compiles", lo, hi-1, dest,
 		st.PartsFormed-st0.PartsFormed, st.PartKernels-st0.PartKernels, g.Counters().Compiles()-c0)
 	st0, c0 = st, g.Counters().Compiles()
 	prompts(s, 0, []int{5, 100})
-	forms("after the relocation", func(li int) int {
-		if li >= lo && li < hi {
-			return moved
-		}
-		return 1
-	})
+	forms("after the relocation", func(int) int { return cards })
 	if testing.Verbose() {
 		st := g.Stats()
 		t.Logf("after every call: %d forms, %d scratches, %d compiles since the relocation", st.PartsFormed-st0.PartsFormed,
