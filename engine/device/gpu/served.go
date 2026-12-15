@@ -2806,8 +2806,8 @@ func (g *devTier) servedSample(gr *graph.Graph) (*servedPart, error) {
 // servedSampleAt is servedSample over rows rows of logits, a token each.
 func (g *devTier) servedSampleAt(gr *graph.Graph, rows int) (*servedPart, error) {
 	if gr == nil || !(len(gr.In) == 1 && len(gr.Out) == 1 || len(gr.In) == 3 && len(gr.Out) == 2 || len(gr.In) == 2 && len(gr.Out) == 1 ||
-		len(gr.In) == 4 && len(gr.Out) == 1) {
-		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk or the label pick")
+		len(gr.In) == 4 && len(gr.Out) == 1 || len(gr.In) == 5 && len(gr.Out) == 1) {
+		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk, the whole row's or the label pick")
 	}
 	sk := servedKey{kind: nn.PartSample, graph: gr, rows: rows}
 	return g.servedFor(sk, func() (composedPart, error) {

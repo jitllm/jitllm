@@ -246,6 +246,13 @@ type Head struct {
 	// device serving SampleK forms, once, whatever k, the cuts and the
 	// repeat window.
 	SampleWalk *graph.Graph
+	// Draws is the graph a device draws a joint step's row of each form by
+	// (RowDraws, DrawArgs.Form), nil for a form it leaves to the host:
+	// Draws[DrawWalk] is SampleWalk, and a draw with no top-k and no cut or
+	// top-p or min-p alone (DrawRow, DrawCut) the whole row's walk over its
+	// SampleMaxK best (graph.SampleWalk's Whole). A device forms each once,
+	// whatever the rows' words and windows.
+	Draws [DrawForms]*graph.Graph
 	// PickGraph is the label pick over the logits (graph.Pick at PickMax),
 	// and PickHead the head projecting the picked rows alone (graph.Head with
 	// Pick): what a device serving Pick forms, once, whatever the labels.
@@ -370,12 +377,18 @@ type Head struct {
 // words those of a one-row draw (Head.SampleK, SamplePenalty, SampleWindow,
 // SampleLog, WalkArgs). A K of 1 is the row's largest logit after its
 // penalties; a host row's draw is that at no penalty, its token unread.
+// Form is the draw's form (Head.Draws), its words K and Walk whatever it is.
+// The rows of one form follow each other, in the forms' order, the walks
+// last. A device that draws a row whose token may lie past the candidates
+// it read (graph.SampleWalk's Whole) sets its token to the vocabulary's
+// size and reads its logits back with the host's: the host draws it.
 type RowDraw struct {
 	K       int
 	Penalty Penalties
 	Window  []float32
 	Log     *WindowLog
 	Walk    [11]float32
+	Form    DrawForm
 }
 
 // WantedRows is how many of a step's n rows want the head (LogitRows).
