@@ -644,20 +644,6 @@ func bind8[R any, A0 any, A1 any, A2 any, A3 any, A4 any, A5 any, A6 any, A7 any
 	}
 }
 
-type frame9[R any, A0 any, A1 any, A2 any, A3 any, A4 any, A5 any, A6 any, A7 any, A8 any] struct {
-	r  R
-	a0 A0
-	a1 A1
-	a2 A2
-	a3 A3
-	a4 A4
-	a5 A5
-	a6 A6
-	a7 A7
-	a8 A8
-	ps [9]unsafe.Pointer
-}
-
 type frame10[R any, A0 any, A1 any, A2 any, A3 any, A4 any, A5 any, A6 any, A7 any, A8 any, A9 any] struct {
 	r  R
 	a0 A0

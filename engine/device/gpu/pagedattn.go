@@ -654,15 +654,8 @@ func selectsBlocks(g *graph.Graph) bool {
 	return false
 }
 
-// contextPages is the pages a block that holds its context needs for seats
-// sequences of the plan's longest context, and the dummy.
-func contextPages(kp *kvPool, maxSeq, seats int) int {
-	return 1 + seats*((maxSeq+kp.p-1)/kp.p)
-}
-
 // pagedSeat raises layer li's floor to its attached sessions' working set --
-// or their contexts, where the layer holds them (contextPages) -- and grows it
-// there. Callers hold g.mu.
+// or their contexts, where the layer holds them -- and grows it there. Callers hold g.mu.
 func (g *devTier) pagedSeat(kp *kvPool, li int, bl *layer) error {
 	l := kp.layers[li]
 	seats := g.typedSeats(li, bl)

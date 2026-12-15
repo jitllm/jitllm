@@ -1052,14 +1052,6 @@ func display(s string) string {
 // are matched literally as text.
 func SplitThinking(s string) (think, answer string) { return splitThinking(s, false) }
 
-// SplitThinkingOpen is SplitThinking for a template that already opened the
-// block, so the output begins inside it.
-//
-// The engine knows this from the rendered prompt (templateOpensThinking); the
-// parser cannot, since reasoning without a tag is indistinguishable from an
-// answer.
-func SplitThinkingOpen(s string) (think, answer string) { return splitThinking(s, true) }
-
 func splitThinking(s string, inBlock bool) (think, answer string) {
 	return model.SplitReasoning(s, thinkOpen, thinkClose, inBlock)
 }
@@ -1111,19 +1103,6 @@ func kvCache(path string) (engine.KVStore, string, string) {
 // kvCacheMax bounds the prefix cache on disk. 8 GiB is cmd/jitllm's default
 // and is ~64 prompts of a thousand positions on a 1B model.
 const kvCacheMax = 8 << 30
-
-// kvStatus reports the reuse for one turn.
-func kvStatus(reused, prompted int, fails int64) string {
-	if prompted <= 0 {
-		return ""
-	}
-	msg := fmt.Sprintf("kv cache %d of %d prompt position(s) reused (%.0f%%)",
-		reused, prompted, 100*float64(reused)/float64(prompted))
-	if fails > 0 {
-		msg += fmt.Sprintf("  %d STORE WRITE FAILURE(S)", fails)
-	}
-	return msg
-}
 
 // lastReused and lastFailures expose the prefix cache's own counters for the
 // turn just finished. They read the session directly and so must be called

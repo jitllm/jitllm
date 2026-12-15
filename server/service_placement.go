@@ -304,18 +304,6 @@ func (s *PlacementService) SetPageBudget(ctx context.Context, req *connect.Reque
 	return connect.NewResponse(&v1.SetPageBudgetResponse{Residency: res, Fits: res.Fits}), nil
 }
 
-func sameSet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, x := range a {
-		if !hasString(b, x) {
-			return false
-		}
-	}
-	return true
-}
-
 // moveBetweenDevices is RelocateBlocks for a range already on the session's
 // devices.
 func (s *PlacementService) moveBetweenDevices(ctx context.Context, sess *Session, first, last int, to string) (*connect.Response[v1.RelocateBlocksResponse], error) {

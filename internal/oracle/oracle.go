@@ -140,9 +140,6 @@ func LayerNorm(y, x, w, b []float64, eps float64) {
 	}
 }
 
-// SiLU is x * sigmoid(x), the SwiGLU gate activation.
-func SiLU(x float64) float64 { return x / (1 + math.Exp(-x)) }
-
 // GELUTanh is the tanh approximation of GELU, which is what gemma uses
 // (transformers' gelu_pytorch_tanh).
 func GELUTanh(x float64) float64 {

@@ -519,20 +519,9 @@ func (g *devTier) streaming() bool {
 	return false
 }
 
-// stateFits makes room for n bytes of state that cannot be re-read -- KV
-// pages, recurrent summaries -- by the KV pools' free pages and then the
-// streamed blocks (kvCompact, roomOrReclaim), and refuses state that would
-// take a streaming device's last slot (keepsSlot). It is the run-time test,
-// for history a sequence grows into; a block's own first pages are held to
-// the slot by its admission (prepLayer), where the block's weights are charged
-// before they are counted as a page and this would read them as permanent.
-// keep is a KV layer pool compaction must leave alone. Callers hold g.mu.
-func (g *devTier) stateFits(n uint64, keep *kvLayerPool) bool {
-	return (g.kvCompact(n, keep) || g.roomOrReclaim(n)) && g.keepsSlot(n)
-}
-
-// stateHold is stateFits with the room held (claim) for the charges the
-// caller is about to make: another device of the pool runs beside this one
+// stateHold makes room for n bytes of state, as a growing history's is made
+// (a pool's compaction, the budget's room or what reclaiming frees, a
+// peer's), and holds it (claim) for the charges the caller is about to make: another device of the pool runs beside this one
 // (GPU.pipeline) and spent the room found between the check and the charge.
 // The room is made again when the other took it first. It returns the hold
 // to restore (unclaim) once the charges are made, or why there is no room.

@@ -169,11 +169,3 @@ func blockBytes(l *model.Layer) (all, banks uint64) {
 	}
 	return all, banks
 }
-
-// roleBytes is the bytes of block l's matrix under r, 0 for none.
-func roleBytes(l *model.Layer, r jlm.Role) uint64 {
-	if t := l.Matrix(r); t != nil {
-		return model.TensorBytes(*t)
-	}
-	return 0
-}

@@ -962,7 +962,7 @@ func splitShareOf(gr *graph.Graph) (at, k, w int) {
 // kernel wrote shows, its constants written, and charged to the device's
 // budget like a block's weights -- one the budget cannot hold is refused,
 // a partRoomError. Outside a submission the room is made as for state
-// (stateFits): the pools' free pages first, then a streamed block paged out.
+// (stateHold): the pools' free pages first, then a streamed block paged out.
 // Callers hold g.mu.
 func (g *devTier) instance(f *partForm) (*partInst, error) { return g.instanceOn(f, nil) }
 

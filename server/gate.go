@@ -82,13 +82,6 @@ func (g *gate) snapshot() (queue []string, running int, waiting int) {
 	return queue, len(g.holders), 0
 }
 
-// holds reports whether id is inside the gate now.
-func (g *gate) holds(id string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.holders[id]
-}
-
 // gateSet is the gates one generate is recorded on: a session split across
 // two cards runs on both, and on the host for the blocks left there.
 type gateSet struct {

@@ -672,10 +672,10 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		s.p, s.latent, s.period = b.p, e.inKeys, e.period
 		// A history past the rows' is held at f32 under a quantized
 		// history, its rows no head's, and under a bfloat16 one, whose
-		// halves only the block's own pools take (composer.MoreOf states
+		// halves only the block's own pools take (composer.MoreOfKept states
 		// the entries' none): as the CPU device composes them.
 		// One whose values are its own is held at f32, keys and values a
-		// position's row each, as composer.MoreOf states it.
+		// position's row each, as composer.MoreOfKept states it.
 		el := l.atLayer(c, e.block)
 		if el.quantized() || el.fmt == nn.KVBF16 || !e.inKeys {
 			el.fmt = nn.KVF32
@@ -1353,25 +1353,6 @@ func (kc *kvCache) dropWin() {
 				s.drop(j)
 			}
 		}
-	}
-}
-
-// dropTail forgets the partial page at coverage n, which is how a caller gives
-// a tail back when it cannot use it.
-func (kc *kvCache) dropTail(n int) {
-	for li := kc.lo; li < len(kc.layers); li++ {
-		pg := &kc.layers[li]
-		if pg.p == 0 {
-			continue
-		}
-		idx := n / pg.p
-		if idx < pg.mem.Len() {
-			pg.drop(idx)
-		}
-		if w := idx * pg.p; pg.written > w {
-			pg.written = w
-		}
-		pg.crossForget(idx * pg.p)
 	}
 }
 

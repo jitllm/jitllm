@@ -142,13 +142,3 @@ func (st statement) price(s composer.Step, d Device) Cost {
 	}
 	return c
 }
-
-// Stated is part p of model f's cost at step s on device d from what its
-// statement states alone, nothing formed: the weights it reads, the
-// history its attention reads at the step's keys, its activations and
-// arithmetic, at the device's rates, and its launches at the device's
-// cost of one. It prices a placement in microseconds where Estimate forms
-// every kernel; a Book holds it to the formed price where one is known.
-func Stated(f composer.Model, p composer.Part, s composer.Step, d Device) Cost {
-	return stating(f, p).price(s, d)
-}

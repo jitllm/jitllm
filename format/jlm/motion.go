@@ -287,9 +287,6 @@ func motionMatrix(r Role) bool {
 	return false
 }
 
-// MotionMatrix reports whether r is a motion denoiser matrix.
-func MotionMatrix(r Role) bool { return motionMatrix(r) }
-
 // motionExpanded is Role.Expanded for the motion roles: the vectors.
 func motionExpanded(r Role) bool {
 	return motionRole(r) && !motionMatrix(r) && r != RoleMPos && r != RoleMSchedule
