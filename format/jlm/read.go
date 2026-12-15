@@ -1879,12 +1879,32 @@ func (f *Frames) denseEntry(e *Entry, nq, nd, nsc uint64) (uint64, []byte) {
 		return lo, b
 	}
 	b := f.buf(int(hi - lo))
+	if src := f.source.Load(); src != nil && src.copyDense(b, lo) {
+		f.sourced.Add(int64(len(b)))
+		f.denseOf[e] = b
+		return lo, b
+	}
 	if err := f.file.readAt(b, int64(lo)); err != nil {
 		f.release(b)
 		return 0, nil
 	}
 	f.denseOf[e] = b
 	return lo, b
+}
+
+// copyDense fills dst with the dense region's bytes from off where these
+// frames hold the region whole, and reports whether they did. Callers hold
+// the lock of the frames copying; this takes f's inside it, and nothing
+// holding f's takes theirs.
+func (f *Frames) copyDense(dst []byte, off uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	base := f.file.H.DenseOff
+	if f.closed || f.dense == nil || off < base || off-base+uint64(len(dst)) > uint64(len(f.dense)) {
+		return false
+	}
+	copy(dst, f.dense[off-base:])
+	return true
 }
 
 // Page is block i's whole page, or nil when it is not resident.
