@@ -93,9 +93,10 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 						t.Fatalf("the entry ran %d times on the CPU and %d on %s; %d drafted, %d draft heads on the card",
 							cpu, dev, spec, s.Drafted, s.DraftDeviceHeads)
 					}
-					if d.GPULayers() != 1 || d.fr.Retains(m.Container.PageOf(d.lo)) {
-						t.Fatalf("after speculating, prediction block %d is on the card %v and its host page held %v",
-							d.lo, d.GPULayers() == 1, d.fr.Retains(m.Container.PageOf(d.lo)))
+					// A block whose experts stream reads them from its host page.
+					if d.GPULayers() != 1 || !d.streamedAt(d.lo) && d.fr.Retains(m.Container.PageOf(d.lo)) {
+						t.Fatalf("after speculating, prediction block %d is on the card %v and its host page held %v (streamed %v)",
+							d.lo, d.GPULayers() == 1, d.fr.Retains(m.Container.PageOf(d.lo)), d.streamedAt(d.lo))
 					}
 				})
 
@@ -163,9 +164,9 @@ func TestThePredictionBlockGoesWithTheTrunk(t *testing.T) {
 					if _, err := st.MoveBlocks(st.hi-1, st.hi, on); err != nil {
 						t.Fatal(err)
 					}
-					if d := speculate(); d.WhereIs(d.lo) != on || d.fr.Retains(m.Container.PageOf(d.lo)) {
-						t.Fatalf("the trunk's last block came back to %s and prediction block %d is on %q (host page held %v)",
-							on, d.lo, d.WhereIs(d.lo), d.fr.Retains(m.Container.PageOf(d.lo)))
+					if d := speculate(); d.WhereIs(d.lo) != on || !d.streamedAt(d.lo) && d.fr.Retains(m.Container.PageOf(d.lo)) {
+						t.Fatalf("the trunk's last block came back to %s and prediction block %d is on %q (host page held %v, streamed %v)",
+							on, d.lo, d.WhereIs(d.lo), d.fr.Retains(m.Container.PageOf(d.lo)), d.streamedAt(d.lo))
 					}
 				})
 			})
