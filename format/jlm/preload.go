@@ -161,7 +161,18 @@ func (f *File) ioEnd() { f.inIO.Add(-1) }
 // StartPreload runs Preload behind the caller, depth pages in flight.
 // WaitPreload returns its error once it has finished; Close stops it and
 // waits for it first, so no read lands in a frame Close has given back.
+// Frames the page cache makes its own view (PageCache.Frames) keep only
+// what its size admits, so their preload runs on the first view made of
+// them (View), an instance's, and that view's Release stops it.
 func (f *Frames) StartPreload(depth int) {
+	f.mu.Lock()
+	if f.forCache && f.views[0] == f {
+		f.preAsk = depth
+		f.mu.Unlock()
+		return
+	}
+	f.preView = f
+	f.mu.Unlock()
 	f.preStop, f.preDone = make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(f.preDone)

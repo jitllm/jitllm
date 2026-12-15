@@ -323,3 +323,66 @@ func TestCacheShrinksUnderAReader(t *testing.T) {
 		t.Fatalf("%d bytes still mapped once both pages left", got)
 	}
 }
+
+// TestAPreloadFillsTheInstanceView: a model preloaded at Open is held by
+// the instance that pages through it, read once. The frames the page cache
+// makes are its own view, which keeps only what the cache's size admits,
+// and at Open no instance has given the cache a ceiling: the preload runs
+// on the first view made of them, an instance's, which retains every page.
+//
+// VIOLATION SIGNATURE. The preload run on the cache's view (main after the
+// page cache, before this gate): each page is read and let go at once, the
+// file read for the whole model and the instance holding none of it, so a
+// card placed next reads every page from the file again.
+func TestAPreloadFillsTheInstanceView(t *testing.T) {
+	src, _ := mixedExpertSource(t)
+	dst := filepath.Join(t.TempDir(), "m.jlm")
+	if _, err := jlm.Write(dst, src, jlm.Fingerprint{Host: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	pc := jlm.NewPageCache(jlm.AutoSize)
+	defer pc.Close()
+	cv, err := pc.Frames(c, func(o ...jlm.FramesOption) (*jlm.Frames, error) {
+		fr, err := jlm.NewFrames(c, o...)
+		if err == nil {
+			fr.StartPreload(4)
+		}
+		return fr, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cv.WaitPreload(); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := cv.View(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Release()
+	if err := inst.WaitPreload(); err != nil {
+		t.Fatal(err)
+	}
+	var pages uint64
+	cs := c.H.Chunk
+	held := 0
+	for p := range c.NPages() {
+		_, n := c.PageBounds(p)
+		pages += (n + cs - 1) / cs * cs
+		if inst.Retains(p) {
+			held++
+		}
+	}
+	t.Logf("the instance's view retains %d of %d pages; the file was read for %d bytes, its pages are %d", held, c.NPages(), c.PagedBytes(), pages)
+	if held != c.NPages() {
+		t.Fatalf("the instance's view retains %d of the %d pages the preload read: the preload ran where nothing keeps its pages", held, c.NPages())
+	}
+	if c.PagedBytes() > pages {
+		t.Fatalf("the preload read the file for %d bytes, its pages are %d", c.PagedBytes(), pages)
+	}
+}

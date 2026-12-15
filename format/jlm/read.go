@@ -154,6 +154,13 @@ type frameCore struct {
 	// preErr its error once preDone is closed.
 	preStop, preDone chan struct{}
 	preErr           error
+	// forCache says the page cache is making these frames its own view,
+	// which keeps only what its size admits: a preload asked of them waits
+	// in preAsk for the first view an instance pages through (View), and
+	// preView is the view it runs on.
+	forCache bool
+	preAsk   int
+	preView  *Frames
 
 	// mu is the one lock over residency: two States decoding on a container
 	// that evicts would otherwise race in claim(). It guards pages, filled,
@@ -307,7 +314,11 @@ type framesOpts struct {
 	mem                    FrameMemory
 	budget                 uint64
 	loc                    Location
+	forCache               bool
 }
+
+// cacheView says the page cache makes the frames its own view.
+func cacheView() FramesOption { return func(o *framesOpts) { o.forCache = true } }
 
 // At says the frames are a device's at loc (a card's staging): where the
 // page cache sends their pages (PageCache.Source).
@@ -338,7 +349,7 @@ func NewFrames(f *File, opts ...FramesOption) (*Frames, error) {
 		opt(&o)
 	}
 	h := f.H
-	fr := &Frames{frameCore: &frameCore{file: f, offHeap: o.offHeap, mem: o.mem, denseLazy: o.denseOnDemand, loc: o.loc}, bit: 1}
+	fr := &Frames{frameCore: &frameCore{file: f, offHeap: o.offHeap, mem: o.mem, denseLazy: o.denseOnDemand, loc: o.loc, forCache: o.forCache}, bit: 1}
 	fr.views = []*Frames{fr}
 	// The dense region is resident from here, unless it is read entry by
 	// entry (DenseOnDemand).
@@ -1943,10 +1954,18 @@ func (h *Header) checkSheets(e *Entry) error {
 // shares, reading only a page no view holds, and a frame leaves only when
 // no view retains it. Release gives the view's pages up.
 func (f *Frames) View(budget uint64) (*Frames, error) {
+	v, ask, err := f.view(budget)
+	if ask > 0 {
+		v.StartPreload(ask)
+	}
+	return v, err
+}
+
+func (f *Frames) view(budget uint64) (*Frames, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return nil, fmt.Errorf("jlm: the frames of %s are closed", f.file.Path)
+		return nil, 0, fmt.Errorf("jlm: the frames of %s are closed", f.file.Path)
 	}
 	used := uint64(0)
 	for _, v := range f.views {
@@ -1960,18 +1979,26 @@ func (f *Frames) View(budget uint64) (*Frames, error) {
 		}
 	}
 	if bit == 0 {
-		return nil, fmt.Errorf("jlm: %s has 64 views of its frames", f.file.Path)
+		return nil, 0, fmt.Errorf("jlm: %s has 64 views of its frames", f.file.Path)
 	}
 	v := &Frames{frameCore: f.frameCore, bit: bit, budget: budget, recent: -1, used: make([]uint64, len(f.pages))}
 	f.views = append(f.views, v)
 	f.setCanEvict()
-	return v, nil
+	ask := f.preAsk
+	f.preAsk = 0
+	return v, ask, nil
 }
 
 // Release gives up every page this view retains, and a view made by View
 // with them: a page no other view retains goes back to the free frames. The
 // frames' own view stays theirs.
 func (f *Frames) Release() {
+	f.mu.Lock()
+	running := f.preView == f
+	f.mu.Unlock()
+	if running {
+		f.stopPreload()
+	}
 	f.release1()
 	if f.cache != nil {
 		f.cache.idle(f.frameCore)

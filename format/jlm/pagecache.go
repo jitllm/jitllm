@@ -254,7 +254,7 @@ func (c *PageCache) Frames(f *File, mk func(...FramesOption) (*Frames, error)) (
 		}
 	}
 	c.mu.Unlock()
-	fr, err := mk()
+	fr, err := mk(cacheView())
 	if err != nil {
 		return nil, err
 	}
