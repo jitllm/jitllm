@@ -8,6 +8,7 @@ package gguf
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/jitllm/jitllm/convert/meta"
 	"github.com/jitllm/jitllm/format/quant"
@@ -46,6 +47,9 @@ func openOne(path string, opts ...Option) (*meta.File, error) {
 	var c openCfg
 	for _, o := range opts {
 		o(&c)
+	}
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
+		return nil, fmt.Errorf("gguf: %s is a directory, not a GGUF file", path)
 	}
 	b, closeFn, err := mmapFile(path, c.noWarm)
 	if err != nil {
