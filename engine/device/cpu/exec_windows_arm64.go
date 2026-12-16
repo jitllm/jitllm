@@ -7,14 +7,16 @@ import (
 	"unsafe"
 )
 
-// W^X on Windows: allocate read/write, copy, then flip to execute+read. The
-// page is never simultaneously writable and executable. VirtualAlloc and
+// W^X on windows/arm64, which jit.Block does not support (exec.go is every
+// other platform's): allocate read/write, copy, then flip to execute+read.
+// The page is never simultaneously writable and executable. VirtualAlloc and
 // VirtualProtect are reached through kernel32 with syscall.NewLazyDLL, to stay
 // inside the standard library.
 //
-// FlushInstructionCache is required: on x86 it is nearly a no-op, but on arm64
-// the caches are not coherent and stale instruction bytes fault at a plausible
-// address. Windows on ARM is a real target, so it is always called.
+// FlushInstructionCache is required: arm64's instruction cache is not coherent
+// with its data cache, and stale instruction bytes fault at a plausible
+// address.
+
 // kernel32 is the named kernel32.dll entry point, resolved when first called.
 // A map and a close are the only callers, so nothing is kept between them.
 func kernel32(name string) *syscall.LazyProc {
@@ -79,30 +81,4 @@ func (c *Code) Close() error {
 		return fmt.Errorf("jit: VirtualFree: %w", err)
 	}
 	return nil
-}
-
-// Call enters the kernel.
-//
-// args must stay reachable for the whole call. It does, because it is an
-// argument of this function and the assembly stub declares it as a pointer, so
-// the GC sees it — but every pointer the kernel follows must be reachable from
-// args itself, never smuggled in as a uintptr.
-func (c *Code) Call(args *Args) {
-	if c.entry == nil {
-		panic("jit: Call on closed code")
-	}
-	callKernel(c.entry, args)
-	runtime.KeepAlive(c)
-	runtime.KeepAlive(args)
-}
-
-// CallLong is Call entered as a system call (callLong): for a call long
-// enough that a stop of the world must not wait for it.
-func (c *Code) CallLong(args *Args) {
-	if c.entry == nil {
-		panic("jit: Call on closed code")
-	}
-	callLong(c.entry, args)
-	runtime.KeepAlive(c)
-	runtime.KeepAlive(args)
 }
