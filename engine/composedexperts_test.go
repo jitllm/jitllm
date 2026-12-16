@@ -38,10 +38,11 @@ func pagedExpertModels() []string {
 // pager, and the composed form reading each through the step's page table. A
 // compact bank of the selection, re-read every token, and an expert cache
 // holding a quarter of the experts, evicting the least recently used, under
-// the host pager's budget of one page too (every expert faulted in from the
-// file and evicted again): each must give the whole banks' composed logits,
-// every block served and none declined, the fills, the cache's misses and the
-// bytes read from the file counted. With a page read from the wrong expert, or
+// the host pager's budget of one page too (every expert evicted and brought
+// back, out of the process's page cache and, with none, from the file,
+// pageArms): each must give the whole banks' composed logits, every block
+// served and none declined, the fills, the cache's misses, the page cache's
+// hits and the bytes read from the file counted. With a page read from the wrong expert, or
 // an eviction not re-read, it must not. Those arms send every miss; the cache
 // once more with the split on and the measured cost choosing (the default)
 // runs some on the host, each step filled or split, in the card's band.
@@ -92,9 +93,11 @@ func TestComposedExpertPagesServe(t *testing.T) {
 				t.Run(dev, func(t *testing.T) {
 					// The arms are the upload's own: a step that misses sends
 					// its pages, none runs them on the host, unless byCost.
-					decode := func(t *testing.T, budget, byCost bool, opts ...gpu.Option) ([][]float32, gpu.Stats, int64) {
+					decode := func(t *testing.T, budget, byCost bool, arm pageArm, opts ...gpu.Option) ([][]float32, gpu.Stats, [2]int64) {
 						t.Helper()
-						instOpts := []Option{WithSplitSelection(byCost)}
+						pc := NewPageCache(arm.cache)
+						defer pc.Close()
+						instOpts := []Option{WithSplitSelection(byCost), WithPageCache(pc)}
 						if budget {
 							instOpts = append(instOpts, WithPageBudget(sched.Bytes(1)))
 						}
@@ -107,8 +110,9 @@ func TestComposedExpertPagesServe(t *testing.T) {
 						// Bytes read from the file, not frames claimed: the card's
 						// staging claims a frame for every page it sends, copied
 						// from the host's frames where they hold it.
-						return got, st, int64(m.Container.PagedBytes())
+						return got, st, [2]int64{pc.Stats().Counts.Hits, int64(m.Container.PagedBytes())}
 					}
+					arms := pageArms()
 					// The arms read each page on demand, no warm read beside
 					// them, so a page-in past the resident arm's is a page read
 					// again.
@@ -120,21 +124,23 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// A card that does not hold every bank whole streams the
 					// rest by default: the reference is then those blocks' banks
 					// in pages, served like the whole ones.
-					want, whole, _ := decode(t, false, false)
+					want, whole, _ := decode(t, false, false, arms[0])
 					if n, d := whole.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
 						t.Fatalf("the default placement served %d block steps and declined %d (%s)", n, d, declinesOf(whole))
 					}
 					if whole.StreamBlocks > 0 {
 						t.Logf("the card holds %d blocks streamed by default, %d fills", whole.StreamBlocks, whole.StreamFills)
 					}
-					resident := map[int]int64{}
+					resident := map[int][2]int64{}
 					for _, arm := range []struct {
 						name   string
 						slots  int
 						budget bool
-					}{{"compact", -1, false}, {"compact under one page", -1, true}, {"cache", slots, false}, {"cache under one page", slots, true}} {
+						page   pageArm
+					}{{"compact", -1, false, arms[0]}, {"compact under one page", -1, true, arms[0]}, {"compact under one page " + arms[1].name, -1, true, arms[1]},
+						{"cache", slots, false, arms[0]}, {"cache under one page", slots, true, arms[0]}, {"cache under one page " + arms[1].name, slots, true, arms[1]}} {
 						t.Run(arm.name, func(t *testing.T) {
-							got, st, read := decode(t, arm.budget, false, stream(arm.slots))
+							got, st, read := decode(t, arm.budget, false, arm.page, stream(arm.slots))
 							served, declined := st.ServedPart(nn.ComposedBlock)
 							switch {
 							case st.StreamBlocks < moe:
@@ -159,18 +165,24 @@ func TestComposedExpertPagesServe(t *testing.T) {
 							if worst > 1e-10 {
 								t.Fatalf("the banks in pages are %.3e from the whole banks' logits", worst)
 							}
-							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, %d bytes read from the file: worst NMSE %.3e against the whole banks",
-								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read, worst)
+							t.Logf("%d block steps served from pages, %d fills, cache %d hits %d misses, page cache %d hits, %d bytes read from the file: worst NMSE %.3e against the whole banks",
+								served, st.StreamFills, st.StreamCacheHits, st.StreamCacheMisses, read[0], read[1], worst)
+							// The page cache's hits where there is one, the file's
+							// bytes where there is none.
+							k := 0
+							if !arm.page.cache.Auto {
+								k = 1
+							}
 							if !arm.budget {
 								resident[arm.slots] = read
-							} else if read <= resident[arm.slots] {
-								t.Fatalf("a one-page budget read %d bytes from the file against %d resident: the host evicted nothing", read, resident[arm.slots])
+							} else if read[k] <= resident[arm.slots][k] {
+								t.Fatalf("%s: a one-page budget read %d back against %d resident: the host evicted nothing", arm.page.name, read[k], resident[arm.slots][k])
 							}
 							if arm.budget {
 								return
 							}
 							for _, f := range []gpu.PageFault{gpu.PageFaultSwap, gpu.PageFaultStale} {
-								bad, _, _ := decode(t, false, false, stream(arm.slots), gpu.WithPageFault(f))
+								bad, _, _ := decode(t, false, false, arm.page, stream(arm.slots), gpu.WithPageFault(f))
 								far := 0.0
 								for i := range want {
 									far = max(far, logitNMSE(want[i], bad[i]))
@@ -187,7 +199,7 @@ func TestComposedExpertPagesServe(t *testing.T) {
 					// least one does the second (a rate nothing measured is
 					// tried), and the logits stay in the card's band.
 					t.Run("cache by cost", func(t *testing.T) {
-						got, st, _ := decode(t, false, true, stream(slots))
+						got, st, _ := decode(t, false, true, arms[0], stream(slots))
 						served, declined := st.ServedPart(nn.ComposedBlock)
 						hosted := st.MissHosted[0] + st.MissHosted[1]
 						switch {
