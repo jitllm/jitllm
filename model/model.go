@@ -1870,18 +1870,30 @@ func (m *Model) EnsureExperts(fr *jlm.Frames, li int, sel []int32, h *ExpertHold
 		}
 		h.pages = append(h.pages, p)
 	}
-	// A page already resident is pinned inline. The cold ones are read
-	// together, one on the caller and the rest on the pager's demand
-	// workers (jlm.Frames.ReadPages), then pinned; one evicted again between
-	// its read and its pin is read once more under the pin.
+	// A page already resident is pinned inline: first those this view
+	// holds, so claiming another view's page, which may evict, never takes
+	// one of the selection's. The cold ones are read together, one on the
+	// caller and the rest on the pager's demand workers
+	// (jlm.Frames.ReadPages), then pinned; one evicted again between its
+	// read and its pin is read once more under the pin.
 	h.cold = slices.Grow(h.cold[:0], k)
 	for _, p := range h.pages {
-		if lp, ok := cf.HoldFilled(p); ok {
+		if lp, ok := cf.HoldHeld(p); ok {
 			h.leases = append(h.leases, lp)
 			continue
 		}
 		h.cold = append(h.cold, p)
 	}
+	n := 0
+	for _, p := range h.cold {
+		if lp, ok := cf.HoldFilled(p); ok {
+			h.leases = append(h.leases, lp)
+			continue
+		}
+		h.cold[n] = p
+		n++
+	}
+	h.cold = h.cold[:n]
 	if err := cf.ReadPages(h.cold); err != nil {
 		return err
 	}
