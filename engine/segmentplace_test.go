@@ -79,8 +79,8 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 						}
 						got := map[string]int{"tower": placedBlocks(runOf(s, model.InputPixels)), "audio": placedBlocks(runOf(s, model.InputPCM))}
 						got["motion"] = -1
-						if runOf(s, model.InputRows).steps != nil {
-							got["motion"] = placedBlocks(runOf(s, model.InputRows).steps.tr)
+						if r := runOf(s, model.InputRows); r != nil && r.steps != nil {
+							got["motion"] = placedBlocks(r.steps.tr)
 						}
 						s.Close()
 						ran := 0
