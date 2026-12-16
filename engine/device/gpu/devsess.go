@@ -310,8 +310,6 @@ type lane struct {
 // writes go to. The device's own view (devShared.dv) is lane0's and the zero
 // session's.
 type devTier struct {
-	// kerns is the compiled kernels the forms share.
-	kerns kernCache
 	*devShared
 	*devSess
 	*lane

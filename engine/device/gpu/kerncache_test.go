@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -73,5 +74,76 @@ func TestKernelsAreSharedUntilTheLastFormLetsGo(t *testing.T) {
 	defer c.mu.Unlock()
 	if got := c.find(key(a), a); got != nil || len(c.of) != 0 || len(c.byIR) != 0 {
 		t.Fatalf("a released kernel is still held: found %v, %d held", got, len(c.of))
+	}
+}
+
+// TestACardCompilesAKernelOnce forms the same codes through every view of
+// one card: the device's own, two instances' (each attaches a view of its
+// own) and a session's. The card compiles each distinct kernel once, and
+// every view takes the kernels the first compiled. A kernel goes when its
+// last holder lets it go, whichever view took it.
+//
+// VIOLATION SIGNATURE: a cache per view (devTier.kerns) compiles the codes
+// again in each view, and fails "compiled 4 kernels of 2 distinct".
+func TestACardCompilesAKernelOnce(t *testing.T) {
+	d := &fakeDev{}
+	gt, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(gt.Close)
+	dv := gt.devs[0]
+	code := func(width int) composer.Code {
+		b := ir.New("k", [3]int{width, 1, 1})
+		out := b.Param("out", ir.F32)
+		b.Store(out, b.TID(), b.ConstF32(1), 0)
+		k, err := b.Done()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return composer.Code{Name: "k", Lowered: composer.Lowered{GPU: k}}
+	}
+	codes := func() []composer.Code { return []composer.Code{code(64), code(128), code(64)} }
+	const distinct = 2
+	views := []struct {
+		name string
+		sid  uint64
+	}{{"the device's own view", 0}, {"an instance's view", 1}, {"a second instance's view", 2}, {"a session's view", 3}}
+	c0 := d.kerns
+	var first, all []backend.Kernel
+	for _, w := range views {
+		v := dv
+		if w.sid != 0 {
+			if v = dv.as(w.sid); v == nil {
+				t.Fatalf("%s: no lane", w.name)
+			}
+		}
+		ks, err := v.compileCodes(codes())
+		if w.sid != 0 {
+			v.done()
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", w.name, err)
+		}
+		if n := d.kerns - c0; n != distinct {
+			t.Fatalf("after %s the card compiled %d kernels of %d distinct", w.name, n, distinct)
+		}
+		if ks[0] != ks[2] {
+			t.Fatalf("%s holds two kernels for one code", w.name)
+		}
+		if first == nil {
+			first = ks
+		} else if !slices.Equal(ks, first) {
+			t.Fatalf("%s holds kernels of its own, not the card's", w.name)
+		}
+		all = append(all, ks...)
+	}
+	for _, k := range all {
+		dv.kerns.release(k)
+	}
+	dv.kerns.mu.Lock()
+	defer dv.kerns.mu.Unlock()
+	if len(dv.kerns.of) != 0 || len(dv.kerns.byIR) != 0 {
+		t.Fatalf("every holder let go and the card still holds %d kernels", len(dv.kerns.of))
 	}
 }

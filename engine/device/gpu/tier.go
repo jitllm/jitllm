@@ -1714,6 +1714,11 @@ func (g *devTier) keepFreed(n uint64) uint64 {
 // scratch they run in is a lane (devsess.go); a devTier is the three seen
 // together.
 type devShared struct {
+	// kerns is the card's compiled kernels, which every view's forms share:
+	// two sessions or two instances on one card compile a kernel once. Under
+	// kerns.mu, not mu: forms compile side by side (compileCodes), and a
+	// form closing lets its kernels go under it.
+	kerns kernCache
 	// headRowCap lowers HeadRowBytes where the projection and its per-row
 	// logits do not fit beside a block slot on a card that is the
 	// projection's only device (PrepHead); 0 leaves it.
