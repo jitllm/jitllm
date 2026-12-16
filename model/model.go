@@ -1451,17 +1451,18 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 
 // EnsureBlock reads block li's own weights into fr and binds nothing: a
 // read ahead of the block's first run there, beside a device still running
-// it. With experts a bank in expert pages is read whole beside them, every
-// page fr's own: one another view holds (the page cache's) is claimed
-// without a read, as the block's first run would claim it.
-func (m *Model) EnsureBlock(fr *jlm.Frames, li int, experts bool) error {
+// it. The expert pages of sel, experts of a bank in expert pages, are read
+// beside them, every page fr's own: one another view holds (the page
+// cache's) is claimed without a read, as the block's first run would claim
+// it.
+func (m *Model) EnsureBlock(fr *jlm.Frames, li int, sel []int) error {
 	if m.Container == nil || li >= len(m.Layers) || m.Container.PageOf(li) >= m.Container.NPages() {
 		return nil
 	}
-	if e := m.Layers[li].ExpBank().E; experts && e != nil && m.Container.ExpertPaged(e) {
-		ps := make([]int, e.Dims[2])
-		for x := range ps {
-			if ps[x] = m.Container.ExpertPage(e, x); ps[x] < 0 {
+	if e := m.Layers[li].ExpBank().E; len(sel) > 0 && e != nil && m.Container.ExpertPaged(e) {
+		ps := make([]int, len(sel))
+		for i, x := range sel {
+			if ps[i] = m.Container.ExpertPage(e, x); ps[i] < 0 {
 				return fmt.Errorf("model: block %d: expert %d has no expert page", li, x)
 			}
 		}
@@ -1470,6 +1471,18 @@ func (m *Model) EnsureBlock(fr *jlm.Frames, li int, experts bool) error {
 		}
 	}
 	return m.ensureBlock(fr, li)
+}
+
+// PagedExperts is how many experts block li's bank holds in expert pages,
+// 0 where it holds none there.
+func (m *Model) PagedExperts(li int) int {
+	if m.Container == nil || li >= len(m.Layers) {
+		return 0
+	}
+	if e := m.Layers[li].ExpBank().E; e != nil && m.Container.ExpertPaged(e) {
+		return int(e.Dims[2])
+	}
+	return 0
 }
 
 // BindBlock gives block li a frame in fr, claimed and unread, and binds l at

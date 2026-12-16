@@ -3,6 +3,7 @@ package engine
 import (
 	"hash/fnv"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,13 +42,16 @@ import (
 // device's KV pools beside its steps, every growth held until one of them
 // is in flight (gpu.Faults.SetGrowBeside) and counted meeting it; under a
 // page budget of half the blocks, the CPU reading ahead only what fits and
-// evicting nothing; and a move cancelled once ready, which leaves the CPU's
-// frames as they were.
+// evicting nothing, a mixture's blocks each with its routing width of
+// experts, those the history routed to most (with routed, a history whose
+// first tokens ran on the CPU, which counts their routing), and the first token on
+// the CPU faulting in no page it read ahead; and a move cancelled once
+// ready, which leaves the CPU's frames as they were.
 func TestRelocationHasNoDowntime(t *testing.T) {
 	a, b := moveDevices(t)
 	ran := 0
 	dense := []string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf", "qwen35/Qwen3.5-0.8B-Q4_K_M.gguf"}
-	for i, name := range append(dense, "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf") {
+	for i, name := range append(dense, "olmoe-1b-7b-0924-instruct-Q4_K_M.gguf", "Qwen3-MOE-4x0.6B-Q4_K_M.gguf") {
 		t.Run(name, func(t *testing.T) {
 			path, ok := existingModel(testmodels.Path(name))
 			if !ok {
@@ -56,14 +60,16 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 			path = jlmOf(t, path)
 			arms := []moveArm{{name: "card-cpu", from: a, to: nn.CPU},
 				{name: "cpu-card", from: nn.CPU, to: a},
-				{name: "card-card", from: a, to: b}}
-			if i < len(dense) {
+				{name: "card-card", from: a, to: b},
+				{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
+				{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true}}
+			if i >= len(dense) {
+				arms = append(arms, moveArm{name: "card-cpu-budget-routed", from: a, to: nn.CPU, budget: true, routed: true})
+			} else {
 				arms = append(arms,
 					moveArm{name: "card-card-busy", from: a, to: b, busy: true},
 					moveArm{name: "cpu-card-busy", from: nn.CPU, to: a, busy: true},
 					moveArm{name: "card-cpu-half", from: a, to: nn.CPU, half: true},
-					moveArm{name: "card-cpu-budget", from: a, to: nn.CPU, budget: true},
-					moveArm{name: "cpu-card-budget", from: nn.CPU, to: a, budget: true},
 					moveArm{name: "card-cpu-cancel", from: a, to: nn.CPU, cancel: true})
 				if growBesideRuns {
 					arms = append(arms, moveArm{name: "card-card-busy-grow", from: a, to: b, busy: true, grow: true})
@@ -89,10 +95,14 @@ func TestRelocationHasNoDowntime(t *testing.T) {
 // with grow the other instance holding every block there and the session's
 // prompt long enough that the staging grows the pools the other instance
 // writes (prewarmKV) as it steps, under poisoned pools and scratch; with budget, the CPU's frames holding half the
-// blocks' pages; with cancel, the move abandoned once ready.
+// blocks' pages, a mixture's each with its routing width of expert pages
+// (what one run of the block holds); with routed, the prompt and the first
+// tokens run on the CPU, which counts their routing, and every block moved
+// to from before the move is prepared; with cancel,
+// the move abandoned once ready.
 type moveArm struct {
-	name, from, to                   string
-	half, busy, grow, budget, cancel bool
+	name, from, to                           string
+	half, busy, grow, budget, routed, cancel bool
 }
 
 // devName is the name Account and DeviceOf know device d by.
@@ -148,18 +158,28 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	// is ready, up to maxTok tokens, and after more past the commit.
 	const maxTok, after, moveAt = 16384, 16, 6
 	place := Placement{Rest: &Place{On: from}, Strict: true}
-	if !onCPU(from) {
+	switch {
+	case arm.routed:
+		place.Rest = &Place{On: nn.CPU}
+	case !onCPU(from):
 		place.Head = &Place{On: from}
 	}
 	opts := []Option{WithPlacement(place)}
+	// width is a block's routing width of its experts in expert pages, 0
+	// without them.
+	width := func(li int) int { return min(m.Cfg.NExpertUsed, m.PagedExperts(li)) }
 	if arm.budget {
 		var half uint64
 		for li := range n / 2 {
-			half += m.Container.PageBytes(m.Container.PageOf(li))
+			half += m.Container.PageBytes(m.Container.PageOf(li)) + uint64(width(li))*m.Container.ExpertPageBytes(li)
 		}
 		opts = append(opts, WithPageBudget(sched.Bytes(half)))
 	}
 	src, dst := devName(from), devName(to)
+	routes := 0
+	for li := lo; li < n; li++ {
+		routes += width(li)
+	}
 
 	// The moved run decodes on its own greedy ids and the control is then
 	// teacher-forced on them: up to the commit the two are compared by a
@@ -192,6 +212,19 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		// grew ahead and those of them that began with a submission in flight
 		// on the device, while the pages were in flight.
 		grown [3]int
+		// uses is the instance's counts of every block's experts when the
+		// move was prepared. At the commit, page says the CPU's view holds
+		// each moved block's page, the block read ahead, and exp each of its
+		// experts' pages. need is the pages the first token on the CPU ran
+		// that the read-ahead did not hold: the page and every routed expert
+		// of a block it did not read, the routed experts outside what it held
+		// of one it did. routed is the experts the token routed to, hits
+		// those the read-ahead held.
+		uses         []uint32
+		page         []bool
+		exp          [][]bool
+		need         int64
+		routed, hits int
 	}
 	run := func(ids []int32, move bool) result {
 		r := result{at: -1}
@@ -208,15 +241,20 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				}
 			}
 		}
-		if arm.half {
+		switch {
+		case arm.half:
 			if _, err := st.MoveBlocks(0, lo, to); err != nil {
 				t.Fatal(err)
 			}
 			on(to, 0, lo)
-		} else {
+		case arm.routed:
+			on(nn.CPU, 0, n)
+		default:
 			on(from, 0, lo)
 		}
-		on(from, lo, n)
+		if !arm.routed {
+			on(from, lo, n)
+		}
 		var other *busyInstance
 		if move && arm.busy {
 			other = openBusy(t, m, g, to, n, busyPrompt, arm.grow)
@@ -243,6 +281,12 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 			} else {
 				r.lg = append(r.lg, append([]float32(nil), logits...))
 			}
+			if arm.routed && i == moveAt/2 {
+				if _, err := st.MoveBlocks(0, n, from); err != nil {
+					t.Fatal(err)
+				}
+				on(from, 0, n)
+			}
 			if move && i == moveAt {
 				r.asks = [2]int64{st.Account(src).Asks, st.Account(dst).Asks}
 				r.keeps = keepsEvery(st, to, n)
@@ -255,6 +299,9 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 				}
 				if other != nil {
 					other.start()
+				}
+				if st.hot != nil {
+					r.uses = append([]uint32(nil), st.hot.count...)
 				}
 				if pm, err = st.PrepareMove(lo, n, to); err != nil {
 					t.Fatalf("%s -> %s: %v", from, to, err)
@@ -299,6 +346,32 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 					} else {
 						on(to, 0, n)
 					}
+					if onCPU(to) {
+						r.page, r.exp = make([]bool, n), make([][]bool, n)
+						for li := lo; li < n; li++ {
+							r.page[li] = st.fr.Retains(m.Container.PageOf(li))
+							first := m.Container.FirstExpertPage(li)
+							r.exp[li] = make([]bool, m.PagedExperts(li))
+							for x := range r.exp[li] {
+								r.exp[li][x] = st.fr.Retains(first + x)
+							}
+							if !r.page[li] {
+								r.need++
+							}
+						}
+						st.Trace(func(li int, name string, v []float32) {
+							if name != "moe_topk" || li < lo || li >= n {
+								return
+							}
+							for _, x := range v {
+								if r.routed++; r.page[li] && r.exp[li][int(x)] {
+									r.hits++
+								} else {
+									r.need++
+								}
+							}
+						})
+					}
 				}
 				pm, r.at, total = nil, i, i+1+after
 			}
@@ -318,6 +391,7 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 			if move && r.at == i && !arm.cancel {
 				in, _ := st.fr.Faults()
 				r.faults = in - faulted
+				st.Trace(nil)
 			}
 		}
 		if move {
@@ -385,14 +459,21 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 		t.Fatalf("the commit moved every position of the history: none was copied ahead")
 	case (onCPU(from) || onCPU(to)) && got.tail != got.want:
 		t.Fatalf("the commit migrated %d positions of history, the tokens since the move was prepared wrote %d", got.tail, got.want)
-	case onCPU(to) && got.faults > int64(moved-mv.Staged):
-		t.Fatalf("the first token on the CPU faulted in %d pages, %d of %d blocks read ahead", got.faults, mv.Staged, moved)
+	case onCPU(to) && got.routed != routes:
+		t.Fatalf("the first token on the CPU was traced routing to %d experts, its blocks' widths are %d", got.routed, routes)
+	case onCPU(to) && got.faults > got.need:
+		t.Fatalf("the first token on the CPU faulted in %d pages, %d of them not read ahead, %d of %d blocks read ahead",
+			got.faults, got.need, mv.Staged, moved)
 	case got.formed[0] != 0:
 		t.Fatalf("the move asked the source %s for %d forms", src, got.formed[0])
 	case got.keeps && got.formed[1] != 0:
 		t.Fatalf("the move asked %s, which keeps every block's code, for %d forms", dst, got.formed[1])
 	case onCPU(to) && !got.keeps:
 		t.Fatalf("the CPU device keeps no code of the blocks it is sent")
+	}
+	if onCPU(to) && !arm.cancel {
+		readAheadExperts(t, m, got.page, got.exp, got.uses, lo, n, arm.routed)
+		t.Logf("the first token on the CPU routed to %d experts, %d of them read ahead", got.routed, got.hits)
 	}
 	if len(ctl.sums) != len(got.sums) || len(ctl.lg) != len(got.lg) {
 		t.Fatalf("the control ran %d+%d tokens, the move %d+%d", len(ctl.sums), len(ctl.lg), len(got.sums), len(got.lg))
@@ -431,6 +512,63 @@ func noDowntime(t *testing.T, path, a, b string, arm moveArm) {
 	t.Logf("%d tokens, committed at %d; largest logit difference %g, %d ids inside the band's margin; "+
 		"%.2f ms a token before the move, %.2f while it was in flight", len(got.ids), got.at, band, flips,
 		float64(got.tok[0].Microseconds())/1000/moveAt, float64(got.tok[1].Microseconds())/1000/float64(max(got.at-moveAt, 1)))
+}
+
+// readAheadExperts holds a move to the CPU to what its read-ahead reads of a
+// mixture's banks: every moved block whose page the CPU's view holds at the
+// commit holds at least its routing width of its experts, and of them the
+// width the history routed to most by the instance's counts uses when the
+// move was prepared -- every expert counted more than the width's last,
+// and the width at least that many times. With routed the history's
+// routing was counted, so the counts are not all zero.
+func readAheadExperts(t *testing.T, m *model.Model, page []bool, exp [][]bool, uses []uint32, lo, n int, routed bool) {
+	t.Helper()
+	ne, counted := m.Cfg.NExpert, false
+	for li := lo; li < n; li++ {
+		k := min(m.Cfg.NExpertUsed, len(exp[li]))
+		if !page[li] || k == 0 {
+			continue
+		}
+		var c []uint32
+		if (li+1)*ne <= len(uses) {
+			c = uses[li*ne : (li+1)*ne]
+		}
+		count := func(x int) uint32 {
+			if x < len(c) {
+				return c[x]
+			}
+			return 0
+		}
+		order := make([]uint32, len(exp[li]))
+		for x := range order {
+			order[x] = count(x)
+		}
+		slices.Sort(order)
+		last := order[len(order)-k]
+		held, atLeast := 0, 0
+		for x, in := range exp[li] {
+			counted = counted || count(x) > 0
+			if !in {
+				if count(x) > last {
+					t.Fatalf("block %d was read ahead without expert %d, which the history routed to %d times, more than the %d of its width's last", li, x, count(x), last)
+				}
+				continue
+			}
+			held++
+			if count(x) >= last {
+				atLeast++
+			}
+		}
+		switch {
+		case held < k:
+			t.Fatalf("block %d was read ahead with %d of its experts, its routing width is %d", li, held, k)
+		case atLeast < k:
+			t.Fatalf("block %d was read ahead with %d experts the history routed to %d times or more, its routing width is %d", li, atLeast, last, k)
+		}
+	}
+	if routed && !counted {
+		t.Fatalf("the history's first tokens ran on the CPU and the instance counted none of their routing")
+	}
 }
 
 // keepsEvery says the device named to keeps every block's code (nn.CodeKeeper):
