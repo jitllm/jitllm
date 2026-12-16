@@ -42,8 +42,12 @@ type Driver struct {
 	cuCtxGetCurrent    func(*CUctx) CUresult
 	// cuCtxGetDevice answers which card is current on this thread. Only the
 	// ordinal gate uses it, to check that Mem left its own context current.
-	cuCtxGetDevice       func(*CUdevice) CUresult
-	cuCtxSynchronize     func() CUresult
+	cuCtxGetDevice   func(*CUdevice) CUresult
+	cuCtxSynchronize func() CUresult
+	// cuCtxSetFlags and cuCtxGetFlags change and read how a waiting thread
+	// waits (sched.go), optional.
+	cuCtxSetFlags        func(uint32) CUresult
+	cuCtxGetFlags        func(*uint32) CUresult
 	cuCtxDestroy         func(CUctx) CUresult
 	cuMemAlloc           func(*CUdevptr, uint64) CUresult
 	cuMemFree            func(CUdevptr) CUresult
@@ -310,6 +314,7 @@ func Load() (*Driver, error) {
 	drv.loadUUID(lib)
 	drv.loadFuncAttrs(lib)
 	drv.loadPeer(lib)
+	drv.loadSched(lib)
 	return drv, nil
 }
 
