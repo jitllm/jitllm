@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,15 +97,64 @@ type historyRoomRun struct {
 	history, aBlocks int
 }
 
-// newHistoryRoom loads a whole on one card's pool of 1700 MiB and b beside
-// it, b with a session that has not talked when session is set and with none
-// otherwise.
-func newHistoryRoom(t *testing.T, cfg Config, session bool) *historyRoomRun {
+// historyRoomBudget is the card's budget the gate loads a and b under,
+// measured as each runs alone on the card: what a spends whole once it has
+// given both its answers, what b keeps once its blocks leave (codekeep.go),
+// and two of b's blocks. b fills what a leaves at the load, so a's history
+// outgrows the room left; b demoted, the history has its room; and once a is
+// done, b has room for a block beside a's whole history.
+func historyRoomBudget(t *testing.T, dev string) uint64 {
+	t.Helper()
+	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoOrchestrate: true}))
+	defer e.Close()
+	a, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{dev, nn.CPU}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+		t.Fatal(err)
+	}
+	c := serveEngine(t, e)
+	for _, p := range []string{talkPrompt(), " and then"} {
+		if o := complete(c, &v1.GenerateRequest{SessionId: "a", Prompt: text(p), MaxTokens: historyTokens, IgnoreEos: true}); o.err != nil {
+			t.Fatal(o.err)
+		}
+	}
+	if n := instBlocks(a); n != int(a.m.Cfg.NLayer) {
+		t.Fatalf("PRECONDITION: a alone on %s ran %d of %d blocks on the card", dev, n, a.m.Cfg.NLayer)
+	}
+	aWhole := a.gpuTier().Stats().BudgetUsed
+	if _, err := e.UnloadModel("a", true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.LoadModel(LoadOptions{Path: modelPath(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm"), ModelID: "b", DeviceIDs: []string{dev, nn.CPU}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb := int(b.m.Cfg.NLayer)
+	if n := instBlocks(b); n != nb {
+		t.Fatalf("PRECONDITION: b alone on %s placed %d of %d blocks on the card", dev, n, nb)
+	}
+	bWhole := b.gpuTier().Stats().BudgetUsed
+	var moveErr error
+	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nb, nn.CPU) }); err != nil || moveErr != nil {
+		t.Fatalf("moving b's blocks to the CPU: %v %v", err, moveErr)
+	}
+	bKept := b.gpuTier().Stats().BudgetUsed
+	n := aWhole + bKept + 2*((bWhole-bKept)/uint64(nb))
+	t.Logf("a whole with its answers spends %d; b whole %d, %d kept once its blocks leave: budget %d", aWhole, bWhole, bKept, n)
+	return n
+}
+
+// newHistoryRoom loads a whole on one card's pool of budget bytes and b
+// beside it, b with a session that has not talked when session is set and
+// with none otherwise.
+func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *historyRoomRun {
 	devs := testdevices.Take(t, 1, "cuda:0")
 	cfg.Version, cfg.NoMemCache = "test", true
 	e := New(admitConfig(cfg))
 	t.Cleanup(e.Close)
-	spec := devs[0] + "=1700M"
+	spec := devs[0] + "=" + strconv.FormatUint(budget, 10)
 	r := &historyRoomRun{e: e}
 	var err error
 	if r.a, err = e.LoadModel(LoadOptions{Path: modelPath(t, "Qwen3-0.6B-Q8_0.jlm"), ModelID: "a", DeviceIDs: []string{spec, nn.CPU}}); err != nil {
@@ -128,13 +178,19 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool) *historyRoomRun {
 	return r
 }
 
+// historyTokens is the length of each of a's answers.
+const historyTokens = 640
+
+func talkPrompt() string {
+	return strings.Repeat(story+" there was a little girl who lived in a village near the forest. ", 12)
+}
+
 // talk is a's long answer, and what it left: a's blocks on the card, the
 // blocks it sent to the CPU (engine.Instance.Relocations), the history pages
 // its card sent to host memory, and the moves made for its history.
 func (r *historyRoomRun) talk(t *testing.T, tokens int) {
 	t.Helper()
-	prompt := strings.Repeat(story+" there was a little girl who lived in a village near the forest. ", 12)
-	if o := complete(r.c, &v1.GenerateRequest{SessionId: "a", Prompt: text(prompt), MaxTokens: int32(tokens), IgnoreEos: true}); o.err != nil {
+	if o := complete(r.c, &v1.GenerateRequest{SessionId: "a", Prompt: text(talkPrompt()), MaxTokens: int32(tokens), IgnoreEos: true}); o.err != nil {
 		t.Fatal(o.err)
 	}
 	r.a.inst.With(func(in *engine.Instance) { r.relocs = in.Relocations() })
@@ -165,11 +221,12 @@ func (r *historyRoomRun) talk(t *testing.T, tokens int) {
 // hysteresis (givingWay), b's turn during a's answer takes back the room the
 // history was given ("b holds N blocks during a's answer").
 func TestAHistoryMakesRoomOnItsCard(t *testing.T) {
-	const tokens = 640
+	const tokens = historyTokens
+	budget := historyRoomBudget(t, testdevices.Take(t, 1, "cuda:0")[0])
 	for _, session := range []bool{false, true} {
 		t.Run(map[bool]string{false: "idle model", true: "idle session"}[session], func(t *testing.T) {
 			t.Run("on", func(t *testing.T) {
-				r := newHistoryRoom(t, Config{}, session)
+				r := newHistoryRoom(t, Config{}, session, budget)
 				r.talk(t, tokens)
 				if r.aBlocks != int(r.a.m.Cfg.NLayer) || r.relocs != 0 || r.evicts != 0 {
 					t.Fatalf("a's history did not grow on the card: a %d of %d blocks there, %d sent to the CPU, %d history pages to host memory (moves %+v)",
@@ -215,7 +272,7 @@ func TestAHistoryMakesRoomOnItsCard(t *testing.T) {
 				}
 			})
 			t.Run("off", func(t *testing.T) {
-				r := newHistoryRoom(t, Config{NoHistoryRoom: true}, session)
+				r := newHistoryRoom(t, Config{NoHistoryRoom: true}, session, budget)
 				r.talk(t, tokens)
 				if r.history != 0 {
 					t.Fatalf("%d moves were made for a's history with NoHistoryRoom set", r.history)

@@ -732,13 +732,8 @@ func (l *Lanes) SetPromptRows(slot, base int, bidir bool) {
 // several rows in causal order, each sequence's rows in order of position;
 // nil where not.
 func (l *Lanes) recWhole(li int, t Tensors, cb *Block, seq, pos []int) *Form {
-	if len(pos) < 2 || cb.Rows == nil {
+	if len(pos) < 2 || cb.Rows == nil || !slices.IsSorted(pos) {
 		return nil
-	}
-	for i, r := range l.order {
-		if r != i {
-			return nil
-		}
 	}
 	l.last = slices.Grow(l.last[:0], max(l.seqs, 1))[:max(l.seqs, 1)]
 	for i := range l.last {
