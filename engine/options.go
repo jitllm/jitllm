@@ -91,6 +91,10 @@ type modelOpts struct {
 	noReoffer bool
 	// roomMaker is WithRoomMaker's.
 	roomMaker func() bool
+	// oneCardAtATime offers a placement's blocks one at a time, every card
+	// after the last, where its device places its cards' runs side by side
+	// (WithRunsSideBySide).
+	oneCardAtATime bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -379,6 +383,11 @@ func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roo
 // of its rows (decode's matvec over them) rather than as a batched chunk at
 // the device's grain (tailrows.go). On by default; off is the A/B arm.
 func WithTailRows(on bool) Option { return func(l *loadOpts) { l.opt.noTailRows = !on } }
+
+// WithRunsSideBySide sets whether a placement over several cards places
+// each card's run of its plan from a goroutine of its own (offerRuns). On by
+// default; off offers every block one at a time, the A/B arm.
+func WithRunsSideBySide(on bool) Option { return func(l *loadOpts) { l.opt.oneCardAtATime = !on } }
 
 // WithProfile arms the per-op nanosecond counters OpProfile reports.
 func WithProfile(on bool) Option { return func(l *loadOpts) { l.opt.profile = on } }
