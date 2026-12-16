@@ -16,11 +16,14 @@
 
 GPU libraries are loaded at run time through
 [`goffi`](https://github.com/go-webgpu/goffi), with no cgo. One card seen by two
-backends is one device (matched by its UUID). `-devices auto` picks one device by
-measuring; `all` (or a bare `gpu`) uses every distinct device, and a bare `cuda`
-or `vulkan` every device of that backend, the fastest filled first; `cuda:1`,
-`vulkan:1`, `hip:1` or `gpu:1` pins one; `metal` is the system's Metal device; `cpu` uses
-none. Releases are built for Linux, macOS and Windows on x86-64 and ARM64.
+backends is one device (matched by its UUID). `-devices auto` (the default)
+measures which backend's device is best and takes it and every other card of
+that backend, with the CPU beside them: a model is placed on the fewest cards
+that hold it, so one that fits a card stays on it. `all` (or a bare `gpu`) uses
+every distinct device, and a bare `cuda` or `vulkan` every device of that
+backend, the fastest filled first; `cuda:1`, `vulkan:1`, `hip:1` or `gpu:1`
+pins one; `metal` is the system's Metal device; `cpu` uses none. Releases are
+built for Linux, macOS and Windows on x86-64 and ARM64.
 
 ## Measured once, then kept
 

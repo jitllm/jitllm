@@ -113,7 +113,8 @@ func WithSlots(slots ...Slot) Option { return func(o *openOpts) { o.slots = slot
 // error, so `if err != nil` never leaks; the Closes are idempotent, so a caller
 // that also closes defensively is safe.
 //
-// "auto" means one device here and a bare "gpu" every GPU; a host with no GPU
+// "auto" means the device measured best and the other cards of its backend
+// (cardsBeside), and a bare "gpu" every GPU; a host with no GPU
 // is an error from both, and the caller decides whether that means "a CPU
 // machine" (auto) or a refusal (gpu).
 func OpenWith(options ...Option) (*GPU, error) {
@@ -169,8 +170,9 @@ func OpenWith(options ...Option) (*GPU, error) {
 // ParseDevices parses the device spec and reports what is wrong with it. The
 // grammar, one line per form:
 //
-//	auto                 one device, chosen by measuring a real matvec on each
-//	                     backend -- and a machine with none is a CPU machine
+//	auto                 the device measured best among the backends, and every
+//	                     other discrete card of its backend (cardsBeside) --
+//	                     and a machine with none is a CPU machine
 //	all                  every distinct device on the host, fastest first
 //	cpu                  no device; the host runs the whole model
 //	gpu                  every GPU, as all; a machine with none is an error
@@ -532,7 +534,7 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 		case "cpu":
 			continue
 		case "auto", "gpu":
-			devs := backend.OpenWith(do)
+			devs := b.openEach(do)
 			if len(devs) == 0 {
 				return fail(fmt.Errorf("tier: no GPU backend on this host"))
 			}
@@ -557,7 +559,8 @@ func openEntries(es []Entry, o openOpts) ([]backend.Device, []sched.Mem, []strin
 				took(e, devs[n])
 				continue
 			}
-			took(e, choose(devs, o.kb))
+			first := choose(devs, o.kb)
+			took(e, order(append([]backend.Device{first}, b.cardsBeside(first, do)...), o.kb)...)
 		case "all":
 			devs, err := b.allDevices(do)
 			if err != nil {
@@ -657,6 +660,8 @@ type hostBackends struct {
 	openMetal     func(backend.Opts) (backend.Device, error)
 	hipCount      func(backend.HIPConfig) int
 	openHIP       func(int, backend.Opts) (backend.Device, error)
+	// openEach is one device of every backend that opens, auto's candidates.
+	openEach func(backend.Opts) []backend.Device
 }
 
 func realBackends() hostBackends {
@@ -668,7 +673,63 @@ func realBackends() hostBackends {
 		openMetal:     backend.OpenMetalWith,
 		hipCount:      backend.HIPCount,
 		openHIP:       backend.OpenHIPWith,
+		openEach:      backend.OpenWith,
 	}
+}
+
+// cardsBeside is every other card of first's backend, which auto offers
+// beside the device it measured best. Offering is not using: the router
+// places a model over the fewest devices that hold it and leaves the rest
+// empty (planShares), so a model that fits first stays on it, and one that
+// does not takes the next card rather than paging through first's link or
+// running on the host. A device whose memory is the host's adds no bandwidth
+// (AGENTS.md, Scope), so none is added, and a unified first takes none beside
+// it. Another backend's cards are not added either: CUDA_VISIBLE_DEVICES
+// narrows CUDA's list and not Vulkan's, and auto must not reach a card the
+// caller hid; all and a bare gpu ask for every backend.
+func (b hostBackends) cardsBeside(first backend.Device, do backend.Opts) []backend.Device {
+	if unified(first) {
+		return nil
+	}
+	do.Enumerating = true
+	at := ordinalOf(first)
+	var out []backend.Device
+	add := func(d backend.Device, err error) {
+		if err != nil {
+			return
+		}
+		if unified(d) || backend.IdentityOf(d).Same(backend.IdentityOf(first)) {
+			d.Close()
+			return
+		}
+		out = append(out, d)
+	}
+	switch first.API() {
+	case "ptx":
+		n, err := b.cudaCount()
+		for i := 0; err == nil && i < n; i++ {
+			if i != at {
+				add(b.openCUDA(i, do))
+			}
+		}
+	case "amdgcn":
+		for i := 0; i < b.hipCount(do.HIP); i++ {
+			if i != at {
+				add(b.openHIP(i, do))
+			}
+		}
+	case "spirv":
+		if do.Vulkan.Device != "" {
+			return nil
+		}
+		infos, err := b.vulkanDevices(do)
+		for _, in := range infos {
+			if err == nil && in.Compute && !in.Software && !in.Unified && in.Index != at {
+				add(b.openVulkan(strconv.Itoa(in.Index), do))
+			}
+		}
+	}
+	return out
 }
 
 // allDevices opens every distinct device on this host. It enumerates rather
