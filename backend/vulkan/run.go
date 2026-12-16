@@ -562,6 +562,9 @@ type Batch struct {
 	n    int
 	open bool
 	err  error
+	// rc is the recording this batch encodes into, nil for a submission's
+	// own command buffer (Recording).
+	rc *Recording
 }
 
 // NewBatch begins recording. Commit must be called, and Ctx holds one command
@@ -600,7 +603,7 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	if err := b.r.c.launchable(k, groups); err != nil {
 		return err
 	}
-	if b.n >= batchSets {
+	if b.rc == nil && b.n >= batchSets {
 		// Out of descriptor sets: submit what is recorded and start again. The
 		// result is correct either way; only the number of drains changes.
 		if err := b.Commit(); err != nil {
@@ -613,7 +616,15 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	}
 	r := b.r
 	c := r.c
-	set, err := r.allocSet(k.layout)
+	cmd := r.cmd
+	var set DescSet
+	var err error
+	if b.rc != nil {
+		cmd = b.rc.cmd
+		set, err = b.rc.allocSet(k.layout)
+	} else {
+		set, err = r.allocSet(k.layout)
+	}
 	if err != nil {
 		b.err = err
 		return err
@@ -633,10 +644,10 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	runtime.KeepAlive(infos)
 	runtime.KeepAlive(writes)
 
-	b.r.c.l.vkCmdBindPipeline(r.cmd, pipeBindCompute, k.pipe)
+	b.r.c.l.vkCmdBindPipeline(cmd, pipeBindCompute, k.pipe)
 	x.bindSet = set
-	b.r.c.l.vkCmdBindDescriptorSets(r.cmd, pipeBindCompute, k.plyt, 0, 1, up(&x.bindSet), 0, nil)
-	c.dispatch(r.cmd, &r.scr.base, k, groups)
+	b.r.c.l.vkCmdBindDescriptorSets(cmd, pipeBindCompute, k.plyt, 0, 1, up(&x.bindSet), 0, nil)
+	c.dispatch(cmd, &r.scr.base, k, groups)
 	// Both masks cover read and write: write -> read alone leaves write ->
 	// write and read -> write unordered. Most kernels form a chain, but two
 	// shapes are not:
@@ -653,13 +664,16 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	x.mb = memBarrier{sType: stMemBarrier,
 		src: accessShaderRead | accessShaderWrite,
 		dst: accessShaderRead | accessShaderWrite}
-	b.r.c.l.vkCmdPipelineBarrier(r.cmd, stageComputeShader, stageComputeShader, 0, 1, up(&x.mb), 0, nil, 0, nil)
+	b.r.c.l.vkCmdPipelineBarrier(cmd, stageComputeShader, stageComputeShader, 0, 1, up(&x.mb), 0, nil, 0, nil)
 	b.n++
 	return nil
 }
 
 // Commit ends the command buffer, submits it and waits.
 func (b *Batch) Commit() error {
+	if b.rc != nil {
+		return fmt.Errorf("vulkan: a recording's batch is ended by Recording.End, not committed")
+	}
 	if !b.open {
 		return b.err
 	}
@@ -791,9 +805,12 @@ func (c *Ctx) Import(p unsafe.Pointer, n int) (*Buf, error) {
 // serves; the one-shot's are separate because a copy may be issued while a
 // batch is recording.
 type ctxScratch struct {
-	bi, oneBI     cmdBeginI
-	si, oneSI     submitInfo
-	cmd, oneCmd   CmdBuffer
+	bi, oneBI   cmdBeginI
+	si, oneSI   submitInfo
+	cmd, oneCmd CmdBuffer
+	// rsi and rcmd are a replay's (Recording).
+	rsi           submitInfo
+	rcmd          CmdBuffer
 	region        bufCopy
 	lay           DescLayout
 	da            descSetAI
