@@ -2034,7 +2034,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if sv.rows > 1 {
 		ph = 1
 	}
-	if g.missUploads(union, rows) {
+	if g.missUploads(l.stream.sp, union, rows) {
 		g.MissUploads[ph]++
 		return false, nil
 	}
