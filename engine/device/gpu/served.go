@@ -3447,24 +3447,29 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowReserved(fmt.Sprintf("block %d's composed buffers", li)) {
 			sv, err = serve()
 		}
-		if err != nil {
+		switch {
+		case errors.Is(err, errFormedAhead):
+			// A walk ahead holds nothing of the part; its prompt widths are
+			// asked for below, beside it.
+		case err != nil:
 			g.fail("the composed block: " + err.Error())
 			if errors.As(err, new(partRoomError)) {
 				return fmt.Sprintf("block %d: its composed part does not fit beside the blocks placed (%s)", li, err)
 			}
 			return fmt.Sprintf("block %d: its composed part does not build on this device (%s)", li, err)
-		}
-		if sv.f.apart(len(l.graph.Out)) {
-			if _, err := g.servedCopy(bs, 1); err != nil {
-				g.fail("the composed block's copy: " + err.Error())
+		default:
+			if sv.f.apart(len(l.graph.Out)) {
+				if _, err := g.servedCopy(bs, 1); err != nil {
+					g.fail("the composed block's copy: " + err.Error())
+				}
 			}
-		}
-		g.prewarmChain(bs)
-		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
-			return why
-		}
-		if !g.codeOnly {
-			g.persistPlace(bs, l, li)
+			g.prewarmChain(bs)
+			if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
+				return why
+			}
+			if !g.codeOnly {
+				g.persistPlace(bs, l, li)
+			}
 		}
 	}
 	// Every prompt width the lane holds a scratch for, and a ragged step's:

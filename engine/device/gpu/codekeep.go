@@ -234,9 +234,15 @@ func (g *devTier) composePlan(li int, p *nn.LayerPlan) string {
 		}
 	}()
 	// A set this composing built has its step's tables formed here, as a
-	// placement forms them, not at the first block moved onto it.
-	g.prewarmComposedTables()
-	return g.prewarmComposedBlock(li, false)
+	// placement forms them, not at the first block moved onto it. Its parts
+	// form side by side, as a placement's do (formAhead): one at a time, a
+	// card holding no block doubled a two-card load.
+	var roomless string
+	g.formAhead(func() {
+		g.prewarmComposedTables()
+		roomless = g.prewarmComposedBlock(li, false)
+	})
+	return roomless
 }
 
 // codeLayer is block li as plan p states it, holding none of its weights:
