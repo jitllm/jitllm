@@ -856,6 +856,14 @@ tuners expressible as data a composer could select from (a shape, a cost
 measured on this host, what it fuses), and prefer that to a special case baked
 into a call site.
 
+**A block is ultimately one fused kernel** (stated by the user). Composing
+op by op pays every intermediate's round trip through memory, each dependent
+kernel's ramp and drain, the latency of small kernels, and a compile and a
+code footprint per kernel on every card. A fusion that measures slower was
+built wrong (work redone in every workgroup, a sync on the critical path,
+lost occupancy, spills): diagnose and fix it, never record it as fusion not
+paying. A measurement of one build is evidence about that build.
+
 **What is missing is the PLURAL**: several devices at once rather than one,
 layer migration across devices rather than only to and from the host, and
 device-side paging. Two instances put one block, and the projection, on
