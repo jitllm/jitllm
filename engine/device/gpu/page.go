@@ -661,6 +661,9 @@ func (g *devTier) fromPeer(p *devShared, after bool, n uint64, pool, streamed bo
 		g.PeerPassed++
 		return
 	}
+	if pd.giveOptional(func() bool { return g.fitsFor(n, pool) }) {
+		return
+	}
 	for !g.fitsFor(n, pool) {
 		v := pd.victim(-1, 0, 0, streamed)
 		if v < 0 || v == headSlot || pd.keepOf(v) > 0 {

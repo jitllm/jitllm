@@ -99,10 +99,13 @@ type historyRoomRun struct {
 
 // historyRoomBudget is the card's budget the gate loads a and b under,
 // measured as each runs alone on the card: what a spends whole once it has
-// given both its answers, what b keeps once its blocks leave (codekeep.go),
-// and two of b's blocks. b fills what a leaves at the load, so a's history
-// outgrows the room left; b demoted, the history has its room; and once a is
-// done, b has room for a block beside a's whole history.
+// given both its answers, and what b spends with two of its blocks on the
+// card, moved back once every block had left (a card keeps no buffers for
+// blocks it does not hold, codekeep.go), each less its rows' walks, which
+// give their room back before any block moves (Stats.OptionalBytes). b fills
+// what a leaves at the load, so a's history outgrows the room left; b
+// demoted, the history has its room; and once a is done, b has room for a
+// block beside a's whole history.
 func historyRoomBudget(t *testing.T, dev string) uint64 {
 	t.Helper()
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoOrchestrate: true}))
@@ -123,7 +126,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if n := instBlocks(a); n != int(a.m.Cfg.NLayer) {
 		t.Fatalf("PRECONDITION: a alone on %s ran %d of %d blocks on the card", dev, n, a.m.Cfg.NLayer)
 	}
-	aWhole := a.gpuTier().Stats().BudgetUsed
+	as := a.gpuTier().Stats()
 	if _, err := e.UnloadModel("a", true); err != nil {
 		t.Fatal(err)
 	}
@@ -135,14 +138,17 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if n := instBlocks(b); n != nb {
 		t.Fatalf("PRECONDITION: b alone on %s placed %d of %d blocks on the card", dev, n, nb)
 	}
-	bWhole := b.gpuTier().Stats().BudgetUsed
 	var moveErr error
 	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nb, nn.CPU) }); err != nil || moveErr != nil {
 		t.Fatalf("moving b's blocks to the CPU: %v %v", err, moveErr)
 	}
-	bKept := b.gpuTier().Stats().BudgetUsed
-	n := aWhole + bKept + 2*((bWhole-bKept)/uint64(nb))
-	t.Logf("a whole with its answers spends %d; b whole %d, %d kept once its blocks leave: budget %d", aWhole, bWhole, bKept, n)
+	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, 2, dev) }); err != nil || moveErr != nil {
+		t.Fatalf("moving two of b's blocks back to %s: %v %v", dev, err, moveErr)
+	}
+	bs := b.gpuTier().Stats()
+	n := as.BudgetUsed - as.OptionalBytes + bs.BudgetUsed - bs.OptionalBytes
+	t.Logf("a whole with its answers spends %d (%d its walks); b with two blocks %d (%d its walks): budget %d",
+		as.BudgetUsed, as.OptionalBytes, bs.BudgetUsed, bs.OptionalBytes, n)
 	return n
 }
 

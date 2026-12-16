@@ -470,6 +470,10 @@ type Stats struct {
 	// each, which a block's move leaves to the blocks still laid on it and
 	// frees with the last of them (bareServed).
 	ComposedArena uint64
+	// OptionalBytes is the part of ComposedBytes the optional parts' (the
+	// rows' walks') instances hold: the room they give back to a block, its
+	// history or the page space before any block pages (dropOptional).
+	OptionalBytes uint64
 	// Allocated is what the device's buffers hold by the backend's own count
 	// (backend.AllocCounter), 0 where it keeps none, and RoundingBytes the
 	// part of BudgetUsed that is the driver's page rounding of them.
@@ -1140,6 +1144,7 @@ func (s *Stats) add(o Stats) {
 	s.ScratchBytes += o.ScratchBytes
 	s.ComposedBytes += o.ComposedBytes
 	s.ComposedArena += o.ComposedArena
+	s.OptionalBytes += o.OptionalBytes
 	s.HeadBytes += o.HeadBytes
 	s.RowLogitsBytes += o.RowLogitsBytes
 	s.SharedBankBytes += o.SharedBankBytes
@@ -2732,6 +2737,13 @@ func (d *devTier) stats() Stats {
 	s.BudgetUsed, s.Slack = d.used, d.slack()
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	d.eachLane(func(l *lane) {
+		for _, sv := range l.served {
+			if sv != nil && sv.optional && sv.inst != nil {
+				s.OptionalBytes += sv.inst.bytes
+			}
+		}
+	})
 	s.CodeBytes = d.codeBytes
 	s.PassesUnheld = d.passesUnheld()
 	if bs := d.bs; d.headPlaced(bs) {

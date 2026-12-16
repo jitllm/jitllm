@@ -315,7 +315,14 @@ func (g *devTier) formRowWalks() {
 // only while n does not fit; their rows then draw on the host. Callers hold
 // g.mu.
 func (g *devTier) dropOptional(n uint64) bool {
-	if g.room(n) {
+	return g.giveOptional(func() bool { return g.room(n) })
+}
+
+// giveOptional is dropOptional until fits holds: a peer's optional parts
+// give their room to another model's block before any of its blocks page
+// out (fromPeer). Callers hold g.mu.
+func (g *devTier) giveOptional(fits func() bool) bool {
+	if fits() {
 		return true
 	}
 	if g.inSub {
@@ -350,7 +357,7 @@ func (g *devTier) dropOptional(n uint64) bool {
 			}
 		})
 		g.RowWalksWithheld++
-		if g.room(n) {
+		if fits() {
 			return true
 		}
 	}
