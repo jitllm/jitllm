@@ -56,12 +56,12 @@ func towerPixels(t *testing.T, s *Instance, img image.Image) ([]float32, model.S
 // towerPixelsAt is towerPixels of img's square i.
 func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32, model.Square) {
 	t.Helper()
-	if err := s.towerReady(); err != nil {
+	if err := readyOf(s, model.InputPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, m := s.tower, s.m
-	tg, ts := m.Tower, tr.s
-	words, pl, err := model.PictureWords(img, &tr.pad, &tr.ent)
+	tr, m := runOf(s, model.InputPixels), s.m
+	tg, ts := pixelGraphs(m), tr.s
+	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func qvlEndToEnd() []string {
 func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	m, g, openOpts := openQVLTower(t, name)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) || tg.Table == nil || len(tg.Classes) < 2 {
 		t.Fatalf("the tower is %+v: want 2x2 merge windows, a size of its own in multiples of one, a rotary", tg)
 	}
@@ -180,7 +180,7 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	if gr, err := tg.SpanGrid(g.Image.W, g.Image.H); err != nil || gr != (model.ImageGrid{T: g.Image.Grid[0], H: g.Image.Grid[1], W: g.Image.Grid[2]}) {
 		t.Fatalf("the picture's grid is %+v (%v), transformers' %v", gr, err, g.Image.Grid)
 	}
-	rows, err := s.EncodePicture(img)
+	rows, encTaps, err := testEncodePictureTaps(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,11 +188,11 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 		t.Fatalf("%d values, transformers' tower %d", len(rows), len(g.Image.EmbdA8))
 	}
 	// Its taps' rows (Qwen3-VL's deepstack) are held as its head's are.
-	if deep := s.EncodedTaps(); len(deep) != len(g.Image.DeepA8) {
+	if deep := encTaps; len(deep) != len(g.Image.DeepA8) {
 		t.Fatalf("%d tap values, transformers' deepstack %d", len(deep), len(g.Image.DeepA8))
 	} else if len(deep) > 0 {
 		dn, dw := nmseOf(deep, g.Image.DeepA8)
-		t.Logf("the tower's %d taps: NMSE %.3e, max|d| %.3g at the engine's arithmetic", len(m.Tower.Taps), dn, dw)
+		t.Logf("the tower's %d taps: NMSE %.3e, max|d| %.3g at the engine's arithmetic", len(pixelGraphs(m).Taps), dn, dw)
 		if math.IsNaN(dn) || dn > 2e-3 {
 			t.Fatalf("the taps' rows sit at NMSE %.3e from transformers' deepstack at the engine's arithmetic", dn)
 		}
@@ -210,16 +210,16 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	rec := m.Container.Vision().Tower
 	was := rec.Entry.Ops[0].Width
 	rec.Entry.Ops[0].Width = 0
-	raster, err := m.BuildTowerGraphs()
+	raster, err := m.BuildSegment(model.InputPixels, 0)
 	rec.Entry.Ops[0].Width = was
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = raster
+	pixelSeg(m).Graphs = raster
 	rs := testInstance(t, m, 64, openOpts...)
-	bad, err := rs.EncodePicture(img)
+	bad, err := testEncodePicture(rs, img)
 	rs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,11 +300,11 @@ func qwen2VLMatchesTransformers(t *testing.T, name string) {
 	}
 	// The engine tower's error against the f32 tower's rows and taps.
 	s := testInstance(t, m, 64, openOpts...)
-	rows, err := s.EncodePicture(img)
+	rows, encTaps, err := testEncodePictureTaps(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, deep := slices.Clone(rows), slices.Clone(s.EncodedTaps())
+	rows, deep := slices.Clone(rows), slices.Clone(encTaps)
 	s.Close()
 	e, _ := nmseOf(rows, g.Image.Embd)
 	ed := 0.0

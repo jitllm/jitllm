@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -222,6 +223,20 @@ func servedBaseModels() []string {
 // stands for its family's.
 func budgetElsewhere() map[string]string {
 	return map[string]string{"synth-gptoss.gguf": "gpt-oss-20b-MXFP4.gguf"}
+}
+
+// nothingToSwap is the fixtures whose page tables a decoded step never
+// writes on a backend, so the page-swap violation has nothing to move there,
+// with the measurement that says so. synth-kimilinear@q8's two mixture banks
+// are 48 KB each: streaming them saves 96 KB of 3.47 MB on Vulkan, and every
+// budget that keeps the blocks and the history on the card holds the whole
+// working set in the experts' pages (2 fills, both at the prompt, between
+// 3.90 and 3.93 MB; nothing streams between 2.3 and 3.87 MB; the pages the
+// arm's history needs do not fit under 2.3 MB), as does the cache of the
+// cached arm. CUDA's composed part is wider, leaves less room, and fills
+// pages in the decoded steps (280 of the unbudgeted run's).
+func nothingToSwap() map[string]string {
+	return map[string]string{"synth-kimilinear@q8 vulkan": "its banks are kilobytes and every working set stays in their pages past the prompt"}
 }
 
 // formedModels is what the front end states and the serving gate does not
@@ -636,6 +651,13 @@ func TestComposedBlocksServe(t *testing.T) {
 				testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", path)
 			}
 			var instOpts []Option
+			// Every tier the model's arms open reads one store: a tier with
+			// none measures what its device does not state each time it
+			// opens -- the workgroup memory a Vulkan unit holds, which sizes
+			// a split's waves -- and a timed measurement taken twice can
+			// differ, so two arms held to the same logits would run different
+			// splits, whose sums differ in their last bits.
+			store := tune.New(tune.NewMemory())
 			m, err := model.Open(jlmOf(t, path))
 			if err != nil {
 				t.Fatal(err)
@@ -840,7 +862,7 @@ func TestComposedBlocksServe(t *testing.T) {
 								soptsOf := func(p prompt) []gpu.Option {
 									n := len(p.ids) + len(p.toks)
 									if _, ok := sopts[n]; !ok {
-										sopts[n] = streamOpts(t, m, dev, a.stream, parts, noGraph, &near, p.ids, p.toks, io...)
+										sopts[n] = append([]gpu.Option{gpu.WithTuneStore(store)}, streamOpts(t, store, m, dev, a.stream, parts, noGraph, &near, p.ids, p.toks, io...)...)
 									}
 									return sopts[n]
 								}
@@ -1081,12 +1103,46 @@ func TestComposedBlocksServe(t *testing.T) {
 										}
 										far = max(far, nmse(out[i], got0[i]))
 									}
-									if streamed == 0 {
+									if why, ok := nothingToSwap()[file+" "+strings.SplitN(dev, ":", 2)[0]]; ok {
+										if streamed != 0 {
+											t.Fatalf("%s no longer holds a decoded step's fills back (%s): %d of its decoded steps filled pages", file, why, streamed)
+										}
+										t.Logf("with every page table swapping two experts: no decoded step of %d fills a page (%s), so there is nothing to swap", len(got0)-1, why)
+									} else if streamed == 0 {
 										t.Fatalf("with every page table swapping two experts no decoded step of %d filled a page (%d fills at the prompt): the arm streamed nothing to swap", len(got0)-1, fills[0])
+									} else {
+										t.Logf("with every page table swapping two experts each of the %d decoded steps of %d that filled pages moves from the arm's own, %.3g at the farthest", streamed, len(got0)-1, far)
 									}
-									t.Logf("with every page table swapping two experts each of the %d decoded steps of %d that filled pages moves from the arm's own, %.3g at the farthest", streamed, len(got0)-1, far)
 								} else if a.stream != 0 {
-									violated("every page table swapping two experts", nn.ComposedBlock, nil, gpu.WithPageFault(gpu.PageFaultSwap))
+									// The band is the reference's own width, and a fixture
+									// whose experts are alike sits so far from the float
+									// reference (synth-kimilinear@q8: 0.718) that a swap
+									// moves its logits by 0.837 at the farthest and reads a
+									// median 1.0 and a worst 1.59 against 2.87, inside it.
+									// As on the budget arm, the swap is held to the arm's
+									// own run: a run it leaves whole is a page table not read.
+									p := panel[0]
+									out, bst, _, fills := composedDecodeSteps(t, m, io, dev, p.ids, p.toks, parts, noGraph, false, nil, slices.Concat([]gpu.Option{tile, gpu.WithPageFault(gpu.PageFaultSwap)}, soptsOf(p))...)
+									if n, d := bst.ServedPart(nn.ComposedBlock); n == 0 || d != 0 {
+										t.Fatalf("the arm with every page table swapping two experts served the blocks %d times and declined them %d", n, d)
+									}
+									far, moved := 0.0, 0
+									for i := range got0 {
+										if !slices.Equal(out[i], got0[i]) {
+											moved++
+											far = max(far, nmse(out[i], got0[i]))
+										}
+									}
+									if why, ok := nothingToSwap()[file+" "+strings.SplitN(dev, ":", 2)[0]]; ok {
+										if n := fills[len(fills)-1] - fills[0]; n != 0 {
+											t.Fatalf("%s no longer holds a decoded step's fills back (%s): its decoded steps filled %d pages", file, why, n)
+										}
+										t.Logf("with every page table swapping two experts: no decoded step of %d fills a page (%s), so there is nothing to swap", len(fills)-1, why)
+									} else if moved == 0 {
+										t.Fatalf("with every page table swapping two experts no step of %d moves from the arm's own: the page table is not read", len(got0))
+									} else {
+										t.Logf("with every page table swapping two experts %d steps of %d move from the arm's own, %.3g at the farthest", moved, len(got0), far)
+									}
 								}
 								if a.stream != 0 {
 									violated("every block's pages left as the last call filled them", nn.ComposedBlock, nil, gpu.WithPageFault(gpu.PageFaultStale))

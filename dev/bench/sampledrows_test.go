@@ -1,8 +1,10 @@
 package bench
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"testing"
@@ -17,8 +19,10 @@ import (
 
 // TestSampledRowsStep times a decode step of R sessions leasing one
 // instance on one card, every block and the head placed, as the server's
-// step loop takes it: the rows sampled at temperature 0.8 (top-k 40, top-p
-// 0.95, a seed each) against the same rows greedy, and the sampled rows'
+// step loop takes it: the rows sampled (a seed each) against the same rows
+// greedy, at temperature 0.8 with top-k 40 and top-p 0.95, with no top-k
+// and top-p 0.95, and by the model's stated draw (engine.StatedSampler);
+// and the sampled rows'
 // two ways to their tokens -- drawn in the step (engine.Run.Draw) and their
 // logits read back and drawn on the host one row after another, each row
 // holding the instance for its draw. Paired and interleaved (RULE 2): the
@@ -40,19 +44,48 @@ func TestSampledRowsStep(t *testing.T) {
 		t.Skipf("NO DEVICE (%v): this measurement proved nothing", err)
 	}
 	defer g.Close()
-	for _, R := range []int{8, 32} {
-		t.Run(fmt.Sprint("R", R), func(t *testing.T) { sampledRows(t, m, g, R) })
+	samplers := []struct {
+		name string
+		smp  engine.Sampler
+	}{
+		{"k40", engine.Sampler{Temp: 0.8, TopK: 40, TopP: 0.95}},
+		{"k0p95", engine.Sampler{Temp: 0.8, TopP: 0.95}},
+	}
+	if gen := m.Cfg.Generation; gen != nil {
+		samplers = append(samplers, struct {
+			name string
+			smp  engine.Sampler
+		}{"stated", *engine.StatedSampler(*gen, 96)})
+	}
+	for _, sm := range samplers {
+		for _, R := range []int{8, 32} {
+			t.Run(fmt.Sprint(sm.name, "/R", R), func(t *testing.T) {
+				t.Logf("sampler %+v", sm.smp)
+				sampledRows(t, m, g, R, sm.smp, false)
+			})
+		}
+	}
+	// The card's kernels of a drawn step, on its own clock: what the draw
+	// adds to the greedy step, by kernel. Untimed; the instrument is armed
+	// before anything is recorded.
+	for _, sm := range samplers[:2] {
+		t.Run(fmt.Sprint("profile/", sm.name, "/R32"), func(t *testing.T) { sampledRows(t, m, g, 32, sm.smp, true) })
 	}
 }
 
-func sampledRows(t *testing.T, m *model.Model, g *gpu.GPU, R int) {
+func sampledRows(t *testing.T, m *model.Model, g *gpu.GPU, R int, base engine.Sampler, prof bool) {
 	const rounds, iters, capacity = 24, 16, 96
 	ctx := context.Background()
 	in := testInstance(t, m, capacity)
 	defer in.Close()
+	st0 := g.Stats()
+	t0 := time.Now()
 	if err := in.SetDevice(g); err != nil {
 		t.Fatal(err)
 	}
+	st := g.Stats()
+	t.Logf("placement: %v, %d forms asked taking %v", time.Since(t0).Round(time.Millisecond), st.FormAsks-st0.FormAsks,
+		(st.FormTook - st0.FormTook).Round(time.Millisecond))
 	if in.GPULayers() != m.Cfg.NLayer || !in.HeadOnDevice() {
 		t.Fatalf("%d of %d blocks on the card, head there %v: %s", in.GPULayers(), m.Cfg.NLayer, in.HeadOnDevice(), g.Err())
 	}
@@ -92,7 +125,8 @@ func sampledRows(t *testing.T, m *model.Model, g *gpu.GPU, R int) {
 	// start puts every session back at its prompt, untimed.
 	start := func(a *arm) {
 		for i, s := range sess {
-			smp[i] = engine.Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, Seed: int64(1 + i)}
+			smp[i] = base
+			smp[i].Seed = int64(1 + i)
 			smp[i].Prime(prompts[i])
 			if err := s.Run(ctx, engine.PhasePrefill, func(in *engine.Instance) error {
 				in.Reset()
@@ -159,6 +193,27 @@ func sampledRows(t *testing.T, m *model.Model, g *gpu.GPU, R int) {
 			step(a)
 		}
 		return time.Since(t0)
+	}
+	if prof {
+		g.Counters().SetCUDAKernelTiming(true)
+		defer g.Counters().SetCUDAKernelTiming(false)
+		for _, a := range arms[:2] {
+			timed(a)
+			timed(a)
+			g.Counters().CUDAKernelTimes()
+			timed(a)
+			us, n := g.Counters().CUDAKernelTimes()
+			names := slices.SortedFunc(maps.Keys(us), func(x, y string) int { return cmp.Compare(us[y], us[x]) })
+			var tot float64
+			for _, k := range names {
+				tot += us[k]
+			}
+			t.Logf("%s, R=%d: the card's kernels %.3f ms a step", a.name, R, tot/1e3/iters)
+			for _, k := range names[:min(len(names), 30)] {
+				t.Logf("  %-80.80s %8.3f ms a step %5.1f%%  launches a step %5.1f", k, us[k]/1e3/iters, 100*us[k]/tot, float64(n[k])/iters)
+			}
+		}
+		return
 	}
 	for _, a := range arms {
 		timed(a)

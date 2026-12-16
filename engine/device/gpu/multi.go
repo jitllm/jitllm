@@ -469,14 +469,8 @@ func (g *GPU) beginRuns(model uint64) (func(), bool) {
 	ds := g.devices()
 	for _, d := range ds {
 		d.knowLinks()
-		d.inRuns.Store(true)
 	}
-	return func() {
-		for _, d := range ds {
-			d.inRuns.Store(false)
-		}
-		done()
-	}, true
+	return done, true
 }
 
 // prepPlanned is prepLayer for an offer of a run (nn.RunPlacer): block li
@@ -3171,7 +3165,7 @@ func (g *GPU) callDevs(sid uint64, buf []*devTier) []*devTier {
 // copies, every device holding a copy of a history too (hostCopies). A card
 // a page is copied from (fastestHolder) is not among them: the copy reads it
 // under its g.mu, which a staging there holds across each change it makes
-// (prepLayer, prewarmKV), and a holder busy past lockSoon is passed over.
+// (prepLayer, prewarmKV), and a holder whose g.mu is held is passed over.
 func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) []*devTier {
 	buf = g.callDevs(sid, buf)
 	for i, o := range sids {

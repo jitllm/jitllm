@@ -89,12 +89,12 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	var flat []int32
 	pairs := 0
 	for _, sp := range spans {
-		if sp.Picture == nil {
+		if picOf(sp) == nil {
 			flat = append(flat, sp.Tokens...)
 			continue
 		}
 		pairs++
-		for range sp.PicRows {
+		for range inRows(sp) {
 			flat = append(flat, pad[0])
 		}
 	}
@@ -110,13 +110,13 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	}
 	s := testInstance(t, m, 4096)
 	defer s.Close()
-	enc, err := s.encodePictures(spans, 0)
+	enc, err := s.encodeSpans(spans, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var first []float32
 	for _, sp := range enc {
-		if sp.Frame == nil {
+		if frameOf(sp) == nil {
 			continue
 		}
 		for _, v := range sp.Embd {
@@ -130,17 +130,17 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	}
 	still := slices.Clone(spans)
 	for i := range still {
-		if still[i].Frame != nil {
-			still[i].Frame = still[i].Picture
+		if frameOf(still[i]) != nil {
+			setPair(&still[i], picOf(still[i]), picOf(still[i]))
 			break
 		}
 	}
-	enc, err = s.encodePictures(still, 0)
+	enc, err = s.encodeSpans(still, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, sp := range enc {
-		if sp.Frame == nil {
+		if frameOf(sp) == nil {
 			continue
 		}
 		var d, n float64

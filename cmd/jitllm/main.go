@@ -1116,6 +1116,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
 					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
 			}
+			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
+				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
+					"%d holder(s) passed over busy, %.2f s asking holders for their locks\n",
+					ds.HostPages, ds.PeerPages, ds.HostExpertPages, ds.PeerExpertPages, ds.PeerBusy, sec(ds.TPeerLock))
+			}
 			if at, tw := g.CacheCoverage(); len(at) > 0 {
 				q := func(v []float64) string {
 					w := append([]float64(nil), v...)

@@ -610,6 +610,14 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 		r := Run{Instance: st, Tokens: toks[i], Logits: logits}
 		if mode == stepDraw {
 			r.Draw = &Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, RepeatPen: 1.1, Seed: int64(1 + i)}
+			if i == 1 {
+				// No top-k: the whole row's walk (nn.RowDraw). A synthetic
+				// model's row is flat enough that top-p's survivors pass the
+				// candidates and every step hands the row back; a low
+				// temperature under min-p's floor keeps them among the
+				// candidates (synth-hf-inkling2's row still passed them at 0.8).
+				r.Draw.TopK, r.Draw.MinP, r.Draw.Temp = 0, 0.5, 0.05
+			}
 			r.Draw.Prime(ids)
 		}
 		runs = append(runs, r)
@@ -647,9 +655,10 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 	}
 	c0, d0 := g.Stats(), g.DevStats()
 	r0 := m.Container.Reads()
-	var drew int64
+	var drew, back int64
 	for _, r := range runs {
 		drew -= r.Instance.SampledOnDevice
+		back -= r.Instance.SampledBack
 	}
 	w := countAllocs(func() {
 		for k := range n {
@@ -658,9 +667,11 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 	})
 	for _, r := range runs {
 		drew += r.Instance.SampledOnDevice
+		back += r.Instance.SampledBack
 	}
-	if mode == stepDraw && drew != int64(n*len(runs)) {
-		t.Fatalf("the card drew %d of the window's %d rows' tokens: the arm did not run the draws it names", drew, n*len(runs))
+	if mode == stepDraw && (drew+back != int64(n*len(runs)) || back >= int64(n)) {
+		t.Fatalf("the card drew %d of the window's %d rows' tokens and handed %d back: the arm did not run the draws it names",
+			drew, n*len(runs), back)
 	}
 	c1 := g.Stats()
 	rows := 0

@@ -67,7 +67,7 @@ func (s *Instance) prefillMixedAt(slot int, spans ...model.Span) ([]float32, err
 
 // prefillSpans is prefillMixedAt under the pager the caller holds.
 func (s *Instance) prefillSpans(slot int, spans ...model.Span) ([]float32, error) {
-	spans, err := s.encodePictures(spans, 0)
+	spans, err := s.encodeSpans(spans, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -35,7 +35,7 @@ func TestEveryTowerRunsSSE(t *testing.T) {
 				defer m.Close()
 				s := testInstance(t, m, 64, opts...)
 				defer s.Close()
-				rows, err := s.EncodePicture(pic)
+				rows, err := testEncodePicture(s, pic)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -153,10 +153,11 @@ func (f *Frames) readPlanned(b int, pl *ioPlan, page []byte, base uint64, runs [
 		// An expert page goes to the source's view, within its budget, as
 		// the host's working set of the experts the card streams; any other
 		// page goes to the cache, which keeps it by its heat.
+		rs := f.runRanges(pl, base, psize, runs)
 		if f.file.expertPage(b) {
-			src.adopt(pl, b, page, pl.ranges)
+			src.adopt(pl, b, page, rs)
 		} else if cv := src.cacheView; cv != nil {
-			cv.adopt(pl, b, page, f.runRanges(pl, base, psize, runs))
+			cv.adopt(pl, b, page, rs)
 		}
 	}
 	return err
@@ -429,10 +430,7 @@ func (f *Frames) claimFor(b int, kind claimKind) error {
 			return errNoRoom
 		}
 	}
-	f.tick++
-	if f.used != nil {
-		f.used[b] = f.tick
-	}
+	f.stamp(b)
 	if f.pages[b] != nil {
 		if !spec {
 			f.unspec(b)

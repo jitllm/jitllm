@@ -47,7 +47,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
@@ -63,7 +63,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(pn) || pn > 1e-10 || pw > 1e-5 {
 		t.Fatalf("the picture is not the processor's: NMSE %.3e, max|d| %.2e", pn, pw)
 	}
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +80,12 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildSegment(model.InputPixels, 0)
 		edit()
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		return testInstance(t, m, 64, WithKVF16(false))
 	}
 	// The violations: BICUBIC in place of BILINEAR, and the table not
@@ -112,7 +112,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	})
 	bad, _ := towerPixels(t, bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	nb, _ := nmseOf(bad, g.Image.PX)
 	t.Logf("violation (BICUBIC): NMSE %.3e", nb)
 	if !(nb > 1e-6) {
@@ -132,13 +132,13 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 			*res = stated
 		}
 	})
-	brows, err := ts.EncodePicture(img)
+	brows, err := testEncodePicture(ts, img)
 	if err != nil {
 		t.Fatal(err)
 	}
 	nt, _ := nmseOf(brows, g.Image.EmbdA8)
 	ts.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	t.Logf("violation (the table not resized): NMSE %.3e", nt)
 	if !(nt > 10*clean && nt > 2e-3) {
 		t.Fatalf("VIOLATION: the table not resized reads NMSE %.3e against a clean %.3e", nt, clean)

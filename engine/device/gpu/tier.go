@@ -647,6 +647,9 @@ type Stats struct {
 	// SampleWindowBytes counts the bytes of the sampler's count window
 	// written to the card: the row once, then the counts that changed.
 	SampleWindowBytes int64
+	// RowDrawsBack counts a joint step's rows the whole row's walk handed
+	// back, their survivors past its candidates (nn.RowDraw).
+	RowDrawsBack int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -970,9 +973,11 @@ type Stats struct {
 	// holding the page, PeerExpertBytes the bytes of those.
 	HostExpertPages, PeerExpertPages int
 	PeerExpertBytes                  uint64
-	// PeerBusy is a faster holder passed over, its lock held past the wait
-	// (lockSoon): the page came from the next source.
-	PeerBusy int
+	// PeerBusy is a faster holder passed over, its lock held (fastestHolder):
+	// the page came from the next source. TPeerLock is the time spent asking
+	// holders for their locks.
+	PeerBusy  int
+	TPeerLock time.Duration
 	// RopeTableUploads is the rotary table rows taken from the caller rather
 	// than computed on the device: a picture's rows, whose table is the
 	// caller's of its grid.
@@ -1112,6 +1117,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerExpertPages += o.PeerExpertPages
 	s.PeerExpertBytes += o.PeerExpertBytes
 	s.PeerBusy += o.PeerBusy
+	s.TPeerLock += o.TPeerLock
 	s.KVBytes += o.KVBytes
 	s.KVPoolBytes += o.KVPoolBytes
 	s.KVFreeBytes += o.KVFreeBytes
@@ -1156,6 +1162,7 @@ func (s *Stats) add(o Stats) {
 	s.RagHeadOne += o.RagHeadOne
 	s.SampleReads += o.SampleReads
 	s.SampleWindowBytes += o.SampleWindowBytes
+	s.RowDrawsBack += o.RowDrawsBack
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
@@ -1716,11 +1723,6 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
-	// inRuns says the card is placing a run of a plan (GPU.beginRuns), each
-	// block's upload under mu: a page asked of it then is passed over at
-	// the first busy try (fastestHolder), not after peerTries, as its lock
-	// is held for most of the run.
-	inRuns atomic.Bool
 	// warmWG and warmStop are the warm read behind placement (warmStreams).
 	warmWG   sync.WaitGroup
 	warmStop atomic.Bool
