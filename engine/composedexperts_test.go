@@ -16,6 +16,7 @@ import (
 	"github.com/jitllm/jitllm/sched"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -602,7 +603,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
 		for _, dev := range stepDevices() {
 			t.Run(name+"/"+dev, func(t *testing.T) {
-				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()))
+				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
@@ -705,7 +706,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
 		for _, dev := range stepDevices() {
 			t.Run(name+"/"+dev, func(t *testing.T) {
-				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()))
+				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
@@ -790,7 +791,7 @@ const (
 // table for the arm's page violations to move, and a decode whose misses all
 // run on the host fills no page. The host's side of a miss is
 // TestMissesFollowTheMeasuredCost's.
-func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
+func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
 	case streamBudget:
@@ -804,7 +805,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// ended, how many pages its decoded steps filled, and whether every
 		// block stayed there and the composer ran every step's.
 		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool) {
-			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()),
+			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(store),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
