@@ -37,12 +37,14 @@ func TestPageGateWaitsForTheHost(t *testing.T) {
 	for _, d := range devs {
 		defer d.Close()
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	rng := rand.New(rand.NewSource(41))
 	gated := 0
 	for _, d := range devs {
 		t.Run(d.API(), func(t *testing.T) {
+			// The lane makes the device's context current on this thread, which
+			// is never unlocked: a thread left holding a context the test then
+			// destroys ends with this goroutine instead of serving the next test.
+			runtime.LockOSThread()
 			if _, err := d.Compile(mustGate(t, d, 3, 8, time.Second)); d.API() != "ptx" {
 				if err == nil || !strings.Contains(err.Error(), "page gate is not lowered") {
 					t.Fatalf("%s compiled a page gate with no wait to lower it to (%v)", d.API(), err)
