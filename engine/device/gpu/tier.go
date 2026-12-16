@@ -1025,9 +1025,10 @@ type Stats struct {
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
-	// again from that block, and CardRedone the blocks they ran again;
-	// CardReads the selection logs read once a submission was through.
-	CardBlocks, CardResumes, CardRedone, CardReads int
+	// again from that block, CardRedone the blocks they ran again and
+	// CardHeads the heads; CardReads the selection logs read once a
+	// submission was through.
+	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// CardGates counts the page gates the host filled behind a token on the
 	// card (doorbell.go), and GateSecs the time the card waited on them, from
 	// the host seeing the flag to the gate word landing. MissUpBlocks counts
@@ -1322,6 +1323,7 @@ func (s *Stats) add(o Stats) {
 	s.CardBlocks += o.CardBlocks
 	s.CardResumes += o.CardResumes
 	s.CardRedone += o.CardRedone
+	s.CardHeads += o.CardHeads
 	s.CardReads += o.CardReads
 	s.CardGates += o.CardGates
 	s.MissUpBlocks += o.MissUpBlocks
