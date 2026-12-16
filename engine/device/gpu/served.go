@@ -3449,8 +3449,15 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		}
 		switch {
 		case errors.Is(err, errFormedAhead):
-			// A walk ahead holds nothing of the part; its prompt widths are
-			// asked for below, beside it.
+			// A walk ahead holds nothing of the part: whether it writes apart
+			// from x is known once it is formed, so the copy that would take
+			// its output is asked beside it, with its chain's and its forms
+			// over passes.
+			g.servedCopy(bs, 1)
+			g.prewarmChain(bs)
+			if why := g.passesRoomless(l, li, bs, false, "the composed block over passes: "); why != "" {
+				return why
+			}
 		case err != nil:
 			g.fail("the composed block: " + err.Error())
 			if errors.As(err, new(partRoomError)) {
