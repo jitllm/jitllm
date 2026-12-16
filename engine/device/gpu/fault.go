@@ -213,6 +213,10 @@ func (f *Faults) MoEFaultSeen() (rewired, unsourced, oneRow int64) {
 	return f.moeSeen[0].Load(), f.moeSeen[1].Load(), f.moeSeen[2].Load()
 }
 
+// rewritesComposer reports that a fault rewrites the card's composer
+// (rewriteComposer): its forms are its own.
+func (g *devTier) rewritesComposer() bool { return g.fault != nil }
+
 func (g *devTier) rewriteComposer(r *composer.Registry) {
 	if g.fault == nil {
 		return
