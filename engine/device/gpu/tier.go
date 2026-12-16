@@ -970,9 +970,11 @@ type Stats struct {
 	// holding the page, PeerExpertBytes the bytes of those.
 	HostExpertPages, PeerExpertPages int
 	PeerExpertBytes                  uint64
-	// PeerBusy is a faster holder passed over, its lock held past the wait
-	// (lockSoon): the page came from the next source.
-	PeerBusy int
+	// PeerBusy is a faster holder passed over, its lock held (fastestHolder):
+	// the page came from the next source. TPeerLock is the time spent asking
+	// holders for their locks.
+	PeerBusy  int
+	TPeerLock time.Duration
 	// RopeTableUploads is the rotary table rows taken from the caller rather
 	// than computed on the device: a picture's rows, whose table is the
 	// caller's of its grid.
@@ -1112,6 +1114,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerExpertPages += o.PeerExpertPages
 	s.PeerExpertBytes += o.PeerExpertBytes
 	s.PeerBusy += o.PeerBusy
+	s.TPeerLock += o.TPeerLock
 	s.KVBytes += o.KVBytes
 	s.KVPoolBytes += o.KVPoolBytes
 	s.KVFreeBytes += o.KVFreeBytes

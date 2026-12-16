@@ -407,6 +407,28 @@ func isCapacityDecline(why string) bool {
 	return false
 }
 
+// pbPageSources is where g's cards took their pages from, nil for a model
+// with no device.
+func pbPageSources(g *gpu.GPU) *v1.PageSources {
+	if g == nil {
+		return nil
+	}
+	st := g.Stats()
+	return &v1.PageSources{
+		HostTensors:     int64(st.HostPages),
+		PeerTensors:     int64(st.PeerPages),
+		HostTensorBytes: pbBytes(st.HostPageBytes),
+		PeerTensorBytes: pbBytes(st.PeerPageBytes),
+		ExpertHits:      int64(st.StreamCacheHits),
+		ExpertMisses:    int64(st.StreamCacheMisses),
+		HostExpertPages: int64(st.HostExpertPages),
+		PeerExpertPages: int64(st.PeerExpertPages),
+		PeerExpertBytes: pbBytes(st.PeerExpertBytes),
+		PeerBusy:        int64(st.PeerBusy),
+		PeerLockMicros:  st.TPeerLock.Microseconds(),
+	}
+}
+
 func pbResidency(lm *LoadedModel) *v1.Residency {
 	m, fr := lm.m, lm.frames()
 	frames, in, out := m.PageStats(fr)
