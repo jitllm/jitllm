@@ -104,6 +104,13 @@ type Runner struct {
 	// here, and a selection of the form's own that differs from the one
 	// the other device made is ErrPicksDiffer.
 	Picks, Want []uint32
+	// Route, where set, is called with each call's selection as its
+	// experts are paged in (nn.ExecutionSetup.Route).
+	Route  func(*nn.Routed)
+	routed nn.Routed
+	// routeIn and routeOut are the call's router rows as Form.RouteAt
+	// found them.
+	routeIn, routeOut []float32
 }
 
 // NewRunner is a runner of forms on dev, paging through res, its rotary
@@ -193,7 +200,13 @@ func (r *Runner) Form(b *Bound, f *Form, li int) error {
 		r.dev.Calls(c, f.Codes[lo:])
 		return nil
 	}
-	r.dev.Calls(c, f.Codes[lo:f.Split])
+	if at := f.RouteAt; r.Route != nil && at >= lo && at <= f.Split {
+		r.dev.Calls(c, f.Codes[lo:at])
+		r.routeRows(b, f, 1)
+		r.dev.Calls(c, f.Codes[at:f.Split])
+	} else {
+		r.dev.Calls(c, f.Codes[lo:f.Split])
+	}
 	if r.Picks != nil {
 		k := f.SelN / max(f.Rows, 1)
 		if !f.Picks || len(r.Picks) != k || len(r.Want) != k {
@@ -224,6 +237,9 @@ func (r *Runner) Codes(b *Bound, f *Form, li, lo, hi, k int) error {
 				r.res.DropRows()
 				return err
 			}
+		}
+		if i == f.RouteAt && r.Route != nil {
+			r.routeRows(b, f, k)
 		}
 		if i == f.Split && f.Split > 0 {
 			if err := r.experts(b, f, li, k, false); err != nil {
@@ -280,6 +296,9 @@ func (r *Runner) experts(b *Bound, f *Form, li, n int, count bool) error {
 			}
 		}
 	}
+	if r.Route != nil {
+		r.route(b, f, li, n, k, picks, count)
+	}
 	if len(r.picked) < ne {
 		r.picked = make([]bool, ne)
 	}
@@ -319,6 +338,40 @@ func (r *Runner) experts(b *Bound, f *Form, li, n int, count bool) error {
 		r.sel = r.sel[1:]
 	}
 	return r.res.Experts(li, r.sel, count)
+}
+
+// routeRows copies the router's input rows and product of b's n rows out
+// of its own buffers, where form f holds them (Form.RouteAt); nil where not.
+func (r *Runner) routeRows(b *Bound, f *Form, n int) {
+	rows := func(dst []float32, i, w int) []float32 {
+		if i < 0 || w <= 0 || len(b.Own[i]) < n*w {
+			return nil
+		}
+		src := unsafe.Slice((*float32)(unsafe.Pointer(unsafe.SliceData(b.Own[i]))), n*w)
+		return append(dst[:0], src...)
+	}
+	r.routeIn = rows(r.routeIn, f.RouteIn, f.RouteW)
+	r.routeOut = rows(r.routeOut, f.RouteOut, f.RouteE)
+}
+
+// route hands Route block li's call over n rows: their positions and picks,
+// and the router's rows routeRows copied.
+func (r *Runner) route(b *Bound, f *Form, li, n, k int, picks []uint32, step bool) {
+	rt := &r.routed
+	*rt = nn.Routed{Li: li, N: n, K: k, Step: step, Picks: picks}
+	if len(b.Pos) >= 1+n {
+		rt.Pos = b.Pos[1 : 1+n]
+	}
+	if f.RouteAt >= 0 {
+		if len(r.routeIn) == n*f.RouteW {
+			rt.In, rt.Width = r.routeIn, f.RouteW
+		}
+		if len(r.routeOut) == n*f.RouteE {
+			rt.Out, rt.E = r.routeOut, f.RouteE
+		}
+	}
+	r.routeIn, r.routeOut = r.routeIn[:0], r.routeOut[:0]
+	r.Route(rt)
 }
 
 // Stash saves (save) or loads the values crossing form f's last history
