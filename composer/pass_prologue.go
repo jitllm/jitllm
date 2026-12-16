@@ -30,6 +30,9 @@ type Prologue struct {
 	// loop where the producer reduces over its workgroup: its latency is
 	// paid before any weight word is summed.
 	Trips int
+	// FirstRows runs, where each workgroup reads its own rows, the first
+	// workgroup's rows in every workgroup: a gate's violation.
+	FirstRows bool
 }
 
 func (Prologue) Name() string { return "prologue" }
@@ -134,18 +137,37 @@ func pays(pr *Kernel, cs []*Kernel, d Device) bool {
 		return true
 	}
 	words := func(b Buf) int64 { return (b.bytes() + 3) / 4 }
-	var in, out int64
+	var in, out, rowIn int64
 	for _, b := range pr.Bufs {
 		switch b.Kind {
 		case BufIn:
 			in += words(b)
+			if pr.Capacity > 0 && (len(b.Shape) > 0 && b.Shape[0] == pr.Capacity || b.Shape == nil && b.Extent%pr.Capacity == 0) {
+				rowIn += words(b)
+			}
 		case BufOut:
 			out += words(b)
 		}
 	}
+	// A call of a band runs at most its rows (Device.SplitRows): a
+	// workgroup of a consumer reading its own rows reads those rows of what
+	// the producer reads by the row, and the whole of the rest.
+	rows := pr.Capacity
+	if d.SplitRows > 0 && d.SplitRows < rows {
+		rows = d.SplitRows
+	}
 	extra := -in - out
 	for _, c := range cs {
-		extra += int64(c.Elements()) * in
+		R := sliceRows(pr, c)
+		if R == 0 {
+			extra += int64(c.Elements()) * in
+			continue
+		}
+		units := (rows + R - 1) / R
+		extra += int64(units*c.Elements()/c.Space[0]) * (in - rowIn + rowIn/int64(pr.Capacity)*int64(R))
+	}
+	if rows < pr.Capacity && sliceRows(pr, cs[0]) > 0 {
+		extra += (in + out) * int64(pr.Capacity-rows) / int64(pr.Capacity)
 	}
 	return extra <= int64(d.Launch)
 }
@@ -153,6 +175,7 @@ func pays(pr *Kernel, cs []*Kernel, d Device) bool {
 // fits says producer pr runs in kernel c's workgroups: a producer with no
 // facts about its space, the kernel the two make within Words.
 func (p Prologue) fits(pr, c *Kernel, d Device) bool {
+	R := sliceRows(pr, c)
 	if !c.Work || c.Group <= 0 || c.Kind == PrimMatrix || pr.Positions != nil || pr.Heads != nil || pr.Quarter != nil || pr.Rows != 0 || pr.Clamp != 0 ||
 		pr.Seq != nil || len(pr.Args) > 0 || len(pr.Ptrs) > 0 || pr.Part != c.Part || pr.Of != c.Of {
 		return false
@@ -196,6 +219,9 @@ func (p Prologue) fits(pr, c *Kernel, d Device) bool {
 		}
 	} else {
 		n := pr.Elements()
+		if R > 0 {
+			n = R * n / pr.Capacity
+		}
 		if len(pr.Loops) > 0 || exchanges && n > c.Group || shuffles && n%d.warp() != 0 {
 			return false
 		}
@@ -237,6 +263,9 @@ func (p Prologue) fits(pr, c *Kernel, d Device) bool {
 			return false
 		case readsOperand(c, b.Operand):
 			n := b.bytes()
+			if R > 0 {
+				n = n / int64(pr.Capacity) * int64(R)
+			}
 			if n == 0 || !sameShapeRead(c, b) {
 				return false
 			}
@@ -247,7 +276,7 @@ func (p Prologue) fits(pr, c *Kernel, d Device) bool {
 	// The device's workgroup memory bounds it as the lowering does: Metal's
 	// is 32 KiB, under the profile's words.
 	fits := words <= p.Words && (d.Shared <= 0 || 4*words <= d.Shared)
-	return read && fits && !readsASlice(pr, c) && (!whole || oneWave(c, 4*words, d) && p.short(pr, c))
+	return read && fits && (R > 0 || !readsASlice(pr, c)) && (!whole || oneWave(c, 4*words, d) && p.short(pr, c))
 }
 
 // readsASlice says a workgroup of c reads only part of what pr writes: a
@@ -400,29 +429,70 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 	k.Passes = append(append([]string(nil), c.Passes...), p.Name())
 	// What c reads of pr is workgroup memory: its buffer, and pr's stores
 	// to it, one slot of k.
+	// Where each workgroup reads its own rows (sliceRows), the array holds
+	// those R rows, the first at the workgroup's leading coordinate times R.
+	R := sliceRows(pr, c)
 	shared := map[Operand]int{}
+	row := map[Operand]int{}
 	for bi, b := range k.Bufs {
 		if _, ok := shared[b.Operand]; ok || b.Kind != BufIn {
 			continue
 		}
 		for _, x := range pr.Bufs {
 			if x.Kind == BufOut && x.Operand == b.Operand {
-				b.Kind, b.Size = BufShared, int(x.bytes()/int64(ElemBytes(x)))
+				n := int(x.bytes() / int64(ElemBytes(x)))
+				b.Kind, b.Size = BufShared, n
 				b.Shape, b.Extent = x.Shape, x.Extent
+				if R > 0 {
+					row[b.Operand] = n / pr.Capacity
+					b.Size = R * row[b.Operand]
+					if len(b.Shape) > 0 {
+						b.Shape = slices.Clone(b.Shape)
+						b.Shape[0] = R
+					}
+					if b.Extent > 0 {
+						b.Extent = b.Size
+					}
+				}
 				k.Bufs[bi] = b
 				shared[b.Operand] = bi
 			}
 		}
 	}
+	first, own := -1, -1
+	if R > 0 {
+		first = k.bin(OpMul, ir.U32, k.add(Node{Op: OpCoord, A: 0, Type: ir.U32}), k.u32(R))
+		own = first
+		if p.FirstRows {
+			own = k.u32(0)
+		}
+	}
+	// rebase is an access of operand o at flat index ix or coordinates ax
+	// moved to rows from first on.
+	rebase := func(o Operand, ix int, ax []int, first int) (int, []int) {
+		e, ok := row[o]
+		if !ok {
+			return ix, ax
+		}
+		if ax != nil {
+			ax = slices.Clone(ax)
+			ax[0] = k.bin(OpSub, ir.U32, ax[0], first)
+			return ix, ax
+		}
+		return k.bin(OpSub, ir.U32, ix, k.bin(OpMul, ir.U32, first, k.u32(e))), nil
+	}
 	// One array an output: c's other buffers of it -- a gather's flat
 	// reads beside reads at coordinates -- read the array the producer fills.
+	var loads []int
 	for i, nd := range k.Nodes {
-		if nd.Op != OpLoad || k.Bufs[nd.Buf].Kind != BufIn {
-			continue
+		if at, ok := shared[k.Bufs[nd.Buf].Operand]; ok && nd.Op == OpLoad && (k.Bufs[nd.Buf].Kind == BufIn || nd.Buf == at) {
+			loads = append(loads, i)
 		}
-		if at, ok := shared[k.Bufs[nd.Buf].Operand]; ok {
-			k.Nodes[i].Buf = at
-		}
+	}
+	for _, i := range loads {
+		o := k.Bufs[k.Nodes[i].Buf].Operand
+		ix, ax := rebase(o, k.Nodes[i].A, k.Nodes[i].Ax, first)
+		k.Nodes[i].Buf, k.Nodes[i].A, k.Nodes[i].Ax = shared[o], ix, ax
 	}
 	// A value the graph hands back is stored whole as well: every workgroup
 	// makes the same words, and the caller reads them past every kernel.
@@ -457,6 +527,9 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 		}
 	} else {
 		n := pr.Elements()
+		if R > 0 {
+			n = R * n / pr.Capacity
+		}
 		wrap = k.loop(n, -1)
 		k.Loops[wrap].Spread = true
 		raw = k.add(Node{Op: OpIter, At: wrap, Type: ir.U32})
@@ -476,6 +549,9 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 		}
 		if rest < 0 {
 			rest = k.bin(OpMin, ir.U32, raw, k.u32(n-1))
+		}
+		if R > 0 {
+			rest = k.bin(OpAdd, ir.U32, k.bin(OpMul, ir.U32, own, k.u32(pr.Elements()/pr.Capacity)), rest)
 		}
 		for a := len(pr.Space) - 1; a >= 0; a-- {
 			switch ext := pr.Space[a]; {
@@ -543,7 +619,7 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 		at := &k.Loops[loopOf[i]]
 		at.Count, at.Span, at.End, at.Elem = ref(l.Count), ref(l.Span), ref(l.End), ref(l.Elem)
 	}
-	var first []Store
+	var pro []Store
 	for si, st := range pr.Stores {
 		if !st.Barrier && bufOf[st.Buf] < 0 {
 			continue
@@ -571,17 +647,20 @@ func (p Prologue) merge(pr, c *Kernel, d Device) *Kernel {
 				ns.Ax = append(ns.Ax, walk(a))
 			}
 		}
-		first = append(first, ns)
+		whole := ns
+		if !st.Barrier && bufOf[st.Buf] != heldOf[st.Buf] {
+			ns.Ix, ns.Ax = rebase(pr.Bufs[st.Buf].Operand, ns.Ix, ns.Ax, own)
+		}
+		pro = append(pro, ns)
 		if held {
-			whole := ns
-			whole.Buf, whole.Ax = heldOf[st.Buf], slices.Clone(ns.Ax)
-			first = append(first, whole)
+			whole.Buf, whole.Ax = heldOf[st.Buf], slices.Clone(whole.Ax)
+			pro = append(pro, whole)
 		}
 	}
 	// What the producer wrote is seen by every thread before the kernel's
 	// own body reads it.
-	first = append(first, Store{Barrier: true, At: -1})
-	k.Stores = append(append(lead, first...), k.Stores...)
+	pro = append(pro, Store{Barrier: true, At: -1})
+	k.Stores = append(append(lead, pro...), k.Stores...)
 	return k
 }
 
@@ -705,4 +784,186 @@ func (k *Kernel) lead(n int) []Store {
 		}
 	}
 	return out
+}
+
+// sliceRows is the rows of a step a workgroup of c reads of what pr writes,
+// where each reads its own: pr a producer of threads and c a workgroup
+// kernel of the same capacity of rows (Kernel.Capacity), c's leading
+// coordinate its rows by RowsPer, and every element of pr's outputs c reads
+// a row's share. Workgroup u reads only rows u*R to u*R+R-1 of them, and
+// pr's elements of those rows store only there, at every coordinate, thread
+// and trip the call's rows reach -- a launch held to the call's rows
+// (CallRows) runs no workgroup whose first row is past them: pr runs those
+// rows alone in each workgroup. 0 where it does not hold.
+func sliceRows(pr, c *Kernel) int {
+	R := c.RowsPer
+	if pr.Work || !c.Work || R < 1 || pr.Capacity == 0 || pr.Capacity != c.Capacity || len(c.Space) == 0 ||
+		c.Space[0]*R != c.Capacity || len(c.Parts.Count) > 0 || c.Clamp != 0 || len(pr.Space) == 0 || pr.Elements()%pr.Capacity != 0 {
+		return 0
+	}
+	per := pr.Elements() / pr.Capacity
+	E := map[Operand]int64{}
+	for _, b := range pr.Bufs {
+		if b.Kind != BufOut || !readsOperand(c, b.Operand) {
+			continue
+		}
+		n := b.bytes() / int64(ElemBytes(b))
+		if n == 0 || n%int64(pr.Capacity) != 0 || len(b.Shape) > 0 && b.Shape[0] != pr.Capacity {
+			return 0
+		}
+		E[b.Operand] = n / int64(pr.Capacity)
+	}
+	if len(E) == 0 {
+		return 0
+	}
+	for u := 0; u < c.Space[0]; u++ {
+		lo, hi := int64(u*R), int64(u*R+R-1)
+		// The consumer: its loads of the outputs at its rows.
+		sp := c.spans(map[int][2]int64{0: {int64(u), int64(u)}}, [2]int64{hi - int64(R) + 2, int64(c.Capacity)})
+		for _, nd := range c.Nodes {
+			if nd.Op != OpLoad {
+				continue
+			}
+			e, ok := E[c.Bufs[nd.Buf].Operand]
+			if !ok {
+				continue
+			}
+			if !sp.inRows(nd.A, nd.Imm, nd.Ax, e, lo, hi) {
+				return 0
+			}
+		}
+		// The producer: its stores of the rows' elements at those rows, its
+		// leading coordinate the one those elements reach.
+		inner := int64(pr.Elements() / pr.Space[0])
+		ps := pr.spans(map[int][2]int64{0: {lo * int64(per) / inner, ((hi+1)*int64(per) - 1) / inner}}, [2]int64{})
+		for _, st := range pr.Stores {
+			if st.Barrier || st.Run {
+				continue
+			}
+			e, ok := E[pr.Bufs[st.Buf].Operand]
+			if ok && !ps.inRows(st.Ix, 0, st.Ax, e, lo, hi) {
+				return 0
+			}
+		}
+	}
+	return R
+}
+
+// spanOf is the least and most values a kernel's u32 nodes take.
+type spanOf struct {
+	k *Kernel
+	// coord bounds the coordinates, the leading one of a producer of
+	// threads its elements, the rest their extents; call bounds the call's
+	// rows (TableCall).
+	coord map[int][2]int64
+	call  [2]int64
+	memo  map[int][2]int64
+	bad   map[int]bool
+}
+
+func (k *Kernel) spans(coord map[int][2]int64, call [2]int64) *spanOf {
+	return &spanOf{k: k, coord: coord, call: call, memo: map[int][2]int64{}, bad: map[int]bool{}}
+}
+
+// inRows says an access at flat index ix plus imm, or at coordinates ax,
+// reaches only rows lo to hi of a buffer of e elements a row.
+func (s *spanOf) inRows(ix int, imm int64, ax []int, e, lo, hi int64) bool {
+	if ax != nil {
+		r, ok := s.of(ax[0])
+		return ok && r[0] >= lo && r[1] <= hi
+	}
+	r, ok := s.of(ix)
+	return ok && r[0]+imm >= lo*e && r[1]+imm < (hi+1)*e
+}
+
+// of is node i's least and most values, false where they are not known:
+// a value past 32 bits, or a node other than arithmetic of the coordinates,
+// the threads, a loop's trips of fixed count and the call's rows.
+func (s *spanOf) of(i int) ([2]int64, bool) {
+	if r, ok := s.memo[i]; ok {
+		return r, true
+	}
+	if s.bad[i] {
+		return [2]int64{}, false
+	}
+	r, ok := s.eval(i)
+	if !ok || r[0] < 0 || r[1] > 1<<32-1 {
+		s.bad[i] = true
+		return [2]int64{}, false
+	}
+	s.memo[i] = r
+	return r, true
+}
+
+func (s *spanOf) eval(i int) ([2]int64, bool) {
+	k := s.k
+	nd := k.Nodes[i]
+	switch nd.Op {
+	case OpConst:
+		return [2]int64{nd.Imm, nd.Imm}, true
+	case OpCoord:
+		if r, ok := s.coord[nd.A]; ok {
+			return r, true
+		}
+		if nd.A < len(k.Space) {
+			return [2]int64{0, int64(k.Space[nd.A]) - 1}, true
+		}
+		return [2]int64{}, false
+	case OpThread:
+		return [2]int64{0, int64(max(k.Group, 1)) - 1}, k.Group > 0
+	case OpIter:
+		l := k.Loops[nd.At]
+		if l.Count != 0 || l.Range || l.Lanes != 0 || l.Copies != 0 || l.Wide != 0 || l.Trip < 1 {
+			return [2]int64{}, false
+		}
+		if l.Spread {
+			g := int64(max(k.Group, 1))
+			return [2]int64{0, (int64(l.Trip)+g-1)/g*g - 1}, k.Group > 0
+		}
+		return [2]int64{0, int64(l.Trip) - 1}, true
+	case OpLoad:
+		return s.call, s.call[1] > 0 && k.Bufs[nd.Buf].Operand == TableCall.op()
+	}
+	a, ok := s.of(nd.A)
+	if !ok {
+		return a, false
+	}
+	if nd.Op == OpSelect {
+		b, ok1 := s.of(nd.B)
+		c, ok2 := s.of(nd.C)
+		return [2]int64{min(b[0], c[0]), max(b[1], c[1])}, ok1 && ok2
+	}
+	b, ok := s.of(nd.B)
+	if !ok {
+		return b, false
+	}
+	switch nd.Op {
+	case OpAdd:
+		return [2]int64{a[0] + b[0], a[1] + b[1]}, true
+	case OpSub:
+		return [2]int64{a[0] - b[1], a[1] - b[0]}, true
+	case OpMul:
+		return [2]int64{a[0] * b[0], a[1] * b[1]}, true
+	case OpDiv:
+		return [2]int64{a[0] / max(b[1], 1), a[1] / max(b[0], 1)}, b[0] > 0
+	case OpRem:
+		if b[0] != b[1] || b[0] < 1 {
+			return a, false
+		}
+		if a[1]/b[0] == a[0]/b[0] {
+			return [2]int64{a[0] % b[0], a[1] % b[0]}, true
+		}
+		return [2]int64{0, b[0] - 1}, true
+	case OpMin:
+		return [2]int64{min(a[0], b[0]), min(a[1], b[1])}, true
+	case OpMax:
+		return [2]int64{max(a[0], b[0]), max(a[1], b[1])}, true
+	case OpShl:
+		return [2]int64{a[0] << b[0], a[1] << b[1]}, b[1] < 32
+	case OpShr:
+		return [2]int64{a[0] >> b[1], a[1] >> b[0]}, b[1] < 32
+	case OpAnd:
+		return [2]int64{0, min(a[1], b[1])}, true
+	}
+	return a, false
 }
