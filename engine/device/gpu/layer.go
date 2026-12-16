@@ -1541,7 +1541,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			// The forms are of the history type the session holds the block
 			// as: another instance's type has its own.
 			formed := g.formingAs(sid, li)
-			why := g.prewarmComposedBlock(li, true)
+			var why string
+			g.formAhead(func() { why = g.prewarmComposedBlock(li, true) })
 			if why == "" {
 				why = g.unserved(li)
 			}

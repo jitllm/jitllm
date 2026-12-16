@@ -4203,9 +4203,12 @@ func (s *Instance) composeOnCards(lo, hi int) {
 	if !ok {
 		return
 	}
+	lis := make([]int, 0, hi-lo)
+	ps := make([]*nn.LayerPlan, 0, hi-lo)
 	for li := lo; li < hi; li++ {
-		cc.ComposeCode(li, s.planFor(li))
+		lis, ps = append(lis, li), append(ps, s.planFor(li))
 	}
+	cc.ComposeCode(lis, ps)
 }
 
 // keepsCode says device d holds block li's code from plan p (nn.CodeKeeper).

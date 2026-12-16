@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -20,23 +21,34 @@ import (
 // parts already here and asks the composer for nothing, unless its bindings
 // ask for another form than its plan did (boundAsFormed).
 
-// ComposeCode is nn.CodeComposer: every card composes block li from plan p
-// where it holds neither the block nor its code.
-func (s *gpuSession) ComposeCode(li int, p *nn.LayerPlan) {
+// ComposeCode is nn.CodeComposer: every card composes each block of lis
+// from its plan in ps where it holds neither the block nor its code.
+func (s *gpuSession) ComposeCode(lis []int, ps []*nn.LayerPlan) {
 	defer s.leave(s.enter())
-	s.g.composeCode(li, p)
+	s.g.composeCode(lis, ps)
 }
 
 // Keeps is nn.CodeKeeper: every card holds block li's code from plan p.
 func (s *gpuSession) Keeps(li int, p *nn.LayerPlan) bool { return s.g.keeps(li, p) }
 
-func (g *GPU) composeCode(li int, p *nn.LayerPlan) {
-	if p == nil || g.foreign(p.Model) {
+// composeCode has the cards compose side by side: each forms its own
+// blocks' code, under its own lock, and none reads another's.
+func (g *GPU) composeCode(lis []int, ps []*nn.LayerPlan) {
+	var own []int
+	var plans []*nn.LayerPlan
+	for i, p := range ps {
+		if p != nil && !g.foreign(p.Model) {
+			own, plans = append(own, lis[i]), append(plans, p)
+		}
+	}
+	if len(own) == 0 {
 		return
 	}
+	var wg sync.WaitGroup
 	for _, d := range g.devices() {
-		d.composeCode(li, p)
+		wg.Go(func() { d.composeCodes(own, plans) })
 	}
+	wg.Wait()
 }
 
 func (g *GPU) keeps(li int, p *nn.LayerPlan) bool {
@@ -110,16 +122,27 @@ func (g *devTier) keptCode(li int, p *nn.LayerPlan) bool {
 	return g.lane0.served[sk] != nil
 }
 
+// composeCodes is composeCode for each block of lis from its plan in ps,
+// their forms asked of the composer side by side first (formAhead): forming
+// them one at a time was most of a second card's start.
+func (g *devTier) composeCodes(lis []int, ps []*nn.LayerPlan) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.formAhead(func() {
+		for i, li := range lis {
+			g.composeCode(li, ps[i])
+		}
+	})
+}
+
 // composeCode forms block li's parts from plan p on this device, holding no
 // weights of it: on a block laid out from p alone (codeLayer) and, where the
 // device holds none, its pools at p's geometry (codePools), since a part's
 // form is its graph's, formats' and geometry's and never its buffers'. Its
 // weights bind when the block is placed here. A form that fails or does not
 // fit is the reason CodeWhy gives, and leaves the device's errors and its
-// reserved width as they were.
+// reserved width as they were. Callers hold g.mu.
 func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.closed || g.PlacedCode || g.layers[li] != nil || p.Graph == nil {
 		return
 	}
@@ -134,6 +157,13 @@ func (g *devTier) composeCode(li int, p *nn.LayerPlan) {
 	formErr, last, own, cause, sessCause := g.FormErr, g.LastErr, fs.ownErr(), g.cause.Load(), g.devSess.sessCause.Load()
 	used := g.used
 	why := g.composePlan(li, p)
+	if g.ahead != nil {
+		g.FormErr, g.LastErr = formErr, last
+		fs.setOwn(own)
+		g.cause.Store(cause)
+		g.devSess.sessCause.Store(sessCause)
+		return
+	}
 	if why == "" && !g.keptCode(li, p) {
 		why = "no block part formed"
 	}
