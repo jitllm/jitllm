@@ -393,6 +393,9 @@ type Config struct {
 	// tier's devices, the holders a page can be copied from.
 	links *linkTable
 	cards *cardList
+	// composers is the composer each class of card forms with
+	// (composerClasses), shared with the sibling tiers.
+	composers *composerClasses
 }
 
 // Stats is one device's reporting, or the sum over a tier's devices. It is
@@ -656,6 +659,9 @@ type Stats struct {
 	// SampleWindowBytes counts the bytes of the sampler's count window
 	// written to the card: the row once, then the counts that changed.
 	SampleWindowBytes int64
+	// RowDrawsBack counts a joint step's rows the whole row's walk handed
+	// back, their survivors past its candidates (nn.RowDraw).
+	RowDrawsBack int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -979,9 +985,11 @@ type Stats struct {
 	// holding the page, PeerExpertBytes the bytes of those.
 	HostExpertPages, PeerExpertPages int
 	PeerExpertBytes                  uint64
-	// PeerBusy is a faster holder passed over, its lock held past the wait
-	// (lockSoon): the page came from the next source.
-	PeerBusy int
+	// PeerBusy is a faster holder passed over, its lock held (fastestHolder):
+	// the page came from the next source. TPeerLock is the time spent asking
+	// holders for their locks.
+	PeerBusy  int
+	TPeerLock time.Duration
 	// RopeTableUploads is the rotary table rows taken from the caller rather
 	// than computed on the device: a picture's rows, whose table is the
 	// caller's of its grid.
@@ -1140,6 +1148,7 @@ func (s *Stats) add(o Stats) {
 	s.PeerExpertPages += o.PeerExpertPages
 	s.PeerExpertBytes += o.PeerExpertBytes
 	s.PeerBusy += o.PeerBusy
+	s.TPeerLock += o.TPeerLock
 	s.KVBytes += o.KVBytes
 	s.KVPoolBytes += o.KVPoolBytes
 	s.KVFreeBytes += o.KVFreeBytes
@@ -1184,6 +1193,7 @@ func (s *Stats) add(o Stats) {
 	s.RagHeadOne += o.RagHeadOne
 	s.SampleReads += o.SampleReads
 	s.SampleWindowBytes += o.SampleWindowBytes
+	s.RowDrawsBack += o.RowDrawsBack
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
@@ -2074,13 +2084,17 @@ type devShared struct {
 	// (everyRow).
 	everyRows backend.Buf
 	composer  *composer.Registry
+	// class is the card's class (composerClasses), found once where
+	// classSet.
+	cls      *composerClass
+	classSet bool
 	// composerFloat is composer with no int8 form (Config.ComposedFloat),
 	// no split where Config.ComposedUnsplit, and flash's remainders where
 	// Config.FlashRemainders.
 	composerFloat *composer.Registry
-	// composerPasses is composer for forms over a history read in passes
-	// (composer.Registry.ForPasses).
-	composerPasses *composer.Registry
+	// composerPasses is composer and composerFloat for forms over a history
+	// read in passes (composer.Registry.ForPasses).
+	composerPasses [2]*composer.Registry
 	// convTo is where a history page's conversion launches (kvhalves.go),
 	// and convGraphs its graphs by pool, width and direction.
 	convTo     launchTo
@@ -2469,9 +2483,10 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		// Always built, budgeted at zero: the structure exists from load, and
 		// the budget decides whether anything is retained. At zero (the
 		// default) Pack declines immediately.
-		arena: NewArena(o.kb.arena),
-		links: newLinkTable(o.links),
-		cards: &cardList{},
+		arena:     NewArena(o.kb.arena),
+		links:     newLinkTable(o.links),
+		cards:     &cardList{},
+		composers: &composerClasses{},
 	}
 	cfg.Profile = o.kb.store.Card
 	for _, f := range o.cfg {
@@ -2721,7 +2736,7 @@ func (d *devTier) stats() Stats {
 		s.StreamCacheBytes += d.space.bytes()
 	}
 	if d.composer != nil {
-		s.ComposerRuns = int(d.composer.Formed())
+		s.ComposerRuns = int(d.composer.FormedHere())
 	}
 	if d.kvp != nil {
 		for _, l := range d.kvp.layers {

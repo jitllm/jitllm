@@ -18,8 +18,14 @@ func (g GCPlan) BudgetLeaving(keep Mem) uint64 {
 		return b
 	}
 	free, total := HostFree()
+	return g.budgetLeaving(b, free, total, keep)
+}
+
+// budgetLeaving is BudgetLeaving over a budget and the host's free and total
+// memory read once, by the caller.
+func (g GCPlan) budgetLeaving(b, free, total uint64, keep Mem) uint64 {
 	floor := keep.Of(total)
-	if free == 0 || floor == 0 {
+	if keep.Zero() || free == 0 || floor == 0 {
 		return b
 	}
 	s := uint64(1)

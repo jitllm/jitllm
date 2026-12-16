@@ -422,6 +422,96 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	return false
 }
 
+// plannedRuns is nn.RunPlacer's PlannedRuns for session sid: blocks [lo, hi)
+// cut by the device the plan steers each to (share), every block below lo
+// that the session runs on a device on its planned one, no spill armed and
+// no plan still to price. nil where any of that fails or one device takes
+// them all.
+func (g *GPU) plannedRuns(sid uint64, lo, hi int) [][2]int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.devs) < 2 || lo < 0 || hi > len(g.share) || lo >= hi || g.spillFrom != nil || g.spreadAll && !g.streamPlanned {
+		return nil
+	}
+	for j := range lo {
+		if d := g.at(sid, j); d != nil && d != g.devs[g.share[j]] {
+			return nil
+		}
+	}
+	var runs [][2]int
+	seen := map[int]bool{}
+	for li := lo; li < hi; li++ {
+		if n := len(runs); n > 0 && g.share[runs[n-1][0]] == g.share[li] {
+			runs[n-1][1] = li + 1
+			continue
+		}
+		if seen[g.share[li]] {
+			return nil
+		}
+		seen[g.share[li]] = true
+		runs = append(runs, [2]int{li, li + 1})
+	}
+	if len(runs) < 2 {
+		return nil
+	}
+	return runs
+}
+
+// beginRuns is BeginRuns' admission: the tier admits model once for every
+// offer of the runs, which hold it until EndRuns, and each card measures
+// its links now, before the runs' uploads share them.
+func (g *GPU) beginRuns(model uint64) (func(), bool) {
+	g.settle()
+	done, ok := g.admit(model, "a placement's runs")
+	if !ok {
+		return nil, false
+	}
+	ds := g.devices()
+	for _, d := range ds {
+		d.knowLinks()
+	}
+	return done, true
+}
+
+// prepPlanned is prepLayer for an offer of a run (nn.RunPlacer): block li
+// offered to the device the plan steers it to and no other, beside the
+// other runs' offers to their own devices. It declines, for the caller to
+// offer the block again one at a time, where the plan would change under it
+// (a block that would turn the plan streamed), where the session already
+// runs the block, and where the block reads another block's history, whose
+// copies follow where that block lands.
+func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	for _, src := range readsOf(nil, li, p.Graph) {
+		if src < li {
+			return false
+		}
+	}
+	g.mu.Lock()
+	ok := li < len(g.share) && g.at(sid, li) == nil && g.spillFrom == nil && !(g.spreadAll && !g.streamPlanned) &&
+		!(g.pagesExperts(p) && p.PageExperts && g.SpacePages == 0 && !g.spreadAll)
+	var d *devTier
+	if ok {
+		d = g.devs[g.share[li]]
+	}
+	g.mu.Unlock()
+	if !ok {
+		return false
+	}
+	d.cause.Store(0)
+	if ds := d.sessFor(sid); ds != nil {
+		ds.sessCause.Store(0)
+	}
+	if !d.prepLayer(sid, li, p, w, false) {
+		return false
+	}
+	g.mu.Lock()
+	g.routeTo(sid, li, nil, d, false)
+	g.geo[li] = geoOf(p)
+	g.split = g.split || p.MixedGeom
+	g.mu.Unlock()
+	return true
+}
+
 // carriesWeights says offer w brings the block's weights, or the device
 // binds them (nn.LayerWeights.Bind): an offer a device that does not hold
 // the block can place it from.
@@ -3103,7 +3193,7 @@ func (g *GPU) callDevs(sid uint64, buf []*devTier) []*devTier {
 // copies, every device holding a copy of a history too (hostCopies). A card
 // a page is copied from (fastestHolder) is not among them: the copy reads it
 // under its g.mu, which a staging there holds across each change it makes
-// (prepLayer, prewarmKV), and a holder busy past lockSoon is passed over.
+// (prepLayer, prewarmKV), and a holder whose g.mu is held is passed over.
 func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) []*devTier {
 	buf = g.callDevs(sid, buf)
 	for i, o := range sids {

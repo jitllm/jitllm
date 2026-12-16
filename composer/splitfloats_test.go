@@ -46,7 +46,7 @@ func TestFloatSegmentsFollowTheMatrix(t *testing.T) {
 }
 
 func withoutFloatSegments(r *composer.Registry) *composer.Registry {
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, x := range p.Passes {
 		if s, ok := x.(composer.Split); ok {
@@ -54,6 +54,6 @@ func withoutFloatSegments(r *composer.Registry) *composer.Registry {
 			p.Passes[i] = s
 		}
 	}
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }

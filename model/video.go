@@ -380,10 +380,11 @@ func (m *Model) VideoSpans(frames []image.Image, fps float64) ([]Span, error) {
 // rows a picture span. The frames are one size, as the reference stacks
 // them.
 func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error) {
-	tg := m.Tower
-	if tg == nil || tg.Video == nil {
+	seg := m.SegmentOf(InputPixelPair)
+	if seg < 0 {
 		return VideoParts{}, fmt.Errorf("model: the model reads no video")
 	}
+	tg := m.Segments[seg].Graphs
 	if len(frames) == 0 {
 		return VideoParts{}, fmt.Errorf("model: a video of no frames")
 	}
@@ -415,7 +416,7 @@ func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error
 				out.Spans = append(out.Spans, Span{Tokens: toks})
 			}
 			toks = nil
-			sp, err := videoSpan(tg.Video, p, frames, it.Group, rows, grid)
+			sp, err := videoSpan(seg, tg.Video, p, frames, it.Group, rows, grid)
 			if err != nil {
 				return VideoParts{}, err
 			}
@@ -533,10 +534,10 @@ func (l *videoLayout) groups(pc jlm.VideoPiece) error {
 	return nil
 }
 
-// videoSpan is group j's rows: a frame read as a picture, or a group read
-// by the video's entry; one frame of a grid of every group where the video
-// states a stride.
-func videoSpan(v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, grid ImageGrid) (Span, error) {
+// videoSpan is group j's rows, which segment seg encodes: a frame read as a
+// picture, or a group read by the video's entry; one frame of a grid of
+// every group where the video states a stride.
+func videoSpan(seg int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, grid ImageGrid) (Span, error) {
 	g := int(v.Group)
 	if v.AsPictures() {
 		f := frames[p.Frames[j]]
@@ -544,7 +545,7 @@ func videoSpan(v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, gri
 		if err != nil {
 			return Span{}, err
 		}
-		return Span{Picture: f, Whole: true, PicRows: rows, Grid: grid, Key: k}, nil
+		return Span{Input: &Input{Seg: seg, Src: &PictureInput{Img: f, Last: true}, Rows: rows}, Grid: grid, Key: k}, nil
 	}
 	f0, f1 := frames[p.Frames[j*g]], frames[p.Frames[j*g+g-1]]
 	k, err := videoKey(p.Square, f0, f1)
@@ -554,7 +555,7 @@ func videoSpan(v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, gri
 	if v.Stride != nil && !grid.Zero() {
 		grid.T, grid.Frame, grid.Frames, grid.Stride = len(p.Frames)/g, j, 1, p.Stride
 	}
-	return Span{Picture: f0, Frame: f1, FrameW: p.Square.Ow, FrameH: p.Square.Oh, PicRows: rows, Grid: grid, Key: k}, nil
+	return Span{Input: &Input{Seg: seg, Src: &PairInput{First: f0, Second: f1, W: p.Square.Ow, H: p.Square.Oh}, Rows: rows}, Grid: grid, Key: k}, nil
 }
 
 // encodeText is text's tokens with no specials added and its specials

@@ -95,15 +95,6 @@ func (s *Instance) recKeepRows(rows int) {
 	})
 }
 
-// recKeepPrepares says a device running a linear block prepares before it
-// keeps a call's rows (nn.RecKeepPreparer).
-func (s *Instance) recKeepPrepares() bool {
-	return !s.recRoutes(func(r *route) bool {
-		_, ok := r.rowk.(nn.RecKeepPreparer)
-		return !ok
-	})
-}
-
 // recKeepPrep prepares every such device for calls of up to rows rows.
 func (s *Instance) recKeepPrep(rows int) error {
 	var err error

@@ -16,12 +16,12 @@ import (
 // call and the passes named in off turned off.
 func rowJamRegistry(n int, off ...string) *Registry {
 	reg := speedRegistry(-1, n)
-	p := reg.Profiles[DeviceCPU]
+	p := reg.Profile(DeviceCPU)
 	p.Off = map[string]bool{}
 	for _, o := range off {
 		p.Off[o] = true
 	}
-	reg.Profiles[DeviceCPU] = p
+	reg.SetProfile(DeviceCPU, p)
 	return reg
 }
 

@@ -103,6 +103,23 @@ func (f *Frames) stopIO() {
 	f.io.q = nil
 }
 
+// pieces is how many concurrent requests a read of n bytes is split into.
+// Below a few MiB a split costs more than the queue depth buys.
+func pieces(n int) int {
+	if n < 4<<20 || ReadThreads < 2 {
+		return 1
+	}
+	return min(ReadThreads, runtime.GOMAXPROCS(0)*4)
+}
+
+// queuePages is how many pages of size n a reader keeps in flight to hold
+// ioWorkers requests outstanding: one request each below a few MiB, so a
+// mixture's expert pages need ioWorkers of them where a block page split
+// ReadThreads ways needs two.
+func queuePages(n uint64) int {
+	return (ioWorkers + pieces(int(n)) - 1) / pieces(int(n))
+}
+
 // readRuns reads every run of a plan into page, each split as readAt splits
 // one, and returns an error per run.
 func (f *Frames) readRuns(pl *ioPlan, page []byte, base, psize uint64, runs []run) []error {
@@ -117,11 +134,7 @@ func (f *Frames) readRuns(pl *ioPlan, page []byte, base, psize uint64, runs []ru
 		if f.file.direct != nil && directOK(off, len(dst)) && aligned(dst) {
 			h = f.file.direct
 		}
-		g := 1
-		// Below a few MiB a split costs more than the queue depth buys.
-		if len(dst) >= 4<<20 && ReadThreads >= 2 {
-			g = min(ReadThreads, runtime.GOMAXPROCS(0)*4)
-		}
+		g := pieces(len(dst))
 		chunk := (len(dst) + g - 1) / g
 		if h == f.file.direct {
 			chunk = (chunk + Align - 1) &^ (Align - 1)

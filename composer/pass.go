@@ -2,6 +2,8 @@ package composer
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jitllm/jitllm/composer/x86"
@@ -38,6 +40,19 @@ type Profile struct {
 func (p Profile) on(d Device) Profile {
 	if p.narrows(d) {
 		p.Passes, p.Narrow = p.Narrow, nil
+	}
+	return p
+}
+
+// clone is p holding none of its passes, switches or int8 form with
+// another profile.
+func (p Profile) clone() Profile {
+	p.Passes = slices.Clone(p.Passes)
+	p.Narrow = slices.Clone(p.Narrow)
+	p.Off = maps.Clone(p.Off)
+	if p.Int8 != nil {
+		f := *p.Int8
+		p.Int8 = &f
 	}
 	return p
 }

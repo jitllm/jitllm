@@ -45,7 +45,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	}
 	defer m.Close()
 	opts := []Option{WithKVF16(false)}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 
 	if len(g.Preps) != 3 {
 		t.Fatalf("the golden carries %d pieces, want 3", len(g.Preps))
@@ -84,7 +84,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 		t.Helper()
 		s := testInstance(t, m, 64, opts...)
 		defer s.Close()
-		rows, err := s.EncodePicture(img)
+		rows, err := testEncodePicture(s, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,14 +104,14 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildTowerGraphs()
+	swapped, err := m.BuildSegment(model.InputPixels, 0)
 	copy(rec.Block.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = swapped
+	pixelSeg(m).Graphs = swapped
 	bad := encode()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if nb, _ := nmseOf(bad, g.Image.Embd); !(nb > 10*tower) {
 		t.Fatalf("VIOLATION: the rotary's axes swapped read NMSE %.3e against a clean %.3e", nb, tower)
 	} else {

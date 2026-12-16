@@ -28,7 +28,7 @@ func TestRaggedSplitIsABandOfTwoRows(t *testing.T) {
 		return Request{Graph: b.G, Step: Step{Rows: rows, Page: 128, Keys: 4096, ActWindow: 32}, Device: d,
 			History: History{Keys: Pool{ByDim: true}, Values: Pool{Half: true}}}
 	}
-	prof := r.Profiles[DeviceGPU].on(dev)
+	prof := r.Profile(DeviceGPU).on(dev)
 	i := slices.IndexFunc(prof.Passes, func(p Pass) bool { return p.Name() == SplitRange{}.Name() })
 	if i < 0 {
 		t.Fatal("the card's profile runs no SplitRange")

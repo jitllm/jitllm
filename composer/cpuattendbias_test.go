@@ -34,9 +34,9 @@ type attendBiasCase struct {
 func TestComposedCPUAttendBias(t *testing.T) { gateComposedCPUAttendBias(t, hostArm()) }
 func gateComposedCPUAttendBias(t *testing.T, cpuOn cpuArm) {
 	unfused := Default()
-	p := unfused.Profiles[DeviceCPU]
+	p := unfused.Profile(DeviceCPU)
 	p.Off = map[string]bool{"fuse": true}
-	unfused.Profiles[DeviceCPU] = p
+	unfused.SetProfile(DeviceCPU, p)
 	cases := []attendBiasCase{{5, 0, 0}, {19, 2, 0}, {0, 2, 0}, {0, 1, 0}, {7, 1, 12}, {19, 2, 12}, {1, 0, 0}}
 	for _, sh := range []struct{ heads, kvh, dim int }{{3, 1, 6}, {6, 2, 8}, {5, 5, 4}, {8, 2, 64}} {
 		for _, c := range cases {

@@ -99,17 +99,17 @@ func TestSmolVLMTowerMatchesLlamaCpp(t *testing.T) {
 		if len(levels) != 2 || 2*levels[px[0]] != len(px) {
 			t.Fatalf("the first tile's samples take %d levels (%v): the picture was resized before it was cut, and is not the GGUF oracle's", len(levels), levels)
 		}
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pd := m.Cfg.NEmbd
 		// The first tile's rows follow its markers.
-		sq, _, err := m.Tower.Square(side, side, 0)
+		sq, _, err := pixelGraphs(m).Square(side, side, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		at, k := sq.MarkN, m.Tower.SquareOut(sq)-sq.MarkN-sq.TrailN
+		at, k := sq.MarkN, pixelGraphs(m).SquareOut(sq)-sq.MarkN-sq.TrailN
 		if k != 64 || len(out) < (at+k)*pd {
 			t.Fatalf("the first tile is %d rows after %d markers of the picture's %d values", k, at, len(out))
 		}
@@ -222,7 +222,7 @@ func TestTinyOpenJevTowerMatchesLlamaCpp(t *testing.T) {
 		if len(levels) != 2 || 2*levels[px[0]] != len(px) {
 			t.Fatalf("the picture's samples take %d levels (%v): it was resized, and is not the GGUF oracle's", len(levels), levels)
 		}
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -335,7 +335,7 @@ func TestMoondreamTowerMatchesLlamaCpp(t *testing.T) {
 		}
 		s := testInstance(t, m, 64)
 		defer s.Close()
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}

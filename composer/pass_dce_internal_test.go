@@ -1,7 +1,6 @@
 package composer
 
 import (
-	"maps"
 	"testing"
 
 	"github.com/jitllm/jitllm/graph"
@@ -51,8 +50,7 @@ func TestDeadStoresKeepAReadRunningBest(t *testing.T) {
 			best := g.Ops[0].Out[1]
 			var in, out [][]*Kernel
 			r := Default()
-			r.Profiles = maps.Clone(r.Profiles)
-			p := r.Profiles[DeviceGPU]
+			p := r.Profile(DeviceGPU)
 			var ps []Pass
 			for _, q := range p.Passes {
 				if q.Name() == "deadstores" {
@@ -61,7 +59,7 @@ func TestDeadStoresKeepAReadRunningBest(t *testing.T) {
 				ps = append(ps, q)
 			}
 			p.Passes = ps
-			r.Profiles[DeviceGPU] = p
+			r.SetProfile(DeviceGPU, p)
 			if _, _, err := r.Form(Request{Graph: g, Step: Step{Rows: 1, Page: 64, Keys: 1}, Device: dev}); err != nil {
 				t.Fatal(err)
 			}

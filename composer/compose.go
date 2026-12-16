@@ -257,7 +257,7 @@ func (r *Registry) formRun(f Model, run []PartPlan, first int, s Step) error {
 // its part formed as one map is formed a map a term and the run passed again;
 // a part with none left is formed with its kernels joined to none.
 func (r *Registry) Kernels(f Model, run []PartPlan, first int, s Step) ([]*Kernel, error) {
-	prof, ok := r.Profiles[run[0].Device.Kind]
+	prof, ok := r.profiles[run[0].Device.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no profile for %s", run[0].Device.Kind)
 	}
@@ -366,7 +366,7 @@ type PartCode struct {
 
 // Lower is a run's final IR on device d as its backend's code.
 func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
-	low, ok := r.Lowerings[d.Kind]
+	low, ok := r.lowerings[d.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no lowering for %s", d.Kind)
 	}

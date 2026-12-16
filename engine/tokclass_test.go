@@ -928,14 +928,14 @@ func tagDoesNotAllocate(t *testing.T, path string, specs []string) {
 
 // taggerEncoder is a token classifier's readout for the relocation gates:
 // each principle text's whole readout.
-func taggerEncoder(t *testing.T, m *model.Model) *encoderRun {
+func taggerEncoder(t *testing.T, m *model.Model) *encoderArm {
 	t.Helper()
 	tg, err := TaggerFor(m)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ids := tagIDsOf(t, m)
-	return &encoderRun{m: m, n: len(ids), tol: tagTol,
+	return &encoderArm{m: m, n: len(ids), tol: tagTol,
 		run: func(t *testing.T, in *Instance, i int) []float32 {
 			tg.Use(in)
 			return tagReadoutOf(t, tg, ids[i])

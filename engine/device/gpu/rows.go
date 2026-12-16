@@ -347,6 +347,9 @@ func (g *devTier) rowsInGroups(lo, hi, grp int, rs *ragStep, x []float32, cs nn.
 			q.head = *head
 			q.tok = slices.Grow(q.tok[:0], m)[:m]
 			q.head.Tokens, q.head.LogitRows, q.head.Logits, q.head.Hidden = q.tok, k, nil, nil
+			// A group's wanted rows are not the step's: its rows' logits come
+			// back and the step draws them (nn.Head.RowDraws).
+			q.head.RowDraws, q.head.HostRows = nil, 0
 			if head.RowLogits && vocab > 0 {
 				q.lg = slices.Grow(q.lg[:0], k*vocab)[:k*vocab]
 				q.head.Logits = q.lg
@@ -532,6 +535,9 @@ func (g *devTier) prepRowsHeadAt(bs *blockScratch, rowsHead *nn.Head, n int) (ok
 	_, err = g.servedSampleAt(g.bs.sampleGraph, bs.ragRows)
 	if err != nil {
 		return fail(fmt.Errorf("the composed sample over %d rows: %w", bs.ragRows, err))
+	}
+	if g.argmaxOut != nil {
+		g.prepRowWalk(bs.ragRows)
 	}
 	return true, false
 }

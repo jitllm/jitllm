@@ -69,7 +69,7 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	b := img.Bounds()
 	if _, n := squareOf(t, tg, b.Dx(), b.Dy(), 0); n != len(g.Pieces) {
 		t.Fatalf("the photo is %d pieces, the processor's %d", n, len(g.Pieces))
@@ -97,7 +97,7 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 		t.Fatalf("%d of %d samples differ from the processor's, worst by %.5f (%d of the golden's %d read)",
 			differ, at, worst, at, len(px))
 	}
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	s.Close()
 	if err != nil {
 		t.Fatal(err)
