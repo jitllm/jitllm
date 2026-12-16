@@ -533,6 +533,7 @@ func simCmd(args []string) error {
 	stagger := fs.Int("stagger", 48, "steps between a concurrent workload's arrivals")
 	stride := fs.Int64("stride", 0, "a slot's bytes for the slot spaces (0: the largest page, rounded to 256)")
 	pf := fs.Bool("prefetch", true, "replay the prefetch predictors")
+	budget := stepBudget{3.3, 1, 50, 0.1}
 	fs.Float64Var(&budget.computeMs, "compute", budget.computeMs, "an all-hit decode step's ms")
 	fs.Float64Var(&budget.syncMs, "sync", budget.syncMs, "a step's blocking read, ms")
 	fs.Float64Var(&budget.linkGBs, "link", budget.linkGBs, "the host-to-card link, GB/s")
@@ -610,7 +611,7 @@ func simCmd(args []string) error {
 			return fmt.Errorf("workload kind %q: seq or conc", kind)
 		}
 		w.events, w.steps = append(evs, more...), step
-		report(w, m, sizes, nPages, bytesOf, slotOf, *pf)
+		report(w, m, budget, sizes, nPages, bytesOf, slotOf, *pf)
 	}
 	return nil
 }
@@ -666,7 +667,7 @@ func checkScale(files string, m *model, rt *routers) {
 		n, pct(cs, 0), pct(cs, 0.999), worst)
 }
 
-func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf func(int32) int64, pf bool) {
+func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages int, bytesOf, slotOf func(int32) int64, pf bool) {
 	measured := w.events[w.measure:]
 	nDecode := 0
 	for _, ev := range measured {
@@ -717,12 +718,12 @@ func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf 
 					uses = nu
 				}
 				r := replay(w, m, c, mode.size, uses, nil, true)
-				printRow(mode.name, c.name(), gb, r, nPrompts)
+				printRow(budget, mode.name, c.name(), gb, r, nPrompts)
 			}
 			for _, c := range []cache{newLRU(nPages, capB, mode.size), newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
 				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false)} {
 				r := replay(w, m, c, mode.size, nil, nil, false)
-				printRow(mode.name, c.name()+", prompts stream", gb, r, nPrompts)
+				printRow(budget, mode.name, c.name()+", prompts stream", gb, r, nPrompts)
 			}
 		}
 	}
@@ -748,14 +749,14 @@ func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf 
 	fmt.Println()
 }
 
-// The budget's terms (the race card's analysis): an all-hit step's compute,
-// the one blocking read a step keeps, the link's rate and what each block
-// that misses costs past its bytes. Set by sim's flags.
-var budget = struct{ computeMs, syncMs, linkGBs, perBlockMs float64 }{3.3, 1, 50, 0.1}
+// stepBudget is the budget's terms (the race card's analysis): an all-hit
+// step's compute, the one blocking read a step keeps, the link's rate and
+// what each block that misses costs past its bytes. Set by sim's flags.
+type stepBudget struct{ computeMs, syncMs, linkGBs, perBlockMs float64 }
 
 // stepMs is a decode step's time under the budget: missed bytes over the
 // link and each missing block's driver calls on top of the all-hit step.
-func stepMs(missBytes, missBlocks float64) float64 {
+func (budget stepBudget) stepMs(missBytes, missBlocks float64) float64 {
 	return budget.computeMs + budget.syncMs + missBytes/(budget.linkGBs*1e9)*1e3 + missBlocks*budget.perBlockMs
 }
 
@@ -769,7 +770,7 @@ func countMeasured(w *workload) int {
 	return len(seen)
 }
 
-func printRow(space, policy string, gb float64, r *result, nPrompts int) {
+func printRow(budget stepBudget, space, policy string, gb float64, r *result, nPrompts int) {
 	ph := func(i int) string {
 		if r.demand[i] == 0 {
 			return "-"
@@ -778,7 +779,7 @@ func printRow(space, policy string, gb float64, r *result, nPrompts int) {
 	}
 	est := make([]float64, len(r.missBytes))
 	for i := range est {
-		est[i] = stepMs(r.missBytes[i], r.missLayers[i])
+		est[i] = budget.stepMs(r.missBytes[i], r.missLayers[i])
 	}
 	fmt.Printf("| %s | %s | %.0f | %s | %s | %.0f / %.0f / %.0f / %.2f | %.1f / %.1f | %.2f / %.2f | %.2f |\n", space, policy, gb, ph(1), ph(0),
 		pct(r.missLayers, 0.5), pct(r.missLayers, 0.9), pct(r.missLayers, 0.99), mean(r.missLayers),
