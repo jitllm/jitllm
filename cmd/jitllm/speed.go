@@ -623,18 +623,21 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 	tStart := t00.Sub(procStart)
 	fmt.Printf("load %.1f ms (start %.0f + open %.0f + devices %.0f + attach %.0f)   ttft-loaded %.1f ms (ready to the first token; %d compiles after ready)\n",
 		ms(tStart+tOpen+tDev+tAttach), ms(tStart), ms(tOpen), ms(tDev), ms(tAttach), ms(el-tAttach), compiled)
-	var warm []float64
+	var warm, read []float64
 	ntok := 0
 	for r := 0; r < reps; r++ {
+		b0 := m.Container.PagedBytes()
 		el, n, err := first()
 		if err != nil {
 			return err
 		}
 		warm, ntok = append(warm, float64(el.Microseconds())/1e3), n
+		read = append(read, float64(m.Container.PagedBytes()-b0)/(1<<20))
 	}
 	slices.Sort(warm)
 	fmt.Printf("ttft %d tok   cold %.1f ms (open to the first prompt's token)   warm %s ms (median %.2f, a fresh session)\n",
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
+	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
 	return nil
 }
 
