@@ -53,6 +53,15 @@ func gpuOptions() []gpu.Option {
 		"yield": backend.SyncYield, "blocking": backend.SyncBlock}[str("JITLLM_CUDA_SYNC")]; ok {
 		o = append(o, gpu.WithCUDASync(m))
 	}
+	// The rates a missed expert page is priced at, uploaded and run on the
+	// host, in bytes a second, in place of what the steps measure.
+	if up, host, ok := strings.Cut(str("JITLLM_GPU_MISS_RATES"), ","); ok {
+		u, uerr := strconv.ParseFloat(up, 64)
+		h, herr := strconv.ParseFloat(host, 64)
+		if uerr == nil && herr == nil {
+			o = append(o, gpu.WithMissRates(u, h))
+		}
+	}
 	if set("JITLLM_CUDA_HOST_ANY_NODE") {
 		o = append(o, gpu.WithCUDAHostAnyNode(true))
 	}

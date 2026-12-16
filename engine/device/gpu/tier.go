@@ -245,6 +245,11 @@ type Config struct {
 	// (cardHits.ran), 1 always, -1 never -- the other arm of that
 	// comparison.
 	CardHits int
+	// NoCardGate keeps a decode step on the card reading its selections back
+	// once it is through, a miss running the step again from that block,
+	// on a device whose page gates would fill it (doorbell.go): the other
+	// arm of that comparison.
+	NoCardGate bool
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
@@ -1023,6 +1028,14 @@ type Stats struct {
 	// again from that block, and CardRedone the blocks they ran again;
 	// CardReads the selection logs read once a submission was through.
 	CardBlocks, CardResumes, CardRedone, CardReads int
+	// CardGates counts the page gates the host filled behind a token on the
+	// card (doorbell.go), and GateSecs the time the card waited on them, from
+	// the host seeing the flag to the gate word landing. MissUpBlocks counts
+	// the blocks a mid-block read found missing whose pages were uploaded,
+	// the card idle for MissUpSecs between: the two paths' cost of a missing
+	// block.
+	CardGates, MissUpBlocks int
+	GateSecs                float64
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainSegments the runs they carried.
 	Chains, ChainSegments int
@@ -1310,6 +1323,9 @@ func (s *Stats) add(o Stats) {
 	s.CardResumes += o.CardResumes
 	s.CardRedone += o.CardRedone
 	s.CardReads += o.CardReads
+	s.CardGates += o.CardGates
+	s.MissUpBlocks += o.MissUpBlocks
+	s.GateSecs += o.GateSecs
 	s.Chains += o.Chains
 	s.ChainSegments += o.ChainSegments
 	s.PageIns += o.PageIns
@@ -2182,6 +2198,15 @@ type devShared struct {
 	// keyed by it. hits is those blocks' tables and logs. Guarded by mu.
 	spaceGen uint64
 	hits     cardHits
+	// door is the gates' bell and the goroutine answering them, nil where
+	// the device has none, doorWhy why (doorbell.go); gating says a ring's
+	// fill is running on that goroutine.
+	door    *doorbell
+	doorWhy string
+	gating  bool
+	// tokGate says the submission in flight runs its streamed blocks on the
+	// card behind their gates.
+	tokGate bool
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
 	// stops them at Close.
@@ -2914,6 +2939,10 @@ func (g *devTier) Close() {
 	// runs on one.
 	g.quiesce()
 	g.stopReaders()
+	if g.door != nil {
+		g.door.free()
+		g.door = nil
+	}
 	g.partsClose()
 	g.freeMarks()
 	for _, ds := range g.sess {
