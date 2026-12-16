@@ -602,7 +602,7 @@ func TestComposedExpertPagesMoveToTheCPU(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
 		for _, dev := range stepDevices() {
 			t.Run(name+"/"+dev, func(t *testing.T) {
-				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()))
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
@@ -705,7 +705,7 @@ func TestStreamedPromptIsTheSameInASecondSession(t *testing.T) {
 	for _, name := range []string{"synth-glm4moe-hf" + q8Suffix, "Qwen3-MOE-4x0.6B-Q4_K_M.gguf"} {
 		for _, dev := range stepDevices() {
 			t.Run(name+"/"+dev, func(t *testing.T) {
-				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+				g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()))
 				if err != nil || g == nil {
 					noDevice(t, dev, err)
 				}
@@ -782,6 +782,14 @@ const (
 // fixture's banks are kilobytes, where the card's allocation pieces can make
 // a streamed block cost what a resident one does, which no budget then tells
 // apart.
+//
+// Both arms send every missed page to the card (uploadMisses): left to the
+// rates a run measures, a step's misses run on the card or on the host as
+// the timing falls, so two runs of one arm take different arithmetic and no
+// comparison between them holds bit for bit, a hosted miss reads no page
+// table for the arm's page violations to move, and a decode whose misses all
+// run on the host fills no page. The host's side of a miss is
+// TestMissesFollowTheMeasuredCost's.
 func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
@@ -793,16 +801,16 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// with no expert cache or as placement decides, and runs the prompt as
 		// the arm does: the stats once its history is in, how many blocks
 		// placement put on the card, how many were streamed once the run
-		// ended, and whether every block stayed there and the composer ran
-		// every step's.
-		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed int, kept bool) {
-			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+		// ended, how many pages its decoded steps filled, and whether every
+		// block stayed there and the composer ran every step's.
+		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed, decoded int, kept bool) {
+			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
 						c.StreamExperts, c.SpacePages = true, -1
 					}
-				}), width}
+				}), width, uploadMisses()}
 			if b > 0 {
 				opts = append(opts, gpu.WithBudget(sched.Bytes(b)))
 			}
@@ -822,11 +830,13 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 				if _, err := s.Prefill(ids); err != nil {
 					t.Fatal(err)
 				}
+				decoded = -g.Stats().StreamFills
 				for _, tok := range toks {
 					if _, err := s.Forward(tok); err != nil {
 						t.Fatal(err)
 					}
 				}
+				decoded += g.Stats().StreamFills
 			}
 			for li := range m.Cfg.NLayer {
 				if s.streamedAt(li) {
@@ -839,11 +849,11 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 			}
 			blocks, _ := st.ServedPart(nn.ComposedBlock)
 			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock) == len(toks)*m.Cfg.NLayer
-			return st, placed, streamed, kept
+			return st, placed, streamed, decoded, kept
 		}
 		mixed := mixtureBlocks(m)
-		rs, rn, _, _ := try(0, false)
-		ss, sn, _, _ := try(0, true)
+		rs, rn, _, _, _ := try(0, false)
+		ss, sn, _, _, _ := try(0, true)
 		if rn != m.Cfg.NLayer || sn != m.Cfg.NLayer || ss.StreamBlocks == 0 {
 			t.Fatalf("%s holds %d of %d blocks resident and %d streamed (%d of them streamed)", dev, rn, m.Cfg.NLayer, sn, ss.StreamBlocks)
 		}
@@ -877,15 +887,19 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// against 3.9 MB resident).
 		grain := max(saving/16, 1)
 		// probe narrows [lo, hi) by a try at b, and reports whether b
-		// streamed nothing: above the highest such budget.
+		// streamed nothing a decoded step reads through a page it filled:
+		// above the highest such budget. A budget whose pages hold every
+		// expert the prompt touched streams a block and fills pages only at
+		// the prompt, and its decode reads no page table the arm's swap
+		// could move.
 		probe := func(b uint64) bool {
-			st, n, k, kept := try(b, false)
-			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, and the run keeps them and its history %v",
-				b, n, m.Cfg.NLayer, k, kept))
+			st, n, k, dec, kept := try(b, false)
+			tries = append(tries, fmt.Sprintf("%d bytes place %d of %d blocks, %d streamed, %d pages filled decoding, and the run keeps them and its history %v",
+				b, n, m.Cfg.NLayer, k, dec, kept))
 			switch {
 			case n != m.Cfg.NLayer || !kept:
 				lo = b
-			case k == 0:
+			case k == 0 || dec == 0:
 				hi = b
 				return true
 			default:
@@ -909,18 +923,18 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 			probe(lo + (hi-lo)/2)
 		}
 		if budget == 0 {
-			t.Fatalf("no budget under %d bytes streams a block with every block on the card and the run's history beside it: %s",
+			t.Fatalf("no budget under %d bytes streams a block whose decoded steps fill pages, with every block on the card and the run's history beside it: %s",
 				hi, strings.Join(tries, "; "))
 		}
 		t.Logf("experts under a budget: %d bytes resident (scratch %d, composed %d, KV pool %d), %d streamed over %d mixture blocks, %d of slack; "+
 			"the budget %d streams %d block(s) and %d fills (%d tries)", resident, rs.ScratchBytes, rs.ComposedBytes, rs.KVPoolBytes, streamed, mixed, rs.Slack, budget, streams, at.StreamFills, len(tries))
 		*near = budget
-		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width}
+		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width, uploadMisses()}
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
 		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
 			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
-		})}
+		}), uploadMisses()}
 	}
 	return nil
 }

@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -26,6 +28,14 @@ func composedDecode(t *testing.T, m *model.Model, io []Option, dev string, ids, 
 	t.Helper()
 	return composedDecodeWith(t, m, io, dev, ids, toks, parts, noGraph, float, nil, extra...)
 }
+
+// composedStore is the tune store every composed arm's tier opens with. A
+// tier with no store measures what its device does not state each time it
+// opens -- the workgroup memory a Vulkan unit holds, which sizes a split's
+// waves -- and a timed measurement taken twice can differ: two arms held to
+// the same logits would then run different splits, whose sums differ in
+// their last bits.
+var composedStore = sync.OnceValue(func() *tune.Store { return tune.New(tune.NewMemory()) })
 
 // unsplit forms a reference's sums with no split (Config.ComposedUnsplit):
 // a split an arm forms wrong is not the reference's too.
@@ -107,7 +117,7 @@ func composedDecodeSteps(t *testing.T, m *model.Model, io []Option, dev string, 
 	t.Helper()
 	// The prompt is one chunk of a few rows: every arm reserves and warms the
 	// widths up to 64, each a form of the composer's where it serves them.
-	opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+	opts := append([]gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), gpu.WithTuneStore(composedStore()),
 		gpu.WithConfig(func(c *gpu.Config) {
 			c.NoGraph, c.ComposedFloat, c.PromptRows = noGraph, float, 64
 		})},
