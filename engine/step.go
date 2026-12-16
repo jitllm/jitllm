@@ -729,7 +729,7 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		// Each device row's draw, its uniform taken once: its form orders
 		// it among the rows.
 		for i := range runs {
-			if r := &runs[i]; r.Logits && !s0.hostRow(r, draws) {
+			if r := &runs[i]; r.Logits && !s0.rowComesHome(r, draws) {
 				s0.stepRun[i], s0.stepRunU[i] = s0.rowDraw(r, false)
 			}
 		}
@@ -742,7 +742,7 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 			if pass == 0 {
 				s0.stepAt[i] = -1
 			}
-			host := s0.hostRow(r, draws)
+			host := s0.rowComesHome(r, draws)
 			if !r.Logits || host != (pass == 0) || !host && s0.stepRun[i].Form != nn.DrawForm(pass%int(nn.DrawForms)) {
 				continue
 			}
@@ -913,10 +913,10 @@ func (s *Instance) drawsOnDevice(smp *Sampler) bool {
 	return xtc == 0 && rng <= 0 && math.IsInf(float64(smp.typical()), 1)
 }
 
-// hostRow reports a joint step's run whose wanted row comes home: every
+// rowComesHome reports a joint step's run whose wanted row comes home: every
 // run's where nothing draws on the device, else a run wanting its logits
 // and a draw the device does not make.
-func (s *Instance) hostRow(r *Run, draws bool) bool {
+func (s *Instance) rowComesHome(r *Run, draws bool) bool {
 	return !draws || !r.Argmax && (r.Draw == nil || !s.drawsOnDevice(r.Draw))
 }
 
