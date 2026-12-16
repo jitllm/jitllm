@@ -1020,9 +1020,10 @@ type Stats struct {
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
-	// again from that block, and CardRedone the blocks they ran again;
-	// CardReads the selection logs read once a submission was through.
-	CardBlocks, CardResumes, CardRedone, CardReads int
+	// again from that block, CardRedone the blocks they ran again and
+	// CardHeads the heads; CardReads the selection logs read once a
+	// submission was through.
+	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainSegments the runs they carried.
 	Chains, ChainSegments int
@@ -1309,6 +1310,7 @@ func (s *Stats) add(o Stats) {
 	s.CardBlocks += o.CardBlocks
 	s.CardResumes += o.CardResumes
 	s.CardRedone += o.CardRedone
+	s.CardHeads += o.CardHeads
 	s.CardReads += o.CardReads
 	s.Chains += o.Chains
 	s.ChainSegments += o.ChainSegments
