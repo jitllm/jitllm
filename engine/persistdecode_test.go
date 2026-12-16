@@ -73,11 +73,11 @@ func TestPersistentDecodeMatchesPerOp(t *testing.T) {
 				seam    int
 				noGraph bool
 			}{{-1, false}, {-1, true}, {m.Cfg.NLayer / 2, false}} {
-				var arms [3][][]float32
-				for i, mode := range []int{1, 2, 0} {
-					persist, deps := mode > 0, mode == 2
+				var arms [5][][]float32
+				for i, mode := range []int{1, 2, 0, 3, 4} {
+					persist, deps, ahead := mode > 0, mode == 2 || mode == 4, mode >= 3
 					g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff), gpu.WithConfig(func(cf *gpu.Config) {
-						cf.Persist, cf.PersistDeps, cf.NoGraph = persist, deps, c.noGraph
+						cf.Persist, cf.PersistDeps, cf.PersistAhead, cf.NoGraph = persist, deps, ahead, c.noGraph
 					}))
 					if err != nil || g == nil {
 						t.Skipf("no GPU: %v", err)
@@ -102,6 +102,10 @@ func TestPersistentDecodeMatchesPerOp(t *testing.T) {
 						t.Fatalf("seam %d: no persistent kernel was launched (%s): the per-op path answered", c.seam, st.PersistWhy)
 					case deps && st.PersistDepLaunches == 0:
 						t.Fatalf("seam %d: the dependency-counter arm launched no dep kernel (%d persistent)", c.seam, st.PersistLaunches)
+					case ahead && st.PersistPrefetches == 0:
+						t.Fatalf("seam %d: the weights-ahead arm composed no prefetch", c.seam)
+					case !ahead && st.PersistPrefetches != 0:
+						t.Fatalf("seam %d: an arm without PersistAhead composed %d prefetches", c.seam, st.PersistPrefetches)
 					case !deps && st.PersistDepLaunches != 0:
 						t.Fatalf("seam %d: an arm without PersistDeps launched %d dep kernels", c.seam, st.PersistDepLaunches)
 					}
@@ -111,7 +115,10 @@ func TestPersistentDecodeMatchesPerOp(t *testing.T) {
 					}
 					arms[i] = got
 				}
-				for a, name := range []string{"grid-barrier", "dependency-counter"} {
+				for a, name := range []string{"grid-barrier", "dependency-counter", "", "grid-barrier ahead", "dependency-counter ahead"} {
+					if a == 2 {
+						continue
+					}
 					for i := range arms[a] {
 						for j := range arms[a][i] {
 							if math.Float32bits(arms[a][i][j]) != math.Float32bits(arms[2][i][j]) {

@@ -166,7 +166,7 @@ func (g *devTier) ensurePersist() bool {
 		}
 		t.ps.sync = b
 	}
-	if g.PersistDeps && t.ps.dep == nil {
+	if (g.PersistDeps || g.PersistAll) && t.ps.dep == nil {
 		b, err := g.alloc(4 * depWords)
 		if err != nil {
 			g.PersistWhy = "dep buffer: " + err.Error()
@@ -269,6 +269,9 @@ func (g *devTier) persistSign(ps *persister, n int) (uint64, bool) {
 		ps.sig = append(ps.sig, 1)
 	} else {
 		ps.sig = append(ps.sig, 0)
+	}
+	if g.PersistAhead {
+		ps.sig = append(ps.sig, 1)
 	}
 	for i := 0; i < n; i++ {
 		p := &ps.pend[i]
@@ -403,6 +406,19 @@ func (g *devTier) persistFind(h uint64, ps *persister) *persistPlan {
 // streamRun) gets none and runs per-op. Callers hold g.mu and
 // prewarming.
 func (g *devTier) persistPlace(bs *blockScratch, l *layer, li int) {
+	if !g.PersistAll {
+		g.persistPlaceOne(bs, l, li)
+		return
+	}
+	deps, ahead := g.PersistDeps, g.PersistAhead
+	for _, m := range [][2]bool{{false, false}, {false, true}, {true, false}, {true, true}} {
+		g.PersistDeps, g.PersistAhead = m[0], m[1]
+		g.persistPlaceOne(bs, l, li)
+	}
+	g.PersistDeps, g.PersistAhead = deps, ahead
+}
+
+func (g *devTier) persistPlaceOne(bs *blockScratch, l *layer, li int) {
 	if !g.Persist || !persistable(l, bs) {
 		return
 	}
@@ -497,9 +513,9 @@ func (g *devTier) persistCompose(ps *persister, n int) []persistSeg {
 func (g *devTier) persistBuild(parts []ir.Part, r ir.PersistRun) (persistSeg, error) {
 	// With dependency counters the kernel's region starts at the first word
 	// no plan holds; a plan that does not fit composes with grid barriers.
-	var dep ir.DepRegion
+	dep := ir.DepRegion{Ahead: g.PersistAhead}
 	if g.PersistDeps {
-		dep = ir.DepRegion{Base: g.pcache.depNext, End: depWords}
+		dep = ir.DepRegion{Base: g.pcache.depNext, End: depWords, Ahead: g.PersistAhead}
 	}
 	compose := func(grid int) (*ir.Persisted, backend.Kernel, error) {
 		pk, err := ir.PersistAt(parts, r.W, grid, dep)
@@ -507,7 +523,7 @@ func (g *devTier) persistBuild(parts []ir.Part, r ir.PersistRun) (persistSeg, er
 			return nil, nil, err
 		}
 		if !pk.Dep {
-			dep = ir.DepRegion{}
+			dep = ir.DepRegion{Ahead: g.PersistAhead}
 		}
 		k, err := g.dev.Compile(pk.K)
 		if err != nil {
@@ -532,6 +548,11 @@ func (g *devTier) persistBuild(parts []ir.Part, r ir.PersistRun) (persistSeg, er
 		}
 	}
 	g.PersistCompiles++
+	for _, o := range pk.K.Ops {
+		if o.Kind == ir.OpPrefetch {
+			g.PersistPrefetches++
+		}
+	}
 	if pk.Dep {
 		g.pcache.depNext = dep.Base + pk.Words
 	}

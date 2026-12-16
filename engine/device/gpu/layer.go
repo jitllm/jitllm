@@ -3404,7 +3404,7 @@ type graphKey struct {
 	// persist says the recording holds composed persistent kernels
 	// (Config.Persist); persistDeps that they are ordered by dependency
 	// counters (Config.PersistDeps) rather than grid barriers.
-	persist, persistDeps bool
+	persist, persistDeps, persistAhead bool
 	// sid is the session the recording was made for: it bakes that session's
 	// page descriptors and recurrent seats, so another session never replays
 	// it. Keying on it, rather than dropping every recording when the current
@@ -3982,7 +3982,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
-		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
+		persist: persistOn, persistDeps: persistOn && g.PersistDeps, persistAhead: persistOn && g.PersistAhead, sid: sid,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
 	if lo == hi {
 		// The head alone reads no history, so the capacity is not part of

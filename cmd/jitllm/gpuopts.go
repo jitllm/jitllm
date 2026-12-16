@@ -127,7 +127,13 @@ func gpuOptions() []gpu.Option {
 	// (gpu.WithPersist), JITLLM_GPU_PERSIST_GRID capping their grid;
 	// JITLLM_GPU_PERSIST=deps orders them with dependency counters rather
 	// than grid barriers (gpu.WithPersistDeps).
-	if str("JITLLM_GPU_PERSIST") == "deps" {
+	if set("JITLLM_GPU_PERSIST_ALL") {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PersistAll = true }))
+	}
+	if strings.HasSuffix(str("JITLLM_GPU_PERSIST"), "ahead") {
+		o = append(o, gpu.WithPersistAhead(true))
+	}
+	if v := str("JITLLM_GPU_PERSIST"); v == "deps" || v == "deps-ahead" {
 		o = append(o, gpu.WithPersistDeps(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
 	} else if set("JITLLM_GPU_PERSIST") {
 		o = append(o, gpu.WithPersist(true, int(num("JITLLM_GPU_PERSIST_GRID"))))

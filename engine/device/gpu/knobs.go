@@ -286,3 +286,9 @@ func WithPersist(on bool, grid int) Option {
 func WithPersistDeps(on bool, grid int) Option {
 	return WithConfig(func(c *Config) { c.Persist, c.PersistDeps, c.PersistGrid = on, on, grid })
 }
+
+// WithPersistAhead sets whether a persistent kernel's tasks prefetch their
+// weights before waiting (Config.PersistAhead).
+func WithPersistAhead(on bool) Option {
+	return WithConfig(func(c *Config) { c.PersistAhead = on })
+}

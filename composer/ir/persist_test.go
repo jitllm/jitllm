@@ -155,8 +155,8 @@ func TestPersistAtFallsBackWhenTheCountersDoNotFit(t *testing.T) {
 		dep  DepRegion
 		want bool
 	}{
-		{"a region that fits", DepRegion{base, base + d.Words}, true},
-		{"a word short", DepRegion{base, base + d.Words - 1}, false},
+		{"a region that fits", DepRegion{Base: base, End: base + d.Words}, true},
+		{"a word short", DepRegion{Base: base, End: base + d.Words - 1}, false},
 		{"no region", DepRegion{}, false},
 	} {
 		p, err := PersistAt(parts, 128, 2, c.dep)

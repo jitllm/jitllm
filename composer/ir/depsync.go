@@ -420,6 +420,10 @@ func (s span) holds(groups int) bool {
 // the whole producer when the interval analysis (spans) cannot bound what
 // either touches.
 func PersistDeps(name string, parts []Part, w, grid, base int) (*Persisted, error) {
+	return persistDeps(name, parts, w, grid, base, false)
+}
+
+func persistDeps(name string, parts []Part, w, grid, base int, ahead bool) (*Persisted, error) {
 	if len(parts) == 0 || grid <= 0 || base < 0 {
 		return nil, fmt.Errorf("ir: PersistDeps: %d parts on a grid of %d at %d", len(parts), grid, base)
 	}
@@ -627,8 +631,16 @@ func PersistDeps(name string, parts []Part, w, grid, base int) (*Persisted, erro
 	ctaid, tid := b.CTAID(), b.TID()
 	e1 := b.Add(U32, epoch, c(1))
 	zero := c(0)
+	var weights [][]aheadRange
+	if ahead {
+		weights = aheadHulls(parts)
+	}
+	pf := func(buf int, prm Param) Value { return paramFor(buf, prm) }
 	for j, p := range parts {
 		b.DepTask(j)
+		if ahead {
+			b.aheadTask(p, weights[j], pf, ctaid, tid, w, grid)
+		}
 		// act: one when this workgroup runs any tile of the task.
 		act := b.Min(U32, c(1), b.Sub(U32, c(int64(active[j])), b.Min(U32, ctaid, c(int64(active[j])))))
 		if len(whole[j]) > 0 {

@@ -78,14 +78,18 @@ func PersistGrid(parts []Part, limit int) int {
 
 // DepRegion is the words of the dep buffer, [Base, End), a kernel ordered by
 // dependency counters may take. The zero region orders with grid barriers.
-type DepRegion struct{ Base, End int }
+type DepRegion struct {
+	Base, End int
+	// Ahead prefetches each task's weights before the task waits.
+	Ahead bool
+}
 
 // PersistAt composes a run's launches at width w on grid workgroups: with
 // dependency counters from dep.Base when dep is not empty and the counters
 // fit before dep.End, else with grid barriers (Persisted.Dep says which).
 func PersistAt(parts []Part, w, grid int, dep DepRegion) (*Persisted, error) {
 	if dep.End > dep.Base {
-		pk, err := PersistDeps(fmt.Sprintf("persistdep%d_%d", len(parts), grid), parts, w, grid, dep.Base)
+		pk, err := persistDeps(fmt.Sprintf("persistdep%d_%d", len(parts), grid), parts, w, grid, dep.Base, dep.Ahead)
 		if err != nil {
 			return nil, err
 		}
@@ -99,5 +103,5 @@ func PersistAt(parts []Part, w, grid int, dep DepRegion) (*Persisted, error) {
 			return pk, nil
 		}
 	}
-	return Persist(fmt.Sprintf("persist%d_%d", len(parts), grid), parts, w, grid)
+	return persist(fmt.Sprintf("persist%d_%d", len(parts), grid), parts, w, grid, dep.Ahead)
 }

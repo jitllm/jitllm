@@ -319,6 +319,12 @@ type Config struct {
 	// whose elements it touches, and a workgroup with nothing to do in a task
 	// does not wait for it. A mode of Persist; off by default.
 	PersistDeps bool
+	// PersistAhead has each persistent task prefetch its weights before it
+	// waits for its producers.
+	PersistAhead bool
+	// PersistAll composes a plan for every persistent mode at placement, so
+	// a harness can flip between them (verify -ab ahead-*).
+	PersistAll bool
 	// PersistGrid caps a persistent kernel's grid below the co-residency
 	// limit; zero takes the limit, or the widest launch's groups when fewer.
 	PersistGrid int
@@ -628,8 +634,10 @@ type Stats struct {
 	// PersistUnplanned the runs a step found no plan for, composed at the
 	// block's placement, and issued per-op.
 	PersistRuns, PersistLaunches, PersistParts, PersistPhases, PersistCompiles, PersistFallbacks int
-	PersistDepLaunches, PersistDepTiles, PersistUnplanned                                        int
-	PersistWhy                                                                                   string
+	// PersistPrefetches counts the prefetch ops in the composed kernels.
+	PersistPrefetches                                     int
+	PersistDepLaunches, PersistDepTiles, PersistUnplanned int
+	PersistWhy                                            string
 	// PersistUnplannedWhy names the first unplanned run: its first kernel
 	// and its length.
 	PersistUnplannedWhy string
@@ -1140,6 +1148,7 @@ func (s *Stats) add(o Stats) {
 	s.PersistParts += o.PersistParts
 	s.PersistPhases += o.PersistPhases
 	s.PersistCompiles += o.PersistCompiles
+	s.PersistPrefetches += o.PersistPrefetches
 	s.PersistFallbacks += o.PersistFallbacks
 	s.PersistDepLaunches += o.PersistDepLaunches
 	s.PersistDepTiles += o.PersistDepTiles

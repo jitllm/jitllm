@@ -105,6 +105,10 @@ func (k *Kernel) access() (reads, writes []int) {
 
 // Persist composes parts into one kernel of grid workgroups of width w.
 func Persist(name string, parts []Part, w, grid int) (*Persisted, error) {
+	return persist(name, parts, w, grid, false)
+}
+
+func persist(name string, parts []Part, w, grid int, ahead bool) (*Persisted, error) {
 	if len(parts) == 0 || grid <= 0 {
 		return nil, fmt.Errorf("ir: Persist: %d parts on a grid of %d", len(parts), grid)
 	}
@@ -222,7 +226,15 @@ func Persist(name string, parts []Part, w, grid int) (*Persisted, error) {
 	ctaid, tid := b.CTAID(), b.TID()
 	c := func(v int64) Value { return b.Const(U32, v) }
 	zero := c(0)
+	var weights [][]aheadRange
+	if ahead {
+		weights = aheadHulls(parts)
+	}
+	pf := func(buf int, prm Param) Value { return paramFor(buf, prm) }
 	for i, p := range parts {
+		if ahead && (i == 0 || phase[i] != phase[i-1]) {
+			b.aheadTask(p, weights[i], pf, ctaid, tid, w, grid)
+		}
 		if i > 0 && phase[i] != phase[i-1] {
 			b.GridBarrier(sync)
 		}

@@ -797,6 +797,21 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 		// Dependency counters against grid barriers, both composed.
 		a = bench.Case{Name: "grid-barrier block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, false; step(it) }}
 		b = bench.Case{Name: "dependency-counter block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, true; step(it) }}
+	case "ahead-aa":
+		a = bench.Case{Name: "dependency counters, weights ahead", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, true, true; step(it) }}
+		b = bench.Case{Name: "dependency counters, weights ahead (again)", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, true, true; step(it) }}
+	case "ahead-deps":
+		a = bench.Case{Name: "dependency-counter block kernels", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, true, false; step(it) }}
+		b = bench.Case{Name: "dependency counters, weights ahead", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, true, true; step(it) }}
+	case "ahead-barrier":
+		a = bench.Case{Name: "grid-barrier block kernels", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, false, false; step(it) }}
+		b = bench.Case{Name: "grid barriers, weights ahead", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, false, true; step(it) }}
+	case "ahead-perop":
+		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = false, false, false; step(it) }}
+		b = bench.Case{Name: "dependency counters, weights ahead", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, true, true; step(it) }}
+	case "ahead-perop-barrier":
+		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = false, false, false; step(it) }}
+		b = bench.Case{Name: "grid barriers, weights ahead", Fn: func(it int) { g.Persist, g.PersistDeps, g.PersistAhead = true, false, true; step(it) }}
 	case "persist-aa":
 		// The A/A self-control for "persist": the same arm twice through the
 		// same harness (RULE 2).
@@ -807,11 +822,24 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, roun
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)
-	if strings.HasPrefix(which, "persist") {
+	if strings.HasPrefix(which, "persist") || strings.HasPrefix(which, "ahead") {
 		st := g.Stats()
 		fmt.Printf("persistent: %d launches (%d with dependency counters, %d tile edges) ran %d per-op launches in %d phases; %d built, %d fell back%s\n",
 			st.PersistLaunches, st.PersistDepLaunches, st.PersistDepTiles, st.PersistParts, st.PersistPhases, st.PersistCompiles, st.PersistFallbacks,
 			map[bool]string{true: "; declined: " + st.PersistWhy, false: ""}[st.PersistWhy != ""])
+		fmt.Printf("persistent: %d runs found no plan, %d prefetch ops in the composed kernels\n", st.PersistUnplanned, st.PersistPrefetches)
+	}
+	if os.Getenv("JITLLM_SPEED_WALL") == "1" {
+		if wall, wname, werr := deviceReadWall("ptx", 2048, 21); werr == nil {
+			gb := float64(g.Bytes()) / 1e9
+			for _, c := range []struct {
+				name string
+				d    time.Duration
+			}{{r.A, r.AMedian}, {r.B, r.BMedian}} {
+				rate := float64(n) / c.d.Seconds()
+				fmt.Printf("eta: %s: %.3f GB/token x %.1f tok/s = %.1f GB/s of a %.1f GB/s read wall (%s) = %.1f%%\n", c.name, gb, rate, gb*rate, wall, wname, 100*gb*rate/wall)
+			}
+		}
 	}
 	if which == "graph" {
 		fmt.Printf("%d captures over the whole A/B\n", g.Stats().Captures)
