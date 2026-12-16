@@ -79,8 +79,11 @@ type cudaDev struct {
 	queued    map[int64]qRef
 	nQueued   atomic.Int32
 	queues    map[*cudaQueue]bool
-	// lanes is every lane not yet closed (NewLane), under qmu.
-	lanes map[*cudaLane]bool
+	// lanes is every lane not yet closed (NewLane), and laneOn the threads
+	// bound to one, under qmu; nLane counts those threads.
+	lanes  map[*cudaLane]bool
+	laneOn map[int64]bool
+	nLane  atomic.Int32
 	// idle is streams closed queues left drained, each with its staging
 	// arena, for the next NewQueue: a session that opens and closes a queue
 	// makes neither a stream nor page-locked memory. Close destroys them.
@@ -841,7 +844,7 @@ const errCUDAClosed backendError = "backend: cuda: the device is closed"
 // caller's stack and does not kill the owner.
 func (c *cudaDev) do(f func()) {
 	tid := threadID()
-	if tid >= 0 && (tid == c.owner || tid == c.in.Load() || c.inQueue(tid)) {
+	if tid >= 0 && (tid == c.owner || tid == c.in.Load() || c.inQueue(tid) || c.inLane(tid)) {
 		c.ctr.ownerCalls.Add(1)
 		f()
 		return
@@ -1916,11 +1919,25 @@ type cudaLane struct {
 	c    *cudaDev
 	st   *cuda.Stream
 	mark *cuda.Event
+	// tid is the thread Bind bound, -1 for none.
+	tid int64
+}
+
+// inLane says thread tid drives a lane: its context is current there, and a
+// device call it makes -- a frame it registers as a fill reads it -- runs
+// straight through rather than waiting for a session that waits on the lane.
+func (c *cudaDev) inLane(tid int64) bool {
+	if c.nLane.Load() == 0 {
+		return false
+	}
+	c.qmu.Lock()
+	defer c.qmu.Unlock()
+	return c.laneOn[tid]
 }
 
 // NewLane implements Laner.
 func (c *cudaDev) NewLane() (Lane, error) {
-	l := &cudaLane{c: c}
+	l := &cudaLane{c: c, tid: -1}
 	var err error = errCUDAClosed
 	c.do(func() {
 		if l.st, err = c.d.NewQueue(); err != nil {
@@ -1944,7 +1961,21 @@ func (c *cudaDev) NewLane() (Lane, error) {
 
 func (l *cudaLane) Bind() error {
 	var prev cuda.CUctx
-	return l.c.d.Swap(&prev)
+	if err := l.c.d.Swap(&prev); err != nil {
+		return err
+	}
+	tid := threadID()
+	if tid < 0 {
+		return nil
+	}
+	l.c.qmu.Lock()
+	defer l.c.qmu.Unlock()
+	if l.c.laneOn == nil {
+		l.c.laneOn = map[int64]bool{}
+	}
+	l.c.laneOn[tid], l.tid = true, tid
+	l.c.nLane.Add(1)
+	return nil
 }
 
 func (l *cudaLane) WriteAt(b Buf, off int, p []byte) error {
@@ -1972,6 +2003,10 @@ func (l *cudaLane) Close() {
 	l.c.qmu.Lock()
 	held := l.c.lanes[l]
 	delete(l.c.lanes, l)
+	if l.tid >= 0 && l.c.laneOn[l.tid] {
+		delete(l.c.laneOn, l.tid)
+		l.c.nLane.Add(-1)
+	}
 	l.c.qmu.Unlock()
 	if held {
 		l.c.do(l.free)
