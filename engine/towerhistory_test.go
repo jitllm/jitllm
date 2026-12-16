@@ -25,7 +25,7 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 					t.Fatalf("the instance holds no tower run: %v", s.towerErr)
 				}
 				kv := s.tower.s.kv
-				kv.spent = spent
+				kv.spent, kv.measure = spent, true
 				rows, err := s.EncodePicture(img)
 				if err != nil {
 					t.Fatal(err)
