@@ -978,6 +978,12 @@ context	engine/device/cpudev/tower.go	"the tower's entry: %w"
 context	engine/device/cpudev/tower.go	"the tower's head: %w"
 context	engine/device/cpudev/tower.go	"the tower's tap %d: %w"
 context	engine/device/gpu/adddev.go	"tier: %w (a device the tier already holds)"
+bug	engine/device/gpu/cardhits.go	"a step run on the card missed at block %d and has no rows to go again from"	every block run on the card copies its input rows to the log before it runs (cardRun): an invariant
+context	engine/device/gpu/cardhits.go	"the card's expert tables: %v"
+context	engine/device/gpu/cardhits.go	"the copy of a streamed block's input rows: %v"
+context	engine/device/gpu/cardhits.go	"the missed block's input rows: %v"
+bug	engine/device/gpu/cardhits.go	"tier: block %d's form over banks in pages does not run on the card alone"	a cached streamed block's form reads its pages through its own table (cardBlock admits no other): an invariant
+bug	engine/device/gpu/cardhits.go	"tier: block %d's selection of %d bytes and table of %d outgrow the card's logs (%d, %d)"	the logs are sized at placement from every streamed block (cardBufs) and cardBlock checks them: an invariant
 context	engine/device/gpu/codekeep.go	"%s"
 bug	engine/device/gpu/codekeep.go	"the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing"
 bug	engine/device/gpu/chain.go	"a chained block was paged out before its submission"	the chain holds every block it names (holdPages) before its prologue: an invariant
