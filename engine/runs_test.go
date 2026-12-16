@@ -47,8 +47,7 @@ func TestCardsPlaceTheirRunsSideBySide(t *testing.T) {
 				}
 				return g.Budgets()[0].Used
 			}()
-			cap2 := one * 3 / 4
-			arm := func(sideBySide bool) ([]int, [][]float32, int, int) {
+			arm := func(sideBySide bool, cap2 uint64) ([]int, [][]float32, int, int) {
 				g, err := openGPU(t, gpu.WithDevices(two[0]+","+two[1]), gpu.WithDeviceTune(gpu.TuneOff),
 					gpu.WithBudget(sched.Bytes(cap2)))
 				if err != nil || g == nil {
@@ -62,24 +61,33 @@ func TestCardsPlaceTheirRunsSideBySide(t *testing.T) {
 				placed := g.Placed()
 				n, peak := st.RunsPlaced()
 				if st.GPULayers() != m.Cfg.NLayer {
-					t.Fatalf("side by side %v: %d of %d blocks on the cards (%v): %v",
-						sideBySide, st.GPULayers(), m.Cfg.NLayer, placed, declineList(st))
+					t.Fatalf("side by side %v at %.1f MiB a card: %d of %d blocks on the cards (%v): %v",
+						sideBySide, float64(cap2)/(1<<20), st.GPULayers(), m.Cfg.NLayer, placed, declineList(st))
 				}
 				return placed, runIDs(t, st, ids), n, peak
 			}
-			placed, got, n, peak := arm(true)
-			oPlaced, oGot, oN, _ := arm(false)
+			busyOf := func(placed []int) int {
+				busy := 0
+				for _, c := range placed {
+					if c > 0 {
+						busy++
+					}
+				}
+				return busy
+			}
+			// A card with less room forms less, so the whole model may still fit
+			// on one card under a fraction of what it used alone: shrink the cap
+			// until the plan takes both cards.
+			cap2 := one * 3 / 4
+			placed, got, n, peak := arm(true, cap2)
+			for busyOf(placed) < 2 {
+				cap2 = cap2 * 3 / 4
+				placed, got, n, peak = arm(true, cap2)
+			}
+			oPlaced, oGot, oN, _ := arm(false, cap2)
 			t.Logf("%.1f MiB a card (one card used %.1f); blocks per card %v side by side (%d in runs, %d cards at once), %v one at a time",
 				float64(cap2)/(1<<20), float64(one)/(1<<20), placed, n, peak, oPlaced)
-			busy := 0
-			for _, c := range placed {
-				if c > 0 {
-					busy++
-				}
-			}
 			switch {
-			case busy < 2:
-				t.Fatalf("the plan put the blocks on %d card (%v): the configuration under test was not selected", busy, placed)
 			case n == 0 || peak < 2:
 				t.Fatalf("%d block(s) placed in runs, at most %d card(s) at once: the runs were not side by side", n, peak)
 			case oN != 0:
