@@ -1024,9 +1024,11 @@ type ModelLoad struct {
 	preload int
 }
 
-// WithPreload has Open start reading every page in the background, depth
-// pages in flight, so a cold model's first token finds its blocks resident and
-// the JIT compiles beside the reads instead of between them (jlm.File.Preload).
+// WithPreload has Open start reading every page in the background, at least
+// depth pages in flight (more where the pages are too small for depth to keep
+// the reader's queue full), so a cold model's first token finds its blocks
+// resident and the JIT compiles beside the reads instead of between them
+// (jlm.Frames.Preload).
 // Zero, the default, reads a page only when a token faults it in. It does
 // nothing on a budget below the model, where the forward pass's own order
 // decides residency.
