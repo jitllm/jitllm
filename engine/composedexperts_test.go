@@ -781,7 +781,9 @@ const (
 // model (DeepSeek-V2-Lite) were the slowest arm of the serving gate. A
 // fixture's banks are kilobytes, where the card's allocation pieces can make
 // a streamed block cost what a resident one does, which no budget then tells
-// apart.
+// apart. Every arm uploads its misses: where a miss runs is otherwise decided
+// by rates measured as the run goes, so two runs of one prompt host different
+// steps' misses, and the poisoned run compares logits exactly.
 func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.Parts, noGraph bool, near *uint64, ids, toks []int32, io ...Option) []gpu.Option {
 	t.Helper()
 	switch a {
@@ -796,7 +798,7 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		// ended, and whether every block stayed there and the composer ran
 		// every step's.
 		try := func(b uint64, stream bool) (st gpu.Stats, placed, streamed int, kept bool) {
-			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff),
+			opts := []gpu.Option{gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff), uploadMisses(),
 				gpu.WithConfig(func(c *gpu.Config) {
 					c.NoGraph = noGraph
 					if stream {
@@ -915,10 +917,10 @@ func streamOpts(t *testing.T, m *model.Model, dev string, a streamArm, parts nn.
 		t.Logf("experts under a budget: %d bytes resident (scratch %d, composed %d, KV pool %d), %d streamed over %d mixture blocks, %d of slack; "+
 			"the budget %d streams %d block(s) and %d fills (%d tries)", resident, rs.ScratchBytes, rs.ComposedBytes, rs.KVPoolBytes, streamed, mixed, rs.Slack, budget, streams, at.StreamFills, len(tries))
 		*near = budget
-		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width}
+		return []gpu.Option{gpu.WithBudget(sched.Bytes(budget)), width, uploadMisses()}
 	case streamCache:
 		e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
-		return []gpu.Option{gpu.WithConfig(func(c *gpu.Config) {
+		return []gpu.Option{uploadMisses(), gpu.WithConfig(func(c *gpu.Config) {
 			c.StreamExperts, c.SpacePages = true, min(e, max(2*k, e/2))*mixtureBlocks(m)
 		})}
 	}
