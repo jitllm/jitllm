@@ -3422,6 +3422,10 @@ type graphKey struct {
 	space uint64
 	// gate says those blocks pass their page gates (doorbell.go).
 	gate bool
+	// prompt says the call is a prompt's one-row call: the same launches as
+	// a decode step's where no head tells them apart, counted as the
+	// prompt's (rowsKind), so a step never replays its recording.
+	prompt bool
 }
 
 // canRecord reports whether this device's sessions can capture a launch
@@ -3987,7 +3991,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
-		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
+		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, prompt: g.prompt,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
 	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
 	if onCard {
