@@ -862,7 +862,12 @@ kernel's ramp and drain, the latency of small kernels, and a compile and a
 code footprint per kernel on every card. A fusion that measures slower was
 built wrong (work redone in every workgroup, a sync on the critical path,
 lost occupancy, spills): diagnose and fix it, never record it as fusion not
-paying. A measurement of one build is evidence about that build.
+paying. A measurement of one build is evidence about that build. Fusion
+never costs continuous batching (stated by the user): a fused or mega kernel
+serves the batch as each step has it, its rows reassigned and prompts' chunks
+beside decoding rows. An instance without continuous batching, such as a
+model run as one kernel, is a choice the caller makes through an option,
+never a default and never a side effect of fusing.
 
 **What is missing is the PLURAL**: several devices at once rather than one,
 layer migration across devices rather than only to and from the host, and
