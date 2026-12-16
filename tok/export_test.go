@@ -67,3 +67,6 @@ func RealTokenizerJSON(obj string) string {
 		`,"post_processor":null,"decoder":{"type":"ByteLevel"},` +
 		`"model":{"type":"BPE","vocab":{"Richard":42,"Regex":43},"merges":["a b"]}}`
 }
+
+// WordPiece reports a WordPiece vocabulary, whose Encode appends add_eos_token's EOS itself.
+func (v *Vocab) WordPiece() bool { return v.wpm != nil }

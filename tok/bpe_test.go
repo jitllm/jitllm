@@ -124,6 +124,16 @@ func TestBPEAgainstLlamaCpp(t *testing.T) {
 				if parse {
 					got = v.EncodeSpecial(text, true)
 				}
+				// A BPE vocabulary leaves add_eos_token's EOS to its caller
+				// (Vocab.AddEOS): the reference ends in it, and only it.
+				if v.AddEOS && v.EOS >= 0 && !v.WordPiece() {
+					if len(want) == 0 || want[len(want)-1] != v.EOS {
+						t.Errorf("%s %q (parse_special %v): add_eos_token is set and the reference does not end in EOS %d: %v",
+							name, text, parse, v.EOS, want)
+						continue
+					}
+					want = want[:len(want)-1]
+				}
 				if !slices.Equal(got, want) {
 					t.Errorf("%s %q (parse_special %v):\n got  %v\n want %v", name, text, parse, got, want)
 					continue
