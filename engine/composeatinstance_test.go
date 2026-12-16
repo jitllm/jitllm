@@ -283,3 +283,68 @@ func TestComposesOnlyWithAnInstanceOnACard(t *testing.T) {
 		})
 	}
 }
+
+// TestSpeculationComposesOnlyWithAnInstanceOnACard is the rule for a model
+// with a prediction block on a card: the instance's placement places the
+// draft beside the trunk (placeDraft), and a speculation's start, its drafts
+// and its verifications of a few rows form nothing on the card. The draft
+// asks one position more than the trunk's context (newDraft); a trunk that
+// asked its own context had the card's scratch rebuilt and every block's
+// prompt forms composed again at the draft's first step.
+func TestSpeculationComposesOnlyWithAnInstanceOnACard(t *testing.T) {
+	src := testmodels.Path("qwen35/Qwen3.5-0.8B-MTP-Q8_0.gguf")
+	path, ok := existingModel(src)
+	if !ok {
+		testmodels.Missing(t, "model not present: %s (nor its container)", src)
+	}
+	m, err := model.Open(jlmOf(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if m.Cfg.NPredict == 0 {
+		t.Fatalf("%s carries no prediction block", src)
+	}
+	g := swaTierWith(t)
+	defer g.Close()
+	in := testInstance(t, m, 128)
+	defer in.Close()
+	in.SetDevice(g)
+	if in.GPULayers() != m.Cfg.NLayer {
+		t.Fatalf("placed %d of %d blocks: %q", in.GPULayers(), m.Cfg.NLayer, g.Err())
+	}
+	if in.draft == nil || in.draftOn != in.device {
+		t.Fatalf("the placement placed no draft beside the trunk: %v", in.DeviceDeclines())
+	}
+	f0, k0 := g.Stats().UnformedAtStep, cardComposed(g)
+	if k0[0] == 0 || k0[1] == 0 {
+		t.Fatalf("the placement formed %d requests and compiled %d parts: the count sees no composition", k0[0], k0[1])
+	}
+	rows0 := g.Stats().RowsSteps
+	for round := range 2 {
+		sp, err := in.Speculate(WithSpecDrafter(SpecDraftMTP), WithSpecDraft(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sp.Start([]int32{1, 45, 79, 33, 21, 9, 65, 108}, nil); err != nil {
+			t.Fatal(err)
+		}
+		for range 12 {
+			if _, err := sp.Next(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if st := sp.Stats(); st.Drafted == 0 {
+			t.Fatalf("round %d drafted nothing: no verification of several rows ran", round)
+		}
+		sp.Close()
+		in.Reset()
+	}
+	if g.Stats().RowsSteps == rows0 {
+		t.Fatalf("no step of rows ran on the card")
+	}
+	if n := g.Stats().UnformedAtStep - f0; n != 0 {
+		t.Errorf("the card formed %d parts at a step (%v)", n, g.Stats().UnformedAtStepParts)
+	}
+	composedNothingSince(t, g, k0, "speculation")
+}

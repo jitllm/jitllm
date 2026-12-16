@@ -94,7 +94,7 @@ func TestAZeroIsMadeInEveryLoopThatReadsIt(t *testing.T) {
 func gateAZeroIsMadeInEveryLoopThatReadsIt(t *testing.T, cpuOn cpuArm) {
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpuOn.tg.Features().ISA()), ExactDiv: true}
 	r := Default().WithoutInt8(DeviceCPU)
-	prof := r.Profiles[DeviceCPU]
+	prof := r.Profile(DeviceCPU)
 	prof.Off = map[string]bool{"inplace": true}
 	graphs := map[string]func(n int) *graph.Graph{
 		"where": func(n int) *graph.Graph {

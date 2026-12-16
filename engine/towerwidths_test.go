@@ -34,7 +34,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			img.Set(x, y, color.RGBA{uint8(x * 255 / 299), uint8(y * 255 / 199), uint8((x + y) % 256), 255})
 		}
 	}
-	nb, base := len(m.Tower.Blocks), m.TowerBase
+	nb, base := len(pixelGraphs(m).Blocks), m.SegmentBase()
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -45,14 +45,14 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			ts := s.tower.s
+			ts := runOf(s, model.InputPixels).s
 			if err := ts.SetDeviceLayers(g, nb); err != nil {
 				t.Fatal(err)
 			}
 			if n := ts.GPULayers(); n != nb {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, nb, dev, g.Err())
 			}
-			card, err := s.EncodePicture(img)
+			card, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +63,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			if mv, err := ts.MoveBlocks(base, base+nb, dev); err != nil || len(mv.Moved) != nb || ts.GPULayers() != nb {
 				t.Fatalf("%d of the tower's %d blocks moved back to %s, %d on it: %v", len(mv.Moved), nb, dev, ts.GPULayers(), err)
 			}
-			again, err := s.EncodePicture(img)
+			again, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatalf("the picture after the tower moved back to %s: %v", dev, err)
 			}

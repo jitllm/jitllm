@@ -130,7 +130,7 @@ func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	encode := func(in *Instance) []float32 {
-		rows, err := in.EncodePicture(img)
+		rows, err := testEncodePicture(in, img)
 		if err != nil {
 			t.Error(err)
 			return nil

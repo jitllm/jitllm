@@ -33,7 +33,7 @@ func TestScratchIsWrittenBeforeItIsRead(t *testing.T) {
 				}
 				ks = append(ks, k)
 			}
-			out, err := r.Profiles[DeviceGPU].run(ks, req.Device)
+			out, err := r.Profile(DeviceGPU).run(ks, req.Device)
 			if err != nil {
 				t.Fatal(err)
 			}

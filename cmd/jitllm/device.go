@@ -169,6 +169,13 @@ func deviceStats(d nn.LayerDevice) string {
 		s += fmt.Sprintf("; prep %.0f ms pack + %.0f ms upload",
 			float64(st.TPack.Microseconds())/1000, float64(st.TUpload.Microseconds())/1000)
 	}
+	// Composition is most of a cold load: the forms the composer made, those
+	// asked side by side ahead of the walk, the kernels compiled, and the
+	// time the asks took summed over the cards.
+	if st.FormAsks > 0 {
+		s += fmt.Sprintf("; composed %d form(s), %d ahead, %d kernel(s) compiled, %.1f s asking",
+			st.ComposerRuns, st.FormedAhead, st.PartKernels, st.FormTook.Seconds())
+	}
 	if st.Declined > 0 {
 		s += fmt.Sprintf("; %d over the -vram budget (%s)", st.Declined, st.DeclineWhy)
 	}

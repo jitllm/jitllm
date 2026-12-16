@@ -1,7 +1,6 @@
 package composer
 
 import (
-	"maps"
 	"math"
 	"math/rand"
 	"testing"
@@ -76,13 +75,12 @@ func TestComposedCPUPad(t *testing.T) {
 func padRepeats(r *Registry) *Registry {
 	v := *r
 	v.cache = newFormCache()
-	v.Decompositions = maps.Clone(r.Decompositions)
-	v.Decompositions[graph.OpPad] = func(o graph.Op, c *Context) ([]Prim, error) {
+	v.SetDecomposition(graph.OpPad, func(o graph.Op, c *Context) ([]Prim, error) {
 		in, sh := c.rows(o.In[0]), c.rows(o.Out[0])
 		var x exprs
 		r, e := x.coord(0), x.coord(1)
 		x.at(0, in, r, x.sel(ir.U32, x.op(OpLess, ir.Pred, e, x.u(uint32(in[1]))), e, x.u(uint32(in[1]-1))))
 		return []Prim{{Kind: PrimMap, Shape: sh, In: []Operand{c.value(o.In[0])}, Out: c.value(o.Out[0]), Expr: x.e}}, nil
-	}
+	})
 	return &v
 }

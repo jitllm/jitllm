@@ -46,7 +46,7 @@ func TestComposedCPULanesAsDataEveryCopy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{kn}, dev)
+		ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{kn}, dev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestComposedCPULanesAsData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{kn}, dev)
+			ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{kn}, dev)
 			if err != nil {
 				t.Fatal(err)
 			}

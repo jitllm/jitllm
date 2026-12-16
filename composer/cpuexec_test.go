@@ -93,7 +93,7 @@ func gateComposedCPUMatVec(t *testing.T, cpuOn cpuArm) {
 						x[i] = float32(rng.NormFloat64())
 					}
 					ref := x
-					if _, isFloat := layout.FloatOf(typ); arm.r.Profiles[DeviceCPU].Int8 != nil && !isFloat {
+					if _, isFloat := layout.FloatOf(typ); arm.r.Profile(DeviceCPU).Int8 != nil && !isFloat {
 						ref = int8Row(x, win)
 					}
 					want := make([]float32, tokens*rows)
@@ -472,9 +472,9 @@ func argValue(a CallArg, sp callSpace) uint64 {
 // whether or not its profile does yet.
 func withCPUInt8() *Registry {
 	r := Default()
-	p := r.Profiles[DeviceCPU]
+	p := r.Profile(DeviceCPU)
 	p.Int8 = &Int8Form{Window: 32, Word: 4, Sums: 16, UnsignedDot: uint64(x86.ISAVNNI), Slot: 16}
-	r.Profiles[DeviceCPU] = p
+	r.SetProfile(DeviceCPU, p)
 	return r
 }
 
@@ -482,9 +482,9 @@ func withCPUInt8() *Registry {
 // bits in the general registers (Kernel.Unvector).
 func withCPUInt8NoLanes() *Registry {
 	r := withCPUInt8()
-	p := r.Profiles[DeviceCPU]
+	p := r.Profile(DeviceCPU)
 	p.Off = map[string]bool{Vectorize{}.Name(): true}
-	r.Profiles[DeviceCPU] = p
+	r.SetProfile(DeviceCPU, p)
 	return r
 }
 

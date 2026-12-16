@@ -10,6 +10,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
@@ -34,10 +35,14 @@ func (v *promptValue) at(i int) int {
 	return 0
 }
 
+// inputCounts is how many inputs of each kind a request carries.
+type inputCounts [model.InputKinds]int
+
 // markedPrompt evaluates p over question q about state: its ids and the rows
 // of its marked tokens, in order. rows is the context the prompt is bounded
-// by (jlm.PromptContext).
-func markedPrompt(p *jlm.MarkerPrompt, encode func(string) []int32, state jinja.Value, q *DecisionQuestion, rows, pictures, clips int) ([]int32, []int, error) {
+// by (jlm.PromptContext), inputs the request's inputs by kind
+// (jlm.PromptPictures, jlm.PromptClips).
+func markedPrompt(p *jlm.MarkerPrompt, encode func(string) []int32, state jinja.Value, q *DecisionQuestion, rows int, inputs inputCounts) ([]int32, []int, error) {
 	vals := make([]promptValue, len(p.Nodes))
 	k := len(q.Options)
 	for ni := range p.Nodes {
@@ -64,9 +69,9 @@ func markedPrompt(p *jlm.MarkerPrompt, encode func(string) []int32, state jinja.
 		case jlm.PromptContext:
 			v.ints = []int64{int64(rows)}
 		case jlm.PromptPictures:
-			v.ints = []int64{int64(pictures)}
+			v.ints = []int64{int64(inputs[model.InputPixels])}
 		case jlm.PromptClips:
-			v.ints = []int64{int64(clips)}
+			v.ints = []int64{int64(inputs[model.InputPCM])}
 		case jlm.PromptType:
 			v.texts = []string{q.Type.String()}
 		case jlm.PromptTypeIndex:

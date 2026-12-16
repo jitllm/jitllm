@@ -144,10 +144,7 @@ func (f *Frames) lend(b int, rs []Range) []byte {
 			}
 		}
 		if !waits {
-			f.tick++
-			if f.used != nil {
-				f.used[b] = f.tick
-			}
+			f.stamp(b)
 			f.hold(b)
 			if f.cache != nil {
 				var n uint64

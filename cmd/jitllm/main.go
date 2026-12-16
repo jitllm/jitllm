@@ -455,7 +455,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// paging where they do not hold the model.
 	opts = append(opts, engine.WithDevices(perfMapSpec(devSpec)))
 	opts = append(opts, open...)
+	t0 := time.Now()
 	m, err := model.Open(path, mo...)
+	opened := time.Since(t0)
 	// The meter starts at Open, not after placement: on a streamed model
 	// admission is the largest read, and starting later leaves it uncounted.
 	// See engine.PhaseRow.
@@ -617,11 +619,13 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
 	}
+	t1 := time.Now()
 	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	made := time.Since(t1)
 	// The CPU device's frames exist from the instance on: what they map is
 	// off the Go heap, and the preload, when asked, reads into them.
 	cfr := st.FramesOn(nn.CPU)
@@ -769,6 +773,14 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 
 	phRead(ph, dev, m, cfr)
+	// Where a cold load went: the container's open, and the instance --
+	// its composition, the devices' placement and their uploads.
+	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
+		opened.Seconds(), made.Seconds(), time.Since(t1.Add(made)).Seconds())
+	if n, peak := st.RunsPlaced(); n > 0 {
+		fmt.Fprintf(os.Stderr, "; %d block(s) placed in runs, %d card(s) at once", n, peak)
+	}
+	fmt.Fprintln(os.Stderr)
 	ph.Mark("load")
 	loaded()
 	loaded = func() {}
@@ -1103,6 +1115,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
 					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
+			}
+			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
+				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
+					"%d holder(s) passed over busy, %.2f s asking holders for their locks\n",
+					ds.HostPages, ds.PeerPages, ds.HostExpertPages, ds.PeerExpertPages, ds.PeerBusy, sec(ds.TPeerLock))
 			}
 			if at, tw := g.CacheCoverage(); len(at) > 0 {
 				q := func(v []float64) string {
@@ -1768,6 +1785,11 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_TAIL_ROWS") == "0" {
 		o = append(o, engine.WithTailRows(false))
 	}
+	// JITLLM_RUNS_SIDE_BY_SIDE=0 offers a placement's blocks one card after
+	// another (engine.WithRunsSideBySide).
+	if os.Getenv("JITLLM_RUNS_SIDE_BY_SIDE") == "0" {
+		o = append(o, engine.WithRunsSideBySide(false))
+	}
 	if n := numaNodes(); n != nil {
 		mo = append(mo, model.WithInterleave(n))
 	}
@@ -1829,6 +1851,11 @@ func modelOptions() []engine.Option {
 	}
 	if os.Getenv("JITLLM_NO_HEAD_PLACE") != "" {
 		o = append(o, engine.WithHeadPlacement(false))
+	}
+	// JITLLM_NO_PREDICT_PLACE=1 places a prediction block at the first
+	// speculation rather than with the trunk (engine.WithPredictionPlacement).
+	if os.Getenv("JITLLM_NO_PREDICT_PLACE") == "1" {
+		o = append(o, engine.WithPredictionPlacement(false))
 	}
 	// JITLLM_NO_REOFFER=1 keeps the blocks the card declined for room at the
 	// attach on the CPU when room comes back (engine.WithReoffer).

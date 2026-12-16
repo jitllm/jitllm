@@ -1319,6 +1319,9 @@ type blockScratch struct {
 	// pickGraph and pickHead the label pick over the logits and the head
 	// projecting the picked rows alone (nn.Head.PickGraph, PickHead).
 	sampleGraph, sampleWalk, pickGraph, pickHead *graph.Graph
+	// wholeWalk is the whole row's walk a joint step's rows with no top-k
+	// draw by (nn.Head.Draws).
+	wholeWalk *graph.Graph
 	// headShared says head, mvHead, hVecs and the logits are another
 	// scratch's -- lane0's, borrowed by a clone (shareHead) -- and are not
 	// freed or refunded with this one.
@@ -1363,6 +1366,18 @@ type blockScratch struct {
 	// where ragRows is short of the scratch's rows (headChunk).
 	ragRows         int
 	headIn, headReq backend.Buf
+	// The rows' sampler buffers (sample.go), made the first time a step on
+	// the set draws its rows (nn.Head.RowDraws), beside the logits they
+	// read and freed with them: ragRows rows of a repeat window over
+	// ragVocab tokens, of penalty words and of walk words. rowWinLog and
+	// rowWinSeq are each row's window's log and change, as the lane's
+	// winLog and winSeq are the one row's.
+	rowWindow, rowPenalty, rowWalk backend.Buf
+	rowWinLog                      []*nn.WindowLog
+	rowWinSeq                      []uint64
+	// rowNone is ragRows words of ragVocab, the token a whole row's walk
+	// hands its row back with, and rowCalls the rows that walk runs.
+	rowNone, rowCalls backend.Buf
 	// headInPlanes is headIn as the head's inputs, a plane each
 	// (stagedIns).
 	headInPlanes []backend.Buf
@@ -1536,7 +1551,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			// The forms are of the history type the session holds the block
 			// as: another instance's type has its own.
 			formed := g.formingAs(sid, li)
-			why := g.prewarmComposedBlock(li, true)
+			var why string
+			g.formAhead(func() { why = g.prewarmComposedBlock(li, true) })
 			if why == "" {
 				why = g.unserved(li)
 			}
@@ -2673,6 +2689,7 @@ func (g *devTier) headGraphs(h *nn.Head) {
 				d.holdHead(h)
 				d.sampleGraph, d.embedGraph = h.Sample, h.Embed
 				d.sampleWalk, d.pickGraph, d.pickHead = h.SampleWalk, h.PickGraph, h.PickHead
+				d.wholeWalk = h.Draws[nn.DrawRow]
 			}
 		}
 	})
@@ -3369,6 +3386,11 @@ type graphKey struct {
 	// launches follow the head, so a recording without them cannot serve a
 	// call with them, nor one of another k.
 	sampleK int
+	// rowDraw says a ragged step's per-row head ends in each row's draw
+	// (nn.Head.RowDraws) in place of its greedy token, rowForms which walks
+	// it runs (drawWalks, drawWholes).
+	rowDraw  bool
+	rowForms uint8
 	// pick says the head ends in the label pick (nn.Head.Pick).
 	pick bool
 	// rag is a LayersRows step's sequence count, 0 for any other call: ragged
@@ -3973,11 +3995,18 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	if allRows {
 		ragHead = head.WantedRows(nrow)
 	}
+	// Each wanted row's draw (nn.Head.RowDraws), the composer's walk at the
+	// step's rows, where the logits hold every wanted row.
+	rowDraw, rowForms := false, uint8(0)
+	if rag != nil && ragHead > 0 && sampleSrv && head.RowDraws != nil && ragHead <= bs.ragRows {
+		rowForms = g.prepRowDraws(head, bs, hb, ragHead)
+		rowDraw = rowForms != 0
+	}
 	keys := 0
 	if bs.pkv != nil {
 		keys = bs.pkv.keys
 	}
-	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, pick: pick,
+	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
@@ -4041,7 +4070,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		p: p, rag: rag, pe: pe, key: key, R: R, nrow: nrow, toks: toks,
 		nCap: nCap, rrows: rrows,
 		tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, raxes: raxes,
-		fold: fold, argmax: argmax, sampleK: sampleK, pick: pick, ragHead: ragHead, parOK: parOK,
+		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
 		persist: persistOn, chained: chained, lead: lead, gbs: g.bs, onCard: onCard,
@@ -4195,6 +4224,8 @@ type submitArgs struct {
 	toks           []byte
 	raxes          []byte
 	sampleK        int
+	rowDraw        bool
+	rowForms       uint8
 	pick           bool
 	parOK, allRows bool
 	hVecs          []roleBuf
@@ -4245,6 +4276,9 @@ func (g *devTier) layersSession(s backend.Session) {
 		g.subErr, g.subDirect = err, direct
 		if err != nil {
 			g.winLog = nil
+			for i := range segs {
+				clear(segs[i].bs.rowWinLog)
+			}
 		}
 	}()
 	w := func(b backend.Buf, p []byte) {
@@ -4509,7 +4543,11 @@ func (g *devTier) layersSession(s backend.Session) {
 				if err == nil {
 					err = serr
 				}
-				if err == nil {
+				switch {
+				case err != nil:
+				case a.rowDraw:
+					err = g.ragDraws(lc, bs, hb, a.rowForms, min(ragHead, bs.ragRows))
+				default:
 					err = g.ragTokens(lc, bs, hb, min(ragHead, bs.ragRows), sampleSrv)
 				}
 			} else if fold {
@@ -4787,6 +4825,9 @@ func (g *devTier) layersSession(s backend.Session) {
 			binary.LittleEndian.PutUint32(g.subBytes.headCalls[:], uint32(hr))
 			w(bs.headCalls, g.subBytes.headCalls[:])
 		}
+		if a.rowDraw {
+			g.stageRowDraws(bs, head, ragHead, w, wAt)
+		}
 		switch {
 		case sampleK > 0 && sampleSrv:
 			// The composed sampler reads the penalties, the window where they
@@ -4897,12 +4938,14 @@ func (g *devTier) layersSession(s backend.Session) {
 		// The first chunk's tokens and logits, in ragTok and ragLogits
 		// [ragRows][vocab]; the wanted rows lead.
 		n := min(ragHead, bs.ragRows)
+		head.Sampled = a.rowDraw
 		if err = g.readHeadChunk(s, bs, head, 0, n, p.NEmbd, false); err == nil && head.RowLogits && len(head.Logits) < ragHead*a.gbs.head.nrows {
 			err = fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), ragHead, a.gbs.head.nrows)
 		}
 		for k := n; err == nil && k < ragHead; k += bs.ragRows {
 			err = g.headChunk(s, lc, bs, hb, hVecs, head, k, min(bs.ragRows, ragHead-k), p.NEmbd, sampleSrv)
 		}
+		head.Sampled = head.Sampled && err == nil
 		direct = true
 	case sampleK > 0:
 		tok := g.subBytes.one[:]
@@ -6176,11 +6219,24 @@ func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.He
 		head.Tokens[k+r] = int32(binary.LittleEndian.Uint32(tb[4*r:]))
 	}
 	vocab := g.bs.head.nrows
-	if head.RowLogits {
-		if len(head.Logits) < (k+n)*vocab {
-			return fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), k+n, vocab)
+	m := n
+	if head.Sampled && head.RowDraws != nil {
+		// The drawn rows' logits stay on the card; the host's lead, and a
+		// row the whole row's walk handed back (its token the vocabulary's
+		// size) comes with them, the rows before it too.
+		m = max(0, min(n, head.HostRows-k))
+		for r := m; r < n; r++ {
+			if int(head.Tokens[k+r]) >= vocab {
+				m = r + 1
+				g.RowDrawsBack++
+			}
 		}
-		if err := s.Read(bs.ragOut(), f32b(head.Logits[k*vocab:(k+n)*vocab])); err != nil {
+	}
+	if head.RowLogits && m > 0 {
+		if len(head.Logits) < (k+m)*vocab {
+			return fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), k+m, vocab)
+		}
+		if err := s.Read(bs.ragOut(), f32b(head.Logits[k*vocab:(k+m)*vocab])); err != nil {
 			return err
 		}
 	}

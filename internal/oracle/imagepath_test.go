@@ -51,7 +51,6 @@ func imagePathCallees() map[string]string {
 		"tower.go:stageClass":      "a resize stage's class stated as graphs, its taps from the class's pixel bound, once a class at open",
 		"markprompt.go:promptStep": "a prompt template's integer division, a number the prompt prints: no pixel's arithmetic",
 		"video.go:videoEntry":      "a video's entry graph, its normalisation constants from the container and its taps from the frames' bounds",
-		"forward.go:ForwardSample": "a draw's walk arguments, 1/T, its uniform and its cut temperature, scalars the device's walk or the generated stage reads, once a token: no pixel's arithmetic",
 	}
 }
 

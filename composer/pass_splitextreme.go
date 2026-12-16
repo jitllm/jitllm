@@ -207,7 +207,11 @@ func (p *Kernel) callSegments(cut Cut, S, T int) (seg, trip int) {
 // element's own place, the kernel's only two stores, or the carried value
 // alone. vs and cs are the stores of the largest term (-1 for none) and of
 // the carried value.
-func extremeSplittable(n *Kernel) (c, ext, car, vs, cs int, ok bool) {
+func extremeSplittable(n *Kernel) (c, ext, car, vs, cs int, ok bool) { return extremeIn(n, false) }
+
+// extremeIn is extremeSplittable, its loop's terms a count the call states
+// where capped (a part cut at launch, callSegments).
+func extremeIn(n *Kernel, capped bool) (c, ext, car, vs, cs int, ok bool) {
 	if len(n.Stores) != 1 && len(n.Stores) != 2 {
 		return
 	}
@@ -237,7 +241,8 @@ func extremeSplittable(n *Kernel) (c, ext, car, vs, cs int, ok bool) {
 		return
 	}
 	c = n.Nodes[ext].At
-	if n.Nodes[car].At != c || n.Loops[c].Parent != -1 || n.Loops[c].Count != 0 || len(n.foldsOf(c)) != 2 {
+	if n.Nodes[car].At != c || n.Loops[c].Parent != -1 || (n.Loops[c].Count != 0) != capped || capped && !n.Loops[c].Capped ||
+		len(n.foldsOf(c)) != 2 {
 		return
 	}
 	return c, ext, car, vs, cs, true

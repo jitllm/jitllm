@@ -230,7 +230,7 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 		t.Fatalf("%d questions sharing a preamble and %d pictures restored nothing", len(qs), len(pics))
 	}
 	first := d.RestoredTokens()
-	before := in.tower.encodes
+	before := runOf(in, model.InputPixels).encodes
 	got, err = d.Decide(state, qs[:1], pics...)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 	for i := range pics {
 		rows += pics[i].N(m.Cfg.NEmbd)
 	}
-	if n := in.tower.encodes - before; n != 0 || d.RestoredTokens() < rows {
+	if n := runOf(in, model.InputPixels).encodes - before; n != 0 || d.RestoredTokens() < rows {
 		t.Fatalf("question %s asked again restored %d of %d rows and encoded %d of its %d pictures (%d rows)",
 			qs[0].ID, d.RestoredTokens(), d.InputTokens(), n, len(pics), rows)
 	}

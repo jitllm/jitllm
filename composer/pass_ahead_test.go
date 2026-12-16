@@ -28,7 +28,7 @@ func TestAheadPrefetchesTheWeightStream(t *testing.T) {
 			for _, rows := range []int{2048, 4096, 16} {
 				count := func(trips int) (int, bool) {
 					r := Default()
-					p := r.Profiles[DeviceCPU]
+					p := r.Profile(DeviceCPU)
 					p.Passes = slices.Clone(p.Passes)
 					for i, ps := range p.Passes {
 						if a, ok := ps.(Ahead); ok {
@@ -36,7 +36,7 @@ func TestAheadPrefetchesTheWeightStream(t *testing.T) {
 							p.Passes[i] = a
 						}
 					}
-					r.Profiles[DeviceCPU] = p
+					r.SetProfile(DeviceCPU, p)
 					_, codes, err := r.Form(Request{
 						Graph:   graph.MatVec(jlm.RoleOutput, rows, 2048),
 						Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: jt},
@@ -98,7 +98,7 @@ func TestAheadStaysWithinAnL1SetsWays(t *testing.T) {
 		for _, isa := range []uint64{host, host &^ uint64(x86.ISAVNNI)} {
 			reach := func(lines int) (int, int) {
 				r := Default()
-				p := r.Profiles[DeviceCPU]
+				p := r.Profile(DeviceCPU)
 				p.Passes = slices.Clone(p.Passes)
 				for i, ps := range p.Passes {
 					if a, ok := ps.(Ahead); ok {
@@ -106,7 +106,7 @@ func TestAheadStaysWithinAnL1SetsWays(t *testing.T) {
 						p.Passes[i] = a
 					}
 				}
-				r.Profiles[DeviceCPU] = p
+				r.SetProfile(DeviceCPU, p)
 				ks, err := r.formKernels(Request{
 					Graph:   graph.MatVec(jlm.RoleOutput, rows, k),
 					Formats: map[jlm.Role]jlm.Type{jlm.RoleOutput: jt},
