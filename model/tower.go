@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
-	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // The vision tower as its container states it (jlm.Tower), lowered into the
@@ -111,12 +110,12 @@ type towerClass struct {
 
 // placeholder is what the template src writes for an image part, or a video
 // part, read off it once.
-func (tg *TowerGraphs) placeholder(tpl *jinja.Template, src, bos, eos, mark string, video bool) (string, error) {
+func (tg *TowerGraphs) placeholder(c *CompiledChat, src, bos, eos, mark string, video bool) (string, error) {
 	key := holderKey{src, video}
 	if ph, ok := tg.holders.Load(key); ok {
 		return ph.(string), nil
 	}
-	ph, err := mediaPlaceholder(tpl, src, bos, eos, mark, video)
+	ph, err := mediaPlaceholder(c, src, bos, eos, mark, video)
 	if err != nil {
 		return "", err
 	}

@@ -125,6 +125,9 @@ type e2eArm struct {
 	picture   model.Span
 	a8        []float32
 	bound     float64
+	// e is the tower's own NMSE against the reference's f32 rows, the size of
+	// the draws that stand for it.
+	e float64
 }
 
 func statedTowerEndToEnd(t *testing.T, c towerE2E) {
@@ -311,7 +314,7 @@ func (x *e2eArm) check(e float64) {
 		t.Fatalf("worst NMSE %.3e against transformers (bound twice the worst draw's %.3e), %d argmax flips where the draws flip up to %d",
 			clean, arith, flips, aflips)
 	}
-	x.bound = 2 * arith
+	x.bound, x.e = 2*arith, e
 	rev := slices.Clone(x.a8)
 	slices.Reverse(rev)
 	x.violation("the picture's rows reversed", x.m, x.rows(rev))
@@ -410,9 +413,25 @@ func gemma4MaskViolations(x *e2eArm) {
 	got := x.violation("the picture's rows causal", x.m, causal)
 	ref, _ := worstAgainst(x.g.LogitsCausal, got)
 	bad, _ := worstAgainst(x.g.Logits, got)
-	t.Logf("the causal run against transformers' causal run: %.3e", ref)
-	if !(ref < bad/10) {
-		t.Fatalf("the causal run reads %.3e against transformers' causal run and %.3e against its bidirectional one", ref, bad)
+	// The causal run sits further from transformers' own causal run than the
+	// bidirectional one does from its (0.131 on the CPU, 0.157 on a card, where
+	// the bidirectional runs read 0.03), because a tower error moves the
+	// causal logits further: the band is what the same draws of the tower's
+	// error move them by, as the bidirectional run's is.
+	drawn := func(embd []float32) float64 {
+		sp := x.rows(embd)
+		sp.Bidir = false
+		w, _ := worstAgainst(x.g.LogitsCausal, x.run(x.m, sp))
+		return w
+	}
+	arithC := drawn(x.a8)
+	for k := range 8 {
+		rng := rand.New(rand.NewPCG(uint64(k), 0x9e3779b97f4a7c15))
+		arithC = math.Max(arithC, drawn(x.c.lay(t, x.m, x.g, perturbed(rng, x.g.Image.Embd, x.e), nil)))
+	}
+	t.Logf("the causal run against transformers' causal run: %.3e; a tower error of the engine's size moves it up to %.3e", ref, arithC)
+	if !(ref < 2*arithC) || !(2*arithC < bad/4) {
+		t.Fatalf("the causal run reads %.3e against transformers' causal run (bound twice the draws' %.3e) and %.3e against its bidirectional one", ref, arithC, bad)
 	}
 	every := restatedEveryLayerBidir(t, x.path)
 	defer every.Close()

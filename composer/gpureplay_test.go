@@ -88,7 +88,7 @@ func replayArms(dev composer.Device, picks []composer.VectorBand) []replayArm {
 	if dev.Matrix[0] == 0 {
 		return arms
 	}
-	for _, p := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, p := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		m, ok := p.(composer.Matrix)
 		if !ok {
 			continue
@@ -104,12 +104,12 @@ func replayArms(dev composer.Device, picks []composer.VectorBand) []replayArm {
 }
 
 func withoutRowTiles(r *composer.Registry) *composer.Registry {
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), func(x composer.Pass) bool {
 		_, ok := x.(composer.RowTiles)
 		return ok
 	})
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }
 
@@ -342,7 +342,7 @@ func TestComposedGPUFormsHoldRealRows(t *testing.T) {
 		jobs = append(jobs, job{fmt.Sprintf("block %d ffn_down", b), down, h})
 	}
 	aliased := composer.Default()
-	ap := aliased.Profiles[composer.DeviceGPU]
+	ap := aliased.Profile(composer.DeviceGPU)
 	ap.Passes = slices.Clone(ap.Passes)
 	for i, x := range ap.Passes {
 		if rt, ok := x.(composer.RowTiles); ok {
@@ -350,7 +350,7 @@ func TestComposedGPUFormsHoldRealRows(t *testing.T) {
 			ap.Passes[i] = rt
 		}
 	}
-	aliased.Profiles[composer.DeviceGPU] = ap
+	aliased.SetProfile(composer.DeviceGPU, ap)
 
 	for _, d := range devs {
 		defer d.Close()

@@ -93,6 +93,10 @@ type Instance struct {
 	// speculations share (specDraft), made for the device draftOn.
 	draft   *Instance
 	draftOn nn.LayerDevice
+	// beside says the instance is a draft placed inside its trunk's
+	// placement (placeDraft): the trunk prewarms the history's pool and
+	// sizes the expert pages once both are placed.
+	beside bool
 	// histOf is each block's history block, as its graph reads it
 	// (historySources), histMore the other blocks' histories it reads past
 	// that block's, kvGroup the group of blocks whose histories are read
@@ -154,6 +158,9 @@ type Instance struct {
 	// SampledOnDevice counts the tokens drawn on the device, whose token
 	// came home in place of the logits.
 	SampledOnDevice int64
+	// SampledBack counts the rows a joint step's device was asked to draw and
+	// handed back with their logits (nn.RowDraw), drawn on the host.
+	SampledBack int64
 	// outNorm and outW are the head this instance projects through: the model's
 	// output norm and projection for a trunk, a prediction block's own head
 	// norm (and the trunk's projection, or the block's own copy) for a draft.
@@ -448,6 +455,16 @@ type Instance struct {
 	chunkTok   []int32
 	stepLogits []float32
 	stepRes    [][]float32
+	// stepDraws is each wanted row's draw (nn.Head.RowDraws), stepU the
+	// uniform and XTC chance a drawn row's sampler gave the step, and
+	// stepAt each run's wanted row, -1 for none.
+	stepDraws []nn.RowDraw
+	stepU     [][2]float32
+	stepAt    []int
+	// stepRun and stepRunU are each run's device draw and its uniforms,
+	// taken before the rows are ordered by their forms.
+	stepRun  []nn.RowDraw
+	stepRunU [][2]float32
 	// A step across host sessions (stepRouted) this instance leads: each row's
 	// session, whether the row is its session's furthest (the one that
 	// faults its attention window in), and each row's slot, always 0.
@@ -1122,6 +1139,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	o, _ := d.(nn.ModelOwner)
 	s.holdOn(routeView, o)
 	if d == nil {
+		// The prediction block goes with the trunk (placeDraft).
+		if s.draft != nil {
+			s.draft.Close()
+			s.draft, s.draftOn = nil, nil
+		}
 		// Detaching gives the host budget back (an integrated GPU's share).
 		s.setLD(nil)
 		s.ldCand, s.Session.tier = nil, nil
@@ -1276,6 +1298,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if err := s.finishPlacement(); err != nil {
 		return err
 	}
+	s.placeDraft()
 	// After the blocks and the head have taken their room: the code of the
 	// blocks a card does not hold takes what they leave.
 	s.composeOnCards(s.lo, hi)
@@ -1283,12 +1306,12 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.
-	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm {
+	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
 		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
 	}
 	// The experts' pages have the lowest use rate a byte: their space takes
 	// what all of that left.
-	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 {
+	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
 		ss.SizeSpaces()
 	}
 	s.settleDeclined(hi)
@@ -1876,6 +1899,7 @@ func (s *Instance) newHead() *nn.Head {
 	s.headOwn = li >= 0
 	h := &nn.Head{Model: s.m.Id, File: s.m.Container, Graph: head, HiddenGraph: hidden, Sample: f.CpuSample, SampleWalk: f.CpuWalk, PickGraph: f.Pick, PickHead: f.PickHead, Embed: f.Embed, Vectors: s.headVectors(), W: model.Wt(*s.outW), Logits: s.logits,
 		Embeds: c.TiedEmbd, NoCPU: !s.listed(routeLanes)}
+	h.Draws = [nn.DrawForms]*graph.Graph{nn.DrawWalk: f.CpuWalk, nn.DrawRow: f.RowWalk, nn.DrawCut: f.RowWalk}
 	if p := s.opt.place; p != nil && p.Head != nil {
 		h.Stream = p.Head.Stream
 	}
@@ -3462,7 +3486,7 @@ func (s *Instance) setKVFmt(f nn.KVFmt) {
 	old := s.kv
 	s.kv = newKVCacheRange(s.c, old.id, 1, s.kvl, old.store, s.opt.kvPage, s.lo, s.hi, old.view, s.storage().PagePool(), s.histOf, s.histMore, s.histPlanes(), s.winOf)
 	s.kv.reserve(s.maxSeq)
-	s.kv.ns, s.kv.budget, s.kv.spent = old.ns, old.budget, old.spent
+	s.kv.ns, s.kv.budget, s.kv.spent, s.kv.measure = old.ns, old.budget, old.spent, old.measure
 	// The CPU's blocks read the new cache: its arenas, and forms for f32.
 	if err := s.kv.useArenas(s.maxSeq, s.kvArenaFor); err != nil {
 		s.notePrep(err)
@@ -3679,23 +3703,12 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 	u := float32(smp.uniform())
 	xtc := smp.xtcDraw()
 	if onDev && smp.TopK > 0 && smp.TopK <= MaxTopK {
-		k := smp.TopK
-		topp, minp := smp.cuts()
-		h.SampleK, h.SamplePenalty, h.Sampled = k, smp.penalties(), false
+		h.SampleK, h.SamplePenalty, h.Sampled = smp.TopK, smp.penalties(), false
 		h.SampleWindow, h.SampleLog = nil, nil
 		if !h.SamplePenalty.Off() {
 			h.SampleWindow, h.SampleLog = smp.window(s.c.NVocab), smp.wlog
 		}
-		walkXTC := float32(math.Inf(1))
-		if xtc > 0 {
-			walkXTC = xtc
-		}
-		rng, ex := smp.dyn()
-		cutT := float32(1 / smp.Temp)
-		if smp.TempLast {
-			cutT = 1
-		}
-		h.WalkArgs, h.Token = [11]float32{float32(k), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}, -1
+		h.WalkArgs, h.Token = walkArgs(smp, u, xtc), -1
 		defer func() { h.SampleK, h.Sampled = 0, false }()
 	}
 	logits, err := s.Forward(token)
@@ -3715,6 +3728,28 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 		tok = t
 	}
 	return tok, nil
+}
+
+// walkArgs is a top-k draw's walk words (nn.Head.WalkArgs) for smp at the
+// call's uniform u and XTC's chance xtc as they fell.
+func walkArgs(smp *Sampler, u, xtc float32) [11]float32 {
+	topp, minp := smp.cuts()
+	walkXTC := float32(math.Inf(1))
+	if xtc > 0 {
+		walkXTC = xtc
+	}
+	rng, ex := smp.dyn()
+	cutT := float32(1 / smp.Temp)
+	if smp.TempLast {
+		cutT = 1
+	}
+	return [11]float32{float32(smp.TopK), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}
+}
+
+// greedyWalk is the walk words of a draw of the largest logit alone, k 1.
+func greedyWalk() [11]float32 {
+	inf := float32(math.Inf(1))
+	return [11]float32{1, 1, inf, 0, 0, inf, inf, 1, 0, 1, 1}
 }
 
 // forward runs one decode step over whatever fill() puts in s.x.

@@ -27,7 +27,7 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 					t.Fatalf("the instance holds no tower run: %v", readyOf(s, model.InputPixels))
 				}
 				kv := runOf(s, model.InputPixels).s.kv
-				kv.spent = spent
+				kv.spent, kv.measure = spent, true
 				rows, err := testEncodePicture(s, img)
 				if err != nil {
 					t.Fatal(err)

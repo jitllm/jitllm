@@ -182,7 +182,7 @@ func speedRegistry(ahead, jam int) *Registry {
 	if s := os.Getenv("JITLLM_CPU_WORDS_LEAST"); s != "" {
 		least, _ = strconv.Atoi(s)
 	}
-	p := reg.Profiles[DeviceCPU]
+	p := reg.Profile(DeviceCPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, ps := range p.Passes {
 		if j, ok := ps.(RowJam); ok && jam >= 0 {
@@ -222,7 +222,7 @@ func speedRegistry(ahead, jam int) *Registry {
 			p.Passes[i] = j
 		}
 	}
-	reg.Profiles[DeviceCPU] = p
+	reg.SetProfile(DeviceCPU, p)
 	return reg
 }
 
