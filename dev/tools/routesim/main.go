@@ -326,6 +326,7 @@ func predictors(m *model) []predictor {
 		}
 	}
 	return []predictor{
+		{"none", func(w *workload, m *model, ev *event) []int32 { return nil }},
 		{"prev top-k", prev(0)},
 		{fmt.Sprintf("prev top-%d", m.k+6), prev(6)},
 		{"prev top-32", prev(32 - m.k)},
@@ -362,7 +363,7 @@ func mean(xs []float64) float64 {
 
 // replay runs w's events through c, prefetching pr's pages before each
 // decode call where pr is given.
-func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]int64, pr *predictor) *result {
+func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]int64, pr *predictor, fillPrompt bool) *result {
 	r := &result{}
 	var call int64
 	var stepMissL, stepMissB float64
@@ -374,12 +375,10 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 		}
 		stepMissL, stepMissB = 0, 0
 	}
-	var pf []int64
+	// pf marks a page a prefetch loaded that no demand has read since.
+	var pf []bool
 	if pr != nil {
-		pf = make([]int64, m.nBlocks*m.nExpert)
-		for i := range pf {
-			pf[i] = -1
-		}
+		pf = make([]bool, m.nBlocks*m.nExpert)
 	}
 	for i := range w.events {
 		ev := &w.events[i]
@@ -401,7 +400,7 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 					continue
 				}
 				c.load(p, math.MaxInt64, clock)
-				pf[p] = int64(i)
+				pf[p] = true
 				if measured {
 					r.pfBytes += float64(size(p))
 				}
@@ -420,14 +419,23 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 			}
 			if c.has(p) {
 				c.use(p, nu, clock)
+				if pf != nil && !measured {
+					pf[p] = false
+				}
 				if measured {
 					r.hit[ph] += b
-					if pf != nil && pf[p] == int64(i) {
+					if pf != nil && pf[p] {
 						r.pfUseful += b
+						pf[p] = false
 					}
 				}
 			} else {
-				c.load(p, nu, clock)
+				if ev.decode || fillPrompt {
+					c.load(p, nu, clock)
+				}
+				if pf != nil {
+					pf[p] = false
+				}
 				if measured && ev.decode {
 					missed = true
 					stepMissB += b
@@ -519,12 +527,16 @@ func loadSessions(specs []string, m *model, rt *routers) ([]*session, error) {
 func simCmd(args []string) error {
 	fs := flag.NewFlagSet("sim", flag.ExitOnError)
 	mpath := fs.String("m", "", "the model's container")
-	sizesF := fs.String("sizes", "60,64,68,72,76,80,84", "expert space sizes, GiB")
+	sizesF := fs.String("sizes", "60,64,68,72,76,80,84,88,92", "expert space sizes, GiB")
 	warmF := fs.String("warm", "", "comma-separated traces run before each workload, unmeasured")
 	chunk := fs.Int("chunk", 512, "a prompt chunk's rows")
 	stagger := fs.Int("stagger", 48, "steps between a concurrent workload's arrivals")
 	stride := fs.Int64("stride", 0, "a slot's bytes for the slot spaces (0: the largest page, rounded to 256)")
 	pf := fs.Bool("prefetch", true, "replay the prefetch predictors")
+	fs.Float64Var(&budget.computeMs, "compute", budget.computeMs, "an all-hit decode step's ms")
+	fs.Float64Var(&budget.syncMs, "sync", budget.syncMs, "a step's blocking read, ms")
+	fs.Float64Var(&budget.linkGBs, "link", budget.linkGBs, "the host-to-card link, GB/s")
+	fs.Float64Var(&budget.perBlockMs, "perblock", budget.perBlockMs, "a missing block's cost past its bytes, ms")
 	fs.Parse(args)
 	m, f, err := openModel(*mpath)
 	if err != nil {
@@ -552,7 +564,9 @@ func simCmd(args []string) error {
 	slotOf := func(p int32) int64 { return slot }
 	fmt.Printf("# routesim\n\nmodel: %d blocks, %d experts, top-%d; expert pages %.2f GiB; slot stride %d B (largest page)\n\n",
 		m.nBlocks, m.nExpert, m.k, gib(m.expertBytes), slot)
-	warm, err := loadSessions(strings.Split(*warmF, ","), m, rt)
+	fmt.Printf("budget: step = %.2f ms compute + %.2f ms read + missed bytes at %.0f GB/s + %.2f ms a missing block\n\n",
+		budget.computeMs, budget.syncMs, budget.linkGBs, budget.perBlockMs)
+	defWarm, err := loadSessions(strings.Split(*warmF, ","), m, rt)
 	if err != nil {
 		return err
 	}
@@ -563,6 +577,13 @@ func simCmd(args []string) error {
 			return fmt.Errorf("workload %q is not name=a.rtr,b.rtr", spec)
 		}
 		kind, name, _ := strings.Cut(name, ":")
+		warm := defWarm
+		if n, wf, ok := strings.Cut(name, "@"); ok {
+			name = n
+			if warm, err = loadSessions(strings.Split(wf, "+"), m, rt); err != nil {
+				return err
+			}
+		}
 		ss, err := loadSessions(strings.Split(files, ","), m, rt)
 		if err != nil {
 			return err
@@ -653,10 +674,18 @@ func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf 
 			nDecode++
 		}
 	}
-	fmt.Printf("## %s\n\n%d sessions measured after %d warm-up events; %d decode steps\n\n", w.name, len(w.sessions), w.measure, nDecode)
+	var warmNames, names []string
+	for i, s := range w.sessions {
+		if i < len(w.sessions)-countMeasured(w) {
+			warmNames = append(warmNames, s.name)
+		} else {
+			names = append(names, s.name)
+		}
+	}
+	fmt.Printf("## %s\n\nmeasured %v after a warm-up of %v (%d events, unmeasured); %d decode steps\n\n", w.name, names, warmNames, w.measure, nDecode)
 	nu := nextUses(w.events, nPages)
-	fmt.Println("| space | policy | GiB | decode hit | prompt hit | missing blocks/step p50 / p90 / p99 / mean | missed MB/step mean / p90 | prompt missed GB/prompt |")
-	fmt.Println("|---|---|---|---|---|---|---|---|")
+	fmt.Println("| space | policy | GiB | decode hit | prompt hit | missing blocks/step p50 / p90 / p99 / mean | missed MB/step mean / p90 | est. ms/step mean / p90 | prompt missed GB/prompt |")
+	fmt.Println("|---|---|---|---|---|---|---|---|---|")
 	nPrompts := 0
 	for _, s := range w.sessions[len(w.sessions)-countMeasured(w):] {
 		if len(s.prompt[0]) > 0 {
@@ -687,22 +716,27 @@ func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf 
 				if c.name() == "belady" {
 					uses = nu
 				}
-				r := replay(w, m, c, mode.size, uses, nil)
+				r := replay(w, m, c, mode.size, uses, nil, true)
 				printRow(mode.name, c.name(), gb, r, nPrompts)
+			}
+			for _, c := range []cache{newLRU(nPages, capB, mode.size), newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
+				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false)} {
+				r := replay(w, m, c, mode.size, nil, nil, false)
+				printRow(mode.name, c.name()+", prompts stream", gb, r, nPrompts)
 			}
 		}
 	}
 	if !pf {
 		return
 	}
-	fmt.Printf("\n### %s: prefetch before each decode call (the predicted pages loaded and kept as just used)\n\n", w.name)
+	fmt.Printf("\n### %s: prefetch before each decode call (the predicted pages loaded and kept as just used; prompts fill the space)\n\n", w.name)
 	fmt.Println("| space | policy | GiB | predictor | decode hit | missing blocks/step p50 / p90 / p99 / mean | missed MB/step mean | prefetched MB/step (useful) |")
 	fmt.Println("|---|---|---|---|---|---|---|---|")
 	for _, gb := range sizes {
 		capB := int64(gb * (1 << 30))
 		for _, pr := range predictors(m) {
 			for _, c := range []cache{newLRU(nPages, capB, slotOf), newEngine(nPages, m.nExpert, m.nBlocks, capB, slotOf)} {
-				r := replay(w, m, c, slotOf, nil, &pr)
+				r := replay(w, m, c, slotOf, nil, &pr, true)
 				steps := float64(max(len(r.missLayers), 1))
 				fmt.Printf("| slots | %s | %.0f | %s | %.2f%% | %.0f / %.0f / %.0f / %.2f | %.1f | %.1f (%.1f) |\n",
 					c.name(), gb, pr.name, 100*r.hit[1]/r.demand[1],
@@ -712,6 +746,17 @@ func report(w *workload, m *model, sizes []float64, nPages int, bytesOf, slotOf 
 		}
 	}
 	fmt.Println()
+}
+
+// The budget's terms (the race card's analysis): an all-hit step's compute,
+// the one blocking read a step keeps, the link's rate and what each block
+// that misses costs past its bytes. Set by sim's flags.
+var budget = struct{ computeMs, syncMs, linkGBs, perBlockMs float64 }{3.3, 1, 50, 0.1}
+
+// stepMs is a decode step's time under the budget: missed bytes over the
+// link and each missing block's driver calls on top of the all-hit step.
+func stepMs(missBytes, missBlocks float64) float64 {
+	return budget.computeMs + budget.syncMs + missBytes/(budget.linkGBs*1e9)*1e3 + missBlocks*budget.perBlockMs
 }
 
 func countMeasured(w *workload) int {
@@ -731,7 +776,11 @@ func printRow(space, policy string, gb float64, r *result, nPrompts int) {
 		}
 		return fmt.Sprintf("%.2f%%", 100*r.hit[i]/r.demand[i])
 	}
-	fmt.Printf("| %s | %s | %.0f | %s | %s | %.0f / %.0f / %.0f / %.2f | %.1f / %.1f | %.2f |\n", space, policy, gb, ph(1), ph(0),
+	est := make([]float64, len(r.missBytes))
+	for i := range est {
+		est[i] = stepMs(r.missBytes[i], r.missLayers[i])
+	}
+	fmt.Printf("| %s | %s | %.0f | %s | %s | %.0f / %.0f / %.0f / %.2f | %.1f / %.1f | %.2f / %.2f | %.2f |\n", space, policy, gb, ph(1), ph(0),
 		pct(r.missLayers, 0.5), pct(r.missLayers, 0.9), pct(r.missLayers, 0.99), mean(r.missLayers),
-		mean(r.missBytes)/1e6, pct(r.missBytes, 0.9)/1e6, (r.demand[0]-r.hit[0])/float64(max(nPrompts, 1))/1e9)
+		mean(r.missBytes)/1e6, pct(r.missBytes, 0.9)/1e6, mean(est), pct(est, 0.9), (r.demand[0]-r.hit[0])/float64(max(nPrompts, 1))/1e9)
 }
