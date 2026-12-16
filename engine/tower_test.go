@@ -266,8 +266,12 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 	if diff < 1e-2 {
 		t.Fatalf("a grey picture encodes to within %g of the coloured one", diff)
 	}
+	e := &inputEncoder{s: s}
+	if _, _, err := e.picture(img); err != nil {
+		t.Fatal(err)
+	}
 	if w := countAllocs(func() {
-		if _, err := testEncodePicture(s, img); err != nil {
+		if _, _, err := e.picture(img); err != nil {
 			t.Fatal(err)
 		}
 	}); w.engine != 0 {
@@ -563,8 +567,12 @@ func TestPictureFormatsEncodeAsTheirPixels(t *testing.T) {
 				t.Fatalf("%s: value %d is %v, and %v from its pixels as NRGBA", c.name, i, got[i], want[i])
 			}
 		}
+		e := &inputEncoder{s: s}
+		if _, _, err := e.picture(c.img); err != nil {
+			t.Fatal(err)
+		}
 		if w := countAllocs(func() {
-			if _, err := testEncodePicture(s, c.img); err != nil {
+			if _, _, err := e.picture(c.img); err != nil {
 				t.Fatal(err)
 			}
 		}); w.engine != 0 {

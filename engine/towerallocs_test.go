@@ -63,8 +63,13 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		clip, _ := voiceClip(t)
 		s := testInstance(t, m, 256)
 		defer s.Close()
+		sp, err := m.ClipSpan(clip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &inputEncoder{s: s}
 		encode := func() {
-			if _, err := testEncodeClip(s, clip); err != nil {
+			if _, _, err := e.encode(*sp.Input); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -85,8 +90,9 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			defer m.Close()
 			s := testInstance(t, m, 64, io...)
 			defer s.Close()
+			e := &inputEncoder{s: s}
 			encode := func() {
-				if _, err := testEncodePicture(s, img); err != nil {
+				if _, _, err := e.picture(img); err != nil {
 					t.Fatal(err)
 				}
 			}

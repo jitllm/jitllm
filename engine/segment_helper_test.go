@@ -52,11 +52,37 @@ func testEncodePicture(s *Instance, img image.Image) ([]float32, error) {
 // testEncodePictureTaps is testEncodePicture and the picture's taps' rows,
 // [taps][rows][width].
 func testEncodePictureTaps(s *Instance, img image.Image) ([]float32, []float32, error) {
-	i, err := s.readyFor(model.InputPixels)
+	return (&inputEncoder{s: s}).picture(img)
+}
+
+// testEncodeClip is clip's rows through the instance's segment reading PCM
+// (Instance.Encode), into a buffer of its own.
+func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
+	sp, err := s.m.ClipSpan(clip)
+	if err != nil {
+		return nil, err
+	}
+	rows, _, err := (&inputEncoder{s: s}).encode(*sp.Input)
+	return rows, err
+}
+
+// inputEncoder encodes inputs through an instance's segments into buffers
+// it keeps from one encode to the next, as the prefill keeps its own
+// (towerRun.buffers): a warm encode's allocations are the engine's.
+type inputEncoder struct {
+	s         *Instance
+	pic       model.PictureInput
+	dst, deep []float32
+}
+
+// picture is img's rows and its taps' rows, the encoder's until its next
+// encode.
+func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
+	i, err := e.s.readyFor(model.InputPixels)
 	if err != nil {
 		return nil, nil, err
 	}
-	tr := s.encoders[i].run
+	tr := e.s.encoders[i].run
 	b := img.Bounds()
 	if _, err := tr.squares.Of(tr.seg.Graphs, b.Dx(), b.Dy()); err != nil {
 		return nil, nil, err
@@ -65,30 +91,32 @@ func testEncodePictureTaps(s *Instance, img image.Image) ([]float32, []float32, 
 	if err != nil {
 		return nil, nil, err
 	}
-	n := rows * tr.seg.Dims.Out
-	dst, deep := make([]float32, n), make([]float32, len(tr.seg.Graphs.Taps)*n)
-	if err := s.Encode(model.Input{Seg: i, Src: &model.PictureInput{Img: img}, Rows: rows}, dst, deep); err != nil {
-		return nil, nil, err
-	}
-	return dst, deep, nil
+	e.pic = model.PictureInput{Img: img}
+	return e.encode(model.Input{Seg: i, Src: &e.pic, Rows: rows})
 }
 
-// testEncodeClip is clip's rows through the instance's segment reading PCM
-// (Instance.Encode), into a buffer of their own.
-func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
-	sp, err := s.m.ClipSpan(clip)
-	if err != nil {
-		return nil, err
+// encode is in's rows and its taps' rows, the encoder's until its next
+// encode.
+func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
+	if err := e.s.ready(in.Seg); err != nil {
+		return nil, nil, err
 	}
-	i, err := s.readyFor(model.InputPCM)
-	if err != nil {
-		return nil, err
+	seg := &e.s.m.Segments[in.Seg]
+	n := in.Rows * seg.Dims.Out
+	k := 0
+	if seg.Graphs != nil {
+		k = len(seg.Graphs.Taps) * n
 	}
-	dst := make([]float32, sp.Input.Rows*s.m.Segments[i].Dims.Out)
-	if err := s.Encode(*sp.Input, dst, nil); err != nil {
-		return nil, err
+	if cap(e.dst) < n {
+		e.dst = make([]float32, n)
 	}
-	return dst, nil
+	if cap(e.deep) < k {
+		e.deep = make([]float32, k)
+	}
+	if err := e.s.Encode(in, e.dst[:n], e.deep[:k]); err != nil {
+		return nil, nil, err
+	}
+	return e.dst[:n], e.deep[:k], nil
 }
 
 // picOf is the picture an input span holds, a pair's first frame; nil for
