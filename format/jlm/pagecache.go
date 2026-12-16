@@ -47,6 +47,8 @@ type PageCache struct {
 	readAhead, reading bool
 	elsewhere          func(f *File, p int) bool
 	st                 CacheStats
+	// cold is coldest's candidates among the expert pages.
+	cold coldSet
 	// links is SetLinkCosts', for Source.
 	links LinkCosts
 }
@@ -95,6 +97,9 @@ type CacheStats struct {
 	// ReadAhead and ReadAheadBytes are the pages read ahead of a demand, into
 	// room the cache gained: the file's reads less these are the demanded.
 	ReadAhead, ReadAheadBytes int64
+	// ColdScans counts the scans of every expert page the cache held for
+	// its coldest (coldSet): one a coldK of them let go, not one a choice.
+	ColdScans int64
 }
 
 // PoolStats is one pool's figures: its asked size (AutoSize for auto), its
@@ -160,6 +165,7 @@ func (c *PageCache) SetReadAhead(on bool) {
 func (c *PageCache) Stats() CacheStats {
 	c.mu.Lock()
 	st := c.st
+	st.ColdScans = c.cold.scans
 	for _, k := range c.cores {
 		st.Misses += k.file.PageReads() - k.reads0
 		st.MissBytes += int64(k.file.PagedBytes()) - k.paged0
@@ -316,6 +322,7 @@ func (c *PageCache) drop(k *frameCore) {
 	for i, o := range c.cores {
 		if o == k {
 			c.cores = append(c.cores[:i], c.cores[i+1:]...)
+			c.cold.ok = false
 			c.st.Misses += k.file.PageReads() - k.reads0
 			c.st.MissBytes += int64(k.file.PagedBytes()) - k.paged0
 			c.st.RereadBytes += k.file.ReadAgainBytes() - k.again0
@@ -456,6 +463,7 @@ func (f *Frames) Heat(p int) uint64 {
 func (c *PageCache) Halve() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.cold.ok = false
 	for _, k := range c.cores {
 		for i := range k.uses {
 			halve64(&k.uses[i])
@@ -486,22 +494,22 @@ func halve64(u *atomic.Uint64) {
 // ok is false when the cache holds nothing it may pick. Callers hold c.mu.
 func (c *PageCache) coldest(skipK *frameCore, skipI int) (k *frameCore, i int, heat uint64, ok bool) {
 	var best Evictable
+	// Block pages, a model's few, read every time: their order (Far) moves
+	// forward as they are used.
 	for _, o := range c.cores {
-		for p, in := range o.inCache {
-			if !in || o.cLeaving[p] || o == skipK && p == skipI {
+		for p := range min(o.nBlockPages(), len(o.inCache)) {
+			if !o.inCache[p] || o.cLeaving[p] || o == skipK && p == skipI {
 				continue
 			}
 			h := o.heatOf(p)
-			e := Evictable{Expert: o.class[p] == classExpert, ID: p}
-			if e.Expert {
-				e.Used = o.cUsed[p]
-			} else {
-				e.Far = int(o.cUsed[p])
-			}
-			if !ok || h < heat || h == heat && EvictsBefore(e, best) {
+			e := Evictable{ID: p, Far: int(o.cUsed[p])}
+			if !ok || colder(h, e, heat, best) {
 				k, i, heat, best, ok = o, p, h, e, true
 			}
 		}
+	}
+	if xk, xi, xh, xe, xok := c.cold.coldestExpert(c, skipK, skipI); xok && (!ok || colder(xh, xe, heat, best)) {
+		k, i, heat, ok = xk, xi, xh, true
 	}
 	return k, i, heat, ok
 }
@@ -541,6 +549,9 @@ func (c *PageCache) add(k *frameCore, i int, n uint64) {
 	k.cSize[i] = n
 	c.tick++
 	k.cUsed[i] = c.tick
+	if k.class[i] == classExpert {
+		c.cold.added(k, i)
+	}
 	c.host().held += n
 	c.st.Admitted++
 	// Admitted over a colder page (admits): the settler lets it go now that
@@ -711,6 +722,7 @@ func (f *Frames) offerCache(i int) bool {
 	}
 	f.holders[i] |= cv.bit
 	cv.held += n
+	cv.heldExpert(i)
 	f.cache.add(f.frameCore, i, n)
 	f.noteInst()
 	return true

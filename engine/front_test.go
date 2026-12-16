@@ -92,7 +92,7 @@ func TestFrontStatesTheModelAsOps(t *testing.T) {
 				// result depends on one.
 				if d.Kind == composer.DeviceGPU {
 					for _, k := range ks {
-						l, err := reg.Lowerings[d.Kind].Lower(k, d)
+						l, err := reg.Lowering(d.Kind).Lower(k, d)
 						if err != nil {
 							t.Fatalf("%d lanes: lowering %s: %v", d.Lanes, k.Name, err)
 						}

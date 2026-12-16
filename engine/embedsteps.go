@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -297,6 +298,6 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 // (cpudev's sessionRows), which saves no pass.
 func (s *Instance) embedsAsRows() bool {
 	c := s.c
-	return !c.NonCausal && c.Streams() == 1 && s.m.Tower == nil && s.readout != nil && s.devCount() > 0 &&
+	return !c.NonCausal && c.Streams() == 1 && !s.m.Accepts(model.InputPixels) && s.readout != nil && s.devCount() > 0 &&
 		!s.blocksReadRowWindows()
 }

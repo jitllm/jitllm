@@ -134,6 +134,11 @@ type frontSet struct {
 	// with typical-p (graph.SampleCut's Typical), apart so a draw without it
 	// pays for none of it.
 	CpuSample, CpuWalk, CpuRow, CpuCut *graph.Graph
+	// RowWalk is the draw with no top-k, with no cut or with top-p or min-p
+	// alone, over its nn.SampleMaxK best (graph.SampleWalk's Whole): what a
+	// card draws such a row of a joint step by, a row whose survivors pass
+	// its candidates handed back to be drawn over its logits.
+	RowWalk *graph.Graph
 	// CpuWalkInfill is a top-k draw's walk through the fill-in-the-middle
 	// sampler (graph.SampleWalk's Infill) at nn.InfillMaxK candidates, and
 	// Infill the vocabulary's tables it reads.
@@ -228,8 +233,8 @@ type Composing struct {
 func (m *Model) Composing() composer.Model { return Composing{m.Container, m} }
 
 func (c Composing) BlockGraph(li int) *graph.Graph {
-	if t, b := c.m.Tower, c.m.TowerBase; t != nil && li >= b && li < b+len(t.Blocks) {
-		return t.Blocks[li-b]
+	if sg := c.m.segmentAt(li); sg != nil {
+		return sg.Graphs.Blocks[li-sg.Base]
 	}
 	f := c.m.FrontGraphs()
 	if i := li - len(f.Blocks); i >= 0 && i < len(f.mtp) {
@@ -383,7 +388,7 @@ func (m *Model) Unstated() error {
 }
 
 func (m *Model) UncoveredAt(li int) (Uncovered, error) {
-	if t := m.Tower; t != nil && li >= m.TowerBase && li < m.TowerBase+len(t.Blocks) && t.Blocks[li-m.TowerBase] != nil {
+	if sg := m.segmentAt(li); sg != nil && sg.Graphs.Blocks[li-sg.Base] != nil {
 		return Covered, nil
 	}
 	f := m.FrontGraphs()
@@ -476,6 +481,8 @@ func (m *Model) FrontGraphs() *frontSet {
 		tk := graph.SampleTopK{NVocab: m.Cfg.NVocab, K: nn.SampleMaxK}
 		wk := graph.SampleWalk{SampleTopK: tk}
 		s.CpuWalk = wk.Build()
+		rk := graph.SampleWalk{SampleTopK: tk, Whole: true}
+		s.RowWalk = rk.Build()
 		if m.Vocab != nil {
 			s.Infill = m.infillTables()
 			wi := graph.SampleWalk{SampleTopK: graph.SampleTopK{NVocab: m.Cfg.NVocab, K: nn.InfillMaxK}, Infill: true,

@@ -88,9 +88,9 @@ func perRowWant(t *testing.T, typ quant.Type, w []byte, x []float32, rows, k, wi
 func TestComposedTernaryMatVecPerToken(t *testing.T) {
 	rng := rand.New(rand.NewSource(11))
 	int8Reg := composer.Default()
-	p := int8Reg.Profiles[composer.DeviceCPU]
+	p := int8Reg.Profile(composer.DeviceCPU)
 	p.Int8 = &composer.Int8Form{Window: 32, Word: 4, Sums: 16, UnsignedDot: uint64(x86.ISAVNNI)}
-	int8Reg.Profiles[composer.DeviceCPU] = p
+	int8Reg.SetProfile(composer.DeviceCPU, p)
 	arms := []struct {
 		name string
 		reg  *composer.Registry
@@ -140,9 +140,9 @@ func TestComposedTernaryMatVecPerToken(t *testing.T) {
 					for _, arm := range arms {
 						name := fmt.Sprintf("%v/k %d/%d rows/%d tokens/%s", typ, k, rows, tokens, arm.name)
 						reg := arm.reg
-						pr := reg.Profiles[composer.DeviceCPU]
+						pr := reg.Profile(composer.DeviceCPU)
 						pr.Off = map[string]bool{"inplace": true}
-						reg.Profiles[composer.DeviceCPU] = pr
+						reg.SetProfile(composer.DeviceCPU, pr)
 						_, formed, err := reg.Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnQ: jt},
 							Step:   composer.Step{Rows: tokens, Page: 64, Keys: 1, ActWindow: 32},
 							Device: composer.Device{Kind: composer.DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}})
@@ -242,9 +242,9 @@ func TestComposedQuantMapsMatchTheReference(t *testing.T) {
 		y := mapOver(b, "y", graph.Attrs{Fn: cs.fn, Const: cs.k}, nil, x)
 		b.Out(y)
 		reg := composer.Default().WithoutInt8(composer.DeviceCPU)
-		p := reg.Profiles[composer.DeviceCPU]
+		p := reg.Profile(composer.DeviceCPU)
 		p.Off = map[string]bool{"inplace": true}
-		reg.Profiles[composer.DeviceCPU] = p
+		reg.SetProfile(composer.DeviceCPU, p)
 		_, codes, err := reg.Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{},
 			Step:   composer.Step{Rows: 1, Page: 64, Keys: 1, ActWindow: 32},
 			Device: composer.Device{Kind: composer.DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}})

@@ -14,6 +14,13 @@ import (
 // in order; the components are folds of the row loop, started from Init at
 // the run's start and stored to Final after its last row. A step's row and
 // run are read from the descriptor, so the trips are the step's own.
+//
+// A subgroup takes scanJam state rows of the last row axis, each its own
+// folds and sums, where the axis divides by it: at a subgroup a row a
+// workgroup, a unit's limit on resident workgroups came before its threads
+// (32 a unit on sm_70, where Qwen3-Next's 4096 rows ran the row loop in two
+// waves), and two rows a subgroup halve the workgroups. A node no row reads
+// is formed once for all of them.
 func generateScan(p Prim) (*Kernel, error) {
 	sc := p.Scan
 	if sc == nil || len(p.Shape) < 2 || sc.Desc < 0 || sc.Desc >= len(p.In) {
@@ -23,7 +30,14 @@ func generateScan(p Prim) (*Kernel, error) {
 	rows, K := p.Shape[:len(p.Shape)-1], p.Shape[len(p.Shape)-1]
 	G := ir.SubgroupLanes
 	m := (K + G - 1) / G
-	k := &Kernel{Name: "scan", Kind: PrimScan, Space: append([]int(nil), rows...), Work: true, Group: G}
+	last := len(rows) - 1
+	J := 1
+	if rows[last]%scanJam == 0 {
+		J = scanJam
+	}
+	space := append([]int(nil), rows...)
+	space[last] /= J
+	k := &Kernel{Name: "scan", Kind: PrimScan, Space: space, Work: true, Group: G}
 	g := &generator{k: k, p: &p, flat: map[Operand]int{}, shaped: map[Operand]int{}}
 	coords := make([]int, len(rows))
 	for i := range coords {
@@ -36,8 +50,8 @@ func generateScan(p Prim) (*Kernel, error) {
 	// The runs are the last entry's run and those before it, none in a step
 	// of no rows.
 	n1 := k.bin(OpMax, U, n, k.u32(1))
-	last := word(add(add(k.u32(1), mul(n1, k.u32(4))), k.bin(OpSub, U, n1, k.u32(1))))
-	runs := k.bin(OpMin, U, add(word(add(add(k.u32(1), mul(n1, k.u32(6))), last)), k.u32(1)), n)
+	lastRun := word(add(add(k.u32(1), mul(n1, k.u32(4))), k.bin(OpSub, U, n1, k.u32(1))))
+	runs := k.bin(OpMin, U, add(word(add(add(k.u32(1), mul(n1, k.u32(6))), lastRun)), k.u32(1)), n)
 	outer := k.loop(0, -1)
 	k.Loops[outer].Count, k.Loops[outer].Uniform = runs+1, true
 	run := k.add(Node{Op: OpIter, At: outer, Type: U})
@@ -57,71 +71,109 @@ func generateScan(p Prim) (*Kernel, error) {
 		comp[c] = k.bin(OpMin, U, at, k.u32(K-1))
 		live[c] = k.add(Node{Op: OpLess, Type: ir.Pred, A: at, B: k.u32(K)})
 	}
-	ev := scanEval{g: g, coords: coords, row: row, run: run, comp: comp, live: live}
-	fold := make([]int, m)
-	for c := range m {
-		init, err := ev.at(sc.Init, c)
-		if err != nil {
-			return nil, err
+	evs := make([]*scanEval, J)
+	for r := range evs {
+		cs := append([]int(nil), coords...)
+		if J > 1 {
+			cs[last] = add(mul(coords[last], k.u32(J)), k.u32(r))
 		}
-		fold[c] = k.add(Node{Op: OpFold, At: inner, Type: ir.F32, B: init})
-	}
-	ev.state = fold
-	ev.memo = map[[2]int]int{}
-	for c := range m {
-		next, err := ev.at(sc.Next, c)
-		if err != nil {
-			return nil, err
+		evs[r] = &scanEval{g: g, coords: cs, row: row, run: run, comp: comp, live: live, jAxis: last}
+		if r > 0 {
+			evs[r].first = evs[0]
 		}
-		k.Nodes[fold[c]].A = next
 	}
-	if sc.Keep.Kind != 0 {
-		kb := k.buf(Buf{Kind: BufOut, Elem: elemOf(sc.Keep.Elem), Operand: sc.Keep, Extent: sc.Extent})
+	folds := make([][]int, J)
+	for r, ev := range evs {
+		folds[r] = make([]int, m)
 		for c := range m {
-			ix, err := ev.at(sc.KeepIx, c)
+			init, err := ev.at(sc.Init, c)
 			if err != nil {
 				return nil, err
 			}
-			k.Stores = append(k.Stores, Store{Buf: kb, Ix: add(mul(entry, k.u32(sc.Stride)), ix), Val: k.Nodes[fold[c]].A, At: inner})
+			folds[r][c] = k.add(Node{Op: OpFold, At: inner, Type: ir.F32, B: init})
 		}
 	}
-	for _, s := range p.Stores {
-		v, err := ev.at(s.Value, 0)
-		if err != nil {
-			return nil, err
+	for r, ev := range evs {
+		ev.state = folds[r]
+		ev.memo = map[[2]int]int{}
+	}
+	for r, ev := range evs {
+		for c := range m {
+			next, err := ev.at(sc.Next, c)
+			if err != nil {
+				return nil, err
+			}
+			k.Nodes[folds[r][c]].A = next
 		}
-		b := k.buf(Buf{Kind: BufOut, Elem: elemOf(s.Out.Elem), Operand: s.Out, Shape: append([]int(nil), s.Ext...)})
-		st := Store{Buf: b, Val: v, At: inner}
-		if s.Ax != nil {
-			for _, a := range s.Ax {
-				x, err := ev.at(a, 0)
+	}
+	kb := -1
+	if sc.Keep.Kind != 0 {
+		kb = k.buf(Buf{Kind: BufOut, Elem: elemOf(sc.Keep.Elem), Operand: sc.Keep, Extent: sc.Extent})
+	}
+	outs := make([]int, len(p.Stores))
+	for i, s := range p.Stores {
+		outs[i] = k.buf(Buf{Kind: BufOut, Elem: elemOf(s.Out.Elem), Operand: s.Out, Shape: append([]int(nil), s.Ext...)})
+		if s.Ax == nil {
+			k.Bufs[outs[i]].Extent = s.Extent
+		}
+	}
+	for r, ev := range evs {
+		if kb >= 0 {
+			for c := range m {
+				ix, err := ev.at(sc.KeepIx, c)
 				if err != nil {
 					return nil, err
 				}
-				st.Ax = append(st.Ax, x)
+				k.Stores = append(k.Stores, Store{Buf: kb, Ix: add(mul(entry, k.u32(sc.Stride)), ix), Val: k.Nodes[folds[r][c]].A, At: inner})
 			}
-		} else {
-			if st.Ix, err = ev.at(s.Index, 0); err != nil {
+		}
+		for i, s := range p.Stores {
+			v, err := ev.at(s.Value, 0)
+			if err != nil {
 				return nil, err
 			}
-			k.Bufs[b].Extent = s.Extent
+			st := Store{Buf: outs[i], Val: v, At: inner}
+			if s.Ax != nil {
+				for _, a := range s.Ax {
+					x, err := ev.at(a, 0)
+					if err != nil {
+						return nil, err
+					}
+					st.Ax = append(st.Ax, x)
+				}
+			} else {
+				if st.Ix, err = ev.at(s.Index, 0); err != nil {
+					return nil, err
+				}
+			}
+			k.Stores = append(k.Stores, st)
 		}
-		k.Stores = append(k.Stores, st)
 	}
 	fb := k.buf(Buf{Kind: BufOut, Elem: elemOf(sc.Final.Elem), Operand: sc.Final, Extent: sc.Extent})
-	ev.memo = map[[2]int]int{}
-	for c := range m {
-		ix, err := ev.at(sc.Index, c)
-		if err != nil {
-			return nil, err
+	for _, ev := range evs {
+		ev.memo = map[[2]int]int{}
+	}
+	for r, ev := range evs {
+		for c := range m {
+			ix, err := ev.at(sc.Index, c)
+			if err != nil {
+				return nil, err
+			}
+			k.Stores = append(k.Stores, Store{Buf: fb, Ix: ix, Val: folds[r][c], At: outer})
 		}
-		k.Stores = append(k.Stores, Store{Buf: fb, Ix: ix, Val: fold[c], At: outer})
 	}
 	return k, nil
 }
 
+// scanJam is the state rows a subgroup of a scan takes (generateScan).
+const scanJam = 2
+
 // scanEval instances a scan's expressions: once for a node that does not
 // read a component, once a component for one that does.
+//
+// A row a subgroup jams after its first (scanJam) is an evaluator whose
+// first is the first row's: a node that reads neither the jammed axis
+// (jAxis) nor the state is the first row's.
 type scanEval struct {
 	g                 *generator
 	coords            []int
@@ -129,10 +181,16 @@ type scanEval struct {
 	comp, live, state []int
 	memo              map[[2]int]int
 	perComp           map[int]bool
+	jAxis             int
+	first             *scanEval
+	perRow            map[int]bool
 }
 
 // at is node i of the scan's expressions for component c.
 func (e *scanEval) at(i, c int) (int, error) {
+	if e.first != nil && !e.readsRow(i) {
+		return e.first.at(i, c)
+	}
 	if e.memo == nil {
 		e.memo = map[[2]int]int{}
 	}
@@ -217,6 +275,38 @@ func (e *scanEval) at(i, c int) (int, error) {
 	}
 	e.memo[key] = v
 	return v, nil
+}
+
+// readsRow reports whether node i reads the jammed row: its coordinate or
+// the state, through any node, a sum's included.
+func (e *scanEval) readsRow(i int) bool {
+	if e.perRow == nil {
+		e.perRow = map[int]bool{}
+	}
+	if r, ok := e.perRow[i]; ok {
+		return r
+	}
+	x := e.g.p.Expr[i]
+	r := false
+	switch x.Op {
+	case ExprCoord:
+		r = x.A == e.jAxis
+	case ExprState:
+		r = true
+	case OpConst:
+	case ExprLoad, OpGroupSum:
+		r = e.readsRow(x.A)
+	case ExprAt:
+		for _, a := range x.Ax {
+			r = r || e.readsRow(a)
+		}
+	default:
+		for _, a := range []int{x.A, x.B, x.C}[:arity(x.Op)] {
+			r = r || e.readsRow(a)
+		}
+	}
+	e.perRow[i] = r
+	return r
 }
 
 // reads reports whether node i reads a component: its coordinate or its

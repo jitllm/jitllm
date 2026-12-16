@@ -3,7 +3,6 @@ package jlm
 import (
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,6 +94,8 @@ type Frames struct {
 	recent int
 	used   []uint64
 	tick   uint64
+	// vict is the expert pages this view retains, in eviction order.
+	vict victims
 	// chunksIn is the chunks this view read from the file (ChunksIn).
 	chunksIn int64
 }
@@ -849,23 +850,10 @@ func (f *Frames) FreshFrames() int64 {
 // the free list. See EnsurePage for why MRU rather than LRU.
 func (f *Frames) evictOne() bool {
 	// The order is EvictsBefore, every pager's: expert pages first, least
-	// recently used, then the most recently used block page.
-	nb := int(f.file.H.NBlocks) + int(f.file.H.NVisBlocks)
-	victim := -1
-	var best Evictable
-	for i := range f.pages {
-		if !f.retains(i) || f.pinned(i) {
-			continue
-		}
-		c := Evictable{Expert: i >= nb, ID: i}
-		if c.Expert {
-			c.Used = f.used[i]
-		} else if i == f.recent {
-			c.Far = 1
-		}
-		if victim < 0 || EvictsBefore(c, best) {
-			victim, best = i, c
-		}
+	// recently used (vict), then the most recently used block page.
+	victim := f.vict.first(f)
+	if victim < 0 {
+		victim = f.blockVictim()
 	}
 	if victim < 0 {
 		return false
@@ -877,6 +865,57 @@ func (f *Frames) evictOne() bool {
 		f.recent = -1
 	}
 	return true
+}
+
+// blockVictim is the block page EvictsBefore takes first of those this view
+// retains unpinned, -1 for none. Callers hold f.mu.
+func (f *Frames) blockVictim() int {
+	victim := -1
+	var best Evictable
+	for i := range min(f.nBlockPages(), len(f.pages)) {
+		f.vict.visited++
+		if !f.retains(i) || f.pinned(i) {
+			continue
+		}
+		c := Evictable{ID: i}
+		if i == f.recent {
+			c.Far = 1
+		}
+		if victim < 0 || EvictsBefore(c, best) {
+			victim, best = i, c
+		}
+	}
+	return victim
+}
+
+// nBlockPages is the pages before the first expert page: the text blocks'
+// and the vision blocks'.
+func (o *frameCore) nBlockPages() int { return int(o.file.H.NBlocks) + int(o.file.H.NVisBlocks) }
+
+// heldExpert puts page i, now retained by view v, in v's victims where it
+// is an expert page. Callers hold f.mu.
+func (v *Frames) heldExpert(i int) {
+	if i >= v.nBlockPages() && v.used != nil {
+		v.vict.add(v.used, len(v.pages), i)
+	}
+}
+
+// stamp is page i claimed by this view now, in its use order. Callers hold
+// f.mu.
+func (f *Frames) stamp(i int) {
+	f.tick++
+	if f.used != nil {
+		f.used[i] = f.tick
+		f.vict.fix(f.used, i)
+	}
+}
+
+// Visited is the pages this view's victim searches have read: a fault
+// reads its few least recently used expert pages, not the file's.
+func (f *Frames) Visited() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.vict.visited
 }
 
 // retains says this view holds page i. Callers hold f.mu.
@@ -897,9 +936,11 @@ func (f *Frames) retain(i int) {
 		// The cache's page, now this view's: a bit, never a copy.
 		f.holders[i] &^= cv.bit
 		cv.held -= min(cv.held, n)
+		cv.vict.remove(cv.used, i)
 		f.cache.remove(f.frameCore, i, n, true)
 	}
 	f.holders[i] |= f.bit
+	f.heldExpert(i)
 	f.held += n
 	f.noteInst()
 }
@@ -920,6 +961,7 @@ func (f *Frames) unretainKept(i int) (gone, cached bool) {
 	}
 	n := uint64(cap(f.pages[i]))
 	f.holders[i] &^= f.bit
+	f.vict.remove(f.used, i)
 	f.held -= min(f.held, n)
 	if f.isCache() {
 		f.cache.remove(f.frameCore, i, n, false)
@@ -1081,17 +1123,13 @@ func (f *File) readAt(dst []byte, off int64) error {
 	if f.direct != nil && directOK(off, len(dst)) && aligned(dst) {
 		h = f.direct
 	}
-	g := ReadThreads
-	// Below a few MiB the goroutines cost more than the queue depth buys, and
-	// the metadata reads above go through here too.
-	if len(dst) < 4<<20 || g < 2 {
+	// The metadata reads above go through here too, unsplit.
+	g := pieces(len(dst))
+	if g < 2 {
 		f.ioStart(len(dst))
 		defer f.ioEnd()
 		_, err := h.ReadAt(dst, off)
 		return err
-	}
-	if n := runtime.GOMAXPROCS(0) * 4; g > n {
-		g = n
 	}
 	chunk := (len(dst) + g - 1) / g
 	// Every worker's slice must also be aligned for the direct handle, so the
@@ -1261,6 +1299,7 @@ func (f *Frames) forget(i int) {
 	for _, v := range f.views {
 		if f.holders[i]&v.bit != 0 {
 			v.held -= min(v.held, n)
+			v.vict.remove(v.used, i)
 		}
 	}
 	if cv := f.cacheView; cv != nil && f.holders[i]&cv.bit != 0 {
@@ -1879,12 +1918,32 @@ func (f *Frames) denseEntry(e *Entry, nq, nd, nsc uint64) (uint64, []byte) {
 		return lo, b
 	}
 	b := f.buf(int(hi - lo))
+	if src := f.source.Load(); src != nil && src.copyDense(b, lo) {
+		f.sourced.Add(int64(len(b)))
+		f.denseOf[e] = b
+		return lo, b
+	}
 	if err := f.file.readAt(b, int64(lo)); err != nil {
 		f.release(b)
 		return 0, nil
 	}
 	f.denseOf[e] = b
 	return lo, b
+}
+
+// copyDense fills dst with the dense region's bytes from off where these
+// frames hold the region whole, and reports whether they did. Callers hold
+// the lock of the frames copying; this takes f's inside it, and nothing
+// holding f's takes theirs.
+func (f *Frames) copyDense(dst []byte, off uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	base := f.file.H.DenseOff
+	if f.closed || f.dense == nil || off < base || off-base+uint64(len(dst)) > uint64(len(f.dense)) {
+		return false
+	}
+	copy(dst, f.dense[off-base:])
+	return true
 }
 
 // Page is block i's whole page, or nil when it is not resident.

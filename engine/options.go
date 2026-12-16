@@ -80,6 +80,9 @@ type modelOpts struct {
 	// hostMoves sends every move between devices through the session's cache
 	// and stages nothing ahead (WithDirectMoves).
 	hostMoves bool
+	// noDraftPlace leaves a prediction block to be placed at the
+	// instance's first speculation (WithPredictionPlacement).
+	noDraftPlace bool
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
@@ -88,6 +91,10 @@ type modelOpts struct {
 	noReoffer bool
 	// roomMaker is WithRoomMaker's.
 	roomMaker func() bool
+	// oneCardAtATime offers a placement's blocks one at a time, every card
+	// after the last, where its device places its cards' runs side by side
+	// (WithRunsSideBySide).
+	oneCardAtATime bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -147,6 +154,10 @@ type modelOpts struct {
 	// instance as its history. False but in a gate's violation: it is how the
 	// gate shows that rows reading one session's history fail it.
 	stepShareFault bool
+	// rowDrawFault, when set, gives a joint step's last drawn row the
+	// first's draw (nn.Head.RowDraws). False but in a gate's violation: it
+	// is how the gate shows that a row drawn by another's sampler fails it.
+	rowDrawFault bool
 	// stepPosFault, when set, is where a run's row j goes, given the
 	// instance's next position and the run's length. Nil but in a gate's
 	// violation: it is how the gate shows that a chunk laid out at the wrong
@@ -356,6 +367,15 @@ func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSpl
 // time. On by default; off is the A/B arm.
 func WithKVPrewarm(on bool) Option { return func(l *loadOpts) { l.opt.noKVPrewarm = !on } }
 
+// WithPredictionPlacement sets whether an instance over a model with a
+// prediction block places that block in its own placement, where its last
+// block runs, before the history's pool and the expert pages take the card's
+// room (placeDraft). On by default; off places it at the first speculation,
+// in what room is left, and keeps that room for the expert pages until then.
+func WithPredictionPlacement(on bool) Option {
+	return func(l *loadOpts) { l.opt.noDraftPlace = !on }
+}
+
 // WithReoffer sets whether the blocks a card declined for room when the
 // instance attached are offered to it again once it reports room -- a budget
 // raised, another instance or model on the card closed -- as the blocks
@@ -376,6 +396,11 @@ func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roo
 // of its rows (decode's matvec over them) rather than as a batched chunk at
 // the device's grain (tailrows.go). On by default; off is the A/B arm.
 func WithTailRows(on bool) Option { return func(l *loadOpts) { l.opt.noTailRows = !on } }
+
+// WithRunsSideBySide sets whether a placement over several cards places
+// each card's run of its plan from a goroutine of its own (offerRuns). On by
+// default; off offers every block one at a time, the A/B arm.
+func WithRunsSideBySide(on bool) Option { return func(l *loadOpts) { l.opt.oneCardAtATime = !on } }
 
 // WithProfile arms the per-op nanosecond counters OpProfile reports.
 func WithProfile(on bool) Option { return func(l *loadOpts) { l.opt.profile = on } }

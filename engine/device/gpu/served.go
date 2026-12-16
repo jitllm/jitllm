@@ -240,11 +240,17 @@ func jlmType(q layout.Quant) (jlm.Type, bool) {
 	return 0, false
 }
 
-// launchWords is the words a launch on the card costs, by its profile.
+// launchWords is the words a launch on the card costs, by its profile: its
+// class's (composerClasses), the first of its cards measured.
 func (g *devTier) launchWords() int {
-	if !g.launchSet && g.Profile != nil {
-		if p, ok := g.Profile(g.dev); ok {
-			g.launch = p.Device.LaunchWords()
+	if !g.launchSet {
+		if g.Profile != nil {
+			if p, ok := g.Profile(g.dev); ok {
+				g.launch = p.Device.LaunchWords()
+			}
+		}
+		if c := g.class(); c != nil {
+			g.launch = c.launchOf(g.launch)
 		}
 	}
 	g.launchSet = true
@@ -329,11 +335,19 @@ func (g *devTier) askPart(r *composer.Registry, sl *composedPart, rows int) (com
 // composerDevice is the device as the composer is told of it, its
 // subgroups lanes wide.
 func (g *devTier) composerDevice(lanes int) composer.Device {
+	dev := g.statedDevice(lanes)
+	dev.Launch, dev.Group = g.launchWords(), int(g.groupMost.Load())
+	return dev
+}
+
+// statedDevice is composerDevice without what is measured or narrowed on
+// the card as it runs: what its API and its make state of it.
+func (g *devTier) statedDevice(lanes int) composer.Device {
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
-		UnitShared: g.unitShared, Launch: g.launchWords(), Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
+		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
 		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
@@ -1573,9 +1587,15 @@ func (a *formsAhead) form(r *composer.Registry, req composer.Request) {
 func (g *devTier) formAhead(walk func()) {
 	n0 := g.composerRuns()
 	a := &formsAhead{slot: make(chan struct{}, runtime.GOMAXPROCS(0))}
+	// What the walk ahead fails at is asked, not failed: the walk after
+	// states it.
+	fs := g.failSess()
+	last, own := g.LastErr, fs.ownErr()
 	g.ahead = a
 	walk()
 	g.ahead = nil
+	g.LastErr = last
+	fs.setOwn(own)
 	a.wg.Wait()
 	n1 := g.composerRuns()
 	walk()
@@ -1588,7 +1608,7 @@ func (g *devTier) composerRuns() int {
 	if g.composer == nil {
 		return 0
 	}
-	return int(g.composer.Formed())
+	return int(g.composer.FormedHere())
 }
 
 // servedFor is the lane's served part of key sk, built by build on its
@@ -1641,16 +1661,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 		g.servedForms = map[composer.Key]*partForm{}
 	}
 	if g.composer == nil {
-		g.composer = composer.Default()
-		g.rewriteComposer(g.composer)
-		// Poisoned scratch poisons the forms' workgroup arrays too: a kernel
-		// reading one it never wrote changes the logits.
-		if g.kb.poisonScratch {
-			g.composer.PoisonWorkgroupMemory()
-		}
-		if g.kb.dropSegments {
-			g.composer.DropSegments(composer.DeviceGPU)
-		}
+		g.composer = g.newComposer()
 	}
 	r := g.composer
 	if g.ComposedFloat || g.ComposedUnsplit || g.FlashRemainders {
@@ -1679,14 +1690,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	// A pass's attention leaves its maximum, sum and weighted values for the
 	// fold (composer.Registry.ForPasses).
 	if sl.history.Passes {
+		i := 0
 		if r != g.composer {
-			r = r.ForPasses(composer.DeviceGPU)
-		} else {
-			if g.composerPasses == nil {
-				g.composerPasses = g.composer.ForPasses(composer.DeviceGPU)
-			}
-			r = g.composerPasses
+			i = 1
 		}
+		if g.composerPasses[i] == nil {
+			g.composerPasses[i] = r.ForPasses(composer.DeviceGPU)
+		}
+		r = g.composerPasses[i]
 	}
 	if g.ahead != nil {
 		delete(g.served, sk)
@@ -2813,8 +2824,8 @@ func (g *devTier) servedSample(gr *graph.Graph) (*servedPart, error) {
 // servedSampleAt is servedSample over rows rows of logits, a token each.
 func (g *devTier) servedSampleAt(gr *graph.Graph, rows int) (*servedPart, error) {
 	if gr == nil || !(len(gr.In) == 1 && len(gr.Out) == 1 || len(gr.In) == 3 && len(gr.Out) == 2 || len(gr.In) == 2 && len(gr.Out) == 1 ||
-		len(gr.In) == 4 && len(gr.Out) == 1) {
-		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk or the label pick")
+		len(gr.In) == 4 && len(gr.Out) == 1 || len(gr.In) == 5 && len(gr.Out) == 1) {
+		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk, the whole row's or the label pick")
 	}
 	sk := servedKey{kind: nn.PartSample, graph: gr, rows: rows}
 	return g.servedFor(sk, func() (composedPart, error) {
@@ -3454,27 +3465,36 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowReserved(fmt.Sprintf("block %d's composed buffers", li)) {
 			sv, err = serve()
 		}
-		if err != nil {
+		if errors.Is(err, errFormedAhead) {
+			// Asked ahead: its copy and its forms over passes beside it, and
+			// the prompt's below.
+			g.servedCopy(bs, 1)
+			if l.stream != nil && bs.rows == 1 {
+				g.servedRowCopy(bs.p.ResidW(), 1)
+			}
+			g.passesRoomless(l, li, bs, false, "")
+		} else if err != nil {
 			g.fail("the composed block: " + err.Error())
 			if errors.As(err, new(partRoomError)) {
 				return fmt.Sprintf("block %d: its composed part does not fit beside the blocks placed (%s)", li, err)
 			}
 			return fmt.Sprintf("block %d: its composed part does not build on this device (%s)", li, err)
-		}
-		if sv.f.apart(len(l.graph.Out)) {
-			if _, err := g.servedCopy(bs, 1); err != nil {
-				g.fail("the composed block's copy: " + err.Error())
+		} else {
+			if sv.f.apart(len(l.graph.Out)) {
+				if _, err := g.servedCopy(bs, 1); err != nil {
+					g.fail("the composed block's copy: " + err.Error())
+				}
 			}
-		}
-		g.prewarmChain(bs)
-		if l.stream != nil {
-			g.prewarmCard(bs)
-		}
-		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
-			return why
-		}
-		if !g.codeOnly {
-			g.persistPlace(bs, l, li)
+			g.prewarmChain(bs)
+			if l.stream != nil {
+				g.prewarmCard(bs)
+			}
+			if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
+				return why
+			}
+			if !g.codeOnly {
+				g.persistPlace(bs, l, li)
+			}
 		}
 	}
 	// Every prompt width the lane holds a scratch for, and a ragged step's:
@@ -3482,6 +3502,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	for _, bb := range g.bbs {
 		g.prewarmPromptBlock(bb, li)
 		g.prewarmChain(bb)
+	}
+	if g.ahead != nil {
+		return ""
 	}
 	// A block formed from its plan narrows nothing: its prompt part that
 	// does not fit is its reason to hold no code here.
@@ -3819,6 +3842,9 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 			}
 			if _, err := g.servedSampleAt(bs.sampleGraph, w); err != nil {
 				g.fail("the composed rows sample: " + err.Error())
+			}
+			if g.argmaxOut != nil {
+				g.prepRowWalk(w)
 			}
 		}
 		g.prewarming = false

@@ -70,9 +70,10 @@ func TestPassesSeeRuns(t *testing.T) {
 	} {
 		var calls [][]int
 		r := composer.Default()
-		for kind, prof := range r.Profiles {
+		for _, kind := range []composer.DeviceKind{composer.DeviceGPU, composer.DeviceCPU} {
+			prof := r.Profile(kind)
 			prof.Passes = append([]composer.Pass{runProbe{&calls}}, prof.Passes...)
-			r.Profiles[kind] = prof
+			r.SetProfile(kind, prof)
 		}
 		place := func(p composer.Part) composer.Device {
 			if tc.host(p) {

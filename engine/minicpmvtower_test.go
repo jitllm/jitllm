@@ -123,7 +123,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if b := img.Bounds(); b.Dx() != g.W || b.Dy() != g.H {
 		t.Fatalf("a %dx%d picture, the golden's %dx%d", b.Dx(), b.Dy(), g.W, g.H)
 	}
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	_, n := squareOf(t, tg, g.W, g.H, 0)
 	if n != len(g.Pieces) {
 		t.Fatalf("%d pieces, the processor cut %d", n, len(g.Pieces))
@@ -159,16 +159,16 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	rec := v.Tower
 	full := rec.Head
 	rec.Head = jlm.Program{NIn: 1, Out: 1, Ops: []jlm.TowerOp{full.Ops[0]}}
-	vt, err := m.BuildTowerGraphs()
+	vt, err := m.BuildSegment(model.InputPixels, 0)
 	rec.Head = full
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = vt
+	pixelSeg(m).Graphs = vt
 	vs := testInstance(t, m, 64, WithKVF16(false))
-	vrows, err := vs.EncodePicture(img)
+	vrows, err := testEncodePicture(vs, img)
 	vs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	encode := func() (pieces [][]float32, worstMark float64) {
 		ps := testInstance(t, m, 64, WithKVF16(false))
 		defer ps.Close()
-		rows, err := ps.EncodePicture(img)
+		rows, err := testEncodePicture(ps, img)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -303,14 +303,14 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 			}
 			continue
 		}
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildSegment(model.InputPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		bp, _ := encode()
-		m.Tower = tg
+		pixelSeg(m).Graphs = tg
 		nb := reading(bp)
 		t.Logf("violation (%s): NMSE %.3e", f.name, nb)
 		if !(nb > 10*embBound) {

@@ -26,7 +26,7 @@ import (
 func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []float32, bound float64, opts ...Option) {
 	t.Helper()
 	host := testInstance(t, m, 64, opts...)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 	for i := range grey.Pix {
 		grey.Pix[i] = 128
 	}
-	blank, err := host.EncodePicture(grey)
+	blank, err := testEncodePicture(host, grey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 	} else {
 		t.Logf("violation (a grey picture): NMSE %.3e from %s", bad, what)
 	}
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -76,7 +76,7 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 64, opts...)
 				s.SetDeviceFallback(false)
-				if m.Tower.Chain {
+				if pixelGraphs(m).Chain {
 					// A chain's blocks are forms over their own grids, placed
 					// as the chain (PlaceTowerChain), not as instance blocks.
 					if err := s.PlaceTowerChain(g, blocks); err != nil {
@@ -84,16 +84,16 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := s.tower.s.SetDeviceLayers(g, blocks); err != nil {
+					if err := runOf(s, model.InputPixels).s.SetDeviceLayers(g, blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}
-					if n := s.tower.s.GPULayers(); n != blocks {
+					if n := runOf(s, model.InputPixels).s.GPULayers(); n != blocks {
 						s.Close()
 						t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 					}
 				}
-				got, err := s.EncodePicture(img)
+				got, err := testEncodePicture(s, img)
 				s.Close()
 				if err != nil {
 					t.Fatal(err)

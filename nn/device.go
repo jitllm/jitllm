@@ -246,6 +246,13 @@ type Head struct {
 	// device serving SampleK forms, once, whatever k, the cuts and the
 	// repeat window.
 	SampleWalk *graph.Graph
+	// Draws is the graph a device draws a joint step's row of each form by
+	// (RowDraws, DrawArgs.Form), nil for a form it leaves to the host:
+	// Draws[DrawWalk] is SampleWalk, and a draw with no top-k and no cut or
+	// top-p or min-p alone (DrawRow, DrawCut) the whole row's walk over its
+	// SampleMaxK best (graph.SampleWalk's Whole). A device forms each once,
+	// whatever the rows' words and windows.
+	Draws [DrawForms]*graph.Graph
 	// PickGraph is the label pick over the logits (graph.Pick at PickMax),
 	// and PickHead the head projecting the picked rows alone (graph.Head with
 	// Pick): what a device serving Pick forms, once, whatever the labels.
@@ -355,6 +362,33 @@ type Head struct {
 	// rest of its rows would otherwise each cost a vocabulary of readback.
 	// Zero is every row.
 	LogitRows int
+	// RowDraws, on a LayersRows step of a tier that sets Tokens (RowTokens),
+	// is each wanted row's draw, in the wanted rows' order: the tier draws
+	// each row's token as SampleK draws one row's, its own K, penalties,
+	// window and walk, sets Tokens and Sampled, and reads back the logits of
+	// the first HostRows wanted rows alone. A tier that cannot sets Tokens
+	// to the greedy tokens and reads back every wanted row's logits, as
+	// RowLogits asks, with Sampled false.
+	RowDraws []RowDraw
+	HostRows int
+}
+
+// RowDraw is one wanted row's draw in a joint step (Head.RowDraws), its
+// words those of a one-row draw (Head.SampleK, SamplePenalty, SampleWindow,
+// SampleLog, WalkArgs). A K of 1 is the row's largest logit after its
+// penalties; a host row's draw is that at no penalty, its token unread.
+// Form is the draw's form (Head.Draws), its words K and Walk whatever it is.
+// The rows of one form follow each other, in the forms' order, the walks
+// last. A device that draws a row whose token may lie past the candidates
+// it read (graph.SampleWalk's Whole) sets its token to the vocabulary's
+// size and reads its logits back with the host's: the host draws it.
+type RowDraw struct {
+	K       int
+	Penalty Penalties
+	Window  []float32
+	Log     *WindowLog
+	Walk    [11]float32
+	Form    DrawForm
 }
 
 // WantedRows is how many of a step's n rows want the head (LogitRows).
@@ -912,11 +946,11 @@ type FormReleaser interface {
 	ReleaseForms(lo, hi int)
 }
 
-// CodeComposer is a device that composes block li's code from plan p alone,
-// where it does not hold the block: its weights bind when the block is
-// placed there.
+// CodeComposer is a device that composes the code of each block of lis from
+// its plan in ps alone, where it does not hold the block: its weights bind
+// when the block is placed there.
 type CodeComposer interface {
-	ComposeCode(li int, p *LayerPlan)
+	ComposeCode(lis []int, ps []*LayerPlan)
 }
 
 type LayerDevice interface {
@@ -1604,6 +1638,22 @@ type BlockPlanner interface {
 	// It answers whether some device could hold the head with none of the
 	// placement's blocks on it.
 	PlanBlocks(n int, history, head uint64) bool
+}
+
+// RunPlacer places the runs a placement's plan steers to its devices side by
+// side: each device's run offered from a goroutine of its own between
+// BeginRuns and EndRuns, where an offer goes to its run's device alone and
+// declines rather than trying another. What a run declined, and the rest of
+// that run, the caller offers one block at a time after EndRuns.
+type RunPlacer interface {
+	// PlannedRuns is blocks [lo, hi) cut into the runs the plan (PlanBlocks)
+	// steers to one device each, in order, every device in one run at most:
+	// nil where the plan does not cover them yet, or names one device.
+	PlannedRuns(lo, hi int) [][2]int
+	// BeginRuns takes the devices for model's offers side by side; false
+	// where it cannot, and nothing is held.
+	BeginRuns(model uint64) bool
+	EndRuns()
 }
 
 // PagePlanner is told the whole bytes of each block a placement will offer,

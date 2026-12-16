@@ -112,9 +112,9 @@ func TestComposedGPUPickedRowsAreTheRows(t *testing.T) {
 					continue
 				}
 				r := composer.Default()
-				p := r.Profiles[composer.DeviceGPU]
+				p := r.Profile(composer.DeviceGPU)
 				p.Off = map[string]bool{"split": true}
-				r.Profiles[composer.DeviceGPU] = p
+				r.SetProfile(composer.DeviceGPU, p)
 				c := differ(run(form(r, pb.G), pb.G, pin, pout, P, inputs))
 				if c == 0 {
 					t.Errorf("%d rows: the picked form uncut writes every row as the whole head's cut form: the gate cannot see the cut", n)
