@@ -57,6 +57,28 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			return m, principlePicture(), nil
 		}})
 	}
+	t.Run("d1-omni-audio", func(t *testing.T) {
+		m := d1OmniOpen(t)
+		defer m.Close()
+		clip, _ := voiceClip(t)
+		s := testInstance(t, m, 256)
+		defer s.Close()
+		encode := func() {
+			if _, err := s.EncodeClip(clip); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cold := countAllocs(encode)
+		if cold.engine == 0 {
+			t.Fatal("VIOLATION: the first clip, which grows the audio tower's buffers, counted no allocation")
+		}
+		encode()
+		warm := countAllocs(encode)
+		if warm.engine != 0 {
+			t.Fatalf("a warm clip made %d engine allocations:\n%s", warm.engine, warm.where)
+		}
+		t.Logf("cold %d engine allocations, warm %d", cold.engine, warm.engine)
+	})
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
 			m, img, io := arm.open(t)

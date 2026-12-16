@@ -450,7 +450,7 @@ func (s *Instance) specDraft() (*Instance, error) {
 		s.draft = nil
 	}
 	m, c := s.m, s.c
-	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil)
+	d, err := newInstanceOver(m, s.eng, s.fr, s.opt, m.Cfg, s.maxSeq+1, c.NLayer, c.NLayer+1, nil, nil)
 	if err != nil {
 		return nil, err
 	}

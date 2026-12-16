@@ -75,4 +75,4 @@ func (sp Span) N(nEmbd int) int {
 func (k RowsKey) Zero() bool { return k == RowsKey{} }
 
 // Rows reports whether the span is rows rather than tokens.
-func (sp Span) Rows() bool { return sp.Embd != nil || sp.Picture != nil }
+func (sp Span) Rows() bool { return sp.Embd != nil || sp.Picture != nil || sp.Clip != nil }
