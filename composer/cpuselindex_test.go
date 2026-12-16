@@ -91,7 +91,7 @@ func selIndexCase(t *testing.T, cpuOn cpuArm, form string, R, NB, D int) {
 	}
 	dev := Device{Kind: DeviceCPU, Slots: 6, Lanes: 8, ISA: uint64(cpuOn.tg.Features().ISA()), ExactDiv: true}
 	r0 := Default()
-	ks, err := r0.Profiles[DeviceCPU].on(dev).run(ks, dev)
+	ks, err := r0.Profile(DeviceCPU).on(dev).run(ks, dev)
 	if err != nil {
 		t.Fatal(err)
 	}

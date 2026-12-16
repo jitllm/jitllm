@@ -1679,14 +1679,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	// A pass's attention leaves its maximum, sum and weighted values for the
 	// fold (composer.Registry.ForPasses).
 	if sl.history.Passes {
+		i := 0
 		if r != g.composer {
-			r = r.ForPasses(composer.DeviceGPU)
-		} else {
-			if g.composerPasses == nil {
-				g.composerPasses = g.composer.ForPasses(composer.DeviceGPU)
-			}
-			r = g.composerPasses
+			i = 1
 		}
+		if g.composerPasses[i] == nil {
+			g.composerPasses[i] = r.ForPasses(composer.DeviceGPU)
+		}
+		r = g.composerPasses[i]
 	}
 	if g.ahead != nil {
 		delete(g.served, sk)

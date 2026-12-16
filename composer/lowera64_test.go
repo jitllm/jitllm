@@ -13,7 +13,7 @@ import (
 // a64Registry is Default lowering the CPU for arm64 whatever the host.
 func a64Registry() *Registry {
 	r := withCPUInt8()
-	r.Lowerings = map[DeviceKind]Lowering{DeviceGPU: gpuLowering{}, DeviceCPU: cpuLowering{Shuffles: true, Arm64: true}}
+	r.SetLowering(DeviceCPU, cpuLowering{Shuffles: true, Arm64: true})
 	return r
 }
 
