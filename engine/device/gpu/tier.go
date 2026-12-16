@@ -3871,3 +3871,21 @@ func (g *devTier) residentCompact(q layout.Quant, rows, k, slots int) (*resident
 	g.charge(need)
 	return r, sh, true
 }
+
+// SetSyncSchedule sets how the host waits for each device whose backend
+// lets it be set while it runs (backend.SyncScheduler), and says how many
+// took it.
+func (g *GPU) SetSyncSchedule(m backend.SyncSchedule) (int, error) {
+	n := 0
+	for _, d := range g.devs {
+		s, ok := d.dev.(backend.SyncScheduler)
+		if !ok {
+			continue
+		}
+		if err := s.SetSyncSchedule(m); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

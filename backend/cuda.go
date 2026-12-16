@@ -312,6 +312,11 @@ func OpenCUDAWith(ord int, opts Opts) (Device, error) {
 		if err == nil {
 			d, err = drv.OpenDevice(ord)
 		}
+		if err == nil && opts.CUDASync != SyncAuto {
+			if err = d.SetSchedule(cudaSched(opts.CUDASync)); err != nil {
+				d.Close()
+			}
+		}
 		out <- opened{d, threadID(), err}
 		if err != nil {
 			return
@@ -1880,4 +1885,20 @@ func (c *cudaDev) hasQueues() bool {
 	c.qmu.Lock()
 	defer c.qmu.Unlock()
 	return len(c.queues) > 0
+}
+
+// SetSyncSchedule implements SyncScheduler on the context's owner.
+func (c *cudaDev) SetSyncSchedule(m SyncSchedule) error {
+	if m > SyncBlock {
+		return fmt.Errorf("cuda: no wait schedule %d", m)
+	}
+	flag := cudaSched(m)
+	var err error = errCUDAClosed
+	c.do(func() { err = c.d.SetSchedule(flag) })
+	return err
+}
+
+// cudaSched is m's context flag.
+func cudaSched(m SyncSchedule) uint32 {
+	return [...]uint32{cuda.SchedAuto, cuda.SchedSpin, cuda.SchedYield, cuda.SchedBlocking}[min(m, SyncBlock)]
 }
