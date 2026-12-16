@@ -1280,6 +1280,11 @@ func (g *devTier) makeSpace(owe uint64) {
 		}
 		stride = max(stride, sp.stride)
 		in := g.spaceLayers()
+		// The seed is what its blocks' forms read: a card with no room for
+		// a wider space keeps it, never freed for one that does not fit.
+		if sp.seed && !g.seedOutgrown(sp, append(slices.Clip(ls), in...), stride, owe) {
+			return
+		}
 		for _, l := range in {
 			g.unjoin(l)
 		}
@@ -1302,6 +1307,20 @@ func (g *devTier) makeSpace(owe uint64) {
 			g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
 		}
 	}
+}
+
+// seedOutgrown says a space past seed sp, of stride-byte slots for blocks
+// ls, holds more than a call's selection beside owe once the seed's bytes
+// come back. Callers hold g.mu.
+func (g *devTier) seedOutgrown(sp *expSpace, ls []*layer, stride int, owe uint64) bool {
+	k := 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+	}
+	g.settleRounding()
+	free := g.limit + sp.bytes()
+	held := g.used + g.slack() + g.reserved() + owe
+	return stride > 0 && held < free && int((free-held)/uint64(stride)) > k
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is
