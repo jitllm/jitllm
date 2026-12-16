@@ -367,8 +367,9 @@ func speedCmd(procStart time.Time, args []string) error {
 	if _, _, err := one(false); err != nil {
 		return err
 	}
-	var pps, tgs []float64
+	var pps, tgs, read []float64
 	for r := 0; r < *reps; r++ {
+		b0 := m.Container.PagedBytes()
 		pp, tg, err := one(r == 0)
 		if err != nil {
 			return err
@@ -388,12 +389,14 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		pps = append(pps, ppr)
 		tgs = append(tgs, tgr)
+		read = append(read, float64(m.Container.PagedBytes()-b0)/(1<<20))
 	}
 	// The warm-up policy goes beside the rates, so a row says what it is.
 	fmt.Printf("warm prefill, pp%d, no prefix reuse: 1 untimed warm-up prompt and decode, then %d timed, "+
 		"every sample reported; each a fresh State at position 0, all %d rows computed (warmHonest), the "+
 		"last row's logits read back before the timer stops\n", *p, *reps, *p)
 	fmt.Printf("pp%d %s tok/s   tg%d %s tok/s\n", *p, rates(pps), *n, rates(tgs))
+	fmt.Printf("file reads %s MiB a timed prompt and decode\n", rates(read))
 	return nil
 }
 
