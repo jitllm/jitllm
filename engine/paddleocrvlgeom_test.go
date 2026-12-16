@@ -47,7 +47,7 @@ func TestPaddleOCRVLGeometryMatchesThePublisher(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			tg := m.Tower
+			tg := pixelGraphs(m)
 			var ps model.PictureSquares
 			sweep := func(report bool) (held, bad, refused, answered int) {
 				k := 0

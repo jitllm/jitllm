@@ -1,10 +1,6 @@
 package model
 
-import (
-	"image"
-)
-
-// Span is one run of a mixed prompt: token ids, a picture, or precomputed
+// Span is one run of a mixed prompt: token ids, an input, or precomputed
 // embeddings -- one of them. Embd is n*NEmbd floats laid out row-major, and is
 // the residual stream rather than a vocabulary row -- EmbdScale is not applied
 // to it, for the reason ForwardEmbd's comment gives.
@@ -29,24 +25,12 @@ type Span struct {
 	// prefix cache can name the pages that hold them and every page after.
 	// nil leaves them unnamed, and nothing from them on is cached.
 	Key *RowsKey
-	// Picture is a picture whose rows the prefill encodes through the model's
-	// tower, PicRows of them, when Embd is nil (Model.PictureSpan): a picture
-	// is a span of the prompt, not a stage before it, and one the prefix
-	// cache restores past runs no tower block.
-	Picture image.Image
-	PicRows int
-	// Frame is a video pair's second frame, Picture its first, both resized
-	// to FrameW x FrameH (Model.VideoSpans).
-	Frame          image.Image
-	FrameW, FrameH int
-	// Whole is a video's frame read as a picture (jlm.Video.AsPictures): the
-	// tower runs only its last square (TowerGraphs.FrameSquare).
-	Whole bool
-	// Clip is a voice clip whose rows the prefill encodes through the model's
-	// audio tower, ClipRows of them, when Embd is nil (Model.ClipSpan): the
-	// clip as its container stores it.
-	Clip     *Clip
-	ClipRows int
+	// Input is an input whose rows the prefill encodes through its
+	// segment, Input.Rows of them, when Embd is nil (Model.PictureSpan,
+	// VideoSpans, ClipSpan): an input is a span of the prompt, not a stage
+	// before it, and one the prefix cache restores past runs no segment
+	// block.
+	Input *Input
 	// Deep is an Embd span's tap rows (jlm.TowerTap, Qwen3-VL's deepstack),
 	// [taps][rows][NEmbd]: text block i adds tap i's rows into the span's
 	// after it runs. A picture span's are its tower's.
@@ -62,11 +46,8 @@ func (sp Span) N(nEmbd int) int {
 	if sp.Embd != nil {
 		return len(sp.Embd) / nEmbd
 	}
-	if sp.Picture != nil {
-		return sp.PicRows
-	}
-	if sp.Clip != nil {
-		return sp.ClipRows
+	if sp.Input != nil {
+		return sp.Input.Rows
 	}
 	return len(sp.Tokens)
 }
@@ -75,4 +56,4 @@ func (sp Span) N(nEmbd int) int {
 func (k RowsKey) Zero() bool { return k == RowsKey{} }
 
 // Rows reports whether the span is rows rather than tokens.
-func (sp Span) Rows() bool { return sp.Embd != nil || sp.Picture != nil || sp.Clip != nil }
+func (sp Span) Rows() bool { return sp.Embd != nil || sp.Input != nil }
