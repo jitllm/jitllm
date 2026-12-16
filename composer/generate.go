@@ -66,10 +66,16 @@ func generate(p Prim) (*Kernel, error) {
 			b := k.buf(Buf{Kind: BufOut, Elem: elemOf(p.Out.Elem), Operand: p.Out, Shape: append([]int(nil), out...)})
 			k.Stores = append(k.Stores, Store{Buf: b, Val: vals[len(vals)-1], At: -1, Ax: append([]int(nil), coords...)})
 		}
+		// Stores to one table by index share its buffer.
+		flat := map[Operand]int{}
 		for _, s := range p.Stores {
-			b := k.buf(Buf{Kind: BufOut, Elem: elemOf(s.Out.Elem), Operand: s.Out, Shape: append([]int(nil), s.Ext...)})
-			if s.Ax == nil {
-				k.Bufs[b].Extent = s.Extent
+			b, ok := flat[s.Out]
+			if !ok || s.Ax != nil || k.Bufs[b].Extent != s.Extent {
+				b = k.buf(Buf{Kind: BufOut, Elem: elemOf(s.Out.Elem), Operand: s.Out, Shape: append([]int(nil), s.Ext...)})
+				if s.Ax == nil {
+					k.Bufs[b].Extent = s.Extent
+					flat[s.Out] = b
+				}
 			}
 			st := Store{Buf: b, Val: vals[s.Value], At: -1}
 			if s.Ax != nil {
