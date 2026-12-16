@@ -967,9 +967,9 @@ type Stats struct {
 	// holding the page, PeerExpertBytes the bytes of those.
 	HostExpertPages, PeerExpertPages int
 	PeerExpertBytes                  uint64
-	// PeerBusy is a faster holder passed over, its lock held past the wait
-	// (lockSoon): the page came from the next source. TPeerLock is the time
-	// spent asking holders for their locks.
+	// PeerBusy is a faster holder passed over, its lock held (fastestHolder):
+	// the page came from the next source. TPeerLock is the time spent asking
+	// holders for their locks.
 	PeerBusy  int
 	TPeerLock time.Duration
 	// RopeTableUploads is the rotary table rows taken from the caller rather
