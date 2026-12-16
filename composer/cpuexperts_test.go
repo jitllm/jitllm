@@ -156,7 +156,7 @@ func gateComposedCPUExpertPages(
 						// word short moves sheet e by e words, sheet 0 not at all.
 						sels[0] = uint32(slotExpert[0])
 						ref := xs
-						if typ != quant.F32 && arm.r.Profiles[DeviceCPU].Int8 != nil {
+						if typ != quant.F32 && arm.r.Profile(DeviceCPU).Int8 != nil {
 							ref = int8Row(xs, 32)
 						}
 						want := make([]float32, tokens*P*rows)
@@ -362,7 +362,7 @@ func TestComposedCPUExpertsAfterTopK(t *testing.T) {
 						t.Fatalf("%s: %v", name, err)
 					}
 					ref := xs
-					if typ != quant.F32 && arm.r.Profiles[DeviceCPU].Int8 != nil {
+					if typ != quant.F32 && arm.r.Profile(DeviceCPU).Int8 != nil {
 						ref = int8Row(xs, 32)
 					}
 					want := make([]float32, P*rows)

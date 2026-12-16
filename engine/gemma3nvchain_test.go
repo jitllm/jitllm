@@ -54,7 +54,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	want := gemma3nvShapes(t)
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	v := m.Container.Vision()
 	if !tg.Chain || len(tg.Blocks) != int(v.NLayer) || len(tg.Blocks) == 0 {
 		t.Fatalf("a chain of %d blocks (chained %v) for the tower's %d", len(tg.Blocks), tg.Chain, v.NLayer)
@@ -106,7 +106,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	op := &v.Tower.Chain[0].Prog.Ops[0]
 	st := op.Stride
 	op.Stride = 1
-	bad, err := m.BuildTowerGraphs()
+	bad, err := m.BuildSegment(model.InputPixels, 0)
 	op.Stride = st
 	if err == nil {
 		g := bad.Blocks[0]

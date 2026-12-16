@@ -19,7 +19,7 @@ func runCPUPrim(t *testing.T, cpuOn cpuArm, p Prim, g *graph.Graph, bufs map[str
 	k.Apart = true
 	dev := Device{Kind: DeviceCPU, Slots: 6, Lanes: 8, ISA: uint64(cpuOn.tg.Features().ISA()), ExactDiv: true}
 	reg := Default()
-	ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{k}, dev)
+	ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{k}, dev)
 	if err != nil {
 		t.Fatal(err)
 	}

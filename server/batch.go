@@ -912,28 +912,32 @@ func (lp *stepLoop) nextToken(r *row) bool {
 		lp.finish(r, FinishMaxTokens, "", nil)
 		return false
 	}
-	in, err := r.s.ms.Hold(lp.askCtx(), engine.PhaseGenerate)
-	if err != nil {
-		if !lp.notYet(err) {
-			lp.finish(r, FinishError, "", err)
-		}
-		return false
-	}
 	next := r.tok
-	if !r.tokSet {
-		next, err = in.Sample(&r.sampler, r.logits)
-	}
 	var tlp *TokenLogprob
-	switch {
-	case err == nil && r.sampled:
-		tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, r.logits, next)
-	case err == nil:
-		tlp, err = takeLogprob(in, r.logprobs, vocab, r.logits, next)
-	}
-	r.s.ms.Unhold(in)
-	if err != nil {
-		lp.finish(r, FinishError, "", err)
-		return false
+	// A token its step left, with nothing reading the row, needs the
+	// instance no more.
+	if !r.tokSet || !lp.drawRow(r) {
+		in, err := r.s.ms.Hold(lp.askCtx(), engine.PhaseGenerate)
+		if err != nil {
+			if !lp.notYet(err) {
+				lp.finish(r, FinishError, "", err)
+			}
+			return false
+		}
+		if !r.tokSet {
+			next, err = in.Sample(&r.sampler, r.logits)
+		}
+		switch {
+		case err == nil && r.sampled:
+			tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, r.logits, next)
+		case err == nil:
+			tlp, err = takeLogprob(in, r.logprobs, vocab, r.logits, next)
+		}
+		r.s.ms.Unhold(in)
+		if err != nil {
+			lp.finish(r, FinishError, "", err)
+			return false
+		}
 	}
 	if lp.sampleTap != nil {
 		lp.sampleTap(r.sampler.Temp, r.logits, next)

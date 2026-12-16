@@ -47,7 +47,7 @@ func gateCPUBytesLooksUpEachByte(t *testing.T, cpuOn cpuArm) {
 			t.Fatal(err)
 		}
 		kn.Apart = true
-		ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{kn}, dev)
+		ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{kn}, dev)
 		if err != nil {
 			t.Fatal(err)
 		}

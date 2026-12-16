@@ -16,7 +16,7 @@ import (
 func TestTowerChainBlocksFormForACard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
-	tg, rec := m.Tower, m.Container.Vision().Tower
+	tg, rec := pixelGraphs(m), m.Container.Vision().Tower
 	if tg == nil || !tg.Chain || len(tg.Blocks) != len(rec.Chain) {
 		t.Fatal("synth-gemma3nv holds no chained tower: this gate proved nothing")
 	}

@@ -20,7 +20,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	g, img := readG3nv(t)
 	D, soft := int(m.Container.Vision().ProjDim), g.Image.Soft
 	host := testInstance(t, m, 64)
-	want, err := host.EncodePicture(img)
+	want, err := testEncodePicture(host, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	cpu, _ := nmseOf(want[:soft*D], g.Image.EmbdA8)
 	bound := max(3*cpu, 1e-3)
 	t.Logf("the CPU device's soft rows: NMSE %.3e from the reference", cpu)
-	nb := len(m.Tower.Blocks)
+	nb := len(pixelGraphs(m).Blocks)
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -44,7 +44,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
 				formed := gd.Stats().UnformedAtStep
-				got, err := s.EncodePicture(img)
+				got, err := testEncodePicture(s, img)
 				if err != nil {
 					s.Close()
 					t.Fatalf("%v (%s)", err, gd.Err())
@@ -54,7 +54,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					s.Close()
 					t.Fatal(err)
 				}
-				back, err := s.EncodePicture(img)
+				back, err := testEncodePicture(s, img)
 				s.Close()
 				if err != nil {
 					t.Fatal(err)

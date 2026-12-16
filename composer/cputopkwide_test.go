@@ -31,9 +31,9 @@ func TestComposedCPURouterOverManyExperts(t *testing.T) {
 		{Fn: jlm.FnDiv, Args: [3]jlm.Arg{term(2), term(3)}},
 	}}
 	noLanes := Default()
-	p := noLanes.Profiles[DeviceCPU]
+	p := noLanes.Profile(DeviceCPU)
 	p.Off = map[string]bool{Vectorize{}.Name(): true}
-	noLanes.Profiles[DeviceCPU] = p
+	noLanes.SetProfile(DeviceCPU, p)
 	for _, arm := range []struct {
 		name   string
 		r      *Registry

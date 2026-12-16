@@ -34,9 +34,9 @@ func TestComposedCPUScalarPictureKeepsItsWordsInGeneralRegisters(t *testing.T) {
 	const W, side = 768, 512
 	rows := side * side * 3 / W
 	noLanes := Default().WithoutInt8(DeviceCPU)
-	prof := noLanes.Profiles[DeviceCPU]
+	prof := noLanes.Profile(DeviceCPU)
 	prof.Off = map[string]bool{Vectorize{}.Name(): true}
-	noLanes.Profiles[DeviceCPU] = prof
+	noLanes.SetProfile(DeviceCPU, prof)
 	dev := Device{Kind: DeviceCPU, Slots: 1, Lanes: 8, ISA: uint64(cpu.Probe().ISA()), ExactDiv: true}
 	mean, std := [3]float64{0.5, 0.5, 0.5}, [3]float64{0.5, 0.5, 0.5}
 	for _, arm := range []struct {

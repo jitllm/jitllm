@@ -37,7 +37,7 @@ func gateCPUJamStoresAtAFlatIndex(t *testing.T, cpuOn cpuArm) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{kn}, dev)
+		ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{kn}, dev)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +131,7 @@ func gateCPUJamLooksUpByAWeightWord(t *testing.T, cpuOn cpuArm) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{kn}, dev)
+	ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{kn}, dev)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,12 +14,12 @@ import (
 func formOnCPU(t *testing.T, cpuOn cpuArm, g *graph.Graph, vals map[graph.ValueID][]uint32, off ...string) {
 	t.Helper()
 	reg := Default()
-	p := reg.Profiles[DeviceCPU]
+	p := reg.Profile(DeviceCPU)
 	p.Off = map[string]bool{}
 	for _, o := range off {
 		p.Off[o] = true
 	}
-	reg.Profiles[DeviceCPU] = p
+	reg.SetProfile(DeviceCPU, p)
 	_, codes, err := reg.Form(Request{Graph: g, Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: 1, Page: 64, Keys: 1}, Device: cpuDevice(cpuOn), Apart: true})
 	if err != nil {
 		t.Fatalf("forming: %v", err)

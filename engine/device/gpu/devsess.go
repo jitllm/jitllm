@@ -278,6 +278,8 @@ type lane struct {
 	// have landed, or a new buffer.
 	winLog *nn.WindowLog
 	winSeq uint64
+	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
+	rowHost []byte
 	// The label pick's ids and the logits it gathers (pick.go), made the
 	// first time a call in this lane picks, and the ids' host staging.
 	pickIDs, pickOut backend.Buf
@@ -897,7 +899,7 @@ func (g *devTier) cloneLane() (*lane, bool) {
 // Callers hold g.mu inside a scratch window.
 func (g *devTier) shareHead(dst, src *blockScratch) bool {
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph = src.head, src.mvHead, slices.Clone(src.heads), src.sampleGraph
-	dst.sampleWalk, dst.pickGraph, dst.pickHead = src.sampleWalk, src.pickGraph, src.pickHead
+	dst.sampleWalk, dst.pickGraph, dst.pickHead, dst.wholeWalk = src.sampleWalk, src.pickGraph, src.pickHead, src.wholeWalk
 	dst.hVecs, dst.hVecBytes = src.hVecs, src.hVecBytes
 	dst.embedGraph = src.embedGraph
 	dst.embSW, dst.embSV = src.embSW, src.embSV
@@ -926,7 +928,7 @@ func unshareHead(dst *blockScratch) {
 		return
 	}
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph, dst.sampleWalk = nil, mv{}, nil, nil, nil
-	dst.pickGraph, dst.pickHead = nil, nil
+	dst.pickGraph, dst.pickHead, dst.wholeWalk = nil, nil, nil
 	dst.hVecs, dst.hVecBytes = nil, 0
 	dst.headShared = false
 }

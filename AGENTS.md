@@ -856,6 +856,24 @@ tuners expressible as data a composer could select from (a shape, a cost
 measured on this host, what it fuses), and prefer that to a special case baked
 into a call site.
 
+**A block is ultimately one fused kernel** (stated by the user). Composing
+op by op pays every intermediate's round trip through memory, each dependent
+kernel's ramp and drain, the latency of small kernels, and a compile and a
+code footprint per kernel on every card. A fusion that measures slower was
+built wrong (work redone in every workgroup, a sync on the critical path,
+lost occupancy, spills): diagnose and fix it, never record it as fusion not
+paying. A measurement of one build is evidence about that build. Fusion
+never costs continuous batching (stated by the user): a fused or mega kernel
+serves the batch as each step has it, its rows reassigned and prompts' chunks
+beside decoding rows. An instance without continuous batching, such as a
+model run as one kernel, is a choice the caller makes through an option,
+never a default and never a side effect of fusing. Fusion may cross block
+boundaries (stated by the user): a run of blocks resident on one card is one
+fused span, which a device seam or a streamed block ends, so a model wholly
+on one card is one kernel. That heavy fusion is an option the caller opts
+into, knowing a relocation then either moves the span's blocks together or
+recomposes the span; without it, each block is its own fused kernel.
+
 **What is missing is the PLURAL**: several devices at once rather than one,
 layer migration across devices rather than only to and from the host, and
 device-side paging. Two instances put one block, and the projection, on
@@ -958,7 +976,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   engine has. `.notes/design/vision-as-blocks.md` is the design.
 - **A picture is a span of the prompt, not a stage before it**: the prefill
   encodes it through the tower's instance wherever its rows are not restored
-  (`encodePictures`). It is named by a `RowsKey` (sha256 over what the tower
+  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the tower
   reads, known before a block runs), so the prefix cache names the rows after
   it as it names text, and a restore past the picture runs no tower block
   (`TestTwoTurnImageChatRestoresPastThePicture`).

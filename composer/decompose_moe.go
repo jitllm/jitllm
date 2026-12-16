@@ -1113,12 +1113,26 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 		acc = x.op(OpAdd, F, acc, v)
 	}
 
+	// A thread a run and channel stores the run's whole window, its rows
+	// the window's: a thread a window row besides read the run's words H
+	// times, and widened the convolution it is launched with (Parts) to H
+	// times its rows.
 	var w exprs
-	j, wr, wc := w.coord(0), w.coord(1), w.coord(2)
+	j, wc := w.coord(0), w.coord(1)
 	wa := runOf(&w, j)
 	// The window's row wr after the run: place count+wr of its sequence.
-	wv := value(&w, wa, w.op(OpAdd, U, wa.count, wr), wc)
-	to := w.op(OpAdd, U, slot(&w, wa, 2), w.op(OpAdd, U, w.op(OpMul, U, wr, w.u(uint32(C))), wc))
+	wv, to := make([]int, H), make([]int, H)
+	for wr := range H {
+		wv[wr] = value(&w, wa, w.op(OpAdd, U, wa.count, w.u(uint32(wr))), wc)
+		to[wr] = w.op(OpAdd, U, slot(&w, wa, 2), w.op(OpAdd, U, w.u(uint32(wr*C)), wc))
+	}
+	windowStores := func(out Operand, ix []int, extent int) []PrimStore {
+		st := make([]PrimStore, H)
+		for wr := range H {
+			st[wr] = PrimStore{Out: out, Index: ix[wr], Value: wv[wr], Extent: extent}
+		}
+		return st
+	}
 	ps := []Prim{{Kind: PrimMap, Shape: []int{R, C}, In: tapIn, Out: c.value(o.Out[0]), Expr: x.e, Facts: facts}}
 	if o.Attr.Keeps {
 		// Each entry's window after its row -- place local+1+qr of its run's
@@ -1140,24 +1154,31 @@ func stateConvRuns(o graph.Op, c *Context) ([]Prim, error) {
 			Facts: Facts{Extents: maps.Clone(ext)}, Stores: []PrimStore{{Out: cw.keep, Index: qto, Value: qv, Extent: R * cw.stride}}})
 	}
 	if cw.in != TableRecState.op() {
-		return append(ps, Prim{Kind: PrimMap, Shape: []int{R, H, C}, In: []Operand{src, cw.in, TableRecRows.op()}, Expr: w.e,
-			Facts: Facts{Extents: maps.Clone(ext)}, Stores: []PrimStore{{Out: cw.out, Index: to, Value: wv, Extent: cw.extent}}}), nil
+		return append(ps, Prim{Kind: PrimMap, Shape: []int{R, C}, In: []Operand{src, cw.in, TableRecRows.op()}, Expr: w.e,
+			Facts: Facts{Extents: maps.Clone(ext)}, Stores: windowStores(cw.out, to, cw.extent)}), nil
 	}
 	// A window in the state's slots may be read and written in one storage:
 	// the runs' windows go through a scratch first.
 	next := Operand{Kind: OperandScratch, Name: c.value(o.Out[0]).Name + ".windows"}
-	nix := w.op(OpAdd, U, w.op(OpMul, U, w.op(OpAdd, U, w.op(OpMul, U, j, w.u(uint32(H))), wr), w.u(uint32(C))), wc)
+	nix := make([]int, H)
+	for wr := range H {
+		nix[wr] = w.op(OpAdd, U, w.op(OpMul, U, w.op(OpAdd, U, w.op(OpMul, U, j, w.u(uint32(H))), w.u(uint32(wr))), w.u(uint32(C))), wc)
+	}
 	var k exprs
-	kj, kr, kc := k.coord(0), k.coord(1), k.coord(2)
+	kj, kc := k.coord(0), k.coord(1)
 	ka := runOf(&k, kj)
-	kv := k.load(0, k.op(OpAdd, U, k.op(OpMul, U, k.op(OpAdd, U, k.op(OpMul, U, kj, k.u(uint32(H))), kr), k.u(uint32(C))), kc))
-	kto := k.op(OpAdd, U, slot(&k, ka, 2), k.op(OpAdd, U, k.op(OpMul, U, kr, k.u(uint32(C))), kc))
+	ks := make([]PrimStore, H)
+	for kr := range H {
+		kv := k.load(0, k.op(OpAdd, U, k.op(OpMul, U, k.op(OpAdd, U, k.op(OpMul, U, kj, k.u(uint32(H))), k.u(uint32(kr))), k.u(uint32(C))), kc))
+		kto := k.op(OpAdd, U, slot(&k, ka, 2), k.op(OpAdd, U, k.u(uint32(kr*C)), kc))
+		ks[kr] = PrimStore{Out: cw.out, Index: kto, Value: kv, Extent: cw.extent}
+	}
 	return append(ps,
-		Prim{Kind: PrimMap, Shape: []int{R, H, C}, In: []Operand{src, cw.in, TableRecRows.op()}, Expr: w.e,
-			Facts: Facts{Extents: maps.Clone(ext)}, Stores: []PrimStore{{Out: next, Index: nix, Value: wv, Extent: R * W}}},
-		Prim{Kind: PrimMap, Shape: []int{R, H, C}, In: []Operand{next, cw.in, TableRecRows.op()}, Expr: k.e,
+		Prim{Kind: PrimMap, Shape: []int{R, C}, In: []Operand{src, cw.in, TableRecRows.op()}, Expr: w.e,
+			Facts: Facts{Extents: maps.Clone(ext)}, Stores: windowStores(next, nix, R*W)},
+		Prim{Kind: PrimMap, Shape: []int{R, C}, In: []Operand{next, cw.in, TableRecRows.op()}, Expr: k.e,
 			Facts:  Facts{Extents: map[int]int{0: R * W, 1: cw.extent, desc: RunDescWords(R)}},
-			Stores: []PrimStore{{Out: cw.out, Index: kto, Value: kv, Extent: cw.extent}}},
+			Stores: ks},
 	), nil
 }
 

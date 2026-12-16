@@ -37,7 +37,7 @@ func TestComposedGPUFloatTiles(t *testing.T) {
 	}
 	var tiles []composer.FloatTile
 	var pass composer.FloatTiles
-	for _, p := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, p := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		if f, ok := p.(composer.FloatTiles); ok {
 			pass, tiles = f, f.Tiles
 		}
@@ -64,7 +64,7 @@ func TestComposedGPUFloatTiles(t *testing.T) {
 					n, k := sh.n, sh.k
 					what := fmt.Sprintf("%d outputs of %d at %v", n, k, tile)
 					reg := poisonedRegistry()
-					p := reg.Profiles[composer.DeviceGPU]
+					p := reg.Profile(composer.DeviceGPU)
 					p.Passes = slices.Clone(p.Passes)
 					for i, ps := range p.Passes {
 						if _, ok := ps.(composer.FloatTiles); ok {
@@ -73,7 +73,7 @@ func TestComposedGPUFloatTiles(t *testing.T) {
 							p.Passes[i] = q
 						}
 					}
-					reg.Profiles[composer.DeviceGPU] = p
+					reg.SetProfile(composer.DeviceGPU, p)
 					w := make([]byte, 4*n*k)
 					ws := make([]uint32, n*k)
 					for i := range ws {
