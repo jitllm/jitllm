@@ -23,9 +23,13 @@ import (
 // first time: the halves the blocks from the missed one on wrote are not
 // committed.
 //
-// The host takes part only on a miss. A device whose last streamed step
-// missed runs the next one the old way (Config.CardHits), so a model whose
-// space holds too little of its routing runs no step twice.
+// The host takes part only on a miss. A step whose selection misses on the
+// card pays for the blocks it runs again, so the device runs a step on the
+// card only after as many streamed steps in a row missed nothing as it asks
+// (Config.CardHits): one at first, twice as many after each step on the card
+// that missed, one again after one that did not. A model whose space holds
+// too little of its routing rarely makes the run, and so rarely runs a block
+// twice.
 
 // cardHits is the device's tables and logs for blocks run on the card: each
 // block's page table (tab), selection (sel) and input rows (x), a view each
@@ -36,10 +40,12 @@ type cardHits struct {
 	tabN, selN, xN int
 	host           []uint32
 	// miss is the first block of the submission just through whose
-	// selection missed, -1 for none; missed says the device's last streamed
-	// step missed, tokMiss that a step's fills missed so far.
-	miss            int
-	missed, tokMiss bool
+	// selection missed, -1 for none; tokMiss says a step's fills missed so
+	// far. run is the streamed steps in a row that missed nothing, need
+	// the run a step on the card waits for (cardMode).
+	miss      int
+	tokMiss   bool
+	run, need int
 }
 
 // cardRound rounds n bytes up to a view's alignment.
@@ -103,7 +109,7 @@ func (g *devTier) cardBufs(resid int) {
 		}
 	}
 	*h = cardHits{tab: bufs[0], sel: bufs[1], x: bufs[2], tabV: views[0], selV: views[1], xV: views[2],
-		tabN: tabN, selN: selN, xN: xN, host: make([]uint32, n*selN/4), miss: -1, missed: h.missed}
+		tabN: tabN, selN: selN, xN: xN, host: make([]uint32, n*selN/4), miss: -1, run: h.run, need: h.need}
 	for _, l := range g.layers {
 		if l != nil && l.stream != nil {
 			l.stream.dsync = false
@@ -140,7 +146,27 @@ func (g *devTier) cardMode() bool {
 	case g.CardHits != 0:
 		return g.CardHits > 0
 	}
-	return !g.hits.missed
+	return g.hits.run >= max(g.hits.need, 1)
+}
+
+// cardNeedMost bounds the run a step on the card waits for: a space that
+// came to hold its routing again is tried within that many steps.
+const cardNeedMost = 64
+
+// ran counts a streamed step: missed says its selection missed, onCard that
+// it ran on the card.
+func (h *cardHits) ran(missed, onCard bool) {
+	switch {
+	case !missed:
+		h.run++
+		if onCard {
+			h.need = 1
+		}
+	case onCard:
+		h.run, h.need = 0, min(2*max(h.need, 1), cardNeedMost)
+	default:
+		h.run = 0
+	}
 }
 
 // cardBlock says streamed block l can run on the card alone in scratch bs:
@@ -261,7 +287,8 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 	}
 	if !onCard {
 		if streamed {
-			h.missed, h.tokMiss = h.tokMiss, false
+			h.ran(h.tokMiss, false)
+			h.tokMiss = false
 		}
 		return nil
 	}
@@ -301,7 +328,7 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 			g.CardBlocks++
 		}
 	}
-	h.missed = h.miss >= 0
+	h.ran(h.miss >= 0, true)
 	if h.miss < 0 {
 		return nil
 	}

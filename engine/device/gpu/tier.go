@@ -241,8 +241,9 @@ type Config struct {
 	// CardHits says whether a decode step runs a streamed block whose
 	// selection the page space holds on the card alone, its selection read
 	// back once the submission is through rather than mid-block
-	// (cardhits.go): 0 where the device's last streamed step missed nothing,
-	// 1 always, -1 never -- the other arm of that comparison.
+	// (cardhits.go): 0 once enough streamed steps in a row missed nothing
+	// (cardHits.ran), 1 always, -1 never -- the other arm of that
+	// comparison.
 	CardHits int
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
