@@ -25,26 +25,32 @@ func TestMemWatchReadsWithoutAllocating(t *testing.T) {
 
 func TestBudgetLeavingTakesTheFloorOff(t *testing.T) {
 	var g GCPlan
-	free, total := HostFree()
-	if free == 0 {
-		t.Skip("this host reports no free memory")
+	const free, total = 8 << 30, 16 << 30
+	b := g.BudgetOf(free)
+	if got := g.budgetLeaving(b, free, total, Mem{}); got != b {
+		t.Fatalf("no floor moved the budget: %d, %d without", got, b)
 	}
-	// The budget reads the host's memory as it is, so a reading between two
-	// of its own is the same budget.
-	if lo, b, hi := g.Budget(), g.BudgetLeaving(Mem{}), g.Budget(); b < min(lo, hi) || b > max(lo, hi) {
-		t.Fatalf("no floor moved the budget: %d, between %d and %d without", b, lo, hi)
+	if got := g.budgetLeaving(b, free, total, Bytes(free/2)); got == 0 || got > (free-free/2)/10*8 || got > b {
+		t.Fatalf("half the free memory kept: %d of %d free, budget %d without", got, free, b)
 	}
-	if b := g.BudgetLeaving(Bytes(free / 2)); b == 0 || b > (free-free/2)/10*8+(64<<20) || b > g.Budget() && g.Budget() > 0 {
-		t.Fatalf("half the free memory kept: %d of %d free, budget %d without", b, free, g.Budget())
-	}
-	if b := g.BudgetLeaving(Bytes(free * 2)); b != 1 {
-		t.Fatalf("a floor past the free memory: %d, want the smallest budget", b)
+	if got := g.budgetLeaving(b, free, total, Bytes(free*2)); got != 1 {
+		t.Fatalf("a floor past the free memory: %d, want the smallest budget", got)
 	}
 	// A share is of the total, not of what is free: 99% of the total is past
-	// the free memory of any host running this test, and 99% of its free
-	// memory is not.
-	if b := g.BudgetLeaving(Percent(99)); b != 1 {
-		t.Fatalf("99%% of %d kept: %d, want the smallest budget", total, b)
+	// the free memory, and 99% of the free memory is not.
+	if got := g.budgetLeaving(b, free, total, Percent(99)); got != 1 {
+		t.Fatalf("99%% of %d kept: %d, want the smallest budget", uint64(total), got)
+	}
+	// The host's own reading takes the same path.
+	hostFree, _ := HostFree()
+	if hostFree == 0 {
+		t.Skip("this host reports no free memory")
+	}
+	if got := g.BudgetLeaving(Bytes(hostFree * 2)); got != 1 {
+		t.Fatalf("a floor past the host's free memory: %d, want the smallest budget", got)
+	}
+	if got := g.BudgetLeaving(Percent(99)); got != 1 {
+		t.Fatalf("99%% of the host's total kept: %d, want the smallest budget", got)
 	}
 }
 
