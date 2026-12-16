@@ -1295,6 +1295,13 @@ func (g *devTier) makeSpace(owe uint64) {
 	if sp != nil && sp.seed {
 		g.seedSpace(ls, stride)
 	}
+	// A block no space took back runs on its plain bank, formed over it
+	// here, at the placement, as unseed forms it.
+	for _, l := range ls {
+		if !l.stream.cached() {
+			g.prewarmComposedBlock(l.stream.li, true)
+		}
+	}
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is

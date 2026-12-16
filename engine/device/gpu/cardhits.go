@@ -377,8 +377,9 @@ func (g *devTier) cardResume(sid uint64, excl bool, rs []run, bss []*blockScratc
 		}
 		lo := max(r.lo, b)
 		h := (*nn.Head)(nil)
-		if i == len(rs)-1 {
+		if i == len(rs)-1 && head != nil {
 			h = head
+			g.CardHeads++
 		}
 		g.useGeom(r.geo)
 		g.subs = append(g.subs[:0], submitArgs{})

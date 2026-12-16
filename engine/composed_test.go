@@ -926,20 +926,21 @@ func TestComposedBlocksServe(t *testing.T) {
 											t.Logf("composed %s: %d input rows gathered, %d declined, the prompt's %d (%s)", a.name, ne, de, np, declinesOf(st))
 										}
 									}
-									// Every step's head, and the prompt's once.
+									// Every step's head, and the prompt's once; a step run on
+									// the card that missed runs its head again (CardHeads).
 									wantHeads := len(toks) + 1
 									heads, headDeclined := st.ServedPart(nn.ComposedHead)
 									if replayed := st.ReplayedPart(nn.ComposedHead); a.parts&nn.ComposedHead != 0 && headOn &&
-										heads+replayed != wantHeads {
-										t.Fatalf("the composer ran the head %d times (%d of them replayed) in %d steps and the prompt (%d asked); %d declined, %d folds, %d capture(s)",
-											heads+replayed, replayed, len(toks), parts&nn.ComposedPrompt, headDeclined, st.HeadFolds, st.Captures)
+										heads+replayed-st.CardHeads != wantHeads {
+										t.Fatalf("the composer ran the head %d times (%d of them replayed, %d run again) in %d steps and the prompt (%d asked); %d declined, %d folds, %d capture(s)",
+											heads+replayed, replayed, st.CardHeads, len(toks), parts&nn.ComposedPrompt, headDeclined, st.HeadFolds, st.Captures)
 									}
 									if noGraph {
-										if nb, _ := st.ServedPart(nn.ComposedBlock); nb != len(toks)*m.Cfg.NLayer {
-											t.Fatalf("the composer served %d block steps where %d steps of %d blocks are %d",
-												nb, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
+										if nb, _ := st.ServedPart(nn.ComposedBlock); nb-st.CardRedone != len(toks)*m.Cfg.NLayer {
+											t.Fatalf("the composer served %d block steps (%d run again) where %d steps of %d blocks are %d",
+												nb, st.CardRedone, len(toks), m.Cfg.NLayer, len(toks)*m.Cfg.NLayer)
 										}
-										if nh, _ := st.ServedPart(nn.ComposedHead); a.parts&nn.ComposedHead != 0 && headOn && nh != wantHeads {
+										if nh, _ := st.ServedPart(nn.ComposedHead); a.parts&nn.ComposedHead != 0 && headOn && nh-st.CardHeads != wantHeads {
 											t.Fatalf("the composer served the head %d times in %d steps and the prompt (%d asked)", nh, len(toks), parts&nn.ComposedPrompt)
 										}
 									}
