@@ -657,6 +657,11 @@ type Stats struct {
 	// RowDrawsBack counts a joint step's rows the whole row's walk handed
 	// back, their survivors past its candidates (nn.RowDraw).
 	RowDrawsBack int
+	// RowWalksWithheld counts the rows' walks a placement did not form for
+	// want of the room the blocks leave (prepRowWalk), and those given back
+	// to a block, its history or the page space (dropOptional): their rows
+	// draw on the host.
+	RowWalksWithheld int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1172,6 +1177,7 @@ func (s *Stats) add(o Stats) {
 	s.SampleReads += o.SampleReads
 	s.SampleWindowBytes += o.SampleWindowBytes
 	s.RowDrawsBack += o.RowDrawsBack
+	s.RowWalksWithheld += o.RowWalksWithheld
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
@@ -2031,8 +2037,11 @@ type devShared struct {
 	// says the device keeps the model's code of a block it does not hold,
 	// which a device left with no block keeps too (dropIfEmpty), and
 	// codeBytes what composing it charged (Stats.CodeBytes).
-	codeOnly  bool
-	codeWhy   map[int]string
+	codeOnly bool
+	codeWhy  map[int]string
+	// optional says the part forming is a lever no block needs, formed in
+	// the room the blocks leave (prepRowWalk).
+	optional  bool
 	codeHeld  bool
 	codeBytes uint64
 	// ahead, where set, is a walk asking the composer for its parts' forms

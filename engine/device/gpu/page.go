@@ -360,6 +360,9 @@ func (g *devTier) pageOut(li int) uint64 {
 // cur is a block that is not (one trim demoted, coming back), which may take
 // any unpinned one as it always could. Callers hold g.mu.
 func (g *devTier) reclaim(n uint64, cur, lo, hi int) bool {
+	if g.dropOptional(n) {
+		return true
+	}
 	streamed := cur < 0 || g.stream[cur]
 	for !g.room(n) {
 		v := g.victim(cur, lo, hi, streamed)
@@ -441,6 +444,9 @@ func (g *devTier) roomOrReclaim(n uint64) bool {
 // streamed block frees nothing -- it needs its slot back to run. Nothing stays
 // marked when they cannot cover n. Callers hold g.mu, outside any submission.
 func (g *devTier) streamForRoom(n uint64) bool {
+	if g.dropOptional(n) {
+		return true
+	}
 	if g.stream == nil {
 		g.stream = map[int]bool{}
 	}

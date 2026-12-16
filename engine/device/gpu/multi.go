@@ -1000,6 +1000,7 @@ func (g *devTier) sizeSpace() {
 	if fresh && g.space != nil {
 		g.prewarmComposed()
 	}
+	g.formRowWalks()
 }
 
 // spaceRoom is the room the card's page space leaves beside it for what
@@ -1197,7 +1198,7 @@ func (g *devTier) spaceLayers() []*layer {
 // cannot make: where n does not fit with it gone, nothing goes. It reports
 // whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
-	if g.room(n) {
+	if g.dropOptional(n) {
 		return true
 	}
 	sp := g.space

@@ -30,9 +30,9 @@ import (
 //   - A plan the card's code was not formed at (another history type of an
 //     attending block off the card) is not one the card keeps.
 //   - The code holds no buffers on a card that holds none of its blocks
-//     (codekeep.go): the card's budget used and composed bytes are what the
-//     card composing no code from plans spends, and composing it charged
-//     nothing (Stats.CodeBytes).
+//     (codekeep.go): the card's composed bytes are what the card composing
+//     no code from plans holds. What composing it charged (Stats.CodeBytes)
+//     is the scratch it built, a set of another geometry's.
 func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 	ran := 0
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...) {
@@ -246,10 +246,10 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					st.Close()
 
 					// The code formed from plans holds no buffers: the card's
-					// budget and composed bytes are the card's composing none.
-					if code != 0 || made.BudgetUsed != bare.BudgetUsed || made.ComposedBytes != bare.ComposedBytes {
-						t.Errorf("%s composing code from plans charged %d bytes: budget used %d, composed %d, where it composing none has %d and %d",
-							spec, code, made.BudgetUsed, made.ComposedBytes, bare.BudgetUsed, bare.ComposedBytes)
+					// composed bytes are the card's composing none.
+					if made.ComposedBytes != bare.ComposedBytes {
+						t.Errorf("%s holds %d composed bytes with code formed from plans, %d composing none (code charged %d)",
+							spec, made.ComposedBytes, bare.ComposedBytes, code)
 					}
 				})
 			}

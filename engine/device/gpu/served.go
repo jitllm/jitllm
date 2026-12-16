@@ -1000,12 +1000,17 @@ func (g *devTier) instanceOn(f *partForm, bs *blockScratch) (*partInst, error) {
 	// Room alone counts a paged-in block as space; a streaming device keeps
 	// the slots its streamed blocks page through (keepsSlot).
 	if need := foot + grow; need > 0 {
+		// An optional form takes the room the blocks leave, and leaves what
+		// their histories grow into (spaceRoom): it makes none.
+		if g.optional && !g.room(need+g.spaceRoom()) {
+			return nil, partRoomError{need}
+		}
 		before, held := g.roomHold(need)
 		if held && !g.keepsSlot(need) {
 			g.unclaim(before)
 			held = false
 		}
-		if !held && !g.inSub && !g.prologueHeld {
+		if !held && !g.inSub && !g.prologueHeld && !g.optional {
 			var why error
 			before, why = g.stateHold(need, nil)
 			held = why == nil
@@ -1408,7 +1413,7 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 			nl.served = map[servedKey]*servedPart{}
 		}
 		nl.served[sk] = &servedPart{sl: sv.formed.clone(), formed: sv.formed, f: sv.f, inst: in, args: sv.f.launchArgs(),
-			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan, bare: sv.bare}
+			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan, bare: sv.bare, optional: sv.optional}
 	}
 	return nil
 }
@@ -1559,6 +1564,9 @@ type servedPart struct {
 	// is kept and its buffers, its instance and its scratches' prompt
 	// instances, are not (bareServed). A placement makes them again (refill).
 	bare bool
+	// optional says the part is a lever no block needs, formed in the room
+	// the blocks leave and the first to give it back (dropOptional).
+	optional bool
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -1790,7 +1798,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
 	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m,
-		plan: g.codeOnly, bare: g.codeOnly}
+		plan: g.codeOnly, bare: g.codeOnly, optional: g.optional}
 	g.served[sk] = sv
 	switch {
 	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
