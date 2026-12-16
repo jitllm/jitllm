@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/engine/tune"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
@@ -650,6 +651,13 @@ func TestComposedBlocksServe(t *testing.T) {
 				testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", path)
 			}
 			var instOpts []Option
+			// Every tier the model's arms open reads one store: a tier with
+			// none measures what its device does not state each time it
+			// opens -- the workgroup memory a Vulkan unit holds, which sizes
+			// a split's waves -- and a timed measurement taken twice can
+			// differ, so two arms held to the same logits would run different
+			// splits, whose sums differ in their last bits.
+			store := tune.New(tune.NewMemory())
 			m, err := model.Open(jlmOf(t, path))
 			if err != nil {
 				t.Fatal(err)
@@ -854,7 +862,7 @@ func TestComposedBlocksServe(t *testing.T) {
 								soptsOf := func(p prompt) []gpu.Option {
 									n := len(p.ids) + len(p.toks)
 									if _, ok := sopts[n]; !ok {
-										sopts[n] = streamOpts(t, m, dev, a.stream, parts, noGraph, &near, p.ids, p.toks, io...)
+										sopts[n] = append([]gpu.Option{gpu.WithTuneStore(store)}, streamOpts(t, store, m, dev, a.stream, parts, noGraph, &near, p.ids, p.toks, io...)...)
 									}
 									return sopts[n]
 								}
