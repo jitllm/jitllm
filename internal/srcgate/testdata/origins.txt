@@ -985,6 +985,7 @@ context	engine/device/gpu/cardhits.go	"the missed block's input rows: %v"
 bug	engine/device/gpu/cardhits.go	"tier: block %d's form over banks in pages does not run on the card alone"	a cached streamed block's form reads its pages through its own table (cardBlock admits no other): an invariant
 bug	engine/device/gpu/cardhits.go	"tier: block %d's selection of %d bytes and table of %d outgrow the card's logs (%d, %d)"	the logs are sized at placement from every streamed block (cardBufs) and cardBlock checks them: an invariant
 context	engine/device/gpu/codekeep.go	"%s"
+bug	engine/device/gpu/doorbell.go	"tier: block %d's gate holds expert %d of %d"	the gate writes the block's selection to its bell slot, each id one of its experts: an invariant
 bug	engine/device/gpu/codekeep.go	"the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing"
 bug	engine/device/gpu/chain.go	"a chained block was paged out before its submission"	the chain holds every block it names (holdPages) before its prologue: an invariant
 context	engine/device/gpu/chain.go	"a chain's copy: %v"
