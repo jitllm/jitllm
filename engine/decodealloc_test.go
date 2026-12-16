@@ -613,9 +613,10 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 			if i == 1 {
 				// No top-k: the whole row's walk (nn.RowDraw). A synthetic
 				// model's row is flat enough that top-p's survivors pass the
-				// candidates and every step hands the row back; min-p's
-				// floor keeps them among the candidates.
-				r.Draw.TopK, r.Draw.MinP = 0, 0.5
+				// candidates and every step hands the row back; a low
+				// temperature under min-p's floor keeps them among the
+				// candidates (synth-hf-inkling2's row still passed them at 0.8).
+				r.Draw.TopK, r.Draw.MinP, r.Draw.Temp = 0, 0.5, 0.05
 			}
 			r.Draw.Prime(ids)
 		}
