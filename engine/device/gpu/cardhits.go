@@ -287,6 +287,10 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 	}
 	if !onCard {
 		if streamed {
+			g.StreamSteps++
+			if !h.tokMiss {
+				g.CleanSteps++
+			}
 			h.ran(h.tokMiss, false)
 			h.tokMiss = false
 		}
@@ -329,7 +333,9 @@ func (g *devTier) cardCheck(s backend.Session, segs []submitArgs, sid uint64) er
 		}
 	}
 	h.ran(h.miss >= 0, true)
+	g.StreamSteps++
 	if h.miss < 0 {
+		g.CleanSteps++
 		return nil
 	}
 	g.CardResumes++
