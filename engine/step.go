@@ -826,7 +826,7 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		case r.Draw != nil:
 			// The row's draw on the host, in the step: the device's where it
 			// was asked for it and did not draw, at the uniform it was given.
-			tok, err := s0.hostDraw(r.Draw, logits[at*c.NVocab:(at+1)*c.NVocab], draws && at >= nhost, at)
+			tok, err := s0.drawReadRow(r.Draw, logits[at*c.NVocab:(at+1)*c.NVocab], draws && at >= nhost, at)
 			if err != nil {
 				return nil, err
 			}
@@ -889,10 +889,10 @@ func (s *Instance) rowDraw(r *Run, host bool) (nn.RowDraw, [2]float32) {
 	return d, [2]float32{u, xtc}
 }
 
-// hostDraw is smp's token over a joint step's row of logits, drawn on the
+// drawReadRow is smp's token over a joint step's row of logits, drawn on the
 // host: at the uniform the step gave the device for wanted row at where
 // asked says it was asked (stepU), else as Sample draws.
-func (s *Instance) hostDraw(smp *Sampler, logits []float32, asked bool, at int) (int32, error) {
+func (s *Instance) drawReadRow(smp *Sampler, logits []float32, asked bool, at int) (int32, error) {
 	if !asked || smp.Temp <= 0 {
 		return s.Sample(smp, logits)
 	}

@@ -1297,7 +1297,9 @@ context	engine/device/gpu/rows.go	"the logits of %d rows: %w"
 limit	engine/device/gpu/rows.go	"the logits of %d rows need %d bytes, %d of %d used"
 context	engine/device/gpu/rows.go	"the reserved width's per-row head: %v"
 bug	engine/device/gpu/rows.go	"the step's head is not on this device"
+context	engine/device/gpu/sample.go	"the composed rows walk: %v"
 context	engine/device/gpu/sample.go	"the sampler's buffers: %v"
+context	engine/device/gpu/sample.go	"the sampler's window: %v"
 fault	engine/device/gpu/scratch.go	"a %d-row batched scratch does not fit the budget (roomFault)"	fault injection, under the jitllmfault tag
 limit	engine/device/gpu/scratch.go	"a %d-row ragged step's scratch does not fit the budget beside the decode scratch (%d of %d bytes charged)"
 limit	engine/device/gpu/scratch.go	"block %d is not on the device: a prompt over it runs no reserved width"
@@ -1666,6 +1668,7 @@ skip	engine/step.go	"model: the instance runs part of the model (a prediction bl
 skip	engine/step.go	"model: the instance's device does not step rows of different sessions (no nn.SessionStepper)"	the instance runs alone: the same answer, a pass over the weights per session
 skip	engine/step.go	"model: the instance's device runs no ragged rows (no nn.RowsDevice)"	the instance runs alone: the same answer, a pass over the weights per session
 context	engine/step.go	"run %d: %w"
+context	engine/step.go	"the draw"
 input	engine/tagger.go	"model: %d tokens and %d spans"
 bug	engine/tagger.go	"model: %d tokens into %d tags"	the caller sizes out to the ids
 input	engine/tagger.go	"model: %d tokens, and this tagger reads at most %d"	a sequence past the positions the model reaches (its context): the input's check, as an embedding's
