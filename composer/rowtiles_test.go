@@ -319,8 +319,10 @@ func TestComposedGPURowTiles(t *testing.T) {
 	}
 	const guard, capacity = 64, 512
 	calls := []int{1, 3, 7, 31, 33, 100, 511, 512}
-	// Every format at 2048 rows of 256, and a router's shape: 128 rows of
-	// 2048 floats, a sum long enough that a pass would block it.
+	// Every format at 2048 rows of 256, a router's shape: 128 rows of
+	// 2048 floats, a sum long enough that a pass would block it, and a
+	// hyper-connection's: four rows of 2048 floats, fewer outputs than a
+	// subgroup, each sum cut over a workgroup.
 	type shape struct {
 		typ  quant.Type
 		n, k int
@@ -329,7 +331,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 	for _, typ := range tiledFormats() {
 		shapes = append(shapes, shape{typ, 2048, 256})
 	}
-	shapes = append(shapes, shape{quant.F32, 128, 2048})
+	shapes = append(shapes, shape{quant.F32, 128, 2048}, shape{quant.F32, 4, 2048})
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {

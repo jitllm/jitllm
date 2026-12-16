@@ -595,7 +595,11 @@ type BatchStats struct {
 	// their row count, or while a probe was timing that arm.
 	SeparateSteps int64 `protobuf:"varint,17,opt,name=separate_steps,json=separateSteps,proto3" json:"separate_steps,omitempty"`
 	// The loop's standing choice for each row count it has stepped.
-	Choices       []*JointChoice `protobuf:"bytes,18,rep,name=choices,proto3" json:"choices,omitempty"`
+	Choices []*JointChoice `protobuf:"bytes,18,rep,name=choices,proto3" json:"choices,omitempty"`
+	// Completed prompts offered to the memory cache, and the time that took,
+	// between a prompt's first token and the step after it.
+	Seals         int64 `protobuf:"varint,19,opt,name=seals,proto3" json:"seals,omitempty"`
+	SealMillis    int64 `protobuf:"varint,20,opt,name=seal_millis,json=sealMillis,proto3" json:"seal_millis,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -754,6 +758,20 @@ func (x *BatchStats) GetChoices() []*JointChoice {
 		return x.Choices
 	}
 	return nil
+}
+
+func (x *BatchStats) GetSeals() int64 {
+	if x != nil {
+		return x.Seals
+	}
+	return 0
+}
+
+func (x *BatchStats) GetSealMillis() int64 {
+	if x != nil {
+		return x.SealMillis
+	}
+	return 0
 }
 
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one
@@ -1481,7 +1499,7 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x11peer_expert_bytes\x18\t \x01(\v2\x13.jitllm.v1.ByteSizeR\x0fpeerExpertBytes\x12\x1b\n" +
 	"\tpeer_busy\x18\n" +
 	" \x01(\x03R\bpeerBusy\x12(\n" +
-	"\x10peer_lock_micros\x18\v \x01(\x03R\x0epeerLockMicros\"\x8c\x05\n" +
+	"\x10peer_lock_micros\x18\v \x01(\x03R\x0epeerLockMicros\"\xc3\x05\n" +
 	"\n" +
 	"BatchStats\x12\x14\n" +
 	"\x05width\x18\x01 \x01(\x05R\x05width\x12\x1b\n" +
@@ -1506,7 +1524,10 @@ const file_jitllm_v1_telemetry_proto_rawDesc = "" +
 	"\x0ejoint_refusals\x18\x0e \x01(\x03R\rjointRefusals\x12!\n" +
 	"\flast_refusal\x18\x0f \x01(\tR\vlastRefusal\x12%\n" +
 	"\x0eseparate_steps\x18\x11 \x01(\x03R\rseparateSteps\x120\n" +
-	"\achoices\x18\x12 \x03(\v2\x16.jitllm.v1.JointChoiceR\achoices\"\xc7\x01\n" +
+	"\achoices\x18\x12 \x03(\v2\x16.jitllm.v1.JointChoiceR\achoices\x12\x14\n" +
+	"\x05seals\x18\x13 \x01(\x03R\x05seals\x12\x1f\n" +
+	"\vseal_millis\x18\x14 \x01(\x03R\n" +
+	"sealMillis\"\xc7\x01\n" +
 	"\vJointChoice\x12\x12\n" +
 	"\x04rows\x18\x01 \x01(\x05R\x04rows\x12\x18\n" +
 	"\asettled\x18\x02 \x01(\bR\asettled\x12\x14\n" +
