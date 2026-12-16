@@ -45,3 +45,5 @@ func (g *devTier) homeFault() error { return nil }
 func (g *devTier) rewriteComposer(*composer.Registry) {}
 
 func (*Config) formFaultedAsDevice() bool { return false }
+
+func (g *devTier) rewritesComposer() bool { return false }

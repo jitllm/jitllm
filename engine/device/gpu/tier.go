@@ -381,6 +381,9 @@ type Config struct {
 	// tier's devices, the holders a page can be copied from.
 	links *linkTable
 	cards *cardList
+	// composers is the composer each class of card forms with
+	// (composerClasses), shared with the sibling tiers.
+	composers *composerClasses
 }
 
 // Stats is one device's reporting, or the sum over a tier's devices. It is
@@ -2040,6 +2043,10 @@ type devShared struct {
 	// (everyRow).
 	everyRows backend.Buf
 	composer  *composer.Registry
+	// class is the card's class (composerClasses), found once where
+	// classSet.
+	cls      *composerClass
+	classSet bool
 	// composerFloat is composer with no int8 form (Config.ComposedFloat),
 	// no split where Config.ComposedUnsplit, and flash's remainders where
 	// Config.FlashRemainders.
@@ -2421,9 +2428,10 @@ func New(slots []Slot, options ...Option) (*GPU, error) {
 		// Always built, budgeted at zero: the structure exists from load, and
 		// the budget decides whether anything is retained. At zero (the
 		// default) Pack declines immediately.
-		arena: NewArena(o.kb.arena),
-		links: newLinkTable(o.links),
-		cards: &cardList{},
+		arena:     NewArena(o.kb.arena),
+		links:     newLinkTable(o.links),
+		cards:     &cardList{},
+		composers: &composerClasses{},
 	}
 	cfg.Profile = o.kb.store.Card
 	for _, f := range o.cfg {
@@ -2673,7 +2681,7 @@ func (d *devTier) stats() Stats {
 		s.StreamCacheBytes += d.space.bytes()
 	}
 	if d.composer != nil {
-		s.ComposerRuns = int(d.composer.Formed())
+		s.ComposerRuns = int(d.composer.FormedHere())
 	}
 	if d.kvp != nil {
 		for _, l := range d.kvp.layers {

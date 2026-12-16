@@ -929,11 +929,11 @@ type FormReleaser interface {
 	ReleaseForms(lo, hi int)
 }
 
-// CodeComposer is a device that composes block li's code from plan p alone,
-// where it does not hold the block: its weights bind when the block is
-// placed there.
+// CodeComposer is a device that composes the code of each block of lis from
+// its plan in ps alone, where it does not hold the block: its weights bind
+// when the block is placed there.
 type CodeComposer interface {
-	ComposeCode(li int, p *LayerPlan)
+	ComposeCode(lis []int, ps []*LayerPlan)
 }
 
 type LayerDevice interface {

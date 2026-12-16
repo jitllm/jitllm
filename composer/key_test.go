@@ -341,3 +341,28 @@ func keyedWrites(src string) []int {
 	}
 	return lines
 }
+
+// TestViewsShareTheCache holds a registry's views to its one cache: a form
+// one view formed is found by another, which counts none of it as its own,
+// and a request a stated field moves (the launch cost) misses and is formed.
+func TestViewsShareTheCache(t *testing.T) {
+	r := Default()
+	a, b := r.View(), r.View()
+	if _, _, err := a.Form(keyRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Form(keyRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if a.FormedHere() != 1 || b.FormedHere() != 0 || r.Formed() != 1 {
+		t.Fatalf("one request through two views: formed %d and %d, %d in all; want 1, 0, 1", a.FormedHere(), b.FormedHere(), r.Formed())
+	}
+	q := keyRequest()
+	q.Device.Launch++
+	if _, _, err := b.Form(q); err != nil {
+		t.Fatal(err)
+	}
+	if b.FormedHere() != 1 || r.Formed() != 2 {
+		t.Fatalf("a request of another launch cost was found, not formed: %d here, %d in all", b.FormedHere(), r.Formed())
+	}
+}

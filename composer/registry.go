@@ -5,6 +5,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -247,6 +248,27 @@ type Registry struct {
 	// suffix is the words of the profile, the lowering and the
 	// decompositions by device kind, walked once until an edit replaces it.
 	suffix *suffixes
+	// here, where set, counts what this view and its copies formed afresh
+	// of the cache they share with other views (View).
+	here *atomic.Int64
+}
+
+// View is r with a count of its own of what it forms (FormedHere), over r's
+// cache: several callers sharing one cache each see what they formed, and
+// what one formed the others find.
+func (r *Registry) View() *Registry {
+	v := *r
+	v.here = new(atomic.Int64)
+	return &v
+}
+
+// FormedHere is the requests this view and its copies formed afresh; Formed
+// where r is not a view.
+func (r *Registry) FormedHere() int64 {
+	if r.here == nil {
+		return r.Formed()
+	}
+	return r.here.Load()
 }
 
 // Profile is device kind's profile, its pass lists, Off and Int8 copied so

@@ -455,7 +455,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// paging where they do not hold the model.
 	opts = append(opts, engine.WithDevices(perfMapSpec(devSpec)))
 	opts = append(opts, open...)
+	t0 := time.Now()
 	m, err := model.Open(path, mo...)
+	opened := time.Since(t0)
 	// The meter starts at Open, not after placement: on a streamed model
 	// admission is the largest read, and starting later leaves it uncounted.
 	// See engine.PhaseRow.
@@ -617,11 +619,13 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
 	}
+	t1 := time.Now()
 	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	made := time.Since(t1)
 	// The CPU device's frames exist from the instance on: what they map is
 	// off the Go heap, and the preload, when asked, reads into them.
 	cfr := st.FramesOn(nn.CPU)
@@ -769,6 +773,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 
 	phRead(ph, dev, m, cfr)
+	// Where a cold load went: the container's open, and the instance --
+	// its composition, the devices' placement and their uploads.
+	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here\n",
+		opened.Seconds(), made.Seconds(), time.Since(t1.Add(made)).Seconds())
 	ph.Mark("load")
 	loaded()
 	loaded = func() {}
