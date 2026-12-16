@@ -169,8 +169,11 @@ func (c *Counters) SetCUDATiming(on bool) { c.cudaTiming.Store(on) }
 // launch, and each replay's kernels are read back one replay later -- the SAME
 // measurement scripts/kshim.c takes of the baseline's graphs (RULE 1), so the
 // two rows' kernels can be set side by side. It applies to graphs recorded after it is
-// armed. A measurement instrument, default off: the event nodes cost device
-// time of their own.
+// armed. On Vulkan it arms the same clock from timestamp queries: each batch
+// submitted after it is armed writes one after every dispatch (vulkan.Ctx.
+// SetKernelClock), and each batch's span is reported as vulkan.BatchSpan. A
+// measurement instrument, default off: the event nodes cost device time of
+// their own.
 func (c *Counters) SetCUDAKernelTiming(on bool) { c.cudaKernTiming.Store(on) }
 
 // CUDAKernelTimes returns, and clears, the per-kernel device microseconds and

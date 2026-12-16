@@ -103,6 +103,7 @@ func OpenVulkanWith(sel string, o Opts) (Device, error) {
 	}
 	ctr := o.counters()
 	ctr.ownedDevices.Add(1)
+	c.SetKernelClock(ctr.cudaKernTiming.Load, ctr.kernTimes.add)
 	return &vkDev{ctr: ctr, c: c, lower: spirvOptions(o)}, nil
 }
 

@@ -90,6 +90,13 @@ type Loader struct {
 	vkDestroyFence  func(Device, Fence, up) ffi.None
 	vkWaitForFences func(Device, uint32, up, uint32, uint64) Result
 	vkResetFences   func(Device, uint32, up) Result
+
+	// The timestamp queries the kernel clock writes (timing.go).
+	vkCreateQueryPool     func(Device, up, up, up) Result
+	vkDestroyQueryPool    func(Device, QueryPool, up) ffi.None
+	vkCmdResetQueryPool   func(CmdBuffer, QueryPool, uint32, uint32) ffi.None
+	vkCmdWriteTimestamp   func(CmdBuffer, uint32, QueryPool, uint32) ffi.None
+	vkGetQueryPoolResults func(Device, QueryPool, uint32, uint32, uint64, up, uint64, uint32) Result
 }
 
 // loaderNames is every name the Vulkan loader ships under, in the order they
@@ -165,6 +172,7 @@ func Load() (*Loader, error) {
 	l.vkQueueSubmit = ffi.Fn4[Result, VkQueue, uint32, up, uint64](lib, "vkQueueSubmit")
 	l.vkQueueWaitIdle = ffi.Fn1[Result, VkQueue](lib, "vkQueueWaitIdle")
 	l.loadFences(lib)
+	l.loadQueries(lib)
 	l.vkCmdCopyBuffer = ffi.Fn5[ffi.None, CmdBuffer, Buffer, Buffer, uint32, up](lib, "vkCmdCopyBuffer")
 	l.vkGetDeviceProcAddr = ffi.Fn2[unsafe.Pointer, Device, unsafe.Pointer](lib, "vkGetDeviceProcAddr")
 	return l, nil
@@ -224,6 +232,10 @@ type Ctx struct {
 	maxGroups uint32
 	// storageAlign is the device's minStorageBufferOffsetAlignment (Buf.View).
 	storageAlign uint64
+	// tsPeriod is the device's timestampPeriod, nanoseconds a tick, and clock
+	// the kernel clock SetKernelClock arms (timing.go).
+	tsPeriod float32
+	clock    kernelClock
 	// dispatches counts vkCmdDispatch recorded; see Dispatches.
 	dispatches atomic.Uint64
 	budget     bool // VK_EXT_memory_budget is supported and enabled
@@ -321,6 +333,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	c.maxStorage = pick.maxStorage
 	c.maxGroups = pick.maxGroups
 	c.storageAlign = pick.storageAlign
+	c.tsPeriod = pick.tsPeriod
 	if cfg.MaxGroups > 0 && cfg.MaxGroups < c.maxGroups {
 		c.maxGroups = cfg.MaxGroups
 	}

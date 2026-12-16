@@ -587,6 +587,9 @@ func (b *Batch) begin() {
 	b.err = check(b.r.c.l.vkBeginCommandBuffer(r.cmd, up(&r.scr.bi)), "vkBeginCommandBuffer")
 	b.open = b.err == nil
 	b.n = 0
+	if b.open {
+		r.ts.begin(r)
+	}
 }
 
 // Encode records one dispatch of k over bufs.
@@ -637,6 +640,7 @@ func (b *Batch) Encode(k *Kernel, groups int, bufs ...*Buf) error {
 	x.bindSet = set
 	b.r.c.l.vkCmdBindDescriptorSets(r.cmd, pipeBindCompute, k.plyt, 0, 1, up(&x.bindSet), 0, nil)
 	c.dispatch(r.cmd, &r.scr.base, k, groups)
+	r.ts.stamp(r, b.n, k)
 	// Both masks cover read and write: write -> read alone leaves write ->
 	// write and read -> write unordered. Most kernels form a chain, but two
 	// shapes are not:
@@ -676,6 +680,7 @@ func (b *Batch) Commit() error {
 		b.err = err
 		return err
 	}
+	r.ts.read(r, b.n)
 	// The sets are free the moment the submission is done, which submit waits
 	// for.
 	if r.bpool != 0 {

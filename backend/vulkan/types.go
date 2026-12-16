@@ -28,6 +28,7 @@ type (
 	DescSet    uint64
 	CmdPool    uint64
 	Fence      uint64
+	QueryPool  uint64
 	Result     int32
 )
 

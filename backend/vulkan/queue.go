@@ -35,6 +35,8 @@ type rec struct {
 	bpool DescPool
 	stage *Buf // lazily grown host-visible scratch for device-local transfers
 	fence Fence
+	// ts is the kernel clock's queries for this line's batch (timing.go).
+	ts tsQueries
 }
 
 // hwQueue is one VkQueue. Submitting to a queue needs the host to serialise
@@ -99,6 +101,7 @@ func (r *rec) freeRec() {
 		r.c.l.vkDestroyDescriptorPool(c.dev, r.bpool, nil)
 		r.bpool = 0
 	}
+	r.ts.free(r)
 	if r.fence != 0 {
 		r.c.l.vkDestroyFence(c.dev, r.fence, nil)
 		r.fence = 0

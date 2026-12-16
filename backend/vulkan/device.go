@@ -37,6 +37,8 @@ type candidate struct {
 	// maxStorage is VkPhysicalDeviceLimits.maxStorageBufferRange: the most
 	// bytes one storage-buffer binding may address.
 	maxStorage uint32
+	// tsPeriod is VkPhysicalDeviceLimits.timestampPeriod.
+	tsPeriod float32
 	// maxGroups is VkPhysicalDeviceLimits.maxComputeWorkGroupCount[0]: the
 	// most workgroups one dispatch may ask for along x. See Ctx.MaxGroups.
 	maxGroups uint32
@@ -169,6 +171,7 @@ func (d *Driver) enumerate() ([]candidate, error) {
 		c.maxStorage = props.maxStorageBufferRange()
 		c.maxGroups = props.maxComputeWorkGroupCount()
 		c.storageAlign = props.minStorageBufferOffsetAlignment()
+		c.tsPeriod = props.timestampPeriod()
 
 		var nq uint32
 		l.vkGetPhysicalDeviceQueueFamilyProperties(p, &nq, nil)
