@@ -867,10 +867,12 @@ never costs continuous batching (stated by the user): a fused or mega kernel
 serves the batch as each step has it, its rows reassigned and prompts' chunks
 beside decoding rows. An instance without continuous batching, such as a
 model run as one kernel, is a choice the caller makes through an option,
-never a default and never a side effect of fusing. Fusion crosses block
-boundaries too (stated by the user): a run of blocks resident on one card is
-one fused span, which a device seam or a streamed block ends and a placement
-change recomposes, so a model wholly on one card is one kernel.
+never a default and never a side effect of fusing. Fusion may cross block
+boundaries (stated by the user): a run of blocks resident on one card is one
+fused span, which a device seam or a streamed block ends, so a model wholly
+on one card is one kernel. That heavy fusion is an option the caller opts
+into, knowing a relocation then either moves the span's blocks together or
+recomposes the span; without it, each block is its own fused kernel.
 
 **What is missing is the PLURAL**: several devices at once rather than one,
 layer migration across devices rather than only to and from the host, and
