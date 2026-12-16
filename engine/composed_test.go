@@ -1102,8 +1102,9 @@ func TestComposedBlocksServe(t *testing.T) {
 										t.Logf("with every page table swapping two experts: no decoded step of %d fills a page (%s), so there is nothing to swap", len(got0)-1, why)
 									} else if streamed == 0 {
 										t.Fatalf("with every page table swapping two experts no decoded step of %d filled a page (%d fills at the prompt): the arm streamed nothing to swap", len(got0)-1, fills[0])
+									} else {
+										t.Logf("with every page table swapping two experts each of the %d decoded steps of %d that filled pages moves from the arm's own, %.3g at the farthest", streamed, len(got0)-1, far)
 									}
-									t.Logf("with every page table swapping two experts each of the %d decoded steps of %d that filled pages moves from the arm's own, %.3g at the farthest", streamed, len(got0)-1, far)
 								} else if a.stream != 0 {
 									// The band is the reference's own width, and a fixture
 									// whose experts are alike sits so far from the float
