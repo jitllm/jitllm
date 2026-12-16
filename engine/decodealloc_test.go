@@ -611,8 +611,11 @@ func stepAllocs(t *testing.T, m *model.Model, g *gpu.GPU, mode stepMode, io ...O
 		if mode == stepDraw {
 			r.Draw = &Sampler{Temp: 0.8, TopK: 40, TopP: 0.95, RepeatPen: 1.1, Seed: int64(1 + i)}
 			if i == 1 {
-				// No top-k: the whole row's walk (nn.RowDraw).
-				r.Draw.TopK = 0
+				// No top-k: the whole row's walk (nn.RowDraw). A synthetic
+				// model's row is flat enough that top-p's survivors pass the
+				// candidates and every step hands the row back; min-p's
+				// floor keeps them among the candidates.
+				r.Draw.TopK, r.Draw.MinP = 0, 0.5
 			}
 			r.Draw.Prime(ids)
 		}
