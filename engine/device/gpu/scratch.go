@@ -166,13 +166,19 @@ func (g *devTier) dropScratch(bs *blockScratch) {
 		for f := range bs.prompt {
 			g.dropPromptInst(bs, f)
 		}
-		n := bs.arena.free()
-		bs.arena = nil
-		g.refund(n)
-		g.instBytes -= n
-		g.arenaBytes -= n
+		g.freeArena(bs)
 	}
 	freeScratch(bs)
+}
+
+// freeArena frees bs's arena and gives its bytes back. Callers hold g.mu,
+// with no prompt instance of bs laid on it.
+func (g *devTier) freeArena(bs *blockScratch) {
+	n := bs.arena.free()
+	bs.arena = nil
+	g.refund(n)
+	g.instBytes -= n
+	g.arenaBytes -= n
 }
 
 // dropBatch frees the batched scratch of one width.
@@ -312,14 +318,22 @@ func dropHeadInputs(bs *blockScratch) {
 func (g *devTier) dropHeadParts() {
 	g.eachLane(func(l *lane) {
 		for sk, sv := range l.served {
-			switch sk.kind {
-			case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+			if headPart(sk.kind) {
 				delete(l.served, sk)
 				delete(l.formErr, sk)
 				g.dropPart(sv)
 			}
 		}
 	})
+}
+
+// headPart says a part of kind k is the head's (dropHeadParts).
+func headPart(k nn.Part) bool {
+	switch k {
+	case nn.PartHead, nn.PartSample, nn.PartEmbed, nn.PartEmbedRows, nn.PartMTP, nn.PartPool:
+		return true
+	}
+	return false
 }
 
 // dropStaging frees the staging buffers; the next call that needs them grows

@@ -467,7 +467,8 @@ type Stats struct {
 	SharedBankBytes uint64
 	// ComposedArena is the part of ComposedBytes the prompt arenas hold: a
 	// scratch's buffers every prompt form at its rows shares, the widest
-	// each, which a block's move neither frees nor leaves behind.
+	// each, which a block's move leaves to the blocks still laid on it and
+	// frees with the last of them (bareServed).
 	ComposedArena uint64
 	// Allocated is what the device's buffers hold by the backend's own count
 	// (backend.AllocCounter), 0 where it keeps none, and RoundingBytes the
@@ -547,7 +548,8 @@ type Stats struct {
 	// that its placement formed again, its bindings asking for another form.
 	CodeReformed int
 	// CodeBytes is the part of BudgetUsed composing blocks the device does
-	// not hold, from their plans, charged when the instance was made.
+	// not hold, from their plans, charged when the instance was made: a
+	// scratch it built for them, never their parts' buffers (codekeep.go).
 	CodeBytes uint64
 	// UnformedAtStep counts the parts a step asked for that no placement or
 	// PrepHead formed, each declined unformed (servedFor): a step composes
@@ -555,6 +557,11 @@ type Stats struct {
 	UnformedAtStep int
 	// UnformedAtStepParts is UnformedAtStep by part (FormedPart).
 	UnformedAtStepParts [nn.NumParts]int
+	// PartsRefilled counts the parts whose buffers a placement made again:
+	// a part's instance is let go once the device holds no block or head it
+	// serves, its form kept compiled (bareServed). RefilledAtStep counts
+	// those a step made instead, which no placement did.
+	PartsRefilled, RefilledAtStep int
 	// BlockForms counts, by block, the times a device formed the block's
 	// served one-row part (servedFor): the composer's keyed form, compiled
 	// once per Key and shared by blocks of one structure, with the block's
@@ -1049,6 +1056,8 @@ func (s *Stats) add(o Stats) {
 	s.KeepFreeGrows += o.KeepFreeGrows
 	s.KeepFreePaged += o.KeepFreePaged
 	s.UnformedAtStep += o.UnformedAtStep
+	s.PartsRefilled += o.PartsRefilled
+	s.RefilledAtStep += o.RefilledAtStep
 	s.CodeReformed += o.CodeReformed
 	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends

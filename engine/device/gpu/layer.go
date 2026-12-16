@@ -5120,9 +5120,13 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	}
 	// Its parts go with it, unless another block placed here runs the same
 	// graph (a part is keyed by its graph, not by its block) or the device
-	// keeps them.
-	if l.graph != nil && !keep && !g.graphBeside(l) {
-		g.dropServed(l.graph)
+	// keeps them, their buffers let go.
+	if l.graph != nil && !g.graphBeside(l) {
+		if keep {
+			g.bareServed(func(sk servedKey) bool { return sk.graph == l.graph })
+		} else {
+			g.dropServed(l.graph)
+		}
 	}
 	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
@@ -5182,8 +5186,8 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // a session's marks are in it. The next placement builds and reserves them
 // again, on the forms the device keeps compiled. A device keeping the
 // model's code (codeHeld, which the model's release gives back) keeps its
-// parts and the scratches they are formed on, and lets go of the rest.
-// Callers hold g.mu.
+// parts, their buffers let go (bareServed), and the scratches they are
+// formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
@@ -5193,6 +5197,7 @@ func (g *devTier) dropIfEmpty() {
 		// The marks arena stays: the kept rotary tables read it.
 		g.dropServing()
 		g.dropHeadParts()
+		g.bareServed(func(servedKey) bool { return true })
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()

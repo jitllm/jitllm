@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"slices"
 	"testing"
 
@@ -9,7 +8,6 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
-	"github.com/jitllm/jitllm/sched"
 )
 
 // TestEveryListedDeviceComposesEveryBlock holds the CPU device and the card
@@ -31,10 +29,10 @@ import (
 //     logits of the instances placed so.
 //   - A plan the card's code was not formed at (another history type of an
 //     attending block off the card) is not one the card keeps.
-//   - On a card whose budget holds half of that code beside the blocks, or
-//     all of it but one byte, the code takes no room the head and the
-//     reserved width had: both are what the card composing no code from
-//     plans has.
+//   - The code holds no buffers on a card that holds none of its blocks
+//     (codekeep.go): the card's budget used and composed bytes are what the
+//     card composing no code from plans spends, and composing it charged
+//     nothing (Stats.CodeBytes).
 func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 	ran := 0
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...) {
@@ -247,35 +245,11 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					st.Close()
 
-					// Half the code's bytes beside the blocks, and all of them but
-					// one, where the last part formed (a prompt part) does not
-					// fit: the head and the reserved width are the card's
-					// without the code, which narrows nothing to fit.
-					if code == 0 {
-						t.Fatalf("%s composed no code from plans", spec)
-					}
-					for _, budget := range []uint64{bare.BudgetUsed + code/2, bare.BudgetUsed + code - 1} {
-						g0 = open(gpu.WithBudget(sched.Bytes(budget)), gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
-						st = place(g0, headCPU, lower...)
-						wantRows, wantHead = card(g0).ReservedRows, st.HeadOnDevice()
-						st.Close()
-						g0.Close()
-						g0 = open(gpu.WithBudget(sched.Bytes(budget)))
-						st = place(g0, headCPU, lower...)
-						tight := card(g0)
-						if tight.ReservedRows != wantRows || st.HeadOnDevice() != wantHead {
-							t.Errorf("with %d bytes of budget the card's reserved width is %d and its head %v, where it composing no code from plans has %d and %v",
-								budget, tight.ReservedRows, st.HeadOnDevice(), wantRows, wantHead)
-						}
-						why := ""
-						for li := n - 1; li >= len(lower) && why == ""; li-- {
-							if w := g0.CodeWhy(li); w != "" {
-								why = fmt.Sprintf("; block %d holds none: %s", li, w)
-							}
-						}
-						t.Logf("with %d bytes of budget: %d bytes of code, reserved width %d, head %v%s", budget, tight.CodeBytes, tight.ReservedRows, st.HeadOnDevice(), why)
-						st.Close()
-						g0.Close()
+					// The code formed from plans holds no buffers: the card's
+					// budget and composed bytes are the card's composing none.
+					if code != 0 || made.BudgetUsed != bare.BudgetUsed || made.ComposedBytes != bare.ComposedBytes {
+						t.Errorf("%s composing code from plans charged %d bytes: budget used %d, composed %d, where it composing none has %d and %d",
+							spec, code, made.BudgetUsed, made.ComposedBytes, bare.BudgetUsed, bare.ComposedBytes)
 					}
 				})
 			}
