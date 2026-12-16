@@ -3810,6 +3810,9 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 			if _, err := g.servedSampleAt(bs.sampleGraph, w); err != nil {
 				g.fail("the composed rows sample: " + err.Error())
 			}
+			if g.argmaxOut != nil {
+				g.prepRowWalk(w)
+			}
 		}
 		g.prewarming = false
 	}

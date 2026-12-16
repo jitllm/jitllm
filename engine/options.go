@@ -147,6 +147,10 @@ type modelOpts struct {
 	// instance as its history. False but in a gate's violation: it is how the
 	// gate shows that rows reading one session's history fail it.
 	stepShareFault bool
+	// rowDrawFault, when set, gives a joint step's last drawn row the
+	// first's draw (nn.Head.RowDraws). False but in a gate's violation: it
+	// is how the gate shows that a row drawn by another's sampler fails it.
+	rowDrawFault bool
 	// stepPosFault, when set, is where a run's row j goes, given the
 	// instance's next position and the run's length. Nil but in a gate's
 	// violation: it is how the gate shows that a chunk laid out at the wrong

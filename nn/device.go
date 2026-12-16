@@ -355,6 +355,27 @@ type Head struct {
 	// rest of its rows would otherwise each cost a vocabulary of readback.
 	// Zero is every row.
 	LogitRows int
+	// RowDraws, on a LayersRows step of a tier that sets Tokens (RowTokens),
+	// is each wanted row's draw, in the wanted rows' order: the tier draws
+	// each row's token as SampleK draws one row's, its own K, penalties,
+	// window and walk, sets Tokens and Sampled, and reads back the logits of
+	// the first HostRows wanted rows alone. A tier that cannot sets Tokens
+	// to the greedy tokens and reads back every wanted row's logits, as
+	// RowLogits asks, with Sampled false.
+	RowDraws []RowDraw
+	HostRows int
+}
+
+// RowDraw is one wanted row's draw in a joint step (Head.RowDraws), its
+// words those of a one-row draw (Head.SampleK, SamplePenalty, SampleWindow,
+// SampleLog, WalkArgs). A K of 1 is the row's largest logit after its
+// penalties; a host row's draw is that at no penalty, its token unread.
+type RowDraw struct {
+	K       int
+	Penalty Penalties
+	Window  []float32
+	Log     *WindowLog
+	Walk    [11]float32
 }
 
 // WantedRows is how many of a step's n rows want the head (LogitRows).
