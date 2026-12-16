@@ -79,6 +79,8 @@ type cudaDev struct {
 	queued    map[int64]qRef
 	nQueued   atomic.Int32
 	queues    map[*cudaQueue]bool
+	// lanes is every lane not yet closed (NewLane), under qmu.
+	lanes map[*cudaLane]bool
 	// idle is streams closed queues left drained, each with its staging
 	// arena, for the next NewQueue: a session that opens and closes a queue
 	// makes neither a stream nor page-locked memory. Close destroys them.
@@ -1044,6 +1046,10 @@ func (c *cudaDev) Close() {
 			}
 		}
 		c.queues, c.idle = nil, nil
+		for l := range c.lanes {
+			l.free()
+		}
+		c.lanes = nil
 		c.qmu.Unlock()
 		c.d.Close()
 		close(done)
@@ -1901,4 +1907,80 @@ func (c *cudaDev) SetSyncSchedule(m SyncSchedule) error {
 // cudaSched is m's context flag.
 func cudaSched(m SyncSchedule) uint32 {
 	return [...]uint32{cuda.SchedAuto, cuda.SchedSpin, cuda.SchedYield, cuda.SchedBlocking}[min(m, SyncBlock)]
+}
+
+// cudaLane is Lane: a non-blocking stream of its own and the event Wait
+// polls. Its calls go straight to the driver, never through do: a session
+// holding the device waits on what it queues.
+type cudaLane struct {
+	c    *cudaDev
+	st   *cuda.Stream
+	mark *cuda.Event
+}
+
+// NewLane implements Laner.
+func (c *cudaDev) NewLane() (Lane, error) {
+	l := &cudaLane{c: c}
+	var err error = errCUDAClosed
+	c.do(func() {
+		if l.st, err = c.d.NewQueue(); err != nil {
+			return
+		}
+		if l.mark, err = c.drv.NewMark(); err != nil {
+			l.st.Destroy()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	c.qmu.Lock()
+	defer c.qmu.Unlock()
+	if c.lanes == nil {
+		c.lanes = map[*cudaLane]bool{}
+	}
+	c.lanes[l] = true
+	return l, nil
+}
+
+func (l *cudaLane) Bind() error {
+	var prev cuda.CUctx
+	return l.c.d.Swap(&prev)
+}
+
+func (l *cudaLane) WriteAt(b Buf, off int, p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	l.c.ctr.hostCopies.Add(1)
+	return b.(*cudaBuf).b.WriteAtOn(l.st, off, unsafe.Pointer(&p[0]), len(p))
+}
+
+func (l *cudaLane) Wait(bound time.Duration) error {
+	if err := l.mark.Record(l.st); err != nil {
+		return err
+	}
+	t0 := time.Now()
+	for !l.mark.Done() {
+		if time.Since(t0) > bound {
+			return fmt.Errorf("cuda: a lane's copies did not land within %v", bound)
+		}
+	}
+	return nil
+}
+
+func (l *cudaLane) Close() {
+	l.c.qmu.Lock()
+	held := l.c.lanes[l]
+	delete(l.c.lanes, l)
+	l.c.qmu.Unlock()
+	if held {
+		l.c.do(l.free)
+	}
+}
+
+// free destroys the lane's stream and event, on a thread with the context
+// current.
+func (l *cudaLane) free() {
+	l.st.Destroy()
+	l.mark.Destroy()
 }

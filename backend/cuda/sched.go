@@ -57,3 +57,16 @@ func (d *Device) Schedule() (uint32, error) {
 	}
 	return cur & schedMask, nil
 }
+
+// NewMark makes an event that marks a point in a stream and times nothing
+// (CU_EVENT_DISABLE_TIMING), the cheaper kind to poll.
+func (drv *Driver) NewMark() (*Event, error) {
+	if drv.cuEventQuery == nil {
+		return nil, fmt.Errorf("cuda: this driver has no events")
+	}
+	var e CUevent
+	if err := drv.call(drv.cuEventCreate(&e, 2), "cuEventCreate"); err != nil {
+		return nil, err
+	}
+	return &Event{drv, e}, nil
+}
