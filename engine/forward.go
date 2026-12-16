@@ -93,6 +93,10 @@ type Instance struct {
 	// speculations share (specDraft), made for the device draftOn.
 	draft   *Instance
 	draftOn nn.LayerDevice
+	// beside says the instance is a draft placed inside its trunk's
+	// placement (placeDraft): the trunk prewarms the history's pool and
+	// sizes the expert pages once both are placed.
+	beside bool
 	// histOf is each block's history block, as its graph reads it
 	// (historySources), histMore the other blocks' histories it reads past
 	// that block's, kvGroup the group of blocks whose histories are read
@@ -1149,6 +1153,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	o, _ := d.(nn.ModelOwner)
 	s.holdOn(routeView, o)
 	if d == nil {
+		// The prediction block goes with the trunk (placeDraft).
+		if s.draft != nil {
+			s.draft.Close()
+			s.draft, s.draftOn = nil, nil
+		}
 		// Detaching gives the host budget back (an integrated GPU's share).
 		s.setLD(nil)
 		s.ldCand, s.Session.tier = nil, nil
@@ -1303,6 +1312,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if err := s.finishPlacement(); err != nil {
 		return err
 	}
+	s.placeDraft()
 	// After the blocks and the head have taken their room: the code of the
 	// blocks a card does not hold takes what they leave.
 	s.composeOnCards(s.lo, hi)
@@ -1310,12 +1320,12 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// Last, so the blocks, the head and the prompt's scratch have taken their
 	// room first: the pool grows ahead into what is left, one prompt chunk's
 	// worth at most.
-	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm {
+	if pw, ok := d.(nn.KVPrewarmer); ok && s.devCount() > 0 && !s.opt.noKVPrewarm && !s.beside {
 		pw.PrewarmKV(min(s.maxSeq, nn.MaxDevicePrefillChunk))
 	}
 	// The experts' pages have the lowest use rate a byte: their space takes
 	// what all of that left.
-	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 {
+	if ss, ok := d.(nn.SpaceSizer); ok && s.devCount() > 0 && !s.beside {
 		ss.SizeSpaces()
 	}
 	s.settleDeclined(hi)
