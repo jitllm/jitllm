@@ -6,13 +6,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/layout"
 	"github.com/jitllm/jitllm/graph"
-	"github.com/jitllm/jitllm/internal/offheap"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -1083,9 +1081,6 @@ func (g *devTier) uncachedStreams() []*layer {
 // allocate it. Callers hold g.mu.
 func (g *devTier) newSpace(n, stride int) *expSpace {
 	need := uint64(n) * uint64(stride)
-	if g.SpaceHost {
-		return g.hostSpace(n, stride)
-	}
 	if !g.room(g.footprint(int(need))) {
 		return nil
 	}
@@ -1097,33 +1092,6 @@ func (g *devTier) newSpace(n, stride int) *expSpace {
 	g.charge(need)
 	sp := newExpSpace(n, stride)
 	sp.buf, sp.formed, g.space = b, g.formedFor(stride), sp
-	g.StreamCacheSize = max(g.StreamCacheSize, n)
-	return sp
-}
-
-// hostSpace is newSpace in host memory the card maps (Config.SpaceHost),
-// or nil where the card cannot map it.
-func (g *devTier) hostSpace(n, stride int) *expSpace {
-	imp, ok := g.dev.(backend.HostImport)
-	a := backend.ImportAlign(g.dev)
-	if !ok || a <= 0 {
-		g.fail("expert page space in host memory: the card cannot map it")
-		return nil
-	}
-	size := (n*stride + a - 1) / a * a
-	mem, _, err := offheap.MapOffHeap(size)
-	if err != nil {
-		g.fail("expert page space in host memory: " + err.Error())
-		return nil
-	}
-	b, err := imp.Import(unsafe.Pointer(&mem[0]), size)
-	if err != nil {
-		offheap.UnmapOffHeap(mem)
-		g.fail("expert page space in host memory: " + err.Error())
-		return nil
-	}
-	sp := newExpSpace(n, stride)
-	sp.buf, sp.host, sp.formed, g.space = b, mem, g.formedFor(stride), sp
 	g.StreamCacheSize = max(g.StreamCacheSize, n)
 	return sp
 }
@@ -1205,12 +1173,8 @@ func (g *devTier) leave(st *streamBank) {
 	st.uncache()
 	g.spaceGen++
 	if sp != nil && len(sp.members) == 0 {
+		g.refund(sp.bytes())
 		sp.buf.Free()
-		if sp.host != nil {
-			offheap.UnmapOffHeap(sp.host)
-		} else {
-			g.refund(sp.bytes())
-		}
 		if g.space == sp {
 			g.space = nil
 		}
@@ -1410,9 +1374,6 @@ func (g *devTier) unseed(n uint64) {
 func (g *devTier) formedFor(stride int) int {
 	if g.formStride != stride || g.formSheets == 0 {
 		g.formStride, g.formSheets = stride, max(int(g.limit/uint64(stride)), 1)
-		if g.SpaceHost {
-			g.formSheets = max(g.formSheets, g.SpacePages)
-		}
 	}
 	return g.formSheets
 }
@@ -1484,14 +1445,11 @@ func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSp
 	// headroom.
 	g.settleRounding()
 	held := g.used + g.slack() + g.reserved() + owe
-	if stride == 0 || held >= g.limit && !g.SpaceHost {
+	if stride == 0 || held >= g.limit {
 		return nil
 	}
 	// A space past every expert of its blocks holds nothing more.
-	n := min(experts, g.formedFor(stride))
-	if !g.SpaceHost {
-		n = min(n, int((g.limit-held)/uint64(stride)))
-	}
+	n := min(int((g.limit-held)/uint64(stride)), experts, g.formedFor(stride))
 	if most > 0 {
 		n = min(n, most)
 	}
@@ -1503,7 +1461,7 @@ func (g *devTier) fitSpace(ls []*layer, stride int, owe uint64, most int) *expSp
 	}
 	// On a card that streams blocks the space is held for good: it leaves
 	// the slot the streamed blocks swap through (keepsSlot).
-	for ; n > k && !g.SpaceHost && !g.keepsSlot(uint64(n)*uint64(stride)); n-- {
+	for ; n > k && !g.keepsSlot(uint64(n)*uint64(stride)); n-- {
 	}
 	// The space must hold more than a call's selection to keep anything.
 	var sp *expSpace

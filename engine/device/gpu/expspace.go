@@ -24,10 +24,7 @@ const spaceAlign = 256
 // The slots each block holds are a list in the order they were last used
 // (pages), so a miss weighs one page a block, not every slot.
 type expSpace struct {
-	buf backend.Buf
-	// host is the memory buf maps where the space is the host's
-	// (Config.SpaceHost); nil on the card.
-	host   []byte
+	buf    backend.Buf
 	stride int
 	owner  []expertPage
 	// used is each slot's last use, in its block's own calls

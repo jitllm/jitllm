@@ -152,7 +152,6 @@ func gpuOptions() []gpu.Option {
 		{"JITLLM_GPU_STREAM", set("JITLLM_GPU_STREAM"), func(c *gpu.Config) { c.StreamExperts = true }},
 		{"JITLLM_GPU_SPACE_PAGES", num("JITLLM_GPU_SPACE_PAGES") != 0,
 			func(c *gpu.Config) { c.SpacePages = num("JITLLM_GPU_SPACE_PAGES") }},
-		{"JITLLM_GPU_SPACE_HOST", set("JITLLM_GPU_SPACE_HOST"), func(c *gpu.Config) { c.SpaceHost = true }},
 		{"JITLLM_GPU_CARD_HITS", num("JITLLM_GPU_CARD_HITS") != 0,
 			func(c *gpu.Config) { c.CardHits = num("JITLLM_GPU_CARD_HITS") }},
 		{"JITLLM_GPU_STREAM_NOPIN", set("JITLLM_GPU_STREAM_NOPIN"), func(c *gpu.Config) { c.StreamNoPin = true }},

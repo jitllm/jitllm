@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +37,7 @@ func verifyCmd(args []string) error {
 	// 0 asks the device, like run's.
 	vram := memoryFlag(fs, "vram", "device weight budget, bytes or 3G/512M, or a percent of the device's total; 0 asks the device")
 	maxmem := memoryFlag(fs, "maxmem", "host weight residency budget, bytes or 3G/512M, or a percent of the host's total; 0 works it out")
-	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair cardhits, cardhits-force, cardhits-aa, spacehost, spacehost-aa or regs")
+	ab := fs.String("ab", "", "instead of verifying, run a paired A/B: split, submit, head, graph, softmax, fuse, actfuse, ropetab, persist, persistdeps, persistdeps-grid, persist-aa, gateup, gateup-aa, gateup2, gateup2-aa, addnorm, addnorm-aa, qkvgemm, qkvgemm-aa, attnchunk, attnpair, cardhits, cardhits-force, cardhits-aa or regs")
 	rounds := fs.Int("rounds", 21, "A/B rounds")
 	prefill := fs.Int("prefill", 0, "gate the BATCHED device prefill: prefill this many tokens on both tiers and diff")
 	depth := fs.Int("depth", 0, "context depth to run an -ab arm at; attention is 1% of a token at 0 and 30% at 1536")
@@ -103,7 +102,7 @@ func verifyCmd(args []string) error {
 		return registerReport(os.Stdout, cd.Kernels(m.Id), g.KernelResources(), *asJSON)
 	}
 	if *ab != "" {
-		abRun(m, io, g, *dev, *ab, *n, *rounds, *depth)
+		abRun(m, io, g, *ab, *n, *rounds, *depth)
 		return nil
 	}
 	if *prefill > 0 {
@@ -612,7 +611,7 @@ func benchRun(m *model.Model, io []engine.Option, dev *gpu.GPU, n int) float64 {
 //
 // The state is sized for the whole run rather than reset back to depth,
 // because re-prefilling to depth would be timed as part of an arm.
-func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, devs, which string, n, rounds, depth int) {
+func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, which string, n, rounds, depth int) {
 	s, err := engine.NewInstance(m, depth+rounds*n*2+16, io...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -798,63 +797,6 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, devs, which string, n
 		// Dependency counters against grid barriers, both composed.
 		a = bench.Case{Name: "grid-barrier block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, false; step(it) }}
 		b = bench.Case{Name: "dependency-counter block kernels", Fn: func(it int) { g.Persist, g.PersistDeps = true, true; step(it) }}
-	case "spacehost", "spacehost-aa":
-		// B is a second tier on the same card whose expert page space is host
-		// memory the card maps (gpu.Config.SpaceHost), every expert kernel
-		// reading its pages across the link; -aa gives B a page space on the
-		// card, the self-control. Run with JITLLM_GPU_STREAM and a space
-		// holding every expert, so neither arm uploads a page once warm.
-		host := which == "spacehost"
-		g2, err := gpu.OpenWith(append([]gpu.Option{gpu.WithDevices(devs),
-			gpu.WithDeviceTune(gpu.TuneOff)}, append(gpuOptions(), gpu.WithConfig(func(c *gpu.Config) { c.SpaceHost = host }))...)...)
-		if err != nil {
-			panic(err)
-		}
-		defer g2.Close()
-		s2, err := engine.NewInstance(m, depth+rounds*n*2+16, io...)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return
-		}
-		defer s2.Close()
-		if err := s2.SetDevice(g2); err != nil {
-			panic(err)
-		}
-		if s2.GPULayers() != s.GPULayers() {
-			panic(fmt.Errorf("the second tier took %d blocks and the first %d: not one comparison",
-				s2.GPULayers(), s.GPULayers()))
-		}
-		greedy := func(s *engine.Instance) []int32 {
-			var toks []int32
-			tok := int32(1)
-			for range 16 {
-				logits, err := s.Forward(tok)
-				if err != nil {
-					panic(err)
-				}
-				best := 0
-				for j, v := range logits {
-					if v > logits[best] {
-						best = j
-					}
-				}
-				tok = int32(best)
-				toks = append(toks, tok)
-			}
-			return toks
-		}
-		ta, tb := greedy(s), greedy(s2)
-		fmt.Printf("greedy tokens agree: %v (%v against %v)\n", slices.Equal(ta, tb), ta, tb)
-		var acc [2]cardCounts
-		a = bench.Case{Name: "page space on the card", Fn: func(it int) { s0 := g.Stats(); step(it); acc[0].add(s0, g.Stats(), it) }}
-		b = bench.Case{Name: map[bool]string{true: "page space in mapped host memory", false: "page space on the card (again)"}[host],
-			Fn: func(it int) { s0 := g2.Stats(); runOn(s2, it); acc[1].add(s0, g2.Stats(), it) }}
-		defer func() {
-			for i, name := range [2]string{a.Name, b.Name} {
-				fmt.Printf("%s: %s\n", name, acc[i])
-			}
-			fmt.Printf("spaces: %d and %d pages\n", g.Stats().StreamCacheSize, g2.Stats().StreamCacheSize)
-		}()
 	case "cardhits", "cardhits-force", "cardhits-aa":
 		// A streamed block's step on the card alone, its selection read once
 		// the token is through, against the selection read back mid-block
@@ -884,7 +826,7 @@ func abRun(m *model.Model, io []engine.Option, g *gpu.GPU, devs, which string, n
 		a = bench.Case{Name: "per-op launches", Fn: func(it int) { g.Persist = false; step(it) }}
 		b = bench.Case{Name: "per-op launches (again)", Fn: func(it int) { g.Persist = false; step(it) }}
 	default:
-		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force, cardhits-aa, spacehost or spacehost-aa, not %q", which))
+		panic(fmt.Errorf("jitllm: -ab takes regs, attnchunk, kvlayout, attnpair, head, submit, graph, persist, persistdeps, persistdeps-grid, persist-aa, cardhits, cardhits-force or cardhits-aa, not %q", which))
 	}
 	r := bench.AB(a, b, rounds, n)
 	fmt.Printf("\n%d blocks on device\n%s\n", s.GPULayers(), r)

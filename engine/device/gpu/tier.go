@@ -309,12 +309,6 @@ type Config struct {
 	// stated pages makes the space as large as the room holds
 	// (Stats.StreamCacheShort).
 	SpacePages int
-	// SpaceHost puts the page space in host memory the card maps
-	// (backend.HostImport) rather than in its own: every page its kernels
-	// read crosses the link, and none is charged to the card. A
-	// measurement arm, for what a kernel reading a page in place costs
-	// against uploading it.
-	SpaceHost bool
 	// NoStreamWarm leaves a streamed block's experts to their first
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
