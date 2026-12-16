@@ -2332,9 +2332,12 @@ func (s *Instance) offerRuns(lo, hi int) {
 		return
 	}
 	left := make([]int, len(runs))
+	for i, r := range runs {
+		left[i] = s.plainUpTo(r[0], r[1])
+	}
 	var wg sync.WaitGroup
 	for i, r := range runs {
-		wg.Go(func() { left[i] = s.offerRun(r[0], r[1]) })
+		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
 	}
 	wg.Wait()
 	rp.EndRuns()
@@ -2359,20 +2362,14 @@ func (s *Instance) RunsPlaced() (blocks, peak int) {
 // the plan: the tier prices it on its second block (gpu.GPU.prepLayer).
 const planProbe = 3
 
-// offerRun offers blocks [lo, hi) of a run to the device its plan steers
-// them to, beside the other runs (offerRuns), and returns the first block it
-// left: one the device declined, or one whose offer is not a plain one
-// (offerRange's held, cut and size-declined paths). Everything from there
-// is offered again one at a time.
-func (s *Instance) offerRun(lo, hi int) int {
+// plainUpTo is the first block of [lo, hi) whose offer is not a plain one
+// (offerRange's held and size-declined paths), hi where none is: asked
+// before the runs start, as each asks every card's state.
+func (s *Instance) plainUpTo(lo, hi int) int {
 	ld := s.ldCand
-	c := s.c
 	for li := lo; li < hi; li++ {
 		if s.devAt(li) {
 			continue
-		}
-		if c.MoEAt(li) && expertsOnCPU(s.opt.experts) {
-			return li
 		}
 		if d, ok := ld.(nn.SizeDecliner); ok {
 			total, bank := s.m.BlockBytes(li)
@@ -2385,6 +2382,20 @@ func (s *Instance) offerRun(lo, hi int) int {
 		}
 		if bh, ok := ld.(nn.BlockHolder); ok && bh.HoldsBlock(li) {
 			return li
+		}
+	}
+	return hi
+}
+
+// offerRun offers blocks [lo, hi) of a run, each plain (plainUpTo), to the
+// device its plan steers them to, beside the other runs (offerRuns), and
+// returns the first block the device declined, hi where it took them all.
+// Everything from there is offered again one at a time.
+func (s *Instance) offerRun(lo, hi int) int {
+	ld := s.ldCand
+	for li := lo; li < hi; li++ {
+		if s.devAt(li) {
+			continue
 		}
 		plan, w, err := s.blockOffer(li)
 		if err != nil {

@@ -240,7 +240,7 @@ func (g *devTier) fastestHolder(holds func(*devShared) bool) *devShared {
 		if r <= rate || !pc.PeerAccess(p.dev) {
 			continue
 		}
-		if !lockSoon(&p.mu) {
+		if !p.mu.TryLock() && (p.inRuns.Load() || !lockSoon(&p.mu)) {
 			g.PeerBusy++
 			continue
 		}

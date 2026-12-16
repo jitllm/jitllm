@@ -1716,6 +1716,11 @@ type devShared struct {
 	// tells the card what it gave back (forget), which takes mu.
 	frames   cardFrames
 	framesMu sync.Mutex
+	// inRuns says the card is placing a run of a plan (GPU.beginRuns), each
+	// block's upload under mu: a page asked of it then is passed over at
+	// the first busy try (fastestHolder), not after peerTries, as its lock
+	// is held for most of the run.
+	inRuns atomic.Bool
 	// warmWG and warmStop are the warm read behind placement (warmStreams).
 	warmWG   sync.WaitGroup
 	warmStop atomic.Bool

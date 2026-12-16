@@ -466,10 +466,17 @@ func (g *GPU) beginRuns(model uint64) (func(), bool) {
 	if !ok {
 		return nil, false
 	}
-	for _, d := range g.devices() {
+	ds := g.devices()
+	for _, d := range ds {
 		d.knowLinks()
+		d.inRuns.Store(true)
 	}
-	return done, true
+	return func() {
+		for _, d := range ds {
+			d.inRuns.Store(false)
+		}
+		done()
+	}, true
 }
 
 // prepPlanned is prepLayer for an offer of a run (nn.RunPlacer): block li
