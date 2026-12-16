@@ -938,8 +938,8 @@ streamed back, and a session's state takes a streamed block's page.
   a model is the devices' runtimes under `engine/device/`, the CPU's beside
   the cards' because the CPU is a device.
 - **Three GPU backends, one interface.** CUDA, Vulkan and Metal are reached
-  through goffi (`backend/ffi`) with no cgo, one `backend.Device` interface over
-  three implementations. **Do not add a fourth abstraction in advance of a second
+  through `github.com/samyfodil/jit/cfunc` with no cgo, one `backend.Device`
+  interface over three implementations. **Do not add a fourth abstraction in advance of a second
   implementation of anything.**
 - **Models live on a dedicated model disk** (`JITLLM_MODELS`) — never `~`, never `/tmp`.
   Tests find them through `JITLLM_MODELS` (default: the repo's `models/`);

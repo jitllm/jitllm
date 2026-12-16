@@ -102,10 +102,6 @@ context	backend/cuda/queue.go	"cuStreamCreate"
 context	backend/cuda/queue.go	"cuStreamSynchronize"
 limit	backend/cuda/queue.go	"cuda: this driver has no non-blocking streams"
 bug	backend/cuda/queue.go	"cuda: writing %d bytes at offset %d of a %d-byte buffer"
-fault	backend/ffi/ffi.go	"ffi: %s: %v"
-bug	backend/ffi/ffi.go	"ffi: %v: nil entry point"
-bug	backend/ffi/ffi.go	"ffi: no descriptor for %v"
-context	backend/ffi/ffi.go	"ffi: none of %v could be loaded: %w"
 limit	backend/grid.go	"backend: %s states no co-residency limit, so a grid barrier cannot run on it"	a device's limit: no grid barrier without one (RULE 13)
 context	backend/grid.go	"backend: %s: %s has a grid barrier and this device cannot bound its residency: %w"	a device's limit: no grid barrier without a co-residency bound (RULE 13)
 limit	backend/grid.go	"backend: %s: %s has a grid barrier and was launched %d groups wide; this device holds %d resident at once"
