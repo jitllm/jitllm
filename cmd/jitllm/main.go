@@ -775,8 +775,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	phRead(ph, dev, m, cfr)
 	// Where a cold load went: the container's open, and the instance --
 	// its composition, the devices' placement and their uploads.
-	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here\n",
+	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
 		opened.Seconds(), made.Seconds(), time.Since(t1.Add(made)).Seconds())
+	if n, peak := st.RunsPlaced(); n > 0 {
+		fmt.Fprintf(os.Stderr, "; %d block(s) placed in runs, %d card(s) at once", n, peak)
+	}
+	fmt.Fprintln(os.Stderr)
 	ph.Mark("load")
 	loaded()
 	loaded = func() {}
@@ -1775,6 +1779,11 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	// a ragged step of its rows (engine.WithTailRows).
 	if os.Getenv("JITLLM_TAIL_ROWS") == "0" {
 		o = append(o, engine.WithTailRows(false))
+	}
+	// JITLLM_RUNS_SIDE_BY_SIDE=0 offers a placement's blocks one card after
+	// another (engine.WithRunsSideBySide).
+	if os.Getenv("JITLLM_RUNS_SIDE_BY_SIDE") == "0" {
+		o = append(o, engine.WithRunsSideBySide(false))
 	}
 	if n := numaNodes(); n != nil {
 		mo = append(mo, model.WithInterleave(n))

@@ -1610,6 +1610,22 @@ type BlockPlanner interface {
 	PlanBlocks(n int, history, head uint64) bool
 }
 
+// RunPlacer places the runs a placement's plan steers to its devices side by
+// side: each device's run offered from a goroutine of its own between
+// BeginRuns and EndRuns, where an offer goes to its run's device alone and
+// declines rather than trying another. What a run declined, and the rest of
+// that run, the caller offers one block at a time after EndRuns.
+type RunPlacer interface {
+	// PlannedRuns is blocks [lo, hi) cut into the runs the plan (PlanBlocks)
+	// steers to one device each, in order, every device in one run at most:
+	// nil where the plan does not cover them yet, or names one device.
+	PlannedRuns(lo, hi int) [][2]int
+	// BeginRuns takes the devices for model's offers side by side; false
+	// where it cannot, and nothing is held.
+	BeginRuns(model uint64) bool
+	EndRuns()
+}
+
 // PagePlanner is told the whole bytes of each block a placement will offer,
 // in order, after PlanBlocks, and answers whether its devices hold every one
 // whole beside the history and the head PlanBlocks named. Where they do

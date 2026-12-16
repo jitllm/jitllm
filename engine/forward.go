@@ -429,6 +429,12 @@ type Instance struct {
 	// map applies; placeErr is what it could not do.
 	placing  bool
 	placeErr error
+	// runMu guards what the runs' offers record from their goroutines
+	// (offerRuns): the routes, the instance's page holds and the counts
+	// RunsPlaced reports. runsIn is the offers in flight.
+	runMu              sync.Mutex
+	runsIn             atomic.Int32
+	runBlocks, runPeak int
 	// headNoRoom is this instance's last plan's answer that no device could
 	// hold its projection with none of its blocks there (nn.BlockPlanner):
 	// its own, as the tier's plan is whichever instance planned last.
@@ -1257,7 +1263,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		if pp, ok := ld.(nn.PagePlanner); ok {
 			s.streamByRate(pp, s.lo, hi)
 		}
-		s.offerRange(s.lo, hi)
+		s.offerRuns(s.lo, hi)
 		if s.placeErr == nil {
 			s.rateFirst(hi)
 		}
@@ -2296,6 +2302,110 @@ func (s *Instance) offerRange(lo, hi int) {
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
 	}
+}
+
+// offerRuns is offerRange for a placement whose device places the runs its
+// plan steers to each of its cards side by side (nn.RunPlacer): the blocks
+// are offered one at a time until the plan exists (the device prices it on
+// the first blocks it takes), then each card's run from a goroutine of its
+// own, and last, one at a time, whatever a run left: a block its card
+// declined and the rest of that run, a block no plain offer places.
+// Offered one card after another, each card's placement waited for the
+// last's, though nothing a card does at a placement reads another's.
+func (s *Instance) offerRuns(lo, hi int) {
+	rp, ok := s.ld.(nn.RunPlacer)
+	if !ok || s.opt.oneCardAtATime || s.opt.place != nil || s.offerOn != "" || s.spilling != 0 || s.readsAcross ||
+		expertsOnCPU(s.opt.experts) || s.pos > 0 {
+		s.offerRange(lo, hi)
+		return
+	}
+	li := lo
+	var runs [][2]int
+	for ; li < hi && s.placeErr == nil; li++ {
+		if runs = rp.PlannedRuns(li, hi); runs != nil || li-lo >= planProbe {
+			break
+		}
+		s.offerRange(li, li+1)
+	}
+	if runs == nil || s.placeErr != nil || !rp.BeginRuns(s.plan.Model) {
+		s.offerRange(li, hi)
+		return
+	}
+	left := make([]int, len(runs))
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Go(func() { left[i] = s.offerRun(r[0], r[1]) })
+	}
+	wg.Wait()
+	rp.EndRuns()
+	from := hi
+	for i, r := range runs {
+		if left[i] < r[1] {
+			from = min(from, left[i])
+		}
+	}
+	s.offerRange(from, hi)
+}
+
+// RunsPlaced is how many blocks the placements' runs placed (offerRuns),
+// and the most of their offers that were ever in flight at once.
+func (s *Instance) RunsPlaced() (blocks, peak int) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.runBlocks, s.runPeak
+}
+
+// planProbe is how many blocks offerRuns offers one at a time waiting for
+// the plan: the tier prices it on its second block (gpu.GPU.prepLayer).
+const planProbe = 3
+
+// offerRun offers blocks [lo, hi) of a run to the device its plan steers
+// them to, beside the other runs (offerRuns), and returns the first block it
+// left: one the device declined, or one whose offer is not a plain one
+// (offerRange's held, cut and size-declined paths). Everything from there
+// is offered again one at a time.
+func (s *Instance) offerRun(lo, hi int) int {
+	ld := s.ldCand
+	c := s.c
+	for li := lo; li < hi; li++ {
+		if s.devAt(li) {
+			continue
+		}
+		if c.MoEAt(li) && expertsOnCPU(s.opt.experts) {
+			return li
+		}
+		if d, ok := ld.(nn.SizeDecliner); ok {
+			total, bank := s.m.BlockBytes(li)
+			if s.pagesExpertsAt(li) {
+				total -= bank
+			}
+			if d.DeclineSize(li, total, bank) != "" {
+				return li
+			}
+		}
+		if bh, ok := ld.(nn.BlockHolder); ok && bh.HoldsBlock(li) {
+			return li
+		}
+		plan, w, err := s.blockOffer(li)
+		if err != nil {
+			return li
+		}
+		n := int(s.runsIn.Add(1))
+		took := s.ld.PrepLayer(li, &plan, &w)
+		s.runsIn.Add(-1)
+		s.runMu.Lock()
+		s.runPeak = max(s.runPeak, n)
+		if took {
+			s.runBlocks++
+			s.markOnDev(li)
+		}
+		s.runMu.Unlock()
+		if !took {
+			return li
+		}
+		s.releasePlacedPage(ld, li)
+	}
+	return hi
 }
 
 // refuse records block li as declined at the attach for a reason room does

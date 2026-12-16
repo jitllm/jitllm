@@ -80,6 +80,15 @@ type gpuSession struct {
 	// form is the rows of the call whose codes the next prompt calls run
 	// (SetForm).
 	form int
+	// runs is what BeginRuns holds for the runs' offers, nil outside them:
+	// set before the runs' goroutines start and cleared after they end.
+	runs *heldRuns
+}
+
+// heldRuns is BeginRuns' hold: the devices taken, and the admission.
+type heldRuns struct {
+	ds   []*devTier
+	done func()
 }
 
 // SetPrompt says whether the session's calls that follow are a prompt's
@@ -210,8 +219,38 @@ func (s *gpuSession) Layers(lo, hi, pos, n int, x []float32, cs nn.RopeTables, h
 }
 
 func (s *gpuSession) PrepLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	if s.runs != nil {
+		return s.g.prepPlanned(s.sid, li, p, w)
+	}
 	defer s.leave(s.offer())
 	return s.g.prepLayer(s.sid, li, p, w)
+}
+
+// PlannedRuns, BeginRuns and EndRuns are nn.RunPlacer: the runs' offers
+// hold the devices and the admission once, as every PrepLayer takes them
+// in turn, so no step of another session is on a device while they run.
+func (s *gpuSession) PlannedRuns(lo, hi int) [][2]int { return s.g.plannedRuns(s.sid, lo, hi) }
+
+func (s *gpuSession) BeginRuns(model uint64) bool {
+	ds := s.offer()
+	done, ok := s.g.beginRuns(model)
+	if !ok {
+		s.leave(ds)
+		return false
+	}
+	s.runs = &heldRuns{ds: ds, done: done}
+	return true
+}
+
+func (s *gpuSession) EndRuns() {
+	r := s.runs
+	if r == nil {
+		return
+	}
+	s.runs = nil
+	s.g.noteCopies(s.sid)
+	r.done()
+	s.leave(r.ds)
 }
 
 func (s *gpuSession) PrewarmLayer(li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
