@@ -1364,6 +1364,11 @@ func (g *devTier) makeSpace(owe uint64) {
 			return
 		}
 		in := g.spaceLayers()
+		// The seed is what its blocks' forms read: a card with no room for
+		// a wider space keeps it, never freed for one that does not fit.
+		if sp.seed && !g.seedOutgrown(sp, owe) {
+			return
+		}
 		for _, l := range in {
 			g.unjoin(l)
 		}
@@ -1406,6 +1411,16 @@ func selectionOf(ls []*layer) int {
 		k = max(k, len(l.stream.sel))
 	}
 	return k
+}
+
+// seedOutgrown says a space past seed sp fits beside owe once the seed's
+// bytes come back: room for the seed again at least, more than a call's
+// selection in each of its classes. Callers hold g.mu.
+func (g *devTier) seedOutgrown(sp *expSpace, owe uint64) bool {
+	g.settleRounding()
+	free := g.limit + sp.bytes()
+	held := g.used + g.slack() + g.reserved() + owe
+	return held < free && free-held >= sp.bytes()
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is
