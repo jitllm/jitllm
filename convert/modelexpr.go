@@ -14,9 +14,10 @@ import (
 // (&& || !), a ?? b, which is b where a is absent or null, c ? a : b, a ** b,
 // and a key of a parenthesised value, (a ?? b).key. There are no loops, and
 // calls (exp, log, sqrt, tanh) are a tensor map's alone, bar uniform(x),
-// at(x, i), and the lists' each_layer(n, members, first, inside, outside),
+// at(x, i), pick(x, k), and the lists' each_layer(n, members, first, inside, outside),
 // every(n, period, at, inside, outside), loop(n, start, end, passes),
 // partitions(n, first, a, b), each_match(list, value, inside, outside),
+// from(n, at, inside, outside), with_last(list, value),
 // leading(list, value) and count(list, value), whose counts are bounded, so
 // an expression sizes nothing unchecked (RULE 9), and its depth is bounded.
 //
@@ -439,6 +440,8 @@ func evalMJ(n *exprNode, env exprEnv) (any, error) {
 			return evalUniform(n.args[0], env)
 		case n.str == "at" && len(n.args) == 2:
 			return evalAt(n.args, env)
+		case n.str == "pick" && len(n.args) == 2:
+			return evalPick(n.args, env)
 		case n.str == "each_layer" && len(n.args) == 5:
 			return evalEachLayer(n.args, env)
 		case n.str == "loop" && len(n.args) == 4:
@@ -449,6 +452,10 @@ func evalMJ(n *exprNode, env exprEnv) (any, error) {
 			return evalPartitions(n.args, env)
 		case n.str == "each_match" && len(n.args) == 4:
 			return evalEachMatch(n.args, env)
+		case n.str == "from" && len(n.args) == 4:
+			return evalFrom(n.args, env)
+		case n.str == "with_last" && len(n.args) == 2:
+			return evalWithLast(n.args, env)
 		case (n.str == "leading" || n.str == "count") && len(n.args) == 2:
 			return evalCountOf(n.str == "leading", n.args, env)
 		}
@@ -676,6 +683,61 @@ func evalEachLayer(args []*exprNode, env exprEnv) (any, error) {
 	return res, nil
 }
 
+// evalWithLast is with_last(list, value): list with its final entry replaced
+// by value -- a class that forces its last layer's kind whatever the config
+// states (Gemma 4's last layer attends to the whole context).
+func evalWithLast(args []*exprNode, env exprEnv) (any, error) {
+	list, err := evalBoundedList(args[0], env)
+	if err != nil {
+		return nil, err
+	}
+	v, err := evalMJ(args[1], env)
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("%s: an empty list has no last entry", exprText(args[0]))
+	}
+	out := slices.Clone(list)
+	out[len(out)-1] = v
+	return out, nil
+}
+
+// evalFrom is from(n, at, inside, outside): a value per layer of n, inside
+// from layer at on and outside before it -- a suffix of the layers, which is
+// how a class states a width the last layers double (Gemma 4's wide MLP under
+// its shared-KV layers).
+func evalFrom(args []*exprNode, env exprEnv) (any, error) {
+	n, err := evalLayerCount(args[0], env)
+	if err != nil {
+		return nil, err
+	}
+	at, err := evalLayerCount(args[1], env)
+	if err != nil {
+		return nil, err
+	}
+	if at > n {
+		return nil, fmt.Errorf("from(%d, %d): no layer %d of %d", n, at, at, n)
+	}
+	in, err := evalMJ(args[2], env)
+	if err != nil {
+		return nil, err
+	}
+	out, err := evalMJ(args[3], env)
+	if err != nil {
+		return nil, err
+	}
+	res := make([]any, n)
+	for i := range res {
+		if i < at {
+			res[i] = out
+		} else {
+			res[i] = in
+		}
+	}
+	return res, nil
+}
+
 // evalEachMatch is each_match(list, value, inside, outside): a value per
 // entry of list, inside where the entry is value and outside elsewhere.
 func evalEachMatch(args []*exprNode, env exprEnv) (any, error) {
@@ -821,6 +883,39 @@ func evalAt(args []*exprNode, env exprEnv) (any, error) {
 		return nil, fmt.Errorf("%s: entry %v of a list of %d", exprText(args[0]), i, len(list))
 	}
 	return list[int(i)], nil
+}
+
+// evalPick is pick(x, k): an object's entry under the key k, which a path
+// cannot name because it is computed -- a config stating a per-layer override
+// under the layer's own index (transformers' per_layer_config). A whole number
+// names its decimal spelling, and an absent entry is null, which ?? reads as a
+// default.
+func evalPick(args []*exprNode, env exprEnv) (any, error) {
+	v, err := evalMJ(args[0], env)
+	if err != nil {
+		return nil, err
+	}
+	k, err := evalMJ(args[1], env)
+	if err != nil {
+		return nil, err
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		if v == nil {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s is %s, not an object", exprText(args[0]), exprKind(v))
+	}
+	switch key := k.(type) {
+	case string:
+		return obj[key], nil
+	case float64:
+		if key != math.Trunc(key) {
+			return nil, fmt.Errorf("%s: %v is no key of an object", exprText(args[1]), key)
+		}
+		return obj[strconv.FormatInt(int64(key), 10)], nil
+	}
+	return nil, fmt.Errorf("%s is %s, not a key", exprText(args[1]), exprKind(k))
 }
 
 func evalNum(n *exprNode, env exprEnv) (float64, error) {
