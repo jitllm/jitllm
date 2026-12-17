@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"runtime"
 	"slices"
 	"sync"
@@ -1873,7 +1874,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 			live = min(f.selN, max(sv.rows, 1)*k)
 		}
 		if live > k {
-			if !st.cached() || live > st.sp.slots() {
+			if !st.cached() || min(live, st.nExpert) > st.sp.slots() {
 				n := k
 				if st.cached() {
 					n = max(st.sp.slots(), k)
@@ -2993,13 +2994,18 @@ func (l *layer) ins() int {
 }
 
 // pagedRows is the most rows of a call whose selections a streamed block's
-// pages hold whatever its rows choose: its sheets over a row's selection.
+// pages hold whatever its rows choose: any number where the space holds
+// every expert of the block (a call fills each expert once, however many
+// rows select it), else its slots over a row's selection.
 func (l *layer) pagedRows() int {
 	st := l.stream
 	if st == nil || len(st.sel) == 0 {
 		return 0
 	}
 	if st.cached() {
+		if st.sp.slots() >= st.nExpert {
+			return math.MaxInt32
+		}
 		return st.sp.slots() / len(st.sel)
 	}
 	return 1

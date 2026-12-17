@@ -51,6 +51,43 @@ func TestPlacementIsPerFile(t *testing.T) {
 	}
 }
 
+// TestExpertPagesAreBoundBeforeTheyAreRead: on frames spread over nodes,
+// every expert page's frame in the reservation is bound whole to its node
+// when the reservation is made, before the page is read; a page given back
+// and read again keeps the bind, with nothing set at the page-in. The node
+// list is {0, 0}, so the gate runs on a one-node host too.
+func TestExpertPagesAreBoundBeforeTheyAreRead(t *testing.T) {
+	const pages, size = 4, 4 * Align
+	f := newFake(0, Align, 0, Align)
+	f.file.H.NExpPages, f.file.H.ExpPageSize = pages, size
+	f.pages = make([][]byte, pages)
+	f.holders = make([]uint64, pages)
+	f.SetPlacement(Placement{NoHugePages: true, Nodes: []int{0, 0}})
+	f.mu.Lock()
+	b, err := f.expFrame(0, size)
+	f.mu.Unlock()
+	if err != nil || b == nil {
+		t.Fatalf("expert page 0: frame %v, %v", b != nil, err)
+	}
+	defer f.unmapExp()
+	for x := range pages {
+		if got := policyAt(t, f.exp[x*size:(x+1)*size]); got != mpolBind {
+			t.Errorf("expert page %d before its read: policy %d, want MPOL_BIND (%d)", x, got, mpolBind)
+		}
+	}
+	f.mu.Lock()
+	f.dropExp(b)
+	b, err = f.expFrame(0, size)
+	f.mu.Unlock()
+	if err != nil || b == nil {
+		t.Fatalf("expert page 0 again: frame %v, %v", b != nil, err)
+	}
+	b[0] = 1
+	if got := policyAt(t, b); got != mpolBind {
+		t.Errorf("expert page 0 read again: policy %d, want MPOL_BIND (%d)", got, mpolBind)
+	}
+}
+
 func policyAt(t *testing.T, b []byte) int32 {
 	t.Helper()
 	var mode int32

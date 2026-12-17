@@ -1,11 +1,11 @@
 package engine
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -75,6 +75,28 @@ func TestHybridPrefillBatchesOnTheDevice(t *testing.T) {
 // tiled attention's reduction order, and in the scan's lane-split dots.
 const hybridBatchBound = 1e-2
 
+// hybridArm is one prefill of the prompt and the forced tokens: the final
+// residual at every position, the logits after each, and the device's stats.
+type hybridArm struct {
+	rows   []float32 // [plen][NEmbd]
+	logits [][]float32
+	st     gpu.Stats
+	err    string
+}
+
+// hybridBatchedPrefill runs the prompt through the host, the row-by-row
+// device path and the batched one, in the forms as shipped and in the float
+// forms (Config.ComposedFloat against the CPU's float reference over a float32
+// history). As shipped, every arm quantizes its activations to int8 in its own
+// reduction order, so each takes its own rounding ties at its own positions:
+// one carries a single position's residual far from the other arms and the
+// recurrence carries it on to the positions after (the tiled fixture reads
+// 2.4e-03 at 490 between the arm that rounded a near-tie at 465 apart and the
+// other two: on Metal the batched arm, on CUDA the host; the float forms 4e-11
+// at their worst). The shipped forms are held in bulk and loosely at the worst
+// position; the float forms, which take no tie, hold every position of a dense
+// model to cardFloatBand. The row arm is the independent one: the host's
+// prompt runs the batched arm's multi-row scan.
 func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 	c := m.Cfg
 	if !c.Hybrid() {
@@ -92,18 +114,16 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 	}
 	forced := []int32{5, 9, 3, 7}
 
-	type arm struct {
-		rows   []float32 // [plen][NEmbd], the final residual at every position
-		logits [][]float32
-		st     gpu.Stats
-		err    string
-	}
 	volta := os.Getenv("JITLLM_HYBRID_VOLTA") != ""
 	// A named result: the Stats are read in a defer, after an unnamed one
 	// would already have been copied out.
-	run := func(dev, noBatch bool) (a arm) {
+	run := func(dev, noBatch, float bool) (a hybridArm) {
 		a.rows = make([]float32, plen*c.NEmbd)
-		st := testInstance(t, m, plen+len(forced)+1, io...)
+		opts := io
+		if float {
+			opts = append(slices.Clone(io), WithKVF16(false), withCPUFloat())
+		}
+		st := testInstance(t, m, plen+len(forced)+1, opts...)
 		defer st.Close()
 		if dev {
 			spec := testdevices.One("gpu:0")
@@ -111,12 +131,13 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 				gpu.WithPoisonScratch(true),
 				gpu.WithConfig(func(cf *gpu.Config) {
 					cf.NoBatch = noBatch
+					cf.ComposedFloat = float
 					// The matrix unit's forms (off here) read binary16
 					// activations where every other path reads int8, which
 					// alone moves a residual far more than the recurrence
 					// under test. JITLLM_HYBRID_VOLTA=1 runs the shipping
 					// path, held to the bulk and logit bounds only.
-					cf.NoMMA = !volta
+					cf.NoMMA = float || !volta
 				}))
 			if err != nil || g == nil {
 				noDevice(t, "device", err)
@@ -132,7 +153,7 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 		st.rowTap = func(base int, rows []float32) { copy(a.rows[base*c.NEmbd:], rows) }
 		lg, err := st.Prefill(prompt)
 		if err != nil {
-			t.Fatalf("prefill (device %v, rows %v): %v", dev, noBatch, err)
+			t.Fatalf("prefill (device %v, rows %v, float %v): %v", dev, noBatch, float, err)
 		}
 		a.logits = append(a.logits, append([]float32(nil), lg...))
 		for _, id := range forced {
@@ -147,25 +168,7 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 		}
 		return a
 	}
-	var host arm
 	withHost := m.Cfg.NEmbd <= 64 || os.Getenv("JITLLM_HYBRID_HOST") != ""
-	if withHost {
-		host = run(false, false)
-	}
-	rows := run(true, true)
-	bat := run(true, false)
-	if !withHost {
-		host = rows // the host columns then read against the row-by-row arm
-	}
-
-	// The arms are the composer's prompt part at two widths: a chunk of one
-	// row at a time, and the prompt's rows batched in fewer chunks.
-	rp, _ := rows.st.ServedPart(nn.ComposedPrompt)
-	bp, _ := bat.st.ServedPart(nn.ComposedPrompt)
-	if bp == 0 || bp >= rp {
-		t.Fatalf("composed prompt steps: %d one row at a time, %d batched -- the arms are not the two widths (%s)",
-			rp, bp, bat.err)
-	}
 	nmse := func(got, want []float32) float64 {
 		var num, den float64
 		for i := range want {
@@ -178,57 +181,122 @@ func hybridBatchedPrefill(t *testing.T, m *model.Model, io ...Option) {
 		}
 		return num / den
 	}
-	at := func(a arm, p int) []float32 { return a.rows[p*c.NEmbd : (p+1)*c.NEmbd] }
-	worstRows, worstHost, worstOracle, wrAt, whAt := 0.0, 0.0, 0.0, -1, -1
-	per := make([]float64, 0, plen)
-	for p := 0; p < plen; p++ {
-		e := nmse(at(bat, p), at(rows, p))
-		per = append(per, e)
-		if e > worstRows || math.IsInf(e, 0) {
-			worstRows, wrAt = e, p
+	// series is the residual NMSE between a and b at every position.
+	series := func(a, b hybridArm) []float64 {
+		es := make([]float64, plen)
+		for p := range es {
+			es[p] = nmse(a.rows[p*c.NEmbd:(p+1)*c.NEmbd], b.rows[p*c.NEmbd:(p+1)*c.NEmbd])
 		}
-		if e := nmse(at(bat, p), at(host, p)); e > worstHost || math.IsInf(e, 0) {
-			worstHost, whAt = e, p
+		return es
+	}
+	worst := func(es []float64) (float64, int) {
+		w, at := 0.0, -1
+		for p, e := range es {
+			if e > w || math.IsInf(e, 0) {
+				w, at = e, p
+			}
 		}
-		worstOracle = max(worstOracle, nmse(at(rows, p), at(host, p)))
+		return w, at
 	}
-	for _, p := range []int{0, chunk - 1, chunk, plen - 1} {
-		t.Logf("pos %4d: residual NMSE batched/rows %.3e, batched/host %.3e, rows/host %.3e",
-			p, nmse(at(bat, p), at(rows, p)), nmse(at(bat, p), at(host, p)),
-			nmse(at(rows, p), at(host, p)))
+	quantile := func(es []float64, q float64) float64 {
+		s := slices.Clone(es)
+		sort.Float64s(s)
+		return s[int(q*float64(len(s)-1))]
 	}
-	sort.Float64s(per)
-	p50, p90 := per[len(per)/2], per[len(per)*9/10]
-	t.Logf("%d positions: residual NMSE "+
-		"batched/rows p50 %.3e p90 %.3e worst %.3e at %d; batched/host worst %.3e at %d, rows/host %.3e",
-		plen, p50, p90, worstRows, wrAt, worstHost, whAt, worstOracle)
-	var lgs, lgh, lgr string
-	worstLg := 0.0
-	for i := range bat.logits {
-		e := nmse(bat.logits[i], rows.logits[i])
-		lgs += fmt.Sprintf(" %.2e", e)
-		lgh += fmt.Sprintf(" %.2e", nmse(bat.logits[i], host.logits[i]))
-		lgr += fmt.Sprintf(" %.2e", nmse(rows.logits[i], host.logits[i]))
-		worstLg = max(worstLg, e)
+	logitSeries := func(a, b hybridArm) []float64 {
+		es := make([]float64, len(a.logits))
+		for i := range es {
+			es[i] = nmse(a.logits[i], b.logits[i])
+		}
+		return es
 	}
-	t.Logf("logits after the prompt and %d forced tokens\n  batched/rows:%s\n  batched/host:%s\n  rows/host:   %s",
-		len(forced), lgs, lgh, lgr)
-	// The bulk is bound, and the worst position looser: the arms reduce in
-	// different orders, so a real mixture can take a different expert at one
-	// position on a routing tie. A wrong chunked recurrence is wrong at most
-	// positions, far past this bound at its 90th percentile.
-	if !(p90 <= hybridBatchBound) || (!volta && !(worstRows <= 10*hybridBatchBound)) {
-		t.Fatalf("residual NMSE between the batched chunk and row-by-row device prefill: "+
-			"p90 %.3e, worst %.3e at position %d", p90, worstRows, wrAt)
+
+	form := func(float bool) (br []float64) {
+		name := "as shipped"
+		if float {
+			name = "float"
+		}
+		var host hybridArm
+		if withHost {
+			host = run(false, false, float)
+		}
+		rows := run(true, true, float)
+		bat := run(true, false, float)
+		// The arms are the composer's prompt part at two widths: a chunk of
+		// one row at a time, and the prompt's rows batched in fewer chunks.
+		rp, _ := rows.st.ServedPart(nn.ComposedPrompt)
+		bp, _ := bat.st.ServedPart(nn.ComposedPrompt)
+		if bp == 0 || bp >= rp {
+			t.Fatalf("%s: composed prompt steps: %d one row at a time, %d batched -- the arms are not the two widths (%s)",
+				name, rp, bp, bat.err)
+		}
+		br = series(bat, rows)
+		wr, wrAt := worst(br)
+		p90 := quantile(br, 0.9)
+		t.Logf("%s, %d positions: residual NMSE batched/rows p50 %.3e p90 %.3e worst %.3e at %d",
+			name, plen, quantile(br, 0.5), p90, wr, wrAt)
+		lg := logitSeries(bat, rows)
+		t.Logf("%s, logits after the prompt and %d forced tokens, batched/rows: %.2e", name, len(forced), lg)
+		var bh, rh []float64
+		if withHost {
+			bh, rh = series(bat, host), series(rows, host)
+			wh, whAt := worst(bh)
+			wo, woAt := worst(rh)
+			t.Logf("%s: residual NMSE batched/host worst %.3e at %d, rows/host worst %.3e at %d; logits batched/host %.2e, rows/host %.2e",
+				name, wh, whAt, wo, woAt, logitSeries(bat, host), logitSeries(rows, host))
+		}
+		if !float {
+			// The bulk is bound, and the worst position looser: a rounding
+			// tie, or a real mixture's routing tie, carries one position
+			// and the recurrence after it. A recurrence restarted at the
+			// chunk boundary reads 0.81 to 2.3 there on the fixtures, and
+			// a value head paired with the wrong key head is past the
+			// bound at its 90th percentile.
+			if !(p90 <= hybridBatchBound) || (!volta && !(wr <= 10*hybridBatchBound)) {
+				t.Errorf("as shipped: residual NMSE between the batched chunk and row-by-row device prefill: "+
+					"p90 %.3e, worst %.3e at position %d", p90, wr, wrAt)
+			}
+			if w := slices.Max(lg); !(w <= hybridBatchBound) {
+				t.Errorf("as shipped: logit NMSE %.3e between the batched and row-by-row arms", w)
+			}
+			return br
+		}
+		// The float forms take no rounding tie, so a dense model is held at
+		// every position and every logit, against the row path and the
+		// host alike. A mixture can still cross a routing tie in f32 and is
+		// held in bulk, as shipped is.
+		type pair struct {
+			name   string
+			es, lg []float64
+		}
+		pairs := []pair{{"batched/rows", br, lg}}
+		if withHost {
+			pairs = append(pairs, pair{"batched/host", bh, logitSeries(bat, host)},
+				pair{"rows/host", rh, logitSeries(rows, host)})
+		}
+		for _, pr := range pairs {
+			w, at := worst(pr.es)
+			if c.NExpert <= 1 {
+				if !(w < cardFloatBand) {
+					t.Errorf("float: residual NMSE %s %.3e at position %d (bound %.0e at every position)", pr.name, w, at, cardFloatBand)
+				}
+				if l := slices.Max(pr.lg); !(l < cardFloatBand) {
+					t.Errorf("float: logit NMSE %s %.3e (bound %.0e)", pr.name, l, cardFloatBand)
+				}
+				continue
+			}
+			if q := quantile(pr.es, 0.9); !(q < cardFloatBand) || !(w <= 10*hybridBatchBound) {
+				t.Errorf("float: residual NMSE %s p90 %.3e, worst %.3e at position %d", pr.name, q, w, at)
+			}
+		}
+		return br
 	}
-	if !(worstLg <= hybridBatchBound) {
-		t.Fatalf("logit NMSE %.3e between the batched and row-by-row arms", worstLg)
-	}
-	// Against the host the bar is the row-by-row device path's own distance,
-	// not a constant: one position on an int8 or routing tie moves both device
-	// arms alike.
-	if withHost && !volta && !(worstHost <= 2*worstOracle+1e-6) {
-		t.Fatalf("position %d: residual NMSE %.3e between the batched chunk and the host, "+
-			"against the row-by-row device path's own %.3e", whAt, worstHost, worstOracle)
+	shipped := form(false)
+	float := form(true)
+	// The float forms must read below the shipped ones where those read past
+	// the float band: the device ran float activations.
+	if w := slices.Max(shipped); !volta && w > cardFloatBand && !(slices.Max(float) < w) {
+		t.Errorf("the float forms read %.3e batched/rows, the shipped ones %.3e: the device did not run float activations",
+			slices.Max(float), w)
 	}
 }

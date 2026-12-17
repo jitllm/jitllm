@@ -1160,6 +1160,7 @@ bug	engine/device/gpu/layer.go	"rotary table %d has %d floats against the first 
 bug	engine/device/gpu/layer.go	"the scratch stages %d rotary floats for %d rows of %d (its plan's %d rows of %d, rotary %d of a table of %d; this plan's rotary %d of %d)"
 context	engine/device/gpu/move.go	"block %d"
 context	engine/device/gpu/move.go	"output projection"
+context	engine/device/gpu/multi.go	"a placement's runs"
 context	engine/device/gpu/multi.go	"block %d"
 context	engine/device/gpu/multi.go	"expert page space: %v"
 context	engine/device/gpu/multi.go	"output projection"
