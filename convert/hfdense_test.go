@@ -39,7 +39,7 @@ func TestDenseSafetensorsMatchesItsGGUF(t *testing.T) {
 	for _, name := range []string{"synth-smollm3", "synth-arcee", "synth-seedoss", "synth-olmo2",
 		"synth-exaone4", "synth-mistral3", "synth-olmo2-gqa", "synth-olmo3", "synth-apertus", "synth-olmo",
 		"synth-gptneox", "synth-gptneox-ser", "synth-gemma4", "synth-gemma4-kv", "synth-gemma4-moe",
-		"synth-gemma4-e", "synth-gemma4-e-ragged", "synth-gemma4-wide"} {
+		"synth-gemma4-e", "synth-gemma4-e-ragged", "synth-gemma4-wide", "synth-gemma3"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(c6HFDir(), name)
 			gp := testmodels.Path(name + ".gguf")
@@ -222,6 +222,32 @@ func TestDenseHFClassDefaults(t *testing.T) {
 			"llama_4_scaling_beta": 0.1, "original_max_position_embeddings": 16384}`, head, func(c *Config) string {
 			return denseOK(c.RopeBase == 1e4 && c.YarnFactor == 0)
 		}},
+		{"Gemma3ForCausalLM", ``, nil, func(c *Config) string {
+			// No layer_types: the class's 5:1 pattern, which over four layers
+			// slides every one -- Gemma 3 does NOT force its last layer full,
+			// as Gemma 4 does. head_dim 256, kv 4, base 1e6 for the global
+			// layers and 1e4 for the sliding ones, window 4096, tied, no
+			// final softcap (the releases state none).
+			return denseOK(c.NKVHead == 4 && c.HeadDim == 256 && c.NRot == 256 &&
+				c.RopeBase == 1e6 && c.RopeBaseSWA == 1e4 && c.SWAWindow == 4096 &&
+				c.SWAPeriod == allLocal(4) && c.Flags.Has(jlm.FlagTiedEmbd) &&
+				c.Flags.Has(jlm.FlagQKNorm) && c.NCtx == 131072 && c.RMSEps == 1e-6 &&
+				c.FinalSoftcap == 0 && c.AttnScale == 0 && !c.Flags.Has(jlm.FlagNonCausal))
+		}},
+		{"Gemma3ForCausalLM", `, "layer_types": ["sliding_attention", "sliding_attention",
+			"sliding_attention", "full_attention"], "final_logit_softcapping": 30.0`, nil, func(c *Config) string {
+			// The pattern is READ from layer_types, which the GGUF cannot
+			// carry for this architecture: a global layer every fourth, not
+			// the architecture's sixth.
+			return denseOK(c.SWAPeriod == 4 && c.SWAWindow == 4096 && c.FinalSoftcap == 30)
+		}},
+		{"Gemma3ForCausalLM", `, "query_pre_attn_scalar": 64, "use_bidirectional_attention": true`, nil,
+			func(c *Config) string {
+				// query_pre_attn_scalar is the softmax scale, which the
+				// reference drops and hardcodes n_embd/n_head for the 27B;
+				// a bidirectional Gemma 3 is not causal.
+				return denseOK(c.AttnScale > 0.1249 && c.AttnScale < 0.1251 && c.Flags.Has(jlm.FlagNonCausal))
+			}},
 		{"Gemma4ForCausalLM", `, "global_head_dim": 32, "hidden_size_per_layer_input": 0`, nil, func(c *Config) string {
 			// No layer_types: the class's own 5:1 pattern, which over four
 			// layers slides every one -- and then forces the last to attend

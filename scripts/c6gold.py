@@ -430,6 +430,31 @@ def deepseek_yarn(attention_factor=None):
     return spec
 
 
+def gemma3():
+    from transformers import Gemma3TextConfig, Gemma3ForCausalLM
+    # Gemma 3's shape: SIX layers, so the class's 5:1 pattern puts one global
+    # layer (index 5) among five sliding ones -- four layers would be all
+    # sliding and neither the pattern nor the sliding layers' own rope base
+    # would bite. The window is 4, so a sliding layer forgets inside the twelve
+    # positions the golden reads; the two rope bases are two orders of magnitude
+    # apart; q and k are normed per head; every norm is a post-norm beside a
+    # pre-norm; GQA 4:2; and the final softcap is set, which the releases leave
+    # null and both the class and the reference carry.
+    #
+    # query_pre_attn_scalar is head_dim, as it is on every release but the 27B,
+    # where it is n_embd/n_head -- the reference writes neither, so an arm whose
+    # scalar is a third value would part from its GGUF (convert's own gate reads
+    # that key).
+    cfg = Gemma3TextConfig(vocab_size=262208, hidden_size=64, intermediate_size=128,
+                           num_hidden_layers=6, num_attention_heads=4, num_key_value_heads=2,
+                           head_dim=16, query_pre_attn_scalar=16, sliding_window=4,
+                           rms_norm_eps=1e-6, max_position_embeddings=2048,
+                           final_logit_softcapping=30.0, tie_word_embeddings=True,
+                           rope_parameters={"sliding_attention": {"rope_type": "default", "rope_theta": 10000.0},
+                                            "full_attention": {"rope_type": "default", "rope_theta": 1000000.0}})
+    return Gemma3ForCausalLM, cfg, "gemma3"
+
+
 def glm4():
     from transformers import Glm4Config, Glm4ForCausalLM
     # GLM-4-0414's shape: q/k/v biased and o not, a norm after the attention
@@ -446,6 +471,7 @@ def glm4():
 
 
 SPECS = {
+    "synth-gemma3": gemma3,
     "synth-glm4": glm4,
     "synth-olmo3-af": olmo3_af,
     "synth-mistral3-af": mistral3_af,
