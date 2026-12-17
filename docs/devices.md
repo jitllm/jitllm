@@ -15,6 +15,7 @@
 | AMD (native, `hip:N`) | AMDGPU kernels generated from the IR, assembled through ROCm's comgr; found when ROCm is installed, **not yet tested on AMD hardware** ([#34](https://github.com/jitllm/jitllm/issues/34)). An AMD GPU also runs through Vulkan with only its driver. |
 
 GPU libraries are loaded at run time through
+[`cfunc`](https://github.com/samyfodil/jit) and
 [`goffi`](https://github.com/go-webgpu/goffi), with no cgo. One card seen by two
 backends is one device (matched by its UUID). `-devices auto` (the default)
 measures which backend's device is best and takes it and every other card of
