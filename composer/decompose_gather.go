@@ -93,6 +93,15 @@ func (ix *indexer) operand(k int) (int, error) {
 			return 0, fmt.Errorf("an index reads a row's position with no row")
 		}
 		return x.load(j, x.op(OpAdd, ir.U32, ix.row, u(1))), nil
+	case graph.GatherRunEnd:
+		if ix.row < 0 {
+			return 0, fmt.Errorf("an index reads a row's run with no row")
+		}
+		pj := ix.table(&ix.pos, TablePos.op())
+		ix.facts.Extents[pj] = ix.reach + 1
+		j := ix.table(&ix.req, TableRequest.op())
+		ix.facts.Extents[j] = max(ix.facts.Extents[j], RequestRows+(RequestRowHi+1)*ix.reach)
+		return requestSlot(x, j, pj, RequestRowHi, ix.row), nil
 	}
 	if w, ok := gatherWord(k); ok {
 		j := ix.table(&ix.req, TableRequest.op())

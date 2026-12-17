@@ -96,7 +96,8 @@ func newMotionState(mo *jlm.Motion) motionState {
 // requests copies each one's through: ent one request's entry rows, hin
 // its rows the head reads (the last block's, then each kept block's). group
 // is the requests a step carries; batched counts the passes that carried
-// more than one.
+// more than one, mixed those whose requests were of more than one frame
+// count, and mixFrames holds the last such pass's frame counts.
 type motionRun struct {
 	tr     *towerRun
 	prompt *jinja.Template
@@ -107,6 +108,8 @@ type motionRun struct {
 	hin       [][]float32
 	group     []*motionState
 	batched   int
+	mixed     int
+	mixFrames []int
 	// passOf and taken are stepAll's: a pass's requests, and which have
 	// had theirs.
 	passOf []*motionState
@@ -285,9 +288,10 @@ func (mr *motionRun) step(i int) error {
 }
 
 // stepAll runs each request of ss's next denoising step, its frames the
-// next step's: requests of one window length (their frames) together, as
-// many a pass as the denoiser's form has rows for -- the blocks read the
-// rows of a window as one word (graph.GatherWindow) -- each in order.
+// next step's: as many requests a pass as the denoiser's form has rows for,
+// their frame counts their own -- each row reads the end of its own window
+// from the call's row slots (graph.GatherRunEnd), not a word the pass holds
+// once -- each in order.
 func (mr *motionRun) stepAll(ss []*motionState) error {
 	form := mr.tr.seg.Graphs.Classes[0].Rows
 	if cap(mr.taken) < len(ss) {
@@ -301,9 +305,9 @@ func (mr *motionRun) stepAll(ss []*motionState) error {
 		}
 		mr.passOf = append(mr.passOf[:0], st)
 		taken[i] = true
-		rows, R := st.live, st.live/st.windows
+		rows := st.live
 		for j := i + 1; j < len(ss); j++ {
-			if o := ss[j]; !taken[j] && o.live/o.windows == R && rows+o.live <= form {
+			if o := ss[j]; !taken[j] && rows+o.live <= form {
 				mr.passOf = append(mr.passOf, o)
 				taken[j] = true
 				rows += o.live
@@ -317,10 +321,11 @@ func (mr *motionRun) stepAll(ss []*motionState) error {
 }
 
 // pass is one denoising step of each request of group, each at its own
-// step: each one's entry over its own step input, its rows after the rows
-// of the ones before it; the chained blocks once over every request's rows,
-// each row attending only its own window's; then each one's head over its
-// rows, the schedule at its step, its frames its next step's.
+// step and of its own frame count: each one's entry over its own step
+// input, its rows after the rows of the ones before it; the chained blocks
+// once over every request's rows, each row attending and gathering only
+// inside its own window; then each one's head over its rows, the schedule
+// at its step, its frames its next step's.
 func (mr *motionRun) pass(group []*motionState) error {
 	tr := mr.tr
 	tg := tr.seg.Graphs
@@ -349,6 +354,16 @@ func (mr *motionRun) pass(group []*motionState) error {
 	}
 	if !one {
 		mr.batched++
+		for _, st := range group[1:] {
+			if st.live/st.windows != group[0].live/group[0].windows {
+				mr.mixed++
+				mr.mixFrames = mr.mixFrames[:0]
+				for _, o := range group {
+					mr.mixFrames = append(mr.mixFrames, o.frames)
+				}
+				break
+			}
+		}
 		at = 0
 		for _, st := range group {
 			mr.rowsOf(st, at, total)
@@ -393,8 +408,10 @@ func (mr *motionRun) pass(group []*motionState) error {
 
 // bind writes st's request words for a call over its rows alone: each
 // row's place in its window and its window's key range, the rows of a
-// window, and the schedule's rows of its step's timestep and of the step
-// before it, the first row (one) before step 0.
+// window as one word -- which st's entry and head read
+// (graph.GatherWindow) and the shared blocks do not -- and the schedule's
+// rows of its step's timestep and of the step before it, the first row
+// (one) before step 0.
 func (mr *motionRun) bind(st *motionState) {
 	req := mr.tr.req
 	mr.rowsOf(st, 0, st.live)
@@ -410,15 +427,17 @@ func (mr *motionRun) bind(st *motionState) {
 }
 
 // rowsOf writes st's rows' places in their windows and their windows' key
-// ranges as rows at to at+st.live of a call over total rows.
+// ranges as rows at to at+st.live of a call over total rows: the ranges the
+// blocks' attention reads as each row's keys and their gathers as the end
+// of each row's own window (composer.RequestRowLo, composer.RequestRowHi).
 func (mr *motionRun) rowsOf(st *motionState, at, total int) {
 	tr := mr.tr
 	R := st.live / st.windows
 	for r := range st.live {
 		w := r / R
 		tr.posTab[1+at+r] = uint32(r - w*R)
-		tr.req[composer.RequestRows+total+at+r] = uint32(at + w*R)
-		tr.req[composer.RequestRows+2*total+at+r] = uint32(at + (w+1)*R)
+		tr.req[composer.RequestRows+composer.RequestRowLo*total+at+r] = uint32(at + w*R)
+		tr.req[composer.RequestRows+composer.RequestRowHi*total+at+r] = uint32(at + (w+1)*R)
 	}
 }
 

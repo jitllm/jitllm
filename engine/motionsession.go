@@ -118,8 +118,9 @@ func (s *Session) RefineMotion(ctx context.Context, n int) (done, total int, err
 
 // StepMotions runs one denoising step of each session's motion, each at its
 // own step: as many requests a pass as the denoiser's form has rows for,
-// the chained blocks once over all of their rows, each row attending only
-// its own window's, each request's timestep and schedule its own. Each
+// their frame counts their own, the chained blocks once over all of their
+// rows, each row attending only its own window's, each request's timestep
+// and schedule its own. Each
 // session holds an iterate lease on s (Acquire, BeginMotion); one whose
 // every step has run is passed over.
 func (s *Instance) StepMotions(ss []*Session) error {

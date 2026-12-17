@@ -20,6 +20,7 @@ const (
 	GatherStep            // a diffusion step's request: its first word
 	GatherStepPrev        // and its second
 	GatherWindow          // and its third: the rows of one of its windows
+	GatherRunEnd          // the end of the key range the call gave the row
 	GatherOperands
 )
 
