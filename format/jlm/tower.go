@@ -31,8 +31,18 @@ type Tower struct {
 	// shape, its binds reading block i's tensors.
 	Chain []ChainBlock
 	// HeadFrom is the chained blocks whose rows the head reads beside the
-	// last block's: block HeadFrom[j]'s are the head's value 1+j.
+	// last block's: block HeadFrom[j]'s are the head's value 1+j, and
+	// ChainBounds the chain's grouping bounds.
 	HeadFrom []int32
+	// ChainGroup is the fine rows one group of the chain's grouping holds,
+	// 0 for a chain that groups no rows. Where it is set the chain's rows
+	// have two geometries -- the fine ones the entry writes, and one row a
+	// group of ChainGroup of them, the last group short where the rows do
+	// not divide -- and a block or the head may read the grouping's bounds
+	// (ChainBounds) beside the rows of the block before it. It is written
+	// in the vision section's tail, so a container stating no grouping is
+	// the bytes it was.
+	ChainGroup int32
 	// Video is how the tower reads a video, nil for none. It is written
 	// after the record, in the vision section's tail.
 	Video *Video
@@ -42,11 +52,22 @@ type Tower struct {
 	Geometry *PictureGeometry
 }
 
+// ChainBounds, as a chained block's or the head's source, is the chain's
+// grouping bounds in place of a block's rows: the index row the grouping's
+// pools and spreads read (Tower.ChainGroup).
+const ChainBounds = -1
+
 // ChainBlock is one block of a chained tower: the rows and width of the
 // grid it reads, and its program over them (value 0).
 type ChainBlock struct {
 	Rows, Width int32
-	Prog        Program
+	// From names where each value the block reads past its first comes
+	// from: block From[j]'s rows are value 1+j, an earlier block's, and
+	// ChainBounds the chain's grouping bounds. A block source is a skip
+	// across the blocks between, which the run holds for the whole forward
+	// (HeadFrom is the same source read by the head).
+	From []int32
+	Prog Program
 }
 
 // TowerTap is a program over the rows tower block Block leaves (value 0),
@@ -542,6 +563,8 @@ func (t *Tower) Valid() error {
 		}
 	case len(t.HeadFrom) > 0:
 		return fmt.Errorf("jlm: the tower's head reads %d blocks' rows and the tower has no chain", len(t.HeadFrom))
+	case t.ChainGroup != 0:
+		return fmt.Errorf("jlm: the tower groups its chain's rows %d a group and has no chain", t.ChainGroup)
 	}
 	b := t.Block
 	switch {
@@ -1015,10 +1038,17 @@ func (t *Tower) chainValid() error {
 	if b := t.Block; b.NHead != 0 || b.NKVHead != 0 || b.HeadDim != 0 || len(b.Rope.Runs) > 0 || b.Window != 0 || len(t.Taps) > 0 {
 		return fmt.Errorf("jlm: the tower states a chain of %d blocks and a repeated block or taps beside it", len(t.Chain))
 	}
+	if t.ChainGroup < 0 {
+		return fmt.Errorf("jlm: the tower's chain groups %d rows a group", t.ChainGroup)
+	}
 	for i := range t.Chain {
 		cb := &t.Chain[i]
-		if cb.Rows < 1 || cb.Width < 1 || cb.Prog.NIn != 1 {
-			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d in %d values", i, cb.Rows, cb.Width, cb.Prog.NIn)
+		if cb.Rows < 1 || cb.Width < 1 || int(cb.Prog.NIn) != 1+len(cb.From) {
+			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d in %d values beside %d sources",
+				i, cb.Rows, cb.Width, cb.Prog.NIn, len(cb.From))
+		}
+		if err := t.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
+			return err
 		}
 		if err := cb.Prog.valid(fmt.Sprintf("chained block %d", i)); err != nil {
 			return err
@@ -1027,10 +1057,130 @@ func (t *Tower) chainValid() error {
 	if int(t.Head.NIn) != 1+len(t.HeadFrom) {
 		return fmt.Errorf("jlm: the tower's head reads %d values and %d blocks' rows beside the last's", t.Head.NIn, len(t.HeadFrom))
 	}
-	for j, b := range t.HeadFrom {
-		if b < 0 || int(b) >= len(t.Chain)-1 || j > 0 && b <= t.HeadFrom[j-1] {
-			return fmt.Errorf("jlm: the tower's head reads block %d's rows of a chain of %d", b, len(t.Chain))
+	return t.sourcesValid(t.HeadFrom, len(t.Chain)-1, "head")
+}
+
+// sourcesValid holds from, the sources a chained block or the head reads
+// beside the rows the one before it left, to the chain: each an earlier
+// block than at, in ascending order, or the grouping's bounds, which only a
+// chain that groups rows has.
+func (t *Tower) sourcesValid(from []int32, at int, what string) error {
+	last := int32(-1)
+	for _, b := range from {
+		if b == ChainBounds {
+			if t.ChainGroup == 0 {
+				return fmt.Errorf("jlm: the tower's %s reads the chain's grouping bounds and the chain groups no rows", what)
+			}
+			continue
 		}
+		if b < 0 || int(b) >= at || b <= last {
+			return fmt.Errorf("jlm: the tower's %s reads block %d's rows of a chain of %d", what, b, len(t.Chain))
+		}
+		last = b
 	}
 	return nil
+}
+
+// groupTag opens the chain's grouping record in the vision section's tail:
+// a quiet NaN of a payload no other tail record's is, so a build that reads
+// no grouping refuses the tail rather than read it as a label.
+const groupTag = 0x7fc00005
+
+// groupRecord is the grouping record's revision.
+const groupRecord = 1
+
+// groups says t's chain states a grouping or any block source, so a record
+// is written for it: a tower with neither is the bytes it was.
+func (t *Tower) groups() bool {
+	if t == nil {
+		return false
+	}
+	if t.ChainGroup != 0 {
+		return true
+	}
+	for i := range t.Chain {
+		if len(t.Chain[i].From) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// encodeGroups writes the chain's grouping of each tower given, in the
+// order they were encoded, as the vision section's tail record: how many
+// fine rows a group holds and the sources each block reads beside the rows
+// the block before it left.
+func encodeGroups(w *wbuf, ts []*Tower) {
+	w.u32(groupTag)
+	w.u32(groupRecord)
+	w.u32(uint32(len(ts)))
+	for _, t := range ts {
+		w.i32(t.ChainGroup)
+		w.u32(uint32(len(t.Chain)))
+		for i := range t.Chain {
+			w.u32(uint32(len(t.Chain[i].From)))
+			for _, b := range t.Chain[i].From {
+				w.i32(b)
+			}
+		}
+	}
+}
+
+// decodeGroups reads the grouping record into the towers given, in the
+// order they were encoded; a record for more towers than there are is
+// refused.
+func decodeGroups(r *rbuf, ts []*Tower) {
+	if tag := r.u32(); r.err == nil && tag != groupTag {
+		r.err = fmt.Errorf("jlm: a chain grouping tagged %#x", tag)
+		return
+	}
+	rev := r.u32()
+	if r.err == nil && rev != groupRecord {
+		r.err = fmt.Errorf("jlm: a chain grouping of revision %d, where this build reads %d", rev, groupRecord)
+		return
+	}
+	n := r.count(8)
+	if r.err == nil && n > len(ts) {
+		r.err = fmt.Errorf("jlm: a chain grouping for %d towers and the container states %d", n, len(ts))
+		return
+	}
+	for k := range n {
+		t := ts[k]
+		group, blocks := r.i32(), r.count(4)
+		if r.err == nil && blocks != len(t.Chain) {
+			r.err = fmt.Errorf("jlm: a chain grouping over %d blocks and the tower chains %d", blocks, len(t.Chain))
+			return
+		}
+		t.ChainGroup = group
+		for i := range blocks {
+			for range r.count(4) {
+				t.Chain[i].From = append(t.Chain[i].From, r.i32())
+			}
+		}
+	}
+}
+
+// towersOf is the vision section's chained towers in the order they are
+// encoded: the vision tower, then the audio tower where the section carries
+// both.
+func towersOf(v *Vision) []*Tower {
+	var ts []*Tower
+	if v.Tower != nil {
+		ts = append(ts, v.Tower)
+		if v.Audio != nil && v.Audio.Tower != nil {
+			ts = append(ts, v.Audio.Tower)
+		}
+	}
+	return ts
+}
+
+// groupedTowers is towersOf up to the last tower that states a grouping,
+// empty where none does: the record is positional, so a tower before a
+// grouped one is written with none of its own.
+func groupedTowers(v *Vision) []*Tower {
+	ts := towersOf(v)
+	for len(ts) > 0 && !ts[len(ts)-1].groups() {
+		ts = ts[:len(ts)-1]
+	}
+	return ts
 }

@@ -969,6 +969,12 @@ func encodeVision(v *Vision) []byte {
 			encodeGeometry(w, v.Tower.Video.Frames)
 		}
 	}
+	// The chain's grouping after them, opened by its own tag: a tower whose
+	// chain groups no rows and whose blocks read no earlier block's is the
+	// bytes it was.
+	if ts := groupedTowers(v); len(ts) > 0 {
+		encodeGroups(w, ts)
+	}
 	// The projectors' labels last, opened by their tag: a container written
 	// before them carries only the codes.
 	if label {
@@ -1027,7 +1033,10 @@ func decodeVision(b []byte) (*Vision, error) {
 	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionTag {
 		v.Motion = decodeMotion(r)
 	}
-	more := func() bool { return r.err == nil && len(r.b) > 0 && tailTag(r) != labelTag }
+	more := func() bool {
+		t := tailTag(r)
+		return r.err == nil && len(r.b) > 0 && t != labelTag && t != groupTag
+	}
 	if more() {
 		v.Tower = decodeTower(r)
 	}
@@ -1043,6 +1052,9 @@ func decodeVision(b []byte) (*Vision, error) {
 	}
 	if more() && v.Tower != nil && v.Tower.Video != nil {
 		v.Tower.Video.Frames = decodeGeometry(r)
+	}
+	if r.err == nil && len(r.b) > 0 && tailTag(r) == groupTag {
+		decodeGroups(r, towersOf(v))
 	}
 	if r.err == nil && len(r.b) > 0 && tailTag(r) == labelTag {
 		r.u32()
