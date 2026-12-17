@@ -1836,6 +1836,22 @@ func gcPlan() sched.GCPlan {
 	return sched.GCPlan{OnHeap: os.Getenv("JITLLM_OFFHEAP") == "0", Reserve: goheap.Reserve()}
 }
 
+// renamedEnv is name's value, or old's where name is unset and old is set: a
+// knob this repository renamed still reaches the engine, with a line on w
+// naming the spelling to move to. A dropped setting is a silent default, which
+// is worse than either name.
+func renamedEnv(w io.Writer, name, old string) string {
+	if v, ok := os.LookupEnv(name); ok {
+		return v
+	}
+	v, ok := os.LookupEnv(old)
+	if !ok {
+		return ""
+	}
+	fmt.Fprintf(w, "jitllm: %s is now %s; this run honours %s=%s, rename it\n", old, name, old, v)
+	return v
+}
+
 // modelOptions turns the graph tier's environment variables into model.Options.
 // They are read here and nowhere else; see jitOptions.
 func modelOptions() []engine.Option {
@@ -1894,7 +1910,7 @@ func modelOptions() []engine.Option {
 	if os.Getenv("JITLLM_ELEM_POOL") == "0" {
 		o = append(o, engine.WithSegmentTiling(false))
 	}
-	if v := os.Getenv("JITLLM_SEGMENT_GPU_LAYERS"); v != "" {
+	if v := renamedEnv(os.Stderr, "JITLLM_SEGMENT_GPU_LAYERS", "JITLLM_TOWER_GPU_LAYERS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			o = append(o, engine.WithSegmentGPULayers(n))
 		}
