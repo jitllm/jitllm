@@ -215,3 +215,39 @@ func (s *InferenceService) Embed(ctx context.Context, req *connect.Request[v1.Em
 	}
 	return connect.NewResponse(out), nil
 }
+
+// Motion is Engine.Motion with the wire request turned into MotionOptions:
+// each step's progress sent as it runs, then the motion's arrays.
+func (s *InferenceService) Motion(ctx context.Context, req *connect.Request[v1.MotionRequest], stream *connect.ServerStream[v1.MotionResponse]) error {
+	m := req.Msg
+	if m.Frames < 0 || m.Seconds < 0 || m.Steps < 0 {
+		return invalid("frames, seconds and steps cannot be negative")
+	}
+	var sendErr error
+	o := MotionOptions{Model: m.ModelId, Text: m.Text, Frames: int(m.Frames), Seconds: m.Seconds, Steps: int(m.Steps), Seed: m.Seed,
+		CFG: m.Cfg, Heading: m.Heading, EveryWindow: m.EveryWindow,
+		Progress: func(done, total int) {
+			if sendErr == nil {
+				sendErr = stream.Send(&v1.MotionResponse{Event: &v1.MotionResponse_Progress{Progress: &v1.MotionProgress{StepsDone: int32(done), StepsTotal: int32(total)}}})
+			}
+		}}
+	if len(o.CFG) == 0 {
+		o.CFG = nil
+	}
+	res, err := s.B.Motion(ctx, o)
+	if err != nil {
+		return connectErr(err)
+	}
+	if sendErr != nil {
+		return sendErr
+	}
+	out := &v1.MotionResult{ModelId: res.ModelID, Frames: int32(res.Frames), Joints: int32(res.Joints), Fps: int32(res.FPS), MotionMillis: millis(res.Took)}
+	for _, a := range res.Arrays {
+		shape := make([]int32, len(a.Shape))
+		for i, d := range a.Shape {
+			shape[i] = int32(d)
+		}
+		out.Arrays = append(out.Arrays, &v1.MotionArray{Name: a.Name, Shape: shape, Values: a.Data})
+	}
+	return stream.Send(&v1.MotionResponse{Event: &v1.MotionResponse_Result{Result: out}})
+}

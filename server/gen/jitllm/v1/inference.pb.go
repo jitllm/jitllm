@@ -2220,6 +2220,406 @@ func (x *EmbedResponse) GetEmbedMillis() int64 {
 	return 0
 }
 
+type MotionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A loaded model's id, or the file name it was loaded from.
+	ModelId string `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Text    string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	// The motion's length in frames; zero is seconds at the container's frame
+	// rate, and seconds zero five of them.
+	Frames  int32   `protobuf:"varint,3,opt,name=frames,proto3" json:"frames,omitempty"`
+	Seconds float64 `protobuf:"fixed64,4,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Denoising steps; zero is the container's default.
+	Steps int32 `protobuf:"varint,5,opt,name=steps,proto3" json:"steps,omitempty"`
+	// The noise's seed: the same request and seed make the same motion.
+	Seed uint32 `protobuf:"varint,6,opt,name=seed,proto3" json:"seed,omitempty"`
+	// The text's and the constraint's guidance weights; empty is the
+	// container's.
+	Cfg []float32 `protobuf:"fixed32,7,rep,packed,name=cfg,proto3" json:"cfg,omitempty"`
+	// The first frame's heading, radians about the vertical.
+	Heading float32 `protobuf:"fixed32,8,opt,name=heading,proto3" json:"heading,omitempty"`
+	// Denoise every window, not only the free ones.
+	EveryWindow   bool `protobuf:"varint,9,opt,name=every_window,json=everyWindow,proto3" json:"every_window,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MotionRequest) Reset() {
+	*x = MotionRequest{}
+	mi := &file_jitllm_v1_inference_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MotionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MotionRequest) ProtoMessage() {}
+
+func (x *MotionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_inference_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MotionRequest.ProtoReflect.Descriptor instead.
+func (*MotionRequest) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *MotionRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *MotionRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *MotionRequest) GetFrames() int32 {
+	if x != nil {
+		return x.Frames
+	}
+	return 0
+}
+
+func (x *MotionRequest) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *MotionRequest) GetSteps() int32 {
+	if x != nil {
+		return x.Steps
+	}
+	return 0
+}
+
+func (x *MotionRequest) GetSeed() uint32 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
+func (x *MotionRequest) GetCfg() []float32 {
+	if x != nil {
+		return x.Cfg
+	}
+	return nil
+}
+
+func (x *MotionRequest) GetHeading() float32 {
+	if x != nil {
+		return x.Heading
+	}
+	return 0
+}
+
+func (x *MotionRequest) GetEveryWindow() bool {
+	if x != nil {
+		return x.EveryWindow
+	}
+	return false
+}
+
+type MotionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*MotionResponse_Progress
+	//	*MotionResponse_Result
+	Event         isMotionResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MotionResponse) Reset() {
+	*x = MotionResponse{}
+	mi := &file_jitllm_v1_inference_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MotionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MotionResponse) ProtoMessage() {}
+
+func (x *MotionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_inference_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MotionResponse.ProtoReflect.Descriptor instead.
+func (*MotionResponse) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *MotionResponse) GetEvent() isMotionResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *MotionResponse) GetProgress() *MotionProgress {
+	if x != nil {
+		if x, ok := x.Event.(*MotionResponse_Progress); ok {
+			return x.Progress
+		}
+	}
+	return nil
+}
+
+func (x *MotionResponse) GetResult() *MotionResult {
+	if x != nil {
+		if x, ok := x.Event.(*MotionResponse_Result); ok {
+			return x.Result
+		}
+	}
+	return nil
+}
+
+type isMotionResponse_Event interface {
+	isMotionResponse_Event()
+}
+
+type MotionResponse_Progress struct {
+	Progress *MotionProgress `protobuf:"bytes,1,opt,name=progress,proto3,oneof"`
+}
+
+type MotionResponse_Result struct {
+	Result *MotionResult `protobuf:"bytes,2,opt,name=result,proto3,oneof"`
+}
+
+func (*MotionResponse_Progress) isMotionResponse_Event() {}
+
+func (*MotionResponse_Result) isMotionResponse_Event() {}
+
+// MotionProgress is sent after each denoising step.
+type MotionProgress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StepsDone     int32                  `protobuf:"varint,1,opt,name=steps_done,json=stepsDone,proto3" json:"steps_done,omitempty"`
+	StepsTotal    int32                  `protobuf:"varint,2,opt,name=steps_total,json=stepsTotal,proto3" json:"steps_total,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MotionProgress) Reset() {
+	*x = MotionProgress{}
+	mi := &file_jitllm_v1_inference_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MotionProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MotionProgress) ProtoMessage() {}
+
+func (x *MotionProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_inference_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MotionProgress.ProtoReflect.Descriptor instead.
+func (*MotionProgress) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *MotionProgress) GetStepsDone() int32 {
+	if x != nil {
+		return x.StepsDone
+	}
+	return 0
+}
+
+func (x *MotionProgress) GetStepsTotal() int32 {
+	if x != nil {
+		return x.StepsTotal
+	}
+	return 0
+}
+
+type MotionResult struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	ModelId string                 `protobuf:"bytes,1,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	Frames  int32                  `protobuf:"varint,2,opt,name=frames,proto3" json:"frames,omitempty"`
+	Joints  int32                  `protobuf:"varint,3,opt,name=joints,proto3" json:"joints,omitempty"`
+	Fps     int32                  `protobuf:"varint,4,opt,name=fps,proto3" json:"fps,omitempty"`
+	// posed_joints, global_rot_mats, local_rot_mats, foot_contacts,
+	// smooth_root_pos, root_positions and global_root_heading, in that order.
+	Arrays        []*MotionArray `protobuf:"bytes,5,rep,name=arrays,proto3" json:"arrays,omitempty"`
+	MotionMillis  int64          `protobuf:"varint,6,opt,name=motion_millis,json=motionMillis,proto3" json:"motion_millis,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MotionResult) Reset() {
+	*x = MotionResult{}
+	mi := &file_jitllm_v1_inference_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MotionResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MotionResult) ProtoMessage() {}
+
+func (x *MotionResult) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_inference_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MotionResult.ProtoReflect.Descriptor instead.
+func (*MotionResult) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *MotionResult) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *MotionResult) GetFrames() int32 {
+	if x != nil {
+		return x.Frames
+	}
+	return 0
+}
+
+func (x *MotionResult) GetJoints() int32 {
+	if x != nil {
+		return x.Joints
+	}
+	return 0
+}
+
+func (x *MotionResult) GetFps() int32 {
+	if x != nil {
+		return x.Fps
+	}
+	return 0
+}
+
+func (x *MotionResult) GetArrays() []*MotionArray {
+	if x != nil {
+		return x.Arrays
+	}
+	return nil
+}
+
+func (x *MotionResult) GetMotionMillis() int64 {
+	if x != nil {
+		return x.MotionMillis
+	}
+	return 0
+}
+
+// MotionArray is one array of a motion file: its name, its shape (frames
+// first) and its values in row-major order.
+type MotionArray struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Shape         []int32                `protobuf:"varint,2,rep,packed,name=shape,proto3" json:"shape,omitempty"`
+	Values        []float32              `protobuf:"fixed32,3,rep,packed,name=values,proto3" json:"values,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MotionArray) Reset() {
+	*x = MotionArray{}
+	mi := &file_jitllm_v1_inference_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MotionArray) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MotionArray) ProtoMessage() {}
+
+func (x *MotionArray) ProtoReflect() protoreflect.Message {
+	mi := &file_jitllm_v1_inference_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MotionArray.ProtoReflect.Descriptor instead.
+func (*MotionArray) Descriptor() ([]byte, []int) {
+	return file_jitllm_v1_inference_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *MotionArray) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MotionArray) GetShape() []int32 {
+	if x != nil {
+		return x.Shape
+	}
+	return nil
+}
+
+func (x *MotionArray) GetValues() []float32 {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
 var File_jitllm_v1_inference_proto protoreflect.FileDescriptor
 
 const file_jitllm_v1_inference_proto_rawDesc = "" +
@@ -2411,18 +2811,49 @@ const file_jitllm_v1_inference_proto_rawDesc = "" +
 	"\ftotal_tokens\x18\x05 \x01(\x05R\vtotalTokens\x12#\n" +
 	"\rqueued_millis\x18\x06 \x01(\x03R\fqueuedMillis\x12/\n" +
 	"\x14queue_depth_on_entry\x18\a \x01(\x05R\x11queueDepthOnEntry\x12!\n" +
-	"\fembed_millis\x18\b \x01(\x03R\vembedMillis*\xa6\x01\n" +
+	"\fembed_millis\x18\b \x01(\x03R\vembedMillis\"\xe9\x01\n" +
+	"\rMotionRequest\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x16\n" +
+	"\x06frames\x18\x03 \x01(\x05R\x06frames\x12\x18\n" +
+	"\aseconds\x18\x04 \x01(\x01R\aseconds\x12\x14\n" +
+	"\x05steps\x18\x05 \x01(\x05R\x05steps\x12\x12\n" +
+	"\x04seed\x18\x06 \x01(\rR\x04seed\x12\x10\n" +
+	"\x03cfg\x18\a \x03(\x02R\x03cfg\x12\x18\n" +
+	"\aheading\x18\b \x01(\x02R\aheading\x12!\n" +
+	"\fevery_window\x18\t \x01(\bR\veveryWindow\"\x85\x01\n" +
+	"\x0eMotionResponse\x127\n" +
+	"\bprogress\x18\x01 \x01(\v2\x19.jitllm.v1.MotionProgressH\x00R\bprogress\x121\n" +
+	"\x06result\x18\x02 \x01(\v2\x17.jitllm.v1.MotionResultH\x00R\x06resultB\a\n" +
+	"\x05event\"P\n" +
+	"\x0eMotionProgress\x12\x1d\n" +
+	"\n" +
+	"steps_done\x18\x01 \x01(\x05R\tstepsDone\x12\x1f\n" +
+	"\vsteps_total\x18\x02 \x01(\x05R\n" +
+	"stepsTotal\"\xc0\x01\n" +
+	"\fMotionResult\x12\x19\n" +
+	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x16\n" +
+	"\x06frames\x18\x02 \x01(\x05R\x06frames\x12\x16\n" +
+	"\x06joints\x18\x03 \x01(\x05R\x06joints\x12\x10\n" +
+	"\x03fps\x18\x04 \x01(\x05R\x03fps\x12.\n" +
+	"\x06arrays\x18\x05 \x03(\v2\x16.jitllm.v1.MotionArrayR\x06arrays\x12#\n" +
+	"\rmotion_millis\x18\x06 \x01(\x03R\fmotionMillis\"O\n" +
+	"\vMotionArray\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05shape\x18\x02 \x03(\x05R\x05shape\x12\x16\n" +
+	"\x06values\x18\x03 \x03(\x02R\x06values*\xa6\x01\n" +
 	"\x0eToolChoiceMode\x12 \n" +
 	"\x1cTOOL_CHOICE_MODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15TOOL_CHOICE_MODE_NONE\x10\x01\x12\x19\n" +
 	"\x15TOOL_CHOICE_MODE_AUTO\x10\x02\x12\x1d\n" +
 	"\x19TOOL_CHOICE_MODE_REQUIRED\x10\x03\x12\x1d\n" +
-	"\x19TOOL_CHOICE_MODE_FUNCTION\x10\x042\xa1\x02\n" +
+	"\x19TOOL_CHOICE_MODE_FUNCTION\x10\x042\xe4\x02\n" +
 	"\x10InferenceService\x12G\n" +
 	"\bGenerate\x12\x1a.jitllm.v1.GenerateRequest\x1a\x1b.jitllm.v1.GenerateResponse\"\x000\x01\x12E\n" +
 	"\bComplete\x12\x1a.jitllm.v1.GenerateRequest\x1a\x1b.jitllm.v1.CompleteResponse\"\x00\x12?\n" +
 	"\x06Cancel\x12\x18.jitllm.v1.CancelRequest\x1a\x19.jitllm.v1.CancelResponse\"\x00\x12<\n" +
-	"\x05Embed\x12\x17.jitllm.v1.EmbedRequest\x1a\x18.jitllm.v1.EmbedResponse\"\x00B\x9c\x01\n" +
+	"\x05Embed\x12\x17.jitllm.v1.EmbedRequest\x1a\x18.jitllm.v1.EmbedResponse\"\x00\x12A\n" +
+	"\x06Motion\x12\x18.jitllm.v1.MotionRequest\x1a\x19.jitllm.v1.MotionResponse\"\x000\x01B\x9c\x01\n" +
 	"\rcom.jitllm.v1B\x0eInferenceProtoP\x01Z6github.com/jitllm/jitllm/server/gen/jitllm/v1;jitllmv1\xa2\x02\x03JXX\xaa\x02\tJitllm.V1\xca\x02\tJitllm\\V1\xe2\x02\x15Jitllm\\V1\\GPBMetadata\xea\x02\n" +
 	"Jitllm::V1b\x06proto3"
 
@@ -2439,7 +2870,7 @@ func file_jitllm_v1_inference_proto_rawDescGZIP() []byte {
 }
 
 var file_jitllm_v1_inference_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_jitllm_v1_inference_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_jitllm_v1_inference_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_jitllm_v1_inference_proto_goTypes = []any{
 	(ToolChoiceMode)(0),       // 0: jitllm.v1.ToolChoiceMode
 	(ResponseFormat_Type)(0),  // 1: jitllm.v1.ResponseFormat.Type
@@ -2467,64 +2898,74 @@ var file_jitllm_v1_inference_proto_goTypes = []any{
 	(*EmbedRequest)(nil),      // 23: jitllm.v1.EmbedRequest
 	(*Embedding)(nil),         // 24: jitllm.v1.Embedding
 	(*EmbedResponse)(nil),     // 25: jitllm.v1.EmbedResponse
-	nil,                       // 26: jitllm.v1.ChatPrompt.TemplateVarsEntry
-	(*ChatMessage)(nil),       // 27: jitllm.v1.ChatMessage
-	(Think)(0),                // 28: jitllm.v1.Think
-	(*SamplingParams)(nil),    // 29: jitllm.v1.SamplingParams
-	(*SpeculationParams)(nil), // 30: jitllm.v1.SpeculationParams
-	(*ToolCall)(nil),          // 31: jitllm.v1.ToolCall
-	(FinishReason)(0),         // 32: jitllm.v1.FinishReason
-	(*TemplateValue)(nil),     // 33: jitllm.v1.TemplateValue
+	(*MotionRequest)(nil),     // 26: jitllm.v1.MotionRequest
+	(*MotionResponse)(nil),    // 27: jitllm.v1.MotionResponse
+	(*MotionProgress)(nil),    // 28: jitllm.v1.MotionProgress
+	(*MotionResult)(nil),      // 29: jitllm.v1.MotionResult
+	(*MotionArray)(nil),       // 30: jitllm.v1.MotionArray
+	nil,                       // 31: jitllm.v1.ChatPrompt.TemplateVarsEntry
+	(*ChatMessage)(nil),       // 32: jitllm.v1.ChatMessage
+	(Think)(0),                // 33: jitllm.v1.Think
+	(*SamplingParams)(nil),    // 34: jitllm.v1.SamplingParams
+	(*SpeculationParams)(nil), // 35: jitllm.v1.SpeculationParams
+	(*ToolCall)(nil),          // 36: jitllm.v1.ToolCall
+	(FinishReason)(0),         // 37: jitllm.v1.FinishReason
+	(*TemplateValue)(nil),     // 38: jitllm.v1.TemplateValue
 }
 var file_jitllm_v1_inference_proto_depIdxs = []int32{
 	3,  // 0: jitllm.v1.PromptInput.token_ids:type_name -> jitllm.v1.TokenIDs
 	4,  // 1: jitllm.v1.PromptInput.chat:type_name -> jitllm.v1.ChatPrompt
-	27, // 2: jitllm.v1.ChatPrompt.messages:type_name -> jitllm.v1.ChatMessage
+	32, // 2: jitllm.v1.ChatPrompt.messages:type_name -> jitllm.v1.ChatMessage
 	5,  // 3: jitllm.v1.ChatPrompt.tools:type_name -> jitllm.v1.Tool
 	6,  // 4: jitllm.v1.ChatPrompt.tool_choice:type_name -> jitllm.v1.ToolChoice
-	26, // 5: jitllm.v1.ChatPrompt.template_vars:type_name -> jitllm.v1.ChatPrompt.TemplateVarsEntry
-	28, // 6: jitllm.v1.ChatPrompt.think:type_name -> jitllm.v1.Think
+	31, // 5: jitllm.v1.ChatPrompt.template_vars:type_name -> jitllm.v1.ChatPrompt.TemplateVarsEntry
+	33, // 6: jitllm.v1.ChatPrompt.think:type_name -> jitllm.v1.Think
 	0,  // 7: jitllm.v1.ToolChoice.mode:type_name -> jitllm.v1.ToolChoiceMode
 	1,  // 8: jitllm.v1.ResponseFormat.type:type_name -> jitllm.v1.ResponseFormat.Type
 	2,  // 9: jitllm.v1.GenerateRequest.prompt:type_name -> jitllm.v1.PromptInput
-	29, // 10: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
-	30, // 11: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
+	34, // 10: jitllm.v1.GenerateRequest.sampling:type_name -> jitllm.v1.SamplingParams
+	35, // 11: jitllm.v1.GenerateRequest.speculation:type_name -> jitllm.v1.SpeculationParams
 	7,  // 12: jitllm.v1.GenerateRequest.response_format:type_name -> jitllm.v1.ResponseFormat
 	15, // 13: jitllm.v1.GenerateResponse.started:type_name -> jitllm.v1.GenerateStarted
 	16, // 14: jitllm.v1.GenerateResponse.token:type_name -> jitllm.v1.GenerateToken
 	17, // 15: jitllm.v1.GenerateResponse.finished:type_name -> jitllm.v1.GenerateFinished
 	10, // 16: jitllm.v1.GenerateResponse.tool_calls:type_name -> jitllm.v1.GenerateToolCalls
 	12, // 17: jitllm.v1.GenerateResponse.usage:type_name -> jitllm.v1.GenerateUsage
-	31, // 18: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
+	36, // 18: jitllm.v1.GenerateToolCalls.calls:type_name -> jitllm.v1.ToolCall
 	11, // 19: jitllm.v1.GenerateUsage.usage:type_name -> jitllm.v1.Usage
 	14, // 20: jitllm.v1.TokenLogprob.top:type_name -> jitllm.v1.TopLogprob
 	13, // 21: jitllm.v1.GenerateToken.logprob:type_name -> jitllm.v1.TokenLogprob
-	32, // 22: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
+	37, // 22: jitllm.v1.GenerateFinished.reason:type_name -> jitllm.v1.FinishReason
 	15, // 23: jitllm.v1.CompleteResponse.started:type_name -> jitllm.v1.GenerateStarted
 	17, // 24: jitllm.v1.CompleteResponse.finished:type_name -> jitllm.v1.GenerateFinished
 	19, // 25: jitllm.v1.CompleteResponse.choices:type_name -> jitllm.v1.CompleteChoice
 	11, // 26: jitllm.v1.CompleteResponse.usage:type_name -> jitllm.v1.Usage
 	15, // 27: jitllm.v1.CompleteChoice.started:type_name -> jitllm.v1.GenerateStarted
-	31, // 28: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
+	36, // 28: jitllm.v1.CompleteChoice.tool_calls:type_name -> jitllm.v1.ToolCall
 	13, // 29: jitllm.v1.CompleteChoice.logprobs:type_name -> jitllm.v1.TokenLogprob
 	17, // 30: jitllm.v1.CompleteChoice.finished:type_name -> jitllm.v1.GenerateFinished
 	3,  // 31: jitllm.v1.EmbedInput.token_ids:type_name -> jitllm.v1.TokenIDs
 	22, // 32: jitllm.v1.EmbedRequest.inputs:type_name -> jitllm.v1.EmbedInput
 	24, // 33: jitllm.v1.EmbedResponse.embeddings:type_name -> jitllm.v1.Embedding
-	33, // 34: jitllm.v1.ChatPrompt.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
-	8,  // 35: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
-	8,  // 36: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
-	20, // 37: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
-	23, // 38: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
-	9,  // 39: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
-	18, // 40: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
-	21, // 41: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
-	25, // 42: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
-	39, // [39:43] is the sub-list for method output_type
-	35, // [35:39] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	28, // 34: jitllm.v1.MotionResponse.progress:type_name -> jitllm.v1.MotionProgress
+	29, // 35: jitllm.v1.MotionResponse.result:type_name -> jitllm.v1.MotionResult
+	30, // 36: jitllm.v1.MotionResult.arrays:type_name -> jitllm.v1.MotionArray
+	38, // 37: jitllm.v1.ChatPrompt.TemplateVarsEntry.value:type_name -> jitllm.v1.TemplateValue
+	8,  // 38: jitllm.v1.InferenceService.Generate:input_type -> jitllm.v1.GenerateRequest
+	8,  // 39: jitllm.v1.InferenceService.Complete:input_type -> jitllm.v1.GenerateRequest
+	20, // 40: jitllm.v1.InferenceService.Cancel:input_type -> jitllm.v1.CancelRequest
+	23, // 41: jitllm.v1.InferenceService.Embed:input_type -> jitllm.v1.EmbedRequest
+	26, // 42: jitllm.v1.InferenceService.Motion:input_type -> jitllm.v1.MotionRequest
+	9,  // 43: jitllm.v1.InferenceService.Generate:output_type -> jitllm.v1.GenerateResponse
+	18, // 44: jitllm.v1.InferenceService.Complete:output_type -> jitllm.v1.CompleteResponse
+	21, // 45: jitllm.v1.InferenceService.Cancel:output_type -> jitllm.v1.CancelResponse
+	25, // 46: jitllm.v1.InferenceService.Embed:output_type -> jitllm.v1.EmbedResponse
+	27, // 47: jitllm.v1.InferenceService.Motion:output_type -> jitllm.v1.MotionResponse
+	43, // [43:48] is the sub-list for method output_type
+	38, // [38:43] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_jitllm_v1_inference_proto_init() }
@@ -2554,13 +2995,17 @@ func file_jitllm_v1_inference_proto_init() {
 		(*EmbedInput_Text)(nil),
 		(*EmbedInput_TokenIds)(nil),
 	}
+	file_jitllm_v1_inference_proto_msgTypes[25].OneofWrappers = []any{
+		(*MotionResponse_Progress)(nil),
+		(*MotionResponse_Result)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jitllm_v1_inference_proto_rawDesc), len(file_jitllm_v1_inference_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   25,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

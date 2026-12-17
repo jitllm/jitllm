@@ -30,6 +30,13 @@ service InferenceService {
   // text. A model whose container states no pooling is refused: its last
   // residual has no readout the weights were trained for.
   rpc Embed(EmbedRequest) returns (EmbedResponse) {}
+
+  // A motion from a motion denoiser's container: the text's motion, its
+  // steps shared with every other motion request of the model's. The stream
+  // is each step's progress, then the motion as the arrays `jitllm motion`
+  // writes for the same request. A model whose container states no motion
+  // denoiser is refused.
+  rpc Motion(MotionRequest) returns (stream MotionResponse) {}
 }
 
 // PromptInput is the one prompt representation. Text and token ids are the two
@@ -418,4 +425,57 @@ message EmbedResponse {
   int32 queue_depth_on_entry = 7;
   // Wall time of the embedding itself, every input.
   int64 embed_millis = 8;
+}
+
+message MotionRequest {
+  // A loaded model's id, or the file name it was loaded from.
+  string model_id = 1;
+  string text = 2;
+  // The motion's length in frames; zero is seconds at the container's frame
+  // rate, and seconds zero five of them.
+  int32 frames = 3;
+  double seconds = 4;
+  // Denoising steps; zero is the container's default.
+  int32 steps = 5;
+  // The noise's seed: the same request and seed make the same motion.
+  uint32 seed = 6;
+  // The text's and the constraint's guidance weights; empty is the
+  // container's.
+  repeated float cfg = 7;
+  // The first frame's heading, radians about the vertical.
+  float heading = 8;
+  // Denoise every window, not only the free ones.
+  bool every_window = 9;
+}
+
+message MotionResponse {
+  oneof event {
+    MotionProgress progress = 1;
+    MotionResult result = 2;
+  }
+}
+
+// MotionProgress is sent after each denoising step.
+message MotionProgress {
+  int32 steps_done = 1;
+  int32 steps_total = 2;
+}
+
+message MotionResult {
+  string model_id = 1;
+  int32 frames = 2;
+  int32 joints = 3;
+  int32 fps = 4;
+  // posed_joints, global_rot_mats, local_rot_mats, foot_contacts,
+  // smooth_root_pos, root_positions and global_root_heading, in that order.
+  repeated MotionArray arrays = 5;
+  int64 motion_millis = 6;
+}
+
+// MotionArray is one array of a motion file: its name, its shape (frames
+// first) and its values in row-major order.
+message MotionArray {
+  string name = 1;
+  repeated int32 shape = 2;
+  repeated float values = 3;
 }

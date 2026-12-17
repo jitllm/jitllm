@@ -38,6 +38,10 @@ type Backend interface {
 	// else to produce vectors.
 	Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, error)
 
+	// Motion is the one motion path; the InferenceService's Motion calls
+	// this and nothing else to make a motion.
+	Motion(ctx context.Context, o MotionOptions) (*MotionResult, error)
+
 	// Decide is the one decision path; /v1/systemone calls this and nothing
 	// else to answer.
 	Decide(ctx context.Context, o DecideOptions) (*DecideResult, error)

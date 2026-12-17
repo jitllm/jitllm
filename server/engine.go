@@ -542,6 +542,8 @@ type LoadedModel struct {
 	emb   embedders
 	// embQ is the embedding requests waiting to share a round (embed.go).
 	embQ embedQueue
+	// motQ is the motion requests sharing the denoiser's steps (motion.go).
+	motQ motionQueue
 	// embMax is the positions an embedder's sessions hold, the instance's
 	// (instanceMaxSeq).
 	embMax int

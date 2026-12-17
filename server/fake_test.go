@@ -150,6 +150,10 @@ func (f *fakeBackend) Embed(ctx context.Context, o EmbedOptions) (*EmbedResult, 
 	return nil, fmt.Errorf("%w: the scripted backend embeds nothing", ErrInvalid)
 }
 
+func (f *fakeBackend) Motion(ctx context.Context, o MotionOptions) (*MotionResult, error) {
+	return nil, fmt.Errorf("%w: the scripted backend makes no motion", ErrInvalid)
+}
+
 func (f *fakeBackend) Decide(ctx context.Context, o DecideOptions) (*DecideResult, error) {
 	return nil, fmt.Errorf("%w: the scripted backend decides nothing", ErrInvalid)
 }

@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/inference.proto.
  */
 export const file_jitllm_v1_inference: GenFile = /*@__PURE__*/
-  fileDesc("ChlqaXRsbG0vdjEvaW5mZXJlbmNlLnByb3RvEglqaXRsbG0udjEidwoLUHJvbXB0SW5wdXQSDgoEdGV4dBgBIAEoCUgAEigKCXRva2VuX2lkcxgCIAEoCzITLmppdGxsbS52MS5Ub2tlbklEc0gAEiUKBGNoYXQYAyABKAsyFS5qaXRsbG0udjEuQ2hhdFByb21wdEgAQgcKBWlucHV0IhcKCFRva2VuSURzEgsKA2lkcxgBIAMoBSKiAwoKQ2hhdFByb21wdBIoCghtZXNzYWdlcxgBIAMoCzIWLmppdGxsbS52MS5DaGF0TWVzc2FnZRITCgZzeXN0ZW0YAiABKAlIAIgBARIdChVhZGRfZ2VuZXJhdGlvbl9wcm9tcHQYAyABKAgSFQoNdGVtcGxhdGVfbmFtZRgEIAEoCRIeCgV0b29scxgFIAMoCzIPLmppdGxsbS52MS5Ub29sEioKC3Rvb2xfY2hvaWNlGAYgASgLMhUuaml0bGxtLnYxLlRvb2xDaG9pY2USPgoNdGVtcGxhdGVfdmFycxgIIAMoCzInLmppdGxsbS52MS5DaGF0UHJvbXB0LlRlbXBsYXRlVmFyc0VudHJ5Eh8KBXRoaW5rGAkgASgOMhAuaml0bGxtLnYxLlRoaW5rGk0KEVRlbXBsYXRlVmFyc0VudHJ5EgsKA2tleRgBIAEoCRInCgV2YWx1ZRgCIAEoCzIYLmppdGxsbS52MS5UZW1wbGF0ZVZhbHVlOgI4AUIJCgdfc3lzdGVtSgQIBxAIUhJ0ZW1wbGF0ZV92YXJzX2pzb24iYgoEVG9vbBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhcKD3BhcmFtZXRlcnNfanNvbhgDIAEoCRITCgZzdHJpY3QYBCABKAhIAIgBAUIJCgdfc3RyaWN0IlgKClRvb2xDaG9pY2USJwoEbW9kZRgBIAEoDjIZLmppdGxsbS52MS5Ub29sQ2hvaWNlTW9kZRIMCgRuYW1lGAIgASgJEhMKC3NpbmdsZV9jYWxsGAMgASgIItoBCg5SZXNwb25zZUZvcm1hdBIsCgR0eXBlGAEgASgOMh4uaml0bGxtLnYxLlJlc3BvbnNlRm9ybWF0LlR5cGUSEwoLanNvbl9zY2hlbWEYAiABKAkSDAoEbmFtZRgDIAEoCRITCgZzdHJpY3QYBCABKAhIAIgBASJXCgRUeXBlEhQKEFRZUEVfVU5TUEVDSUZJRUQQABINCglUWVBFX1RFWFQQARIUChBUWVBFX0pTT05fT0JKRUNUEAISFAoQVFlQRV9KU09OX1NDSEVNQRADQgkKB19zdHJpY3QipQQKD0dlbmVyYXRlUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhAKCG1vZGVsX2lkGAIgASgJEiYKBnByb21wdBgDIAEoCzIWLmppdGxsbS52MS5Qcm9tcHRJbnB1dBISCgptYXhfdG9rZW5zGAQgASgFEisKCHNhbXBsaW5nGAUgASgLMhkuaml0bGxtLnYxLlNhbXBsaW5nUGFyYW1zEgwKBHN0b3AYBiADKAkSGAoQY29udGludWVfc2Vzc2lvbhgHIAEoCBITCgtlY2hvX3Byb21wdBgIIAEoCBIcChRxdWV1ZV90aW1lb3V0X21pbGxpcxgJIAEoBRISCgppZ25vcmVfZW9zGAogASgIEjEKC3NwZWN1bGF0aW9uGB4gASgLMhwuaml0bGxtLnYxLlNwZWN1bGF0aW9uUGFyYW1zEhMKC2pzb25fc2NoZW1hGCAgASgJEjIKD3Jlc3BvbnNlX2Zvcm1hdBghIAEoCzIZLmppdGxsbS52MS5SZXNwb25zZUZvcm1hdBIJCgFuGCIgASgFEhAKCGxvZ3Byb2JzGCMgASgIEhkKDHRvcF9sb2dwcm9icxgkIAEoBUgAiAEBEhUKDWluY2x1ZGVfdXNhZ2UYJSABKAgSEAoIcHJpb3JpdHkYJiABKAkSFwoPcmVhc29uaW5nX2FwYXJ0GCcgASgIQg8KDV90b3BfbG9ncHJvYnNKBAgfECBSB2dyYW1tYXIilQIKEEdlbmVyYXRlUmVzcG9uc2USLQoHc3RhcnRlZBgBIAEoCzIaLmppdGxsbS52MS5HZW5lcmF0ZVN0YXJ0ZWRIABIpCgV0b2tlbhgCIAEoCzIYLmppdGxsbS52MS5HZW5lcmF0ZVRva2VuSAASLwoIZmluaXNoZWQYAyABKAsyGy5qaXRsbG0udjEuR2VuZXJhdGVGaW5pc2hlZEgAEjIKCnRvb2xfY2FsbHMYBCABKAsyHC5qaXRsbG0udjEuR2VuZXJhdGVUb29sQ2FsbHNIABIpCgV1c2FnZRgFIAEoCzIYLmppdGxsbS52MS5HZW5lcmF0ZVVzYWdlSAASDgoGY2hvaWNlGAYgASgFQgcKBWV2ZW50IkwKEUdlbmVyYXRlVG9vbENhbGxzEiIKBWNhbGxzGAEgAygLMhMuaml0bGxtLnYxLlRvb2xDYWxsEhMKC2ZpcnN0X2luZGV4GAIgASgFImYKBVVzYWdlEhUKDXByb21wdF90b2tlbnMYASABKAUSGQoRY29tcGxldGlvbl90b2tlbnMYAiABKAUSFAoMdG90YWxfdG9rZW5zGAMgASgFEhUKDWNhY2hlZF90b2tlbnMYBCABKAUiMAoNR2VuZXJhdGVVc2FnZRIfCgV1c2FnZRgBIAEoCzIQLmppdGxsbS52MS5Vc2FnZSJkCgxUb2tlbkxvZ3Byb2ISEAoIdG9rZW5faWQYASABKAUSDQoFdG9rZW4YAiABKAkSDwoHbG9ncHJvYhgDIAEoAhIiCgN0b3AYBCADKAsyFS5qaXRsbG0udjEuVG9wTG9ncHJvYiI+CgpUb3BMb2dwcm9iEhAKCHRva2VuX2lkGAEgASgFEg0KBXRva2VuGAIgASgJEg8KB2xvZ3Byb2IYAyABKAIihgIKD0dlbmVyYXRlU3RhcnRlZBISCgpzZXNzaW9uX2lkGAEgASgJEhAKCG1vZGVsX2lkGAIgASgJEhkKEWVwaGVtZXJhbF9zZXNzaW9uGAMgASgIEhUKDXByb21wdF90b2tlbnMYBCABKAUSFQoNcXVldWVkX21pbGxpcxgFIAEoAxIcChRxdWV1ZV9kZXB0aF9vbl9lbnRyeRgGIAEoBRIVCg1kZXZpY2VfYmxvY2tzGAcgASgFEhIKCmNwdV9ibG9ja3MYCCABKAUSEgoKZGV2aWNlX2lkcxgJIAMoCRIWCg5wcmVmaWxsX21pbGxpcxgKIAEoAxIPCgdiYXRjaGVkGAsgASgIInsKDUdlbmVyYXRlVG9rZW4SEAoIdG9rZW5faWQYASABKAUSDAoEdGV4dBgCIAEoCRINCgVpbmRleBgDIAEoBRIoCgdsb2dwcm9iGAQgASgLMhcuaml0bGxtLnYxLlRva2VuTG9ncHJvYhIRCglyZWFzb25pbmcYBSABKAkilgIKEEdlbmVyYXRlRmluaXNoZWQSJwoGcmVhc29uGAEgASgOMhcuaml0bGxtLnYxLkZpbmlzaFJlYXNvbhIUCgxzdG9wX21hdGNoZWQYAiABKAkSFQoNcHJvbXB0X3Rva2VucxgDIAEoBRIZChFjb21wbGV0aW9uX3Rva2VucxgEIAEoBRIWCg5wcmVmaWxsX21pbGxpcxgFIAEoAxIVCg1kZWNvZGVfbWlsbGlzGAYgASgDEiAKGGRlY29kZV90b2tlbnNfcGVyX3NlY29uZBgHIAEoARIXCg9ieXRlc19wZXJfdG9rZW4YCCABKAQSEAoIcG9zaXRpb24YCSABKAUSFQoNY2FjaGVkX3Rva2VucxgKIAEoBSLcAQoQQ29tcGxldGVSZXNwb25zZRIrCgdzdGFydGVkGAEgASgLMhouaml0bGxtLnYxLkdlbmVyYXRlU3RhcnRlZBIMCgR0ZXh0GAIgASgJEhEKCXRva2VuX2lkcxgDIAMoBRItCghmaW5pc2hlZBgEIAEoCzIbLmppdGxsbS52MS5HZW5lcmF0ZUZpbmlzaGVkEioKB2Nob2ljZXMYBSADKAsyGS5qaXRsbG0udjEuQ29tcGxldGVDaG9pY2USHwoFdXNhZ2UYBiABKAsyEC5qaXRsbG0udjEuVXNhZ2UigwIKDkNvbXBsZXRlQ2hvaWNlEg0KBWluZGV4GAEgASgFEisKB3N0YXJ0ZWQYAiABKAsyGi5qaXRsbG0udjEuR2VuZXJhdGVTdGFydGVkEgwKBHRleHQYAyABKAkSEQoJdG9rZW5faWRzGAQgAygFEicKCnRvb2xfY2FsbHMYBSADKAsyEy5qaXRsbG0udjEuVG9vbENhbGwSKQoIbG9ncHJvYnMYBiADKAsyFy5qaXRsbG0udjEuVG9rZW5Mb2dwcm9iEi0KCGZpbmlzaGVkGAcgASgLMhsuaml0bGxtLnYxLkdlbmVyYXRlRmluaXNoZWQSEQoJcmVhc29uaW5nGAggASgJIiMKDUNhbmNlbFJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCSIoCg5DYW5jZWxSZXNwb25zZRIWCg53YXNfZ2VuZXJhdGluZxgBIAEoCCJPCgpFbWJlZElucHV0Eg4KBHRleHQYASABKAlIABIoCgl0b2tlbl9pZHMYAiABKAsyEy5qaXRsbG0udjEuVG9rZW5JRHNIAEIHCgVpbnB1dCJ5CgxFbWJlZFJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSJQoGaW5wdXRzGAIgAygLMhUuaml0bGxtLnYxLkVtYmVkSW5wdXQSEgoKZGltZW5zaW9ucxgDIAEoBRIcChRxdWV1ZV90aW1lb3V0X21pbGxpcxgEIAEoBSIrCglFbWJlZGRpbmcSDgoGdmVjdG9yGAEgAygCEg4KBnRva2VucxgCIAEoBSLRAQoNRW1iZWRSZXNwb25zZRIQCghtb2RlbF9pZBgBIAEoCRIoCgplbWJlZGRpbmdzGAIgAygLMhQuaml0bGxtLnYxLkVtYmVkZGluZxISCgpkaW1lbnNpb25zGAMgASgFEg8KB3Bvb2xpbmcYBCABKAkSFAoMdG90YWxfdG9rZW5zGAUgASgFEhUKDXF1ZXVlZF9taWxsaXMYBiABKAMSHAoUcXVldWVfZGVwdGhfb25fZW50cnkYByABKAUSFAoMZW1iZWRfbWlsbGlzGAggASgDKqYBCg5Ub29sQ2hvaWNlTW9kZRIgChxUT09MX0NIT0lDRV9NT0RFX1VOU1BFQ0lGSUVEEAASGQoVVE9PTF9DSE9JQ0VfTU9ERV9OT05FEAESGQoVVE9PTF9DSE9JQ0VfTU9ERV9BVVRPEAISHQoZVE9PTF9DSE9JQ0VfTU9ERV9SRVFVSVJFRBADEh0KGVRPT0xfQ0hPSUNFX01PREVfRlVOQ1RJT04QBDKhAgoQSW5mZXJlbmNlU2VydmljZRJHCghHZW5lcmF0ZRIaLmppdGxsbS52MS5HZW5lcmF0ZVJlcXVlc3QaGy5qaXRsbG0udjEuR2VuZXJhdGVSZXNwb25zZSIAMAESRQoIQ29tcGxldGUSGi5qaXRsbG0udjEuR2VuZXJhdGVSZXF1ZXN0Ghsuaml0bGxtLnYxLkNvbXBsZXRlUmVzcG9uc2UiABI/CgZDYW5jZWwSGC5qaXRsbG0udjEuQ2FuY2VsUmVxdWVzdBoZLmppdGxsbS52MS5DYW5jZWxSZXNwb25zZSIAEjwKBUVtYmVkEhcuaml0bGxtLnYxLkVtYmVkUmVxdWVzdBoYLmppdGxsbS52MS5FbWJlZFJlc3BvbnNlIgBCnAEKDWNvbS5qaXRsbG0udjFCDkluZmVyZW5jZVByb3RvUAFaNmdpdGh1Yi5jb20vaml0bGxtL2ppdGxsbS9zZXJ2ZXIvZ2VuL2ppdGxsbS92MTtqaXRsbG12MaICA0pYWKoCCUppdGxsbS5WMcoCCUppdGxsbVxWMeICFUppdGxsbVxWMVxHUEJNZXRhZGF0YeoCCkppdGxsbTo6VjFiBnByb3RvMw", [file_jitllm_v1_common, file_jitllm_v1_model]);
+  fileDesc("ChlqaXRsbG0vdjEvaW5mZXJlbmNlLnByb3RvEglqaXRsbG0udjEidwoLUHJvbXB0SW5wdXQSDgoEdGV4dBgBIAEoCUgAEigKCXRva2VuX2lkcxgCIAEoCzITLmppdGxsbS52MS5Ub2tlbklEc0gAEiUKBGNoYXQYAyABKAsyFS5qaXRsbG0udjEuQ2hhdFByb21wdEgAQgcKBWlucHV0IhcKCFRva2VuSURzEgsKA2lkcxgBIAMoBSKiAwoKQ2hhdFByb21wdBIoCghtZXNzYWdlcxgBIAMoCzIWLmppdGxsbS52MS5DaGF0TWVzc2FnZRITCgZzeXN0ZW0YAiABKAlIAIgBARIdChVhZGRfZ2VuZXJhdGlvbl9wcm9tcHQYAyABKAgSFQoNdGVtcGxhdGVfbmFtZRgEIAEoCRIeCgV0b29scxgFIAMoCzIPLmppdGxsbS52MS5Ub29sEioKC3Rvb2xfY2hvaWNlGAYgASgLMhUuaml0bGxtLnYxLlRvb2xDaG9pY2USPgoNdGVtcGxhdGVfdmFycxgIIAMoCzInLmppdGxsbS52MS5DaGF0UHJvbXB0LlRlbXBsYXRlVmFyc0VudHJ5Eh8KBXRoaW5rGAkgASgOMhAuaml0bGxtLnYxLlRoaW5rGk0KEVRlbXBsYXRlVmFyc0VudHJ5EgsKA2tleRgBIAEoCRInCgV2YWx1ZRgCIAEoCzIYLmppdGxsbS52MS5UZW1wbGF0ZVZhbHVlOgI4AUIJCgdfc3lzdGVtSgQIBxAIUhJ0ZW1wbGF0ZV92YXJzX2pzb24iYgoEVG9vbBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhcKD3BhcmFtZXRlcnNfanNvbhgDIAEoCRITCgZzdHJpY3QYBCABKAhIAIgBAUIJCgdfc3RyaWN0IlgKClRvb2xDaG9pY2USJwoEbW9kZRgBIAEoDjIZLmppdGxsbS52MS5Ub29sQ2hvaWNlTW9kZRIMCgRuYW1lGAIgASgJEhMKC3NpbmdsZV9jYWxsGAMgASgIItoBCg5SZXNwb25zZUZvcm1hdBIsCgR0eXBlGAEgASgOMh4uaml0bGxtLnYxLlJlc3BvbnNlRm9ybWF0LlR5cGUSEwoLanNvbl9zY2hlbWEYAiABKAkSDAoEbmFtZRgDIAEoCRITCgZzdHJpY3QYBCABKAhIAIgBASJXCgRUeXBlEhQKEFRZUEVfVU5TUEVDSUZJRUQQABINCglUWVBFX1RFWFQQARIUChBUWVBFX0pTT05fT0JKRUNUEAISFAoQVFlQRV9KU09OX1NDSEVNQRADQgkKB19zdHJpY3QipQQKD0dlbmVyYXRlUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhAKCG1vZGVsX2lkGAIgASgJEiYKBnByb21wdBgDIAEoCzIWLmppdGxsbS52MS5Qcm9tcHRJbnB1dBISCgptYXhfdG9rZW5zGAQgASgFEisKCHNhbXBsaW5nGAUgASgLMhkuaml0bGxtLnYxLlNhbXBsaW5nUGFyYW1zEgwKBHN0b3AYBiADKAkSGAoQY29udGludWVfc2Vzc2lvbhgHIAEoCBITCgtlY2hvX3Byb21wdBgIIAEoCBIcChRxdWV1ZV90aW1lb3V0X21pbGxpcxgJIAEoBRISCgppZ25vcmVfZW9zGAogASgIEjEKC3NwZWN1bGF0aW9uGB4gASgLMhwuaml0bGxtLnYxLlNwZWN1bGF0aW9uUGFyYW1zEhMKC2pzb25fc2NoZW1hGCAgASgJEjIKD3Jlc3BvbnNlX2Zvcm1hdBghIAEoCzIZLmppdGxsbS52MS5SZXNwb25zZUZvcm1hdBIJCgFuGCIgASgFEhAKCGxvZ3Byb2JzGCMgASgIEhkKDHRvcF9sb2dwcm9icxgkIAEoBUgAiAEBEhUKDWluY2x1ZGVfdXNhZ2UYJSABKAgSEAoIcHJpb3JpdHkYJiABKAkSFwoPcmVhc29uaW5nX2FwYXJ0GCcgASgIQg8KDV90b3BfbG9ncHJvYnNKBAgfECBSB2dyYW1tYXIilQIKEEdlbmVyYXRlUmVzcG9uc2USLQoHc3RhcnRlZBgBIAEoCzIaLmppdGxsbS52MS5HZW5lcmF0ZVN0YXJ0ZWRIABIpCgV0b2tlbhgCIAEoCzIYLmppdGxsbS52MS5HZW5lcmF0ZVRva2VuSAASLwoIZmluaXNoZWQYAyABKAsyGy5qaXRsbG0udjEuR2VuZXJhdGVGaW5pc2hlZEgAEjIKCnRvb2xfY2FsbHMYBCABKAsyHC5qaXRsbG0udjEuR2VuZXJhdGVUb29sQ2FsbHNIABIpCgV1c2FnZRgFIAEoCzIYLmppdGxsbS52MS5HZW5lcmF0ZVVzYWdlSAASDgoGY2hvaWNlGAYgASgFQgcKBWV2ZW50IkwKEUdlbmVyYXRlVG9vbENhbGxzEiIKBWNhbGxzGAEgAygLMhMuaml0bGxtLnYxLlRvb2xDYWxsEhMKC2ZpcnN0X2luZGV4GAIgASgFImYKBVVzYWdlEhUKDXByb21wdF90b2tlbnMYASABKAUSGQoRY29tcGxldGlvbl90b2tlbnMYAiABKAUSFAoMdG90YWxfdG9rZW5zGAMgASgFEhUKDWNhY2hlZF90b2tlbnMYBCABKAUiMAoNR2VuZXJhdGVVc2FnZRIfCgV1c2FnZRgBIAEoCzIQLmppdGxsbS52MS5Vc2FnZSJkCgxUb2tlbkxvZ3Byb2ISEAoIdG9rZW5faWQYASABKAUSDQoFdG9rZW4YAiABKAkSDwoHbG9ncHJvYhgDIAEoAhIiCgN0b3AYBCADKAsyFS5qaXRsbG0udjEuVG9wTG9ncHJvYiI+CgpUb3BMb2dwcm9iEhAKCHRva2VuX2lkGAEgASgFEg0KBXRva2VuGAIgASgJEg8KB2xvZ3Byb2IYAyABKAIihgIKD0dlbmVyYXRlU3RhcnRlZBISCgpzZXNzaW9uX2lkGAEgASgJEhAKCG1vZGVsX2lkGAIgASgJEhkKEWVwaGVtZXJhbF9zZXNzaW9uGAMgASgIEhUKDXByb21wdF90b2tlbnMYBCABKAUSFQoNcXVldWVkX21pbGxpcxgFIAEoAxIcChRxdWV1ZV9kZXB0aF9vbl9lbnRyeRgGIAEoBRIVCg1kZXZpY2VfYmxvY2tzGAcgASgFEhIKCmNwdV9ibG9ja3MYCCABKAUSEgoKZGV2aWNlX2lkcxgJIAMoCRIWCg5wcmVmaWxsX21pbGxpcxgKIAEoAxIPCgdiYXRjaGVkGAsgASgIInsKDUdlbmVyYXRlVG9rZW4SEAoIdG9rZW5faWQYASABKAUSDAoEdGV4dBgCIAEoCRINCgVpbmRleBgDIAEoBRIoCgdsb2dwcm9iGAQgASgLMhcuaml0bGxtLnYxLlRva2VuTG9ncHJvYhIRCglyZWFzb25pbmcYBSABKAkilgIKEEdlbmVyYXRlRmluaXNoZWQSJwoGcmVhc29uGAEgASgOMhcuaml0bGxtLnYxLkZpbmlzaFJlYXNvbhIUCgxzdG9wX21hdGNoZWQYAiABKAkSFQoNcHJvbXB0X3Rva2VucxgDIAEoBRIZChFjb21wbGV0aW9uX3Rva2VucxgEIAEoBRIWCg5wcmVmaWxsX21pbGxpcxgFIAEoAxIVCg1kZWNvZGVfbWlsbGlzGAYgASgDEiAKGGRlY29kZV90b2tlbnNfcGVyX3NlY29uZBgHIAEoARIXCg9ieXRlc19wZXJfdG9rZW4YCCABKAQSEAoIcG9zaXRpb24YCSABKAUSFQoNY2FjaGVkX3Rva2VucxgKIAEoBSLcAQoQQ29tcGxldGVSZXNwb25zZRIrCgdzdGFydGVkGAEgASgLMhouaml0bGxtLnYxLkdlbmVyYXRlU3RhcnRlZBIMCgR0ZXh0GAIgASgJEhEKCXRva2VuX2lkcxgDIAMoBRItCghmaW5pc2hlZBgEIAEoCzIbLmppdGxsbS52MS5HZW5lcmF0ZUZpbmlzaGVkEioKB2Nob2ljZXMYBSADKAsyGS5qaXRsbG0udjEuQ29tcGxldGVDaG9pY2USHwoFdXNhZ2UYBiABKAsyEC5qaXRsbG0udjEuVXNhZ2UigwIKDkNvbXBsZXRlQ2hvaWNlEg0KBWluZGV4GAEgASgFEisKB3N0YXJ0ZWQYAiABKAsyGi5qaXRsbG0udjEuR2VuZXJhdGVTdGFydGVkEgwKBHRleHQYAyABKAkSEQoJdG9rZW5faWRzGAQgAygFEicKCnRvb2xfY2FsbHMYBSADKAsyEy5qaXRsbG0udjEuVG9vbENhbGwSKQoIbG9ncHJvYnMYBiADKAsyFy5qaXRsbG0udjEuVG9rZW5Mb2dwcm9iEi0KCGZpbmlzaGVkGAcgASgLMhsuaml0bGxtLnYxLkdlbmVyYXRlRmluaXNoZWQSEQoJcmVhc29uaW5nGAggASgJIiMKDUNhbmNlbFJlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoCSIoCg5DYW5jZWxSZXNwb25zZRIWCg53YXNfZ2VuZXJhdGluZxgBIAEoCCJPCgpFbWJlZElucHV0Eg4KBHRleHQYASABKAlIABIoCgl0b2tlbl9pZHMYAiABKAsyEy5qaXRsbG0udjEuVG9rZW5JRHNIAEIHCgVpbnB1dCJ5CgxFbWJlZFJlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSJQoGaW5wdXRzGAIgAygLMhUuaml0bGxtLnYxLkVtYmVkSW5wdXQSEgoKZGltZW5zaW9ucxgDIAEoBRIcChRxdWV1ZV90aW1lb3V0X21pbGxpcxgEIAEoBSIrCglFbWJlZGRpbmcSDgoGdmVjdG9yGAEgAygCEg4KBnRva2VucxgCIAEoBSLRAQoNRW1iZWRSZXNwb25zZRIQCghtb2RlbF9pZBgBIAEoCRIoCgplbWJlZGRpbmdzGAIgAygLMhQuaml0bGxtLnYxLkVtYmVkZGluZxISCgpkaW1lbnNpb25zGAMgASgFEg8KB3Bvb2xpbmcYBCABKAkSFAoMdG90YWxfdG9rZW5zGAUgASgFEhUKDXF1ZXVlZF9taWxsaXMYBiABKAMSHAoUcXVldWVfZGVwdGhfb25fZW50cnkYByABKAUSFAoMZW1iZWRfbWlsbGlzGAggASgDIqEBCg1Nb3Rpb25SZXF1ZXN0EhAKCG1vZGVsX2lkGAEgASgJEgwKBHRleHQYAiABKAkSDgoGZnJhbWVzGAMgASgFEg8KB3NlY29uZHMYBCABKAESDQoFc3RlcHMYBSABKAUSDAoEc2VlZBgGIAEoDRILCgNjZmcYByADKAISDwoHaGVhZGluZxgIIAEoAhIUCgxldmVyeV93aW5kb3cYCSABKAgicwoOTW90aW9uUmVzcG9uc2USLQoIcHJvZ3Jlc3MYASABKAsyGS5qaXRsbG0udjEuTW90aW9uUHJvZ3Jlc3NIABIpCgZyZXN1bHQYAiABKAsyFy5qaXRsbG0udjEuTW90aW9uUmVzdWx0SABCBwoFZXZlbnQiOQoOTW90aW9uUHJvZ3Jlc3MSEgoKc3RlcHNfZG9uZRgBIAEoBRITCgtzdGVwc190b3RhbBgCIAEoBSKMAQoMTW90aW9uUmVzdWx0EhAKCG1vZGVsX2lkGAEgASgJEg4KBmZyYW1lcxgCIAEoBRIOCgZqb2ludHMYAyABKAUSCwoDZnBzGAQgASgFEiYKBmFycmF5cxgFIAMoCzIWLmppdGxsbS52MS5Nb3Rpb25BcnJheRIVCg1tb3Rpb25fbWlsbGlzGAYgASgDIjoKC01vdGlvbkFycmF5EgwKBG5hbWUYASABKAkSDQoFc2hhcGUYAiADKAUSDgoGdmFsdWVzGAMgAygCKqYBCg5Ub29sQ2hvaWNlTW9kZRIgChxUT09MX0NIT0lDRV9NT0RFX1VOU1BFQ0lGSUVEEAASGQoVVE9PTF9DSE9JQ0VfTU9ERV9OT05FEAESGQoVVE9PTF9DSE9JQ0VfTU9ERV9BVVRPEAISHQoZVE9PTF9DSE9JQ0VfTU9ERV9SRVFVSVJFRBADEh0KGVRPT0xfQ0hPSUNFX01PREVfRlVOQ1RJT04QBDLkAgoQSW5mZXJlbmNlU2VydmljZRJHCghHZW5lcmF0ZRIaLmppdGxsbS52MS5HZW5lcmF0ZVJlcXVlc3QaGy5qaXRsbG0udjEuR2VuZXJhdGVSZXNwb25zZSIAMAESRQoIQ29tcGxldGUSGi5qaXRsbG0udjEuR2VuZXJhdGVSZXF1ZXN0Ghsuaml0bGxtLnYxLkNvbXBsZXRlUmVzcG9uc2UiABI/CgZDYW5jZWwSGC5qaXRsbG0udjEuQ2FuY2VsUmVxdWVzdBoZLmppdGxsbS52MS5DYW5jZWxSZXNwb25zZSIAEjwKBUVtYmVkEhcuaml0bGxtLnYxLkVtYmVkUmVxdWVzdBoYLmppdGxsbS52MS5FbWJlZFJlc3BvbnNlIgASQQoGTW90aW9uEhguaml0bGxtLnYxLk1vdGlvblJlcXVlc3QaGS5qaXRsbG0udjEuTW90aW9uUmVzcG9uc2UiADABQpwBCg1jb20uaml0bGxtLnYxQg5JbmZlcmVuY2VQcm90b1ABWjZnaXRodWIuY29tL2ppdGxsbS9qaXRsbG0vc2VydmVyL2dlbi9qaXRsbG0vdjE7aml0bGxtdjGiAgNKWFiqAglKaXRsbG0uVjHKAglKaXRsbG1cVjHiAhVKaXRsbG1cVjFcR1BCTWV0YWRhdGHqAgpKaXRsbG06OlYxYgZwcm90bzM", [file_jitllm_v1_common, file_jitllm_v1_model]);
 
 /**
  * PromptInput is the one prompt representation. Text and token ids are the two
@@ -1173,6 +1173,207 @@ export const EmbedResponseSchema: GenMessage<EmbedResponse> = /*@__PURE__*/
   messageDesc(file_jitllm_v1_inference, 23);
 
 /**
+ * @generated from message jitllm.v1.MotionRequest
+ */
+export type MotionRequest = Message<"jitllm.v1.MotionRequest"> & {
+  /**
+   * A loaded model's id, or the file name it was loaded from.
+   *
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+
+  /**
+   * The motion's length in frames; zero is seconds at the container's frame
+   * rate, and seconds zero five of them.
+   *
+   * @generated from field: int32 frames = 3;
+   */
+  frames: number;
+
+  /**
+   * @generated from field: double seconds = 4;
+   */
+  seconds: number;
+
+  /**
+   * Denoising steps; zero is the container's default.
+   *
+   * @generated from field: int32 steps = 5;
+   */
+  steps: number;
+
+  /**
+   * The noise's seed: the same request and seed make the same motion.
+   *
+   * @generated from field: uint32 seed = 6;
+   */
+  seed: number;
+
+  /**
+   * The text's and the constraint's guidance weights; empty is the
+   * container's.
+   *
+   * @generated from field: repeated float cfg = 7;
+   */
+  cfg: number[];
+
+  /**
+   * The first frame's heading, radians about the vertical.
+   *
+   * @generated from field: float heading = 8;
+   */
+  heading: number;
+
+  /**
+   * Denoise every window, not only the free ones.
+   *
+   * @generated from field: bool every_window = 9;
+   */
+  everyWindow: boolean;
+};
+
+/**
+ * Describes the message jitllm.v1.MotionRequest.
+ * Use `create(MotionRequestSchema)` to create a new message.
+ */
+export const MotionRequestSchema: GenMessage<MotionRequest> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_inference, 24);
+
+/**
+ * @generated from message jitllm.v1.MotionResponse
+ */
+export type MotionResponse = Message<"jitllm.v1.MotionResponse"> & {
+  /**
+   * @generated from oneof jitllm.v1.MotionResponse.event
+   */
+  event: {
+    /**
+     * @generated from field: jitllm.v1.MotionProgress progress = 1;
+     */
+    value: MotionProgress;
+    case: "progress";
+  } | {
+    /**
+     * @generated from field: jitllm.v1.MotionResult result = 2;
+     */
+    value: MotionResult;
+    case: "result";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message jitllm.v1.MotionResponse.
+ * Use `create(MotionResponseSchema)` to create a new message.
+ */
+export const MotionResponseSchema: GenMessage<MotionResponse> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_inference, 25);
+
+/**
+ * MotionProgress is sent after each denoising step.
+ *
+ * @generated from message jitllm.v1.MotionProgress
+ */
+export type MotionProgress = Message<"jitllm.v1.MotionProgress"> & {
+  /**
+   * @generated from field: int32 steps_done = 1;
+   */
+  stepsDone: number;
+
+  /**
+   * @generated from field: int32 steps_total = 2;
+   */
+  stepsTotal: number;
+};
+
+/**
+ * Describes the message jitllm.v1.MotionProgress.
+ * Use `create(MotionProgressSchema)` to create a new message.
+ */
+export const MotionProgressSchema: GenMessage<MotionProgress> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_inference, 26);
+
+/**
+ * @generated from message jitllm.v1.MotionResult
+ */
+export type MotionResult = Message<"jitllm.v1.MotionResult"> & {
+  /**
+   * @generated from field: string model_id = 1;
+   */
+  modelId: string;
+
+  /**
+   * @generated from field: int32 frames = 2;
+   */
+  frames: number;
+
+  /**
+   * @generated from field: int32 joints = 3;
+   */
+  joints: number;
+
+  /**
+   * @generated from field: int32 fps = 4;
+   */
+  fps: number;
+
+  /**
+   * posed_joints, global_rot_mats, local_rot_mats, foot_contacts,
+   * smooth_root_pos, root_positions and global_root_heading, in that order.
+   *
+   * @generated from field: repeated jitllm.v1.MotionArray arrays = 5;
+   */
+  arrays: MotionArray[];
+
+  /**
+   * @generated from field: int64 motion_millis = 6;
+   */
+  motionMillis: bigint;
+};
+
+/**
+ * Describes the message jitllm.v1.MotionResult.
+ * Use `create(MotionResultSchema)` to create a new message.
+ */
+export const MotionResultSchema: GenMessage<MotionResult> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_inference, 27);
+
+/**
+ * MotionArray is one array of a motion file: its name, its shape (frames
+ * first) and its values in row-major order.
+ *
+ * @generated from message jitllm.v1.MotionArray
+ */
+export type MotionArray = Message<"jitllm.v1.MotionArray"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: repeated int32 shape = 2;
+   */
+  shape: number[];
+
+  /**
+   * @generated from field: repeated float values = 3;
+   */
+  values: number[];
+};
+
+/**
+ * Describes the message jitllm.v1.MotionArray.
+ * Use `create(MotionArraySchema)` to create a new message.
+ */
+export const MotionArraySchema: GenMessage<MotionArray> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_inference, 28);
+
+/**
  * @generated from enum jitllm.v1.ToolChoiceMode
  */
 export enum ToolChoiceMode {
@@ -1267,6 +1468,20 @@ export const InferenceService: GenService<{
     methodKind: "unary";
     input: typeof EmbedRequestSchema;
     output: typeof EmbedResponseSchema;
+  },
+  /**
+   * A motion from a motion denoiser's container: the text's motion, its
+   * steps shared with every other motion request of the model's. The stream
+   * is each step's progress, then the motion as the arrays `jitllm motion`
+   * writes for the same request. A model whose container states no motion
+   * denoiser is refused.
+   *
+   * @generated from rpc jitllm.v1.InferenceService.Motion
+   */
+  motion: {
+    methodKind: "server_streaming";
+    input: typeof MotionRequestSchema;
+    output: typeof MotionResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_jitllm_v1_inference, 0);
