@@ -8,7 +8,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 `go run ./scripts/genmodels docs/models.md`.
 
 - **74** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **32** graphs
-- **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **31** graphs, **6** of them reached only from safetensors
+- **45** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **32** graphs, **6** of them reached only from safetensors
 - **38** graphs in all (`convert.GraphOf`, each a library file)
 - **20** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
@@ -52,7 +52,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `phi3` | `phi3` | `Phi3ForCausalLM` | Phi-3, Phi-3.5, Phi-4, Phi-4-mini |
 | `prepost` | `gemma2`, `glm4` | -- | `gemma2`: Gemma 2; `glm4`: GLM-4-0414; the text model of GLM-4.1V and GLM-4.6V-Flash |
 | `prepost_qknorm` | `gemma-embedding`, `gemma3` | -- | `gemma-embedding`: EmbeddingGemma as llama.cpp writes it (pooled, bidirectional); `gemma3`: Gemma 3; EmbeddingGemma (pooled) |
-| `prepost_qkvnorm` | `gemma4` | -- | Gemma 4 |
+| `prepost_qkvnorm` | `gemma4` | `Gemma4ForCausalLM` | Gemma 4 |
 | `qwen2` | `qwen2`, `qwen2vl` | `Qwen2ForCausalLM` | `qwen2`: Qwen2, Qwen2.5, QwQ, DeepSeek-R1-Distill-Qwen; `qwen2vl`: the text model of Qwen2-VL and Qwen2.5-VL |
 | `qwen2moe` | `qwen2moe` | `Qwen2MoeForCausalLM` | Qwen1.5-MoE, Qwen2-57B-A14B |
 | `qwen3` | `qwen3`, `qwen3vl` | `Qwen3ForCausalLM` | `qwen3`: Qwen3 dense; Qwen3-Embedding (pooled); `qwen3vl`: Qwen3-VL dense text models |
@@ -83,6 +83,7 @@ classes; any other is refused, and `model_type` is not a fallback.
 | `Exaone4ForCausalLM` | `exaone4` | EXAONE 4.0 |
 | `GPTJForCausalLM` | `gptj` | GPT-J (safetensors only) |
 | `GPTNeoXForCausalLM` | `gptneox` | Pythia, GPT-NeoX-20B |
+| `Gemma4ForCausalLM` | `prepost_qkvnorm` | Gemma 4 |
 | `GemmaForCausalLM` | `gemma` | Gemma 1 |
 | `Glm4MoeForCausalLM` | `glm4moe` | GLM-4.5, GLM-4.6, GLM-4.5-Air |
 | `Glm4MoeLiteForCausalLM` | `latent` | GLM-4.7-Flash |
