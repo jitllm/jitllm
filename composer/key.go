@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jitllm/jitllm/composer/ir"
 )
 
 // Key names a request by everything it is formed from: its graph (every
@@ -155,6 +157,16 @@ func fnvWords(h uint64, ws []uint64) uint64 {
 		}
 	}
 	return h
+}
+
+// KernelKey is k's words hashed, as keyOf hashes a request's: kernels with
+// equal fields have one KernelKey, and a device lowers them to one source.
+func KernelKey(k *ir.Kernel) (uint64, error) {
+	var w keyWords
+	if err := w.walk(reflect.ValueOf(k).Elem()); err != nil {
+		return 0, err
+	}
+	return fnvWords(fnvOffset, w), nil
 }
 
 type keyWords []uint64

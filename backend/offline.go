@@ -254,3 +254,11 @@ func cudaSource(k *ir.Kernel, target string, lower []ptx.Option, maxRegs int) (s
 	}
 	return src, nil
 }
+
+// CodeOf is the code k was compiled as, nil for a kernel of another device.
+func (d *Offline) CodeOf(k Kernel) *OfflineCode {
+	if ok, _ := k.(*offKern); ok != nil && ok.d == d {
+		return ok.c
+	}
+	return nil
+}
