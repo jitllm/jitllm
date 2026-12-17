@@ -62,16 +62,16 @@ func (p *RowsPart) Kind() Part {
 }
 
 // PictureRowsDevice runs a RowsPart over live rows: in the graph's input
-// rows, out its output's, req the request's words, pos the positions' and
-// toks the rows' tokens (each nil where the graph reads none); false where
-// the device does not. PrepRows forms p and holds its tensors and a call's
-// buffers, at placement, so no call forms it; false where the device does
-// not serve it.
+// rows, a value of its inputs in order, out its output's, req the request's
+// words, pos the positions' and toks the rows' tokens (each nil where the
+// graph reads none); false where the device does not. PrepRows forms p and
+// holds its tensors and a call's buffers, at placement, so no call forms
+// it; false where the device does not serve it.
 //
 // PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
 // the device giving back its form and tensors once no placement holds it.
 type PictureRowsDevice interface {
-	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
+	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
 	PrepRows(p *RowsPart) bool
 	ReleaseRows(p *RowsPart)
 }

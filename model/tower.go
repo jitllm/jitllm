@@ -37,6 +37,19 @@ type TowerGraphs struct {
 	// the blocks whose rows the head reads beside the last's.
 	Chain    bool
 	HeadFrom []int
+	// ChainFrom is the sources each chained block reads beside the rows the
+	// block before it left (jlm.ChainBlock.From): an earlier block's index,
+	// or jlm.ChainBounds for the chain's grouping bounds. HeadFrom is the
+	// head's, read the same way.
+	ChainFrom [][]int
+	// ChainGroup is the fine rows one group of the chain's grouping holds,
+	// Fine the rows of the geometry it groups -- the chain's rows where the
+	// bounds are first read, which is the entry's for a chain that pools
+	// them straight away -- and Groups the groups of Fine of them. All three
+	// are 0 for a chain that groups no rows (jlm.Tower.ChainGroup); where
+	// they are set the chain's blocks run over two geometries, Fine rows and
+	// Groups coarse ones.
+	ChainGroup, Fine, Groups int
 	// taps is each tap's graph (jlm.TowerTap), tapBlocks the tower block
 	// whose rows it reads.
 	Taps      []*graph.Graph
@@ -1480,6 +1493,40 @@ func (tg *TowerGraphs) classOf(w, h int) int {
 	return c
 }
 
+// chainSources adds to b the values a chained block or the head reads
+// beside the rows the one before it left, rows of them: block from[j]'s
+// rows, of the shapes outs holds, or the chain's grouping bounds
+// (jlm.ChainBounds) as an index row of the groups and one past them. The
+// geometry the grouping groups is the chain's rows where its bounds are
+// first read. It is the values in order and the sources as the run reads
+// them.
+func chainSources(b *graph.Builder, tg *TowerGraphs, from []int32, outs [][2]int, rows int) ([]graph.ValueID, []int, error) {
+	var ins []graph.ValueID
+	var srcs []int
+	for _, j := range from {
+		if j == jlm.ChainBounds {
+			if tg.ChainGroup < 1 {
+				return nil, nil, fmt.Errorf("reads the chain's grouping bounds and the chain groups no rows")
+			}
+			if tg.Groups == 0 {
+				tg.Fine = rows
+				tg.Groups = (rows + tg.ChainGroup - 1) / tg.ChainGroup
+			}
+			x := b.In("bounds", tg.Groups+1)
+			b.G.Values[x].Rows, b.G.Values[x].Elem = 1, graph.ElemU32
+			ins, srcs = append(ins, x), append(srcs, jlm.ChainBounds)
+			continue
+		}
+		if int(j) >= len(outs) || outs[j][0] == 0 {
+			return nil, nil, fmt.Errorf("reads block %d's rows, which no block before it left", j)
+		}
+		x := b.In("from", outs[j][1])
+		b.G.Values[x].Rows = outs[j][0]
+		ins, srcs = append(ins, x), append(srcs, int(j))
+	}
+	return ins, srcs, nil
+}
+
 // chainGraphs lowers a chained tower's blocks, each over the grid the block
 // before it left (the entry's, for the first) and bound to its own tensors,
 // and its head over the last block's rows and each HeadFrom block's: the
@@ -1493,6 +1540,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	if rows == 0 {
 		rows = tg.Classes[0].Rows
 	}
+	tg.ChainGroup = int(t.ChainGroup)
 	outs := make([][2]int, len(t.Chain))
 	for i := range t.Chain {
 		cb := &t.Chain[i]
@@ -1503,7 +1551,12 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 		b := graph.NewBlock(m.segBase + base + i)
 		x := b.In("x", width)
 		b.G.Values[x].Rows = rows
-		out, err := graph.LowerProgram(b, t, &cb.Prog, []graph.ValueID{x}, rows, f)
+		ins, from, err := chainSources(b, tg, cb.From, outs, rows)
+		if err != nil {
+			return fmt.Errorf("model: the tower's block %d: %w", i, err)
+		}
+		tg.ChainFrom = append(tg.ChainFrom, from)
+		out, err := graph.LowerProgram(b, t, &cb.Prog, append([]graph.ValueID{x}, ins...), rows, f)
 		if err != nil {
 			return fmt.Errorf("model: the tower's block %d: %w", i, err)
 		}
@@ -1519,12 +1572,12 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	b := graph.NewBlock(-1)
 	ins := []graph.ValueID{b.In("x", width)}
 	b.G.Values[ins[0]].Rows = rows
-	for _, j := range t.HeadFrom {
-		x := b.In("from", outs[j][1])
-		b.G.Values[x].Rows = outs[j][0]
-		ins = append(ins, x)
-		tg.HeadFrom = append(tg.HeadFrom, int(j))
+	more, from, err := chainSources(b, tg, t.HeadFrom, outs, rows)
+	if err != nil {
+		return fmt.Errorf("model: the tower's head: %w", err)
 	}
+	ins = append(ins, more...)
+	tg.HeadFrom = from
 	out, err := graph.LowerProgram(b, t, &t.Head, ins, rows, dense)
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)

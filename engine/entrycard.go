@@ -95,7 +95,7 @@ func (s *Instance) deviceEntry(z, x []float32, toks []int32, rows int) bool {
 		for j := range k {
 			s.entryToks[j] = uint32(toks[r0+j])
 		}
-		if !s.entryDev.RunRows(p, k, nil, nil, s.entryToks[:k], x[r0*w:(r0+k)*w], z[r0*w:(r0+k)*w]) {
+		if !s.entryDev.RunRows(p, k, nil, nil, s.entryToks[:k], z[r0*w:(r0+k)*w], x[r0*w:(r0+k)*w]) {
 			return false
 		}
 		r0 += k

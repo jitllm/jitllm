@@ -94,6 +94,18 @@ type towerRun struct {
 	act        [2][]float32
 	kept       [][]float32
 	headIn     [][]float32
+	// keepAt is the buffer of kept that holds chained block i's rows for a
+	// later block or the head to read, -1 for a block nothing reads again:
+	// a skip's rows, which live for the whole forward and not one block.
+	keepAt []int
+	// bounds is the chain's grouping bounds -- element g the first fine row
+	// of group g, the last the live fine rows, so a group past the live
+	// ones is empty -- as the grouping's pools and spreads read it
+	// (jlm.ChainBounds), boundsW the same words, and chainIn a block's
+	// values, rebuilt a block at a time over buffers the run holds.
+	bounds  []float32
+	boundsW []uint32
+	chainIn [][]float32
 	// blockReq is the request words a chained block on a card reads: those
 	// before the picture op's taps, which only the entry reads, or a
 	// diffusion step's row slots.
@@ -884,8 +896,10 @@ func (tr *towerRun) rowsCheck(in *model.Input) error {
 
 // chainSetup is a chained tower's run: each block's own copy of its layer,
 // which the lease binds at the block's page as the instance's pager reads
-// it in, and the buffers the blocks' rows are written in, as large as the
-// largest grid of rows any block or the entry writes.
+// it in, the buffers the blocks' rows are written in, as large as the
+// largest grid of rows any block or the entry writes, a buffer for each
+// block whose rows a later block or the head reads, and the grouping's
+// bounds where the chain groups its rows.
 func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGraphs) error {
 	if _, ok := tr.parts.(nn.TowerChain); !ok {
 		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
@@ -905,20 +919,85 @@ func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGrap
 	}
 	tr.lease = blockLease{m: m, fr: ts.fr, mu: &ts.bind, layers: tr.chain, lo: tr.base}
 	tr.act = [2][]float32{make([]float32, most), make([]float32, most)}
-	for _, j := range tg.HeadFrom {
-		o := tg.Blocks[j].Values[tg.Blocks[j].Out[0]]
-		tr.kept = append(tr.kept, make([]float32, o.Rows*o.Width))
+	tr.keepAt = make([]int, len(tg.Blocks))
+	for i := range tr.keepAt {
+		tr.keepAt[i] = -1
+	}
+	widest := 1
+	for _, from := range append(append([][]int(nil), tg.ChainFrom...), tg.HeadFrom) {
+		widest = max(widest, 1+len(from))
+		for _, j := range from {
+			if j == jlm.ChainBounds || tr.keepAt[j] >= 0 {
+				continue
+			}
+			o := tg.Blocks[j].Values[tg.Blocks[j].Out[0]]
+			tr.keepAt[j] = len(tr.kept)
+			tr.kept = append(tr.kept, make([]float32, o.Rows*o.Width))
+		}
 	}
 	tr.headIn = make([][]float32, 1+len(tg.HeadFrom))
+	tr.chainIn = make([][]float32, widest)
+	if tg.Groups > 0 {
+		tr.bounds = make([]float32, tg.Groups+1)
+		tr.boundsW = unsafe.Slice((*uint32)(unsafe.Pointer(&tr.bounds[0])), len(tr.bounds))
+	}
 	return nil
+}
+
+// liveFine is the live rows of the geometry the chain's grouping groups at
+// live rows of the call: the call's where the grouping is over the chain's
+// first grid, and the grid's own where it is over an inner one, which a
+// block runs whole.
+func (tr *towerRun) liveFine(tg *model.TowerGraphs, live int) int { return min(live, tg.Fine) }
+
+// chainLive is the live rows a chained grid of rows form rows holds at live
+// rows of the call: the groups of the live fine rows where the grid is the
+// coarse geometry's, and the rows the call states on every other, which is
+// every grid of a chain that groups no rows.
+func (tr *towerRun) chainLive(tg *model.TowerGraphs, rows, live, blockLive int) int {
+	if tg.Groups > 0 && rows == tg.Groups {
+		return (tr.liveFine(tg, live) + tg.ChainGroup - 1) / tg.ChainGroup
+	}
+	return blockLive
+}
+
+// chainBounds writes the grouping's bounds for the live fine rows: group g
+// starts at row g*ChainGroup, held to the live rows, so the groups past the
+// live ones are empty and the rows past the live ones are in no group.
+func (tr *towerRun) chainBounds(tg *model.TowerGraphs, live int) {
+	n := tr.liveFine(tg, live)
+	for g := range tg.Groups + 1 {
+		tr.boundsW[g] = uint32(min(g*tg.ChainGroup, n))
+	}
+}
+
+// chainValues is the values chained block i reads: the rows the block
+// before it left, then each source's -- an earlier block's kept rows, or
+// the grouping's bounds.
+func (tr *towerRun) chainValues(tg *model.TowerGraphs, i int, cur []float32) [][]float32 {
+	in := append(tr.chainIn[:0], cur)
+	if i < len(tg.ChainFrom) {
+		for _, j := range tg.ChainFrom[i] {
+			if j == jlm.ChainBounds {
+				in = append(in, tr.bounds)
+				continue
+			}
+			in = append(in, tr.kept[tr.keepAt[j]])
+		}
+	}
+	tr.chainIn = in
+	return in
 }
 
 // chainRun runs a chained tower over a picture's or a clip's words, its
 // request in the run's: the entry into the first block's rows over live of
 // its rows, each block in turn over blockLive of the rows the block before
-// it left -- its page read in and its form bound there -- the rows the head
-// reads beside the last block's kept as their blocks leave them, then the
-// head into dst.
+// it left -- its page read in and its form bound there, the earlier blocks'
+// rows and the grouping's bounds it reads beside them handed to it -- the
+// rows a later block or the head reads kept as their blocks leave them,
+// then the head into dst. Where the chain groups its rows the blocks of its
+// coarse geometry run over the groups of the live fine rows, not over
+// blockLive.
 func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
 	ch := tr.parts.(nn.TowerChain)
 	cl := tg.Classes[0]
@@ -930,15 +1009,20 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 	if err := tr.entry(cl.BandRuns[px], 0, px, words, cl.Rows, cur); err != nil {
 		return err
 	}
+	if tg.Groups > 0 {
+		tr.chainBounds(tg, live)
+	}
 	tr.posTab[0] = uint32(blockLive)
-	k := 0
 	for i, g := range tg.Blocks {
 		li := tr.base + i
 		o := g.Values[g.Out[0]]
 		out := tr.act[(i+1)%2][:o.Rows*o.Width]
+		in := tr.chainValues(tg, i, cur)
+		n := tr.chainLive(tg, g.Values[g.In[0]].Rows, live, blockLive)
+		tr.posTab[0] = uint32(n)
 		if dev := tr.chainDev(i); dev != nil {
-			n := g.Values[g.In[0]].Rows
-			if !dev.RunRows(tr.chainParts[i], n, tr.req[:tr.blockReq], tr.posTab[:n+1], nil, cur, out) {
+			rows := g.Values[g.In[0]].Rows
+			if !dev.RunRows(tr.chainParts[i], rows, tr.req[:tr.blockReq], tr.posTab[:rows+1], nil, out, in...) {
 				return fmt.Errorf("the tower's block %d did not run on its device", i)
 			}
 		} else {
@@ -946,18 +1030,24 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 			if err != nil {
 				return err
 			}
-			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, cur, out); err != nil {
+			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, out, in...); err != nil {
 				return err
 			}
 		}
-		if k < len(tg.HeadFrom) && tg.HeadFrom[k] == i {
-			copy(tr.kept[k], out)
-			k++
+		if at := tr.keepAt[i]; at >= 0 {
+			copy(tr.kept[at], out)
 		}
 		cur = out
 	}
+	tr.posTab[0] = uint32(tr.chainLive(tg, tg.Head.Values[tg.Head.In[0]].Rows, live, blockLive))
 	tr.headIn[0] = cur
-	copy(tr.headIn[1:], tr.kept)
+	for j, from := range tg.HeadFrom {
+		if from == jlm.ChainBounds {
+			tr.headIn[1+j] = tr.bounds
+			continue
+		}
+		tr.headIn[1+j] = tr.kept[tr.keepAt[from]]
+	}
 	return ch.ChainHead(tr.req, tr.posTab, words, dst, tr.headIn...)
 }
 
