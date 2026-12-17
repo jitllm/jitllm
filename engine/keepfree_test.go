@@ -297,11 +297,12 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 			var base keepLedger
 			for cycle := 0; cycle < 3; cycle++ {
 				s0 := g.Stats()
-				// A sixteenth of what the model holds below the floor: with
-				// the watch's band, less than its blocks, so moving some of
-				// them keeps it. Whole, more than the model: every block and
-				// the projection go.
-				take := freeOn(t, raw) - floor + used/16
+				// A sixteenth of what the model holds below the floor, past
+				// its rows' walks, which go first (walksOf): with the
+				// watch's band, less than its blocks, so moving some of them
+				// keeps it. Whole, more than the model: every block and the
+				// projection go.
+				take := freeOn(t, raw) - floor + used/16 + walksOf(g)
 				if whole {
 					take = freeOn(t, raw) - floor + used + 256<<20
 				}
@@ -466,14 +467,10 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		for i, g := range gs {
 			each[i] = g.Budgets()[0].Used
 		}
-		// Half of what one model holds below the floor, past the room
-		// their rows' walks hold (Stats.OptionalBytes), which goes first:
-		// more than a block of either, so once and twice it part.
-		var walks uint64
-		for _, g := range gs {
-			walks += g.Stats().OptionalBytes
-		}
-		release := hold(t, raw, freeOn(t, raw)-floor+used/2+walks)
+		// Half of what one model holds below the floor, past their rows'
+		// walks, which go first (walksOf): more than a block of either, so
+		// once and twice it part.
+		release := hold(t, raw, freeOn(t, raw)-floor+used/2+walksOf(gs[:]...))
 		need := floor + 256<<20 - freeOn(t, raw)
 		both := func() bool {
 			for _, g := range gs {
@@ -561,6 +558,16 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		}
 	}
 	return left
+}
+
+// walksOf is what gs's rows' walks hold (Stats.OptionalBytes): a floor's
+// squeeze takes their room before any block moves, so a gate that moves
+// blocks takes it past them.
+func walksOf(gs ...*gpu.GPU) (n uint64) {
+	for _, g := range gs {
+		n += g.Stats().OptionalBytes
+	}
+	return n
 }
 
 // TestAHostFloorPagesTheFramesAndBack: the host's free memory falling below
@@ -898,9 +905,9 @@ func TestTwoModelsKeepOneHostFloor(t *testing.T) {
 
 // TestASiblingTierKeepsItsParentsFloor: a second model given a sibling of
 // a tier with a floor (GPU.ForModel) keeps the floor with the first: memory
-// another party takes below it moves blocks of both off the card, the
-// shortfall and the band once between them, and released, every block of
-// both comes back. The violation is a sibling that inherits no floor
+// another party takes below it comes off both -- their rows' walks first,
+// then blocks moved off the card -- the shortfall and the band once between
+// them, and released, every block of both comes back. The violation is a sibling that inherits no floor
 // (gpu.Faults' "sibling", keepfree_fault_test.go): its blocks never leave.
 func TestASiblingTierKeepsItsParentsFloor(t *testing.T) {
 	for _, f := range siblingKeepsTheFloor(t) {
@@ -961,7 +968,7 @@ func siblingKeepsTheFloor(t *testing.T, opts ...gpu.Option) (fails []string) {
 	step(16)
 	for cycle := 0; cycle < 2; cycle++ {
 		grows := gs[0].Stats().KeepFreeGrows + gs[1].Stats().KeepFreeGrows
-		h0 := held()
+		h0, s0 := held(), sib.Budgets()[0].Used
 		release := hold(t, raw, freeOn(t, raw)-floor+used/2)
 		need := floor + 256<<20 - freeOn(t, raw)
 		for end := time.Now().Add(5 * time.Second); gs[0].Stats().KeepFreeShrinks == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
@@ -973,13 +980,15 @@ func siblingKeepsTheFloor(t *testing.T, opts ...gpu.Option) (fails []string) {
 			least = min(least, sts[1].GPULayers())
 			time.Sleep(50 * time.Millisecond)
 		}
-		given := sat(h0, held())
+		given, sibGave := sat(h0, held()), sat(s0, sib.Budgets()[0].Used)
 		regrew := gs[0].Stats().KeepFreeGrows + gs[1].Stats().KeepFreeGrows - grows
-		t.Logf("cycle %d: %.2f GiB short with the band: %.2f GiB given back; the first model %d and the second %d of %d blocks on the card; the sibling's %d shrink(s), %d grow(s) while held",
-			cycle, float64(need)/(1<<30), float64(given)/(1<<30), sts[0].GPULayers(), sts[1].GPULayers(), m.Cfg.NLayer,
-			sib.Stats().KeepFreeShrinks, regrew)
-		if least == mb.Cfg.NLayer || sib.Stats().KeepFreeShrinks == 0 {
-			fails = append(fails, fmt.Sprintf("cycle %d: the sibling's blocks stayed on the card under the floor (%d shrink(s) of its own)", cycle, sib.Stats().KeepFreeShrinks))
+		t.Logf("cycle %d: %.2f GiB short with the band: %.2f GiB given back, %.2f by the sibling; the first model %d and the second %d (at least %d) of %d blocks on the card, their walks %d and %d bytes; the sibling's %d shrink(s), %d grow(s) while held",
+			cycle, float64(need)/(1<<30), float64(given)/(1<<30), float64(sibGave)/(1<<30), sts[0].GPULayers(), sts[1].GPULayers(), least, m.Cfg.NLayer,
+			walksOf(g), walksOf(sib), sib.Stats().KeepFreeShrinks, regrew)
+		// The sibling's share: its rows' walks first, then its blocks.
+		if sibGave < need/4 || least == mb.Cfg.NLayer && walksOf(sib) != 0 || sib.Stats().KeepFreeShrinks == 0 {
+			fails = append(fails, fmt.Sprintf("cycle %d: the sibling kept its room under the floor: %.2f GiB given back of %.2f short, %d blocks on the card, %d bytes of walks (%d shrink(s) of its own)",
+				cycle, float64(sibGave)/(1<<30), float64(need)/(1<<30), least, walksOf(sib), sib.Stats().KeepFreeShrinks))
 		}
 		if given < need-need/16 || given >= need+need/2 || regrew != 0 {
 			fails = append(fails, fmt.Sprintf("cycle %d: %.2f GiB given back for %.2f short, %d grow(s) while held", cycle, float64(given)/(1<<30), float64(need)/(1<<30), regrew))

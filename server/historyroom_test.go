@@ -102,7 +102,9 @@ type historyRoomRun struct {
 // given both its answers, and what b spends with two of its blocks on the
 // card, moved back once every block had left (a card keeps no buffers for
 // blocks it does not hold, codekeep.go), each less its rows' walks, which
-// give their room back before any block moves (Stats.OptionalBytes). b fills
+// give their room back before any block moves (Stats.OptionalBytes), and
+// less its pools' free pages, the amortisation a growth makes where the card
+// has room and does not where it is short (Stats.KVFreeBytes). b fills
 // what a leaves at the load, so a's history outgrows the room left; b
 // demoted, the history has its room; and once a is done, b has room for a
 // block beside a's whole history.
@@ -114,7 +116,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 4096}); err != nil {
 		t.Fatal(err)
 	}
 	c := serveEngine(t, e)
@@ -146,9 +148,9 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 		t.Fatalf("moving two of b's blocks back to %s: %v %v", dev, err, moveErr)
 	}
 	bs := b.gpuTier().Stats()
-	n := as.BudgetUsed - as.OptionalBytes + bs.BudgetUsed - bs.OptionalBytes
-	t.Logf("a whole with its answers spends %d (%d its walks); b with two blocks %d (%d its walks): budget %d",
-		as.BudgetUsed, as.OptionalBytes, bs.BudgetUsed, bs.OptionalBytes, n)
+	n := as.BudgetUsed - as.OptionalBytes - as.KVFreeBytes + bs.BudgetUsed - bs.OptionalBytes - bs.KVFreeBytes
+	t.Logf("a whole with its answers spends %d (%d its walks, %d its pools' free pages); b with two blocks %d (%d, %d): budget %d",
+		as.BudgetUsed, as.OptionalBytes, as.KVFreeBytes, bs.BudgetUsed, bs.OptionalBytes, bs.KVFreeBytes, n)
 	return n
 }
 
@@ -174,7 +176,7 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 4096}); err != nil {
 		t.Fatal(err)
 	}
 	as, bs := r.a.gpuTier().Stats(), r.b.gpuTier().Stats()
@@ -187,8 +189,10 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 	return r
 }
 
-// historyTokens is the length of each of a's answers.
-const historyTokens = 640
+// historyTokens is the length of each of a's answers: its history's growth
+// past the pages a takes at its load is several of b's blocks, so the room
+// left beside b's last one never holds it.
+const historyTokens = 1536
 
 func talkPrompt() string {
 	return strings.Repeat(story+" there was a little girl who lived in a village near the forest. ", 12)

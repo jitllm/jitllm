@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/sched"
 )
 
@@ -204,7 +205,9 @@ func TestDeclinedBlocksAreOfferedAgain(t *testing.T) {
 // linear blocks beside its attention blocks), and room that comes back short
 // of the lowest block the card owes may still hold a smaller one above it.
 // The attach is squeezed until the card owes a block smaller than the lowest
-// it owes, the budget then rises in steps narrower than the difference, a
+// it owes -- in its weights, which the re-offer orders by, and in what it
+// takes on the card with its history, measured as it leaves an unsqueezed
+// card -- the budget then rises in steps narrower than the difference, a
 // token after each, until a block above the lowest owed one is placed while
 // that one is still owed -- and the rest of the room then brings every block
 // back, every position coherent with an unsqueezed run.
@@ -233,7 +236,13 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	ids := m.Vocab.Encode(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200), true)[:reofferN*4]
 	inst := []Option{WithKVPrewarm(false)}
 
-	probe, err := openGPU(t, relocOpts()...)
+	// One card at its own page: at the relocation gates' (relocPage) an
+	// attention block's first pages take most of the difference in the
+	// blocks' weights.
+	card := func(o ...gpu.Option) []gpu.Option {
+		return append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}, o...)
+	}
+	probe, err := openGPU(t, card()...)
 	if err != nil || probe == nil {
 		noDevice(t, "device", err)
 	}
@@ -244,6 +253,21 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	}
 	ref := reofferRun(t, rs, ids, -1, nil)
 	used := placedBytes(probe)
+	// What each block takes on the card, its history and state with it, as
+	// it leaves and comes back: an attention block's pages beside a linear
+	// block's recurrent pair can outweigh the difference in their weights.
+	need := make([]uint64, n)
+	on, _ := probe.DeviceOf(0)
+	for li := range need {
+		before := probe.Bytes()
+		if _, err := rs.MoveBlocks(li, li+1, nn.CPU); err != nil {
+			t.Fatal(err)
+		}
+		need[li] = sat(before, probe.Bytes())
+		if _, err := rs.MoveBlocks(li, li+1, on); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rs.Close()
 	probe.Close()
 
@@ -253,7 +277,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	var st *Instance
 	low, small := -1, -1
 	for k := uint64(1); k <= 6 && small < 0; k++ {
-		g, err = openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(used-k*widest)))...)
+		g, err = openGPU(t, card(gpu.WithBudget(sched.Bytes(used-k*widest)))...)
 		if err != nil || g == nil {
 			noDevice(t, "device", err)
 		}
@@ -267,12 +291,12 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 			case st.devAt(li):
 			case low < 0:
 				low = li
-			case size[li] < size[low] && (small < 0 || size[li] < size[small]):
+			case need[li] < need[low] && size[li] < size[low] && (small < 0 || need[li] < need[small]):
 				small = li
 			}
 		}
-		t.Logf("squeeze of %d blocks: %d of %d placed, lowest owed %d (%d bytes), smaller owed above it %d",
-			k, st.GPULayers(), n, low, size[max(low, 0)], small)
+		t.Logf("squeeze of %d blocks: %d of %d placed, lowest owed %d (%d bytes, %d on the card), smaller owed above it %d",
+			k, st.GPULayers(), n, low, size[max(low, 0)], need[max(low, 0)], small)
 		if small < 0 {
 			st.Close()
 			g.Close()
@@ -286,7 +310,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	if st.Reoffers() != 0 {
 		t.Fatalf("%d re-offer(s) before any room came back", st.Reoffers())
 	}
-	step := max((size[low]-size[small])/4, 64<<10)
+	step := max(min(need[low]-need[small], size[low]-size[small])/4, 64<<10)
 	// The rows' walks formed in the room the blocks left, and give it to the
 	// first block that asks (Stats.OptionalBytes): the budget leaves them
 	// out, so the room that comes back is the steps'.
@@ -298,7 +322,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 		t.Fatalf("the budget less the walks left %d bytes of them, block %d placed %v", b, low, st.devAt(low))
 	}
 	var out [][]float32
-	ahead := false
+	ahead, why := false, ""
 	for i, id := range ids {
 		if !ahead && i > 0 {
 			budget += step
@@ -316,10 +340,10 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 		out = append(out, append([]float32(nil), lg...))
 		if !ahead && !st.devAt(low) {
 			for li := low + 1; li < n; li++ {
-				if st.devAt(li) && size[li] < size[low] {
+				if st.devAt(li) && need[li] < need[low] {
 					ahead = true
-					t.Logf("position %d, budget %d: block %d (%d bytes) placed while block %d (%d bytes) is owed",
-						i, budget, li, size[li], low, size[low])
+					t.Logf("position %d, budget %d: block %d (%d bytes on the card) placed while block %d (%d bytes) is owed",
+						i, budget, li, need[li], low, need[low])
 					break
 				}
 			}
@@ -330,8 +354,9 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 		}
 		if !ahead && st.devAt(low) {
 			t.Fatalf("position %d, budget %d: block %d came back before any smaller block above it: the steps "+
-				"never placed out of order (step %d bytes)", i, budget, low, step)
+				"never placed out of order (step %d bytes; %d used, the last refusal %q)", i, budget, low, step, g.Bytes(), why)
 		}
+		why = g.Err()
 	}
 	if !ahead || st.GPULayers() != n {
 		t.Fatalf("%d of %d blocks placed, out of order %v (%q)", st.GPULayers(), n, ahead, g.Err())
