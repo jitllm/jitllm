@@ -228,16 +228,38 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return err
 		}
 	}
-	return readsEveryStated(s, bound)
+	return readsEveryStated(c, s, names, bound)
 }
 
 // readsEveryStated refuses a source whose container would hold a model-wide
-// tensor no stated part binds: what no program reads cannot be run, and the
-// file is in front of a person here. A block's tensors are its block graph's;
-// the rotary's factors are the step's table's, built from the rotary itself
-// (model.RopeFor) rather than bound as a weight; the towers' tensors are held
-// to the tower's own statement.
-func readsEveryStated(s *jlm.Source, bound map[jlm.Role]bool) error {
+// tensor no stated program binds -- the parts outside the blocks, in bound,
+// and the blocks themselves, whose graphs bind model-wide tensors too
+// (Qwen3.5's n-gram table, read by its block's own pre-read). What no program
+// reads cannot be run, and the file is in front of a person here.
+//
+// The rotary's factors are the step's table's, built from the rotary itself
+// (model.RopeFor) rather than bound as a weight, and the towers' tensors are
+// held to the tower's own statement. A block graph that does not decode here
+// leaves the check unable to name an unread tensor, so it names none; the
+// graph's own statement refuses it where it is built.
+func readsEveryStated(c *jlm.Config, s *jlm.Source, names tensorNames, bound map[jlm.Role]bool) error {
+	bg := &c.Blocks
+	seen := map[uint16]bool{}
+	for li := range min(len(bg.Of), int(c.NLayer+c.PredictionBlocks())) {
+		if seen[bg.Of[li]] {
+			continue
+		}
+		seen[bg.Of[li]] = true
+		g, err := graph.Decode([]byte(bg.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+		if err != nil {
+			return nil
+		}
+		for _, o := range g.Ops {
+			for _, w := range o.Weight {
+				bound[w.Role] = true
+			}
+		}
+	}
 	for _, t := range s.Tensors {
 		if t.Block != jlm.DenseBlock || t.Role.Vision() || bound[t.Role] {
 			continue
