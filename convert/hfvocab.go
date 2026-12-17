@@ -147,9 +147,18 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 		v.Kinds[i] = jlm.TokenUnused
 	}
 	for _, a := range tj.AddedTokens {
-		if a.ID < 0 || int(a.ID) >= len(v.Kinds) {
-			return nil, fmt.Errorf("convert: %s: added token %q has id %d, outside a %d-entry table",
-				p, a.Content, a.ID, len(v.Kinds))
+		if a.ID < 0 {
+			return nil, fmt.Errorf("convert: %s: added token %q has id %d, which is not a slot",
+				p, a.Content, a.ID)
+		}
+		// An added token past the EMBEDDING is unreachable rather than wrong:
+		// no row embeds it, so no prompt can carry it and no head can emit it.
+		// A family's text releases ship the family's tokenizer, whose picture
+		// tokens sit past a text model's rows -- Gemma 3's 1b has 262144 of
+		// them against a tokenizer that names <image_soft_token> at 262144 --
+		// and the reference drops those ids the same way.
+		if int(a.ID) >= len(v.Kinds) {
+			continue
 		}
 		// An added token past the model's vocabulary (qwen's <|im_end|>)
 		// lands in a pad slot, and the slot takes its name so Text(id) and an

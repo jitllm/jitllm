@@ -29,8 +29,6 @@
   },
   "config": {
     "arch": "gemma3",
-    "defaults": {"rope_parameters": {"sliding_attention": {"rope_type": "default", "rope_theta": 10000.0},
-                                     "full_attention": {"rope_type": "default", "rope_theta": 1000000.0}}},
     "keys": {
       "block_count":                      {"uint": "num_hidden_layers ?? 26"},
       "context_length":                   {"uint": "max_position_embeddings ?? 131072"},
@@ -43,18 +41,18 @@
       "attention.layer_norm_rms_epsilon": {"float": "rms_norm_eps ?? 1e-6"},
       "attention.sliding_window":         {"uint": "sliding_window ?? 4096"},
       "attention.sliding_window_pattern": {"bools": "each_match(layer_types ?? every(num_hidden_layers ?? 26, 6, 5, 'full_attention', 'sliding_attention'), 'sliding_attention', true, false)"},
-      "attention.scale":                  {"if": "(query_pre_attn_scalar ?? (head_dim ?? 256)) != (head_dim ?? 256)",
-                                           "float": "(query_pre_attn_scalar) ** -0.5"},
+      "attention.scale":                  {"if": "(query_pre_attn_scalar ?? 256) != (head_dim ?? 256)",
+                                           "float": "(query_pre_attn_scalar ?? 256) ** -0.5"},
       "attention.causal":                 {"if": "use_bidirectional_attention ?? false", "bool": "false"},
       "final_logit_softcapping":          {"if": "(final_logit_softcapping ?? 0) != 0", "float": "final_logit_softcapping"},
-      "rope.freq_base":                   {"float": "(rope_parameters.full_attention ?? (rope_parameters)).rope_theta ?? 1000000"},
-      "rope.freq_base_swa":               {"if": "(rope_parameters.sliding_attention.rope_theta ?? 0) != 0",
-                                           "float": "rope_parameters.sliding_attention.rope_theta"}
+      "rope.freq_base":                   {"float": "(rope_parameters.full_attention ?? (rope_parameters)).rope_theta ?? rope_theta ?? 1000000"},
+      "rope.freq_base_swa":               {"if": "(rope_parameters.sliding_attention.rope_theta ?? rope_local_base_freq ?? 0) != 0",
+                                           "float": "rope_parameters.sliding_attention.rope_theta ?? rope_local_base_freq"}
     },
     "vocab": "vocab_size ?? 262208",
     "head": {"tensor": "lm_head.weight", "tied": "tie_word_embeddings ?? true"},
     "activation": "hidden_activation ?? (hidden_act ?? 'gelu_pytorch_tanh')",
-    "rope_scaling": "rope_parameters.full_attention ?? (rope_parameters)"
+    "rope_scaling": "rope_parameters.full_attention ?? (rope_parameters ?? rope_scaling)"
   },
   "tensors": {
     "block_prefix": "model.layers.",

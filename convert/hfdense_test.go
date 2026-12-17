@@ -241,6 +241,22 @@ func TestDenseHFClassDefaults(t *testing.T) {
 			// the architecture's sixth.
 			return denseOK(c.SWAPeriod == 4 && c.SWAWindow == 4096 && c.FinalSoftcap == 30)
 		}},
+		{"Gemma3ForCausalLM", `, "rope_theta": 8000000.0, "rope_local_base_freq": 20000.0,
+			"rope_scaling": {"rope_type": "linear", "factor": 8.0}`, nil, func(c *Config) string {
+			// The spelling every RELEASE carries: a top-level rope_theta, a
+			// top-level local base and a top-level rope_scaling, with no
+			// rope_parameters object at all. transformers 5 migrates all
+			// three, so no fixture saved by it can reach them.
+			// The linear scaling is the rotary method's, read off the same
+			// object, so what the Config carries is the two bases; the method
+			// is proven by the config not being refused for an unread key.
+			return denseOK(c.RopeBase == 8e6 && c.RopeBaseSWA == 2e4)
+		}},
+		{"Gemma3ForCausalLM", `, "head_dim": 128`, nil, func(c *Config) string {
+			// An absent query_pre_attn_scalar is the class's 256, NOT the head
+			// width.
+			return denseOK(c.HeadDim == 128 && c.AttnScale > 0.0624 && c.AttnScale < 0.0626)
+		}},
 		{"Gemma3ForCausalLM", `, "query_pre_attn_scalar": 64, "use_bidirectional_attention": true`, nil,
 			func(c *Config) string {
 				// query_pre_attn_scalar is the softmax scale, which the
