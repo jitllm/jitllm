@@ -57,6 +57,31 @@ func (p Profile) clone() Profile {
 	return p
 }
 
+// eachPass is p with f applied to every pass of BOTH its lists. A profile
+// holds the wide passes and the narrow ones, and `on` swaps them for the
+// host's tier, so a modifier that rewrites one list alone is silently
+// ignored on the other tier's host -- a knob a gate pins and a narrow host
+// never takes.
+func (p Profile) eachPass(f func(Pass) Pass) Profile {
+	p.Passes, p.Narrow = slices.Clone(p.Passes), slices.Clone(p.Narrow)
+	for _, ps := range [][]Pass{p.Passes, p.Narrow} {
+		for i, x := range ps {
+			ps[i] = f(x)
+		}
+	}
+	return p
+}
+
+// withoutPasses is p holding no pass drop reports, in both its lists; see
+// eachPass.
+func (p Profile) withoutPasses(drop func(Pass) bool) Profile {
+	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), drop)
+	if p.Narrow != nil {
+		p.Narrow = slices.DeleteFunc(slices.Clone(p.Narrow), drop)
+	}
+	return p
+}
+
 // narrows reports whether p forms device d's kernels from its narrow passes.
 func (p Profile) narrows(d Device) bool {
 	return p.Narrow != nil && d.ISA&p.Floor == p.Floor && d.ISA&p.Wide != p.Wide
