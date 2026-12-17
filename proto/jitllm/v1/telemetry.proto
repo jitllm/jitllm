@@ -154,6 +154,10 @@ message BatchStats {
   int64 separate_steps = 17;
   // The loop's standing choice for each row count it has stepped.
   repeated JointChoice choices = 18;
+  // Completed prompts offered to the memory cache, and the time that took,
+  // between a prompt's first token and the step after it.
+  int64 seals = 19;
+  int64 seal_millis = 20;
 }
 
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one

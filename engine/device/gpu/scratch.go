@@ -976,6 +976,9 @@ func (g *devTier) prewarmHeadKernels() {
 	for w := range g.bbs {
 		widths = append(widths, w)
 	}
+	for i, w := range widths {
+		widths[i] = g.takeRows(w)
+	}
 	slices.Sort(widths)
 	for i, w := range widths {
 		if w < 1 || i > 0 && w == widths[i-1] {

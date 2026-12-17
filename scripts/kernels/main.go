@@ -12,8 +12,10 @@
 // every block and the head on it through the engine's own placement, runs a
 // prompt and a few tokens on buffers that hold nothing, and writes each
 // kernel the device was asked to compile as its API's code, with what the
-// tokens launched of it. The architecture's figures are backend/archs.json's;
-// a part's units, L2 and memory are flags.
+// tokens launched of it (index.json), and each form the device holds with
+// the asks it serves, its kernels and their launches (forms.json): a kernel
+// that never launches is traced to its form there. The architecture's
+// figures are backend/archs.json's; a part's units, L2 and memory are flags.
 //
 // analyse and compare compile each kernel with the CUDA toolkit (ptxas,
 // cuobjdump; nvcc for a .cu, with -nvcc passed through), or take its

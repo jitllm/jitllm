@@ -577,13 +577,14 @@ type Stats struct {
 	// PromptForms is BlockForms for the block's served prompt parts.
 	PromptForms []int
 	// PartsFormed counts the composer's forms the device compiled (a Key it
-	// held no compiled form of), PartKernels their kernels' driver
-	// compiles, and ScratchBuilds the batched scratches built: the census
+	// held no compiled form of), PartKernels their kernels, KernelsShared
+	// those of them a kernel the device held already served (kernCache), no
+	// driver compile made, and ScratchBuilds the batched scratches built: the census
 	// of what a placement composes, which no prompt, step or session after
 	// it moves. LaneBuilds is the scratches a lane cloned for a session
 	// running beside another built (cloneLane): lane0's forms, composing
 	// and compiling nothing, sized by how many sessions run at once.
-	PartsFormed, PartKernels, ScratchBuilds, LaneBuilds int
+	PartsFormed, PartKernels, KernelsShared, ScratchBuilds, LaneBuilds int
 	// FormsKept counts the forms a part was served from that no part
 	// launched any more, kept compiled since (a block coming back to a
 	// device it left), and KernelsKept their kernels: the compiles a
@@ -1114,6 +1115,7 @@ func (s *Stats) add(o Stats) {
 	s.FormedInWalk += o.FormedInWalk
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
+	s.KernelsShared += o.KernelsShared
 	s.FormsKept += o.FormsKept
 	s.KernelsKept += o.KernelsKept
 	s.ScratchBuilds += o.ScratchBuilds
@@ -1753,6 +1755,11 @@ func (g *devTier) keepFreed(n uint64) uint64 {
 // scratch they run in is a lane (devsess.go); a devTier is the three seen
 // together.
 type devShared struct {
+	// kerns is the card's compiled kernels, which every view's forms share:
+	// two sessions or two instances on one card compile a kernel once. Under
+	// kerns.mu, not mu: forms compile side by side (compileCodes), and a
+	// form closing lets its kernels go under it.
+	kerns kernCache
 	// headRowCap lowers HeadRowBytes where the projection and its per-row
 	// logits do not fit beside a block slot on a card that is the
 	// projection's only device (PrepHead); 0 leaves it.
@@ -3934,4 +3941,29 @@ func (g *GPU) SetSyncSchedule(m backend.SyncSchedule) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// FormKernels is one form a device holds: the asks it serves and its
+// kernels, for a tool that counts which forms' kernels a run launched.
+type FormKernels struct {
+	Device  string
+	Asks    []string
+	Kernels []backend.Kernel
+}
+
+// FormKernels is every form each device holds now.
+func (g *GPU) FormKernels() []FormKernels {
+	var out []FormKernels
+	for _, d := range g.devs {
+		d.mu.Lock()
+		for _, f := range d.servedForms {
+			fk := FormKernels{Device: label(d.dev, d.ord), Asks: slices.Clone(f.asks)}
+			for _, c := range f.codes {
+				fk.Kernels = append(fk.Kernels, c.k)
+			}
+			out = append(out, fk)
+		}
+		d.mu.Unlock()
+	}
+	return out
 }
