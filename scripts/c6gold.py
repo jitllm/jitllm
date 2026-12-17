@@ -64,27 +64,34 @@ def phi2():
     return PhiForCausalLM, cfg, "phi-2"
 
 
-def gptneox():
-    from transformers import GPTNeoXConfig, GPTNeoXForCausalLM
-    # Pythia's shape: the parallel residual off TWO LayerNorms (phi2's parallel
-    # block has one), every projection and every norm biased, the erf GELU, and
-    # NEOX rotary on a QUARTER of each head (4 of 16). q, k and v are stored as
-    # one per-head interleaved projection on this side and as three stacked
-    # blocks in the GGUF, which is the cut the container states.
-    #
-    # The keys are the class's pre-5 spelling (rotary_pct, rotary_emb_base),
-    # which is what the reference converter's module reads: transformers 5
-    # migrates both into rope_parameters, and its GPT-NeoX module has not
-    # followed, so a checkpoint re-saved by transformers 5 cannot be written
-    # to a GGUF at all. Build this fixture with the transformers the reference
-    # pins (4.57.6, PYTHONPATH=<a 4.57.6 install>); the transformers 5 reading
-    # of the same class is scripts/hfgold.py's synth-hf-gptneox.
-    cfg = GPTNeoXConfig(vocab_size=50304, hidden_size=64, intermediate_size=256,
-                        num_hidden_layers=3, num_attention_heads=4, rotary_pct=0.25,
-                        rotary_emb_base=10000, hidden_act="gelu", layer_norm_eps=1e-5,
-                        max_position_embeddings=2048, use_parallel_residual=True,
-                        tie_word_embeddings=False)
-    return GPTNeoXForCausalLM, cfg, "gptneox"
+def gptneox(parallel):
+    def spec():
+        from transformers import GPTNeoXConfig, GPTNeoXForCausalLM
+        # Pythia's shape: the residual off TWO LayerNorms (phi2's parallel block
+        # has one), every projection and every norm biased, the erf GELU, and
+        # NEOX rotary on a QUARTER of each head (4 of 16). q, k and v are stored
+        # as one per-head interleaved projection on this side and as three
+        # stacked blocks in the GGUF, which is the cut the container states.
+        #
+        # Both residuals are built, because both are GPT-NeoX: the parallel twin
+        # reads the FFN's norm off the block's input, the serial one off the
+        # attention's output, and the converter takes which from the file's
+        # use_parallel_residual. Pythia and GPT-NeoX-20B are parallel.
+        #
+        # The keys are the class's pre-5 spelling (rotary_pct, rotary_emb_base),
+        # which is what the reference converter's module reads: transformers 5
+        # migrates both into rope_parameters, and its GPT-NeoX module has not
+        # followed, so a checkpoint re-saved by transformers 5 cannot be written
+        # to a GGUF at all. Build these fixtures with the transformers the
+        # reference pins (4.57.6, PYTHONPATH=<a 4.57.6 install>); the
+        # transformers 5 reading of the class is hfgold.py's synth-hf-gptneox.
+        cfg = GPTNeoXConfig(vocab_size=50304, hidden_size=64, intermediate_size=256,
+                            num_hidden_layers=3, num_attention_heads=4, rotary_pct=0.25,
+                            rotary_emb_base=10000, hidden_act="gelu", layer_norm_eps=1e-5,
+                            max_position_embeddings=2048, use_parallel_residual=parallel,
+                            tie_word_embeddings=False)
+        return GPTNeoXForCausalLM, cfg, "gptneox"
+    return spec
 
 
 def starcoder():
@@ -455,7 +462,8 @@ SPECS = {
     "synth-exaone4": exaone4,
     "synth-mistral3": mistral3,
     "synth-phi2": phi2,
-    "synth-gptneox": gptneox,
+    "synth-gptneox": gptneox(True),
+    "synth-gptneox-ser": gptneox(False),
     "synth-starcoder2": starcoder2,
     "synth-nemotron": nemotron,
     "synth-falcon": falcon(False),
