@@ -177,6 +177,9 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
 		t.Fatal(err)
 	}
+	as, bs := r.a.gpuTier().Stats(), r.b.gpuTier().Stats()
+	t.Logf("loaded: a %d blocks, spends %d (walks %d); b %d blocks, spends %d (walks %d)",
+		instBlocks(r.a), as.BudgetUsed, as.OptionalBytes, instBlocks(r.b), bs.BudgetUsed, bs.OptionalBytes)
 	if n, all := instBlocks(r.a), int(r.a.m.Cfg.NLayer); n != all || instBlocks(r.b) == 0 {
 		t.Fatalf("a holds %d of %d blocks and b %d at the load: the card does not hold a whole and b beside it, so the gate sees nothing", n, all, instBlocks(r.b))
 	}
@@ -208,8 +211,11 @@ func (r *historyRoomRun) talk(t *testing.T, tokens int) {
 			r.history++
 		}
 	}
-	t.Logf("a %d of %d blocks on the card, %d sent to the CPU, %d history pages to host memory; b %d blocks; %d moves for a's history",
-		r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, instBlocks(r.b), r.history)
+	as, bs := r.a.gpuTier().Stats(), r.b.gpuTier().Stats()
+	t.Logf("a %d of %d blocks on the card, %d sent to the CPU, %d history pages to host memory; b %d blocks; %d moves for a's history; "+
+		"a spends %d (walks %d, history %d), b %d (walks %d, history %d)",
+		r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, instBlocks(r.b), r.history,
+		as.BudgetUsed, as.OptionalBytes, as.KVBytes, bs.BudgetUsed, bs.OptionalBytes, bs.KVBytes)
 }
 
 // TestAHistoryMakesRoomOnItsCard: a talking model holds its card whole, an

@@ -442,9 +442,13 @@ func (g *devTier) roomOrReclaim(n uint64) bool {
 // highest resident ones no one pinned or is reading, until n leaves them a
 // slot to swap through (swapRoom), then the pager takes it (reclaim). One
 // streamed block frees nothing -- it needs its slot back to run. Nothing stays
-// marked when they cannot cover n. Callers hold g.mu, outside any submission.
+// marked when they cannot cover n. The optional parts go first
+// (giveOptional) where n held for good does not fit beside them with a slot
+// left: room alone is not what its callers ask (keepsSlot), and where it was
+// there, streaming is what makes the room. Callers hold g.mu, outside any
+// submission.
 func (g *devTier) streamForRoom(n uint64) bool {
-	if g.dropOptional(n) {
+	if fits := func() bool { return g.room(n) && g.keepsSlot(n) }; !fits() && g.giveOptional(fits) {
 		return true
 	}
 	if g.stream == nil {

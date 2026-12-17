@@ -519,10 +519,10 @@ func (g *GPU) exclusive(d *devTier, f func()) {
 }
 
 // squeeze lowers d's budget to target without paging: its history pools give
-// back their free pages, and while it holds more than target it refuses the
-// history a step reserves, so the engine moves its blocks off (relocation,
-// naming the CPU or a later card) or, with nowhere to move them, pages them
-// (SettleSqueeze).
+// back their free pages, its optional parts their room, and while it holds
+// more than target it refuses the history a step reserves, so the engine
+// moves its blocks off (relocation, naming the CPU or a later card) or, with
+// nowhere to move them, pages them (SettleSqueeze).
 func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 	g.exclusive(d, func() {
 		if p := d.pool; p != nil && !p.Host() {
@@ -531,6 +531,9 @@ func (g *GPU) squeeze(d *devTier, target, free, floor uint64) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.setBudget(target, false)
+		// The optional parts are the first room a squeeze takes, on every
+		// tier alike, before any block is asked to move.
+		d.giveOptional(d.squeezeMet)
 		d.squeezed.Store(d.over())
 		d.KeepFreeShrinks++
 	})
@@ -604,18 +607,27 @@ func (g *GPU) SettleSqueeze() {
 // block; once under, the squeeze is over. A device of a pool other devices
 // spend answers for its own budget, its part of the card's shortfall
 // (planKeep): the pool is over until every member has moved, and the first
-// to step would give the others' parts too.
+// to step would give the others' parts too. The optional parts give their
+// room first (giveOptional), as they do at the squeeze: no block moves while
+// they hold any.
 func (g *devTier) squeezeRefuses() bool {
 	if !g.squeezed.Load() {
 		return false
 	}
-	if over := g.over(); (g.shared() || g.pool.spentBeside()) && g.used <= g.limit || !over {
+	if g.squeezeMet() || g.giveOptional(g.squeezeMet) {
 		g.squeezed.Store(false)
 		return false
 	}
 	g.failRoom(fmt.Sprintf("%.2f GiB held over a %.2f GiB budget its free-memory floor left",
 		float64(g.used)/(1<<30), float64(g.limit)/(1<<30)))
 	return true
+}
+
+// squeezeMet says the device holds no more than a squeeze left it: its own
+// budget where other devices spend its pool, the pool's too where none does
+// (squeezeRefuses). Callers hold g.mu.
+func (g *devTier) squeezeMet() bool {
+	return (g.shared() || g.pool.spentBeside()) && g.used <= g.limit || !g.over()
 }
 
 // DeviceRef is the name a floor finds a device by when -devices did not name

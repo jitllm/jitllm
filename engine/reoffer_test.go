@@ -243,7 +243,7 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 		t.Fatalf("the unsqueezed card placed %d of %d blocks: %q", rs.GPULayers(), n, probe.Err())
 	}
 	ref := reofferRun(t, rs, ids, -1, nil)
-	used := probe.Bytes()
+	used := placedBytes(probe)
 	rs.Close()
 	probe.Close()
 
@@ -287,7 +287,16 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 		t.Fatalf("%d re-offer(s) before any room came back", st.Reoffers())
 	}
 	step := max((size[low]-size[small])/4, 64<<10)
-	budget := g.Budgets()[0].Limit
+	// The rows' walks formed in the room the blocks left, and give it to the
+	// first block that asks (Stats.OptionalBytes): the budget leaves them
+	// out, so the room that comes back is the steps'.
+	budget := g.Budgets()[0].Limit - g.Stats().OptionalBytes
+	if _, err := g.SetBudget(budget); err != nil {
+		t.Fatal(err)
+	}
+	if b := g.Stats().OptionalBytes; b != 0 || st.devAt(low) {
+		t.Fatalf("the budget less the walks left %d bytes of them, block %d placed %v", b, low, st.devAt(low))
+	}
 	var out [][]float32
 	ahead := false
 	for i, id := range ids {
