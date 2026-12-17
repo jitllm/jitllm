@@ -329,11 +329,9 @@ func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool)
 	p.keepMu.Lock()
 	defer p.keepMu.Unlock()
 	if d.keepSeen == p.keepGen {
-		f, err := freeOf(d.dev)
-		if err != nil {
+		if !p.planKeep(d.dev, d.devShared) {
 			return keepNone, 0, 0, 0, false
 		}
-		p.planKeep(f, d.devShared)
 		d.mu.Lock()
 		d.KeepFreeReads++
 		d.mu.Unlock()
@@ -362,7 +360,13 @@ func (p *Pool) keepPlan(d *devTier) (op keepOp, to, free, floor uint64, ok bool)
 // the floor and keepBand is divided in proportion to what each lacks of its
 // opening budget. With one member this is the device's own watch: the
 // budget it holds and the free memory past the floor and keepBand.
-func (p *Pool) planKeep(free uint64, by *devShared) {
+//
+// The members' holdings are read before the card's free memory, dev's
+// reading: a member's lock is held for the whole of its squeeze, and free
+// memory read before the plan waited for it would not show the bytes the
+// squeeze gave back while the holdings do, so the plan would ask for them
+// a second time. It reports false where the read failed.
+func (p *Pool) planKeep(dev backend.Device, by *devShared) bool {
 	p.mu.Lock()
 	ms := p.keepMs[:0]
 	for _, m := range p.members {
@@ -371,15 +375,21 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 		}
 	}
 	p.mu.Unlock()
-	p.keepGen++
 	var floor uint64
 	for _, m := range ms {
 		floor = max(floor, m.floor)
-	}
-	for _, m := range ms {
 		m.mu.Lock()
 		m.keepUsed, m.keepLimit = m.used, m.limit
 		m.mu.Unlock()
+	}
+	free, err := freeOf(dev)
+	if err != nil {
+		clear(ms)
+		p.keepMs = ms
+		return false
+	}
+	p.keepGen++
+	for _, m := range ms {
 		m.keepGen, m.keepOp, m.keepTo = p.keepGen, keepNone, 0
 		if free >= floor || m.keepLimit <= m.keepPlanned {
 			m.keepPlanned = 0
@@ -457,6 +467,7 @@ func (p *Pool) planKeep(free uint64, by *devShared) {
 	}
 	clear(ms)
 	p.keepMs = ms
+	return true
 }
 
 // keepFloor moves d's budget as its card's floor plan asks (Pool.keepPlan):

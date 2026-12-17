@@ -474,8 +474,9 @@ type Stats struct {
 	// rows' walks') instances hold: the room they give back to a block, its
 	// history or the page space before any block pages (dropOptional).
 	OptionalBytes uint64
-	// Allocated is what the device's buffers hold by the backend's own count
-	// (backend.AllocCounter), 0 where it keeps none, and RoundingBytes the
+	// Allocated is what the tier's buffers hold by the backend's own count
+	// (backend.AllocCounter, the tier's part where it keeps one per tier,
+	// backend.CountedAlloc), 0 where it keeps none, and RoundingBytes the
 	// part of BudgetUsed that is the driver's page rounding of them.
 	Allocated, RoundingBytes uint64
 	// ReservedPrompt and ReservedStep are the prompt chunk and the ragged
@@ -1554,13 +1555,19 @@ func (g *devTier) alloc(n int) (backend.Buf, error) {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)
 		}
 	}
+	if g.ownCnt != nil {
+		return g.ownAlloc.AllocFor(n, g.ownCnt)
+	}
 	return g.dev.Alloc(n)
 }
 
-// footIdle is what the device's buffers cost the card, less the free slots
-// of its pieces (settleRounding).
+// footIdle is what this tier's buffers cost the card: its own count, else
+// the device's less the free slots of its pieces (settleRounding).
 func (g *devTier) footIdle() int64 {
-	if g.cnt == nil {
+	switch {
+	case g.ownCnt != nil:
+		return int64(g.ownCnt.Footprint())
+	case g.cnt == nil:
 		return 0
 	}
 	return int64(g.cnt.Footprint()) - int64(g.cnt.Idle())
@@ -1906,6 +1913,12 @@ type devShared struct {
 	// here, because an interface assertion on the step's path allocated its
 	// type cache inside a warm decode (model.TestDecodeDoesNotAllocate).
 	cnt backend.AllocCounter
+	// ownAlloc allocates on dev for this tier's own count, ownCnt, nil where
+	// dev keeps none (backend.CountedAlloc): a sibling tier spends dev beside
+	// this one and the device's count is both tiers', so a scratch window
+	// and the rounding read this tier's alone.
+	ownAlloc backend.CountedAlloc
+	ownCnt   *backend.Count
 	// rounding is the driver's page rounding charged so far (settleRounding).
 	rounding uint64
 	// kvPromise is the positions of history a scheduler has admitted rows
@@ -2543,18 +2556,21 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why = "the caller set it"
 	}
 	cnt, _ := s.Dev.(backend.AllocCounter)
+	ownAlloc, ownCnt := ownCount(s.Dev, cnt)
 	g.devs = append(g.devs, newDevice(&devShared{
-		Config: cfg,
-		tot:    Stats{Device: label(s.Dev, i)},
-		dev:    s.Dev,
-		cnt:    cnt,
-		pool:   pool,
-		why:    why,
-		ord:    i,
-		name:   DeviceName(s.Name),
-		res:    map[resKey]*resident{},
-		limit:  limit,
-		floor:  s.Floor,
+		Config:   cfg,
+		tot:      Stats{Device: label(s.Dev, i)},
+		dev:      s.Dev,
+		cnt:      cnt,
+		ownAlloc: ownAlloc,
+		ownCnt:   ownCnt,
+		pool:     pool,
+		why:      why,
+		ord:      i,
+		name:     DeviceName(s.Name),
+		res:      map[resKey]*resident{},
+		limit:    limit,
+		floor:    s.Floor,
 		// The pool's limit is read below, once it is the pool's.
 		keepCap: limit,
 	}))
