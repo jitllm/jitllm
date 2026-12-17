@@ -21,12 +21,9 @@ func TestPrologueAdmitsWhatALaunchCosts(t *testing.T) {
 	// over its bus -- is what pairs it with the table's measurement of that
 	// hardware (cost.Row). Its name is not asked for, and would pair a
 	// different part of the same name with this row.
-	p, err := cost.Of(cost.Stated{API: "ptx", Arch: "sm_70", Kind: composer.DeviceGPU,
+	p := cost.Of(cost.Stated{API: "ptx", Arch: "sm_70", Kind: composer.DeviceGPU,
 		Units: 80, Slots: 80 * 2048, Lanes: 32, Partitions: 4, ClockHz: 1.53e9,
 		MemClockHz: 877e6, MemBusBits: 4096})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if p.Source != "probe" {
 		t.Fatalf("the V100 is priced from %q, and this gate needs the measured row: a derivation states no launch", p.Source)
 	}

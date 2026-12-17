@@ -53,10 +53,7 @@ func TestADeviceOfNoRowIsDerived(t *testing.T) {
 	if p, ok := Row(s); ok {
 		t.Fatalf("the table paired %q with %s on %s", s.Name, p.Name, p.API)
 	}
-	p, err := Of(s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := Of(s)
 	if !p.Derived() || p.Source != "derived: its memory clock over its bus" {
 		t.Fatalf("source %q, want a derivation naming where the memory rate came from", p.Source)
 	}
@@ -114,8 +111,8 @@ func TestADeviceOfNoRowIsDerived(t *testing.T) {
 			t.Errorf("a %d-unit card named %q was paired with the %d-unit row of that name",
 				q.Units, q.Name, r.Device.Units)
 		}
-		if r, err := Of(q); err != nil || !r.Derived() {
-			t.Errorf("a card named %q is priced from %+v (%v), want a derivation", q.Name, r.Source, err)
+		if r := Of(q); !r.Derived() {
+			t.Errorf("a card named %q is priced from %q, want a derivation", q.Name, r.Source)
 		}
 	}
 }
@@ -136,10 +133,7 @@ func TestARowOfTheSameHardwareWins(t *testing.T) {
 		s := Stated{API: p.API, Arch: "sm_90", Name: "another label for the same part", Kind: composer.DeviceGPU,
 			Units: p.Device.Units, Slots: p.Device.Slots, Lanes: p.Device.Lanes, Partitions: 4,
 			MemClockHz: p.Device.Bandwidth / 2 / 512 * 8, MemBusBits: 512, ClockHz: 1e9}
-		q, err := Of(s)
-		if err != nil {
-			t.Fatalf("%s on %s: %v", p.Name, p.API, err)
-		}
+		q := Of(s)
 		if q.Source != "probe" || q.Device != p.Device {
 			t.Errorf("%s on %s: priced from %q, want its measured row", p.Name, p.API, q.Source)
 			continue
@@ -158,29 +152,30 @@ func TestARowOfTheSameHardwareWins(t *testing.T) {
 // (tune.CardKey, the device UUID), which no name reaches.
 func TestTwoIdenticalCardsDoNotCollapse(t *testing.T) {
 	one, other := stated("two cards share this name", statedUnits), stated("two cards share this name", 2*statedUnits)
-	a, err := Of(one)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := Of(other)
-	if err != nil {
-		t.Fatal(err)
-	}
+	a, b := Of(one), Of(other)
 	if a.Device.Slots == b.Device.Slots || a.Device.Rates[ClassFloat].Total == b.Device.Rates[ClassFloat].Total {
 		t.Fatalf("two differently sized parts of one name are priced alike: %d and %d slots",
 			a.Device.Slots, b.Device.Slots)
 	}
-	same, err := Of(stated("two cards share this name", statedUnits))
-	if err != nil || same.Device != a.Device {
-		t.Fatalf("one hardware stated twice is priced differently (%v)", err)
+	if same := Of(stated("two cards share this name", statedUnits)); same.Device != a.Device {
+		t.Fatal("one hardware stated twice is priced differently")
 	}
 }
 
-// TestADeviceStatingTooLittleIsRefused holds a device that states no
-// resident threads, no subgroup or no memory rate to being refused by name
-// of what it lacks, rather than priced from a number no device states (which
-// is what a default resident count or a default bandwidth would be).
-func TestADeviceStatingTooLittleIsRefused(t *testing.T) {
+// TestADeviceStatingTooLittleIsStillPriced holds a device that states no
+// resident threads, no subgroup or no memory rate to being PRICED anyway,
+// with a figure standing in and Unstated naming it. jitllm does not refuse a
+// device: a discrete card under Vulkan states no memory clock and no bus,
+// and the engine has to run on it. A profile that stands a figure in says so
+// in Source, and the first measurement of the device replaces it.
+//
+// The violation: a refusal, or a figure of zero left where the estimate
+// would read it as free. Each case asserts a positive figure and a non-empty
+// Unstated, so neither a refusal nor a silent zero passes.
+func TestADeviceStatingTooLittleIsStillPriced(t *testing.T) {
+	// The host's row a device whose memory nothing states is priced from
+	// until it is measured.
+	host := &Device{Bandwidth: 7.4e10}
 	for _, c := range []struct {
 		what string
 		edit func(*Stated)
@@ -191,29 +186,57 @@ func TestADeviceStatingTooLittleIsRefused(t *testing.T) {
 		{"its memory rate", func(s *Stated) { s.MemClockHz, s.MemBusBits = 0, 0 }, "memory rate"},
 	} {
 		s := stated("a card with no row", 40)
+		s.Host = host
 		c.edit(&s)
-		p, err := Derive(s)
-		if err == nil {
-			t.Errorf("a device stating nothing of %s was priced: %+v", c.what, p.Device)
-			continue
+		un := s.Unstated()
+		if len(un) != 1 || !strings.Contains(un[0], c.says) {
+			t.Errorf("a device stating nothing of %s names %v as unstated, want the one figure", c.what, un)
 		}
-		if !strings.Contains(err.Error(), c.says) || !strings.Contains(err.Error(), HardwareCommand) {
-			t.Errorf("%s: %v -- the refusal names neither the figure nor the command that measures it", c.what, err)
+		p := Derive(s)
+		if !p.Derived() {
+			t.Errorf("a device stating nothing of %s is priced from %q, want a derivation", c.what, p.Source)
+		}
+		d := p.Device
+		if d.Slots < 1 || d.Lanes < 1 || !(d.Bandwidth > 0) {
+			t.Errorf("a device stating nothing of %s is priced with %d slots, %d lanes, %g B/s: a figure the estimate reads as free",
+				c.what, d.Slots, d.Lanes, d.Bandwidth)
 		}
 	}
-	// A device whose memory is the host's states its rate through the host.
+	// A device whose memory is the host's states its rate through the host,
+	// and says so; one that shares nothing takes the host's rate as a figure
+	// standing in, and says that instead.
 	s := stated("an integrated part", 8)
 	s.MemClockHz, s.MemBusBits, s.Unified = 0, 0, true
-	if _, err := Derive(s); err == nil {
-		t.Error("a unified device with no host profile was priced")
+	if s.MemoryStated() {
+		t.Error("a unified device with no host profile claims to state its memory rate")
 	}
-	s.Host = &Device{Bandwidth: 7.4e10}
-	p, err := Derive(s)
-	if err != nil {
-		t.Fatal(err)
+	s.Host = host
+	if !s.MemoryStated() {
+		t.Error("a unified device with a host profile states its memory rate through the host")
 	}
-	if p.Device.Bandwidth != 7.4e10 || !strings.Contains(p.Source, "host") {
-		t.Fatalf("a unified device reads %g from %q, want the host's rate", p.Device.Bandwidth, p.Source)
+	p := Derive(s)
+	if p.Device.Bandwidth != 7.4e10 || !strings.Contains(p.Source, "which it shares") {
+		t.Fatalf("a unified device reads %g from %q, want the host's rate as its own", p.Device.Bandwidth, p.Source)
+	}
+	disc := stated("a discrete card under an API that states no clock", 40)
+	disc.MemClockHz, disc.MemBusBits, disc.ClockHz, disc.Arch = 0, 0, 0, ""
+	disc.Host = host
+	if disc.MemoryStated() {
+		t.Error("a card stating no clock and no bus claims to state its memory rate")
+	}
+	if p := Derive(disc); p.Device.Bandwidth != 7.4e10 || !strings.Contains(p.Source, "standing in") {
+		t.Fatalf("a card stating no memory rate reads %g from %q, want the host's standing in", p.Device.Bandwidth, p.Source)
+	}
+	// And with nothing at all to stand in, it is still a profile rather than
+	// a refusal: every figure the estimate reads as free is the one thing
+	// this must not produce, and that is what Unstated reports.
+	bare := Stated{API: "spirv", Kind: composer.DeviceGPU}
+	q := Derive(bare)
+	if q.Device.Slots < 1 || q.Device.Lanes < 1 {
+		t.Fatalf("a device stating nothing is priced with %d slots and %d lanes", q.Device.Slots, q.Device.Lanes)
+	}
+	if len(bare.Unstated()) != 3 {
+		t.Fatalf("a device stating nothing names %v as unstated, want all three figures", bare.Unstated())
 	}
 }
 
@@ -241,10 +264,7 @@ func TestEveryClassIsNamed(t *testing.T) {
 // time at all and win every comparison.
 func TestADerivedDevicePrices(t *testing.T) {
 	f := composing(t, composeModel()+".jlm")
-	p, err := Derive(stated("a card nothing has measured", statedUnits))
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := Derive(stated("a card nothing has measured", statedUnits))
 	s := composer.Step{Rows: 1, Page: 64, Keys: 9}
 	c, err := Estimate(composer.Default(), f, s, func(composer.Part) Device { return p.Device })
 	if err != nil {

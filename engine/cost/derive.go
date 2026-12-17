@@ -1,7 +1,6 @@
 package cost
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -64,14 +63,21 @@ func (s Stated) Threads() int {
 // figure comes from: the memory clock over the bus it reports, counting the
 // two transfers a clock DDR and HBM both make -- the peak the vendor
 // documents and the toolkit's deviceQuery prints -- or the host's measured
-// rate where the device's memory IS the host's. 0 and "" where nothing
-// states it.
+// rate where the device's memory IS the host's.
 //
 // Neither figure is the rate a kernel reaches, and they miss it from
 // opposite sides. A documented peak is a ceiling: the table's cards measure
 // 0.62 to 0.97 of theirs. The host's rate is a floor for a device sharing
 // its memory: an M4's GPU reads 94 GB/s of the same DRAM its cores read 74
 // GB/s of, and nothing states a GPU's share of a shared bus.
+//
+// Where a device states neither -- a discrete card under Vulkan, which
+// reports no clock and no bus -- the host's rate stands in, which is an
+// approximation and not a bound in either direction: a card's own memory is
+// usually faster than the host's and a low-end one is slower. MemoryStated
+// is false for it, and a caller that can run on the device measures the rate
+// instead (probe.ReadRate, kept by the card's UUID in the tune store). 0 and
+// "" only where nothing states even that.
 func (s Stated) MemoryRate() (float64, string) {
 	if s.MemClockHz > 0 && s.MemBusBits > 0 {
 		return s.MemClockHz * float64(s.MemBusBits) / 8 * 2, "its memory clock over its bus"
@@ -79,7 +85,37 @@ func (s Stated) MemoryRate() (float64, string) {
 	if s.Unified && s.Host != nil && s.Host.Bandwidth > 0 {
 		return s.Host.Bandwidth, "the host's memory, which it shares"
 	}
-	return 0, ""
+	if s.Host != nil && s.Host.Bandwidth > 0 {
+		return s.Host.Bandwidth, "the host's memory rate, standing in until this device is measured"
+	}
+	return 0, "nothing: its memory rate is unmeasured"
+}
+
+// MemoryStated reports that the rate MemoryRate gives is this device's own:
+// the peak its vendor documents from the clock and bus its runtime reports,
+// or the host's where the device's memory IS the host's. False where the
+// rate is the host's standing in for a figure nothing states, which only a
+// measurement of the device itself replaces (tune.Store.Card).
+func (s Stated) MemoryStated() bool {
+	return (s.MemClockHz > 0 && s.MemBusBits > 0) || (s.Unified && s.Host != nil && s.Host.Bandwidth > 0)
+}
+
+// Unstated names each figure nothing states of s, in the order a message
+// lists them, and that only a measurement of the device gives: for a caller
+// deciding what to measure, and for saying where a profile's figures came
+// from. Empty where the device states every figure the derivation reads.
+func (s Stated) Unstated() []string {
+	var out []string
+	if s.Threads() <= 0 {
+		out = append(out, "resident threads (its units, and the threads a unit holds)")
+	}
+	if s.Lanes <= 0 {
+		out = append(out, "subgroup width")
+	}
+	if !s.MemoryStated() {
+		out = append(out, "memory rate (neither a memory clock over a bus, nor a host whose memory it shares)")
+	}
+	return out
 }
 
 // Derive is the profile s states: the figures the device's runtime reports
@@ -91,30 +127,31 @@ func (s Stated) MemoryRate() (float64, string) {
 // memory rate came from, so a caller can tell a derivation from a
 // measurement.
 //
-// It refuses a device that states too little to be priced at all, naming
-// each figure nothing states and the command that measures the device
-// instead: an estimate resting on a number no device states would be a guess
-// wearing a measurement's clothes.
-func Derive(s Stated) (Profile, error) {
-	threads := s.Threads()
+// It never refuses. A device that states one of these figures and not
+// another is still a device the engine must run on, and a profile that
+// stands a figure in -- saying so, in Source -- lets a placement be priced
+// where a refusal would leave it unpriced: a subgroup nothing guarantees is
+// one lane, a residency nothing states is one subgroup on each unit it does
+// state, and a memory rate nothing states is the host's until the device is
+// measured. Each is replaced by the first real measurement of the device
+// (tune.Store.Card, probe.GPU), and Unstated names them.
+func Derive(s Stated) Profile {
 	rate, from := s.MemoryRate()
-	var missing []string
+	// A floor stands in for each figure nothing states, so that nothing is
+	// priced as free: one lane where no subgroup is guaranteed, and one
+	// subgroup on each unit the runtime does report where no residency is.
+	// Both underprice a device's parallelism rather than over it, and the
+	// probe measures the count on a device that states none (probe.Threads).
+	lanes, threads := s.Lanes, s.Threads()
+	if lanes <= 0 {
+		lanes = 1
+	}
 	if threads <= 0 {
-		missing = append(missing, "resident threads (its units, and the threads a unit holds)")
-	}
-	if s.Lanes <= 0 {
-		missing = append(missing, "subgroup width")
-	}
-	if rate <= 0 {
-		missing = append(missing, "memory rate (neither a memory clock over a bus, nor a host whose memory it shares)")
-	}
-	if len(missing) > 0 {
-		return Profile{}, fmt.Errorf("cost: %s states no %s, so it cannot be priced without measuring it (%s)",
-			s.where(), strings.Join(missing, ", and no "), HardwareCommand)
+		threads = max(1, s.Units*lanes)
 	}
 	d := Device{
 		Device: composer.Device{
-			Kind: s.Kind, Slots: threads, Lanes: s.Lanes, Units: s.Units,
+			Kind: s.Kind, Slots: threads, Lanes: lanes, Units: s.Units,
 			Regs: s.Regs, ThreadRegs: s.ThreadRegs, Shared: s.Shared,
 			ExactDiv: composer.ExactDivOn(s.API), VectorLoads: composer.VectorLoadsOn(s.API),
 		},
@@ -141,7 +178,7 @@ func Derive(s Stated) (Profile, error) {
 	// the same arithmetic gives, so the crossbar holds a subgroup longer than
 	// its throughput implies and nothing documents by how much; a thread's
 	// share of an undocumented class is left unstated.
-	alone := float64(s.Units * s.Lanes * s.Partitions)
+	alone := float64(s.Units * lanes * s.Partitions)
 	for cl := range d.Rates {
 		if s.PerClock[cl] <= 0 || s.ClockHz <= 0 || s.Units <= 0 {
 			continue
@@ -155,20 +192,17 @@ func Derive(s Stated) (Profile, error) {
 			}
 		}
 	}
-	return Profile{Name: s.Name, API: s.API, Source: "derived: " + from, Device: d}, nil
+	return Profile{Name: s.Name, API: s.API, Source: "derived: " + from, Device: d}
 }
 
-// where names the device a refusal is about: its architecture where it
-// states one, its name beside it.
-func (s Stated) where() string {
-	what := s.API
-	if s.Arch != "" {
-		what += " " + s.Arch
-	}
-	if s.Name != "" {
-		what += " (" + s.Name + ")"
-	}
-	return what
+// Measured is p with the memory rate a measurement of the device gave, from
+// naming where it was measured: the answer for a device whose runtime states
+// no clock and no bus, which a derivation can only stand a figure in for
+// (tune.Store.Card).
+func (p Profile) Measured(rate float64, from string) Profile {
+	p.Device.Bandwidth = rate
+	p.Source = "derived: " + from
+	return p
 }
 
 // ClassNamed is the class a name stands for where a vendor's throughput table
@@ -241,11 +275,12 @@ func Row(s Stated) (Profile, bool) {
 // Of is the profile the device s states is priced with: the table's
 // measurement of that hardware where it holds one, which is better than any
 // derivation, and otherwise the derivation from what s states. The store's
-// own measurement of this very device, keyed by its identity, is ahead of
-// both (tune.Store.Card).
-func Of(s Stated) (Profile, error) {
+// own measurement of this very device, keyed by its identity -- and, for the
+// memory rate, by the card's identity under any backend -- is ahead of both
+// (tune.Store.Card). It is never a refusal: every device gets a profile.
+func Of(s Stated) Profile {
 	if p, ok := Row(s); ok {
-		return p, nil
+		return p
 	}
 	return Derive(s)
 }

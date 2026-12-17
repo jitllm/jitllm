@@ -75,14 +75,17 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 			if got := Threads(dev); got != want {
 				t.Errorf("the probe launches %d threads; this device and its architecture state %d", got, want)
 			}
-			p, err := cost.Derive(s)
-			if err != nil {
-				// A refusal is an answer, and it must name the figure.
-				if !strings.Contains(err.Error(), "states no") {
-					t.Fatalf("the derivation failed without naming what is missing: %v", err)
-				}
-				t.Logf("not derived: %v", err)
-				return
+			// Nothing is refused: a device that states a figure not at
+			// all is still priced, with that figure standing in and
+			// Unstated naming it, and the figures it DOES state are still
+			// held to the probe below.
+			p := cost.Derive(s)
+			if un := s.Unstated(); len(un) > 0 {
+				t.Logf("its runtime states no %s; the derivation stands in (%s)", strings.Join(un, ", and no "), p.Source)
+			}
+			if p.Device.Slots < 1 || p.Device.Lanes < 1 || !(p.Device.Bandwidth > 0) {
+				t.Fatalf("%s is priced with %d slots, %d lanes and %g B/s: a device must be priced, not refused",
+					dev.API(), p.Device.Slots, p.Device.Lanes, p.Device.Bandwidth)
 			}
 			m, err := GPU(dev)
 			if err != nil {
@@ -106,10 +109,18 @@ func TestTheDerivationTracksTheProbe(t *testing.T) {
 			// A device sharing the host's memory is priced from the host's
 			// measured rate, which is a floor rather than an estimate: the
 			// GPU reads more of the same DRAM than the host's cores do.
-			if s.Unified {
+			switch {
+			case s.Unified:
 				ratio("memory (shared with the host)", d.Bandwidth, m.Bandwidth, 1.0, floorMost)
-			} else {
+			case s.MemoryStated():
 				ratio("memory", d.Bandwidth, m.Bandwidth, bandwidthLeast, bandwidthMost)
+			default:
+				// Nothing states this device's memory rate, so the figure
+				// standing in is the host's and is not a claim about the
+				// device: it is reported, not banded, and the store
+				// replaces it with a measurement of this card
+				// (tune.Store.Card).
+				t.Logf("%-22s standing in %12.4g  measured %12.4g", "memory (unstated)", d.Bandwidth, m.Bandwidth)
 			}
 			names := [cost.NumClasses]string{"float", "special", "int", "index", "lanes", "group", "mem"}
 			for cl := range d.Rates {

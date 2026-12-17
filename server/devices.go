@@ -46,8 +46,9 @@ type DeviceInfo struct {
 	// CPU's model, probe.HostName), and Profile what it is priced with: this
 	// machine's measurement of it, the table's measurement of the hardware
 	// it states, or the derivation from what its runtime and its
-	// architecture state (tune.Store.Card). Nil where it states too little
-	// to be priced at all.
+	// architecture state, with the rate its memory serves measured where its
+	// runtime states none (tune.Store.Card). Nil only for a device of
+	// another kind than a card.
 	Hardware string
 	Profile  *cost.Profile
 }

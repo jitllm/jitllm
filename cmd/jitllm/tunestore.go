@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/cpu"
@@ -50,8 +51,8 @@ func tuneStore() *tune.Store {
 // probeCmd measures this machine into the tune store again: the host CPU,
 // then every device each backend opens, the cards at once, each whatever
 // the store held of it. It prints each profile's memory rate, launch and
-// where it came from, and for a device that states too little to be priced
-// at all, the figure it lacks (tune.Store.CardWhy).
+// where it came from, and under it the figures its runtime states none of
+// and a derivation stands in for (tune.Store.Unstated).
 func probeCmd(args []string) error {
 	fs := flag.NewFlagSet("probe", flag.ExitOnError)
 	host := fs.Bool("host", true, "measure the host CPU")
@@ -90,11 +91,13 @@ func probeCmd(args []string) error {
 	for _, d := range devs {
 		p, ok := s.Card(d)
 		if !ok {
-			fmt.Printf("%-8s %-44s not priced: %v\n", d.API(), d.Name(), s.CardWhy(d))
 			continue
 		}
 		fmt.Printf("%-8s %-44s %8.1f GB/s  launch %.3g s  %s\n", d.API(), d.Name(),
 			p.Device.Bandwidth/1e9, p.Device.Launch, p.Source)
+		if un := s.Unstated(d); len(un) > 0 {
+			fmt.Printf("%-8s %-44s its runtime states no %s\n", "", "", strings.Join(un, ", and no "))
+		}
 	}
 	fmt.Println("saved to", s.Where())
 	return err

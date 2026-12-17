@@ -849,7 +849,6 @@ context	engine/audiorun.go	"model: the audio tower: %w"
 input	engine/audiorun.go	"a clip of %d rows and the tower writes %d"
 bug	engine/batch.go	"model: a batch runs on a device only with every block and the head on one device that runs ragged rows; this placement splits the model, and a split device holds one sequence's KV cache"	every device runs rows (nn.RowsDevice)
 input	engine/blocklease.go	"engine: block %d is not one of this instance's [%d, %d)"
-limit	engine/cost/derive.go	"cost: %s states no %s, so it cannot be priced without measuring it (%s)"	a device whose runtime and whose architecture's documentation state a figure an estimate needs: the refusal names each one, rather than an estimate resting on a number no device states
 input	engine/cost/estimate.go	"cost: no device to place on"
 input	engine/cost/hardware.go	"cost: two profiles of %s on %s"
 input	engine/cost/kept.go	"cost: kernels kept for one model asked for another"
