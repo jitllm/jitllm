@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,14 +23,29 @@ import (
 	"github.com/jitllm/jitllm/internal/filelock"
 )
 
-// card is a card as the store sees one: its model, backend, UUID and driver.
+// card is a card as the store sees one: its model, backend, UUID and driver,
+// and what its runtime states of the hardware -- its architecture, its
+// multiprocessors and the threads it holds resident, which is what the
+// estimator pairs it with a profile by (cost.Stated).
 type card struct {
 	backend.Device
-	name, api, uuid, driver string
+	name, api, uuid, driver, arch string
+	units, slots                  int
+	// clock, memClock and bus are what its runtime states of its clocks and
+	// its memory bus, 0 where it states none.
+	clock, memClock float64
+	bus             int
 }
 
-func (c card) Name() string { return c.name }
-func (c card) API() string  { return c.api }
+func (c card) Name() string            { return c.name }
+func (c card) API() string             { return c.api }
+func (c card) Slots() int              { return c.slots }
+func (c card) Multiprocessors() int    { return c.units }
+func (c card) Arch() string            { return c.arch }
+func (c card) GuaranteedLanes(w int) (bool, string) { return w == 32, "a test card runs 32 lanes" }
+func (c card) ClockHz() float64                     { return c.clock }
+func (c card) MemoryClockHz() float64               { return c.memClock }
+func (c card) MemoryBusBits() int                   { return c.bus }
 func (c card) Identity() backend.Identity {
 	if c.uuid == "" {
 		return backend.Identity{Source: "test: no UUID"}
@@ -38,8 +54,14 @@ func (c card) Identity() backend.Identity {
 }
 func (c card) DriverVersion() string { return c.driver }
 
-// tableCard is a card the compiled-in table holds a row of.
+// tableCard is a card the compiled-in table holds a row of, and v100 what
+// its driver states of it: the row is paired with a device by these, never
+// by the name.
 const tableCard = "Tesla V100-SXM2-16GB"
+
+func v100(uuid, driver string) card {
+	return card{name: tableCard, api: "ptx", uuid: uuid, driver: driver, arch: "sm_70", units: 80, slots: 163840}
+}
 
 // tableHost is a host of this architecture the table holds a row of.
 func tableHost() string {
@@ -148,7 +170,7 @@ func TestStoreRoundTrips(t *testing.T) {
 // measure again measures every device.
 func TestASecondStartMeasuresNothing(t *testing.T) {
 	dir := t.TempDir()
-	cards := []backend.Device{card{name: tableCard, api: "ptx", uuid: "aa", driver: "cuda13000"}, card{name: tableCard, api: "ptx", uuid: "bb", driver: "cuda13000"}}
+	cards := []backend.Device{v100("aa", "cuda13000"), v100("bb", "cuda13000")}
 	var log bytes.Buffer
 	f, err := tune.OpenFile(dir)
 	if err != nil {
@@ -200,7 +222,7 @@ func TestASecondStartMeasuresNothing(t *testing.T) {
 func TestAnotherDeviceOrDriverMeasuresAgain(t *testing.T) {
 	e := tune.NewMemory()
 	s, n := counted(e, tableHost(), 1e9)
-	a := card{name: tableCard, api: "ptx", uuid: "aa", driver: "cuda13000"}
+	a := v100("aa", "cuda13000")
 	if err := s.Measure(cpu.New(), []backend.Device{a}, false); err != nil || *n != [2]int{1, 1} {
 		t.Fatalf("probed %v (%v)", *n, err)
 	}
@@ -247,7 +269,7 @@ func TestAnotherDeviceOrDriverMeasuresAgain(t *testing.T) {
 // of another kind of device, or carries a number no probe measures, to
 // being priced from the table and measured again.
 func TestAnUnsoundEntryIsMeasuredAgain(t *testing.T) {
-	a := card{name: tableCard, api: "ptx", uuid: "aa", driver: "cuda13000"}
+	a := v100("aa", "cuda13000")
 	k := tune.Key{Tuner: "profile", Rev: 1, Device: "ptx|uuid:aa", Driver: "cuda13000"}
 	for _, v := range []string{
 		`[]`,
@@ -503,7 +525,7 @@ const measureEnv = "JITLLM_TUNE_TEST_MEASURER"
 // machine is measured once between them, the others reading what it
 // saved.
 func TestStartsAtOnceMeasureOnce(t *testing.T) {
-	cards := []backend.Device{card{name: tableCard, api: "ptx", uuid: "aa", driver: "cuda13000"}, card{name: tableCard, api: "ptx", uuid: "bb", driver: "cuda13000"}}
+	cards := []backend.Device{v100("aa", "cuda13000"), v100("bb", "cuda13000")}
 	if dir := os.Getenv(measureEnv); dir != "" {
 		f, err := tune.OpenFile(dir)
 		if err != nil {
@@ -563,5 +585,60 @@ func TestStartsAtOnceMeasureOnce(t *testing.T) {
 	}
 	if host != 1 || gpus != 2 {
 		t.Fatalf("six starts at once probed the host %d times and the cards %d, want once and once each", host, gpus)
+	}
+}
+
+// TestACardOfNoRowIsDerived holds a card whose product name is in no row of
+// the hardware table to being priced from what its runtime and its
+// architecture state of it, and this store's own measurement of that very
+// card -- kept under its identity, the device UUID -- to beating the
+// derivation. Two cards of one name are priced apart where they state
+// different hardware: the name pairs nothing.
+func TestACardOfNoRowIsDerived(t *testing.T) {
+	e := tune.NewMemory()
+	s, n := counted(e, tableHost(), 1e9)
+	// 47 multiprocessors: a part no row of the table holds, so this is a card
+	// the table has nothing of rather than one of its cards relabelled.
+	unknown := card{name: "a card nothing has measured", api: "ptx", uuid: "cc", driver: "cuda13000",
+		arch: "sm_90", units: 47, slots: 47 * 2048, clock: 1.98e9, memClock: 2.619e9, bus: 5120}
+	if _, ok := cost.Known(unknown.name, "ptx"); ok {
+		t.Fatal("the table holds a row of a name this gate needs it not to")
+	}
+	p, ok := s.Card(unknown)
+	if !ok || !p.Derived() {
+		t.Fatalf("priced from %+v %v, want a derivation", p.Source, ok)
+	}
+	if p.Device.Slots != 47*2048 || p.Device.Units != 47 || p.Device.Bandwidth != 2.619e9*5120/8*2 {
+		t.Fatalf("derived %d slots, %d units, %.0f GB/s", p.Device.Slots, p.Device.Units, p.Device.Bandwidth/1e9)
+	}
+	if err := s.CardWhy(unknown); err != nil {
+		t.Fatalf("a card that is priced reports %v", err)
+	}
+	// A smaller part of the same name and architecture is priced apart.
+	half := unknown
+	half.units, half.slots, half.uuid = 23, 23*2048, "dd"
+	q, ok := s.Card(half)
+	if !ok || q.Device.Slots == p.Device.Slots || q.Device.Rates[cost.ClassFloat].Total == p.Device.Rates[cost.ClassFloat].Total {
+		t.Fatalf("two differently sized parts of one name are priced alike: %+v", q.Device)
+	}
+	// This card measured is this card's profile, ahead of any derivation.
+	if err := s.Measure(nil, []backend.Device{unknown}, false); err != nil || *n != [2]int{0, 1} {
+		t.Fatalf("probed %v (%v)", *n, err)
+	}
+	if p, ok := s.Card(unknown); !ok || p.Source != "probe" || p.Device.Bandwidth != 1e10 {
+		t.Fatalf("after measuring, priced from %+v %v", p, ok)
+	}
+	if p, ok := s.Card(half); !ok || !p.Derived() {
+		t.Fatalf("the other card took the measured one's profile: %+v %v", p, ok)
+	}
+	// A card whose API states no memory rate is refused, by name of what it
+	// lacks: a default would be a number no device states.
+	bare := card{name: "a card under an API that states no clocks", api: "spirv", uuid: "ee", driver: "v1", units: 40, slots: 40960}
+	if p, ok := s.Card(bare); ok {
+		t.Fatalf("a card stating no memory rate was priced: %+v", p.Device)
+	}
+	err := s.CardWhy(bare)
+	if err == nil || !strings.Contains(err.Error(), "memory rate") || !strings.Contains(err.Error(), cost.HardwareCommand) {
+		t.Fatalf("the refusal is %v, and it must name the figure and the command that measures it", err)
 	}
 }

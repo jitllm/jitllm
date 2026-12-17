@@ -198,19 +198,44 @@ func tableHost() (cost.Profile, bool) {
 	return cost.Known(name, runtime.GOARCH)
 }
 
-// Card is the profile card d is priced with: the store's measurement of it,
-// else the table's row of its model; false where neither holds one.
+// Card is the profile card d is priced with: this store's own measurement of
+// THIS device, keyed by its identity (CardKey, the device UUID -- never its
+// name, which two identical cards share); else the table's measurement of the
+// hardware d states it is (cost.Row); else the derivation from what its
+// runtime and its architecture's vendor state of it (cost.Derive). False
+// where d states too little to be priced at all, which CardWhy names.
 func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
-	name := probe.GPUName(d)
 	if s != nil {
 		if k, ok := cardOf(d); ok {
 			if p, ok := s.saved(k, composer.DeviceGPU); ok {
-				p.Name, p.API = name, d.API()
+				p.Name, p.API = probe.GPUName(d), d.API()
 				return p, true
 			}
 		}
 	}
-	return cost.Known(name, d.API())
+	p, err := cost.Of(s.stated(d))
+	return p, err == nil
+}
+
+// CardWhy is why card d cannot be priced, nil where it can (Card): what its
+// runtime and its architecture state none of, and the command that measures
+// it instead.
+func (s *Store) CardWhy(d backend.Device) error {
+	if _, ok := s.Card(d); ok {
+		return nil
+	}
+	_, err := cost.Of(s.stated(d))
+	return err
+}
+
+// stated is what card d states of itself, with the host's profile for a
+// device whose memory is the host's.
+func (s *Store) stated(d backend.Device) cost.Stated {
+	var host *cost.Device
+	if p, ok := s.Host(nil); ok {
+		host = &p.Device
+	}
+	return probe.Stated(d, host)
 }
 
 // saved is the profile under k, where it is one of a device of kind: an

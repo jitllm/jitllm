@@ -49,7 +49,9 @@ func tuneStore() *tune.Store {
 
 // probeCmd measures this machine into the tune store again: the host CPU,
 // then every device each backend opens, the cards at once, each whatever
-// the store held of it. It prints each profile's memory rate and launch.
+// the store held of it. It prints each profile's memory rate, launch and
+// where it came from, and for a device that states too little to be priced
+// at all, the figure it lacks (tune.Store.CardWhy).
 func probeCmd(args []string) error {
 	fs := flag.NewFlagSet("probe", flag.ExitOnError)
 	host := fs.Bool("host", true, "measure the host CPU")
@@ -86,9 +88,13 @@ func probeCmd(args []string) error {
 	}
 	sort.SliceStable(devs, func(i, j int) bool { return devs[i].API() < devs[j].API() })
 	for _, d := range devs {
-		if p, ok := s.Card(d); ok {
-			fmt.Printf("%-8s %-44s %8.1f GB/s  launch %.3g s\n", d.API(), d.Name(), p.Device.Bandwidth/1e9, p.Device.Launch)
+		p, ok := s.Card(d)
+		if !ok {
+			fmt.Printf("%-8s %-44s not priced: %v\n", d.API(), d.Name(), s.CardWhy(d))
+			continue
 		}
+		fmt.Printf("%-8s %-44s %8.1f GB/s  launch %.3g s  %s\n", d.API(), d.Name(),
+			p.Device.Bandwidth/1e9, p.Device.Launch, p.Source)
 	}
 	fmt.Println("saved to", s.Where())
 	return err

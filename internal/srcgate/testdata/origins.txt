@@ -849,6 +849,7 @@ context	engine/audiorun.go	"model: the audio tower: %w"
 input	engine/audiorun.go	"a clip of %d rows and the tower writes %d"
 bug	engine/batch.go	"model: a batch runs on a device only with every block and the head on one device that runs ragged rows; this placement splits the model, and a split device holds one sequence's KV cache"	every device runs rows (nn.RowsDevice)
 input	engine/blocklease.go	"engine: block %d is not one of this instance's [%d, %d)"
+limit	engine/cost/derive.go	"cost: %s states no %s, so it cannot be priced without measuring it (%s)"	a device whose runtime and whose architecture's documentation state a figure an estimate needs: the refusal names each one, rather than an estimate resting on a number no device states
 input	engine/cost/estimate.go	"cost: no device to place on"
 input	engine/cost/hardware.go	"cost: two profiles of %s on %s"
 input	engine/cost/kept.go	"cost: kernels kept for one model asked for another"
@@ -1590,6 +1591,7 @@ fault	engine/probe/clock_windows.go	"probe: the performance counter states %d ti
 bug	engine/probe/formed.go	"probe: %s binds %+v, which no probe provides"
 bug	engine/probe/formed.go	"probe: %s has a call word at %d past the argument block"
 bug	engine/probe/formed.go	"probe: %s has no host code"
+fault	engine/probe/gpu.go	"probe: %s read nothing at any thread count, so its residency cannot be measured"	a device that states no resident threads and reads nothing at any count the sweep tried
 bug	engine/probe/gpu.go	"probe: %s binds %v, which a probe does not hold"
 bug	engine/probe/gpu.go	"probe: %s has no GPU code"
 fault	engine/probe/gpu.go	"probe: %s was not timed"	the host states no figure; the probe measures without it

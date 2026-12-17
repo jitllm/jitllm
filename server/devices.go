@@ -42,9 +42,12 @@ type DeviceInfo struct {
 	Available bool
 	Why       string
 
-	// Hardware is the hardware model the cost table keys the device on
-	// (probe.GPUName; the CPU's model, probe.HostName), and Profile the row
-	// it is priced with (cost.Known): nil where the table holds none.
+	// Hardware is the hardware model the device reports (probe.GPUName; the
+	// CPU's model, probe.HostName), and Profile what it is priced with: this
+	// machine's measurement of it, the table's measurement of the hardware
+	// it states, or the derivation from what its runtime and its
+	// architecture state (tune.Store.Card). Nil where it states too little
+	// to be priced at all.
 	Hardware string
 	Profile  *cost.Profile
 }
