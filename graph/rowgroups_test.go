@@ -135,13 +135,13 @@ func TestStatedRowGroupsLower(t *testing.T) {
 		return []ValueID{x, bd}
 	}
 	for _, c := range []struct {
-		name  string
-		op    jlm.TowerOp
-		kind  OpKind
-		rows  int
-		pool  uint8
-		span  int
-		wide  int
+		name   string
+		op     jlm.TowerOp
+		kind   OpKind
+		rows   int
+		pool   uint8
+		span   int
+		wide   int
 		coarse bool
 	}{
 		{name: "sum", op: jlm.TowerOp{Code: jlm.TOpRowGroupSum, In: []uint16{0, 1}, Span: 5}, kind: OpRowGroupPool,
