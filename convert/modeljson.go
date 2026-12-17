@@ -986,14 +986,22 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		if len(ts) == 1 {
 			return add(dst, name, ts[0])
 		}
+		// Targets that each state a when are ALTERNATIVES and not a cut: the
+		// config picks one (forConfig), and a parse with no config in front
+		// of it checks every role and keeps the first.
+		choice := !slices.ContainsFunc(ts, func(t mjTensor) bool { return t.When == "" })
 		roles := make([]jlm.Role, len(ts))
 		for i, t := range ts {
 			r, ok := mj.names.roleOf(t.Role)
 			if !ok {
 				return fmt.Errorf("convert: %s: %s's role %q is not a tensor name the container knows", mj.name, name, t.Role)
 			}
-			if len(t.Do) == 0 {
+			if len(t.Do) == 0 && !choice {
 				return fmt.Errorf("convert: %s: %s feeds %d roles, and %s takes no primitives to cut it by", mj.name, name, len(ts), t.Role)
+			}
+			if len(t.Do) == 0 {
+				roles[i] = retarget(r)
+				continue
 			}
 			if err := t.Do.check(); err != nil {
 				return fmt.Errorf("convert: %s: %s: %s: %w", mj.name, name, t.Role, err)
@@ -1001,6 +1009,9 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			roles[i] = retarget(r)
 		}
 		dst[name] = roles[0]
+		if choice {
+			return nil
+		}
 		a.split[name] = func(e jlm.Tensor, data []byte, c *Config) ([]jlm.Tensor, error) {
 			st.mu.Lock()
 			env := st.env

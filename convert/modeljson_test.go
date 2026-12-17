@@ -934,11 +934,15 @@ func TestLlama3RopeScalingStatesItsFactors(t *testing.T) {
 
 // TestPartialRotaryOnlyWhereTheClassReadsIt: partial_rotary_factor is read
 // only by the files whose transformers class rotates part of each head (its
-// apply_rotary_pos_emb slices a rotary width): Phi-3, GLM-4-MoE and Qwen3.5.
-// Every other class rotates the whole head whatever the key says, so its file
-// leaves the key unread and a factor other than 1 is refused (mjGraphKeys).
+// apply_rotary_pos_emb slices a rotary width): Phi-3, GLM-4-MoE, Qwen3.5,
+// GPT-NeoX and Gemma 4, whose global layers turn a quarter of each head
+// (rotary.json's proportional method) and whose sliding layers read their own
+// factor. Every other class rotates the whole head whatever the key says, so
+// its file leaves the key unread and a factor other than 1 is refused
+// (mjGraphKeys).
 func TestPartialRotaryOnlyWhereTheClassReadsIt(t *testing.T) {
-	reads := map[string]bool{"phi3.json": true, "glm4moe.json": true, "qwen3_5.json": true, "gptneox.json": true}
+	reads := map[string]bool{"phi3.json": true, "glm4moe.json": true, "qwen3_5.json": true, "gptneox.json": true,
+		"prepost_qkvnorm.json": true}
 	ents, err := fs.ReadDir(modelLibraryFS, "models")
 	if err != nil {
 		t.Fatal(err)
