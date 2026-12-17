@@ -238,8 +238,11 @@ func tableHost() (cost.Profile, bool) {
 // measured here once if nothing has (memoryRate).
 //
 // Profile.Source says which, so a caller can tell a measurement from a
-// documented figure from one standing in. False only for a device of another
-// kind than a card.
+// documented figure from one standing in. It is false only where the profile
+// that came out of all of that is not a sound one of a card (Sound) -- a
+// device that states no subgroup, no residency and no memory rate, on a host
+// the table holds no row of either -- and a caller then measures the device
+// its own way rather than pricing it from nothing.
 func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 	if s != nil {
 		if k, ok := cardOf(d); ok {
@@ -252,12 +255,12 @@ func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 	st := s.stated(d)
 	p := cost.Of(st)
 	if !p.Derived() || st.MemoryStated() {
-		return p, true
+		return p, Sound(p.Device, composer.DeviceGPU)
 	}
 	if r, ok := s.memoryRate(d); ok {
 		p = p.Measured(r, "its memory read on this machine")
 	}
-	return p, true
+	return p, Sound(p.Device, composer.DeviceGPU)
 }
 
 // Unstated names the figures nothing states of card d and only a measurement
