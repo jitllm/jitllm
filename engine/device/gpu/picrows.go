@@ -2,12 +2,14 @@ package gpu
 
 import (
 	"fmt"
+	"slices"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/format/quant"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -25,6 +27,10 @@ import (
 type rowsState struct {
 	w map[resKey]*resident
 	v map[rowsVec]backend.Buf
+	// users counts the placements holding each graph's part (PrepRows,
+	// ReleaseRows); held is what each formed part holds of w and v.
+	users map[*graph.Graph]int
+	held  map[*graph.Graph]rowsHeld
 	// in, out, req, pos and tok are a call's rows, its request, its
 	// positions and its rows' tokens, each of size bytes.
 	in, out, req, pos, tok      backend.Buf
@@ -100,6 +106,22 @@ func (g *GPU) prepRows(sid uint64, p *nn.RowsPart) bool {
 	return v.PrepRows(p)
 }
 
+// ReleaseRows lets one PrepRows of p go on every card holding it.
+func (g *GPU) ReleaseRows(p *nn.RowsPart) {
+	g.mu.Lock()
+	devs := slices.Clone(g.devs)
+	g.mu.Unlock()
+	for _, d := range devs {
+		d.ReleaseRows(p)
+	}
+}
+
+// ReleaseRows is GPU.ReleaseRows under this session's device locks.
+func (s *gpuSession) ReleaseRows(p *nn.RowsPart) {
+	defer s.leave(s.enter())
+	s.g.ReleaseRows(p)
+}
+
 // PrepRows is GPU.PrepRows under this session's device locks.
 func (s *gpuSession) PrepRows(p *nn.RowsPart) bool {
 	defer s.leave(s.enter())
@@ -124,7 +146,81 @@ func (g *devTier) PrepRows(p *nn.RowsPart) bool {
 		g.fail("the composed picture rows: " + err.Error())
 		return false
 	}
+	rs := &g.rows
+	if rs.users == nil {
+		rs.users = map[*graph.Graph]int{}
+	}
+	rs.users[gr]++
 	return true
+}
+
+// rowsHeld is what a formed rows part holds on the card: its tensors'
+// residents and its vectors' keys.
+type rowsHeld struct {
+	res []*resident
+	vec []rowsVec
+}
+
+// ReleaseRows lets one PrepRows of p go on this card: the last, its form,
+// and each tensor and vector no other part holds, are given back, and the
+// calls' buffers with the last part's. A part no placement formed here is
+// left alone.
+func (g *devTier) ReleaseRows(p *nn.RowsPart) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	rs := &g.rows
+	gr := p.Graph
+	if rs.users[gr] == 0 {
+		return
+	}
+	if rs.users[gr]--; rs.users[gr] > 0 {
+		return
+	}
+	delete(rs.users, gr)
+	defer g.scratchWin().close()
+	g.dropServed(gr)
+	h := rs.held[gr]
+	delete(rs.held, gr)
+	other := func(f func(rowsHeld) bool) bool {
+		for _, o := range rs.held {
+			if f(o) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range h.res {
+		if other(func(o rowsHeld) bool { return slices.Contains(o.res, r) }) {
+			continue
+		}
+		for k, v := range rs.w {
+			if v == r {
+				delete(rs.w, k)
+			}
+		}
+		for k, v := range g.res {
+			if v == r {
+				delete(g.res, k)
+				break
+			}
+		}
+		if r.ok {
+			g.refund(r.bytes())
+			g.freeResident(r)
+		}
+	}
+	for _, k := range h.vec {
+		if other(func(o rowsHeld) bool { return slices.Contains(o.vec, k) }) {
+			continue
+		}
+		if b, ok := rs.v[k]; ok {
+			b.Free()
+			delete(rs.v, k)
+		}
+	}
+	if len(rs.users) == 0 && len(rs.held) == 0 {
+		g.closeRows()
+	}
 }
 
 // outRows is the rows p writes over live rows: its output's own where the
@@ -307,6 +403,17 @@ func (g *devTier) servedRows(p *nn.RowsPart) (*servedPart, error) {
 	if err != nil {
 		return nil, err
 	}
+	var h rowsHeld
+	for _, r := range weights {
+		h.res = append(h.res, r)
+	}
+	for role := range vectors {
+		h.vec = append(h.vec, rowsVec{p.Graph.Block, role})
+	}
+	if rs.held == nil {
+		rs.held = map[*graph.Graph]rowsHeld{}
+	}
+	rs.held[p.Graph] = h
 	rs.bindTables(sv)
 	return sv, nil
 }
@@ -426,6 +533,8 @@ func (g *devTier) closeRows() {
 		delete(rs.v, k)
 	}
 	clear(rs.w)
+	clear(rs.users)
+	clear(rs.held)
 }
 
 // rowsTier is the card a rows part runs on: the one holding the highest

@@ -1541,6 +1541,13 @@ input	engine/motionrun.go	"model: the container states no template for the motio
 input	engine/motionrun.go	"model: the container states no noise for a motion: bring the noise, or convert the model again"	a container written before the motion's noise was stated: the caller's noise, or convert it again
 context	engine/motionrun.go	"model: the motion's prompt template: %w"
 context	engine/motionrun.go	"model: the motion's prompt: %w"
+input	engine/motionsession.go	"model: no instance is served (Serve)"
+input	engine/motionsession.go	"model: the model has no motion denoiser"
+input	engine/motionsession.go	"model: the session holds no motion (NewMotionSession)"
+input	engine/motionsession.go	"model: the session has begun no motion (BeginMotion)"
+input	engine/motionsession.go	"model: a session that has begun no motion (BeginMotion)"
+input	engine/motionsession.go	"model: a session that holds no iterate lease on the instance"
+input	engine/motionsession.go	"model: the motion has run %d of its %d steps"
 input	engine/moveblocks.go	"model: a move of blocks %d..%d to %s is pending"
 input	engine/moveblocks.go	"model: block %d is pinned where it is by the placement"
 fault	engine/moveblocks.go	"model: block %d reached %s but its history did not; it runs on the host"
@@ -1812,6 +1819,7 @@ input	format/jlm/motion.go	"jlm: a motion of %d joints (%d parents) at %d fps, a
 input	format/jlm/motion.go	"jlm: joint %d's parent is %d"
 context	format/jlm/motion.go	"jlm: the motion denoiser: %w"
 context	format/jlm/motion.go	"readout"
+context	format/jlm/motion.go	"noise"
 input	format/jlm/migrate.go	"%d prediction blocks"	a v31 count of prediction blocks its graph statement does not cover: the migration's check
 input	format/jlm/migrate.go	"%v block %d is %v, not f32"
 input	format/jlm/migrate.go	"audio block %d carries its BatchNorm shift without the depthwise bias and scale"

@@ -49,22 +49,50 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 	return r.Rows[at : at+o.Width(r.Joints)]
 }
 
+// motionState is a motion request's request-lived tensors and progress:
+// its step input as the picture table holds it -- the frames being
+// denoised, the text's feature (encoded once, read by every step), the
+// first heading, the guidance weights and the noise's counter, a float a
+// word -- its frames, its denoising steps, the rows of its step (windows
+// windows of them) and next, the step it runs next, counting down to 0,
+// -1 once every one has run. A session holds one (Session.BeginMotion);
+// the instance one of its own (GenerateMotion).
+type motionState struct {
+	in                           []float32
+	words                        []uint32
+	frames, steps, live, windows int
+	next                         int
+}
+
+// newMotionState is a motion request's state for denoiser mo, begun by
+// none.
+func newMotionState(mo *jlm.Motion) motionState {
+	in := make([]float32, mo.NoiseWords()+2)
+	return motionState{in: in, words: unsafe.Slice((*uint32)(unsafe.Pointer(&in[0])), len(in)), next: -1}
+}
+
 // motionRun is an instance's motion denoiser: a tower run over its chained
-// blocks, and a request's step input as the picture table holds it -- the
-// noisy frames, the text feature, the first heading and the guidance
-// weights, a float a word -- with the head's rows and the readout's, and
-// the template a request's text is rendered through (jlm.MotionTemplate).
+// blocks, the instance's own request (motionState), the head's rows and
+// the readout's, the template a request's text is rendered through
+// (jlm.MotionTemplate), and the forward-lived rows a step carrying several
+// requests copies each one's through: ent one request's entry rows, hin
+// its rows the head reads (the last block's, then each kept block's). group
+// is the requests a step carries; batched counts the passes that carried
+// more than one.
 type motionRun struct {
 	tr     *towerRun
 	prompt *jinja.Template
 	mo     *jlm.Motion
-	in     []float32
-	words  []uint32
-	out    []float32
-	rows   []float32
-	// frames, steps and live are the request's: its frames, its denoising
-	// steps, and the rows of a step, windows windows of them each.
-	frames, steps, live, windows int
+	motionState
+	out, rows []float32
+	ent       []float32
+	hin       [][]float32
+	group     []*motionState
+	batched   int
+	// passOf and taken are stepAll's: a pass's requests, and which have
+	// had theirs.
+	passOf []*motionState
+	taken  []bool
 }
 
 // newMotionRun is the step loop of tr, the instance's run of its model's
@@ -86,9 +114,14 @@ func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 	// 1 and 2 (OpRowsAttend's Offset).
 	tr.req = make([]uint32, max(len(tr.req), composer.RequestRows+3*n))
 	F, D := int(mo.MaxFrames), int(mo.Dim)
-	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, in: make([]float32, mo.NoiseWords()+2), out: make([]float32, tg.Out*D),
-		rows: make([]float32, F*jlm.MotionOutputs.Offset(int(mo.Joints)))}
-	mr.words = unsafe.Slice((*uint32)(unsafe.Pointer(&mr.in[0])), len(mr.in))
+	e := tg.Classes[0].Entry[0]
+	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, motionState: newMotionState(mo), out: make([]float32, tg.Out*D),
+		rows: make([]float32, F*jlm.MotionOutputs.Offset(int(mo.Joints))),
+		ent:  make([]float32, e.Values[e.Out[0]].Rows*e.Values[e.Out[0]].Width), hin: make([][]float32, len(tr.headIn))}
+	mr.hin[0] = make([]float32, len(tr.act[0]))
+	for k := range tr.kept {
+		mr.hin[1+k] = make([]float32, len(tr.kept[k]))
+	}
 	if tg.Out < F {
 		return nil, fmt.Errorf("model: the motion denoiser's head writes %d frames of %d", tg.Out, F)
 	}
@@ -124,14 +157,20 @@ func (s *Instance) GenerateMotion(req MotionRequest) (MotionRows, error) {
 	return mr.readout()
 }
 
-// motionBegin checks req and writes its step input: the noise, the text's
-// feature, the heading and the guidance weights, and each row's place in
-// its window with its window's key range; it is the instance's motion run.
+// motionBegin is motionBeginOn the instance's own request; it is the
+// instance's motion run.
 func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	mr, err := s.motionRun()
 	if err != nil {
 		return nil, err
 	}
+	return mr, s.motionBeginOn(mr, &mr.motionState, req)
+}
+
+// motionBeginOn checks req and writes its step input into st: the noise,
+// the text's feature, the heading and the guidance weights; st's next step
+// is its first.
+func (s *Instance) motionBeginOn(mr *motionRun, st *motionState, req *MotionRequest) error {
 	mo := mr.mo
 	F, D, T := int(mo.MaxFrames), int(mo.Dim), req.Frames
 	steps := req.Steps
@@ -141,24 +180,24 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	cfg := mo.CFG
 	if req.CFG != nil {
 		if len(req.CFG) != 2 {
-			return nil, fmt.Errorf("model: %d guidance weights, and a motion takes the text's and the constraint's", len(req.CFG))
+			return fmt.Errorf("model: %d guidance weights, and a motion takes the text's and the constraint's", len(req.CFG))
 		}
 		cfg = [2]float32{req.CFG[0], req.CFG[1]}
 	}
 	switch {
 	case T < 2 || T > F:
-		return nil, fmt.Errorf("model: a motion of %d frames, and the denoiser makes 2 to %d", T, F)
+		return fmt.Errorf("model: a motion of %d frames, and the denoiser makes 2 to %d", T, F)
 	case steps < 1 || steps > int(mo.Steps):
-		return nil, fmt.Errorf("model: %d denoising steps, and the denoiser's schedule has 1 to %d", steps, mo.Steps)
+		return fmt.Errorf("model: %d denoising steps, and the denoiser's schedule has 1 to %d", steps, mo.Steps)
 	case req.Noise != nil && len(req.Noise) != T*D:
-		return nil, fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
+		return fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
 	case req.Noise == nil && len(mr.tr.seg.Graphs.Classes) <= model.MotionNoise:
-		return nil, fmt.Errorf("model: the container states no noise for a motion: bring the noise, or convert the model again")
+		return fmt.Errorf("model: the container states no noise for a motion: bring the noise, or convert the model again")
 	}
-	feat := mr.in[F*D : F*D+int(mo.TextWidth)]
+	feat := st.in[F*D : F*D+int(mo.TextWidth)]
 	text, err := mr.promptOf(req.Text)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// An empty text is the unconditioned feature, zero, as the publisher
 	// sets it.
@@ -166,57 +205,47 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 		clear(feat)
 	} else {
 		if s.poolWidth() != len(feat) {
-			return nil, fmt.Errorf("model: the text model pools %d features, and the denoiser reads %d", s.poolWidth(), len(feat))
+			return fmt.Errorf("model: the text model pools %d features, and the denoiser reads %d", s.poolWidth(), len(feat))
 		}
 		if s.m.Vocab == nil {
-			return nil, fmt.Errorf("model: no tokenizer: %v", s.m.TokErr)
+			return fmt.Errorf("model: no tokenizer: %v", s.m.TokErr)
 		}
 		if err := s.embedPrefill(s.m.EmbedIDs(text), feat, false, -1); err != nil {
-			return nil, fmt.Errorf("model: the motion's text: %w", err)
+			return fmt.Errorf("model: the motion's text: %w", err)
 		}
 	}
 	at := F*D + int(mo.TextWidth)
-	mr.in[at], mr.in[at+1], mr.in[at+2] = req.Heading, cfg[0], cfg[1]
-	if err := mr.start(req.Noise, req.Seed, T); err != nil {
-		return nil, err
+	st.in[at], st.in[at+1], st.in[at+2] = req.Heading, cfg[0], cfg[1]
+	if err := mr.start(st, req.Noise, req.Seed, T); err != nil {
+		return err
 	}
-	mr.windows = int(mo.FreeWindows)
+	st.windows = int(mo.FreeWindows)
 	if req.EveryWindow {
-		mr.windows = int(mo.Windows)
+		st.windows = int(mo.Windows)
 	}
-	R := int(mo.TextRows) + 2 + T
-	mr.frames, mr.steps, mr.live = T, steps, mr.windows*R
-	tr := mr.tr
-	tr.req[composer.RequestWindow] = uint32(R)
-	tr.blockReq = composer.RequestRows + 3*mr.live
-	for r := range mr.live {
-		w := r / R
-		tr.posTab[1+r] = uint32(r - w*R)
-		tr.req[composer.RequestRows+mr.live+r] = uint32(w * R)
-		tr.req[composer.RequestRows+2*mr.live+r] = uint32((w + 1) * R)
-	}
-	return mr, nil
+	st.frames, st.steps, st.live, st.next = T, steps, st.windows*(int(mo.TextRows)+2+T), steps-1
+	return nil
 }
 
 // start writes the sampler's start into the step input's frames: noise
 // where it is given, the container's noise drawn under seed where it is
 // not -- the start's draw, the counter's second word 0 -- on the CPU
 // device, its first t frames.
-func (mr *motionRun) start(noise []float32, seed uint32, t int) error {
+func (mr *motionRun) start(st *motionState, noise []float32, seed uint32, t int) error {
 	F, D := int(mr.mo.MaxFrames), int(mr.mo.Dim)
-	clear(mr.in[:F*D])
+	clear(st.in[:F*D])
 	if noise != nil {
-		copy(mr.in, noise)
+		copy(st.in, noise)
 		return nil
 	}
 	tr, nw := mr.tr, mr.mo.NoiseWords()
-	mr.words[nw], mr.words[nw+1] = seed, 0
+	st.words[nw], st.words[nw+1] = seed, 0
 	tr.posTab[0] = uint32(F)
 	defer tr.s.fr.Enter()()
-	if err := tr.entry(nil, model.MotionNoise, 0, mr.words, F, mr.out[:F*D]); err != nil {
+	if err := tr.entry(nil, model.MotionNoise, 0, st.words, F, mr.out[:F*D]); err != nil {
 		return fmt.Errorf("model: the motion's noise: %w", err)
 	}
-	copy(mr.in[:t*D], mr.out)
+	copy(st.in[:t*D], mr.out)
 	return nil
 }
 
@@ -230,51 +259,183 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 	return p, nil
 }
 
-// step runs denoising step i of the request's: the schedule's
-// timestep at i and at the step before it as the request's step words, the
-// entry, the chained blocks and the head over the step input, the head's
-// frames the next step's.
+// step runs denoising step i of the instance's own request (stepAll).
 func (mr *motionRun) step(i int) error {
-	tr := mr.tr
-	mr.stepWords(i)
-	if err := tr.s.chainRun(tr, tr.seg.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
-		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
+	mr.next = i
+	mr.group = append(mr.group[:0], &mr.motionState)
+	return mr.stepAll(mr.group)
+}
+
+// stepAll runs each request of ss's next denoising step, its frames the
+// next step's: requests of one window length (their frames) together, as
+// many a pass as the denoiser's form has rows for -- the blocks read the
+// rows of a window as one word (graph.GatherWindow) -- each in order.
+func (mr *motionRun) stepAll(ss []*motionState) error {
+	form := mr.tr.seg.Graphs.Classes[0].Rows
+	if cap(mr.taken) < len(ss) {
+		mr.taken = make([]bool, len(ss))
 	}
-	n := mr.frames * int(mr.mo.Dim)
-	copy(mr.in[:n], mr.out[:n])
+	taken := mr.taken[:len(ss)]
+	clear(taken)
+	for i, st := range ss {
+		if taken[i] {
+			continue
+		}
+		mr.passOf = append(mr.passOf[:0], st)
+		taken[i] = true
+		rows, R := st.live, st.live/st.windows
+		for j := i + 1; j < len(ss); j++ {
+			if o := ss[j]; !taken[j] && o.live/o.windows == R && rows+o.live <= form {
+				mr.passOf = append(mr.passOf, o)
+				taken[j] = true
+				rows += o.live
+			}
+		}
+		if err := mr.pass(mr.passOf); err != nil {
+			return fmt.Errorf("model: the motion denoiser's step %d: %w", st.next, err)
+		}
+	}
 	return nil
 }
 
-// stepWords writes step i's request words: the schedule's rows of its
-// timestep and of the step before it, the first row (one) before step 0.
-func (mr *motionRun) stepWords(i int) {
+// pass is one denoising step of each request of group, each at its own
+// step: each one's entry over its own step input, its rows after the rows
+// of the ones before it; the chained blocks once over every request's rows,
+// each row attending only its own window's; then each one's head over its
+// rows, the schedule at its step, its frames its next step's.
+func (mr *motionRun) pass(group []*motionState) error {
+	tr := mr.tr
+	tg := tr.seg.Graphs
+	cl := tg.Classes[0]
+	e := cl.Entry[0]
+	o := e.Values[e.Out[0]]
+	cur := tr.act[0][:o.Rows*o.Width]
+	one := len(group) == 1
+	total, at := 0, 0
+	for _, st := range group {
+		total += st.live
+	}
+	for _, st := range group {
+		mr.bind(st)
+		dst := cur
+		if !one {
+			dst = mr.ent
+		}
+		if err := tr.entry(cl.BandRuns[0], 0, 0, st.words, cl.Rows, dst); err != nil {
+			return err
+		}
+		if !one {
+			copy(cur[at*o.Width:(at+st.live)*o.Width], mr.ent[:st.live*o.Width])
+		}
+		at += st.live
+	}
+	if !one {
+		mr.batched++
+		at = 0
+		for _, st := range group {
+			mr.rowsOf(st, at, total)
+			at += st.live
+		}
+		tr.blockReq = composer.RequestRows + 3*total
+	}
+	last, err := tr.chainBlocks(tg, cur, total)
+	if err != nil {
+		return err
+	}
+	ch := tr.parts.(nn.TowerChain)
+	D := int(mr.mo.Dim)
+	lg := tg.Blocks[len(tg.Blocks)-1]
+	lw := lg.Values[lg.Out[0]].Width
+	at = 0
+	for _, st := range group {
+		head := tr.headIn
+		if one {
+			head[0] = last
+			copy(head[1:], tr.kept)
+		} else {
+			copy(mr.hin[0], last[at*lw:(at+st.live)*lw])
+			head[0] = mr.hin[0]
+			for k, kept := range tr.kept {
+				kg := tg.Blocks[tg.HeadFrom[k]]
+				kw := kg.Values[kg.Out[0]].Width
+				copy(mr.hin[1+k], kept[at*kw:(at+st.live)*kw])
+				head[1+k] = mr.hin[1+k]
+			}
+		}
+		mr.bind(st)
+		if err := ch.ChainHead(tr.req, tr.posTab, st.words, mr.out, head...); err != nil {
+			return err
+		}
+		copy(st.in[:st.frames*D], mr.out[:st.frames*D])
+		st.next--
+		at += st.live
+	}
+	return nil
+}
+
+// bind writes st's request words for a call over its rows alone: each
+// row's place in its window and its window's key range, the rows of a
+// window, and the schedule's rows of its step's timestep and of the step
+// before it, the first row (one) before step 0.
+func (mr *motionRun) bind(st *motionState) {
 	req := mr.tr.req
-	req[composer.RequestStep] = uint32(mr.timestep(i)) + 1
+	mr.rowsOf(st, 0, st.live)
+	mr.tr.posTab[0] = uint32(st.live)
+	mr.tr.blockReq = composer.RequestRows + 3*st.live
+	req[composer.RequestWindow] = uint32(st.live / st.windows)
+	i := st.next
+	req[composer.RequestStep] = uint32(timestepOf(mr.mo, st.steps, i)) + 1
 	req[composer.RequestStepPrev] = 0
 	if i > 0 {
-		req[composer.RequestStepPrev] = uint32(mr.timestep(i-1)) + 1
+		req[composer.RequestStepPrev] = uint32(timestepOf(mr.mo, st.steps, i-1)) + 1
 	}
 }
 
-// timestep is the base schedule's step the request's step i takes: the
-// steps spaced evenly over the schedule, rounded half to even in f32, as
-// the publisher's space_timesteps rounds them.
-func (mr *motionRun) timestep(i int) int {
-	last := int(mr.mo.Steps) - 1
-	stride := float32(float64(last) / float64(max(1, mr.steps-1)))
+// rowsOf writes st's rows' places in their windows and their windows' key
+// ranges as rows at to at+st.live of a call over total rows.
+func (mr *motionRun) rowsOf(st *motionState, at, total int) {
+	tr := mr.tr
+	R := st.live / st.windows
+	for r := range st.live {
+		w := r / R
+		tr.posTab[1+at+r] = uint32(r - w*R)
+		tr.req[composer.RequestRows+total+at+r] = uint32(at + w*R)
+		tr.req[composer.RequestRows+2*total+at+r] = uint32(at + (w+1)*R)
+	}
+}
+
+// stepWords binds the instance's own request at step i (bind).
+func (mr *motionRun) stepWords(i int) {
+	mr.next = i
+	mr.bind(&mr.motionState)
+}
+
+// timestep is the base schedule's step the instance's own request's step i
+// takes (timestepOf).
+func (mr *motionRun) timestep(i int) int { return timestepOf(mr.mo, mr.steps, i) }
+
+// timestepOf is the base schedule's step a request of steps steps takes at
+// its step i: the steps spaced evenly over mo's schedule, rounded half to
+// even in f32, as the publisher's space_timesteps rounds them.
+func timestepOf(mo *jlm.Motion, steps, i int) int {
+	last := int(mo.Steps) - 1
+	stride := float32(float64(last) / float64(max(1, steps-1)))
 	return min(int(math.RoundToEven(float64(float32(i)*stride))), last)
 }
 
-// readout is the motion of the request's last step: the readout's
-// rows on the CPU device, the request's frames of them.
-func (mr *motionRun) readout() (MotionRows, error) {
+// readout is the motion of the instance's own request (readoutOf).
+func (mr *motionRun) readout() (MotionRows, error) { return mr.readoutOf(&mr.motionState) }
+
+// readoutOf is the motion of st's last step: the readout's rows on the CPU
+// device, its frames of them, the run's until the next readout.
+func (mr *motionRun) readoutOf(st *motionState) (MotionRows, error) {
 	tr := mr.tr
-	tr.posTab[0] = uint32(mr.frames)
-	if err := tr.entry(nil, model.MotionReadout, 0, mr.words, int(mr.mo.MaxFrames), mr.rows); err != nil {
+	tr.posTab[0] = uint32(st.frames)
+	if err := tr.entry(nil, model.MotionReadout, 0, st.words, int(mr.mo.MaxFrames), mr.rows); err != nil {
 		return MotionRows{}, fmt.Errorf("model: the motion's readout: %w", err)
 	}
 	J := int(mr.mo.Joints)
-	return MotionRows{Frames: mr.frames, Joints: J, Rows: mr.rows[:mr.frames*jlm.MotionOutputs.Offset(J)]}, nil
+	return MotionRows{Frames: st.frames, Joints: J, Rows: mr.rows[:st.frames*jlm.MotionOutputs.Offset(J)]}, nil
 }
 
 // PlaceMotionChain puts the motion denoiser's first n blocks on dev and the
