@@ -379,10 +379,14 @@ func Verify(g *Graph, f Facts) error {
 				bad("%s: groups bounded by %%%s, %d rows of %v", at, g.Values[b].Name, rows(b), g.Values[b].Elem)
 			case coarse < 1:
 				bad("%s: a row grouping whose coarse rows are the step's, which state no group count", at)
-			case !pool && rows(o.Out[0]) == coarse:
-				bad("%s: a row group spread whose %d fine rows are its coarse ones: it states none of its own", at, coarse)
 			case width(b) != coarse+1:
 				bad("%s: %d groups bounded by %d elements, not %d", at, coarse, width(b), coarse+1)
+			}
+			switch w := o.Attr.Width; {
+			case pool && w != 0:
+				bad("%s: a row group pool into %d stated rows, a count only a spread states", at, w)
+			case !pool && (w < 1 || rows(o.Out[0]) != w):
+				bad("%s: a row group spread of %d stated rows into %%%s's %d", at, w, g.Values[o.Out[0]].Name, rows(o.Out[0]))
 			}
 			if g.Values[o.In[0]].Elem != ElemF32 || g.Values[o.Out[0]].Elem != ElemF32 {
 				bad("%s: a row grouping of %v into %v, not of floats", at, g.Values[o.In[0]].Elem, g.Values[o.Out[0]].Elem)

@@ -445,10 +445,11 @@ const (
 	// OpRowGroupSpread is each row r of Out[0] In[0]'s row for the group
 	// In[1]'s bounds put r in, zero for a row no group holds --
 	// OpRowGroupPool read the other way, over the same bounds (In[1], u32,
-	// one row, In[0]'s rows plus one element). Out[0] states its rows, the
-	// fine geometry's, since an output states none takes its first input's
-	// -- here the coarse ones. A primitive: a coarse stage's rows back onto
-	// the fine ones.
+	// one row, In[0]'s rows plus one element). Width is Out[0]'s rows, the
+	// fine geometry's, stated rather than read off the value because an
+	// output that states no rows takes its first input's (Graph.op) -- here
+	// the coarse ones. A primitive: a coarse stage's rows back onto the fine
+	// ones.
 	OpRowGroupSpread
 	numOps
 )

@@ -353,5 +353,5 @@ func (s *Builder) RowGroupPool(x, bounds ValueID, groups, span int, mean bool) V
 // ones.
 func (s *Builder) RowGroupSpread(x, bounds ValueID, rows int) ValueID {
 	return s.Emit(OpRowGroupSpread, []ValueID{x, bounds}, []Result{{Name: "group.spread", Width: s.width(x), Rows: rows}},
-		nil, Attrs{}, nil, nil)[0]
+		nil, Attrs{Width: rows}, nil, nil)[0]
 }
