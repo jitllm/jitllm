@@ -431,6 +431,25 @@ const (
 	// reads no value: a step's input the caller wrote as numbers (a motion
 	// denoiser's noisy frames and its conditions). A primitive.
 	OpPicFloats
+	// OpRowGroupPool is each row g of Out[0] In[0]'s rows from In[1]'s
+	// element g up to its element g+1 reduced: their sum, or their mean over
+	// the group's size where Pooling is jlm.PoolMean, an empty group's zero.
+	// In[1] (u32, one row, Out[0]'s rows plus one element) is the groups'
+	// bounds in ascending order, so a group is a run of consecutive rows and
+	// no row is in two: a grouping that names a group a row at a time is not
+	// one this states. A bound past In[0]'s rows reads no row. Span is the
+	// largest group the form reads, a longer group its first Span rows;
+	// where Span is 0 the form reads as many rows as In[0] has. A primitive:
+	// a two-geometry forward's fine rows into its coarse ones.
+	OpRowGroupPool
+	// OpRowGroupSpread is each row r of Out[0] In[0]'s row for the group
+	// In[1]'s bounds put r in, zero for a row no group holds --
+	// OpRowGroupPool read the other way, over the same bounds (In[1], u32,
+	// one row, In[0]'s rows plus one element). Out[0] states its rows, the
+	// fine geometry's, since an output states none takes its first input's
+	// -- here the coarse ones. A primitive: a coarse stage's rows back onto
+	// the fine ones.
+	OpRowGroupSpread
 	numOps
 )
 
@@ -540,6 +559,10 @@ func (k OpKind) String() string {
 		return "iterate"
 	case OpPicFloats:
 		return "pic_floats"
+	case OpRowGroupPool:
+		return "row_group_pool"
+	case OpRowGroupSpread:
+		return "row_group_spread"
 	case OpUniform:
 		return "uniform"
 	case OpPut:
@@ -1054,7 +1077,9 @@ type Attrs struct {
 	// Request by the step request's question type, every row the same row
 	// (a marker head's question type).
 	Positional, Request bool
-	// Pooling is OpPool's: a jlm.Pooling.
+	// Pooling is OpPool's: a jlm.Pooling. On OpRowGroupPool it is
+	// jlm.PoolMean for a mean over the group's size and jlm.PoolNone for a
+	// plain sum.
 	Pooling uint8
 	// Block is OpBlockRows' and OpWidenBlockRows' format.
 	Block BlockFmt
@@ -1116,8 +1141,8 @@ type Attrs struct {
 	// Fn, Order, Span and Const are the primitives' (OpMap, OpReduce,
 	// OpTopK, OpRank, OpTile): the function, the order a reduction runs in, the
 	// group a reduction, top-k or rank runs over (0: the row), a constant
-	// operand. Span is OpGatherRows' bound too, Const the count OpMeanRows'
-	// divisor is short of its rows.
+	// operand. Span is OpGatherRows' bound too and OpRowGroupPool's largest
+	// group, Const the count OpMeanRows' divisor is short of its rows.
 	Fn    MapFn
 	Order Order
 	Span  int

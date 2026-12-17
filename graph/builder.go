@@ -334,3 +334,24 @@ func (s *Builder) RopeTableAt(a Attrs, span int) ValueID {
 	}
 	return s.Emit(OpRopeTable, nil, []Result{{Name: "rope.at", Width: w}}, nil, t, nil, nil)[0]
 }
+
+// RowGroupPool is OpRowGroupPool: the rows of x its groups' bounds hold
+// summed into groups rows, over each group's size where mean, reading at
+// most span rows a group (0: as many as x has).
+func (s *Builder) RowGroupPool(x, bounds ValueID, groups, span int, mean bool) ValueID {
+	a := Attrs{Span: span}
+	if mean {
+		a.Pooling = uint8(jlm.PoolMean)
+	}
+	return s.Emit(OpRowGroupPool, []ValueID{x, bounds}, []Result{{Name: "group.pool", Width: s.width(x), Rows: groups}},
+		nil, a, nil, nil)[0]
+}
+
+// RowGroupSpread is OpRowGroupSpread: each of rows fine rows the row of x
+// for the group the same bounds put it in. The count is stated, since an
+// output stating none takes its first input's rows (Graph.op) -- x's coarse
+// ones.
+func (s *Builder) RowGroupSpread(x, bounds ValueID, rows int) ValueID {
+	return s.Emit(OpRowGroupSpread, []ValueID{x, bounds}, []Result{{Name: "group.spread", Width: s.width(x), Rows: rows}},
+		nil, Attrs{}, nil, nil)[0]
+}
