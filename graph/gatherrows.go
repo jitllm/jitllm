@@ -26,6 +26,7 @@ const (
 	GatherStep     = jlm.GatherStep
 	GatherStepPrev = jlm.GatherStepPrev
 	GatherWindow   = jlm.GatherWindow
+	GatherRunEnd   = jlm.GatherRunEnd
 	GatherOperands = jlm.GatherOperands
 )
 
@@ -37,7 +38,7 @@ type Index struct {
 	bound int
 }
 
-// In is operand k (GatherRow to GatherTrailN).
+// In is operand k (GatherRow to GatherRunEnd).
 func (x *Index) In(k int) Arg { return Arg{Kind: ArgIn, Index: k} }
 
 // K is the constant v.

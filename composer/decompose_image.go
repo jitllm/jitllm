@@ -26,6 +26,18 @@ const (
 	RequestWindow   = RequestRows
 )
 
+// RequestRowLo and RequestRowHi are the request's row slots that give each
+// row its own key range, [lo, hi) over the call's rows: a rows attention of
+// offset RequestRowLo reads them as the keys its query row may see, and
+// graph.GatherRunEnd reads RequestRowHi as the end of the row's own run.
+// They are a row's, not the call's, so a call carrying several requests'
+// rows states each one's range and an expression over them reads the range
+// of the row it writes rather than a word the last request left.
+const (
+	RequestRowLo = 1
+	RequestRowHi = 2
+)
+
 // A picture's own request words (graph.OpPicture): its width and height in
 // pixels, and its rows' stride in bytes; a second plane's stride in bytes,
 // the byte offsets of its second and third planes in the step's picture

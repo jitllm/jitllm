@@ -481,6 +481,7 @@ bug	composer/decompose_gather.go	"a row gather of rows %d wide from a table %d w
 bug	composer/decompose_gather.go	"a row gather of rows %d wide into rows %d wide"
 bug	composer/decompose_gather.go	"an element gather of %d operands, %d terms"
 bug	composer/decompose_gather.go	"an index reads a row's position with no row"
+bug	composer/decompose_gather.go	"an index reads a row's run with no row"
 bug	composer/decompose_gather.go	"an index reads operand %d"
 bug	composer/decompose_gather.go	"an index reads operand %d, which it has none of here"
 bug	composer/decompose_gather.go	"an index's term %d has operand kind %d"

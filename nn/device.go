@@ -1061,8 +1061,9 @@ type GridCellsDevice interface {
 // NonCausal call's Windowed blocks attend inside ([Lo, Hi) row pairs that
 // partition the call's rows). nil for both restores plain attention. A call
 // whose rows cut a full run is refused, since no row of a run can be computed
-// before every row's key is in the cache; false is a device that cannot take
-// the runs, and the caller fails the call rather than running it unmasked.
+// before every row's key is in the cache. A device that cannot take the runs
+// does not have this method, and the caller fails the call rather than
+// running it unmasked.
 type KeyRunDevice interface {
 	SetKeyRuns(full, windowed []KeyRun)
 }
@@ -1074,22 +1075,10 @@ type KeyRunDevice interface {
 // window an attention states with Bidir is not this: the block's form clips
 // each row's keys to it. No windows (nil) is every row over its call. It
 // replaces the windowed runs SetKeyRuns gave and keeps its full runs, which
-// a block that states no windows reads; false is a device that cannot take
-// them.
+// a block that states no windows reads. A device that cannot take them does
+// not have this method.
 type RowWindowDevice interface {
 	SetRowWindows(wins []KeyRun)
-}
-
-// SeqRunsDevice is an optional LayerDevice that takes several sequences
-// packed into the rows of the NonCausal calls that follow, until replaced:
-// runs partition the rows, and every row of every non-causal block attends
-// inside its run -- an encoder answering several questions in one pass. A
-// windowed block's row windows (RowWindowDevice) are the caller's, inside
-// the runs. nil or empty is one sequence over the call's rows. It is kept
-// apart from SetRowWindows and SetKeyRuns, which it does not replace; false is
-// a device that cannot take them.
-type SeqRunsDevice interface {
-	SetSeqRuns(runs []KeyRun) bool
 }
 
 // RowsReserver is an optional LayerDevice whose NonCausal blocks are built for

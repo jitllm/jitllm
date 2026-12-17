@@ -14,9 +14,9 @@ import (
 )
 
 // kimodoMotionRequests are six motions of the golden's texts, of other
-// steps, seeds, guidance and windows, two of 40 frames and four of 90: the
-// 40-frame ones share a pass, the 90-frame ones two, the form holding no
-// more of them.
+// steps, seeds, guidance and windows, two of 40 frames and four of 90: a
+// pass takes them in order, of either frame count, until the form's rows
+// are full.
 func kimodoMotionRequests(t *testing.T) []MotionRequest {
 	cs := kimodoMotionGolden(t)
 	names := make([]string, 0, len(cs))
@@ -49,12 +49,20 @@ func soloMotions(t *testing.T, s *Instance, reqs []MotionRequest) [][]float32 {
 	return out
 }
 
+// motionPasses is what a batched run's passes carried: those that carried
+// more than one request, those whose requests were of more than one frame
+// count, and the last such pass's frame counts.
+type motionPasses struct {
+	batched, mixed int
+	frames         []int
+}
+
 // batchMotions runs reqs as motion sessions of pool pl sharing its
 // instance's steps: the first two begun, two steps run, the others begun,
 // then every session stepped together until each is done (StepMotions);
 // meddle, where given, runs before each batched step. It is each session's
-// motion and the passes that carried more than one request.
-func batchMotions(t *testing.T, pl *Pool, in *Instance, reqs []MotionRequest, meddle func(k int, ss []*Session)) ([][]float32, int) {
+// motion and what its passes carried.
+func batchMotions(t *testing.T, pl *Pool, in *Instance, reqs []MotionRequest, meddle func(k int, ss []*Session)) ([][]float32, motionPasses) {
 	t.Helper()
 	ctx := context.Background()
 	ss := make([]*Session, len(reqs))
@@ -77,7 +85,7 @@ func batchMotions(t *testing.T, pl *Pool, in *Instance, reqs []MotionRequest, me
 	if err != nil {
 		t.Fatal(err)
 	}
-	b0 := mr.batched
+	b0, m0 := mr.batched, mr.mixed
 	for range 2 {
 		if err := in.StepMotions(ss[:2]); err != nil {
 			t.Fatal(err)
@@ -114,7 +122,7 @@ func batchMotions(t *testing.T, pl *Pool, in *Instance, reqs []MotionRequest, me
 		}
 		out[i] = slices.Clone(r.Rows)
 	}
-	return out, mr.batched - b0
+	return out, motionPasses{batched: mr.batched - b0, mixed: mr.mixed - m0, frames: slices.Clone(mr.mixFrames)}
 }
 
 // servedPool is a pool serving s for every phase.
@@ -146,8 +154,8 @@ func TestKimodoMotionSessionsShareSteps(t *testing.T) {
 	defer s.Close()
 	want := soloMotions(t, s, reqs)
 	pl := servedPool(t, s)
-	got, batched := batchMotions(t, pl, s, reqs, nil)
-	if batched == 0 {
+	got, p := batchMotions(t, pl, s, reqs, nil)
+	if p.batched == 0 {
 		t.Fatal("no pass carried more than one request: the arm proved nothing")
 	}
 	far := 0.0
@@ -175,7 +183,7 @@ func TestKimodoMotionSessionsShareSteps(t *testing.T) {
 	if worst < 1e-4 {
 		t.Fatalf("VIOLATION: two sessions' step indices swapped for a step make motions within NMSE %.3e of their own", worst)
 	}
-	t.Logf("%d requests of 40 and 90 frames batched in %d passes carrying several: %d bit for bit, the worst at NMSE %.3e of its solo motion; swapped steps NMSE %.3e", len(reqs), batched, exact, far, worst)
+	t.Logf("%d requests of 40 and 90 frames batched in %d passes carrying several: %d bit for bit, the worst at NMSE %.3e of its solo motion; swapped steps NMSE %.3e", len(reqs), p.batched, exact, far, worst)
 }
 
 // TestKimodoMotionRefinesInSteps is the iterate phase: a session's motion
@@ -253,8 +261,8 @@ func TestKimodoMotionSessionsPage(t *testing.T) {
 		defer s.Close()
 		pl := servedPool(t, s)
 		_, in0, _ := m.PageStats(s.fr)
-		got, batched := batchMotions(t, pl, s, reqs, nil)
-		if batched == 0 {
+		got, p := batchMotions(t, pl, s, reqs, nil)
+		if p.batched == 0 {
 			t.Fatal("no pass carried more than one request")
 		}
 		_, in1, _ := m.PageStats(s.fr)
@@ -444,4 +452,146 @@ func TestKimodoMotionSessionsRelocate(t *testing.T) {
 		t.Fatalf("VIOLATION: the session's frames cleared at the move make a motion within NMSE %.3e", v)
 	}
 	t.Logf("a session moved between instances on the CPU device and %s mid-motion: NMSE %.3e", name, e)
+}
+
+// kimodoMixedRequests are two motions of unequal frame counts whose rows
+// fit one pass of the denoiser's form together: the shortest motion the
+// denoiser makes and the longest that leaves room for it, each in its free
+// windows, under other texts, steps and seeds.
+func kimodoMixedRequests(t *testing.T, m *model.Model) []MotionRequest {
+	t.Helper()
+	mo := m.Container.Vision().Motion
+	tr, F, w := int(mo.TextRows), int(mo.MaxFrames), int(mo.FreeWindows)
+	form := int(mo.Windows) * (tr + 2 + F)
+	short := 2
+	long := min((form-w*(tr+2+short))/w-(tr+2), F)
+	if long <= short {
+		t.Fatalf("the denoiser's form of %d rows holds a %d-frame motion beside a %d-frame one, and this gate needs two lengths",
+			form, long, short)
+	}
+	cs := kimodoMotionGolden(t)
+	names := make([]string, 0, len(cs))
+	for n := range cs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return []MotionRequest{
+		{Text: cs[names[0]].Text, Frames: short, Steps: 5, Seed: 21},
+		{Text: cs[names[1%len(names)]].Text, Frames: long, Steps: 7, Seed: 22, Heading: 0.3},
+	}
+}
+
+// TestKimodoMotionSessionsMixFrameCounts is batching across frame counts:
+// motion sessions of unequal frame counts share one denoising pass, the
+// rows of the shorter motion's windows beside the longer one's with nothing
+// padded, and each makes the motion it makes alone. The arm checks that a
+// pass really carried more than one frame count and names the counts it
+// carried, since a gate that counts any multi-request pass would pass
+// without one (RULE 10), and runs the requests in both orders, a pass
+// taking them in the order it is given. It runs on the CPU device and with
+// every block on each card, where the bar is the band rather than equality
+// (RULE 11c). The controls: a motion made alone shares no pass, and a batch
+// of one frame count mixes none. The violation: with the last stage's two
+// gathers reading one window length a pass (`pos + 1 < window` in place of
+// `row + 1 < run_end`), a mixed pass returns another motion -- the shorter
+// motion's last frame differenced against the longer one's first row, or
+// the longer one differenced backwards from its own middle.
+func TestKimodoMotionSessionsMixFrameCounts(t *testing.T) {
+	m, err := model.Open(kimodoMotion(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	reqs := kimodoMixedRequests(t, m)
+	host := testInstance(t, m, 256)
+	defer host.Close()
+	mr, err := host.motionRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b0, m0 := mr.batched, mr.mixed
+	want := soloMotions(t, host, reqs)
+	if mr.batched != b0 || mr.mixed != m0 {
+		t.Fatalf("a motion made alone shared a pass with another: %d batched, %d mixed", mr.batched-b0, mr.mixed-m0)
+	}
+	// run batches rs on in and holds each motion to solo[i], its own,
+	// within bound.
+	run := func(what string, in *Instance, rs []MotionRequest, solo [][]float32, bound float64) (motionPasses, float64, int) {
+		t.Helper()
+		got, p := batchMotions(t, servedPool(t, in), in, rs, nil)
+		worst, exact := 0.0, 0
+		for i := range rs {
+			e := motionNMSE(got[i], solo[i])
+			if e > bound {
+				t.Errorf("%s: the %d-frame motion came back at NMSE %.3e of its solo motion (bound %.0e)", what, rs[i].Frames, e, bound)
+			}
+			if slices.Equal(got[i], solo[i]) {
+				exact++
+			}
+			worst = max(worst, e)
+		}
+		return p, worst, exact
+	}
+	// mixedPass is the frame counts the last pass carrying more than one
+	// of them carried, and fails where no pass carried two.
+	mixedPass := func(what string, p motionPasses) []int {
+		t.Helper()
+		counts := map[int]bool{}
+		for _, f := range p.frames {
+			counts[f] = true
+		}
+		if p.mixed == 0 || len(counts) < 2 {
+			t.Fatalf("%s: %d of the %d passes carrying several requests carried more than one frame count, the last of them %v: "+
+				"unequal lengths did not share a pass and the arm proved nothing", what, p.mixed, p.batched, p.frames)
+		}
+		return p.frames
+	}
+	orders := [][]int{{0, 1}, {1, 0}}
+	orderOf := func(arm []int) ([]MotionRequest, [][]float32) {
+		rs, solo := make([]MotionRequest, len(arm)), make([][]float32, len(arm))
+		for i, k := range arm {
+			rs[i], solo[i] = reqs[k], want[k]
+		}
+		return rs, solo
+	}
+	for _, arm := range orders {
+		rs, solo := orderOf(arm)
+		what := fmt.Sprintf("the CPU device, %d frames then %d", rs[0].Frames, rs[1].Frames)
+		p, worst, exact := run(what, host, rs, solo, kimodoMotionBound)
+		t.Logf("%s: %d of %d passes carrying several carried the frame counts %v; %d of %d motions bit for bit, the worst at NMSE %.3e",
+			what, p.mixed, p.batched, mixedPass(what, p), exact, len(rs), worst)
+	}
+	eq := kimodoMotionRequests(t)[2:]
+	p, worst, exact := run("one frame count", host, eq, soloMotions(t, host, eq), kimodoMotionBound)
+	if p.batched == 0 || p.mixed != 0 {
+		t.Fatalf("one frame count: %d passes carried several requests and %d of them more than one frame count", p.batched, p.mixed)
+	}
+	t.Logf("one frame count: %d passes carried several and none mixed; %d of %d motions bit for bit, the worst at NMSE %.3e",
+		p.batched, exact, len(eq), worst)
+	// Every block on a card: the device reduces in its own order, so the
+	// bar against the CPU device's motions is the band, not equality
+	// (RULE 11c).
+	const devBound = 1e-5
+	nb := len(rowsGraphs(m).Blocks)
+	for _, dev := range stepDevices() {
+		t.Run(dev, func(t *testing.T) {
+			gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+			if err != nil || gd == nil {
+				noDevice(t, dev, err)
+			}
+			defer gd.Close()
+			in := testInstance(t, m, 256)
+			defer in.Close()
+			if err := in.PlaceMotionChain(gd, nb); err != nil {
+				t.Fatalf("%d blocks on %s: %v (%s)", nb, dev, err, gd.Err())
+			}
+			for _, arm := range orders {
+				rs, solo := orderOf(arm)
+				what := fmt.Sprintf("%s, %d frames then %d", dev, rs[0].Frames, rs[1].Frames)
+				p, worst, exact := run(what, in, rs, solo, devBound)
+				t.Logf("%s: %d of %d passes carrying several carried the frame counts %v; %d of %d motions bit for bit against the CPU device's, the worst at NMSE %.3e (band %.0e)",
+					what, p.mixed, p.batched, mixedPass(what, p), exact, len(rs), worst, devBound)
+			}
+		})
+	}
 }
