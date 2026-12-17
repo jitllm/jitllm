@@ -43,8 +43,6 @@ func TestEveryGraphConvertsFromBothFormats(t *testing.T) {
 		at[r.Graph] = r
 	}
 
-	// A via names a file whose graph that format does reach; anything else
-	// is a reason that resolves to nothing.
 	// reached is every name the library already converts, either side: a
 	// side owed a name the library has is not owed it.
 	reached := map[string]bool{}
@@ -84,11 +82,13 @@ func TestEveryGraphConvertsFromBothFormats(t *testing.T) {
 			t.Errorf("%s states that a %s reaches its models through itself", r.Graph, side)
 			return
 		}
-		reached := len(v.Classes)
+		// The via has to hold the side it is named for: a graph nothing of
+		// that format reaches cannot be how that format reaches these models.
+		there := len(v.Classes)
 		if side == "GGUF architecture" {
-			reached = len(v.Architectures)
+			there = len(v.Architectures)
 		}
-		if reached == 0 {
+		if there == 0 {
 			t.Errorf("%s states that its models reach a %s through %q, and no %s reaches %q either",
 				r.Graph, side, a.Via, side, a.Via)
 		}
