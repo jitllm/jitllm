@@ -75,30 +75,18 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 		last = src.name
 		t.Run(src.name, func(t *testing.T) {
 			persistPlanned(t, g)
-			path := src.path
-			if src.hf {
-				path = jlmOfSafetensors(t, src.path)
-			} else {
-				p, err := convertPair(src.path, src.mmproj)
-				if errors.Is(err, convert.ErrNotImplemented) {
-					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
-				}
-				if errors.Is(err, convert.ErrPart) {
-					t.Skipf("PART OF A MODEL: %v", err)
-				}
-				if errors.Is(err, convert.ErrBadInput) {
-					t.Skipf("A BAD INPUT: %v", err)
-				}
-				if err != nil {
-					t.Fatalf("convert: %v", err)
-				}
-				path = p
-			}
+			path := auditPath(t, src)
 			m, err := model.Open(path)
 			if err != nil {
 				t.Fatalf("the converter accepted it and Open refused it: %v", err)
 			}
 			defer m.Close()
+			if src.motion != nil {
+				// The denoiser on the card; its text model is a catalog
+				// model's graph, swept on the card as that model.
+				auditMotion(t, m, func(s *Instance) error { return s.PlaceMotionChain(g, -1) }, WithKVF16(false))
+				return
+			}
 			if len(m.Cfg.Labels) != 0 {
 				tg, err := NewTagger(m, WithKVF16(false))
 				if err != nil {
@@ -615,26 +603,12 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 		var why error
 		done := false
 		t.Run(name, func(t *testing.T) {
-			path := src.path
-			if src.hf {
-				path = jlmOfSafetensors(t, src.path)
-			} else {
-				p, err := convertPair(src.path, src.mmproj)
-				if errors.Is(err, convert.ErrNotImplemented) {
+			if !src.hf && src.motion == nil {
+				if _, err := convertPair(src.path, src.mmproj); errors.Is(err, convert.ErrNotImplemented) {
 					why = err
-					t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
 				}
-				if errors.Is(err, convert.ErrPart) {
-					t.Skipf("PART OF A MODEL: %v", err)
-				}
-				if errors.Is(err, convert.ErrBadInput) {
-					t.Skipf("A BAD INPUT: %v", err)
-				}
-				if err != nil {
-					t.Fatalf("convert: %v", err)
-				}
-				path = p
 			}
+			path := auditPath(t, src)
 			instOpts := opts
 			m, err := model.Open(path)
 			if err != nil {
@@ -642,6 +616,9 @@ func everyModelRunsGenerated(t *testing.T, opts ...Option) {
 			}
 			defer m.Close()
 			auditRun(t, m, instOpts...)
+			if src.motion != nil {
+				auditMotion(t, m, nil, instOpts...)
+			}
 			done = true
 			t.Run("composed-cpu", func(t *testing.T) { auditComposedCPU(t, name, path, opts...) })
 		})
@@ -910,6 +887,72 @@ type auditModel struct {
 	mmproj string
 	size   int64
 	hf     bool // a safetensors directory
+	// motion is a motion model's container and checkpoint (motionModels),
+	// converted with its text model at path into one container.
+	motion *[2]string
+}
+
+// motionModels is each motion denoiser's census model, by the denoiser's
+// name: its container's name and its motion checkpoint (kimodoContainer),
+// and its text model.
+func motionModels() map[string][3]string {
+	return map[string][3]string{"kimodo": {"kimodo-soma-test", "Kimodo-SOMA-RP-v1", "kimodo/Meta-Llama-3-8B-Instruct"}}
+}
+
+// auditPath is src converted: its container, or the converter's refusal
+// skipping the test by name.
+func auditPath(t *testing.T, src auditModel) string {
+	t.Helper()
+	switch {
+	case src.motion != nil:
+		return kimodoContainer(t, src.motion[0], src.motion[1])
+	case src.hf:
+		return jlmOfSafetensors(t, src.path)
+	}
+	p, err := convertPair(src.path, src.mmproj)
+	if errors.Is(err, convert.ErrNotImplemented) {
+		t.Skipf("NOT IMPLEMENTED (RULE 7 scope): %v", err)
+	}
+	if errors.Is(err, convert.ErrPart) {
+		t.Skipf("PART OF A MODEL: %v", err)
+	}
+	if errors.Is(err, convert.ErrBadInput) {
+		t.Skipf("A BAD INPUT: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("convert: %v", err)
+	}
+	return p
+}
+
+// auditMotion makes a short motion of m's denoiser, placed by place, and
+// holds its rows finite and not all zero.
+func auditMotion(t *testing.T, m *model.Model, place func(*Instance) error, io ...Option) {
+	t.Helper()
+	s, err := NewInstance(m, 256, io...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if place != nil {
+		if err := place(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := s.GenerateMotion(MotionRequest{Text: "a person walks", Frames: 20, Steps: 2, Seed: 1})
+	if err != nil {
+		t.Fatalf("GenerateMotion: %v", err)
+	}
+	nz := false
+	for _, x := range r.Rows {
+		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
+			t.Fatalf("the motion holds %v", x)
+		}
+		nz = nz || x != 0
+	}
+	if !nz {
+		t.Fatal("the motion is all zero")
+	}
 }
 
 // libraryPath is where the model directory holds a catalog file: at its top,
@@ -1044,6 +1087,25 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			continue
 		}
 		withTower(filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)), p)
+	}
+	if !towers {
+		for _, d := range convert.MotionDenoisers() {
+			mm, ok := motionModels()[d]
+			if !ok {
+				t.Errorf("motion denoiser %s has no census model (motionModels)", d)
+				continue
+			}
+			base := testmodels.Path(mm[2])
+			if !fileExists(filepath.Join(testmodels.Path(filepath.Join(filepath.Dir(mm[2]), mm[1])), "config.yaml")) || !fileExists(filepath.Join(base, "config.json")) {
+				missing("%s: MODEL MISSING: its motion checkpoint %s or its text model %s is not on this box", d, mm[1], mm[2])
+				continue
+			}
+			n := len(out)
+			add(mm[1], base, true)
+			if len(out) > n {
+				out[n].motion = &[2]string{mm[0], mm[1]}
+			}
+		}
 	}
 	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
 	for _, g := range golds {
