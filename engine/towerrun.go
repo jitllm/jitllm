@@ -323,6 +323,7 @@ func (tr *towerRun) windows(tg *model.TowerGraphs, gw, gh int) []nn.KeyRun {
 // close lets the tower's instance go.
 func (tr *towerRun) close() {
 	if tr != nil {
+		tr.releaseChain()
 		tr.s.Close()
 	}
 }
@@ -1000,20 +1001,36 @@ func (s *Instance) placeChain(tr *towerRun, dev nn.PictureRowsDevice, n int) err
 		tr.chainOn, tr.chainParts = make([]nn.PictureRowsDevice, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
 	}
 	for i, g := range tg.Blocks {
+		was, wp := tr.chainOn[i], tr.chainParts[i]
 		tr.chainOn[i], tr.chainParts[i] = nil, nil
-		if i >= n {
-			continue
+		if i < n {
+			p, err := chainPart(s.m, tr.base+i, g)
+			if err == nil && !dev.PrepRows(p) {
+				err = fmt.Errorf("model: the tower's block %d does not form on the device", i)
+			}
+			if err != nil {
+				if was != nil {
+					was.ReleaseRows(wp)
+				}
+				return err
+			}
+			tr.chainOn[i], tr.chainParts[i] = dev, p
 		}
-		p, err := chainPart(s.m, tr.base+i, g)
-		if err != nil {
-			return err
+		if was != nil {
+			was.ReleaseRows(wp)
 		}
-		if !dev.PrepRows(p) {
-			return fmt.Errorf("model: the tower's block %d does not form on the device", i)
-		}
-		tr.chainOn[i], tr.chainParts[i] = dev, p
 	}
 	return nil
+}
+
+// releaseChain lets every chained block's part go on its device.
+func (tr *towerRun) releaseChain() {
+	for i, d := range tr.chainOn {
+		if d != nil {
+			d.ReleaseRows(tr.chainParts[i])
+			tr.chainOn[i], tr.chainParts[i] = nil, nil
+		}
+	}
 }
 
 // chainPart is the model's block li, a chained tower's, as a part of a
