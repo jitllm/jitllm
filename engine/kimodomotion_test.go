@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/oracle"
+	"github.com/jitllm/jitllm/internal/testdevices"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -674,4 +676,132 @@ func TestKimodoMotionDrawsItsNoise(t *testing.T) {
 	}
 	t.Logf("the start within %.2e of its definition (band %.0e); the motion from the definition's start within NMSE %.3e over its %d steps",
 		worst, oracle.GaussianBand, xw, k)
+}
+
+// motionPlace is where TestKimodoMotionRelocates puts the denoiser's
+// blocks: the first n on dev, the rest on the CPU device (n 0: every one).
+type motionPlace struct {
+	name string
+	dev  *gpu.GPU
+	n    int
+}
+
+// TestKimodoMotionRelocates is the relocation principle for a motion in
+// flight (modelled on TestLayerRelocatesToAnotherDevice): at step k of N the
+// denoiser's blocks move -- from the CPU device to a card, from a card back
+// to it, from one card to another, and from half of them on one card to
+// every one on another -- and the motion's x after every step is the
+// unmoved CPU device's trajectory: bit for bit before the move where the
+// blocks start on the CPU device, within the band of TestKimodoMotionRunsOnTheCard
+// (three times the CPU device's distance from the publisher, or 1e-5) at
+// every step after it, its decoded arrays the publisher's within it. The
+// request's state (its frames, its text feature, its guidance and its
+// counter) is the session's, held where the CPU device reads it, so a move
+// carries it by construction; the gate holds that it did. A card the blocks
+// leave holds the bytes it held before they came, which placing them raised.
+// The
+// violation: the motion's frames lost at the move (its start drawn again),
+// the trajectory leaves the band.
+func TestKimodoMotionRelocates(t *testing.T) {
+	c := kimodoMotionGolden(t)["walk"]
+	m, err := model.Open(kimodoMotion(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	host := testInstance(t, m, 256)
+	var want [][]float32
+	runKimodoMotion(t, host, c, false, nil, func(_ int, x []float32) { want = append(want, slices.Clone(x)) })
+	bound := max(1e-5, 3*motionNMSE(want[len(want)-1], c.X))
+	host.Close()
+	nb := len(rowsGraphs(m).Blocks)
+	var cards []motionPlace
+	for _, dev := range stepDevices() {
+		gd, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
+		if err != nil || gd == nil {
+			continue
+		}
+		defer gd.Close()
+		cards = append(cards, motionPlace{name: dev, dev: gd, n: nb})
+	}
+	if len(cards) == 0 {
+		noDevice(t, "a card", nil)
+	}
+	cpu := motionPlace{name: "cpu"}
+	half := cards[0]
+	half.n = nb / 2
+	arms := [][2]motionPlace{{cpu, cards[0]}, {cards[0], cpu}, {half, cpu}}
+	if len(cards) > 1 {
+		arms = append(arms, [2]motionPlace{cards[0], cards[1]}, [2]motionPlace{half, cards[1]}, [2]motionPlace{cards[1], cards[0]})
+	} else if testdevices.Selected() {
+		t.Fatalf("one card opens of %v: the card-to-card arms need two (name two cards in %s)", stepDevices(), testdevices.Var)
+	} else {
+		t.Logf("one card here: the card-to-card arms are the two-card hosts'")
+	}
+	k := c.Steps / 2
+	put := func(s *Instance, p motionPlace) {
+		t.Helper()
+		dev := cards[0].dev
+		if p.dev != nil {
+			dev = p.dev
+		}
+		if err := s.PlaceMotionChain(dev, p.n); err != nil {
+			t.Fatalf("%d of %d blocks on %s: %v", p.n, nb, p.name, err)
+		}
+	}
+	for _, a := range arms {
+		what := a[0].name + fmt.Sprintf("(%d)", a[0].n) + " to " + a[1].name + fmt.Sprintf("(%d)", a[1].n)
+		var before uint64
+		if a[0].dev != nil {
+			before = a[0].dev.Bytes()
+		}
+		s := testInstance(t, m, 256)
+		put(s, a[0])
+		if a[0].dev != nil && a[0].dev.Bytes() <= before {
+			t.Fatalf("%s: placing %d blocks on %s raised its bytes from %d to %d only", what, a[0].n, a[0].name, before, a[0].dev.Bytes())
+		}
+		worst, moved := 0.0, false
+		r := runKimodoMotion(t, s, c, false, nil, func(step int, x []float32) {
+			e := motionNMSE(x, want[step])
+			if step <= k && a[0].dev == nil && e != 0 {
+				t.Fatalf("%s: x after step %d, before the move on the CPU device, at NMSE %.3e from the unmoved run's", what, step, e)
+			}
+			if !(e <= bound) {
+				t.Fatalf("%s: x after step %d (moved after step %d) at NMSE %.3e from the unmoved run's (bound %.1e)", what, step, k, e, bound)
+			}
+			worst = max(worst, e)
+			if step == k {
+				put(s, a[1])
+				moved = true
+			}
+		})
+		if !moved {
+			t.Fatalf("%s: the blocks never moved", what)
+		}
+		eo := motionAgainst(t, what, r, c, bound)
+		if a[0].dev != nil && a[0].dev != a[1].dev {
+			if after := a[0].dev.Bytes(); after != before {
+				t.Errorf("%s: %s holds %d bytes after the blocks left it, %d before they came", what, a[0].name, after, before)
+			}
+		}
+		s.Close()
+		t.Logf("%s after step %d of %d: x within NMSE %.3e of the unmoved run's at every step, decoded worst %.3e (bound %.1e)",
+			what, k, c.Steps, worst, eo, bound)
+	}
+	s := testInstance(t, m, 256)
+	defer s.Close()
+	put(s, cards[0])
+	lost := 0.0
+	runKimodoMotion(t, s, c, false, nil, func(step int, x []float32) {
+		if step == k {
+			put(s, cpu)
+			copy(x, c.Noise)
+		}
+		if step > k {
+			lost = max(lost, motionNMSE(x, want[step]))
+		}
+	})
+	if !(lost > bound) {
+		t.Fatalf("VIOLATION: the motion's frames lost at the move keep x within NMSE %.3e of the unmoved run's (bound %.1e)", lost, bound)
+	}
 }
