@@ -85,7 +85,7 @@ func decomposeRowGroupPool(o graph.Op, c *Context) ([]Prim, error) {
 	// Which of a group's rows the reduction takes, one weight a (group, row)
 	// and the same for every column: the reduction then reads it once for
 	// the whole vector it holds of a row, rather than deciding per element.
-	held := Operand{Kind: OperandScratch, Name: out.Name + ".held", Temp: true}
+	takes := Operand{Kind: OperandScratch, Name: out.Name + ".takes", Temp: true}
 	var h exprs
 	{
 		g, u := h.coord(0), h.coord(1)
@@ -101,8 +101,8 @@ func decomposeRowGroupPool(o graph.Op, c *Context) ([]Prim, error) {
 		s.op(OpMul, F, v, s.at(2, []int{r.G, r.S}, g, u))
 	}
 	prims := []Prim{
-		{Kind: PrimMap, Shape: []int{r.G, r.S}, In: []Operand{r.bounds}, Out: held, Expr: h.e},
-		{Kind: PrimReduce, Shape: []int{r.G, r.W, r.S}, In: []Operand{in, r.bounds, held}, Out: sum,
+		{Kind: PrimMap, Shape: []int{r.G, r.S}, In: []Operand{r.bounds}, Out: takes, Expr: h.e},
+		{Kind: PrimReduce, Shape: []int{r.G, r.W, r.S}, In: []Operand{in, r.bounds, takes}, Out: sum,
 			Combine: OpAdd, Expr: s.e},
 	}
 	if !mean {
@@ -128,7 +128,7 @@ func decomposeRowGroupSpread(o graph.Op, c *Context) ([]Prim, error) {
 		return nil, err
 	}
 	U, F := ir.U32, ir.F32
-	held := Operand{Kind: OperandScratch, Name: c.value(o.Out[0]).Name + ".group", Elem: U, Temp: true}
+	group := Operand{Kind: OperandScratch, Name: c.value(o.Out[0]).Name + ".group", Elem: U, Temp: true}
 	var s exprs
 	r.holder(&s, 0, s.coord(0))
 	var m exprs
@@ -139,7 +139,7 @@ func decomposeRowGroupSpread(o graph.Op, c *Context) ([]Prim, error) {
 		m.sel(F, m.op(OpLess, ir.Pred, g, m.u(uint32(r.G))), v, m.f(0))
 	}
 	return []Prim{
-		{Kind: PrimMap, Shape: []int{r.N, 1}, In: []Operand{r.bounds}, Out: held, Expr: s.e},
-		{Kind: PrimMap, Shape: []int{r.N, r.W}, In: []Operand{held, c.value(o.In[0])}, Out: c.value(o.Out[0]), Expr: m.e},
+		{Kind: PrimMap, Shape: []int{r.N, 1}, In: []Operand{r.bounds}, Out: group, Expr: s.e},
+		{Kind: PrimMap, Shape: []int{r.N, r.W}, In: []Operand{group, c.value(o.In[0])}, Out: c.value(o.Out[0]), Expr: m.e},
 	}, nil
 }
