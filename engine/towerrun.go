@@ -944,23 +944,30 @@ func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGrap
 	return nil
 }
 
+// liveFine is the live rows of the geometry the chain's grouping groups at
+// live rows of the call: the call's where the grouping is over the chain's
+// first grid, and the grid's own where it is over an inner one, which a
+// block runs whole.
+func (tr *towerRun) liveFine(tg *model.TowerGraphs, live int) int { return min(live, tg.Fine) }
+
 // chainLive is the live rows a chained grid of rows form rows holds at live
-// fine rows: the groups of them where the grid is the coarse geometry's, and
-// the rows the call states on every other, which is every grid of a chain
-// that groups no rows.
+// rows of the call: the groups of the live fine rows where the grid is the
+// coarse geometry's, and the rows the call states on every other, which is
+// every grid of a chain that groups no rows.
 func (tr *towerRun) chainLive(tg *model.TowerGraphs, rows, live, blockLive int) int {
 	if tg.Groups > 0 && rows == tg.Groups {
-		return (live + tg.ChainGroup - 1) / tg.ChainGroup
+		return (tr.liveFine(tg, live) + tg.ChainGroup - 1) / tg.ChainGroup
 	}
 	return blockLive
 }
 
-// chainBounds writes the grouping's bounds for live fine rows: group g
+// chainBounds writes the grouping's bounds for the live fine rows: group g
 // starts at row g*ChainGroup, held to the live rows, so the groups past the
 // live ones are empty and the rows past the live ones are in no group.
 func (tr *towerRun) chainBounds(tg *model.TowerGraphs, live int) {
+	n := tr.liveFine(tg, live)
 	for g := range tg.Groups + 1 {
-		tr.boundsW[g] = uint32(min(g*tg.ChainGroup, live))
+		tr.boundsW[g] = uint32(min(g*tg.ChainGroup, n))
 	}
 }
 

@@ -42,12 +42,14 @@ type TowerGraphs struct {
 	// or jlm.ChainBounds for the chain's grouping bounds. HeadFrom is the
 	// head's, read the same way.
 	ChainFrom [][]int
-	// ChainGroup is the fine rows one group of the chain's grouping holds
-	// and Groups the groups of Classes[0].Rows of them, both 0 for a chain
-	// that groups no rows (jlm.Tower.ChainGroup): the chain's blocks then
-	// run over two geometries, Classes[0].Rows fine rows and Groups coarse
-	// ones.
-	ChainGroup, Groups int
+	// ChainGroup is the fine rows one group of the chain's grouping holds,
+	// Fine the rows of the geometry it groups -- the chain's rows where the
+	// bounds are first read, which is the entry's for a chain that pools
+	// them straight away -- and Groups the groups of Fine of them. All three
+	// are 0 for a chain that groups no rows (jlm.Tower.ChainGroup); where
+	// they are set the chain's blocks run over two geometries, Fine rows and
+	// Groups coarse ones.
+	ChainGroup, Fine, Groups int
 	// taps is each tap's graph (jlm.TowerTap), tapBlocks the tower block
 	// whose rows it reads.
 	Taps      []*graph.Graph
@@ -1492,17 +1494,23 @@ func (tg *TowerGraphs) classOf(w, h int) int {
 }
 
 // chainSources adds to b the values a chained block or the head reads
-// beside the rows the one before it left: block from[j]'s rows, of the
-// shapes outs holds, or the chain's grouping bounds (jlm.ChainBounds) as an
-// index row of the groups and one past them. It is the values in order and
-// the sources as the run reads them.
-func chainSources(b *graph.Builder, tg *TowerGraphs, from []int32, outs [][2]int) ([]graph.ValueID, []int, error) {
+// beside the rows the one before it left, rows of them: block from[j]'s
+// rows, of the shapes outs holds, or the chain's grouping bounds
+// (jlm.ChainBounds) as an index row of the groups and one past them. The
+// geometry the grouping groups is the chain's rows where its bounds are
+// first read. It is the values in order and the sources as the run reads
+// them.
+func chainSources(b *graph.Builder, tg *TowerGraphs, from []int32, outs [][2]int, rows int) ([]graph.ValueID, []int, error) {
 	var ins []graph.ValueID
 	var srcs []int
 	for _, j := range from {
 		if j == jlm.ChainBounds {
-			if tg.Groups < 1 {
+			if tg.ChainGroup < 1 {
 				return nil, nil, fmt.Errorf("reads the chain's grouping bounds and the chain groups no rows")
+			}
+			if tg.Groups == 0 {
+				tg.Fine = rows
+				tg.Groups = (rows + tg.ChainGroup - 1) / tg.ChainGroup
 			}
 			x := b.In("bounds", tg.Groups+1)
 			b.G.Values[x].Rows, b.G.Values[x].Elem = 1, graph.ElemU32
@@ -1532,11 +1540,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	if rows == 0 {
 		rows = tg.Classes[0].Rows
 	}
-	fine := tg.Classes[0].Rows
-	if t.ChainGroup > 0 {
-		tg.ChainGroup = int(t.ChainGroup)
-		tg.Groups = (fine + tg.ChainGroup - 1) / tg.ChainGroup
-	}
+	tg.ChainGroup = int(t.ChainGroup)
 	outs := make([][2]int, len(t.Chain))
 	for i := range t.Chain {
 		cb := &t.Chain[i]
@@ -1547,7 +1551,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 		b := graph.NewBlock(m.segBase + base + i)
 		x := b.In("x", width)
 		b.G.Values[x].Rows = rows
-		ins, from, err := chainSources(b, tg, cb.From, outs)
+		ins, from, err := chainSources(b, tg, cb.From, outs, rows)
 		if err != nil {
 			return fmt.Errorf("model: the tower's block %d: %w", i, err)
 		}
@@ -1568,7 +1572,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	b := graph.NewBlock(-1)
 	ins := []graph.ValueID{b.In("x", width)}
 	b.G.Values[ins[0]].Rows = rows
-	more, from, err := chainSources(b, tg, t.HeadFrom, outs)
+	more, from, err := chainSources(b, tg, t.HeadFrom, outs, rows)
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)
 	}

@@ -335,10 +335,11 @@ func (g *devTier) rowsSession(s backend.Session) {
 	}
 	rs.to.s = s
 	defer rs.to.leave()
-	rs.ins = rs.ins[:0]
-	rs.ins = append(append(rs.ins, rs.in), rs.more[:len(rs.moreB)]...)
-	rs.outs[0] = rs.out
-	if err := rs.sv.runAs(g, &rs.lc, rs.sv.inst, rs.kind, rs.ins, rs.outs[:]); err != nil {
+	rs.ins[0], rs.outs[0] = rs.in, rs.out
+	for j := range rs.moreB {
+		rs.ins[1+j] = rs.more[j]
+	}
+	if err := rs.sv.runAs(g, &rs.lc, rs.sv.inst, rs.kind, rs.ins[:1+len(rs.moreB)], rs.outs[:]); err != nil {
 		rs.err = err
 		return
 	}
@@ -352,11 +353,20 @@ func (g *devTier) rowsSession(s backend.Session) {
 func (g *devTier) moreBufs(p *nn.RowsPart, in [][]float32) error {
 	rs := &g.rows
 	n := len(in) - 1
-	for cap(rs.more) < n {
-		rs.more, rs.moreN, rs.moreB = append(rs.more, nil), append(rs.moreN, 0), append(rs.moreB, nil)
+	// Each slice is grown against its own length: moreB is sized to the
+	// call's values every call, so a shorter call leaves it shorter than the
+	// buffers beside it.
+	for len(rs.more) < n {
+		rs.more = append(rs.more, nil)
 	}
-	rs.more, rs.moreN, rs.moreB = rs.more[:cap(rs.more)], rs.moreN[:cap(rs.moreN)], rs.moreB[:n]
-	for cap(rs.ins) < n+1 {
+	for len(rs.moreN) < n {
+		rs.moreN = append(rs.moreN, 0)
+	}
+	for len(rs.moreB) < n {
+		rs.moreB = append(rs.moreB, nil)
+	}
+	rs.moreB = rs.moreB[:n]
+	for len(rs.ins) < n+1 {
 		rs.ins = append(rs.ins, nil)
 	}
 	gr := p.Graph
