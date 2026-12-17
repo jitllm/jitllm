@@ -14,13 +14,14 @@ type fixtureList = []struct {
 
 // c6Fixtures is the kit's base fixtures and every family that joins its gates.
 func c6Fixtures() fixtureList {
-	return slices.Concat(c6BaseFixtures(), denseFixtures(), glm4Fixtures(), gemma3Fixtures(), yarnFixtures())
+	return slices.Concat(c6BaseFixtures(), denseFixtures(), glm4Fixtures(), gemma2Fixtures(), gemma3Fixtures(), yarnFixtures())
 }
 
 func c6Violations() map[string][]c6Violation {
 	m := c6BaseViolations()
 	maps.Copy(m, denseViolations())
 	m["synth-glm4"] = glm4Violations()
+	m["synth-gemma2"] = gemma2Violations()
 	m["synth-gemma3"] = gemma3Violations()
 	maps.Copy(m, yarnViolations())
 	return m
@@ -30,6 +31,7 @@ func c6DevViolations() map[string][]c6Violation {
 	m := c6BaseDevViolations()
 	maps.Copy(m, denseDevViolations())
 	m["synth-glm4"] = glm4DevViolations()
+	m["synth-gemma2"] = gemma2DevViolations()
 	m["synth-gemma3"] = gemma3DevViolations()
 	return m
 }

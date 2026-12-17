@@ -566,6 +566,7 @@ func llamaCppCoverage() map[string]int {
 		"synth-starcoder.gguf":             20,
 		"synth-starcoder2.gguf":            20,
 		"google_gemma-3-1b-it-Q4_K_M.gguf": 20,
+		"synth-gemma2.gguf":                20,
 		"synth-gemma3.gguf":                20,
 		// Held through JITLLM_GREEDY_PAIR (it is over the 2 GiB default): the
 		// first K-quant falcon, whose attn_qkv is Q5_1. The GGUF oracle ends at

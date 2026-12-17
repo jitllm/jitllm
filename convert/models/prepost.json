@@ -1,8 +1,6 @@
 {
-  "describe": {"gemma2": "Gemma 2", "glm4": "GLM-4-0414; the text model of GLM-4.1V and GLM-4.6V-Flash"},
+  "describe": {"gemma2": "Gemma 2", "Gemma2ForCausalLM": "Gemma 2", "glm4": "GLM-4-0414; the text model of GLM-4.1V and GLM-4.6V-Flash"},
   "gguf": ["gemma2", "glm4"],
-  "symmetry": {"classes": {"owed": {"names": ["Gemma2ForCausalLM", "Glm4ForCausalLM"],
-    "needs": "two class statements over one graph: Gemma 2's attention softcap, final softcap and alternating window, and GLM-4's post-norms and partial rotary, each with its own fixture and golden"}}},
   "container": {
     "gemma2": {"stop": ["<eos>", "<end_of_turn>"], "tensors": {"sizes": {"q": "at(attention.head_count, block) * (attention.key_length ?? (embedding_length / at(attention.head_count, 0)))",
                             "k": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.key_length ?? (embedding_length / at(attention.head_count, 0)))",
@@ -36,6 +34,59 @@
                      {"role": "ffn_gate.weight", "do": [{"reshape": ["2 * size.ff", "embedding_length"]}, {"slice": [0, "0", "size.ff"]}]},
                      {"role": "ffn_up.weight", "do": [{"reshape": ["2 * size.ff", "embedding_length"]}, {"slice": [0, "size.ff", "size.ff"]}]}]}},
       "flags": {"rope_neox": "src['rope.dimension_sections'] is defined"}, "rope_sections": "src['rope.dimension_sections'] | default([])"}
+  },
+  "classes": ["Gemma2ForCausalLM"],
+  "config": {
+    "arch": "gemma2",
+    "defaults": {"attn_logit_softcapping": 50.0, "final_logit_softcapping": 30.0},
+    "keys": {
+      "block_count":                      {"uint": "num_hidden_layers ?? 26"},
+      "context_length":                   {"uint": "max_position_embeddings ?? 8192"},
+      "embedding_length":                 {"uint": "hidden_size ?? 2304"},
+      "feed_forward_length":              {"uint": "intermediate_size ?? 9216"},
+      "attention.head_count":             {"uint": "num_attention_heads ?? 8"},
+      "attention.head_count_kv":          {"uint": "num_key_value_heads ?? 4"},
+      "attention.key_length":             {"uint": "head_dim ?? 256"},
+      "attention.value_length":           {"uint": "head_dim ?? 256"},
+      "attention.layer_norm_rms_epsilon": {"float": "rms_norm_eps ?? 1e-6"},
+      "attention.sliding_window":         {"uint": "sliding_window ?? 4096"},
+      "attention.sliding_window_pattern": {"bools": "each_match(layer_types ?? every(num_hidden_layers ?? 26, 2, 1, 'full_attention', 'sliding_attention'), 'sliding_attention', true, false)"},
+      "attention.scale":                  {"if": "(query_pre_attn_scalar ?? 256) != (head_dim ?? 256)",
+                                           "float": "(query_pre_attn_scalar ?? 256) ** -0.5"},
+      "attn_logit_softcapping":           {"if": "attn_logit_softcapping != null", "float": "attn_logit_softcapping"},
+      "final_logit_softcapping":          {"if": "final_logit_softcapping != null", "float": "final_logit_softcapping"},
+      "rope.freq_base":                   {"float": "rope_parameters.rope_theta ?? (rope_theta ?? 10000)"}
+    },
+    "vocab": "vocab_size ?? 256000",
+    "head": {"tensor": "lm_head.weight", "tied": "tie_word_embeddings ?? true"},
+    "activation": "hidden_activation ?? (hidden_act ?? 'gelu_pytorch_tanh')",
+    "rope_scaling": "rope_parameters ?? rope_scaling"
+  },
+  "tensors": {
+    "block_prefix": "model.layers.",
+    "model": {
+      "model.embed_tokens.weight": "token_embd.weight",
+      "model.norm.weight":         {"role": "output_norm.weight", "do": [{"map": "x + 1"}]},
+      "lm_head.weight":            "output.weight"
+    },
+    "block": {
+      "input_layernorm.weight":            {"role": "attn_norm.weight", "do": [{"map": "x + 1"}]},
+      "post_attention_layernorm.weight":   {"role": "post_attention_norm.weight", "do": [{"map": "x + 1"}]},
+      "pre_feedforward_layernorm.weight":  {"role": "ffn_norm.weight", "do": [{"map": "x + 1"}]},
+      "post_feedforward_layernorm.weight": {"role": "post_ffw_norm.weight", "do": [{"map": "x + 1"}]},
+      "self_attn.q_proj.weight":           "attn_q.weight",
+      "self_attn.k_proj.weight":           "attn_k.weight",
+      "self_attn.v_proj.weight":           "attn_v.weight",
+      "self_attn.o_proj.weight":           "attn_output.weight",
+      "self_attn.q_proj.bias":             "attn_q.bias",
+      "self_attn.k_proj.bias":             "attn_k.bias",
+      "self_attn.v_proj.bias":             "attn_v.bias",
+      "self_attn.o_proj.bias":             "attn_output.bias",
+      "mlp.gate_proj.weight":              "ffn_gate.weight",
+      "mlp.up_proj.weight":                "ffn_up.weight",
+      "mlp.down_proj.weight":              "ffn_down.weight"
+    },
+    "ignore": ["model.rotary_emb.inv_freq", "self_attn.rotary_emb.inv_freq"]
   },
   "graph": {
     "block": [

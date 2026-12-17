@@ -59,8 +59,8 @@ DIRS = [
     # the same weights the GGUF arm runs, so the two formats are gated on one
     # checkpoint and the safetensors arm against the class itself.
     "synth-gemma4-hf",
-    # Gemma 3, as scripts/c6gold.py saves it, the same way.
-    "synth-gemma3-hf",
+    # Gemma 2, Gemma 3 and GLM-4-0414, as scripts/c6gold.py saves them, the same way.
+    "synth-gemma2-hf", "synth-gemma3-hf", "synth-glm4-hf",
 ]
 NPOS, NLOGIT = 8, 256
 # Texts for the tokenizer half: a leading space, a double space (sentencepiece

@@ -39,7 +39,7 @@ func TestDenseSafetensorsMatchesItsGGUF(t *testing.T) {
 	for _, name := range []string{"synth-smollm3", "synth-arcee", "synth-seedoss", "synth-olmo2",
 		"synth-exaone4", "synth-mistral3", "synth-olmo2-gqa", "synth-olmo3", "synth-apertus", "synth-olmo",
 		"synth-gptneox", "synth-gptneox-ser", "synth-gemma4", "synth-gemma4-kv", "synth-gemma4-moe",
-		"synth-gemma4-e", "synth-gemma4-e-ragged", "synth-gemma4-wide", "synth-gemma3"} {
+		"synth-gemma4-e", "synth-gemma4-e-ragged", "synth-gemma4-wide", "synth-gemma3", "synth-gemma2", "synth-glm4"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(c6HFDir(), name)
 			gp := testmodels.Path(name + ".gguf")
@@ -222,6 +222,40 @@ func TestDenseHFClassDefaults(t *testing.T) {
 			"llama_4_scaling_beta": 0.1, "original_max_position_embeddings": 16384}`, head, func(c *Config) string {
 			return denseOK(c.RopeBase == 1e4 && c.YarnFactor == 0)
 		}},
+		{"Gemma2ForCausalLM", `, "num_attention_heads": 8`, nil, func(c *Config) string {
+			// The class alternates, sliding first, so four layers slide every
+			// other one; head_dim 256, kv a FLAT 4 (not the head count, which
+			// is 8 here), window 4096, base 1e4, both softcaps the class's
+			// own, tied.
+			return denseOK(c.NKVHead == 4 && c.NHead == 8 && c.HeadDim == 256 && c.NRot == 256 && c.RopeBase == 1e4 &&
+				c.SWAWindow == 4096 && c.SWAPeriod == 2 && c.AttnSoftcap == 50 && c.FinalSoftcap == 30 &&
+				c.Flags.Has(jlm.FlagTiedEmbd) && !c.Flags.Has(jlm.FlagQKNorm) && c.NCtx == 8192 &&
+				c.RMSEps == 1e-6 && c.AttnScale == 0)
+		}},
+		{"Gemma2ForCausalLM", `, "query_pre_attn_scalar": 64, "attn_logit_softcapping": null,
+			"final_logit_softcapping": null`, nil, func(c *Config) string {
+			// A softcap stated null is none, and query_pre_attn_scalar is the
+			// softmax scale the reference drops.
+			return denseOK(c.AttnSoftcap == 0 && c.FinalSoftcap == 0 &&
+				c.AttnScale > 0.1249 && c.AttnScale < 0.1251)
+		}},
+		{"Gemma2ForCausalLM", `, "head_dim": 128`, nil, func(c *Config) string {
+			// An absent query_pre_attn_scalar is the class's 256, NOT the head
+			// width: a narrower head leaves the scale at 1/sqrt(256).
+			return denseOK(c.HeadDim == 128 && c.AttnScale > 0.0624 && c.AttnScale < 0.0626)
+		}},
+		{"Glm4ForCausalLM", ``, head, func(c *Config) string {
+			// kv 2 whatever the head count is, head_dim 128, HALF of each head
+			// rotated, base 1e4, eps 1.5625e-07, the head untied.
+			return denseOK(c.NKVHead == 2 && c.HeadDim == 128 && c.NRot == 64 &&
+				c.RopeBase == 1e4 && c.RMSEps == float32(1.5625e-07) &&
+				!c.Flags.Has(jlm.FlagTiedEmbd) && c.NCtx == 131072 && c.SWAWindow == 0)
+		}},
+		{"Glm4ForCausalLM", `, "head_dim": 64, "partial_rotary_factor": 0.25`, head, func(c *Config) string {
+			// The legacy top-level spelling, which the class mirrors into
+			// rope_parameters only where that dict does not state it.
+			return denseOK(c.HeadDim == 64 && c.NRot == 16)
+		}},
 		{"Gemma3ForCausalLM", ``, nil, func(c *Config) string {
 			// No layer_types: the class's 5:1 pattern, which over four layers
 			// slides every one -- Gemma 3 does NOT force its last layer full,
@@ -241,17 +275,18 @@ func TestDenseHFClassDefaults(t *testing.T) {
 			// the architecture's sixth.
 			return denseOK(c.SWAPeriod == 4 && c.SWAWindow == 4096 && c.FinalSoftcap == 30)
 		}},
-		{"Gemma3ForCausalLM", `, "rope_theta": 8000000.0, "rope_local_base_freq": 20000.0,
-			"rope_scaling": {"rope_type": "linear", "factor": 8.0}`, nil, func(c *Config) string {
-			// The spelling every RELEASE carries: a top-level rope_theta, a
-			// top-level local base and a top-level rope_scaling, with no
-			// rope_parameters object at all. transformers 5 migrates all
-			// three, so no fixture saved by it can reach them.
-			// The linear scaling is the rotary method's, read off the same
-			// object, so what the Config carries is the two bases; the method
-			// is proven by the config not being refused for an unread key.
-			return denseOK(c.RopeBase == 8e6 && c.RopeBaseSWA == 2e4)
-		}},
+		{"Gemma3ForCausalLM", `, "rope_theta": 8000000.0, "rope_local_base_freq": 20000.0`, nil,
+			func(c *Config) string {
+				// The spelling every RELEASE carries: a top-level rope_theta
+				// and a top-level local base, with no rope_parameters object
+				// at all. transformers 5 migrates both, so no fixture saved by
+				// it can reach them -- and a statement that reads only the
+				// object converts every fixture and refuses every release.
+				// The releases' third legacy key, a top-level rope_scaling, is
+				// read by TestGemma3RealConfigMatchesItsGGUF, where gemma-3-1b
+				// carries it as null.
+				return denseOK(c.RopeBase == 8e6 && c.RopeBaseSWA == 2e4)
+			}},
 		{"Gemma3ForCausalLM", `, "head_dim": 128`, nil, func(c *Config) string {
 			// An absent query_pre_attn_scalar is the class's 256, NOT the head
 			// width.

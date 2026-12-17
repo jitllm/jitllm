@@ -430,6 +430,32 @@ def deepseek_yarn(attention_factor=None):
     return spec
 
 
+def gemma2():
+    from transformers import Gemma2Config, Gemma2ForCausalLM
+    # Gemma 2's shape: the window on every OTHER layer (the class alternates,
+    # sliding first), a window of 4 so a sliding layer forgets inside the twelve
+    # positions the golden reads, the attention logit softcap and the final one
+    # both set, and the pre/post norm pairs the graph is named for. GQA 4:2, the
+    # head tied, no q/k norms (Gemma 3 adds those).
+    #
+    # The attention softcap is 5 rather than the releases' 50: at 50 this
+    # fixture's attention logits never leave the cap's linear region, so taking
+    # the softcap out moved the logits by 1.8e-03 where every other violation
+    # moves them by about one -- a feature at a value that does not bite.
+    #
+    # query_pre_attn_scalar is head_dim, as on the 2B and 9B; on the 27B it is
+    # n_embd/n_head, which is the value the reference hardcodes for a 46-block
+    # file and writes nowhere.
+    cfg = Gemma2Config(vocab_size=256000, hidden_size=64, intermediate_size=128,
+                       num_hidden_layers=4, num_attention_heads=4, num_key_value_heads=2,
+                       head_dim=16, query_pre_attn_scalar=16, sliding_window=4,
+                       rms_norm_eps=1e-6, max_position_embeddings=2048,
+                       attn_logit_softcapping=5.0, final_logit_softcapping=30.0,
+                       tie_word_embeddings=True,
+                       rope_parameters={"rope_type": "default", "rope_theta": 10000.0})
+    return Gemma2ForCausalLM, cfg, "gemma2"
+
+
 def gemma3():
     from transformers import Gemma3TextConfig, Gemma3ForCausalLM
     # Gemma 3's shape: SIX layers, so the class's 5:1 pattern puts one global
@@ -471,6 +497,7 @@ def glm4():
 
 
 SPECS = {
+    "synth-gemma2": gemma2,
     "synth-gemma3": gemma3,
     "synth-glm4": glm4,
     "synth-olmo3-af": olmo3_af,

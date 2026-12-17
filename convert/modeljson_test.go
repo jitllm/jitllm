@@ -942,7 +942,7 @@ func TestLlama3RopeScalingStatesItsFactors(t *testing.T) {
 // (mjGraphKeys).
 func TestPartialRotaryOnlyWhereTheClassReadsIt(t *testing.T) {
 	reads := map[string]bool{"phi3.json": true, "glm4moe.json": true, "qwen3_5.json": true, "gptneox.json": true,
-		"prepost_qkvnorm.json": true}
+		"prepost_qkvnorm.json": true, "glm4.json": true}
 	ents, err := fs.ReadDir(modelLibraryFS, "models")
 	if err != nil {
 		t.Fatal(err)
