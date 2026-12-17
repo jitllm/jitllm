@@ -9,6 +9,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/internal/oracle"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -121,7 +122,12 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 	if cfg == nil {
 		cfg = c.CFG
 	}
-	req := MotionRequest{Frames: c.Frames, Steps: c.Steps, CFG: cfg, Heading: c.Heading, Noise: c.Noise, EveryWindow: every}
+	return runKimodoMotionOf(t, s, c, MotionRequest{Frames: c.Frames, Steps: c.Steps, CFG: cfg, Heading: c.Heading, Noise: c.Noise, EveryWindow: every}, check)
+}
+
+// runKimodoMotionOf is runKimodoMotion of req, its text feature c's.
+func runKimodoMotionOf(t *testing.T, s *Instance, c *kimodoMotionCase, req MotionRequest, check func(k int, x []float32)) MotionRows {
+	t.Helper()
 	if _, err := s.motionBegin(&req); err != nil {
 		t.Fatal(err)
 	}
@@ -591,4 +597,81 @@ func TestKimodoMotionStepDoesNotAllocate(t *testing.T) {
 		t.Fatalf("a warm step made %d engine allocations:\n%s", warm.engine, warm.where)
 	}
 	t.Logf("the start %d engine allocations, a warm step and readout %d (%d in the runtime's caches)", begin.engine, warm.engine, warm.caches)
+}
+
+// TestKimodoMotionDrawsItsNoise is the sampler's start drawn in the engine:
+// the container states its noise (jlm.Motion.Noise, a graph.OpGaussian),
+// and a motion given none starts from the frames of it its seed draws --
+// within oracle.GaussianBand of the definition (oracle.Gaussian), the
+// first frames of the longest motion's draw bit for bit, the frames past
+// the motion zero -- and is the motion those numbers given as the caller's
+// noise make, bit for bit; the motion from the definition's noise sits
+// within kimodoMotionBound of it, its x compared after every step. The
+// violation: the seed one more, the start and the motion are others.
+func TestKimodoMotionDrawsItsNoise(t *testing.T) {
+	c := kimodoMotionGolden(t)["walk"]
+	m, err := model.Open(kimodoMotion(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if len(rowsGraphs(m).Classes) <= model.MotionNoise {
+		t.Fatal("the container states no noise for a motion")
+	}
+	s := testInstance(t, m, 256)
+	defer s.Close()
+	mo := m.Container.Vision().Motion
+	F, D := int(mo.MaxFrames), int(mo.Dim)
+	const seed = 1234
+	drawn := func(frames int, seed uint32) []float32 {
+		req := MotionRequest{Frames: frames, Steps: 1, Seed: seed}
+		if _, err := s.motionBegin(&req); err != nil {
+			t.Fatal(err)
+		}
+		return slices.Clone(runOf(s, model.InputRows).steps.in[:F*D])
+	}
+	long, short := drawn(F, seed), drawn(c.Frames, seed)
+	sameWords(t, "a short motion's start against the longest's first frames", short[:c.Frames*D], long[:c.Frames*D])
+	if slices.ContainsFunc(short[c.Frames*D:], func(v float32) bool { return v != 0 }) {
+		t.Fatal("a short motion's start holds noise past its frames")
+	}
+	worst := 0.0
+	want := oracle.Gaussian(seed, 0, F*D, 10)
+	for i, v := range long {
+		e := math.Abs(float64(v) - want[i])
+		if !(e <= oracle.GaussianBand) {
+			t.Fatalf("the start's element %d is %v, its definition %v (band %.0e)", i, v, want[i], oracle.GaussianBand)
+		}
+		worst = max(worst, e)
+	}
+	given := MotionRequest{Frames: c.Frames, Steps: c.Steps, CFG: c.CFG, Heading: c.Heading}
+	given.Seed = seed
+	var xs [][]float32
+	got := runKimodoMotionOf(t, s, c, given, func(_ int, x []float32) { xs = append(xs, slices.Clone(x)) })
+	given.Noise = short[:c.Frames*D]
+	sameWords(t, "the drawn start against the same numbers given", runKimodoMotionOf(t, s, c, given, nil).Rows, got.Rows)
+	def := make([]float32, c.Frames*D)
+	for i := range def {
+		def[i] = float32(want[i])
+	}
+	given.Noise = def
+	k, xw := 0, 0.0
+	runKimodoMotionOf(t, s, c, given, func(_ int, x []float32) {
+		e := motionNMSE(x, xs[k])
+		xw = max(xw, e)
+		if !(e <= kimodoMotionBound) {
+			t.Fatalf("the definition's start: x after step %d at NMSE %.3e from the drawn start's", k, e)
+		}
+		k++
+	})
+	given.Noise, given.Seed = nil, seed+1
+	other := runKimodoMotionOf(t, s, c, given, nil)
+	if e := motionNMSE(drawn(c.Frames, seed+1)[:c.Frames*D], short[:c.Frames*D]); !(e > 0.5) {
+		t.Fatalf("VIOLATION: the seed one more draws a start at NMSE %.3e from this one's", e)
+	}
+	if e := motionNMSE(other.Rows, got.Rows); !(e > 1e-4) {
+		t.Fatalf("VIOLATION: the seed one more makes a motion at NMSE %.3e from this one's", e)
+	}
+	t.Logf("the start within %.2e of its definition (band %.0e); the motion from the definition's start within NMSE %.3e over its %d steps",
+		worst, oracle.GaussianBand, xw, k)
 }

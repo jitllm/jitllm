@@ -451,6 +451,16 @@ const (
 	// the coarse ones. A primitive: a coarse stage's rows back onto the fine
 	// ones.
 	OpRowGroupSpread
+	// OpGaussian is a standard normal for each element of Out[0], counter
+	// based as OpUniform draws: element (r, e) of a result W wide is
+	// Philox2x32-10 over the counter (r*W + e, In[0]'s second word) keyed by
+	// In[0]'s first word (In[0] u32, one row of two words: the seed, then
+	// the draw), each output word's top 24 bits over 2^24 a uniform, u1 and
+	// u2, through Box-Muller: sqrt(-2 ln(1 - u1)) cos(2 pi u2). The stream
+	// is a function of the counter and the element alone, so a draw is the
+	// same whatever rows it is drawn beside and on whichever device. A
+	// primitive.
+	OpGaussian
 	numOps
 )
 
@@ -564,6 +574,8 @@ func (k OpKind) String() string {
 		return "row_group_pool"
 	case OpRowGroupSpread:
 		return "row_group_spread"
+	case OpGaussian:
+		return "gaussian"
 	case OpUniform:
 		return "uniform"
 	case OpPut:

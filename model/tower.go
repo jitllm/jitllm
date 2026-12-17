@@ -469,6 +469,11 @@ func (m *Model) buildPCMGraphs(off int) (*TowerGraphs, error) {
 // step's entry does.
 const MotionReadout = 1
 
+// MotionNoise is the starting noise's class among a motion's tower classes,
+// where the container states its noise (jlm.Motion.Noise): MaxFrames rows
+// of the denoiser's frame features drawn under the step input's counter.
+const MotionNoise = 2
+
 // buildRowsGraphs lowers the container's motion denoiser (jlm.Motion): one
 // denoising step as a chained tower -- its entry over the step's floats, a
 // block for each layer of both stages, its head the guided update -- its
@@ -503,6 +508,19 @@ func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
 	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(mo.MaxFrames)})
+	if len(mo.Noise.Ops) == 0 {
+		return tg, nil
+	}
+	nb := graph.NewBlock(-1)
+	no, err := graph.LowerProgram(nb, t, &mo.Noise, nil, int(mo.MaxFrames), dense)
+	if err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's noise: %w", err)
+	}
+	nb.Out(no)
+	if err := graph.Verify(nb.G, dense); err != nil {
+		return nil, fmt.Errorf("model: the motion denoiser's noise: %w", err)
+	}
+	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: nb.G}, Rows: int(mo.MaxFrames)})
 	return tg, nil
 }
 

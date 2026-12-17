@@ -46,6 +46,7 @@ func decompositions() map[graph.OpKind]Decomposition {
 		graph.OpBlockRows:      decomposeBlockRows,
 		graph.OpWidenBlockRows: decomposeWidenBlockRows,
 		graph.OpUniform:        decomposeUniform,
+		graph.OpGaussian:       decomposeGaussian,
 		graph.OpPut:            decomposePut,
 		graph.OpPool:           decomposePool,
 		graph.OpTakeRows:       decomposeTakeRows,

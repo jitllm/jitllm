@@ -316,7 +316,11 @@ const (
 	// the same bounds In[1] put it in, zero for a row no group holds
 	// (graph.OpRowGroupSpread); Width 0 is the program's rows.
 	TOpRowGroupSpread OpCode = 47
-	topCodes          OpCode = 48
+	// TOpGaussian is Span rows of Width standard normals under the counter
+	// at the step's picture table's words Offset and Offset+1, the seed and
+	// the draw (graph.OpGaussian). It reads no value: a sampler's noise.
+	TOpGaussian OpCode = 48
+	topCodes    OpCode = 49
 )
 
 // A stated rotary's layout (TOpRope's Chain).
@@ -625,7 +629,7 @@ func resizes(f Filter, p Precision) bool {
 }
 
 func (p *Program) valid(name string) error {
-	if len(p.Ops) == 0 || p.NIn == 0 && p.Ops[0].Code != TOpFrames && p.Ops[0].Code != TOpPicFloats {
+	if len(p.Ops) == 0 || p.NIn == 0 && p.Ops[0].Code != TOpFrames && p.Ops[0].Code != TOpPicFloats && p.Ops[0].Code != TOpGaussian {
 		return fmt.Errorf("jlm: the tower's %s has %d inputs and %d ops", name, p.NIn, len(p.Ops))
 	}
 	for i, op := range p.Ops {
@@ -660,7 +664,7 @@ func (p *Program) valid(name string) error {
 			return fmt.Errorf("jlm: the tower's %s op %d spreads groups of at most %d over %d rows", name, i, op.Span, op.Width)
 		case op.Code == TOpGatherElems && (op.Width < 1 || op.Expr == nil):
 			return fmt.Errorf("jlm: the tower's %s op %d gathers elements into rows of %d", name, i, op.Width)
-		case op.Code == TOpPicFloats && (op.Width < 1 || op.Span < 1):
+		case (op.Code == TOpPicFloats || op.Code == TOpGaussian) && (op.Width < 1 || op.Span < 1):
 			return fmt.Errorf("jlm: the tower's %s op %d reads %d rows of %d floats", name, i, op.Span, op.Width)
 		case op.Code == TOpFrames && (op.Width < 2 || op.Stride < 1):
 			return fmt.Errorf("jlm: the tower's %s op %d frames %d samples every %d", name, i, op.Width, op.Stride)
@@ -738,7 +742,7 @@ func (op *TowerOp) arity() (in int, bind [2]int) {
 		return 0, [2]int{1, 1}
 	case TOpRowsAttend:
 		return -1, [2]int{0, 1}
-	case TOpFrames, TOpPicFloats:
+	case TOpFrames, TOpPicFloats, TOpGaussian:
 		return 0, [2]int{0, 0}
 	case TOpFeatureNorm, TOpSplitRows, TOpGatherElems:
 		return 1, [2]int{0, 0}
