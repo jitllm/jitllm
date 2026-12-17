@@ -203,8 +203,9 @@ func usage() {
 run flags:
   -devices SPEC          where to run the blocks (default auto). SPEC is a comma-separated
                          list of:
-                           auto       one device, chosen by measuring each backend; a machine
-                                      with no GPU is a CPU machine, not an error (the default)
+                           auto       the device measured best, every other card of its backend
+                                      and the CPU; a model takes the fewest cards that hold it;
+                                      a machine with no GPU is a CPU machine, not an error (the default)
                            all        every distinct device on this host, fastest first
                            cpu        no device; the host runs the whole model
                            gpu        every GPU, as all

@@ -3,6 +3,7 @@ package gpu
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/backend"
@@ -190,5 +191,85 @@ func TestHardwareIsOneKeyPerPhysicalDevice(t *testing.T) {
 	}
 	if soft[0].Key != "vulkan:3" {
 		t.Fatalf("a device with no identity has key %q, want its backend and ordinal vulkan:3", soft[0].Key)
+	}
+}
+
+// TestAutoOffersEveryCardOfItsBackend: auto keeps the device it measured best
+// and adds every other card of that backend, so a model that does not fit
+// one card is placed on the next instead of paging through the first. It
+// adds no card of another backend (a card CUDA_VISIBLE_DEVICES hid is still
+// in Vulkan's list), no device whose memory is the host's, and opens no card
+// twice; every candidate it does not keep is closed.
+func TestAutoOffersEveryCardOfItsBackend(t *testing.T) {
+	cases := []struct {
+		name  string
+		host  func(b *hostBackends)
+		want  []string
+		apiOf string
+	}{
+		{"cuda", func(b *hostBackends) {}, []string{"#0 ", "#1 ", "#2 "}, "ptx"},
+		{"vulkan", func(b *hostBackends) {
+			b.cudaCount = func() (int, error) { return 0, fmt.Errorf("fake: no CUDA driver") }
+			b.openCUDA = func(int, backend.Opts) (backend.Device, error) { return nil, fmt.Errorf("fake: no CUDA driver") }
+		}, []string{model, model}, "spirv"},
+		{"unified", func(b *hostBackends) {
+			b.cudaCount = func() (int, error) { return 0, fmt.Errorf("fake: no CUDA driver") }
+			b.openCUDA = func(int, backend.Opts) (backend.Device, error) { return nil, fmt.Errorf("fake: no CUDA driver") }
+			open := b.openVulkan
+			b.openVulkan = func(string, backend.Opts) (backend.Device, error) { return open("2", backend.Opts{}) }
+		}, []string{"Intel(R) Iris(R) Xe Graphics"}, "spirv"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opened, b := fakeHost(t)
+			vk := b.openVulkan
+			b.openVulkan = func(sel string, o backend.Opts) (backend.Device, error) {
+				d, err := vk(sel, o)
+				if err == nil && d.Name() == "Intel(R) Iris(R) Xe Graphics" {
+					d.(ordFake).unified = true
+				}
+				return d, err
+			}
+			tc.host(b)
+			b.openEach = func(o backend.Opts) []backend.Device {
+				var out []backend.Device
+				if d, err := b.openCUDA(0, o); err == nil {
+					out = append(out, d)
+				}
+				if d, err := b.openVulkan("", o); err == nil {
+					out = append(out, d)
+				}
+				return out
+			}
+			es, err := ParseDevices("auto")
+			if err != nil {
+				t.Fatal(err)
+			}
+			devs, _, _, _, err := openEntries(es, openOpts{spec: "auto", kb: knobs{tune: TuneOff}, back: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("auto resolved to %v", labels(devs))
+			if len(devs) != len(tc.want) {
+				t.Fatalf("auto resolved to %d device(s), want %d: %v", len(devs), len(tc.want), labels(devs))
+			}
+			for i, d := range devs {
+				if d.API() != tc.apiOf || !strings.HasPrefix(d.Name(), tc.want[i]) || unified(d) && len(devs) > 1 {
+					t.Fatalf("auto's device %d is %s [%s], want %q [%s]: %v", i, d.Name(), d.API(), tc.want[i], tc.apiOf, labels(devs))
+				}
+			}
+			if err := noDuplicates(devs, "auto"); err != nil {
+				t.Fatal(err)
+			}
+			kept := map[*fakeDev]bool{}
+			for _, d := range devs {
+				kept[d.(ordFake).fakeDev] = true
+			}
+			for _, d := range *opened {
+				if kept[d] != (d.closed == 0) || d.closed > 1 {
+					t.Fatalf("auto: %s [%s] kept=%v closed %d time(s)", d.name, d.api, kept[d], d.closed)
+				}
+			}
+		})
 	}
 }
