@@ -11,7 +11,9 @@ import (
 // again and again, each time a different kernel of the same length, which the
 // system tends to place where the last one was. arm64 caches instructions apart
 // from data, so a kernel run without making its bytes visible to instruction
-// fetch can run the freed kernel's instructions instead.
+// fetch can run the freed kernel's instructions instead. A system that cleans
+// a fresh page itself passes this without that maintenance too, so it holds
+// the shipped path to its result rather than proving the flush.
 func TestRemappedCodeRunsItsOwnInstructions(t *testing.T) {
 	stale, reused := remapRounds(t, 4096, func(code []byte) (*byte, func() error, error) {
 		c, err := mapExec(code)
