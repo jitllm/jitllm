@@ -27,6 +27,11 @@ import (
 //     at the bytes a miss sends;
 //   - read the same logits at the page cache's auto size and at 0.
 //
+// And the host holds no expert page, in the instance's view or the cache:
+// the card's frames are the only reader of the banks they keep, and a copy
+// on the host would be the banks held twice. The model is opened with a
+// preload, as `jitllm run` and the server open it.
+//
 // synth-hf-ergo and the mixed-format Qwen3 mixture stream through a space
 // of two selections a block, every block on the card. olmoe runs as `jitllm
 // run -devices cuda:0 -vram 1200M` does, its space sized by what the budget
@@ -36,10 +41,14 @@ import (
 // a source (sizeFrames from #487 until this gate): the warm read reads
 // nothing, and every miss copies its page out of host memory into the
 // staging (olmoe on a V100: 0 experts warmed, 73 GiB copied over 154
-// tokens, 10.7 tok/s against 14.1). A card whose composed state takes the
-// space's room (main before the forms left with their blocks): olmoe's
-// space is nine sheets, one block gets none, the space takes no hit and
-// every token sends every selected expert (493 MB, 6.1 tok/s).
+// tokens, 10.7 tok/s against 14.1). A preload run on the view of an
+// instance that does not list the CPU (#491), or frames that keep the
+// banks handing what they read to the cache: the host holds every expert
+// page a second time (olmoe: 1024 pages, 3.8 GiB). A card whose composed
+// state takes the space's room (main before the forms left with their
+// blocks): olmoe's space is nine sheets, one block gets none, the space
+// takes no hit and every token sends every selected expert (493 MB, 6.1
+// tok/s).
 func TestACardKeepsTheBanksItStreams(t *testing.T) {
 	prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
 	for _, name := range oneSpaceModels() {
@@ -118,7 +127,7 @@ func warmedAll(t *testing.T, g *gpu.GPU, want int) {
 // measured tokens' logits.
 func keptBanksArm(t *testing.T, path, spec string, size sched.Mem, prompt []int32, n int, opts func(*model.Model) []gpu.Option) [][]float32 {
 	t.Helper()
-	m, err := model.Open(path)
+	m, err := model.Open(path, model.WithPreload(4))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +199,15 @@ func keptBanksArm(t *testing.T, path, spec string, size sched.Mem, prompt []int3
 	hits, misses := st.StreamCacheHits-st0.StreamCacheHits, st.StreamCacheMisses-st0.StreamCacheMisses
 	sent := st.StreamBytes - st0.StreamBytes
 	tokens := n - settle
-	t.Logf("%d tokens: %d hit(s), %d miss(es), %d byte(s) sent, %d copied from host memory, %d read from the file; space %d sheet(s), %d block(s) without room, %d expert(s) warmed",
-		tokens, hits, misses, sent, copied, paged, st.StreamCacheSize, st.StreamCacheShort, st.StreamWarmed)
+	h := m.Container.H
+	onHost := 0
+	for p := int(h.NBlocks) + int(h.NRunBlocks); p < m.Container.NPages(); p++ {
+		if s.fr.Resident(p) {
+			onHost++
+		}
+	}
+	t.Logf("%d tokens: %d hit(s), %d miss(es), %d byte(s) sent, %d copied from host memory, %d read from the file; space %d sheet(s), %d block(s) without room, %d expert(s) warmed; %d of %d expert pages on the host",
+		tokens, hits, misses, sent, copied, paged, st.StreamCacheSize, st.StreamCacheShort, st.StreamWarmed, onHost, h.NExpPages)
 	switch selected := tokens * mix * m.Cfg.NExpertUsed; {
 	case misses == 0:
 		t.Fatal("the measured tokens missed no expert: nothing streamed, and the frames had nothing to send")
@@ -207,6 +223,8 @@ func keptBanksArm(t *testing.T, path, spec string, size sched.Mem, prompt []int3
 		t.Fatalf("%d hits and %d misses over %d selections", hits, misses, selected)
 	case sent >= int64(selected)*(sent/int64(misses)):
 		t.Fatalf("%d bytes sent over %d tokens: every selected expert, at %d a miss", sent, tokens, sent/int64(misses))
+	case onHost != 0:
+		t.Fatalf("the host holds %d of the %d expert pages the card's frames keep: the banks are held twice", onHost, h.NExpPages)
 	}
 	return out
 }

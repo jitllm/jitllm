@@ -2171,14 +2171,22 @@ func (h *Header) checkSheets(e *Entry) error {
 // shares, reading only a page no view holds, and a frame leaves only when
 // no view retains it. Release gives the view's pages up.
 func (f *Frames) View(budget uint64) (*Frames, error) {
-	v, ask, err := f.view(budget)
+	v, ask, err := f.view(budget, true)
 	if ask > 0 {
 		v.StartPreload(ask)
 	}
 	return v, err
 }
 
-func (f *Frames) view(budget uint64) (*Frames, int, error) {
+// QuietView is View for an instance whose host pages nothing of the model,
+// its blocks on cards that read their own: it reads nothing ahead, and a
+// preload asked of f waits for the next View.
+func (f *Frames) QuietView(budget uint64) (*Frames, error) {
+	v, _, err := f.view(budget, false)
+	return v, err
+}
+
+func (f *Frames) view(budget uint64, preload bool) (*Frames, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -2201,6 +2209,9 @@ func (f *Frames) view(budget uint64) (*Frames, int, error) {
 	v := &Frames{frameCore: f.frameCore, bit: bit, asked: budget, budget: f.pageShare(budget), recent: -1, used: make([]uint64, len(f.pages))}
 	f.views = append(f.views, v)
 	f.setCanEvict()
+	if !preload {
+		return v, 0, nil
+	}
 	ask := f.preAsk
 	f.preAsk = 0
 	return v, ask, nil

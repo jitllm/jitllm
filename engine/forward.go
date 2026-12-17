@@ -720,6 +720,9 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	q := g.dev.NewQuota(m.Id, pq)
 	pc.opening(m)
+	// A caller that did not list the CPU pages nothing on the host: its view
+	// reads nothing ahead, and the cards read their own (SetDeviceLayers).
+	q.Preloads(!lo.opt.noCPU)
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance

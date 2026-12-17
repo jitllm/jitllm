@@ -853,6 +853,9 @@ type Threaded interface{ Workers() int }
 type Quota interface {
 	Set(bytes, held uint64) uint64
 	Drop()
+	// Preloads says whether the quota's view reads ahead the pages a
+	// preload asks for (model.WithPreload); set before its frames are made.
+	Preloads(on bool)
 }
 
 // ModelScratch keeps a value beside a model on a device for every instance
