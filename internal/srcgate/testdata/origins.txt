@@ -299,6 +299,7 @@ bug	backend/vulkan/run.go	"vulkan: %s reports maxComputeWorkGroupCount[0] = 0"
 bug	backend/vulkan/run.go	"vulkan: %s wants %d-byte alignment; got pointer %p and length %d"
 bug	backend/vulkan/run.go	"vulkan: SPIR-V must be a whole number of words, got %d bytes"
 bug	backend/vulkan/run.go	"vulkan: a copy between buffers of another device"
+bug	backend/vulkan/run.go	"vulkan: a recording's batch is ended by Recording.End, not committed"
 bug	backend/vulkan/run.go	"vulkan: a view at byte %d of a buffer, where %s binds storage at multiples of %d (minStorageBufferOffsetAlignment)"
 bug	backend/vulkan/run.go	"vulkan: a view of %d bytes from %d of a buffer of %d"
 limit	backend/vulkan/run.go	"vulkan: cannot import %d bytes at %p"	the driver's answer to a host import
