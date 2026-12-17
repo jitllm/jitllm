@@ -109,6 +109,21 @@ func motionFields(m *jlm.Motion) map[string]*uint32 {
 		"windows": &m.Windows, "free_windows": &m.FreeWindows}
 }
 
+// MotionOf is the name of the motion denoiser projectors.json states the
+// motion checkpoint in dir by.
+func MotionOf(dir string) (string, error) {
+	src, err := readYAML(filepath.Join(dir, "config.yaml"))
+	if err != nil {
+		return "", err
+	}
+	target, _ := src.AsDict().Get("_target_")
+	if !target.IsString() {
+		return "", fmt.Errorf("convert: %s: config.yaml names no _target_", dir)
+	}
+	_, name, err := libraryMotion(target.AsString())
+	return name, err
+}
+
 // libraryMotion is the motion statement whose target is target, and its
 // name.
 func libraryMotion(target string) (*motionStates, string, error) {

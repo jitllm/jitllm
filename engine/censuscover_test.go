@@ -17,7 +17,7 @@ import (
 // library states: every feature (convert.Features -- each graph's op by what
 // it computes, a graph's residual streams, each field a container statement
 // sets) is taken by a model the census runs (convert.FeaturesOf), and every
-// vision projector is carried by one, so a green census is every statement
+// vision projector and motion denoiser is carried by one, so a green census is every statement
 // the converter can write opening and running. A feature or projector no
 // model takes fails by name; with no models every one is a gap.
 func TestTheCensusCoversEveryFeature(t *testing.T) {
@@ -40,7 +40,7 @@ func TestTheCensusCoversEveryFeature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantProj := convert.Projectors()
+	wantProj := append(convert.Projectors(), motionGaps(convert.MotionDenoisers(), nil)...)
 	t.Logf("%d features and %d projectors in the library; %d and %d without a census model",
 		len(want), len(wantProj), len(features), len(projectors))
 	f0, p0 := censusGaps(t, nil)
@@ -61,7 +61,16 @@ func censusGaps(t *testing.T, ms []auditModel) (features, projectors []string) {
 	}
 	taken := map[string]bool{}
 	carried := map[string]bool{}
+	moved := map[string]bool{}
 	for _, m := range ms {
+		if m.motion != nil {
+			d, err := convert.MotionOf(filepath.Join(filepath.Dir(m.path), m.motion[1]))
+			if err != nil {
+				t.Errorf("%s: %v", m.name, err)
+			} else {
+				moved[d] = true
+			}
+		}
 		var opts []convert.Option
 		path := m.path
 		if src, sf, ok := statedSource(m.path); ok {
@@ -118,8 +127,21 @@ func censusGaps(t *testing.T, ms []auditModel) (features, projectors []string) {
 			projectors = append(projectors, p)
 		}
 	}
+	projectors = append(projectors, motionGaps(convert.MotionDenoisers(), moved)...)
 	sort.Strings(projectors)
 	return features, projectors
+}
+
+// motionGaps is each of the motion denoisers ds no census model carries,
+// named as a gap.
+func motionGaps(ds []string, carried map[string]bool) []string {
+	var out []string
+	for _, d := range ds {
+		if !carried[d] {
+			out = append(out, "motion "+d)
+		}
+	}
+	return out
 }
 
 // ggufKey is a GGUF's string key k, "" where the file or the key is absent.
