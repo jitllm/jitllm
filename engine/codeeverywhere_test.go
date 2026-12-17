@@ -8,6 +8,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
+	"github.com/jitllm/jitllm/sched"
 )
 
 // TestEveryListedDeviceComposesEveryBlock holds the CPU device and the card
@@ -33,6 +34,11 @@ import (
 //     (codekeep.go): the card's composed bytes are what the card composing
 //     no code from plans holds. What composing it charged (Stats.CodeBytes)
 //     is the scratch it built, a set of another geometry's.
+//
+// Both arms are opened at the budget the first device's card gave it: a
+// default budget is a share of the card's free memory when the device opens,
+// which drifts between two opens in a long run, and an optional part (the
+// rows' walks) fits in the arm with the larger share and not in the other.
 func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 	ran := 0
 	for _, name := range append([]string{"Llama-3.2-1B-Instruct-Q4_K_M.gguf"}, relocModels()...) {
@@ -62,6 +68,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					}
 					g := open()
 					defer g.Close()
+					room := gpu.WithBudget(sched.Bytes(g.Budgets()[0].Limit))
 					ran++
 					lower := make([]int, n/2)
 					for i := range lower {
@@ -146,7 +153,7 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					// empty the card and the head, which follows the blocks
 					// (MoveBlocks) and is no block, stays on the CPU.
 					headCPU := len(lower) == 1
-					g0 := open(gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
+					g0 := open(room, gpu.WithConfig(func(c *gpu.Config) { c.PlacedCode = true }))
 					st := place(g0, headCPU, lower...)
 					bare := card(g0)
 					wantRows, wantHead := bare.ReservedRows, st.HeadOnDevice()
