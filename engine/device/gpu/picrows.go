@@ -201,7 +201,6 @@ func (g *devTier) ReleaseRows(p *nn.RowsPart) {
 		for k, v := range g.res {
 			if v == r {
 				delete(g.res, k)
-				break
 			}
 		}
 		if r.ok {
@@ -507,7 +506,6 @@ func (g *devTier) releaseRows() {
 		for k, v := range g.res {
 			if v == r {
 				delete(g.res, k)
-				break
 			}
 		}
 		if r != nil && r.ok {
