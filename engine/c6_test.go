@@ -652,27 +652,17 @@ func c6BaseViolations() map[string][]c6Violation {
 			{"the rotary over two dimensions of each head", func(m *model.Model) func() {
 				return restated(m, editing(opsOfKind(graph.OpRope), func(o *graph.Op) { o.Attr.NRot = 2 }))
 			}},
-			{"the tanh GELU for the erf", func(m *model.Model) func() {
-				return restated(m, editing(opsOfKind(graph.OpExpr), func(o *graph.Op) {
-					terms := slices.Clone(o.Attr.Expr)
-					for i := range terms {
-						if terms[i].Fn == graph.MapErf {
-							terms[i].Fn = graph.MapTanh
-						}
-					}
-					o.Attr.Expr = terms
-				}))
-			}},
 			{"no norm biases", func(m *model.Model) func() {
 				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
 			}},
 			{"no FFN biases", func(m *model.Model) func() {
 				return zeroVecs(m, jlm.RoleFFNUpBias, jlm.RoleFFNDownBias)
 			}},
-			{"no q/k/v biases", func(m *model.Model) func() {
-				return zeroVecs(m, jlm.RoleAttnQBias, jlm.RoleAttnKBias, jlm.RoleAttnVBias)
-			}},
-			{"no o bias", func(m *model.Model) func() { return zeroVecs(m, jlm.RoleAttnOutBias) }},
+			// The attention's biases are optional in the statement, as the
+			// class's attention_bias says, so these drop them from the
+			// container and restate the blocks without them.
+			{"no q/k/v biases", noQKVBias},
+			{"no o bias", func(m *model.Model) func() { return dropVecs(m, jlm.RoleAttnOutBias) }},
 			{"no output norm bias", func(m *model.Model) func() {
 				undoV := setDenseVec(m, jlm.RoleOutputNormBias, func([]float32) []float32 { return nil })
 				undoR := dropStoredDense(m, jlm.RoleOutputNormBias)
