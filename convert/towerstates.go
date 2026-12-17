@@ -53,7 +53,9 @@ type mjTower struct {
 // next. Require is checked once the blocks are stated, reading outs (each
 // block's grid and stage), last and last_of_stage (each stage's last block,
 // -1 for none); HeadFrom is the blocks whose rows the head reads beside the
-// last block's (in1, ...), the first of them from.
+// last block's (in1, ...), the first of them from. A source of -1, there or
+// in a kind's From, is the chain's grouping bounds, which Group states the
+// fine rows of one group of.
 type mjChain struct {
 	Count    string      `json:"count"`
 	Start    mjGrid      `json:"start"`
@@ -62,6 +64,7 @@ type mjChain struct {
 	Stage    string      `json:"stage"`
 	Require  []mjRequire `json:"require"`
 	HeadFrom []string    `json:"head_from"`
+	Group    string      `json:"group"`
 }
 
 type mjGrid struct {
@@ -71,13 +74,16 @@ type mjGrid struct {
 }
 
 // mjKind is a chain block's kind: the tensors it holds beyond the one If
-// tests, its lets, what they must satisfy, the grid it leaves and its ops.
+// tests, its lets, what they must satisfy, the grid it leaves, the sources
+// it reads beside the rows the block before it left (in1, ...; -1 the
+// grouping's bounds) and its ops.
 type mjKind struct {
 	If       string      `json:"if"`
 	Requires []string    `json:"requires"`
 	Let      [][2]string `json:"let"`
 	Require  []mjRequire `json:"require"`
 	Next     mjGrid      `json:"next"`
+	From     []string    `json:"from"`
 	Ops      []mjTowerOp `json:"ops"`
 }
 
@@ -1169,11 +1175,15 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 			}
 		}
 		facts["next"] = gridOf(next)
-		p, err := prog(kind.Ops, 1, func(r string) bool { return has[r] })
+		from, err := chainFrom(kind.From, i, num)
 		if err != nil {
 			return err
 		}
-		out.Chain = append(out.Chain, jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), Prog: p})
+		p, err := prog(kind.Ops, 1+len(from), func(r string) bool { return has[r] })
+		if err != nil {
+			return err
+		}
+		out.Chain = append(out.Chain, jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from, Prog: p})
 		stage, err := num(ch.Stage)
 		if err != nil {
 			return err
@@ -1206,20 +1216,38 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 		ls[k] = jinja.NewInt(int64(x))
 	}
 	facts["outs"], facts["last"], facts["last_of_stage"] = jinja.NewList(outs), jinja.NewInt(int64(len(outs)-1)), jinja.NewList(ls)
-	for _, src := range ch.HeadFrom {
-		x, err := num(src)
-		if err != nil {
-			return err
-		}
-		if x < 0 || int(x) >= len(outs) {
-			return fmt.Errorf("convert: the head reads block %d of %d", int(x), len(outs))
-		}
-		out.HeadFrom = append(out.HeadFrom, int32(x))
+	if out.HeadFrom, err = chainFrom(ch.HeadFrom, len(outs), num); err != nil {
+		return err
 	}
 	if len(out.HeadFrom) > 0 {
 		facts["from"] = jinja.NewInt(int64(out.HeadFrom[0]))
 	}
+	if ch.Group != "" {
+		g, err := num(ch.Group)
+		if err != nil {
+			return err
+		}
+		out.ChainGroup = int32(g)
+	}
 	return require(ch.Require)
+}
+
+// chainFrom is the sources a chained block or the head reads beside the rows
+// the one before it left: each an earlier block than at, or the chain's
+// grouping bounds (jlm.ChainBounds).
+func chainFrom(srcs []string, at int, num func(string) (float64, error)) ([]int32, error) {
+	var from []int32
+	for _, src := range srcs {
+		x, err := num(src)
+		if err != nil {
+			return nil, err
+		}
+		if int(x) != jlm.ChainBounds && (x < 0 || int(x) >= at) {
+			return nil, fmt.Errorf("convert: a chained block reads block %d of the %d before it", int(x), at)
+		}
+		from = append(from, int32(x))
+	}
+	return from, nil
 }
 
 // krOf is a tensor's k and rows as a reader counts them: its first

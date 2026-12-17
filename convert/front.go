@@ -228,7 +228,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return err
 		}
 	}
-	return readsEveryStated(c, s, names, bound)
+	return readsEveryStated(c, s, names, bound, reads)
 }
 
 // readsEveryStated refuses a source whose container would hold a model-wide
@@ -242,7 +242,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 // held to the tower's own statement. A block graph that does not decode here
 // leaves the check unable to name an unread tensor, so it names none; the
 // graph's own statement refuses it where it is built.
-func readsEveryStated(c *jlm.Config, s *jlm.Source, names tensorNames, bound map[jlm.Role]bool) error {
+func readsEveryStated(c *jlm.Config, s *jlm.Source, names tensorNames, bound map[jlm.Role]bool, headStated bool) error {
 	bg := &c.Blocks
 	seen := map[uint16]bool{}
 	for li := range min(len(bg.Of), int(c.NLayer+c.PredictionBlocks())) {
@@ -267,6 +267,19 @@ func readsEveryStated(c *jlm.Config, s *jlm.Source, names tensorNames, bound map
 		switch t.Role {
 		case jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort, jlm.RoleRopeFactorsLong:
 			continue
+		case jlm.RoleOutput:
+			// Only the head program reads the output projection (front.json:
+			// pool and tag read output_norm alone), and it is stated only
+			// where the readout reads logits -- headStated, the caller's own
+			// `reads`, passed rather than recomputed here so the two cannot
+			// drift. A statement that names a class must name a head tensor
+			// all the same (parseModelJSON refuses one that does not), so an
+			// embedding model's and a token classifier's head reach the
+			// container unread. That is dead weight, not a file nothing can
+			// run; dropping it is in .notes/open-questions.md.
+			if !headStated {
+				continue
+			}
 		}
 		return fmt.Errorf("convert: the container would hold %s, which no stated part reads", t.Role)
 	}
