@@ -186,6 +186,9 @@ type rotaryReading struct {
 	src        *rotarySource
 	params     map[string]any
 	convention string
+	// objKeys are the keys of the scaling object the method's reads looked
+	// up and found, which no expression of the file names.
+	objKeys []string
 }
 
 // rotaryScaling is obj, a config's rope scaling object, read by its method's
@@ -210,8 +213,12 @@ func rotaryScaling(cfg *Config, obj map[string]any, env exprEnv, methods []strin
 		return nil, fmt.Errorf("rope scaling %v is not implemented: %w", t, ErrNotImplemented)
 	}
 	bound := cfg.rotaryBound()
-	return readRotary1(m, name, m.HF, m.HF.Read, func(p string) any {
+	var got []string
+	r, err := readRotary1(m, name, m.HF, m.HF.Read, func(p string) any {
 		if k, ok := strings.CutPrefix(p, "scaling."); ok {
+			if _, has := obj[k]; has && !slices.Contains(got, k) {
+				got = append(got, k)
+			}
 			return obj[k]
 		}
 		if v, ok := bound[p]; ok {
@@ -219,6 +226,10 @@ func rotaryScaling(cfg *Config, obj map[string]any, env exprEnv, methods []strin
 		}
 		return env(p)
 	})
+	if r != nil {
+		r.objKeys = got
+	}
+	return r, err
 }
 
 // ggufRotary is f's rope.scaling.type read by its method's GGUF statement,

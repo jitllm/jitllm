@@ -333,6 +333,17 @@ func MakeBool(v bool) Value {
 	return Value{Type: Bool, Raw: []byte{b}}
 }
 
+// MakeBools tags an array of booleans -- which layers slide, which rotate.
+func MakeBools(vs []bool) Value {
+	b := make([]byte, len(vs))
+	for i, v := range vs {
+		if v {
+			b[i] = 1
+		}
+	}
+	return Value{Type: Array, Elem: Bool, N: uint64(len(vs)), Raw: b}
+}
+
 // MakeString tags a string.
 //
 // Raw is the string's bytes and not its framing, which a constructor can get

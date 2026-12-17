@@ -273,7 +273,14 @@ func (o *options) stateAbsentKeys(f *meta.File) error {
 		if _, ok := f.KV[ns+k]; ok {
 			continue
 		}
-		v, err := mj.keyValue(c.path, k, eval)
+		spec, states, err := mj.keySpec(c.path, k, eval)
+		if err != nil {
+			return err
+		}
+		if !states {
+			continue
+		}
+		v, err := mj.keyValue(c.path, k, spec, eval)
 		if errors.As(err, new(absentKeyError)) {
 			continue
 		}

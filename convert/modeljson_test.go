@@ -1255,13 +1255,13 @@ func TestLibraryGraphsAreUsed(t *testing.T) {
 // a fraction are refused.
 func TestUint64sKeysHoldHashConstants(t *testing.T) {
 	mj := &modelJSON{name: "t"}
-	mj.Config.Keys = map[string]mjKey{
-		"mul":    {Uint64s: "[23703573157769, 20109073645365, 8052911324071]"},
-		"mul32":  {Int32s: "[23703573157769, 20109073645365, 8052911324071]"},
-		"over":   {Uint64s: "[9007199254740994]"},
-		"neg":    {Uint64s: "[-1]"},
-		"frac":   {Uint64s: "[1.5]"},
-		"scalar": {Uint64s: "7"},
+	mj.Config.Keys = map[string]mjKeys{
+		"mul":    {{Uint64s: "[23703573157769, 20109073645365, 8052911324071]"}},
+		"mul32":  {{Int32s: "[23703573157769, 20109073645365, 8052911324071]"}},
+		"over":   {{Uint64s: "[9007199254740994]"}},
+		"neg":    {{Uint64s: "[-1]"}},
+		"frac":   {{Uint64s: "[1.5]"}},
+		"scalar": {{Uint64s: "7"}},
 	}
 	eval := func(_, src string) (any, error) {
 		n, err := parseExpr(src)
@@ -1270,7 +1270,7 @@ func TestUint64sKeysHoldHashConstants(t *testing.T) {
 		}
 		return evalMJ(n, func(string) any { return nil })
 	}
-	v, err := mj.keyValue("t", "mul", eval)
+	v, err := mj.keyValue("t", "mul", mj.Config.Keys["mul"][0], eval)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1279,7 +1279,7 @@ func TestUint64sKeysHoldHashConstants(t *testing.T) {
 		t.Fatalf("the multipliers read back as %v (%v)", got, err)
 	}
 	for _, k := range []string{"mul32", "over", "neg", "frac", "scalar"} {
-		if v, err := mj.keyValue("t", k, eval); err == nil {
+		if v, err := mj.keyValue("t", k, mj.Config.Keys[k][0], eval); err == nil {
 			t.Errorf("%s was accepted as %s", k, v.Short())
 		}
 	}
