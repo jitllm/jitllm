@@ -397,6 +397,12 @@ func (s *gpuSession) SpillAfter(li int) bool { return s.g.spillAfter(li, s.sid) 
 // RoomGen forwards the tier's counter; see GPU.RoomGen.
 func (s *gpuSession) RoomGen() uint64 { return s.g.RoomGen() }
 
+// RoomAsked forwards to GPU.RoomAsked.
+func (s *gpuSession) RoomAsked(li int) (uint64, bool) { return s.g.RoomAsked(li) }
+
+// FormOptional forwards to GPU.FormOptional.
+func (s *gpuSession) FormOptional() { s.g.FormOptional() }
+
 // TrimKV shrinks the history on the devices this session is alone on; see
 // devTier.TrimKV.
 func (s *gpuSession) TrimKV(pos int) bool {

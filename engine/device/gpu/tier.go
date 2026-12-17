@@ -1004,6 +1004,9 @@ type Stats struct {
 	// nothing pages, since it tells "fits with room" from "pages through a few
 	// slots".
 	Slots int
+	// ResidentPageBytes is the pageable weights resident now, their
+	// rounding included: what paging every block out gives back.
+	ResidentPageBytes uint64
 	// PageIns is a block's weights uploaded into a slot after the load-time
 	// one: a block that was paged out and came back. It is what a does-not-fit
 	// gate asserts, since a tier that silently declined instead of paging
@@ -1316,6 +1319,7 @@ func (s *Stats) add(o Stats) {
 	// Slots sums: two devices with three slots each hold six blocks between
 	// them. DevStats still says where they are.
 	s.Slots += o.Slots
+	s.ResidentPageBytes += o.ResidentPageBytes
 	s.Submits += o.Submits
 	s.Chains += o.Chains
 	s.ChainSegments += o.ChainSegments
@@ -2175,6 +2179,13 @@ type devShared struct {
 	// pinned blocks are never the pager's victim, and a budget below what they
 	// charge is refused (GPU.Pin, GPU.SetBudget). Guarded by mu.
 	pinned map[int]bool
+	// asked is what each block's last offer here asked of the card: its
+	// weights, history or recurrent pair, and norms (GPU.RoomAsked). Guarded
+	// by mu.
+	asked map[int]uint64
+	// walksOwed is a rows' walk given back or withheld for room, formed again
+	// when room returns (GPU.FormOptional). Guarded by mu.
+	walksOwed bool
 	// stream holds the blocks whose weights stream through this device's
 	// slots rather than staying resident (GPU.Stream): a streamed block that
 	// does not fit is admitted by paging other streamed blocks out, and only
@@ -2734,7 +2745,7 @@ func (d *devTier) stats() Stats {
 			}
 		}
 	}
-	s.BudgetUsed, s.Slack = d.used, d.slack()
+	s.BudgetUsed, s.Slack, s.ResidentPageBytes = d.used, d.slack(), d.pageBytes
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
 	d.eachLane(func(l *lane) {

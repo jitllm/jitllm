@@ -1836,6 +1836,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		cslots = slots
 		need += g.compactNeed(l.bankWeights(ws), slots, cslots)
 	}
+	if g.asked == nil {
+		g.asked = map[int]uint64{}
+	}
+	g.asked[li] = need
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
 	// hold both takes a block fewer -- or a narrower chunk -- rather than
@@ -5271,7 +5275,7 @@ func (g *devTier) reserveKV(sid uint64, pos int, keep bool) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.squeezeRefuses() {
+	if g.squeezeRefuses() || g.pagesStarve() {
 		return false
 	}
 	g.asking, g.noHome = true, keep

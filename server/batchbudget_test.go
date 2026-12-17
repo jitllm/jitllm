@@ -116,21 +116,25 @@ func TestHostBatchPromptBesideDecodeIsBounded(t *testing.T) {
 			t.Fatal(alone[i].err)
 		}
 	}
-	// The two short prompts are admitted first and decode; the long one
-	// arrives once they do.
+	// The three wait on a held loop, the short two first, and are admitted
+	// together: the first step feeds at most a chunk, the short prompts first,
+	// and every step after it carries the long prompt's rest beside the two
+	// decoding rows. No step depends on when a request arrived.
 	run := func() ([]completion, int64) {
 		lm.loop.stats.maxPromptBeside.Store(0)
 		got := make([]completion, len(reqs))
 		release := holdGates(t, e, lm)
 		var wg sync.WaitGroup
-		for i := range 2 {
+		send := func(i int) {
 			wg.Add(1)
 			go func() { defer wg.Done(); got[i] = complete(c, reqs[i]) }()
 		}
+		send(0)
+		send(1)
 		waitFor(t, "the short requests to wait", func() bool { return waitingFor(lm.loop) == 2 })
+		send(2)
+		waitFor(t, "the long request to wait", func() bool { return waitingFor(lm.loop) == 3 })
 		release()
-		waitFor(t, "the short rows to decode", func() bool { return lm.loop.stats.steps.Load() > 0 && waitingFor(lm.loop) == 0 })
-		got[2] = complete(c, reqs[2])
 		wg.Wait()
 		for i := range got {
 			if got[i].err != nil {

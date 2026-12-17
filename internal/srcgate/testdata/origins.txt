@@ -1045,6 +1045,7 @@ input	engine/device/gpu/keepfree.go	"%q names no device; want cpu or one device 
 input	engine/device/gpu/keepfree.go	"%q names no one device; give the figure alone for every device"
 input	engine/device/gpu/keepfree.go	"a floor needs a figure; want a number with an optional K/M/G/T, or a percent"
 input	engine/device/gpu/keepfree.go	"keeping %q of a device free leaves it nothing; a floor is a share below 100%%"
+limit	engine/device/gpu/keepfree.go	"a paged-out block needs %d bytes and the budget holds no slot for it beside the %d that stay (%d of %d used)"	the budget the caller or a free-memory floor set holds no slot to swap a block through, and the blocks move off
 limit	engine/device/gpu/keepfree.go	"%.2f GiB held over a %.2f GiB budget its free-memory floor left"	the device's free memory below the floor the caller set: another process took it, and the blocks move off
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q names %s twice"
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q: two figures for every device; name the device each is for (cuda:0=2G)"

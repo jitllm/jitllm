@@ -367,3 +367,138 @@ func TestASmallerOwedBlockTakesPartialRoom(t *testing.T) {
 	t.Logf("%d of %d blocks back, %d re-offered", st.GPULayers(), n, st.Reoffers())
 	reofferCoherent(t, ref, out)
 }
+
+// TestAnOwedBlockIsOfferedByWhatItTakes: re-offer orders the blocks a card
+// owes by what each asks of the card (gpu.GPU.RoomAsked: its weights, its
+// history pages or recurrent pair, its norms), not by its weights. At a
+// card page that makes an attention block's first history page outweigh the
+// difference in the blocks' weights, Qwen3.5's attention block asks more
+// than a linear block with heavier weights. The squeeze leaves the card
+// owing such an attention block and, above it, such a linear block; room
+// coming back a step at a time places the linear block while the attention
+// block is still owed, and every block by the end, every position coherent
+// with an unsqueezed card. Against re-offer by weights, the refused attention
+// block stops every offer of a heavier block until the next report, so the
+// attention block always comes back first.
+func TestAnOwedBlockIsOfferedByWhatItTakes(t *testing.T) {
+	p, ok := existingModel(testmodels.Path("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf"))
+	if !ok {
+		testmodels.Missing(t, "%s", "MODEL MISSING: "+testmodels.Path("qwen35/Qwen3.5-0.8B-Q4_K_M.gguf")+
+			" (set JITLLM_MODELS to the model directory) -- RULE 11")
+	}
+	m, err := model.Open(jlmOf(t, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	const page = 4096
+	n := m.Cfg.NLayer
+	size := make([]uint64, n)
+	var widest uint64
+	for li := range size {
+		size[li], _ = m.BlockBytes(li)
+		widest = max(widest, size[li])
+	}
+	ids := m.Vocab.Encode(strings.Repeat("The quick brown fox jumps over the lazy dog. ", 200), true)[:reofferN*4]
+	inst := []Option{WithKVPrewarm(false)}
+	card := func(o ...gpu.Option) []gpu.Option {
+		return append([]gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff),
+			gpu.WithConfig(func(c *gpu.Config) { c.KVPage = page })}, o...)
+	}
+	probe, err := openGPU(t, card()...)
+	if err != nil || probe == nil {
+		noDevice(t, "device", err)
+	}
+	rs := testInstance(t, m, page, inst...)
+	rs.SetDevice(probe)
+	if rs.GPULayers() != n {
+		t.Fatalf("the unsqueezed card placed %d of %d blocks: %q", rs.GPULayers(), n, probe.Err())
+	}
+	ref := reofferRun(t, rs, ids, -1, nil)
+	used := placedBytes(probe)
+	rs.Close()
+	probe.Close()
+
+	var g *gpu.GPU
+	var st *Instance
+	ask := make([]uint64, n)
+	low, heavy := -1, -1
+	for k := uint64(1); k <= 8 && heavy < 0; k++ {
+		g, err = openGPU(t, card(gpu.WithBudget(sched.Bytes(used-k*widest)))...)
+		if err != nil || g == nil {
+			noDevice(t, "device", err)
+		}
+		st = testInstance(t, m, page, inst...)
+		if err := st.SetDevice(g); err != nil {
+			t.Fatal(err)
+		}
+		for li := range ask {
+			ask[li], _ = g.RoomAsked(li)
+		}
+		low = -1
+		for li := 0; li < n; li++ {
+			switch {
+			case st.devAt(li):
+			case low < 0:
+				low = li
+			case ask[li] < ask[low] && size[li] >= size[low] && (heavy < 0 || ask[li] < ask[heavy]):
+				heavy = li
+			}
+		}
+		t.Logf("squeeze of %d blocks: %d of %d placed, lowest owed %d (%d bytes, asks %d), heavier owed above it asking less: %d",
+			k, st.GPULayers(), n, low, size[max(low, 0)], ask[max(low, 0)], heavy)
+		if heavy < 0 {
+			st.Close()
+			g.Close()
+		}
+	}
+	if heavy < 0 {
+		t.Fatalf("no squeeze left the card owing a block heavier than the lowest it owes that asks less: the gate tests nothing")
+	}
+	defer g.Close()
+	defer st.Close()
+	t.Logf("block %d: %d bytes of weights, asks %d; block %d: %d bytes, asks %d",
+		low, size[low], ask[low], heavy, size[heavy], ask[heavy])
+	step := max((ask[low]-ask[heavy])/4, 64<<10)
+	budget := g.Budgets()[0].Limit - g.Stats().OptionalBytes
+	if _, err := g.SetBudget(budget); err != nil {
+		t.Fatal(err)
+	}
+	var out [][]float32
+	ahead := false
+	for i, id := range ids {
+		if !ahead && i > 0 {
+			budget += step
+		}
+		if ahead && budget < used+8<<20 {
+			budget = used + 8<<20
+		}
+		if _, err := g.SetBudget(budget); err != nil {
+			t.Fatal(err)
+		}
+		lg, err := st.Forward(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, append([]float32(nil), lg...))
+		if !ahead && st.devAt(low) {
+			t.Fatalf("position %d, budget %d: block %d (asks %d) came back before block %d (heavier, asks %d): "+
+				"re-offer skipped the block by its weights", i, budget, low, ask[low], heavy, ask[heavy])
+		}
+		if !ahead && st.devAt(heavy) {
+			ahead = true
+			t.Logf("position %d, budget %d: block %d placed while block %d is owed", i, budget, heavy, low)
+		}
+		if ahead && st.GPULayers() == n {
+			ref = ref[:len(out)]
+			break
+		}
+	}
+	if !ahead || st.GPULayers() != n {
+		t.Fatalf("%d of %d blocks placed, the heavier block ahead %v (%q)", st.GPULayers(), n, ahead, g.Err())
+	}
+	if st.Relocations() != 0 {
+		t.Fatalf("%d relocation(s): a block moved for history", st.Relocations())
+	}
+	reofferCoherent(t, ref, out)
+}

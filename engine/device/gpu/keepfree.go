@@ -623,6 +623,36 @@ func (g *devTier) squeezeRefuses() bool {
 	return true
 }
 
+// pagesStarve reports, under g.mu, that a block placed on the card is paged
+// out and its page-in finds no room even with every other page out, the
+// history pools' free pages and the optional parts given back: the budget
+// holds no slot to swap through (a floor's squeeze settled in place, a budget
+// lowered below one). A step would fail at that block, so the reservation
+// refuses for room and the caller moves blocks off the card; a caller with
+// nowhere to move them meets the same refusal at the step.
+func (g *devTier) pagesStarve() bool {
+	var widest uint64
+	for _, l := range g.layers {
+		if l != nil && l.ok && l.pg != nil && !l.pg.in {
+			widest = max(widest, l.pg.bytes+l.pg.round)
+		}
+	}
+	if widest == 0 {
+		return false
+	}
+	fits := func() bool { return sat(g.used, g.pageBytes)+widest+g.reserved()+g.slack() <= g.limit }
+	if fits() {
+		return false
+	}
+	g.kvCompact(widest, nil)
+	if g.giveOptional(fits) {
+		return false
+	}
+	g.failRoom(fmt.Sprintf("a paged-out block needs %d bytes and the budget holds no slot for it beside the %d that stay (%d of %d used)",
+		widest, sat(g.used, g.pageBytes), g.used, g.limit))
+	return true
+}
+
 // squeezeMet says the device holds no more than a squeeze left it: its own
 // budget where other devices spend its pool, the pool's too where none does
 // (squeezeRefuses). Callers hold g.mu.

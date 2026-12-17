@@ -278,6 +278,7 @@ func (g *devTier) prepRowWalk(rows int) {
 		if _, err := g.servedSampleAt(gr, rows); err != nil {
 			if errors.As(err, new(partRoomError)) {
 				g.RowWalksWithheld++
+				g.walksOwed = true
 				continue
 			}
 			g.fail("the composed rows walk: " + err.Error())
@@ -357,6 +358,7 @@ func (g *devTier) giveOptional(fits func() bool) bool {
 			}
 		})
 		g.RowWalksWithheld++
+		g.walksOwed = true
 		if fits() {
 			return true
 		}

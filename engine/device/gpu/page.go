@@ -1120,8 +1120,8 @@ func (g *devTier) pageToBudget() {
 	// back in on the next token if there is a slot.
 	g.trim()
 	// Below the slot floor the pages go all the way out, since there is
-	// nothing to swap through: the next call returns false and model/'s
-	// demotion path moves the KV history to the CPU.
+	// nothing to swap through: the next reservation refuses for room
+	// (pagesStarve) and the caller moves blocks off the card.
 	for g.slots() < minSlots && g.pagesIn > 0 {
 		v := g.victim(-1, 0, 0, false)
 		if v < 0 {
