@@ -1112,7 +1112,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		defer s.prepLeft()
 	}
 	// Every tower's blocks go where the text's do, as many as
-	// WithTowerGPULayers allows (tower.go); a chain's run as parts of the
+	// WithTowerGPULayers allows (options.go); a chain's run as parts of the
 	// device that serves picture rows, and come home with a detach.
 	if err := s.placeSegments(d); err != nil {
 		return err
