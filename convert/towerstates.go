@@ -265,6 +265,7 @@ func towerOps() map[string]jlm.OpCode {
 		"pos_buckets": jlm.TOpPosBuckets, "table_rows": jlm.TOpTableRows, "rows_attend": jlm.TOpRowsAttend,
 		"unfold": jlm.TOpUnfold, "conv": jlm.TOpConv, "upsample": jlm.TOpUpsample, "frames": jlm.TOpFrames, "pic_floats": jlm.TOpPicFloats,
 		"feature_norm": jlm.TOpFeatureNorm, "split_rows": jlm.TOpSplitRows, "row_conv": jlm.TOpRowConv, "gather": jlm.TOpGather, "gather_elems": jlm.TOpGatherElems,
+		"row_group_sum": jlm.TOpRowGroupSum, "row_group_mean": jlm.TOpRowGroupMean, "row_group_spread": jlm.TOpRowGroupSpread,
 	}
 }
 
