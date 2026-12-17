@@ -386,6 +386,17 @@ an addition is chosen from and priced against.
 
 Further rules for every entry:
 
+- **A graph converts from BOTH source formats.** Which format a checkpoint
+  ships in is the publisher's choice, not a property of the model, and it must
+  not decide what jitllm runs (stated by the user: *"for jitllm it should not
+  matter and it should be able to convert both equally"*). A graph only one
+  format reaches is a defect unless no source of those models exists in the
+  other, and the library file states which it is, beside its lists
+  (`symmetry`: `via` another file's graph, `unpublished`, or `owed` with the
+  name the side lacks and what stating it needs). The gate is
+  `srcgate.TestEveryGraphConvertsFromBothFormats`, which resolves every `via`
+  and refuses a statement for a side that is reached; the classification is
+  `.notes/design/format-symmetry.md`.
 - **A router's gating function is read per CLASS, never from an absent key**
   (the class statement's `gating`); a file whose `scoring_func` contradicts
   its class is refused (the statement's `require`). The same holds for

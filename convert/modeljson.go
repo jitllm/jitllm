@@ -52,8 +52,74 @@ type modelJSON struct {
 	// Container is what the container states for each GGUF architecture
 	// the file names (mjStates).
 	Container map[string]*mjStates `json:"container"`
-	name      string               // for messages
-	names     tensorNames          // the tensor names its roles are read in
+	// Symmetry states why the graph is reached from one source format alone
+	// (mjSymmetry); absent, both formats must reach it (ReadReach).
+	Symmetry *mjSymmetry `json:"symmetry"`
+	name      string      // for messages
+	names     tensorNames // the tensor names its roles are read in
+}
+
+// mjSymmetry is why a graph this file states is reachable from one source
+// format and not the other: the side that is absent, and the reason.
+//
+// Every graph converts from a GGUF and from safetensors, because it should
+// not matter to jitllm which format a checkpoint ships in. A graph only one
+// format reaches is a defect unless the source genuinely does not exist in
+// the other, and this is where that is said -- as data the gate reads
+// (srcgate.TestEveryGraphConvertsFromBothFormats), never as prose.
+type mjSymmetry struct {
+	// GGUF says why no GGUF architecture reaches the graph, Classes why no
+	// safetensors class does. A side that is reached and still stated is
+	// stale, which the gate fails on.
+	GGUF    *mjAbsent `json:"gguf"`
+	Classes *mjAbsent `json:"classes"`
+}
+
+// mjAbsent is one side's statement: exactly one of the three. Via and
+// Unpublished resolve the absence; Owed says it is not resolved and names the
+// statement the side is missing, which is a task and not a reason (RULE 11).
+type mjAbsent struct {
+	// Via is the library file whose graph the same checkpoints reach from
+	// that format, for a family this file states a narrower graph of.
+	Via string `json:"via"`
+	// Unpublished says no source of these models exists in that format, and
+	// why: no publisher ships one, or no converter writes the architecture.
+	Unpublished string `json:"unpublished"`
+	// Owed is the statement this file does not yet make for that format.
+	Owed *mjOwed `json:"owed"`
+}
+
+// mjOwed is one side's missing statement: the names a source of these models
+// carries in that format, and what stating them needs.
+type mjOwed struct {
+	// Names is the GGUF architecture a converter writes for these models, or
+	// the safetensors class their publisher ships them as.
+	Names []string `json:"names"`
+	// Needs is what the statement takes beyond the names, so the work is
+	// priced where it is recorded.
+	Needs string `json:"needs"`
+}
+
+// check refuses a statement that says nothing or says more than one thing.
+func (a *mjAbsent) check(name, side string) error {
+	if a == nil {
+		return nil
+	}
+	n := 0
+	for _, said := range []bool{a.Via != "", a.Unpublished != "", a.Owed != nil} {
+		if said {
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return fmt.Errorf("convert: %s: the %s side's symmetry states none of via, unpublished or owed", name, side)
+	case n > 1:
+		return fmt.Errorf("convert: %s: the %s side's symmetry states %d of via, unpublished and owed, and it states one", name, side, n)
+	case a.Owed != nil && (len(a.Owed.Names) == 0 || a.Owed.Needs == ""):
+		return fmt.Errorf("convert: %s: the %s side's symmetry owes a statement and names no %s source or does not say what it needs", name, side, side)
+	}
+	return nil
 }
 
 type mjConfig struct {
@@ -433,6 +499,24 @@ func (g mjGather) wide() (bool, error) {
 	return g.Precision == "f64", nil
 }
 
+// checkSymmetry refuses a symmetry statement that says nothing, says both, or
+// sits on a file whose graph is another's to state.
+func (mj *modelJSON) checkSymmetry() error {
+	if mj.Symmetry == nil {
+		return nil
+	}
+	if mj.Graph == nil {
+		return fmt.Errorf("convert: %s states no graph and states its symmetry, which is a graph's", mj.name)
+	}
+	if mj.Symmetry.GGUF == nil && mj.Symmetry.Classes == nil {
+		return fmt.Errorf("convert: %s states a symmetry naming neither side", mj.name)
+	}
+	if err := mj.Symmetry.GGUF.check(mj.name, "gguf"); err != nil {
+		return err
+	}
+	return mj.Symmetry.Classes.check(mj.name, "classes")
+}
+
 func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -441,6 +525,9 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	if err := mj.checkStates(); err != nil {
+		return nil, err
+	}
+	if err := mj.checkSymmetry(); err != nil {
 		return nil, err
 	}
 	for n := range mj.Describe {

@@ -1,6 +1,8 @@
 {
   "describe": {"gemma4": "Gemma 4"},
   "gguf": ["gemma4"],
+  "symmetry": {"classes": {"owed": {"names": ["Gemma4ForCausalLM"],
+    "needs": "a class statement over the published config for the v-norm, the dense mixture and the per-layer input embeddings the container states, beside the fixture scripts/gemma4gold.py already builds from the class"}}},
   "container": {
     "gemma4": {"stop": ["<eos>", "<turn|>", "<|tool_response>"], "revision": {"picture_bidir_sliding": "(src['embedding_length_per_layer_input'] | default(0)) == 0"},
                "flags": {"rope_neox": "true", "qk_norm": "true", "v_norm": "true", "dense_moe": "(src['expert_count'] | default(0)) > 0"},

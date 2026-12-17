@@ -1,6 +1,8 @@
 {
-  "describe": {"Inkling2LoopForConditionalGeneration": "Inkling 2 Mini, its text model (safetensors only)"},
+  "describe": {"Inkling2LoopForConditionalGeneration": "Inkling 2 Mini, its text model"},
   "classes": ["Inkling2LoopForConditionalGeneration"],
+  "symmetry": {"gguf": {"owed": {"names": ["inkling2_loop"],
+    "needs": "the loop's unroll and its per-pass histories read from a GGUF header rather than mapped from config.json, and a cross-format comparison of one checkpoint converted both ways"}}},
   "container": {
     "inkling2": {
       "flags": {"no_pos_enc": "true"},
