@@ -303,7 +303,20 @@ const (
 	// column), zero for one past them (a graph.OpGatherElems). Its rows are
 	// In[0]'s.
 	TOpGatherElems OpCode = 44
-	topCodes       OpCode = 45
+	// TOpRowGroupSum is In[0]'s rows summed into the groups In[1]'s bounds
+	// state (graph.OpRowGroupPool): In[1] is one index row of the groups and
+	// one past them, so a group is a run of rows, and the result's rows are
+	// its elements less one. Span is the largest group the form reads, 0 as
+	// many rows as In[0] has.
+	TOpRowGroupSum OpCode = 45
+	// TOpRowGroupMean is TOpRowGroupSum over each group's size
+	// (graph.OpRowGroupPool pooling a mean), an empty group's zero.
+	TOpRowGroupMean OpCode = 46
+	// TOpRowGroupSpread is each of Width rows the row of In[0] for the group
+	// the same bounds In[1] put it in, zero for a row no group holds
+	// (graph.OpRowGroupSpread); Width 0 is the program's rows.
+	TOpRowGroupSpread OpCode = 47
+	topCodes          OpCode = 48
 )
 
 // A stated rotary's layout (TOpRope's Chain).
@@ -641,6 +654,10 @@ func (p *Program) valid(name string) error {
 			return fmt.Errorf("jlm: the tower's %s op %d breaks rows with an offset of %d", name, i, op.Offset)
 		case op.Code == TOpRowsAttend && !(len(op.In) == 3 && len(op.Bind) == 0 || len(op.In) == 4 && len(op.Bind) == 1):
 			return fmt.Errorf("jlm: the tower's %s op %d attends over %d values by %d tables", name, i, len(op.In), len(op.Bind))
+		case (op.Code == TOpRowGroupSum || op.Code == TOpRowGroupMean) && (op.Span < 0 || op.Width != 0):
+			return fmt.Errorf("jlm: the tower's %s op %d pools groups of at most %d into rows of %d", name, i, op.Span, op.Width)
+		case op.Code == TOpRowGroupSpread && (op.Span != 0 || op.Width < 0):
+			return fmt.Errorf("jlm: the tower's %s op %d spreads groups of at most %d over %d rows", name, i, op.Span, op.Width)
 		case op.Code == TOpGatherElems && (op.Width < 1 || op.Expr == nil):
 			return fmt.Errorf("jlm: the tower's %s op %d gathers elements into rows of %d", name, i, op.Width)
 		case op.Code == TOpPicFloats && (op.Width < 1 || op.Span < 1):
@@ -725,6 +742,8 @@ func (op *TowerOp) arity() (in int, bind [2]int) {
 		return 0, [2]int{0, 0}
 	case TOpFeatureNorm, TOpSplitRows, TOpGatherElems:
 		return 1, [2]int{0, 0}
+	case TOpRowGroupSum, TOpRowGroupMean, TOpRowGroupSpread:
+		return 2, [2]int{0, 0}
 	case TOpRowConv:
 		return 1, [2]int{1, 1}
 	case TOpUnfold, TOpUpsample:

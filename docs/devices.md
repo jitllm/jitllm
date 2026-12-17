@@ -15,6 +15,7 @@
 | AMD (native, `hip:N`) | AMDGPU kernels generated from the IR, assembled through ROCm's comgr; found when ROCm is installed, **not yet tested on AMD hardware** ([#34](https://github.com/jitllm/jitllm/issues/34)). An AMD GPU also runs through Vulkan with only its driver. |
 
 GPU libraries are loaded at run time through
+[`cfunc`](https://github.com/samyfodil/jit) and
 [`goffi`](https://github.com/go-webgpu/goffi), with no cgo. One card seen by two
 backends is one device (matched by its UUID). `-devices auto` (the default)
 measures which backend's device is best and takes it and every other card of
@@ -35,7 +36,30 @@ is never measured at the same time as a card. The start that measures prints
 one line naming what it measures and where it saves it, and later starts read
 the measurement. The estimator prices a device from its own measurement ahead
 of the hardware table compiled into the build. The table is still used for a
-device never measured, and for pricing hardware the machine does not have.
+device never measured, and for pricing hardware the machine does not have: a
+device is paired with a row by what its runtime states of it -- its
+architecture, its multiprocessors, the threads it holds resident, its subgroup
+and its memory rate -- and never by its product name, which two different
+parts share.
+
+A device the table holds no row of is priced from what it states of itself and
+what its architecture's vendor documents: its resident threads, its memory rate
+from its memory clock over its bus (or from the host's, where it shares the
+host's memory), each class's throughput, and its caches. Such a profile says
+`derived` where a measurement says `probe`, and it carries no figure only a
+measurement gives -- what a launch costs, what a kernel holds the device for
+beyond its work, the caches' rates.
+
+No device is refused. Where a runtime states no memory clock and no bus at all
+-- a discrete card under Vulkan, which states neither in core Vulkan nor in
+either vendor extension -- the rate its memory serves is measured once and kept
+under the card's UUID, with no API and no driver beside it: one physical device
+under two backends is one device, so the Vulkan view of a card the CUDA backend
+already measured reads that measurement rather than taking another. Where
+nothing has measured it and the store measures nothing, the host's rate stands
+in until it is, and the profile says so. `jitllm probe` prints where each
+profile came from -- a measurement, a documented figure, or a figure standing
+in -- and under it the figures the device's runtime states none of.
 
 The store also keeps the tuners' answers: the streamed fill's group count,
 page-locked half and direct-send threshold on each card; the seam tuner's

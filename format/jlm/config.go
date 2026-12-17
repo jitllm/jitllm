@@ -94,7 +94,7 @@ func (k LayerKind) String() string {
 	case LayerShortConv:
 		return "shortconv"
 	case LayerScan:
-		return "mamba1"
+		return "scan"
 	}
 	return "layer(" + itoa(uint64(k)) + ")"
 }

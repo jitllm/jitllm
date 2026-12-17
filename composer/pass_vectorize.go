@@ -236,6 +236,10 @@ func (k *Kernel) vectorize(c, L int, carry []int, quads bool, quadRegs []int) {
 		tail.Trip = l.Trip % L
 		k.Loops[c].Trip = l.Trip / L
 		done = k.u32(l.Trip / L * L)
+		// A tail of one trip stays a loop (Loop.Kept): dropped for its one
+		// trip its store moves to the loop above, where the vectorized loop's
+		// cursor has already run, and it writes the wrong element.
+		tail.Kept = tail.Trip == 1 && l.Parent >= 0
 	}
 	k.Loops[c].Lanes = L
 	k.broadcastInto(c)

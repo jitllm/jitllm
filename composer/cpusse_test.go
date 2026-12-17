@@ -28,6 +28,9 @@ func TestComposedCPUGatesOnSSE(t *testing.T) {
 		run  func(*testing.T, cpuArm)
 	}{
 		{"MatVec", gateComposedCPUMatVec},
+		{"RowGroupPool", gateComposedCPURowGroupPool},
+		{"RowGroupSpread", gateComposedCPURowGroupSpread},
+		{"RowGroupRoundTrip", gateComposedCPURowGroupRoundTrip},
 		{"HonoursTheDevicesISA", gateComposedCPUHonoursTheDevicesISA},
 		{"RowsMatVec", gateComposedCPURowsMatVec},
 		{"Equal", gateComposedCPUEqual},

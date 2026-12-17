@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // GPUCores is the GPU's core count as the IORegistry states it: the
@@ -19,21 +19,21 @@ import (
 func (c *Ctx) GPUCores() int { return c.cores }
 
 func readGPUCores() int {
-	iokit, err := ffi.Open("/System/Library/Frameworks/IOKit.framework/IOKit")
+	iokit, err := cfunc.Open("/System/Library/Frameworks/IOKit.framework/IOKit")
 	if err != nil {
 		return 0
 	}
-	cf, err := ffi.Open("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+	cf, err := cfunc.Open("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 	if err != nil {
 		return 0
 	}
-	matching := ffi.Fn1[unsafe.Pointer, *byte](iokit, "IOServiceMatching")
-	getService := ffi.Fn2[uint32, uint32, unsafe.Pointer](iokit, "IOServiceGetMatchingService")
-	property := ffi.Fn4[unsafe.Pointer, uint32, unsafe.Pointer, unsafe.Pointer, uint32](iokit, "IORegistryEntryCreateCFProperty")
-	release := ffi.Fn1[int32, uint32](iokit, "IOObjectRelease")
-	cfString := ffi.Fn3[unsafe.Pointer, unsafe.Pointer, *byte, uint32](cf, "CFStringCreateWithCString")
-	cfNumber := ffi.Fn3[uint8, unsafe.Pointer, int32, *int64](cf, "CFNumberGetValue")
-	cfRelease := ffi.Fn1[ffi.None, unsafe.Pointer](cf, "CFRelease")
+	matching := cfunc.Fn1[unsafe.Pointer, *byte](iokit, "IOServiceMatching")
+	getService := cfunc.Fn2[uint32, uint32, unsafe.Pointer](iokit, "IOServiceGetMatchingService")
+	property := cfunc.Fn4[unsafe.Pointer, uint32, unsafe.Pointer, unsafe.Pointer, uint32](iokit, "IORegistryEntryCreateCFProperty")
+	release := cfunc.Fn1[int32, uint32](iokit, "IOObjectRelease")
+	cfString := cfunc.Fn3[unsafe.Pointer, unsafe.Pointer, *byte, uint32](cf, "CFStringCreateWithCString")
+	cfNumber := cfunc.Fn3[uint8, unsafe.Pointer, int32, *int64](cf, "CFNumberGetValue")
+	cfRelease := cfunc.Fn1[cfunc.Void, unsafe.Pointer](cf, "CFRelease")
 
 	class := []byte("AGXAccelerator\x00")
 	// IOServiceGetMatchingService consumes the matching dictionary.
@@ -68,14 +68,14 @@ func registryPath(id uint64) string {
 	if id == 0 {
 		return ""
 	}
-	iokit, err := ffi.Open("/System/Library/Frameworks/IOKit.framework/IOKit")
+	iokit, err := cfunc.Open("/System/Library/Frameworks/IOKit.framework/IOKit")
 	if err != nil {
 		return ""
 	}
-	idMatching := ffi.Fn1[unsafe.Pointer, uint64](iokit, "IORegistryEntryIDMatching")
-	getService := ffi.Fn2[uint32, uint32, unsafe.Pointer](iokit, "IOServiceGetMatchingService")
-	getPath := ffi.Fn3[int32, uint32, *byte, *byte](iokit, "IORegistryEntryGetPath")
-	release := ffi.Fn1[int32, uint32](iokit, "IOObjectRelease")
+	idMatching := cfunc.Fn1[unsafe.Pointer, uint64](iokit, "IORegistryEntryIDMatching")
+	getService := cfunc.Fn2[uint32, uint32, unsafe.Pointer](iokit, "IOServiceGetMatchingService")
+	getPath := cfunc.Fn3[int32, uint32, *byte, *byte](iokit, "IORegistryEntryGetPath")
+	release := cfunc.Fn1[int32, uint32](iokit, "IOObjectRelease")
 	m := idMatching(id)
 	if m == nil {
 		return ""
