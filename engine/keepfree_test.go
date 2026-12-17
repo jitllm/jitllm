@@ -746,6 +746,10 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 	var gs [2]*gpu.GPU
 	var sts [2]*Instance
 	var ticks [2]chan time.Time
+	// Both tiers open before either places, so each opens at the card's own
+	// free memory: a tier reading the card after the other's weights has a
+	// budget short of them, which without the registry (the violation) is
+	// every byte the first tier spent.
 	for i := range gs {
 		ticks[i] = make(chan time.Time)
 		o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeTicks(ticks[i]),
@@ -758,6 +762,9 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 			noDevice(t, spec, err)
 		}
 		defer g.Close()
+		gs[i] = g
+	}
+	for i, g := range gs {
 		st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
 		defer st.Close()
 		st.SetDevice(g)
@@ -765,7 +772,7 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		if st.GPULayers() != m.Cfg.NLayer {
 			t.Fatalf("tier %d: %d of %d blocks placed under a floor that leaves room for both models (%q)", i, st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
-		gs[i], sts[i] = g, st
+		sts[i] = st
 	}
 	// A send returns once the tier's watch has finished the read before it.
 	now := time.Now()
