@@ -178,7 +178,7 @@ func gateComposedCPURowGroupPool(t *testing.T, cpuOn cpuArm) {
 	G := len(b) - 1
 	for _, w := range []int{1, 2, 3, 7, 8, 9, 16, 17, 33} {
 		for _, mean := range []bool{false, true} {
-			for _, span := range []int{0, 5} {
+			for _, span := range []int{0, 4, 5, 6, 8} {
 				name := fmt.Sprintf("w%d/mean%v/span%d", w, mean, span)
 				t.Run(name, func(t *testing.T) {
 					x := RowGroupData(N, w)
