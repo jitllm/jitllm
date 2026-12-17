@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -147,6 +148,11 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 						}
 					}
 					card := func(g *gpu.GPU) gpu.Stats { return g.DevStats()[0] }
+					where := func(s gpu.Stats) string {
+						return fmt.Sprintf("used %d: scratch %d, composed %d (arena %d, optional %d), head %d, row logits %d, KV pool %d, rounding %d; %d allocated, %d parts refilled at the placement and %d at a step, %d formed, %d kept, %d walks withheld",
+							s.BudgetUsed, s.ScratchBytes, s.ComposedBytes, s.ComposedArena, s.OptionalBytes, s.HeadBytes, s.RowLogitsBytes,
+							s.KVPoolBytes, s.RoundingBytes, s.Allocated, s.PartsRefilled, s.RefilledAtStep, s.PartsFormed, s.FormsKept, s.RowWalksWithheld)
+					}
 
 					// The lower half on the card, against the card composing no
 					// code from plans. Where block 0 is all of it, the moves
@@ -255,8 +261,8 @@ func TestEveryListedDeviceComposesEveryBlock(t *testing.T) {
 					// The code formed from plans holds no buffers: the card's
 					// composed bytes are the card's composing none.
 					if made.ComposedBytes != bare.ComposedBytes {
-						t.Errorf("%s holds %d composed bytes with code formed from plans, %d composing none (code charged %d)",
-							spec, made.ComposedBytes, bare.ComposedBytes, code)
+						t.Errorf("%s holds %d composed bytes with code formed from plans, %d composing none (code charged %d)\n\tfrom plans:  %s\n\tcomposing none: %s",
+							spec, made.ComposedBytes, bare.ComposedBytes, code, where(made), where(bare))
 					}
 				})
 			}
