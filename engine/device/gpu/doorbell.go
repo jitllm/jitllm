@@ -273,6 +273,7 @@ func (g *devTier) ring(d *doorbell, li int) error {
 	d.done[li] = true
 	d.rings++
 	g.CardGates++
+	g.StreamFills++
 	err = g.patch(len(g.hits.tabV), func(bi int, tab []uint32) error {
 		src := d.host[d.stageAt+len(d.moved)*4+bi*d.tabN:]
 		return d.lane.WriteAt(g.hits.tabV[bi], 0, src[:copy(src, u32b(tab))])
