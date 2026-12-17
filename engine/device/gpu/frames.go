@@ -167,15 +167,19 @@ func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 // sizeFrames sizes this card's frames over f to their staging and the banks
 // of the blocks it streams or has streamed -- a streamed block's experts are
 // read every token, and frames that keep them are what keeps that read off
-// the disk -- capped at the plan's page budget. Frames whose expert pages
-// come from the host's frames (jlm.Frames.SetSource) keep their staging
-// alone: the host holds the banks, once, within its own budget.
+// the disk -- capped at the plan's page budget. Frames with a source
+// (jlm.Frames.SetSource) whose banks all stream out of the host's frames
+// keep their staging alone: the host holds the banks, once, within its own
+// budget. A bank streamed out of the card's own frames is held there
+// whatever their source: a source such as the page cache's view keeps a
+// page by its own policy, and a miss copied out of it every token is a copy
+// the frames that keep the bank do not make.
 func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
 	}
 	g.mu.Lock()
-	need, _ := g.streamedBanks()
+	need := g.streamedBanks(f)
 	g.mu.Unlock()
 	g.framesMu.Lock()
 	fr := g.frames.by[f]
@@ -183,7 +187,7 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		g.framesMu.Unlock()
 		return
 	}
-	if src := fr.Source(); src != nil && src.CacheView() != src {
+	if src := fr.Source(); src != nil && src.CacheView() != src && need == 0 {
 		g.frames.held[f], g.frames.whole[f] = 0, false
 		b := g.frames.stage[f]
 		g.framesMu.Unlock()
