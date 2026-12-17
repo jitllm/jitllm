@@ -58,6 +58,9 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 		t.Fatalf("entry of %d inputs, readout of %d inputs and %d ops, head of %d",
 			m.Tower.Entry.NIn, m.Readout.NIn, len(m.Readout.Ops), m.Tower.Head.NIn)
 	}
+	if n := m.Noise.Ops; len(n) != 1 || n[0].Code != jlm.TOpGaussian || n[0].Span != 300 || n[0].Width != 369 || int(n[0].Offset) != m.NoiseWords() {
+		t.Fatalf("the noise is %+v, want one draw of 300 rows of 369 under the words at %d", m.Noise, m.NoiseWords())
+	}
 	at := map[jlm.Role]map[int32][]uint64{}
 	for _, e := range s.Tensors {
 		if at[e.Role] == nil {

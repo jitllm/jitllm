@@ -2026,6 +2026,9 @@
      {"op": "stated", "in": ["eps", "prev"], "expr": "sqrt(1 - y) * x", "out": "s2"},
      {"op": "add", "in": ["s1", "s2"]}
     ],
+    "noise": [
+     {"op": "gaussian", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "v.max_frames * v.dim + v.text_width + 3"}
+    ],
     "readout": [
      {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0"},
      {"op": "scale", "w": "m.std"},

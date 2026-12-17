@@ -29,26 +29,34 @@ func sampleMotion() *Motion {
 
 // TestMotionRoundTrips: a motion denoiser comes back from the vision record
 // as it went in, alone (no vision tower, no audio) and beside a vision
-// tower; one whose joints name a later joint as a parent, whose chain is
+// tower, with its noise stated and without; one whose joints name a later joint as a parent, whose chain is
 // not one block a layer of each stage, or which runs more windows with no
 // constraint than with one, is refused.
 func TestMotionRoundTrips(t *testing.T) {
-	m := sampleMotion()
-	if err := m.Valid(); err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range []*Vision{{Motion: m},
-		{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16, ProjDim: 960, Eps: 1e-6,
-			Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Motion: m}} {
-		got, err := decodeVision(encodeVision(v))
-		if err != nil {
+	noisy := sampleMotion()
+	noisy.Noise = Program{Ops: []TowerOp{{Code: TOpGaussian, Span: 6, Width: 45, Offset: int32(noisy.NoiseWords())}}}
+	for _, m := range []*Motion{sampleMotion(), noisy} {
+		if err := m.Valid(); err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(got.Motion, m) || !reflect.DeepEqual(got.Tower, v.Tower) {
-			t.Fatalf("read back %+v, wrote %+v", got.Motion, m)
+		for _, v := range []*Vision{{Motion: m},
+			{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16, ProjDim: 960, Eps: 1e-6,
+				Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Motion: m}} {
+			got, err := decodeVision(encodeVision(v))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Motion, m) || !reflect.DeepEqual(got.Tower, v.Tower) {
+				t.Fatalf("read back %+v, wrote %+v", got.Motion, m)
+			}
 		}
 	}
 	bad := sampleMotion()
+	bad.Noise = Program{Ops: []TowerOp{{Code: TOpGaussian, Span: 6}}}
+	if err := bad.Valid(); err == nil {
+		t.Fatal("a noise of no width is valid")
+	}
+	bad = sampleMotion()
 	bad.Parents[1] = 2
 	if err := bad.Valid(); err == nil {
 		t.Fatal("a joint whose parent comes after it is valid")

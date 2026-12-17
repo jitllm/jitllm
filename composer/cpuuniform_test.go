@@ -8,30 +8,15 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/internal/oracle"
 )
-
-// philoxRef is Philox2x32 over counter (c0, c1) keyed by k, rounds of them,
-// as Random123 defines it: each round's 64-bit product of the multiplier and
-// the first word, its high half xored with the key and the second word, its
-// low half the new second word; the key bumped before every round past the
-// first.
-func philoxRef(c0, c1, k uint32, rounds int) (uint32, uint32) {
-	for r := range rounds {
-		if r > 0 {
-			k += 0x9E3779B9
-		}
-		p := uint64(0xD256D193) * uint64(c0)
-		c0, c1 = uint32(p>>32)^k^c1, uint32(p)
-	}
-	return c0, c1
-}
 
 // UniformRef is OpUniform's definition: each key's Philox2x32-10 under the
 // counter (key, pos) keyed by seed, its first word's top 24 bits over 2^24.
 func UniformRef(keys []uint32, seed, pos uint32, rounds int) []float32 {
 	out := make([]float32, len(keys))
 	for i, key := range keys {
-		w, _ := philoxRef(key, pos, seed, rounds)
+		w, _ := oracle.Philox2x32(key, pos, seed, rounds)
 		out[i] = float32(w>>8) / (1 << 24)
 	}
 	return out
@@ -56,7 +41,7 @@ func TestPhiloxRefMatchesRandom123(t *testing.T) {
 		{0xffffffff, 0xffffffff, 0xffffffff, 0x2c3f628b, 0xab4fd7ad},
 		{0x243f6a88, 0x85a308d3, 0x13198a2e, 0xdd7ce038, 0xf62a4c12},
 	} {
-		if a, b := philoxRef(v[0], v[1], v[2], 10); a != v[3] || b != v[4] {
+		if a, b := oracle.Philox2x32(v[0], v[1], v[2], 10); a != v[3] || b != v[4] {
 			t.Errorf("philox2x32-10 of counter %08x %08x key %08x is %08x %08x, want %08x %08x", v[0], v[1], v[2], a, b, v[3], v[4])
 		}
 	}
@@ -116,4 +101,95 @@ func TestComposedCPUUniform(t *testing.T) {
 		t.Fatalf("%d shapes, %d rows parted from nine rounds: the gate cannot see a round", ran, nine)
 	}
 	t.Logf("%d shapes held bit for bit; %d rows parted from nine rounds", ran, nine)
+}
+
+// GaussianGraph is OpGaussian into R rows of w: input the counter (one row,
+// the seed then the draw), output the normals.
+func GaussianGraph(R, w int) (g *graph.Graph, ctr, z graph.ValueID) {
+	b := graph.New()
+	ctr = b.In("counter", 2)
+	b.G.Values[ctr].Elem, b.G.Values[ctr].Rows = graph.ElemU32, 1
+	z = b.Emit(graph.OpGaussian, []graph.ValueID{ctr}, []graph.Result{{Name: "z", Width: w, Rows: R}}, nil, graph.Attrs{}, nil, nil)[0]
+	b.Out(z)
+	return b.G, ctr, z
+}
+
+// GaussianCounters is the counters the Gaussian gates draw under: the
+// start's draw and a later one, under two seeds.
+func GaussianCounters() [][2]uint32 { return [][2]uint32{{7, 0}, {0xdeadbeef, 3}} }
+
+// GaussianAgainst holds got, drawn under counter c, to its definition
+// within oracle.GaussianBand, reporting the worst distance and whether every
+// element sits within the band of nine rounds' (a gate that cannot see a
+// round), with the draw's mean and variance over at least 4096 normals.
+func GaussianAgainst(t *testing.T, what string, got []float32, c [2]uint32) (worst float64, nine bool) {
+	t.Helper()
+	want, want9 := oracle.Gaussian(c[0], c[1], len(got), 10), oracle.Gaussian(c[0], c[1], len(got), 9)
+	nine = true
+	var sum, sq float64
+	for i, g := range got {
+		e := math.Abs(float64(g) - want[i])
+		if !(e <= oracle.GaussianBand) {
+			t.Fatalf("%s: normal %d is %v, its definition %v (band %.0e)", what, i, g, want[i], oracle.GaussianBand)
+		}
+		worst = max(worst, e)
+		if math.Abs(float64(g)-want9[i]) > oracle.GaussianBand {
+			nine = false
+		}
+		sum, sq = sum+float64(g), sq+float64(g)*float64(g)
+	}
+	if n := float64(len(got)); n >= 4096 {
+		mean := sum / n
+		if v := sq/n - mean*mean; math.Abs(mean) > 4/math.Sqrt(n) || math.Abs(v-1) > 8*math.Sqrt(2/n) {
+			t.Fatalf("%s: %d normals of mean %.4f and variance %.4f", what, len(got), mean, v)
+		}
+	}
+	return worst, nine
+}
+
+// TestComposedCPUGaussian holds OpGaussian on the CPU device to its
+// definition (oracle.Gaussian) within oracle.GaussianBand at ragged widths and
+// rows, under two counters, its mean and variance a normal's over a draw of
+// 4096: the element's stream is its counter's, whatever rows it is drawn
+// in. The violation: nine rounds, which the comparison must tell apart.
+func TestComposedCPUGaussian(t *testing.T) {
+	ran, nine := 0, 0
+	worst := 0.0
+	for _, sh := range [][2]int{{1, 1}, {1, 3}, {3, 8}, {1, 40}, {3, 64}, {2, 129}, {4, 1024}} {
+		R, w := sh[0], sh[1]
+		g, ctr, z := GaussianGraph(R, w)
+		if err := graph.Verify(g, graph.Facts{}); err != nil {
+			t.Fatal(err)
+		}
+		_, codes, err := Default().Form(Request{Graph: g, Formats: map[jlm.Role]jlm.Type{}, Step: Step{Rows: R, Page: 64, Keys: 1}, Device: cpuDevice(hostArm())})
+		if err != nil {
+			t.Fatalf("%d rows of %d: %v", R, w, err)
+		}
+		for _, c := range GaussianCounters() {
+			vals := map[graph.ValueID][]uint32{ctr: {c[0], c[1]}, z: make([]uint32, R*w)}
+			rows := func(v graph.ValueID) int {
+				if v == ctr {
+					return 1
+				}
+				return R
+			}
+			if err := runCPUGridValues(hostArm(), codes, g, vals, [3][]uint32{}, nil, rows, nil); err != nil {
+				t.Fatalf("%d rows of %d: %v", R, w, err)
+			}
+			got := make([]float32, R*w)
+			for i := range got {
+				got[i] = math.Float32frombits(vals[z][i])
+			}
+			e, n := GaussianAgainst(t, "cpu", got, c)
+			worst = max(worst, e)
+			if !n {
+				nine++
+			}
+			ran++
+		}
+	}
+	if ran == 0 || nine < ran {
+		t.Fatalf("%d draws, %d parted from nine rounds: the gate cannot see a round", ran, nine)
+	}
+	t.Logf("%d draws within %.2e of the definition (band %.0e); each parted from nine rounds", ran, worst, oracle.GaussianBand)
 }

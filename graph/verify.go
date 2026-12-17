@@ -97,8 +97,8 @@ func Verify(g *Graph, f Facts) error {
 		grid := strided || o.Kind == OpRegroup || o.Kind == OpFold || o.Kind == OpSplitRows ||
 			o.Kind == OpRowsAttend || o.Kind == OpMeanRows
 		// A gather reads its input's rows by index and writes its own, the
-		// step's where it states none.
-		gather := o.Kind == OpGatherRows || o.Kind == OpGatherElems
+		// step's where it states none; a draw reads its counter's one row.
+		gather := o.Kind == OpGatherRows || o.Kind == OpGatherElems || o.Kind == OpGaussian
 		// Attention over the call's own rows takes the call's rows.
 		if o.Kind == OpRowsAttend && len(o.In) > 0 && rows(o.In[0]) == 0 {
 			grid = false
@@ -322,6 +322,15 @@ func Verify(g *Graph, f Facts) error {
 		case OpPicFloats:
 			if len(o.In) != 0 || len(o.Out) != 1 || len(o.Weight) != 0 || o.Attr.Offset < 0 || width(o.Out[0]) < 1 {
 				bad("%s: the picture's floats from word %d into %%%s", at, o.Attr.Offset, g.Values[o.Out[0]].Name)
+			}
+		case OpGaussian:
+			switch {
+			case len(o.In) != 1 || len(o.Out) != 1 || len(o.Weight) != 0:
+				bad("%s: %d inputs into %d outputs", at, len(o.In), len(o.Out))
+			case width(o.In[0]) != 2 || width(o.Out[0]) < 1:
+				bad("%s: a counter of %d into %d normals", at, width(o.In[0]), width(o.Out[0]))
+			case g.Values[o.In[0]].Elem != ElemU32 || g.Values[o.Out[0]].Elem != ElemF32:
+				bad("%s: a counter not of words, or normals not of floats", at)
 			}
 		case OpIterate:
 			n := o.Attr.Taps

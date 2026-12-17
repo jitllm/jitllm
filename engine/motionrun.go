@@ -18,6 +18,9 @@ import (
 // the sampler's start) through Steps denoising steps (0: the container's
 // default) guided by CFG's text and constraint weights (nil: the
 // container's), the first frame facing Heading radians about the vertical.
+// With no Noise the start is the container's noise (jlm.Motion.Noise) drawn
+// under Seed: element e of frame f the same number whatever device draws
+// it and whatever runs beside it.
 // EveryWindow runs the constraint branch in a window of its own, as a step
 // with a constraint does; with none, its answer is the unconditioned
 // branch's, which a step otherwise runs once (jlm.Motion.FreeWindows).
@@ -28,6 +31,7 @@ type MotionRequest struct {
 	CFG         []float32
 	Heading     float32
 	Noise       []float32
+	Seed        uint32
 	EveryWindow bool
 }
 
@@ -82,7 +86,7 @@ func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 	// 1 and 2 (OpRowsAttend's Offset).
 	tr.req = make([]uint32, max(len(tr.req), composer.RequestRows+3*n))
 	F, D := int(mo.MaxFrames), int(mo.Dim)
-	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, in: make([]float32, F*D+int(mo.TextWidth)+3), out: make([]float32, tg.Out*D),
+	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, in: make([]float32, mo.NoiseWords()+2), out: make([]float32, tg.Out*D),
 		rows: make([]float32, F*jlm.MotionOutputs.Offset(int(mo.Joints)))}
 	mr.words = unsafe.Slice((*uint32)(unsafe.Pointer(&mr.in[0])), len(mr.in))
 	if tg.Out < F {
@@ -146,8 +150,10 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 		return nil, fmt.Errorf("model: a motion of %d frames, and the denoiser makes 2 to %d", T, F)
 	case steps < 1 || steps > int(mo.Steps):
 		return nil, fmt.Errorf("model: %d denoising steps, and the denoiser's schedule has 1 to %d", steps, mo.Steps)
-	case len(req.Noise) != T*D:
+	case req.Noise != nil && len(req.Noise) != T*D:
 		return nil, fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
+	case req.Noise == nil && len(mr.tr.seg.Graphs.Classes) <= model.MotionNoise:
+		return nil, fmt.Errorf("model: the container states no noise for a motion: bring the noise, or convert the model again")
 	}
 	feat := mr.in[F*D : F*D+int(mo.TextWidth)]
 	text, err := mr.promptOf(req.Text)
@@ -169,10 +175,11 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 			return nil, fmt.Errorf("model: the motion's text: %w", err)
 		}
 	}
-	clear(mr.in[:F*D])
-	copy(mr.in, req.Noise)
 	at := F*D + int(mo.TextWidth)
 	mr.in[at], mr.in[at+1], mr.in[at+2] = req.Heading, cfg[0], cfg[1]
+	if err := mr.start(req.Noise, req.Seed, T); err != nil {
+		return nil, err
+	}
 	mr.windows = int(mo.FreeWindows)
 	if req.EveryWindow {
 		mr.windows = int(mo.Windows)
@@ -189,6 +196,28 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 		tr.req[composer.RequestRows+2*mr.live+r] = uint32((w + 1) * R)
 	}
 	return mr, nil
+}
+
+// start writes the sampler's start into the step input's frames: noise
+// where it is given, the container's noise drawn under seed where it is
+// not -- the start's draw, the counter's second word 0 -- on the CPU
+// device, its first t frames.
+func (mr *motionRun) start(noise []float32, seed uint32, t int) error {
+	F, D := int(mr.mo.MaxFrames), int(mr.mo.Dim)
+	clear(mr.in[:F*D])
+	if noise != nil {
+		copy(mr.in, noise)
+		return nil
+	}
+	tr, nw := mr.tr, mr.mo.NoiseWords()
+	mr.words[nw], mr.words[nw+1] = seed, 0
+	tr.posTab[0] = uint32(F)
+	defer tr.s.fr.Enter()()
+	if err := tr.entry(nil, model.MotionNoise, 0, mr.words, F, mr.out[:F*D]); err != nil {
+		return fmt.Errorf("model: the motion's noise: %w", err)
+	}
+	copy(mr.in[:t*D], mr.out)
+	return nil
 }
 
 // promptOf is text as the denoiser's text model reads it, rendered through

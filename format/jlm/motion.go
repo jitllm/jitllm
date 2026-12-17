@@ -40,15 +40,29 @@ type Motion struct {
 	Parents []int32
 	Tower   *Tower
 	Readout Program
+	// Noise is the sampler's starting noise, MaxFrames rows of Dim drawn
+	// under the counter the step input's words hold past the guidance
+	// weights (the seed, then the draw); none in a container written
+	// before it was stated, whose motions take the caller's noise.
+	Noise Program
 }
+
+// NoiseWords is where a motion's step input holds the noise's counter: the
+// seed at word NoiseWords(), the draw at the word after it.
+func (m *Motion) NoiseWords() int { return int(m.MaxFrames*m.Dim+m.TextWidth) + 3 }
 
 // MotionTemplate names the vocabulary's template a motion's prompt is
 // rendered through, the caller's text as text, before the text model reads
 // it.
 const MotionTemplate = "motion"
 
-// motionTag opens the motion record in the vision section's tail.
-const motionTag = 0x7fc00003
+// motionTag opens the motion record in the vision section's tail, and
+// motionNoiseTag its noise program after its readout: a record with no
+// noise is the bytes it was.
+const (
+	motionTag      = 0x7fc00003
+	motionNoiseTag = 0x7fc00013
+)
 
 // MotionBlocks is the motion denoiser's blocks: both stages'.
 func (m *Motion) MotionBlocks() int { return 2 * int(m.NLayer) }
@@ -307,6 +321,10 @@ func encodeMotion(w *wbuf, m *Motion) {
 	}
 	encodeTower(w, m.Tower)
 	encodeProgram(w, &m.Readout)
+	if len(m.Noise.Ops) > 0 {
+		w.u32(motionNoiseTag)
+		encodeProgram(w, &m.Noise)
+	}
 }
 
 func decodeMotion(r *rbuf) *Motion {
@@ -325,6 +343,10 @@ func decodeMotion(r *rbuf) *Motion {
 	}
 	m.Tower = decodeTower(r)
 	decodeProgram(r, &m.Readout)
+	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionNoiseTag {
+		r.u32()
+		decodeProgram(r, &m.Noise)
+	}
 	return m
 }
 
@@ -356,6 +378,11 @@ func (m *Motion) Valid() error {
 	}
 	if err := m.Readout.valid("readout"); err != nil {
 		return fmt.Errorf("jlm: the motion denoiser: %w", err)
+	}
+	if len(m.Noise.Ops) > 0 {
+		if err := m.Noise.valid("noise"); err != nil {
+			return fmt.Errorf("jlm: the motion denoiser: %w", err)
+		}
 	}
 	return nil
 }

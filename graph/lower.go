@@ -362,6 +362,11 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 		case jlm.TOpPicFloats:
 			out = b.Emit(OpPicFloats, nil, []Result{{Name: name, Width: int(op.Width), Rows: int(op.Span)}}, nil,
 				Attrs{Offset: int(op.Offset)}, nil, nil)[0]
+		case jlm.TOpGaussian:
+			ctr := b.Emit(OpPicFloats, nil, []Result{{Name: name + ".counter", Width: 2, Rows: 1, Elem: ElemU32}}, nil,
+				Attrs{Offset: int(op.Offset)}, nil, nil)[0]
+			out = b.Emit(OpGaussian, []ValueID{ctr}, []Result{{Name: name, Width: int(op.Width), Rows: int(op.Span)}}, nil,
+				Attrs{}, nil, nil)[0]
 		case jlm.TOpFrames:
 			if len(ins) != 1 {
 				return nil, fmt.Errorf("frames of %d clips", len(ins))

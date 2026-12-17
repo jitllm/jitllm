@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/graph"
@@ -15,11 +16,9 @@ const (
 )
 
 // decomposeUniform is OpUniform in words of 32 bits: Philox2x32-10 over the
-// counter (the key, the position) keyed by the seed, a map a round small
-// enough for a CPU's registers, each round's 32x32 product as four limbs of
-// 16 bits (limbProduct) and its two words kept in a scratch for the next;
-// then the first word's top 24 bits over 2^24 -- exact in a float, so every
-// device draws the same value.
+// counter (the key, the position) keyed by the seed (philox), then the first
+// word's top 24 bits over 2^24 -- exact in a float, so every device draws the
+// same value.
 func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	if len(o.In) != 2 || len(o.Out) != 1 {
 		return nil, fmt.Errorf("a uniform of %d inputs into %d outputs", len(o.In), len(o.Out))
@@ -28,40 +27,93 @@ func decomposeUniform(o graph.Op, c *Context) ([]Prim, error) {
 	if c.width(o.In[1]) != 2 || c.width(o.Out[0]) != W {
 		return nil, fmt.Errorf("a uniform of %d keys under a counter of %d", W, c.width(o.In[1]))
 	}
-	U, F, R := ir.U32, ir.F32, c.Step.Rows
+	U, R := ir.U32, c.Step.Rows
 	keys, ctr, out := c.value(o.In[0]), c.value(o.In[1]), c.value(o.Out[0])
 	keys.Elem, ctr.Elem = U, U
 	state := Operand{Kind: OperandScratch, Name: out.Name + ".philox", Elem: U}
+	prims := philox(R, W, ctr, &keys, state, func(x *exprs, r, w int) int { return x.at(0, []int{R, 2}, r, x.u(uint32(w))) })
+	var x exprs
 	ext := []int{R, 2 * W}
+	x.uniform(x.at(0, ext, x.coord(0), x.coord(1)))
+	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: []Operand{state}, Out: out, Expr: x.e}), nil
+}
+
+// decomposeGaussian is OpGaussian: Philox2x32-10 over each element's
+// counter (its index in the result, the draw) keyed by the seed (philox),
+// both words' uniforms through Box-Muller.
+func decomposeGaussian(o graph.Op, c *Context) ([]Prim, error) {
+	if len(o.In) != 1 || len(o.Out) != 1 || c.width(o.In[0]) != 2 {
+		return nil, fmt.Errorf("normals of %d inputs into %d outputs", len(o.In), len(o.Out))
+	}
+	U, F := ir.U32, ir.F32
+	W, R := c.width(o.Out[0]), c.rows(o.Out[0])[0]
+	ctr, out := c.value(o.In[0]), c.value(o.Out[0])
+	ctr.Elem = U
+	state := Operand{Kind: OperandScratch, Name: out.Name + ".philox", Elem: U}
+	prims := philox(R, W, ctr, nil, state, func(x *exprs, _, w int) int { return x.at(0, []int{1, 2}, x.u(0), x.u(uint32(w))) })
+	var x exprs
+	r, e := x.coord(0), x.coord(1)
+	ext := []int{R, 2 * W}
+	u1 := x.uniform(x.at(0, ext, r, e))
+	u2 := x.uniform(x.at(0, ext, r, x.op(OpAdd, U, e, x.u(uint32(W)))))
+	rad := x.un(OpSqrt, F, x.op(OpMul, F, x.f(-2), x.log(x.op(OpSub, F, x.f(1), u1))))
+	x.op(OpMul, F, rad, x.sinCos(x.op(OpMul, F, u2, x.f(2*math.Pi)), true))
+	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: []Operand{state}, Out: out, Expr: x.e}), nil
+}
+
+// uniform is word w's top 24 bits over 2^24.
+func (x *exprs) uniform(w int) int {
+	F := ir.F32
+	top := x.op(OpShr, ir.U32, w, x.u(8))
+	return x.op(OpMul, F, x.un(OpCvtF32, F, x.un(OpBitcast, ir.I32, top)), x.f(1.0/(1<<24)))
+}
+
+// philox is Philox2x32-10 over R rows of W counters into state, two words a
+// counter (its first words, then its second): a map a round small enough for
+// a CPU's registers, each round's 32x32 product as four limbs of 16 bits
+// (limbProduct) and its two words kept in state for the next. The counter's
+// first word is keys' element where keys is set, the element's index in the
+// rows where not; its second word and the key are ctr's words 1 and 0, read
+// by word(x, r, w) from operand 0. An element's index is a constant where
+// the rows are one element, so its first round runs in the second's map,
+// which then stores no word the constants alone make.
+func philox(R, W int, ctr Operand, keys *Operand, state Operand, word func(x *exprs, r, w int) int) []Prim {
+	U := ir.U32
+	ext := []int{R, 2 * W}
+	round := func(x *exprs, r, x0, x1, n int) (int, int) {
+		k := x.op(OpAdd, U, word(x, r, 0), x.u(uint32(n*philoxW)))
+		p := limbProduct(x, x0, philoxM)
+		hi := x.op(OpAdd, U, p[2], x.op(OpShl, U, p[3], x.u(16)))
+		lo := x.op(OpAdd, U, p[0], x.op(OpShl, U, p[1], x.u(16)))
+		return x.op(OpXor, U, x.op(OpXor, U, hi, k), x1), lo
+	}
 	var prims []Prim
-	for round := range 10 {
+	for n := range 10 {
+		if n == 0 && keys == nil {
+			continue
+		}
 		var x exprs
 		r, e := x.coord(0), x.coord(1)
 		e1 := x.op(OpAdd, U, e, x.u(uint32(W)))
-		var x0, x1 int
 		in := []Operand{ctr}
-		if round == 0 {
-			in = append(in, keys)
-			x0, x1 = x.at(1, []int{R, W}, r, e), x.at(0, []int{R, 2}, r, x.u(1))
-		} else {
+		var x0, x1 int
+		switch {
+		case n == 0:
+			in = append(in, *keys)
+			x0, x1 = x.at(1, []int{R, W}, r, e), word(&x, r, 1)
+		case n == 1 && keys == nil:
+			x0, x1 = round(&x, r, x.op(OpAdd, U, x.op(OpMul, U, r, x.u(uint32(W))), e), word(&x, r, 1), 0)
+		default:
 			in = append(in, state)
 			x0, x1 = x.at(1, ext, r, e), x.at(1, ext, r, e1)
 		}
-		k := x.op(OpAdd, U, x.at(0, []int{R, 2}, r, x.u(0)), x.u(uint32(round*philoxW)))
-		p := limbProduct(&x, x0, philoxM)
-		hi := x.op(OpAdd, U, p[2], x.op(OpShl, U, p[3], x.u(16)))
-		lo := x.op(OpAdd, U, p[0], x.op(OpShl, U, p[1], x.u(16)))
-		y0 := x.op(OpXor, U, x.op(OpXor, U, hi, k), x1)
+		y0, lo := round(&x, r, x0, x1, n)
 		prims = append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: in, Expr: x.e, Stores: []PrimStore{
 			{Out: state, Ax: []int{r, e}, Ext: ext, Value: y0},
 			{Out: state, Ax: []int{r, e1}, Ext: ext, Value: lo},
 		}})
 	}
-	var x exprs
-	r, e := x.coord(0), x.coord(1)
-	top := x.op(OpShr, U, x.at(0, ext, r, e), x.u(8))
-	x.op(OpMul, F, x.un(OpCvtF32, F, x.un(OpBitcast, ir.I32, top)), x.f(1.0/(1<<24)))
-	return append(prims, Prim{Kind: PrimMap, Shape: []int{R, W}, In: []Operand{state}, Out: out, Expr: x.e}), nil
+	return prims
 }
 
 const limb16 = 0xFFFF
