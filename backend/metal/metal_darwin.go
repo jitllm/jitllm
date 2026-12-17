@@ -15,7 +15,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // The Objective-C runtime, hand-bound: goffi has no objc package, and each
@@ -69,12 +69,13 @@ type objc struct {
 
 	createDevice func() ID
 	// dispatchThreadgroups takes two MTLSize by value (24 bytes, where arm64
-	// passes a pointer to a copy); goffi applies that rule.
-	sendDispatch func(ID, SEL, mtlSize, mtlSize) ffi.None
-	sendBuffer   func(ID, SEL, ID, uint64, uint64) ffi.None
+	// passes a pointer to a copy); a struct by value takes goffi's call, which
+	// applies that rule.
+	sendDispatch func(ID, SEL, mtlSize, mtlSize) cfunc.Void
+	sendBuffer   func(ID, SEL, ID, uint64, uint64) cfunc.Void
 	// setBuffers:offsets:withRange: binds the whole argument list in one
 	// message instead of one per buffer.
-	sendBuffers func(ID, SEL, *ID, *uint64, nsRange) ffi.None
+	sendBuffers func(ID, SEL, *ID, *uint64, nsRange) cfunc.Void
 	sendPtr     func(ID, SEL) unsafe.Pointer
 	sendAlloc   func(ID, SEL, uint64, uint64) ID
 	sendErr2    func(ID, SEL, ID, ID, *ID) ID
@@ -85,7 +86,7 @@ type objc struct {
 	sendNoCopy func(ID, SEL, unsafe.Pointer, uint64, uint64, uintptr) ID
 	// copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size: is a
 	// blit encoder's buffer-to-buffer copy. See Ctx.Copy.
-	sendCopy func(ID, SEL, ID, uint64, ID, uint64, uint64) ffi.None
+	sendCopy func(ID, SEL, ID, uint64, ID, uint64, uint64) cfunc.Void
 
 	// Hot selectors are resolved once: sel() allocates and calls sel_registerName
 	// on every use, and the encode path sends about nine messages per dispatch.
@@ -116,39 +117,39 @@ type objc struct {
 
 // load binds the runtime and the framework.
 func load() (*objc, error) {
-	lib, err := ffi.Open("/System/Library/Frameworks/Metal.framework/Metal")
+	lib, err := cfunc.Open("/System/Library/Frameworks/Metal.framework/Metal")
 	if err != nil {
 		return nil, fmt.Errorf("metal: %w", err)
 	}
 	rt := &objc{}
-	rt.createDevice = ffi.Fn0[ID](lib, "MTLCreateSystemDefaultDevice")
+	rt.createDevice = cfunc.Fn0[ID](lib, "MTLCreateSystemDefaultDevice")
 
-	objcLib, err := ffi.Open("/usr/lib/libobjc.A.dylib", "libobjc.A.dylib")
+	objcLib, err := cfunc.Open("/usr/lib/libobjc.A.dylib", "libobjc.A.dylib")
 	if err != nil {
 		return nil, fmt.Errorf("metal: %w", err)
 	}
-	rt.objcGetClass = ffi.Fn1[ID, *byte](objcLib, "objc_getClass")
-	rt.selRegisterName = ffi.Fn1[SEL, *byte](objcLib, "sel_registerName")
-	rt.send0 = ffi.Fn2[ID, ID, SEL](objcLib, "objc_msgSend")
-	rt.send1id = ffi.Fn3[ID, ID, SEL, ID](objcLib, "objc_msgSend")
-	rt.send1ptr = ffi.Fn3[ID, ID, SEL, unsafe.Pointer](objcLib, "objc_msgSend")
-	rt.sendU64 = ffi.Fn2[uint64, ID, SEL](objcLib, "objc_msgSend")
+	rt.objcGetClass = cfunc.Fn1[ID, *byte](objcLib, "objc_getClass")
+	rt.selRegisterName = cfunc.Fn1[SEL, *byte](objcLib, "sel_registerName")
+	rt.send0 = cfunc.Fn2[ID, ID, SEL](objcLib, "objc_msgSend")
+	rt.send1id = cfunc.Fn3[ID, ID, SEL, ID](objcLib, "objc_msgSend")
+	rt.send1ptr = cfunc.Fn3[ID, ID, SEL, unsafe.Pointer](objcLib, "objc_msgSend")
+	rt.sendU64 = cfunc.Fn2[uint64, ID, SEL](objcLib, "objc_msgSend")
 	// GPUStartTime is a CFTimeInterval (a C double), returned in d0 on arm64
 	// rather than x0, so it needs its own binding.
-	rt.sendF64 = ffi.Fn2[float64, ID, SEL](objcLib, "objc_msgSend")
-	rt.sendBool = ffi.Fn2[objcBool, ID, SEL](objcLib, "objc_msgSend")
-	rt.sendBoolU64 = ffi.Fn3[objcBool, ID, SEL, uint64](objcLib, "objc_msgSend")
-	rt.sendIdxID = ffi.Fn3[ID, ID, SEL, uint64](objcLib, "objc_msgSend")
-	rt.sendResponds = ffi.Fn3[objcBool, ID, SEL, SEL](objcLib, "objc_msgSend")
-	rt.sendDispatch = ffi.Fn4[ffi.None, ID, SEL, mtlSize, mtlSize](objcLib, "objc_msgSend")
-	rt.sendBuffer = ffi.Fn5[ffi.None, ID, SEL, ID, uint64, uint64](objcLib, "objc_msgSend")
-	rt.sendBuffers = ffi.Fn5[ffi.None, ID, SEL, *ID, *uint64, nsRange](objcLib, "objc_msgSend")
-	rt.sendPtr = ffi.Fn2[unsafe.Pointer, ID, SEL](objcLib, "objc_msgSend")
-	rt.sendAlloc = ffi.Fn4[ID, ID, SEL, uint64, uint64](objcLib, "objc_msgSend")
-	rt.sendErr2 = ffi.Fn5[ID, ID, SEL, ID, ID, *ID](objcLib, "objc_msgSend")
-	rt.sendErr1 = ffi.Fn4[ID, ID, SEL, ID, *ID](objcLib, "objc_msgSend")
-	rt.sendNoCopy = ffi.Fn6[ID, ID, SEL, unsafe.Pointer, uint64, uint64, uintptr](objcLib, "objc_msgSend")
-	rt.sendCopy = ffi.Fn7[ffi.None, ID, SEL, ID, uint64, ID, uint64, uint64](objcLib, "objc_msgSend")
+	rt.sendF64 = cfunc.Fn2[float64, ID, SEL](objcLib, "objc_msgSend")
+	rt.sendBool = cfunc.Fn2[objcBool, ID, SEL](objcLib, "objc_msgSend")
+	rt.sendBoolU64 = cfunc.Fn3[objcBool, ID, SEL, uint64](objcLib, "objc_msgSend")
+	rt.sendIdxID = cfunc.Fn3[ID, ID, SEL, uint64](objcLib, "objc_msgSend")
+	rt.sendResponds = cfunc.Fn3[objcBool, ID, SEL, SEL](objcLib, "objc_msgSend")
+	rt.sendDispatch = cfunc.Fn4[cfunc.Void, ID, SEL, mtlSize, mtlSize](objcLib, "objc_msgSend")
+	rt.sendBuffer = cfunc.Fn5[cfunc.Void, ID, SEL, ID, uint64, uint64](objcLib, "objc_msgSend")
+	rt.sendBuffers = cfunc.Fn5[cfunc.Void, ID, SEL, *ID, *uint64, nsRange](objcLib, "objc_msgSend")
+	rt.sendPtr = cfunc.Fn2[unsafe.Pointer, ID, SEL](objcLib, "objc_msgSend")
+	rt.sendAlloc = cfunc.Fn4[ID, ID, SEL, uint64, uint64](objcLib, "objc_msgSend")
+	rt.sendErr2 = cfunc.Fn5[ID, ID, SEL, ID, ID, *ID](objcLib, "objc_msgSend")
+	rt.sendErr1 = cfunc.Fn4[ID, ID, SEL, ID, *ID](objcLib, "objc_msgSend")
+	rt.sendNoCopy = cfunc.Fn6[ID, ID, SEL, unsafe.Pointer, uint64, uint64, uintptr](objcLib, "objc_msgSend")
+	rt.sendCopy = cfunc.Fn7[cfunc.Void, ID, SEL, ID, uint64, ID, uint64, uint64](objcLib, "objc_msgSend")
 	rt.selSetPSO = rt.sel("setComputePipelineState:")
 	rt.selSetBuffers = rt.sel("setBuffers:offsets:withRange:")
 	rt.selSetBuffer = rt.sel("setBuffer:offset:atIndex:")

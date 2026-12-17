@@ -67,9 +67,13 @@ func (p *RowsPart) Kind() Part {
 // the device does not. PrepRows forms p and holds its tensors and a call's
 // buffers, at placement, so no call forms it; false where the device does
 // not serve it.
+//
+// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
+// the device giving back its form and tensors once no placement holds it.
 type PictureRowsDevice interface {
 	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
 	PrepRows(p *RowsPart) bool
+	ReleaseRows(p *RowsPart)
 }
 
 // Packed is a weight already in the device layout: three spans of a jlm
@@ -748,10 +752,19 @@ type LayerPlan struct {
 	// key heads after an RMSNorm trunk of 8): a device runs it in a scratch
 	// set of its own rather than declining it for the trunk's geometry.
 	HeadSet bool
-	// Tower says a NonCausal block is the model's tower's (its vision or audio
-	// segment), which a device runs in a scratch set apart from a non-causal
-	// text model's: d1-omni's encoder beside its vision tower.
-	Tower bool
+	// HeadTrunk says a NonCausal block is of the trunk a decision head reads
+	// out (the blocks before Trunk of a call whose Head is stated): one call
+	// runs the trunk and its head, so a device that resizes this block's
+	// scratch set moves the head's set with it. Every other non-causal
+	// call -- a plain encoder's, a stated segment's -- sizes its sets alone.
+	HeadTrunk bool
+	// Segment is the first block of the stated segment a NonCausal block is
+	// one of, and 0 for a block of the model's own block space. Each stated
+	// segment's blocks are one call, whose rows the segment's entry gives and
+	// whose residual and heads are its own, so a device sizes a scratch set
+	// per segment rather than one for two calls that size independently
+	// (d1-omni's encoder beside its vision tower, its audio beside both).
+	Segment int32
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//

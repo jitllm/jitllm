@@ -55,6 +55,10 @@ type Device struct {
 	// l2 is CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE, bytes, 0 where the driver
 	// would not say.
 	l2 int
+	// clockKHz, memClockKHz and memBusBits are the clocks and the memory bus
+	// the driver states (ClockHz, MemoryClockHz, MemoryBusBits), 0 where it
+	// states none.
+	clockKHz, memClockKHz, memBusBits int
 	// mapHost is whether the device can address registered host memory
 	// (CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY and HOST_REGISTER_SUPPORTED),
 	// and integrated whether its memory is the host's
@@ -76,6 +80,10 @@ const (
 	attrL2      = 38 // CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE
 	attrRegsSM  = 82 // CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR
 	attrShmSM   = 81 // CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR
+
+	attrClock    = 13 // CU_DEVICE_ATTRIBUTE_CLOCK_RATE, kHz
+	attrMemClock = 36 // CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, kHz
+	attrMemBus   = 37 // CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH, bits
 
 	attrIntegrated   = 18 // CU_DEVICE_ATTRIBUTE_INTEGRATED
 	attrCanMapHost   = 19 // CU_DEVICE_ATTRIBUTE_CAN_MAP_HOST_MEMORY
@@ -187,6 +195,19 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		if drv.cuDeviceGetAttribute(&l2, attrL2, d.dev) == 0 && l2 > 0 {
 			d.l2 = int(l2)
 		}
+		// The clocks and the memory bus, which the memory's peak rate and
+		// the units' issue rate are documented as (Clock, MemoryClock,
+		// MemoryBusBits): read once, like everything else here.
+		var clk, mclk, bus int32
+		if drv.cuDeviceGetAttribute(&clk, attrClock, d.dev) == 0 && clk > 0 {
+			d.clockKHz = int(clk)
+		}
+		if drv.cuDeviceGetAttribute(&mclk, attrMemClock, d.dev) == 0 && mclk > 0 {
+			d.memClockKHz = int(mclk)
+		}
+		if drv.cuDeviceGetAttribute(&bus, attrMemBus, d.dev) == 0 && bus > 0 {
+			d.memBusBits = int(bus)
+		}
 		var mapHost, reg, integ int32
 		d.mapHost = drv.cuDeviceGetAttribute(&mapHost, attrCanMapHost, d.dev) == 0 && mapHost != 0 &&
 			drv.cuDeviceGetAttribute(&reg, attrHostRegister, d.dev) == 0 && reg != 0
@@ -246,6 +267,20 @@ func (d *Device) ThreadRegisters() int { return d.threadRegs }
 // 255 on every compute capability from 3.5, as the CUDA C++ Programming
 // Guide's technical specifications state it.
 func (d *Device) MostThreadRegisters() int { return 255 }
+
+// ClockHz is the clock its multiprocessors issue at
+// (CU_DEVICE_ATTRIBUTE_CLOCK_RATE, which the driver reports in kHz as the
+// boost clock), 0 where the driver would not say.
+func (d *Device) ClockHz() float64 { return float64(d.clockKHz) * 1e3 }
+
+// MemoryClockHz is its memory's clock (CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE,
+// in kHz), and MemoryBusBits the bits its memory bus carries at once
+// (CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH); both 0 where the driver
+// would not say. The peak rate documented of the two is the clock over the
+// bus twice, the two transfers a clock DDR and HBM both make -- what the
+// toolkit's deviceQuery sample prints as the memory bandwidth.
+func (d *Device) MemoryClockHz() float64 { return float64(d.memClockKHz) * 1e3 }
+func (d *Device) MemoryBusBits() int     { return d.memBusBits }
 
 // L2Bytes is the bytes its L2 cache holds, 0 where the driver would not say.
 func (d *Device) L2Bytes() int { return d.l2 }

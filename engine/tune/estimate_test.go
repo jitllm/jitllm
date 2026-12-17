@@ -43,7 +43,11 @@ func TestTheEstimatorPricesTheSavedProfile(t *testing.T) {
 		}
 		return c.Seconds
 	}
-	a := card{name: tableCard, api: "ptx", uuid: "aa", driver: "cuda13000"}
+	// What a V100's driver states of it, which is what pairs it with the
+	// table's row of that hardware (cost.Row). Its name is carried for
+	// messages and pairs nothing: a card stating only a name is a card
+	// nothing is known of, and takes the derivation.
+	a := v100("aa", "cuda13000")
 	tableH, ok := cost.Known(tableHost(), runtime.GOARCH)
 	tableC, ok2 := cost.Known(tableCard, "ptx")
 	if !ok || !ok2 {

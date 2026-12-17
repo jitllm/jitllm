@@ -141,8 +141,9 @@ dependency on libp2p or any transport; an implementation lives outside, the
 dependency pointing inward -- the shape `nn.Device` already has (declared in
 `nn`, implemented in `engine/device/gpu`).
 
-What that protects: `go.mod` has one require (goffi) and libp2p is about 150
-modules; and there is no cgo, since goffi reaches the drivers through dlopen.
+What that protects: `go.mod` has two requires (jit and the goffi it is built
+on) and libp2p is about 150 modules; and there is no cgo, since goffi reaches
+the drivers through dlopen.
 
 ## 7. Pagination as an interface
 
