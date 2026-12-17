@@ -441,7 +441,7 @@ func (st *streamBank) lookup(g *devTier) {
 			continue
 		}
 		// There always is a victim: the space holds more slots than a call
-		// selects (pagedRows).
+		// selects distinct experts (pagedRows).
 		v := sp.victim(st)
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++

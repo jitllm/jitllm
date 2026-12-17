@@ -1190,8 +1190,9 @@ func (e *Engine) openTier(ids []string, sessions int, tierConfig func(*gpu.Confi
 }
 
 // DefaultDevices is the placement a load takes when the caller names none:
-// auto, the one device the tier measures fastest (gpu.ParseDevices) with the
-// CPU beside it, as many blocks as fit, and the host alone when the machine
+// auto, the device the tier measures fastest and the other cards of its
+// backend (gpu.ParseDevices) with the CPU beside them, a model on the fewest
+// cards that hold it, and the host alone when the machine
 // has no device, saying why (LoadPlacement.NoDevice). Every device is "all".
 // The host alone is asked for by name, as ["cpu"].
 func DefaultDevices(ids []string) []string {

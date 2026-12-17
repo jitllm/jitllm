@@ -66,7 +66,7 @@ func (g *devTier) mixParts(p *nn.RowsPart) (composedPart, error) {
 // foldTake moves the last of bs's rows rows into hb's one row, each plane
 // into its own (servedRowTake): what a head folded into a chunk reads.
 func (g *devTier) foldTake(lc *launcher, bs, hb *blockScratch, rows int) error {
-	tk, err := g.servedRowTake(hb, bs.p.NEmbd, rows)
+	tk, err := g.servedRowTake(hb, bs.p.NEmbd, g.takeRows(bs.rows))
 	if err != nil {
 		return err
 	}
