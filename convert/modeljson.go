@@ -55,8 +55,8 @@ type modelJSON struct {
 	// Symmetry states why the graph is reached from one source format alone
 	// (mjSymmetry); absent, both formats must reach it (ReadReach).
 	Symmetry *mjSymmetry `json:"symmetry"`
-	name      string      // for messages
-	names     tensorNames // the tensor names its roles are read in
+	name     string      // for messages
+	names    tensorNames // the tensor names its roles are read in
 }
 
 // mjSymmetry is why a graph this file states is reachable from one source
