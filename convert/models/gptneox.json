@@ -32,8 +32,8 @@
       "attention.value_length":       {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64)"},
       "attention.layer_norm_epsilon": {"float": "layer_norm_eps ?? 1e-5"},
       "use_parallel_residual":        {"bool": "use_parallel_residual ?? true"},
-      "rope.dimension_count":         {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64) * (rope_parameters.partial_rotary_factor ?? (partial_rotary_factor ?? rotary_pct ?? 0.25))"},
-      "rope.freq_base":               {"float": "rope_parameters.rope_theta ?? (rope_theta ?? rotary_emb_base ?? 10000)"}
+      "rope.dimension_count":         {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64) * (rope_parameters.partial_rotary_factor ?? partial_rotary_factor ?? rotary_pct ?? 0.25)"},
+      "rope.freq_base":               {"float": "rope_parameters.rope_theta ?? rope_theta ?? rotary_emb_base ?? 10000"}
     },
     "vocab": "vocab_size ?? 50432",
     "head": {"tensor": "embed_out.weight", "tied": "tie_word_embeddings ?? false"},

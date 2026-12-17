@@ -48,6 +48,13 @@ func TestHunyuanThroughTheLibrary(t *testing.T) {
 		{"the alpha scales the base", alpha, wantBase},
 		{"a top-level rope_theta is the base", `, "rope_theta": 50000.0`, 50000},
 		{"no rotary statement is the class's 10000", ``, 10000},
+		// A LINEAR scaling is not a refusal: HunYuanModel intercepts only the
+		// NTK-alpha forms ("dynamic", "xdrope") and hands everything else to
+		// its base class, which writes rope.scaling.type LINEAR and the factor
+		// like any other family. jitllm refused it because the rotary method's
+		// safetensors reading was missing, not because the reference rejects
+		// it -- a missing feature, not a contradiction (AGENTS.md RULE 8).
+		{"a linear scaling is the method's, not a refusal", `, "rope_parameters": {"type": "linear", "factor": 2.0}`, 10000},
 	} {
 		c, err := run(dense, tc.extra, nil)
 		if err != nil {
@@ -76,7 +83,6 @@ func TestHunyuanThroughTheLibrary(t *testing.T) {
 	for _, tc := range []struct{ class, extra, want string }{
 		{dense, `, "use_cla": true`, "use_cla"},
 		{dense, `, "rope_parameters": {"type": "dynamic", "factor": 2.0}`, "dynamic"},
-		{dense, `, "rope_parameters": {"type": "linear", "factor": 2.0}`, "linear"},
 		{dense, `, "rope_scaling": "dynamic"`, "is not an object"},
 		{moe, alpha + `, "num_experts": 8, "moe_topk": [2, 3, 2]`, "entries differ"},
 		{moe, alpha + `, "num_experts": 8, "moe_topk": 2, "moe_intermediate_size": 64`, "moe_intermediate_size"},

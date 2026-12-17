@@ -7,6 +7,10 @@
         "read": {"factor": "rope.scaling.factor ?? 0"},
         "when": "factor > 0 && factor != 1"
       },
+      "hf": {
+        "read": {"factor": "scaling.factor ?? 0"},
+        "when": "factor > 0 && factor != 1"
+      },
       "divisor": "factor"
     },
     "proportional": {
