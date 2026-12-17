@@ -105,7 +105,13 @@ func (m *mtlDev) MostThreadRegisters() int {
 func (m *mtlDev) Multiprocessors() int { return m.c.GPUCores() }
 
 // Bindings is the entries of a kernel function's buffer argument table, 31
-// on every Apple GPU family (Metal feature set tables).
+// on every Apple GPU family (Metal feature set tables, "maximum number of
+// entries in the buffer argument table, per graphics or kernel function").
+// MTLDevice reports no such property, so the number is stated rather than
+// read; the compiler states the same bound ("'buffer' attribute parameter is
+// out of bounds: must be between 0 and 30") and
+// TestAKernelBindsAsManyBuffersAsTheDeviceTakes holds the two together, a
+// kernel of 31 buffers running and one of 32 refused.
 func (m *mtlDev) Bindings() int { return 31 }
 
 // SharedPerMultiprocessor is -maxThreadgroupMemoryLength, the one figure
