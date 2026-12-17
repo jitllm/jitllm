@@ -972,6 +972,16 @@ func stackBanks(banks map[bankKey][]*jlm.Tensor, c *Config) ([]jlm.Tensor, error
 
 // hfHeadDimV is the value head's width. jlm.Config stores zero where it equals
 // HeadDim, so every reader has to ask rather than read the field.
+// hfHeadDimVAt is block b's value head width, b's geometry being g: the
+// block's own key head where the container states no value width of its own,
+// which is every model whose value head is its key head.
+func hfHeadDimVAt(c *Config, g jlm.Geom) uint32 {
+	if c.HeadDimV != 0 {
+		return c.HeadDimV
+	}
+	return g.HeadDim
+}
+
 func hfHeadDimV(c *Config) uint32 {
 	if c.HeadDimV != 0 {
 		return c.HeadDimV
@@ -1353,8 +1363,8 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 	kvrows := uint64(g.NKVHead) * uint64(g.HeadDim)
 	// The output projection reads the value head, which differs from the key
 	// head only under MLA (HeadDimV is zero elsewhere).
-	vrows := uint64(c.NHead) * uint64(hfHeadDimV(c))
-	embd, ffn, vocab := uint64(c.NEmbd), uint64(c.NFFN), uint64(c.NVocab)
+	vrows := uint64(c.NHead) * uint64(hfHeadDimVAt(c, g))
+	embd, ffn, vocab := uint64(c.NEmbd), uint64(g.NFFN), uint64(c.NVocab)
 	exp, fexp := uint64(c.NExpert), uint64(c.NFFNExp)
 	lat, nope := uint64(c.KVLoraRank), uint64(c.HeadDim)-uint64(c.NRot)
 	heads, qlat := uint64(c.NHead), uint64(c.QLoraRank)
@@ -1379,12 +1389,12 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 		if c.Flags.Has(jlm.FlagQKNormWide) {
 			return want(qrows)
 		}
-		return want(uint64(c.HeadDim))
+		return want(uint64(g.HeadDim))
 	case jlm.RoleAttnKNorm:
 		if c.Flags.Has(jlm.FlagQKNormWide) {
 			return want(kvrows)
 		}
-		return want(uint64(c.HeadDim))
+		return want(uint64(g.HeadDim))
 	case jlm.RoleRouter:
 		return want(embd, exp)
 	case jlm.RoleExpGateBank, jlm.RoleExpUpBank:
@@ -1404,7 +1414,7 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 	case jlm.RoleAttnK:
 		return want(embd, kvrows)
 	case jlm.RoleAttnV:
-		return want(embd, uint64(g.NKVHead)*uint64(hfHeadDimV(c)))
+		return want(embd, uint64(g.NKVHead)*uint64(hfHeadDimVAt(c, g)))
 	case jlm.RoleAttnOut:
 		return want(vrows, embd)
 
