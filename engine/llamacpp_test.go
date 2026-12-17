@@ -557,6 +557,7 @@ func llamaCppCoverage() map[string]int {
 		"synth-falcon.gguf":                20,
 		"synth-falcon40.gguf":              20,
 		"synth-nemotron.gguf":              20,
+		"synth-gptneox.gguf":               20,
 		"synth-phi2.gguf":                  20,
 		"synth-phi2-q8.gguf":               20,
 		"synth-stablelm.gguf":              20,
