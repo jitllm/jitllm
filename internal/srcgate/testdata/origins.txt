@@ -1597,6 +1597,7 @@ fault	engine/probe/clock_windows.go	"probe: the performance counter states %d ti
 bug	engine/probe/formed.go	"probe: %s binds %+v, which no probe provides"
 bug	engine/probe/formed.go	"probe: %s has a call word at %d past the argument block"
 bug	engine/probe/formed.go	"probe: %s has no host code"
+fault	engine/probe/gpu.go	"probe: %s read nothing at any thread count, so its residency cannot be measured"	a device that states no resident threads and reads nothing at any count the sweep tried
 bug	engine/probe/gpu.go	"probe: %s binds %v, which a probe does not hold"
 bug	engine/probe/gpu.go	"probe: %s has no GPU code"
 fault	engine/probe/gpu.go	"probe: %s was not timed"	the host states no figure; the probe measures without it
