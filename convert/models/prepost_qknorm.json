@@ -2,6 +2,8 @@
   "describe": {"gemma3": "Gemma 3; EmbeddingGemma (pooled)",
                "gemma-embedding": "EmbeddingGemma as llama.cpp writes it (pooled, bidirectional)"},
   "gguf": ["gemma3", "gemma-embedding"],
+  "symmetry": {"classes": {"owed": {"names": ["Gemma3ForCausalLM", "Gemma3TextModel"],
+    "needs": "a class statement for the 5:1 window pattern, the second rotary base on the sliding layers and the pooled readout EmbeddingGemma ships, reading the release's text_config"}}},
   "container": {
     "gemma3": {"stop": ["<eos>", "<end_of_turn>", "<|eot_id|>"], "tensors": {"sizes": {"q": "at(attention.head_count, block) * (attention.key_length ?? (embedding_length / at(attention.head_count, 0)))",
                             "k": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.key_length ?? (embedding_length / at(attention.head_count, 0)))",

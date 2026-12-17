@@ -1,6 +1,7 @@
 {
   "describe": {"GPTJForCausalLM": "GPT-J (safetensors only)"},
   "classes": ["GPTJForCausalLM"],
+  "symmetry": {"gguf": {"unpublished": "no converter writes the GPT-J architecture: the name survives in the format's readers from the pre-GGUF era, and no GGUF writer has a GPT-J module, so published GPT-J weights are safetensors or the original pickles"}},
   "container": {
     "gptj": {"flags": {"layer_norm": "true"},
              "norm_eps": "src['attention.layer_norm_epsilon'] | default(1e-5)"}

@@ -1,6 +1,8 @@
 {
-  "describe": {"GPTNeoXForCausalLM": "Pythia, GPT-NeoX-20B (safetensors only)"},
+  "describe": {"GPTNeoXForCausalLM": "Pythia, GPT-NeoX-20B"},
   "classes": ["GPTNeoXForCausalLM"],
+  "symmetry": {"gguf": {"owed": {"names": ["gptneox"],
+    "needs": "the parallel residual and the layer-norm biases read from a GGUF header rather than mapped from config.json, and a cross-format comparison of one Pythia checkpoint converted both ways"}}},
   "container": {
     "gptneox": {"flags": {"layer_norm": "true", "rope_neox": "true", "parallel": "true"},
                 "norm_eps": "src['attention.layer_norm_epsilon'] | default(1e-5)"}

@@ -1,6 +1,8 @@
 {
   "describe": {"mamba": "Mamba, FalconMamba", "jamba": "Jamba (Mamba-1 beside attention)"},
   "gguf": ["mamba", "jamba"],
+  "symmetry": {"classes": {"owed": {"names": ["MambaForCausalLM", "JambaForCausalLM"],
+    "needs": "class statements for the recurrent tensors this file reshapes from the container's layout, Mamba-1's dt/B/C norms as gathered ones, and Jamba's layer kinds, beside the fixtures scripts/ssmgold.py already builds from the classes"}}},
   "container": {
     "mamba": {"tensors": {"gather": [{"role": "ssm_dt_norm.weight", "every": true, "if": "(ssm.dt_b_c_rms ?? false) == true", "from": [{"fill": 1, "shape": ["ssm.time_step_rank"]}]},
                                     {"role": "ssm_b_norm.weight", "every": true, "if": "(ssm.dt_b_c_rms ?? false) == true", "from": [{"fill": 1, "shape": ["ssm.state_size"]}]},

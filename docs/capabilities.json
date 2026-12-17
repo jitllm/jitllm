@@ -480,7 +480,7 @@
     },
     {
       "name": "Olmo3ForCausalLM",
-      "graph": "olmo3"
+      "graph": "olmo2"
     },
     {
       "name": "OlmoForCausalLM",

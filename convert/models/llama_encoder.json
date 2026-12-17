@@ -1,6 +1,8 @@
 {
   "describe": {"LlamaEncoderModel": "LLM2Vec's bidirectional Llama 3 text encoders, their LoRA adapters merged at conversion (Kimodo's text encoder)"},
   "classes": ["LlamaEncoderModel"],
+  "symmetry": {"gguf": {"owed": {"names": ["llama-encoder"],
+    "needs": "a container of its own: a GGUF of a bidirectional Llama carries the llama architecture, which this library reads as a causal graph, so the attention's direction has to be a key the file states rather than the architecture's name"}}},
   "config": {
     "arch": "llama",
     "keys": {

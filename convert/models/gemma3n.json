@@ -1,6 +1,8 @@
 {
   "describe": {"gemma3n": "Gemma 3n E2B, E4B"},
   "gguf": ["gemma3n"],
+  "symmetry": {"classes": {"owed": {"names": ["Gemma3nForConditionalGeneration"],
+    "needs": "a class statement for the per-layer embeddings, the altup and laurel projections and the activation sparsity this file reads as container keys, over the release's nested text_config"}}},
   "container": {
     "gemma3n": {"stop": ["<eos>", "<end_of_turn>"], "flags": {"rope_neox": "true", "qk_norm": "true", "v_norm": "true"},
                 "activation": "gelu_pytorch_tanh", "embd_scale": "src['embedding_length'] ** 0.5", "attn_scale": "1", "sparsity": "src['activation_sparsity_scale'] | default(none)",

@@ -1,6 +1,8 @@
 {
   "describe": {"deepseek4": "DeepSeek V4"},
   "gguf": ["deepseek4"],
+  "symmetry": {"classes": {"owed": {"names": ["DeepseekV4ForCausalLM", "DeepseekV41ForCausalLM"],
+    "needs": "a class statement over the published config: the compression ratios and the compressor tensor this file reads from the container's own keys, the clamp and the unrotated output, and a fixture and golden from the class itself"}}},
   "container": {
     "deepseek4": {"yarn_magnitude": "softmax", "compression": {"ratios": "src['attention.compress_ratios'] | default(none)", "compressor": "attn_compressor_kv.weight"},
       "flags": {"swiglu_clamp": "true", "rope_tail": "true", "key_value": "true", "q_unit_norm": "true", "out_unrotated": "true"},
