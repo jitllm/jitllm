@@ -415,14 +415,16 @@ Further rules for every entry:
   (`convert.Config.Name`, for messages) and a graph by the library file that
   states it (`convert.GraphOf`). There is no architecture type. Nothing past
   the converter -- not the container, not `model/`, `engine/`, the devices or
-  the composer -- holds one (`srcgate.TestNoFamilyCode`). A container written
+  the composer -- holds one (`srcgate.TestNoFamilyCode` over the trees that
+  run a model, `srcgate.TestTheContainerNamesNoFamily` over `format/jlm`,
+  where a name reaches a string literal as well as an identifier). A container written
   before v31 carries its old code as an opaque number, which the migration
   reads from a table of numbers (`jlm.Stating`, `convert.LegacyStated`); the
   numbers must not move, since a pre-v31 container's code is read by number.
 - **A projector is a label, written as data**: the container carries the
   name its `convert/projectors.json` entry is keyed by (`jlm.Projector`), and
   `format/jlm` holds no projector's name or constant
-  (`srcgate.TestNoFamilyCode`). An entry's `code` is the number a container
+  (`srcgate.TestTheContainerNamesNoFamily`). An entry's `code` is the number a container
   written before the label carries, read by `convert.NamedProjector`; the
   existing codes must not move, and a new entry states none.
 
@@ -936,7 +938,11 @@ streamed back, and a session's state takes a streamed block's page.
 - **`composer/` generates code and never runs a model** (stated by the user).
   The passes, the lowerings and every device's emitters live there; what runs
   a model is the devices' runtimes under `engine/device/`, the CPU's beside
-  the cards' because the CPU is a device.
+  the cards' because the CPU is a device. It is handed a container's record
+  and a device, so it builds on nothing of the converter -- transitively --
+  and reads no file of its own (`srcgate.TestTheComposerBuildsOnNothingOfTheConverter`,
+  which also records the composer tests that read the converter's reference
+  arithmetic).
 - **Three GPU backends, one interface.** CUDA, Vulkan and Metal are reached
   through goffi (`backend/ffi`) with no cgo, one `backend.Device` interface over
   three implementations. **Do not add a fourth abstraction in advance of a second
