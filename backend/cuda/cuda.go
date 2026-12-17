@@ -1,13 +1,13 @@
 package cuda
 
 // A minimal CUDA Driver API binding: no cgo, the driver is dlopened at runtime
-// through backend/ffi.
+// through cfunc.
 
 import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 type (
@@ -26,12 +26,12 @@ type (
 	CUgraphExec uintptr
 )
 
-// Driver is one binding of the CUDA driver through backend/ffi. A process may
+// Driver is one binding of the CUDA driver through cfunc. A process may
 // bind it more than once; each Device keeps the Driver it was opened through,
 // and every call on the device, its buffers, modules, streams and events goes
 // through it.
 type Driver struct {
-	// The driver entry points, bound through backend/ffi.
+	// The driver entry points, bound through cfunc.
 	cuInit             func(uint32) CUresult
 	cuDriverGetVersion func(*int32) CUresult
 	cuDeviceGet        func(*CUdevice, int32) CUresult
@@ -147,18 +147,18 @@ type Driver struct {
 	cuMemcpyBatchAsync func(*CUdevptr, *unsafe.Pointer, *uint64, uint64, *copyAttrs, *uint64, uint64, CUstream) CUresult
 }
 
-func (drv *Driver) loadUUID(lib *ffi.Lib) {
+func (drv *Driver) loadUUID(lib *cfunc.Lib) {
 	if lib.Has("cuDeviceGetUuid") {
-		drv.cuDeviceGetUuid = ffi.Fn2[CUresult, *byte, CUdevice](lib, "cuDeviceGetUuid")
+		drv.cuDeviceGetUuid = cfunc.Fn2[CUresult, *byte, CUdevice](lib, "cuDeviceGetUuid")
 	}
 	if lib.Has("cuDeviceGetUuid_v2") {
-		drv.cuDeviceGetUuidV2 = ffi.Fn2[CUresult, *byte, CUdevice](lib, "cuDeviceGetUuid_v2")
+		drv.cuDeviceGetUuidV2 = cfunc.Fn2[CUresult, *byte, CUdevice](lib, "cuDeviceGetUuid_v2")
 	}
 }
 
 // loadGraphs binds the whole set or none of it, so no call site has to test
 // more than GraphsAvailable.
-func (drv *Driver) loadGraphs(lib *ffi.Lib) {
+func (drv *Driver) loadGraphs(lib *cfunc.Lib) {
 	for _, n := range []string{
 		"cuStreamCreate", "cuStreamDestroy_v2", "cuStreamBeginCapture_v2",
 		"cuStreamEndCapture", "cuGraphInstantiateWithFlags", "cuGraphLaunch",
@@ -168,31 +168,31 @@ func (drv *Driver) loadGraphs(lib *ffi.Lib) {
 			return
 		}
 	}
-	drv.cuStreamCreate = ffi.Fn2[CUresult, *CUstream, uint32](lib, "cuStreamCreate")
-	drv.cuStreamDestroy = ffi.Fn1[CUresult, CUstream](lib, "cuStreamDestroy_v2")
-	drv.cuStreamBeginCapture = ffi.Fn2[CUresult, CUstream, int32](lib, "cuStreamBeginCapture_v2")
-	drv.cuStreamEndCapture = ffi.Fn2[CUresult, CUstream, *CUgraph](lib, "cuStreamEndCapture")
+	drv.cuStreamCreate = cfunc.Fn2[CUresult, *CUstream, uint32](lib, "cuStreamCreate")
+	drv.cuStreamDestroy = cfunc.Fn1[CUresult, CUstream](lib, "cuStreamDestroy_v2")
+	drv.cuStreamBeginCapture = cfunc.Fn2[CUresult, CUstream, int32](lib, "cuStreamBeginCapture_v2")
+	drv.cuStreamEndCapture = cfunc.Fn2[CUresult, CUstream, *CUgraph](lib, "cuStreamEndCapture")
 	// cuGraphInstantiate has changed shape twice across CUDA versions;
 	// WithFlags has one signature and has been in the driver since 11.4.
-	drv.cuGraphInstantiate = ffi.Fn3[CUresult, *CUgraphExec, CUgraph, uint64](lib, "cuGraphInstantiateWithFlags")
-	drv.cuGraphLaunch = ffi.Fn2[CUresult, CUgraphExec, CUstream](lib, "cuGraphLaunch")
-	drv.cuGraphDestroy = ffi.Fn1[CUresult, CUgraph](lib, "cuGraphDestroy")
-	drv.cuGraphExecDestroy = ffi.Fn1[CUresult, CUgraphExec](lib, "cuGraphExecDestroy")
+	drv.cuGraphInstantiate = cfunc.Fn3[CUresult, *CUgraphExec, CUgraph, uint64](lib, "cuGraphInstantiateWithFlags")
+	drv.cuGraphLaunch = cfunc.Fn2[CUresult, CUgraphExec, CUstream](lib, "cuGraphLaunch")
+	drv.cuGraphDestroy = cfunc.Fn1[CUresult, CUgraph](lib, "cuGraphDestroy")
+	drv.cuGraphExecDestroy = cfunc.Fn1[CUresult, CUgraphExec](lib, "cuGraphExecDestroy")
 }
 
-func (drv *Driver) loadEvents(lib *ffi.Lib) {
+func (drv *Driver) loadEvents(lib *cfunc.Lib) {
 	for _, n := range []string{"cuEventCreate", "cuEventRecord", "cuEventElapsedTime", "cuEventDestroy_v2", "cuEventQuery"} {
 		if !lib.Has(n) {
 			return
 		}
 	}
-	drv.cuEventCreate = ffi.Fn2[CUresult, *CUevent, uint32](lib, "cuEventCreate")
-	drv.cuEventRecord = ffi.Fn2[CUresult, CUevent, CUstream](lib, "cuEventRecord")
-	drv.cuEventElapsedTime = ffi.Fn3[CUresult, *float32, CUevent, CUevent](lib, "cuEventElapsedTime")
-	drv.cuEventDestroy = ffi.Fn1[CUresult, CUevent](lib, "cuEventDestroy_v2")
-	drv.cuEventQuery = ffi.Fn1[CUresult, CUevent](lib, "cuEventQuery")
+	drv.cuEventCreate = cfunc.Fn2[CUresult, *CUevent, uint32](lib, "cuEventCreate")
+	drv.cuEventRecord = cfunc.Fn2[CUresult, CUevent, CUstream](lib, "cuEventRecord")
+	drv.cuEventElapsedTime = cfunc.Fn3[CUresult, *float32, CUevent, CUevent](lib, "cuEventElapsedTime")
+	drv.cuEventDestroy = cfunc.Fn1[CUresult, CUevent](lib, "cuEventDestroy_v2")
+	drv.cuEventQuery = cfunc.Fn1[CUresult, CUevent](lib, "cuEventQuery")
 	if lib.Has("cuEventRecordWithFlags") {
-		drv.cuEventRecordWithFlags = ffi.Fn3[CUresult, CUevent, CUstream, uint32](lib, "cuEventRecordWithFlags")
+		drv.cuEventRecordWithFlags = cfunc.Fn3[CUresult, CUevent, CUstream, uint32](lib, "cuEventRecordWithFlags")
 	}
 }
 
@@ -257,7 +257,7 @@ func (e *Event) Destroy() { e.drv.cuEventDestroy(e.e) }
 func (drv *Driver) GraphsAvailable() bool { return drv.cuGraphLaunch != nil }
 
 // driverNames is every name the CUDA driver ships under, in the order they are
-// tried; ffi.Open takes the first that loads. nvcuda.dll (Windows, found in
+// tried; cfunc.Open takes the first that loads. nvcuda.dll (Windows, found in
 // System32) is required: without it Windows silently reported no CUDA device.
 // The WSL path is where a Linux binary under WSL finds its driver.
 func driverNames() []string {
@@ -269,39 +269,39 @@ func driverNames() []string {
 
 // Load opens the CUDA driver and binds its entry points.
 func Load() (*Driver, error) {
-	lib, err := ffi.Open(driverNames()...)
+	lib, err := cfunc.Open(driverNames()...)
 	if err != nil {
 		return nil, err
 	}
 	drv := &Driver{}
-	drv.cuInit = ffi.Fn1[CUresult, uint32](lib, "cuInit")
-	drv.cuDriverGetVersion = ffi.Fn1[CUresult, *int32](lib, "cuDriverGetVersion")
-	drv.cuDeviceGet = ffi.Fn2[CUresult, *CUdevice, int32](lib, "cuDeviceGet")
-	drv.cuDeviceGetCount = ffi.Fn1[CUresult, *int32](lib, "cuDeviceGetCount")
-	drv.cuDeviceGetName = ffi.Fn3[CUresult, *byte, int32, CUdevice](lib, "cuDeviceGetName")
-	drv.cuCtxCreate = ffi.Fn3[CUresult, *CUctx, uint32, CUdevice](lib, "cuCtxCreate_v2")
-	drv.cuCtxSetCurrent = ffi.Fn1[CUresult, CUctx](lib, "cuCtxSetCurrent")
-	drv.cuCtxGetCurrent = ffi.Fn1[CUresult, *CUctx](lib, "cuCtxGetCurrent")
-	drv.cuCtxGetDevice = ffi.Fn1[CUresult, *CUdevice](lib, "cuCtxGetDevice")
-	drv.cuCtxSynchronize = ffi.Fn0[CUresult](lib, "cuCtxSynchronize")
-	drv.cuCtxDestroy = ffi.Fn1[CUresult, CUctx](lib, "cuCtxDestroy_v2")
-	drv.cuMemAlloc = ffi.Fn2[CUresult, *CUdevptr, uint64](lib, "cuMemAlloc_v2")
-	drv.cuMemFree = ffi.Fn1[CUresult, CUdevptr](lib, "cuMemFree_v2")
-	drv.cuMemcpyHtoD = ffi.Fn3[CUresult, CUdevptr, unsafe.Pointer, uint64](lib, "cuMemcpyHtoD_v2")
-	drv.cuMemcpyDtoH = ffi.Fn3[CUresult, unsafe.Pointer, CUdevptr, uint64](lib, "cuMemcpyDtoH_v2")
-	drv.cuMemcpyDtoD = ffi.Fn3[CUresult, CUdevptr, CUdevptr, uint64](lib, "cuMemcpyDtoD_v2")
-	drv.cuModuleLoadData = ffi.Fn2[CUresult, *CUmodule, unsafe.Pointer](lib, "cuModuleLoadData")
-	drv.cuModuleUnload = ffi.Fn1[CUresult, CUmodule](lib, "cuModuleUnload")
-	drv.cuModuleGetFunction = ffi.Fn3[CUresult, *CUfunc, CUmodule, *byte](lib, "cuModuleGetFunction")
-	drv.cuLaunchKernel = ffi.Fn11[CUresult, CUfunc, uint32, uint32, uint32, uint32, uint32, uint32, uint32, CUstream, unsafe.Pointer, unsafe.Pointer](lib, "cuLaunchKernel")
-	drv.cuGetErrorString = ffi.Fn2[CUresult, CUresult, *unsafe.Pointer](lib, "cuGetErrorString")
-	drv.cuMemGetInfo = ffi.Fn2[CUresult, *uint64, *uint64](lib, "cuMemGetInfo_v2")
-	drv.cuDeviceGetAttribute = ffi.Fn3[CUresult, *int32, int32, CUdevice](lib, "cuDeviceGetAttribute")
-	drv.cuMemHostAlloc = ffi.Fn3[CUresult, *unsafe.Pointer, uint64, uint32](lib, "cuMemHostAlloc")
-	drv.cuMemFreeHost = ffi.Fn1[CUresult, unsafe.Pointer](lib, "cuMemFreeHost")
-	drv.cuMemHostRegister = ffi.Fn3[CUresult, unsafe.Pointer, uint64, uint32](lib, "cuMemHostRegister_v2")
-	drv.cuMemHostUnregister = ffi.Fn1[CUresult, unsafe.Pointer](lib, "cuMemHostUnregister")
-	drv.cuMemHostGetDevicePointer = ffi.Fn3[CUresult, *CUdevptr, unsafe.Pointer, uint32](lib, "cuMemHostGetDevicePointer_v2")
+	drv.cuInit = cfunc.Fn1[CUresult, uint32](lib, "cuInit")
+	drv.cuDriverGetVersion = cfunc.Fn1[CUresult, *int32](lib, "cuDriverGetVersion")
+	drv.cuDeviceGet = cfunc.Fn2[CUresult, *CUdevice, int32](lib, "cuDeviceGet")
+	drv.cuDeviceGetCount = cfunc.Fn1[CUresult, *int32](lib, "cuDeviceGetCount")
+	drv.cuDeviceGetName = cfunc.Fn3[CUresult, *byte, int32, CUdevice](lib, "cuDeviceGetName")
+	drv.cuCtxCreate = cfunc.Fn3[CUresult, *CUctx, uint32, CUdevice](lib, "cuCtxCreate_v2")
+	drv.cuCtxSetCurrent = cfunc.Fn1[CUresult, CUctx](lib, "cuCtxSetCurrent")
+	drv.cuCtxGetCurrent = cfunc.Fn1[CUresult, *CUctx](lib, "cuCtxGetCurrent")
+	drv.cuCtxGetDevice = cfunc.Fn1[CUresult, *CUdevice](lib, "cuCtxGetDevice")
+	drv.cuCtxSynchronize = cfunc.Fn0[CUresult](lib, "cuCtxSynchronize")
+	drv.cuCtxDestroy = cfunc.Fn1[CUresult, CUctx](lib, "cuCtxDestroy_v2")
+	drv.cuMemAlloc = cfunc.Fn2[CUresult, *CUdevptr, uint64](lib, "cuMemAlloc_v2")
+	drv.cuMemFree = cfunc.Fn1[CUresult, CUdevptr](lib, "cuMemFree_v2")
+	drv.cuMemcpyHtoD = cfunc.Fn3[CUresult, CUdevptr, unsafe.Pointer, uint64](lib, "cuMemcpyHtoD_v2")
+	drv.cuMemcpyDtoH = cfunc.Fn3[CUresult, unsafe.Pointer, CUdevptr, uint64](lib, "cuMemcpyDtoH_v2")
+	drv.cuMemcpyDtoD = cfunc.Fn3[CUresult, CUdevptr, CUdevptr, uint64](lib, "cuMemcpyDtoD_v2")
+	drv.cuModuleLoadData = cfunc.Fn2[CUresult, *CUmodule, unsafe.Pointer](lib, "cuModuleLoadData")
+	drv.cuModuleUnload = cfunc.Fn1[CUresult, CUmodule](lib, "cuModuleUnload")
+	drv.cuModuleGetFunction = cfunc.Fn3[CUresult, *CUfunc, CUmodule, *byte](lib, "cuModuleGetFunction")
+	drv.cuLaunchKernel = cfunc.Fn11[CUresult, CUfunc, uint32, uint32, uint32, uint32, uint32, uint32, uint32, CUstream, unsafe.Pointer, unsafe.Pointer](lib, "cuLaunchKernel")
+	drv.cuGetErrorString = cfunc.Fn2[CUresult, CUresult, *unsafe.Pointer](lib, "cuGetErrorString")
+	drv.cuMemGetInfo = cfunc.Fn2[CUresult, *uint64, *uint64](lib, "cuMemGetInfo_v2")
+	drv.cuDeviceGetAttribute = cfunc.Fn3[CUresult, *int32, int32, CUdevice](lib, "cuDeviceGetAttribute")
+	drv.cuMemHostAlloc = cfunc.Fn3[CUresult, *unsafe.Pointer, uint64, uint32](lib, "cuMemHostAlloc")
+	drv.cuMemFreeHost = cfunc.Fn1[CUresult, unsafe.Pointer](lib, "cuMemFreeHost")
+	drv.cuMemHostRegister = cfunc.Fn3[CUresult, unsafe.Pointer, uint64, uint32](lib, "cuMemHostRegister_v2")
+	drv.cuMemHostUnregister = cfunc.Fn1[CUresult, unsafe.Pointer](lib, "cuMemHostUnregister")
+	drv.cuMemHostGetDevicePointer = cfunc.Fn3[CUresult, *CUdevptr, unsafe.Pointer, uint32](lib, "cuMemHostGetDevicePointer_v2")
 	drv.loadGraphs(lib)
 	drv.loadCoop(lib)
 	drv.loadQueues(lib)

@@ -1,6 +1,6 @@
 {
   "ptx": {
-    "source": "CUDA Programming Guide, Compute Capabilities, technical specifications per compute capability (7.0 and 7.2 from the CUDA 12 edition, which still lists them); the allocation granules, sub-partitions and per-block reserve from the CUDA toolkit's occupancy calculator, cuda_occupancy.h",
+    "source": "CUDA Programming Guide, Compute Capabilities, technical specifications per compute capability (7.0 and 7.2 from the CUDA 12 edition, which still lists them); the allocation granules, sub-partitions and per-block reserve from the CUDA toolkit's occupancy calculator, cuda_occupancy.h; unitL1 from the same guide's compute capabilities, the unified data cache and shared memory one multiprocessor holds: it is one array, and what a kernel reads through is what its workgroups do not take as shared, so the figure stated is the shared bound (a V100's probe reads exactly that, and a T4's and an L4's between a half and three quarters of it); ops from the same guide's Arithmetic Instructions, 'Throughput of Native Arithmetic Instructions (number of results per clock cycle per multiprocessor)' -- float its 32-bit floating-point add/multiply/multiply-add row, special its reciprocal, reciprocal square root, __logf, __expf and __sinf row, int and index its 32-bit integer add, compare, min, max, shift and bitwise row -- index is a floor rather than an estimate, since an estimate counts address arithmetic a compiler folds into addressing modes and a V100 measures twice the row's figure for it -- lanes its warp shuffle row; delays from the Volta architecture whitepaper's four-clock dependent instruction issue latency for core math, which Turing's and Ampere's repeat",
     "lanes": 32,
     "unitRegs": 65536,
     "threadRegs": 255,
@@ -8,20 +8,29 @@
     "regGranule": 256,
     "subPartitions": 4,
     "regsAllocated": 256,
+    "delays": {"float": 4, "int": 4, "index": 4},
     "archs": {
-      "sm_70": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "sharedGranule": 256, "groupReserve": 0},
-      "sm_72": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "sharedGranule": 256, "groupReserve": 0},
-      "sm_75": {"unitThreads": 1024, "unitGroups": 16, "unitShared": 65536, "sharedGranule": 256, "groupReserve": 0},
-      "sm_80": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 167936, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_86": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_87": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 167936, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_89": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_90": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_100": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_103": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_110": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 233472, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_120": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024},
-      "sm_121": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "sharedGranule": 128, "groupReserve": 1024}
+      "sm_70": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "unitL1": 98304, "sharedGranule": 256, "groupReserve": 0, "ops": {"float": 64, "special": 16, "int": 64, "index": 64, "lanes": 32}},
+      "sm_72": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 98304, "unitL1": 98304, "sharedGranule": 256, "groupReserve": 0, "ops": {"float": 64, "special": 16, "int": 64, "index": 64, "lanes": 32}},
+      "sm_75": {"unitThreads": 1024, "unitGroups": 16, "unitShared": 65536, "unitL1": 65536, "sharedGranule": 256, "groupReserve": 0, "ops": {"float": 64, "special": 16, "int": 64, "index": 64, "lanes": 16}},
+      "sm_80": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 167936, "unitL1": 167936, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 64, "special": 16, "int": 64, "index": 64, "lanes": 32}},
+      "sm_86": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 102400, "unitL1": 102400, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64, "lanes": 16}},
+      "sm_87": {"unitThreads": 1536, "unitGroups": 16, "unitShared": 167936, "unitL1": 167936, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64, "lanes": 16}},
+      "sm_89": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "unitL1": 102400, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64, "lanes": 16}},
+      "sm_90": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "unitL1": 233472, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64, "lanes": 32}},
+      "sm_100": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "unitL1": 233472, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64}},
+      "sm_103": {"unitThreads": 2048, "unitGroups": 32, "unitShared": 233472, "unitL1": 233472, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64}},
+      "sm_110": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 233472, "unitL1": 233472, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64}},
+      "sm_120": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "unitL1": 102400, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64}},
+      "sm_121": {"unitThreads": 1536, "unitGroups": 24, "unitShared": 102400, "unitL1": 102400, "sharedGranule": 128, "groupReserve": 1024, "ops": {"float": 128, "special": 16, "int": 64, "index": 64}}
+    }
+  },
+  "msl": {
+    "source": "Metal Feature Set Tables, Apple family: a threadgroup takes 1024 threads at most and a simdgroup is 32 lanes wide (threadExecutionWidth, which a pipeline restates and may lower). Apple states no resident-thread count per GPU core, so unitThreads is the bound backend.GridLimit takes: one maximal threadgroup per core, the core count from the IORegistry (metal.Ctx.GPUCores). The threadgroup memory a core holds is the runtime's (MTLDevice.maxThreadgroupMemoryLength), Apple documents no data-cache size (its threadgroup memory is a different array from the cache a kernel reads through, and an M4 reads eight times the threadgroup figure), and no instruction throughput per clock and no clock, so no unitL1, ops or delays are stated here.",
+    "lanes": 32,
+    "groupThreads": 1024,
+    "archs": {
+      "apple": {"unitThreads": 1024}
     }
   }
 }

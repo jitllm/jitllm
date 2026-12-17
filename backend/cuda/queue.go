@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // A queue is a non-blocking stream that carries one session's whole sequence:
@@ -15,15 +15,15 @@ import (
 // on the legacy stream: the copies below take the queue's stream, and a read
 // waits on that stream alone.
 
-func (drv *Driver) loadQueues(lib *ffi.Lib) {
+func (drv *Driver) loadQueues(lib *cfunc.Lib) {
 	for _, n := range []string{"cuMemcpyHtoDAsync_v2", "cuMemcpyDtoHAsync_v2", "cuStreamSynchronize"} {
 		if !lib.Has(n) {
 			return
 		}
 	}
-	drv.cuMemcpyHtoDAsync = ffi.Fn4[CUresult, CUdevptr, unsafe.Pointer, uint64, CUstream](lib, "cuMemcpyHtoDAsync_v2")
-	drv.cuMemcpyDtoHAsync = ffi.Fn4[CUresult, unsafe.Pointer, CUdevptr, uint64, CUstream](lib, "cuMemcpyDtoHAsync_v2")
-	drv.cuStreamSynchronize = ffi.Fn1[CUresult, CUstream](lib, "cuStreamSynchronize")
+	drv.cuMemcpyHtoDAsync = cfunc.Fn4[CUresult, CUdevptr, unsafe.Pointer, uint64, CUstream](lib, "cuMemcpyHtoDAsync_v2")
+	drv.cuMemcpyDtoHAsync = cfunc.Fn4[CUresult, unsafe.Pointer, CUdevptr, uint64, CUstream](lib, "cuMemcpyDtoHAsync_v2")
+	drv.cuStreamSynchronize = cfunc.Fn1[CUresult, CUstream](lib, "cuStreamSynchronize")
 }
 
 // QueuesAvailable reports whether the driver can run sessions on queues of

@@ -348,13 +348,13 @@ func (g *devTier) ReserveRows(li, n int) bool {
 	}
 	home := g.geoCur
 	defer g.useGeom(home)
-	// Block li's set, then every other set of its segment on this device --
-	// a tower's, or a non-causal text model's, one per geometry its blocks
-	// attend at.
+	// Block li's set, then every other set of its call on this device -- a
+	// stated segment's, or a non-causal text model's, one per geometry its
+	// blocks attend at.
 	var ks [4]geoKey
 	sets := append(ks[:0], l.geo)
 	for _, o := range g.layers {
-		if o != nil && o.geo.flags == l.geo.flags && !slices.Contains(sets, o.geo) {
+		if o != nil && sameRun(o.geo, l.geo) && !slices.Contains(sets, o.geo) {
 			sets = append(sets, o.geo)
 		}
 	}
@@ -367,11 +367,11 @@ func (g *devTier) ReserveRows(li, n int) bool {
 	return true
 }
 
-// segmentSplit says set k's segment runs in more than one set on this
-// device: its blocks attend at more than one geometry. Callers hold g.mu.
+// segmentSplit says set k's call runs in more than one set on this device:
+// its blocks attend at more than one geometry. Callers hold g.mu.
 func (g *devTier) segmentSplit(k geoKey) bool {
 	for _, l := range g.layers {
-		if l != nil && l.geo.flags == k.flags && l.geo != k {
+		if l != nil && sameRun(l.geo, k) && l.geo != k {
 			return true
 		}
 	}
@@ -451,12 +451,13 @@ func (g *devTier) towerWindowed() bool {
 // picture of n rows fits: k/v pairs and score rows for want keys, the rest
 // of the scratch for a chunk of rows, the widest chunk that fits, halving
 // down to visGrain. The tower then runs a picture block by block in two
-// phases a chunk at a time (LayersPhase). Refused for windowed towers, an
-// encoder with a decision head's set, a segment of more than one geometry
-// (each set would have to take the one chunk TowerChunk reports), and where
-// even the narrowest chunk does not fit. Callers hold g.mu with the set in use.
+// phases a chunk at a time (LayersPhase). Refused for windowed towers, a
+// trunk whose decision head holds a set resized with it (geoNCTrunk), a call
+// of more than one geometry (each set would have to take the one chunk
+// TowerChunk reports), and where even the narrowest chunk does not fit.
+// Callers hold g.mu with the set in use.
 func (g *devTier) chunkTower(n, want int) bool {
-	if g.NoTowerChunks || g.towerWindowed() || g.geoCur.flags&geoTower == 0 && g.hasHeadSet() ||
+	if g.NoTowerChunks || g.towerWindowed() || g.geoCur.flags&geoNCTrunk != 0 && g.hasHeadSet() ||
 		g.segmentSplit(g.geoCur) {
 		return false
 	}
@@ -621,10 +622,10 @@ func (g *devTier) towerHeld() bool {
 }
 
 // heldWith says a block of set k is held beside the set in use: its own, or
-// a decision head's beside its encoder's, which moves with it (headSetAt).
-// Callers hold g.mu.
+// a decision head's beside the trunk it reads out, which moves with it
+// (headSetAt). Callers hold g.mu.
 func (g *devTier) heldWith(k geoKey) bool {
-	return k == g.geoCur || g.geoCur.flags&geoTower == 0 && k.flags&geoNCHead != 0
+	return k == g.geoCur || g.geoCur.flags&geoNCTrunk != 0 && k.flags&geoNCHead != 0
 }
 
 // towerComposedAt is towerAt holding every tower block's composed part at
@@ -725,11 +726,12 @@ func (g *devTier) hasHeadSet() bool {
 }
 
 // headSetAt moves a decision head's own set to rows rows, as resizeTower
-// moved the encoder's: one call runs both, so both hold its rows. A device
-// with no head set has nothing to move. Callers hold g.mu and dropped the
-// graph.
+// moved the trunk's it reads out: one call runs both, so both hold its rows.
+// A set that is no such trunk (a plain encoder's, a stated segment's) moves
+// alone, and a device with no head set has nothing to move. Callers hold
+// g.mu and dropped the graph.
 func (g *devTier) headSetAt(rows int) bool {
-	if g.geoCur.flags&geoTower != 0 || !g.hasHeadSet() {
+	if g.geoCur.flags&geoNCTrunk == 0 || !g.hasHeadSet() {
 		return true
 	}
 	home := g.geoCur

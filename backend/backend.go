@@ -386,8 +386,8 @@ type Recording interface{ Free() }
 // BeginRecord and EndRecord instead of running them, and replay that sequence
 // later. Record is the usual way to drive it.
 //
-// It is an optional interface because only CUDA has it (stream capture);
-// Vulkan and Metal build a command buffer per submission anyway. A caller
+// It is an optional interface: CUDA captures a graph, Vulkan records a
+// reusable command buffer, and Metal builds one per submission. A caller
 // type-asserts and keeps its direct path for the rest.
 //
 // A recording does NOT run its launches -- capture builds a graph and executes
