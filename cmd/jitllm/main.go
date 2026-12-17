@@ -161,6 +161,8 @@ func main() {
 		err = libraryCmd(os.Args[2:])
 	case "embed":
 		err = embedCmd(os.Args[2:])
+	case "motion":
+		err = motionCmd(os.Args[2:])
 	case "decide":
 		err = decideCmd(os.Args[2:])
 	case "tag":
@@ -187,6 +189,7 @@ func usage() {
   jitllm tokenize [-tokenizer FILE] <model.jlm> <text...>
   jitllm run [flags] <model.jlm> <prompt...>
   jitllm embed [-ids] [-lines] <model.jlm> <text...>   an embedding model's normalised vector
+  jitllm motion [-output path] [-samples n] [-duration s] [-seed n] <model.jlm> <text...>   a motion model's motion, as .npz
   jitllm decide [-lines] <model.jlm> <request.json|->       a decision model's answers to a /v1/systemone body
   jitllm tag [-lines] [-labels L] [-none] <model.jlm> <text...>   a token classifier's labelled spans, JSON
   jitllm redact [-form F|-mask C] <model.jlm> <text...>      the text with those spans redacted

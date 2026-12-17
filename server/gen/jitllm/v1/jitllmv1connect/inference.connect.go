@@ -43,6 +43,8 @@ const (
 	InferenceServiceCancelProcedure = "/jitllm.v1.InferenceService/Cancel"
 	// InferenceServiceEmbedProcedure is the fully-qualified name of the InferenceService's Embed RPC.
 	InferenceServiceEmbedProcedure = "/jitllm.v1.InferenceService/Embed"
+	// InferenceServiceMotionProcedure is the fully-qualified name of the InferenceService's Motion RPC.
+	InferenceServiceMotionProcedure = "/jitllm.v1.InferenceService/Motion"
 )
 
 // InferenceServiceClient is a client for the jitllm.v1.InferenceService service.
@@ -64,6 +66,12 @@ type InferenceServiceClient interface {
 	// text. A model whose container states no pooling is refused: its last
 	// residual has no readout the weights were trained for.
 	Embed(context.Context, *connect.Request[v1.EmbedRequest]) (*connect.Response[v1.EmbedResponse], error)
+	// A motion from a motion denoiser's container: the text's motion, its
+	// steps shared with every other motion request of the model's. The stream
+	// is each step's progress, then the motion as the arrays `jitllm motion`
+	// writes for the same request. A model whose container states no motion
+	// denoiser is refused.
+	Motion(context.Context, *connect.Request[v1.MotionRequest]) (*connect.ServerStreamForClient[v1.MotionResponse], error)
 }
 
 // NewInferenceServiceClient constructs a client for the jitllm.v1.InferenceService service. By
@@ -101,6 +109,12 @@ func NewInferenceServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(inferenceServiceMethods.ByName("Embed")),
 			connect.WithClientOptions(opts...),
 		),
+		motion: connect.NewClient[v1.MotionRequest, v1.MotionResponse](
+			httpClient,
+			baseURL+InferenceServiceMotionProcedure,
+			connect.WithSchema(inferenceServiceMethods.ByName("Motion")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -110,6 +124,7 @@ type inferenceServiceClient struct {
 	complete *connect.Client[v1.GenerateRequest, v1.CompleteResponse]
 	cancel   *connect.Client[v1.CancelRequest, v1.CancelResponse]
 	embed    *connect.Client[v1.EmbedRequest, v1.EmbedResponse]
+	motion   *connect.Client[v1.MotionRequest, v1.MotionResponse]
 }
 
 // Generate calls jitllm.v1.InferenceService.Generate.
@@ -132,6 +147,11 @@ func (c *inferenceServiceClient) Embed(ctx context.Context, req *connect.Request
 	return c.embed.CallUnary(ctx, req)
 }
 
+// Motion calls jitllm.v1.InferenceService.Motion.
+func (c *inferenceServiceClient) Motion(ctx context.Context, req *connect.Request[v1.MotionRequest]) (*connect.ServerStreamForClient[v1.MotionResponse], error) {
+	return c.motion.CallServerStream(ctx, req)
+}
+
 // InferenceServiceHandler is an implementation of the jitllm.v1.InferenceService service.
 type InferenceServiceHandler interface {
 	// The streaming path. A generate is a sequence of events rather than a
@@ -151,6 +171,12 @@ type InferenceServiceHandler interface {
 	// text. A model whose container states no pooling is refused: its last
 	// residual has no readout the weights were trained for.
 	Embed(context.Context, *connect.Request[v1.EmbedRequest]) (*connect.Response[v1.EmbedResponse], error)
+	// A motion from a motion denoiser's container: the text's motion, its
+	// steps shared with every other motion request of the model's. The stream
+	// is each step's progress, then the motion as the arrays `jitllm motion`
+	// writes for the same request. A model whose container states no motion
+	// denoiser is refused.
+	Motion(context.Context, *connect.Request[v1.MotionRequest], *connect.ServerStream[v1.MotionResponse]) error
 }
 
 // NewInferenceServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -184,6 +210,12 @@ func NewInferenceServiceHandler(svc InferenceServiceHandler, opts ...connect.Han
 		connect.WithSchema(inferenceServiceMethods.ByName("Embed")),
 		connect.WithHandlerOptions(opts...),
 	)
+	inferenceServiceMotionHandler := connect.NewServerStreamHandler(
+		InferenceServiceMotionProcedure,
+		svc.Motion,
+		connect.WithSchema(inferenceServiceMethods.ByName("Motion")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/jitllm.v1.InferenceService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InferenceServiceGenerateProcedure:
@@ -194,6 +226,8 @@ func NewInferenceServiceHandler(svc InferenceServiceHandler, opts ...connect.Han
 			inferenceServiceCancelHandler.ServeHTTP(w, r)
 		case InferenceServiceEmbedProcedure:
 			inferenceServiceEmbedHandler.ServeHTTP(w, r)
+		case InferenceServiceMotionProcedure:
+			inferenceServiceMotionHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -217,4 +251,8 @@ func (UnimplementedInferenceServiceHandler) Cancel(context.Context, *connect.Req
 
 func (UnimplementedInferenceServiceHandler) Embed(context.Context, *connect.Request[v1.EmbedRequest]) (*connect.Response[v1.EmbedResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.InferenceService.Embed is not implemented"))
+}
+
+func (UnimplementedInferenceServiceHandler) Motion(context.Context, *connect.Request[v1.MotionRequest], *connect.ServerStream[v1.MotionResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("jitllm.v1.InferenceService.Motion is not implemented"))
 }

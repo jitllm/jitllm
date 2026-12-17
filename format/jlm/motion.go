@@ -82,6 +82,40 @@ const (
 	MotionOutputs
 )
 
+// Name is the output's array name in a motion file: posed_joints,
+// global_rot_mats, local_rot_mats, foot_contacts, smooth_root_pos,
+// root_positions, global_root_heading.
+func (o MotionOutput) Name() string {
+	switch o {
+	case MotionSmoothRoot:
+		return "smooth_root_pos"
+	case MotionHeading:
+		return "global_root_heading"
+	case MotionFootContacts:
+		return "foot_contacts"
+	case MotionGlobalRots:
+		return "global_rot_mats"
+	case MotionLocalRots:
+		return "local_rot_mats"
+	case MotionPosedJoints:
+		return "posed_joints"
+	case MotionRootPosition:
+		return "root_positions"
+	}
+	return ""
+}
+
+// Shape is the output's shape a frame at j joints.
+func (o MotionOutput) Shape(j int) []int {
+	switch o {
+	case MotionGlobalRots, MotionLocalRots:
+		return []int{j, 3, 3}
+	case MotionPosedJoints:
+		return []int{j, 3}
+	}
+	return []int{o.Width(j)}
+}
+
 // Width is the output's elements a frame at j joints.
 func (o MotionOutput) Width(j int) int {
 	switch o {

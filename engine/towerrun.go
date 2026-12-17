@@ -982,7 +982,8 @@ func (tr *towerRun) chainDev(i int) nn.PictureRowsDevice {
 
 // PlaceTowerChain puts a chained tower's first n blocks on dev and the rest
 // on the CPU device: each placed block's part formed and its tensors held
-// there now, so no picture forms one. n 0 brings every block back.
+// there now, so no picture forms one. n 0 brings every block back, and n
+// below 0 puts every one on dev.
 func (s *Instance) PlaceTowerChain(dev nn.PictureRowsDevice, n int) error {
 	return s.placeChainOf(model.InputPixels, dev, n)
 }
@@ -1005,7 +1006,10 @@ func (s *Instance) placeChainOf(k model.InputKind, dev nn.PictureRowsDevice, n i
 // rest on the CPU device.
 func (s *Instance) placeChain(tr *towerRun, dev nn.PictureRowsDevice, n int) error {
 	tg := tr.seg.Graphs
-	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
+	if n < 0 {
+		n = len(tg.Blocks)
+	}
+	if !tg.Chain || n > len(tg.Blocks) {
 		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
 	if tr.chainOn == nil {

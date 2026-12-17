@@ -8,6 +8,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/format/npz"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok/jinja"
@@ -47,6 +48,23 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 	w := jlm.MotionOutputs.Offset(r.Joints)
 	at := f*w + o.Offset(r.Joints)
 	return r.Rows[at : at+o.Width(r.Joints)]
+}
+
+// Arrays is the motion as a motion file's arrays: each output, its frames
+// first, in the order a motion file writes them (posed joints first).
+func (r MotionRows) Arrays() []npz.Array {
+	order := []jlm.MotionOutput{jlm.MotionPosedJoints, jlm.MotionGlobalRots, jlm.MotionLocalRots, jlm.MotionFootContacts,
+		jlm.MotionSmoothRoot, jlm.MotionRootPosition, jlm.MotionHeading}
+	out := make([]npz.Array, len(order))
+	for i, o := range order {
+		w := o.Width(r.Joints)
+		a := npz.Array{Name: o.Name(), Shape: append([]int{r.Frames}, o.Shape(r.Joints)...), Data: make([]float32, 0, r.Frames*w)}
+		for f := range r.Frames {
+			a.Data = append(a.Data, r.Of(o, f)...)
+		}
+		out[i] = a
+	}
+	return out
 }
 
 // motionState is a motion request's request-lived tensors and progress:

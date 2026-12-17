@@ -173,3 +173,15 @@ func (s *Session) Motion(ctx context.Context) (MotionRows, error) {
 	r.Rows = s.motionRows
 	return r, nil
 }
+
+// MotionBatched is how many of the instance's denoising passes have carried
+// more than one motion request.
+func (s *Instance) MotionBatched() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mr, err := s.motionRun()
+	if err != nil {
+		return 0
+	}
+	return mr.batched
+}
