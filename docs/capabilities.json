@@ -169,6 +169,10 @@
       "graph": "mixtral"
     },
     {
+      "name": "gptneox",
+      "graph": "gptneox"
+    },
+    {
       "name": "granite",
       "graph": "mixtral"
     },

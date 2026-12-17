@@ -160,8 +160,13 @@ type mjStates struct {
 	// head (mjRopeLayouts; one section after another where unstated).
 	PreTokenizer string `json:"pre_tokenizer"`
 	RopeLayout   string `json:"rope_layout"`
-	exprs        map[string]*jinja.Expr
-	tensors      bool
+	// Require holds a file's keys to what the graph this statement states
+	// computes, as config.require holds a class's config.json: a key whose
+	// value the graph does not express is refused rather than read into a
+	// container that runs and answers wrongly (mjRequire).
+	Require []mjRequire `json:"require"`
+	exprs   map[string]*jinja.Expr
+	tensors bool
 }
 
 // mjStatesLatent is latent attention's ranks: KV the key-value latent's, Q
@@ -605,6 +610,12 @@ func (mj *modelJSON) checkStates() error {
 		if st.RopeLayout != "" && !slices.Contains(mjRopeLayouts(), st.RopeLayout) {
 			return fmt.Errorf("convert: %s: %s: rotary layout %q is not one the container states", mj.name, arch, st.RopeLayout)
 		}
+		for i, r := range st.Require {
+			if r.Else == "" {
+				return fmt.Errorf("convert: %s: %s: require %d states no refusal", mj.name, arch, i)
+			}
+			srcs = append(srcs, r.That)
+		}
 		for _, k := range slices.Sorted(maps.Keys(st.Flags)) {
 			_, ok := mjFlags()[k]
 			_, ok2 := mjFlags2()[k]
@@ -771,6 +782,16 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 			err = fmt.Errorf("convert: %s: %s: %s is %v, not true or false", by, arch, what, v)
 		}
 		return err == nil && v.AsBool(), err
+	}
+	for i, r := range st.Require {
+		what := "require " + itoa(i)
+		on, err := boolean(what, r.That)
+		if err != nil {
+			return err
+		}
+		if !on {
+			return fmt.Errorf("convert: %s: %s: %s: %w", by, arch, r.Else, ErrNotImplemented)
+		}
 	}
 	c.Stated = &Statement{activation: st.Activation, ropeLayout: st.RopeLayout, yarnMagnitude: st.YarnMagnitude}
 	if st.HeadBlocks != "" {

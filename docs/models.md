@@ -7,8 +7,8 @@ a GGUF architecture, Hugging Face class or vision projector that is not here is 
 by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the code part; rerun
 `go run ./scripts/genmodels docs/models.md`.
 
-- **73** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **31** graphs
-- **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **31** graphs, **7** of them reached only from safetensors
+- **74** GGUF text architecture names (`general.architecture`, `convert.Architectures`) on **32** graphs
+- **44** Hugging Face safetensors classes (`architectures` in `config.json`, `convert.HFClasses`) on **31** graphs, **6** of them reached only from safetensors
 - **38** graphs in all (`convert.GraphOf`, each a library file)
 - **20** vision projectors (`clip.projector_type`, `convert.Projectors`)
 - **1** audio projectors (`clip.audio.projector_type`, `convert.AudioProjectors`)
@@ -37,7 +37,7 @@ further at conversion (a stated sliding window, M-RoPE sections); the Models col
 | `gemma3n` | `gemma3n` | -- | Gemma 3n E2B, E4B |
 | `glm4moe` | `glm4moe` | `Glm4MoeForCausalLM` | GLM-4.5, GLM-4.6, GLM-4.5-Air; with M-RoPE sections the text model of GLM-4.5V and GLM-4.6V (the glm4vmoe graph) |
 | `gptj` | -- | `GPTJForCausalLM` | GPT-J (safetensors only) |
-| `gptneox` | -- | `GPTNeoXForCausalLM` | Pythia, GPT-NeoX-20B |
+| `gptneox` | `gptneox` | `GPTNeoXForCausalLM` | Pythia, GPT-NeoX-20B |
 | `hybrid` | `falcon-h1`, `granitehybrid`, `mamba2`, `nemotron_h`, `nemotron_h_moe` | `GraniteMoeHybridForCausalLM` | `falcon-h1`: Falcon-H1; `granitehybrid`: Granite 4.0 hybrids (Mamba-2 beside attention); `mamba2`: Mamba-2, Mamba-Codestral; `nemotron_h`: Nemotron-H, Nemotron Nano 2; `nemotron_h_moe`: Nemotron 3 Nano |
 | `inkling2` | -- | `Inkling2LoopForConditionalGeneration` | Inkling 2 Mini, its text model |
 | `latent` | `deepseek2`, `deepseek32` | `DeepseekV2ForCausalLM`, `DeepseekV3ForCausalLM`, `Glm4MoeLiteForCausalLM` | `deepseek2`: DeepSeek-V2, V2-Lite, Coder-V2, V3, R1; Kimi-K2; Moonlight; Kimi-VL's text model; `deepseek32`: DeepSeek V3.2 |
