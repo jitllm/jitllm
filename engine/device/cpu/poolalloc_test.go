@@ -8,10 +8,13 @@ import "testing"
 // makes no engine allocation (AGENTS.md RULE 2f). The first entry makes the
 // E-cores' pool, which is a one-off; the window is warm.
 //
-// On the M4 this read five allocations a chunk, every one a perflevel sysctl
-// and its slice behind QoS.CanSplitE (sched/topo_darwin.go). Off macOS no
-// core class can be asked for, so the phase takes the decode pool's path and
-// the gate holds that path to the same zero.
+// On the M4 this read fifteen allocations over a phase, every one a
+// perflevel sysctl and its slice behind QoS.CanSplitE and sched.ECores. The
+// host's efficiency cores and whether they may be asked for are the
+// machine's, so the pool asks once and carries them (Pool.eCores,
+// Pool.splitsE). Off macOS no core class can be asked for, so the phase
+// takes the decode pool's path and the gate holds that path to the same
+// zero.
 func TestAServedPrefillPhaseDoesNotAllocate(t *testing.T) {
 	p := NewPool(WithServingSplit(true))
 	onE := p.BeginPrefillE()
