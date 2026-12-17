@@ -37,32 +37,28 @@ func readClassDefaults(t *testing.T) *classDefaults {
 }
 
 // defaultsDiffer names each (class, config key) where a library file's own
-// default is deliberately NOT the class's, with why. It is the exemption list
-// for the gate below -- and it is here, in Go, only because it is a statement
-// about a TEST's data file rather than about a model: `config.defaults` means
-// "what the class's dataclass says", so declaring a different number there
-// would be a lie about the class and would silence this gate by agreeing with
-// itself.
+// default is deliberately NOT the class's, with why.
+//
+// It is here, in Go, and not in a library file on purpose: `config.defaults`
+// means "what the class's dataclass says", so declaring a different number
+// there would be a lie about the class AND would silence this gate by agreeing
+// with itself. This is the one place the Go-exemption shape belongs, because
+// the statement is about a TEST's data rather than about a model.
 func defaultsDiffer() map[string]string {
 	return map[string]string{
-		// Every published DeepSeek V3 release (V3, V3.1, R1) STATES
-		// num_nextn_predict_layers: 1, so the default is unreachable from a
-		// real checkpoint -- and the reference converter reads the key as
-		// `.get("num_nextn_predict_layers", 0)` for its block count and writes
-		// the GGUF key only when the config states one. Reading the class's 1
-		// would put the GGUF arm at 0 prediction blocks and the safetensors arm
-		// at 1 for the same checkpoint, which is the asymmetry this library
-		// exists to remove. Neither reading can answer silently wrong: an MTP
-		// block's tensors with no block to belong to are refused by name
-		// ("a tensor dropped at conversion is a model that loads and is
-		// wrong"), and a stated block whose tensors are absent is refused by
-		// the missing tensor. .notes/divergences.md carries the row.
-		//
-		// This entry does not fire today: DeepseekV3ForCausalLM's own defaults
-		// are not a convertible model (they state no expert count), so the
-		// class SKIPS below. It is written down for the day it builds, and the
-		// reasoning above is the evidence either way.
-		"DeepseekV3ForCausalLM/num_nextn_predict_layers": "the reference reads it as 0 and no release omits it",
+		// DeepSeek V3's prediction blocks read 0 where the class states 1, and
+		// the reason is NOT that the reference reads 0 -- it reads 1 too, since
+		// its hparams are AutoConfig(...).to_dict() and not the raw
+		// config.json. The 0 exists so that an MTP block PRESENT IN THE WEIGHTS
+		// and undeclared in config.json is refused by name, which is the shape
+		// a real DeepSeek V3 has: see
+		// TestDeepseekRefusals/an_undeclared_multi-token-prediction_block,
+		// whose own comment says "the refusal must come from the index".
+		// Reading the class's 1 accepts that checkpoint silently as a model
+		// with a prediction block. Every published release states the key, so
+		// the default is unreachable from a well-formed checkpoint and exists
+		// to catch a malformed one. .notes/divergences.md carries the row.
+		"DeepseekV3ForCausalLM/num_nextn_predict_layers": "0 makes an undeclared MTP block a refusal",
 	}
 }
 
