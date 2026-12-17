@@ -3,11 +3,9 @@
   "classes": ["GPTNeoXForCausalLM"],
   "gguf": ["gptneox"],
   "container": {
-    "gptneox": {"flags": {"layer_norm": "true", "rope_neox": "true", "parallel": "true"},
+    "gptneox": {"flags": {"layer_norm": "true", "rope_neox": "true",
+                          "parallel": "src['use_parallel_residual'] | default(true)"},
                 "norm_eps": "src['attention.layer_norm_epsilon'] | default(1e-5)",
-                "require": [
-                  {"that": "src['use_parallel_residual'] | default(true)",
-                   "else": "use_parallel_residual is false: the block this file states adds attention and MLP in parallel"}],
                 "tensors": {"sizes": {"q": "embedding_length",
                               "k": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.value_length ?? (embedding_length / at(attention.head_count, 0)))",
                               "v": "at(attention.head_count_kv ?? (attention.head_count), block) * (attention.value_length ?? (embedding_length / at(attention.head_count, 0)))"},
@@ -32,6 +30,7 @@
       "attention.key_length":         {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64)"},
       "attention.value_length":       {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64)"},
       "attention.layer_norm_epsilon": {"float": "layer_norm_eps ?? 1e-5"},
+      "use_parallel_residual":        {"bool": "use_parallel_residual ?? true"},
       "rope.dimension_count":         {"uint": "(hidden_size ?? 6144) / (num_attention_heads ?? 64) * (rope_parameters.partial_rotary_factor ?? (partial_rotary_factor ?? rotary_pct ?? 0.25))"},
       "rope.freq_base":               {"float": "rope_parameters.rope_theta ?? (rope_theta ?? rotary_emb_base ?? 10000)"}
     },
@@ -39,8 +38,6 @@
     "head": {"tensor": "embed_out.weight", "tied": "tie_word_embeddings ?? false"},
     "rope_scaling": "rope_parameters ?? rope_scaling",
     "require": [
-      {"that": "use_parallel_residual ?? true",
-       "else": "use_parallel_residual is false: the block this file states adds attention and MLP in parallel"},
       {"that": "(hidden_act ?? 'gelu') == 'gelu'",
        "else": "hidden_act is not gelu: the block this file states computes the erf GELU"},
       {"that": "attention_bias ?? true",
@@ -89,7 +86,10 @@
       {"op": "kv_append",  "in": ["k", "v"], "out": "kv"},
       {"op": "attend",     "in": "q", "hist": "kv", "out": "att"},
       {"op": "matvec",     "in": "att", "w": ["attn_output", "attn_output.bias"], "rows": "embd", "out": "o"},
-      {"op": "layer_norm", "in": "x", "w": ["ffn_norm", "ffn_norm.bias"], "out": "m"},
+      {"op": "add",        "in": ["x", "o"], "out": "h"},
+      {"op": "let",        "if": "parallel", "in": "x", "out": "r"},
+      {"op": "let",        "if": "not parallel", "in": "h", "out": "r"},
+      {"op": "layer_norm", "in": "r", "w": ["ffn_norm", "ffn_norm.bias"], "out": "m"},
       {"op": "matvec",     "in": "m", "w": ["ffn_up", "ffn_up.bias"], "rows": "ffn", "out": "u"},
       {"op": "expr",       "name": "gelu", "width": "ffn", "in": ["u"], "terms": [
         {"fn": "mul", "args": [{"in": 0}, {"const": "0.7071067811865476"}]},
@@ -98,7 +98,6 @@
         {"fn": "mul", "args": [{"in": 0}, {"term": 2}]},
         {"fn": "mul", "args": [{"term": 3}, {"const": "0.5"}]}], "out": "a"},
       {"op": "matvec",     "in": "a", "w": ["ffn_down", "ffn_down.bias"], "rows": "embd", "out": "d"},
-      {"op": "add",        "in": ["x", "o"], "out": "h"},
       {"op": "add",        "in": ["h", "d"], "out": "y"},
       {"op": "out",        "in": "y"}
     ]

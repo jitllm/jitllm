@@ -136,7 +136,9 @@ func c6BaseFixtures() []struct {
 		}},
 		// GPT-NeoX's parallel block keeps its FFN norm, where phi2's has
 		// none: the FFN reads a norm of the block's input, not of the
-		// attention's output.
+		// attention's output. The serial twin is the same block with the
+		// FFN's norm over the attention's output, which is what the file's
+		// use_parallel_residual chooses between.
 		{"synth-gptneox", func(m *model.Model) bool {
 			c, l := m.Cfg, &m.Layers[0]
 			return c.LayerNorm && c.Parallel && c.RopeNeox && 4*c.NRot == c.HeadDim &&
@@ -145,6 +147,13 @@ func c6BaseFixtures() []struct {
 				l.Vector(jlm.RoleAttnQBias) != nil && l.Vector(jlm.RoleAttnKBias) != nil && l.Vector(jlm.RoleAttnVBias) != nil &&
 				l.Vector(jlm.RoleAttnOutBias) != nil && m.Vector(jlm.RoleOutputBias) == nil &&
 				m.Vector(jlm.RoleOutputNormBias) != nil && !c.TiedEmbd
+		}},
+		{"synth-gptneox-ser", func(m *model.Model) bool {
+			c, l := m.Cfg, &m.Layers[0]
+			return c.LayerNorm && !c.Parallel && c.RopeNeox && 4*c.NRot == c.HeadDim &&
+				l.Vector(jlm.RoleFFNNorm) != nil && l.Vector(jlm.RoleFFNNormBias) != nil && l.Gate.E == nil &&
+				l.Vector(jlm.RoleAttnQBias) != nil && l.Vector(jlm.RoleAttnOutBias) != nil &&
+				m.Vector(jlm.RoleOutputBias) == nil && m.Vector(jlm.RoleOutputNormBias) != nil && !c.TiedEmbd
 		}},
 		{"synth-starcoder", func(m *model.Model) bool {
 			c, l := m.Cfg, &m.Layers[0]
@@ -621,6 +630,9 @@ func c6BaseViolations() map[string][]c6Violation {
 		// rather than dropped: a zero bias is the identity, so an engine
 		// that ignored one would read the same logits.
 		"synth-gptneox": {
+			{"the serial residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = false })
+			}},
 			{"the FFN reading the block's input unnormed", func(m *model.Model) func() {
 				return restated(m, func(g *graph.Graph) *graph.Graph {
 					out := cloned(g)
@@ -665,6 +677,18 @@ func c6BaseViolations() map[string][]c6Violation {
 				undoV := setDenseVec(m, jlm.RoleOutputNormBias, func([]float32) []float32 { return nil })
 				undoR := dropStoredDense(m, jlm.RoleOutputNormBias)
 				return func() { undoR(); undoV() }
+			}},
+		},
+		"synth-gptneox-ser": {
+			{"the parallel residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = true })
+			}},
+			{"NORM rotary for NEOX", hostNormRotary},
+			{"no norm biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
+			}},
+			{"no q/k/v biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnQBias, jlm.RoleAttnKBias, jlm.RoleAttnVBias)
 			}},
 		},
 		"synth-starcoder": {

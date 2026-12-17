@@ -1,22 +1,25 @@
 package convert
 
 import (
-	"errors"
-	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/convert/meta"
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// TestGPTNeoXRefusesASerialResidual holds the GGUF side of
-// convert/models/gptneox.json to what its graph computes. The writer of a
-// GPT-NeoX GGUF stores use_parallel_residual as the checkpoint's own key, and
-// the graph this file states adds attention and the MLP in parallel: a file
-// saying the residual is serial is refused by name rather than read into a
-// container that loads, runs and answers wrongly. A file that states nothing
-// takes the class's default, which is the parallel block.
-func TestGPTNeoXRefusesASerialResidual(t *testing.T) {
+// TestGPTNeoXReadsItsResidual: GPT-NeoX stores whether attention and the MLP
+// run in parallel as the checkpoint's own key, and both forms are the
+// architecture -- Pythia and GPT-NeoX-20B are parallel, and a serial one is a
+// valid file, not an input to refuse. The container carries which, read off
+// the key, and the two block graphs differ: the parallel block's FFN norm
+// reads the block's input, the serial one's reads the attention's output. A
+// file that states nothing takes the class's default, which is parallel.
+//
+// That the two graphs then compute different functions is
+// engine.TestC6MatchesTransformers over the two fixtures and their
+// load-bearing arms: each twin matches its own transformers run, and each
+// twin's residual flipped moves its logits far outside the band.
+func TestGPTNeoXReadsItsResidual(t *testing.T) {
 	file := func(parallel *bool) *meta.File {
 		kv := baseKeys(2)
 		kv["attention.layer_norm_epsilon"] = meta.MakeFloat(1e-5)
@@ -28,19 +31,17 @@ func TestGPTNeoXRefusesASerialResidual(t *testing.T) {
 	}
 	yes, no := true, false
 	for _, tc := range []struct {
-		what string
-		key  *bool
-	}{{"stated true", &yes}, {"unstated", nil}} {
+		what     string
+		key      *bool
+		parallel bool
+	}{{"stated true", &yes, true}, {"unstated", nil, true}, {"stated false", &no, false}} {
 		c, err := configOf(file(tc.key))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.what, err)
 		}
-		if !c.Flags.Has(jlm.FlagParallel) {
-			t.Errorf("%s: the container does not carry the parallel residual: %v", tc.what, c.Flags)
+		if c.Flags.Has(jlm.FlagParallel) != tc.parallel {
+			t.Errorf("%s: the container carries parallel %v, and the file states %v",
+				tc.what, c.Flags.Has(jlm.FlagParallel), tc.parallel)
 		}
-	}
-	_, err := configOf(file(&no))
-	if err == nil || !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "use_parallel_residual") {
-		t.Fatalf("a serial GPT-NeoX converted, or not as an unimplemented graph naming the key: %v", err)
 	}
 }

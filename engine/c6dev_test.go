@@ -31,7 +31,18 @@ func c6BaseDevViolations() map[string][]c6Violation {
 				return func() { undoR(); undoV() }
 			}},
 		},
+		"synth-gptneox-ser": {
+			{"the parallel residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = true })
+			}},
+			{"no norm biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
+			}},
+		},
 		"synth-gptneox": {
+			{"the serial residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = false })
+			}},
 			{"NORM rotary for NEOX", hostNormRotary},
 			{"no norm biases", func(m *model.Model) func() {
 				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
