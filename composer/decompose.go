@@ -50,6 +50,8 @@ func decompositions() map[graph.OpKind]Decomposition {
 		graph.OpPool:           decomposePool,
 		graph.OpTakeRows:       decomposeTakeRows,
 		graph.OpSpanPool:       decomposeSpanPool,
+		graph.OpRowGroupPool:   decomposeRowGroupPool,
+		graph.OpRowGroupSpread: decomposeRowGroupSpread,
 		graph.OpRowConv:        decomposeRowConv,
 		graph.OpConv:           decomposeConv,
 		graph.OpUnfold:         decomposeUnfold,

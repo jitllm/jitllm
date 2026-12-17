@@ -265,6 +265,21 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if out, err = b.Stated("pooled", &mean, []ValueID{acc}, E, f); err != nil {
 				return nil, fmt.Errorf("the pool's mean: %w", err)
 			}
+		case jlm.TOpRowGroupSum, jlm.TOpRowGroupMean:
+			if e := b.G.Values[ins[1]].Elem; e != ElemU32 || width(ins[1]) < 2 {
+				return nil, fmt.Errorf("pools row groups bounded by %d elements of %v, not by an index row of the groups and one past them",
+					width(ins[1]), e)
+			}
+			out = b.RowGroupPool(ins[0], ins[1], width(ins[1])-1, int(op.Span), op.Code == jlm.TOpRowGroupMean)
+		case jlm.TOpRowGroupSpread:
+			if e := b.G.Values[ins[1]].Elem; e != ElemU32 || width(ins[1]) != rowsOf(ins[0])+1 {
+				return nil, fmt.Errorf("spreads %d row groups bounded by %d elements of %v", rowsOf(ins[0]), width(ins[1]), e)
+			}
+			fine := int(op.Width)
+			if fine == 0 {
+				fine = rows
+			}
+			out = b.RowGroupSpread(ins[0], ins[1], fine)
 		case jlm.TOpFold:
 			S := int(op.Span)
 			out = b.Emit(OpFold, ins, []Result{{Name: "folded", Width: S * width(ins[0]),

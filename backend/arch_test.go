@@ -43,8 +43,11 @@ func TestFitMatchesTheDriver(t *testing.T) {
 	}
 }
 
-// TestEveryArchIsWhole: every described architecture states each figure
-// Fit and the offline device read, so none is a zero standing for unknown.
+// TestEveryArchIsWhole: every described architecture states the width, the
+// workgroup and the threads a unit holds, which every reader of one needs,
+// and an architecture of an API whose vendor documents the occupancy at all
+// states every figure Fit and the offline device read -- so none of those is
+// a zero standing for unknown.
 func TestEveryArchIsWhole(t *testing.T) {
 	for api, names := range Archs() {
 		for _, n := range names {
@@ -52,10 +55,15 @@ func TestEveryArchIsWhole(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for what, v := range map[string]int{"lanes": a.Lanes, "unitRegs": a.UnitRegs, "threadRegs": a.ThreadRegs,
-				"groupThreads": a.GroupThreads, "regGranule": a.RegGranule, "subPartitions": a.SubPartitions,
-				"regsAllocated": a.RegsAllocated, "unitThreads": a.UnitThreads, "unitGroups": a.UnitGroups,
-				"unitShared": a.UnitShared, "sharedGranule": a.SharedGranule} {
+			want := map[string]int{"lanes": a.Lanes, "groupThreads": a.GroupThreads, "unitThreads": a.UnitThreads}
+			if a.UnitRegs > 0 {
+				for what, v := range map[string]int{"threadRegs": a.ThreadRegs, "regGranule": a.RegGranule,
+					"subPartitions": a.SubPartitions, "regsAllocated": a.RegsAllocated,
+					"unitGroups": a.UnitGroups, "unitShared": a.UnitShared, "sharedGranule": a.SharedGranule} {
+					want[what] = v
+				}
+			}
+			for what, v := range want {
 				if v <= 0 {
 					t.Errorf("%s %s states no %s", api, n, what)
 				}

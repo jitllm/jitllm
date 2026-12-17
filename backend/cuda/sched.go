@@ -3,7 +3,7 @@ package cuda
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // How a thread waiting for the device waits: the context's scheduling
@@ -21,12 +21,12 @@ const (
 
 // loadSched binds cuCtxSetFlags and cuCtxGetFlags (CUDA 12.1), optional: a
 // driver without them keeps the flags the context was made with.
-func (drv *Driver) loadSched(lib *ffi.Lib) {
+func (drv *Driver) loadSched(lib *cfunc.Lib) {
 	if !lib.Has("cuCtxSetFlags") || !lib.Has("cuCtxGetFlags") {
 		return
 	}
-	drv.cuCtxSetFlags = ffi.Fn1[CUresult, uint32](lib, "cuCtxSetFlags")
-	drv.cuCtxGetFlags = ffi.Fn1[CUresult, *uint32](lib, "cuCtxGetFlags")
+	drv.cuCtxSetFlags = cfunc.Fn1[CUresult, uint32](lib, "cuCtxSetFlags")
+	drv.cuCtxGetFlags = cfunc.Fn1[CUresult, *uint32](lib, "cuCtxGetFlags")
 }
 
 // SetSchedule sets how a thread waiting for the context's work waits, one of

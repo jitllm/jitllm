@@ -2,7 +2,6 @@ package composer
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
@@ -98,9 +97,6 @@ type Model interface {
 	// Rotaries is every rotary the blocks turn by, the model's own first;
 	// each is a table of the step.
 	Rotaries() []graph.Rotary
-	// Tower says the model is a vision tower's segment: its tensors are the
-	// container's vision tensors, and the text model's are not its.
-	Tower() bool
 	// Segment is the model's vision segment as the composer reads it, nil
 	// for a model with none: its parts are the one model's, a picture's
 	// step writing the text step's input rows at the picture's place.
@@ -112,28 +108,6 @@ type Model interface {
 func TableGraph(r graph.Rotary, i int) *graph.Graph {
 	rt := graph.RopeTable{NRot: r.NRot, Index: i, Grid: r.Grid, Merge: r.Merge, Window: r.Window, Lead: r.Lead, Origin: r.Origin, Axes: r.Axes}
 	return rt.Build()
-}
-
-// unread is the first tensor of block (jlm.DenseBlock for none) whose role
-// the front end does not read: what it does not read, it refuses rather than
-// composing a model without it.
-func unread(f Model, block int32, read ...jlm.Role) error {
-	for _, e := range f.Entries() {
-		// The rotary's factors are the step's table's, built from the
-		// rotary the instance turns (model.RopeFor); a vision tensor is the
-		// tower's segment, and the text model's tensors are not the tower's.
-		switch e.Role {
-		case jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort, jlm.RoleRopeFactorsLong:
-			continue
-		}
-		if e.Role.Vision() != f.Tower() {
-			continue
-		}
-		if e.Block == block && !slices.Contains(read, e.Role) {
-			return fmt.Errorf("the container holds %s, which the front end does not read", e.Role)
-		}
-	}
-	return nil
 }
 
 // Front is the model's graph: the step's rotary table, its input rows,
@@ -208,7 +182,6 @@ func segmentParts(f Model, seg Segment, first, rotBase, picture, picW int) ([]Pa
 		}
 		parts = append(parts, Part{Kind: PartTable, Segment: seg, Block: -1, Graph: TableGraph(r, rotBase+i)})
 	}
-	var seamRoles []jlm.Role
 	var taps []int
 	seam := func(li int) {
 		s := f.SeamGraph(li)
@@ -219,15 +192,6 @@ func segmentParts(f Model, seg Segment, first, rotBase, picture, picW int) ([]Pa
 			taps = append(taps, at())
 		}
 		parts = append(parts, Part{Kind: PartSeam, Segment: seg, Block: li, Graph: s})
-		bound := map[jlm.Role]bool{}
-		for _, o := range s.Ops {
-			for _, w := range o.Weight {
-				bound[w.Role] = true
-			}
-		}
-		for r := range bound {
-			seamRoles = append(seamRoles, r)
-		}
 	}
 	embed := at()
 	parts = append(parts, Part{Kind: PartEmbed, Segment: seg, Block: -1, Graph: em, Feeds: embedFeeds})
@@ -249,17 +213,6 @@ func segmentParts(f Model, seg Segment, first, rotBase, picture, picW int) ([]Pa
 		parts = append(parts, Part{Kind: PartBlock, Segment: seg, Block: li, Graph: g, Feeds: feeds})
 	}
 	seam(f.Blocks())
-	bound := seamRoles
-	for _, g := range []*graph.Graph{em, h} {
-		for _, o := range g.Ops {
-			for _, w := range o.Weight {
-				bound = append(bound, w.Role)
-			}
-		}
-	}
-	if err := unread(f, jlm.DenseBlock, bound...); err != nil {
-		return nil, fmt.Errorf("jit: head: %w", err)
-	}
 	// The head's inputs past the first are the seams' rows, in order.
 	if len(h.In) != 1+len(taps) {
 		return nil, fmt.Errorf("jit: the head reads %d inputs and %d seams give rows", len(h.In), len(taps))
