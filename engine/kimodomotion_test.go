@@ -698,8 +698,8 @@ type motionPlace struct {
 // request's state (its frames, its text feature, its guidance and its
 // counter) is the session's, held where the CPU device reads it, so a move
 // carries it by construction; the gate holds that it did. A card the blocks
-// leave holds the bytes it held before they came, which placing them raised.
-// The
+// leave holds the bytes it held before they came, which placing them
+// raised, and every card the bytes it held before the instance did. The
 // violation: the motion's frames lost at the move (its start drawn again),
 // the trajectory leaves the band.
 func TestKimodoMotionRelocates(t *testing.T) {
@@ -755,6 +755,10 @@ func TestKimodoMotionRelocates(t *testing.T) {
 		if a[0].dev != nil {
 			before = a[0].dev.Bytes()
 		}
+		start := make([]uint64, len(cards))
+		for i, cd := range cards {
+			start[i] = cd.dev.Bytes()
+		}
 		s := testInstance(t, m, 256)
 		put(s, a[0])
 		if a[0].dev != nil && a[0].dev.Bytes() <= before {
@@ -785,6 +789,11 @@ func TestKimodoMotionRelocates(t *testing.T) {
 			}
 		}
 		s.Close()
+		for i, cd := range cards {
+			if b := cd.dev.Bytes(); b != start[i] {
+				t.Errorf("%s: %s holds %d bytes after the instance closed, %d before it came", what, cd.name, b, start[i])
+			}
+		}
 		t.Logf("%s after step %d of %d: x within NMSE %.3e of the unmoved run's at every step, decoded worst %.3e (bound %.1e)",
 			what, k, c.Steps, worst, eo, bound)
 	}
