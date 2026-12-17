@@ -19,9 +19,22 @@ const rowGroupGuard = 0x7FC0DEAD
 
 // RowGroupBounds is the gate's grouping over n fine rows: a group of one, a
 // group of many, two uneven ones, an empty one, a short tail group, rows
-// before the first group and rows past the last.
+// before the first group and rows past the last. Its 6 groups do not divide
+// 16 rows; RowGroupBoundsDividing's 8 do, which is the count a form would cut
+// with the call's rows if the grouping were a grid of them (composer's
+// liveOf).
 func RowGroupBounds(n int) []uint32 {
 	b := []uint32{1, 2, 7, 9, 9, 13, 14}
+	for i := range b {
+		b[i] = min(b[i], uint32(n))
+	}
+	return b
+}
+
+// RowGroupBoundsDividing is a grouping of 8 groups over n rows, ragged as
+// the other is and leaving the last row outside every group.
+func RowGroupBoundsDividing(n int) []uint32 {
+	b := []uint32{0, 1, 4, 4, 5, 9, 11, 14, 15}
 	for i := range b {
 		b[i] = min(b[i], uint32(n))
 	}
@@ -174,12 +187,17 @@ func rowGroupDiff(got, want []float32) (float64, int) {
 func TestComposedCPURowGroupPool(t *testing.T) { gateComposedCPURowGroupPool(t, hostArm()) }
 func gateComposedCPURowGroupPool(t *testing.T, cpuOn cpuArm) {
 	const N = 16
-	b := RowGroupBounds(N)
+	for _, b := range [][]uint32{RowGroupBounds(N), RowGroupBoundsDividing(N)} {
+		gateCPURowGroupPoolOver(t, cpuOn, N, b)
+	}
+}
+
+func gateCPURowGroupPoolOver(t *testing.T, cpuOn cpuArm, N int, b []uint32) {
 	G := len(b) - 1
 	for _, w := range []int{1, 2, 3, 7, 8, 9, 16, 17, 33} {
 		for _, mean := range []bool{false, true} {
 			for _, span := range []int{0, 4, 5, 6, 8} {
-				name := fmt.Sprintf("w%d/mean%v/span%d", w, mean, span)
+				name := fmt.Sprintf("g%d/w%d/mean%v/span%d", G, w, mean, span)
 				t.Run(name, func(t *testing.T) {
 					x := RowGroupData(N, w)
 					g, in, bd, out := RowGroupPoolGraph(w, G, span, mean)
@@ -220,10 +238,15 @@ func gateComposedCPURowGroupPool(t *testing.T, cpuOn cpuArm) {
 func TestComposedCPURowGroupSpread(t *testing.T) { gateComposedCPURowGroupSpread(t, hostArm()) }
 func gateComposedCPURowGroupSpread(t *testing.T, cpuOn cpuArm) {
 	const N = 16
-	b := RowGroupBounds(N)
+	for _, b := range [][]uint32{RowGroupBounds(N), RowGroupBoundsDividing(N)} {
+		gateCPURowGroupSpreadOver(t, cpuOn, N, b)
+	}
+}
+
+func gateCPURowGroupSpreadOver(t *testing.T, cpuOn cpuArm, N int, b []uint32) {
 	G := len(b) - 1
 	for _, w := range []int{1, 3, 8, 9, 17, 33} {
-		t.Run(fmt.Sprintf("w%d", w), func(t *testing.T) {
+		t.Run(fmt.Sprintf("g%d/w%d", G, w), func(t *testing.T) {
 			coarse := RowGroupData(G, w)
 			g, in, bd, out := RowGroupSpreadGraph(w, G, N)
 			got := runRowGroups(t, cpuOn, g, N, in, coarse, bd, b, out, N*w)

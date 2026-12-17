@@ -11,7 +11,9 @@ import (
 
 // rowGroups is a row grouping's geometry: G coarse rows over N fine rows W
 // wide, the groups' bounds one row of G+1 elements, and S the largest group
-// a form reads.
+// a form reads. The grouping is data, so neither geometry is a proportion of
+// the call's rows: every primitive states Facts.Whole, or a coarse count that
+// divides the step's rows would be cut with them (liveOf's rowGrid).
 type rowGroups struct {
 	G, N, W, S int
 	bounds     Operand
@@ -39,6 +41,10 @@ func rowGroupsOf(o graph.Op, c *Context, coarse, fine graph.ValueID) (rowGroups,
 // span is group g's bounds, read as operand j: its first fine row, and how
 // many of its rows the form reads -- its size, held to the rows the input
 // has from its first and to the largest group stated.
+// whole is what every row grouping's primitives state: the leading axis is
+// the grouping's geometry, which the bounds state, not the call's rows.
+func (r rowGroups) whole() Facts { return Facts{Whole: true} }
+
 func (r rowGroups) span(x *exprs, j, g int) (lo, lim int) {
 	U := ir.U32
 	lo = x.at(j, r.bext, g)
@@ -101,9 +107,9 @@ func decomposeRowGroupPool(o graph.Op, c *Context) ([]Prim, error) {
 		s.op(OpMul, F, v, s.at(2, []int{r.G, r.S}, g, u))
 	}
 	prims := []Prim{
-		{Kind: PrimMap, Shape: []int{r.G, r.S}, In: []Operand{r.bounds}, Out: takes, Expr: h.e},
+		{Kind: PrimMap, Shape: []int{r.G, r.S}, In: []Operand{r.bounds}, Out: takes, Expr: h.e, Facts: r.whole()},
 		{Kind: PrimReduce, Shape: []int{r.G, r.W, r.S}, In: []Operand{in, r.bounds, takes}, Out: sum,
-			Combine: OpAdd, Expr: s.e},
+			Combine: OpAdd, Expr: s.e, Facts: r.whole()},
 	}
 	if !mean {
 		return prims, nil
@@ -115,7 +121,8 @@ func decomposeRowGroupPool(o graph.Op, c *Context) ([]Prim, error) {
 		n := m.un(OpCvtF32, F, m.un(OpBitcast, ir.I32, m.op(OpMax, U, lim, m.u(1))))
 		m.op(OpDiv, F, m.at(0, []int{r.G, r.W}, g, col), n)
 	}
-	return append(prims, Prim{Kind: PrimMap, Shape: []int{r.G, r.W}, In: []Operand{sum, r.bounds}, Out: out, Expr: m.e}), nil
+	return append(prims, Prim{Kind: PrimMap, Shape: []int{r.G, r.W}, In: []Operand{sum, r.bounds}, Out: out, Expr: m.e,
+		Facts: r.whole()}), nil
 }
 
 // decomposeRowGroupSpread is each fine row its group's coarse row
@@ -139,7 +146,8 @@ func decomposeRowGroupSpread(o graph.Op, c *Context) ([]Prim, error) {
 		m.sel(F, m.op(OpLess, ir.Pred, g, m.u(uint32(r.G))), v, m.f(0))
 	}
 	return []Prim{
-		{Kind: PrimMap, Shape: []int{r.N, 1}, In: []Operand{r.bounds}, Out: group, Expr: s.e},
-		{Kind: PrimMap, Shape: []int{r.N, r.W}, In: []Operand{group, c.value(o.In[0])}, Out: c.value(o.Out[0]), Expr: m.e},
+		{Kind: PrimMap, Shape: []int{r.N, 1}, In: []Operand{r.bounds}, Out: group, Expr: s.e, Facts: r.whole()},
+		{Kind: PrimMap, Shape: []int{r.N, r.W}, In: []Operand{group, c.value(o.In[0])}, Out: c.value(o.Out[0]), Expr: m.e,
+			Facts: r.whole()},
 	}, nil
 }
