@@ -915,10 +915,8 @@ func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGrap
 
 // chainRun runs a chained tower over a picture's or a clip's words, its
 // request in the run's: the entry into the first block's rows over live of
-// its rows, each block in turn over blockLive of the rows the block before
-// it left -- its page read in and its form bound there -- the rows the head
-// reads beside the last block's kept as their blocks leave them, then the
-// head into dst.
+// its rows, the blocks over blockLive of them (chainBlocks), then the head
+// into dst.
 func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
 	ch := tr.parts.(nn.TowerChain)
 	cl := tg.Classes[0]
@@ -930,6 +928,21 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 	if err := tr.entry(cl.BandRuns[px], 0, px, words, cl.Rows, cur); err != nil {
 		return err
 	}
+	cur, err := tr.chainBlocks(tg, cur, blockLive)
+	if err != nil {
+		return err
+	}
+	tr.headIn[0] = cur
+	copy(tr.headIn[1:], tr.kept)
+	return ch.ChainHead(tr.req, tr.posTab, words, dst, tr.headIn...)
+}
+
+// chainBlocks runs each chained block in turn over blockLive of the rows
+// the block before it left, cur the first's -- its page read in and its form
+// bound there -- the rows the head reads beside the last block's kept as
+// their blocks leave them; it is the last block's rows.
+func (tr *towerRun) chainBlocks(tg *model.TowerGraphs, cur []float32, blockLive int) ([]float32, error) {
+	ch := tr.parts.(nn.TowerChain)
 	tr.posTab[0] = uint32(blockLive)
 	k := 0
 	for i, g := range tg.Blocks {
@@ -939,15 +952,15 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 		if dev := tr.chainDev(i); dev != nil {
 			n := g.Values[g.In[0]].Rows
 			if !dev.RunRows(tr.chainParts[i], n, tr.req[:tr.blockReq], tr.posTab[:n+1], nil, cur, out) {
-				return fmt.Errorf("the tower's block %d did not run on its device", i)
+				return nil, fmt.Errorf("the tower's block %d did not run on its device", i)
 			}
 		} else {
 			w, err := tr.lease.Ensure(li)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, cur, out); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if k < len(tg.HeadFrom) && tg.HeadFrom[k] == i {
@@ -956,9 +969,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 		}
 		cur = out
 	}
-	tr.headIn[0] = cur
-	copy(tr.headIn[1:], tr.kept)
-	return ch.ChainHead(tr.req, tr.posTab, words, dst, tr.headIn...)
+	return cur, nil
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.

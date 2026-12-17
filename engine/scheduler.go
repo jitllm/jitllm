@@ -20,6 +20,9 @@ const (
 	PhasePrefill Phase = iota
 	// PhaseGenerate decodes the session's next tokens.
 	PhaseGenerate
+	// PhaseIterate refines the request a session holds in place, a step at
+	// a time: a motion's denoising steps (Session.RefineMotion).
+	PhaseIterate
 	numPhases
 )
 

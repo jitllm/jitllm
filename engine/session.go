@@ -46,6 +46,10 @@ type Session struct {
 	// parkPrev is the store ParkInto swapped out, given back by Resume.
 	parkPrev            KVStore
 	ParkedOut, ParkedIn int64
+	// motion is the motion request the session holds (BeginMotion), nil
+	// for a session that is not a motion's; motionRows its readout.
+	motion     *motionState
+	motionRows []float32
 	// kv is the paged KV history (see engine/model/kvpage.go). Pages are committed as
 	// the sequence reaches them rather than reserved for the whole context.
 	kv *kvCache
