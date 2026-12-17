@@ -534,7 +534,6 @@ bug	composer/front.go	"jit: the model has no vision segment"
 bug	composer/front.go	"jit: the model states no head or input rows"	a model the front end states nothing of: the census runs every one the converter writes
 bug	composer/front.go	"jit: the vision segment's projector does not write rows the text model's %d wide"
 context	composer/front.go	"jit: vision: %w"
-bug	composer/front.go	"the container holds %s, which the front end does not read"
 bug	composer/generate.go	"jit: a contraction's term is not a product"
 bug	composer/generate.go	"jit: an iteration with no loop"
 bug	composer/generate.go	"jit: no naive form of primitive %d"

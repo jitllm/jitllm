@@ -84,6 +84,21 @@ func (m *Model) segmentAt(li int) *Segment {
 	return nil
 }
 
+// SegmentBaseAt is the first block of the segment block li is one of, which
+// names that segment (nn.LayerPlan.Segment), and 0 for a block of the
+// model's own block space. A block past the segments' base that no stated
+// segment covers takes that base: it is of the segments' space, and there is
+// no other call it can be of.
+func (m *Model) SegmentBaseAt(li int) int {
+	if sg := m.segmentAt(li); sg != nil {
+		return sg.Base
+	}
+	if li >= m.segBase && m.segBase < len(m.Layers) {
+		return m.segBase
+	}
+	return 0
+}
+
 // pixels is the graphs of the segment reading pixels, nil for a model with
 // none.
 func (m *Model) pixels() *TowerGraphs {

@@ -2606,6 +2606,10 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// the trunk's are of mixed geometry only where its blocks state their
 	// own.
 	plan.HeadSet = c.Head != nil && li >= c.Trunk
+	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
+	// Which stated segment's call the block runs in: a device sizes a
+	// scratch set per call (geoOf).
+	plan.Segment = int32(s.m.SegmentBaseAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps
@@ -2640,7 +2644,6 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		// (nn.RowWindowDevice). The causal window (SWAWindow) is off: with
 		// both, a 600-row sequence read NaN past the causal window's 512 rows.
 		plan.NonCausal = true
-		plan.Tower = s.towerBlock(li)
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}

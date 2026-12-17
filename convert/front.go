@@ -116,6 +116,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return fmt.Errorf("convert: front.json's %s: %w", name, err)
 		}
 	}
+	bound := map[jlm.Role]bool{}
 	state := func(part, as string, p frontPart, li int) error {
 		bf := frontFacts(c, s, names, p)
 		if li >= 0 && p.collapsed {
@@ -136,6 +137,11 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 		}
 		if err := graph.Verify(b.G, bf.facts); err != nil {
 			return fmt.Errorf("convert: the stated %s: %w", as, err)
+		}
+		for _, o := range b.G.Ops {
+			for _, w := range o.Weight {
+				bound[w.Role] = true
+			}
 		}
 		e, err := graph.Encode(b.G)
 		if err != nil {
@@ -221,6 +227,26 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 		if err := state("outnorm", jlm.FrontOutNorm, frontPart{}, int(jlm.DenseBlock)); err != nil {
 			return err
 		}
+	}
+	return readsEveryStated(s, bound)
+}
+
+// readsEveryStated refuses a source whose container would hold a model-wide
+// tensor no stated part binds: what no program reads cannot be run, and the
+// file is in front of a person here. A block's tensors are its block graph's;
+// the rotary's factors are the step's table's, built from the rotary itself
+// (model.RopeFor) rather than bound as a weight; the towers' tensors are held
+// to the tower's own statement.
+func readsEveryStated(s *jlm.Source, bound map[jlm.Role]bool) error {
+	for _, t := range s.Tensors {
+		if t.Block != jlm.DenseBlock || t.Role.Vision() || bound[t.Role] {
+			continue
+		}
+		switch t.Role {
+		case jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort, jlm.RoleRopeFactorsLong:
+			continue
+		}
+		return fmt.Errorf("convert: the container would hold %s, which no stated part reads", t.Role)
 	}
 	return nil
 }
