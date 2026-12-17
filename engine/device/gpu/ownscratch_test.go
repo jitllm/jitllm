@@ -31,6 +31,8 @@ func TestASiblingsScratchIsItsOwn(t *testing.T) {
 			if g.ForModel(1) != g {
 				t.Fatal("the first model was not given the tier")
 			}
+			g.HoldModel(1)
+			defer g.ReleaseModel(1)
 			sib, ok := g.ForModel(2).(*GPU)
 			if !ok || sib == g {
 				t.Fatalf("the second model was not given a sibling tier: %T", g.ForModel(2))
