@@ -268,11 +268,6 @@ func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bound
 	for g := range stated {
 		stated[g] = uint32(min(g*tg.ChainGroup, tg.Fine))
 	}
-	for g, want := range stated {
-		if bounds[g] != want {
-			t.Fatalf("bound %d is row %d, want %d", g, bounds[g], want)
-		}
-	}
 	vs := twoGeoVecs(W)
 	ref := twoGeoReference(tg, skip, stated, vs, W, true)
 	if e, _ := nmseOf(got, ref); e > 1e-10 {
@@ -289,6 +284,14 @@ func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bound
 	// Violation: the skip dropped.
 	if e, _ := nmseOf(got, twoGeoReference(tg, skip, stated, vs, W, false)); e <= 1e-10 {
 		t.Fatalf("dropping the skip gives the same answer (NMSE %.3g): it is not load-bearing", e)
+	}
+	// The table itself, after the answer: a run that writes other bounds is
+	// caught by the comparison first, and by this where two tables agree on
+	// the answer.
+	for g, want := range stated {
+		if bounds[g] != want {
+			t.Fatalf("bound %d is row %d, want %d", g, bounds[g], want)
+		}
 	}
 }
 
@@ -534,10 +537,10 @@ func TestTwoGeometryPagesWithTheSameAnswer(t *testing.T) {
 	}
 }
 
-// TestWarmTwoGeometryForwardDoesNotAllocate holds a warm two-geometry
+// TestTwoGeometryWarmForwardDoesNotAllocate holds a warm two-geometry
 // forward to zero engine allocations on the host: the grouping's bounds, the
 // skip's rows and a block's values are the run's buffers, written in place.
-func TestWarmTwoGeometryForwardDoesNotAllocate(t *testing.T) {
+func TestTwoGeometryWarmForwardDoesNotAllocate(t *testing.T) {
 	m := twoGeoModel(t, "twogeo-allocs", twoGeoShape{Group: twoGeoGroup, Skip: true})
 	defer m.Close()
 	img := twoGeoPicture(m)
