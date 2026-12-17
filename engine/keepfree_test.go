@@ -330,6 +330,10 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					t.Fatalf("cycle %d: %.2f GiB taken below the floor: shrink %v, %d block(s) relocated, %d of %d on the card, projection there %v (%q)",
 						cycle, float64(take)/(1<<30), shrunk, went, st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
 				}
+				if w := walksOf(g); w != 0 {
+					release()
+					t.Fatalf("cycle %d: %d block(s) moved off the card while its rows' walks held %d bytes", cycle, went, w)
+				}
 				if f := freeOn(t, raw); !whole && f < floor {
 					t.Errorf("cycle %d: after %d block(s) left, %.2f GiB free under a %.2f GiB floor",
 						cycle, went, float64(f)/(1<<30), float64(floor)/(1<<30))
@@ -368,15 +372,115 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 	}
 }
 
-// TestASettledFloorRelocatesWhatCannotPageIn: a floor's squeeze no step
-// answers for keepSettleAfter pages the card's weights out where they are
-// (KeepFreePaged), here so deep that the budget holds no slot to swap a
-// block through (Slots 0) while the free memory sits at the floor, so the
-// watch squeezes no further. With relocation on, the next tokens move the
-// blocks off the card until what stays pages in, and run, coherent with the
-// host; released, every block comes back. Against a reservation that does
-// not see the starved slots (devTier.pagesStarve), the first token ends with
-// the device declining block 0: nothing can be paged out.
+// TestWalksGivenToAPeerComeBack: two models on one card's pool, the first
+// with room for its blocks and its rows' walks and little more. The second
+// model's block takes its room from the first's walks (fromPeer gives them
+// before any block pages); the second model closed, the room is back, and
+// the first's next tokens form its walks again, as many bytes as its
+// placement formed, coherent with the host. No budget moved, so nothing but
+// the room report brings them back: against a card that forms the walks only
+// at a placement or a raised budget, they stay given.
+func TestWalksGivenToAPeerComeBack(t *testing.T) {
+	m, ids, _ := relocationModel(t)
+	ids = ids[:48]
+	host := relocRun(t, m, nil, ids, false)
+	ref := swaTierWith(t)
+	band := swaMedian(relocRun(t, m, ref, ids, false), host, 0)
+	ref.Close()
+	bound := max(1e-3, 10*band)
+	probe, err := openGPU(t, relocOpts()...)
+	if err != nil || probe == nil {
+		noDevice(t, "device", err)
+	}
+	ps := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+	ps.SetDevice(probe)
+	for _, id := range ids[:16] {
+		if _, err := ps.Forward(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	placed, walks := placedBytes(probe), walksOf(probe)
+	ps.Close()
+	probe.Close()
+	if walks == 0 {
+		t.Fatalf("the placement formed no rows' walks: the gate cannot see them come back")
+	}
+	whole := placed + walks + 64<<20
+	reg := gpu.NewPoolRegistry()
+	ga, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
+	if err != nil || ga == nil {
+		noDevice(t, "device", err)
+	}
+	defer ga.Close()
+	st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+	defer st.Close()
+	st.SetDevice(ga)
+	st.SetRelocate(true)
+	n := m.Cfg.NLayer
+	var errs []float64
+	pos := 0
+	step := func(k int) {
+		for ; k > 0 && pos < len(ids); k-- {
+			lg, err := st.Forward(ids[pos])
+			if err != nil {
+				t.Fatalf("position %d: %v", pos, err)
+			}
+			errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
+			pos++
+		}
+	}
+	step(16)
+	if st.GPULayers() != n || walksOf(ga) != walks {
+		t.Fatalf("under %d bytes: %d of %d blocks placed, walks %d of %d: the gate tests nothing",
+			whole, st.GPULayers(), n, walksOf(ga), walks)
+	}
+	gb, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")))
+	if err != nil {
+		gb.Close()
+		t.Fatal(err)
+	}
+	sb := testInstance(t, mb, 64, WithKVPrewarm(false))
+	if err := sb.SetDeviceLayers(gb, 1); err != nil || sb.GPULayers() != 1 {
+		sb.Close()
+		gb.Close()
+		mb.Close()
+		t.Fatalf("the second model placed %d blocks, not 1: %v %q", sb.GPULayers(), err, gb.Err())
+	}
+	given := walksOf(ga)
+	sb.Close()
+	gb.Close()
+	mb.Close()
+	if given >= walks || st.GPULayers() != n {
+		t.Fatalf("the second model's block took no walk: walks %d of %d, %d of %d blocks on the card: the gate tests nothing",
+			given, walks, st.GPULayers(), n)
+	}
+	step(8)
+	if got := walksOf(ga); got != walks || st.GPULayers() != n {
+		t.Fatalf("the second model closed: the rows' walks hold %d bytes, %d at the placement, %d beside it; %d of %d blocks",
+			got, walks, given, st.GPULayers(), n)
+	}
+	t.Logf("the peer's block took %d of the walks' %d bytes; it closed, and they hold %d again", walks-given, walks, walks)
+	slices.Sort(errs)
+	if d := errs[len(errs)/2]; d > bound {
+		t.Fatalf("the run parts from the host by %.2e, past %.2e", d, bound)
+	}
+}
+
+// TestASettledFloorRelocatesWhatCannotPageIn: a card whose budget holds no
+// slot to swap a paged-out block through, with relocation on, moves blocks
+// off until what stays pages in, and runs, coherent with the host; with the
+// room back, every block returns. Two ways the slots go: a floor's squeeze no
+// step answers for keepSettleAfter pages the weights out where they are
+// (KeepFreePaged), every page and walk less half a block taken below the
+// floor, so the free memory sits over it and the watch squeezes no further;
+// and a budget the caller lowers to what stays and half a block. Against a
+// reservation that does not see the starved slots (devTier.pagesStarve), the
+// first token ends with the device declining block 0: nothing can be paged
+// out.
 func TestASettledFloorRelocatesWhatCannotPageIn(t *testing.T) {
 	m, ids, used := relocationModel(t)
 	ids = ids[:48]
@@ -393,83 +497,94 @@ func TestASettledFloorRelocatesWhatCannotPageIn(t *testing.T) {
 		b, _ := m.BlockBytes(li)
 		widest = max(widest, b)
 	}
-	floor := freeOn(t, raw) - (used + 2<<30)
-	g, err := openGPU(t, relocOpts(gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20*time.Millisecond),
-		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))...)
-	if err != nil || g == nil {
-		noDevice(t, spec, err)
-	}
-	defer g.Close()
-	st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
-	defer st.Close()
-	st.SetDevice(g)
-	st.SetRelocate(true)
-	n := m.Cfg.NLayer
-	if st.GPULayers() != n {
-		t.Fatalf("%d of %d blocks placed under a floor that leaves room for them all", st.GPULayers(), n)
-	}
-	var errs []float64
-	pos := 0
-	step := func(k int) {
-		for ; k > 0 && pos < len(ids); k-- {
-			lg, err := st.Forward(ids[pos])
-			if err != nil {
-				t.Fatalf("position %d: %v", pos, err)
+	for _, floored := range []bool{true, false} {
+		t.Run(map[bool]string{true: "floor", false: "budget"}[floored], func(t *testing.T) {
+			floor := freeOn(t, raw) - (used + 2<<30)
+			o := []gpu.Option{gpu.WithDevices(spec)}
+			if floored {
+				o = append(o, gpu.WithKeepFreeEvery(20*time.Millisecond),
+					gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))
 			}
-			errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
-			pos++
-		}
-	}
-	wait := func(done func(gpu.Stats) bool) bool {
-		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-			if done(g.Stats()) {
-				return true
+			g, err := openGPU(t, relocOpts(o...)...)
+			if err != nil || g == nil {
+				noDevice(t, spec, err)
 			}
-		}
-		return false
-	}
-	step(16)
-	s0 := g.Stats()
-	// Every resident page and walk, less half a block, below the floor: the
-	// squeeze leaves the budget short of one block past what stays, and the
-	// pages going out bring the free memory back over the floor by half a
-	// block, short of the raise's band.
-	take := freeOn(t, raw) - floor + walksOf(g) + s0.ResidentPageBytes - widest/2
-	release := hold(t, raw, take)
-	released := false
-	defer func() {
-		if !released {
+			defer g.Close()
+			st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+			defer st.Close()
+			st.SetDevice(g)
+			st.SetRelocate(true)
+			n := m.Cfg.NLayer
+			if st.GPULayers() != n {
+				t.Fatalf("%d of %d blocks placed under a floor that leaves room for them all", st.GPULayers(), n)
+			}
+			var errs []float64
+			pos := 0
+			step := func(k int) {
+				for ; k > 0 && pos < len(ids); k-- {
+					lg, err := st.Forward(ids[pos])
+					if err != nil {
+						t.Fatalf("position %d: %v", pos, err)
+					}
+					errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
+					pos++
+				}
+			}
+			wait := func(done func(gpu.Stats) bool) bool {
+				for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+					if done(g.Stats()) {
+						return true
+					}
+				}
+				return false
+			}
+			step(16)
+			s0 := g.Stats()
+			limit := g.Budgets()[0].Limit
+			release := func() {}
+			if floored {
+				take := freeOn(t, raw) - floor + walksOf(g) + s0.ResidentPageBytes - widest/2
+				release = hold(t, raw, take)
+				if !wait(func(s gpu.Stats) bool { return s.KeepFreePaged > s0.KeepFreePaged }) {
+					release()
+					t.Fatalf("%.2f GiB taken below the floor: the squeeze never settled in place (shrinks %d, paged %d)",
+						float64(take)/(1<<30), g.Stats().KeepFreeShrinks-s0.KeepFreeShrinks, g.Stats().KeepFreePaged-s0.KeepFreePaged)
+				}
+			} else if _, err := g.SetBudget(s0.BudgetUsed - s0.ResidentPageBytes - walksOf(g) + widest/2); err != nil {
+				t.Fatal(err)
+			}
+			if s := g.Stats(); s.Slots != 0 || s.ResidentPageBytes != 0 {
+				release()
+				t.Fatalf("%d slot(s) and %d resident page bytes left: no block is starved, the gate tests nothing",
+					s.Slots, s.ResidentPageBytes)
+			}
+			r0 := st.Relocations()
+			step(8)
+			went := st.Relocations() - r0
+			if went == 0 {
+				release()
+				t.Fatalf("a budget with no slot ran 8 tokens and moved no block off the card (%q)", g.Err())
+			}
+			t.Logf("no slot: %d of %d block(s) moved to the CPU, %d on the card", went, n, st.GPULayers())
 			release()
-		}
-	}()
-	if !wait(func(s gpu.Stats) bool { return s.KeepFreePaged > s0.KeepFreePaged }) {
-		t.Fatalf("%.2f GiB taken below the floor: the squeeze never settled in place (shrinks %d, paged %d)",
-			float64(take)/(1<<30), g.Stats().KeepFreeShrinks-s0.KeepFreeShrinks, g.Stats().KeepFreePaged-s0.KeepFreePaged)
-	}
-	if s := g.Stats(); s.Slots != 0 || s.ResidentPageBytes != 0 {
-		t.Fatalf("the settled squeeze left %d slot(s) and %d resident page bytes: no block is starved, the gate tests nothing",
-			s.Slots, s.ResidentPageBytes)
-	}
-	r0 := st.Relocations()
-	step(8)
-	went := st.Relocations() - r0
-	if went == 0 {
-		t.Fatalf("a budget with no slot ran 8 tokens and moved no block off the card (%q)", g.Err())
-	}
-	t.Logf("settled with no slot: %d of %d block(s) moved to the CPU, %d on the card", went, n, st.GPULayers())
-	release()
-	released = true
-	if !wait(func(s gpu.Stats) bool { return s.KeepFreeGrows > s0.KeepFreeGrows }) {
-		t.Fatalf("the memory came back and the budget did not rise")
-	}
-	step(8)
-	if st.GPULayers() != n || st.Reclaims() != st.Relocations() {
-		t.Fatalf("memory back: %d of %d on the card, %d reclaimed of %d relocated (%q)",
-			st.GPULayers(), n, st.Reclaims(), st.Relocations(), g.Err())
-	}
-	slices.Sort(errs)
-	if d := errs[len(errs)/2]; d > bound {
-		t.Fatalf("the squeezed run parts from the host by %.2e, past %.2e", d, bound)
+			if floored && !wait(func(s gpu.Stats) bool { return s.KeepFreeGrows > s0.KeepFreeGrows }) {
+				t.Fatalf("the memory came back and the budget did not rise")
+			}
+			if !floored {
+				if _, err := g.SetBudget(limit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step(8)
+			if st.GPULayers() != n || st.Reclaims() != st.Relocations() {
+				t.Fatalf("room back: %d of %d on the card, %d reclaimed of %d relocated (%q)",
+					st.GPULayers(), n, st.Reclaims(), st.Relocations(), g.Err())
+			}
+			slices.Sort(errs)
+			if d := errs[len(errs)/2]; d > bound {
+				t.Fatalf("the starved run parts from the host by %.2e, past %.2e", d, bound)
+			}
+		})
 	}
 }
 
