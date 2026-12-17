@@ -528,7 +528,6 @@ bug	composer/form.go	"jit: the formation of key %#x did not finish"
 bug	composer/form.go	"jit: two requests share the key %#x"
 bug	composer/front.go	"jit: block %d has no graph"
 bug	composer/front.go	"jit: block %d reads %d inputs the input rows do not write"
-context	composer/front.go	"jit: head: %w"
 bug	composer/front.go	"jit: the head reads %d inputs and %d seams give rows"
 bug	composer/front.go	"jit: the model has no vision segment"
 bug	composer/front.go	"jit: the model states no head or input rows"	a model the front end states nothing of: the census runs every one the converter writes
