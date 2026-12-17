@@ -2022,8 +2022,14 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
 		return err
 	}
+	g.MidReads++
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
+	if st.cached() {
+		if union, _ := st.missed(); union > 0 {
+			g.hits.tokMiss = true
+		}
+	}
 	if st.cached() {
 		split, err := sv.byCost(g, s, bs, inst, l)
 		if split || err != nil {
@@ -2104,7 +2110,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if sv.rows > 1 {
 		ph = 1
 	}
-	if g.missUploads(union, rows) {
+	if g.missUploads(l.stream.sp, union, rows) {
 		g.MissUploads[ph]++
 		return false, nil
 	}
@@ -2185,6 +2191,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			if err := s.Read(inst.bufs[i], f32b(st.stage)); err != nil {
 				return false, err
 			}
+			g.MidReads++
 			for r := range rows {
 				copy(out.Row[r*in+at:r*in+at+hw], st.stage[r*hw:(r+1)*hw])
 			}
@@ -3532,6 +3539,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 			// Asked ahead: its copy and its forms over passes beside it, and
 			// the prompt's below.
 			g.servedCopy(bs, 1)
+			if l.stream != nil && bs.rows == 1 {
+				g.servedRowCopy(bs.p.ResidW(), 1)
+			}
 			g.passesRoomless(l, li, bs, false, "")
 		} else if err != nil {
 			g.fail("the composed block: " + err.Error())
@@ -3546,6 +3556,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 				}
 			}
 			g.prewarmChain(bs)
+			if l.stream != nil {
+				g.prewarmCard(bs)
+			}
 			if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
 				return why
 			}

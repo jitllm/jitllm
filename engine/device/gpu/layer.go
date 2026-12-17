@@ -219,6 +219,10 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
+	// dmap is the block's table on the card (cardhits.go) as cardStage
+	// last wrote it, and dsync says it is the space's map still.
+	dmap  []uint32
+	dsync bool
 	// tab is a composed step's page table (servedPart.cutRun): each
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
@@ -392,7 +396,7 @@ type streamItem struct {
 // join makes sp the space the block's experts are cached in, holding none
 // of them yet.
 func (st *streamBank) join(sp *expSpace, nExpert int) {
-	st.sp, st.pages = sp, slotList{-1, -1}
+	st.sp, st.pages, st.dsync = sp, slotList{-1, -1}, false
 	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
 	sp.members = slices.Insert(sp.members, at, st)
 	st.slotOf = make([]int32, nExpert)
@@ -3428,6 +3432,10 @@ type graphKey struct {
 	// gather picks.
 	headSrv, tableSrv, gridSrv, sampleSrv, embedSrv bool
 	pickHeadSrv, pickSrv                            bool
+	// space is one past the page space's generation where the call's
+	// streamed blocks run on the card (cardhits.go): their recording names
+	// the space's views and their tables by address.
+	space uint64
 }
 
 // canRecord reports whether this device's sessions can capture a launch
@@ -3463,7 +3471,12 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	if !g.prologue(&g.subs[0], sid, bs, lo, hi, pos, x, cs, head, false) {
 		return false
 	}
-	return g.runSubs(sid, excl, x)
+	ok := g.runSubs(sid, excl, x)
+	if ok && g.hits.miss >= 0 {
+		g.cardRuns[0], g.cardBSs[0] = run{dev: g, lo: lo, hi: hi, geo: g.geoCur}, bs
+		ok = g.cardResume(sid, excl, g.cardRuns[:], g.cardBSs[:], pos, x, cs, head)
+	}
+	return ok
 }
 
 // waitTurn waits for the submission's turn on the device and reports
@@ -3997,6 +4010,10 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
+	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
+	if onCard {
+		key.space = g.spaceGen + 1
+	}
 	if lo == hi {
 		// The head alone reads no history, so the capacity is not part of
 		// what it records: keyed by it, prompts on either side of a growth
@@ -4009,6 +4026,9 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 			// its history's key count are the positions'.
 			older := k
 			older.scoreN, older.keys = key.scoreN, key.keys
+			if k.space != 0 && key.space != 0 {
+				older.space = key.space
+			}
 			if older != key {
 				continue // a different placement, still live
 			}
@@ -4053,7 +4073,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
-		persist: persistOn, chained: chained, lead: lead, gbs: g.bs,
+		persist: persistOn, chained: chained, lead: lead, gbs: g.bs, onCard: onCard,
 	}
 	return true
 }
@@ -4224,6 +4244,9 @@ type submitArgs struct {
 	// decode scratch of the set it runs in, whose input rows it gathers.
 	chained, lead bool
 	gbs           *blockScratch
+	// onCard says the submission's streamed blocks run on the card alone
+	// (cardhits.go).
+	onCard bool
 }
 
 // layersSession is the device side of layersOnce: the staging writes, the
@@ -4291,7 +4314,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			// A block gathering a row table's rows reads its ids back too
 			// (cutRun). A resident mixture routes on the card at any row
 			// count and reads nothing back.
-			if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0) {
+			if l := g.layers[li]; l != nil && (l.stream != nil && !a.onCard || len(l.rowTabs) > 0) {
 				streamed = true
 			}
 		}
@@ -4461,6 +4484,8 @@ func (g *devTier) layersSession(s backend.Session) {
 					}
 					var serr error
 					switch {
+					case a.onCard && l.stream != nil:
+						serr = sv.cardRun(g, lc, bs, inst, kind, l, li, in, outs)
 					case sv.f.rowSplit > 0 || sv.f.split > 0:
 						serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 					case len(sv.f.sweeps) > 0:
@@ -4696,6 +4721,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			g.forgetRecording(segs)
 			emit()
 		} else {
+			g.Replays++
 			parts := g.replayed(segs)
 			if have {
 				for i := range segs {
@@ -4849,6 +4875,9 @@ func (g *devTier) layersSession(s backend.Session) {
 				w(bs.cRows, g.recDesc(sid, nrow, true))
 			}
 		}
+		if a.onCard {
+			g.cardStage(a.lo, a.hi, w)
+		}
 		if pk := bs.pkv; pk != nil && pk.held {
 			w(pk.pRow, u32view(pk.desc))
 			if len(pk.descW) > 0 {
@@ -4862,6 +4891,9 @@ func (g *devTier) layersSession(s backend.Session) {
 	}
 
 	submit()
+	if err == nil {
+		err = g.cardCheck(s, segs, sid)
+	}
 	g.commitFlips(sid)
 
 	if err != nil {
