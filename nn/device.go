@@ -67,9 +67,13 @@ func (p *RowsPart) Kind() Part {
 // the device does not. PrepRows forms p and holds its tensors and a call's
 // buffers, at placement, so no call forms it; false where the device does
 // not serve it.
+//
+// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
+// the device giving back its form and tensors once no placement holds it.
 type PictureRowsDevice interface {
 	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
 	PrepRows(p *RowsPart) bool
+	ReleaseRows(p *RowsPart)
 }
 
 // Packed is a weight already in the device layout: three spans of a jlm
