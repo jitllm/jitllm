@@ -1872,6 +1872,12 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	if !g.room(need) && mayPage && !g.stream[li] {
 		g.fromPeers(need, false, false)
 	}
+	// The card's own optional parts give a block their room before it is
+	// declined or anything of its own pages out, on the pass that may page:
+	// the first asks the other devices for room without touching them.
+	if !g.room(need) && mayPage {
+		g.dropOptional(need)
+	}
 	if !g.room(need) {
 		// A block that does not fit pages another one out rather than falling to
 		// the host. Below minSlots there is nowhere to swap through, so it
