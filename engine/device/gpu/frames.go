@@ -173,7 +173,9 @@ func (g *GPU) FramesOf(dev string, f *jlm.File) *jlm.Frames {
 // budget. A bank streamed out of the card's own frames is held there
 // whatever their source: a source such as the page cache's view keeps a
 // page by its own policy, and a miss copied out of it every token is a copy
-// the frames that keep the bank do not make.
+// the frames that keep the bank do not make. Frames that hold every bank
+// they stream keep the expert pages they read (jlm.Frames.KeepExperts):
+// the host holds no second copy of them.
 func (g *devTier) sizeFrames(f *jlm.File) {
 	if f == nil {
 		return
@@ -191,6 +193,7 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		g.frames.held[f], g.frames.whole[f] = 0, false
 		b := g.frames.stage[f]
 		g.framesMu.Unlock()
+		fr.KeepExperts(false)
 		fr.SetBudget(b)
 		return
 	}
@@ -201,9 +204,11 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		held = c
 	}
 	g.frames.held[f] = held
-	g.frames.whole[f] = held >= need
+	whole := held >= need
+	g.frames.whole[f] = whole
 	b := g.frames.stage[f] + held
 	g.framesMu.Unlock()
+	fr.KeepExperts(whole && need > 0)
 	fr.SetBudget(b)
 }
 
