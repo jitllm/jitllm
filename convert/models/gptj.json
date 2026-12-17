@@ -18,7 +18,7 @@
       "attention.key_length":         {"uint": "(n_embd ?? 4096) / (n_head ?? 16)"},
       "attention.value_length":       {"uint": "(n_embd ?? 4096) / (n_head ?? 16)"},
       "attention.layer_norm_epsilon": {"float": "layer_norm_epsilon ?? 1e-5"},
-      "rope.dimension_count":         {"uint": "rotary_dim ?? ((n_embd ?? 4096) / (n_head ?? 16))"},
+      "rope.dimension_count":         {"uint": "rotary_dim ?? 64"},
       "rope.freq_base":               {"float": "10000"}
     },
     "vocab": "vocab_size ?? 50400",

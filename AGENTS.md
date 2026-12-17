@@ -354,7 +354,9 @@ an addition is chosen from and priced against.
    the reference hardcodes against the name (a container field, or an arch code
    of its own so an older reader refuses the container rather than running it
    wrong). An absent key takes the CLASS's default (the `??` default its
-   library file states, `convert.TestDenseHFClassDefaults`), never the tree's;
+   library file states, held to the class's own dataclass by
+   `convert.TestStatedDefaultsAreTheClasss` and to a config by
+   `convert.TestDenseHFClassDefaults`), never the tree's;
    a key spelled two ways that disagree is refused, because there is no way to
    know which the weights were trained under.
 2. **A fixture from the family's own transformers class, with every parameter
@@ -364,7 +366,15 @@ an addition is chosen from and priced against.
    the identity -- DeepSeek-V3's selection bias was, and every gate that claimed
    to cover it compared two arms computing the same function. A new safetensors
    class needs a fixture and a golden in `engine.TestSafetensorsMatchTransformers`
-   or it is a claim with nothing behind it.
+   or it is a claim with nothing behind it. **A fixture is not enough: read a
+   PUBLISHED `config.json` of the class against the statement, and compare a
+   real release's two formats where one fits a box**
+   (`convert.TestGemma3RealConfigMatchesItsGGUF` is the shape: a safetensors
+   directory against its published GGUF, every `Config` field, no inference).
+   A fixture is saved by the transformers in the venv and can carry a spelling
+   no publisher writes -- six of them certified a Gemma 3 statement that read
+   the rotary only from `rope_parameters` and REFUSED every published release
+   by name, each carrying the pre-5 top-level spelling instead.
 3. **A features-are-load-bearing gate**: each graph difference, removed, fails
    it. A position-0 comparison cannot see a rotary bug (a rotation by 0 is the
    identity), and a greedy gate cannot see a positive logit divisor -- compare
