@@ -186,7 +186,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 					}
 				}
 				if n != len(pixelGraphs(m).Blocks) {
-					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), runOf(st, model.InputPixels).s.DeviceDeclines(), g.Err())
+					t.Fatalf("the card took %d of the segment's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), runOf(st, model.InputPixels).s.DeviceDeclines(), g.Err())
 				}
 			}
 			formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
@@ -749,7 +749,7 @@ func auditRun(t *testing.T, m *model.Model, io ...Option) {
 // with the CPU's blocks on what the composer forms for it, and a decode whose
 // every block step is counted and served, a decline failing by name.
 // The decode, a prefill, two sessions stepped together, a decision model's
-// questions and a tower's pictures each ask the composer for nothing once the
+// questions and a segment's pictures each ask the composer for nothing once the
 // instance is made.
 func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 	instOpts := opts
@@ -913,7 +913,7 @@ type auditModel struct {
 }
 
 // libraryPath is where the model directory holds a catalog file: at its top,
-// or a directory or two down, a copy with its tower beside it before one
+// or a directory or two down, a copy with its segment beside it before one
 // without; "" where it holds none. copies is every place it is held, so a
 // box holding a file twice lists it once, under the catalog's name.
 func libraryPath(file string) (p string, copies []string) {
@@ -926,7 +926,7 @@ func libraryPath(file string) (p string, copies []string) {
 		copies = append(copies, ps...)
 	}
 	for _, c := range copies {
-		if towerOf(c) != "" {
+		if segmentOf(c) != "" {
 			return c, copies
 		}
 	}
@@ -965,10 +965,10 @@ func auditModels(t *testing.T) []auditModel {
 	return auditList(t, false)
 }
 
-// auditList is auditModels' list. With towers set a file the box does not
-// hold fails only where it is a catalog model with a projector: the tower
+// auditList is auditModels' list. With segments set a file the box does not
+// hold fails only where it is a catalog model with a projector: the segment
 // gates read no text model and no safetensors fixture.
-func auditList(t *testing.T, towers bool) []auditModel {
+func auditList(t *testing.T, segments bool) []auditModel {
 	t.Helper()
 	var out []auditModel
 	add := func(name, p string, hf bool) {
@@ -1001,7 +1001,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			switch {
 			case lm.Bytes > 2<<30 && os.Getenv("JITLLM_SLOW") == "":
 				t.Logf("%s: over 2 GiB and not on this box, not swept (JITLLM_SLOW=1 admits it)", lm.Name)
-			case !towers || lm.MMProj != "":
+			case !segments || lm.MMProj != "":
 				missing("%s: MODEL MISSING: %s is not in %s (https://huggingface.co/%s)", lm.Name, lm.File, testmodels.Dir(), lm.Repo)
 			}
 			continue
@@ -1009,7 +1009,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 		for _, c := range copies {
 			listed[c] = true
 		}
-		mp := towerOf(p)
+		mp := segmentOf(p)
 		if lm.MMProj != "" {
 			if mp, _ = libraryPath(lm.MMProj); mp == "" {
 				missing("%s: MODEL MISSING: its projector %s is not in %s", lm.Name, lm.MMProj, testmodels.Dir())
@@ -1025,16 +1025,16 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			out[n].mmproj = mp
 		}
 	}
-	withTower := func(name, p string) {
+	withSegment := func(name, p string) {
 		n := len(out)
 		add(name, p, false)
 		if len(out) > n {
-			out[n].mmproj = towerOf(p)
+			out[n].mmproj = segmentOf(p)
 		}
 	}
 	for _, p := range languageModels(t) {
 		if !listed[p] {
-			withTower(filepath.Base(p), p)
+			withSegment(filepath.Base(p), p)
 		}
 	}
 	sub, _ := filepath.Glob(filepath.Join(testmodels.Dir(), "*", "*.gguf"))
@@ -1043,7 +1043,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 		if laterShard().MatchString(p) || listed[p] || isProjector(p) {
 			continue
 		}
-		withTower(filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)), p)
+		withSegment(filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p)), p)
 	}
 	golds, _ := filepath.Glob(filepath.Join("..", "testdata", "golden", "hf", "*.json"))
 	for _, g := range golds {
@@ -1054,7 +1054,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			add(name+" (safetensors)", dir, true)
 		case hfGoldLarge(g):
 			t.Logf("%s: over 2 GiB and not on this box, not swept (JITLLM_SLOW=1 admits it)", name)
-		case !towers:
+		case !segments:
 			missing("%s: MODEL MISSING: its safetensors fixture %s is not on this box", name, dir)
 		}
 	}
@@ -1069,7 +1069,7 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			t.Errorf("%s: names no model directory", g)
 		case fileExists(filepath.Join(dir, "config.json")):
 			add(rel+" (safetensors)", dir, true)
-		case !towers:
+		case !segments:
 			missing("%s: MODEL MISSING: its safetensors directory %s is not on this box", rel, dir)
 		}
 	}
@@ -1087,12 +1087,12 @@ func auditList(t *testing.T, towers bool) []auditModel {
 			add(d.rel+" (safetensors)", dir, true)
 		case d.bytes > 2<<30 && os.Getenv("JITLLM_SLOW") == "":
 			t.Logf("%s: over 2 GiB and not on this box, not swept (JITLLM_SLOW=1 admits it)", d.rel)
-		case !towers:
+		case !segments:
 			missing("%s: MODEL MISSING: its safetensors fixture %s is not on this box", d.rel, dir)
 		}
 	}
-	// The restated fixtures (censusRestated), each with its fixture's tower.
-	if !towers {
+	// The restated fixtures (censusRestated), each with its fixture's segment.
+	if !segments {
 		for _, rel := range censusRestated() {
 			p := testmodels.Path(rel)
 			size, ok := restatedSize(p)
@@ -1101,17 +1101,17 @@ func auditList(t *testing.T, towers bool) []auditModel {
 				continue
 			}
 			src, _, _ := statedSource(p)
-			out = append(out, auditModel{name: rel, path: p, size: size, mmproj: towerOf(src)})
+			out = append(out, auditModel{name: rel, path: p, size: size, mmproj: segmentOf(src)})
 		}
 	}
 	return out
 }
 
-// towerOf is the projector GGUF converted with text GGUF p: the one the tower
+// segmentOf is the projector GGUF converted with text GGUF p: the one the segment
 // gates pair it with, else mmproj-<its file> beside it, else none.
-func towerOf(p string) string {
+func segmentOf(p string) string {
 	rel := filepath.ToSlash(strings.TrimPrefix(p, testmodels.Dir()+string(filepath.Separator)))
-	if rel, ok := towerPairs()[rel]; ok {
+	if rel, ok := segmentPairs()[rel]; ok {
 		if q := testmodels.Path(rel); fileExists(q) {
 			return q
 		}
@@ -1122,10 +1122,10 @@ func towerOf(p string) string {
 	return ""
 }
 
-// towerPairs are the text GGUFs, relative to the model directory, whose
-// tower's file is not named mmproj-<file> beside them, as the tower gates pair
+// segmentPairs are the text GGUFs, relative to the model directory, whose
+// segment's file is not named mmproj-<file> beside them, as the segment gates pair
 // them.
-func towerPairs() map[string]string {
+func segmentPairs() map[string]string {
 	return map[string]string{
 		"gemma-3-4b-it-Q4_K_M.gguf":                           "vlm/mmproj-gemma-3-4b-it-f16.gguf",
 		"llava-phi-3-mini-int4.gguf":                          "llava-phi-3-mini-mmproj-f16.gguf",
@@ -1161,8 +1161,8 @@ func keyConfigs() map[string]string {
 	}
 }
 
-// auditPicture is the picture a towered model encodes in the census: the
-// tower gates' quadrants and disc.
+// auditPicture is the picture a segmented model encodes in the census: the
+// segment gates' quadrants and disc.
 func auditPicture(t *testing.T) image.Image {
 	t.Helper()
 	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))

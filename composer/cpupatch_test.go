@@ -93,7 +93,7 @@ func TestComposedCPUPatchify(t *testing.T) {
 	}
 }
 
-// TestComposedCPULeadRow writes a tower's class row over the first row of
+// TestComposedCPULeadRow writes a segment's class row over the first row of
 // its rows on the CPU and leaves the rest as they were; the class row at
 // row 1 too is the violation it must see.
 func TestComposedCPULeadRow(t *testing.T) {
@@ -134,7 +134,7 @@ func TestComposedCPULeadRow(t *testing.T) {
 	}
 }
 
-// TestComposedCPUTailRow writes a tower's class row over the last live row
+// TestComposedCPUTailRow writes a segment's class row over the last live row
 // of its rows on the CPU (the positions' first word) and leaves the rest
 // as they were; the live rows stated one fewer, the class row a row early,
 // is the violation it must see.

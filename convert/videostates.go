@@ -6,30 +6,30 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// mjVideo is how a tower reads a video as the library states it
+// mjVideo is how a segment reads a video as the library states it
 // (jlm.Video): the rate a request of none is read at, the frames sampled
 // (Count) and which (Index), whether a frame is taken once, the most frames,
 // the frames a picture reads, the count the frames' resize reads (Sized),
 // the frames' own steps (none: the picture's), their own entry, the stride
 // that makes the groups one grid, the prompt it writes, and the chat
 // template a conversation carrying one renders by where the reference's
-// processor keeps its own. Each number is an expression over the tower's
+// processor keeps its own. Each number is an expression over the segment's
 // facts; each video expression one over the video's operands (videoOperands;
 // a sized count's are sampled and filled).
 type mjVideo struct {
-	DefaultFps string       `json:"default_fps"`
-	Count      mjVideoExpr  `json:"count"`
-	Index      mjVideoExpr  `json:"index"`
-	Once       bool         `json:"once"`
-	MaxFrames  string       `json:"max_frames"`
-	Group      string       `json:"group"`
-	Sized      mjVideoExpr  `json:"sized"`
-	Pre        []mjPreStep  `json:"pre"`
-	Entry      []mjTowerOp  `json:"entry"`
-	Stride     *mjVideoExpr `json:"stride"`
-	Prompt     []mjPiece    `json:"prompt"`
-	Template   string       `json:"template"`
-	// If is the condition the tower reads a video under, and Inputs its
+	DefaultFps string        `json:"default_fps"`
+	Count      mjVideoExpr   `json:"count"`
+	Index      mjVideoExpr   `json:"index"`
+	Once       bool          `json:"once"`
+	MaxFrames  string        `json:"max_frames"`
+	Group      string        `json:"group"`
+	Sized      mjVideoExpr   `json:"sized"`
+	Pre        []mjPreStep   `json:"pre"`
+	Entry      []mjSegmentOp `json:"entry"`
+	Stride     *mjVideoExpr  `json:"stride"`
+	Prompt     []mjPiece     `json:"prompt"`
+	Template   string        `json:"template"`
+	// If is the condition the segment reads a video under, and Inputs its
 	// entry's frames (in, in1).
 	If     string `json:"if"`
 	Inputs int    `json:"inputs"`
@@ -210,7 +210,7 @@ func (f *mjFormat) format(num func(string) (float64, error)) (jlm.ValueFormat, e
 }
 
 // prompt is ps as the container writes a video's prompt, span the picture's.
-func prompt(ps []mjPiece, s *jlm.Source, span *jlm.TowerSpan, num func(string) (float64, error)) ([]jlm.VideoPiece, error) {
+func prompt(ps []mjPiece, s *jlm.Source, span *jlm.SegmentSpan, num func(string) (float64, error)) ([]jlm.VideoPiece, error) {
 	var out []jlm.VideoPiece
 	for _, p := range ps {
 		switch {

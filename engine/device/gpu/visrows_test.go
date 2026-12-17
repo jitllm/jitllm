@@ -8,7 +8,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestATowerIsBuiltForItsPicture places a tower whose largest grid is 65536
+// TestASegmentIsBuiltForItsPicture places a segment whose largest grid is 65536
 // rows -- HunyuanOCR's -- on a 256 MB card and encodes pictures of three sizes
 // on it. Its set must be built for the picture, not the grid: placed at
 // visStart rows, grown for a larger picture, refused with nothing allocated
@@ -16,7 +16,7 @@ import (
 // whole when the blocks leave. A first block the budget refuses leaves nothing
 // behind either. Built for the grid, as it was, the set is the card several
 // times over and no block is placed.
-func TestATowerIsBuiltForItsPicture(t *testing.T) {
+func TestASegmentIsBuiltForItsPicture(t *testing.T) {
 	p := visionPlan()
 	p.MaxSeq = 65536
 	const budget = 256 << 20
@@ -37,7 +37,7 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	live := func() int { return d.allocBytes - d.freedBytes }
 	for li := range blocks {
 		if !g.PrepLayer(li, p, ws[li]) {
-			t.Fatalf("tower block %d declined on a %d MB card: %s", li, budget>>20, g.Err())
+			t.Fatalf("segment block %d declined on a %d MB card: %s", li, budget>>20, g.Err())
 		}
 	}
 	// The placement ends as a model's does (EndPlacement): every width a
@@ -45,9 +45,9 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	// does not fit, and a picture's call composes nothing.
 	g.prewarmPromptWidths()
 	placed := g.Stats().ScratchBytes
-	if dt.towerVis().cap != visStart || placed == 0 {
+	if dt.segmentVis().cap != visStart || placed == 0 {
 		t.Fatalf("placement built the set for %d rows and charged %d bytes, want %d rows and a charge",
-			dt.towerVis().cap, placed, visStart)
+			dt.segmentVis().cap, placed, visStart)
 	}
 	cs := make([]float32, p.NEmbd)
 	run := func(n int) {
@@ -61,34 +61,34 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	}
 	run(3000)
 	grown := g.Stats().ScratchBytes
-	if dt.towerVis().cap != dt.towerVis().widthFor(3000) || grown <= placed {
-		t.Fatalf("a 3000-row picture: the set is %d rows and %d bytes (placed at %d)", dt.towerVis().cap, grown, placed)
+	if dt.segmentVis().cap != dt.segmentVis().widthFor(3000) || grown <= placed {
+		t.Fatalf("a 3000-row picture: the set is %d rows and %d bytes (placed at %d)", dt.segmentVis().cap, grown, placed)
 	}
 	// The grid itself: asked of the budget, not of the card. Whole, it does
-	// not fit; with the row-chunked set refused (NoTowerChunks), so is the
+	// not fit; with the row-chunked set refused (NoSegmentChunks), so is the
 	// picture, and nothing is allocated for it.
 	bufs, held := d.bufs, live()
-	dt.NoTowerChunks = true
+	dt.NoSegmentChunks = true
 	if g.ReserveRows(0, p.MaxSeq) {
 		t.Fatalf("a %d-row set fit a %d MB card", p.MaxSeq, budget>>20)
 	}
-	dt.NoTowerChunks = false
-	if d.bufs != bufs || live() != held || dt.towerVis().cap != dt.towerVis().widthFor(3000) {
+	dt.NoSegmentChunks = false
+	if d.bufs != bufs || live() != held || dt.segmentVis().cap != dt.segmentVis().widthFor(3000) {
 		t.Fatalf("the refused picture allocated %d buffers (%d -> %d bytes live) and left the set at %d rows",
-			d.bufs-bufs, held, live(), dt.towerVis().cap)
+			d.bufs-bufs, held, live(), dt.segmentVis().cap)
 	}
-	// Row-chunked (chunkTower) it fits: k/v for every key, the rest for a
+	// Row-chunked (chunkSegment) it fits: k/v for every key, the rest for a
 	// chunk of rows narrower than the picture.
 	if !g.ReserveRows(0, p.MaxSeq) {
 		t.Fatalf("a %d-row picture refused row-chunked on a %d MB card: %s", p.MaxSeq, budget>>20, g.Err())
 	}
-	if c := g.TowerChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().TowerChunked == 0 {
-		t.Fatalf("a %d-row picture took a set of %d-row chunks (%d chunked sets)", p.MaxSeq, c, g.Stats().TowerChunked)
+	if c := g.SegmentChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().SegmentChunked == 0 {
+		t.Fatalf("a %d-row picture took a set of %d-row chunks (%d chunked sets)", p.MaxSeq, c, g.Stats().SegmentChunked)
 	}
-	t.Logf("a %d-row picture: a row-chunked set of %d-row chunks", p.MaxSeq, g.TowerChunk())
+	t.Logf("a %d-row picture: a row-chunked set of %d-row chunks", p.MaxSeq, g.SegmentChunk())
 	run(3000)
-	if g.TowerChunk() != 0 {
-		t.Fatalf("a 3000-row picture after the chunked one kept %d-row chunks: a whole set fits it", g.TowerChunk())
+	if g.SegmentChunk() != 0 {
+		t.Fatalf("a 3000-row picture after the chunked one kept %d-row chunks: a whole set fits it", g.SegmentChunk())
 	}
 	// Sizes that alternate keep the set: the shrink waits for visShrinkCalls
 	// calls in a row that need half of it or less.
@@ -97,31 +97,31 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 		run(3000)
 		run(500)
 	}
-	if d.bufs != bufs || dt.towerVis().cap != dt.towerVis().widthFor(3000) {
+	if d.bufs != bufs || dt.segmentVis().cap != dt.segmentVis().widthFor(3000) {
 		t.Fatalf("pictures of 3000 and 500 rows in turn rebuilt the set: %d buffers allocated, %d rows",
-			d.bufs-bufs, dt.towerVis().cap)
+			d.bufs-bufs, dt.segmentVis().cap)
 	}
 	run(3000)
 	for range visShrinkCalls - 1 {
 		run(500)
 	}
-	if dt.towerVis().cap != dt.towerVis().widthFor(3000) {
-		t.Fatalf("%d pictures of 500 rows in a row shrank the set to %d rows", visShrinkCalls-1, dt.towerVis().cap)
+	if dt.segmentVis().cap != dt.segmentVis().widthFor(3000) {
+		t.Fatalf("%d pictures of 500 rows in a row shrank the set to %d rows", visShrinkCalls-1, dt.segmentVis().cap)
 	}
 	run(500)
 	small := g.Stats().ScratchBytes
 	// The set goes back to its first width, the least a picture takes
-	// (towerWidthFor), smaller than the 3000-row picture's.
-	if dt.towerVis().cap != dt.towerVis().widthFor(500) || small >= grown {
-		t.Fatalf("a 500-row picture after a 3000-row one: the set is %d rows and %d bytes", dt.towerVis().cap, small)
+	// (segmentWidthFor), smaller than the 3000-row picture's.
+	if dt.segmentVis().cap != dt.segmentVis().widthFor(500) || small >= grown {
+		t.Fatalf("a 500-row picture after a 3000-row one: the set is %d rows and %d bytes", dt.segmentVis().cap, small)
 	}
 	t.Logf("a %d-row grid on a %d MB card: set %d bytes at %d rows placed, %d at %d (3000 rows), %d at %d (500 rows); "+
-		"the grid refused with nothing allocated", p.MaxSeq, budget>>20, placed, visStart, grown, dt.towerVis().widthFor(3000),
-		small, dt.towerVis().widthFor(500))
+		"the grid refused with nothing allocated", p.MaxSeq, budget>>20, placed, visStart, grown, dt.segmentVis().widthFor(3000),
+		small, dt.segmentVis().widthFor(500))
 	g.ReleaseLayers(0, blocks)
-	if dt.scratch != 0 || dt.towerVis().cap != 0 || live() > 4096 {
-		t.Fatalf("every tower block released: scratch %d bytes, set at %d rows, %d bytes live",
-			dt.scratch, dt.towerVis().cap, live())
+	if dt.scratch != 0 || dt.segmentVis().cap != 0 || live() > 4096 {
+		t.Fatalf("every segment block released: scratch %d bytes, set at %d rows, %d bytes live",
+			dt.scratch, dt.segmentVis().cap, live())
 	}
 
 	// A first block the budget refuses: its set was built, and the card
@@ -129,7 +129,7 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	// set goes with the block.
 	one, od := open(budget, budget)
 	if !one.PrepLayer(0, p, ws[0]) {
-		t.Fatalf("one tower block: %s", one.Err())
+		t.Fatalf("one segment block: %s", one.Err())
 	}
 	need := int(one.Stats().BudgetUsed)
 	one.Close()
@@ -144,8 +144,8 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	if g2.PrepLayer(0, p, ws[0]) {
 		t.Fatalf("a block of %d bytes placed on a budget of %d", need, need-half)
 	}
-	if left := d2.allocBytes - d2.freedBytes; left > 4096 || g2.devs[0].scratch != 0 || g2.devs[0].towerVis().cap != 0 {
-		t.Fatalf("a refused tower block left %d bytes live (%d charged, set at %d rows) of the %d its set took",
-			left, g2.devs[0].scratch, g2.devs[0].towerVis().cap, od.allocBytes)
+	if left := d2.allocBytes - d2.freedBytes; left > 4096 || g2.devs[0].scratch != 0 || g2.devs[0].segmentVis().cap != 0 {
+		t.Fatalf("a refused segment block left %d bytes live (%d charged, set at %d rows) of the %d its set took",
+			left, g2.devs[0].scratch, g2.devs[0].segmentVis().cap, od.allocBytes)
 	}
 }

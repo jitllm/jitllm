@@ -22,7 +22,7 @@ func testVideo() *Video {
 			{Kind: PreNormalize, Floats: []float32{0.5, 0.5, 0.5, 0.5, 0.5, 0.5}},
 		},
 		Frames: testGeometry(),
-		Entry: Program{NIn: 2, Out: 7, Ops: []TowerOp{
+		Entry: Program{NIn: 2, Out: 7, Ops: []SegmentOp{
 			{Code: TOpPatchify, In: []uint16{0}, Span: 16, Width: 2},
 			{Code: TOpPatchify, In: []uint16{1}, Span: 16, Width: 2},
 			{Code: TOpSub, In: []uint16{3, 2}},
@@ -75,38 +75,38 @@ func testPictureVideo() *Video {
 	}}
 }
 
-// TestVideoRoundTrips writes a stated tower's video record into the vision
-// section's tail and reads the same record back, behind an audio tower's
+// TestVideoRoundTrips writes a stated segment's video record into the vision
+// section's tail and reads the same record back, behind an audio segment's
 // and with none; a section with no video reads back with none. A record of
 // the build before this one's statement, and one of a flag this build does
 // not read, are refused rather than read.
 func TestVideoRoundTrips(t *testing.T) {
 	for _, audio := range []bool{false, true} {
 		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
+			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "segment"}, Segment: sampleSegment(t)}
 		// The frames' geometry is written after the picture's.
-		v.Tower.Geometry = testGeometry()
+		v.Segment.Geometry = testGeometry()
 		if audio {
-			v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000, Tower: sampleTower(t)}
+			v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000, Segment: sampleSegment(t)}
 		}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Tower.Video != nil {
+		if got.Segment.Video != nil {
 			t.Fatalf("audio %v: a section with no video read one back", audio)
 		}
 		for name, vid := range map[string]*Video{"pairs": testVideo(), "grid": testGridVideo(), "pictures": testPictureVideo()} {
-			v.Tower.Video = vid
+			v.Segment.Video = vid
 			if got, err = decodeVision(encodeVision(v)); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if !reflect.DeepEqual(got.Tower.Video, v.Tower.Video) {
-				t.Fatalf("audio %v: the %s video read back as\n%+v\nnot\n%+v", audio, name, got.Tower.Video, v.Tower.Video)
+			if !reflect.DeepEqual(got.Segment.Video, v.Segment.Video) {
+				t.Fatalf("audio %v: the %s video read back as\n%+v\nnot\n%+v", audio, name, got.Segment.Video, v.Segment.Video)
 			}
 		}
-		if audio && (got.Audio == nil || got.Audio.Tower == nil) {
-			t.Fatal("the audio tower did not survive the video after it")
+		if audio && (got.Audio == nil || got.Audio.Segment == nil) {
+			t.Fatal("the audio segment did not survive the video after it")
 		}
 	}
 	var w wbuf
@@ -204,37 +204,37 @@ func TestVideoRefusesWhatItCannotRead(t *testing.T) {
 // pictures read no video.
 func TestPictureVideoStatesNoStepsOfItsOwn(t *testing.T) {
 	for name, c := range map[string]struct {
-		edit func(v *Video, tw *Tower)
+		edit func(v *Video, tw *Segment)
 		ok   bool
 	}{
-		"the picture's":         {func(v *Video, tw *Tower) {}, true},
-		"a geometry of its own": {func(v *Video, tw *Tower) { v.Frames = testGeometry() }, true},
-		"a step of its own": {func(v *Video, tw *Tower) {
+		"the picture's":         {func(v *Video, tw *Segment) {}, true},
+		"a geometry of its own": {func(v *Video, tw *Segment) { v.Frames = testGeometry() }, true},
+		"a step of its own": {func(v *Video, tw *Segment) {
 			v.Pre = []PreStep{{Kind: PreResizeLive, Ints: []int32{int32(FilterPILBicubic), int32(PrecPIL)}}}
 		}, false},
-		"a geometry below a unit": {func(v *Video, tw *Tower) {
+		"a geometry below a unit": {func(v *Video, tw *Segment) {
 			v.Frames = testGeometry()
 			v.Frames.Bounds.Unit = -1
 		}, false},
-		"frames within the pictures' classes": {func(v *Video, tw *Tower) {
+		"frames within the pictures' classes": {func(v *Video, tw *Segment) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 		}, true},
-		"frames past the pictures' pixels": {func(v *Video, tw *Tower) {
+		"frames past the pictures' pixels": {func(v *Video, tw *Segment) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 			v.Frames.Bounds.MaxPix = tw.Geometry.Bounds.MaxPix + 1
 		}, false},
-		"frames past the pictures' patches": {func(v *Video, tw *Tower) {
+		"frames past the pictures' patches": {func(v *Video, tw *Segment) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 			v.Frames.Bounds.MaxPatches = tw.Geometry.Bounds.MaxPatches + 1
 		}, false},
-		"a chain's pictures": {func(v *Video, tw *Tower) { tw.Chain = []ChainBlock{{}} }, false},
+		"a chain's pictures": {func(v *Video, tw *Segment) { tw.Chain = []ChainBlock{{}} }, false},
 	} {
-		tw := sampleTower(t)
+		tw := sampleSegment(t)
 		v := testPictureVideo()
 		c.edit(v, tw)
 		tw.Video = v
 		if err := tw.Valid(); (err == nil) != c.ok {
-			t.Errorf("%s: the tower's Valid says %v", name, err)
+			t.Errorf("%s: the segment's Valid says %v", name, err)
 		}
 	}
 }

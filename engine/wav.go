@@ -12,7 +12,7 @@ import (
 // ReadWAV is a RIFF WAV's clip as the file stores it: its PCM -- unsigned
 // 8-bit, signed 16-, 24- or 32-bit, or IEEE float of 32 or 64 bits, a
 // WAVE_FORMAT_EXTENSIBLE file's with its speakers' mask -- its channels and
-// its rate. Nothing is converted here: the audio tower's entry reads the
+// its rate. Nothing is converted here: the audio segment's entry reads the
 // samples as they lie (model.Clip). A file of another codec is refused.
 func ReadWAV(b []byte) (model.Clip, error) {
 	var c model.Clip

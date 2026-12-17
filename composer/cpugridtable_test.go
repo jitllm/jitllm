@@ -7,7 +7,7 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
-// TestComposedCPUGridTableForms forms a tower's grid rotary table
+// TestComposedCPUGridTableForms forms a segment's grid rotary table
 // (graph.RopeTable.Grid) for the CPU and for a card at a picture's rows.
 func TestComposedCPUGridTableForms(t *testing.T) {
 	r := Default()

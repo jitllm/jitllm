@@ -9,7 +9,7 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 )
 
-// The per-projector half of the tower converter: what gemma3 and InternVL ship
+// The per-projector half of the segment converter: what gemma3 and InternVL ship
 // that the shared name table and the shared transforms do not cover. Every
 // transform here is exact, or states the one rounding it adds.
 
@@ -34,8 +34,8 @@ func floatRows(t *jlm.Tensor) (vals []float32, k, rows int, err error) {
 	return vals, k, rows, nil
 }
 
-// setF32Dims is setF32 with a new shape. The tower's matrices are quantized
-// afterwards by quantizeTower, whose one lossy step is then the only one.
+// setF32Dims is setF32 with a new shape. The segment's matrices are quantized
+// afterwards by quantizeSegment, whose one lossy step is then the only one.
 func setF32Dims(t *jlm.Tensor, vals []float32, dims ...uint64) {
 	setF32(t, vals)
 	t.NDim = uint8(len(dims))
@@ -76,12 +76,12 @@ func setF32(t *jlm.Tensor, v []float32) {
 	t.Type, t.Data, t.Load = jlm.TypeF32, b, nil
 }
 
-// padFFN widens a tower's MLP to a whole quantization block when its width is
+// padFFN widens a segment's MLP to a whole quantization block when its width is
 // not one: SigLIP-so400m's is 4304, 16 short of a block, and Qwen2.5-VL's
 // 3420 (the published mmproj keeps that contraction F16 for the reason). The
 // expansions -- the up projection, and a gated MLP's gate -- gain
 // zero rows and a zero bias, so their extra outputs are exactly zero, every
-// activation the tower uses maps zero to zero, and the contraction's zero
+// activation the segment uses maps zero to zero, and the contraction's zero
 // columns then add exactly nothing. The result is the same function with a
 // width every packed kernel, host and device, can read.
 func padFFN(s *jlm.Source) error {

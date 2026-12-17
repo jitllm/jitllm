@@ -84,7 +84,7 @@ func TestPlanRefusesWritingOverTheSource(t *testing.T) {
 	}
 }
 
-func TestPlanRefusesWritingOverTheVisionTower(t *testing.T) {
+func TestPlanRefusesWritingOverTheVisionSegment(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "m.gguf")
 	mm := filepath.Join(dir, "mmproj.gguf")
@@ -96,7 +96,7 @@ func TestPlanRefusesWritingOverTheVisionTower(t *testing.T) {
 }
 
 // An mmproj beside a HuggingFace model is refused by name rather than
-// dropped, since such a model carries its tower in its own directory.
+// dropped, since such a model carries its segment in its own directory.
 func TestPlanRefusesAnMMProjBesideSafetensors(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "model.safetensors")
@@ -110,13 +110,13 @@ func TestPlanRefusesAnMMProjBesideSafetensors(t *testing.T) {
 	}
 }
 
-func TestPlanRefusesAMissingVisionTower(t *testing.T) {
+func TestPlanRefusesAMissingVisionSegment(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "m.gguf")
 	writeZeros(t, src, 8)
 	_, err := Plan(Request{Src: src, MMProj: filepath.Join(dir, "gone.gguf")})
 	if err == nil {
-		t.Fatal("a vision tower that is not on disk must be refused")
+		t.Fatal("a vision segment that is not on disk must be refused")
 	}
 }
 

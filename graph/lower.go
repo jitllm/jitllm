@@ -7,15 +7,15 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// The stated programs' lowering: a container states a tower's entry, block
+// The stated programs' lowering: a container states a segment's entry, block
 // pieces and head, a block's stream reads and writes, and its recurrent
 // statements as jlm programs, each op lowered here to the graph op of the
 // same meaning.
 
-// TowerTiles is the nested order the tower's patch rows are in: merge x
+// SegmentTiles is the nested order the segment's patch rows are in: merge x
 // merge merge windows (TOpPatchify's Width, 1 for none) in windows of window
-// x window of them (TowerBlock.Window over the merge, 0 for none).
-func TowerTiles(t *jlm.Tower) (merge, window int) {
+// x window of them (SegmentBlock.Window over the merge, 0 for none).
+func SegmentTiles(t *jlm.Segment) (merge, window int) {
 	merge = 1
 	if t == nil {
 		return merge, 0
@@ -56,7 +56,7 @@ func resampleOf(chain, filter uint8) (uint8, uint8, error) {
 // the same meaning, and is p's result. A value's width is its op's: a
 // matrix's rows, a regroup's input times its group, and a patch gather's the
 // width the matrix reading it takes.
-func LowerProgram(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows int, f Facts) (ValueID, error) {
+func LowerProgram(b *Builder, t *jlm.Segment, p *jlm.Program, in []ValueID, rows int, f Facts) (ValueID, error) {
 	vals, err := lowerValuesOf(b, t, p, in, rows, f)
 	if err != nil {
 		return 0, err
@@ -65,15 +65,15 @@ func LowerProgram(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows i
 }
 
 // lowerValuesOf is LowerProgram's every value: the inputs, then each op's.
-func lowerValuesOf(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows int, f Facts) ([]ValueID, error) {
+func lowerValuesOf(b *Builder, t *jlm.Segment, p *jlm.Program, in []ValueID, rows int, f Facts) ([]ValueID, error) {
 	return LowerValues(b, t, p, in, rows, f, nil)
 }
 
 // LowerValues is lowerValuesOf where blockOps lowers the ops only a block
 // has (the model's blockOps).
-func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows int, f Facts,
-	blockOps func([]ValueID, *jlm.TowerOp) (ValueID, error)) ([]ValueID, error) {
-	_, window := TowerTiles(t)
+func LowerValues(b *Builder, t *jlm.Segment, p *jlm.Program, in []ValueID, rows int, f Facts,
+	blockOps func([]ValueID, *jlm.SegmentOp) (ValueID, error)) ([]ValueID, error) {
+	_, window := SegmentTiles(t)
 	if len(in) != int(p.NIn) {
 		return nil, fmt.Errorf("a program of %d inputs over %d", p.NIn, len(in))
 	}

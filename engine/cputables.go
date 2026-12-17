@@ -15,24 +15,24 @@ import (
 // planes it reads are its rotary's (cpuTablePlanes), no block's.
 const cpuTablesBlock = -3
 
-// towered says the instance's blocks are the model's tower's.
-func (s *Instance) towered() bool { return s.towerBlock(s.lo) }
+// segmented says the instance's blocks are the model's segment's.
+func (s *Instance) segmented() bool { return s.segmentBlock(s.lo) }
 
-// towerBlock says block li is a tower's: a vision, audio or motion
-// tower's, after the text's block space.
-func (s *Instance) towerBlock(li int) bool {
+// segmentBlock says block li is a segment's: a vision, audio or motion
+// segment's, after the text's block space.
+func (s *Instance) segmentBlock(li int) bool {
 	b := s.m.SegmentBase()
 	return li >= b && b < len(s.m.Layers)
 }
 
-func (s *Instance) segGraphs() *model.TowerGraphs {
+func (s *Instance) segGraphs() *model.SegmentGraphs {
 	if s.seg == nil {
 		return nil
 	}
 	return s.seg.Graphs
 }
 
-func (s *Instance) segStated() *jlm.Tower {
+func (s *Instance) segStated() *jlm.Segment {
 	if s.seg == nil {
 		return nil
 	}
@@ -40,10 +40,10 @@ func (s *Instance) segStated() *jlm.Tower {
 }
 
 // tableGraphs is the rotary tables' graphs the instance's blocks read: its
-// tower's own (towerRotary), none for a tower that turns nothing, the
+// segment's own (segmentRotary), none for a segment that turns nothing, the
 // model's for any other instance.
 func (s *Instance) tableGraphs() []*graph.Graph {
-	if !s.towered() {
+	if !s.segmented() {
 		return s.m.FrontGraphs().Tables
 	}
 	if t := s.segGraphs(); t != nil && t.Table != nil {
@@ -54,42 +54,42 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 
 // axesPlanes is the planes of the instance's rotary over several position
 // axes, its first table's (nn.LayerPlan.RopeTabs): the model's, none on a
-// tower's, whose rotary is a grid table (gridPlanes), nor on a rotary of
+// segment's, whose rotary is a grid table (gridPlanes), nor on a rotary of
 // one position.
 func (s *Instance) axesPlanes() []float32 {
-	if s.towered() {
+	if s.segmented() {
 		return nil
 	}
 	return model.RopeAxesPlanes(&s.m.Rope)
 }
 
-// gridPlanes is a tower's grid table's planes for a device
+// gridPlanes is a segment's grid table's planes for a device
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
-// instance and on a tower that turns nothing.
+// instance and on a segment that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if t := s.segGraphs(); s.towered() && t != nil {
+	if t := s.segGraphs(); s.segmented() && t != nil {
 		return t.Planes
 	}
 	return nil
 }
 
-// rotaries is every rotary the instance's blocks turn by: its tower's own,
-// none for a tower that turns nothing, the model's for any other instance
+// rotaries is every rotary the instance's blocks turn by: its segment's own,
+// none for a segment that turns nothing, the model's for any other instance
 // (composing.Rotaries).
 func (s *Instance) rotaries() []graph.Rotary {
-	if !s.towered() {
+	if !s.segmented() {
 		return s.m.Composing().Rotaries()
 	}
 	if t := s.segStated(); t != nil && len(t.Block.Rope.Runs) > 0 {
-		return []graph.Rotary{model.TowerRotaryOf(t)}
+		return []graph.Rotary{model.SegmentRotaryOf(t)}
 	}
 	return nil
 }
 
 // tablePlanes is rotary table i's planes as the instance's composed tables
-// read them: its tower's, or the model's (cpuTablePlanes).
+// read them: its segment's, or the model's (cpuTablePlanes).
 func (s *Instance) tablePlanes(i int) []float32 {
-	if !s.towered() {
+	if !s.segmented() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
 	if t := s.segGraphs(); i == 0 && t != nil {
@@ -99,10 +99,10 @@ func (s *Instance) tablePlanes(i int) []float32 {
 }
 
 // marksCap is the most rotary marks a sequence of the instance holds: none
-// on a tower's, whose table reads its rows' cells (towerRotary), the model's
+// on a segment's, whose table reads its rows' cells (segmentRotary), the model's
 // on any other (ropeMarksCap).
 func (s *Instance) marksCap() int {
-	if s.towered() {
+	if s.segmented() {
 		return 0
 	}
 	return s.m.RopeMarksCap(s.maxSeq)

@@ -116,7 +116,7 @@ func TestModelConfigStatesWhatTheGGUFDropped(t *testing.T) {
 
 // TestProcessorConfigStatesTheResample converts synth-lfm2vl beside a
 // publisher's preprocessor_config.json (WithModelConfig) stating each of
-// Pillow's bilinear (2) and bicubic (3): the tower's resize takes the
+// Pillow's bilinear (2) and bicubic (3): the segment's resize takes the
 // config's filter whatever the mmproj names, and a config stating neither
 // leaves the mmproj's.
 func TestProcessorConfigStatesTheResample(t *testing.T) {
@@ -159,7 +159,7 @@ func TestProcessorConfigStatesTheResample(t *testing.T) {
 			t.Fatal(err)
 		}
 		if pre == nil || pre.Kind != kindOf(t, "tile_smart") || len(pre.Ints) < 8 {
-			t.Fatalf("the tower's first step is %+v, not the tiled resize", pre)
+			t.Fatalf("the segment's first step is %+v, not the tiled resize", pre)
 		}
 		return pre.Ints[7]
 	}
@@ -179,7 +179,7 @@ func TestProcessorConfigStatesTheResample(t *testing.T) {
 // beside its publisher's config.json (WithModelConfig), which names the
 // class HfMoondream: the picture takes that processor's steps
 // (projectors.json's mlp processors), the whole picture resized to the
-// tower's square with its aspect not kept, as image_crops.py's global crop
+// segment's square with its aspect not kept, as image_crops.py's global crop
 // does, where the mlp statement's own steps resize the shorter side and crop
 // the centre. The violations: no config, and a config naming no class the
 // statement states steps for, both keep the statement's own.
@@ -221,7 +221,7 @@ func TestPublisherClassStatesThePictureSteps(t *testing.T) {
 			t.Fatal(err)
 		}
 		if pre == nil {
-			t.Fatal("the tower states no picture step")
+			t.Fatal("the segment states no picture step")
 		}
 		return *pre
 	}

@@ -1,10 +1,10 @@
 package jlm
 
-// An audio tower. It rides the tower's page array after the vision blocks
-// -- audio block j is tower block Vision.NLayer+j -- and its description is
+// An audio segment. It rides the segment's page array after the vision blocks
+// -- audio block j is segment block Vision.NLayer+j -- and its description is
 // an optional tail of the Vision record (Vision.Audio), so a container with
-// no audio is the bytes it was. What its blocks compute is its stated tower
-// (Tower); the fields below are the widths and the front end's framing the
+// no audio is the bytes it was. What its blocks compute is its stated segment
+// (Segment); the fields below are the widths and the front end's framing the
 // converter reads off the file.
 type Audio struct {
 	NLayer, NEmbd, NHead, NFFN uint32
@@ -21,16 +21,16 @@ type Audio struct {
 	// MaxSamples is the longest clip the reference reads (audio.waveform
 	// cuts one to it); the blocks are formed for its rows.
 	MaxSamples uint32
-	// Tower is the tower as the converter states it: the front end and the
+	// Segment is the segment as the converter states it: the front end and the
 	// subsampling its entry, each conformer block a chained block, the
 	// adapter and the residual correction its head. A container that does
 	// not state it is not heard.
-	Tower *Tower
+	Segment *Segment
 }
 
-// The audio tower's roles. Every one is a tower tensor (Role.Vision) and
-// pages with the tower's blocks; the subsampling, adapter and residual sit
-// in the dense region. Block j of an audio tensor is tower block
+// The audio segment's roles. Every one is a segment tensor (Role.Vision) and
+// pages with the segment's blocks; the subsampling, adapter and residual sit
+// in the dense region. Block j of an audio tensor is segment block
 // Vision.NLayer+j.
 const (
 	RoleASubOut  Role = 1002 // the linear after the subsampling
@@ -260,7 +260,7 @@ func audioRoleName(r Role) (string, bool) {
 	return "", false
 }
 
-// audioMatrix is the audio roles a tower multiplies by; every other is a
+// audioMatrix is the audio roles a segment multiplies by; every other is a
 // vector read once at load (Role.Expanded) or a convolution's taps.
 func audioMatrix(r Role) bool {
 	switch r {
@@ -270,11 +270,11 @@ func audioMatrix(r Role) bool {
 	return false
 }
 
-// AudioMatrix reports whether r is an audio tower matrix (the converter's
+// AudioMatrix reports whether r is an audio segment matrix (the converter's
 // quantized set, a reader's bound one).
 func AudioMatrix(r Role) bool { return audioMatrix(r) }
 
-// audioTable is the audio roles a tower multiplies by at F32, never
+// audioTable is the audio roles a segment multiplies by at F32, never
 // quantized: the front end's tables, the subsampling's convolutions and the
 // blocks' position tables, whose error every later block carries.
 func audioTable(r Role) bool {
@@ -285,7 +285,7 @@ func audioTable(r Role) bool {
 	return false
 }
 
-// audioRole reports whether r is one of the audio tower's roles.
+// audioRole reports whether r is one of the audio segment's roles.
 func audioRole(r Role) bool {
 	_, ok := audioRoleName(r)
 	return ok

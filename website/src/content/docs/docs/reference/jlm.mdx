@@ -17,13 +17,13 @@ The engine reads only `.jlm`. GGUF and safetensors are what the [converter](/doc
 
 **A page is a block, and the file is the page array.** Block *i* occupies exactly `PageSize` bytes at `DataOff + i × PageSize`, padded at conversion. Finding a block is a multiplication; there is no index to walk and no estimate in the arithmetic.
 
-**Three page arrays.** Text blocks, vision-tower blocks and mixture-of-experts experts each have their own array with its own page size. One size would be wrong in both directions: a vision block and a 30B model's text block differ by fifty times. Experts get their own pages, one per (block, expert), so a token reads only the experts its router selected and the pager can evict them least-recently-used.
+**Three page arrays.** Text blocks, vision-segment blocks and mixture-of-experts experts each have their own array with its own page size. One size would be wrong in both directions: a vision block and a 30B model's text block differ by fifty times. Experts get their own pages, one per (block, expert), so a token reads only the experts its router selected and the pager can evict them least-recently-used.
 
 **A dense region.** The embedding table, the output projection and the final norm are read every token, so they sit outside the page arrays and are always resident.
 
 **Native widths.** Formats are stored at their own bit widths wherever the kernels can read them there, so a container is close to its GGUF's size: exactly equal for Q4_0, Q5_0, Q5_1, Q8_0, Q4_K, Q5_K and MXFP4, and about 1% larger for Q6_K. Q3_K is the exception, stored at four bits for now.
 
-**Self-contained.** The tokenizer (vocabulary, merges and pre-tokenizer stages), the chat templates, a typed configuration record and the vision tower travel in the file. Inference never opens the source again.
+**Self-contained.** The tokenizer (vocabulary, merges and pre-tokenizer stages), the chat templates, a typed configuration record and the vision segment travel in the file. Inference never opens the source again.
 
 ## Structure
 

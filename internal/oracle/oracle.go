@@ -110,7 +110,7 @@ func RMSNorm(y, x, w []float64, eps float64) {
 	}
 }
 
-// LayerNorm is the mean-and-variance normalisation (vision towers, BERT): it
+// LayerNorm is the mean-and-variance normalisation (vision segments, BERT): it
 // subtracts the mean, divides by sqrt(variance), and adds an optional bias b.
 //
 // The variance is computed from the already-centred values rather than as
@@ -255,7 +255,7 @@ func Narrow(dst []float32, src []float64) {
 	}
 }
 
-// LayerNorm32 is LayerNorm over f32, for the vision tower. b may be nil.
+// LayerNorm32 is LayerNorm over f32, for the vision segment. b may be nil.
 //
 // The variance is computed from the centred values, for the reason LayerNorm
 // records; the hazard is worse in f32.
@@ -369,7 +369,7 @@ func SoftmaxOnline(x []float64) {
 }
 
 // Clamp32 is each of src held to [lo, hi], written to dst: a clipped
-// linear's bound (Gemma 4's vision tower's).
+// linear's bound (Gemma 4's vision segment's).
 func Clamp32(dst, src []float32, lo, hi float32) {
 	for i, v := range src {
 		dst[i] = float32(math.Max(math.Min(float64(v), float64(hi)), float64(lo)))

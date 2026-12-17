@@ -40,10 +40,10 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 	}
 	defer f.Close()
 	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	if v == nil || v.Segment == nil || v.Segment.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Segment.Video
 	if err := vid.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +153,10 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 			}
 			defer f.Close()
 			v := f.Vision()
-			if v == nil || v.Tower == nil || v.Tower.Video == nil {
+			if v == nil || v.Segment == nil || v.Segment.Video == nil {
 				t.Fatal("the container states no video")
 			}
-			vid := v.Tower.Video
+			vid := v.Segment.Video
 			if got := videoResize(t, stated, vid); len(got) != 7 || got[1] != 100352 || got[2] != 602112 || got[6] != 1 ||
 				jlm.Precision(got[4]) != jlm.PrecTorch {
 				t.Fatalf("the video resizes with %v", got)
@@ -209,10 +209,10 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 			}
 			defer f.Close()
 			v := f.Vision()
-			if v == nil || v.Tower == nil || v.Tower.Video == nil {
+			if v == nil || v.Segment == nil || v.Segment.Video == nil {
 				t.Fatal("the container states no video")
 			}
-			vid := v.Tower.Video
+			vid := v.Segment.Video
 			if got := videoResize(t, stated, vid); len(got) != 6 || got[1] != 12544 || got[2] != 47040000 || got[5] != 2 {
 				t.Fatalf("the video resizes with %v", got)
 			}
@@ -311,17 +311,17 @@ func TestGemma4StatesItsVideo(t *testing.T) {
 	}
 	defer f.Close()
 	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	if v == nil || v.Segment == nil || v.Segment.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Segment.Video
 	// The stater writes the picture's steps, then the frames' own.
 	half := len(stated) / 2
 	if !vid.AsPictures() || len(vid.Pre) != 0 || vid.Frames == nil || len(stated) != 2*half ||
 		stated[half].Kind != kindOf(t, "aspect_budget") || stated[half].Ints[0] != 630 {
 		t.Fatalf("the video reads %+v, its frames' processor steps %+v", vid, stated[half:])
 	}
-	if !v.Tower.Span.Bidir {
+	if !v.Segment.Span.Bidir {
 		t.Fatal("the frames' rows are causal where the text model sees vision bidirectionally")
 	}
 	// torch.arange(0, 40, 40 / 32), truncated; at 24 frames a second the
@@ -332,7 +332,7 @@ func TestGemma4StatesItsVideo(t *testing.T) {
 	if !slices.Equal(s.Frames, want) {
 		t.Errorf("40 frames sample %v, want %v", s.Frames, want)
 	}
-	b, a := v.Tower.Span.Before[0], v.Tower.Span.After[0]
+	b, a := v.Segment.Span.Before[0], v.Segment.Span.After[0]
 	got := layoutOf(t, vid, s)
 	head := fmt.Sprintf("00:00 [%d]{0}[%d] 00:00 [%d]{1}[%d] ", b, a, b, a)
 	tail := fmt.Sprintf(" 00:01 [%d]{31}[%d]", b, a)
@@ -371,16 +371,16 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	}
 	defer f.Close()
 	v := f.Vision()
-	if v == nil || v.Tower == nil || v.Tower.Video == nil {
+	if v == nil || v.Segment == nil || v.Segment.Video == nil {
 		t.Fatal("the container states no video")
 	}
-	vid := v.Tower.Video
+	vid := v.Segment.Video
 	if !vid.AsPictures() || len(vid.Pre) != 0 {
 		t.Fatalf("the video reads %+v, want each frame the picture's square", vid)
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(jlm.Projector{Name: "idefics3"})
+	lt, _, err := librarySegment(jlm.Projector{Name: "idefics3"})
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}
@@ -424,7 +424,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 				c.n, c.fps, len(fr), fr, times, items[0].Text, c.count, c.head, c.tail, c.first, c.last, c.intro)
 		}
 	}
-	// Each frame is one square at the tower's size, its markers the head's
+	// Each frame is one square at the segment's size, its markers the head's
 	// rows of the global image's run without the line the picture's opens
 	// with: <fake_token_around_image><global-img>, then
 	// <fake_token_around_image>.
@@ -449,7 +449,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 }
 
 // TestEveryVideoProcessorIsStated holds every projector the converter
-// states a tower for to an entry saying whether its reference processor
+// states a segment for to an entry saying whether its reference processor
 // takes a video, and every one that does to a video the converter states
 // or to a named gap: the work the model's refusal of a video is.
 func TestEveryVideoProcessorIsStated(t *testing.T) {
@@ -467,7 +467,7 @@ func TestEveryVideoProcessorIsStated(t *testing.T) {
 	gaps := map[string]bool{"paddleocr": true}
 	for _, name := range Projectors() {
 		p := jlm.Projector{Name: name}
-		if !StatesTower(p) {
+		if !StatesSegment(p) {
 			continue
 		}
 		cls, ok := processor[name]

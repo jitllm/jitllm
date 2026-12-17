@@ -18,9 +18,9 @@ var projectorsJSON []byte
 
 // projStates is what projectors.json states for one clip.projector_type,
 // whose name is the container's label for it: the matrix whose rows are the
-// projector's output width, and the tower's geometry and features, each number an expression
+// projector's output width, and the segment's geometry and features, each number an expression
 // over the file's keys (src), its tensors' shapes (shape) and, for the
-// geometry, the tower's patch, picture and merge (tower).
+// geometry, the segment's patch, picture and merge (segment).
 type projStates struct {
 	// Describe is docs/models.md's line for the projector: the models it
 	// covers.
@@ -38,11 +38,11 @@ type projStates struct {
 	When   string     `json:"when"`
 	States string     `json:"states"`
 	Output projOutput `json:"output"`
-	// Flags are tower features by name (projFlags).
+	// Flags are segment features by name (projFlags).
 	Flags []string `json:"flags"`
-	// Requires is the tensors the tower reads that a file must carry.
+	// Requires is the tensors the segment reads that a file must carry.
 	Requires []string `json:"requires"`
-	// Taps is whether the projector reads taps off the tower's blocks.
+	// Taps is whether the projector reads taps off the segment's blocks.
 	Taps bool `json:"taps"`
 	// Blocks "staged" names the file's blocks by a stage and a place in it
 	// (stagedBlocks), one container block each in that order, counted in place
@@ -53,7 +53,7 @@ type projStates struct {
 	PatchSize string `json:"patch_size"`
 	Scale     string `json:"scale"`
 	// MergeOf is the matrix that takes Scale*Scale patches at once, so its
-	// k over the tower's width states the merge.
+	// k over the segment's width states the merge.
 	MergeOf string           `json:"merge_of"`
 	Tiles   *projStatesRange `json:"tiles"`
 	Pixels  *projStatesRange `json:"pixels"`
@@ -72,12 +72,12 @@ type projStates struct {
 	Mean       *[3]float32 `json:"mean"`
 	Std        *[3]float32 `json:"std"`
 	Activation string      `json:"activation"`
-	// TextRows are the tower's rows that are text tokens' embeddings
+	// TextRows are the segment's rows that are text tokens' embeddings
 	// (textRows).
 	TextRows []projTextRow `json:"text_rows"`
-	// Tower is the tower as its reference runs it (mjTower).
-	Tower *mjTower `json:"tower"`
-	// Tensors is the tower's tensor table over its file's names: model
+	// Segment is the segment as its reference runs it (mjSegment).
+	Segment *mjSegment `json:"segment"`
+	// Tensors is the segment's tensor table over its file's names: model
 	// entries, block entries by the name past v.blk.N. (as v.<name>), sizes,
 	// and gathers, each run for every block holding its first source (named
 	// past v.blk.N.), or the model's.
@@ -85,14 +85,14 @@ type projStates struct {
 	exprs   map[string]*jinja.Expr
 }
 
-// projTextRow is a tower tensor that is a text token's embedding: Token's
+// projTextRow is a segment tensor that is a text token's embedding: Token's
 // row of the text table, stored as Role.
 type projTextRow struct {
 	Role  string `json:"role"`
 	Token string `json:"token"`
 }
 
-// textRows gives a tower each text row p states that its file does not
+// textRows gives a segment each text row p states that its file does not
 // carry: the text table's own row of the token, the row the reference looks
 // up for it, at the precision the text file keeps it. An mmproj carries such a row
 // only where its writer could see the text table, and the container holds the
@@ -112,7 +112,7 @@ func textRows(s *jlm.Source, p *projStates) error {
 			id = slices.Index(s.Vocab.Tokens, tr.Token)
 		}
 		if id < 0 {
-			return fmt.Errorf("convert: the tower carries no %s and the text vocabulary has no %q", tr.Role, tr.Token)
+			return fmt.Errorf("convert: the segment carries no %s and the text vocabulary has no %q", tr.Role, tr.Token)
 		}
 		row, err := tokenRow(s, id)
 		if err != nil {
@@ -125,8 +125,8 @@ func textRows(s *jlm.Source, p *projStates) error {
 	return nil
 }
 
-// statement is the tower's tensor table as the GGUF table's runner reads it:
-// model and block entries, sizes and gathers, which is all a tower's table
+// statement is the segment's tensor table as the GGUF table's runner reads it:
+// model and block entries, sizes and gathers, which is all a segment's table
 // states.
 func (p *projStates) statement() (*Statement, error) {
 	st := &Statement{}
@@ -136,7 +136,7 @@ func (p *projStates) statement() (*Statement, error) {
 	}
 	if len(t.BlockLinear)+len(t.Fuse)+len(t.Joined)+len(t.Drop)+len(t.Keys) > 0 ||
 		t.BlockPrefix != "" || t.Ignore != nil || t.IgnorePrefix != nil || t.Experts != nil || t.Ternary != nil || t.Present != nil {
-		return nil, fmt.Errorf("tensors: a tower's table states its model and block tensors, sizes and gathers")
+		return nil, fmt.Errorf("tensors: a segment's table states its model and block tensors, sizes and gathers")
 	}
 	names, err := readTensorNames()
 	if err != nil {
@@ -163,7 +163,7 @@ func (p *projStates) statement() (*Statement, error) {
 			r, ok = names.role(g.Role)
 		}
 		if !ok || g.Every || g.Count != "" || len(g.From) == 0 {
-			return nil, fmt.Errorf("tensors: the gather of %s: a tower's gather is of a role the container knows, "+
+			return nil, fmt.Errorf("tensors: the gather of %s: a segment's gather is of a role the container knows, "+
 				"from sources, run where its first is", g.Role)
 		}
 		if err := g.Do.check(); err != nil {
@@ -243,11 +243,11 @@ func projResizes() map[string]jlm.Flags {
 }
 
 // projectorFile is projectors.json: the vision projectors by
-// clip.projector_type, and the audio towers (clip.audio.projector_type) that
+// clip.projector_type, and the audio segments (clip.audio.projector_type) that
 // convert.
 type projectorFile struct {
-	// Describe is docs/models.md's line for the vision tower's own name
-	// (towerArch).
+	// Describe is docs/models.md's line for the vision segment's own name
+	// (segmentArch).
 	Describe   string                   `json:"describe"`
 	Audio      map[string]*audioStates  `json:"audio"`
 	Motion     map[string]*motionStates `json:"motion"`
@@ -261,7 +261,7 @@ func projectorLibrary() (map[string]*projStates, error) {
 	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
-	kinds, err := towerSteps()
+	kinds, err := segmentSteps()
 	if err != nil {
 		return nil, err
 	}
@@ -287,15 +287,15 @@ func projectorLibrary() (map[string]*projStates, error) {
 	return lib.Projectors, nil
 }
 
-// check refuses an entry that states less than it must, or a tower whose
-// steps are none of kinds (towerSteps).
+// check refuses an entry that states less than it must, or a segment whose
+// steps are none of kinds (segmentSteps).
 func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 	if p.Output.Tensor == "" || p.Output.Dim < 0 || p.Output.Dim > 1 {
 		return fmt.Errorf("an entry states its output matrix's tensor and dim (0 or 1)")
 	}
-	if t := p.Tower; t != nil {
+	if t := p.Segment; t != nil {
 		if err := t.check(kinds); err != nil {
-			return fmt.Errorf("tower: %w", err)
+			return fmt.Errorf("segment: %w", err)
 		}
 	}
 	if _, err := p.statement(); err != nil {
@@ -303,7 +303,7 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 	}
 	for _, f := range p.Flags {
 		if _, ok := projFlags()[f]; !ok {
-			return fmt.Errorf("flag %q is no tower feature", f)
+			return fmt.Errorf("flag %q is no segment feature", f)
 		}
 	}
 	if p.Blocks != "" && p.Blocks != "staged" && p.Blocks != "padded" {
@@ -314,7 +314,7 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 	}
 	for _, tr := range p.TextRows {
 		if r, ok := rolesByName()[tr.Role]; !ok || !r.Vision() || tr.Token == "" {
-			return fmt.Errorf("text row %q of %q: a tower role and a token", tr.Role, tr.Token)
+			return fmt.Errorf("text row %q of %q: a segment role and a token", tr.Role, tr.Token)
 		}
 	}
 	if (p.When == "") != (p.States == "") {
@@ -342,8 +342,8 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 			return err
 		}
 		for _, n := range x.Names() {
-			if n != "src" && n != "shape" && n != "tower" {
-				return fmt.Errorf("%q reads %q, which is not the keys (src), the shapes (shape) or the tower", src, n)
+			if n != "src" && n != "shape" && n != "segment" {
+				return fmt.Errorf("%q reads %q, which is not the keys (src), the shapes (shape) or the segment", src, n)
 			}
 		}
 		p.exprs[src] = x
@@ -429,9 +429,9 @@ func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
 			return err
 		}
 	}
-	vars["tower"] = jinja.NewDict()
+	vars["segment"] = jinja.NewDict()
 	for k, n := range map[string]uint32{"patch_size": v.PatchSize, "image_size": v.ImageSize, "scale": v.Scale} {
-		vars["tower"].AsDict().Set(k, jinja.NewInt(int64(n)))
+		vars["segment"].AsDict().Set(k, jinja.NewInt(int64(n)))
 	}
 	var err error
 	if r := p.Tiles; r != nil {
@@ -550,8 +550,8 @@ func Projectors() []string {
 	return slices.Sorted(maps.Keys(lib))
 }
 
-// AudioProjectors is the audio towers projectors.json lists, as Projectors
-// is the vision towers'.
+// AudioProjectors is the audio segments projectors.json lists, as Projectors
+// is the vision segments'.
 func AudioProjectors() []string {
 	var lib projectorFile
 	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
@@ -570,11 +570,11 @@ func MotionDenoisers() []string {
 	return slices.Sorted(maps.Keys(lib.Motion))
 }
 
-// audioStates is an audio tower as the projector library states it: its
+// audioStates is an audio segment as the projector library states it: its
 // projector's code, its geometry (each field an expression over the
 // mmproj's keys, src), what the geometry must satisfy, its tensors' names
 // and layouts, what the geometry must satisfy once the tensors have stated
-// their widths, and its tower as its reference runs it.
+// their widths, and its segment as its reference runs it.
 type audioStates struct {
 	Describe    string            `json:"describe"`
 	Code        uint16            `json:"code"`
@@ -583,10 +583,10 @@ type audioStates struct {
 	Names       audioNames        `json:"names"`
 	Layout      audioLayout       `json:"layout"`
 	RequireRead []mjRequire       `json:"require_read"`
-	Tower       *mjTower          `json:"tower"`
+	Segment     *mjSegment        `json:"segment"`
 }
 
-// audioNames is an audio tower's tensor vocabulary, each name to its
+// audioNames is an audio segment's tensor vocabulary, each name to its
 // container role by name: a block's after BlockPrefix and its index, an
 // indexed layer's after IndexedPrefix (its index, then weight or bias), the
 // dense ones (under DensePrefixes) whole.
@@ -717,7 +717,7 @@ func (st *audioStates) holds(name string, src jinja.Value, a *jlm.Audio, reqs []
 	return nil
 }
 
-// libraryAudio is what the projector library states for the audio tower of
+// libraryAudio is what the projector library states for the audio segment of
 // clip.audio.projector_type name.
 func libraryAudio(name string) (*audioStates, error) {
 	var lib projectorFile
@@ -725,14 +725,14 @@ func libraryAudio(name string) (*audioStates, error) {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
 	a := lib.Audio[name]
-	if a == nil || a.Tower == nil {
-		return nil, fmt.Errorf("convert: projectors.json states no audio tower %q", name)
+	if a == nil || a.Segment == nil {
+		return nil, fmt.Errorf("convert: projectors.json states no audio segment %q", name)
 	}
-	kinds, err := towerSteps()
+	kinds, err := segmentSteps()
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Tower.check(kinds); err != nil {
+	if err := a.Segment.check(kinds); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: audio %s: %w", name, err)
 	}
 	return a, nil

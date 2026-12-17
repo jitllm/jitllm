@@ -1449,9 +1449,9 @@ func (bf *blockFacts) selected(b *graph.Builder, g *mjGraph, o mjBlockOp, vars m
 // attributes the recipe's op o overrides, nothing on a block that turns
 // none; and the ops over its recurrent state's tail, each at its place past
 // the rule's state in the order they come.
-func (bf *blockFacts) ops(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value) func([]graph.ValueID, *jlm.TowerOp) (graph.ValueID, error) {
+func (bf *blockFacts) ops(b *graph.Builder, g *mjGraph, o mjBlockOp, vars map[string]jinja.Value) func([]graph.ValueID, *jlm.SegmentOp) (graph.ValueID, error) {
 	cursor := 0
-	return func(ins []graph.ValueID, op *jlm.TowerOp) (graph.ValueID, error) {
+	return func(ins []graph.ValueID, op *jlm.SegmentOp) (graph.ValueID, error) {
 		switch op.Code {
 		case jlm.TOpRope:
 		case jlm.TOpNGramRows, jlm.TOpTailConv:
@@ -1876,7 +1876,7 @@ type blockFacts struct {
 	dense   map[jlm.Role]bool
 	headDim int
 	eps     float64
-	// taps is how many blocks add a picture's tap rows: the tower's taps.
+	// taps is how many blocks add a picture's tap rows: the segment's taps.
 	taps int
 	// src is the source's own keys (a GGUF's architecture keys, a
 	// config.json's), which a recipe reads where the model states a value.
@@ -1891,8 +1891,8 @@ type blockFacts struct {
 func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
 		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names}
-	if s.Vision != nil && s.Vision.Tower != nil {
-		bf.taps = len(s.Vision.Tower.Taps)
+	if s.Vision != nil && s.Vision.Segment != nil {
+		bf.taps = len(s.Vision.Segment.Taps)
 	}
 	tables := map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {

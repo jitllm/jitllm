@@ -112,7 +112,7 @@ func (c *convertScreen) list() widget.Widget {
 			text(convertjob.SourceFacts),
 			text(convertjob.SourceState),
 			text(func(e catalog.Entry) string {
-				if e.Tower {
+				if e.Segment {
 					return ""
 				}
 				return discover.FitWordsOf(discover.EntryFits(e, st.Machine.Get()))
@@ -147,15 +147,15 @@ func publishSources(st *app.Store, found []catalog.Entry) {
 	}
 }
 
-// pick puts the chosen row in the form: a model as the source, a vision tower
-// as the tower. Nothing moves while a conversion runs.
+// pick puts the chosen row in the form: a model as the source, a vision segment
+// as the segment. Nothing moves while a conversion runs.
 func (c *convertScreen) pick(row int) {
 	all := c.store.Sources.Get()
 	if row < 0 || row >= len(all) || c.converting.Get() {
 		return
 	}
 	e := all[row]
-	if e.Tower {
+	if e.Segment {
 		c.mmproj.Set(e.Path)
 		c.note.Set("")
 		return
@@ -174,9 +174,9 @@ func (c *convertScreen) formSide() widget.Widget {
 	)))
 	return panel(c.sh,
 		p.Role(primitives.Text("Convert a model").Color(p.Text()), p.Type.TitleLarge).Bold(),
-		wrapped(c.sh, state.NewSignal("Pick a file in the list or browse for one. For a vision model, add its mmproj file as the vision tower.").AsReadonly()),
+		wrapped(c.sh, state.NewSignal("Pick a file in the list or browse for one. For a vision model, add its mmproj file as the vision segment.").AsReadonly()),
 		c.pathRow("Source", c.src, placeholderSource, true),
-		c.pathRow("Vision tower", c.mmproj, placeholderTower, false),
+		c.pathRow("Vision segment", c.mmproj, placeholderSegment, false),
 		c.pathRow("Destination", c.dst, placeholderDest, false),
 		hintBox(p, c.note.AsReadonly()),
 		primitives.Box().Height(p.Space.XS),
@@ -201,9 +201,9 @@ func (c *convertScreen) formSide() widget.Widget {
 // its placeholder at full width (UPSTREAM.md #8);
 // TestConvertPlaceholdersFitTheirFields measures them against the field.
 const (
-	placeholderSource = "GGUF or folder"
-	placeholderTower  = "optional mmproj"
-	placeholderDest   = "same name, .jlm"
+	placeholderSource  = "GGUF or folder"
+	placeholderSegment = "optional mmproj"
+	placeholderDest    = "same name, .jlm"
 )
 
 // pathRow is one path in the form: the file's name, its folder under it, and
@@ -226,8 +226,8 @@ func (c *convertScreen) pathRow(label string, sig state.Signal[string], hint str
 			Color(p.Muted()).MaxLines(1).Font(p.Prose())),
 	).Gap(2).CrossAlign(primitives.CrossAxisStretch)
 	row := []widget.Widget{primitives.Expanded(shown)}
-	if label == "Vision tower" {
-		row = append(row, widgets.Hide(set, widgets.NewIconButton(widgets.IconTrash(), "No vision tower",
+	if label == "Vision segment" {
+		row = append(row, widgets.Hide(set, widgets.NewIconButton(widgets.IconTrash(), "No vision segment",
 			func() { sig.Set("") }, iconColors(c.sh))))
 	}
 	row = append(row, button.New(

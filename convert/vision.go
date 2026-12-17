@@ -9,20 +9,20 @@ import (
 	"github.com/jitllm/jitllm/format/quant"
 )
 
-// The two transforms a vision tower needs before it can be written. The
+// The two transforms a vision segment needs before it can be written. The
 // engine reads one weight layout, the packed plane layout, and a mostly-F16
 // mmproj (llava-phi-3's is 99.79% F16) written verbatim would reach a
 // row-major path on the host and could not be placed on any device at all
-// (tier.quantOf knows only packed quants). So a tower's matrices are
+// (tier.quantOf knows only packed quants). So a segment's matrices are
 // quantized to Q8_0 here, where the lossy step is stated; jlm.Write packs the
 // Q8_0 blocks immediately, so the read side never sees a source layout.
 
-// towerMatrix is the set of roles a tower multiplies by, as opposed to the
+// segmentMatrix is the set of roles a segment multiplies by, as opposed to the
 // norms, biases, position table and class embedding it reads once. Only these
-// are quantized; see quantizeTower. It is a role list rather than "2-D and
+// are quantized; see quantizeSegment. It is a role list rather than "2-D and
 // F16", which would sweep in v.position_embd (shaped like a weight, used as a
 // lookup, cheap to keep exact).
-func towerMatrix(r jlm.Role) bool {
+func segmentMatrix(r jlm.Role) bool {
 	switch r {
 	case jlm.RoleVConvStem, jlm.RoleVEdgeExp, jlm.RoleVEdgePwl, jlm.RoleVInvPwExp,
 		jlm.RoleVInvPwProj, jlm.RoleVFusionExp, jlm.RoleVFusionProj,
@@ -108,13 +108,13 @@ func padPatchK(t *jlm.Tensor, nembd int) error {
 	return nil
 }
 
-// quantizeTower rewrites every matrix role to Q8_0 unless it is already a
-// packed type, so that no tower weight reaches the engine in a verbatim
+// quantizeSegment rewrites every matrix role to Q8_0 unless it is already a
+// packed type, so that no segment weight reaches the engine in a verbatim
 // layout. It is the only lossy step in the converter and it says so.
-func quantizeTower(ts []jlm.Tensor) error {
+func quantizeSegment(ts []jlm.Tensor) error {
 	for i := range ts {
 		t := &ts[i]
-		if !towerMatrix(t.Role) && !jlm.AudioMatrix(t.Role) {
+		if !segmentMatrix(t.Role) && !jlm.AudioMatrix(t.Role) {
 			continue
 		}
 		if jlm.Packed(t.Type) {
@@ -125,7 +125,7 @@ func quantizeTower(ts []jlm.Tensor) error {
 			return fmt.Errorf("convert: %s is %v, which has no source type", t.Name, t.Type)
 		}
 		if t.NDim != 2 {
-			return fmt.Errorf("convert: %s is %d-dimensional; a tower matrix must be "+
+			return fmt.Errorf("convert: %s is %d-dimensional; a segment matrix must be "+
 				"2-D by the time it is quantized", t.Name, t.NDim)
 		}
 		k, rows := int(t.Dims[0]), int(t.Dims[1])

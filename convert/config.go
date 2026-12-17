@@ -78,7 +78,7 @@ func Supported(arch string) bool {
 }
 
 // Architectures is every GGUF architecture name the library's files name
-// (convert/models), and the vision tower's (towerArch), sorted.
+// (convert/models), and the vision segment's (segmentArch), sorted.
 //
 // It exists so the list can be checked against, not just consulted:
 // library.TestEveryArchitectureIsObtainable reads it to confirm everything the
@@ -120,7 +120,7 @@ func ReadLists() (Lists, error) {
 }
 
 func architecturesIn(files []*modelJSON) []string {
-	out := []string{towerArch}
+	out := []string{segmentArch}
 	for _, mj := range files {
 		for _, n := range mj.GGUF {
 			if !slices.Contains(out, n) {
@@ -336,8 +336,8 @@ func statedQKVRows(f *meta.File, c *Config) (uint64, bool, error) {
 // (a readout's trunk, trunk.go).
 func configOfFile(f *meta.File, class bool) (*Config, error) {
 	name := f.Arch()
-	if name == towerArch {
-		return nil, fmt.Errorf("convert: %q is a vision tower, not a language model", name)
+	if name == segmentArch {
+		return nil, fmt.Errorf("convert: %q is a vision segment, not a language model", name)
 	}
 	ok := Supported(name)
 	if st, _, err := ggufStates(name); !ok && class && err == nil && st != nil {
@@ -804,9 +804,9 @@ func ropeSectionsFit(name string, secs []int32, c *Config) error {
 	return nil
 }
 
-// visionOf reads a vision tower's description. A tower is its own container.
+// visionOf reads a vision segment's description. A segment is its own container.
 func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
-	if f.Arch() != towerArch {
+	if f.Arch() != segmentArch {
 		return nil, nil, nil
 	}
 	v := &jlm.Vision{
@@ -832,7 +832,7 @@ func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
 	}
 	p, ok := lib[name]
 	if !ok {
-		return nil, nil, fmt.Errorf("convert: projector_type %q: its tower is not stated "+
+		return nil, nil, fmt.Errorf("convert: projector_type %q: its segment is not stated "+
 			"in convert/projectors.json (stated: %s): %w",
 			name, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 // libraryArgs lets convert take a library name: `jitllm convert qwen3-8b`
-// becomes the model's pinned hf:// reference and its vision tower's, and every
+// becomes the model's pinned hf:// reference and its vision segment's, and every
 // other argument passes through.
 //
 // A name only when it is nothing else. A path that exists, anything with a
@@ -28,7 +28,7 @@ func libraryArgs(args []string) []string {
 		return args
 	}
 	out := []string{m.Ref().String()}
-	if t, ok := m.TowerRef(); ok {
+	if t, ok := m.SegmentRef(); ok {
 		out = append(out, t.String())
 	}
 	return append(out, args[1:]...)
@@ -44,7 +44,7 @@ func libraryCmd(args []string) error {
 	for _, m := range library.Models() {
 		if *refs {
 			line := fmt.Sprintf("%s %d %s", m.Name, m.Bytes, m.Ref())
-			if t, ok := m.TowerRef(); ok {
+			if t, ok := m.SegmentRef(); ok {
 				line += " " + t.String()
 			}
 			fmt.Println(line)

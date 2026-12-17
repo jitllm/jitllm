@@ -14,7 +14,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestSmolVLMRealMatchesTransformers holds SmolVLM-256M's stated tower to
+// TestSmolVLMRealMatchesTransformers holds SmolVLM-256M's stated segment to
 // transformers' Idefics3ImageProcessor, vision model and connector in
 // float32 on the photo (scripts/smolvlmreal.py), the container converted
 // with the publisher's preprocessor_config.json: the photo cut into the
@@ -22,7 +22,7 @@ import (
 // whole-picture resizes (jlm.PictureGeometry.Stages); each square's pixels
 // the processor's (a resize fewer, as the engine made them before the
 // stages, parts by up to sixteen levels); each square's 64 rows within 3e-2
-// of transformers' (the tower's matrices the converter's, its activations
+// of transformers' (the segment's matrices the converter's, its activations
 // int8). The tiles read in reverse order and a grey picture of the photo's
 // size are the violations.
 func TestSmolVLMRealMatchesTransformers(t *testing.T) {
@@ -69,7 +69,7 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 	defer s.Close()
 	per := 3 * meta.Side * meta.Side
 	for i := range n {
-		px, _ := towerPixelsAt(t, s, img, i)
+		px, _ := segmentPixelsAt(t, s, img, i)
 		pn, pw := nmseOf(px, wantPx[i*per:(i+1)*per])
 		if math.IsNaN(pn) || pn > 1e-10 || pw > 1e-5 {
 			t.Errorf("square %d's pixels read NMSE %.3e (max|d| %.3e) against the processor's", i, pn, pw)
@@ -106,7 +106,7 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 	for i, g := range got {
 		e, w := nmseOf(g, want[i*side:(i+1)*side])
 		worst = max(worst, e)
-		t.Logf("square %d: %d rows, NMSE %.3e, max|d| %.3f against transformers' f32 tower", i, len(g)/D, e, w)
+		t.Logf("square %d: %d rows, NMSE %.3e, max|d| %.3f against transformers' f32 segment", i, len(g)/D, e, w)
 		if len(g) != side || math.IsNaN(e) || e > 3e-2 {
 			t.Errorf("square %d's %d values read NMSE %.3e against transformers' %d", i, len(g), e, side)
 		}

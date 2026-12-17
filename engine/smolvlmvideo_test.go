@@ -41,7 +41,7 @@ type smolvlmVideoGolden struct {
 
 // TestSmolVLMVideoMatchesTransformers runs scripts/smolvlmvideogold.py's
 // video through synth-smolvlm2, on the CPU device and on each card with
-// every block of the text model and the tower placed, and holds it to
+// every block of the text model and the segment placed, and holds it to
 // transformers' SmolVLMProcessor and SmolVLMForConditionalGeneration: the
 // 64 frames sample_frames takes of seventy, a second in from either end;
 // the prompt id for id -- the introduction counting them in words, each
@@ -49,7 +49,7 @@ type smolvlmVideoGolden struct {
 // last, the text at either end tokenized with the prompt beside it; each
 // frame's rows at the engine's arithmetic within the picture gate's bound;
 // and the prompt's last row and each decoded row's logits within twice what
-// a tower error of the engine's size moves them by. The frames are resized
+// a segment error of the engine's size moves them by. The frames are resized
 // as the picture is, the golden's rows over the engine's pixels
 // (.notes/divergences.md). Each part has its violation: no second skipped,
 // mtmd's picture markers, the video's text encoded alone, and the frames'
@@ -219,7 +219,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 					t.Fatal(err)
 				}
 				if p := runOf(s, model.InputPixels).s.GPULayers(); p != nb {
-					t.Fatalf("the card took %d of the tower's %d blocks: %s", p, nb, dev.Err())
+					t.Fatalf("the card took %d of the segment's %d blocks: %s", p, nb, dev.Err())
 				}
 			}
 			return s
@@ -267,7 +267,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 		}
 		clean, wd := nmseOf(rows, g.Video.EmbdA8)
 		e, _ := nmseOf(rows, g.Video.Embd)
-		t.Logf("the frames' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
+		t.Logf("the frames' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 segment)",
 			len(rows)/m.Cfg.NEmbd, clean, wd, e)
 		if !(clean < 2e-3) {
 			t.Fatalf("the frames' rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
@@ -297,7 +297,7 @@ func TestSmolVLMVideoMatchesTransformers(t *testing.T) {
 			arith, aflips = math.Max(arith, n), max(aflips, f)
 		}
 		got, flips := worstAgainst(g.Logits, run(full))
-		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a tower error of the engine's size moves them up to %.3e, flipping up to %d (the reference's int8 rows %.3e)",
+		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a segment error of the engine's size moves them up to %.3e, flipping up to %d (the reference's int8 rows %.3e)",
 			len(g.Logits), got, flips, arith, aflips, a8)
 		if !(arith > 0) || !(got < 2*arith) || flips > aflips {
 			t.Fatalf("worst NMSE %.3e against transformers (bound twice the worst draw's %.3e), %d argmax flips where the draws flip up to %d",

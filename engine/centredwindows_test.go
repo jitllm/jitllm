@@ -15,7 +15,7 @@ import (
 const windowSpan = 300
 
 // segmentWindows is each of n rows' window, the span rows of its own
-// segment: windows a tower's square hands as runs, here one a row.
+// segment: windows a segment's square hands as runs, here one a row.
 func segmentWindows(n, span int) []nn.KeyRun {
 	wins := make([]nn.KeyRun, n)
 	for r := range wins {

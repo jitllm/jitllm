@@ -104,7 +104,7 @@ func render(d lines) ([]byte, error) {
 		return nil, err
 	}
 
-	// Group both lists by the graph each name converts to. The vision tower's
+	// Group both lists by the graph each name converts to. The vision segment's
 	// own name (clip) is not a text architecture; it goes with the projectors.
 	type graph struct {
 		name    string
@@ -121,12 +121,12 @@ func render(d lines) ([]byte, error) {
 		return g
 	}
 	graphOf := l.Graphs
-	var towers []string
+	var segments []string
 	textNames := 0
 	for _, n := range names {
 		a, ok := graphOf[n]
 		if !ok {
-			towers = append(towers, n)
+			segments = append(segments, n)
 			continue
 		}
 		textNames++
@@ -198,7 +198,7 @@ func render(d lines) ([]byte, error) {
 	p("- **%d** embedding encoders, and pooling on any decoder\n", len(encoders))
 	p("- **%d** weight types read (`quant.Dequantable`), **%d** of them packed quantizations (`quant.PackedTypes()`)\n",
 		len(read), len(quant.PackedTypes()))
-	p("- **%d** models in the download catalogue (`jitllm library`), **%d** of them with a vision tower\n\n",
+	p("- **%d** models in the download catalogue (`jitllm library`), **%d** of them with a vision segment\n\n",
 		len(library.Models()), vision)
 
 	p("## Text architectures\n\n")
@@ -241,8 +241,8 @@ func render(d lines) ([]byte, error) {
 	}
 
 	p("\n## Vision projectors\n\n")
-	p("A vision model is one container: the text model's GGUF and its tower's (%s, the mmproj)\n", codes(towers))
-	p("convert together, the text model one of the architectures above. The projector is the tower's\n")
+	p("A vision model is one container: the text model's GGUF and its segment's (%s, the mmproj)\n", codes(segments))
+	p("convert together, the text model one of the architectures above. The projector is the segment's\n")
 	p("`clip.projector_type`.\n\n")
 	p("| Projector | Models |\n|---|---|\n")
 	for _, n := range projectors {
@@ -250,7 +250,7 @@ func render(d lines) ([]byte, error) {
 	}
 
 	p("\n## Audio projectors\n\n")
-	p("An audio tower rides its model's mmproj beside the vision tower and converts with it; the\n")
+	p("An audio segment rides its model's mmproj beside the vision segment and converts with it; the\n")
 	p("projector is the mmproj's `clip.audio.projector_type`.\n\n")
 	p("| Projector | Models |\n|---|---|\n")
 	for _, n := range audio {

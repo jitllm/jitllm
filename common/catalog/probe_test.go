@@ -104,13 +104,13 @@ func TestCacheKeyIsDerivedFromTheFileIdentity(t *testing.T) {
 	}
 }
 
-// A stale container's tower must be readable without opening it.
+// A stale container's segment must be readable without opening it.
 //
 // Without it, one-click Reconvert rebuilt a vision model text-only.
-func TestHasTowerReadsAStaleContainer(t *testing.T) {
+func TestHasSegmentReadsAStaleContainer(t *testing.T) {
 	cases := []struct {
-		path  string
-		tower bool
+		path    string
+		segment bool
 	}{
 		{testmodels.Path("qwen2vl-vlm.jlm"), true},
 		{testmodels.Path("gemma-2b-v13.jlm"), false},
@@ -121,12 +121,12 @@ func TestHasTowerReadsAStaleContainer(t *testing.T) {
 		if _, err := os.Stat(c.path); err != nil {
 			testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proves nothing without it", err)
 		}
-		tower, known, err := HasTower(c.path)
+		segment, known, err := HasSegment(c.path)
 		if err != nil || !known {
 			t.Fatalf("%s: known=%v err=%v", c.path, known, err)
 		}
-		if tower != c.tower {
-			t.Errorf("%s: tower=%v, want %v", c.path, tower, c.tower)
+		if segment != c.segment {
+			t.Errorf("%s: segment=%v, want %v", c.path, segment, c.segment)
 		}
 	}
 }
@@ -162,12 +162,12 @@ func TestScanTiesASourceToItsContainer(t *testing.T) {
 		if e.Target != filepath.Join(dir, strings.TrimSuffix(name, ".gguf")+".jlm") || e.TargetVersion != want {
 			t.Errorf("%s: target %q v%d, want v%d", name, e.Target, e.TargetVersion, want)
 		}
-		if e.Tower {
-			t.Errorf("%s is marked a vision tower", name)
+		if e.Segment {
+			t.Errorf("%s is marked a vision segment", name)
 		}
 	}
-	if !got["mmproj-c.gguf"].Tower {
-		t.Error("mmproj-c.gguf is not marked a vision tower")
+	if !got["mmproj-c.gguf"].Segment {
+		t.Error("mmproj-c.gguf is not marked a vision segment")
 	}
 	if got["b.jlm"].Target != "" {
 		t.Error("a container row carries a conversion target")

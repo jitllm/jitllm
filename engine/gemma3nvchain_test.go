@@ -13,7 +13,7 @@ import (
 )
 
 // openGemma3nV is the synth-gemma3nv fixture (scripts/gemma3nvisiongold.py)
-// converted, its text model and its MobileNet-V5 tower.
+// converted, its text model and its MobileNet-V5 segment.
 func openGemma3nV(t *testing.T) *model.Model {
 	t.Helper()
 	text, proj := testmodels.Path("synth-gemma3nv.gguf"), testmodels.Path("mmproj-synth-gemma3nv.gguf")
@@ -41,10 +41,10 @@ func gemma3nvShapes(t *testing.T) map[string][3]int {
 	return s
 }
 
-// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 tower to
+// TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 segment to
 // the reference's own shapes (the golden's taps, transformers' hooks on the
 // stem and every block): the converter states each block as a program of its
-// own (jlm.Tower.Chain) over the grid the block before it left, and the
+// own (jlm.Segment.Chain) over the grid the block before it left, and the
 // model's graphs write every block's rows and channels as the reference's
 // block does; the head reads the last block and the last of the stage before
 // it, and writes the 256 soft rows and the end-of-image marker's. The first
@@ -57,7 +57,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	tg := pixelGraphs(m)
 	v := m.Container.Vision()
 	if !tg.Chain || len(tg.Blocks) != int(v.NLayer) || len(tg.Blocks) == 0 {
-		t.Fatalf("a chain of %d blocks (chained %v) for the tower's %d", len(tg.Blocks), tg.Chain, v.NLayer)
+		t.Fatalf("a chain of %d blocks (chained %v) for the segment's %d", len(tg.Blocks), tg.Chain, v.NLayer)
 	}
 	e := tg.Classes[0].Entry[graph.PixRGBA8]
 	ev := e.Values[e.Out[0]]
@@ -74,7 +74,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		ops := v.Tower.Chain[i].Prog.Ops
+		ops := v.Segment.Chain[i].Prog.Ops
 		for _, op := range ops {
 			if op.Code == jlm.TOpUnfold || op.Code == jlm.TOpRowsAttend {
 				kinds[op.Code]++
@@ -99,11 +99,11 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
 	if c := m.Container; c.Has(jlm.RoleVStagePlace, 0, -1) || c.Has(jlm.RoleVMarkerOffset, jlm.DenseBlock, -1) {
-		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated tower holds")
+		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated segment holds")
 	}
 
 	// The violation: the first block stated without its downsample.
-	op := &v.Tower.Chain[0].Prog.Ops[0]
+	op := &v.Segment.Chain[0].Prog.Ops[0]
 	st := op.Stride
 	op.Stride = 1
 	bad, err := m.BuildSegment(model.InputPixels, 0)

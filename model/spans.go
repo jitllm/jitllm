@@ -31,9 +31,9 @@ type Span struct {
 	// before it, and one the prefix cache restores past runs no segment
 	// block.
 	Input *Input
-	// Deep is an Embd span's tap rows (jlm.TowerTap, Qwen3-VL's deepstack),
+	// Deep is an Embd span's tap rows (jlm.SegmentTap, Qwen3-VL's deepstack),
 	// [taps][rows][NEmbd]: text block i adds tap i's rows into the span's
-	// after it runs. A picture span's are its tower's.
+	// after it runs. A picture span's are its segment's.
 	Deep []float32
 }
 

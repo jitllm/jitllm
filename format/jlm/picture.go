@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-// PictureGeometry is how a picture of w x h pixels becomes the tower's
+// PictureGeometry is how a picture of w x h pixels becomes the segment's
 // squares, stated as expressions the host evaluates in float64, as Python
 // computes a processor's sizes (.notes/design/picture-statement.md): bindings
 // in order, each a value or a choice from a table; the squares' count; each
@@ -46,7 +46,7 @@ const (
 
 // A square's fields, each an expression of the operands: the size the
 // picture is resized to (Ow, Oh); the window of it the square is (X0, Y0,
-// Pw, Ph); the patch grid the tower reads (Gw, Gh); the canvas the window is
+// Pw, Ph); the patch grid the segment reads (Gw, Gh); the canvas the window is
 // laid on (Cw, Ch) and its corner there (Cx, Cy); and the marker runs before
 // and after its rows (Mark, MarkN, Trail, TrailN; 0 for none).
 const (

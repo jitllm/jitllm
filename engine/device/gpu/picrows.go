@@ -11,7 +11,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Rows apart from any block (nn.ComposedRows, nn.RowsPart): the tower's
+// Rows apart from any block (nn.ComposedRows, nn.RowsPart): the segment's
 // entry over a picture and its projector over its last block's rows, a
 // prediction block's entry over its tokens and the trunk's hidden rows
 // (nn.ComposedMTP), graphs of generic ops the model states, formed by the
@@ -363,7 +363,7 @@ func (g *devTier) rowsWeight(f *jlm.File, w nn.Weight) (*resident, error) {
 }
 
 // rowsVec names a vector of the model: its block's and its role, the role
-// alone naming one in every block of a chained tower.
+// alone naming one in every block of a chained segment.
 type rowsVec struct {
 	block int
 	role  jlm.Role
@@ -430,7 +430,7 @@ func (g *devTier) closeRows() {
 
 // rowsTier is the card a rows part runs on: the one holding the highest
 // block, or the first the GPU holds where no block is placed (a chained
-// tower's blocks run as parts). Callers hold g.mu.
+// segment's blocks run as parts). Callers hold g.mu.
 func (g *GPU) rowsTier() *devTier {
 	if d := g.tail(); d != nil {
 		return d

@@ -16,13 +16,13 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestPictureGeometryHoldsItsSweep holds every census tower's squares, as
+// TestPictureGeometryHoldsItsSweep holds every census segment's squares, as
 // its stated geometry gives them (jlm.PictureGeometry,
 // .notes/design/picture-statement.md), over pictures from one pixel to past
-// the largest a tower reads -- every aspect past each threshold the
-// processors branch on -- to the sums the towers' own fits gave over the
+// the largest a segment reads -- every aspect past each threshold the
+// processors branch on -- to the sums the segments' own fits gave over the
 // same sweep (testdata/picturegeom.sums). The fits were held to the
-// processors by each tower's gates, and to the geometry square for square
+// processors by each segment's gates, and to the geometry square for square
 // before they were deleted: a sum is that record. Each square's count,
 // class, resize size, window, grid and markers are summed, and a video's
 // frames read as pictures likewise. A geometry rewritten -- its resize's
@@ -39,7 +39,7 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 		}
 	}
 	ran := 0
-	for _, src := range towerSources(t) {
+	for _, src := range segmentSources(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {
@@ -47,12 +47,12 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 			}
 			defer m.Close()
 			if pixelGraphs(m) == nil {
-				t.Skip("no picture tower")
+				t.Skip("no picture segment")
 			}
 			want, ok := sums[src.name]
 			if !ok {
 				// The sum printed is for review against a gate that holds the
-				// tower's pixels to its processor, never to record unread.
+				// segment's pixels to its processor, never to record unread.
 				got, err := sweepSum(pixelGraphs(m), false)
 				t.Fatalf("no sum is recorded for %s (its geometry sums to %s, %v)", src.name, got, err)
 			}
@@ -84,14 +84,14 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		testmodels.Missing(t, "no tower's geometry was held to its sum -- this gate proved nothing")
+		testmodels.Missing(t, "no segment's geometry was held to its sum -- this gate proved nothing")
 	}
-	t.Logf("%d towers' geometry held to their fits' sums", ran)
+	t.Logf("%d segments' geometry held to their fits' sums", ran)
 }
 
 // sweepSum is tg's squares over the sweep, summed: each picture's count and
 // every square's fields, or, for frames, each frame's one square.
-func sweepSum(tg *model.TowerGraphs, frames bool) (string, error) {
+func sweepSum(tg *model.SegmentGraphs, frames bool) (string, error) {
 	sides := []int{1, 2, 3, 13, 14, 15, 27, 28, 29, 31, 32, 33, 55, 56, 64, 100, 223, 224, 225, 300, 333, 336, 447,
 		448, 449, 500, 512, 640, 896, 1000, 1023, 1024, 1025, 1280, 1500, 2000, 2048, 3000, 4096}
 	h := sha256.New()
@@ -124,8 +124,8 @@ func sweepSum(tg *model.TowerGraphs, frames bool) (string, error) {
 }
 
 // squareOf is square i of a w x h picture and how many the picture has
-// (TowerGraphs.Square), the gate failed where the geometry cannot say.
-func squareOf(t *testing.T, tg *model.TowerGraphs, w, h, i int) (model.Square, int) {
+// (SegmentGraphs.Square), the gate failed where the geometry cannot say.
+func squareOf(t *testing.T, tg *model.SegmentGraphs, w, h, i int) (model.Square, int) {
 	t.Helper()
 	sq, n, err := tg.Square(w, h, i)
 	if err != nil {
@@ -143,7 +143,7 @@ func putSquare(h hash.Hash, sq model.Square) {
 // restateStep converts fixture name's pair again with the processor's step
 // named step (convert.PictureStep) rewritten by edit (convert.WithPictureStep) and gives m the
 // picture geometry the converter states from it: a golden made under the
-// processor's other bounds, or a gate's violation. The tower's classes stay
+// processor's other bounds, or a gate's violation. The segment's classes stay
 // as they were formed.
 func restateStep(t *testing.T, m *model.Model, name, step string, edit func(s *jlm.PreStep)) {
 	t.Helper()
@@ -180,6 +180,6 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 		t.Fatal(err)
 	}
 	defer f.Close()
-	pixelGraphs(m).Geometry = f.Vision().Tower.Geometry
+	pixelGraphs(m).Geometry = f.Vision().Segment.Geometry
 	return true
 }

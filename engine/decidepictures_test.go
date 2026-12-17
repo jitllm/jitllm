@@ -62,7 +62,7 @@ func decisionPictures(t *testing.T, m *model.Model, name string) []model.Span {
 // oracle's on the same GGUF and its projector, and Clef's joint head's to its
 // own code's on its VL fixture; on the CPU and with every block on each card.
 // The pictures are spans of the prompt where the systemone template writes
-// them, through the model's tower.
+// them, through the model's segment.
 func TestDecisionOverPicturesMatchesItsGoldens(t *testing.T) {
 	cases := []struct {
 		name, gguf, gold string
@@ -112,9 +112,9 @@ func TestDecisionOverPicturesMatchesItsGoldens(t *testing.T) {
 			if !ok {
 				testmodels.Missing(t, "MODEL MISSING: %s (scripts/decisiongold.sh names its source)", testmodels.Path(c.gguf))
 			}
-			proj := towerOf(src)
+			proj := segmentOf(src)
 			if proj == "" {
-				t.Fatalf("%s has no projector beside it: the pictures would reach no tower", src)
+				t.Fatalf("%s has no projector beside it: the pictures would reach no segment", src)
 			}
 			m, err := model.Open(jlmOfPair(t, src, proj))
 			if err != nil {
@@ -122,7 +122,7 @@ func TestDecisionOverPicturesMatchesItsGoldens(t *testing.T) {
 			}
 			defer m.Close()
 			if !m.SeesPictures() {
-				t.Fatal("the container states no tower")
+				t.Fatal("the container states no segment")
 			}
 			arm := func(t *testing.T, tol float64, g *gpu.GPU, opts ...Option) {
 				in, err := NewInstance(m, 4096, append([]Option{WithKVF16(false)}, opts...)...)

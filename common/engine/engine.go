@@ -573,7 +573,7 @@ func placementOf(m *model.Model, st *engine.Instance, g *gpu.GPU) []byte {
 		return 0
 	}
 	// The session's runs name the text blocks it placed. The blocks after them
-	// -- prediction blocks and the vision tower's -- are blocks of the same
+	// -- prediction blocks and the vision segment's -- are blocks of the same
 	// space, placed by whichever State runs them, so the tier says where each is.
 	runs := st.DeviceBlocks()
 	if g != nil {
@@ -749,9 +749,9 @@ func (e *Engine) generate(r session.ChatRequest) {
 	var openedOnce, foldedOnce bool
 
 	// A turn with a picture in its history is spans, not ids: a picture is rows
-	// the prefill encodes (model.Picture), named by what the tower reads, so the
+	// the prefill encodes (model.Picture), named by what the segment reads, so the
 	// prefix cache restores past it as it does past text and a restored picture
-	// runs no tower block.
+	// runs no segment block.
 	var ids []int32
 	var spans []model.Span
 	var err error
@@ -995,11 +995,11 @@ func hasImages(r session.ChatRequest) bool {
 
 // imageSpans is a request carrying pictures as spans: each picture file
 // decoded and laid out where its turn's image part stands, which the prefill
-// encodes through the model's tower. Completion mode goes through the
+// encodes through the model's segment. Completion mode goes through the
 // template too, since a picture's place is the template's.
 func (e *Engine) imageSpans(r session.ChatRequest) ([]model.Span, error) {
 	if !e.m.SeesPictures() {
-		return nil, fmt.Errorf("the loaded model carries no vision tower, so it cannot take a picture")
+		return nil, fmt.Errorf("the loaded model carries no vision segment, so it cannot take a picture")
 	}
 	var pics []model.Span
 	for _, m := range r.Messages {

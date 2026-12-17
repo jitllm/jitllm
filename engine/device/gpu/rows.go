@@ -1019,7 +1019,7 @@ func (g *devTier) setsRoom(sid uint64, rows, seqs int, h *nn.Head) (bool, error)
 }
 
 // stepsRows says block l is placed here and a step's rows run it: a
-// non-causal segment (a tower) runs none.
+// non-causal segment (a segment) runs none.
 func (g *devTier) stepsRows(l *layer) bool { return l != nil && l.ok && !l.nonCausal }
 
 // rowsSet is the geometry set block l runs a step's rows in.

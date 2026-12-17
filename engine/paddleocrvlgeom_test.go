@@ -31,7 +31,7 @@ func TestPaddleOCRVLGeometryMatchesThePublisher(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := 0
-	for _, src := range towerSources(t) {
+	for _, src := range segmentSources(t) {
 		var sizes []*[2]int
 		switch src.name {
 		case "paddleocr-vl-1.8":
@@ -99,6 +99,6 @@ func TestPaddleOCRVLGeometryMatchesThePublisher(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Skip("no PaddleOCR-VL tower in the audit list")
+		t.Skip("no PaddleOCR-VL segment in the audit list")
 	}
 }

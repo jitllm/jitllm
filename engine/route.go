@@ -300,7 +300,7 @@ func (s *Instance) bidirTellOn(r *route, p0, n int) bool {
 }
 
 // embedTellOn is embedTell for route r's device: the rows' windows where the
-// run states them (a tower's windowed blocks), none where it does not. A
+// run states them (a segment's windowed blocks), none where it does not. A
 // device not told the prompt is non-causal (nn.PromptRows) reserves the
 // chunk's rows first and, where the blocks keep a history (runsWhole), is
 // handed the chunk's rows p0..p0+n-1 as one key run, which a block that
@@ -332,7 +332,7 @@ func (s *Instance) rowChunk(r *route, n int) int {
 	if s.emb == nil || !s.emb.bidir || r.chunk == nil {
 		return 0
 	}
-	if k := r.chunk.TowerChunk(); k > 0 && k < n {
+	if k := r.chunk.SegmentChunk(); k > 0 && k < n {
 		return k
 	}
 	return 0

@@ -326,9 +326,9 @@ type Config struct {
 	// replaying a captured graph: the other arm of that comparison, a field so
 	// both arms can be live in one process.
 	NoGraph bool
-	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
-	// rather than running it row-chunked (chunkTower, LayersPhase).
-	NoTowerChunks bool
+	// NoSegmentChunks refuses a picture whose whole non-causal set does not fit
+	// rather than running it row-chunked (chunkSegment, LayersPhase).
+	NoSegmentChunks bool
 	// KVKeepWindow keeps a windowed layer's pages behind its window instead
 	// of releasing them (devTier.windowPages): the other arm of that
 	// comparison, which must give the same logits bit for bit.
@@ -408,7 +408,7 @@ type Stats struct {
 	// KeepFreePaged counts the squeezes the watch paged out itself, no step
 	// having moved the blocks off.
 	KeepFreeReads, KeepFreeShrinks, KeepFreeGrows, KeepFreePaged int
-	// ConvBlocks is convolutional tower blocks run on the device.
+	// ConvBlocks is convolutional segment blocks run on the device.
 	ConvBlocks int64
 	NoRoom     int // tensors the DEVICE refused: something else is using the card
 	// PoolOver is how many charges left the device's pool past its limit: a
@@ -483,10 +483,10 @@ type Stats struct {
 	// width was refused runs in the next wider scratch built, a 3-row
 	// verification in the 512-row prompt scratch.
 	RowsSteps, RowsPadded int
-	// TowerRows is the rows the device's tower blocks are built for
-	// (visrows.go): a picture's, rounded up, never the tower's largest grid
-	// unless a picture asked for it. 0 with no tower block placed.
-	TowerRows int
+	// SegmentRows is the rows the device's segment blocks are built for
+	// (visrows.go): a picture's, rounded up, never the segment's largest grid
+	// unless a picture asked for it. 0 with no segment block placed.
+	SegmentRows int
 	// ScratchRefused counts batched scratches of another width a prompt or a
 	// step did not build because the budget had no room; it ran at the
 	// reserved width instead.
@@ -926,9 +926,9 @@ type Stats struct {
 	// HeadFolds counts batched chunks that ran the output projection on
 	// their last row inside their own submission.
 	HeadFolds int
-	// TowerChunked counts non-causal sets built row-chunked (chunkTower), and
-	// TowerPhases the phase calls run over them (LayersPhase).
-	TowerChunked, TowerPhases int
+	// SegmentChunked counts non-causal sets built row-chunked (chunkSegment), and
+	// SegmentPhases the phase calls run over them (LayersPhase).
+	SegmentChunked, SegmentPhases int
 	// PickRows counts label picks the head ran as the picked rows' own
 	// projection (pickMV) instead of the whole head and a gather.
 	PickRows int
@@ -1134,7 +1134,7 @@ func (s *Stats) add(o Stats) {
 	s.Allocated += o.Allocated
 	s.RoundingBytes += o.RoundingBytes
 	s.ReservedPrompt = max(s.ReservedPrompt, o.ReservedPrompt)
-	s.TowerRows = max(s.TowerRows, o.TowerRows)
+	s.SegmentRows = max(s.SegmentRows, o.SegmentRows)
 	s.ReservedStep = max(s.ReservedStep, o.ReservedStep)
 	s.RowsSteps += o.RowsSteps
 	s.RowsComposedWalks += o.RowsComposedWalks
@@ -1281,8 +1281,8 @@ func (s *Stats) add(o Stats) {
 	s.EmbedReadBacks += o.EmbedReadBacks
 	s.Heads += o.Heads
 	s.HeadFolds += o.HeadFolds
-	s.TowerChunked += o.TowerChunked
-	s.TowerPhases += o.TowerPhases
+	s.SegmentChunked += o.SegmentChunked
+	s.SegmentPhases += o.SegmentPhases
 	s.PickRows += o.PickRows
 	s.ExactPrompts += o.ExactPrompts
 	s.PromptWidthsWarmed += o.PromptWidthsWarmed
@@ -1852,7 +1852,7 @@ type devShared struct {
 	// laneNext and laneServe are the line of calls waiting for a lane: the
 	// next ticket to give out and the one served next (takeLane).
 	laneNext, laneServe uint64
-	// lane0Want counts calls waiting to borrow lane0 for a tower's range
+	// lane0Want counts calls waiting to borrow lane0 for a segment's range
 	// (borrowLane0).
 	lane0Want int
 	// clk, tickets, quiet and idle are the submissions in flight outside mu
@@ -1868,7 +1868,7 @@ type devShared struct {
 	// class (subbudget.go). Guarded by mu.
 	subCost map[int]time.Duration
 	// vis is each non-causal set's sizing and shared k/v pair, by its key
-	// (visrows.go): an encoder's, its decision head's and a tower's are each
+	// (visrows.go): an encoder's, its decision head's and a segment's are each
 	// their own. Guarded by mu.
 	vis map[geoKey]*visState
 	// scratch is the budget the device's own buffers hold -- the block
@@ -2741,7 +2741,7 @@ func (d *devTier) stats() Stats {
 	if bb := d.bbs[d.promptW]; d.stepW == 0 && d.StepRows > 0 && bb != nil && bb.ragLogits != nil {
 		s.ReservedStep = d.promptW
 	}
-	s.TowerRows = d.towerVis().cap
+	s.SegmentRows = d.segmentVis().cap
 	s.Allocated, s.RoundingBytes = uint64(d.allocated()), d.rounding
 	s.BlockForms = append([]int(nil), d.blockForms...)
 	s.PromptForms = append([]int(nil), d.promptFormed...)
@@ -2781,7 +2781,7 @@ func freeScratch(bs *blockScratch) {
 	bs.arena.free()
 	bs.arena = nil
 	// Both slices may hold nil where an allocation failed part-way, which is
-	// how a card too small for a tower's planes reaches here.
+	// how a card too small for a segment's planes reaches here.
 	for _, b := range bs.qoffs {
 		if b != nil {
 			b.Free()
@@ -3567,7 +3567,7 @@ func (g *devTier) sizeOut(nrows int) bool {
 }
 
 // u32b and f32b view a slice as bytes. An empty slice is empty bytes, not a
-// panic: a block with no rotary (a vision tower) legitimately stages an empty
+// panic: a block with no rotary (a vision segment) legitimately stages an empty
 // cos/sin table.
 func u32b(v []uint32) []byte {
 	if len(v) == 0 {

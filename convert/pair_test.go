@@ -12,9 +12,9 @@ import (
 
 // TestConvertRefusesAMismatchedPair: a projector whose rows are not the text
 // model's width is refused at conversion, where there is a file in front of
-// a person, the refusal naming both files; and a tower given as the text
+// a person, the refusal naming both files; and a segment given as the text
 // model is refused as one. The projector beside its own text model converts
-// (TestQwen2VLStatesItsTower).
+// (TestQwen2VLStatesItsSegment).
 func TestConvertRefusesAMismatchedPair(t *testing.T) {
 	text := testmodels.Path("stories15M-q8_0.gguf")
 	mm := testmodels.Path("mmproj-synth-qwen2vl.gguf")
@@ -32,7 +32,7 @@ func TestConvertRefusesAMismatchedPair(t *testing.T) {
 		t.Fatalf("the refusal does not name the mismatch and both files: %v", err)
 	}
 	t.Logf("refused: %v", err)
-	if _, err := FromGGUFs(mm, mm, dst, jlm.Fingerprint{Writer: "gate"}); err == nil || !strings.Contains(err.Error(), "is itself a vision tower") {
-		t.Fatalf("a tower given as the text model: %v", err)
+	if _, err := FromGGUFs(mm, mm, dst, jlm.Fingerprint{Writer: "gate"}); err == nil || !strings.Contains(err.Error(), "is itself a vision segment") {
+		t.Fatalf("a segment given as the text model: %v", err)
 	}
 }

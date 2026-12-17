@@ -1,6 +1,6 @@
 package jlm
 
-// The roles numbered from 300: 200 and 201 are a tower's gate
+// The roles numbered from 300: 200 and 201 are a segment's gate
 // (RoleVFFNGate), and a concurrent addition counting up from the last core
 // role does not reach this far.
 const (

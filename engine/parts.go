@@ -23,7 +23,7 @@ const kvHalfRow = 256
 // an embedding model's readout at the segment's rows, the entry of the
 // prediction block a draft instance starts at, the input rows' (the token
 // rows' and an embedding span's given rows', the streams they expand into
-// among them), each rotary's table (a tower's grid table
+// among them), each rotary's table (a segment's grid table
 // turns a picture's rows in one call) and a binary16 or quantized history's
 // conversions (a binary16 history's halves in rows of kvHalfRow floats, a q8
 // or block history's rows one a head width its layers hold).
@@ -81,11 +81,11 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	p.Inputs[0] = part(fg.CpuEmbed, 1)
 	p.Inputs[1] = part(fg.CpuEmbed, cpuRowsCap)
 	p.Inputs[2], p.Inputs[3] = nn.PartPlan{Skip: true}, nn.PartPlan{Skip: true}
-	// A tower's rows are its entry's: the text model's given rows' graph
+	// A segment's rows are its entry's: the text model's given rows' graph
 	// (a position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the text model's rows in their place.
 	given := fg.Given
-	if s.towered() {
+	if s.segmented() {
 		given = nil
 	}
 	if given != nil {
@@ -101,13 +101,13 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	p.Tables = make([]nn.TablePlan, len(tabs))
 	for i, g := range tabs {
 		// The tables are the model's rotaries; an instance whose config has
-		// none (a tower's) composes none.
+		// none (a segment's) composes none.
 		if i < len(p.TableWidths) && p.TableWidths[i] == 0 {
 			p.Tables[i] = nn.TablePlan{One: nn.PartPlan{Skip: true}, Many: nn.PartPlan{Skip: true}}
 			continue
 		}
 		rows := cpuRowsCap
-		if s.towered() {
+		if s.segmented() {
 			rows = s.maxSeq
 		}
 		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}

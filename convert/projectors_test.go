@@ -22,7 +22,7 @@ func TestTheProjectorLibraryReads(t *testing.T) {
 		t.Fatalf("Projectors() %v is not the library's", Projectors())
 	}
 	if len(AudioProjectors()) == 0 {
-		t.Fatal("the library lists no audio tower")
+		t.Fatal("the library lists no audio segment")
 	}
 	legacy := []uint16{1, 2, 3, 4, 5, 6, 32, 33, 48, 49, 50, 51, 65530, 65531, 65532, 65533, 65534, 65535}
 	for _, c := range legacy {

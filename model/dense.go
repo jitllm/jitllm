@@ -7,16 +7,16 @@ import (
 
 // Dense is a model's tensors outside its blocks -- the embedding, the
 // position table, the output projection, an embedding model's heads, the
-// per-layer and stream tables, a tower's entry and
+// per-layer and stream tables, a segment's entry and
 // head and its taps -- as one instance binds them at the frames of the
 // device running them (Model.BindDense). The model's own are descriptors:
 // shapes and entries, no bytes.
 type Dense struct {
 	Embd, PosEmbd, Output Tensor
-	TowerDense            Layer
+	SegmentDense          Layer
 	// Mats is the model's other dense matrices, by role (Model.DenseMats).
-	Mats      []roleTensor
-	TowerTaps []Layer
+	Mats        []roleTensor
+	SegmentTaps []Layer
 }
 
 // BindDense makes d an instance's own copy of the model's dense tensors,
@@ -38,14 +38,14 @@ func (m *Model) BindDense(fr *jlm.Frames, d *Dense) error {
 		}
 		bindOne(fr, t)
 	}
-	m.TowerDense.CloneTo(&d.TowerDense)
-	if err := bindPacked(fr, m.Cfg, &d.TowerDense); err != nil {
+	m.SegmentDense.CloneTo(&d.SegmentDense)
+	if err := bindPacked(fr, m.Cfg, &d.SegmentDense); err != nil {
 		return err
 	}
-	d.TowerTaps = make([]Layer, len(m.TowerTaps))
-	for j := range m.TowerTaps {
-		m.TowerTaps[j].CloneTo(&d.TowerTaps[j])
-		if err := bindPacked(fr, m.Cfg, &d.TowerTaps[j]); err != nil {
+	d.SegmentTaps = make([]Layer, len(m.SegmentTaps))
+	for j := range m.SegmentTaps {
+		m.SegmentTaps[j].CloneTo(&d.SegmentTaps[j])
+		if err := bindPacked(fr, m.Cfg, &d.SegmentTaps[j]); err != nil {
 			return err
 		}
 	}

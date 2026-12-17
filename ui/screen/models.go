@@ -538,7 +538,7 @@ func (m *modelsScreen) detailSide() widget.Widget {
 		kv("Status", m.dStatus),
 		kv("Geometry", m.dGeom),
 		kv("Mixture", m.dMixture),
-		kv("Vision tower", m.dVision),
+		kv("Vision segment", m.dVision),
 		kv("Pages", m.dPages),
 		kv("Chunk", m.dChunk),
 		kv("Stream groups", m.dStream),
@@ -562,10 +562,10 @@ func (m *modelsScreen) detailSide() widget.Widget {
 
 // ModelLoadable reports whether the selected entry can be opened as a model.
 // A row not yet probed is not loadable (its zero Version reads like a healthy
-// container), nor is a lone vision tower.
+// container), nor is a lone vision segment.
 func ModelLoadable(e catalog.Entry, ok bool) bool {
 	return ok && e.Kind == catalog.KindContainer && e.Probed && !e.Stale && e.ProbeErr == "" &&
-		!entryTowerOnly(e)
+		!entrySegmentOnly(e)
 }
 
 // ModelConvertible reports whether the selected entry is something to convert.
@@ -574,15 +574,15 @@ func ModelConvertible(e catalog.Entry, ok bool) bool {
 }
 
 // ModelReconvertible reports whether Reconvert applies to the selected entry:
-// any container except a lone vision tower, which rebuilt is still a lone
-// vision tower.
+// any container except a lone vision segment, which rebuilt is still a lone
+// vision segment.
 func ModelReconvertible(e catalog.Entry, ok bool) bool {
-	return ok && e.Kind == catalog.KindContainer && !entryTowerOnly(e)
+	return ok && e.Kind == catalog.KindContainer && !entrySegmentOnly(e)
 }
 
-// entryTowerOnly reports a container that holds only a vision tower -- an
+// entrySegmentOnly reports a container that holds only a vision segment -- an
 // mmproj converted by itself.
-func entryTowerOnly(e catalog.Entry) bool {
+func entrySegmentOnly(e catalog.Entry) bool {
 	return e.Kind == catalog.KindContainer && e.HasVision && e.NVocab == 0
 }
 
@@ -628,8 +628,8 @@ func entryShortStatus(e catalog.Entry) string {
 		return "reconvert it"
 	case e.ProbeErr != "":
 		return "unreadable"
-	case entryTowerOnly(e):
-		return "vision tower"
+	case entrySegmentOnly(e):
+		return "vision segment"
 	}
 	return "ready"
 }
@@ -648,8 +648,8 @@ func entryHint(e catalog.Entry) string {
 		return "This file was made by an older version of the app, so it will not load until it is reconverted."
 	case e.ProbeErr != "":
 		return "This file cannot be read as a model."
-	case entryTowerOnly(e):
-		return "This file holds only a vision tower, which cannot be loaded on its own."
+	case entrySegmentOnly(e):
+		return "This file holds only a vision segment, which cannot be loaded on its own."
 	}
 	return ""
 }
@@ -665,8 +665,8 @@ func entryStatus(e catalog.Entry) string {
 			e.Version, catalog.CurrentVersion)
 	case e.ProbeErr != "":
 		return "unreadable: " + e.ProbeErr
-	case entryTowerOnly(e):
-		return "vision tower only"
+	case entrySegmentOnly(e):
+		return "vision segment only"
 	}
 	return "ready to load"
 }

@@ -11,7 +11,7 @@ import (
 
 // A non-causal call's rotary table on the card (nn.GridCellsDevice): the
 // plan's grid table (graph.RopeTable over cells, LayerPlan.GridPlanes),
-// formed at the tower set's rows when its blocks are placed and run first in
+// formed at the segment set's rows when its blocks are placed and run first in
 // the call's submission, writing cs as the caller's table would, from the
 // rows' cells and the grid's width the session hands it (SetGridCells).
 

@@ -25,8 +25,8 @@ func FromGGUF(src, dst string, fp jlm.Fingerprint, opts ...Option) (*jlm.Header,
 }
 
 // FromGGUFs writes one container from a text model and, optionally, its vision
-// tower. The mmproj's separate file is a property of the input format and ends
-// here; the text/tower width match is checked at conversion, where there is a
+// segment. The mmproj's separate file is a property of the input format and ends
+// here; the text/segment width match is checked at conversion, where there is a
 // file in front of a person.
 func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jlm.Header, error) {
 	var o options
@@ -47,7 +47,7 @@ func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jl
 }
 
 // withGGUF builds the container's source for the GGUF src, joined to the
-// head o names, and its tower mmproj, and hands it with the text file it was
+// head o names, and its segment mmproj, and hands it with the text file it was
 // built from to use while the files are open.
 func withGGUF(src, mmproj string, o options, use func(*meta.File, *jlm.Source) error) error {
 	// Refused rather than ignored: a GGUF's weights are already quantized.
@@ -90,7 +90,7 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *jlm.Source) e
 }
 
 // buildGGUF is the container's source for a text model f and, when vf is
-// not nil, its vision tower, named src and mmproj in messages. A prediction
+// not nil, its vision segment, named src and mmproj in messages. A prediction
 // head alone is a part of a model, said before anything is read of it.
 func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, error) {
 	if err := headAlone(f, src); err != nil {
@@ -99,7 +99,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 	if err := o.stateAbsentKeys(f); err != nil {
 		return nil, err
 	}
-	// A tower converted alone carries its audio half, as a joined one does.
+	// A segment converted alone carries its audio half, as a joined one does.
 	alone := f
 	if vf == nil {
 		f = withoutAudio(f)
@@ -125,11 +125,11 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		return nil, err
 	}
 	if vf != nil {
-		if a := vf.Arch(); a != towerArch {
-			return nil, fmt.Errorf("convert: %s is architecture %q, not a vision tower", mmproj, a)
+		if a := vf.Arch(); a != segmentArch {
+			return nil, fmt.Errorf("convert: %s is architecture %q, not a vision segment", mmproj, a)
 		}
-		if f.Arch() == towerArch {
-			return nil, fmt.Errorf("convert: %s is itself a vision tower; the first "+
+		if f.Arch() == segmentArch {
+			return nil, fmt.Errorf("convert: %s is itself a vision segment; the first "+
 				"argument is the TEXT model", src)
 		}
 		af := vf
@@ -150,12 +150,12 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 				"these two files do not belong together",
 				mmproj, vs.Vision.ProjDim, src, s.Config.NEmbd)
 		}
-		// Only the tower's description and its tensors come across; its Config
+		// Only the segment's description and its tensors come across; its Config
 		// was a stand-in for a file with no language model in it.
 		s.Vision = vs.Vision
 		for i := range vs.Tensors {
 			if !vs.Tensors[i].Role.Vision() {
-				return nil, fmt.Errorf("convert: %s carries %q, which is not a tower "+
+				return nil, fmt.Errorf("convert: %s carries %q, which is not a segment "+
 					"tensor", mmproj, vs.Tensors[i].Name)
 			}
 		}
@@ -179,7 +179,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		if err := dropPaddedBlock(s, vp); err != nil {
 			return nil, err
 		}
-		if err := towerFFNByShape(s); err != nil {
+		if err := segmentFFNByShape(s); err != nil {
 			return nil, err
 		}
 		edge := vf.UintKey("vision.preproc_image_size", 0)
@@ -190,7 +190,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		if err := o.applyProcessorConfig(s.Vision); err != nil {
 			return nil, err
 		}
-		if s.Vision.Tower, err = statedTower(s, o); err != nil {
+		if s.Vision.Segment, err = statedSegment(s, o); err != nil {
 			return nil, err
 		}
 	}
@@ -202,7 +202,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 	}
 	stateToolForm(s, o.taken)
 	// The blocks' graphs last: over the publisher's config where one was
-	// applied, and the tower whose taps the first blocks add.
+	// applied, and the segment whose taps the first blocks add.
 	g, err := ggufGraph(f.Arch())
 	if err != nil {
 		return nil, err
@@ -225,9 +225,9 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 }
 
 // sourceOf translates a parsed source model into the container's own terms.
-// towerArch is the architecture every vision or audio tower's GGUF (an
+// segmentArch is the architecture every vision or audio segment's GGUF (an
 // mmproj) declares, whatever its projector.
-const towerArch = "clip"
+const segmentArch = "clip"
 
 func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	vocab, err := readTensorNames()
@@ -236,21 +236,21 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	}
 	s := &jlm.Source{}
 	var c *Config
-	var names *towerVocab
+	var names *segmentVocab
 	var proj *projStates
-	tower := f.Arch() == towerArch
-	if tower {
+	segment := f.Arch() == segmentArch
+	if segment {
 		v, p, err := visionOf(f)
 		proj = p
 		if err != nil {
 			return nil, err
 		}
-		if names, err = towerVocabOf(v, vocab); err != nil {
+		if names, err = segmentVocabOf(v, vocab); err != nil {
 			return nil, err
 		}
 		names.taken = taken
-		// A tower still needs a Config, because a container always has one; its
-		// language-model fields are the tower's where they mean the same thing.
+		// A segment still needs a Config, because a container always has one; its
+		// language-model fields are the segment's where they mean the same thing.
 		s.Vision = v
 		st := &Statement{}
 		if p != nil {
@@ -258,7 +258,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 				return nil, fmt.Errorf("convert: %v: %w", v.Projector, err)
 			}
 		}
-		c = &Config{Name: towerArch, Stated: st, Config: &jlm.Config{
+		c = &Config{Name: segmentArch, Stated: st, Config: &jlm.Config{
 			NLayer: v.NLayer, NEmbd: v.NEmbd, NHead: v.NHead,
 			NKVHead: v.NHead, HeadDim: v.NEmbd / max32(v.NHead, 1), NFFN: v.NFFN,
 			RMSEps: v.Eps, EmbdScale: 1, AttnFactor: 1, Flags: v.Flags,
@@ -285,14 +285,14 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	s.Tensors = make([]jlm.Tensor, 0, len(f.Tensors))
 	// Nemotron-H's one-mixer layers merge into blocks (convert/nemotronh.go).
 	var nemo *mixerPlan
-	if !tower && c.Stated.mergeMixers {
+	if !segment && c.Stated.mergeMixers {
 		if nemo, err = mixerPlanOf(f); err != nil {
 			return nil, fmt.Errorf("convert: %w", err)
 		}
 	}
 	experts := map[bankKey][]*jlm.Tensor{}
 	scales := map[string]float32{}
-	renames := towerNames(f, proj)
+	renames := segmentNames(f, proj)
 	stored := func(n string) bool { _, ok := f.Get(n); return ok }
 	moved, err := retargets(f.Arch(), stored)
 	if err != nil {
@@ -308,13 +308,13 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		if len(t.Dims) == 0 || len(t.Dims) > 4 {
 			return nil, fmt.Errorf("convert: %s has %d dimensions", t.Name, len(t.Dims))
 		}
-		if tower && names.unreadName(t.Name) {
+		if segment && names.unreadName(t.Name) {
 			continue
 		}
-		// A tower's tensor its vocabulary names no role for and its gathers
+		// A segment's tensor its vocabulary names no role for and its gathers
 		// read (Gemma 4's clipped-linear bounds, InternViT's layer scales)
 		// enters by its name alone.
-		if tower && c.Stated.gatherReads(t.Name) && !names.named(t.Name) {
+		if segment && c.Stated.gatherReads(t.Name) && !names.named(t.Name) {
 			e := jlm.Tensor{Role: jlm.RoleNone, Block: jlm.DenseBlock, Index: -1, NDim: uint8(len(t.Dims)), Data: f.Bytes(t), Name: t.Name}
 			copy(e.Dims[:], t.Dims)
 			if e.Type, err = typeOf(t.Type); err != nil {
@@ -325,7 +325,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		}
 		// A ternary projection's optional per-tensor scale is folded into
 		// its weight's blocks (ternaryTensors).
-		if w, ok := c.Stated.ternaryScaleOf(t.Name); ok && !tower {
+		if w, ok := c.Stated.ternaryScaleOf(t.Name); ok && !segment {
 			e := jlm.Tensor{NDim: uint8(len(t.Dims)), Data: f.Bytes(t), Name: t.Name}
 			copy(e.Dims[:], t.Dims)
 			if e.Type, err = typeOf(t.Type); err != nil {
@@ -343,7 +343,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		}
 		var role jlm.Role
 		var block, index int32
-		if tower {
+		if segment {
 			role, block, index, err = names.roleOf(t.Name)
 		} else {
 			role, block, index, err = vocab.identify(t.Name)
@@ -356,7 +356,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 			if (role == jlm.RoleAttnNorm2 || role == jlm.RoleAttnNorm2Bias) && !stored("blk.0.attn_norm_2.weight") {
 				return nil, fmt.Errorf("convert: %s: attn_norm_2 in a block when block 0 has none", t.Name)
 			}
-			// The text architecture's renames; a tower's roles are not its to
+			// The text architecture's renames; a segment's roles are not its to
 			// rewrite, and a merged container has both.
 			if r, ok := moved[role]; ok {
 				role = r
@@ -422,15 +422,15 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	if s.Tensors, err = predictTensors(s.Tensors, c); err != nil {
 		return nil, err
 	}
-	// A tower's staged blocks carry their places, {stage, place in the stage}.
-	if tower && proj != nil && proj.Blocks == "staged" {
+	// A segment's staged blocks carry their places, {stage, place in the stage}.
+	if segment && proj != nil && proj.Blocks == "staged" {
 		stagePlaces(s, stagedBlocks(f))
 	}
 	if err := statedTensors(c, s, ggufEnv(f)); err != nil {
 		return nil, err
 	}
 	prefix := "blk."
-	if tower {
+	if segment {
 		prefix = "v.blk."
 	}
 	if err := statedGathers(c, s, f, prefix); err != nil {
@@ -442,19 +442,19 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	if err := hashExpertsFit(c, s); err != nil {
 		return nil, err
 	}
-	if tower {
-		// The tower's two transforms: a 4-D conv kernel whose stride equals its
+	if segment {
+		// The segment's two transforms: a 4-D conv kernel whose stride equals its
 		// kernel is a matmul, and a verbatim F16 matrix is re-laid-out into the
 		// engine's packed layout. See convert/vision.go.
 		if err := checkDeepstack(f, s, proj); err != nil {
 			return nil, err
 		}
-		if err := prepareTower(s); err != nil {
+		if err := prepareSegment(s); err != nil {
 			return nil, err
 		}
 	}
-	// A tower's own file states its blocks' activations in its tower.
-	if !tower {
+	// A segment's own file states its blocks' activations in its segment.
+	if !segment {
 		if err := StateActivations(c, s); err != nil {
 			return nil, err
 		}
@@ -619,10 +619,10 @@ func widenedF32(x *jlm.Tensor) (*jlm.Tensor, error) {
 	return &w, nil
 }
 
-// prepareTower reshapes the patch embedding and quantizes every matrix the
-// tower multiplies by, so that a container's vision weights are all in this
+// prepareSegment reshapes the patch embedding and quantizes every matrix the
+// segment multiplies by, so that a container's vision weights are all in this
 // format's packed layout.
-func prepareTower(s *jlm.Source) error {
+func prepareSegment(s *jlm.Source) error {
 	v := s.Vision
 	if v == nil {
 		return fmt.Errorf("convert: a clip file with no vision description")
@@ -641,7 +641,7 @@ func prepareTower(s *jlm.Source) error {
 			}
 		}
 	}
-	return quantizeTower(s.Tensors)
+	return quantizeSegment(s.Tensors)
 }
 
 func max32(a, b uint32) uint32 {

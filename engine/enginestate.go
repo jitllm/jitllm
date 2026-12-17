@@ -25,7 +25,7 @@ type fuseCount struct {
 }
 
 // engineState is what an instance shares with the instances it makes itself
-// (its tower run, its drafts): the CPU device they run on, their step
+// (its segment run, its drafts): the CPU device they run on, their step
 // buffers, and the counters and faults of their steps.
 type engineState struct {
 	// fuse counts the instances' fused runs (fuseCount).

@@ -12,7 +12,7 @@ import (
 // as ffmpeg does (graph.OpSound), cut and padded as the segment reads it
 // (Model.ClipLength), through its entry, its chained blocks and its head,
 // one row of the text model's width for each row the blocks read.
-func (s *Instance) encodeClip(tr *towerRun, src model.InputSource, dst []float32) error {
+func (s *Instance) encodeClip(tr *segmentRun, src model.InputSource, dst []float32) error {
 	a := s.m.Container.Vision().Audio
 	tg := tr.seg.Graphs
 	tr.in.Rate, tr.in.MaxSamples = int(a.SampleRate), int(a.MaxSamples)
@@ -28,10 +28,10 @@ func (s *Instance) encodeClip(tr *towerRun, src model.InputSource, dst []float32
 	}
 	out := tr.out[:tg.Out*D]
 	if err := tr.s.chainRun(tr, tg, tr.in.Words, tr.in.Px, out, frames, rows); err != nil {
-		return fmt.Errorf("model: the audio tower: %w", err)
+		return fmt.Errorf("model: the audio segment: %w", err)
 	}
 	if len(dst) != rows*D {
-		return fmt.Errorf("a clip of %d rows and the tower writes %d", len(dst)/D, rows)
+		return fmt.Errorf("a clip of %d rows and the segment writes %d", len(dst)/D, rows)
 	}
 	copy(dst, out[:rows*D])
 	return nil

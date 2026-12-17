@@ -16,7 +16,7 @@
         {
           "name": "messages",
           "type": "array",
-          "note": "role and content; content is a string or content parts: text, image_url (a data: URL in base64, or an https URL when the server lists hosts it may fetch from) and video (its frames' image URLs as a list, or as {\"frames\": [...], \"fps\": rate}, the frames' pixels together bounded as /v1/systemone's are, on a model whose tower reads a video); PNG, JPEG, WebP, GIF, BMP or TIFF, at most 20 MiB each, 64 MiB and 8 pictures a request, 16777216 pixels each, on a model with a vision tower; file parts of text are the turn's text, audio parts are refused. tool_calls and tool_call_id carry a tool turn"
+          "note": "role and content; content is a string or content parts: text, image_url (a data: URL in base64, or an https URL when the server lists hosts it may fetch from) and video (its frames' image URLs as a list, or as {\"frames\": [...], \"fps\": rate}, the frames' pixels together bounded as /v1/systemone's are, on a model whose segment reads a video); PNG, JPEG, WebP, GIF, BMP or TIFF, at most 20 MiB each, 64 MiB and 8 pictures a request, 16777216 pixels each, on a model with a vision segment; file parts of text are the turn's text, audio parts are refused. tool_calls and tool_call_id carry a tool turn"
         },
         {
           "name": "max_tokens",
@@ -596,7 +596,7 @@
         {
           "name": "messages",
           "type": "array",
-          "note": "role and content; content is a string or blocks: text, image (source base64 with media_type image/png, image/jpeg, image/webp or image/gif, or url when the server lists hosts it may fetch from; at most 20 MiB each and 8 pictures a request, on a model with a vision tower), tool_use and tool_result; a document block is refused"
+          "note": "role and content; content is a string or blocks: text, image (source base64 with media_type image/png, image/jpeg, image/webp or image/gif, or url when the server lists hosts it may fetch from; at most 20 MiB each and 8 pictures a request, on a model with a vision segment), tool_use and tool_result; a document block is refused"
         },
         {
           "name": "system",
@@ -671,7 +671,7 @@
         {
           "name": "messages",
           "type": "array",
-          "note": "role, content, images (base64, on a model with a vision tower; at most 20 MiB each and 8 pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model"
+          "note": "role, content, images (base64, on a model with a vision segment; at most 20 MiB each and 8 pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model"
         },
         {
           "name": "tools",
@@ -746,7 +746,7 @@
         {
           "name": "images",
           "type": "array",
-          "note": "base64 pictures, on a model with a vision tower; refused with raw"
+          "note": "base64 pictures, on a model with a vision segment; refused with raw"
         },
         {
           "name": "raw",
@@ -1155,7 +1155,7 @@
         "/v1/chat/completions",
         "/v1/messages"
       ],
-      "when": "a picture for a model whose container carries no vision tower",
+      "when": "a picture for a model whose container carries no vision segment",
       "message": "does not accept images"
     },
     {
@@ -1198,7 +1198,7 @@
       "endpoints": [
         "/v1/systemone"
       ],
-      "when": "a voice clip for a model whose container carries no audio tower",
+      "when": "a voice clip for a model whose container carries no audio segment",
       "message": "does not accept audio"
     },
     {
@@ -1206,7 +1206,7 @@
       "endpoints": [
         "/v1/systemone"
       ],
-      "when": "a video for a model whose container states no tower that reads one",
+      "when": "a video for a model whose container states no segment that reads one",
       "message": "does not accept video"
     },
     {

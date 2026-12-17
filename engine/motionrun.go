@@ -45,13 +45,13 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 	return r.Rows[at : at+o.Width(r.Joints)]
 }
 
-// motionRun is an instance's motion denoiser: a tower run over its chained
+// motionRun is an instance's motion denoiser: a segment run over its chained
 // blocks, and a request's step input as the picture table holds it -- the
 // noisy frames, the text feature, the first heading and the guidance
 // weights, a float a word -- with the head's rows and the readout's, and
 // the template a request's text is rendered through (jlm.MotionTemplate).
 type motionRun struct {
-	tr     *towerRun
+	tr     *segmentRun
 	prompt *jinja.Template
 	mo     *jlm.Motion
 	in     []float32
@@ -65,7 +65,7 @@ type motionRun struct {
 
 // newMotionRun is the step loop of tr, the instance's run of its model's
 // motion denoiser.
-func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
+func (s *Instance) newMotionRun(tr *segmentRun) (*motionRun, error) {
 	mo := s.m.Container.Vision().Motion
 	src, ok := s.m.ChatTemplate(jlm.MotionTemplate)
 	if !ok {
@@ -249,7 +249,7 @@ func (mr *motionRun) readout() (MotionRows, error) {
 }
 
 // PlaceMotionChain puts the motion denoiser's first n blocks on dev and the
-// rest on the CPU device, as PlaceTowerChain does the vision tower's.
+// rest on the CPU device, as PlaceVisionChain does the vision segment's.
 func (s *Instance) PlaceMotionChain(dev nn.PictureRowsDevice, n int) error {
 	return s.placeChainOf(model.InputRows, dev, n)
 }

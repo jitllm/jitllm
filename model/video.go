@@ -119,7 +119,7 @@ func FrameSize(g *jlm.PictureGeometry, frames, w, h int) (int, int, error) {
 	return f[jlm.SqOw], f[jlm.SqOh], nil
 }
 
-// VideoPlan is how the tower reads a video (jlm.Video): what it samples, and
+// VideoPlan is how the segment reads a video (jlm.Video): what it samples, and
 // the square a group's frames are resized to, or a frame's last square
 // where it is read as a picture.
 type VideoPlan struct {
@@ -129,10 +129,10 @@ type VideoPlan struct {
 
 // VideoPlan is the plan for a video of n frames of w x h pixels at fps
 // frames a second, 0 where the caller states none.
-func (tg *TowerGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
+func (tg *SegmentGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
 	v := tg.Video
 	if v == nil {
-		return VideoPlan{}, fmt.Errorf("model: the tower reads no video")
+		return VideoPlan{}, fmt.Errorf("model: the segment reads no video")
 	}
 	if n < 1 || w < 1 || h < 1 {
 		return VideoPlan{}, fmt.Errorf("model: a video of %d frames of %dx%d", n, w, h)
@@ -300,7 +300,7 @@ func formatValue(f *jlm.ValueFormat, v float64) (string, error) {
 
 // VideoSquare is a video pair's square, its frames resized to ow x oh: the
 // smallest video class whose frame holds it, else the largest.
-func (tg *TowerGraphs) VideoSquare(ow, oh int) Square {
+func (tg *SegmentGraphs) VideoSquare(ow, oh int) Square {
 	c := 0
 	for c < len(tg.Videos)-1 && !tg.Videos[c].Pic.Holds(ow, oh) {
 		c++
@@ -314,7 +314,7 @@ func (tg *TowerGraphs) VideoSquare(ow, oh int) Square {
 // frames' rows, grid patch rows and extra rows beside them, for frames at
 // most side pixels a side, sized as the frames' geometry says
 // (jlm.Video.Frames) and tapped as a picture of its own size is.
-func videoEntry(t *jlm.Tower, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
+func videoEntry(t *jlm.Segment, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
 	v := t.Video
 	r := v.Pre[0].Ints
 	a := graph.Attrs{Pixels: px0, PicW: composer.PictureMaxSide, PicH: composer.PictureMaxSide, PicArea: side * side, PicLive: true}
@@ -329,7 +329,7 @@ func videoEntry(t *jlm.Tower, px0, px1 uint8, grid, extra, side int, f graph.Fac
 	a.PicBF16 = n.Kind == jlm.PreNormalizeBF16
 	if a.Chain == graph.ChainPIL {
 		a.Taps = composer.LiveTaps(a.Filter, int(math.Sqrt(float64(v.Frames.Bounds.MaxPix))))
-		// Its frames run in bands (towerClass.Band); the entry finishes
+		// Its frames run in bands (segmentClass.Band); the entry finishes
 		// their sums.
 		a.PicPass = graph.PicFinish
 	}
@@ -421,7 +421,7 @@ func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error
 				return VideoParts{}, err
 			}
 			// A group's rows see each other as a picture's do.
-			sp.Bidir = m.Container.Vision().Tower.Span.Bidir
+			sp.Bidir = m.Container.Vision().Segment.Span.Bidir
 			out.Spans = append(out.Spans, sp)
 		case it.IDs != nil:
 			toks = append(toks, it.IDs...)
@@ -569,7 +569,7 @@ func (m *Model) encodeText(text string) []int32 {
 }
 
 // videoKey names a video's picture -- a pair, or a frame read whole -- by
-// everything the tower reads of it: its frames, as pictureKey names one,
+// everything the segment reads of it: its frames, as pictureKey names one,
 // and the square they are resized to.
 func videoKey(sq Square, frames ...image.Image) (*RowsKey, error) {
 	hs := sha256.New()
@@ -591,7 +591,7 @@ func videoKey(sq Square, frames ...image.Image) (*RowsKey, error) {
 }
 
 // BandKey is the band graph a frame's picture op in sample format px takes
-// (towerClass.Band): a video pair's second frame (frame 1) its own.
+// (segmentClass.Band): a video pair's second frame (frame 1) its own.
 func BandKey(frame int, px uint8) uint8 { return uint8(frame)<<4 | px }
 
 // ColsKey is the band graph a band key's column bands run (graph.PicCols),
@@ -634,7 +634,7 @@ func columnBands(bands map[uint8]*graph.Graph, key uint8, f graph.Facts) error {
 }
 
 // PairKey is the entry a video pair of frames in sample formats px0 and px1
-// takes (TowerGraphs.Videos): every ordered pair of formats is an entry of
+// takes (SegmentGraphs.Videos): every ordered pair of formats is an entry of
 // its own, each frame's picture op reading its own layout.
 func PairKey(px0, px1 uint8) uint8 { return px0<<4 | px1 }
 

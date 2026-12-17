@@ -370,7 +370,7 @@ func (r *Remote) activate(path string) {
 	}
 	r.active, r.session, r.window = path, resp.Msg.GetSession().GetSessionId(), window
 	r.publishModels()
-	chatOK, vision, own := info.GetChatCapable(), info.GetHasVisionTower(), info.GetStatedSampling()
+	chatOK, vision, own := info.GetChatCapable(), info.GetHasVisionSegment(), info.GetStatedSampling()
 	thinks := model.Thinks(slices.Contains(info.GetCapabilities(), "thinking"), slices.Contains(info.GetCapabilities(), "reasoning_effort"))
 	r.sh.Post(func() {
 		if !chatOK {

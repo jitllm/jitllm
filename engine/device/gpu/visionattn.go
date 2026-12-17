@@ -10,11 +10,11 @@ package gpu
 // a chunk-sized q, run through the same score, softmax and accumulate kernels
 // built for the chunk's row count, and their output scattered back -- the same
 // arithmetic per row, only fewer rows at a time. Nothing else in the block
-// changes, and a tower whose planes fit runs exactly as before.
+// changes, and a segment whose planes fit runs exactly as before.
 
 // visionPlaneBudget is the most the two score planes of one vision block may
 // take before its attention goes in chunks. It is a ceiling: where the set
-// does not fit the device's room, resizeTower halves it (planeCap) down to
+// does not fit the device's room, resizeSegment halves it (planeCap) down to
 // minPlaneBudget, so free memory sets the budget below it. Above it a wider
 // plane only saves passes; the ceiling is this code's choice, unmeasured.
 const visionPlaneBudget = 128 << 20
@@ -33,7 +33,7 @@ func (g *devTier) planeBudget() int {
 }
 
 // minPlaneBudget is the least a tight budget narrows the score planes to
-// (resizeTower): below it the passes are too many for what they save.
+// (resizeSegment): below it the passes are too many for what they save.
 const minPlaneBudget = 4 << 20
 
 // visionChunk is how a vision block's attention takes its query rows: all of

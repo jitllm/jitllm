@@ -11,10 +11,10 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// audioOf reads f's audio tower, its blocks after nVis vision blocks, or nil
+// audioOf reads f's audio segment, its blocks after nVis vision blocks, or nil
 // for an mmproj with none or of an audio projector the library does not
 // state. The statement (projectors.json's audio entries) gives its
-// geometry, its tensors' names and layouts, and its tower.
+// geometry, its tensors' names and layouts, and its segment.
 func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jlm.Tensor, error) {
 	if v, ok := f.KV["clip.has_audio_encoder"]; !ok || v.Type != meta.Bool || len(v.Raw) != 1 || v.Raw[0] == 0 {
 		return nil, nil, nil
@@ -138,15 +138,15 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 		}
 	}
 	out = append(out, lay.frontTables(a)...)
-	if err := quantizeTower(out); err != nil {
+	if err := quantizeSegment(out); err != nil {
 		return nil, nil, err
 	}
-	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
-		towerTook(taken, proj), nil); err != nil {
-		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
+	if a.Segment, err = st.Segment.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
+		segmentTook(taken, proj), nil); err != nil {
+		return nil, nil, fmt.Errorf("convert: the audio segment: %w", err)
 	}
-	if err := a.Tower.Valid(); err != nil {
-		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
+	if err := a.Segment.Valid(); err != nil {
+		return nil, nil, fmt.Errorf("convert: the audio segment: %w", err)
 	}
 	return a, out, nil
 }
@@ -203,7 +203,7 @@ func slaneyFilterbank(sr, nfft, nmels int) []float32 {
 
 // audioLayout is how an audio statement lays its tensors out, by role name:
 // a tensor cut into halves, the second taking its own role (a GLU's value
-// and gate); a depthwise filter of taps by channels; vectors of the tower's
+// and gate); a depthwise filter of taps by channels; vectors of the segment's
 // width; a relative-position projection, which becomes its product with the
 // sinusoids the attention reads; a subsampling's convolutions -- full ones
 // as matrices, each of a window (kx, ky) over cin input channels (0 for

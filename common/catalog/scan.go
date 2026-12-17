@@ -58,7 +58,7 @@ func Scan(dirs []string) []Entry {
 						}
 					}
 				}
-				e.Tower = strings.Contains(strings.ToLower(de.Name()), "mmproj")
+				e.Segment = strings.Contains(strings.ToLower(de.Name()), "mmproj")
 			}
 			out = append(out, e)
 		}

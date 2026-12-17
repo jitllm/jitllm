@@ -27,7 +27,7 @@ func TestConvertArgsSplitsThePositionals(t *testing.T) {
 		{[]string{"hf://o/r", "out.jlm"}, "hf://o/r", "", "out.jlm"},
 		{[]string{"hf://o/r", "hf://o/v"}, "hf://o/r", "hf://o/v", ""},
 		{[]string{"hf://o/r", "hf://o/v", "out.jlm"}, "hf://o/r", "hf://o/v", "out.jlm"},
-		// Mixed, which is the VLM case: a text model here, a tower on the Hub.
+		// Mixed, which is the VLM case: a text model here, a segment on the Hub.
 		{[]string{"m.gguf", "https://huggingface.co/o/r/resolve/main/mmproj.gguf", "out.jlm"},
 			"m.gguf", "https://huggingface.co/o/r/resolve/main/mmproj.gguf", "out.jlm"},
 	} {

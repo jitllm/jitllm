@@ -33,7 +33,7 @@ func (s *Instance) inputSideW() int {
 }
 
 // givenSide says given rows carry the head of each row's side inputs: the
-// rows the tower's taps write (jlm.TowerTap), over the input rows' zeros
+// rows the segment's taps write (jlm.SegmentTap), over the input rows' zeros
 // (fillGivenSide).
 func (s *Instance) givenSide() bool { return s.c.TapsWidth() != 0 }
 
@@ -106,7 +106,7 @@ type blockWindow struct {
 }
 
 // attendWindows is each block's window in [lo, hi), as its graph states it. A
-// segment's blocks (a tower's, after the text's) attend over their own rows and slide over none.
+// segment's blocks (a segment's, after the text's) attend over their own rows and slide over none.
 func attendWindows(m *model.Model, lo, hi int) []blockWindow {
 	out := make([]blockWindow, max(hi, 0))
 	for li := max(lo, 0); li < len(out); li++ {

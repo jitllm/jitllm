@@ -11,7 +11,7 @@ import (
 // a string or as typed parts (Gemma 3's shape) is handed a message carrying
 // an image as parts, so it writes its image marker, while a text-only
 // message still renders as the string it is; a template that reads only a
-// string carries the tower's mark before the text for each image, and with
+// string carries the segment's mark before the text for each image, and with
 // no mark refuses the image rather than dropping it.
 func TestImagePartsReachABothShapeTemplate(t *testing.T) {
 	const both = `{%- for m in messages -%}<turn>{%- if m['content'] is string -%}{{ m['content'] }}` +

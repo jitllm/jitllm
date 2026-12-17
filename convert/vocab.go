@@ -28,7 +28,7 @@ func vocabOf(f *meta.File) (*jlm.Vocab, error) { return VocabOf(f) }
 func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 	model, _ := f.KV["tokenizer.ggml.model"].String()
 	if model == "" {
-		return nil, nil // no tokenizer in this file; a tower, say
+		return nil, nil // no tokenizer in this file; a segment, say
 	}
 	tms, err := tokenizerModels()
 	if err != nil {

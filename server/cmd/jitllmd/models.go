@@ -273,7 +273,7 @@ func describeModel(w io.Writer, m *v1.ModelInfo) {
 		fmt.Fprintf(w, "  hybrid       %d attention + %d linear (recurrent)\n",
 			m.GetAttentionBlocks(), m.GetLinearBlocks())
 	}
-	if m.GetHasVisionTower() {
+	if m.GetHasVisionSegment() {
 		fmt.Fprintf(w, "  vision       %d block(s), page %s\n",
 			m.GetVisionBlockCount(), bytesOf(m.GetVisionPageSize()))
 	}

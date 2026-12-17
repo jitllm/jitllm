@@ -1,9 +1,9 @@
 package jlm
 
 // The merger group's roles. A deepstack merger is DenseBlock with Index the
-// tower block it taps: the block page would be the right home for it, but at
+// segment block it taps: the block page would be the right home for it, but at
 // a static page size it would set every vision page's size (a 2x2 merger can
-// be three times a tower block), so it lives with the main merger.
+// be three times a segment block), so it lives with the main merger.
 const (
 	RoleVDsNorm     Role = 700 // [4*NEmbd], over the shuffled row
 	RoleVDsNormBias Role = 701
@@ -12,7 +12,7 @@ const (
 	RoleVDsFC2      Role = 704 // [k=4*NEmbd, rows=ProjDim]
 	RoleVDsFC2Bias  Role = 705
 
-	// A merging convolution's tower. RoleVEmbdNorm is the RMSNorm after the
+	// A merging convolution's segment. RoleVEmbdNorm is the RMSNorm after the
 	// patch embedding (v.norm_embd); RoleVMergeConv the 2x2 merging convolution as a
 	// matrix [k=Scale^2*NEmbd over (dy, dx, channel), rows=ProjDim];
 	// RoleVProjGate/Up/Down the projector's gated MLP, ProjDim to its
@@ -87,7 +87,7 @@ func visionRoleName(r Role) (string, bool) {
 }
 
 // visionFamilyRole is Role.Vision for the group's roles: every one is a
-// tower's.
+// segment's.
 func visionFamilyRole(r Role) bool { return r >= RoleVDsNorm && r <= RoleVImgEnd }
 
 // visionFamilyExpanded is Role.Expanded for the group's roles: the vectors a

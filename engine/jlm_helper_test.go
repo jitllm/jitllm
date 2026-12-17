@@ -157,7 +157,7 @@ func sweepJLM(t *testing.T, p string) (string, bool) {
 	return dst, dst != ""
 }
 
-// jlmOfPair converts a text model and, when given one, its vision tower into one
+// jlmOfPair converts a text model and, when given one, its vision segment into one
 // container. There is no second file on the weight path: see
 // convert.FromGGUFs.
 func jlmOfPair(t testing.TB, path, mmproj string) string {

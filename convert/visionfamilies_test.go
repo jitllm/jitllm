@@ -25,7 +25,7 @@ func randVals(r *rand.Rand, n int) []float32 {
 	return out
 }
 
-// mlp is the tower MLP in float64: fc2 . gelu(fc1 . x + b1) + b2, with fc1
+// mlp is the segment MLP in float64: fc2 . gelu(fc1 . x + b1) + b2, with fc1
 // [rows=f, k=e] and fc2 [rows=e, k=f] laid out k fastest.
 func mlp(x, fc1, b1, fc2, b2 []float32, e, f int) []float64 {
 	h := make([]float64, f)
@@ -165,9 +165,9 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 	}
 }
 
-// towerTable runs projector name's tensor table from the library on in, its
+// segmentTable runs projector name's tensor table from the library on in, its
 // sizes read off keys.
-func towerTable(t *testing.T, name string, in []jlm.Tensor, keys map[string]any) ([]jlm.Tensor, error) {
+func segmentTable(t *testing.T, name string, in []jlm.Tensor, keys map[string]any) ([]jlm.Tensor, error) {
 	t.Helper()
 	lib, err := projectorLibrary()
 	if err != nil {
@@ -186,17 +186,17 @@ func towerTable(t *testing.T, name string, in []jlm.Tensor, keys map[string]any)
 	return s.Tensors, err
 }
 
-// TestGemma3ProjectionIsTransposed lays the [text, tower] source matrix out k
+// TestGemma3ProjectionIsTransposed lays the [text, segment] source matrix out k
 // first, element for element, by gemma3's table; one already laid out so is
 // refused rather than turned back.
 func TestGemma3ProjectionIsTransposed(t *testing.T) {
 	r := rand.New(rand.NewSource(3))
-	const tower, text = 32, 48
-	src := randVals(r, tower*text) // GGUF [text, tower]: tower rows of text values
-	in := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, text, tower)
+	const segment, text = 32, 48
+	src := randVals(r, segment*text) // GGUF [text, segment]: segment rows of text values
+	in := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, text, segment)
 	in.Name = "mm.input_projection.weight"
-	keys := map[string]any{"vision.embedding_length": float64(tower)}
-	out, err := towerTable(t, "gemma3", []jlm.Tensor{in}, keys)
+	keys := map[string]any{"vision.embedding_length": float64(segment)}
+	out, err := segmentTable(t, "gemma3", []jlm.Tensor{in}, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,19 +204,19 @@ func TestGemma3ProjectionIsTransposed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := out[0].Dims; d[0] != tower || d[1] != text {
-		t.Fatalf("dims %v, want k=%d rows=%d", d[:2], tower, text)
+	if d := out[0].Dims; d[0] != segment || d[1] != text {
+		t.Fatalf("dims %v, want k=%d rows=%d", d[:2], segment, text)
 	}
 	for row := 0; row < text; row++ {
-		for k := 0; k < tower; k++ {
-			if got[row*tower+k] != src[k*text+row] {
-				t.Fatalf("row %d k %d: %v, want %v", row, k, got[row*tower+k], src[k*text+row])
+		for k := 0; k < segment; k++ {
+			if got[row*segment+k] != src[k*text+row] {
+				t.Fatalf("row %d k %d: %v, want %v", row, k, got[row*segment+k], src[k*text+row])
 			}
 		}
 	}
-	laid := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, tower, text)
+	laid := f32Tensor(t, jlm.RoleVProj, jlm.DenseBlock, src, segment, text)
 	laid.Name = in.Name
-	if _, err := towerTable(t, "gemma3", []jlm.Tensor{laid}, keys); err == nil {
+	if _, err := segmentTable(t, "gemma3", []jlm.Tensor{laid}, keys); err == nil {
 		t.Error("a projection already laid out k first was transposed")
 	}
 }
@@ -237,7 +237,7 @@ func TestPermuteMergerIsTheSameFunction(t *testing.T) {
 		if permute {
 			in := f32Tensor(t, jlm.RoleVMerge, jlm.DenseBlock, w, d*s2, d)
 			in.Name = "mm.patch_merger.weight"
-			out, err := towerTable(t, "pixtral", []jlm.Tensor{in}, keys)
+			out, err := segmentTable(t, "pixtral", []jlm.Tensor{in}, keys)
 			if err != nil {
 				t.Fatal(err)
 			}

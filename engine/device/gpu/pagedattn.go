@@ -112,7 +112,7 @@ func (g *devTier) kvPage() int {
 }
 
 // pagedPlan reports that a plan's attention history is paged on this device:
-// every text attention, MLA's latent included, but not a tower's, whose keys
+// every text attention, MLA's latent included, but not a segment's, whose keys
 // live for one encode and are not history.
 func (g *devTier) pagedPlan(p *nn.LayerPlan) bool {
 	return g.paged && !p.NonCausal

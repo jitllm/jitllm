@@ -12,7 +12,7 @@ import (
 // image tokens see each other in both directions. A non-causal call
 // (nn.LayerPlan.NonCausal) is one whole run by construction: every row counts
 // the call's rows. On its Windowed blocks each row attends inside its window
-// run: Qwen2.5-VL's tower. The windows are a property of the picture, not of
+// run: Qwen2.5-VL's segment. The windows are a property of the picture, not of
 // a block, so they are handed over once per picture and every windowed block
 // reads them.
 
@@ -23,7 +23,7 @@ func (g *GPU) SetKeyRuns(full, windowed []nn.KeyRun) {
 }
 
 // setKeyRuns is SetKeyRuns for session sid. The full runs are the session's:
-// its calls' rows are its own sequence's, and the composed tower reads its
+// its calls' rows are its own sequence's, and the composed segment reads its
 // windows from them (picWinDesc).
 func (g *GPU) setKeyRuns(sid uint64, full, windowed []nn.KeyRun) {
 	g.mu.Lock()

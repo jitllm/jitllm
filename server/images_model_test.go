@@ -19,8 +19,8 @@ import (
 	"github.com/jitllm/jitllm/engine"
 )
 
-// visionModel is the smallest container with a vision tower in the test
-// models: SmolVLM-256M, its idefics3 tower converted in and stated.
+// visionModel is the smallest container with a vision segment in the test
+// models: SmolVLM-256M, its idefics3 segment converted in and stated.
 const visionModel = "SmolVLM-256M-Instruct-Q8_0-vlm.jlm"
 
 const askPicture = "What is in this picture? Answer in one sentence."
@@ -154,7 +154,7 @@ func replyText(t *testing.T, url, path, body string) string {
 func TestImageRequestsMatchTheEngine(t *testing.T) {
 	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
 	if !lm.m.SeesPictures() {
-		t.Fatalf("%s carries no vision tower", visionModel)
+		t.Fatalf("%s carries no vision segment", visionModel)
 	}
 	quad := readTestdata(t, "quad-and-disc.png")
 	pink := readTestdata(t, "blue-purple-pink.lossy.webp")
@@ -224,7 +224,7 @@ func TestImageRequestsMatchTheEngine(t *testing.T) {
 	}
 }
 
-// TestNonVisionModelRefusesImages: a model with no tower answers a picture
+// TestNonVisionModelRefusesImages: a model with no segment answers a picture
 // with a 400 naming the model, through both shims.
 func TestNonVisionModelRefusesImages(t *testing.T) {
 	_, _, c := loadedEngine(t, chatModel, "txt", LoadOptions{})

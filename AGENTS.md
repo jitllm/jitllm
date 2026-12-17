@@ -26,7 +26,7 @@ matching evidence file and leave a pointer.
 | the scoreboard, any ratio against llama.cpp | `.notes/perf/current.md` |
 | amd64/arm64 kernels, packing, attention on the host | `.notes/engineering-history/cpu-kernels.md` |
 | PTX/SPIR-V/MSL, the IR, device prefill, tensor cores, Metal decode | `.notes/engineering-history/gpu-kernels.md` |
-| a new architecture, tokenizer, MoE, the vision tower, the chat template | `.notes/engineering-history/model-correctness.md` |
+| a new architecture, tokenizer, MoE, the vision segment, the chat template | `.notes/engineering-history/model-correctness.md` |
 | the pool, dispatch, the JIT's structure, benchmark harnesses, the measurement method | `.notes/engineering-history/scheduling-and-measurement.md` |
 | CPU/GPU seam, VRAM budgets, what goes on the card, paging, the prefix cache | `.notes/engineering-history/placement.md` |
 | what is open, and the levers shelved for being small | `.notes/open-questions.md` |
@@ -328,7 +328,7 @@ balance (fewer instructions, 13.5% slower).
 ## RULE 7: the architecture list is a LIST, and adding one is a decision.
 
 The library's files (`convert/models/*.json`) are the list: their `gguf`
-lists are the GGUF architectures (`convert.Architectures`, with the towers'
+lists are the GGUF architectures (`convert.Architectures`, with the segments'
 `clip`), their `classes` the safetensors classes (`convert.HFClasses`), and
 `convert/projectors.json`'s entries the list of projectors. Each is a
 statement over the graph's ops, not code. A source none of them states is
@@ -376,9 +376,9 @@ an addition is chosen from and priced against.
 5. **The five principles' gates**, with the model added to each gate's list.
    The census's list is checked: `engine.TestTheCensusCoversEveryFeature` fails
    until a model it runs takes every feature the new statement states (each
-   op of its graph, its front and its tower by what it computes, each
+   op of its graph, its front and its segment by what it computes, each
    container field, and each choice the readout, rotary, generation,
-   tool-form, tower-tensor and picture tables state) and carries the new
+   tool-form, segment-tensor and picture tables state) and carries the new
    projector.
 6. **A real checkpoint against llama.cpp**, teacher-forced
    (`TestGreedyMatchesLlamaCpp`; `JITLLM_GREEDY_MODEL` names one over its size
@@ -679,7 +679,7 @@ The SSE tier binds the same way on amd64:
 - **Run the WHOLE suite on the SSE host, not a filtered slice**, natively on the
   Atom:
 
-      model.test -test.run 'TestEveryModelRunsSSE|TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestHybridRuns|TestStatedTowerEncodesAPicture'
+      model.test -test.run 'TestEveryModelRunsSSE|TestGreedyMatchesLlamaCpp|TestBatchMatchesForward|TestPrefillMatchesForward|TestEveryModelRunsGenerated|TestHybridRuns|TestStatedSegmentEncodesAPicture'
 
 - **The SSE and AVX2 tiers are two transcriptions, not one**: a comparison
   between them pins the KV width and holds the SSE arm to a same-process control
@@ -755,7 +755,7 @@ one grep and has paid six times: a comment claiming the IR was "not getting"
 shared memory, one claiming folding the projection in "saves nothing", one
 claiming qwen2 biases were not loaded (they were), one claiming they were (they
 were not), a 5% threshold living on in a source comment after the rule that set
-it was retired, and one claiming the vision tower has no block pages. The same
+it was retired, and one claiming the vision segment has no block pages. The same
 holds for a number cited as measured: check that the measurement it came from
 still stands.
 
@@ -950,65 +950,65 @@ AGENTS.md", 15u); `.notes/design/device-sessions.md`.
 
 ## There is one model. Vision is not a second one.
 
-**A vision tower is a transformer over patches.** Every way the engine once
+**A vision segment is a transformer over patches.** Every way the engine once
 treated it as a separate thing (a second GGUF, loader, container, page budget,
 JIT and state) was llama.cpp's technical debt, not a property of the model.
 
 - **GGUF is the converter's input, so the two-file contract dies at
   conversion**: `jitllm convert model.gguf mmproj.gguf out.jlm`. `model.Open`
-  builds the tower when the container carries one; there is no `OpenTower`
+  builds the segment when the container carries one; there is no `OpenSegment`
   and no `-mmproj`. A projector width that does not match the text model is
   refused at conversion, where there is a file in front of a person.
-- **The converter states the tower; the engine knows no family.** What a
+- **The converter states the segment; the engine knows no family.** What a
   family's reference does -- its preprocessing steps, its entry and head as
   programs of ops, its block's attributes, its picture's markers -- is written
-  into the container at conversion (`jlm.Tower`), and `model.Open` lowers that
+  into the container at conversion (`jlm.Segment`), and `model.Open` lowers that
   record into graphs, never switching on `Projector`. A family the converter
   does not state yet is refused at Open by name.
 - **Two page arrays, one pager.** Vision block i is at
   `VisDataOff + i*VisPageSize`, because one page size is wrong in both
   directions; vision blocks occupy `NBlocks..NBlocks+NVisBlocks-1` of one block
   space, so residency, eviction and the budget (in bytes, `jlm.File.SetBudget`)
-  are written once. The pager does not know a tower exists.
-- **The tower is a segment of the model, run by the one runner**: its blocks are
+  are written once. The pager does not know a segment exists.
+- **A segment is part of the one model, run by the one runner**: its blocks are
   `Model.layers[NBlocks:]`, run through the text runner's block body on the text
   State's JIT and pool. Two pools on six P-cores is the worst configuration this
   engine has. `.notes/design/vision-as-blocks.md` is the design.
 - **A picture is a span of the prompt, not a stage before it**: the prefill
-  encodes it through the tower's instance wherever its rows are not restored
-  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the tower
+  encodes it through the segment's instance wherever its rows are not restored
+  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the segment
   reads, known before a block runs), so the prefix cache names the rows after
-  it as it names text, and a restore past the picture runs no tower block
+  it as it names text, and a restore past the picture runs no segment block
   (`TestTwoTurnImageChatRestoresPastThePicture`).
 - **A picture of a size of its own** (`jlm.PreResizeLive`) is encoded in the
   smallest of the squares the entry is formed for at placement, its rows the
   call's live rows (`composer.TestComposedCPUFoldFollowsTheCall`).
-- **The tower runs on the device** through the one placement path
+- **The segment runs on the device** through the one placement path
   (`Instance.offerRange`); a block the device cannot express is declined by the
   device, never withheld by the model (RULE 8a). A vision block is one
   submission: bidirectional attention needs every row's k and v first.
-- Gates: `jlm.TestTowerRefusesWhatItCannotRead`, each stater's
-  `convert.Test*StatesItsTower` (SmolVLM, Gemma 3, llava, InternVL, Qwen2-VL,
+- Gates: `jlm.TestSegmentRefusesWhatItCannotRead`, each stater's
+  `convert.Test*StatesItsSegment` (SmolVLM, Gemma 3, llava, InternVL, Qwen2-VL,
   Qwen2.5-VL, Qwen3.5-VL) and `convert.TestQwen3VLStatesItsTaps`,
-  `TestStatedTowerComposesOnTheCPU`, `TestStatedTowerBlocksArePagedBlocks`,
-  `TestStatedTowerEncodesAPicture`, `TestWarmImageEncodeDoesNotAllocate`,
-  `TestStatedTowerSeesThePicture` and each family's `Test*TowerSeesThePicture`
-  (a blank picture is the violation), `TestTowerBlocksMoveBetweenDevices` (to the
+  `TestStatedSegmentComposesOnTheCPU`, `TestStatedSegmentBlocksArePagedBlocks`,
+  `TestStatedSegmentEncodesAPicture`, `TestWarmImageEncodeDoesNotAllocate`,
+  `TestStatedSegmentSeesThePicture` and each family's `Test*SegmentSeesThePicture`
+  (a blank picture is the violation), `TestSegmentBlocksMoveBetweenDevices` (to the
   CPU and back between pictures, each picture its placement's rows),
-  `TestTowerHoldsOneBlocksHistory`, `TestStatedTowerRunsOnTheCard` (every
-  block and a partial seam, against the CPU), `TestQwen2VLTowerMatchesTransformers`
+  `TestSegmentHoldsOneBlocksHistory`, `TestStatedSegmentRunsOnTheCard` (every
+  block and a partial seam, against the CPU), `TestQwen2VLSegmentMatchesTransformers`
   (Qwen2-VL's, Qwen2.5-VL's, Qwen3.5-VL's and Qwen3-VL's: the processor's
-  samples, every one, the tower's rows and Qwen3-VL's taps'),
-  `TestQwen2VLTowerRunsOnTheCard` (their grid rotary from the card's own table,
+  samples, every one, the segment's rows and Qwen3-VL's taps'),
+  `TestQwen2VLSegmentRunsOnTheCard` (their grid rotary from the card's own table,
   Qwen2.5-VL's windows and Qwen3-VL's taps, every block and a half seam),
   `TestQwen2VLMatchesTransformers`, the M-RoPE gates (`TestMRope*`, the text
-  side on transformers' own tower rows), the real checkpoints against
-  transformers (`TestRealTowersMatchTransformers`: Gemma 4, Gemma 3n and
-  Ministral 3's towers; `TestQwenVLRealMatchesTransformers`: the Qwen family's
+  side on transformers' own segment rows), the real checkpoints against
+  transformers (`TestRealSegmentsMatchTransformers`: Gemma 4, Gemma 3n and
+  Ministral 3's segments; `TestQwenVLRealMatchesTransformers`: the Qwen family's
   and HunyuanOCR's whole models; `TestLFM2VLRealMatchesTransformers`: LFM2-VL's
-  tower converted with its publisher's processor config;
+  segment converted with its publisher's processor config;
   `TestKimiVLRealMatchesMoonshot` and `TestPhi4RealMatchesTransformers`: Kimi-VL's
-  and Phi-4-reasoning-vision's towers against their own code), `TestChatSpansFollowTheTemplate`,
+  and Phi-4-reasoning-vision's segments against their own code), `TestChatSpansFollowTheTemplate`,
   `TestPictureFormatsEncodeAsTheirPixels`, `composer.TestComposedCPUPicture*`,
   `composer.TestComposedCPURegroup`, `composer.TestComposedCPUPatchifyTiles`
   and `composer.TestComposedCPUUntile` (the windows' order, against
@@ -1016,7 +1016,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   and `composer.TestComposedCPUPosResampleCubic` (a learned table at the
   picture's grid, fast_pos_embed_interpolate and grid_sample's bicubic);
   through the front ends
-  `server.TestImageRequestsMatchTheEngine`, `cmd/jitllm.TestImageRunsThroughTheTower`
+  `server.TestImageRequestsMatchTheEngine`, `cmd/jitllm.TestImageRunsThroughTheSegment`
   (a run restored past the picture answers alike) and
   `common/engine.TestAnAttachedPictureReachesTheModel` (a follow-up turn sees
   the picture in its history).
@@ -1029,10 +1029,10 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   `.notes/divergences.md`. Every pixel and patch passes through generated code
   (`graph.OpPicture`, `graph.OpPatchify`): the decoded rows, the resize, the
   normalisation, the patch gather and the position tables built per grid;
-  what is Go is geometry from the sizes and the tower's constant tables
+  what is Go is geometry from the sizes and the segment's constant tables
   (`TestImagePathRunsGeneratedCode`).
 - **A gate against transformers runs the PROJECTOR ALONE too**
-  (`TestProjectorMatchesTransformers`): the tower's int8 activations put
+  (`TestProjectorMatchesTransformers`): the segment's int8 activations put
   end-to-end features wider than what the projector's own errors move.
 - **The class token goes where the reference puts it** (InternVL first, as
   transformers does and llama.cpp does not; Llama 4 last).

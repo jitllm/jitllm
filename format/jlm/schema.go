@@ -336,7 +336,7 @@ const (
 
 	// A linear-attention block: a causal convolution and a gated delta rule
 	// over a recurrent state. See LayerLinearAttn. The codes start at 96
-	// because 64..95 are the vision tower's; a role code is an on-disk
+	// because 64..95 are the vision segment's; a role code is an on-disk
 	// identifier, and two roles sharing one resolve tensors to the wrong node.
 	//
 	// RoleFusedInProj is a source's fused input projection, one matrix whose
@@ -390,7 +390,7 @@ const (
 	RoleSSMGA Role = 115 // output gate down-projection, NEmbd -> r
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
-	// Vision tower. Its blocks are a second page array (see Role.Vision).
+	// Vision segment. Its blocks are a second page array (see Role.Vision).
 	RoleVPatchEmbd    Role = 64
 	RoleVPatchBias    Role = 65
 	RoleVPosEmbd      Role = 66
@@ -415,11 +415,11 @@ const (
 	RoleVFC2          Role = 85
 	RoleVFC2Bias      Role = 86
 	// 87-91 are CLIP's, and the range stops at 95 because RoleFusedInProj is
-	// 96. These are the four things a CLIP tower has and an idefics3 one does
+	// 96. These are the four things a CLIP segment has and an idefics3 one does
 	// not, plus the projector's second matrix.
 	//
 	// RoleVClassEmbd is one embedding prepended to the patch sequence, so the
-	// tower's sequence is Patches()+1 rows and its position table has one more
+	// segment's sequence is Patches()+1 rows and its position table has one more
 	// row than it has patches.
 	RoleVClassEmbd Role = 87
 	// RoleVPreNorm/Bias is a LayerNorm over the whole sequence before block 0.
@@ -437,9 +437,9 @@ const (
 	// LayerNorm with a bias over the pixel-shuffled row).
 	RoleVProjNorm     Role = 92
 	RoleVProjNormBias Role = 93
-	// RoleVFFNGate/Bias is a gated tower MLP's gate (Qwen2.5-VL's SwiGLU):
+	// RoleVFFNGate/Bias is a gated segment MLP's gate (Qwen2.5-VL's SwiGLU):
 	// silu(gate x + b) * (up x + b), then down. Past the text range, since the
-	// tower's own range is full; Role.Vision names both ranges.
+	// segment's own range is full; Role.Vision names both ranges.
 	RoleVFFNGate     Role = 200
 	RoleVFFNGateBias Role = 201
 
@@ -475,7 +475,7 @@ const (
 	RolePredictEmbd       Role = 129 // [k=n_embd, rows=n_vocab]
 
 	// MiniCPM-V's resampler projector: a perceiver with one cross-attention
-	// layer whose Queries learned queries attend over the tower's patches. Its
+	// layer whose Queries learned queries attend over the segment's patches. Its
 	// own range, far from every other, because three vision families were
 	// added at once and role codes are the container's, forever. Every one is
 	// a dense-block tensor (see Role.Vision).
@@ -968,11 +968,11 @@ func TypeOf(t quant.Type) (Type, bool) {
 	return 0, false
 }
 
-// Vision reports whether this role belongs to the vision tower, which decides
+// Vision reports whether this role belongs to the vision segment, which decides
 // which page array the tensor lives in: one container, two arrays. There are
-// two arrays because one page size is wrong in both directions (SmolVLM's tower
+// two arrays because one page size is wrong in both directions (SmolVLM's segment
 // blocks are twice its text blocks; a 30B's text blocks are a hundred times
-// any tower's), and two static sizes keep addressing an index.
+// any segment's), and two static sizes keep addressing an index.
 func (r Role) Vision() bool {
 	return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
 		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r) || motionRole(r)
@@ -1003,7 +1003,7 @@ func (r Role) Expanded() bool {
 		RoleAttnQANorm, RoleAttnKVANorm,
 		// One float per expert, read once at load like every other bias here.
 		RoleExpProbsB,
-		// The tower's per-block vectors too: buildTower reads every norm and
+		// The segment's per-block vectors too: buildSegment reads every norm and
 		// bias at load, so leaving them in the pages forced the whole
 		// container to be read before one LayerNorm.
 		RoleVAttnNorm, RoleVAttnNormBias, RoleVFFNNorm, RoleVFFNNormBias,

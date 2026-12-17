@@ -1,5 +1,5 @@
 // Package library is the list of models jitllm can fetch by name: for each, a
-// Hugging Face repository, the file in it, and the vision tower beside it when
+// Hugging Face repository, the file in it, and the vision segment beside it when
 // there is one.
 //
 // An entry is a claim that the file converts and runs: it gets in by being
@@ -35,7 +35,7 @@ type Model struct {
 	Rev  string // the commit the entry was verified at
 	File string // the model's GGUF
 
-	// MMProj is the vision tower's GGUF, "" for a text model. MMProjRepo and
+	// MMProj is the vision segment's GGUF, "" for a text model. MMProjRepo and
 	// MMProjRev name its repository when it is not Repo.
 	MMProj, MMProjRepo, MMProjRev string
 
@@ -56,8 +56,8 @@ func (m Model) Vision() bool { return m.MMProj != "" }
 // Ref is the model file's Hugging Face reference.
 func (m Model) Ref() hf.Ref { return hf.Ref{Repo: m.Repo, Rev: m.rev(), File: m.File} }
 
-// TowerRef is the vision tower's reference; ok is false for a text model.
-func (m Model) TowerRef() (r hf.Ref, ok bool) {
+// SegmentRef is the vision segment's reference; ok is false for a text model.
+func (m Model) SegmentRef() (r hf.Ref, ok bool) {
 	if m.MMProj == "" {
 		return hf.Ref{}, false
 	}

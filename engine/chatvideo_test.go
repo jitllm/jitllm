@@ -59,7 +59,7 @@ func TestChatVideoFollowsTheProcessor(t *testing.T) {
 	if len(g.Video.RGB) != g.Video.N*g.Video.H*g.Video.W*3 || len(g.Picture.RGB) != g.Picture.H*g.Picture.W*3 {
 		t.Fatalf("the golden's video holds %d bytes for %d frames of %dx%d", len(g.Video.RGB), g.Video.N, g.Video.W, g.Video.H)
 	}
-	m, _, _ := openQVLTower(t, name)
+	m, _, _ := openQVLSegment(t, name)
 	defer m.Close()
 	pad := func(s string) int32 {
 		ids := m.Vocab.EncodeSpecial(s, false)

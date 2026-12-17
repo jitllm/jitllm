@@ -10,7 +10,7 @@ import (
 )
 
 // mjStreams is the residual's streams a graph states (jlm.Streams), each
-// program ops of the tower op language built by stateProg, its expressions
+// program ops of the segment op language built by stateProg, its expressions
 // over a block's facts (blockFacts.vars) and its weights by the graph's
 // tensor names: Count the streams; Expand stream k's input row from the
 // embedding, Var the stream, from 1; Block each block's reads and writes,
@@ -18,20 +18,20 @@ import (
 // first block's facts. Defs are op lists an op calls by name. Where If, over
 // the first block's facts, does not hold, the model has no streams.
 type mjStreams struct {
-	If     string                 `json:"if"`
-	Count  string                 `json:"count"`
-	Defs   map[string][]mjTowerOp `json:"defs"`
-	Expand *mjStreamProgs         `json:"expand"`
-	Block  mjStreamBlock          `json:"block"`
-	Head   *mjSubStreams          `json:"head"`
+	If     string                   `json:"if"`
+	Count  string                   `json:"count"`
+	Defs   map[string][]mjSegmentOp `json:"defs"`
+	Expand *mjStreamProgs           `json:"expand"`
+	Block  mjStreamBlock            `json:"block"`
+	Head   *mjSubStreams            `json:"head"`
 }
 
 // mjStreamProgs is a program for each stream, Var its index; Copy, true,
 // states none, each stream a copy of what it is made from (jlm.Streams).
 type mjStreamProgs struct {
-	Var  string      `json:"var"`
-	Ops  []mjTowerOp `json:"ops"`
-	Copy bool        `json:"copy"`
+	Var  string        `json:"var"`
+	Ops  []mjSegmentOp `json:"ops"`
+	Copy bool          `json:"copy"`
 }
 
 // mjStreamBlock is a block's use of the streams (jlm.BlockStreams): Bank
@@ -55,10 +55,10 @@ type mjSubStreams struct {
 	ReadIf  string         `json:"read_if"`
 	JoinIf  string         `json:"join_if"`
 	From    []string       `json:"from"`
-	Read    []mjTowerOp    `json:"read"`
+	Read    []mjSegmentOp  `json:"read"`
 	Exports []string       `json:"exports"`
-	Join    []mjTowerOp    `json:"join"`
-	Post    []mjTowerOp    `json:"post"`
+	Join    []mjSegmentOp  `json:"join"`
+	Post    []mjSegmentOp  `json:"post"`
 	Writes  *mjStreamProgs `json:"writes"`
 }
 
@@ -79,7 +79,7 @@ func (st *mjStreams) check(g *mjGraph, names tensorNames) error {
 		}
 		return nil
 	}
-	var progs [][]mjTowerOp
+	var progs [][]mjSegmentOp
 	for _, d := range st.Defs {
 		progs = append(progs, d)
 	}
@@ -367,7 +367,7 @@ func streamSub(u *mjSubStreams, sp *stateProg, held func(string) bool, n int) (j
 			out.Exports = append(out.Exports, v)
 		}
 	}
-	prog := func(ops []mjTowerOp, nin int) (*jlm.Program, error) {
+	prog := func(ops []mjSegmentOp, nin int) (*jlm.Program, error) {
 		if ops == nil {
 			return nil, nil
 		}

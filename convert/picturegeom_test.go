@@ -97,12 +97,12 @@ func TestNaflexGeometryMatchesProcessor(t *testing.T) {
 	t.Logf("%d sizes, every one the processor's (%d clamped); unclamped, they part", len(gold.Sizes), clamped)
 }
 
-// TestPictureRulesAreTheTowers holds the library's picture rules to its
-// towers: the rules check, every rule is the one some tower's steps (or its
+// TestPictureRulesAreTheSegments holds the library's picture rules to its
+// segments: the rules check, every rule is the one some segment's steps (or its
 // video's) take, and a library that breaks the rules' contract is refused
 // -- a rule reading an undeclared step, two rules reading the same steps, a
 // processor's step of no code, an expression outside the language.
-func TestPictureRulesAreTheTowers(t *testing.T) {
+func TestPictureRulesAreTheSegments(t *testing.T) {
 	l, err := pictureLibrary()
 	if err != nil {
 		t.Fatal(err)
@@ -135,20 +135,20 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 		t.Errorf("%s's steps %v are no rule's", name, kinds)
 	}
 	for name, p := range projs {
-		if p.Tower == nil {
+		if p.Segment == nil {
 			continue
 		}
-		take(name, p.Tower.Pre)
-		for class, pre := range p.Tower.Processors {
+		take(name, p.Segment.Pre)
+		for class, pre := range p.Segment.Processors {
 			take(name+"'s "+class, pre)
 		}
-		if v := p.Tower.Video; v != nil && len(v.Pre) > 0 {
+		if v := p.Segment.Video; v != nil && len(v.Pre) > 0 {
 			take(name+"'s video", v.Pre)
 		}
 	}
 	for rn := range l.Rules {
 		if !taken[rn] {
-			t.Errorf("rule %s is no tower's", rn)
+			t.Errorf("rule %s is no segment's", rn)
 		}
 	}
 	for name, edit := range map[string]func(l *mjPictures){
@@ -170,7 +170,7 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 			t.Errorf("VIOLATION: a library of %s checks", name)
 		}
 	}
-	t.Logf("%d rules, each a tower's", len(taken))
+	t.Logf("%d rules, each a segment's", len(taken))
 }
 
 // TestANewProcessorIsALibraryEntry states a processor no family has -- the

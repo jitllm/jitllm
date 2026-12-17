@@ -23,8 +23,8 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// Request is one conversion: a source model, optionally its vision tower, and
-// the container to write. The tower is an input; one container carries both
+// Request is one conversion: a source model, optionally its vision segment, and
+// the container to write. The segment is an input; one container carries both
 // text and vision blocks.
 type Request struct {
 	Src    string
@@ -53,7 +53,7 @@ func PrimaryDir(dirs []string) string {
 // Plan resolves a request and refuses the ones that cannot work, with the
 // reason a person can act on. It is separate from [Run] so the refusals
 // (missing source, destination equal to source, an mmproj handed to a
-// HuggingFace directory, which carries its own tower) are testable without
+// HuggingFace directory, which carries its own segment) are testable without
 // converting anything.
 func Plan(req Request) (Request, error) {
 	out := Request{
@@ -74,7 +74,7 @@ func Plan(req Request) (Request, error) {
 	if st && out.MMProj != "" {
 		return out, fmt.Errorf(
 			"%s is a safetensors model and %s is an mmproj: the two-file contract "+
-				"is GGUF's, and a HuggingFace tower lives in the model directory",
+				"is GGUF's, and a HuggingFace segment lives in the model directory",
 			out.Src, out.MMProj)
 	}
 	if !st && fi.IsDir() {
@@ -82,7 +82,7 @@ func Plan(req Request) (Request, error) {
 	}
 	if out.MMProj != "" {
 		if _, err := os.Stat(out.MMProj); err != nil {
-			return out, fmt.Errorf("vision tower: %w", err)
+			return out, fmt.Errorf("vision segment: %w", err)
 		}
 	}
 
@@ -93,7 +93,7 @@ func Plan(req Request) (Request, error) {
 		return out, fmt.Errorf("refusing to write %s over itself", out.Src)
 	}
 	if out.MMProj != "" && out.Dst == out.MMProj {
-		return out, fmt.Errorf("refusing to write %s over the vision tower", out.Dst)
+		return out, fmt.Errorf("refusing to write %s over the vision segment", out.Dst)
 	}
 	return out, nil
 }
@@ -310,7 +310,7 @@ func ReplaceNote(dst string) string {
 
 // Reconvert is what rebuilding a container takes.
 type Reconvert struct {
-	// Req is the form, filled: the guessed source, no tower, the container as
+	// Req is the form, filled: the guessed source, no segment, the container as
 	// the destination.
 	Req Request
 	// Note is the sentence that says what is missing, or "" when Start.
@@ -335,8 +335,8 @@ func PlanReconvert(path string, busy bool) Reconvert {
 
 	if _, err := os.Stat(guess); err != nil {
 		r.Note = filepath.Base(guess) + " is not beside this model. Pick the GGUF it was made from, then press Convert."
-		if tower, _, _ := catalog.HasTower(path); tower {
-			r.Note += " Add its mmproj file as the vision tower too."
+		if segment, _, _ := catalog.HasSegment(path); segment {
+			r.Note += " Add its mmproj file as the vision segment too."
 		}
 		r.Status = "pick the source for " + base
 		return r
@@ -355,14 +355,14 @@ func PlanReconvert(path string, busy bool) Reconvert {
 		r.Note = base + " was made by a newer version of the app. Update the app to load it, or press Convert to rebuild it for this one."
 		return r
 	}
-	// Nor a vision model rebuilt without its tower: nothing records which
+	// Nor a vision model rebuilt without its segment: nothing records which
 	// mmproj a container came from, so a one-step rebuild would be text-only.
-	switch tower, known, _ := catalog.HasTower(path); {
+	switch segment, known, _ := catalog.HasSegment(path); {
 	case !known:
-		r.Note = "If " + base + " could see pictures, add its mmproj file as the vision tower. Then press Convert."
+		r.Note = "If " + base + " could see pictures, add its mmproj file as the vision segment. Then press Convert."
 		return r
-	case tower:
-		r.Note = base + " can see pictures: add its mmproj file as the vision tower, then press Convert."
+	case segment:
+		r.Note = base + " can see pictures: add its mmproj file as the vision segment, then press Convert."
 		return r
 	}
 	r.Start = true
@@ -370,7 +370,7 @@ func PlanReconvert(path string, busy bool) Reconvert {
 }
 
 // SourceFacts is a source file's line of facts: its format, quantization,
-// size, and whether it is a vision tower.
+// size, and whether it is a vision segment.
 func SourceFacts(e catalog.Entry) string {
 	kind := "GGUF"
 	if e.Kind == catalog.KindSafetensors {
@@ -381,14 +381,14 @@ func SourceFacts(e catalog.Entry) string {
 		parts = append(parts, e.Quant)
 	}
 	parts = append(parts, session.Bytes(uint64(max(e.Size, 0))))
-	if e.Tower {
-		parts = append(parts, "a vision tower")
+	if e.Segment {
+		parts = append(parts, "a vision segment")
 	}
 	return strings.Join(parts, " · ")
 }
 
 // SourceState is a source file's state in words: whether its container exists
-// and loads, or where a vision tower goes.
+// and loads, or where a vision segment goes.
 func SourceState(e catalog.Entry) string {
 	switch SourceContainer(e) {
 	case "--":
@@ -404,11 +404,11 @@ func SourceState(e catalog.Entry) string {
 }
 
 // SourceContainer says whether the file's container exists and loads: "--"
-// for a tower, "none", "converted", "newer" or "outdated".
+// for a segment, "none", "converted", "newer" or "outdated".
 func SourceContainer(e catalog.Entry) string {
 	switch {
-	case e.Tower:
-		return "--" // a tower goes inside its model's container
+	case e.Segment:
+		return "--" // a segment goes inside its model's container
 	case e.TargetVersion == 0:
 		return "none"
 	case e.TargetVersion == catalog.CurrentVersion:

@@ -4,7 +4,7 @@ import "github.com/jitllm/jitllm/format/jlm"
 
 // A video's statement (jlm.Video) is expressions of its sizes and pieces of
 // its prompt. These build them from what a processor does; each family's
-// processor is stated with them in its tower's stater, and the engine only
+// processor is stated with them in its segment's stater, and the engine only
 // evaluates what is stated.
 
 // sizes builds an expression of a video's sizes term by term.
@@ -25,9 +25,9 @@ func valuePiece(e jlm.Expr, f jlm.ValueFormat) jlm.VideoPiece {
 	return jlm.VideoPiece{Kind: jlm.PieceValue, Value: e, Format: f}
 }
 
-// pictureSpan is a group's rows between the picture's markers, as the tower
+// pictureSpan is a group's rows between the picture's markers, as the segment
 // span states them.
-func pictureSpan(t *jlm.TowerSpan) []jlm.VideoPiece {
+func pictureSpan(t *jlm.SegmentSpan) []jlm.VideoPiece {
 	var ps []jlm.VideoPiece
 	if len(t.Before) > 0 {
 		ps = append(ps, idsPiece(t.Before))

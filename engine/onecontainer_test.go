@@ -8,7 +8,7 @@ import (
 )
 
 // TestOneContainerCarriesTextAndVision converts a text model and its vision
-// projector into one container: both block arrays in one file, the tower's
+// projector into one container: both block arrays in one file, the segment's
 // blocks past the text's in one block space, each array its own page size,
 // and one budget binding across both.
 func TestOneContainerCarriesTextAndVision(t *testing.T) {

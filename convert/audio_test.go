@@ -9,7 +9,7 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// TestD1OmniStatesItsAudio reads d1-omni's mmproj: the audio tower is stated
+// TestD1OmniStatesItsAudio reads d1-omni's mmproj: the audio segment is stated
 // -- an entry that frames the clip and reads no value, a chained block for
 // each of its blocks over the longest clip's rows, a head -- and every role
 // its programs bind is a tensor the conversion wrote, at the shape it binds
@@ -29,10 +29,10 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a == nil || a.Tower == nil {
-		t.Fatal("the mmproj's audio tower is not stated")
+	if a == nil || a.Segment == nil {
+		t.Fatal("the mmproj's audio segment is not stated")
 	}
-	tw := a.Tower
+	tw := a.Segment
 	if tw.Entry.NIn != 0 || tw.Entry.Ops[0].Code != jlm.TOpFrames || len(tw.Chain) != int(a.NLayer) || tw.Head.NIn != 1 {
 		t.Fatalf("entry of %d inputs from op %d, %d chained blocks of %d, head of %d inputs",
 			tw.Entry.NIn, tw.Entry.Ops[0].Code, len(tw.Chain), a.NLayer, tw.Head.NIn)

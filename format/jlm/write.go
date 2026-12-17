@@ -20,7 +20,7 @@ import (
 // so a new source format is a new file in convert/, not a change here.
 type Source struct {
 	Config  *Config
-	Vision  *Vision // a tower only
+	Vision  *Vision // a segment only
 	Vocab   *Vocab
 	Tensors []Tensor
 	// Origin names the bytes the tensors come from, immutably: a pinned

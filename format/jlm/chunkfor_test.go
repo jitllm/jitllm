@@ -75,7 +75,7 @@ func TestTheStoredChunkIsTheSmallestRequestedSpan(t *testing.T) {
 }
 
 // And a header carrying a granularity the pager cannot use is refused rather
-// than repaired. The tower-only case (degenerate PageSize, megabyte vision
+// than repaired. The segment-only case (degenerate PageSize, megabyte vision
 // pages) is here because the first version of the check refused it.
 func TestABadStoredChunkIsRefused(t *testing.T) {
 	good := &Header{PageSize: 1 << 20, NBlocks: 1, NTensors: 1, Chunk: 16 << 10,
@@ -108,16 +108,16 @@ func TestABadStoredChunkIsRefused(t *testing.T) {
 		}
 	}
 
-	// A tower-only container: no text blocks, so PageSize is the degenerate
+	// A segment-only container: no text blocks, so PageSize is the degenerate
 	// Align and the real pages are the vision array's.
-	tower := *good
-	tower.PageSize, tower.NBlocks = Align, 0
-	tower.VisPageSize, tower.NVisBlocks = 8<<20, 12
-	tower.Chunk = 32 << 10
+	segment := *good
+	segment.PageSize, segment.NBlocks = Align, 0
+	segment.VisPageSize, segment.NVisBlocks = 8<<20, 12
+	segment.Chunk = 32 << 10
 	b := make([]byte, HeaderBytes)
-	tower.encode(b)
+	segment.encode(b)
 	if _, err := decodeHeader(b, 128<<20, Version); err != nil {
-		t.Errorf("a tower-only container was refused: %v", err)
+		t.Errorf("a segment-only container was refused: %v", err)
 	}
 }
 

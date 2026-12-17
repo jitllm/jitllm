@@ -9,7 +9,7 @@ import (
 //go:embed models.json
 var catalogueFS embed.FS
 
-// entry is one line of models.json: a Model, with its tower's bytes apart
+// entry is one line of models.json: a Model, with its segment's bytes apart
 // from the model file's, and a comment on how the entry was checked.
 type entry struct {
 	Name        string `json:"name"`

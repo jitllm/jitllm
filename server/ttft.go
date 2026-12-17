@@ -100,7 +100,7 @@ func (e *Engine) modelOf(o GenerateOptions) *LoadedModel {
 }
 
 // CheckAdmission reports the ErrOverloaded a generate of o would get now,
-// the refusal of a picture for a model with no tower, and of a system prompt
+// the refusal of a picture for a model with no segment, and of a system prompt
 // for a chat template with no system role.
 func (e *Engine) CheckAdmission(o GenerateOptions) error {
 	lm := e.modelOf(o)
@@ -109,7 +109,7 @@ func (e *Engine) CheckAdmission(o GenerateOptions) error {
 	}
 	ch := o.Prompt.Chat
 	if ch.carriesMedia() && !lm.m.SeesPictures() {
-		return fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid, lm.id)
+		return fmt.Errorf("%w: model %q does not accept images: it carries no vision segment", ErrInvalid, lm.id)
 	}
 	if o.Prompt.Kind == PromptChat && ch.carriesSystem() {
 		_, err := lm.m.ChatPrompt(ch.messages(), ch.options())

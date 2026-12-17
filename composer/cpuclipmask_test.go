@@ -10,7 +10,7 @@ import (
 )
 
 // statedGather is a stated gather's attributes as the engine lowers them.
-func statedGather(op jlm.TowerOp) graph.Attrs { return graph.StatedGather(op.Expr, op.Span) }
+func statedGather(op jlm.SegmentOp) graph.Attrs { return graph.StatedGather(op.Expr, op.Span) }
 
 // TestComposedCPUClipMask holds gather.ClipMask to its definition on the
 // CPU: a clip of 205 samples every 10 is 20 valid frames, 10, 5 and 3 after

@@ -292,7 +292,7 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 
 // embedsAsRows says the instance's embedding runs can go as rows of a
 // routed step across sessions: a causal model whose readout pools each
-// sequence's rows of one stream, with no tower and no row windows, and a
+// sequence's rows of one stream, with no segment and no row windows, and a
 // block on a device that steps the sessions' rows as one pass over its
 // weights. The CPU device runs a step's sessions one after another
 // (cpudev's sessionRows), which saves no pass.

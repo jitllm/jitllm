@@ -340,7 +340,7 @@ func (m *Model) rotaryOf(r nn.Rope) graph.Rotary {
 	return graph.Rotary{NRot: 2 * r.TablePairs(), Base: r.Base, Freqs: len(r.Freqs) > 0, Axes: r.TableAxes()}
 }
 
-func (c Composing) Tower() bool { return false }
+func (c Composing) IsSegment() bool { return false }
 
 func (c Composing) Segment() composer.Model { return nil }
 

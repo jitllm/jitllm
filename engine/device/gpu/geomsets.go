@@ -22,7 +22,7 @@ import (
 // (geoKey); a non-causal segment, a decision head and a cache row carrying an
 // index key are the others. A non-causal set is keyed by its blocks'
 // attention geometry whatever the model's: its rows' offsets, its transient
-// pair and its rotary table are built for one (initScratch, towerStep).
+// pair and its rotary table are built for one (initScratch, segmentStep).
 //
 // The set in use is swapped in place (useGeom): every path below reads g.bs and
 // g.bbs as it always did. The home set is the blocks' at the model's own
@@ -46,7 +46,7 @@ type geoKey struct {
 type geoFlag uint8
 
 const (
-	geoNonCausal geoFlag = 1 << iota // a non-causal segment's blocks: a vision tower's
+	geoNonCausal geoFlag = 1 << iota // a non-causal segment's blocks: a vision segment's
 	// geoIndexKey is a selecting block's: its cache row
 	// carries the indexer's key as one more head, which every K/V writer and
 	// the paged pool's geometry bake, where a dense block's row does not.
@@ -54,14 +54,14 @@ const (
 	// geoNCHead is, beside geoNonCausal, a decision head's own non-causal
 	// set (nn.LayerPlan.HeadSet): it resizes with the encoder's (visrows.go).
 	geoNCHead
-	// geoTower is, beside geoNonCausal, a tower's set (nn.LayerPlan.Tower),
+	// geoSegment is, beside geoNonCausal, a segment's set (nn.LayerPlan.Segment),
 	// apart from a non-causal text model's: its residual, heads and rows are
 	// not the encoder's, and the two size apart.
-	geoTower
+	geoSegment
 )
 
 // geoOf is the set block plan p runs in. A non-causal segment (a vision
-// tower) is its own set whatever else it is: its residual, heads and FFN are
+// segment) is its own set whatever else it is: its residual, heads and FFN are
 // not the text model's, a call over it is one whole run, and the two never
 // share a submission -- so where the hybrid rule takes a union of two block
 // kinds over one residual, a segment takes a set of its own.
@@ -75,8 +75,8 @@ func geoOf(p *nn.LayerPlan) geoKey {
 		switch {
 		case p.HeadSet:
 			k.flags |= geoNCHead
-		case p.Tower:
-			k.flags |= geoTower
+		case p.Segment:
+			k.flags |= geoSegment
 		}
 		return k
 	}
@@ -180,7 +180,7 @@ func (g *devTier) geomFor(lo, hi int) geoKey {
 
 // enterGeomOf makes block li's scratch set the one in use and returns the set
 // it left, for useGeom to restore: a check or a form of one block reads its
-// own set's scratch -- a sliding block's table, a tower block's feeds --
+// own set's scratch -- a sliding block's table, a segment block's feeds --
 // whichever set its caller is in. Callers hold g.mu.
 func (g *devTier) enterGeomOf(li int) geoKey {
 	prev := g.geoCur

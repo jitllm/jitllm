@@ -11,7 +11,7 @@ import "github.com/jitllm/jitllm/format/jlm"
 // transformers builds them a default rotary), a windowed model's period that
 // starts at its global layer, and the layers a picture's rows see each other on
 // (Gemma 4's 26B and 31B, use_bidirectional_attention "vision": the sliding
-// ones, which its tower's span then states bidirectional; none stated is every
+// ones, which its segment's span then states bidirectional; none stated is every
 // layer, Gemma 3's, and the E-models' pictures are causal).
 func StateRevision(c *Config) error {
 	r := c.Stated

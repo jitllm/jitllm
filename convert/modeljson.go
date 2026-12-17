@@ -58,7 +58,7 @@ type modelJSON struct {
 
 type mjConfig struct {
 	// Root is the object the paths are read from (text_config for a model
-	// with a tower); $.key reads the file's top.
+	// with a segment); $.key reads the file's top.
 	Root string `json:"root"`
 	// Defaults are the class's config defaults, each a key of the root a
 	// config.json that lacks it takes, as the class's dataclass does; a key

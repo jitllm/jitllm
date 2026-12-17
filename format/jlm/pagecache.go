@@ -275,7 +275,7 @@ func (c *PageCache) Frames(f *File, mk func(...FramesOption) (*Frames, error)) (
 		case i >= nb+nv:
 			k.class[i] = classExpert
 		case i >= nb:
-			k.class[i] = classTower
+			k.class[i] = classSegment
 		}
 	}
 	k.mu.Unlock()
@@ -380,12 +380,12 @@ func (c *PageCache) wake() {
 	}
 }
 
-// Page classes, for heat: a text block page is used once a token, a tower's
+// Page classes, for heat: a text block page is used once a token, a segment's
 // once a picture, a prediction block's once a draft step, and an expert page
 // once each selection of it.
 const (
 	classText uint8 = iota
-	classTower
+	classSegment
 	classPredict
 	classExpert
 )
@@ -399,7 +399,7 @@ func (k *frameCore) heatOf(i int) uint64 {
 	switch k.class[i] {
 	case classExpert:
 		return uint64(k.heat[i].Load())
-	case classTower:
+	case classSegment:
 		return k.uses[1].Load()
 	case classPredict:
 		return k.uses[2].Load()
@@ -408,7 +408,7 @@ func (k *frameCore) heatOf(i int) uint64 {
 }
 
 // Tokens counts n tokens run over these frames' model: a use of every text
-// block page. Pictures counts n pictures encoded (every tower page), and
+// block page. Pictures counts n pictures encoded (every segment page), and
 // Drafts n draft steps (every prediction block page). UseExperts counts a
 // selection of expert pages first+x for each x in sel. All are an atomic
 // add; none allocates.

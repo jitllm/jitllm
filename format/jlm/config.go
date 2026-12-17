@@ -708,10 +708,10 @@ const (
 	// this and FlagGELU is refused at conversion.
 	FlagQuickGELU Flags = 1 << 9
 
-	// FlagVisionRope says the tower carries no learned position table and
+	// FlagVisionRope says the segment carries no learned position table and
 	// rotates q and k by the patch's (row, column) instead (Qwen2-VL's ViT). It
 	// is a flag rather than inferred from a missing table, so a truncated CLIP
-	// file is not silently accepted as a position-free tower.
+	// file is not silently accepted as a position-free segment.
 	FlagVisionRope Flags = 1 << 10
 
 	// FlagSwiGLUOAI makes the gated activation gpt-oss's: with g the gate and u
@@ -817,7 +817,7 @@ const (
 	// weights are per dimension, shared by every head), and the KV cache holds
 	// the unweighted normed key on every tier. See convert.foldPostRopeQKNorm.
 	FlagQKNormPostRope Flags = 1 << 27
-	// FlagVisionBicubic says a tower's pictures are resampled bicubic where
+	// FlagVisionBicubic says a segment's pictures are resampled bicubic where
 	// its family's processor class defaults to bilinear: LFM2-VL's
 	// image_resize_algo, which d1's file states and LFM2-VL's older files do
 	// not. A vision-section flag; no text model sets it.
@@ -874,7 +874,7 @@ type SSMConfig struct {
 	NHeadV     uint32 // value heads, which is also how many decay rates there are
 }
 
-// Vision is the tower's description. Present only in a tower's source.
+// Vision is the segment's description. Present only in a segment's source.
 type Vision struct {
 	NLayer    uint32
 	NEmbd     uint32
@@ -890,11 +890,11 @@ type Vision struct {
 	Flags     Flags // FlagGELU applies here too
 	// MinTiles and MaxTiles bound a tiling preprocessor's crop count: InternVL
 	// cuts an image into between MinTiles and MaxTiles ImageSize squares on
-	// the grid closest to its aspect ratio, plus a thumbnail. Zero for a tower
+	// the grid closest to its aspect ratio, plus a thumbnail. Zero for a segment
 	// that takes one square.
 	MinTiles, MaxTiles uint32
 
-	// MinPixels and MaxPixels bound a picture a tower reads at its own size
+	// MinPixels and MaxPixels bound a picture a segment reads at its own size
 	// when the file states the bounds (Phi-4-reasoning-vision:
 	// clip.vision.image_min_pixels and image_max_pixels). Zero otherwise. An
 	// optional tail after the windows', written only when set.
@@ -904,36 +904,36 @@ type Vision struct {
 	// attends inside windows of WinSize x WinSize pixels except each
 	// WinPattern'th, which attends to the whole image (a GGUF's clip.vision.n_wa_pattern;
 	// transformers' fullatt_block_indexes are its multiples, less one). Zero
-	// for a tower whose every block sees every patch. An optional tail of the
-	// record, written only when set, so every other tower's section is the
+	// for a segment whose every block sees every patch. An optional tail of the
+	// record, written only when set, so every other segment's section is the
 	// bytes it was.
 	WinPattern, WinSize uint32
 
 	// TileSize and Tolerance are LFM2-VL's tiling (Lfm2VlImageProcessor's
 	// tile_size and max_pixels_tolerance): a picture whose rounded size holds
 	// more than Tolerance times MaxPixels is cut into TileSize squares. Zero
-	// for every other tower; an optional tail after the pixel bounds, written
+	// for every other segment; an optional tail after the pixel bounds, written
 	// only when set.
 	TileSize  uint32
 	Tolerance float32
 
-	// Audio is the container's audio tower, nil for none: its blocks follow
-	// the vision blocks in the tower's page array (see Audio). An optional
-	// tail of the record; a stated tower after it with no audio writes it
+	// Audio is the container's audio segment, nil for none: its blocks follow
+	// the vision blocks in the segment's page array (see Audio). An optional
+	// tail of the record; a stated segment after it with no audio writes it
 	// as zeros, which reads back as none.
 	Audio *Audio
 
 	// Motion is the container's motion denoiser, nil for none: its blocks
-	// follow the audio blocks in the tower's page array (see Motion).
+	// follow the audio blocks in the segment's page array (see Motion).
 	Motion *Motion
 
-	// Tower is the tower as the converter states it (Tower), nil for a
-	// container converted before towers were stated, which must be
+	// Segment is the segment as the converter states it (Segment), nil for a
+	// container converted before segments were stated, which must be
 	// converted again. The last optional tail of the record.
-	Tower *Tower
+	Segment *Segment
 }
 
-// Projector names how a tower's rows become the language model's: Name is
+// Projector names how a segment's rows become the language model's: Name is
 // the converter's label for it, written by the converter (its key in
 // convert/projectors.json), and Code the number a container written before
 // the label carried in its place, which the converter's library names. It

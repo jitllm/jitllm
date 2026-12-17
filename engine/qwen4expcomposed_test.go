@@ -268,7 +268,7 @@ func q4eComposedViolations(t *testing.T) []c6Violation {
 			if len(t) != 2 || t[0].Fn != jlm.FnSigmoid || t[1].Fn != jlm.FnMul || len(op.In) != 2 {
 				return false
 			}
-			*op = jlm.TowerOp{Code: jlm.TOpSlice, In: op.In[1:2], Width: op.Width}
+			*op = jlm.SegmentOp{Code: jlm.TOpSlice, In: op.In[1:2], Width: op.Width}
 			return true
 		}),
 		hyper("the sublayer placed into every stream at weight one", true, func(p *jlm.Program, i int) bool {
@@ -276,7 +276,7 @@ func q4eComposedViolations(t *testing.T) []c6Violation {
 			if t := exprOf(op); len(t) != 1 || t[0].Fn != jlm.FnMul || len(op.In) != 2 || op.In[1] != 1 {
 				return false
 			}
-			*op = jlm.TowerOp{Code: jlm.TOpSlice, In: []uint16{1}, Width: op.Width}
+			*op = jlm.SegmentOp{Code: jlm.TOpSlice, In: []uint16{1}, Width: op.Width}
 			return true
 		}),
 		hyper("the placement without its factor of two", false, func(p *jlm.Program, i int) bool {
@@ -433,7 +433,7 @@ func TestQwen4ExpServesComposed(t *testing.T) {
 }
 
 // exprOf is a stated op's terms, nil for any other op.
-func exprOf(op *jlm.TowerOp) []jlm.Term {
+func exprOf(op *jlm.SegmentOp) []jlm.Term {
 	if op.Code != jlm.TOpStated || op.Expr == nil {
 		return nil
 	}
@@ -442,7 +442,7 @@ func exprOf(op *jlm.TowerOp) []jlm.Term {
 
 // constOf makes a stated op of one product by the constant from a product
 // by to, and says whether it did.
-func constOf(op *jlm.TowerOp, from, to float32) bool {
+func constOf(op *jlm.SegmentOp, from, to float32) bool {
 	t := exprOf(op)
 	if len(t) != 1 || t[0].Fn != jlm.FnMul || t[0].Args[1].Kind != jlm.ArgConst || t[0].Args[1].Value != from {
 		return false

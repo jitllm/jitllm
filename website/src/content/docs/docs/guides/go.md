@@ -133,7 +133,7 @@ Every decision the engine takes on its own (budgets, placement, tuning, cores, K
 - `State.ShareKV(store)` with a `model.NewSharedStore()` makes sessions that share a prompt prefix hold its pages once, copy-on-write. Batches, recurrent models, DeepSeek V4 and a session with blocks on a device refuse it by name.
 - `State.Park` brings a session's blocks, KV pages and recurrent state home and evicts its sealed pages to a store; `State.Resume` faults them back, byte for byte. `jitllmd`'s engine parks idle sessions this way under a model's KV budget (`server.Engine.SetKVBudget`).
 - `model.WithKVType(model.KVQ8_0)` (or `KVF16`, `KVF32`) forces the KV cache's format; q8_0 runs on every host tier and is carried to a device as float32. MLA, the lightning indexer, MSA and DeepSeek V4 refuse q8_0 by name. The `jitllm` command reads it from `JITLLM_KV_TYPE`.
-- `State.PrefillMixed` takes spans of tokens and image embeddings, for a vision model; `m.Tower()` encodes the image.
+- `State.PrefillMixed` takes spans of tokens and image embeddings, for a vision model; `m.Segment()` encodes the image.
 
 ## Embeddings
 

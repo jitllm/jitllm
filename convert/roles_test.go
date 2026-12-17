@@ -60,13 +60,13 @@ func TestEveryTensorHasARole(t *testing.T) {
 			vis, proj, visErr = visionOf(f)
 			supported = !errors.Is(visErr, ErrNotImplemented)
 		}
-		var names *towerVocab
+		var names *segmentVocab
 		if vis != nil {
-			if names, err = towerVocabOf(vis, vocab); err != nil {
+			if names, err = segmentVocabOf(vis, vocab); err != nil {
 				t.Fatalf("%s: %v", filepath.Base(p), err)
 			}
 		}
-		renames := towerNames(f, proj)
+		renames := segmentNames(f, proj)
 		gathered := func(string) bool { return false }
 		if proj != nil {
 			st, err := proj.statement()
@@ -81,8 +81,8 @@ func TestEveryTensorHasARole(t *testing.T) {
 				n = r
 			}
 			tensors++
-			// A tower's tensors are named as conversion names them
-			// (towerRoleOf), and the ones it reads into another or not at all
+			// A segment's tensors are named as conversion names them
+			// (segmentRoleOf), and the ones it reads into another or not at all
 			// are accounted for by the same predicates sourceOf uses.
 			var role jlm.Role
 			var err error
@@ -159,15 +159,15 @@ func TestEveryTensorHasARole(t *testing.T) {
 
 // TestGLM4VMergerHasNoBiases: GLM-4.xV's merger, transformers'
 // Glm4vVisionPatchMerger as Glm4vVisionModel builds it (bias=False), has no
-// bias on its gate, up and down projections, and no published tower carries
-// one; a tower file that does is not GLM-4.xV's, so those names take no role
+// bias on its gate, up and down projections, and no published segment carries
+// one; a segment file that does is not GLM-4.xV's, so those names take no role
 // and its conversion is refused. The weights beside them take theirs.
 func TestGLM4VMergerHasNoBiases(t *testing.T) {
 	vocab, err := readTensorNames()
 	if err != nil {
 		t.Fatal(err)
 	}
-	names, err := towerVocabOf(&jlm.Vision{Projector: jlm.Projector{Name: "glm4v"}, NLayer: 2}, vocab)
+	names, err := segmentVocabOf(&jlm.Vision{Projector: jlm.Projector{Name: "glm4v"}, NLayer: 2}, vocab)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestGLM4VMergerHasNoBiases(t *testing.T) {
 			t.Errorf("mm.%s.weight: %v", part, err)
 		}
 		if r, _, _, err := names.roleOf("mm." + part + ".bias"); err == nil {
-			t.Errorf("VIOLATION: a GLM-4.xV tower's mm.%s.bias takes role %v", part, r)
+			t.Errorf("VIOLATION: a GLM-4.xV segment's mm.%s.bias takes role %v", part, r)
 		}
 	}
 }

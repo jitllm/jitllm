@@ -15,7 +15,7 @@ by name. `internal/srcgate.TestModelsDocIsGenerated` fails when the page and the
 - **1** motion denoisers (`_target_` in a checkpoint's `config.yaml`, `convert.MotionDenoisers`)
 - **4** embedding encoders, and pooling on any decoder
 - **16** weight types read (`quant.Dequantable`), **12** of them packed quantizations (`quant.PackedTypes()`)
-- **89** models in the download catalogue (`jitllm library`), **10** of them with a vision tower
+- **89** models in the download catalogue (`jitllm library`), **10** of them with a vision segment
 
 ## Text architectures
 
@@ -118,25 +118,25 @@ classes; any other is refused, and `model_type` is not a fallback.
 
 ## Vision projectors
 
-A vision model is one container: the text model's GGUF and its tower's (`clip`, the mmproj)
-convert together, the text model one of the architectures above. The projector is the tower's
+A vision model is one container: the text model's GGUF and its segment's (`clip`, the mmproj)
+convert together, the text model one of the architectures above. The projector is the segment's
 `clip.projector_type`.
 
 | Projector | Models |
 |---|---|
-| `d1omni_v` | d1-omni-600M's vision half (LFM2-VL's tower and projector, bilinear tiles; its rows a prefix of the decision prompt) |
+| `d1omni_v` | d1-omni-600M's vision half (LFM2-VL's segment and projector, bilinear tiles; its rows a prefix of the decision prompt) |
 | `gemma3` | Gemma 3 (SigLIP) |
 | `gemma3nv` | Gemma 3n E2B, E4B (MobileNet-V5) |
 | `gemma4v` | Gemma 4 |
 | `glm4v` | GLM-4.1V, GLM-4.5V, GLM-4.6V |
 | `hunyuanvl` | HunyuanOCR (HunyuanVL) |
 | `idefics3` | SmolVLM, SmolDocling, Granite-Docling, Idefics3 |
-| `internvl` | InternVL 2.5 and 3 (InternViT-300M; the 6B tower is refused) |
+| `internvl` | InternVL 2.5 and 3 (InternViT-300M; the 6B segment is refused) |
 | `janus_pro` | Janus-Pro |
 | `kimivl` | Kimi-VL (MoonViT) |
 | `lfm2` | LFM2-VL, LFM2.5-VL and d1-3B (SigLIP2 NaFlex, tiles and a thumbnail) |
 | `llama4` | Llama 4 Scout, Maverick |
-| `mlp` | LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3 |
+| `mlp` | LLaVA and LLaVA-style models (a CLIP segment and a two-matrix MLP), llava-phi-3 |
 | `paddleocr` | PaddleOCR-VL |
 | `phi4` | Phi-4-reasoning-vision-15B |
 | `pixtral` | Pixtral-12B, Mistral Small 3.x, Ministral 3 |
@@ -147,7 +147,7 @@ convert together, the text model one of the architectures above. The projector i
 
 ## Audio projectors
 
-An audio tower rides its model's mmproj beside the vision tower and converts with it; the
+An audio segment rides its model's mmproj beside the vision segment and converts with it; the
 projector is the mmproj's `clip.audio.projector_type`.
 
 | Projector | Models |

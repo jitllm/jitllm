@@ -22,7 +22,7 @@ import (
 // id for id -- <|begin_of_video|>, each pair a picture between its markers
 // followed by its first frame's whole seconds, <|end_of_video|>; every row's
 // position as get_rope_index lays it, each pair a picture of its own; each
-// pair's tower rows at the engine's arithmetic; and the prompt's last row
+// pair's segment rows at the engine's arithmetic; and the prompt's last row
 // and each decoded row's logits at the picture gate's bound. Each part has
 // its violation: each pair's time written before it, the pairs' rows
 // advancing as text, and each pair's frames swapped.
@@ -39,7 +39,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	if len(g.IDs) == 0 || len(g.Video.Frames) == 0 {
 		t.Fatal("the golden holds no processor prompt or sampled frames: it proves nothing of the plan")
 	}
-	m, _, openOpts := openQVLTower(t, name)
+	m, _, openOpts := openQVLSegment(t, name)
 	defer m.Close()
 	sz := g.Video.H * g.Video.W * 3
 	frames := make([]image.Image, g.Video.N)
@@ -182,7 +182,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 			}
 			return w, flips
 		}
-		// Each pair's tower rows, the pairs in order.
+		// Each pair's segment rows, the pairs in order.
 		encode := func(vid []model.Span) []float32 {
 			t.Helper()
 			s := mk(64)
@@ -199,11 +199,11 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 		}
 		rows := encode(video)
 		if len(rows) != len(g.Video.EmbdA8) {
-			t.Fatalf("%d values, transformers' tower %d", len(rows), len(g.Video.EmbdA8))
+			t.Fatalf("%d values, transformers' segment %d", len(rows), len(g.Video.EmbdA8))
 		}
 		nmse, wd := nmseOf(rows, g.Video.EmbdA8)
 		e, _ := nmseOf(rows, g.Video.Embd)
-		t.Logf("the pairs' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
+		t.Logf("the pairs' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 segment)",
 			len(rows)/m.Cfg.NEmbd, nmse, wd, e)
 		if !(nmse < 2e-3) {
 			t.Fatalf("the pairs' rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
@@ -235,7 +235,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 			arith, aflips = math.Max(arith, n), max(aflips, f)
 		}
 		clean, flips := worst(run(video))
-		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a tower error of the engine's size (%.3e) moves them up to %.3e, flipping up to %d (the reference's int8 draw %.3e)",
+		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a segment error of the engine's size (%.3e) moves them up to %.3e, flipping up to %d (the reference's int8 draw %.3e)",
 			len(g.Logits), clean, flips, e, arith, aflips, a8)
 		if !(arith > 0) || !(clean < 2*arith) || flips > aflips {
 			t.Fatalf("worst NMSE %.3e against transformers (bound twice the worst draw's %.3e), %d argmax flips where the draws flip up to %d",

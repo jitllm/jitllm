@@ -40,7 +40,7 @@ func retired(c OpCode) string {
 
 // validGather reports why op is not a gather this format defines: its index
 // over unsigned words, its operands the gather's, its bound a prefix of it.
-func (op *TowerOp) validGather() error {
+func (op *SegmentOp) validGather() error {
 	e := op.Expr
 	if e == nil {
 		return fmt.Errorf("states no index")

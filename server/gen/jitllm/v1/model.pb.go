@@ -289,9 +289,9 @@ type ModelInfo struct {
 	// A hybrid alternates block kinds. Counts sum to `block_count`.
 	AttentionBlocks int32 `protobuf:"varint,11,opt,name=attention_blocks,json=attentionBlocks,proto3" json:"attention_blocks,omitempty"`
 	LinearBlocks    int32 `protobuf:"varint,12,opt,name=linear_blocks,json=linearBlocks,proto3" json:"linear_blocks,omitempty"`
-	// Vision tower, when the container carries one. There is ONE container and
-	// one model; the tower is not a second model.
-	HasVisionTower   bool  `protobuf:"varint,13,opt,name=has_vision_tower,json=hasVisionTower,proto3" json:"has_vision_tower,omitempty"`
+	// Vision segment, when the container carries one. There is ONE container and
+	// one model; the segment is not a second model.
+	HasVisionSegment bool  `protobuf:"varint,13,opt,name=has_vision_segment,json=hasVisionSegment,proto3" json:"has_vision_segment,omitempty"`
 	VisionBlockCount int32 `protobuf:"varint,14,opt,name=vision_block_count,json=visionBlockCount,proto3" json:"vision_block_count,omitempty"`
 	// Chat template presence. A caller that asks for chat on a model with no
 	// template gets a refusal, not a raw completion.
@@ -332,7 +332,7 @@ type ModelInfo struct {
 	//                  MEDIUM or HIGH
 	//   "json_schema"  response_format / json_schema constrained output
 	//   "logprobs"     per-token log-probabilities
-	//   "vision"       chat pictures (the container carries a vision tower)
+	//   "vision"       chat pictures (the container carries a vision segment)
 	//   "embeddings"   Embed (the container states a pooling)
 	// An encoder has "embeddings" and nothing else.
 	Capabilities []string `protobuf:"bytes,26,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
@@ -453,9 +453,9 @@ func (x *ModelInfo) GetLinearBlocks() int32 {
 	return 0
 }
 
-func (x *ModelInfo) GetHasVisionTower() bool {
+func (x *ModelInfo) GetHasVisionSegment() bool {
 	if x != nil {
-		return x.HasVisionTower
+		return x.HasVisionSegment
 	}
 	return false
 }
@@ -1420,7 +1420,7 @@ type ChatMessage struct {
 	Content string                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
 	// Pictures of this turn, in order, placed where the model's chat template
 	// puts its image markers (before the turn's text). Only a model whose
-	// container carries a vision tower takes them; any other refuses the
+	// container carries a vision segment takes them; any other refuses the
 	// request. Generate reads them; ApplyChatTemplate refuses them, since a
 	// picture is rows of the prompt and not token ids.
 	Images []*ChatImage `protobuf:"bytes,3,rep,name=images,proto3" json:"images,omitempty"`
@@ -1805,7 +1805,7 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\bmodel_id\x18\t \x01(\tR\amodelId\x12\"\n" +
 	"\fcapabilities\x18\n" +
 	" \x03(\tR\fcapabilities\x12%\n" +
-	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\xd7\b\n" +
+	"\x0econtext_length\x18\v \x01(\x05R\rcontextLength\"\xdb\b\n" +
 	"\tModelInfo\x12\x19\n" +
 	"\bmodel_id\x18\x01 \x01(\tR\amodelId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
@@ -1820,8 +1820,8 @@ const file_jitllm_v1_model_proto_rawDesc = "" +
 	"\fexperts_used\x18\n" +
 	" \x01(\x05R\vexpertsUsed\x12)\n" +
 	"\x10attention_blocks\x18\v \x01(\x05R\x0fattentionBlocks\x12#\n" +
-	"\rlinear_blocks\x18\f \x01(\x05R\flinearBlocks\x12(\n" +
-	"\x10has_vision_tower\x18\r \x01(\bR\x0ehasVisionTower\x12,\n" +
+	"\rlinear_blocks\x18\f \x01(\x05R\flinearBlocks\x12,\n" +
+	"\x12has_vision_segment\x18\r \x01(\bR\x10hasVisionSegment\x12,\n" +
 	"\x12vision_block_count\x18\x0e \x01(\x05R\x10visionBlockCount\x12!\n" +
 	"\fchat_capable\x18\x0f \x01(\bR\vchatCapable\x12.\n" +
 	"\x13chat_template_names\x18\x10 \x03(\tR\x11chatTemplateNames\x120\n" +

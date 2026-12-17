@@ -43,13 +43,13 @@ func visionBlocks(p *nn.LayerPlan, n int) []*nn.LayerWeights {
 	return out
 }
 
-// TestVisionTowerReturnsEveryDeviceBuffer is the device-memory ledger for the
-// vision path, which the text ledger cannot reach. A tower's blocks run in a
+// TestVisionSegmentReturnsEveryDeviceBuffer is the device-memory ledger for the
+// vision path, which the text ledger cannot reach. A segment's blocks run in a
 // scratch set of their own (the non-causal geometry's, sized for the whole
 // image because the picture is one run) plus LayerNorm and MLP biases a text
 // block lacks; that scratch is the tier's largest single allocation and once
 // had no free path at all.
-func TestVisionTowerReturnsEveryDeviceBuffer(t *testing.T) {
+func TestVisionSegmentReturnsEveryDeviceBuffer(t *testing.T) {
 	p := visionPlan()
 	d := &fakeDev{}
 	g, err := New([]Slot{{Dev: d, Bytes: 1 << 30}}, WithDeviceTune(TuneOff))

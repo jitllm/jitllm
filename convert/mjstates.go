@@ -371,7 +371,7 @@ type Statement struct {
 	ternaryScale, wholeRotary           string
 	gathers                             []hfGatherStep
 	keys                                []string
-	// sources are the names a tower's gathers read: past v.blk.N. for a
+	// sources are the names a segment's gathers read: past v.blk.N. for a
 	// block's, whole for the model's (gatherReads).
 	sources       map[string]bool
 	linearTensors map[string][]statedCut

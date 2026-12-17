@@ -151,7 +151,7 @@ type Instance struct {
 	// or Cancel has ended (moveblocks.go).
 	pending *PendingMove
 	// c is the configuration of the segment this instance runs: the text model's
-	// (m.Cfg) for every session a caller makes, the vision tower's for the
+	// (m.Cfg) for every session a caller makes, the vision segment's for the
 	// Instance an image is encoded in (vision.go). The blocks are the model's
 	// either way; only their geometry differs.
 	c *model.Config
@@ -772,7 +772,7 @@ func (s *Instance) deviceSeq() int {
 }
 
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
-// geometry is c's (the text's, or the tower's: towerConfig), sharing g,
+// geometry is c's (the text's, or the segment's: segmentConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
 func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Segment) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
@@ -878,7 +878,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	}
 	s.placeLanes()
 	// A text instance of a model with segments runs their inputs through a
-	// run of each, composed with it (towerrun.go); one that does not
+	// run of each, composed with it (segmentrun.go); one that does not
 	// compose, or whose instance did not prepare, keeps its error for the
 	// input that asks.
 	if c == m.Cfg {
@@ -886,7 +886,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		for i := range s.encoders {
 			e := &s.encoders[i]
 			if e.err = s.prepErr(); e.err == nil {
-				if e.run, e.err = s.newSegmentRun(&m.Segments[i]); e.err != nil {
+				if e.run, e.err = s.newEncoderRun(&m.Segments[i]); e.err != nil {
 					e.run = nil
 				}
 			}
@@ -1051,7 +1051,7 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 }
 
 // placeSegments offers the blocks of each of the instance's segments to d,
-// each at most WithTowerGPULayers of them, a chained segment's as parts of
+// each at most WithSegmentGPULayers of them, a chained segment's as parts of
 // d's picture rows.
 func (s *Instance) placeSegments(d nn.LayerDevice) error {
 	for i := range s.encoders {
@@ -1062,11 +1062,11 @@ func (s *Instance) placeSegments(d nn.LayerDevice) error {
 	return nil
 }
 
-func (s *Instance) placeSegment(d nn.LayerDevice, tr *towerRun) error {
+func (s *Instance) placeSegment(d nn.LayerDevice, tr *segmentRun) error {
 	if tr == nil {
 		return nil
 	}
-	tg, limit := tr.seg.Graphs, s.opt.towerGPULayers
+	tg, limit := tr.seg.Graphs, s.opt.segmentGPULayers
 	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
 		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Input, err)
 	}
@@ -1111,8 +1111,8 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if later {
 		defer s.prepLeft()
 	}
-	// Every tower's blocks go where the text's do, as many as
-	// WithTowerGPULayers allows (tower.go); a chain's run as parts of the
+	// Every segment's blocks go where the text's do, as many as
+	// WithSegmentGPULayers allows (segment.go); a chain's run as parts of the
 	// device that serves picture rows, and come home with a detach.
 	if err := s.placeSegments(d); err != nil {
 		return err
@@ -1469,7 +1469,7 @@ func (s *Instance) placeHead() {
 	s.headHome = false
 	// WithHeadPlacement(false) leaves the projection on the host -- the other
 	// arm of the placement comparison, and the way to bisect a divergence to it.
-	// A tower's run has no output head: the projection is the text model's,
+	// A segment's run has no output head: the projection is the text model's,
 	// placed by the text instance.
 	if s.ld == nil || s.head != nil || !s.opt.headPlace || s.c != s.m.Cfg {
 		return
@@ -2632,7 +2632,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	}
 	plan.NStreams = c.Streams()
 	if s.runsWhole(li) {
-		// A bidirectional decoder and a tower: their blocks are non-causal
+		// A bidirectional decoder and a segment: their blocks are non-causal
 		// blocks, as an encoder's are -- the sequence (a picture's rows) one
 		// call, every row over the call's rows. A window the attention
 		// states with Bidir is the form's own (symmetric about each row); a
@@ -2640,7 +2640,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		// (nn.RowWindowDevice). The causal window (SWAWindow) is off: with
 		// both, a 600-row sequence read NaN past the causal window's 512 rows.
 		plan.NonCausal = true
-		plan.Tower = s.towerBlock(li)
+		plan.Segment = s.segmentBlock(li)
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}
@@ -2654,11 +2654,11 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 
 // runsWhole says block li runs as a non-causal block (nn.LayerPlan.NonCausal):
 // an encoder's, a token classifier's, a bidirectional decoder's read out by a
-// head of its own and a tower's, each sequence one call. Another non-causal model's blocks keep
+// head of its own and a segment's, each sequence one call. Another non-causal model's blocks keep
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.towerBlock(li))
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.segmentBlock(li))
 }
 
 // place puts block li on route to, handing it over from the route it was on,

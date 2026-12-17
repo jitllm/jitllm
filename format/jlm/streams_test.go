@@ -18,13 +18,13 @@ func TestStreamsRoundTrip(t *testing.T) {
 	read := func(from ...int8) SubStreams {
 		p := &Program{NIn: uint16(len(from))}
 		for j := range from {
-			p.Ops = append(p.Ops, TowerOp{Code: TOpRMSNorm, In: []uint16{uint16(j)}, Eps: 1e-5})
+			p.Ops = append(p.Ops, SegmentOp{Code: TOpRMSNorm, In: []uint16{uint16(j)}, Eps: 1e-5})
 		}
 		ins := make([]uint16, len(from))
 		for j := range ins {
 			ins[j] = uint16(len(from) + j)
 		}
-		p.Ops = append(p.Ops, TowerOp{Code: TOpConcat, In: ins}, TowerOp{Code: TOpSlice, In: []uint16{uint16(2 * len(from))}, Width: 64})
+		p.Ops = append(p.Ops, SegmentOp{Code: TOpConcat, In: ins}, SegmentOp{Code: TOpSlice, In: []uint16{uint16(2 * len(from))}, Width: 64})
 		p.Out = uint16(2*len(from) + 1)
 		return SubStreams{From: from, Read: p}
 	}
@@ -38,9 +38,9 @@ func TestStreamsRoundTrip(t *testing.T) {
 		// share: the output plus the side row's first values.
 		f := &c.Streams.Blocks[1].FFN
 		f.Exports = []uint16{3}
-		f.Post = &Program{NIn: 2, Ops: []TowerOp{{Code: TOpSlice, In: []uint16{1}, Width: 64}, {Code: TOpAdd, In: []uint16{0, 2}}}, Out: 3}
+		f.Post = &Program{NIn: 2, Ops: []SegmentOp{{Code: TOpSlice, In: []uint16{1}, Width: 64}, {Code: TOpAdd, In: []uint16{0, 2}}}, Out: 3}
 		for range 3 {
-			f.Writes = append(f.Writes, &Program{NIn: 4, Ops: []TowerOp{{Code: TOpAdd, In: []uint16{0, 3}}}, Out: 4})
+			f.Writes = append(f.Writes, &Program{NIn: 4, Ops: []SegmentOp{{Code: TOpAdd, In: []uint16{0, 3}}}, Out: 4})
 		}
 		return c
 	}

@@ -166,8 +166,8 @@ func take(taken map[string]bool, f string) {
 // readouts.json; each source's reading of a rotary method and each
 // convention it is read under (rotary.json); a sampling key of
 // generation.json; a tool-call form of toolforms.json; a projector's own
-// tensor name, indexed part and rename of towertensors.json (a name it
-// leaves unread runs nothing); and each op of a projector's tower and each
+// tensor name, indexed part and rename of segmenttensors.json (a name it
+// leaves unread runs nothing); and each op of a projector's segment and each
 // picture rule of projectors.json.
 func tableFeatures() (map[string]string, error) {
 	out := map[string]string{}
@@ -228,21 +228,21 @@ func tableFeatures() (map[string]string, error) {
 	for _, f := range tf.Forms {
 		add("convert/toolforms.json", "tool form "+f.Form.Name)
 	}
-	tt, err := readTowerTensors()
+	tt, err := readSegmentTensors()
 	if err != nil {
 		return nil, err
 	}
 	for p, tp := range tt.Projectors {
 		for name := range tp.Roles {
-			add("convert/towertensors.json", towerTensorFeature(p, "role", name))
+			add("convert/segmenttensors.json", segmentTensorFeature(p, "role", name))
 		}
 		for _, ix := range tp.Indexed {
 			for part := range ix.Roles {
-				add("convert/towertensors.json", towerTensorFeature(p, "indexed", ix.Prefix+part))
+				add("convert/segmenttensors.json", segmentTensorFeature(p, "indexed", ix.Prefix+part))
 			}
 		}
 		for _, rn := range tp.Renames {
-			add("convert/towertensors.json", towerTensorFeature(p, "rename", rn.Prefix+rn.Infix))
+			add("convert/segmenttensors.json", segmentTensorFeature(p, "rename", rn.Prefix+rn.Infix))
 		}
 	}
 	lib, err := projectorLibrary()
@@ -253,22 +253,22 @@ func tableFeatures() (map[string]string, error) {
 	if err := json.Unmarshal(projectorsJSON, &pf); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
-	// An entry that is another's (as) is converted by that one's tower.
-	towers := map[string]*mjTower{}
+	// An entry that is another's (as) is converted by that one's segment.
+	segments := map[string]*mjSegment{}
 	for name, ps := range lib {
 		if pf.Projectors[name].As == "" {
-			towers[name] = ps.Tower
+			segments[name] = ps.Segment
 		}
 	}
 	for name, a := range pf.Audio {
-		towers[name] = a.Tower
+		segments[name] = a.Segment
 	}
-	for name, t := range towers {
+	for name, t := range segments {
 		if t == nil {
 			continue
 		}
 		for _, ops := range t.programs() {
-			if err := towerOpFeatures(ops, func(f string) { add("convert/projectors.json", towerFeature(name, f)) }); err != nil {
+			if err := segmentOpFeatures(ops, func(f string) { add("convert/projectors.json", segmentFeature(name, f)) }); err != nil {
 				return nil, err
 			}
 		}
@@ -296,62 +296,62 @@ func rotaryFeature(method, source, convention string) string {
 	return f
 }
 
-// towerTensorFeature is projector p's towertensors.json entry of kind
+// segmentTensorFeature is projector p's segmenttensors.json entry of kind
 // (role, indexed, rename) for name.
-func towerTensorFeature(p, kind, name string) string {
-	return "tower tensors " + p + " " + kind + " " + name
+func segmentTensorFeature(p, kind, name string) string {
+	return "segment tensors " + p + " " + kind + " " + name
 }
 
-// towerFeature is op feature f of projector p's tower.
-func towerFeature(p, f string) string { return "tower " + p + " " + f }
+// segmentFeature is op feature f of projector p's segment.
+func segmentFeature(p, f string) string { return "segment " + p + " " + f }
 
-// towerOpFeature is o as a feature: its fields as the file writes them but
+// segmentOpFeature is o as a feature: its fields as the file writes them but
 // its condition, the values it names and the ops it runs, the unset ones
 // left out.
-func towerOpFeature(o mjTowerOp) (string, error) {
+func segmentOpFeature(o mjSegmentOp) (string, error) {
 	o.If, o.In, o.Out, o.Var, o.Ops = "", nil, "", "", nil
 	b, err := json.Marshal(o)
 	if err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
+		return "", fmt.Errorf("convert: a segment op as a feature: %w", err)
 	}
 	var v any
 	if err := json.Unmarshal(b, &v); err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
+		return "", fmt.Errorf("convert: a segment op as a feature: %w", err)
 	}
 	if b, err = json.Marshal(setFields(v)); err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
+		return "", fmt.Errorf("convert: a segment op as a feature: %w", err)
 	}
 	return "op " + string(b), nil
 }
 
-// towerOpFeatures calls add with each of ops' features, an each's ops among
+// segmentOpFeatures calls add with each of ops' features, an each's ops among
 // them.
-func towerOpFeatures(ops []mjTowerOp, add func(string)) error {
+func segmentOpFeatures(ops []mjSegmentOp, add func(string)) error {
 	for _, o := range ops {
-		f, err := towerOpFeature(o)
+		f, err := segmentOpFeature(o)
 		if err != nil {
 			return err
 		}
 		add(f)
-		if err := towerOpFeatures(o.Ops, add); err != nil {
+		if err := segmentOpFeatures(o.Ops, add); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// towerTook records each op projector p's tower runs in taken; nil where
+// segmentTook records each op projector p's segment runs in taken; nil where
 // taken is.
-func towerTook(taken map[string]bool, p string) func(mjTowerOp) error {
+func segmentTook(taken map[string]bool, p string) func(mjSegmentOp) error {
 	if taken == nil {
 		return nil
 	}
-	return func(o mjTowerOp) error {
-		f, err := towerOpFeature(o)
+	return func(o mjSegmentOp) error {
+		f, err := segmentOpFeature(o)
 		if err != nil {
 			return err
 		}
-		taken[towerFeature(p, f)] = true
+		taken[segmentFeature(p, f)] = true
 		return nil
 	}
 }
@@ -376,7 +376,7 @@ func opFeatures(ops []mjBlockOp, set map[string]bool) error {
 }
 
 // FeaturesOf is the features converting src by opts takes, sorted: a GGUF,
-// with its tower where mmproj is not "", or a safetensors directory (read
+// with its segment where mmproj is not "", or a safetensors directory (read
 // from its headers, PlanShards), read as its conversion reads it and
 // written nowhere.
 func FeaturesOf(src, mmproj string, opts ...Option) ([]string, error) {
@@ -389,7 +389,7 @@ func FeaturesOf(src, mmproj string, opts ...Option) ([]string, error) {
 	var arch string
 	if IsSafetensors(src) {
 		if mmproj != "" {
-			return nil, fmt.Errorf("convert: %s is safetensors, and a tower beside it is a GGUF's", src)
+			return nil, fmt.Errorf("convert: %s is safetensors, and a segment beside it is a GGUF's", src)
 		}
 		if _, err := PlanSafetensors(src, append(opts, func(o *options) { o.taken = taken })...); err != nil {
 			return nil, err

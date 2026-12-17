@@ -21,7 +21,7 @@ import (
 // IMAGE...): the NaFlex grid the processor's, every sample within one 8-bit
 // step, the projector's rows within 1e-2; then each card, every block and
 // half of them, within twice the CPU device's distance on the photo
-// (towerRunsOnTheCard, whose violation is a grey picture). The violation:
+// (segmentRunsOnTheCard, whose violation is a grey picture). The violation:
 // the position table resized with its corners aligned rather than at
 // half-pixel centres. 15B of text: scripts/cap 24G.
 func TestPhi4RealMatchesTransformers(t *testing.T) {
@@ -50,7 +50,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		return img
 	}
 	tg := pixelGraphs(m)
-	rec := m.Container.Vision().Tower
+	rec := m.Container.Vision().Segment
 	pos := -1
 	for i, op := range rec.Entry.Ops {
 		if op.Code == jlm.TOpPosResample {
@@ -58,9 +58,9 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		}
 	}
 	if pos < 0 || rec.Entry.Ops[pos].Chain != jlm.ResampleHalfPixel {
-		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %+v", rec.Entry.Ops)
+		t.Fatalf("the segment's entry resamples no position table at half-pixel centres: %+v", rec.Entry.Ops)
 	}
-	aligned := func() *model.TowerGraphs {
+	aligned := func() *model.SegmentGraphs {
 		// Plain bilinear: on a grid past the table's side, where antialiasing
 		// changes nothing, the corners alone move it.
 		op := &rec.Entry.Ops[pos]
@@ -92,7 +92,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			img := readPNG(pic.path)
 			s := testInstance(t, m, 64, opts...)
 			defer s.Close()
-			px, sq := towerPixels(t, s, img)
+			px, sq := segmentPixels(t, s, img)
 			if sq.Gw != g.GW || sq.Gh != g.GH {
 				t.Fatalf("a %dx%d grid, the processor's %dx%d", sq.Gw, sq.Gh, g.GW, g.GH)
 			}
@@ -139,5 +139,5 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 	if photoEmb == nil {
 		t.Fatal("the photo's arm did not run")
 	}
-	towerRunsOnTheCard(t, m, readPNG(photo), photoEmb, 0, opts...)
+	segmentRunsOnTheCard(t, m, readPNG(photo), photoEmb, 0, opts...)
 }

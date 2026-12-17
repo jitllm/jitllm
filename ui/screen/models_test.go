@@ -22,13 +22,13 @@ func writeStaleContainer(t *testing.T, path string, version uint32) {
 }
 
 // writeHeader writes a container header: the magic, the version and, when
-// tower is set, a non-zero vision section where catalog.HasTower reads it.
-func writeHeader(t *testing.T, path string, version uint32, tower bool) {
+// segment is set, a non-zero vision section where catalog.HasSegment reads it.
+func writeHeader(t *testing.T, path string, version uint32, segment bool) {
 	t.Helper()
 	b := make([]byte, 256)
 	copy(b, []byte{'J', 'I', 'T', 'L', 'L', 'M', 0, 0})
 	binary.LittleEndian.PutUint32(b[8:], version)
-	if tower {
+	if segment {
 		binary.LittleEndian.PutUint64(b[128:], 7<<20) // VisLen
 		binary.LittleEndian.PutUint32(b[152:], 12)    // NVisBlocks
 	}
@@ -98,28 +98,28 @@ func TestAStaleRowSaysWhatItNeeds(t *testing.T) {
 	}
 }
 
-// A lone vision tower reads cleanly and cannot be loaded, so the row must say
+// A lone vision segment reads cleanly and cannot be loaded, so the row must say
 // so.
-func TestAVisionTowerOnItsOwnIsFlaggedAndNotLoadable(t *testing.T) {
-	tower := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion,
+func TestAVisionSegmentOnItsOwnIsFlaggedAndNotLoadable(t *testing.T) {
+	segment := catalog.Entry{Kind: catalog.KindContainer, Probed: true, Version: catalog.CurrentVersion,
 		HasVision: true}
-	if got := entryShortStatus(tower); got != "vision tower" {
-		t.Errorf("shortStatus = %q, want %q", got, "vision tower")
+	if got := entryShortStatus(segment); got != "vision segment" {
+		t.Errorf("shortStatus = %q, want %q", got, "vision segment")
 	}
-	if ModelLoadable(tower, true) {
-		t.Error("a vision tower on its own must not be loadable")
+	if ModelLoadable(segment, true) {
+		t.Error("a vision segment on its own must not be loadable")
 	}
-	if ModelReconvertible(tower, true) {
-		t.Error("rebuilding a lone vision tower gives a lone vision tower; Reconvert must not offer it")
+	if ModelReconvertible(segment, true) {
+		t.Error("rebuilding a lone vision segment gives a lone vision segment; Reconvert must not offer it")
 	}
-	if entryHint(tower) == "" {
-		t.Error("a lone vision tower gets no sentence saying why Load is off")
+	if entryHint(segment) == "" {
+		t.Error("a lone vision segment gets no sentence saying why Load is off")
 	}
 
-	model := tower
-	model.NLayer, model.NVocab = 16, 32000 // a model WITH a tower is the normal case, and it loads
+	model := segment
+	model.NLayer, model.NVocab = 16, 32000 // a model WITH a segment is the normal case, and it loads
 	if !ModelLoadable(model, true) || entryHint(model) != "" {
-		t.Errorf("a model carrying a tower must load with no hint: loadable=%v hint=%q",
+		t.Errorf("a model carrying a segment must load with no hint: loadable=%v hint=%q",
 			ModelLoadable(model, true), entryHint(model))
 	}
 }

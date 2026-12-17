@@ -147,7 +147,7 @@ func rolesByName() map[string]jlm.Role {
 func (v tensorNames) identify(name string) (role jlm.Role, block int32, index int32, err error) {
 	block, index = jlm.DenseBlock, -1
 	rest := name
-	// "v." marks the vision tower; its blocks are "v.blk.N.".
+	// "v." marks the vision segment; its blocks are "v.blk.N.".
 	vision := strings.HasPrefix(rest, "v.")
 	// A decision head's blocks are "dec.blk.N.": model-level tensors
 	// with the head block in Index, so they never meet a backbone block.
@@ -188,7 +188,7 @@ func (v tensorNames) identify(name string) (role jlm.Role, block int32, index in
 	}
 	// The second temporal plane of Qwen2-VL's conv3d patch embedding, which the
 	// GGUF spells as a second 4-D tensor. It is carried as index 1, folded into
-	// index -1 by prepareTower (the sum a still image reads), and kept as
+	// index -1 by prepareSegment (the sum a still image reads), and kept as
 	// RoleVPatchEmbd2 for a video's second frame (foldPatchPlanes).
 	if rest == "v.patch_embd.weight.1" {
 		return jlm.RoleVPatchEmbd, block, 1, nil

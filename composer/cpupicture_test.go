@@ -13,7 +13,7 @@ import (
 	"github.com/jitllm/jitllm/internal/oracle"
 )
 
-// TestComposedCPUPicture resamples decoded pictures on the CPU as a tower
+// TestComposedCPUPicture resamples decoded pictures on the CPU as a segment
 // reads its pixels (graph.OpPicture) and holds every value to the oracle's:
 // RGBA and gray samples, rows padded past their pixels, pictures shrunk,
 // grown and of one pixel, a target not a whole number of rows. A picture

@@ -12,7 +12,7 @@ import (
 
 // TestComposedCPUPad widens rows of ragged widths with zeros to the next
 // whole block (and a whole block to the next) on the CPU, then reads them by
-// a matrix stored that wide whose padded columns are not zero, as the tower
+// a matrix stored that wide whose padded columns are not zero, as the segment
 // block reads a row narrower than its matrices: the product is the matrix's
 // first columns' alone, held to the oracle. A pad whose tail repeats the
 // row's last element is the violation.

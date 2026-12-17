@@ -16,7 +16,7 @@ import (
 )
 
 // kimodoMotion is the one Kimodo container: the encoder, with the
-// SOMA denoiser as its tower.
+// SOMA denoiser as its segment.
 func kimodoMotion(t *testing.T) string {
 	return kimodoContainer(t, "kimodo-soma-test", "Kimodo-SOMA-RP-v1")
 }
@@ -25,7 +25,7 @@ func kimodoMotion(t *testing.T) string {
 // lowers into a step's graphs -- an entry over the windows of the longest
 // motion's rows, one block for each layer of both stages, a head of a row
 // per window row -- and a readout of a row per frame, each verified
-// against the tensors it binds; the denoiser's blocks are tower blocks
+// against the tensors it binds; the denoiser's blocks are segment blocks
 // after the text's.
 func TestKimodoMotionLowers(t *testing.T) {
 	m, err := model.Open(kimodoMotion(t))
@@ -43,7 +43,7 @@ func TestKimodoMotionLowers(t *testing.T) {
 			len(mg.Blocks), mo.MotionBlocks(), mg.Rows, rows, mg.Head != nil, mg.Classes[model.MotionReadout].Entry[0] != nil)
 	}
 	if got := len(m.Layers) - m.SegmentBase(); got != mo.MotionBlocks() {
-		t.Fatalf("%d tower layers after the text's, want %d", got, mo.MotionBlocks())
+		t.Fatalf("%d segment layers after the text's, want %d", got, mo.MotionBlocks())
 	}
 	out := mg.Classes[model.MotionReadout].Entry[0].Values[mg.Classes[model.MotionReadout].Entry[0].Out[0]]
 	if want := int(3 + 2 + 4 + 21*mo.Joints + 3); out.Width != want || out.Rows != int(mo.MaxFrames) {
@@ -159,7 +159,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	tr, tg := mr.tr, rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
-	ch := tr.parts.(nn.TowerChain)
+	ch := tr.parts.(nn.SegmentChain)
 	cl := tg.Classes[0]
 	tr.posTab[0] = uint32(mr.live)
 	e := cl.Entry[0]

@@ -9,15 +9,15 @@ import (
 
 // The placement's vocabulary is nn's; these name it where cpudev did.
 type (
-	Tensors     = nn.Tensors
-	Source      = nn.Source
-	ExpertPager = nn.ExpertPager
-	Lease       = nn.Lease
-	PartPlan    = nn.PartPlan
-	PartsPlan   = nn.PartsPlan
-	TablePlan   = nn.TablePlan
-	KVConvPlan  = nn.KVConvPlan
-	TowerPlans  = nn.TowerPlans
+	Tensors      = nn.Tensors
+	Source       = nn.Source
+	ExpertPager  = nn.ExpertPager
+	Lease        = nn.Lease
+	PartPlan     = nn.PartPlan
+	PartsPlan    = nn.PartsPlan
+	TablePlan    = nn.TablePlan
+	KVConvPlan   = nn.KVConvPlan
+	SegmentPlans = nn.SegmentPlans
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
@@ -70,10 +70,10 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 	return out
 }
 
-// PlaceTower composes a tower's parts on the execution (nn.TowerPlacer).
-func (e *Exec) PlaceTower(p nn.TowerPlans, dense nn.Tensors, taps []nn.Tensors) (nn.TowerParts, error) {
+// PlaceSegment composes a segment's parts on the execution (nn.SegmentPlacer).
+func (e *Exec) PlaceSegment(p nn.SegmentPlans, dense nn.Tensors, taps []nn.Tensors) (nn.SegmentParts, error) {
 	defer e.comp.Place()()
-	t, err := NewTower(e, p, dense, taps)
+	t, err := NewSegment(e, p, dense, taps)
 	if err != nil {
 		return nil, err
 	}

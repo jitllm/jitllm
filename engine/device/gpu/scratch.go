@@ -839,7 +839,7 @@ func (g *devTier) servedAtStep(l *layer, li int) bool {
 // ragged step can run has its ragged rows in the reserved width
 // (rowsComposed): a step of any count of rows up to it builds, forms and
 // compiles nothing. A non-causal block takes no ragged rows (layersRows
-// refuses it): a tower's blocks run their pictures in their own geometry.
+// refuses it): a segment's blocks run their pictures in their own geometry.
 // Callers hold g.mu.
 func (g *devTier) rowsReserved() bool {
 	n, ok := g.reservedBlocks()
@@ -925,7 +925,7 @@ func (g *devTier) prewarmPromptWidths() {
 	}
 	g.prewarmHeadKernels()
 	g.prewarmComposed()
-	g.prewarmTowerWidths()
+	g.prewarmSegmentWidths()
 	grain := g.promptGrain()
 	if g.NoExactPrompt || g.promptW <= grain || g.promptsReserved() {
 		return

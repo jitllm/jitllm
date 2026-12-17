@@ -13,16 +13,16 @@ import (
 )
 
 // TestATallVideoRunsInBands encodes a video of two frames taller than a
-// band of the tower's Pillow resize (composer.PictureSide) through Clef's
+// band of the segment's Pillow resize (composer.PictureSide) through Clef's
 // VL fixture on the CPU device: not refused, each frame's bands run into
-// its own accumulator (the tower's band count), the pair's rows are
+// its own accumulator (the segment's band count), the pair's rows are
 // finite, and black frames encode to other rows.
 func TestATallVideoRunsInBands(t *testing.T) {
 	src, ok := existingModel(testmodels.Path("clef/fixture-vl/clef-fixture-vl.gguf"))
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s (scripts/clefgold.py makes it)", testmodels.Path("clef/fixture-vl/clef-fixture-vl.gguf"))
 	}
-	m, err := model.Open(jlmOfPair(t, src, towerOf(src)))
+	m, err := model.Open(jlmOfPair(t, src, segmentOf(src)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,9 +64,9 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		return rows
 	}
 	got := encode(false)
-	tw, ok := runOf(s, model.InputPixels).parts.(*cpudev.Tower)
+	tw, ok := runOf(s, model.InputPixels).parts.(*cpudev.Segment)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, model.InputPixels).parts)
+		t.Fatalf("the segment's parts are %T, not the CPU device's", runOf(s, model.InputPixels).parts)
 	}
 	bands := 2 * ((h + composer.PictureSide - 1) / composer.PictureSide)
 	if tw.Bands < bands {

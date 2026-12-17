@@ -9,7 +9,7 @@ import (
 )
 
 // LayerNorm is gated against an independent float64 evaluation of its own
-// definition, at the widths a real tower uses, with and without a bias.
+// definition, at the widths a real segment uses, with and without a bias.
 //
 // It also asserts LayerNorm and RMSNorm disagree on non-zero-mean input: they
 // differ only by the mean subtraction, so an implementation that forgot it

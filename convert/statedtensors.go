@@ -417,7 +417,7 @@ func statedTensors(c *Config, s *jlm.Source, env exprEnv) error {
 	return nil
 }
 
-// gatherReads reports whether a tower's tensor of name is one its gathers
+// gatherReads reports whether a segment's tensor of name is one its gathers
 // read: past v.blk.N. for a block's, whole for the model's.
 func (st *Statement) gatherReads(name string) bool {
 	if st.sources[name] {
@@ -432,7 +432,7 @@ func (st *Statement) gatherReads(name string) bool {
 }
 
 // ggufBlockRest is a block tensor's name past its blk.N. prefix, false for a
-// name of none; a tower's block (v.blk.N.) keeps its v., as the vocabulary
+// name of none; a segment's block (v.blk.N.) keeps its v., as the vocabulary
 // names it.
 func ggufBlockRest(name string) (string, bool) {
 	if r, ok := strings.CutPrefix(name, "v.blk."); ok {

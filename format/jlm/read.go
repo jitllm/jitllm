@@ -111,7 +111,7 @@ type frameCore struct {
 	// cache is the process's page cache these frames are its core of, and
 	// cacheView its view, the pages no instance retains that it keeps
 	// (PageCache.Frames); nil for frames no cache serves. heat is each
-	// expert page's uses and uses the block pages' by class (text, tower,
+	// expert page's uses and uses the block pages' by class (text, segment,
 	// prediction), class each page's; all of them atomic, so a token
 	// counts without a lock. seen marks the pages read once already
 	// (CacheStats.RereadBytes), under mu. inCache, cUsed and cLeaving are
@@ -792,7 +792,7 @@ func (f *File) ChunkBytes() uint64 {
 	return f.H.Chunk
 }
 
-// VisionBlocks is how many of them are the vision tower's.
+// VisionBlocks is how many of them are the vision segment's.
 func (f *File) VisionBlocks() int { return int(f.H.NVisBlocks) }
 
 // take reuses a buffer of exactly this size, or allocates one. Aligned, because
@@ -1503,7 +1503,7 @@ func (f *Frames) CanEvict() bool { return f != nil && f.canEvict.Load() }
 // compute, which f.mu does not cover. Readers of frames that hold every page
 // share the lock and run at once; readers of evicting frames hold it alone,
 // one coarse lock over every such window (the CPU device's loop, a device's
-// upload from them, a streamed expert's fill, a tower). While any reader is
+// upload from them, a streamed expert's fill, a segment). While any reader is
 // in, a budget change evicts nothing (SetBudget), and a shared reader's
 // page-in never evicts: the last reader to leave fits the frames to the
 // budget. Readers of different frames -- instances on two CPU devices --

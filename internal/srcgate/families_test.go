@@ -358,8 +358,8 @@ func declaresArch(rel string, src []byte) []string {
 	return out
 }
 
-// projectorLabels are the labels the converter writes for a tower's
-// projectors, its audio towers and its motion denoisers: their names in
+// projectorLabels are the labels the converter writes for a segment's
+// projectors, its audio segments and its motion denoisers: their names in
 // convert/projectors.json.
 func projectorLabels() []string {
 	return slices.Concat(convert.Projectors(), convert.AudioProjectors(), convert.MotionDenoisers())

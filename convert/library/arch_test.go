@@ -13,7 +13,7 @@ import (
 // entry that stops being true fails rather than lingering.
 func obtainableExempt() map[string]string {
 	return map[string]string{
-		"clip": "the vision tower, never a model on its own: it converts as the second " +
+		"clip": "the vision segment, never a model on its own: it converts as the second " +
 			"file of a VLM pair and the catalogue lists the pair",
 		"gemma": "gemma 1, superseded by gemma2 and gemma3 which are both listed; a " +
 			"gemma 1 GGUF still converts, it is simply not offered as a download",

@@ -353,7 +353,7 @@ func (c *PageCache) relax(avail uint64) {
 
 // useBlocks counts n rows run through the instance's blocks as their
 // pages' heat: a use of every text block page, or of every prediction
-// block page for an instance over prediction blocks. A tower's pages count
+// block page for an instance over prediction blocks. A segment's pages count
 // a picture each (encodePicture).
 func (s *Instance) useBlocks(n int) {
 	switch {

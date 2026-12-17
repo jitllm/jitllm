@@ -63,7 +63,7 @@ func TestVideoSpansFollowTheProcessor(t *testing.T) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s (scripts/clefgold.py makes it)", testmodels.Path("clef/fixture-vl/clef-fixture-vl.gguf"))
 	}
-	m, err := model.Open(jlmOfPair(t, src, towerOf(src)))
+	m, err := model.Open(jlmOfPair(t, src, segmentOf(src)))
 	if err != nil {
 		t.Fatal(err)
 	}

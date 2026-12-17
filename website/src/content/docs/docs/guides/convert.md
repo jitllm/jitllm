@@ -14,7 +14,7 @@ jitllm library                       # every name, with its download size
 jitllm convert -o models qwen3-8b models/qwen3-8b.jlm
 ```
 
-A catalog name is pinned to a Hugging Face revision that was checked against this engine. For a vision model the entry names both the language model and its vision tower, and both go into one container. See the [catalog](/docs/reference/models/#the-catalog).
+A catalog name is pinned to a Hugging Face revision that was checked against this engine. For a vision model the entry names both the language model and its vision segment, and both go into one container. See the [catalog](/docs/reference/models/#the-catalog).
 
 ## From a GGUF
 
@@ -75,7 +75,7 @@ A safetensors repository converts where it lives: tensor ranges are streamed fro
 - The model's configuration, as a typed record rather than loose keys.
 - The tokenizer: its vocabulary, merges and pre-tokenizer stages.
 - The chat templates, which `-chat` and the server apply.
-- The vision tower, when the model has one.
+- The vision segment, when the model has one.
 
 Everything inference needs is in the one file; the source can be deleted.
 

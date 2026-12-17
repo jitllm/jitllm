@@ -174,7 +174,7 @@ func greedyMatchesLlamaCpp(t *testing.T, extra ...engine.Option) {
 		// what convert_hf_to_gguf.py dropped -- synth-minicpmv's LongRoPE
 		// factors, which the GGUF oracle runs without: a different model
 		// (.notes/divergences.md, "MiniCPM-V's text rotary"). Its oracle is
-		// transformers (TestStatedTowerMatchesTransformersEndToEnd).
+		// transformers (TestStatedSegmentMatchesTransformersEndToEnd).
 		if engine.DivergesFromLlamaCppForTest(path) {
 			continue
 		}

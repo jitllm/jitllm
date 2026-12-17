@@ -26,7 +26,7 @@ func TestEveryEntryIsWellFormed(t *testing.T) {
 			t.Errorf("%s: missing size or title", m.Name)
 		}
 		refs := []hf.Ref{m.Ref()}
-		if tr, ok := m.TowerRef(); ok {
+		if tr, ok := m.SegmentRef(); ok {
 			refs = append(refs, tr)
 		}
 		for _, r := range refs {

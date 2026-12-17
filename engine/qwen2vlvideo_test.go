@@ -32,7 +32,7 @@ type qvlVideoGolden struct {
 		Grid [3]int  `json:"grid"`
 		// Frames is the frames the processor samples, where it samples.
 		Frames []int `json:"frames"`
-		// Embd is every pair's tower rows in f32, EmbdA8 at the engine's
+		// Embd is every pair's segment rows in f32, EmbdA8 at the engine's
 		// arithmetic (the matrices at Q8_0, their inputs at int8).
 		Embd   []float32 `json:"embd"`
 		EmbdA8 []float32 `json:"embd_a8"`
@@ -50,11 +50,11 @@ type qvlVideoGolden struct {
 // card with every block placed, and holds it to transformers': the spans,
 // the processor's markers around one grid of the pairs, each pair its frame
 // and the temporal axis's step between pairs get_rope_index's; each pair's
-// tower rows to get_video_features at the engine's arithmetic (embd_a8); and
+// segment rows to get_video_features at the engine's arithmetic (embd_a8); and
 // the prompt's last row and each decoded row's logits, at the bound the
 // picture's gate takes (TestQwen2VLMatchesTransformers): twice the worst of
-// transformers' tower at the engine's arithmetic and eight draws of noise
-// the size of the engine tower's error. Qwen2.5-VL's pairs stand eight
+// transformers' segment at the engine's arithmetic and eight draws of noise
+// the size of the engine segment's error. Qwen2.5-VL's pairs stand eight
 // positions apart, so the temporal axis passes the prompt's text and the
 // first decoded row takes one past the prompt's highest position. Each part
 // has its violation: each pair's frames swapped, the pairs as pictures of
@@ -75,7 +75,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 	if err := json.Unmarshal(raw, g); err != nil {
 		t.Fatal(err)
 	}
-	m, _, openOpts := openQVLTower(t, name)
+	m, _, openOpts := openQVLSegment(t, name)
 	defer m.Close()
 	sz := g.Video.H * g.Video.W * 3
 	frames := make([]image.Image, g.Video.N)
@@ -189,7 +189,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 			}
 			return w, flips
 		}
-		// Each pair's tower rows, the pairs in order.
+		// Each pair's segment rows, the pairs in order.
 		encode := func(vid []model.Span) []float32 {
 			t.Helper()
 			s := mk(64)
@@ -206,11 +206,11 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 		}
 		rows := encode(video)
 		if len(rows) != len(g.Video.EmbdA8) {
-			t.Fatalf("%d values, transformers' tower %d", len(rows), len(g.Video.EmbdA8))
+			t.Fatalf("%d values, transformers' segment %d", len(rows), len(g.Video.EmbdA8))
 		}
 		nmse, wd := nmseOf(rows, g.Video.EmbdA8)
 		e, _ := nmseOf(rows, g.Video.Embd)
-		t.Logf("the pairs' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
+		t.Logf("the pairs' %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 segment)",
 			len(rows)/int(m.Container.Vision().ProjDim), nmse, wd, e)
 		if !(nmse < 2e-3) {
 			t.Fatalf("the pairs' rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
@@ -243,7 +243,7 @@ func qwen2VLVideoMatchesTransformers(t *testing.T, name string) {
 			arith, aflips = math.Max(arith, n), max(aflips, f)
 		}
 		clean, flips := worst(run(video))
-		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a tower error of the engine's size (%.3e) moves them up to %.3e, flipping up to %d (the reference's int8 draw %.3e)",
+		t.Logf("%d rows: worst NMSE %.3e against transformers, %d argmax flips; a segment error of the engine's size (%.3e) moves them up to %.3e, flipping up to %d (the reference's int8 draw %.3e)",
 			len(g.Logits), clean, flips, e, arith, aflips, a8)
 		if !(arith > 0) || !(clean < 2*arith) || flips > aflips {
 			t.Fatalf("worst NMSE %.3e against transformers (bound twice the worst draw's %.3e), %d argmax flips where the draws flip up to %d",

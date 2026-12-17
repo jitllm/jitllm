@@ -671,7 +671,7 @@ export enum BlockKind {
   LINEAR = 2,
 
   /**
-   * A vision tower block. It shares the pager's block space with the text
+   * A vision segment block. It shares the pager's block space with the text
    * model's blocks and competes for a page exactly as a text block does.
    *
    * @generated from enum value: BLOCK_KIND_VISION = 3;

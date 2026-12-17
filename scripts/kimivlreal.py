@@ -5,7 +5,7 @@
 
 JITLLM_MODELS and LCPP_SRC as scripts/refenv.py reads them.
 
--> testdata/golden/qwenvl/real-Kimi-VL-A3B-Instruct-tower.json, and
+-> testdata/golden/qwenvl/real-Kimi-VL-A3B-Instruct-segment.json, and
    $JITLLM_MODELS/mmproj-Kimi-VL-A3B-Instruct-f16.gguf (llama.cpp's converter)
 
 The whole Kimi-VL is 16B and its float32 reference does not fit a laptop, so
@@ -113,7 +113,7 @@ def main():
     g = {"image": {"h": img.shape[0], "w": img.shape[1], "rgb": q.b64(img), "grid": [1, gh // 2, gw // 2],
                    "embd": [round(float(x), 6) for x in feats.reshape(-1)],
                    "embd_a8": [round(float(x), 6) for x in feats_a8.reshape(-1)]}}
-    out = os.path.join(kg.OUT, "real-" + NAME + "-tower.json")
+    out = os.path.join(kg.OUT, "real-" + NAME + "-segment.json")
     with open(out, "w") as f:
         json.dump(g, f)
     a = feats_a8.reshape(-1).double()

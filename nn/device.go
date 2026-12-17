@@ -36,7 +36,7 @@ type Weight struct {
 }
 
 // RowsPart is a graph over rows apart from any block's residual -- a
-// vision tower's entry over the picture, its projector over its last
+// vision segment's entry over the picture, its projector over its last
 // block's rows, a prediction block's entry over its tokens and the trunk's
 // hidden rows -- formed for Rows rows, and the tensors it binds by role:
 // matrices in Weights, vectors in Vectors.
@@ -655,7 +655,7 @@ type LayerPlan struct {
 	Rotaries []graph.Rotary
 	// KPad is the width the block's matrices that read the residual or the
 	// attention's output were packed at, when NEmbd is not a whole number of
-	// 32-element blocks (a tower 144 wide, packed at 160 with zero columns
+	// 32-element blocks (a segment 144 wide, packed at 160 with zero columns
 	// past 144); their Weight.K is KPad, and the device quantizes those
 	// activations as rows of KPad with zero tails (kernels.QuantizePadded),
 	// as the host pads them. Zero everywhere else.
@@ -732,7 +732,7 @@ type LayerPlan struct {
 	NFFNShExp int
 	// NonCausal says the block's rows attend over the key runs of the call
 	// that carries them, not over a history: every row of the call by
-	// default (a vision tower's picture), or the windowed runs on a Windowed
+	// default (a vision segment's picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
 	// call is one whole run, never a chunk of one. A vision segment's blocks
@@ -748,10 +748,10 @@ type LayerPlan struct {
 	// key heads after an RMSNorm trunk of 8): a device runs it in a scratch
 	// set of its own rather than declining it for the trunk's geometry.
 	HeadSet bool
-	// Tower says a NonCausal block is the model's tower's (its vision or audio
+	// Segment says a NonCausal block is the model's segment's (its vision or audio
 	// segment), which a device runs in a scratch set apart from a non-causal
-	// text model's: d1-omni's encoder beside its vision tower.
-	Tower bool
+	// text model's: d1-omni's encoder beside its vision segment.
+	Segment bool
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//
@@ -1090,7 +1090,7 @@ type SeqRunsDevice interface {
 
 // RowsReserver is an optional LayerDevice whose NonCausal blocks are built for
 // the rows of the calls they run rather than for their plan's MaxSeq (the
-// tower's largest grid): ReserveRows makes the set block li runs in -- the
+// segment's largest grid): ReserveRows makes the set block li runs in -- the
 // call's first block's -- able to take a call of n rows, moving what that
 // costs from outside any call, and reports false -- having kept nothing it
 // allocated -- when the device's budget cannot hold it. The caller moves
@@ -1102,12 +1102,12 @@ type RowsReserver interface {
 
 // RowChunker is an optional RowsReserver whose non-causal set may take a
 // picture in row chunks when the whole does not fit (paging is the design):
-// TowerChunk, read after ReserveRows, is the rows a call takes (0: the
+// SegmentChunk, read after ReserveRows, is the rows a call takes (0: the
 // picture goes whole). Such a picture runs block by block, every chunk's
 // phase 1 (its k and v written at its rows of keys) before any chunk's phase
 // 2 (its queries over every key, and the rest of the block on its rows).
 type RowChunker interface {
-	TowerChunk() int
+	SegmentChunk() int
 	LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs RopeTables) bool
 }
 
@@ -1774,14 +1774,14 @@ type RecRowsDevice interface {
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// TowerParts is a device running a vision tower's parts apart from its
+// SegmentParts is a device running a vision segment's parts apart from its
 // blocks: a square's entry, picture class class's of sample format px, over
 // the picture's words into its n patch rows; a banded entry's band, its band
 // form key over the band the request names, added into its accumulator,
 // every band before the entry; the head over the rows the last block left
 // into the projected rows; and tap j over the rows its block left. req is
 // the square's request words and pos its live rows and positions.
-type TowerParts interface {
+type SegmentParts interface {
 	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
 	Band(class int, key uint8, pic, req, pos []uint32, n int) error
 	Head(n int, req, pos []uint32, in, out []float32) error

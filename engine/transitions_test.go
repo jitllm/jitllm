@@ -120,13 +120,13 @@ func TestTwoInstancesReadAPageOnce(t *testing.T) {
 	}
 }
 
-// TestTwoInstancesReadATowersPagesOnce is the held-once transition over a
-// vision tower's pages: two instances of a picture model on one CPU device
-// encode a picture at once -- the tower's blocks are pages of the model's
+// TestTwoInstancesReadASegmentsPagesOnce is the held-once transition over a
+// vision segment's pages: two instances of a picture model on one CPU device
+// encode a picture at once -- the segment's blocks are pages of the model's
 // file like the text's -- each as one alone does, bit for bit, and between
 // them read the pages one encode reads, with the page cache at size 0. At
 // auto the pair reads none: the cache kept what the one alone let go.
-func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
+func TestTwoInstancesReadASegmentsPagesOnce(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()
 	encode := func(in *Instance) []float32 {
@@ -170,7 +170,7 @@ func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
 		return m.PageFaults() - f0
 	}
 	if n := pair(pc); n != once {
-		t.Errorf("two instances on one CPU device read %d of the tower's pages, one alone %d: a page both run was read twice", n, once)
+		t.Errorf("two instances on one CPU device read %d of the segment's pages, one alone %d: a page both run was read twice", n, once)
 	}
 	auto := NewPageCache(sched.Auto())
 	defer auto.Close()
@@ -178,7 +178,7 @@ func TestTwoInstancesReadATowersPagesOnce(t *testing.T) {
 	encode(warm)
 	warm.Close()
 	if n := pair(auto); n != 0 {
-		t.Errorf("with the page cache at auto, two instances after one alone read %d of the tower's pages: the cache did not keep them", n)
+		t.Errorf("with the page cache at auto, two instances after one alone read %d of the segment's pages: the cache did not keep them", n)
 	}
 	t.Logf("one encode reads %d pages; at auto, after it, two at once read none", once)
 }

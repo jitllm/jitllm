@@ -10,10 +10,10 @@ import (
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
-// TestGemma3nHardRowsAreTheEmbedders holds the rows synth-gemma3nv's tower
+// TestGemma3nHardRowsAreTheEmbedders holds the rows synth-gemma3nv's segment
 // states for its own tokens (mm.hard_embd) to transformers'
 // Gemma3nMultimodalEmbedder's hard path, computed here in float64 from the
-// tower file's own tensors: each row of the embedder's table over its root
+// segment file's own tensors: each row of the embedder's table over its root
 // mean square times the norm's weight (hard_embedding_norm), through the
 // projection (embedding_projection), over its root mean square unweighted
 // (embedding_post_projection_norm); the offset is the tokens' first id. No
@@ -31,7 +31,7 @@ func TestGemma3nHardRowsAreTheEmbedders(t *testing.T) {
 	floats := func(name string) ([]float64, []uint64) {
 		mt, ok := f.Get(name)
 		if !ok {
-			t.Fatalf("the tower file carries no %s", name)
+			t.Fatalf("the segment file carries no %s", name)
 		}
 		n := uint64(1)
 		for _, d := range mt.Dims {
@@ -96,7 +96,7 @@ func TestGemma3nHardRowsAreTheEmbedders(t *testing.T) {
 		}
 	}
 	if len(hard) != n*m || len(offset) != 1 || offset[0] != 262144 {
-		t.Fatalf("the tower states %d hard values for %d rows of %d, and the offset %v", len(hard), n, m, offset)
+		t.Fatalf("the segment states %d hard values for %d rows of %d, and the offset %v", len(hard), n, m, offset)
 	}
 	off := func(ref []float64) float64 {
 		var worst float64
@@ -114,6 +114,6 @@ func TestGemma3nHardRowsAreTheEmbedders(t *testing.T) {
 		t.Fatalf("the hard rows sit %.3g from the embedder's (bound 1e-6)", e)
 	}
 	if v := off(unnormed); !(v > 1e-3) {
-		t.Fatalf("VIOLATION: the rows without their last norm sit %.3g from the tower's, inside the bound", v)
+		t.Fatalf("VIOLATION: the rows without their last norm sit %.3g from the segment's, inside the bound", v)
 	}
 }

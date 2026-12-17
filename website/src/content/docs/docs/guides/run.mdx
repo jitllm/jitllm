@@ -102,14 +102,14 @@ With `-spec-k 0`, the default, jitllm chooses how many to draft each round from 
 
 ## Ask about an image
 
-A container with a vision tower takes an image in the prompt:
+A container with a vision segment takes an image in the prompt:
 
 ```sh
 jitllm convert -o models smolvlm-256m-instruct models/smolvlm.jlm
 jitllm run -image picture.png -n 128 models/smolvlm.jlm "What is in this image?"
 ```
 
-The tower is part of the same model: it shares the page budget and the worker pool with the language model, and its blocks run on a GPU when one is placed. Its pages are handed back once the image is encoded.
+The segment is part of the same model: it shares the page budget and the worker pool with the language model, and its blocks run on a GPU when one is placed. Its pages are handed back once the image is encoded.
 
 ## Embeddings
 

@@ -10,7 +10,7 @@ import (
 )
 
 // TestTapsBesidePerLayerInputs runs a model of per-layer embeddings given two
-// tower taps as well, both its blocks' side input: one side row a token, the
+// segment taps as well, both its blocks' side input: one side row a token, the
 // tap rows first and the per-layer inputs after them. A text prompt's tap
 // rows are zeros, so its logits are the plain model's bit for bit, on the
 // CPU and with every block on each card -- which they are only where every
@@ -106,7 +106,7 @@ func TestTapsBesidePerLayerInputs(t *testing.T) {
 
 // tapsFirst states a block's side row with n elements of tap rows before its
 // per-layer inputs, as the converter states the blocks of a model whose
-// tower taps them: the side input n wider, each slice of it n further on.
+// segment taps them: the side input n wider, each slice of it n further on.
 func tapsFirst(n int) func(*graph.Graph) *graph.Graph {
 	return func(g *graph.Graph) *graph.Graph {
 		side := -1
@@ -131,7 +131,7 @@ func tapsFirst(n int) func(*graph.Graph) *graph.Graph {
 
 // rowsTapsFirst states the input rows' side row, and a given row's, with n
 // zeros before the per-layer inputs, until the returned undo: front.json's
-// taps.zero and side, which the converter states for a model whose tower
+// taps.zero and side, which the converter states for a model whose segment
 // taps its blocks. Without it the rows write the per-layer inputs where the
 // taps are.
 func rowsTapsFirst(m *model.Model, n int) func() {

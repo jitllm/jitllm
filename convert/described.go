@@ -8,8 +8,8 @@ import (
 
 // Described is the line docs/models.md gives each name the converter lists,
 // as the library states it: a library file's describe for its GGUF
-// architectures and classes, projectors.json's for the vision tower, each
-// projector, each audio tower and each motion denoiser.
+// architectures and classes, projectors.json's for the vision segment, each
+// projector, each audio segment and each motion denoiser.
 type Described struct {
 	GGUF, Classes, Projectors, Audio, Motion map[string]string
 }
@@ -35,7 +35,7 @@ func Descriptions() (Described, error) {
 	if err := json.Unmarshal(projectorsJSON, &lib); err != nil {
 		return d, fmt.Errorf("convert: projectors.json: %w", err)
 	}
-	d.GGUF[towerArch] = lib.Describe
+	d.GGUF[segmentArch] = lib.Describe
 	for n, p := range lib.Projectors {
 		d.Projectors[n] = p.Describe
 	}

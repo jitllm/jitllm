@@ -1,5 +1,5 @@
 {
- "describe": "a vision tower (mmproj), converted into its text model's container",
+ "describe": "a vision segment (mmproj), converted into its text model's container",
  "audio": {
   "d1omni_a": {"describe": "d1-omni-600M's audio half (a log-mel front end, FastConformer blocks; its rows a prefix of the decision prompt)", 
    "code": 65529,
@@ -8,7 +8,7 @@
    "names": {"block_prefix": "a.blk.", "block": {"attn_k.bias": "a.attn_k.bias", "attn_k.weight": "a.attn_k", "attn_out.bias": "a.attn_out.bias", "attn_out.weight": "a.attn_out", "attn_q.bias": "a.attn_q.bias", "attn_q.weight": "a.attn_q", "attn_v.bias": "a.attn_v.bias", "attn_v.weight": "a.attn_v", "conv_dw.bias": "a.conv_dw.bias", "conv_dw.weight": "a.conv_dw", "conv_norm.bias": "a.conv_norm.bias+conv_dw.bias", "conv_norm.weight": "a.conv_norm", "conv_pw1.bias": "a.conv_pw1.value.bias", "conv_pw1.weight": "a.conv_pw1.value", "conv_pw2.bias": "a.conv_pw2.bias", "conv_pw2.weight": "a.conv_pw2", "ffn_down.bias": "a.ffn_down.bias", "ffn_down.weight": "a.ffn_down", "ffn_down_1.bias": "a.ffn_down_1.bias", "ffn_down_1.weight": "a.ffn_down_1", "ffn_norm.bias": "a.ffn_norm.bias", "ffn_norm.weight": "a.ffn_norm", "ffn_norm_1.bias": "a.ffn_norm_1.bias", "ffn_norm_1.weight": "a.ffn_norm_1", "ffn_up.bias": "a.ffn_up.bias", "ffn_up.weight": "a.ffn_up", "ffn_up_1.bias": "a.ffn_up_1.bias", "ffn_up_1.weight": "a.ffn_up_1", "linear_pos.weight": "a.linear_pos.table", "ln1.bias": "a.ln1.bias", "ln1.weight": "a.ln1", "ln2.bias": "a.ln2.bias", "ln2.weight": "a.ln2", "norm_conv.bias": "a.norm_conv.bias", "norm_conv.weight": "a.norm_conv", "pos_bias_u": "a.pos_bias_u", "pos_bias_v": "a.pos_bias_v"}, "indexed_prefix": "a.conv1d.", "indexed": {"0.weight": "a.conv1d.0", "0.bias": "a.conv1d.0.bias", "2.weight": "a.conv1d.2", "2.bias": "a.conv1d.2.bias", "3.weight": "a.conv1d.3", "3.bias": "a.conv1d.3.bias", "5.weight": "a.conv1d.5", "5.bias": "a.conv1d.5.bias", "6.weight": "a.conv1d.6", "6.bias": "a.conv1d.6.bias"}, "dense_prefixes": ["a.", "mm.a."], "dense": {"a.pre_encode.out.bias": "a.pre_encode.out.bias", "a.pre_encode.out.weight": "a.pre_encode.out", "mm.a.mlp.0.bias": "mm.a.mlp.0.bias", "mm.a.mlp.0.weight": "mm.a.mlp.0", "mm.a.mlp.1.bias": "mm.a.mlp.1.bias", "mm.a.mlp.1.weight": "mm.a.mlp.1", "mm.a.mlp.3.bias": "mm.a.mlp.3.bias", "mm.a.mlp.3.weight": "mm.a.mlp.3", "mm.a.mlp.4.bias": "mm.a.mlp.4.bias", "mm.a.mlp.4.weight": "mm.a.mlp.4", "mm.a.mlp.5.bias": "mm.a.mlp.5.bias", "mm.a.mlp.5.weight": "mm.a.mlp.5", "mm.a.mlp.6.bias": "mm.a.mlp.6.bias", "mm.a.mlp.6.weight": "mm.a.mlp.6"}},
    "layout": {"halves": {"a.conv_pw1.value": "a.conv_pw1.gate", "a.conv_pw1.value.bias": "a.conv_pw1.gate.bias"}, "taps": ["a.conv_dw"], "vectors": ["a.pos_bias_u", "a.pos_bias_v"], "relative": ["a.linear_pos.table"], "conv": {"a.conv1d.0": [3, 3, 1], "a.conv1d.3": [1, 1, 0], "a.conv1d.6": [1, 1, 0]}, "depthwise": ["a.conv1d.2", "a.conv1d.5"], "flat": ["a.conv1d.0.bias", "a.conv1d.2.bias", "a.conv1d.3.bias", "a.conv1d.5.bias", "a.conv1d.6.bias"], "channel_last": ["a.pre_encode.out"], "fold": {"bias": "a.conv_dw.bias", "scale": "a.conv_norm", "shift": "a.conv_norm.bias+conv_dw.bias"}, "widths": {"conv_kernel": {"of": "a.conv_dw", "dim": 0}, "sub_channels": {"of": "a.conv1d.0", "dim": 3}, "res_width": {"of": "mm.a.mlp.5", "dim": 1}}, "tables": {"cos": "a.dft.cos", "sin": "a.dft.sin", "mel": "a.mel"}},
    "require_read": [{"that": "a.conv_kernel % 2 == 1 and a.sub_channels != 0 and a.res_width != 0", "else": "carries no depthwise convolution of an odd number of taps, no subsampling or no residual correction"}],
-   "tower": {
+   "segment": {
     "entry": [
      {"op": "frames", "in": [], "width": "v.n_fft", "stride": "v.hop", "eps": "0.97", "out": "x"},
      {"op": "linear", "in": "x", "w": "a.dft.cos", "out": "re"},
@@ -97,11 +97,11 @@
   "idefics3": {"describe": "SmolVLM, SmolDocling, Granite-Docling, Idefics3", 
    "code": 1,
    "output": {"tensor": "mm.model.fc.weight", "dim": 1},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.scale != 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, there is no shuffle, or the patches do not divide the picture"},
-     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the tower's scale"},
+     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the segment's scale"},
      {"that": "grid >= 1", "else": "the picture's longest edge is no pixel"}
     ],
     "let": [["longest", "v.longest_edge if v.longest_edge else 4 * v.image_size"], ["grid", "(longest + v.image_size - 1) // (v.image_size if v.image_size >= 1 else 1)"]],
@@ -157,11 +157,11 @@
     }
    }
   },
-  "mlp": {"describe": "LLaVA and LLaVA-style models (a CLIP tower and a two-matrix MLP), llava-phi-3", 
+  "mlp": {"describe": "LLaVA and LLaVA-style models (a CLIP segment and a two-matrix MLP), llava-phi-3", 
    "code": 2,
    "blocks": "padded",
    "output": {"tensor": "mm.2.weight", "dim": 1},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, or the patches the picture"}
@@ -208,11 +208,11 @@
    "output": {"tensor": "mm.2.weight", "dim": 1},
    "flags": ["vision_rope"],
    "merge_of": "mm.0.weight",
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_post_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
-     {"that": "'v_ds_fc1' not in has", "else": "deepstack taps on a tower of no deepstack"}
+     {"that": "'v_ds_fc1' not in has", "else": "deepstack taps on a segment of no deepstack"}
     ],
     "pre": [
      {"kind": "smart_resize", "ints": ["v.patch_size * v.scale", "3136", "1003520", "filter.pil_bicubic", "prec.pil"]},
@@ -273,11 +273,11 @@
    "scale": "src['vision.projector.scale_factor'] | default(4)",
    "tensors": {"model": {"mm.input_projection.weight": {"role": "v_proj", "do": [
      {"shape": ["vision.embedding_length", -1]}, {"type": "f32"}, {"transpose": [1, 0]}]}}},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj_norm", "v_proj"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.scale != 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, or the patches the picture, or there is no pool"},
-     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not pool by the tower's scale"}
+     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not pool by the segment's scale"}
     ],
     "pre": [
      {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.pil_bilinear", "prec.pil"]},
@@ -305,10 +305,10 @@
     "span": {"before": "\n\n<start_of_image>", "after": "<end_of_image>\n\n", "bidir": true}
    }
   },
-  "internvl": {"describe": "InternVL 2.5 and 3 (InternViT-300M; the 6B tower is refused)", 
+  "internvl": {"describe": "InternVL 2.5 and 3 (InternViT-300M; the 6B segment is refused)", 
    "code": 5,
    "when": "'v.blk.0.attn_q_norm.weight' not in shape",
-   "states": "InternViT-300M; a q/k norm in the blocks is the 6B tower's",
+   "states": "InternViT-300M; a q/k norm in the blocks is the 6B segment's",
    "output": {"tensor": "mm.model.mlp.3.weight", "dim": 1},
    "tiles": {"min": "src['vision.preproc_min_tiles'] | default(1)", "max": "src['vision.preproc_max_tiles'] | default(12)"},
    "tensors": {"gather": [
@@ -316,11 +316,11 @@
      {"role": "v_attn_out.bias", "from": ["attn_out.bias", "ls1.weight"], "do": [{"map": "x * y"}], "name": "{block}attn_out.bias"},
      {"role": "v_fc2", "from": [{"from": ["ls2.weight"], "do": [{"repeat": [0, "vision.feed_forward_length"]}]}, "ffn_down.weight"], "do": [{"map": "x * y"}, {"reshape": [-1, "vision.feed_forward_length"]}], "name": "{block}ffn_down.weight"},
      {"role": "v_fc2.bias", "from": ["ffn_down.bias", "ls2.weight"], "do": [{"map": "x * y"}], "name": "{block}ffn_down.bias"}]},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_class_embd", "v_pos_embd", "v_proj_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.scale != 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, there is no shuffle, or the patches do not divide the picture"},
-     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the tower's scale"}
+     {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the segment's scale"}
     ],
     "pre": [
      {"kind": "tile", "ints": ["v.min_tiles", "v.max_tiles", "1"]},
@@ -368,11 +368,11 @@
    "flags": ["vision_rope"],
    "merge_of": "mm.0.weight",
    "window": {"size": "src['vision.window_size'] | default(112)", "pattern": "src['vision.n_wa_pattern'] | default(0)"},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_post_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
-     {"that": "'v_ds_fc1' not in has", "else": "deepstack taps on a tower of no deepstack"},
+     {"that": "'v_ds_fc1' not in has", "else": "deepstack taps on a segment of no deepstack"},
      {"that": "v.win_pattern != 0 and v.win_size != 0 and v.win_size % (v.patch_size * v.scale) == 0", "else": "the windows are not whole merge windows, or there are none"}
     ],
     "pre": [
@@ -437,7 +437,7 @@
    "when": "(src['minicpmv_version'] | default(2)) in [3, 4, 5, 6]",
    "states": "minicpmv_version 3 to 6: MiniCPM-V 2.6, o-2.6, 4.0, 4.5",
    "output": {"tensor": "resampler.proj.weight", "dim": 1},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_rs_query", "v_rs_kv", "v_rs_ln_q", "v_rs_ln_kv", "v_rs_q", "v_rs_k", "v_rs_v", "v_rs_out", "v_rs_ln_post", "v_rs_proj"],
     "require": [
      {"that": "((dims['v_pos_embd'][1] ** 0.5) | round | int) >= 1 and ((dims['v_pos_embd'][1] ** 0.5) | round | int) * ((dims['v_pos_embd'][1] ** 0.5) | round | int) == dims['v_pos_embd'][1] and dims['v_rs_query'][0] >= 128 and dims['v_rs_query'][0] % 128 == 0 and v.patch_size != 0 and v.heads != 0 and v.embd % v.heads == 0", "else": "the position table is not a square grid, the resampler is not whole heads of 128, or there are no patches"}
@@ -486,7 +486,7 @@
   "janus_pro": {"describe": "Janus-Pro", 
    "code": 33,
    "output": {"tensor": "mm.1.weight", "dim": 1},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, or the patches the picture"}
@@ -534,7 +534,7 @@
    "requires": ["v.position_embd.weight"],
    "merge_of": "mm.0.weight",
    "taps": true,
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_post_norm", "v_proj", "v_proj2", "v_pos_embd"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
@@ -625,7 +625,7 @@
    "flags": ["vision_rope"],
    "requires": ["mm.patch_merger.weight", "v.position_embd.weight"],
    "scale": "shape['mm.patch_merger.weight'][0] if (shape['mm.patch_merger.weight'] | length) == 4 and shape['mm.patch_merger.weight'][0] == shape['mm.patch_merger.weight'][1] else 0",
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_embd_norm", "v_pos_embd", "v_post_norm", "v_merge_conv", "v_proj", "v_proj_norm", "v_proj_gate", "v_proj_up", "v_proj_down"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
@@ -703,7 +703,7 @@
    "flags": ["vision_rope"],
    "requires": ["v.position_embd.weight"],
    "scale": "src['vision.projector.scale_factor'] | default(2)",
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj_in_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
@@ -744,7 +744,7 @@
    "requires": ["v.position_embd.weight"],
    "merge_of": "mm.1.weight",
    "pixels": {"min": "src['vision.image_min_pixels'] | default(0)", "max": "src['vision.image_max_pixels'] | default(0)"},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj_in_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.scale >= 2", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or no merge"},
@@ -792,7 +792,7 @@
      "gather": [
        {"role": "v_img_begin", "model": true, "from": [{"from": ["mm.image_begin"], "do": [{"rms": "vision.attention.layer_norm_epsilon ?? 0.000001"}]}, {"from": ["mm.post_norm.weight"], "keep": true}], "do": [{"map": "x * y"}], "name": "mm.image_begin"},
        {"role": "v_img_end", "model": true, "from": [{"from": ["mm.image_end"], "do": [{"rms": "vision.attention.layer_norm_epsilon ?? 0.000001"}]}, {"from": ["mm.post_norm.weight"], "keep": true}], "do": [{"map": "x * y"}], "name": "mm.image_end"}]},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_proj_in_norm", "v_merge_conv", "v_proj", "v_img_newline", "v_proj2", "v_img_begin", "v_img_end", "v_proj_norm"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.scale >= 2 and v.min_pixels != 0 and v.max_pixels >= v.min_pixels", "else": "the heads do not divide the width, there are no patches, no merge, or the pixel bounds are not ones"},
@@ -835,10 +835,10 @@
    "output": {"tensor": "mm.2.weight", "dim": 1},
    "scale": "src['vision.projector.scale_factor'] | default(2)",
    "tiles": {"min": "2", "max": "10"},
-   "pixels": {"min": "64 * tower.patch_size * tower.scale * tower.patch_size * tower.scale", "max": "256 * tower.patch_size * tower.scale * tower.patch_size * tower.scale"},
+   "pixels": {"min": "64 * segment.patch_size * segment.scale * segment.patch_size * segment.scale", "max": "256 * segment.patch_size * segment.scale * segment.patch_size * segment.scale"},
    "tile": {"size": "512", "tolerance": "2"},
    "resize": "src['vision.image_resize_algo'] | default('bilinear')",
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_post_norm", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.scale >= 1 and v.image_size % v.patch_size == 0 and v.tile_size != 0 and v.min_tiles >= 1 and v.max_tiles >= v.min_tiles and v.tolerance > 0", "else": "the heads do not divide the width, there are no patches, no merge or no tiles, or the tile bounds or tolerance are not ones"}
@@ -873,7 +873,7 @@
     "span": {"mark": "<image>", "before_marks": ["<|image_start|>"], "after_marks": ["<|image_end|>"]}
    }
   },
-  "d1omni_v": {"describe": "d1-omni-600M's vision half (LFM2-VL's tower and projector, bilinear tiles; its rows a prefix of the decision prompt)", 
+  "d1omni_v": {"describe": "d1-omni-600M's vision half (LFM2-VL's segment and projector, bilinear tiles; its rows a prefix of the decision prompt)", 
    "as": "lfm2"
   },
   "gemma3nv": {"describe": "Gemma 3n E2B, E4B (MobileNet-V5)", 
@@ -908,7 +908,7 @@
        {"role": "v_attn_out", "from": ["attn.output.proj.weight", {"from": ["layer_scale.gamma"], "do": [{"repeat": [0, "at(shape, 1)"]}]}], "do": [{"map": "x * y"}, {"reshape": [-1, "at(shape, 1)"]}], "name": "{block}attn.output.proj.weight"},
        {"role": "mm.hard_embd", "model": true, "precision": "f64", "from": [{"from": ["mm.embedding.weight", "mm.hard_emb_norm.weight"], "do": [{"rms": "vision.attention.layer_norm_epsilon ?? 0.000001"}, {"reshape": [-1, "vision.embedding_length"]}]}, {"from": ["mm.input_projection.weight"], "keep": true}], "do": [{"linear": true}, {"rms": "vision.attention.layer_norm_epsilon ?? 0.000001"}, {"type": "f32"}], "name": "mm.hard_embd"},
        {"role": "mm.hard_offset", "model": true, "from": [{"fill": 262144, "shape": ["1"]}], "name": "mm.hard_offset"}]},
-   "tower": {
+   "segment": {
     "requires": ["v.conv_stem.conv", "v.conv_stem.bn", "v.msfa.ffn.pw_exp.conv", "v.msfa.ffn.pw_exp.bn", "v.msfa.ffn.pw_proj.conv", "v.msfa.ffn.pw_proj.bn", "v.msfa.norm", "v_proj_norm", "v_proj", "mm.hard_embd", "mm.hard_offset"],
     "let": [
      ["first", "vec('mm.hard_offset')[0] | int"],
@@ -1024,7 +1024,7 @@
      ],
      "head_from": ["last_of_stage[outs[last].stage - 1] if outs[last].stage >= 1 and outs[last].stage - 1 < (last_of_stage | length) else -1"],
      "require": [
-      {"that": "outs[from].h % outs[last].h == 0 and outs[from].w % outs[last].w == 0 and outs[from].h // outs[last].h == outs[from].w // outs[last].w and outs[from].h == outs[from].w and (v.image_size // (v.patch_size if v.patch_size >= 1 else 1)) >= 1 and outs[from].h % (v.image_size // (v.patch_size if v.patch_size >= 1 else 1)) == 0", "else": "the adapter cannot fuse the last two stages' grids into the tower's"},
+      {"that": "outs[from].h % outs[last].h == 0 and outs[from].w % outs[last].w == 0 and outs[from].h // outs[last].h == outs[from].w // outs[last].w and outs[from].h == outs[from].w and (v.image_size // (v.patch_size if v.patch_size >= 1 else 1)) >= 1 and outs[from].h % (v.image_size // (v.patch_size if v.patch_size >= 1 else 1)) == 0", "else": "the adapter cannot fuse the last two stages' grids into the segment's"},
       {"that": "kr['v.msfa.ffn.pw_exp.conv'][0] == outs[from].c + outs[last].c", "else": "the adapter reads another count of channels than the two stages leave"}
      ]
     },
@@ -1052,7 +1052,7 @@
    "code": 65532,
    "output": {"tensor": "mm.2.weight", "dim": 1},
    "pixels": {"min": "src['vision.image_min_pixels'] | default(0)", "max": "src['vision.image_max_pixels'] | default(0)"},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_proj", "v_proj2"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0 and v.min_pixels >= v.patch_size * v.patch_size and v.max_pixels >= v.min_pixels", "else": "the heads do not divide the width, or the patches the picture, or the pixel bounds hold no patch"}
@@ -1100,7 +1100,7 @@
        "v.attn_k.bias": {"role": "v.attn_k.bias", "do": [{"reshape": [-1, 4, "size.hd / 4"]}, {"pick": [1, 0, 1, 2, 1, 1, 1, 3, 1]}, {"reshape": [-1]}, {"type": "f32"}]},
        "v.attn_q_norm.weight": {"role": "v.attn_q_norm.weight", "do": [{"reshape": [-1, 4, "size.hd / 4"]}, {"pick": [1, 0, 1, 2, 1, 1, 1, 3, 1]}, {"reshape": [-1]}, {"type": "f32"}]},
        "v.attn_k_norm.weight": {"role": "v.attn_k_norm.weight", "do": [{"reshape": [-1, 4, "size.hd / 4"]}, {"pick": [1, 0, 1, 2, 1, 1, 1, 3, 1]}, {"reshape": [-1]}, {"type": "f32"}]}}},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_pos_embd", "v_proj"],
     "require": [
      {"that": "('v.std_bias' in has) == ('v.std_scale' in has)", "else": "a standardisation states a bias and no scale, or a scale and no bias"},
@@ -1159,7 +1159,7 @@
    "output": {"tensor": "mm.model.fc.weight", "dim": 1},
    "flags": ["vision_rope"],
    "tiles": {"min": "1", "max": "16"},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_class_embd", "v_pos_embd", "v_pre_norm", "v_post_norm", "v_proj", "v_proj2", "mm.model.fc"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and (v.embd // v.heads) % 4 == 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0 and v.scale >= 1 and (v.image_size // v.patch_size) % v.scale == 0 and v.max_tiles >= 1", "else": "the heads do not divide the width or a head's into quarters, the patches the picture, or the shuffle the grid, or there are no tiles"}
@@ -1210,7 +1210,7 @@
      "model": {"mm.patch_merger.weight": {"role": "mm.patch_merger", "do": [
        {"shape": ["vision.embedding_length", "vision.embedding_length * size.sq"]}, {"type": "f32"},
        {"reshape": [-1, "vision.embedding_length", "size.sq"]}, {"transpose": [0, 2, 1]}, {"reshape": ["vision.embedding_length", -1]}]}}},
-   "tower": {
+   "segment": {
     "requires": ["v_patch_embd", "v_proj", "v_proj2", "v.token_embd.img_break"],
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.patch_size != 0 and v.image_size != 0 and (v.embd // v.heads) % 4 == 0 and (v.scale <= 1 or 'mm.patch_merger' in has)", "else": "the heads do not divide the width or a head's into quarters, there are no patches, or the file merges with no merger"}
@@ -1835,7 +1835,7 @@
     {"kind": "stats", "role": "m.mean", "role2": "m.std", "files": ["stats/motion/global_root", "stats/motion/body"], "eps": "1e-5"},
     {"kind": "bones", "role": "m.bones"}
    ],
-   "tower": {
+   "segment": {
     "entry": [
      {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0", "out": "x"},
      {"op": "pic_floats", "in": [], "span": "1", "width": "v.text_width", "offset": "v.max_frames * v.dim", "out": "feat"},

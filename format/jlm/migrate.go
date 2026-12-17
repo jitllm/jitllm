@@ -264,9 +264,9 @@ func migrate30(path string, st Stating) error {
 	return f.publish(path, src, 31)
 }
 
-// migrate29 is version 29 to 30: the audio tower's depthwise bias folded into
+// migrate29 is version 29 to 30: the audio segment's depthwise bias folded into
 // its BatchNorm shift (RoleABNShift becomes dwB*scale + shift, RoleADWB goes).
-// A container with no audio tower changes only its version word, in place.
+// A container with no audio segment changes only its version word, in place.
 func migrate29(path string) error {
 	f, err := openAt(path, 29)
 	if err != nil {

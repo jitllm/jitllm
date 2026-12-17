@@ -16,7 +16,7 @@ import (
 // points at, a recurrent pool's slots -- waits for every submission in flight
 // to complete first (quiesce), and holds g.mu while it changes it, so none
 // starts until it is done. A submission whose range writes what is the
-// device's rather than the session's (a vision tower's set and k/v pair, a
+// device's rather than the session's (a vision segment's set and k/v pair, a
 // streamed block's expert cache, a recurrent pool, the rows of several
 // sessions) runs alone (exclusiveRange): it quiesces, and keeps g.mu across
 // its Session, which is the whole device as it was before sessions ran at
@@ -82,7 +82,7 @@ func (g *devTier) runUnlocked(f func(backend.Session)) {
 
 // exclusiveRange reports that a submission of blocks [lo, hi) in scratch bs
 // writes what is the device's rather than its session's, and so runs alone:
-// a vision tower's block (the set and the k/v pair are one per device), a
+// a vision segment's block (the set and the k/v pair are one per device), a
 // linear block, one attending beside its recurrence among them (the recurrent
 // pools, their "next state" buffer and every session's half flips), a
 // streamed block (the expert cache and its staging), a step over several
@@ -96,7 +96,7 @@ func (g *devTier) exclusiveRange(lo, hi int, rag *ragStep, bs *blockScratch) boo
 
 // heldRange reports that a submission of blocks [lo, hi) in scratch bs
 // writes what is the device's and is changed by what does not quiesce for
-// it: a vision tower's block, a streamed block, or a call streaming evicted
+// it: a vision segment's block, a streamed block, or a call streaming evicted
 // history. Callers hold g.mu.
 func (g *devTier) heldRange(lo, hi int, bs *blockScratch) bool {
 	if bs != nil && bs.pkv != nil && bs.pkv.st != nil && bs.pkv.st.evicted > 0 {

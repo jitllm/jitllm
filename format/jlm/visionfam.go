@@ -1,6 +1,6 @@
 package jlm
 
-// Tower roles numbered from the top of the code space down, while others
+// Segment roles numbered from the top of the code space down, while others
 // count up from below: a role number is the container's forever, and the two
 // sets cannot meet by accident.
 const (
@@ -17,7 +17,7 @@ const (
 	// RoleVProj3 is a projector's third matrix, after RoleVProj and
 	// RoleVProj2: a projector after an adapter's two matrices.
 	RoleVProj3 Role = 65533
-	// A sandwich-normed tower block: the norms after the attention and
+	// A sandwich-normed segment block: the norms after the attention and
 	// after the MLP, and the per-head q and k norms, one HeadDim vector each.
 	RoleVPostAttnNorm Role = 65532
 	RoleVPostFFNNorm  Role = 65531
@@ -33,7 +33,7 @@ const (
 	RoleVStdBias  Role = 65527
 	RoleVStdScale Role = 65526
 
-	// A convolutional tower's blocks (Tower.Chain). Each convolution's
+	// A convolutional segment's blocks (Segment.Chain). Each convolution's
 	// weight is tap-major: a full or pointwise one a matrix whose k is (ky,
 	// kx, c), a depthwise filter K*K rows of channels. Every norm is an
 	// RMSNorm over a position's channels; a block's layer scale is folded
@@ -76,7 +76,7 @@ const (
 	RoleVFusionProj     Role = 65503
 	RoleVFusionProjNorm Role = 65502
 	RoleVFusionNorm     Role = 65501
-	// RoleVMarkerEmbd is the text embedding of a tower's marker tokens (an
+	// RoleVMarkerEmbd is the text embedding of a segment's marker tokens (an
 	// end-of-image marker and the image placeholder), [128][text width]:
 	// the embedder's own table through its norm, its matrix and its
 	// unweighted norm, which transformers puts in place of the text table's
@@ -187,7 +187,7 @@ func visionFamRoleName(r Role) (string, bool) {
 }
 
 // visionFamRole reports whether r is one of the roles above, every one a
-// tower tensor (Role.Vision).
+// segment tensor (Role.Vision).
 func visionFamRole(r Role) bool {
 	_, ok := visionFamRoleName(r)
 	return ok

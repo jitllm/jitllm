@@ -62,11 +62,11 @@ nothing in it is moved.
 | `-o DIR` | where the container and a downloaded source land; the output path is optional |
 | `-q8` | safetensors only: store weight matrices as Q8_0 |
 | `-chat-template FILE` | store this file's chat template(s) in place of the source's |
-| `-config FILE` | GGUF only: the publisher's config.json (or its directory), for what the GGUF dropped: a LongRoPE's factors (MiniCPM-V's), from the preprocessor_config.json beside it the pictures' resampling filter (LFM2-VL's), and by its class the picture steps of its processor (moondream2's: the whole picture resized to the tower's square) |
+| `-config FILE` | GGUF only: the publisher's config.json (or its directory), for what the GGUF dropped: a LongRoPE's factors (MiniCPM-V's), from the preprocessor_config.json beside it the pictures' resampling filter (LFM2-VL's), and by its class the picture steps of its processor (moondream2's: the whole picture resized to the segment's square) |
 | `-plan` | safetensors only: print the container the conversion would write, from the shards' headers, without converting |
 
 The container carries the configuration, tokenizer, stop tokens, chat templates
-and any vision tower, in the layout the kernels read, so a page-in is a copy and
+and any vision segment, in the layout the kernels read, so a page-in is a copy and
 not a repack. Set `HF_TOKEN` for gated repositories.
 
 Use the model's own chat template with `-chat`. Generation stops at any of the
@@ -109,7 +109,7 @@ What is carried and what is not:
 
 | Layer | Carried |
 |---|---|
-| model, projector | converted: one container, the projector as its vision tower |
+| model, projector | converted: one container, the projector as its vision segment |
 | params | `temperature`, `top_k`, `top_p`, `min_p`, `typical_p`, `repeat_penalty` become the container's stated draw (what a request leaves out); each `stop` that is one token of the vocabulary becomes a stop id. Other parameters (`num_ctx`, ...) and a stop of several tokens are named as not carried: a request states them |
 | template | not carried: it is a Go template, which the engine does not run; the GGUF's own Jinja chat template is kept |
 | system, messages, license | not carried: the container has no place for them; send the system prompt as the request's system message |
@@ -138,7 +138,7 @@ jitllm: running /home/me/.local/share/jitllm/models/Qwen3-8B-Q4_K_M.jlm in this 
 ```
 
 A NAME is converted on first use, before either: when no container answers to
-it and `NAME.gguf` (with `mmproj-NAME.gguf` beside it as its tower) or a
+it and `NAME.gguf` (with `mmproj-NAME.gguf` beside it as its segment) or a
 safetensors model `NAME` is in the models folder, `jitllm convert` writes
 `NAME.jlm` into the folder, reporting its write as it goes, and the next run
 finds it. A container of an older version is upgraded in place where a

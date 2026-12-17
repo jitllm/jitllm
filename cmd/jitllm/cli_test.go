@@ -364,7 +364,7 @@ func TestLibraryRefsAreOneLinePerModelForScripts(t *testing.T) {
 	line := regexp.MustCompile(`^\S+ [0-9]+ hf://\S+( hf://\S+)?$`)
 	for _, l := range lines {
 		if !line.MatchString(l) {
-			t.Fatalf("library -refs line %q is not NAME BYTES REF [TOWER]", l)
+			t.Fatalf("library -refs line %q is not NAME BYTES REF [SEGMENT]", l)
 		}
 	}
 	human, _, err := capture(t, func() error { return libraryCmd(nil) })
@@ -399,7 +399,7 @@ func TestSubcommandsRefuseAModelTheyCannotUse(t *testing.T) {
 		return run(path, "hi", 2, 0, "cpu", -1, sched.Mem{}, 1<<30, gpu.KeepFree{}, false, false, false, false,
 			&engine.Sampler{}, mediaSpec{image: "x.png"}, nil, nil, "", 0, 0, nil, nil)
 	})
-	if err == nil || !strings.Contains(err.Error(), "carries no vision tower") {
+	if err == nil || !strings.Contains(err.Error(), "carries no vision segment") {
 		t.Errorf("-image: %v", err)
 	}
 	_, _, err = capture(t, func() error {

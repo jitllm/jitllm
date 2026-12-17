@@ -8,20 +8,20 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// TestAPaddedTowerBlockIsNotABlock holds dropPaddedBlock to the file's own
+// TestAPaddedSegmentBlockIsNotABlock holds dropPaddedBlock to the file's own
 // bytes: a last block that repeats the one before it is the padding the MLP
 // projector's statement names and goes, and a last block of its own, or one
 // a byte away from the one before it, stays a block.
-func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
+func TestAPaddedSegmentBlockIsNotABlock(t *testing.T) {
 	lib, err := projectorLibrary()
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := lib["mlp"]
 	if p == nil || p.Blocks != "padded" {
-		t.Fatal("the MLP projector does not state its tower padded")
+		t.Fatal("the MLP projector does not state its segment padded")
 	}
-	tower := func(last func(b []byte)) *jlm.Source {
+	segment := func(last func(b []byte)) *jlm.Source {
 		s := &jlm.Source{Vision: &jlm.Vision{NLayer: 3}}
 		for b := range int32(3) {
 			for _, r := range []jlm.Role{jlm.RoleVFC1, jlm.RoleVFC2} {
@@ -55,7 +55,7 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 		{"its last block its own", func(d []byte) { d[0] ^= 1 }, p, 3},
 		{"a statement that names no padding", nil, &projStates{}, 3},
 	} {
-		s := tower(c.last)
+		s := segment(c.last)
 		if err := dropPaddedBlock(s, c.p); err != nil {
 			t.Fatal(err)
 		}

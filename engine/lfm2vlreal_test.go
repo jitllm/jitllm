@@ -51,7 +51,7 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := testInstance(t, bare, 64, WithKVF16(false))
-	barePx, _ := towerPixelsAt(t, s, img, 0)
+	barePx, _ := segmentPixelsAt(t, s, img, 0)
 	s.Close()
 	bare.Close()
 	off := 0
@@ -78,7 +78,7 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 	s = testInstance(t, m, 64, opts...)
 	at, differ, worst := 0, 0, 0.0
 	for i, pc := range g.Pieces {
-		got, sq := towerPixelsAt(t, s, img, i)
+		got, sq := segmentPixelsAt(t, s, img, i)
 		if [2]int{sq.Gh, sq.Gw} != pc {
 			s.Close()
 			t.Fatalf("piece %d is %dx%d patches, the processor's %dx%d", i, sq.Gh, sq.Gw, pc[0], pc[1])
@@ -125,10 +125,10 @@ func TestLFM2VLRealMatchesTransformers(t *testing.T) {
 		t.Fatalf("%d rows read of %d, %d of transformers' %d", pos, len(rows)/D, fed, len(want)/D)
 	}
 	nm, wd := nmseOf(got, want)
-	t.Logf("%d pieces, every sample the processor's; %d rows: NMSE %.3e, max|d| %.4f against transformers' f32 tower",
+	t.Logf("%d pieces, every sample the processor's; %d rows: NMSE %.3e, max|d| %.4f against transformers' f32 segment",
 		len(g.Pieces), fed, nm, wd)
 	if math.IsNaN(nm) || nm > 3e-2 {
-		t.Fatalf("the real tower's rows read NMSE %.3e against transformers'", nm)
+		t.Fatalf("the real segment's rows read NMSE %.3e against transformers'", nm)
 	}
-	towerRunsOnTheCard(t, m, img, ref, 0, opts...)
+	segmentRunsOnTheCard(t, m, img, ref, 0, opts...)
 }

@@ -185,7 +185,7 @@ func decisionRestores(t *testing.T, m *model.Model, g *gpu.GPU, state jinja.Valu
 }
 
 // TestDecisionRestoresPastThePictures is the prefix cache on a label readout
-// asked about pictures: the pictures' rows are named by what the tower reads
+// asked about pictures: the pictures' rows are named by what the segment reads
 // (model.RowsKey), so a question asked again restores past them and encodes
 // none, and every answer is a fresh instance's with no store. A restore
 // reaches the last chunk a prompt shares with an earlier one, which may end
@@ -196,9 +196,9 @@ func TestDecisionRestoresPastThePictures(t *testing.T) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s (scripts/decisiongold.sh names its source)", testmodels.Path(gguf))
 	}
-	proj := towerOf(src)
+	proj := segmentOf(src)
 	if proj == "" {
-		t.Fatalf("%s has no projector beside it: the pictures would reach no tower", src)
+		t.Fatalf("%s has no projector beside it: the pictures would reach no segment", src)
 	}
 	m, err := model.Open(jlmOfPair(t, src, proj))
 	if err != nil {

@@ -20,7 +20,7 @@ import (
 // Pictures beside the request features the text path has: tools and a forced
 // call, several choices, and a continued session.
 
-// toolVisionModel is the smallest test model with a vision tower whose chat
+// toolVisionModel is the smallest test model with a vision segment whose chat
 // template renders tools.
 const toolVisionModel = "Qwen3.5-0.8B-f16-vlm.jlm"
 
@@ -50,7 +50,7 @@ func spanText(lm *LoadedModel, spans []model.Span) string {
 func TestImageWithToolsRendersAndForces(t *testing.T) {
 	_, lm, c := loadedEngine(t, toolVisionModel, "m", LoadOptions{})
 	if !lm.m.SeesPictures() {
-		t.Fatalf("%s carries no vision tower", toolVisionModel)
+		t.Fatalf("%s carries no vision segment", toolVisionModel)
 	}
 	quad := readTestdata(t, "quad-and-disc.png")
 	pic, err := lm.m.PictureSpan(decodePic(t, quad))
@@ -210,7 +210,7 @@ func TestImageContinuesASession(t *testing.T) {
 }
 
 // TestConnectGenerateTakesPictures: a chat's pictures sent through the Connect
-// API give the engine's own image run's tokens; a model with no tower, a bad
+// API give the engine's own image run's tokens; a model with no segment, a bad
 // picture and ApplyChatTemplate with a picture are each InvalidArgument.
 func TestConnectGenerateTakesPictures(t *testing.T) {
 	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
@@ -239,7 +239,7 @@ func TestConnectGenerateTakesPictures(t *testing.T) {
 
 	_, _, tc := loadedEngine(t, chatModel, "txt", LoadOptions{})
 	_, err = tc.inference.Complete(context.Background(), req(chat("txt", &v1.ChatImage{Data: quad})))
-	if ce := wantCode(t, "a picture to a model with no tower", err, connect.CodeInvalidArgument); !strings.Contains(ce.Message(),
+	if ce := wantCode(t, "a picture to a model with no segment", err, connect.CodeInvalidArgument); !strings.Contains(ce.Message(),
 		`model "txt" does not accept images`) {
 		t.Fatalf("%s", ce.Message())
 	}

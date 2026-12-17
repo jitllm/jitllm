@@ -10,15 +10,15 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestRealTowersSeeThePicture asks each real checkpoint the reference gates
-// hold to its processor and transformers (TestRealTowersMatchTransformers,
+// TestRealSegmentsSeeThePicture asks each real checkpoint the reference gates
+// hold to its processor and transformers (TestRealSegmentsMatchTransformers,
 // TestQwenVLRealMatchesTransformers, TestLFM2VLRealMatchesTransformers,
 // TestKimiVLRealMatchesMoonshot, TestPhi4RealMatchesTransformers) to
 // describe the quadrant picture and a blank grey one (seesThePicture): the
 // picture's description names its colours, the blank's fewer. Those gates
-// compare a tower's rows; a text model that reads no picture still answers
+// compare a segment's rows; a text model that reads no picture still answers
 // fluently, and only an answer about the picture shows it read one.
-func TestRealTowersSeeThePicture(t *testing.T) {
+func TestRealSegmentsSeeThePicture(t *testing.T) {
 	f, err := os.Open(filepath.Join("testdata", "quad-and-disc.png"))
 	if err != nil {
 		t.Fatal(err)

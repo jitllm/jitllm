@@ -17,7 +17,7 @@ import (
 )
 
 // TestComposedCPUScalarPictureKeepsItsWordsInGeneralRegisters composes the
-// tower entry's picture an earlier converter stated for SmolVLM -- premultiplied
+// segment entry's picture an earlier converter stated for SmolVLM -- premultiplied
 // RGBA resampled half-pixel bilinear to 512x512, in rows of 768 -- and holds it
 // to the oracle, as shipped and with no loop across lanes, the form a
 // refusal by the registers leaves. There its words -- the call's geometry

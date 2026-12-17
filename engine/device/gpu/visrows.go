@@ -8,21 +8,21 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// A vision tower's set is sized to the picture it encodes.
+// A vision segment's set is sized to the picture it encodes.
 //
 // A non-causal set (geoNonCausal) runs one picture per call, and every kernel
 // it builds bakes its row count, so the set is built for a number of rows,
-// visCap, which capped hands every tower plan as its MaxSeq: the scratch, the
+// visCap, which capped hands every segment plan as its MaxSeq: the scratch, the
 // score rows, the shared k/v pair (transientkv.go) and the batched twins all
-// follow it. A tower's own MaxSeq is the largest grid it takes, which a
-// dynamic-resolution tower puts far past any picture a session encodes --
+// follow it. A segment's own MaxSeq is the largest grid it takes, which a
+// dynamic-resolution segment puts far past any picture a session encodes --
 // 65536 patches on HunyuanOCR. The set used to be built for that at
 // placement: 5,669,846,908 bytes of scratch on HunyuanOCR, allocated before
 // the budget (2.3 GB on an integrated GPU, host RAM there) was asked, and every
 // call ran all 65536 rows for a picture of a thousand.
 //
-// Placement builds the set for visStart rows, or the tower's MaxSeq when that
-// is smaller (a fixed-grid tower's picture). ReserveRows -- before a
+// Placement builds the set for visStart rows, or the segment's MaxSeq when that
+// is smaller (a fixed-grid segment's picture). ReserveRows -- before a
 // picture's blocks run, outside any submission, as ReserveKV is for a
 // history -- moves it to the picture's rows rounded up to an eighth of the
 // power of two above them (visRowsFor): up when the picture has more rows than the set, after asking the
@@ -31,12 +31,12 @@ import (
 // large picture once does not make every later one run its rows, and calls
 // whose sizes alternate (an encoder's questions, short and long) do not
 // rebuild the set -- and compile its kernels -- at every call. A picture the budget cannot hold is
-// refused with nothing allocated, and the instance takes tower blocks to the CPU until
+// refused with nothing allocated, and the instance takes segment blocks to the CPU until
 // it fits (engine.Instance.reserveRows): the picture encodes on the host,
-// never out of memory. The last tower block to leave takes the set with it
-// (dropIdleTower), and so does a first block the budget refused.
+// never out of memory. The last segment block to leave takes the set with it
+// (dropIdleSegment), and so does a first block the budget refused.
 
-// visStart is the rows a tower's set is built for at placement, before a
+// visStart is the rows a segment's set is built for at placement, before a
 // picture's size is known, and the narrowest width widthFor doubles from. It
 // is this code's choice, unmeasured.
 const visStart = 1024
@@ -53,7 +53,7 @@ const visShrinkCalls = 8
 // it was more than twice what they needed (ReserveRows), which shrinks it at
 // visShrinkCalls; first the rows it was first built for, every width a
 // picture's set takes doubling from it up to max (widthFor), each formed at
-// the placement (prewarmTowerWidths); chunk, for a width whose whole set did
+// the placement (prewarmSegmentWidths); chunk, for a width whose whole set did
 // not fit there, the chunk its row-chunked set was formed at; warm the
 // largest grid and the count of its blocks the widths were last formed for,
 // so a placement that changes neither forms nothing; tkv the pair and
@@ -82,10 +82,10 @@ func (g *devTier) visOf(k geoKey) *visState {
 // vs is the sizing of the set in use. Callers hold g.mu.
 func (g *devTier) vs() *visState { return g.visOf(g.geoCur) }
 
-// towerVis is the sizing of the device's widest non-causal set that is not a
+// segmentVis is the sizing of the device's widest non-causal set that is not a
 // decision head's, a zero one for none: what Stats reports and a chunked call
 // reads. Callers hold g.mu.
-func (g *devTier) towerVis() *visState {
+func (g *devTier) segmentVis() *visState {
 	out := &visState{}
 	for k, v := range g.vis {
 		if k.flags&geoNonCausal != 0 && k.flags&geoNCHead == 0 && v.cap > out.cap {
@@ -95,9 +95,9 @@ func (g *devTier) towerVis() *visState {
 	return out
 }
 
-// towerSets is the keys of the non-causal sets this device's blocks run in,
+// segmentSets is the keys of the non-causal sets this device's blocks run in,
 // a decision head's aside (it moves with its encoder's). Callers hold g.mu.
-func (g *devTier) towerSets() []geoKey {
+func (g *devTier) segmentSets() []geoKey {
 	var out []geoKey
 	for _, l := range g.layers {
 		if l != nil && l.geo.flags&geoNonCausal != 0 && l.geo.flags&geoNCHead == 0 && !slices.Contains(out, l.geo) {
@@ -118,17 +118,17 @@ func (g *devTier) holdsSet(k geoKey) bool {
 	return false
 }
 
-// visGrain is the finest step a tower's rows move in: a multiple of
+// visGrain is the finest step a segment's rows move in: a multiple of
 // batchGrain, which every batched kernel the set runs divides. The second
 // factor of two is this code's choice, halving the widths a small picture can
 // take, each its own set of batched twins.
 const visGrain = 2 * batchGrain
 
-// visRowsFor is the rows a tower's set is built for to take a call of n rows:
+// visRowsFor is the rows a segment's set is built for to take a call of n rows:
 // n rounded up to an eighth of the power of two at or above it, at least
 // visGrain -- at most a quarter more rows than the picture has, and a few
 // widths an octave, each its own set of batched twins -- and never past most,
-// the tower's largest grid.
+// the segment's largest grid.
 func visRowsFor(n, most int) int {
 	step := visGrain
 	for step*8 < n {
@@ -139,7 +139,7 @@ func visRowsFor(n, most int) int {
 
 // widthFor is the width a picture of n rows takes the set at: its first,
 // doubled until it holds n, never past its largest grid. Every one is formed
-// at the placement (prewarmTowerWidths), so a picture's encode allocates its
+// at the placement (prewarmSegmentWidths), so a picture's encode allocates its
 // set and composes nothing.
 func (v *visState) widthFor(n int) int {
 	w := max(v.first, 1)
@@ -149,19 +149,19 @@ func (v *visState) widthFor(n int) int {
 	return min(w, v.max)
 }
 
-// prewarmTowerWidths forms each non-causal set's parts at every width a
+// prewarmSegmentWidths forms each non-causal set's parts at every width a
 // picture's set takes (widthFor), building the set at each in turn and then
 // as it was: the composer runs at the placement, and an encode only
 // allocates. A width whose whole set does not fit forms the row-chunked set a
-// picture of it takes (chunkTower), its chunk kept in the set's chunk.
+// picture of it takes (chunkSegment), its chunk kept in the set's chunk.
 // Callers hold g.mu.
-func (g *devTier) prewarmTowerWidths() {
-	for _, k := range g.towerSets() {
+func (g *devTier) prewarmSegmentWidths() {
+	for _, k := range g.segmentSets() {
 		g.prewarmSetWidths(k)
 	}
 }
 
-// prewarmSetWidths is prewarmTowerWidths for set k. Callers hold g.mu.
+// prewarmSetWidths is prewarmSegmentWidths for set k. Callers hold g.mu.
 func (g *devTier) prewarmSetWidths(k geoKey) {
 	home := g.geoCur
 	g.useGeom(k)
@@ -169,16 +169,16 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 	if g.NoPromptPrewarm || g.vs().first == 0 {
 		return
 	}
-	towers := 0
+	segments := 0
 	for _, l := range g.layers {
 		if l != nil && l.geo == k {
-			towers++
+			segments++
 		}
 	}
-	if g.vs().warm == [2]int{g.vs().max, towers} {
+	if g.vs().warm == [2]int{g.vs().max, segments} {
 		return
 	}
-	g.vs().warm = [2]int{g.vs().max, towers}
+	g.vs().warm = [2]int{g.vs().max, segments}
 	if g.bs == nil {
 		return
 	}
@@ -191,17 +191,17 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 	back := func() bool {
 		g.dropGraph()
 		g.vs().keys = 0
-		return g.towerComposedAt(&plan, first)
+		return g.segmentComposedAt(&plan, first)
 	}
 	for w := g.vs().first; ; w = min(2*w, g.vs().max) {
 		if w != first || keys != 0 {
 			g.dropGraph()
 			g.vs().keys = 0
-			if !g.towerComposedAt(&plan, w) || !g.headSetAt(w) {
+			if !g.segmentComposedAt(&plan, w) || !g.headSetAt(w) {
 				if !back() {
 					break
 				}
-				g.chunkTower(w, w)
+				g.chunkSegment(w, w)
 			}
 			g.formTables(g.bs)
 		}
@@ -210,19 +210,19 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 		}
 	}
 	if (g.vs().cap != first || g.vs().keys != 0) && !back() {
-		g.fail(fmt.Sprintf("%s; and the tower's set at its first %d rows could not be rebuilt after its widths formed: %s",
+		g.fail(fmt.Sprintf("%s; and the segment's set at its first %d rows could not be rebuilt after its widths formed: %s",
 			why, first, g.LastErr))
 		return
 	}
 	if keys != 0 {
-		g.chunkTower(keys, keys)
+		g.chunkSegment(keys, keys)
 	}
 	g.fail(why)
 }
 
-// buildTowerScratch builds the set in use's scratch from plan p at visCap
+// buildSegmentScratch builds the set in use's scratch from plan p at visCap
 // rows. Callers hold g.mu with the non-causal set in use.
-func (g *devTier) buildTowerScratch(p *nn.LayerPlan) bool {
+func (g *devTier) buildSegmentScratch(p *nn.LayerPlan) bool {
 	cp := g.capped(p)
 	rows := cp.MaxSeq
 	if g.vs().keys > 0 {
@@ -234,9 +234,9 @@ func (g *devTier) buildTowerScratch(p *nn.LayerPlan) bool {
 	return true
 }
 
-// towerPlanesAt is towerPlanes for a set of rows rows whose score rows are
+// segmentPlanesAt is segmentPlanes for a set of rows rows whose score rows are
 // keys wide: a row-chunked set's (LayersPhase), where keys is the picture's.
-func (g *devTier) towerPlanesAt(p *nn.LayerPlan, rows, keys int) (int, int64) {
+func (g *devTier) segmentPlanesAt(p *nn.LayerPlan, rows, keys int) (int, int64) {
 	q := *p
 	q.MaxSeq = keys
 	_, rc := visionChunk(rows, q.NHead, scoreStride(&q, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
@@ -265,10 +265,10 @@ func planeBytes(bs *blockScratch) int64 {
 	return n * int64(bs.arows*bs.p.NHead*bs.sstride*4)
 }
 
-// towerKV is every tower k/v pair of the non-causal set in use: the shared
+// segmentKV is every segment k/v pair of the non-causal set in use: the shared
 // one (the encoder's set's) and any a block holds of its own (transientKV
 // could not share). Callers hold g.mu.
-func (g *devTier) towerKV() []*kvPair {
+func (g *devTier) segmentKV() []*kvPair {
 	var out []*kvPair
 	if g.vs().tkv != nil {
 		out = append(out, g.vs().tkv)
@@ -286,29 +286,29 @@ func (g *devTier) towerKV() []*kvPair {
 	return out
 }
 
-// towerGrowth is what moving the set from old to rows rows adds to the budget,
+// segmentGrowth is what moving the set from old to rows rows adds to the budget,
 // the old set freed first: the scratch's bytes extrapolated by the rows from
 // what old measured, its score planes priced exactly (they are capped, not
 // linear: visionChunk), and the k/v pairs at the new rows. An estimate, asked
 // before anything is allocated; the build itself is charged by measurement
 // and checked again.
-func (g *devTier) towerGrowth(old *blockScratch, rows int) int64 {
-	return g.towerGrowthAt(old, rows, rows)
+func (g *devTier) segmentGrowth(old *blockScratch, rows int) int64 {
+	return g.segmentGrowthAt(old, rows, rows)
 }
 
-// towerGrowthAt is towerGrowth for a set of rows rows over keys keys: the
+// segmentGrowthAt is segmentGrowth for a set of rows rows over keys keys: the
 // scratch scales with the rows, the score planes and k/v pairs with the keys.
-func (g *devTier) towerGrowthAt(old *blockScratch, rows, keys int) int64 {
+func (g *devTier) segmentGrowthAt(old *blockScratch, rows, keys int) int64 {
 	p := old.p
 	p.MaxSeq = keys
-	rc, planes := g.towerPlanesAt(&p, rows, keys)
+	rc, planes := g.segmentPlanesAt(&p, rows, keys)
 	lin := old.bytes - planeBytes(old)
 	need := max(lin, 0)*int64(rc)/int64(max(old.rows, 1)) + planes - old.bytes
 	cache, vcache := g.kvCacheBytes(&p, keys)
-	for _, kvp := range g.towerKV() {
+	for _, kvp := range g.segmentKV() {
 		need += int64(cache+vcache) - int64(kvp.bytes)
 	}
-	// The tower blocks' composed parts the set holds scale with its rows as
+	// The segment blocks' composed parts the set holds scale with its rows as
 	// its scratch does.
 	if parts := old.partBytes(); parts > 0 {
 		need += parts*int64(rc)/int64(max(old.rows, 1)) - parts
@@ -349,7 +349,7 @@ func (g *devTier) ReserveRows(li, n int) bool {
 	home := g.geoCur
 	defer g.useGeom(home)
 	// Block li's set, then every other set of its segment on this device --
-	// a tower's, or a non-causal text model's, one per geometry its blocks
+	// a segment's, or a non-causal text model's, one per geometry its blocks
 	// attend at.
 	var ks [4]geoKey
 	sets := append(ks[:0], l.geo)
@@ -381,15 +381,15 @@ func (g *devTier) segmentSplit(k geoKey) bool {
 // reserveSetRows is ReserveRows for the set in use. Callers hold g.mu.
 func (g *devTier) reserveSetRows(n int) bool {
 	if n > g.vs().max {
-		g.fail(fmt.Sprintf("a call of %d rows on a tower whose largest grid is %d", n, g.vs().max))
+		g.fail(fmt.Sprintf("a call of %d rows on a segment whose largest grid is %d", n, g.vs().max))
 		return false
 	}
 	want := g.vs().widthFor(n)
-	if g.vs().keys == 0 && n <= g.vs().cap && !g.towerHeld() {
+	if g.vs().keys == 0 && n <= g.vs().cap && !g.segmentHeld() {
 		// The whole set's composed parts are not held beside the blocks
 		// placed: the picture takes a chunked set.
 		g.vs().small = 0
-		return g.chunkTower(n, want)
+		return g.chunkSegment(n, want)
 	}
 	if g.vs().keys == 0 && (want == g.vs().cap || n <= g.vs().cap && 2*want > g.vs().cap) {
 		g.vs().small = 0
@@ -404,29 +404,29 @@ func (g *devTier) reserveSetRows(n int) bool {
 	// A row-chunked set holds a picture its keys cover, for as long as a
 	// whole set still does not fit: tried first, since a picture taken
 	// whole is fewer submissions.
-	if g.resizeTower(n, want) {
+	if g.resizeSegment(n, want) {
 		return true
 	}
 	if g.vs().keys >= n && g.vs().keys < 2*want {
 		return true
 	}
-	return g.chunkTower(n, want)
+	return g.chunkSegment(n, want)
 }
 
-// TowerChunk is the rows a row-chunked tower set takes a call (LayersPhase),
+// SegmentChunk is the rows a row-chunked segment set takes a call (LayersPhase),
 // 0 when the set takes a picture whole. Read after ReserveRows.
-func (g *devTier) TowerChunk() int {
+func (g *devTier) SegmentChunk() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if v := g.towerVis(); v.keys != 0 {
+	if v := g.segmentVis(); v.keys != 0 {
 		return v.cap
 	}
 	return 0
 }
 
-// towerKeep is the room a streamed tower's set must leave: minSlots of the
-// widest block to swap through, 0 for a resident tower. Callers hold g.mu.
-func (g *devTier) towerKeep() int64 {
+// segmentKeep is the room a streamed segment's set must leave: minSlots of the
+// widest block to swap through, 0 for a resident segment. Callers hold g.mu.
+func (g *devTier) segmentKeep() int64 {
 	for li, l := range g.layers {
 		if l != nil && l.geo == g.geoCur && g.stream[li] {
 			return int64(minSlots) * int64(g.widest)
@@ -435,10 +435,10 @@ func (g *devTier) towerKeep() int64 {
 	return 0
 }
 
-// towerWindowed reports a tower block that masks keys by row windows, which
+// segmentWindowed reports a segment block that masks keys by row windows, which
 // a row-chunked call cannot: the windows are rows of the whole picture.
 // Callers hold g.mu.
-func (g *devTier) towerWindowed() bool {
+func (g *devTier) segmentWindowed() bool {
 	for _, l := range g.layers {
 		if l != nil && l.geo == g.geoCur && l.windowed {
 			return true
@@ -447,16 +447,16 @@ func (g *devTier) towerWindowed() bool {
 	return false
 }
 
-// chunkTower builds the non-causal set row-chunked when no whole set for a
+// chunkSegment builds the non-causal set row-chunked when no whole set for a
 // picture of n rows fits: k/v pairs and score rows for want keys, the rest
 // of the scratch for a chunk of rows, the widest chunk that fits, halving
-// down to visGrain. The tower then runs a picture block by block in two
-// phases a chunk at a time (LayersPhase). Refused for windowed towers, an
+// down to visGrain. The segment then runs a picture block by block in two
+// phases a chunk at a time (LayersPhase). Refused for windowed segments, an
 // encoder with a decision head's set, a segment of more than one geometry
-// (each set would have to take the one chunk TowerChunk reports), and where
+// (each set would have to take the one chunk SegmentChunk reports), and where
 // even the narrowest chunk does not fit. Callers hold g.mu with the set in use.
-func (g *devTier) chunkTower(n, want int) bool {
-	if g.NoTowerChunks || g.towerWindowed() || g.geoCur.flags&geoTower == 0 && g.hasHeadSet() ||
+func (g *devTier) chunkSegment(n, want int) bool {
+	if g.NoSegmentChunks || g.segmentWindowed() || g.geoCur.flags&geoSegment == 0 && g.hasHeadSet() ||
 		g.segmentSplit(g.geoCur) {
 		return false
 	}
@@ -464,11 +464,11 @@ func (g *devTier) chunkTower(n, want int) bool {
 	if old == nil {
 		return false
 	}
-	keep := g.towerKeep()
+	keep := g.segmentKeep()
 	plan := old.p
 	plan.MaxSeq = g.vs().max
 	prevCap, prevKeys, why := g.vs().cap, g.vs().keys, g.LastErr
-	// A call takes the chunk its width was formed at (prewarmTowerWidths);
+	// A call takes the chunk its width was formed at (prewarmSegmentWidths);
 	// the placement searches for the widest that fits and keeps it.
 	top, formed := g.vs().chunk[want]
 	if !g.prewarming && !formed {
@@ -479,7 +479,7 @@ func (g *devTier) chunkTower(n, want int) bool {
 		top = roundUp(want/2, visGrain)
 	}
 	for c := top; c >= visGrain; c = roundUp(c/2, visGrain) {
-		need := g.towerGrowthAt(old, c, want) + keep
+		need := g.segmentGrowthAt(old, c, want) + keep
 		if need > 0 && !g.room(uint64(need)) {
 			g.reclaim(uint64(need), -1, 0, 0)
 		}
@@ -491,8 +491,8 @@ func (g *devTier) chunkTower(n, want int) bool {
 		}
 		g.dropGraph()
 		g.vs().keys = want
-		if g.towerComposedAt(&plan, c) && (keep == 0 || g.slots() >= minSlots) {
-			g.TowerChunked++
+		if g.segmentComposedAt(&plan, c) && (keep == 0 || g.slots() >= minSlots) {
+			g.SegmentChunked++
 			if g.prewarming {
 				if g.vs().chunk == nil {
 					g.vs().chunk = map[int]int{}
@@ -502,7 +502,7 @@ func (g *devTier) chunkTower(n, want int) bool {
 			return true
 		}
 		g.vs().keys = prevKeys
-		if !g.towerAt(&plan, prevCap) {
+		if !g.segmentAt(&plan, prevCap) {
 			g.fail(fmt.Sprintf("%s; and the set's %d rows could not be rebuilt: %s", why, prevCap, g.LastErr))
 			return false
 		}
@@ -515,30 +515,30 @@ func (g *devTier) chunkTower(n, want int) bool {
 	return false
 }
 
-// resizeTower moves the set in use to want rows for a call of n. Callers
+// resizeSegment moves the set in use to want rows for a call of n. Callers
 // hold g.mu with the set in use.
-func (g *devTier) resizeTower(n, want int) bool {
+func (g *devTier) resizeSegment(n, want int) bool {
 	old := g.bs
 	if old == nil {
-		g.fail("a tower block with no scratch set")
+		g.fail("a segment block with no scratch set")
 		return false
 	}
-	// A streamed tower swaps its blocks through the device's slots, so
+	// A streamed segment swaps its blocks through the device's slots, so
 	// the set may take the room the resident ones hold but must leave
 	// minSlots of the widest block to swap through; a set that leaves
 	// fewer is refused as before, and the blocks run on the CPU.
-	keep := g.towerKeep()
+	keep := g.segmentKeep()
 	if want > g.vs().cap || g.vs().keys > 0 {
 		// Asked before anything is allocated. The step may not fit where the
 		// picture's own rows would.
-		need := g.towerGrowth(old, want) + keep
+		need := g.segmentGrowth(old, want) + keep
 		// A set that does not fit takes its attention in narrower passes
 		// first: the score planes are the part of it that does not scale
 		// with the rows' activations, and a pass more is cheap beside a
 		// picture the device refuses.
 		for need > 0 && !g.room(uint64(need)) && g.planeBudget()/2 >= minPlaneBudget {
 			g.planeCap = g.planeBudget() / 2
-			need = g.towerGrowth(old, want) + keep
+			need = g.segmentGrowth(old, want) + keep
 		}
 		// A streamed block resident in a slot is room: it pages out, and in
 		// again when its turn in the call comes (paging is the design). A
@@ -547,7 +547,7 @@ func (g *devTier) resizeTower(n, want int) bool {
 			g.reclaim(uint64(need), -1, 0, 0)
 		}
 		if !g.room(uint64(max(need, 0))) {
-			g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows needs about %d bytes "+
+			g.failRoom(fmt.Sprintf("a picture of %d rows: the segment's set at %d rows needs about %d bytes "+
 				"more than it holds, and %d of %d are used", n, want, need, g.used, g.limit))
 			return false
 		}
@@ -557,21 +557,21 @@ func (g *devTier) resizeTower(n, want int) bool {
 	prev, prevKeys := g.vs().cap, g.vs().keys
 	g.dropGraph()
 	g.vs().keys = 0 // a whole set
-	if g.towerComposedAt(&plan, want) {
+	if g.segmentComposedAt(&plan, want) {
 		// The estimate is an estimate: what the set really charged must
-		// still leave a streamed tower its slot, or the first page-in of
+		// still leave a streamed segment its slot, or the first page-in of
 		// the call fails the device mid-picture.
 		if keep == 0 || g.slots() >= minSlots {
 			return g.headSetAt(want)
 		}
-		g.failRoom(fmt.Sprintf("a picture of %d rows: the tower's set at %d rows leaves %d block slot(s), "+
+		g.failRoom(fmt.Sprintf("a picture of %d rows: the segment's set at %d rows leaves %d block slot(s), "+
 			"below the %d a swap needs", n, want, g.slots(), minSlots))
 	}
 	why := g.LastErr
 	// What fitted before fits again, its blocks' composed parts with it: the
 	// old rows, or nothing at all, and the caller moves blocks to the CPU.
 	g.vs().keys = prevKeys
-	if !g.towerComposedAt(&plan, prev) {
+	if !g.segmentComposedAt(&plan, prev) {
 		g.fail(fmt.Sprintf("%s; and the set's %d rows could not be rebuilt: %s", why, prev, g.LastErr))
 		return false
 	}
@@ -579,12 +579,12 @@ func (g *devTier) resizeTower(n, want int) bool {
 	return false
 }
 
-// towerAt rebuilds the non-causal set, which is in use, at rows rows from plan
-// p (its MaxSeq the tower's largest grid): the scratch, the k/v pairs and
-// every tower block's batched twins. The old set is freed first, so a tight
+// segmentAt rebuilds the non-causal set, which is in use, at rows rows from plan
+// p (its MaxSeq the segment's largest grid): the scratch, the k/v pairs and
+// every segment block's batched twins. The old set is freed first, so a tight
 // budget can hold the new one where it could not hold both; a build the
 // budget does not hold is freed again. Callers hold g.mu and dropped the graph.
-func (g *devTier) towerAt(p *nn.LayerPlan, rows int) bool {
+func (g *devTier) segmentAt(p *nn.LayerPlan, rows int) bool {
 	// The build's own window, closed before the budget is read: the scratch
 	// is charged when it settles.
 	ok := func() bool {
@@ -595,10 +595,10 @@ func (g *devTier) towerAt(p *nn.LayerPlan, rows int) bool {
 		g.dropScratch(g.bs)
 		g.bs = nil
 		g.vs().cap = rows
-		return g.buildTowerScratch(p) && g.towerKVAt(p)
+		return g.buildSegmentScratch(p) && g.segmentKVAt(p)
 	}()
 	if ok && g.overBudget() {
-		g.failRoom(fmt.Sprintf("the tower's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
+		g.failRoom(fmt.Sprintf("the segment's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
 		ok = false
 	}
 	if !ok && g.bs != nil {
@@ -608,12 +608,12 @@ func (g *devTier) towerAt(p *nn.LayerPlan, rows int) bool {
 	return ok
 }
 
-// towerHeld reports that every tower block's composed part and its
-// instance at the set's rows are held (prewarmTower), forming them where they
+// segmentHeld reports that every segment block's composed part and its
+// instance at the set's rows are held (prewarmSegment), forming them where they
 // fit. Callers hold g.mu.
-func (g *devTier) towerHeld() bool {
+func (g *devTier) segmentHeld() bool {
 	for li, l := range g.layers {
-		if l != nil && l.nonCausal && g.heldWith(l.geo) && g.prewarmTower(li) != "" {
+		if l != nil && l.nonCausal && g.heldWith(l.geo) && g.prewarmSegment(li) != "" {
 			return false
 		}
 	}
@@ -624,19 +624,19 @@ func (g *devTier) towerHeld() bool {
 // a decision head's beside its encoder's, which moves with it (headSetAt).
 // Callers hold g.mu.
 func (g *devTier) heldWith(k geoKey) bool {
-	return k == g.geoCur || g.geoCur.flags&geoTower == 0 && k.flags&geoNCHead != 0
+	return k == g.geoCur || g.geoCur.flags&geoSegment == 0 && k.flags&geoNCHead != 0
 }
 
-// towerComposedAt is towerAt holding every tower block's composed part at
-// the set's rows too, as their placement does (prewarmTower): a set whose
+// segmentComposedAt is segmentAt holding every segment block's composed part at
+// the set's rows too, as their placement does (prewarmSegment): a set whose
 // parts the budget does not hold is refused here, so a picture takes a
 // chunked set rather than meeting no room at its call. Callers hold g.mu
 // and dropped the graph.
-func (g *devTier) towerComposedAt(p *nn.LayerPlan, rows int) bool {
-	if !g.towerAt(p, rows) {
+func (g *devTier) segmentComposedAt(p *nn.LayerPlan, rows int) bool {
+	if !g.segmentAt(p, rows) {
 		return false
 	}
-	if !g.towerHeld() {
+	if !g.segmentHeld() {
 		g.dropScratch(g.bs)
 		g.bs = nil
 		return false
@@ -644,12 +644,12 @@ func (g *devTier) towerComposedAt(p *nn.LayerPlan, rows int) bool {
 	return true
 }
 
-// towerKVAt reallocates every tower k/v pair for visCap rows, moving its
+// segmentKVAt reallocates every segment k/v pair for visCap rows, moving its
 // charge by the difference. Callers hold g.mu.
-func (g *devTier) towerKVAt(p *nn.LayerPlan) bool {
+func (g *devTier) segmentKVAt(p *nn.LayerPlan) bool {
 	cp := g.capped(p)
 	cache, vcache := g.kvCacheBytes(p, cp.MaxSeq)
-	for _, kvp := range g.towerKV() {
+	for _, kvp := range g.segmentKV() {
 		for _, b := range []*backend.Buf{&kvp.kc, &kvp.vc} {
 			if *b != nil {
 				(*b).Free()
@@ -665,7 +665,7 @@ func (g *devTier) towerKVAt(p *nn.LayerPlan) bool {
 		kvp.bytes = 0
 		if _, held := g.claim(before + uint64(cache+vcache)); !held {
 			g.unclaim(before)
-			g.fail(fmt.Sprintf("the tower's k/v pair at %d rows: %v", cp.MaxSeq, g.shortOf(uint64(cache+vcache))))
+			g.fail(fmt.Sprintf("the segment's k/v pair at %d rows: %v", cp.MaxSeq, g.shortOf(uint64(cache+vcache))))
 			return false
 		}
 		var err error
@@ -674,7 +674,7 @@ func (g *devTier) towerKVAt(p *nn.LayerPlan) bool {
 		}
 		if err != nil {
 			g.unclaim(before)
-			g.fail(fmt.Sprintf("the tower's k/v pair at %d rows: %v", cp.MaxSeq, err))
+			g.fail(fmt.Sprintf("the segment's k/v pair at %d rows: %v", cp.MaxSeq, err))
 			return false
 		}
 		kvp.bytes = uint64(cache + vcache)
@@ -690,10 +690,10 @@ func (g *devTier) towerKVAt(p *nn.LayerPlan) bool {
 	return true
 }
 
-// dropIdleTower frees each non-causal set no block is left in: its last one
+// dropIdleSegment frees each non-causal set no block is left in: its last one
 // released, or a first one the budget refused after its set was built.
 // Callers hold g.mu.
-func (g *devTier) dropIdleTower() {
+func (g *devTier) dropIdleSegment() {
 	home := g.geoCur
 	for k, v := range g.vis {
 		if k.flags&geoNonCausal == 0 || v.cap == 0 || g.holdsSet(k) {
@@ -724,12 +724,12 @@ func (g *devTier) hasHeadSet() bool {
 	return false
 }
 
-// headSetAt moves a decision head's own set to rows rows, as resizeTower
+// headSetAt moves a decision head's own set to rows rows, as resizeSegment
 // moved the encoder's: one call runs both, so both hold its rows. A device
 // with no head set has nothing to move. Callers hold g.mu and dropped the
 // graph.
 func (g *devTier) headSetAt(rows int) bool {
-	if g.geoCur.flags&geoTower != 0 || !g.hasHeadSet() {
+	if g.geoCur.flags&geoSegment != 0 || !g.hasHeadSet() {
 		return true
 	}
 	home := g.geoCur
@@ -749,7 +749,7 @@ func (g *devTier) headSetAt(rows int) bool {
 		}
 		plan := g.bs.p
 		plan.MaxSeq = g.vs().max
-		if !g.towerAt(&plan, rows) {
+		if !g.segmentAt(&plan, rows) {
 			g.fail(fmt.Sprintf("the decision head's set at %d rows: %s", rows, g.LastErr))
 			return false
 		}
@@ -779,16 +779,16 @@ func (s *gpuSession) ReserveRows(li, n int) bool {
 	return s.g.ReserveRows(li, n)
 }
 
-// TowerChunk is the rows every device's row-chunked tower set takes a call,
+// SegmentChunk is the rows every device's row-chunked segment set takes a call,
 // 0 when every set takes a picture whole (nn.RowChunker). Devices that
 // disagree report the narrowest: a phase call is cut to it on all of them.
-func (g *GPU) TowerChunk() int {
+func (g *GPU) SegmentChunk() int {
 	g.mu.Lock()
 	ds := g.devs
 	g.mu.Unlock()
 	c := 0
 	for _, d := range ds {
-		if k := d.TowerChunk(); k > 0 && (c == 0 || k < c) {
+		if k := d.SegmentChunk(); k > 0 && (c == 0 || k < c) {
 			c = k
 		}
 	}
@@ -819,7 +819,7 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 			ss := d.sessOf(sid)
 			ss.ncPhase, ss.ncKeys = ph, k
 			if ph != 0 {
-				d.TowerPhases++
+				d.SegmentPhases++
 			}
 			d.mu.Unlock()
 		}
@@ -829,10 +829,10 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 	return g.layersFor(sid, lo, hi, pos, n, x, cs, nil)
 }
 
-// TowerChunk and LayersPhase forward under the session's locks.
-func (s *gpuSession) TowerChunk() int {
+// SegmentChunk and LayersPhase forward under the session's locks.
+func (s *gpuSession) SegmentChunk() int {
 	defer s.leave(s.enter())
-	return s.g.TowerChunk()
+	return s.g.SegmentChunk()
 }
 
 func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {

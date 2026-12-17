@@ -171,7 +171,7 @@ func (o *options) applyGenerationConfig(s *jlm.Source) error {
 	return nil
 }
 
-// applyProcessorConfig states the tower's resampling filter from the
+// applyProcessorConfig states the segment's resampling filter from the
 // publisher's preprocessor_config.json beside its config.json
 // (WithModelConfig), where the mmproj names none: LiquidAI's LFM2-VL files
 // carry no image_resize_algo, and the processor resamples as its
@@ -180,7 +180,7 @@ func (o *options) applyGenerationConfig(s *jlm.Source) error {
 // size.longest_edge is the longer side a tiling processor resizes a
 // picture to before it cuts it (Idefics3's), the statement's v.longest_edge
 // in place of the mmproj's (visionGeom); its max_image_size.longest_edge,
-// the tile, is the tower's square or the config is refused.
+// the tile, is the segment's square or the config is refused.
 func (o *options) applyProcessorConfig(v *jlm.Vision) error {
 	if o.modelConfig == "" || v == nil {
 		return nil
@@ -210,7 +210,7 @@ func (o *options) applyProcessorConfig(v *jlm.Vision) error {
 	}
 	if p.Size != nil && p.Size.LongestEdge > 0 {
 		if p.MaxImage != nil && p.MaxImage.LongestEdge != int32(v.ImageSize) {
-			return fmt.Errorf("convert: %s cuts tiles of %d and the tower reads squares of %d", path,
+			return fmt.Errorf("convert: %s cuts tiles of %d and the segment reads squares of %d", path,
 				p.MaxImage.LongestEdge, v.ImageSize)
 		}
 		o.longestEdge = p.Size.LongestEdge

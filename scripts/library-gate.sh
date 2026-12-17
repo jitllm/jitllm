@@ -25,7 +25,7 @@ PIC=$ROOT/engine/testdata/quad-and-disc.png
 
 mapfile -t rows < <("$BIN" library -refs | sort -k2,2n)
 for row in "${rows[@]}"; do
-  read -r name bytes ref tower <<<"$row"
+  read -r name bytes ref segment <<<"$row"
   if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
   # A restart does not redo what passed: its download is gone by then.
   if [ -e "$LOG" ] && grep -q "^$name OK " "$LOG"; then continue; fi
@@ -34,8 +34,8 @@ for row in "${rows[@]}"; do
   gguf=$DIR/$file
   jlm=$DIR/${file%.gguf}.jlm
   had_gguf=0; [ -e "$gguf" ] && had_gguf=1
-  had_tower=1; twr=""
-  if [ -n "${tower:-}" ]; then twr=$DIR/${tower##*/}; had_tower=0; [ -e "$twr" ] && had_tower=1; fi
+  had_segment=1; twr=""
+  if [ -n "${segment:-}" ]; then twr=$DIR/${segment##*/}; had_segment=0; [ -e "$twr" ] && had_segment=1; fi
 
   # The GGUF, the .part and the container the part replaces can all be on the
   # disk at once.
@@ -58,7 +58,7 @@ for row in "${rows[@]}"; do
       status=FAIL; why="run: generated nothing"
     fi
   fi
-  if [ $status = OK ] && [ -n "${tower:-}" ]; then
+  if [ $status = OK ] && [ -n "${segment:-}" ]; then
     if ! seen=$(cd "$ROOT" && ./scripts/cap 24G -- "$BIN" run -devices cpu -n 12 -image "$PIC" "$jlm" "Describe this image." 2>>"$LOG.$name.run"); then
       status=FAIL; why="image: $(tail -1 "$LOG.$name.run")"
     else
@@ -69,14 +69,14 @@ for row in "${rows[@]}"; do
   repo=${ref#hf://}; repo=${repo%%/*}/$(echo "${ref#hf://}" | cut -d/ -f2); repo=${repo%%@*}
   rev=$(curl -sI -m 30 "https://huggingface.co/$repo/resolve/main/$file" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-repo-commit"{print $2}')
   trev=""
-  if [ -n "${tower:-}" ]; then
-    trepo=${tower#hf://}; trepo=$(echo "$trepo" | cut -d/ -f1)/$(echo "$trepo" | cut -d/ -f2); trepo=${trepo%%@*}
-    trev=$(curl -sI -m 30 "https://huggingface.co/$trepo/resolve/main/${tower##*/}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-repo-commit"{print $2}')
+  if [ -n "${segment:-}" ]; then
+    trepo=${segment#hf://}; trepo=$(echo "$trepo" | cut -d/ -f1)/$(echo "$trepo" | cut -d/ -f2); trepo=${trepo%%@*}
+    trev=$(curl -sI -m 30 "https://huggingface.co/$trepo/resolve/main/${segment##*/}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-repo-commit"{print $2}')
   fi
-  echo "$name $status rev=$rev towerrev=$trev secs=$(( $(date +%s) - t0 )) ${why:-said: $(echo "$said" | tr '\n' ' ' | cut -c1-160)}" | tee -a "$LOG"
+  echo "$name $status rev=$rev segmentrev=$trev secs=$(( $(date +%s) - t0 )) ${why:-said: $(echo "$said" | tr '\n' ' ' | cut -c1-160)}" | tee -a "$LOG"
 
   if [ $status = OK ]; then
     [ $had_gguf = 0 ] && rm -f "$gguf"
-    [ -n "$twr" ] && [ $had_tower = 0 ] && rm -f "$twr"
+    [ -n "$twr" ] && [ $had_segment = 0 ] && rm -f "$twr"
   fi
 done

@@ -75,7 +75,7 @@ type layer struct {
 	rkept  []graph.KeptHistory
 	rbound []graph.KeptHistory
 	// runs is the sessions that placed the block here. A block holding no
-	// history of its own -- a KV-sharing one, a tower's -- is still theirs.
+	// history of its own -- a KV-sharing one, a segment's -- is still theirs.
 	runs map[uint64]struct{}
 	// linear says this block runs a recurrent mixer instead of attention. It
 	// is set from the plan, not inferred from a nil weight.
@@ -125,7 +125,7 @@ type layer struct {
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
-	// non-causal block reads it through (towerStep).
+	// non-causal block reads it through (segmentStep).
 	picPool kvLayerPool
 	// swa says the block attends at the sliding layers' geometry, so it runs
 	// in that geometry's scratch set (geomsets.go).
@@ -1430,7 +1430,7 @@ type blockScratch struct {
 	// codes a call runs (nn.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
-	// each) where the composer serves its blocks (towerStep), and picsW
+	// each) where the composer serves its blocks (segmentStep), and picsW
 	// the same rows each attending its window of the call; picStage and
 	// picStageW are their bytes as a call stages them.
 	pics, picsW         backend.Buf
@@ -1602,20 +1602,20 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	offerPromptW, offerStepW = g.promptW, g.stepW
 	// A block the device could not take leaves nothing behind: the first
 	// one built its scratch before the budget said no, and with no block on
-	// the device that scratch is a ceiling nobody runs -- a tower's set's
-	// too, with no tower block left.
+	// the device that scratch is a ceiling nobody runs -- a segment's set's
+	// too, with no segment block left.
 	defer func() {
 		if placed {
 			return
 		}
 		if p.NonCausal {
-			g.dropIdleTower()
+			g.dropIdleSegment()
 		}
 		g.dropIfEmpty()
 	}()
 	// The block's own geometry's scratch set, and the home set again on the
 	// way out (geomsets.go): Gemma 4's sliding layers, and a non-causal
-	// segment's blocks -- a vision tower's, whose residual, heads and FFN are
+	// segment's blocks -- a vision segment's, whose residual, heads and FFN are
 	// not the text model's. sp is the plan that set is built from.
 	sp := scratchPlanOf(p)
 	if k := geoOf(p); k != (geoKey{}) {
@@ -1691,7 +1691,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// from its MaxSeq, so building first would size them for the whole context.
 	g.initKVCap(p)
 	// A non-causal set is built for the rows of the pictures it runs, not for
-	// the tower's largest grid (visrows.go): the first block sets where it
+	// the segment's largest grid (visrows.go): the first block sets where it
 	// starts, ReserveRows moves it.
 	if p.NonCausal {
 		g.vs().max = max(g.vs().max, p.MaxSeq)
@@ -1704,7 +1704,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// A non-causal call is one whole run, so its set's scratch is built
 		// for the run's rows -- the rows the set is built for (visCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
-		if !g.buildTowerScratch(sp) {
+		if !g.buildSegmentScratch(sp) {
 			return false
 		}
 	} else if g.bs == nil {
@@ -1717,7 +1717,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// it carries the convolution's descriptors, whichever came first, and
 		// every block runs its own composed part inside it.
 		want.MaxSeq, want.Recurrent = g.vs().max, sp.Recurrent
-		if !g.towerAt(&want, g.vs().cap) {
+		if !g.segmentAt(&want, g.vs().cap) {
 			return false
 		}
 	} else if want := g.bs.p; !p.NonCausal && planUnion(&want, sp) {
@@ -2369,7 +2369,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 			freeScratch(bs)
 		}
 	}()
-	// What the build allocated, by the device's own count: a tower's set is
+	// What the build allocated, by the device's own count: a segment's set is
 	// resized from it (visrows.go).
 	defer func(a0 int64) {
 		if out != nil {
@@ -2471,8 +2471,8 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		g.fail(err.Error())
 		return nil
 	}
-	// Each row's offset into a picture's query rows, which the tower's
-	// forms read (towerserve.go).
+	// Each row's offset into a picture's query rows, which the segment's
+	// forms read (segmentserve.go).
 	qdim := p.NHead * p.HeadDim
 	roff := make([]byte, 0, rows*4)
 	for r := range rows {
@@ -2969,7 +2969,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 	if g.injectedFail() {
 		return false
 	}
-	// A tower's range runs in lane0, whose tower set is the device's own
+	// A segment's range runs in lane0, whose segment set is the device's own
 	// (visrows.go): a call holding a clone borrows lane0 for it.
 	g.mu.Lock()
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
@@ -2999,7 +2999,7 @@ func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.
 	// one whole run in its own geometry's scratch set, which the switch above
 	// made current.
 	// An empty range is the text head alone (PrepHead's call): its lo is the
-	// block past the text model's last, which is a tower's first when a tower
+	// block past the text model's last, which is a segment's first when a segment
 	// follows, and says nothing about the call.
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal {
 		g.mu.Lock()
@@ -4369,7 +4369,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				// A non-causal call is a picture's rows, one run: its blocks are
 				// asked whole, at the call's rows.
 				if l.nonCausal {
-					kind = nn.PartTower
+					kind = nn.PartSegment
 				}
 				if berr := g.blockServes(l, li, p, bs, kind == nn.PartPrompt); berr != nil {
 					if err == nil {
@@ -5224,9 +5224,9 @@ func (g *devTier) afterRelease() {
 	// A pool no session holds a place in, and the seats of sessions that hold
 	// none, go back to the budget.
 	g.recTidy()
-	// The last tower block out takes its set's scratch with it, and a block
+	// The last segment block out takes its set's scratch with it, and a block
 	// out takes its parts: the next placement forms the widths again.
-	g.dropIdleTower()
+	g.dropIdleSegment()
 	g.vs().warm = [2]int{}
 	g.dropIfEmpty()
 	g.forgetRefusals()
@@ -5271,7 +5271,7 @@ func (g *devTier) reserveKV(sid uint64, pos int, keep bool) bool {
 	}
 	g.asking, g.noHome = true, keep
 	defer func() { g.asking, g.noHome = false, false }()
-	// No paged history is no attention history here (a tower's keys live for
+	// No paged history is no attention history here (a segment's keys live for
 	// one encode): nothing to reserve.
 	if !g.paged {
 		return true
@@ -5531,7 +5531,7 @@ func (g *devTier) MigrateKV(li int, k, v []float32, pos int, toDevice bool) bool
 //
 // k and v are the host arrays for this block, laid out [pos*kvDim + i] in
 // float32; only positions [0, pos) are moved (pagedMigrate). A block with no
-// paged history here -- a tower, whose keys live for one encode -- has
+// paged history here -- a segment, whose keys live for one encode -- has
 // nothing to move.
 func (g *devTier) migrateKV(sid uint64, li int, k, v []float32, pos int, toDevice bool) bool {
 	return g.migrateKVFrom(sid, li, 0, k, v, pos, toDevice, false)
@@ -5919,8 +5919,8 @@ func (g *devTier) cutsRuns(li, end int) bool {
 // context is larger than the KV cache.
 func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	q := *p
-	// A vision plan's MaxSeq is the largest grid its tower takes, which a
-	// dynamic-resolution tower puts far past any picture (65536 patches on
+	// A vision plan's MaxSeq is the largest grid its segment takes, which a
+	// dynamic-resolution segment puts far past any picture (65536 patches on
 	// HunyuanOCR): the set is built for the rows ReserveRows last sized it to
 	// (visrows.go), and a call is one submission of at most that many.
 	if q.NonCausal {
@@ -6107,7 +6107,7 @@ func (g *devTier) restride(src, dst backend.Buf, rows, cols, srcStride, dstStrid
 // one page, or the whole context when that is smaller.
 func (g *devTier) initKVCap(p *nn.LayerPlan) {
 	if g.kvCap != 0 || p.NonCausal {
-		// A tower carries no growing history, so it must not be what sets the
+		// A segment carries no growing history, so it must not be what sets the
 		// ceiling the text model grows toward.
 		return
 	}

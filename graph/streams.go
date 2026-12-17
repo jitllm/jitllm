@@ -12,7 +12,7 @@ import (
 // running residual (run) or the block's per-layer inputs (side) -- or run
 // where it states none, and the values its program exports.
 func StreamRead(b *Builder, f Facts, u *jlm.SubStreams, xs []ValueID, in, run, side ValueID,
-	ops func([]ValueID, *jlm.TowerOp) (ValueID, error)) (ValueID, []ValueID, error) {
+	ops func([]ValueID, *jlm.SegmentOp) (ValueID, error)) (ValueID, []ValueID, error) {
 	if u.Read == nil {
 		return run, nil, nil
 	}

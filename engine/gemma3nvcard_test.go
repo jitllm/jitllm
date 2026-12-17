@@ -7,14 +7,14 @@ import (
 	"github.com/jitllm/jitllm/engine/device/gpu"
 )
 
-// TestGemma3nTowerRunsOnTheCard places Gemma 3n's chained MobileNet-V5
-// tower on each device, every block and the first half of them, each
-// placed block a part of its own on the card (PlaceTowerChain), and holds
+// TestGemma3nSegmentRunsOnTheCard places Gemma 3n's chained MobileNet-V5
+// segment on each device, every block and the first half of them, each
+// placed block a part of its own on the card (PlaceVisionChain), and holds
 // the soft rows to the reference's at the engine's arithmetic within the
 // CPU device's own distance from it, three times over, or 1e-3. No part
 // forms at a picture. The blocks placed back on the CPU device read the CPU
 // device's rows exactly.
-func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
+func TestGemma3nSegmentRunsOnTheCard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	g, img := readG3nv(t)
@@ -39,7 +39,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 64)
-				if err := s.PlaceTowerChain(gd, blocks); err != nil {
+				if err := s.PlaceVisionChain(gd, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -50,7 +50,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := s.PlaceTowerChain(gd, 0); err != nil {
+				if err := s.PlaceVisionChain(gd, 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}
@@ -60,7 +60,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 					t.Fatal(err)
 				}
 				if st := gd.Stats(); st.UnformedAtStep != formed {
-					t.Fatalf("%d of the tower's parts formed at a picture on %s, not at the placement", st.UnformedAtStep-formed, dev)
+					t.Fatalf("%d of the segment's parts formed at a picture on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
 				e, _ := nmseOf(got[:soft*D], g.Image.EmbdA8)
 				t.Logf("%s: %d of %d blocks on the card: NMSE %.3e from the reference", dev, blocks, nb, e)

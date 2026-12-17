@@ -10,7 +10,7 @@ import (
 // rule's (jlm.TOpNGramRows, jlm.TOpTailConv), the op's tail at off floats
 // into a state of span floats a sequence. It returns the op's value and how
 // many floats of the tail the op keeps, which a later tail op steps past.
-func TailOp(b *Builder, ins []ValueID, op *jlm.TowerOp, off, span int) (ValueID, int, error) {
+func TailOp(b *Builder, ins []ValueID, op *jlm.SegmentOp, off, span int) (ValueID, int, error) {
 	at := b.G.StateVersion(StateRecState)
 	in, out := []StateRef{{State: StateRecState, Version: at}}, []StateRef{{State: StateRecState, Version: at + 1}}
 	switch op.Code {

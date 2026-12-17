@@ -32,10 +32,10 @@ func ReadVersion(path string) (uint32, error) {
 	return binary.LittleEndian.Uint32(b[8:12]), nil
 }
 
-// HasTower reports whether the container at path carries a vision tower,
-// for a stale container too, which jlm.Open refuses: it is jlm.HasTower.
+// HasSegment reports whether the container at path carries a vision segment,
+// for a stale container too, which jlm.Open refuses: it is jlm.HasSegment.
 // One-click reconvert uses it so a vision model does not come back text-only.
-func HasTower(path string) (tower, known bool, err error) { return jlm.HasTower(path) }
+func HasSegment(path string) (segment, known bool, err error) { return jlm.HasSegment(path) }
 
 // Probe fills a container entry's description.
 //

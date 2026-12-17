@@ -13,12 +13,12 @@ import (
 	"github.com/jitllm/jitllm/sched"
 )
 
-// TestImageRunsThroughTheTower runs `jitllm run -image` on SmolVLM-256M, on
+// TestImageRunsThroughTheSegment runs `jitllm run -image` on SmolVLM-256M, on
 // the CPU device, completed by its chat template, and with a cached prefix:
 // the coloured quadrants and yellow disc are described by the disc's colour,
-// and a blank grey picture is not -- a tower wired to nothing still answers
+// and a blank grey picture is not -- a segment wired to nothing still answers
 // fluently, so the blank is the violation.
-func TestImageRunsThroughTheTower(t *testing.T) {
+func TestImageRunsThroughTheSegment(t *testing.T) {
 	path := modelPath(t, "SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
 	pic := filepath.Join("..", "..", "engine", "testdata", "quad-and-disc.png")
 	if _, err := os.Stat(pic); err != nil {

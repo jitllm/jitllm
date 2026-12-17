@@ -112,14 +112,14 @@ func stream(ctx context.Context, m library.Model, dst string, hub Hub, progress 
 		return "", err
 	}
 	remotes := []*hf.Remote{src}
-	var tower convert.Remote
-	if tr, ok := m.TowerRef(); ok {
+	var segment convert.Remote
+	if tr, ok := m.SegmentRef(); ok {
 		t, err := open(tr)
 		if err != nil {
 			return "", err
 		}
 		remotes = append(remotes, t)
-		tower = cancellable{ctx, t}
+		segment = cancellable{ctx, t}
 	}
 	var total int64
 	for _, r := range remotes {
@@ -153,7 +153,7 @@ func stream(ctx context.Context, m library.Model, dst string, hub Hub, progress 
 	}()
 	host, _ := os.Hostname()
 	t0 := time.Now()
-	h, err := convert.StreamGGUFs(cancellable{ctx, src}, tower, dst, jlm.Fingerprint{Host: host})
+	h, err := convert.StreamGGUFs(cancellable{ctx, src}, segment, dst, jlm.Fingerprint{Host: host})
 	close(stop)
 	<-polled
 	if err != nil {

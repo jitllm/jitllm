@@ -174,7 +174,7 @@ func weightElement(x *exprs, wo Operand, rows, k int, in *[]Operand, facts *Fact
 	if !ok {
 		return 0, fmt.Errorf("no reading rules for a row of %d", k)
 	}
-	// A packed row is whole blocks: a k short of them (a tower 144 wide) is
+	// A packed row is whole blocks: a k short of them (a segment 144 wide) is
 	// stored with zero columns to the next, read here only to k.
 	blk := l.Sub * l.SuperSub
 	p := packedOperands(x, wo, l, rows, (k+blk-1)/blk*blk, in, facts)

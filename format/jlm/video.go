@@ -5,9 +5,9 @@ import (
 	"math"
 )
 
-// Video is how a tower reads a video (Tower.Video; .notes/design/
+// Video is how a segment reads a video (Segment.Video; .notes/design/
 // video-statement.md): which frames it samples, how many frames one picture
-// of the tower reads, how they are sized, and what the prompt writes around
+// of the segment reads, how they are sized, and what the prompt writes around
 // them -- every one stated, none a processor's kind.
 type Video struct {
 	// DefaultFps is the rate a request that states none is read at, 0
@@ -22,7 +22,7 @@ type Video struct {
 	Count, Index Expr
 	Once         bool
 	MaxFrames    int32
-	// Group is the frames one picture of the tower reads, an odd count's
+	// Group is the frames one picture of the segment reads, an odd count's
 	// last repeated to fill the last; Sized is the count the frames' resize
 	// reads, of the sampled count K and the count filled to whole groups
 	// (operands 0 and 1).
@@ -34,7 +34,7 @@ type Video struct {
 	// last square.
 	Pre   []PreStep
 	Entry Program
-	// Frames is how a frame read as a picture becomes the tower's squares
+	// Frames is how a frame read as a picture becomes the segment's squares
 	// where its steps are its own, nil where they are the picture's. It is
 	// written after the picture's geometry, in the vision section's tail.
 	Frames *PictureGeometry

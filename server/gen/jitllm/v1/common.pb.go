@@ -205,7 +205,7 @@ const (
 	// A recurrent block that keeps a summary of the whole history instead of a
 	// KV cache. Relocating one of these has to move the summary, not a cache.
 	BlockKind_BLOCK_KIND_LINEAR BlockKind = 2
-	// A vision tower block. It shares the pager's block space with the text
+	// A vision segment block. It shares the pager's block space with the text
 	// model's blocks and competes for a page exactly as a text block does.
 	BlockKind_BLOCK_KIND_VISION BlockKind = 3
 )

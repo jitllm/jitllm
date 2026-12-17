@@ -27,12 +27,12 @@ type internvlVideoGolden struct {
 
 // TestInternVLVideoMatchesTransformers runs scripts/internvlvideogold.py's
 // video through InternVL3-1B, on the CPU device and on each card with every
-// tower block placed, and holds it to transformers' InternVLProcessor and
+// segment block placed, and holds it to transformers' InternVLProcessor and
 // InternVLModel: every frame read; the prompt id for id -- "Frame{n}: " and
 // each frame's span, a line between one frame and the next; each frame's
 // rows its picture's last square's, bit for bit -- the thumbnail, which
 // transformers' video processor reads a frame as to the bit -- and within
-// the tower's error of transformers'. Each part has its violation: no line
+// the segment's error of transformers'. Each part has its violation: no line
 // between the frames, and each frame's first square in place of its last.
 func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	text, mm := testmodels.Path("vlm/InternVL3-1B-Instruct-Q8_0.gguf"), testmodels.Path("vlm/mmproj-InternVL3-1B-Instruct-Q8_0.gguf")
@@ -163,9 +163,9 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 	cpu, worst := nmseOf(got, want)
 	t.Logf("%d ids, the processor's; %d frames of %d rows, each its picture's last square to the bit: NMSE %.3e, max|d| %.3g from transformers'",
 		len(g.IDs), g.N, n/D, cpu, worst)
-	// The Q8_0 tower's distance from transformers' f32 one: the quadrant
+	// The Q8_0 segment's distance from transformers' f32 one: the quadrant
 	// picture's rows on the CPU device sit at 6.2e-3
-	// (TestCheckpointTowersRunOnTheCard).
+	// (TestCheckpointSegmentsRunOnTheCard).
 	const bound = 2e-2
 	if !(cpu < bound) {
 		t.Fatalf("the frames' rows are NMSE %.3e from transformers' (bound %.0e)", cpu, bound)
@@ -190,14 +190,14 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 				t.Fatal(err)
 			}
 			if p := runOf(s, model.InputPixels).s.GPULayers(); p != nb {
-				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
+				t.Fatalf("%d of the segment's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)
 			if st := gd.Stats(); st.UnformedAtStep != 0 {
-				t.Fatalf("%d of the tower's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
+				t.Fatalf("%d of the segment's parts formed at a step on %s, not at the placement", st.UnformedAtStep, dev)
 			}
 			e, _ := nmseOf(rows, want)
-			t.Logf("%s: every tower block on the card: NMSE %.3e from transformers' (the CPU device's %.3e)", dev, e, cpu)
+			t.Logf("%s: every segment block on the card: NMSE %.3e from transformers' (the CPU device's %.3e)", dev, e, cpu)
 			if math.IsNaN(e) || e > 2*cpu {
 				t.Fatalf("%s: the frames' rows are NMSE %.3e from transformers', past twice the CPU device's %.3e", dev, e, cpu)
 			}

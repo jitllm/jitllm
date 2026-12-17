@@ -131,7 +131,7 @@ func (m *Model) sheetOf(fr *jlm.Frames, e *jlm.Entry, x, nrow int) (nn.Packed, f
 func noRelease() {}
 
 // wt is t for a device: K is the width it was packed at, which is k but for
-// a ragged tower's matrices (tensor.kp; nn.LayerPlan.KPad).
+// a ragged segment's matrices (tensor.kp; nn.LayerPlan.KPad).
 func Wt(t Tensor) nn.Weight {
 	k := t.K
 	if t.kp != 0 {

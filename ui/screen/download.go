@@ -108,7 +108,7 @@ func (d *downloadScreen) act() {
 	d.fetch(m)
 }
 
-// fetch turns m (and its vision tower) into a container, converting the GGUF
+// fetch turns m (and its vision segment) into a container, converting the GGUF
 // as it streams from the Hub, and says where the model is. The steps are
 // [discover.Get]'s; this puts them on the screen.
 func (d *downloadScreen) fetch(m library.Model) {

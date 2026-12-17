@@ -29,7 +29,7 @@ func TestEveryVersionHasItsMigration(t *testing.T) {
 }
 
 // migrateSource is a small model as a converter hands it over, with or
-// without an audio tower; unfolded is a version 29 converter's audio (the
+// without an audio segment; unfolded is a version 29 converter's audio (the
 // depthwise bias beside the BatchNorm shift), folded a version 30 one's.
 func migrateSource(audio, unfolded bool) *Source {
 	const k, rows = 64, 8
@@ -91,7 +91,7 @@ func migrateSource(audio, unfolded bool) *Source {
 
 // TestUpgradeIsAFreshConversion: a version 29 container upgraded is, byte for
 // byte, what writing the same model at the current version gives -- with an
-// audio tower (rewritten, its shift folded) and without one (in place). A
+// audio segment (rewritten, its shift folded) and without one (in place). A
 // chain that skips the step's work is refused by the comparison.
 func TestUpgradeIsAFreshConversion(t *testing.T) {
 	fp := Fingerprint{Host: "test"}

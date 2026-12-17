@@ -94,7 +94,7 @@ func load(path string) *text.FontSource {
 // proportions a reply has them.
 const probe = "Paris is the capital of France. It sits on the Seine, and with about " +
 	"2,100,000 people in the city proper it is the country's largest city; the " +
-	"Louvre, the Eiffel Tower and Notre-Dame draw visitors all year round."
+	"Louvre, the Eiffel Segment and Notre-Dame draw visitors all year round."
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, err)

@@ -7,15 +7,15 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// dropPaddedBlock reads a tower whose statement says blocks "padded". A
+// dropPaddedBlock reads a segment whose statement says blocks "padded". A
 // llava projector's GGUF is read to the block before its block_count (the
 // projector takes the second-to-last block's rows), and a converter that
-// writes every block of a model the projector reads whole pads the tower with
+// writes every block of a model the projector reads whole pads the segment with
 // a copy of its last block, which that reading never runs: moondream2's
 // mmproj states 28 blocks, its block 27 is block 26 byte for byte, and the
 // model has 27. Where the file's last block repeats the one before it tensor
 // for tensor and byte for byte it is that padding and not a block here; a
-// tower whose last block is its own (llava-phi-3's) runs every block it
+// segment whose last block is its own (llava-phi-3's) runs every block it
 // states.
 func dropPaddedBlock(s *jlm.Source, p *projStates) error {
 	if p == nil || p.Blocks != "padded" || s.Vision == nil || s.Vision.NLayer < 2 {

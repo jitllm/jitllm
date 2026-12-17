@@ -1,6 +1,6 @@
 // Package model is a loaded model: a jlm container's weights, its
 // configuration, its tokenizer and chat template, and the graphs it states
-// for its blocks, head and vision tower. It runs nothing; package engine
+// for its blocks, head and vision segment. It runs nothing; package engine
 // composes and runs its blocks on the devices an instance places them on.
 package model
 
@@ -204,8 +204,8 @@ type Config struct {
 	// zero for none.
 	NKVShared, PLEDim int
 	// DeepTaps is how many of the first blocks add a picture's tap rows into
-	// its rows after they run (jlm.TowerTap, Qwen3-VL's deepstack): the
-	// container's tower's taps, tap i after block i.
+	// its rows after they run (jlm.SegmentTap, Qwen3-VL's deepstack): the
+	// container's segment's taps, tap i after block i.
 	DeepTaps int
 	// sel is how the blocks' attention selects the history it reads, the
 	// container's statement (jlm.Selection); nil for none.
@@ -540,7 +540,7 @@ func configFrom(c *jlm.Config, stores func(jlm.Role) bool) (*Config, error) {
 	if c == nil {
 		return nil, fmt.Errorf("model: the container has no config section")
 	}
-	// A container with no vocabulary is a tower alone.
+	// A container with no vocabulary is a segment alone.
 	if c.NVocab == 0 {
 		return nil, fmt.Errorf("model: the container holds no vocabulary: it is not a language model")
 	}
@@ -720,7 +720,7 @@ type Tensor struct {
 	Rows int // ne1, output features
 	K    int // ne0, input features
 	// kp is the width the weight was packed at when its k is not a whole
-	// number of quantization blocks (a tower 144 wide): the converter pads
+	// number of quantization blocks (a segment 144 wide): the converter pads
 	// it with zero columns to kp, and every product quantizes its k-wide
 	// activation as kp with a zero tail (nn's ragged quantizer on the host,
 	// kernels.QuantizePadded on a device). Zero where k is the packed width.
@@ -842,14 +842,14 @@ type Model struct {
 	Front frontState
 	// Segments is every segment the container states (Segment), in the
 	// order their blocks follow the text's in the block space, from
-	// segBase on; TowerDense is their entries' and heads' tensors, which no
+	// segBase on; SegmentDense is their entries' and heads' tensors, which no
 	// block holds.
-	Segments   []Segment
-	segBase    int
-	TowerDense Layer
-	// towerTaps is each tap's tensors (jlm.TowerTap): the dense region's at
+	Segments     []Segment
+	segBase      int
+	SegmentDense Layer
+	// segmentTaps is each tap's tensors (jlm.SegmentTap): the dense region's at
 	// its block's index.
-	TowerTaps []Layer
+	SegmentTaps []Layer
 
 	// basePlans is ensureBlock's read plan for every text block -- the block's
 	// own weights, without its routed banks -- built once. The entries are
@@ -1137,13 +1137,13 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	m.ActWindow = m.ActWindowOf()
 	m.Id = newModelID()
 	m.segBase = len(m.Layers)
-	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
-		if err := m.bindTower(c); err != nil {
+	if v := c.Vision(); v != nil && (v.Segment != nil || v.Motion != nil) {
+		if err := m.bindSegment(c); err != nil {
 			c.Close()
 			return nil, err
 		}
 	}
-	// A segment is the container's statement of it (jlm.Tower), lowered
+	// A segment is the container's statement of it (jlm.Segment), lowered
 	// into graphs and verified here; an unstated one is refused by its
 	// family's name.
 	if err := m.buildSegments(); err != nil {
@@ -1290,7 +1290,7 @@ func (m *Model) CPUResidentBlocks(fr *jlm.Frames) int {
 }
 
 // Blocks is the size of the model's block space: its text blocks, any
-// prediction blocks, then its vision tower's, which are blocks like any other
+// prediction blocks, then its vision segment's, which are blocks like any other
 // -- placed, paged and relocated the same way.
 func (m *Model) Blocks() int { return len(m.Layers) }
 
@@ -1622,7 +1622,7 @@ func (m *Model) ensureBlock(fr *jlm.Frames, li int) error {
 }
 
 // buildBasePlans fills basePlans with ensureBlockRanges' plan for each block,
-// the vision tower's included. EnsureRanges only reads a plan, so one slice
+// the vision segment's included. EnsureRanges only reads a plan, so one slice
 // serves every session.
 func (m *Model) buildBasePlans() {
 	c := m.Container
@@ -2119,8 +2119,8 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		}
 		cfg.mixed = cfg.mixed || h.HeadDim != cfg.HeadDim || h.NKVHead != cfg.NKVHead || h.NRot != cfg.NRot
 	}
-	if v := c.Vision(); v != nil && v.Tower != nil && len(v.Tower.Taps) > 0 {
-		cfg.DeepTaps = len(v.Tower.Taps)
+	if v := c.Vision(); v != nil && v.Segment != nil && len(v.Segment.Taps) > 0 {
+		cfg.DeepTaps = len(v.Segment.Taps)
 		if cfg.DeepTaps > cfg.NLayer {
 			return nil, fmt.Errorf("model: %d tap rows added after the first of %d blocks", cfg.DeepTaps, cfg.NLayer)
 		}
@@ -2340,11 +2340,11 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		m.DenseMats = append(m.DenseMats, roleTensor{e.Role, &t})
 	}
 
-	// Room for the tower's blocks after the text's (bindTower): a layer's
+	// Room for the segment's blocks after the text's (bindSegment): a layer's
 	// matrices are recorded by pointers into it (layer.mats), so the slice
 	// is never reallocated once a block is bound.
 	nvis := 0
-	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
+	if v := c.Vision(); v != nil && (v.Segment != nil || v.Motion != nil) {
 		nvis = int(v.NLayer) + audioBlocks(v)
 	}
 	m.Layers = make([]Layer, cfg.NLayer+cfg.NPredict, max(cfg.NLayer+cfg.NPredict, c.TextSpace())+nvis)

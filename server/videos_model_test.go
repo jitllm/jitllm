@@ -17,7 +17,7 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// videoModel is the Qwen2-VL fixture, whose tower reads a video
+// videoModel is the Qwen2-VL fixture, whose segment reads a video
 // (convert.qwen2vlVideo).
 const videoModel = "synth-qwen2vl-vlm.jlm"
 
@@ -116,8 +116,8 @@ func oaVideoBody(frames [][]byte, fps float64, stream bool) string {
 // its order with it. A video part with no frames is refused with a 400.
 func TestVideoRequestsMatchTheEngine(t *testing.T) {
 	e, lm, c := loadedEngine(t, videoModel, "vid", LoadOptions{})
-	if v := lm.m.Container.Vision(); v == nil || v.Tower == nil || v.Tower.Video == nil {
-		t.Fatalf("%s states no video for its tower", videoModel)
+	if v := lm.m.Container.Vision(); v == nil || v.Segment == nil || v.Segment.Video == nil {
+		t.Fatalf("%s states no video for its segment", videoModel)
 	}
 	frames := discFrames(t, 4, 112, 84)
 	rev := slices.Clone(frames)

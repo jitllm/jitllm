@@ -13,8 +13,8 @@ import (
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
-// stateProg builds a stated program -- ops of the tower op language
-// (towerOps) by name -- in its statement's environment: the expressions'
+// stateProg builds a stated program -- ops of the segment op language
+// (segmentOps) by name -- in its statement's environment: the expressions'
 // values (value, num), the facts an each binds its variable in, the role a
 // weight's name binds, and the op lists a call names (defs). where names the
 // statement in messages.
@@ -24,11 +24,11 @@ type stateProg struct {
 	num   func(string) (float64, error)
 	facts map[string]jinja.Value
 	role  func(string) (jlm.Role, bool)
-	defs  map[string][]mjTowerOp
+	defs  map[string][]mjSegmentOp
 	// wargs are the weights the call running passes, a def's $0, $1 ...
 	wargs []string
 	// took, where not nil, is called with each op the program runs.
-	took func(mjTowerOp) error
+	took func(mjSegmentOp) error
 }
 
 // list is the list of numbers src evaluates to.
@@ -56,14 +56,14 @@ func (sp *stateProg) list(src string) ([]float64, error) {
 
 // prog is ops as a program over nin inputs, held saying which optional
 // roles the statement's tensors carry.
-func (sp *stateProg) prog(ops []mjTowerOp, nin int, held func(string) bool) (jlm.Program, error) {
+func (sp *stateProg) prog(ops []mjSegmentOp, nin int, held func(string) bool) (jlm.Program, error) {
 	p, _, err := sp.progNamed(ops, nin, held)
 	return p, err
 }
 
 // progNamed is prog and the values its ops name: in, in1 ... for the
 // inputs, and each op's Out.
-func (sp *stateProg) progNamed(ops []mjTowerOp, nin int, held func(string) bool) (jlm.Program, map[string]uint16, error) {
+func (sp *stateProg) progNamed(ops []mjSegmentOp, nin int, held func(string) bool) (jlm.Program, map[string]uint16, error) {
 	p := jlm.Program{NIn: uint16(nin)}
 	named := map[string]uint16{}
 	for i := range max(nin, 2) {
@@ -87,7 +87,7 @@ func (sp *stateProg) progNamed(ops []mjTowerOp, nin int, held func(string) bool)
 }
 
 // run appends ops to p, last the value the next op of no In reads.
-func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool, named map[string]uint16, last *uint16) error {
+func (sp *stateProg) run(p *jlm.Program, ops []mjSegmentOp, held func(string) bool, named map[string]uint16, last *uint16) error {
 	nin := int(p.NIn)
 	for _, o := range ops {
 		if o.If != "" {
@@ -181,7 +181,7 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			}
 			continue
 		}
-		op := jlm.TowerOp{Code: towerOps()[o.Op]}
+		op := jlm.SegmentOp{Code: segmentOps()[o.Op]}
 		if o.Op == "untile" {
 			merge, err := sp.num(o.Span)
 			if err != nil {
@@ -250,14 +250,14 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			return err
 		}
 		op.Eps = float32(eps)
-		op.Chain, op.Filter = towerChains()[o.Chain], towerTaps()[o.Taps]
+		op.Chain, op.Filter = segmentChains()[o.Chain], segmentTaps()[o.Taps]
 		if o.Fn != "" {
 			c, err := sp.num(o.Const)
 			if err != nil {
 				return err
 			}
 			var e jlm.ExprBuilder
-			towerFns()[o.Fn](&e, float32(c))
+			segmentFns()[o.Fn](&e, float32(c))
 			op.Expr = &jlm.Expr{Terms: e.T}
 		}
 		if o.Expr != "" && (o.Op == "gather" || o.Op == "gather_elems") {
@@ -290,7 +290,7 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 // weight is o's weight w by its tensor name -- the running call's where w is
 // a $ and its index, an expression's where it is an @ and one -- and whether
 // it is optional, a ? after it.
-func (sp *stateProg) weight(o mjTowerOp, w string) (string, bool, error) {
+func (sp *stateProg) weight(o mjSegmentOp, w string) (string, bool, error) {
 	n, optional := strings.CutSuffix(w, "?")
 	if i, ok := strings.CutPrefix(n, "$"); ok {
 		k, err := strconv.Atoi(i)
@@ -399,12 +399,12 @@ func (sp *stateProg) hash(h *mjNGramHash) (*jlm.NGramHash, error) {
 	return out, nil
 }
 
-// progsCheck checks programs' ops: each an op of the tower op language, extra
+// progsCheck checks programs' ops: each an op of the segment op language, extra
 // or an each, a call naming one of defs, a function or a resample the
 // container knows, and each weight not an @ and an expression a name role
 // accepts. It returns the expressions the ops read and the variables their
 // eaches bind.
-func progsCheck(progs [][]mjTowerOp, extra []string, defs map[string][]mjTowerOp, role func(string) error) (srcs, vars []string, err error) {
+func progsCheck(progs [][]mjSegmentOp, extra []string, defs map[string][]mjSegmentOp, role func(string) error) (srcs, vars []string, err error) {
 	for i := 0; i < len(progs); i++ {
 		for _, o := range progs[i] {
 			if o.Op == "each" {
@@ -443,19 +443,19 @@ func progsCheck(progs [][]mjTowerOp, extra []string, defs map[string][]mjTowerOp
 					srcs = append(srcs, n[i+1:len(n)-1])
 				}
 			}
-			if _, ok := towerOps()[o.Op]; !ok && !slices.Contains(extra, o.Op) {
+			if _, ok := segmentOps()[o.Op]; !ok && !slices.Contains(extra, o.Op) {
 				return nil, nil, fmt.Errorf("op %q is not one the program runs", o.Op)
 			}
-			if _, ok := towerFns()[o.Fn]; o.Fn != "" && !ok {
+			if _, ok := segmentFns()[o.Fn]; o.Fn != "" && !ok {
 				return nil, nil, fmt.Errorf("function %q is not one a stated op runs", o.Fn)
 			}
 			if o.Fn != "" && o.Expr != "" {
 				return nil, nil, fmt.Errorf("a stated op states its function or its expression, not both")
 			}
-			if _, ok := towerChains()[o.Chain]; o.Chain != "" && !ok {
+			if _, ok := segmentChains()[o.Chain]; o.Chain != "" && !ok {
 				return nil, nil, fmt.Errorf("resample chain %q is not aligned or half_pixel", o.Chain)
 			}
-			if _, ok := towerTaps()[o.Taps]; o.Taps != "" && !ok {
+			if _, ok := segmentTaps()[o.Taps]; o.Taps != "" && !ok {
 				return nil, nil, fmt.Errorf("resample taps %q are not ones the container names", o.Taps)
 			}
 			for _, w := range o.W {
@@ -480,7 +480,7 @@ func progsCheck(progs [][]mjTowerOp, extra []string, defs map[string][]mjTowerOp
 // operands are o's inputs: values by name (keys), or by number where a name
 // is an @ and an expression of a number or a list of them; the last value
 // where o names none.
-func (sp *stateProg) operands(p *jlm.Program, o mjTowerOp, named map[string]uint16, last uint16) ([]uint16, error) {
+func (sp *stateProg) operands(p *jlm.Program, o mjSegmentOp, named map[string]uint16, last uint16) ([]uint16, error) {
 	if o.In == nil {
 		return []uint16{last}, nil
 	}

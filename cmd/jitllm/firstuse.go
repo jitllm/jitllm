@@ -15,7 +15,7 @@ import (
 
 // firstUse makes the container a model NAME runs from, before anything
 // opens it. With no container in dirs answering to name, a source that does
-// -- NAME.gguf, with mmproj-NAME.gguf beside it as its tower, or a
+// -- NAME.gguf, with mmproj-NAME.gguf beside it as its segment, or a
 // safetensors model NAME -- is converted into the models folder (dirs[0]) by
 // `jitllm convert`, once: the next run finds the container. A container of
 // an older version is upgraded in place where a migration reaches it, as
@@ -41,7 +41,7 @@ func firstUse(dirs []string, name string, note io.Writer) error {
 	return nil
 }
 
-// sourceOf is the source in dirs that name names, and the tower beside a
+// sourceOf is the source in dirs that name names, and the segment beside a
 // GGUF one; "" when there is none.
 func sourceOf(dirs []string, name string) (src, mmproj string) {
 	if strings.Contains(strings.ToLower(name), "mmproj") {
@@ -49,7 +49,7 @@ func sourceOf(dirs []string, name string) (src, mmproj string) {
 	}
 	for _, d := range dirs {
 		if p := filepath.Join(d, name+".gguf"); isFile(p) {
-			return p, towerBeside(d, name)
+			return p, segmentBeside(d, name)
 		}
 		for _, p := range []string{filepath.Join(d, name+".safetensors"), filepath.Join(d, name)} {
 			if _, err := os.Stat(p); err == nil && convert.IsSafetensors(p) {
@@ -60,9 +60,9 @@ func sourceOf(dirs []string, name string) (src, mmproj string) {
 	return "", ""
 }
 
-// towerBeside is mmproj-STEM.gguf in dir, the tower a GGUF of that stem is
+// segmentBeside is mmproj-STEM.gguf in dir, the segment a GGUF of that stem is
 // published with; "" when it is not there.
-func towerBeside(dir, stem string) string {
+func segmentBeside(dir, stem string) string {
 	if p := filepath.Join(dir, "mmproj-"+stem+".gguf"); isFile(p) {
 		return p
 	}
@@ -76,7 +76,7 @@ func isFile(p string) bool {
 
 // freshen brings the container at p to this build's version: upgraded in
 // place where a migration reaches its version, else converted again from the
-// GGUF beside it. A vision container is converted again only with its tower
+// GGUF beside it. A vision container is converted again only with its segment
 // beside it, never text-only. A current or newer container, or one with no
 // way forward, is left as it is.
 func freshen(p string, note io.Writer) error {
@@ -101,9 +101,9 @@ func freshen(p string, note io.Writer) error {
 	if src == "" {
 		return nil
 	}
-	mmproj := towerBeside(dir, stem)
-	if tower, _, err := jlm.HasTower(p); err == nil && tower && mmproj == "" {
-		return fmt.Errorf("jitllm: %s is version %d, which no migration brings to %d, and it carries a vision tower "+
+	mmproj := segmentBeside(dir, stem)
+	if segment, _, err := jlm.HasSegment(p); err == nil && segment && mmproj == "" {
+		return fmt.Errorf("jitllm: %s is version %d, which no migration brings to %d, and it carries a vision segment "+
 			"that %s alone does not: convert it again with its mmproj:  jitllm convert %s MMPROJ.gguf %s",
 			p, v, jlm.Version, filepath.Base(src), src, p)
 	}

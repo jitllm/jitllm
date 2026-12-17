@@ -8,7 +8,7 @@ const parts = [
   { id: 'table', name: 'tensors', w: 1, text: 'Every tensor\'s role, block, format, shape and span. Each span is 4096-byte aligned.' },
   { id: 'dense', name: 'dense', w: 1.4, text: 'Tensors that belong to no block: the embedding table, the output projection, the final norm. Read every token, so always resident.' },
   { id: 'text', name: 'text pages', w: 3.4, pages: 8, cls: 'gpu', text: 'One page per block, each exactly PageSize bytes, padded at conversion. Block i is at DataOff + i × PageSize: an index, not a lookup.' },
-  { id: 'vis', name: 'vision', w: 2, pages: 3, cls: 'gpu2', text: 'The vision tower\'s blocks, in a page array of their own size: VisDataOff + i × VisPageSize.' },
+  { id: 'vis', name: 'vision', w: 2, pages: 3, cls: 'gpu2', text: 'The vision segment\'s blocks, in a page array of their own size: VisDataOff + i × VisPageSize.' },
   { id: 'exp', name: 'expert pages', w: 3, pages: 10, cls: 'disk', text: 'One page per (mixture block, expert), holding that expert\'s sheet of every bank: ExpDataOff + p × ExpPageSize. Evicted least recently used.' },
   { id: 'fp', name: 'fingerprint', w: 1, text: 'The host, device and build that wrote the file. Compared on load, never enforced.' },
 ]

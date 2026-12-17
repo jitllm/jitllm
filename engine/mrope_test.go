@@ -22,9 +22,9 @@ import (
 
 // qvlFixtures are the Qwen-VL family fixtures scripts/qwenvlgold.py writes:
 // transformers' own classes, converted by convert_hf_to_gguf.py. Qwen3-VL's
-// two (synth-qwen3vl, synth-qwen3vlmoe) add their tower's deepstack rows into
+// two (synth-qwen3vl, synth-qwen3vlmoe) add their segment's deepstack rows into
 // the text model's first blocks: their spans carry the golden's (Span.Deep)
-// on the model their pair converts to, whose tower states how many.
+// on the model their pair converts to, whose segment states how many.
 func qvlFixtures() []string {
 	return []string{"synth-qwen2vl", "synth-qwen25vl", "synth-qwen35vl", "synth-qwen3vl", "synth-qwen3vlmoe",
 		"synth-glm4v", "synth-glm4vmoe"}
@@ -51,16 +51,16 @@ type qvlGolden struct {
 		RGB  []byte    `json:"rgb"`
 		Grid [3]int    `json:"grid"`
 		Embd []float32 `json:"embd"`
-		// EmbdQ8 is the same tower with its matrices at the converter's
-		// Q8_0 (scripts/qwenvlgold.py quantize_tower).
+		// EmbdQ8 is the same segment with its matrices at the converter's
+		// Q8_0 (scripts/qwenvlgold.py quantize_segment).
 		EmbdQ8 []float32 `json:"embd_q8"`
 		// EmbdA8 is EmbdQ8 with every matmul's input at int8 per block of
-		// 32 too (quantize_tower and qact): the arithmetic the engine's tower
-		// is made of, so it is the reference the tower is held to tightly.
+		// 32 too (quantize_segment and qact): the arithmetic the engine's segment
+		// is made of, so it is the reference the segment is held to tightly.
 		EmbdA8 []float32 `json:"embd_a8"`
 		// Deep, DeepQ8 and DeepA8 are Qwen3-VL's deepstack rows,
 		// [taps][rows][width], at the same three precisions; empty for a
-		// tower without them.
+		// segment without them.
 		Deep   []float32 `json:"deep"`
 		DeepQ8 []float32 `json:"deep_q8"`
 		DeepA8 []float32 `json:"deep_a8"`
@@ -80,7 +80,7 @@ type qvlGolden struct {
 }
 
 // qvlPrep is a picture the processor resized within [Min, Max] pixels to
-// OutW x OutH, and the samples it handed the tower, [y][x][channel].
+// OutW x OutH, and the samples it handed the segment, [y][x][channel].
 type qvlPrep struct {
 	H    int       `json:"h"`
 	W    int       `json:"w"`
@@ -116,8 +116,8 @@ func qvlGoldenOf(t *testing.T, name string) *qvlGolden {
 }
 
 // openQVL opens a Qwen2-VL family fixture's text model alone, and its
-// golden: the M-RoPE gates feed it transformers' own tower rows, so no
-// tower of the engine's stands between the reference and the text side. A
+// golden: the M-RoPE gates feed it transformers' own segment rows, so no
+// segment of the engine's stands between the reference and the text side. A
 // missing fixture fails, naming the script.
 func openQVL(t *testing.T, name string, opts ...Option) (*model.Model, *qvlGolden, []Option) {
 	t.Helper()
@@ -128,7 +128,7 @@ func openQVL(t *testing.T, name string, opts ...Option) (*model.Model, *qvlGolde
 	}
 	src := jlmOf
 	if len(g.Image.Deep) > 0 {
-		// The taps the text model adds are its tower's: the pair's model.
+		// The taps the text model adds are its segment's: the pair's model.
 		proj := testmodels.Path("mmproj-" + name + ".gguf")
 		if !sourcePresent(proj) {
 			testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS) -- run scripts/qwenvlgold.py %s (RULE 11)", proj, name)
@@ -144,7 +144,7 @@ func openQVL(t *testing.T, name string, opts ...Option) (*model.Model, *qvlGolde
 }
 
 // qvlSpans is the golden's prompt as spans, the image's rows transformers'
-// own tower output; grid false is the violation, the image laid out as text.
+// own segment output; grid false is the violation, the image laid out as text.
 func qvlSpans(g *qvlGolden, grid bool) []model.Span {
 	img := model.Span{Embd: g.Image.Embd, Deep: g.Image.Deep}
 	if grid {
@@ -279,7 +279,7 @@ func mRopeLaysTheImageOutAsTransformersDoes(t *testing.T, name string) {
 
 // TestMRopeMatchesTransformers is the text side of M-RoPE against transformers'
 // Qwen2VLForConditionalGeneration: the prompt's image rows are the reference's
-// own tower output, so what is compared is how the text model turns them and
+// own segment output, so what is compared is how the text model turns them and
 // the rows around them, on decode, on a batch slot and on every device.
 //
 // The violation is the image laid out as text (sequential positions), the

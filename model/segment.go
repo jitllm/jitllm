@@ -46,8 +46,8 @@ func (k InputKind) String() string {
 type Segment struct {
 	Input  InputKind
 	Base   int
-	Graphs *TowerGraphs
-	Stated *jlm.Tower
+	Graphs *SegmentGraphs
+	Stated *jlm.Segment
 	Dims   SegmentDims
 }
 
@@ -86,7 +86,7 @@ func (m *Model) segmentAt(li int) *Segment {
 
 // pixels is the graphs of the segment reading pixels, nil for a model with
 // none.
-func (m *Model) pixels() *TowerGraphs {
+func (m *Model) pixels() *SegmentGraphs {
 	if i := m.SegmentOf(InputPixels); i >= 0 {
 		return m.Segments[i].Graphs
 	}
@@ -120,31 +120,31 @@ func (m *Model) buildSegment(k InputKind, off int) (*Segment, int, error) {
 	}
 	var n int
 	var d SegmentDims
-	var t *jlm.Tower
+	var t *jlm.Segment
 	switch k {
 	case InputPixels:
 		n = int(v.NLayer)
-		if v.Tower == nil && v.Motion != nil {
+		if v.Segment == nil && v.Motion != nil {
 			return nil, n, nil
 		}
-		d, t = SegmentDims{int(v.NLayer), int(v.NEmbd), int(v.NFFN), int(v.ProjDim)}, v.Tower
+		d, t = SegmentDims{int(v.NLayer), int(v.NEmbd), int(v.NFFN), int(v.ProjDim)}, v.Segment
 	case InputPCM:
 		a := v.Audio
 		if a == nil {
 			return nil, 0, nil
 		}
 		n = int(a.NLayer)
-		if a.Tower == nil || v.Tower == nil && v.Motion != nil {
+		if a.Segment == nil || v.Segment == nil && v.Motion != nil {
 			return nil, n, nil
 		}
-		d, t = SegmentDims{int(a.NLayer), int(a.NEmbd), int(a.NFFN), int(a.ProjDim)}, a.Tower
+		d, t = SegmentDims{int(a.NLayer), int(a.NEmbd), int(a.NFFN), int(a.ProjDim)}, a.Segment
 	case InputRows:
 		mo := v.Motion
 		if mo == nil {
 			return nil, 0, nil
 		}
 		n = mo.MotionBlocks()
-		d, t = SegmentDims{int(mo.NLayer), int(mo.NEmbd), int(mo.NFFN), int(mo.Dim)}, mo.Tower
+		d, t = SegmentDims{int(mo.NLayer), int(mo.NEmbd), int(mo.NFFN), int(mo.Dim)}, mo.Segment
 	default:
 		return nil, 0, nil
 	}
@@ -158,7 +158,7 @@ func (m *Model) buildSegment(k InputKind, off int) (*Segment, int, error) {
 // BuildSegment lowers the container's stated segment reading inputs of kind
 // k, its blocks off blocks into the segments' block space, verifying each
 // graph against the tensors it binds.
-func (m *Model) BuildSegment(k InputKind, off int) (*TowerGraphs, error) {
+func (m *Model) BuildSegment(k InputKind, off int) (*SegmentGraphs, error) {
 	switch k {
 	case InputPixels:
 		return m.buildPixelGraphs()

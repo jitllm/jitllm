@@ -20,7 +20,7 @@ const backgroundShare = 8
 // sched.MemBudget() is stateless and model.Open, gpu.OpenWith and NewInstance
 // each read it independently, so two models would each believe they hold the
 // machine. The cgroup then throttles into reclaim, and neither pager can see
-// the other model. (The vision tower avoided this by sharing one container
+// the other model. (The vision segment avoided this by sharing one container
 // and one budget; two models are two files and cannot.)
 // pins are per-model caps the user set. They are honoured exactly and come off
 // the top; the rest divide what is left.

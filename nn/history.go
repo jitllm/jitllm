@@ -69,7 +69,7 @@ type History interface {
 	// KeyStart is where block li's keys the row at pos reads start.
 	KeyStart(li, pos int) int
 	// Spent says block li's call over a prompt chunk's rows is done. A
-	// history no later call reads (a tower's: each block's keys are its own
+	// history no later call reads (a segment's: each block's keys are its own
 	// call's) lets the block's pages go.
 	Spent(li int)
 }

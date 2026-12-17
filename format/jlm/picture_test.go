@@ -34,15 +34,15 @@ func testGeometry() *PictureGeometry {
 	return g
 }
 
-// TestGeometryRoundTrips writes a tower's geometry into the vision
+// TestGeometryRoundTrips writes a segment's geometry into the vision
 // section's tail, behind a video and with none, and reads the same record
 // back; a section whose tail holds bytes past its records is refused.
 func TestGeometryRoundTrips(t *testing.T) {
 	for i, video := range []bool{false, true, false} {
 		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
-		v.Tower.Geometry = testGeometry()
-		if g := v.Tower.Geometry; i == 2 {
+			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "segment"}, Segment: sampleSegment(t)}
+		v.Segment.Geometry = testGeometry()
+		if g := v.Segment.Geometry; i == 2 {
 			g.Stages = []PictureStage{{W: g.Square[SqOw], H: g.Square[SqOh], MaxPix: 2048 * 2048},
 				{W: g.Square[SqCw], H: g.Square[SqCh], MaxPix: 2048 * 2048}}
 			if err := g.Valid(); err != nil {
@@ -50,14 +50,14 @@ func TestGeometryRoundTrips(t *testing.T) {
 			}
 		}
 		if video {
-			v.Tower.Video = testPictureVideo()
+			v.Segment.Video = testPictureVideo()
 		}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
 			t.Fatalf("video %v: %v", video, err)
 		}
-		if !reflect.DeepEqual(got.Tower.Geometry, v.Tower.Geometry) || !reflect.DeepEqual(got.Tower.Video, v.Tower.Video) {
-			t.Fatalf("video %v: the geometry read back as\n%+v\nnot\n%+v", video, got.Tower.Geometry, v.Tower.Geometry)
+		if !reflect.DeepEqual(got.Segment.Geometry, v.Segment.Geometry) || !reflect.DeepEqual(got.Segment.Video, v.Segment.Video) {
+			t.Fatalf("video %v: the geometry read back as\n%+v\nnot\n%+v", video, got.Segment.Geometry, v.Segment.Geometry)
 		}
 		b := append(encodeVision(v), 1, 2, 3, 4)
 		if _, err := decodeVision(b); err == nil {

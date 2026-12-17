@@ -16,11 +16,11 @@ import (
 	"github.com/jitllm/jitllm/internal/testlock"
 )
 
-// TestComposedGPUAttendBidirRows forms a picture's attention as a tower
+// TestComposedGPUAttendBidirRows forms a picture's attention as a segment
 // block states it -- its keys and values appended at the call's rows into
 // one page, every row attending every row (graph.Attrs.Bidir) -- at a run
 // of rows below a workgroup's chunk of positions and past it, so a row's
-// span takes one partition or several, at a vision tower's head width (72),
+// span takes one partition or several, at a vision segment's head width (72),
 // in the general form (no sequence count) and, where the device states a
 // matrix unit, the single-sequence form, held at sampled rows to the
 // definition: every row, where the call's live elements, counted in 32

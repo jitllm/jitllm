@@ -11,24 +11,24 @@ import (
 )
 
 // convertRows is one of each kind of row the Convert table shows.
-func convertRows(dir string) (fresh, done, old, tower catalog.Entry) {
+func convertRows(dir string) (fresh, done, old, segment catalog.Entry) {
 	mk := func(name string, v uint32, tw bool) catalog.Entry {
 		p := filepath.Join(dir, name)
 		return catalog.Entry{Path: p, Name: name, Kind: catalog.KindGGUF,
-			Target: strings.TrimSuffix(p, ".gguf") + ".jlm", TargetVersion: v, Tower: tw}
+			Target: strings.TrimSuffix(p, ".gguf") + ".jlm", TargetVersion: v, Segment: tw}
 	}
 	return mk("fresh.gguf", 0, false), mk("done.gguf", catalog.CurrentVersion, false),
 		mk("old.gguf", 17, false), mk("mmproj-x.gguf", 0, true)
 }
 
 // Picking a row puts it in the field it belongs in: a model as the source,
-// with its destination derived, and a vision tower as the tower -- which does
+// with its destination derived, and a vision segment as the segment -- which does
 // not throw away the source already chosen.
 func TestPickingARowFillsTheFieldItBelongsIn(t *testing.T) {
-	fresh, _, _, tower := convertRows(t.TempDir())
+	fresh, _, _, segment := convertRows(t.TempDir())
 	sh := dropShell(t)
 	waitForScan(t, modelsFor(sh))
-	sh.Store.SetSources([]catalog.Entry{fresh, tower})
+	sh.Store.SetSources([]catalog.Entry{fresh, segment})
 	c := convertFor(sh)
 
 	c.pick(0)
@@ -36,17 +36,17 @@ func TestPickingARowFillsTheFieldItBelongsIn(t *testing.T) {
 		t.Fatalf("picking a model filled src %q dst %q", c.src.Get(), c.dst.Get())
 	}
 	c.pick(1)
-	if c.mmproj.Get() != tower.Path {
-		t.Fatalf("picking a vision tower filled mmproj %q", c.mmproj.Get())
+	if c.mmproj.Get() != segment.Path {
+		t.Fatalf("picking a vision segment filled mmproj %q", c.mmproj.Get())
 	}
 	if c.src.Get() != fresh.Path {
-		t.Fatalf("picking the tower replaced the source with %q", c.src.Get())
+		t.Fatalf("picking the segment replaced the source with %q", c.src.Get())
 	}
 
 	// Nothing moves under a running conversion.
 	c.converting.Set(true)
 	c.pick(0)
-	if c.mmproj.Get() != tower.Path {
+	if c.mmproj.Get() != segment.Path {
 		t.Fatal("a pick during a conversion changed the form")
 	}
 }
@@ -76,13 +76,13 @@ func TestARepublishLeavesTheFormAlone(t *testing.T) {
 // right-hand column.
 func TestARowSaysWhatConvertingWouldDo(t *testing.T) {
 	size := app.NewShell(nil, nil).P.Type.BodySmall.FontSize
-	fresh, done, old, tower := convertRows(t.TempDir())
+	fresh, done, old, segment := convertRows(t.TempDir())
 	newer := done
 	newer.TargetVersion = catalog.CurrentVersion + 1
 	for _, c := range []struct {
 		e    catalog.Entry
 		want string
-	}{{fresh, "none"}, {done, "converted"}, {old, "outdated"}, {newer, "newer"}, {tower, "--"}} {
+	}{{fresh, "none"}, {done, "converted"}, {old, "outdated"}, {newer, "newer"}, {segment, "--"}} {
 		if got := convertjob.SourceContainer(c.e); got != c.want {
 			t.Errorf("%s: %q, want %q", c.e.Name, got, c.want)
 		}

@@ -2,7 +2,7 @@ package graph
 
 // Spliced is the input rows em with a picture's rows spliced in: an input
 // of the projector's rows, pic wide (a row's projected row first, as
-// TowerHead writes it), and the rows the step names taking them (OpSplice)
+// SegmentHead writes it), and the rows the step names taking them (OpSplice)
 // in place of their tokens'.
 func Spliced(em *Graph, pic int) *Graph {
 	g := *em

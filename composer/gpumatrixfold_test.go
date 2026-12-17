@@ -17,10 +17,10 @@ import (
 
 // TestComposedGPUMatrixFoldedRows forms on the matrix unit a projection of
 // rows a quarter of the step's -- four rows folded into one (graph.OpFold),
-// as a tower's keys downsampled two by two are -- and runs it at calls of 1
+// as a segment's keys downsampled two by two are -- and runs it at calls of 1
 // to the capacity's rows: the call's rows reach ceil(rows / 4) of the
 // projection's, each held to the oracle, and nothing past them or the guard
-// after the result is written. Gemma 3n's tower read 64 rows past its
+// after the result is written. Gemma 3n's segment read 64 rows past its
 // downsampled keys and values here, its matrix form's last row the step's.
 func TestComposedGPUMatrixFoldedRows(t *testing.T) {
 	testlock.GPU(t)

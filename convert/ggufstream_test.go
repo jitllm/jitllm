@@ -43,7 +43,7 @@ func (r *fileRemote) Name() string { return r.f.Name() }
 // container the same GGUF converts to from disk, byte for byte, across the
 // families whose builds read their tensors differently: one that passes every
 // tensor through, one whose mixture banks are joined at write time, and a
-// vision model whose tower's matrices are re-laid out at build time. It
+// vision model whose segment's matrices are re-laid out at build time. It
 // also demands the stream read the file about once: a build that read every
 // tensor up front, or a writer that read each twice, would show here.
 func TestStreamedGGUFIsTheConvertedFile(t *testing.T) {
@@ -74,14 +74,14 @@ func TestStreamedGGUFIsTheConvertedFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := openFileRemote(t, c.src)
-			var tower Remote
+			var segment Remote
 			var tr *fileRemote
 			if c.mmproj != "" {
 				tr = openFileRemote(t, c.mmproj)
-				tower = tr
+				segment = tr
 			}
 			got := filepath.Join(dir, "stream.jlm")
-			if _, err := StreamGGUFs(src, tower, got, jlm.Fingerprint{Writer: "gate"}); err != nil {
+			if _, err := StreamGGUFs(src, segment, got, jlm.Fingerprint{Writer: "gate"}); err != nil {
 				t.Fatal(err)
 			}
 			a, err := os.ReadFile(want)

@@ -18,7 +18,7 @@ import (
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
-// WithMotion adds a motion denoiser's checkpoint as a tower of the model
+// WithMotion adds a motion denoiser's checkpoint as a segment of the model
 // being converted, whose text model encodes its prompts: dir holds the
 // checkpoint's config.yaml, model.safetensors and stats, and
 // projectors.json's "motion" entries state what each family's reads.
@@ -41,7 +41,7 @@ func IsMotion(dir string) bool {
 // checkpoint's config.yaml names by Target, what that config must hold, the
 // record's geometry, the skeletons it is trained on by the config's name
 // for them (Skeleton), its tensors, the tables the converter computes, and
-// its tower. Prompt is the template the caller's text is rendered through,
+// its segment. Prompt is the template the caller's text is rendered through,
 // as text, before the text model encodes it: the publisher's preprocessing
 // of a prompt, kept as the container's template named MotionTemplate.
 type motionStates struct {
@@ -54,7 +54,7 @@ type motionStates struct {
 	Geometry  map[string]string         `json:"geometry"`
 	Tensors   []motionTensor            `json:"tensors"`
 	Tables    []motionTable             `json:"tables"`
-	Tower     *mjTower                  `json:"tower"`
+	Segment   *mjSegment                `json:"segment"`
 }
 
 // motionSkeleton is a skeleton's joints: each one's parent (-1 for the
@@ -70,7 +70,7 @@ type motionSkeleton struct {
 // range [from, to) and optionally its block, a piece of no role left out
 // for the reason Drop states. Each, where set,
 // is a count: the entry stands for each i below it, Name's {i} the index.
-// Block is the tower block the tensor is stored at, none for the dense
+// Block is the segment block the tensor is stored at, none for the dense
 // region.
 type motionTensor struct {
 	Each  string     `json:"each"`
@@ -121,14 +121,14 @@ func libraryMotion(target string) (*motionStates, string, error) {
 		if st.Target != target {
 			continue
 		}
-		if st.Tower == nil {
-			return nil, "", fmt.Errorf("convert: projectors.json: motion %s states no tower", name)
+		if st.Segment == nil {
+			return nil, "", fmt.Errorf("convert: projectors.json: motion %s states no segment", name)
 		}
-		kinds, err := towerSteps()
+		kinds, err := segmentSteps()
 		if err != nil {
 			return nil, "", err
 		}
-		if err := st.Tower.check(kinds); err != nil {
+		if err := st.Segment.check(kinds); err != nil {
 			return nil, "", fmt.Errorf("convert: projectors.json: motion %s: %w", name, err)
 		}
 		return st, name, nil
@@ -136,8 +136,8 @@ func libraryMotion(target string) (*motionStates, string, error) {
 	return nil, "", fmt.Errorf("convert: a motion checkpoint of %q, which projectors.json states no motion denoiser for: %w", target, ErrUnstated)
 }
 
-// attachMotion states the motion denoiser in dir as a tower of s: its
-// blocks after s's tower's and audio's in the tower's page array.
+// attachMotion states the motion denoiser in dir as a segment of s: its
+// blocks after s's segment's and audio's in the segment's page array.
 func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	src, err := readYAML(filepath.Join(dir, "config.yaml"))
 	if err != nil {
@@ -236,7 +236,7 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 		return err
 	}
 	ts = append(ts, tabs...)
-	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, towerTook(taken, name), &m.Readout); err != nil {
+	if m.Segment, err = st.Segment.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, segmentTook(taken, name), &m.Readout); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
 	if s.Vision == nil {

@@ -204,12 +204,12 @@ func TestIdefics3MarkersFollowTheProcessor(t *testing.T) {
 					got = append(got, ids[at-1+k])
 				}
 			}
-			_, n, err := model.GeometrySquare(v.Tower.Geometry, p.W, p.H, 0)
+			_, n, err := model.GeometrySquare(v.Segment.Geometry, p.W, p.H, 0)
 			if err != nil {
 				t.Fatalf("%s: %v", p.Name, err)
 			}
 			for i := range n {
-				sq, _, err := model.GeometrySquare(v.Tower.Geometry, p.W, p.H, i)
+				sq, _, err := model.GeometrySquare(v.Segment.Geometry, p.W, p.H, i)
 				if err != nil {
 					t.Fatalf("%s: %v", p.Name, err)
 				}

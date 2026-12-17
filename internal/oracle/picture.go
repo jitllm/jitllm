@@ -2,7 +2,7 @@ package oracle
 
 import "math"
 
-// Picture is a tower's pixels from a decoded picture (graph.OpPicture): its
+// Picture is a segment's pixels from a decoded picture (graph.OpPicture): its
 // samples pix, w x h pixels in rows of stride bytes, four bytes a pixel (red,
 // green, blue, an alpha dropped) or one where gray; resampled as PictureOf
 // resamples.

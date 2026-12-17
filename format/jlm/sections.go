@@ -915,11 +915,11 @@ func encodeVision(v *Vision) []byte {
 	w.u32(uint32(v.Flags))
 	// The optional tail: a tiling preprocessor's crop count bounds, then the
 	// window attention, each written only when it or a field after it is set,
-	// so every earlier tower's section is byte-identical. The pixel bounds of
-	// a tower read at its own size come third, and a tiler's tile size and
+	// so every earlier segment's section is byte-identical. The pixel bounds of
+	// a segment read at its own size come third, and a tiler's tile size and
 	// tolerance fourth.
 	label := v.Projector.Name != "" || v.Audio != nil && v.Audio.Projector.Name != ""
-	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil || label
+	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Segment != nil || v.Motion != nil || label
 	pix := v.MinPixels != 0 || v.MaxPixels != 0 || tile
 	if v.MinTiles != 0 || v.MaxTiles != 0 || v.WinPattern != 0 || v.WinSize != 0 || pix {
 		w.u32(v.MinTiles)
@@ -940,33 +940,33 @@ func encodeVision(v *Vision) []byte {
 	switch {
 	case v.Audio != nil:
 		encodeAudio(w, v.Audio)
-	case v.Tower != nil || v.Motion != nil || label:
+	case v.Segment != nil || v.Motion != nil || label:
 		encodeAudio(w, &Audio{})
 	}
-	// The motion denoiser before the vision tower's record, opened by its
+	// The motion denoiser before the vision segment's record, opened by its
 	// tag: a container with no motion is the bytes it was.
 	if v.Motion != nil {
 		encodeMotion(w, v.Motion)
 	}
-	if v.Tower != nil {
-		encodeTower(w, v.Tower)
+	if v.Segment != nil {
+		encodeSegment(w, v.Segment)
 	}
-	// The audio tower after the vision tower's record, which a reader takes
-	// whole: a container with no audio tower is the bytes it was.
-	if a := v.Audio; a != nil && a.Tower != nil && v.Tower != nil {
+	// The audio segment after the vision segment's record, which a reader takes
+	// whole: a container with no audio segment is the bytes it was.
+	if a := v.Audio; a != nil && a.Segment != nil && v.Segment != nil {
 		w.u32(a.MaxSamples)
-		encodeTower(w, a.Tower)
+		encodeSegment(w, a.Segment)
 	}
-	// The video record last, after the audio tower's where there is one: a
+	// The video record last, after the audio segment's where there is one: a
 	// container with no video is the bytes it was.
-	if v.Tower != nil && v.Tower.Video != nil {
-		encodeVideo(w, v.Tower.Video)
+	if v.Segment != nil && v.Segment.Video != nil {
+		encodeVideo(w, v.Segment.Video)
 	}
 	// The picture's geometry after it, each record opened by its own tag.
-	if v.Tower != nil && v.Tower.Geometry != nil {
-		encodeGeometry(w, v.Tower.Geometry)
-		if v.Tower.Video != nil && v.Tower.Video.Frames != nil {
-			encodeGeometry(w, v.Tower.Video.Frames)
+	if v.Segment != nil && v.Segment.Geometry != nil {
+		encodeGeometry(w, v.Segment.Geometry)
+		if v.Segment.Video != nil && v.Segment.Video.Frames != nil {
+			encodeGeometry(w, v.Segment.Video.Frames)
 		}
 	}
 	// The projectors' labels last, opened by their tag: a container written
@@ -1005,7 +1005,7 @@ func decodeVision(b []byte) (*Vision, error) {
 		v.Std[i] = r.f32()
 	}
 	v.Flags = Flags(r.u32())
-	// The optional tail; absent is a tower that takes one square and has no
+	// The optional tail; absent is a segment that takes one square and has no
 	// windows.
 	if r.err == nil && len(r.b) > 0 {
 		v.MinTiles, v.MaxTiles = r.u32(), r.u32()
@@ -1029,20 +1029,20 @@ func decodeVision(b []byte) (*Vision, error) {
 	}
 	more := func() bool { return r.err == nil && len(r.b) > 0 && tailTag(r) != labelTag }
 	if more() {
-		v.Tower = decodeTower(r)
+		v.Segment = decodeSegment(r)
 	}
 	if more() && v.Audio != nil {
 		v.Audio.MaxSamples = r.u32()
-		v.Audio.Tower = decodeTower(r)
+		v.Audio.Segment = decodeSegment(r)
 	}
-	if more() && v.Tower != nil && tailTag(r) != geometryTag {
-		v.Tower.Video = decodeVideo(r)
+	if more() && v.Segment != nil && tailTag(r) != geometryTag {
+		v.Segment.Video = decodeVideo(r)
 	}
-	if more() && v.Tower != nil {
-		v.Tower.Geometry = decodeGeometry(r)
+	if more() && v.Segment != nil {
+		v.Segment.Geometry = decodeGeometry(r)
 	}
-	if more() && v.Tower != nil && v.Tower.Video != nil {
-		v.Tower.Video.Frames = decodeGeometry(r)
+	if more() && v.Segment != nil && v.Segment.Video != nil {
+		v.Segment.Video.Frames = decodeGeometry(r)
 	}
 	if r.err == nil && len(r.b) > 0 && tailTag(r) == labelTag {
 		r.u32()
@@ -1057,14 +1057,14 @@ func decodeVision(b []byte) (*Vision, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
-	if v.Tower != nil {
-		if err := v.Tower.Valid(); err != nil {
+	if v.Segment != nil {
+		if err := v.Segment.Valid(); err != nil {
 			return nil, err
 		}
 	}
-	if v.Audio != nil && v.Audio.Tower != nil {
-		if err := v.Audio.Tower.Valid(); err != nil {
-			return nil, fmt.Errorf("jlm: the audio tower: %w", err)
+	if v.Audio != nil && v.Audio.Segment != nil {
+		if err := v.Audio.Segment.Valid(); err != nil {
+			return nil, fmt.Errorf("jlm: the audio segment: %w", err)
 		}
 	}
 	if v.Motion != nil {

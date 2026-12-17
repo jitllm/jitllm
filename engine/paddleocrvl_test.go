@@ -9,25 +9,25 @@ import (
 	"github.com/jitllm/jitllm/model"
 )
 
-// TestPaddleOCRVLTowerMatchesThePublisher holds PaddleOCR-VL's stated tower
+// TestPaddleOCRVLSegmentMatchesThePublisher holds PaddleOCR-VL's stated segment
 // to the publisher's own modeling_paddleocr_vl.py on synth-paddleocrvl
 // (scripts/paddleocrvlgold.py): the picture op on a strip of
 // testdata/ocr-invoice.png twenty rows tall, which the publisher's
 // smart_resize carries up to one factor, width with it, before it rounds --
-// to every sample; and the tower's rows to the publisher's at the engine's
+// to every sample; and the segment's rows to the publisher's at the engine's
 // arithmetic (embd_a8). Each feature of the statement is load-bearing, and
 // each removal fails the gate by a margin: the strip resized without the
 // carry; the position table resampled with aligned corners (transformers'
 // own port's); the 2x2 merge read as four consecutive raster rows; the
 // rotary's row and column halves swapped; and its NEOX halves read as
 // adjacent pairs.
-func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
+func TestPaddleOCRVLSegmentMatchesThePublisher(t *testing.T) {
 	const name = "synth-paddleocrvl"
-	m, g, openOpts := openQVLTower(t, name)
+	m, g, openOpts := openQVLSegment(t, name)
 	defer m.Close()
 	tg := pixelGraphs(m)
 	if tg == nil || tg.GridDiv != 2 || tg.Geometry.Bounds.Unit != int32(2*tg.Patch) {
-		t.Fatalf("the tower is %+v: want a grid over 2x2 merges of %d-pixel units", tg, 2*tg.Patch)
+		t.Fatalf("the segment is %+v: want a grid over 2x2 merges of %d-pixel units", tg, 2*tg.Patch)
 	}
 	s := testInstance(t, m, 64, openOpts...)
 	defer s.Close()
@@ -37,7 +37,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	}
 	restateStep(t, m, name, "smart_resize", bounds(g.Prep.Min, g.Prep.Max, 2))
 	strip := rgbPicture(g.Prep.RGB, g.Prep.W, g.Prep.H)
-	px, sq := towerPixels(t, s, strip)
+	px, sq := segmentPixels(t, s, strip)
 	if sq.Gw*tg.Patch != g.Prep.OutW || sq.Gh*tg.Patch != g.Prep.OutH {
 		t.Fatalf("a %dx%d strip resized to %dx%d, the publisher's %dx%d", g.Prep.W, g.Prep.H,
 			sq.Gw*tg.Patch, sq.Gh*tg.Patch, g.Prep.OutW, g.Prep.OutH)
@@ -45,7 +45,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	samePixels(t, px, g.Prep.PX)
 	t.Logf("a %dx%d strip resized to %dx%d: every one of %d samples the publisher's", g.Prep.W, g.Prep.H, sq.Pw, sq.Ph, len(px))
 	restateStep(t, m, name, "smart_resize", bounds(g.Prep.Min, g.Prep.Max, 0))
-	if _, bad := towerPixels(t, s, strip); bad.Pw == g.Prep.OutW && bad.Ph == g.Prep.OutH {
+	if _, bad := segmentPixels(t, s, strip); bad.Pw == g.Prep.OutW && bad.Ph == g.Prep.OutH {
 		t.Fatal("VIOLATION: the strip resized without the carry reaches the publisher's size")
 	} else {
 		t.Logf("violation (no carry): the strip resized to %dx%d", bad.Pw, bad.Ph)
@@ -70,17 +70,17 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	}
 	rows := encode()
 	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(m.Container.Vision().ProjDim) {
-		t.Fatalf("%d values, the publisher's tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
+		t.Fatalf("%d values, the publisher's segment %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
 	f32, _ := nmseOf(rows, g.Image.Embd)
-	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
+	t.Logf("the segment's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 segment)",
 		want.Rows(), nmse, worst, f32)
 	if !(nmse < 2e-3) {
-		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
+		t.Fatalf("the segment's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec := m.Container.Vision().Segment
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
@@ -98,14 +98,14 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		}
 		t.Logf("violation (%s): NMSE %.3e", what, nb)
 	}
-	opOf := func(p *jlm.Program, code jlm.OpCode) *jlm.TowerOp {
+	opOf := func(p *jlm.Program, code jlm.OpCode) *jlm.SegmentOp {
 		t.Helper()
 		for i := range p.Ops {
 			if p.Ops[i].Code == code {
 				return &p.Ops[i]
 			}
 		}
-		t.Fatalf("the tower states no op %d", code)
+		t.Fatalf("the segment states no op %d", code)
 		return nil
 	}
 	pos := opOf(&rec.Entry, jlm.TOpPosResample)
@@ -144,7 +144,7 @@ func samePixels(t *testing.T, got, want []float32) {
 }
 
 // TestPaddleOCRVLMatchesThePublisher runs synth-paddleocrvl's golden prompt
-// with its picture through the stated tower and holds the logits to the
+// with its picture through the stated segment and holds the logits to the
 // publisher's, as TestQwen2VLMatchesTransformers does the Qwen family's: the
 // rows on the M-RoPE grid of ERNIE 4.5's text model, its sections [4, 6, 6]
 // over NEOX halves.

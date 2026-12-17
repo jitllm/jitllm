@@ -162,7 +162,7 @@ func fieldNotes() map[string]map[string]string {
 	return map[string]map[string]string{
 		"/v1/chat/completions": withSampling(map[string]string{
 			"model":                 "a loaded model's id or name",
-			"messages":              fmt.Sprintf("role and content; content is a string or content parts: text, image_url (a data: URL in base64, or an https URL when the server lists hosts it may fetch from) and video (its frames' image URLs as a list, or as {\"frames\": [...], \"fps\": rate}, the frames' pixels together bounded as /v1/systemone's are, on a model whose tower reads a video); PNG, JPEG, WebP, GIF, BMP or TIFF, at most %d MiB each, %d MiB and %d pictures a request, %d pixels each, on a model with a vision tower; file parts of text are the turn's text, audio parts are refused. tool_calls and tool_call_id carry a tool turn", DefaultImageMaxBytes>>20, DefaultImageMaxRequestBytes>>20, DefaultImageMaxImages, DefaultImageMaxPixels),
+			"messages":              fmt.Sprintf("role and content; content is a string or content parts: text, image_url (a data: URL in base64, or an https URL when the server lists hosts it may fetch from) and video (its frames' image URLs as a list, or as {\"frames\": [...], \"fps\": rate}, the frames' pixels together bounded as /v1/systemone's are, on a model whose segment reads a video); PNG, JPEG, WebP, GIF, BMP or TIFF, at most %d MiB each, %d MiB and %d pictures a request, %d pixels each, on a model with a vision segment; file parts of text are the turn's text, audio parts are refused. tool_calls and tool_call_id carry a tool turn", DefaultImageMaxBytes>>20, DefaultImageMaxRequestBytes>>20, DefaultImageMaxImages, DefaultImageMaxPixels),
 			"max_tokens":            "the completion's token limit; absent is the session's KV capacity",
 			"max_completion_tokens": "max_tokens's newer spelling; max_tokens wins when both are set",
 			"reasoning_effort":      "reaches the model's chat template as reasoning_effort; a template that reads none renders as without it",
@@ -217,7 +217,7 @@ func fieldNotes() map[string]map[string]string {
 		},
 		"/v1/messages": {
 			"model":           "a loaded model's id or name",
-			"messages":        fmt.Sprintf("role and content; content is a string or blocks: text, image (source base64 with media_type image/png, image/jpeg, image/webp or image/gif, or url when the server lists hosts it may fetch from; at most %d MiB each and %d pictures a request, on a model with a vision tower), tool_use and tool_result; a document block is refused", DefaultImageMaxBytes>>20, DefaultImageMaxImages),
+			"messages":        fmt.Sprintf("role and content; content is a string or blocks: text, image (source base64 with media_type image/png, image/jpeg, image/webp or image/gif, or url when the server lists hosts it may fetch from; at most %d MiB each and %d pictures a request, on a model with a vision segment), tool_use and tool_result; a document block is refused", DefaultImageMaxBytes>>20, DefaultImageMaxImages),
 			"system":          "a string or text blocks",
 			"max_tokens":      "required, positive",
 			"temperature":     "0 is greedy; default 1",
@@ -231,7 +231,7 @@ func fieldNotes() map[string]map[string]string {
 			"jitllm_priority": "high or normal",
 		},
 		"/api/chat": apiNotes(map[string]string{
-			"messages": fmt.Sprintf("role, content, images (base64, on a model with a vision tower; at most %d MiB each and %d pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model", DefaultImageMaxBytes>>20, DefaultImageMaxImages),
+			"messages": fmt.Sprintf("role, content, images (base64, on a model with a vision segment; at most %d MiB each and %d pictures a request), tool_calls (arguments an object) and tool_name; thinking is accepted and not shown to the template; none loads the model", DefaultImageMaxBytes>>20, DefaultImageMaxImages),
 			"tools":    "an array of {type: function, function}; handed to the model's own chat template, and the reply's calls read in its own syntax",
 		}),
 		"/api/generate": apiNotes(map[string]string{
@@ -240,7 +240,7 @@ func fieldNotes() map[string]map[string]string {
 			"system":   "the system prompt; refused with raw",
 			"template": "refused: the model's own chat template renders the prompt",
 			"context":  "refused: the conversation goes to /api/chat; the reply carries none",
-			"images":   "base64 pictures, on a model with a vision tower; refused with raw",
+			"images":   "base64 pictures, on a model with a vision segment; refused with raw",
 			"raw":      "the prompt as it is, its special tokens parsed, no template",
 		}),
 		"/api/embed": {
@@ -371,7 +371,7 @@ func refusalList() []refusal {
 		{Refusal: capabilities.Refusal{ID: "document-block", Endpoints: []string{"/v1/messages"},
 			When: "a document content block whose source is a PDF or a file", Message: "this server reads no PDF"}},
 		{Refusal: capabilities.Refusal{ID: "image-non-vision", Endpoints: []string{"/v1/chat/completions", "/v1/messages"},
-			When: "a picture for a model whose container carries no vision tower", Message: "does not accept images"}},
+			When: "a picture for a model whose container carries no vision segment", Message: "does not accept images"}},
 		{Refusal: capabilities.Refusal{ID: "image-fetch-off", Endpoints: []string{"/v1/chat/completions", "/v1/messages"},
 			When:    "a picture named by a remote URL on a server that lists no host to fetch from",
 			Message: "names a picture by a remote URL, and this server does not fetch"}},
@@ -382,9 +382,9 @@ func refusalList() []refusal {
 		{Refusal: capabilities.Refusal{ID: "decision-non-decider", Endpoints: []string{"/v1/systemone"},
 			When: "the model is not a decision model", Message: "is not a decision model"}},
 		{Refusal: capabilities.Refusal{ID: "decision-no-audio", Endpoints: []string{"/v1/systemone"},
-			When: "a voice clip for a model whose container carries no audio tower", Message: "does not accept audio"}},
+			When: "a voice clip for a model whose container carries no audio segment", Message: "does not accept audio"}},
 		{Refusal: capabilities.Refusal{ID: "decision-no-video", Endpoints: []string{"/v1/systemone"},
-			When: "a video for a model whose container states no tower that reads one", Message: "does not accept video"}},
+			When: "a video for a model whose container states no segment that reads one", Message: "does not accept video"}},
 		{Refusal: capabilities.Refusal{ID: "decision-video-oversize", Endpoints: []string{"/v1/systemone"},
 			When: "a request's video frames over the pixel limit (default 8 pictures of the picture limit)", Message: "over the limit of"}},
 		{Refusal: capabilities.Refusal{ID: "decision-audio-format", Endpoints: []string{"/v1/systemone"},

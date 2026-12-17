@@ -4,8 +4,8 @@
 
 ## Vision
 
-A vision model is one container: the language model and its tower convert
-together, and the tower's blocks page and place like any other block, on the CPU
+A vision model is one container: the language model and its segment convert
+together, and the segment's blocks page and place like any other block, on the CPU
 or a GPU. Image preprocessing (decoding, resizing, normalising, gathering
 patches) is generated code too, on AVX2, SSE and NEON, held to each family's
 reference processor.
@@ -13,7 +13,7 @@ reference processor.
 | Projector | Families |
 |---|---|
 | `idefics3` | SmolVLM, Idefics3 |
-| `mlp` | LLaVA-style models (CLIP or SigLIP tower and a two-layer MLP) |
+| `mlp` | LLaVA-style models (CLIP or SigLIP segment and a two-layer MLP) |
 | `qwen2vl_merger` | Qwen2-VL |
 | `qwen2.5vl_merger` | Qwen2.5-VL |
 | `qwen3vl_merger` | Qwen3-VL |

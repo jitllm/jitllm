@@ -7,7 +7,7 @@ import (
 
 // What an instance hands a device to place its blocks and parts on.
 
-// Tensors is where a form's weights are read: a block's copy, a tower's
+// Tensors is where a form's weights are read: a block's copy, a segment's
 // tensors or the model's own.
 type Tensors interface {
 	// Bytes is the matrix of role r: its bytes, its planes where it is
@@ -112,9 +112,9 @@ type KVConvPlan struct {
 	Narrow, Widen PartPlan
 }
 
-// TowerPlans is what a tower's parts are composed from: each class's entry
+// SegmentPlans is what a segment's parts are composed from: each class's entry
 // by sample format, the head and each tap.
-type TowerPlans struct {
+type SegmentPlans struct {
 	Entry []map[uint8]PartPlan
 	// Band is each class's band forms, nil where its resize runs whole
 	// (graph.Attrs.PicPass), and Scratch each class's words they need.
@@ -122,7 +122,7 @@ type TowerPlans struct {
 	Scratch []BandScratch
 	Head    PartPlan
 	Taps    []PartPlan
-	// Chain is a chained tower's blocks' plans in order (jlm.Tower.Chain),
+	// Chain is a chained segment's blocks' plans in order (jlm.Segment.Chain),
 	// each over its block's own grid, its weights the block's tensors.
 	Chain []PartPlan
 }
@@ -134,11 +134,11 @@ type TowerPlans struct {
 // video's frames are a class far past any picture's.
 type BandScratch struct{ Acc, HAcc, BandOut int }
 
-// TowerChain is a chained tower's blocks on a device: block i over the rows
+// SegmentChain is a chained segment's blocks on a device: block i over the rows
 // in into out, its weights block li's tensors w as the instance's pager
 // holds them; and the head over the last block's rows and the earlier
 // blocks' it reads beside them, into out, its picture's words pic.
-type TowerChain interface {
+type SegmentChain interface {
 	ChainBlock(i, li int, w Tensors, req, pos []uint32, in, out []float32) error
 	ChainHead(req, pos, pic []uint32, out []float32, in ...[]float32) error
 }
@@ -188,10 +188,10 @@ type PartsAheadFormer interface {
 	FormPartsAhead(*PartsPlan) (wait func())
 }
 
-// TowerPlacer composes a tower's parts on a device, their weights read in
+// SegmentPlacer composes a segment's parts on a device, their weights read in
 // dense and each tap's in taps.
-type TowerPlacer interface {
-	PlaceTower(p TowerPlans, dense Tensors, taps []Tensors) (TowerParts, error)
+type SegmentPlacer interface {
+	PlaceSegment(p SegmentPlans, dense Tensors, taps []Tensors) (SegmentParts, error)
 }
 
 // BlockRows says whether block li's rows run on the device as one call, and

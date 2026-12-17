@@ -59,7 +59,7 @@ func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 	if ar := old(5108, 16, sstride, 64, 64); check(ar, 5108, 5108, 16, sstride, 64, 64) == "" {
 		t.Fatalf("the earlier rule chunks 5108 rows (%d): the gate cannot see the whole-plane fallback", ar)
 	}
-	// And a tower that fits takes its rows in one pass, unrounded.
+	// And a segment that fits takes its rows in one pass, unrounded.
 	if ar, cr := visionChunk(1024, 4, 1024+maxKeyTile, 64, 64, visionPlaneBudget); ar != 1024 || cr != 1024 {
 		t.Fatalf("1024 rows that fit the budget took chunks of %d over %d", ar, cr)
 	}

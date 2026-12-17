@@ -56,7 +56,7 @@ Where the model is: which blocks run on each GPU and which on the host, the seam
 <img class="shot-dark" src="/shots/convert-picked-dark.png" width="1440" height="900" alt="The Convert screen, dark theme" />
 <img class="shot-light" src="/shots/convert-picked-light.png" width="1440" height="900" alt="The Convert screen, light theme" />
 
-GGUF and safetensors files in your model folders are listed with whether they fit. Pick one, add a vision tower's `mmproj` if it has one, and it becomes a `.jlm` that appears under Models. See [Convert models](/docs/guides/convert/) for what conversion does.
+GGUF and safetensors files in your model folders are listed with whether they fit. Pick one, add a vision segment's `mmproj` if it has one, and it becomes a `.jlm` that appears under Models. See [Convert models](/docs/guides/convert/) for what conversion does.
 
 ## Which engine
 

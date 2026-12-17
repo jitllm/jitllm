@@ -85,7 +85,7 @@ func TestNoRefusalButInputsAndLimits(t *testing.T) {
 	t.Logf("%d files, %d errors: %v", files, len(found), counts)
 
 	for _, v := range []string{
-		`package p; import "fmt"; func f() error { return fmt.Errorf("the tower takes pictures this wide alone") }`,
+		`package p; import "fmt"; func f() error { return fmt.Errorf("the segment takes pictures this wide alone") }`,
 		`package p; import "errors"; var errWide = errors.New("a window this long goes to the host")`,
 		`package p; type tierError string; func (e tierError) Error() string { return string(e) }; const errX tierError = "the head stays home"`,
 		`package p; import "fmt"; func fail(f string, a ...any) error { return fmt.Errorf("tier: "+f, a...) }; func g() error { return fail("block %d keeps to the host", 3) }`,

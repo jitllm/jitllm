@@ -56,7 +56,7 @@ const Magic = "JITLLM\x00\x00"
 //	     the regex and its invert flag in the vocab record's last tail
 //	v31  the config record names no architecture: its first two bytes are
 //	     zero, and what a block does is what the record and the tensors state
-//	v30  the audio tower's depthwise bias folded into RoleABNShift
+//	v30  the audio segment's depthwise bias folded into RoleABNShift
 //	v29  a row table (RowTable) after the page arrays, read a row at a time,
 //	     and TypeIQ4NL
 //	v28  multi-token-prediction blocks kept after the trunk, counted in the
@@ -109,14 +109,14 @@ type Header struct {
 	NTensors uint32
 	CfgOff   uint64 // jlm.Config, the typed model description
 	CfgLen   uint64
-	VisOff   uint64 // jlm.Vision, present only for a tower
+	VisOff   uint64 // jlm.Vision, present only for a segment
 	VisLen   uint64
 	VocOff   uint64 // jlm.Vocab, the tokenizer
 	VocLen   uint64
 	TabOff   uint64 // the tensor table
 	TabLen   uint64
 	DataOff  uint64 // start of the TEXT page array, Align-aligned
-	// The vision tower is a second page array in the same file: vision block i
+	// The vision segment is a second page array in the same file: vision block i
 	// is at VisDataOff + i*VisPageSize. A second array rather than a second
 	// size because one page size is wrong in both directions; see Role.Vision.
 	VisDataOff  uint64
@@ -319,7 +319,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}
 	// Refused rather than repaired: a chunk that is not a power of two of at
 	// least Align makes unaligned reads, which O_DIRECT answers with EINVAL. The
-	// ceiling is the largest page array, not PageSize: a tower-only container has
+	// ceiling is the largest page array, not PageSize: a segment-only container has
 	// a degenerate PageSize of Align and megabyte vision pages.
 	page := h.PageSize
 	page = max(page, h.VisPageSize, h.ExpPageSize)

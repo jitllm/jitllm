@@ -473,7 +473,7 @@ func ssemKVF16(fn func(*testing.T, ...Option)) func(*testing.T, ...Option) {
 }
 
 // TestSSEModelGates runs the architecture gates -- the hybrid's four, the
-// batch transcriptions, the GGUF oracle and transformers goldens, the tower --
+// batch transcriptions, the GGUF oracle and transformers goldens, the segment --
 // with every model they open on the CPU device at the SSE tier. Each is the
 // unchanged gate: what it checks on the AVX2 tier it checks here.
 func TestSSEModelGates(t *testing.T) {

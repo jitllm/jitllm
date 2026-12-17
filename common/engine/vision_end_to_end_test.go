@@ -19,9 +19,9 @@ import (
 // A picture attached in the app must reach the model as the picture.
 //
 // It runs the engine as the screen drives it (session.ChatMessages carrying a
-// path, the worker encoding with the tower and prefilling spans), which
-// model.TestStatedTowerSeesThePicture does not cover. A blank picture runs
-// beside it, because a tower wired to nothing still answers fluently.
+// path, the worker encoding with the segment and prefilling spans), which
+// model.TestStatedSegmentSeesThePicture does not cover. A blank picture runs
+// beside it, because a segment wired to nothing still answers fluently.
 func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
 	fresh.Must(t, visionModel)
@@ -35,7 +35,7 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	blank := filepath.Join(t.TempDir(), "blank.png")
 	writeGrey(t, blank, 384)
 	// A private cache folder: the prefix cache outlives the process, and pages
-	// an earlier run left would restore this test's prompts whole, the tower
+	// an earlier run left would restore this test's prompts whole, the segment
 	// running for none of them.
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 
@@ -90,10 +90,10 @@ func TestAnAttachedPictureReachesTheModel(t *testing.T) {
 	}
 }
 
-// The memory map draws the model's whole block space. A vision tower's blocks
+// The memory map draws the model's whole block space. A vision segment's blocks
 // are blocks of the model, placed and paged like the text blocks, so a map
 // that stopped at the text blocks would hide them.
-func TestTheMemoryMapCoversTheTowersBlocks(t *testing.T) {
+func TestTheMemoryMapCoversTheSegmentsBlocks(t *testing.T) {
 	visionModel := testmodels.Path("SmolVLM-256M-Instruct-Q8_0-vlm.jlm")
 	fresh.Must(t, visionModel)
 	if _, err := os.Stat(visionModel); err != nil {
@@ -106,12 +106,12 @@ func TestTheMemoryMapCoversTheTowersBlocks(t *testing.T) {
 	pump(t, sh, 180*time.Second, "the model to load", func() bool { return sh.Store.Loaded.Get() })
 	text, all := e.m.Cfg.NLayer, e.m.Blocks()
 	if all <= text {
-		t.Fatalf("%s has %d blocks against %d text blocks: no tower blocks to draw, so this proves nothing", visionModel, all, text)
+		t.Fatalf("%s has %d blocks against %d text blocks: no segment blocks to draw, so this proves nothing", visionModel, all, text)
 	}
 	if got := len(sh.Store.BlockMap.Get()); got != all {
 		t.Fatalf("the memory map draws %d blocks, the model has %d (%d of them text)", got, all, text)
 	}
-	t.Logf("the memory map draws all %d blocks, %d of them the tower's", all, all-text)
+	t.Logf("the memory map draws all %d blocks, %d of them the segment's", all, all-text)
 }
 
 func writeGrey(t *testing.T, path string, n int) {

@@ -8,7 +8,7 @@ import (
 )
 
 // Tables is a model's rotary tables on the CPU device: for each rotary a
-// form of one row and one of a chunk's (a tower's grid table one of a whole
+// form of one row and one of a chunk's (a segment's grid table one of a whole
 // picture's), composed once at the instance's placement, reading the
 // rotary's planes, and a call's rows as the tables read them
 // (composer.TableRopeRows): its live count, then a row's cache position and
@@ -22,7 +22,7 @@ type Tables struct {
 	rows      []uint32
 	// zero is the marks a model of no marks binds, one empty block.
 	zero [1]uint32
-	// req and pos are a grid table's request and rows (a tower's picture):
+	// req and pos are a grid table's request and rows (a segment's picture):
 	// the grid's width, and the live rows and their positions.
 	req, pos []uint32
 	call     [4]uint32

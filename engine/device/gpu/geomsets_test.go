@@ -8,7 +8,7 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// TestNonCausalBlocksOfTwoGeometriesRunOnOneCard places a tower whose blocks
+// TestNonCausalBlocksOfTwoGeometriesRunOnOneCard places a segment whose blocks
 // attend at two geometries -- 4 heads of 64 and 2 heads of 128 over one
 // residual -- on one card. Each block runs in its geometry's set, a picture's
 // rows are reserved in both, a call over every block is cut where the set
@@ -31,7 +31,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 	dt := g.devs[0]
 	for li, p := range plans {
 		if !g.PrepLayer(li, p, ws[li]) {
-			t.Fatalf("tower block %d (%d heads of %d) declined: %s", li, p.NHead, p.HeadDim, g.Err())
+			t.Fatalf("segment block %d (%d heads of %d) declined: %s", li, p.NHead, p.HeadDim, g.Err())
 		}
 	}
 	ka, kb := dt.layers[0].geo, dt.layers[2].geo

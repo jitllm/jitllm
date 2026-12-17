@@ -17,7 +17,7 @@ import (
 )
 
 // TestComposedGPUMatVecNormRows forms a pointwise projection and the row
-// norm over its outputs -- a Gemma 3n tower block's start -- over many rows
+// norm over its outputs -- a Gemma 3n segment block's start -- over many rows
 // on every card, its lanes the device's and four, with the card's matrix
 // units and without, and holds the coarsened
 // form to the one formed without the coarsen pass, run on the same card.

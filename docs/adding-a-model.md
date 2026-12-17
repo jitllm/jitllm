@@ -87,8 +87,8 @@ at run time.
 | `convert/models/*.json` | Each file states some GGUF architectures or safetensors classes: their config, their tensors and, where the file has one, the block graph they run |
 | `convert/models/*.jinja` | A chat template that a model file's `template` key names, for a release that ships none |
 | `convert/front.json` | The parts outside the blocks, each a list of ops: `embed`, `head`, `outnorm`, `pool`, `given`, `pointer`, `predict_entry`, `mark`, `joint`, `tag` |
-| `convert/projectors.json` | Vision towers, by `clip.projector_type`: preprocessing steps, the tower's entry, block and head as ops, and the picture markers. It also holds audio fronts and motion denoisers |
-| `convert/towertensors.json` | Each projector's tensor names, and the tower tensors no graph reads, with the reason |
+| `convert/projectors.json` | Vision segments, by `clip.projector_type`: preprocessing steps, the segment's entry, block and head as ops, and the picture markers. It also holds audio fronts and motion denoisers |
+| `convert/segmenttensors.json` | Each projector's tensor names, and the segment tensors no graph reads, with the reason |
 | `convert/tensornames.json` | GGUF tensor names and their roles in the container. A name it does not list is refused rather than skipped |
 | `convert/rotary.json` | Rotary scaling methods (`linear`, `yarn`, `llama3`, `longrope`), each a divisor per rotary pair, written as an expression |
 | `convert/generation.json` | Which GGUF keys hold the publisher's sampling defaults |

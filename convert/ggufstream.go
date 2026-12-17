@@ -20,7 +20,7 @@ type Remote interface {
 	Name() string
 }
 
-// StreamGGUFs is FromGGUFs for a GGUF, and optionally its vision tower,
+// StreamGGUFs is FromGGUFs for a GGUF, and optionally its vision segment,
 // read by range where it lives: nothing of either is written to disk, so the
 // container is the only file the conversion grows, and the writer's fetch of
 // the next tensor is the network, overlapped with packing this one.
@@ -72,11 +72,11 @@ func StreamGGUFs(src, mmproj Remote, dst string, fp jlm.Fingerprint, opts ...Opt
 	var vf *meta.File
 	mmName := ""
 	if mmproj != nil {
-		tower, err := open(mmproj)
+		segment, err := open(mmproj)
 		if err != nil {
 			return nil, err
 		}
-		vf, mmName = tower.f, mmproj.Name()
+		vf, mmName = segment.f, mmproj.Name()
 	}
 
 	// Small tensors -- norms, biases, scales, tables -- are what a build reads

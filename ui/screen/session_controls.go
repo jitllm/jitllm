@@ -267,7 +267,7 @@ func sessionAttachments(sh *app.Shell) widget.Widget {
 			remove,
 		).Gap(8).CrossAlign(primitives.CrossAxisCenter)
 	})
-	// Says why Send is off when the model has no vision tower. The pictures
+	// Says why Send is off when the model has no vision segment. The pictures
 	// are kept, so switching back to a vision model sends them.
 	blind := widgets.Hide(
 		state.NewComputed(func() bool { return n.Get() > 0 && !st.Vision.Get() }, n, st.Vision.AsReadonly()),
@@ -321,7 +321,7 @@ func sessionPickImage(sh *app.Shell) {
 func AttachImages(sh *app.Shell, paths []string) {
 	st := sh.Store
 	if !st.Vision.Get() {
-		sh.SetStatus("the loaded model has no vision tower, so it cannot take a picture")
+		sh.SetStatus("the loaded model has no vision segment, so it cannot take a picture")
 		return
 	}
 	cur := st.Attach.Get()
@@ -367,7 +367,7 @@ func sessionSendDisabled(st *app.Store) state.ReadonlySignal[bool] {
 	return state.NewComputed(func() bool {
 		return st.Busy.Get() || !st.Loaded.Get() ||
 			(strings.TrimSpace(st.Draft.Get()) == "" && len(st.Attach.Get()) == 0) ||
-			// Pictures attached for a model with no vision tower.
+			// Pictures attached for a model with no vision segment.
 			(len(st.Attach.Get()) > 0 && !st.Vision.Get())
 	}, st.Busy.AsReadonly(), st.Loaded.AsReadonly(), st.Draft.AsReadonly(), st.Attach.AsReadonly(), st.Vision.AsReadonly())
 }

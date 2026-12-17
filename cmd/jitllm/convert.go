@@ -61,7 +61,7 @@ func convertCmd(args []string) error {
 	if err := misplacedFlag(fs); err != nil {
 		return err
 	}
-	// The tower is an input, not a second output: one container holds the
+	// The segment is an input, not a second output: one container holds the
 	// text and vision blocks. See convert.FromGGUFs.
 	src, mmproj, dst, err := convertArgs(libraryArgs(fs.Args()))
 	if err != nil {
@@ -95,14 +95,14 @@ func convertCmd(args []string) error {
 	// and a remote reference is not a directory until it is on the disk.
 	st := sm != nil || convert.IsSafetensors(src)
 	// An mmproj is a GGUF-only contract, refused rather than ignored: a
-	// HuggingFace vision model carries its tower in the same directory.
+	// HuggingFace vision model carries its segment in the same directory.
 	motion := ""
 	if st && mmproj != "" && convert.IsMotion(mmproj) {
 		motion, mmproj = mmproj, ""
 	}
 	if st && mmproj != "" {
 		return fmt.Errorf("jitllm convert: %s is a safetensors model and %s is an "+
-			"mmproj: the two-file contract is GGUF's, and a HuggingFace tower "+
+			"mmproj: the two-file contract is GGUF's, and a HuggingFace segment "+
 			"lives in the model directory", src, mmproj)
 	}
 	// The default output is derived AFTER the fetch (see defaultDest).

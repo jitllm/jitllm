@@ -21,13 +21,13 @@ const (
 	PartEmbed
 	// PartSeam is a model-wide graph between two blocks: its residual in
 	// and out, its weights the model's at the index its graph's Block names
-	// (-1 for any) -- a decision head's prologue, a tower's deepstack tap.
+	// (-1 for any) -- a decision head's prologue, a segment's deepstack tap.
 	// An output past the residual is a row the head reads.
 	PartSeam
 )
 
 // Segment is which of the model's segments a part is of: the text model,
-// or its vision tower, whose blocks are blocks of the one model and whose
+// or its vision segment, whose blocks are blocks of the one model and whose
 // step is a picture's.
 type Segment uint8
 
@@ -98,9 +98,9 @@ type Model interface {
 	// Rotaries is every rotary the blocks turn by, the model's own first;
 	// each is a table of the step.
 	Rotaries() []graph.Rotary
-	// Tower says the model is a vision tower's segment: its tensors are the
+	// IsSegment says this view is a vision segment's: its tensors are the
 	// container's vision tensors, and the text model's are not its.
-	Tower() bool
+	IsSegment() bool
 	// Segment is the model's vision segment as the composer reads it, nil
 	// for a model with none: its parts are the one model's, a picture's
 	// step writing the text step's input rows at the picture's place.
@@ -121,12 +121,12 @@ func unread(f Model, block int32, read ...jlm.Role) error {
 	for _, e := range f.Entries() {
 		// The rotary's factors are the step's table's, built from the
 		// rotary the instance turns (model.RopeFor); a vision tensor is the
-		// tower's segment, and the text model's tensors are not the tower's.
+		// vision segment's, and the text model's tensors are not.
 		switch e.Role {
 		case jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort, jlm.RoleRopeFactorsLong:
 			continue
 		}
-		if e.Role.Vision() != f.Tower() {
+		if e.Role.Vision() != f.IsSegment() {
 			continue
 		}
 		if e.Block == block && !slices.Contains(read, e.Role) {
@@ -270,7 +270,7 @@ func segmentParts(f Model, seg Segment, first, rotBase, picture, picW int) ([]Pa
 	}
 	parts = append(parts, Part{Kind: PartHead, Segment: seg, Block: -1, Graph: h, Feeds: hf})
 	// A head that is not the vocabulary's logits (an encoder's embedding, a
-	// tower's projector) is the segment's output: nothing is sampled from it.
+	// segment's projector) is the segment's output: nothing is sampled from it.
 	if seg != SegmentText || len(h.Out) == 0 || h.Values[h.Out[0]].Width != int(c.NVocab) {
 		return parts, nil
 	}

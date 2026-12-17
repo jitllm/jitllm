@@ -39,7 +39,7 @@ func (c *Config) weightsOfValid() error {
 // TextPages is how many pages of the text page array the blocks read
 // (NBlocks), and TextSpace how many blocks the text's block space has:
 // more than its pages where blocks share them (Config.WeightsOf). The
-// tower's blocks follow the text's in the block space.
+// segment's blocks follow the text's in the block space.
 func (f *File) TextPages() int { return int(f.H.NBlocks) }
 func (f *File) TextSpace() int {
 	if n := len(f.cfg.WeightsOf); n != 0 {
@@ -49,7 +49,7 @@ func (f *File) TextSpace() int {
 }
 
 // PageOf is the page block li of the block space reads its weights from: a
-// text block's (Config.PageOf), the tower's own page past the text's.
+// text block's (Config.PageOf), the segment's own page past the text's.
 func (f *File) PageOf(li int) int {
 	if n := f.TextSpace(); li >= n {
 		return int(f.H.NBlocks) + li - n

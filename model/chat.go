@@ -20,7 +20,7 @@ type ChatMessage struct {
 	Role    string
 	Content string
 	// Images is how many pictures this turn carries, placed before Content.
-	// No model renders one until a tower runs: the render refuses it.
+	// No model renders one until a segment runs: the render refuses it.
 	Images int
 	// Videos is how many videos it carries, after its pictures.
 	Videos int
@@ -303,7 +303,7 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
-// tower states one (jlm.TowerSpan.Mark).
+// segment states one (jlm.SegmentSpan.Mark).
 func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
 	o ChatOptions, pics bool, mark string) (string, error) {
 	tools, choice := o.Tools, o.Choice
@@ -631,12 +631,12 @@ func contentValue(text string, images, videos int, parts bool) any {
 	return append(out, map[string]any{"type": "text", "text": text})
 }
 
-// ChatSpans is a conversation's prompt as spans, for a model with a tower: the
+// ChatSpans is a conversation's prompt as spans, for a model with a segment: the
 // chat template's text, and in place of each image of the messages, in order,
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
 // already encoded (Instance.Encode), named by their Key where the
 // caller knows it -- between the markers the container states the
-// rows are wrapped in (jlm.TowerSpan). The template renders the whole prompt;
+// rows are wrapped in (jlm.SegmentSpan). The template renders the whole prompt;
 // only what it writes for an image part is replaced, and that text is read
 // off the template (picturePlaceholder), never named per family. In place
 // of each video of the messages, in order, is videos[i] (Model.VideoParts),
@@ -659,7 +659,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	}
 	tg := m.pixels()
 	if tg == nil {
-		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model has no vision tower", n, nv)
+		return nil, fmt.Errorf("model: %d image(s), %d video(s) and this model has no vision segment", n, nv)
 	}
 	if m.Vocab == nil {
 		return nil, fmt.Errorf("model: no tokenizer: %v", m.TokErr)
@@ -676,7 +676,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 				return nil, fmt.Errorf("model: picture %d: %w", i, err)
 			}
 			if p.Input.Rows != want {
-				return nil, fmt.Errorf("model: picture %d takes %d rows and the tower writes %d",
+				return nil, fmt.Errorf("model: picture %d takes %d rows and the segment writes %d",
 					i, p.Input.Rows, want)
 			}
 		case len(p.Embd) == 0 || len(p.Embd)%m.Cfg.NEmbd != 0:
@@ -693,7 +693,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 		return nil, err
 	}
 	bos, eos := m.SpecialText()
-	mark := m.Container.Vision().Tower.Span.Mark
+	mark := m.Container.Vision().Segment.Span.Mark
 	var ph, vph string
 	if n > 0 {
 		if ph, err = tg.placeholder(tpl, src, bos, eos, mark, false); err != nil {
@@ -714,7 +714,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 
 // PromptSpans is a rendered prompt as spans: text, in which ph stands for
 // each of pics in order, the text around each encoded with the markers the
-// container wraps a picture's rows in (jlm.TowerSpan) and each picture the
+// container wraps a picture's rows in (jlm.SegmentSpan) and each picture the
 // span pics holds for it.
 func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 	return m.PromptSpansMedia(text, ph, "", pics, nil)
@@ -727,7 +727,7 @@ func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 // expands its placeholder into a string before tokenizing it.
 func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []VideoParts) ([]Span, error) {
 	if m.pixels() == nil {
-		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model has no vision tower", len(pics), len(videos))
+		return nil, fmt.Errorf("model: %d picture(s), %d video(s) and this model has no vision segment", len(pics), len(videos))
 	}
 	if m.Vocab == nil {
 		return nil, fmt.Errorf("model: no tokenizer: %v", m.TokErr)
@@ -768,7 +768,7 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		return nil, fmt.Errorf("model: the template wrote %d image placeholder(s) %q and %d video placeholder(s) %q for %d image(s) and %d video(s)",
 			np, ph, len(holds)-np, vph, len(pics), len(videos))
 	}
-	mk := m.Container.Vision().Tower.Span
+	mk := m.Container.Vision().Segment.Span
 	var out []Span
 	add := func(ids []int32) {
 		if len(ids) > 0 {

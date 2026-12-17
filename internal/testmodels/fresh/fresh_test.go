@@ -68,7 +68,7 @@ func TestAnOldContainerIsReconverted(t *testing.T) {
 
 // TestACausalPictureBesideBidirectionalLayersIsReconverted: a merged vision
 // container whose text model states the layers a picture's rows see each
-// other on and whose tower states its pictures causal, as the converter wrote
+// other on and whose segment states its pictures causal, as the converter wrote
 // Gemma 4's before it stated the span, is reconverted from its sources.
 func TestACausalPictureBesideBidirectionalLayersIsReconverted(t *testing.T) {
 	dir := t.TempDir()
@@ -87,10 +87,10 @@ func TestACausalPictureBesideBidirectionalLayersIsReconverted(t *testing.T) {
 	}
 	if changed, err := jlm.Restate(dst, func(f *jlm.File, c *jlm.Config) (bool, error) {
 		v := f.Vision()
-		if len(c.BidirLayers) == 0 || v == nil || v.Tower == nil || !v.Tower.Span.Bidir {
+		if len(c.BidirLayers) == 0 || v == nil || v.Segment == nil || !v.Segment.Span.Bidir {
 			t.Fatalf("the fixture states %d bidirectional layers and no bidirectional span: it tests nothing", len(c.BidirLayers))
 		}
-		v.Tower.Span.Bidir = false
+		v.Segment.Span.Bidir = false
 		return true, nil
 	}); err != nil || !changed {
 		t.Fatalf("stating the pictures causal: changed %v, %v", changed, err)
@@ -102,7 +102,7 @@ func TestACausalPictureBesideBidirectionalLayersIsReconverted(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		return c.Vision().Tower.Span.Bidir
+		return c.Vision().Segment.Span.Bidir
 	}
 	if bidir() {
 		t.Fatal("the restated container states its pictures bidirectional: the gate cannot see a reconversion")

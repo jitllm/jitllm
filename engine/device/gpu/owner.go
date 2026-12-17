@@ -300,7 +300,7 @@ func (g *devTier) releaseModel(home nn.Homer) {
 	g.releaseRows()
 	// The head's projection is keyed on its address like a lone matvec's, and
 	// goes with its scratch -- the home set's, whichever set is in use: a
-	// release after a picture finds the tower's set current.
+	// release after a picture finds the segment's set current.
 	sets := []*blockScratch{g.bs}
 	for _, s := range g.geoSets {
 		sets = append(sets, s.bs)

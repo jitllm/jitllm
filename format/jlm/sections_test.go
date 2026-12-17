@@ -67,11 +67,11 @@ func TestSectionsRoundTrip(t *testing.T) {
 	}
 	// A record written before the label carries the code alone, and reads
 	// back with no label; one with a label reads it, beside a code or not,
-	// the audio tower's too.
+	// the audio segment's too.
 	if gv, err := decodeVision(encodeVision(vis)); err != nil || gv.Projector.Name != "" || gv.Projector.String() != "projector code 1" {
 		t.Errorf("a record with a code alone reads %v (%v)", gv.Projector, err)
 	}
-	for _, p := range []Projector{{Name: "tower"}, {Name: "tower", Code: 3}} {
+	for _, p := range []Projector{{Name: "segment"}, {Name: "segment", Code: 3}} {
 		v := *vis
 		v.Projector = p
 		gv, err := decodeVision(encodeVision(&v))
@@ -82,7 +82,7 @@ func TestSectionsRoundTrip(t *testing.T) {
 	v := *vis
 	v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 1, NFFN: 8, Eps: 1e-5, Projector: Projector{Name: "audio"}}
 	if gv, err := decodeVision(encodeVision(&v)); err != nil || !reflect.DeepEqual(gv, &v) {
-		t.Errorf("vision round-trip with its audio tower's label (%v):\n got %+v\nwant %+v", err, gv, &v)
+		t.Errorf("vision round-trip with its audio segment's label (%v):\n got %+v\nwant %+v", err, gv, &v)
 	}
 
 	voc := &Vocab{

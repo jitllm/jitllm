@@ -30,7 +30,7 @@ func pageHead(sh *app.Shell, title, sub string, actions ...widget.Widget) widget
 // tileLook is a file's letter tile: the first letter of its family, in a
 // colour that family keeps wherever it appears.
 func tileLook(p app.Painters, name string) widgets.TileLook {
-	// A vision tower is named for its model: mmproj-SmolVLM-... is SmolVLM's.
+	// A vision segment is named for its model: mmproj-SmolVLM-... is SmolVLM's.
 	name = strings.TrimPrefix(strings.TrimPrefix(name, "mmproj-"), "mmproj_")
 	fam := strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' || r == ' ' || r == '.' })
 	if len(fam) == 0 {

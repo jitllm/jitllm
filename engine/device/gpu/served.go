@@ -1488,7 +1488,7 @@ func (s Stats) ServedPart(k nn.Parts) (served, declined int) {
 // BlockDeclines is the block steps declined, a decode step's, a prompt
 // chunk's and a picture's, by reason.
 func (s Stats) BlockDeclines() [numPartDeclines]int {
-	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedTower)
+	_, why := s.Steps.Of(nn.ComposedBlock | nn.ComposedPrompt | nn.ComposedSegment)
 	return why
 }
 
@@ -3210,7 +3210,7 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 	case l.linear && !l.withAttn:
 		return nil
 	case l.nonCausal:
-		return g.towerServes(l, li, p, bs)
+		return g.segmentServes(l, li, p, bs)
 	case pk == nil || g.kvp == nil || g.kvp.layers[g.viewKey(l.kvSrc)] == nil:
 		// A block sharing another's history reads its source's pool.
 		return fmt.Errorf("%w: no paged history on the device", errStepCond)
@@ -3306,7 +3306,7 @@ func (g *devTier) bindRec(sv *servedPart, bs *blockScratch, sid uint64, l *layer
 // form writes over x.
 func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	if l.nonCausal {
-		return g.towerStep(bs, l, li, p, R)
+		return g.segmentStep(bs, l, li, p, R)
 	}
 	rcs := bs.cs
 	qOff := bs.zero
@@ -3503,7 +3503,7 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	if l := g.layers[li]; l != nil && l.nonCausal {
 		g.prewarming = true
 		defer func() { g.prewarming = false }()
-		return g.prewarmTower(li)
+		return g.prewarmSegment(li)
 	}
 	// A sliding block of a split model forms over the sliding set's table.
 	defer g.useGeom(g.enterGeomOf(li))

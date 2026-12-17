@@ -168,7 +168,7 @@ func TestAPIMatchesTheV1Path(t *testing.T) {
 }
 
 // TestAPIImageMatchesTheV1Path: a picture sent as base64 in a message's
-// images, or generate's, reaches the tower: the answer is /v1's for the same
+// images, or generate's, reaches the segment: the answer is /v1's for the same
 // picture, and differs from another picture's.
 func TestAPIImageMatchesTheV1Path(t *testing.T) {
 	_, _, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})

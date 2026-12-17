@@ -194,7 +194,7 @@ func hfMetaDir(src string) (string, error) {
 	return src, nil
 }
 
-// WithPictureStep edits each picture step the tower's stater writes, before
+// WithPictureStep edits each picture step the segment's stater writes, before
 // the converter states the picture's geometry from them and lowers them:
 // a processor's step restated, as a gate restates one to see the geometry
 // follow it.
@@ -1144,7 +1144,7 @@ type hfArch struct {
 	// explicit list, not a skip: an unrecognised name is still a refusal.
 	ignore map[string]bool
 	// ignorePrefix names whole subtrees the container does not carry -- a
-	// vision tower this converter does not build -- by their prefix. Like
+	// vision segment this converter does not build -- by their prefix. Like
 	// ignore it is a list, so a name outside it is still identified or refused.
 	ignorePrefix []string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.

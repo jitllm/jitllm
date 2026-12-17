@@ -46,7 +46,7 @@ type mjPicStep struct {
 // the read ones lower to, in the place of the first.
 //
 // Its expressions are model.json's language over the steps' numbers (kind.
-// name), the tower's facts (patch, side, marks, widest), the resize names
+// name), the segment's facts (patch, side, marks, widest), the resize names
 // (filter.*, prec.*), and, where the picture is read, its operands (w, h,
 // i the square, squares their count, frames) and the bindings. A part of an
 // expression that reads no operand is evaluated at conversion; ?: and where
@@ -123,7 +123,7 @@ const (
 	maxPicDepth = 256
 )
 
-// picContext is the tower's facts a rule reads: the entry's patch, a fixed
+// picContext is the segment's facts a rule reads: the entry's patch, a fixed
 // square's grid side and whether the head writes marker rows.
 type picContext struct {
 	patch, side int
@@ -149,7 +149,7 @@ func pictureLibrary() (*mjPictures, error) {
 // PictureStep is the picture step a stater writes under name: the
 // container's own or a processor's (projectors.json's pictures).
 func PictureStep(name string) (jlm.PreKind, error) {
-	kinds, err := towerSteps()
+	kinds, err := segmentSteps()
 	if err != nil {
 		return 0, err
 	}
@@ -293,11 +293,11 @@ func pictureOperands() map[string]jlm.Arg {
 		"squares": jlm.Operand(jlm.PicCount), "frames": jlm.Operand(jlm.PicFrames)}
 }
 
-// towerPicture is the geometry of tower t's picture under steps (its own,
+// segmentPicture is the geometry of segment t's picture under steps (its own,
 // or a video's frames read as pictures), and steps lowered: read in the
 // entry's patches, a fixed square's grid side x side, with the markers
 // where the head writes them.
-func towerPicture(l *mjPictures, t *jlm.Tower, v *jlm.Vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
+func segmentPicture(l *mjPictures, t *jlm.Segment, v *jlm.Vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
 	ops := t.Entry.Ops
 	if len(ops) == 0 || ops[0].Code != jlm.TOpPatchify || ops[0].Span < 1 || v.PatchSize == 0 {
 		return nil, nil, fmt.Errorf("convert: a picture's geometry of an entry that does not begin with its patches")
@@ -385,13 +385,13 @@ func (l *mjPictures) picture(steps []jlm.PreStep, c picContext) (*jlm.PictureGeo
 		return g, out, nil
 	}
 	if taken == "" {
-		return nil, nil, fmt.Errorf("convert: a picture never resized to the tower's size")
+		return nil, nil, fmt.Errorf("convert: a picture never resized to the segment's size")
 	}
 	return nil, nil, fmt.Errorf("convert: no picture rule of the library reads exactly the steps %s", taken)
 }
 
 // picEnv is a rule's scope while it is stated: constants by name (the
-// steps' numbers, the tower's facts, the resize names, constants and the
+// steps' numbers, the segment's facts, the resize names, constants and the
 // loops' variables), definitions, and the operands names read.
 type picEnv struct {
 	consts map[string]float64

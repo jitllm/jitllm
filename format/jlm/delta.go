@@ -6,7 +6,7 @@ import "fmt"
 // its logits shifted by the stored dt bias, through softplus, times the
 // stored A, exponentiated.
 func DeltaDecaySoftplus() *Program {
-	return &Program{NIn: 1, Out: 4, Ops: []TowerOp{
+	return &Program{NIn: 1, Out: 4, Ops: []SegmentOp{
 		{Code: TOpShift, In: []uint16{0}, Bind: []Role{RoleSSMDtBias}},
 		{Code: TOpStated, In: []uint16{1}, Expr: &Expr{Terms: []Term{{Fn: FnSoftplus, Args: [3]Arg{{Kind: ArgIn}}}}}},
 		{Code: TOpScale, In: []uint16{2}, Bind: []Role{RoleSSMA}},
@@ -17,7 +17,7 @@ func DeltaDecaySoftplus() *Program {
 // DeltaDecayBounded is the decay under a lower bound lb (negative):
 // exp(lb * sigmoid(-A * (alpha + dt))).
 func DeltaDecayBounded(lb float32) *Program {
-	return &Program{NIn: 1, Out: 3, Ops: []TowerOp{
+	return &Program{NIn: 1, Out: 3, Ops: []SegmentOp{
 		{Code: TOpShift, In: []uint16{0}, Bind: []Role{RoleSSMDtBias}},
 		{Code: TOpScale, In: []uint16{1}, Bind: []Role{RoleSSMA}},
 		{Code: TOpStated, In: []uint16{2}, Expr: &Expr{Terms: []Term{
@@ -32,7 +32,7 @@ func DeltaDecayBounded(lb float32) *Program {
 // DeltaGateSiLU is the output gate silu(z) * o, z the gate's projection and
 // o the normed output.
 func DeltaGateSiLU() *Program {
-	return &Program{NIn: 2, Out: 2, Ops: []TowerOp{{Code: TOpStated, In: []uint16{0, 1}, Expr: &Expr{Terms: []Term{
+	return &Program{NIn: 2, Out: 2, Ops: []SegmentOp{{Code: TOpStated, In: []uint16{0, 1}, Expr: &Expr{Terms: []Term{
 		{Fn: FnSigmoid, Args: [3]Arg{{Kind: ArgIn}}},
 		{Fn: FnMul, Args: [3]Arg{{Kind: ArgIn}, {Kind: ArgTerm, Index: 0}}},
 		{Fn: FnMul, Args: [3]Arg{{Kind: ArgTerm, Index: 1}, {Kind: ArgIn, Index: 1}}},
@@ -41,7 +41,7 @@ func DeltaGateSiLU() *Program {
 
 // DeltaGateSigmoid is the output gate sigmoid(z) * o.
 func DeltaGateSigmoid() *Program {
-	return &Program{NIn: 2, Out: 2, Ops: []TowerOp{{Code: TOpStated, In: []uint16{0, 1}, Expr: &Expr{Terms: []Term{
+	return &Program{NIn: 2, Out: 2, Ops: []SegmentOp{{Code: TOpStated, In: []uint16{0, 1}, Expr: &Expr{Terms: []Term{
 		{Fn: FnSigmoid, Args: [3]Arg{{Kind: ArgIn}}},
 		{Fn: FnMul, Args: [3]Arg{{Kind: ArgTerm, Index: 0}, {Kind: ArgIn, Index: 1}}},
 	}}}}}

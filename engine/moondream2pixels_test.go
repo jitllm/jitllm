@@ -58,7 +58,7 @@ func TestMoondream2PreparesItsProcessorsPicture(t *testing.T) {
 		defer m.Close()
 		s := testInstance(t, m, 64, WithKVF16(false))
 		defer s.Close()
-		px, sq := towerPixels(t, s, img)
+		px, sq := segmentPixels(t, s, img)
 		if sq.Pw != g.Side || sq.Ph != g.Side || len(px) != len(g.Global) {
 			t.Fatalf("a %dx%d square of %d samples, the processor's %d square of %d", sq.Pw, sq.Ph, len(px), g.Side, len(g.Global))
 		}

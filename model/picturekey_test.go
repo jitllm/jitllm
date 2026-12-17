@@ -8,7 +8,7 @@ import (
 )
 
 // TestPictureKeyCoversTheLayout: a picture's rows are named by everything the
-// tower reads of it, its layout as well as its pixels, so one pixel buffer
+// segment reads of it, its layout as well as its pixels, so one pixel buffer
 // laid out 16x4 and 4x16 names two pictures, as do two pictures a byte apart,
 // and one picture named twice names one. The violation: a name over the
 // pixel bytes alone aliases the two layouts.

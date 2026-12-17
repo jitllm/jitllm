@@ -1,12 +1,12 @@
 package jlm
 
-// errVisionActs is a tower whose flags ask for two activations at once.
-const errVisionActs constError = "jlm: the vision tower asks for GELU and quick-GELU at once"
+// errVisionActs is a segment whose flags ask for two activations at once.
+const errVisionActs constError = "jlm: the vision segment asks for GELU and quick-GELU at once"
 
 // ExprBuilder builds an expression term by term; each method is a term's
 // value. The converter states a text block's activation with it
-// (convert.Activation), and a vision tower's is read through it from the
-// tower's flags (Vision.Activation).
+// (convert.Activation), and a vision segment's is read through it from the
+// segment's flags (Vision.Activation).
 type ExprBuilder struct{ T []Term }
 
 // Fn is the term f of args.
@@ -53,7 +53,7 @@ func (e *ExprBuilder) QuickGELU(a Arg) Arg {
 	return e.Fn(FnDiv, a, e.Fn(FnAdd, Num(1), e.Fn(FnExp, e.Fn(FnSub, Num(0), e.Fn(FnMul, Num(1.702), a)))))
 }
 
-// Activation is the tower's MLP activation its flags state: GELU's tanh
+// Activation is the segment's MLP activation its flags state: GELU's tanh
 // form, quick-GELU, or SiLU where it states neither; of its gate (operand 0)
 // and up (operand 1) where gated, of its up alone where not.
 func (v *Vision) Activation(gated bool) (Expr, error) {

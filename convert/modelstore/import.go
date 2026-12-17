@@ -54,7 +54,7 @@ func (m *Model) Plan() (*Plan, error) {
 	case len(models) != 1:
 		return nil, fmt.Errorf("modelstore: %s: the manifest has %d model layers; an import converts one GGUF", m.Ref, len(models))
 	case len(projs) > 1:
-		return nil, fmt.Errorf("modelstore: %s: the manifest has %d projector layers; a container carries one tower", m.Ref, len(projs))
+		return nil, fmt.Errorf("modelstore: %s: the manifest has %d projector layers; a container carries one segment", m.Ref, len(projs))
 	case len(m.layers("adapter")) > 0:
 		return nil, fmt.Errorf("modelstore: %s: the manifest carries an adapter layer, and the converter merges no LoRA "+
 			"adapter into a GGUF; merge it into the weights first", m.Ref)

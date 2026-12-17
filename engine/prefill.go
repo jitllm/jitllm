@@ -519,7 +519,7 @@ func (s *Instance) prefillSrc(slot int, src rowSrc) ([]float32, error) {
 		for li := s.lo; li < s.hi; li++ {
 			r := s.routeAt(li)
 			hi := li + 1
-			// A tower's run ends where a tap keeps the rows a block leaves.
+			// A segment's run ends where a tap keeps the rows a block leaves.
 			for hi < s.hi && s.routeAt(hi) == r && !s.tapsAfter(hi-1) {
 				hi++
 			}

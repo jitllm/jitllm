@@ -23,7 +23,7 @@ import (
 // width. engine/model/optioniso_test.go is the gate.
 
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
-// at Open and onto the Tower beside it, so two models cannot collide.
+// at Open and onto the Segment beside it, so two models cannot collide.
 type modelOpts struct {
 	// tune is the instance's tune store, and seamPeer the store's name of
 	// the CPU device the seam tuner keys its answer by (seamKey).
@@ -109,10 +109,10 @@ type modelOpts struct {
 	// partsBeside has the text instance NewInstance makes compose its CPU
 	// parts beside a WithAttach placement (Instance.partsWait).
 	partsBeside bool
-	// elemPool runs the vision tower's elementwise passes on the pool.
+	// elemPool runs the vision segment's elementwise passes on the pool.
 	elemPool bool
-	// towerGPULayers caps how many tower blocks are offered; negative is all.
-	towerGPULayers int
+	// segmentGPULayers caps how many segment blocks are offered; negative is all.
+	segmentGPULayers int
 	// growDebug traces -gpu-grow's per-token adoption decisions.
 	growDebug bool
 
@@ -250,13 +250,13 @@ func WithTuneStore(s *tune.Store) Option { return func(l *loadOpts) { l.store = 
 // defaultOpts is what the environment variable's absence used to mean.
 func defaultOpts() modelOpts {
 	return modelOpts{
-		headPlace:      true,
-		elemPool:       true,
-		towerGPULayers: -1,
-		seamWarmup:     32,
-		seamRun:        24,
-		seamRounds:     3,
-		attnPair:       attnPairShipped,
+		headPlace:        true,
+		elemPool:         true,
+		segmentGPULayers: -1,
+		seamWarmup:       32,
+		seamRun:          24,
+		seamRounds:       3,
+		attnPair:         attnPairShipped,
 	}
 }
 
@@ -567,19 +567,19 @@ func WithAttnPair(n int) Option {
 	}
 }
 
-// WithTowerTiling runs the vision tower's elementwise passes on the pool rather
+// WithSegmentTiling runs the vision segment's elementwise passes on the pool rather
 // than on one core. On is the default.
 //
 // It exists so the A/B is one binary; two builds differ by as much as the
 // effect.
-func WithTowerTiling(on bool) Option { return func(l *loadOpts) { l.opt.elemPool = on } }
+func WithSegmentTiling(on bool) Option { return func(l *loadOpts) { l.opt.elemPool = on } }
 
-// WithTowerGPULayers caps how many tower blocks are offered to the device.
+// WithSegmentGPULayers caps how many segment blocks are offered to the device.
 // Negative means "offer them all", which is the default.
 //
 // It is the bisection knob: placing one block separates "this block is wrong"
 // from "twelve nearly-right blocks compound".
-func WithTowerGPULayers(n int) Option { return func(l *loadOpts) { l.opt.towerGPULayers = n } }
+func WithSegmentGPULayers(n int) Option { return func(l *loadOpts) { l.opt.segmentGPULayers = n } }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.
 func WithGrowDebug(on bool) Option { return func(l *loadOpts) { l.opt.growDebug = on } }

@@ -36,7 +36,7 @@ type kimodoEncoderGolden struct {
 func kimodoEncoder(t *testing.T) string { return kimodoContainer(t, "llm2vec-kimodo-test", "") }
 
 // kimodoContainer is the encoder converted into dir/name.jlm, with the
-// motion checkpoint motion (under the kimodo directory) as its tower where
+// motion checkpoint motion (under the kimodo directory) as its segment where
 // that is not "".
 func kimodoContainer(t *testing.T, name, motion string) string {
 	dir := testmodels.Path("kimodo")

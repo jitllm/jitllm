@@ -327,7 +327,7 @@ const (
 	// rows' W elements): each element its code times its block's scale. A
 	// primitive.
 	OpWidenQ8Rows
-	// OpPicture is the step's picture as a tower reads its pixels: the
+	// OpPicture is the step's picture as a segment reads its pixels: the
 	// decoded samples (the step's picture table, in Pixels' format, rows of
 	// the request's stride in bytes, its width and height in pixels the
 	// request's words) resampled to PicW x PicH by Chain and Filter's taps on
@@ -1078,7 +1078,7 @@ type Attrs struct {
 	// logit a head in the denominator alone, in place of Weight[0].
 	RowSinks bool
 	// RowWindows makes OpAttend read each row's attended range from the
-	// step's window table, not its history descriptor: a vision tower's
+	// step's window table, not its history descriptor: a vision segment's
 	// window attention, a row's keys its window's rows.
 	RowWindows bool
 	// Bound is OpClamp's.

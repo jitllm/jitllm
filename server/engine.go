@@ -3137,11 +3137,11 @@ func (ch *ChatInput) named(err error) error {
 // pictureSpans lays a chat with pictures and videos out as spans: the
 // template's text, and each picture where its message's image part stands
 // and each video where its video part does, which the prefill encodes
-// through the model's tower (model.Model.PictureSpan, VideoParts).
+// through the model's segment (model.Model.PictureSpan, VideoParts).
 func pictureSpans(s *Session, o GenerateOptions) ([]model.Span, error) {
 	ch, m := o.Prompt.Chat, s.lm.m
 	if !m.SeesPictures() {
-		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid,
+		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision segment", ErrInvalid,
 			s.lm.called(o.ModelName))
 	}
 	if !m.ChatCapable() {
@@ -3177,7 +3177,7 @@ func pictureSpans(s *Session, o GenerateOptions) ([]model.Span, error) {
 func textPictureSpans(s *Session, o GenerateOptions) ([]model.Span, error) {
 	m := s.lm.m
 	if !m.SeesPictures() {
-		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid,
+		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision segment", ErrInvalid,
 			s.lm.called(o.ModelName))
 	}
 	pics := make([]model.Span, len(o.Prompt.Images))

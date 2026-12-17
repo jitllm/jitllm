@@ -8,8 +8,8 @@ import (
 // samples, interleaved, at Rate samples a second, each in a sample format
 // (graph.SoundU8 to SoundF64), the speakers laid out by Mask -- a WAV's
 // dwChannelMask, 0 for the default layout of so many channels. The audio
-// tower's entry reads it as it is (graph.OpSound): every sample's
-// conversion, the mix to mono and the resample to the tower's rate are
+// segment's entry reads it as it is (graph.OpSound): every sample's
+// conversion, the mix to mono and the resample to the segment's rate are
 // generated code.
 type Clip struct {
 	Format         uint8

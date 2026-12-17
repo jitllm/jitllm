@@ -9,9 +9,9 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// A tower file may name its blocks by a stage and a place in the stage,
+// A segment file may name its blocks by a stage and a place in the stage,
 // "v.blk.S.I.*". The container's blocks are one index, stage by stage
-// (towerNames), each carrying its place (stagePlaces), where the projector's
+// (segmentNames), each carrying its place (stagePlaces), where the projector's
 // entry states blocks "staged".
 
 // stagedBlockName parses "v.blk.S.I.rest", a block tensor named by its stage
@@ -55,11 +55,11 @@ func stagedBlocks(f *meta.File) [][2]int {
 	return out
 }
 
-// towerNames is the renames a tower file's tensors take before the name
+// segmentNames is the renames a segment file's tensors take before the name
 // table: where p states blocks "staged", every block named by a stage and a
-// place in it becomes one index, stage by stage. nil for every other tower.
+// place in it becomes one index, stage by stage. nil for every other segment.
 // sourceOf and the role gate both read it.
-func towerNames(f *meta.File, p *projStates) map[string]string {
+func segmentNames(f *meta.File, p *projStates) map[string]string {
 	if p == nil || p.Blocks != "staged" {
 		return nil
 	}
@@ -78,7 +78,7 @@ func towerNames(f *meta.File, p *projStates) map[string]string {
 }
 
 // stagePlaces appends each block's place, {stage, place in the stage}, so the
-// tower's program can say which blocks open a stage.
+// segment's program can say which blocks open a stage.
 func stagePlaces(s *jlm.Source, places [][2]int) {
 	for i, p := range places {
 		e := jlm.Tensor{Role: jlm.RoleVStagePlace, Block: int32(i), Index: -1,

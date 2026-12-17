@@ -18,14 +18,14 @@ import (
 )
 
 // TestLlamaPictureMatchesTheEngine: /completion's {prompt_string,
-// multimodal_data} reaches the tower: a picture where the text holds
+// multimodal_data} reaches the segment: a picture where the text holds
 // <__media__> answers as the engine does over the same spans -- the model's
 // leading specials, then the text and the picture as Model.PromptSpans lays
 // them out -- and two pictures answer differently.
 func TestLlamaPictureMatchesTheEngine(t *testing.T) {
 	e, lm, c := loadedEngine(t, visionModel, "vlm", LoadOptions{})
 	if !lm.m.SeesPictures() {
-		t.Fatalf("%s carries no vision tower", visionModel)
+		t.Fatalf("%s carries no vision segment", visionModel)
 	}
 	const text = "<|im_start|>User:<__media__>" + askPicture + "<end_of_utterance>\nAssistant:"
 	quad := readTestdata(t, "quad-and-disc.png")

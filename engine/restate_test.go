@@ -344,7 +344,7 @@ func rawBankScores(m *model.Model) func() {
 		eachRead(s, func(p *jlm.Program) {
 			for i := range p.Ops {
 				if op := &p.Ops[i]; op.Code == jlm.TOpRMSNorm && len(op.Bind) == 0 {
-					*op = jlm.TowerOp{Code: jlm.TOpSlice, In: op.In, Width: int32(m.Cfg.NEmbd)}
+					*op = jlm.SegmentOp{Code: jlm.TOpSlice, In: op.In, Width: int32(m.Cfg.NEmbd)}
 				}
 			}
 		})
@@ -367,7 +367,7 @@ func recurrentUngated(m *model.Model) func() {
 	if m.Cfg.DeltaGate != nil {
 		// The gate's output is the normed output as it is.
 		return cfgMut(m, func(c *model.Config) {
-			c.DeltaGate = &jlm.Program{NIn: 2, Out: 2, Ops: []jlm.TowerOp{{Code: jlm.TOpStated, In: []uint16{1},
+			c.DeltaGate = &jlm.Program{NIn: 2, Out: 2, Ops: []jlm.SegmentOp{{Code: jlm.TOpStated, In: []uint16{1},
 				Expr: &jlm.Expr{Terms: []jlm.Term{{Fn: jlm.FnMul, Args: [3]jlm.Arg{{Kind: jlm.ArgIn}, {Kind: jlm.ArgConst, Value: 1}}}}}}}}
 		})
 	}

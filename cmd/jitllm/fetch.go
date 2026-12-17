@@ -114,7 +114,7 @@ func modelDirNear(dir string) string {
 
 // convertArgs splits convert's positionals into the three things they can be.
 //
-// A remote reference counts as a .gguf: the tower is recognised by its suffix
+// A remote reference counts as a .gguf: the segment is recognised by its suffix
 // (`convert model.gguf mmproj.gguf out.jlm`), and `hf://o/r` has none, so it
 // would otherwise be taken for the output path.
 func convertArgs(args []string) (src, mmproj, dst string, err error) {

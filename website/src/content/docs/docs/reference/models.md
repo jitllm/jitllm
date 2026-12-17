@@ -61,12 +61,12 @@ jitllm supports a fixed list of architectures, each one checked against a refere
 | `bert`, `nomic-bert` | sentence-embedding encoders (all-MiniLM, mxbai-embed, nomic-embed) |
 | `modern-bert` | Laya, a decision model answered through `/v1/systemone` and `jitllm decide` |
 
-Vision towers convert beside their language model into one container, and their blocks page and place like any other block.
+Vision segments convert beside their language model into one container, and their blocks page and place like any other block.
 
 | Projector | Families |
 |---|---|
 | `idefics3` | SmolVLM, Idefics3 |
-| `mlp` | LLaVA-style models (a CLIP or SigLIP tower and a two-layer MLP) |
+| `mlp` | LLaVA-style models (a CLIP or SigLIP segment and a two-layer MLP) |
 | `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` | Qwen2-VL, Qwen2.5-VL, Qwen3-VL |
 | `glm4v` | GLM-4.1V, GLM-4.5V, GLM-4.6V |
 | `gemma3`, `gemma3nv`, `gemma4v` | Gemma 3, Gemma 3n (MobileNet-V5), Gemma 4 |

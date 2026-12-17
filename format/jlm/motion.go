@@ -6,8 +6,8 @@ import "fmt"
 // transformer (Kimodo's TwostageDenoiser), the container's text model its
 // text encoder. Its record rides the Vision record's tail, opened by its own
 // tag, so a container with no motion is the bytes it was; its blocks follow
-// the vision and audio blocks in the tower's page array -- motion block j is
-// tower block Vision.NLayer + Audio.NLayer + j.
+// the vision and audio blocks in the segment's page array -- motion block j is
+// segment block Vision.NLayer + Audio.NLayer + j.
 //
 // A step runs the denoiser over windows of rows, one for each guidance
 // branch (Windows), each window TextRows text rows, a timestep row, a
@@ -38,7 +38,7 @@ type Motion struct {
 	Windows, FreeWindows uint32
 	// Parents is each joint's parent, the root its own.
 	Parents []int32
-	Tower   *Tower
+	Segment *Segment
 	Readout Program
 }
 
@@ -94,7 +94,7 @@ func (o MotionOutput) Offset(j int) int {
 	return n
 }
 
-// The motion denoiser's roles. A block's are stored at its tower block's
+// The motion denoiser's roles. A block's are stored at its segment block's
 // index; the seam's (the root stage's output and the body stage's local
 // root input) at the body stage's first block's; the rest in the dense
 // region, the root stage's and the body stage's each a role of its own.
@@ -305,7 +305,7 @@ func encodeMotion(w *wbuf, m *Motion) {
 	for _, p := range m.Parents {
 		w.i32(p)
 	}
-	encodeTower(w, m.Tower)
+	encodeSegment(w, m.Segment)
 	encodeProgram(w, &m.Readout)
 }
 
@@ -323,7 +323,7 @@ func decodeMotion(r *rbuf) *Motion {
 	for i := range m.Parents {
 		m.Parents[i] = r.i32()
 	}
-	m.Tower = decodeTower(r)
+	m.Segment = decodeSegment(r)
 	decodeProgram(r, &m.Readout)
 	return m
 }
@@ -343,15 +343,15 @@ func (m *Motion) Valid() error {
 			m.Joints, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
 	case m.FreeWindows < 2 || m.FreeWindows > m.Windows:
 		return fmt.Errorf("jlm: a motion denoiser of %d guidance windows, %d with no constraint", m.Windows, m.FreeWindows)
-	case m.Tower == nil || len(m.Tower.Chain) != m.MotionBlocks():
-		return fmt.Errorf("jlm: a motion denoiser of %d blocks states no chained tower of them", m.MotionBlocks())
+	case m.Segment == nil || len(m.Segment.Chain) != m.MotionBlocks():
+		return fmt.Errorf("jlm: a motion denoiser of %d blocks states no chained segment of them", m.MotionBlocks())
 	}
 	for j, p := range m.Parents {
 		if p < 0 || int(p) >= len(m.Parents) || int(p) >= j && j != int(p) {
 			return fmt.Errorf("jlm: joint %d's parent is %d", j, p)
 		}
 	}
-	if err := m.Tower.Valid(); err != nil {
+	if err := m.Segment.Valid(); err != nil {
 		return fmt.Errorf("jlm: the motion denoiser: %w", err)
 	}
 	if err := m.Readout.valid("readout"); err != nil {

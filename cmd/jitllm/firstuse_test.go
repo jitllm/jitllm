@@ -162,7 +162,7 @@ func TestRunUpgradesAnOlderContainer(t *testing.T) {
 
 // TestRunReconvertsAContainerNoMigrationReaches: a container of a version no
 // migration reaches is converted again from the GGUF beside it; one carrying a
-// vision tower with no mmproj beside it is refused, naming the command,
+// vision segment with no mmproj beside it is refused, naming the command,
 // rather than rebuilt text-only.
 func TestRunReconvertsAContainerNoMigrationReaches(t *testing.T) {
 	dir := firstUseFolder(t)

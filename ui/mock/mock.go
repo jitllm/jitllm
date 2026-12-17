@@ -121,7 +121,7 @@ func Qwen() Model {
 func Models() []Model { return []Model{Llama(), Qwen()} }
 
 // Sources are the files the Convert tab lists: a GGUF not yet converted, one
-// whose container is there, and a vision tower that goes with its model.
+// whose container is there, and a vision segment that goes with its model.
 func Sources() []catalog.Entry {
 	return []catalog.Entry{
 		{Path: "/mock/Mistral-7B-Instruct-v0.3-Q4_K_M.gguf", Name: "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf",
@@ -131,7 +131,7 @@ func Sources() []catalog.Entry {
 			Kind: catalog.KindGGUF, Size: 807694464, Quant: "Q4_K_M",
 			Target: "/mock/Llama-3.2-1B-Instruct-Q4_K_M.jlm", TargetVersion: catalog.CurrentVersion},
 		{Path: "/mock/mmproj-SmolVLM-256M-Instruct-Q8_0.gguf", Name: "mmproj-SmolVLM-256M-Instruct-Q8_0.gguf",
-			Kind: catalog.KindGGUF, Size: 103741440, Quant: "Q8_0", Tower: true},
+			Kind: catalog.KindGGUF, Size: 103741440, Quant: "Q8_0", Segment: true},
 	}
 }
 

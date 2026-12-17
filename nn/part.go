@@ -32,13 +32,13 @@ const (
 	// PartCopy is a block's output, written apart from x where its form
 	// reads x in the kernel writing it, copied over x (graph.Copy).
 	PartCopy
-	// PartTower is a non-causal call's block whole: a picture's rows, one
-	// run (the card's towerserve.go).
-	PartTower
-	// PartRows is a picture's rows apart from its blocks: a tower's entry
+	// PartSegment is a non-causal call's block whole: a picture's rows, one
+	// run (the card's segmentserve.go).
+	PartSegment
+	// PartRows is a picture's rows apart from its blocks: a segment's entry
 	// or projector (the card's picrows.go).
 	PartRows
-	// PartConv is a convolutional tower's block whole, at its input grid's
+	// PartConv is a convolutional segment's block whole, at its input grid's
 	// rows.
 	PartConv
 	// PartHalves is a binary16 history page's conversion, its floats
@@ -70,8 +70,8 @@ func (k Part) String() string {
 		return "prompt input rows"
 	case PartCopy:
 		return "copy"
-	case PartTower:
-		return "tower block"
+	case PartSegment:
+		return "segment block"
 	case PartRows:
 		return "picture rows"
 	case PartConv:
@@ -115,13 +115,13 @@ const (
 	// written apart from x (servedCopy): a block the composer serves asks
 	// for one where it needs it.
 	CopiedOut Parts = 1 << PartCopy
-	// ComposedTower serves a non-causal call's blocks whole from their
-	// graphs: a vision tower's, over a picture's rows (the card's towerserve.go).
-	ComposedTower Parts = 1 << PartTower
+	// ComposedSegment serves a non-causal call's blocks whole from their
+	// graphs: a vision segment's, over a picture's rows (the card's segmentserve.go).
+	ComposedSegment Parts = 1 << PartSegment
 	// ComposedRows serves a picture's rows apart from its blocks from their
-	// graphs: a tower's entry and projector (RowsPart, picrows.go).
+	// graphs: a segment's entry and projector (RowsPart, picrows.go).
 	ComposedRows Parts = 1 << PartRows
-	// ComposedConv serves a convolutional tower's blocks whole from their
+	// ComposedConv serves a convolutional segment's blocks whole from their
 	// graphs.
 	ComposedConv Parts = 1 << PartConv
 	// ConvertedHalves selects in Stats.ServedPart a binary16 history page's
@@ -136,7 +136,7 @@ const (
 	EveryPart Parts = 1<<NumParts - 2
 	// ComposedStep is every part of a step: its input rows, tables, blocks
 	// (a prompt chunk's and a picture's among them), head and token.
-	ComposedStep = ComposedEmbed | ComposedTable | ComposedBlock | ComposedPrompt | ComposedTower | ComposedRows | ComposedHead | ComposedSample
+	ComposedStep = ComposedEmbed | ComposedTable | ComposedBlock | ComposedPrompt | ComposedSegment | ComposedRows | ComposedHead | ComposedSample
 )
 
 // Steps is what a device served an instance, part by part: the steps the

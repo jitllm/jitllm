@@ -10,7 +10,7 @@ What that buys:
 - **Prefix reuse.** KV pages are keyed by the tokens that produced them, so sessions and runs that share a system prompt or document reuse it without recomputing.
 - **No dependencies.** One self-contained executable per platform (Linux, macOS and Windows, x86-64 and ARM64): no Python, no vendor SDK. It finds the installed CUDA, Vulkan or Metal drivers on its own and falls back to the CPU.
 - **Drop-in APIs.** OpenAI- and Anthropic-compatible streaming endpoints, plus an embeddable Go library, a CLI and a desktop app.
-- **Breadth.** Dense, mixture-of-experts and hybrid recurrent architectures (Llama, Qwen, Gemma, Phi, GPT-OSS, DeepSeek, Kimi Linear and more), vision towers and embedding models.
+- **Breadth.** Dense, mixture-of-experts and hybrid recurrent architectures (Llama, Qwen, Gemma, Phi, GPT-OSS, DeepSeek, Kimi Linear and more), vision segments and embedding models.
 
 Things to know before using or changing it:
 
@@ -37,7 +37,7 @@ Things to know before using or changing it:
 
 ## Code
 
-- [model](https://github.com/jitllm/jitllm/tree/main/model): a loaded model (Open, Config, the tokenizer, the chat template, the graphs it states, its vision tower)
+- [model](https://github.com/jitllm/jitllm/tree/main/model): a loaded model (Open, Config, the tokenizer, the chat template, the graphs it states, its vision segment)
 - [engine](https://github.com/jitllm/jitllm/tree/main/engine): what runs a model (instances, sessions, Prefill/Forward, batching, the Scheduler, KV stores, prefix cache, embeddings)
 - [nn](https://github.com/jitllm/jitllm/tree/main/engine/nn): the kernel entry points the graph calls, and per-shape kernel selection
 - [sched](https://github.com/jitllm/jitllm/tree/main/engine/sched): the worker pool, core sets and memory budgets

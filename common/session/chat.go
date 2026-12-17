@@ -51,7 +51,7 @@ type ChatMessage struct {
 	Role    string
 	Content string
 	// Images are the pictures this turn carries, as paths, placed before
-	// Content. No tower runs them yet: the engine refuses a turn with one.
+	// Content. No segment runs them yet: the engine refuses a turn with one.
 	Images []string
 }
 

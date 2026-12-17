@@ -21,7 +21,7 @@ func kimodoDir(t *testing.T) string {
 
 // TestKimodoStatesItsMotion reads Kimodo's checkpoint: the denoiser is a
 // motion record of its config's geometry and its skeleton's joints, its
-// tower an entry of no input, a chained block for each layer of both
+// segment an entry of no input, a chained block for each layer of both
 // stages over three windows of the longest motion's rows, a head and a
 // readout; every tensor of the checkpoint is placed (each layer's fused
 // projection in three, the input projections without the mask's columns),
@@ -43,7 +43,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 		m.Windows != 3 || m.FreeWindows != 2 {
 		t.Fatalf("the motion record is %+v", m)
 	}
-	ch := m.Tower.Chain
+	ch := m.Segment.Chain
 	rows := int32(3 * (50 + 2 + 300))
 	for i, cb := range ch {
 		w := int32(2 * 1024)
@@ -54,9 +54,9 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Tower.Entry.NIn != 0 || m.Readout.NIn != 0 || len(m.Readout.Ops) == 0 || m.Tower.Head.NIn != 1 {
+	if m.Segment.Entry.NIn != 0 || m.Readout.NIn != 0 || len(m.Readout.Ops) == 0 || m.Segment.Head.NIn != 1 {
 		t.Fatalf("entry of %d inputs, readout of %d inputs and %d ops, head of %d",
-			m.Tower.Entry.NIn, m.Readout.NIn, len(m.Readout.Ops), m.Tower.Head.NIn)
+			m.Segment.Entry.NIn, m.Readout.NIn, len(m.Readout.Ops), m.Segment.Head.NIn)
 	}
 	at := map[jlm.Role]map[int32][]uint64{}
 	for _, e := range s.Tensors {

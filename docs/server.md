@@ -179,7 +179,7 @@ prefills alone (not through the step loop or the session's prompt store), a
 `continue_session` generate decodes plainly, and a session whose speculative
 reply was cut by a stop string inside a round refuses `continue_session`.
 
-Pictures: on a model whose container carries a vision tower, a chat request
+Pictures: on a model whose container carries a vision segment, a chat request
 may carry pictures -- OpenAI `image_url` content parts on
 `/v1/chat/completions`, Anthropic `image` blocks on `/v1/messages`. PNG, JPEG,
 WebP, GIF (its first frame), BMP and TIFF are decoded, inline as a `data:` URL
@@ -187,7 +187,7 @@ WebP, GIF (its first frame), BMP and TIFF are decoded, inline as a `data:` URL
 `media_type` must match the bytes. The pictures keep the order the client sent
 them and go where the model's own chat template puts its image markers (a
 turn's pictures before its text); each is a span of the prompt, named by its
-`ImageKey`, so the prefix cache names the rows after it as it names text. A picture is preprocessed and encoded by the model's tower exactly
+`ImageKey`, so the prefix cache names the rows after it as it names text. A picture is preprocessed and encoded by the model's segment exactly
 as `jitllm run -image` does it.
 
 | Limit | Default | `jitllmd serve` flag |
@@ -226,7 +226,7 @@ or Anthropic `url` source is fetched only when:
 
 Every refusal is a
 400 naming the part (`messages[0].content[1].image_url ...`): a picture sent
-to a model with no tower ("model X does not accept images"), an unsupported
+to a model with no segment ("model X does not accept images"), an unsupported
 or mismatched type, a picture over a limit, undecodable bytes, a remote URL
 with fetching off (the message says how to turn it on), and an audio or file
 part. The Connect API takes pictures as `ChatMessage.images` (`ChatImage`:
@@ -313,7 +313,7 @@ or `EmbedOptions` as the OpenAI routes and calls the one generate or embed path.
   `tools` (the OpenAI shape) go to the model's template and the calls come back
   as `message.tool_calls`, their `arguments` an object; a `tool` turn names its
   function with `tool_name`. `images` (base64, in a message or on
-  `/api/generate`) reach the vision tower within the picture limits above.
+  `/api/generate`) reach the vision segment within the picture limits above.
 - **Loading.** A request with no messages or an empty prompt loads the model
   (`done_reason: "load"`). `keep_alive` (`"5m"`, or seconds) unloads the model
   that long after the reply, `0` at once (`done_reason: "unload"` on an empty

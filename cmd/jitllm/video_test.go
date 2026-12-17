@@ -31,13 +31,13 @@ func writeFrames(t *testing.T, frames []image.Image, names []string) string {
 	return dir
 }
 
-// TestVideoRunsThroughTheTower runs `jitllm run -video` on the Qwen2-VL
+// TestVideoRunsThroughTheSegment runs `jitllm run -video` on the Qwen2-VL
 // fixture, completed by its chat template: a directory of four frames of a
 // disc moving across a gradient, read in name order. The same frames under
 // names that sort them backwards answer as the frames reversed do and not
 // as the frames in order, so the video reaches the model and its frames in
 // the directory's name order; a directory holding no frame is refused.
-func TestVideoRunsThroughTheTower(t *testing.T) {
+func TestVideoRunsThroughTheSegment(t *testing.T) {
 	path := modelPath(t, "synth-qwen2vl-vlm.jlm")
 	var frames, rev []image.Image
 	for f := range 4 {

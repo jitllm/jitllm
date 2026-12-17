@@ -64,7 +64,7 @@ type Store struct {
 	Draft       state.Signal[string]
 	// Attach is the pictures waiting to go with the next message, as paths.
 	Attach state.Signal[[]string]
-	// Vision is true while the loaded model carries a vision tower. Without
+	// Vision is true while the loaded model carries a vision segment. Without
 	// one there is nothing to send a picture to, and the attach control says
 	// so by being disabled rather than by failing at Send.
 	Vision state.Signal[bool]

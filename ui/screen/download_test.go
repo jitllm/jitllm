@@ -19,7 +19,7 @@ import (
 	"github.com/jitllm/jitllm/ui/app"
 )
 
-// firstText is the first library entry with no vision tower.
+// firstText is the first library entry with no vision segment.
 func firstText(t *testing.T) (library.Model, int) {
 	for i, m := range library.Models() {
 		if !m.Vision() {

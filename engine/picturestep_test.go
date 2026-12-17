@@ -9,7 +9,7 @@ import (
 )
 
 // TestAPictureStepsBesideDecode is batching with a picture for every stated
-// tower: in StepRuns a session's prompt carrying a picture prefills beside two
+// segment: in StepRuns a session's prompt carrying a picture prefills beside two
 // sessions decoding, and then the three decode together. Teacher-forced
 // against each session alone on the same device: every logit row within the
 // step band, the picture's session's from its prompt's end. It selects what
@@ -23,7 +23,7 @@ func TestAPictureStepsBesideDecode(t *testing.T) {
 	for i := range grey.Pix {
 		grey.Pix[i] = 128
 	}
-	for _, src := range towerFixtures(t) {
+	for _, src := range segmentFixtures(t) {
 		t.Run(src.name, func(t *testing.T) {
 			m, err := model.Open(pairContainer(t, src))
 			if err != nil {

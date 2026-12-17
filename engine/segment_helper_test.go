@@ -14,21 +14,21 @@ func segOf(m *model.Model, k model.InputKind) *model.Segment {
 	return nil
 }
 
-func graphsOf(m *model.Model, k model.InputKind) *model.TowerGraphs {
+func graphsOf(m *model.Model, k model.InputKind) *model.SegmentGraphs {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Graphs
 	}
 	return nil
 }
 
-func pixelSeg(m *model.Model) *model.Segment        { return segOf(m, model.InputPixels) }
-func pixelGraphs(m *model.Model) *model.TowerGraphs { return graphsOf(m, model.InputPixels) }
-func pcmGraphs(m *model.Model) *model.TowerGraphs   { return graphsOf(m, model.InputPCM) }
-func rowsGraphs(m *model.Model) *model.TowerGraphs  { return graphsOf(m, model.InputRows) }
+func pixelSeg(m *model.Model) *model.Segment          { return segOf(m, model.InputPixels) }
+func pixelGraphs(m *model.Model) *model.SegmentGraphs { return graphsOf(m, model.InputPixels) }
+func pcmGraphs(m *model.Model) *model.SegmentGraphs   { return graphsOf(m, model.InputPCM) }
+func rowsGraphs(m *model.Model) *model.SegmentGraphs  { return graphsOf(m, model.InputRows) }
 
 // runOf is the instance's run of the segment reading inputs of kind k, nil
 // for none.
-func runOf(s *Instance, k model.InputKind) *towerRun {
+func runOf(s *Instance, k model.InputKind) *segmentRun {
 	if i := s.m.SegmentOf(k); i >= 0 && i < len(s.encoders) {
 		return s.encoders[i].run
 	}
@@ -68,7 +68,7 @@ func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
 
 // inputEncoder encodes inputs through an instance's segments into buffers
 // it keeps from one encode to the next, as the prefill keeps its own
-// (towerRun.buffers): a warm encode's allocations are the engine's.
+// (segmentRun.buffers): a warm encode's allocations are the engine's.
 type inputEncoder struct {
 	s         *Instance
 	pic       model.PictureInput
@@ -162,7 +162,7 @@ func setPair(sp *model.Span, a, b image.Image) {
 }
 
 // decodePicture is img's words and layout in tr's scratch.
-func decodePicture(tr *towerRun, img image.Image) ([]uint32, model.PictureLayout, error) {
+func decodePicture(tr *segmentRun, img image.Image) ([]uint32, model.PictureLayout, error) {
 	if err := (&model.PictureInput{Img: img}).Decode(&tr.in); err != nil {
 		return nil, model.PictureLayout{}, err
 	}

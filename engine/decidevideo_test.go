@@ -33,7 +33,7 @@ func videoMatchesItsGolden(t *testing.T, gguf, gold string, tol, fps float64) {
 	if !ok {
 		testmodels.Missing(t, "MODEL MISSING: %s (scripts/decisiongold.sh names its source)", testmodels.Path(gguf))
 	}
-	m, err := model.Open(jlmOfPair(t, src, towerOf(src)))
+	m, err := model.Open(jlmOfPair(t, src, segmentOf(src)))
 	if err != nil {
 		t.Fatal(err)
 	}

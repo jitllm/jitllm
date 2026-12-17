@@ -22,7 +22,7 @@ type ShardPlan struct {
 	// ByType is the container's tensor bytes by type, planes aligned.
 	ByType map[jlm.Type]uint64
 	// Ignored is how many source tensors are named and not carried (a vision
-	// tower the converter does not build).
+	// segment the converter does not build).
 	Ignored int
 }
 

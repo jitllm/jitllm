@@ -179,10 +179,10 @@ embed/embeddinggemma-300M-BF16-lcpp.gguf           unsloth/embeddinggemma-300m-G
 # convert/gguf's header test pins this file (it still reads it from a fixed path)
 embed/MiniLM-L6-v2.Q8_0.gguf                       leliuga/all-MiniLM-L6-v2-GGUF                          all-MiniLM-L6-v2.Q8_0.gguf                                                      25008064     default
 embed/modernbert-embed-base-Q8_0.gguf              keisuke-miyako/modernbert-embed-base-gguf-q8_0         modernbert-embed-base-Q8_0.gguf                                                 160208800    default
-# Pixtral-12B, its tower's [IMG_BREAK] row: the census and the llama-mtmd gate
+# Pixtral-12B, its segment's [IMG_BREAK] row: the census and the llama-mtmd gate
 pixtral/pixtral-12b-Q4_K_M.gguf                    ggml-org/pixtral-12b-GGUF                              pixtral-12b-Q4_K_M.gguf                                                         7477204608   default
 pixtral/mmproj-pixtral-12b-Q8_0.gguf               ggml-org/pixtral-12b-GGUF                              mmproj-pixtral-12b-Q8_0.gguf                                                    463091616    default
-# moondream2, an MLP projector over its tower's post-norm, and its own tokenizer:
+# moondream2, an MLP projector over its segment's post-norm, and its own tokenizer:
 # the census and the llama-mtmd gate
 moondream2/moondream2-text-model-f16_ct-vicuna.gguf ggml-org/moondream2-20250414-GGUF                     moondream2-text-model-f16_ct-vicuna.gguf                                        2839535072   default
 moondream2/moondream2-mmproj-f16-20250414.gguf     ggml-org/moondream2-20250414-GGUF                      moondream2-mmproj-f16-20250414.gguf                                             909777984    default

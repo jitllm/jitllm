@@ -4,7 +4,7 @@
 #
 #   scripts/soundgold.sh            (ffmpeg on PATH; the goldens were made by ffmpeg 6.1.1)
 #
-# THE ORACLE FOR THE SOUND OP (graph.OpSound, composer.SWR, composer.MonoMix). An audio tower's processor reads
+# THE ORACLE FOR THE SOUND OP (graph.OpSound, composer.SWR, composer.MonoMix). An audio segment's processor reads
 # 16 kHz mono samples, and transformers' audio pipeline makes them from a file with
 # `ffmpeg -i - -ac 1 -ar 16000 -f f32le`: libswresample's rematrix to mono and its resampler at its defaults. A clip
 # is held to the samples ffmpeg writes for it, not to a resampler that sounds right. Each clip is generated here

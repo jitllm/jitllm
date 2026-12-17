@@ -22,8 +22,8 @@ func TestLibraryArgsExpandsANameAndNothingElse(t *testing.T) {
 			continue
 		}
 		got := libraryArgs([]string{v.Name})
-		if tr, _ := v.TowerRef(); len(got) != 2 || got[1] != tr.String() {
-			t.Errorf("a vision model's tower was not passed: %q", got)
+		if tr, _ := v.SegmentRef(); len(got) != 2 || got[1] != tr.String() {
+			t.Errorf("a vision model's segment was not passed: %q", got)
 		}
 		break
 	}
