@@ -238,6 +238,11 @@ const (
 // subgroup, and a memory rate inside the band above -- never by its product
 // name: two parts share a name, and the limits say which part this is.
 //
+// The memory rate it is paired on is the one the device STATES (its clock
+// over its bus, or the host's where its memory is the host's); where nothing
+// states one, the rate is not compared at all and the other limits say which
+// part this is.
+//
 // A CPU is paired by its model, which is the only thing it states: an x86
 // states its model through CPUID and no architecture, and the table's CPU
 // rows carry nothing else to compare. A GPU that states no unit count is
@@ -250,7 +255,14 @@ func Row(s Stated) (Profile, bool) {
 	if s.Units <= 0 {
 		return Profile{}, false
 	}
-	peak, _ := s.MemoryRate()
+	// Only a rate the device itself states can say which part a row was
+	// measured on. The figure a derivation stands in for an unstated one --
+	// the host's -- is not this device's, and comparing a row against it
+	// would reject every row of a card whose runtime names no memory clock.
+	peak := 0.0
+	if s.MemoryStated() {
+		peak, _ = s.MemoryRate()
+	}
 	best, found := Profile{}, false
 	for _, p := range hardware() {
 		switch {

@@ -143,6 +143,23 @@ func TestARowOfTheSameHardwareWins(t *testing.T) {
 	if ran == 0 {
 		t.Fatal("no GPU row was paired with the hardware it was measured on")
 	}
+	// And a device whose runtime states NO memory clock and no bus still
+	// takes its row: the rate a derivation would stand in for it is the
+	// host's, which is not this device's, and pairing a row against that
+	// rejects every row of every card under an API that names no clock.
+	for _, p := range hardware() {
+		if p.Device.Kind != composer.DeviceGPU || p.Device.Units == 0 {
+			continue
+		}
+		s := Stated{API: p.API, Name: "a card under an API that states no clocks", Kind: composer.DeviceGPU,
+			Units: p.Device.Units, Slots: p.Device.Slots, Lanes: p.Device.Lanes,
+			Host: &Device{Bandwidth: 5.565e10}}
+		q := Of(s)
+		if q.Source != "probe" || q.Device != p.Device {
+			t.Errorf("%s on %s stating no memory clock is priced from %q, want its measured row",
+				p.Name, p.API, q.Source)
+		}
+	}
 }
 
 // TestTwoIdenticalCardsDoNotCollapse holds two devices of one product name
