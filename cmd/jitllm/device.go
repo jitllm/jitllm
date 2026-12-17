@@ -39,7 +39,8 @@ func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGro
 // several cards and the placement question is "which of them", not "GPU or
 // not". gpu.ParseDevices is the grammar:
 //
-//	auto                 one device, measured -- and no GPU is a CPU machine
+//	auto                 the device measured best and every other card of its
+//	                     backend, with the CPU -- and no GPU is a CPU machine
 //	all, gpu             every distinct device on the host, fastest first
 //	cpu                  no device at all
 //	gpu:N                the Nth device backend.Open reports
@@ -47,10 +48,10 @@ func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGro
 //	cuda:0, vulkan:1     one named device, by ordinal (CUDA) or index/name (Vulkan)
 //	...=3G               that device's weight budget, overriding -vram
 //
-// auto stays one device on purpose, and a bare backend name or `all` asks for
-// the rest: each change of device costs the residual stream a round trip home,
-// so the router fills the fastest card first and a second one takes only what
-// the first could not hold. A selector pins exactly one device.
+// Each change of device costs the residual stream a round trip home, so the
+// router places a model on the fewest cards that hold it, fastest first: a
+// model that fits one card stays on it, and auto's other cards take only what
+// it could not hold. A selector pins exactly one device.
 //
 // -vram 0 (the default) asks each device what it has free and leaves headroom.
 // See tier.budgetFor.

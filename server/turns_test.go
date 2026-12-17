@@ -29,7 +29,14 @@ import (
 // charges with every block placed beside the other's kept code and what both
 // charge with every block placed. Below that, the model taking its turn
 // runs some blocks on the CPU and its reply is the card's against the CPU's,
-// a tie apart from its reply alone (RULE 11c).
+// a tie apart from its reply alone (RULE 11c). What both charge is not the
+// sum of each alone: a form a placement asks room for (a row walk, a prompt
+// part) is formed where the room holds it and declined where it does not, so
+// the second model loaded beside the first charges less whole than alone. It
+// is measured as the card places them: both loaded under the least budget
+// the turns need, the second's missing blocks priced at its blocks' charge.
+// The load under the budget between the two is then held to the second
+// model's not being whole, or the turns would have nothing to move.
 func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 	devs := testdevices.Take(t, 1, "cuda:0")
 	files := []string{"Qwen3-0.6B-Q8_0.jlm", "Llama-3.2-1B-Instruct-Q4_K_M.jlm"}
@@ -91,29 +98,58 @@ func TestModelsTakeTurnsOnTheCard(t *testing.T) {
 		return replies, whole, kept
 	}
 	_, whole, kept := alone([]string{devs[0], nn.CPU})
-	both := whole[0] + whole[1]
 	need := max(whole[0]+kept[1], whole[1]+kept[0])
 	t.Logf("the card spends %v on each model whole and keeps %v once its blocks leave", whole, kept)
-	if need >= both {
-		t.Fatalf("PRECONDITION: one model whole beside the other's kept code needs %d bytes, both whole %d: no budget holds one and not both", need, both)
-	}
 	// The CPU is listed: it is where a turn moves the other model's blocks.
-	devIDs := []string{devs[0] + "=" + strconv.FormatUint((need+both)/2, 10), nn.CPU}
-	ref, whole2, _ := alone(devIDs)
-	t.Logf("budget %s: each alone spends %v", devIDs[0], whole2)
-	shared := func(leases int) ([][]int32, engine.TurnStats) {
+	budget := func(n uint64) []string { return []string{devs[0] + "=" + strconv.FormatUint(n, 10), nn.CPU} }
+	// load opens both models under devIDs as the turns do, and what the card
+	// spends on each and how many of the second's blocks it holds.
+	load := func(e *Engine, devIDs []string) (spent [2]uint64, held int) {
 		t.Helper()
-		e := New(admitConfig(Config{Version: "test", NoMemCache: true, TurnLeases: leases,
-			TurnTTFT: time.Nanosecond, TurnTBT: time.Hour}))
-		defer e.Close()
+		var lms []*LoadedModel
 		for i, f := range files {
 			id := string(rune('a' + i))
-			if _, err := e.LoadModel(LoadOptions{Path: modelPath(t, f), ModelID: id, DeviceIDs: devIDs}); err != nil {
+			lm, err := e.LoadModel(LoadOptions{Path: modelPath(t, f), ModelID: id, DeviceIDs: devIDs})
+			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := e.CreateSession(SessionOptions{ModelID: id, SessionID: id, MaxSeq: 160}); err != nil {
 				t.Fatal(err)
 			}
+			lms = append(lms, lm)
+		}
+		for i, lm := range lms {
+			if g := lm.gpuTier(); g != nil {
+				spent[i] = g.Stats().BudgetUsed
+			}
+		}
+		return spent, instBlocks(lms[1])
+	}
+	turnConfig := func(leases int) Config {
+		return Config{Version: "test", NoMemCache: true, TurnLeases: leases, TurnTTFT: time.Nanosecond, TurnTBT: time.Hour}
+	}
+	spent, held := func() ([2]uint64, int) {
+		probe := New(admitConfig(turnConfig(1)))
+		defer probe.Close()
+		return load(probe, budget(need))
+	}()
+	if held == nLayer[1] {
+		t.Fatalf("PRECONDITION: under the %d bytes one model whole beside the other's kept code needs, the card holds both whole (%v): no budget holds one and not both", need, spent)
+	}
+	both := spent[0] + spent[1] + uint64(nLayer[1]-held)*((whole[1]-kept[1])/uint64(nLayer[1]))
+	t.Logf("under %d bytes the card spends %v and holds %d of %s's %d blocks: both whole spend %d", need, spent, held, files[1], nLayer[1], both)
+	if need >= both {
+		t.Fatalf("PRECONDITION: one model whole beside the other's kept code needs %d bytes, both whole %d: no budget holds one and not both", need, both)
+	}
+	devIDs := budget((need + both) / 2)
+	ref, whole2, _ := alone(devIDs)
+	t.Logf("budget %s: each alone spends %v", devIDs[0], whole2)
+	shared := func(leases int) ([][]int32, engine.TurnStats) {
+		t.Helper()
+		e := New(admitConfig(turnConfig(leases)))
+		defer e.Close()
+		if spent, held := load(e, devIDs); held == nLayer[1] {
+			t.Fatalf("PRECONDITION: the card holds both models whole under %s (%v): the turns have nothing to move", devIDs[0], spent)
 		}
 		got := make([][]int32, len(files))
 		started := make(chan struct{})

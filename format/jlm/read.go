@@ -3,7 +3,6 @@ package jlm
 import (
 	"fmt"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1124,17 +1123,13 @@ func (f *File) readAt(dst []byte, off int64) error {
 	if f.direct != nil && directOK(off, len(dst)) && aligned(dst) {
 		h = f.direct
 	}
-	g := ReadThreads
-	// Below a few MiB the goroutines cost more than the queue depth buys, and
-	// the metadata reads above go through here too.
-	if len(dst) < 4<<20 || g < 2 {
+	// The metadata reads above go through here too, unsplit.
+	g := pieces(len(dst))
+	if g < 2 {
 		f.ioStart(len(dst))
 		defer f.ioEnd()
 		_, err := h.ReadAt(dst, off)
 		return err
-	}
-	if n := runtime.GOMAXPROCS(0) * 4; g > n {
-		g = n
 	}
 	chunk := (len(dst) + g - 1) / g
 	// Every worker's slice must also be aligned for the direct handle, so the
