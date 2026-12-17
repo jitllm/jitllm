@@ -47,6 +47,13 @@ func (g *devTier) servedRowTakeOf(req backend.Buf, w, rows, out int) (*servedPar
 	return sv, nil
 }
 
+// takeRows is the rows a row take out of a scratch of rows rows is formed
+// at: the request names the row and the form clamps it to the rows it was
+// formed at, its only use of them, so one form at the reserved prompt width
+// serves every scratch up to it -- a chunk of any rows, every grain width --
+// and a wider scratch has its own.
+func (g *devTier) takeRows(rows int) int { return max(rows, g.promptW) }
+
 // servedRowTake is the row of rows rows of w floats hb's request names
 // moved into a row of its own (graph.TakeRow), formed through the composer
 // like any other part.

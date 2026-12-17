@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
@@ -84,6 +85,11 @@ type composedPart struct {
 // lane's.
 type partForm struct {
 	codes []partCode
+	// asks is each served key that asked for this form, named (FormKernels).
+	asks []string
+	// kerns is the device's kernels, which the codes' are taken from and
+	// go back to.
+	kerns *kernCache
 	args  [][]partArg
 	// own is each of the form's own buffers: its bytes, and the words a
 	// constant is written with.
@@ -443,7 +449,7 @@ func (g *devTier) composedLanes() (int, error) {
 // compilePart compiles what the composer formed for sl at a step of rows.
 func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int) (*partForm, error) {
 	gr := sl.graph
-	f := &partForm{}
+	f := &partForm{kerns: &g.kerns}
 	io := map[graph.ValueID]partArg{}
 	for i, v := range gr.In {
 		io[v] = partArg{kind: partIn, i: i}
@@ -548,7 +554,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 				args = append(args, partArg{kind: partOwn, i: i})
 			default:
 				for _, k := range kerns[ci+1:] {
-					k.Close()
+					g.kerns.release(k)
 				}
 				f.close()
 				return nil, fmt.Errorf("%s binds %+v, which the part's call site does not provide", c.Name, o)
@@ -1176,20 +1182,47 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 	return matrix, nil
 }
 
-// compileCodes compiles each code's GPU kernel: side by side, on as many
-// goroutines as the process runs threads, where the device's compiles run
+// compileCodes is each code's GPU kernel: one the device holds already
+// (kernCache) taken, the rest compiled once each, side by side on as many
+// goroutines as the process runs threads where the device's compiles run
 // beside each other (backend.ConcurrentCompiler), else one after another. On
-// an error it closes what it compiled.
+// an error it lets go of what it took and compiled.
 func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) {
+	keys, err := kernelKeys(codes)
+	if err != nil {
+		return nil, err
+	}
 	kerns := make([]backend.Kernel, len(codes))
 	errs := make([]error, len(codes))
+	// A code the device holds is taken; of the rest, one of each kernel
+	// compiles and its equals in this form take it after.
+	var todo []int
+	same := make([]int, len(codes))
+	c := &g.kerns
+	c.mu.Lock()
+	for i, cd := range codes {
+		same[i] = i
+		if kerns[i] = c.find(keys[i], cd.GPU); kerns[i] != nil {
+			continue
+		}
+		for _, j := range todo {
+			if keys[j] == keys[i] && reflect.DeepEqual(codes[j].GPU, cd.GPU) {
+				same[i] = j
+				break
+			}
+		}
+		if same[i] == i {
+			todo = append(todo, i)
+		}
+	}
+	c.mu.Unlock()
 	workers := 1
-	if c, ok := g.dev.(backend.ConcurrentCompiler); ok && c.ConcurrentCompile() {
-		workers = min(runtime.GOMAXPROCS(0), len(codes))
+	if cc, ok := g.dev.(backend.ConcurrentCompiler); ok && cc.ConcurrentCompile() {
+		workers = min(runtime.GOMAXPROCS(0), len(todo))
 	}
 	if workers <= 1 {
-		for i, c := range codes {
-			if kerns[i], errs[i] = g.compile(c.GPU); errs[i] != nil {
+		for _, i := range todo {
+			if kerns[i], errs[i] = g.compile(codes[i].GPU); errs[i] != nil {
 				break
 			}
 		}
@@ -1199,29 +1232,48 @@ func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for i := w; i < len(codes); i += workers {
+				for t := w; t < len(todo); t += workers {
+					i := todo[t]
 					kerns[i], errs[i] = g.compile(codes[i].GPU)
 				}
 			}()
 		}
 		wg.Wait()
 	}
-	for i, err := range errs {
-		if err != nil {
-			for _, k := range kerns {
-				if k != nil {
-					k.Close()
-				}
+	for _, i := range todo {
+		if errs[i] == nil {
+			continue
+		}
+		for _, j := range todo {
+			if kerns[j] != nil {
+				kerns[j].Close()
+				kerns[j] = nil
 			}
-			return nil, fmt.Errorf("compiling %s: %w", codes[i].Name, err)
+		}
+		for j, k := range kerns {
+			if k != nil && same[j] == j {
+				c.release(k)
+			}
+		}
+		return nil, fmt.Errorf("compiling %s: %w", codes[i].Name, errs[i])
+	}
+	g.KernelsShared += len(codes) - len(todo)
+	c.mu.Lock()
+	for _, i := range todo {
+		kerns[i] = c.hold(keys[i], codes[i].GPU, kerns[i])
+	}
+	for i, j := range same {
+		if j != i {
+			kerns[i] = c.find(keys[j], codes[j].GPU)
 		}
 	}
+	c.mu.Unlock()
 	return kerns, nil
 }
 
 func (f *partForm) close() {
 	for _, c := range f.codes {
-		c.k.Close()
+		f.kerns.release(c.k)
 	}
 	f.codes = nil
 }
@@ -1531,6 +1583,16 @@ type servedKey struct {
 	context int
 }
 
+// String names the ask: its part, block, rows and what else keys it.
+func (sk servedKey) String() string {
+	block := -1
+	if sk.graph != nil {
+		block = sk.graph.Block
+	}
+	return fmt.Sprintf("%s block %d rows %d keys %d page %d seqs %d held %d stream %v latent %v context %d",
+		sk.kind, block, sk.rows, sk.keys, sk.page, sk.seqs, sk.held, sk.stream, sk.latent, sk.context)
+}
+
 // servedPart is a served part and its form, with the arguments its launch
 // binds, reused every step: its own instance, or for a prompt part none,
 // its instance its scratch's (promptInst).
@@ -1762,12 +1824,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 				g.FormsKept++
 				g.KernelsKept += len(f.codes)
 			}
+			f.asks = append(f.asks, sk.String())
 			break
 		}
 		if f, err = g.compilePart(&sl, codes, sk.rows); err == nil {
 			g.PartsFormed++
 			g.PartKernels += len(codes)
 			f.key = key
+			f.asks = append(f.asks, sk.String())
 			g.servedForms[key] = f
 			break
 		}
