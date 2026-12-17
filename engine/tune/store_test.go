@@ -636,30 +636,58 @@ func TestACardOfNoRowIsDerived(t *testing.T) {
 // TestACardStatingNoMemoryRateIsMeasured holds the chain to answering a card
 // whose runtime states no memory clock and no bus -- a discrete card under
 // Vulkan, which states neither in core Vulkan nor in either vendor extension
-// -- rather than refusing it. The rate is MEASURED once and kept under the
+// -- rather than refusing it. The rate is MEASURED, at the one place the
+// store measures (Measure, which runs at device open), and kept under the
 // card's UUID with no API and no driver, so the Vulkan view of a card the
 // CUDA backend already measured reads that measurement instead of measuring
 // again: one physical device under two backends is one device, and the rate
 // its memory serves is the card's.
 //
-// The violations: a refusal (ok false, or no profile), a rate of zero the
-// estimate would read as free, and a second measurement of a card another
-// backend already measured.
+// Card itself runs nothing on the device: it reads what Measure left, and
+// where nothing has measured the card it still prices it, from the figure
+// standing in. The violations: a refusal, a rate of zero the estimate would
+// read as free, and the entry keyed per API, which makes the second backend
+// measure the same card again.
 func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
-	e := tune.NewMemory()
-	var reads int
-	s, n := counted(e, tableHost(), 1e9, tune.WithReadRate(func(backend.Device) (float64, error) {
-		reads++
-		return 4.2e11, nil
-	}))
 	// What a discrete card states through Vulkan: its units, the threads it
 	// holds resident and its subgroup, and no architecture, no clock, no
 	// memory clock and no bus at all.
 	bare := card{name: "a card under an API that states no clocks", api: "spirv", uuid: "ee", driver: "v1", units: 40, slots: 40960}
+	// A store whose card probe fails and whose read succeeds: the card the
+	// probe's forms do not run on is still a card whose memory can be read.
+	var reads int
+	e := tune.NewMemory()
+	s, _ := counted(e, tableHost(), 1e9,
+		tune.WithProbes(func(*cpu.Target) (cost.Device, error) {
+			return cost.Device{Device: composer.Device{Kind: composer.DeviceCPU, Slots: 6, Lanes: 8}, Bandwidth: 1e9}, nil
+		}, func(backend.Device) (cost.Device, error) {
+			return cost.Device{}, errors.New("this card's probe does not run here")
+		}),
+		tune.WithReadRate(func(backend.Device) (float64, error) {
+			reads++
+			return 4.2e11, nil
+		}))
 	if un := s.Unstated(bare); len(un) != 1 || !strings.Contains(un[0], "memory rate") {
 		t.Fatalf("a card stating no clock and no bus reports %v as unstated, want its memory rate alone", un)
 	}
+	// Before anything measured it, it is priced from the figure standing in
+	// -- not refused.
 	p, ok := s.Card(bare)
+	if !ok || !strings.Contains(p.Source, "standing in") || !(p.Device.Bandwidth > 0) {
+		t.Fatalf("before measuring: %g B/s from %q (%v); a device is priced, never refused", p.Device.Bandwidth, p.Source, ok)
+	}
+	if reads != 0 {
+		t.Fatalf("Card measured the device %d times; Card reads what Measure left and runs nothing", reads)
+	}
+	// Measure is where it is measured, and the card probe failing is not the
+	// end of it: the rate its memory serves is read instead.
+	if err := s.Measure(nil, []backend.Device{bare}, false); err == nil {
+		t.Fatal("the failing card probe was not reported")
+	}
+	if reads != 1 {
+		t.Fatalf("the rate was read %d times, want once", reads)
+	}
+	p, ok = s.Card(bare)
 	if !ok {
 		t.Fatal("a card stating no memory rate was refused; jitllm does not refuse a device")
 	}
@@ -669,28 +697,26 @@ func TestACardStatingNoMemoryRateIsMeasured(t *testing.T) {
 	if p.Device.Slots != 40960 || p.Device.Lanes != 32 {
 		t.Fatalf("priced with %d slots and %d lanes, want what its runtime states", p.Device.Slots, p.Device.Lanes)
 	}
-	if reads != 1 {
-		t.Fatalf("the rate was measured %d times, want once", reads)
+	// The same card under another backend reads that one measurement.
+	other := card{name: "the same card under another backend", api: "spirv", uuid: "ee", driver: "v2", units: 40, slots: 40960}
+	if q, ok := s.Card(other); !ok || q.Device.Bandwidth != 4.2e11 || reads != 1 {
+		t.Fatalf("another backend's view is priced at %g B/s after %d reads, want the one measurement", q.Device.Bandwidth, reads)
 	}
-	// The second ask reads what the first measured.
-	if q, ok := s.Card(bare); !ok || q.Device.Bandwidth != 4.2e11 || reads != 1 {
-		t.Fatalf("asked again, priced at %g B/s after %d reads", q.Device.Bandwidth, reads)
-	}
-	// The same card under another backend, which states its clocks: the
-	// profile measured under its UUID answers it without another read.
-	same := card{name: "the same card under another backend", api: "ptx", uuid: "ee", driver: "cuda13000",
+	// And a card whose own probe DOES run leaves the rate its profile
+	// measured under the same key, for the other backend's view of it.
+	w := tune.NewMemory()
+	u, n := counted(w, tableHost(), 1e9, tune.WithReadRate(func(backend.Device) (float64, error) {
+		return 0, errors.New("no read is needed when the card's own probe ran")
+	}))
+	full := card{name: "the same card under CUDA", api: "ptx", uuid: "ff", driver: "cuda13000",
 		arch: "sm_90", units: 47, slots: 47 * 2048, clock: 1.98e9, memClock: 2.619e9, bus: 5120}
-	if err := s.Measure(nil, []backend.Device{same}, false); err != nil || *n != [2]int{0, 1} {
+	if err := u.Measure(nil, []backend.Device{full}, false); err != nil || *n != [2]int{0, 1} {
 		t.Fatalf("probed %v (%v)", *n, err)
 	}
-	other := card{name: "a third view of that card", api: "spirv", uuid: "ee", driver: "v2", units: 40, slots: 40960}
-	r, ok := s.Card(other)
-	if !ok {
-		t.Fatal("a card another backend has measured was refused")
-	}
-	if r.Device.Bandwidth != 1e10 || reads != 1 {
-		t.Fatalf("priced at %g B/s after %d reads, want the %g B/s the other backend measured and no second read",
-			r.Device.Bandwidth, reads, 1e10)
+	vk := card{name: "that card under Vulkan", api: "spirv", uuid: "ff", driver: "v1", units: 40, slots: 40960}
+	r, ok := u.Card(vk)
+	if !ok || r.Device.Bandwidth != 1e10 || !strings.Contains(r.Source, "read on this machine") {
+		t.Fatalf("the Vulkan view reads %g B/s from %q, want the %g B/s the CUDA probe measured", r.Device.Bandwidth, r.Source, 1e10)
 	}
 	// A store that measures nothing still prices it, from what it states.
 	off, _ := counted(tune.NewMemory(), tableHost(), 1e9, tune.WithMeasure(false))

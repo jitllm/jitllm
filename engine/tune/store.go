@@ -243,6 +243,9 @@ func tableHost() (cost.Profile, bool) {
 // device that states no subgroup, no residency and no memory rate, on a host
 // the table holds no row of either -- and a caller then measures the device
 // its own way rather than pricing it from nothing.
+//
+// Card itself runs nothing on the device and takes no lock: it reads what
+// Measure left, and Measure is what measures, at device open.
 func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 	if s != nil {
 		if k, ok := cardOf(d); ok {
@@ -263,20 +266,10 @@ func (s *Store) Card(d backend.Device) (cost.Profile, bool) {
 	return p, Sound(p.Device, composer.DeviceGPU)
 }
 
-// Unstated names the figures nothing states of card d and only a measurement
-// gives (cost.Stated.Unstated): what a derivation of it stands in for. Empty
-// where its runtime and its architecture state every figure the derivation
-// reads.
-func (s *Store) Unstated(d backend.Device) []string { return s.stated(d).Unstated() }
-
-// memoryRate is the bytes a second card d's memory serves as this machine
-// measured it: the rate kept under d's UUID by whichever backend measured it
-// (memoryOf), else a read measured now and kept there. It is what answers a
-// device whose runtime states no memory clock and no bus -- the probe
-// measures what no runtime states, as it measures a residency none states
-// (probe.Threads) -- and it runs once a card, not once a step. False for a
-// store that measures nothing, a card with no identity, or a read that
-// failed.
+// memoryRate is the rate card d's memory serves as this machine measured it,
+// under d's UUID and whichever backend measured it (memoryOf). It is what
+// answers a device whose runtime states no memory clock and no bus; Measure
+// is what puts it there.
 func (s *Store) memoryRate(d backend.Device) (float64, bool) {
 	if s == nil {
 		return 0, false
@@ -285,28 +278,14 @@ func (s *Store) memoryRate(d backend.Device) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
-	if r, ok := s.savedRate(k); ok {
-		return r, true
-	}
-	if !s.measure {
-		return 0, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if r, ok := s.savedRate(k); ok {
-		return r, true
-	}
-	s.say("the rate " + probe.GPUName(d) + "'s memory serves, which its runtime does not state")
-	r, err := s.rate(d)
-	s.probes.Add(1)
-	if err != nil || !(r > 0) || math.IsInf(r, 0) {
-		return 0, false
-	}
-	if b, err := json.Marshal(r); err == nil {
-		s.e.Save(k, b)
-	}
-	return r, true
+	return s.savedRate(k)
 }
+
+// Unstated names the figures nothing states of card d and only a measurement
+// gives (cost.Stated.Unstated): what a derivation of it stands in for. Empty
+// where its runtime and its architecture state every figure the derivation
+// reads.
+func (s *Store) Unstated(d backend.Device) []string { return s.stated(d).Unstated() }
 
 // savedRate is the memory rate kept under k, where it is a finite positive
 // one.
@@ -477,6 +456,15 @@ func (s *Store) Measure(t *cpu.Target, cards []backend.Device, again bool) error
 					// the same card, whose runtime may state no memory
 					// clock and no bus at all (Card).
 					s.keepRate(j.d, d.Bandwidth)
+				} else if r, e := s.rate(j.d); e == nil {
+					// The card's probe did not run, and the rate its memory
+					// serves is the one figure a derivation of a card whose
+					// runtime states no memory clock cannot state at all
+					// (cost.Stated.MemoryStated): measure that much, so the
+					// card is priced from a measurement of itself rather
+					// than from a figure standing in.
+					s.probes.Add(1)
+					s.keepRate(j.d, r)
 				}
 				errs[i] = err
 			}
