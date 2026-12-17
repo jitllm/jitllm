@@ -361,8 +361,9 @@ func hfByteLevelNormalizer(norm json.RawMessage) (nfc bool, err error) {
 //
 // The shape is byte fallback, spaces escaped to ▁, and nothing splitting the
 // text before the merges. HuggingFace writes it as a normalizer (Prepend "▁",
-// Replace " " -> "▁") with no pre-tokenizer (llama, gemma) or as a Metaspace
-// pre-tokenizer with split false (mixtral). A Metaspace that splits is a
+// Replace " " -> "▁") with no pre-tokenizer (llama, gemma), as a Metaspace
+// pre-tokenizer with split false (mixtral), or as that normalizer under a Split
+// the normalizer has already made inert (gemma4). A Metaspace that splits is a
 // different algorithm (no merge crosses a ▁) and any other normalizer
 // tokenizes a different string; both are refused. The prefix is the file's,
 // not the family's: gemma has no Prepend.
@@ -372,6 +373,7 @@ func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool,
 		return false, false, nil
 	}
 	escaped := false
+	splitOn := ""
 	if !null(pre) {
 		var m struct {
 			Type           string `json:"type"`
@@ -379,27 +381,40 @@ func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool,
 			PrependScheme  string `json:"prepend_scheme"`
 			AddPrefixSpace *bool  `json:"add_prefix_space"`
 			Split          *bool  `json:"split"`
+			Invert         bool   `json:"invert"`
+			Pattern        struct {
+				String *string `json:"String"`
+			} `json:"pattern"`
 		}
 		if err := json.Unmarshal(pre, &m); err != nil {
 			return false, false, err
 		}
-		if m.Type != "Metaspace" {
+		switch {
+		case m.Type == "Metaspace":
+			if m.Replacement != "\u2581" || m.Split == nil || *m.Split {
+				return false, false, fmt.Errorf("a Metaspace pre-tokenizer that splits, or "+
+					"replaces with %q, is not implemented", m.Replacement)
+			}
+			switch {
+			case m.PrependScheme == "first" || m.PrependScheme == "always":
+				prefix = true
+			case m.PrependScheme == "never":
+			case m.PrependScheme == "" && m.AddPrefixSpace != nil:
+				prefix = *m.AddPrefixSpace
+			default:
+				return false, false, fmt.Errorf("Metaspace prepend_scheme %q", m.PrependScheme)
+			}
+			escaped = true
+		case m.Type == "Split" && !m.Invert && m.Pattern.String != nil:
+			// A Split on a literal the normalizer has already replaced cuts
+			// nothing: the normalizer runs first, so the pattern is gone by
+			// the time the split looks for it (Gemma 4 splits on " " under a
+			// normalizer that escapes " " to the space mark). Which literal
+			// the normalizer replaces is read below.
+			splitOn = *m.Pattern.String
+		default:
 			return false, false, nil
 		}
-		if m.Replacement != "\u2581" || m.Split == nil || *m.Split {
-			return false, false, fmt.Errorf("a Metaspace pre-tokenizer that splits, or "+
-				"replaces with %q, is not implemented", m.Replacement)
-		}
-		switch {
-		case m.PrependScheme == "first" || m.PrependScheme == "always":
-			prefix = true
-		case m.PrependScheme == "never":
-		case m.PrependScheme == "" && m.AddPrefixSpace != nil:
-			prefix = *m.AddPrefixSpace
-		default:
-			return false, false, fmt.Errorf("Metaspace prepend_scheme %q", m.PrependScheme)
-		}
-		escaped = true
 	}
 	if !null(norm) {
 		var n struct {
@@ -431,11 +446,18 @@ func hfSPMShape(byteFallback bool, norm, pre json.RawMessage) (spm, prefix bool,
 			case x.Type == "Replace" && x.Pattern.String != nil && *x.Pattern.String == " " &&
 				x.Content == "\u2581":
 				escaped = true
+				if splitOn == " " {
+					splitOn = ""
+				}
 			default:
 				return false, false, fmt.Errorf("a sentencepiece-style tokenizer with a %q "+
 					"normalizer is not implemented", x.Type)
 			}
 		}
+	}
+	if splitOn != "" {
+		return false, false, fmt.Errorf("a Split pre-tokenizer on %q the normalizer does not replace "+
+			"is not implemented", splitOn)
 	}
 	if !escaped {
 		// Byte fallback with nothing that turns a space into ▁ is not a shape

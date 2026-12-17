@@ -411,6 +411,10 @@
       "graph": "gptneox"
     },
     {
+      "name": "Gemma4ForCausalLM",
+      "graph": "prepost_qkvnorm"
+    },
+    {
       "name": "GemmaForCausalLM",
       "graph": "gemma"
     },
