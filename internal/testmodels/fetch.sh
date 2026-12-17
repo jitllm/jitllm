@@ -78,6 +78,11 @@
 #     and scripts/k3gold.py's fixture directory as hf/synth-kimik3 (a link to
 #     where CV_HF put them is enough).
 #
+#   synth-gemma4-hf -- a link to scripts/gemma4gold.py's hf/synth-gemma4, so the
+#     safetensors gates (engine.TestSafetensorsMatchTransformers and the census)
+#     read the same weights the GGUF arm runs:
+#         ln -sfn hf/synth-gemma4 "$JITLLM_MODELS/synth-gemma4-hf"
+#
 #   gemma3n/mmproj-gemma-3n-E2B-it-f16.gguf -- llama.cpp's converter on a
 #     directory holding unsloth/gemma-3n-E2B-it's config, processor and
 #     tokenizer beside its vision tensors only.
