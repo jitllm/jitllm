@@ -1114,7 +1114,8 @@ type Attrs struct {
 	// OpMap's bound vector. Width is an OpAttend's history row where it is
 	// wider than the heads it reads (its first), and OpSelect's, Offset
 	// where OpSelect's key starts in it, and OpRope's where each head's turned
-	// elements start.
+	// elements start; Width is OpRowGroupSpread's fine rows too, the rows its
+	// output states.
 	Offset, Width int
 	// Origin is OpRopeTable's position of a grid's first cell on each axis
 	// (graph.Rotary.Origin).
