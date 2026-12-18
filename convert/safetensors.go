@@ -289,7 +289,7 @@ func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
 	}
 	values := map[pageRole]bool{}
 	for li := range c.Blocks.Of {
-		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -628,6 +628,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		}
 		e := jlm.Tensor{Role: role, Block: block, Index: -1, Type: ty,
 			NDim: uint8(len(shape)), Name: name}
+		e.Owner = ha.ownerOf(name)
 		// The shape is reversed and no byte moves: safetensors lists axes
 		// slowest-first, C-contiguous, so a Linear weight is [out, in]; this
 		// container's Dims are ne0-fastest, so the same bytes are [in, out].
@@ -770,6 +771,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := StateRevision(cfg); err != nil {
 		return nil, err
 	}
+	ownTensors(s)
 	// The picture blocks' statement is read once their tensors are on the
 	// source: it refuses a source missing one it requires, by name.
 	if s.Vision != nil {
@@ -789,6 +791,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		stated(s)
 	}
 	if g != nil {
+		ownTensors(s)
 		if err := StateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
@@ -1311,6 +1314,9 @@ func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, bl
 	rest := name
 	block = jlm.DenseBlock
 	for _, run := range a.blockRuns {
+		if rr, ok := run.model[name]; ok {
+			return rr, jlm.DenseBlock, -1, false, nil
+		}
 		if !strings.HasPrefix(name, run.prefix) {
 			continue
 		}

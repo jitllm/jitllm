@@ -172,7 +172,7 @@ func stateGraphStreams(c *jlm.Config, s *jlm.Source, g *mjGraph, src jinja.Value
 	}
 	var ferr error
 	facts := func(li int) (*blockFacts, map[string]jinja.Value) {
-		bf := blockFactsOf(c, s, li, names)
+		bf := blockFactsOf(c, s, li, jlm.OwnerTokens, names)
 		bf.src = src
 		vars, err := g.withFacts(bf.vars())
 		if err != nil && ferr == nil {

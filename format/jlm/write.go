@@ -42,9 +42,18 @@ type Source struct {
 // hold (or streamed, not on disk at all) hands over a function and the peak
 // is one tensor instead of the model.
 type Tensor struct {
-	Role  Role
-	Block int32 // DenseBlock for a non-block tensor
-	Index int32 // -1 unless the role is stored per expert
+	Role Role
+	// Block is the page this tensor is read from, DenseBlock for a tensor
+	// of no page; Index is -1 but for a tensor a role holds several of, each
+	// named by its place (a tap's rows). An expert is not one of those: a
+	// mixture's experts are one tensor of three dimensions.
+	Block int32
+	Index int32
+	// Owner is which of the model's inventories binds it, which the
+	// statement that produced it knows: a tensor read from the file a
+	// picture's blocks are stated in is that inventory's, whatever its role
+	// is called. The writer puts each inventory's pages in its own array.
+	Owner Owner
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64
@@ -433,13 +442,13 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		if !t.Type.Valid() {
 			return nil, fmt.Errorf("jlm: %v has type code %d, which this format does not define", t.Role, t.Type)
 		}
-		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Type: t.Type, NDim: t.NDim, Name: t.Name}
+		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Owner: t.Owner, Type: t.Type, NDim: t.NDim, Name: t.Name}
 		e.Dims = t.Dims
 		qs, d, sc, err := spans(t.Type, e.Dims, e.NDim)
 		if err != nil {
 			return nil, fmt.Errorf("jlm: %v: %w", t.Role, err)
 		}
-		if e.Role.Vision() {
+		if e.Owner == OwnerOther {
 			if e.Block > maxVis {
 				maxVis = e.Block
 			}
@@ -447,7 +456,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 			maxBlock = e.Block
 		}
 		if !alwaysResident(&e, t.RowTable) && !expertPaged(&e) && !t.RowTable {
-			if e.Role.Vision() {
+			if e.Owner == OwnerOther {
 				perVis[e.Block] += qs + d + sc
 			} else {
 				perBlock[e.Block] += qs + d + sc
@@ -462,7 +471,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	}
 	present := map[roleAt]bool{}
 	for i := range es {
-		if !es[i].Role.Vision() {
+		if es[i].Owner != OwnerOther {
 			present[roleAt{es[i].Role, es[i].Block}] = true
 		}
 	}
@@ -615,7 +624,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 			es[i].QSOff, es[i].DOff, es[i].SCOff = page0+po.qs, page0+po.d, page0+po.sc
 			continue
 		}
-		k := slot{es[i].Role.Vision(), es[i].Block}
+		k := slot{es[i].Owner == OwnerOther, es[i].Block}
 		base, ok := cursor[k]
 		if !ok {
 			if k.vis {

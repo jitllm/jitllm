@@ -16,6 +16,10 @@ import (
 type hfBlockRun struct {
 	prefix string
 	roles  map[string]jlm.Role
+	// model are the run's tensors of no block, by the name the source gives
+	// them: a projector's matrices and a position table are the run's as
+	// much as its blocks' norms are, and nothing about their roles says so.
+	model map[string]jlm.Role
 }
 
 // mjBlockRun is a run of blocks as a statement names it: Prefix the name a
@@ -24,6 +28,8 @@ type hfBlockRun struct {
 type mjBlockRun struct {
 	Prefix string            `json:"prefix"`
 	Map    map[string]string `json:"map"`
+	// Model are the run's tensors of no block, by their whole name.
+	Model map[string]string `json:"model"`
 }
 
 // runBlocks is how many blocks the source carries under a run's prefix: one
@@ -112,4 +118,46 @@ func processorNormalisation(dir hfDir, v *jlm.Vision) error {
 		}
 	}
 	return nil
+}
+
+// ownerOf is the inventory the statement that names tensor name binds it to:
+// a run's, where a run states it, and the token blocks' otherwise. It is the
+// statement that decides, never what the tensor is called.
+func (a *hfArch) ownerOf(name string) jlm.Owner {
+	for _, run := range a.blockRuns {
+		if _, ok := run.model[name]; ok {
+			return jlm.OwnerOther
+		}
+		if strings.HasPrefix(name, run.prefix) {
+			return jlm.OwnerOther
+		}
+	}
+	return jlm.OwnerTokens
+}
+
+// pageIn is the page block li of inventory own reads its weights from. The
+// token blocks may share pages, which their statement says (Config.WeightsOf);
+// another inventory's blocks read the page of their own index, counted within
+// their own array.
+func pageIn(c *jlm.Config, li int, own jlm.Owner) int {
+	if own == jlm.OwnerTokens {
+		return c.PageOf(li)
+	}
+	return li
+}
+
+// ownTensors says which inventory binds each of a source's tensors. It is
+// idempotent and is run again wherever a statement has added tensors of its
+// own, so no producer has to remember. Until a
+// container states it, the only thing that says so for a tensor read from a
+// picture's own file is what its role is called, so this is the one place on
+// the writing side that reads the role for it -- as Open is the one place on
+// the reading side. Every filter past here asks the tensor.
+func ownTensors(s *jlm.Source) {
+	for i := range s.Tensors {
+		t := &s.Tensors[i]
+		if t.Role.Vision() {
+			t.Owner = jlm.OwnerOther
+		}
+	}
 }

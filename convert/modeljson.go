@@ -833,15 +833,20 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		if r.Prefix == "" {
 			return nil, fmt.Errorf("convert: %s states a run of blocks with no prefix", mj.name)
 		}
-		rs := map[string]jlm.Role{}
-		for n, role := range r.Map {
-			rr, ok := mj.names.roleOf(role)
-			if !ok {
-				return nil, fmt.Errorf("convert: %s states %q for %q, which is no role of this container", mj.name, role, n)
+		rs, ms := map[string]jlm.Role{}, map[string]jlm.Role{}
+		for _, m := range []struct {
+			from map[string]string
+			to   map[string]jlm.Role
+		}{{r.Map, rs}, {r.Model, ms}} {
+			for n, role := range m.from {
+				rr, ok := mj.names.roleOf(role)
+				if !ok {
+					return nil, fmt.Errorf("convert: %s states %q for %q, which is no role of this container", mj.name, role, n)
+				}
+				m.to[n] = rr
 			}
-			rs[n] = rr
 		}
-		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs})
+		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs, model: ms})
 	}
 	a := &hfArch{
 		name:         mj.Config.Arch,

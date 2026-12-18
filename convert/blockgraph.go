@@ -837,7 +837,7 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // to taken where that is not nil.
 func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGraph, src jinja.Value, names tensorNames,
 	taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
-	bf := blockFactsOf(c, s, li, names)
+	bf := blockFactsOf(c, s, li, jlm.OwnerTokens, names)
 	bf.src = src
 	uses, err := g.withFacts(bf.vars())
 	if err != nil {
@@ -1888,7 +1888,11 @@ type blockFacts struct {
 	part *frontPart
 }
 
-func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *blockFacts {
+// blockFactsOf is what the container stores for block li of the inventory
+// own, as a graph of that block binds it. Which inventory is the caller's to
+// say: two inventories hold a block li, and a graph built from the other
+// one's tensors binds the same roles at the same shapes.
+func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
 		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names}
 	if s.Vision != nil && s.Vision.Tower != nil {
@@ -1903,7 +1907,7 @@ func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *bloc
 			}
 			continue
 		}
-		if int(t.Block) != c.PageOf(li) || t.Role.Vision() || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != pageIn(c, li, own) || t.Owner != own || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}

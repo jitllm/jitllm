@@ -548,7 +548,7 @@ func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 	has, dims := jinja.NewDict(), jinja.NewDict()
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Block != jlm.DenseBlock || !t.Role.Vision() {
+		if t.Block != jlm.DenseBlock || t.Owner != jlm.OwnerOther {
 			continue
 		}
 		has.AsDict().Set(t.Role.String(), jinja.NewBool(true))
@@ -567,7 +567,7 @@ func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 	}
 	kr := jinja.NewDict()
 	for i := range s.Tensors {
-		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && t.Role.Vision() {
+		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && t.Owner == jlm.OwnerOther {
 			kr.AsDict().Set(t.Role.String(), krOf(t))
 		}
 	}
@@ -1295,7 +1295,7 @@ func chainBlockFacts(s *jlm.Source, b int32) (jinja.Value, map[string]bool) {
 	has, kr := jinja.NewDict(), jinja.NewDict()
 	held := map[string]bool{}
 	for i := range s.Tensors {
-		if t := &s.Tensors[i]; t.Block == b && t.Role.Vision() {
+		if t := &s.Tensors[i]; t.Block == b && t.Owner == jlm.OwnerOther {
 			n := t.Role.String()
 			has.AsDict().Set(n, jinja.NewBool(true))
 			kr.AsDict().Set(n, krOf(t))

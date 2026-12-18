@@ -131,7 +131,7 @@ func towerFFNByShape(s *jlm.Source) error {
 	blocks := map[int32]*pair{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Block == jlm.DenseBlock || !t.Role.Vision() {
+		if t.Block == jlm.DenseBlock || t.Owner != jlm.OwnerOther {
 			continue
 		}
 		p := blocks[t.Block]
@@ -222,7 +222,8 @@ func sincosAxes(s *jlm.Source, d, length int) error {
 			y[2*q+i], y[3*q+i] = sn, cs
 		}
 	}
-	e := jlm.Tensor{Role: jlm.RoleVRsPosAxes, Block: jlm.DenseBlock, Index: -1, Name: "resampler.pos_axes"}
+	e := jlm.Tensor{Role: jlm.RoleVRsPosAxes, Block: jlm.DenseBlock, Index: -1,
+		Owner: jlm.OwnerOther, Name: "resampler.pos_axes"}
 	setF32Dims(&e, table, uint64(d), uint64(2*length))
 	s.Tensors = append(s.Tensors, e)
 	return nil

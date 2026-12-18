@@ -1354,6 +1354,11 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 				name = strings.ReplaceAll(g.name, "{block}", bp)
 			}
 			e := jlm.Tensor{Role: g.role, Block: block, Index: -1, Name: name, Data: v.data}
+			// A gather that names a run builds that run's tensor, whether it
+			// builds one per block or one for the whole run.
+			if g.run != "" {
+				e.Owner = jlm.OwnerOther
+			}
 			if err := mjSetShape(&e, v); err != nil {
 				return err
 			}
