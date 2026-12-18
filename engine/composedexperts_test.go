@@ -861,7 +861,7 @@ func streamOpts(t *testing.T, store *tune.Store, m *model.Model, dev string, a s
 				t.Fatalf("%s reserved a prompt of %d rows, not the %d asked", dev, st.ReservedPrompt, rows)
 			}
 			blocks, _ := st.ServedPart(nn.ComposedBlock)
-			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock) == len(toks)*m.Cfg.NLayer
+			kept = s.GPULayers() == m.Cfg.NLayer && st.KVEvictions == 0 && blocks+st.ReplayedPart(nn.ComposedBlock)-st.CardRedone == len(toks)*m.Cfg.NLayer
 			return st, placed, streamed, decoded, kept
 		}
 		mixed := mixtureBlocks(m)

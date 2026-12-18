@@ -238,6 +238,13 @@ type Config struct {
 	// each reading x back, instead of as one chained submission (chain.go):
 	// the other arm of that comparison.
 	NoChain bool
+	// CardHits says whether a decode step runs a streamed block whose
+	// selection the page space holds on the card alone, its selection read
+	// back once the submission is through rather than mid-block
+	// (cardhits.go): 0 once enough streamed steps in a row missed nothing
+	// (cardHits.ran), 1 always, -1 never -- the other arm of that
+	// comparison.
+	CardHits int
 	// SubmitBudget bounds one submission's run time: a range of blocks is
 	// cut so that each piece runs within it at the cost measured per block
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
@@ -1035,6 +1042,17 @@ type Stats struct {
 	// contiguous run of resident blocks, so one per token on a model that fits
 	// and one per hole in the resident set when paging.
 	Submits int
+	// MidReads counts the reads a submission waits on before its last: a
+	// streamed block's selection read back mid-block (pagesIn). Replays
+	// counts the recordings replayed.
+	MidReads, Replays int
+	// CardBlocks counts the streamed block steps run on the card alone,
+	// every selected expert found in the page space (cardhits.go);
+	// CardResumes the submissions one of whose selections missed, run
+	// again from that block, CardRedone the blocks they ran again and
+	// CardHeads the heads; CardReads the selection logs read once a
+	// submission was through.
+	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainSegments the runs they carried.
 	Chains, ChainSegments int
@@ -1324,6 +1342,13 @@ func (s *Stats) add(o Stats) {
 	s.Slots += o.Slots
 	s.ResidentPageBytes += o.ResidentPageBytes
 	s.Submits += o.Submits
+	s.MidReads += o.MidReads
+	s.Replays += o.Replays
+	s.CardBlocks += o.CardBlocks
+	s.CardResumes += o.CardResumes
+	s.CardRedone += o.CardRedone
+	s.CardHeads += o.CardHeads
+	s.CardReads += o.CardReads
 	s.Chains += o.Chains
 	s.ChainSegments += o.ChainSegments
 	s.PageIns += o.PageIns
@@ -2222,6 +2247,11 @@ type devShared struct {
 	space                  *expSpace
 	formStride, formSheets int
 	unseeded               bool
+	// spaceGen counts the changes to which blocks read the space and through
+	// which views: a recording of blocks run on the card (cardhits.go) is
+	// keyed by it. hits is those blocks' tables and logs. Guarded by mu.
+	spaceGen uint64
+	hits     cardHits
 	// reads hands a streamed fill's groups to the card's readers, started
 	// once by the first streamed block placed (streamReaders); readsQuit
 	// stops them at Close.
