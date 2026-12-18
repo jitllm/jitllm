@@ -534,7 +534,7 @@ func (m *Model) Inventory(block int32) (graph.Facts, bool) {
 	pg := int32(m.Container.PageOf(int(block)))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != pg || e.Role.Vision() || predictRole(e.Role) {
+		if e.Block != pg || e.Owner != jlm.OwnerTokens || predictRole(e.Role) {
 			continue
 		}
 		if e.Index >= 0 {

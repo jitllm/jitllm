@@ -192,7 +192,7 @@ func (m *Model) bindTower(c *jlm.File) error {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if !e.Role.Vision() {
+		if e.Owner != jlm.OwnerOther {
 			continue
 		}
 		l := &m.TowerDense
@@ -249,7 +249,7 @@ func (m *Model) towerTapFacts(b int32) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != jlm.DenseBlock || e.Index != b || !e.Role.Vision() {
+		if e.Block != jlm.DenseBlock || e.Index != b || e.Owner != jlm.OwnerOther {
 			continue
 		}
 		s := graph.Shape{K: e.K()}
@@ -321,7 +321,7 @@ func (m *Model) TowerFacts(b int32) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
-		if e.Block != b || !e.Role.Vision() || e.Index >= 0 {
+		if e.Block != b || e.Owner != jlm.OwnerOther || e.Index >= 0 {
 			continue
 		}
 		s := graph.Shape{K: e.K()}

@@ -215,6 +215,34 @@ type Entry struct {
 	DOff  uint64
 	SCOff uint64
 	Name  string // diagnostics only
+	// Owner is which of the model's inventories binds this tensor: the
+	// blocks a token runs, or the blocks something else does. It answers
+	// what the role's number answered before, and it answers it for a
+	// tensor of no page too, which a page cannot -- a projector's matrix
+	// and the vocabulary's rows are both of no page and of different
+	// inventories. Open derives it; a reader asks it rather than asking
+	// what kind of thing the role is.
+	Owner Owner
+}
+
+// Owner is one of a model's inventories of weights.
+type Owner uint8
+
+const (
+	// OwnerTokens is the blocks a token runs, their pages the first array's.
+	OwnerTokens Owner = iota
+	// OwnerOther is the blocks something other than a token runs -- a
+	// picture's, a clip's, a denoiser's -- their pages the second array's.
+	// They share one array and are told apart by what runs them, not by
+	// what their weights are called.
+	OwnerOther
+)
+
+func (o Owner) String() string {
+	if o == OwnerTokens {
+		return "the token blocks'"
+	}
+	return "the other blocks'"
 }
 
 // Rows and K are ne1 and ne0, matching model.tensor.

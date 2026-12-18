@@ -228,3 +228,58 @@ func readSTFloats(t *testing.T, path string) (map[string][]float32, error) {
 }
 
 var errShortSafetensors = fmt.Errorf("convert: the safetensors file ends inside its header")
+
+// TestTwoInventoriesShareBlockNumbers holds that a model's two inventories of
+// weights -- the blocks a token runs and the blocks a picture runs -- both use
+// block 0, and that what tells them apart is the inventory that binds them,
+// not what their weights are called. A reader that asks the second question
+// resolves one of the two to the other's bytes: same block, same shapes, and
+// an answer from the wrong weights.
+func TestTwoInventoriesShareBlockNumbers(t *testing.T) {
+	dir := testmodels.Path("synth-hf-qwen35")
+	if _, err := dirFiles(dir).read("config.json"); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+	}
+	dst := filepath.Join(t.TempDir(), "two.jlm")
+	if _, err := FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	var tokens, other []*jlm.Entry
+	for i := range f.Entries() {
+		e := &f.Entries()[i]
+		if e.Block != 0 {
+			continue
+		}
+		switch e.Owner {
+		case jlm.OwnerTokens:
+			tokens = append(tokens, e)
+		case jlm.OwnerOther:
+			other = append(other, e)
+		}
+	}
+	if len(tokens) == 0 || len(other) == 0 {
+		t.Fatalf("VIOLATION: block 0 is held by %d of the token blocks' tensors and %d of the others'; "+
+			"this gate needs both inventories to prove they are told apart", len(tokens), len(other))
+	}
+	t.Logf("block 0 holds %d of the token blocks' tensors and %d of the other blocks'", len(tokens), len(other))
+
+	// Their pages are different, which is what the inventory decides: the
+	// second array's follow the first's.
+	for _, a := range tokens {
+		for _, b := range other {
+			if f.BlockOf(a) == f.BlockOf(b) {
+				t.Fatalf("VIOLATION: %v and %v are both page %d; the two inventories' block 0 is one page",
+					a.Role, b.Role, f.BlockOf(a))
+			}
+		}
+	}
+	if got, want := f.BlockOf(other[0]), f.TextPages(); got < want {
+		t.Errorf("VIOLATION: the other blocks' page %d is inside the token blocks' %d pages", got, want)
+	}
+}
