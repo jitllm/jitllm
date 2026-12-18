@@ -759,7 +759,7 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 	// layer's later passes may read what its first does not.
 	unbound := map[int][]jlm.Role{}
 	for li := range n {
-		bg, u, err := blockGraphOf(c.Config, s, li, jlm.OwnerTokens, g, used, src, names, taken)
+		bg, u, err := blockGraphOf(c.Config, s, li, li, jlm.OwnerTokens, g, used, src, names, taken)
 		if err != nil {
 			return fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -835,9 +835,15 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // blockGraphOf is block li's graph as g states it, or as the first of used
 // (g.Use's graphs) whose condition holds for it, each feature it takes added
 // to taken where that is not nil.
-func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *mjGraph, used []*mjGraph, src jinja.Value,
-	names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
-	bf := blockFactsOf(c, s, li, own, names)
+// Two coordinates name the block and they are not the same number: local is
+// its place in its own inventory, which indexes its configuration, names the
+// recipe's layer and finds its weights; global is its place in the model's one
+// block space, which is the graph's identity and the number a reference to
+// another block's history is read by. They differ for every inventory but the
+// token blocks', whose base is zero.
+func blockGraphOf(c *jlm.Config, s *jlm.Source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+	src jinja.Value, names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
+	bf := blockFactsOf(c, s, local, own, names)
 	bf.src = src
 	uses, err := g.withFacts(bf.vars())
 	if err != nil {
@@ -856,8 +862,8 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *mjGrap
 	if taken != nil && g.Streams != nil {
 		taken[streamsFeature] = true
 	}
-	b := graph.NewBlock(li)
-	if err := g.run(b, g.Block, bf, li, taken); err != nil {
+	b := graph.NewBlock(global)
+	if err := g.run(b, g.Block, bf, local, taken); err != nil {
 		return nil, nil, err
 	}
 	if err := graph.Verify(b.G, bf.facts); err != nil {

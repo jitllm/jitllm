@@ -55,7 +55,7 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, unbound, err := blockGraphOf(rc, s, 0, jlm.OwnerOther, run.graph, used, src, names, nil)
+	g, unbound, err := blockGraphOf(rc, s, 0, int(s.Config.NLayer), jlm.OwnerOther, run.graph, used, src, names, nil)
 	if err != nil {
 		t.Fatalf("the picture block's stated graph: %v", err)
 	}
@@ -64,6 +64,14 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	}
 	if len(unbound) != 0 {
 		t.Errorf("VIOLATION: the block stores %v, which its graph does not bind", unbound)
+	}
+	// The two coordinates are not the same number: the graph's identity is its
+	// place in the model's one block space, and a reference to another block's
+	// history is read by that number. A graph built at its local place would
+	// name a token block's history where it meant its own run's.
+	if base := int(s.Config.NLayer); g.Block != base {
+		t.Errorf("VIOLATION: the picture block's graph is block %d; its place in the model's block space is %d",
+			g.Block, base)
 	}
 	kinds := map[string]int{}
 	for i := range g.Ops {
