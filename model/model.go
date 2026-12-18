@@ -1434,6 +1434,9 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 	// router has chosen. EnsureRanges tracks which chunks hold real bytes, so an
 	// expert nobody ensured is absent rather than stale, and every consumer of
 	// a packed span has to ensure it.
+	// The block ran, so its page was used: counted here, where every block of
+	// every stated entry is paged in, rather than per kind of input.
+	fr.UsePage(m.Container.PageOf(li), 1)
 	if err := m.ensureBlock(fr, li); err != nil {
 		return err
 	}
