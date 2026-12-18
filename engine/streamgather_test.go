@@ -94,7 +94,7 @@ func TestAStreamedBlockGatheringRowsFillsItsExperts(t *testing.T) {
 				cfg  func(*gpu.Config)
 			}{
 				{"no cache", func(c *gpu.Config) { c.StreamExperts, c.SpacePages = true, -1 }},
-				{"expert cache", func(c *gpu.Config) { c.StreamExperts = true }},
+				{"expert cache", func(c *gpu.Config) { c.StreamExperts, c.CardHits = true, -1 }},
 			} {
 				t.Run(arm.name, func(t *testing.T) {
 					got, _ := run(t, arm.cfg)

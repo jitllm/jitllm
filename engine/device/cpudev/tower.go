@@ -195,13 +195,16 @@ func (t *Tower) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 	return nil
 }
 
-// ChainBlock runs a chained tower's block i over in into out, its weights
-// block li's tensors w (nn.TowerChain).
-func (t *Tower) ChainBlock(i, li int, w Tensors, req, pos []uint32, in, out []float32) error {
+// ChainBlock runs a chained tower's block i over in -- the rows the block
+// before it left, then the earlier blocks' and the grouping bounds it reads
+// beside them -- into out, its weights block li's tensors w
+// (nn.TowerChain).
+func (t *Tower) ChainBlock(i, li int, w Tensors, req, pos []uint32, out []float32, in ...[]float32) error {
 	if i < 0 || i >= len(t.chain) {
 		return fmt.Errorf("the tower has no chained block %d", i)
 	}
-	if err := t.run(t.chain[i], li, w, t.chainN[i], req, pos, nil, in, out); err != nil {
+	t.io = append(append(t.io[:0], in...), out)
+	if err := t.run(t.chain[i], li, w, t.chainN[i], req, pos, nil, t.io...); err != nil {
 		return fmt.Errorf("the tower's block %d: %w", i, err)
 	}
 	return nil
