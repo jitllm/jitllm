@@ -365,9 +365,31 @@ func shapesOf(f *meta.File) jinja.Value {
 	return d
 }
 
-// state sets what p states for the projector named name, read off f, in v.
-func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
-	vars := map[string]jinja.Value{"src": ggufKeys(f), "shape": shapesOf(f)}
+// dimsIn is tensor name's dimensions as the shape namespace carries them,
+// false where the source ships no such tensor.
+func dimsIn(shape jinja.Value, name string) ([]int64, bool) {
+	v, ok := shape.AsDict().Get(name)
+	if !ok || !v.IsList() {
+		return nil, false
+	}
+	l := v.AsList()
+	dims := make([]int64, l.Len())
+	for i := range dims {
+		d := l.Get(i)
+		if !d.IsInt() {
+			return nil, false
+		}
+		dims[i] = d.AsInt()
+	}
+	return dims, true
+}
+
+// state sets what p states for the projector named name in v, reading the
+// source only through the namespaces a recipe reads: src, its keys, and
+// shape, its tensors' dimensions. Which source supplied them is the caller's,
+// so a tower is stated the same way off any of them.
+func (p *projStates) state(name string, src, shape jinja.Value, v *jlm.Vision) error {
+	vars := map[string]jinja.Value{"src": src, "shape": shape}
 	value := func(what, src string) (jinja.Value, error) {
 		x, err := p.exprs[src].Eval(vars, blockExprSteps)
 		if err == nil && x.IsUndefined() {
@@ -408,7 +430,7 @@ func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
 		}
 	}
 	for _, t := range p.Requires {
-		if _, ok := f.Get(t); !ok {
+		if _, ok := dimsIn(shape, t); !ok {
 			return fmt.Errorf("convert: clip: %s with no %s", name, t)
 		}
 	}
@@ -417,7 +439,7 @@ func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
 		v.Flags |= projFlags()[fl]
 	}
 	if p.Blocks == "staged" {
-		v.NLayer = uint32(len(stagedBlocks(f)))
+		v.NLayer = uint32(len(stagedBlocksNamed(shape.AsDict().Keys)))
 	}
 	if p.PatchSize != "" {
 		if err := whole("patch_size", p.PatchSize, &v.PatchSize); err != nil {
@@ -498,18 +520,18 @@ func (p *projStates) state(name string, f *meta.File, v *jlm.Vision) error {
 	// projection_dim is not the projector's output width: llava-phi-3 carries
 	// CLIP's contrastive projection dim (768) there while mm.2 emits 3072. The
 	// output matrix's rows are the fact.
-	lt, ok := f.Get(p.Output.Tensor)
-	if !ok || len(lt.Dims) < 2 {
+	ltDims, ok := dimsIn(shape, p.Output.Tensor)
+	if !ok || len(ltDims) < 2 {
 		return fmt.Errorf("convert: clip: %s is missing or not a matrix, so the "+
 			"projector's output width cannot be derived", p.Output.Tensor)
 	}
-	v.ProjDim = uint32(lt.Dims[p.Output.Dim])
+	v.ProjDim = uint32(ltDims[p.Output.Dim])
 	if p.MergeOf != "" {
-		mm, ok := f.Get(p.MergeOf)
-		if !ok || len(mm.Dims) < 2 {
+		mmDims, ok := dimsIn(shape, p.MergeOf)
+		if !ok || len(mmDims) < 2 {
 			return fmt.Errorf("convert: clip: %s has no %s matrix", name, p.MergeOf)
 		}
-		k := uint32(mm.Dims[0])
+		k := uint32(mmDims[0])
 		if k == 0 || v.NEmbd == 0 || k%v.NEmbd != 0 {
 			return fmt.Errorf("convert: clip: %s k=%d is not a multiple of NEmbd=%d", p.MergeOf, k, v.NEmbd)
 		}

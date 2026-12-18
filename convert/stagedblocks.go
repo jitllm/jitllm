@@ -36,10 +36,20 @@ func stagedBlockName(name string) (stage, idx int, rest string, ok bool) {
 // stagedBlocks is every block a file names by stage and place, in order: by
 // stage, then by place in the stage.
 func stagedBlocks(f *meta.File) [][2]int {
+	names := make([]string, len(f.Tensors))
+	for i := range f.Tensors {
+		names[i] = f.Tensors[i].Name
+	}
+	return stagedBlocksNamed(names)
+}
+
+// stagedBlocksNamed is stagedBlocks over tensor names alone, so a source that
+// is not a file of its own states its stages the same way.
+func stagedBlocksNamed(names []string) [][2]int {
 	seen := map[[2]int]bool{}
 	var out [][2]int
-	for i := range f.Tensors {
-		s, b, _, ok := stagedBlockName(f.Tensors[i].Name)
+	for _, n := range names {
+		s, b, _, ok := stagedBlockName(n)
 		if !ok || seen[[2]int{s, b}] {
 			continue
 		}

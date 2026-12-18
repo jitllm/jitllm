@@ -836,7 +836,7 @@ func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
 			"in convert/projectors.json (stated: %s): %w",
 			name, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
-	if err := p.state(name, f, v); err != nil {
+	if err := p.state(name, ggufKeys(f), shapesOf(f), v); err != nil {
 		return nil, nil, err
 	}
 	// Three activations, as the GGUF's keys state them: GELU for use_gelu,
