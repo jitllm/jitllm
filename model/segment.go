@@ -132,13 +132,18 @@ func (m *Model) buildSegments() error {
 	if m.Container == nil {
 		return nil
 	}
-	at := 0
 	for _, in := range m.Container.BlockRuns() {
-		k := kindRead(in.Reads)
-		if in.Stated == nil || k == InputNone {
-			at += int(in.Blocks)
+		// Where a run begins is what it states, never how many blocks the
+		// runs before it turned out to state graphs for: a run the container
+		// holds blocks for and states none of is still in its place.
+		if in.Owner != jlm.OwnerOther {
 			continue
 		}
+		k := kindRead(in.Reads)
+		if in.Stated == nil || k == InputNone {
+			continue
+		}
+		at := int(in.First)
 		g, err := m.BuildSegment(k, at)
 		if err != nil {
 			return err
@@ -150,7 +155,6 @@ func (m *Model) buildSegments() error {
 			Stated: in.Stated,
 			Dims:   SegmentDims{int(in.Blocks), int(in.NEmbd), int(in.NFFN), int(in.Out)},
 		})
-		at += int(in.Blocks)
 	}
 	return nil
 }
