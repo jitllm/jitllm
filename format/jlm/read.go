@@ -1791,6 +1791,12 @@ func (f *Frames) Close() {
 // caller needs to know what this model is, in no other format's vocabulary.
 func (f *File) Config() *Config { return f.cfg }
 func (f *File) Vision() *Vision { return f.vis }
+
+// StatesAPicture reports whether the container states an entry that reads a
+// picture. The vision record alone is not one: a container states its audio
+// and motion entries inside that record, so a model that reads only a clip
+// carries it too.
+func (f *File) StatesAPicture() bool { return f.vis != nil && f.vis.Tower != nil }
 func (f *File) Vocab() *Vocab   { return f.voc }
 
 // Find resolves a tensor by what it is: (role, block, index). index is -1 for
