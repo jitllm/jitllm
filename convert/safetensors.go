@@ -628,13 +628,6 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		}
 		e := jlm.Tensor{Role: role, Block: block, Index: -1, Type: ty,
 			NDim: uint8(len(shape)), Name: name}
-		// A role of the second block array carries its block as its INDEX and
-		// no block of the text's space: that is how this container addresses
-		// those blocks' tensors (towerVocab.roleOf), and reading one by the
-		// text's block space finds nothing.
-		if role.Vision() && e.Block != jlm.DenseBlock {
-			e.Block, e.Index = jlm.DenseBlock, e.Block
-		}
 		// The shape is reversed and no byte moves: safetensors lists axes
 		// slowest-first, C-contiguous, so a Linear weight is [out, in]; this
 		// container's Dims are ne0-fastest, so the same bytes are [in, out].

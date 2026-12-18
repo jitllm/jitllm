@@ -1354,12 +1354,6 @@ func gatherBlocks(env exprEnv, prefix string, steps []hfGatherStep, names []stri
 				name = strings.ReplaceAll(g.name, "{block}", bp)
 			}
 			e := jlm.Tensor{Role: g.role, Block: block, Index: -1, Name: name, Data: v.data}
-			// A role of the second block array carries its block as its INDEX
-			// and no block of the text's space, which is how the container
-			// addresses those blocks' tensors.
-			if g.role.Vision() && e.Block != jlm.DenseBlock {
-				e.Block, e.Index = jlm.DenseBlock, e.Block
-			}
 			if err := mjSetShape(&e, v); err != nil {
 				return err
 			}
