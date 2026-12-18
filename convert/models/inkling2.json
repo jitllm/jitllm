@@ -220,8 +220,7 @@
       "controllers.mlp.forget_weight": "loop_ffn_forget.weight",
       "controllers.mlp.gain_weight": "loop_ffn_gain.weight"
     },
-    "ignore_prefix": ["mtp."],
-    "unbuilt_prefix": ["model.visual."]
+    "ignore_prefix": ["model.visual.", "mtp."]
   },
   "graph": {
     "facts": [

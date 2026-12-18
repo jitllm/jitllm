@@ -1147,9 +1147,6 @@ type hfArch struct {
 	// vision tower this converter does not build -- by their prefix. Like
 	// ignore it is a list, so a name outside it is still identified or refused.
 	ignorePrefix []string
-	// unbuiltPrefix names subtrees that are part of the model and that this
-	// converter does not build: a source carrying one is refused by name.
-	unbuiltPrefix []string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
 	// expertPrefix is the block suffix before an expert's index, and expert
@@ -1273,11 +1270,6 @@ func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, bl
 	for _, p := range a.ignorePrefix {
 		if strings.HasPrefix(name, p) {
 			return 0, 0, -1, true, nil
-		}
-	}
-	for _, p := range a.unbuiltPrefix {
-		if strings.HasPrefix(name, p) {
-			return 0, 0, -1, false, fmt.Errorf("convert: %s is one of %s, which this model's statement names as a part this converter does not build from safetensors: converting it would drop the subtree and report a model the source is not", name, p)
 		}
 	}
 	rest := name
