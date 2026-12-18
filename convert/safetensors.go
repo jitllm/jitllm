@@ -1149,6 +1149,13 @@ type hfArch struct {
 	ignorePrefix []string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
+	// blockRuns are further runs of blocks the statement names, each by the
+	// prefix its tensors carry and the role each name past the index takes.
+	// A model whose container holds a second array of blocks -- the ones
+	// whose graphs read a picture -- states them here, so a block is stated
+	// as a block whatever its graphs read. A role says which array it sits
+	// in (jlm.Role.Vision), so the index in the name is the index in its run.
+	blockRuns []hfBlockRun
 	// expertPrefix is the block suffix before an expert's index, and expert
 	// maps what follows the index onto a bank role: HuggingFace ships one
 	// matrix per expert, the container one bank per role (stackBanks).
@@ -1274,6 +1281,21 @@ func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, bl
 	}
 	rest := name
 	block = jlm.DenseBlock
+	for _, run := range a.blockRuns {
+		if !strings.HasPrefix(name, run.prefix) {
+			continue
+		}
+		n, r, err := leadingIndex(name, name[len(run.prefix):])
+		if err != nil {
+			return 0, 0, -1, false, err
+		}
+		if rr, ok := run.roles[r]; ok {
+			return rr, n, -1, false, nil
+		}
+		return 0, 0, -1, false, fmt.Errorf("convert: tensor %q: %q has no role in this "+
+			"container's vocabulary; a tensor dropped at conversion is a model that "+
+			"loads and is wrong, so this is a refusal", name, r)
+	}
 	if strings.HasPrefix(rest, a.blockPrefix) {
 		n, r, err := leadingIndex(name, rest[len(a.blockPrefix):])
 		if err != nil {
