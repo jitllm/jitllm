@@ -266,8 +266,14 @@ type mjTensors struct {
 	Gather       []mjGather        `json:"gather"`
 	Ignore       []string          `json:"ignore"`
 	IgnorePrefix []string          `json:"ignore_prefix"`
-	Experts      *mjExperts        `json:"experts"`
-	Ternary      *mjTernary        `json:"ternary"`
+	// UnbuiltPrefix names subtrees that ARE part of the model and that this
+	// converter does not build from this source. Unlike IgnorePrefix, whose
+	// subtrees the container deliberately does not carry, a source that
+	// carries one of these is refused naming it: dropping it would convert a
+	// model into a different one and report success.
+	UnbuiltPrefix []string   `json:"unbuilt_prefix"`
+	Experts       *mjExperts `json:"experts"`
+	Ternary       *mjTernary `json:"ternary"`
 	// Present states a block tensor the config says every trunk block has or
 	// lacks: Tensor, relative to the block, is shipped exactly where If holds.
 	// Drop, a GGUF table's, drops a block tensor where If, over the GGUF's
@@ -812,15 +818,16 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		template = string(b)
 	}
 	a := &hfArch{
-		name:         mj.Config.Arch,
-		template:     template,
-		graph:        mj.Graph,
-		blockPrefix:  mj.Tensors.BlockPrefix,
-		model:        map[string]jlm.Role{},
-		block:        map[string]jlm.Role{},
-		ignore:       map[string]bool{},
-		ignorePrefix: mj.Tensors.IgnorePrefix,
-		split:        map[string]hfSplit{},
+		name:          mj.Config.Arch,
+		template:      template,
+		graph:         mj.Graph,
+		blockPrefix:   mj.Tensors.BlockPrefix,
+		model:         map[string]jlm.Role{},
+		block:         map[string]jlm.Role{},
+		ignore:        map[string]bool{},
+		ignorePrefix:  mj.Tensors.IgnorePrefix,
+		unbuiltPrefix: mj.Tensors.UnbuiltPrefix,
+		split:         map[string]hfSplit{},
 	}
 	for _, n := range mj.Tensors.Ignore {
 		a.ignore[n] = true

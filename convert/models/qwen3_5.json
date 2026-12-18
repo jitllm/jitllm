@@ -177,7 +177,8 @@
        "do": [{"stack": 0}, {"reshape": [2, "linear_num_key_heads", -1]}, {"transpose": [1, 0, 2]},
               {"reshape": ["2 * linear_num_value_heads", -1]}]}
     ],
-    "ignore_prefix": ["model.visual.", "mtp."]
+    "ignore_prefix": ["mtp."],
+    "unbuilt_prefix": ["model.visual."]
   },
   "graph": {
     "block": [
