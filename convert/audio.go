@@ -9,6 +9,8 @@ import (
 
 	"github.com/jitllm/jitllm/convert/meta"
 	"github.com/jitllm/jitllm/format/jlm"
+
+	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // audioOf reads f's audio tower, its blocks after nVis vision blocks, or nil
@@ -141,8 +143,10 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 	if err := quantizeTower(out); err != nil {
 		return nil, nil, err
 	}
+	// The clip's statement reads no source keys yet: an expression that asks
+	// for one is undefined and refused, never silently zero.
 	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
-		towerTook(taken, proj), nil); err != nil {
+		jinja.NewDict(), towerTook(taken, proj), nil); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
 	if err := a.Tower.Valid(); err != nil {

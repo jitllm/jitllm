@@ -102,9 +102,11 @@
     "require": [
      {"that": "v.heads != 0 and v.embd % v.heads == 0 and v.scale != 0 and v.patch_size != 0 and v.image_size % v.patch_size == 0", "else": "the heads do not divide the width, there is no shuffle, or the patches do not divide the picture"},
      {"that": "(v.image_size // v.patch_size) % v.scale == 0", "else": "the patch grid does not shuffle by the tower's scale"},
-     {"that": "grid >= 1", "else": "the picture's longest edge is no pixel"}
+     {"that": "grid >= 1", "else": "the picture's longest edge is no pixel"},
+     {"that": "stated_square == v.image_size and stated_blocks == v.layers",
+      "else": "the record's square and block count disagree with the ones the source states"}
     ],
-    "let": [["longest", "v.longest_edge if v.longest_edge else 4 * v.image_size"], ["grid", "(longest + v.image_size - 1) // (v.image_size if v.image_size >= 1 else 1)"]],
+    "let": [["longest", "v.longest_edge if v.longest_edge else 4 * v.image_size"], ["grid", "(longest + v.image_size - 1) // (v.image_size if v.image_size >= 1 else 1)"], ["stated_square", "src['vision.image_size']"], ["stated_blocks", "src['vision.block_count']"]],
     "pre": [
      {"kind": "resize", "ints": ["v.image_size", "v.image_size", "filter.pil_lanczos", "prec.torch"]},
      {"kind": "long_tiles", "ints": ["longest", "tokens('\\n\\n') | length", "grid", "0"]},

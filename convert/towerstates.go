@@ -484,9 +484,9 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 			return err
 		}
 		for _, n := range x.Names() {
-			if !lets[n] && !slices.Contains([]string{"v", "has", "dims", "kr", "vec", "vocab_index", "text", "filter", "prec", "j", "r", "c",
+			if !lets[n] && !slices.Contains([]string{"v", "src", "has", "dims", "kr", "vec", "vocab_index", "text", "filter", "prec", "j", "r", "c",
 				"side", "i", "tap", "token", "tokens", "blk", "h", "w", "next", "outs", "last", "last_of_stage", "from"}, n) {
-				return fmt.Errorf("%q reads %q, which is not the tower's facts (v, has, dims, text), a resize's names "+
+				return fmt.Errorf("%q reads %q, which is not the tower's facts (v, src, has, dims, text), a resize's names "+
 					"(filter, prec), a rotary run's place (j), a mark's cell (r, c, side), a block's place (i) or a tap's facts (tap)", src, n)
 			}
 		}
@@ -540,7 +540,11 @@ func audioGeom(a *jlm.Audio) jinja.Value {
 // geometry, has its tensors outside the blocks by role name, dims their
 // shapes, text the text model's facts a tower reads, filter and prec a
 // resize's filters and arithmetics, and token and tokens a marker's ids.
-func towerFacts(s *jlm.Source, geom jinja.Value) map[string]jinja.Value {
+// towerFacts is the namespace a tower's statement reads. src is the source's
+// own keys, the same fact the trunk's statements read (ggufKeys, hfKeys), so a
+// statement can take a fact from the file in front of it rather than from a
+// record another file format's keys filled.
+func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 	has, dims := jinja.NewDict(), jinja.NewDict()
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
@@ -624,15 +628,15 @@ func towerFacts(s *jlm.Source, geom jinja.Value) map[string]jinja.Value {
 		}
 		return jinja.NewList(out), nil
 	})
-	return map[string]jinja.Value{"v": geom, "has": has, "dims": dims, "kr": kr, "vec": vec, "vocab_index": vocabIndex,
-		"text": text, "filter": filter, "prec": prec, "token": token, "tokens": tokens}
+	return map[string]jinja.Value{"v": geom, "src": src, "has": has, "dims": dims, "kr": kr, "vec": vec,
+		"vocab_index": vocabIndex, "text": text, "filter": filter, "prec": prec, "token": token, "tokens": tokens}
 }
 
 // state is the picture tower t states for s, its pictures' longest edge
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
-func (t *mjTower) state(by string, s *jlm.Source, longestEdge int32, took func(mjTowerOp) error) (*jlm.Tower, error) {
-	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), took, nil)
+func (t *mjTower) state(by string, s *jlm.Source, src jinja.Value, longestEdge int32, took func(mjTowerOp) error) (*jlm.Tower, error) {
+	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), src, took, nil)
 }
 
 // programs is each op list t states as a program: its entry, its head, each
@@ -659,8 +663,8 @@ func (t *mjTower) programs() [][]mjTowerOp {
 // stateOf is the tower t states over s's tensors, projector proj's, its
 // geometry geom, took (where not nil) called with each op its programs run,
 // its readout stated into readout where that is not nil.
-func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom jinja.Value, took func(mjTowerOp) error, readout *jlm.Program) (*jlm.Tower, error) {
-	facts := towerFacts(s, geom)
+func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, src jinja.Value, took func(mjTowerOp) error, readout *jlm.Program) (*jlm.Tower, error) {
+	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
 	held := func(n string) bool {
 		v, ok := has.Get(n)

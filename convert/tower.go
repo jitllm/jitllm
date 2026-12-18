@@ -6,13 +6,14 @@ import (
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/tok"
+	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // statedTower is the tower s carries written down as its reference runs it
 // (jlm.Tower), as the projector library states it (libraryTower), so the
 // engine knows no family. A projector the library states no tower for gets
 // none, and the engine refuses its container by name.
-func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
+func statedTower(s *jlm.Source, src jinja.Value, o options) (*jlm.Tower, error) {
 	if s.Vision == nil {
 		return nil, nil
 	}
@@ -28,7 +29,7 @@ func statedTower(s *jlm.Source, o options) (*jlm.Tower, error) {
 	if lt, err = o.processorTower(lt); err != nil {
 		return nil, err
 	}
-	t, err := lt.state(by, s, o.longestEdge, towerTook(o.taken, s.Vision.Projector.String()))
+	t, err := lt.state(by, s, src, o.longestEdge, towerTook(o.taken, s.Vision.Projector.String()))
 	if err != nil {
 		return nil, err
 	}
