@@ -177,7 +177,14 @@
        "do": [{"stack": 0}, {"reshape": [2, "linear_num_key_heads", -1]}, {"transpose": [1, 0, 2]},
               {"reshape": ["2 * linear_num_value_heads", -1]}]}
     ],
-    "ignore_prefix": ["model.visual.", "mtp."]
+    "ignore_prefix": ["mtp."],
+    "blocks": [{"prefix": "model.visual.blocks.", "map": {
+      "norm1.weight": "v_attn_norm.weight", "norm1.bias": "v_attn_norm.bias",
+      "norm2.weight": "v_ffn_norm.weight", "norm2.bias": "v_ffn_norm.bias",
+      "attn.proj.weight": "v_attn_out.weight", "attn.proj.bias": "v_attn_out.bias",
+      "mlp.linear_fc1.weight": "v_fc1.weight", "mlp.linear_fc1.bias": "v_fc1.bias",
+      "mlp.linear_fc2.weight": "v_fc2.weight", "mlp.linear_fc2.bias": "v_fc2.bias"
+    }}]
   },
   "graph": {
     "block": [

@@ -266,8 +266,14 @@ type mjTensors struct {
 	Gather       []mjGather        `json:"gather"`
 	Ignore       []string          `json:"ignore"`
 	IgnorePrefix []string          `json:"ignore_prefix"`
-	Experts      *mjExperts        `json:"experts"`
-	Ternary      *mjTernary        `json:"ternary"`
+	// Blocks are further runs of the model's blocks, each by the prefix its
+	// tensors carry before the block's index and the role each name past the
+	// index takes. A container holding a second array of blocks -- the ones
+	// whose graphs read a picture -- states them here, so a block is stated
+	// as a block whatever its graphs read.
+	Blocks  []mjBlockRun `json:"blocks"`
+	Experts *mjExperts   `json:"experts"`
+	Ternary *mjTernary   `json:"ternary"`
 	// Present states a block tensor the config says every trunk block has or
 	// lacks: Tensor, relative to the block, is shipped exactly where If holds.
 	// Drop, a GGUF table's, drops a block tensor where If, over the GGUF's
@@ -811,6 +817,22 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		}
 		template = string(b)
 	}
+	roleOf := rolesByName()
+	var runs []hfBlockRun
+	for _, r := range mj.Tensors.Blocks {
+		if r.Prefix == "" {
+			return nil, fmt.Errorf("convert: %s states a run of blocks with no prefix", mj.name)
+		}
+		rs := map[string]jlm.Role{}
+		for n, role := range r.Map {
+			rr, ok := roleOf[role]
+			if !ok {
+				return nil, fmt.Errorf("convert: %s states %q for %q, which is no role of this container", mj.name, role, n)
+			}
+			rs[n] = rr
+		}
+		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs})
+	}
 	a := &hfArch{
 		name:         mj.Config.Arch,
 		template:     template,
@@ -820,6 +842,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		block:        map[string]jlm.Role{},
 		ignore:       map[string]bool{},
 		ignorePrefix: mj.Tensors.IgnorePrefix,
+		blockRuns:    runs,
 		split:        map[string]hfSplit{},
 	}
 	for _, n := range mj.Tensors.Ignore {
