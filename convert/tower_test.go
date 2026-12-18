@@ -318,7 +318,7 @@ func TestInternVLTilesAreTheFiles(t *testing.T) {
 	if err != nil || lt == nil {
 		t.Fatalf("the library states no %v tower: %v", s.Vision.Projector, err)
 	}
-	tw, err := lt.state(by, s, 0, nil)
+	tw, err := lt.state(by, s, ggufKeys(vf), 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
