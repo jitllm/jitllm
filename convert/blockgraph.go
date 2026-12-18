@@ -1782,6 +1782,11 @@ func attrSettable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Float64, reflect.Bool, reflect.Uint8:
 		return true
+	case reflect.Slice:
+		// A list of small whole numbers: a rotary's pair map (Attrs.Axes),
+		// which says the axis each pair turns by. The op that reads it is
+		// lowered already; what was missing was a statement's way to say it.
+		return t.Elem().Kind() == reflect.Uint8
 	}
 	return false
 }
@@ -1792,6 +1797,22 @@ func setAttr(a *graph.Attrs, f string, v jinja.Value) error {
 	fv := reflect.ValueOf(a).Elem().FieldByName(f)
 	if !fv.IsValid() || !attrSettable(fv.Type()) {
 		return fmt.Errorf("%q is not an attribute a stated op sets", f)
+	}
+	if fv.Kind() == reflect.Slice {
+		if !v.IsList() {
+			return fmt.Errorf("attribute %s is %v, not a list", f, v)
+		}
+		l := v.AsList()
+		out := reflect.MakeSlice(fv.Type(), l.Len(), l.Len())
+		for i := range l.Len() {
+			x := l.Get(i)
+			if !x.IsInt() || x.AsInt() < 0 || x.AsInt() > 255 {
+				return fmt.Errorf("attribute %s element %d is %v, not a number of one byte", f, i, x)
+			}
+			out.Index(i).SetUint(uint64(x.AsInt()))
+		}
+		fv.Set(out)
+		return nil
 	}
 	if fv.Type() == reflect.TypeOf(jlm.Fn(0)) {
 		var fn jlm.Fn
