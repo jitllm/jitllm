@@ -129,7 +129,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			ran = map[string]bool{}
 		}
 		b := graph.NewBlock(li)
-		if err := g.run(b, parts[part], bf, li, ran); err != nil {
+		if err := g.run(b, parts[part], bf, li, 0, ran); err != nil {
 			return fmt.Errorf("convert: the stated %s: %w", as, err)
 		}
 		for f := range ran {

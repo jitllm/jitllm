@@ -863,7 +863,7 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, local, global int, own jlm.Owner
 		taken[streamsFeature] = true
 	}
 	b := graph.NewBlock(global)
-	if err := g.run(b, g.Block, bf, local, taken); err != nil {
+	if err := g.run(b, g.Block, bf, local, global-local, taken); err != nil {
 		return nil, nil, err
 	}
 	if err := graph.Verify(b.G, bf.facts); err != nil {
@@ -874,7 +874,12 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, local, global int, own jlm.Owner
 
 // run emits steps into b over bf's facts as block li's, each feature a step
 // takes added to taken where that is not nil.
-func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li int, taken map[string]bool) error {
+// base is where li's inventory begins in the model's one block space, which a
+// reference to another block's history is read by: the statement names such a
+// block by its place in its own inventory, and the reference carries its place
+// in the model's. The token blocks begin at zero and the two are the same
+// number there.
+func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, base int, taken map[string]bool) error {
 	vals := map[string]graph.ValueID{}
 	hists := map[string]graph.StateRef{}
 	marks := map[string]int{}
@@ -1059,7 +1064,10 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			if at != math.Trunc(at) || at < 0 || int(at) >= li {
 				return fmt.Errorf("op %d reads block %v's history, which is not an earlier block's", i, at)
 			}
-			hists[o.Out] = graph.SharedHistory(int(at))
+			// Stated in its own inventory, carried in the model's: a run
+			// based past the token blocks would otherwise name a token
+			// block's history, which is a history of the same shape.
+			hists[o.Out] = graph.SharedHistory(base + int(at))
 			continue
 		case "attend":
 			a, err := overridden(bf.attend(), g, o, vars)
