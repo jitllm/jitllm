@@ -64,15 +64,37 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	}
 
 	// Every tensor its statement requires is bound, the fused qkv among them:
-	// the source carries one matrix and the container three.
-	for _, want := range []jlm.Role{jlm.RoleVPatchEmbd, jlm.RoleVPosEmbd, jlm.RoleVAttnQ, jlm.RoleVAttnK,
-		jlm.RoleVAttnV, jlm.RoleVAttnOut, jlm.RoleVFC1, jlm.RoleVFC2, jlm.RoleVPostNorm, jlm.RoleVProj} {
-		found := false
-		for _, e := range f.Entries() {
-			found = found || e.Role == want
+	// the source carries one matrix and the container three. Each carries the
+	// identity this container addresses it by, which a GGUF of the same family
+	// holds too: a per-block one is block i of the run with no index, and a
+	// run-wide one is of no block. A role bound at the other identity holds
+	// the same bytes and answers no lookup, which searching by role alone
+	// cannot see.
+	for _, want := range []struct {
+		role    jlm.Role
+		ofBlock bool
+	}{{jlm.RoleVPatchEmbd, false}, {jlm.RoleVPosEmbd, false}, {jlm.RoleVAttnQ, true}, {jlm.RoleVAttnK, true},
+		{jlm.RoleVAttnV, true}, {jlm.RoleVAttnOut, true}, {jlm.RoleVFC1, true}, {jlm.RoleVFC2, true},
+		{jlm.RoleVPostNorm, false}, {jlm.RoleVProj, false}} {
+		var e *jlm.Entry
+		for i := range f.Entries() {
+			if f.Entries()[i].Role == want.role {
+				e = &f.Entries()[i]
+			}
 		}
-		if !found {
-			t.Errorf("VIOLATION: the container holds no %s, which the picture's statement binds", want)
+		if e == nil {
+			t.Errorf("VIOLATION: the container holds no %s, which the picture's statement binds", want.role)
+			continue
+		}
+		if e.Index != -1 {
+			t.Errorf("VIOLATION: %s carries index %d; this container addresses the run's blocks by block",
+				want.role, e.Index)
+		}
+		switch {
+		case want.ofBlock && e.Block < 0:
+			t.Errorf("VIOLATION: %s is one block's of the run and carries no block", want.role)
+		case !want.ofBlock && e.Block >= 0:
+			t.Errorf("VIOLATION: %s is the run's own and carries block %d", want.role, e.Block)
 		}
 	}
 }
