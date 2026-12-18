@@ -96,17 +96,21 @@ func TestStepBudgetFollowsTheMeasurement(t *testing.T) {
 // alone. Then the measured budget (StepPromptTokens 0) on the same requests:
 // bounded by the chunk, rows equal to alone, the budget it settled on logged.
 // The violation lifts the bound (the budget fixed at the prompt chunk): a
-// step then carries more than the bound beside decoding rows.
+// step then carries more than the bound beside decoding rows. Each of the
+// prompt's two arms is pinned in turn (Config.PromptSteps): its chunks as
+// rows of the joint step, and apart as its own prefill, each with its own
+// budget; left to the measurement, which arm a step took moved with the
+// box's load, and a violation run apart read the bound it had not lifted.
 func TestHostBatchPromptBesideDecodeIsBounded(t *testing.T) {
 	const bound = 16
 	e, lm, c := hostBatchEngine(t, "Llama-3.2-1B-Instruct-Q4_K_M.jlm",
-		Config{JointSteps: JointAlways, PromptChunk: 64, StepPromptTokens: bound, DefaultMaxSeq: 1024,
+		Config{JointSteps: JointAlways, PromptSteps: JointAlways, PromptChunk: 64, StepPromptTokens: bound, DefaultMaxSeq: 1024,
 			// Each run sends the same prompts: the memory cache would restore them.
 			NoMemCache: true})
 	long := strings.Repeat("The little dog ran to the park and played with a red ball. ", 12)
 	reqs := []*v1.GenerateRequest{
-		{ModelId: "dev", Prompt: text(hostPrompts()[0]), MaxTokens: 40},
-		{ModelId: "dev", Prompt: text(hostPrompts()[1]), MaxTokens: 40},
+		{ModelId: "dev", Prompt: text(hostPrompts()[0]), MaxTokens: 40, IgnoreEos: true},
+		{ModelId: "dev", Prompt: text(hostPrompts()[1]), MaxTokens: 40, IgnoreEos: true},
 		{ModelId: "dev", Prompt: text(long), MaxTokens: 8},
 	}
 	prompts := []string{hostPrompts()[0], hostPrompts()[1], long}
@@ -116,21 +120,27 @@ func TestHostBatchPromptBesideDecodeIsBounded(t *testing.T) {
 			t.Fatal(alone[i].err)
 		}
 	}
-	// The two short prompts are admitted first and decode; the long one
-	// arrives once they do.
+	// The three wait on a held loop, the short two first, and are admitted
+	// together: the first step feeds at most a chunk, the short prompts first,
+	// and every step after it carries the long prompt's rest beside the two
+	// decoding rows, which run their 40 tokens whatever they sample. No step
+	// depends on when a request arrived or on where a row's text ends.
 	run := func() ([]completion, int64) {
 		lm.loop.stats.maxPromptBeside.Store(0)
+		steps0, all0 := lm.loop.stats.promptSteps.Load(), lm.loop.stats.steps.Load()
 		got := make([]completion, len(reqs))
 		release := holdGates(t, e, lm)
 		var wg sync.WaitGroup
-		for i := range 2 {
+		send := func(i int) {
 			wg.Add(1)
 			go func() { defer wg.Done(); got[i] = complete(c, reqs[i]) }()
 		}
+		send(0)
+		send(1)
 		waitFor(t, "the short requests to wait", func() bool { return waitingFor(lm.loop) == 2 })
+		send(2)
+		waitFor(t, "the long request to wait", func() bool { return waitingFor(lm.loop) == 3 })
 		release()
-		waitFor(t, "the short rows to decode", func() bool { return lm.loop.stats.steps.Load() > 0 && waitingFor(lm.loop) == 0 })
-		got[2] = complete(c, reqs[2])
 		wg.Wait()
 		for i := range got {
 			if got[i].err != nil {
@@ -140,29 +150,39 @@ func TestHostBatchPromptBesideDecodeIsBounded(t *testing.T) {
 				t.Fatalf("row %d parts from alone at token %d\nbatched %v\nalone   %v", i, j, got[i].ids, alone[i].ids)
 			}
 		}
+		t.Logf("rows of %d, %d and %d tokens; %d of %d steps carried prompt tokens beside decoding rows",
+			len(got[0].ids), len(got[1].ids), len(got[2].ids), lm.loop.stats.promptSteps.Load()-steps0, lm.loop.stats.steps.Load()-all0)
 		return got, lm.loop.stats.maxPromptBeside.Load()
 	}
-	_, most := run()
-	t.Logf("fixed bound %d: at most %d prompt tokens beside decoding rows", bound, most)
-	if most == 0 || most > bound {
-		t.Fatalf("%d prompt tokens in one step beside decoding rows, want 1..%d", most, bound)
+	budgets := func(fixed int) {
+		lm.loop.budget, lm.loop.apartBudget = newStepBudget(fixed, 64, 0), newStepBudget(fixed, 64, 0)
 	}
+	for _, arm := range []JointSteps{JointAlways, JointNever} {
+		name := map[JointSteps]string{JointAlways: "joint", JointNever: "apart"}[arm]
+		lm.loop.promptArm = newPromptChoice(arm)
+		budgets(bound)
+		_, most := run()
+		t.Logf("%s, fixed bound %d: at most %d prompt tokens beside decoding rows", name, bound, most)
+		if most == 0 || most > bound {
+			t.Fatalf("%s: %d prompt tokens in one step beside decoding rows, want 1..%d", name, most, bound)
+		}
 
-	lm.loop.budget = newStepBudget(0, 64, 0)
-	_, most = run()
-	t.Logf("measured: at most %d prompt tokens beside decoding rows; budget now %d",
-		most, lm.loop.budget.tokens())
-	if most == 0 || most > 64 {
-		t.Fatalf("measured budget: %d prompt tokens beside decoding rows", most)
-	}
+		budgets(0)
+		_, most = run()
+		t.Logf("%s, measured: at most %d prompt tokens beside decoding rows; budget now %d",
+			name, most, map[bool]*stepBudget{true: lm.loop.apartBudget, false: lm.loop.budget}[arm == JointNever].tokens())
+		if most == 0 || most > 64 {
+			t.Fatalf("%s, measured budget: %d prompt tokens beside decoding rows", name, most)
+		}
 
-	lm.loop.budget = newStepBudget(64, 64, 0)
-	_, most = run()
-	if most <= bound {
-		t.Fatalf("the bound lifted to 64, a step still carried at most %d beside decoding rows: "+
-			"this gate cannot see the bound", most)
+		budgets(64)
+		_, most = run()
+		if most <= bound {
+			t.Fatalf("%s: the bound lifted to 64, a step still carried at most %d beside decoding rows: "+
+				"this gate cannot see the bound", name, most)
+		}
+		t.Logf("%s, violation: the bound lifted, %d prompt tokens beside decoding rows", name, most)
 	}
-	t.Logf("violation: the bound lifted, %d prompt tokens beside decoding rows", most)
 }
 
 // TestHostBatchBudgetTrajectoryUnderArrivals is not a timing gate: it runs a

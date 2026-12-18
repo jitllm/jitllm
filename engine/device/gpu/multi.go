@@ -1090,6 +1090,7 @@ func (g *devTier) sizeSpace() {
 	if fresh && g.space != nil {
 		g.prewarmComposed()
 	}
+	g.formRowWalks()
 }
 
 // spaceRoom is the room the card's page space leaves beside it for what
@@ -1289,7 +1290,7 @@ func (g *devTier) spaceLayers() []*layer {
 // cannot make: where n does not fit with it gone, nothing goes. It reports
 // whether n fits. Callers hold g.mu, outside a submission.
 func (g *devTier) dropCaches(n uint64) bool {
-	if g.room(n) {
+	if g.dropOptional(n) {
 		return true
 	}
 	sp := g.space
@@ -3366,6 +3367,37 @@ func (g *GPU) RoomGen() uint64 {
 		n += p.gen.Load()
 	}
 	return n
+}
+
+// RoomAsked is nn.RoomAsker: the least block li's last offer asked of any
+// card here, and whether one was offered it.
+func (g *GPU) RoomAsked(li int) (uint64, bool) {
+	var least uint64
+	seen := false
+	for _, d := range g.devs {
+		d.mu.Lock()
+		n, ok := d.asked[li]
+		d.mu.Unlock()
+		if ok && (!seen || n < least) {
+			least, seen = n, true
+		}
+	}
+	return least, seen
+}
+
+// FormOptional is nn.OptionalFormer: every card that gave a rows' walk back
+// or withheld one for room forms them again (formRowWalks), each in the room
+// its blocks, its page space and the history's next growth leave; one still
+// short of it is owed again at the next room report.
+func (g *GPU) FormOptional() {
+	for _, d := range g.devs {
+		d.mu.Lock()
+		if d.walksOwed && !d.spaceDue() {
+			d.walksOwed = false
+			d.formRowWalks()
+		}
+		d.mu.Unlock()
+	}
 }
 
 // Refused is refused for the zero session: a caller that never attached.

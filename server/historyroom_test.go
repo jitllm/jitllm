@@ -99,10 +99,15 @@ type historyRoomRun struct {
 
 // historyRoomBudget is the card's budget the gate loads a and b under,
 // measured as each runs alone on the card: what a spends whole once it has
-// given both its answers, what b keeps once its blocks leave (codekeep.go),
-// and two of b's blocks. b fills what a leaves at the load, so a's history
-// outgrows the room left; b demoted, the history has its room; and once a is
-// done, b has room for a block beside a's whole history.
+// given both its answers, and what b spends with two of its blocks on the
+// card, moved back once every block had left (a card keeps no buffers for
+// blocks it does not hold, codekeep.go), each less its rows' walks, which
+// give their room back before any block moves (Stats.OptionalBytes), and
+// less its pools' free pages, the amortisation a growth makes where the card
+// has room and does not where it is short (Stats.KVFreeBytes). b fills
+// what a leaves at the load, so a's history outgrows the room left; b
+// demoted, the history has its room; and once a is done, b has room for a
+// block beside a's whole history.
 func historyRoomBudget(t *testing.T, dev string) uint64 {
 	t.Helper()
 	e := New(admitConfig(Config{Version: "test", NoMemCache: true, NoOrchestrate: true}))
@@ -111,7 +116,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 4096}); err != nil {
 		t.Fatal(err)
 	}
 	c := serveEngine(t, e)
@@ -123,7 +128,7 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if n := instBlocks(a); n != int(a.m.Cfg.NLayer) {
 		t.Fatalf("PRECONDITION: a alone on %s ran %d of %d blocks on the card", dev, n, a.m.Cfg.NLayer)
 	}
-	aWhole := a.gpuTier().Stats().BudgetUsed
+	as := a.gpuTier().Stats()
 	if _, err := e.UnloadModel("a", true); err != nil {
 		t.Fatal(err)
 	}
@@ -135,14 +140,17 @@ func historyRoomBudget(t *testing.T, dev string) uint64 {
 	if n := instBlocks(b); n != nb {
 		t.Fatalf("PRECONDITION: b alone on %s placed %d of %d blocks on the card", dev, n, nb)
 	}
-	bWhole := b.gpuTier().Stats().BudgetUsed
 	var moveErr error
 	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, nb, nn.CPU) }); err != nil || moveErr != nil {
 		t.Fatalf("moving b's blocks to the CPU: %v %v", err, moveErr)
 	}
-	bKept := b.gpuTier().Stats().BudgetUsed
-	n := aWhole + bKept + 2*((bWhole-bKept)/uint64(nb))
-	t.Logf("a whole with its answers spends %d; b whole %d, %d kept once its blocks leave: budget %d", aWhole, bWhole, bKept, n)
+	if err := b.inst.Place(func(in *engine.Instance) { _, moveErr = in.MoveBlocks(0, 2, dev) }); err != nil || moveErr != nil {
+		t.Fatalf("moving two of b's blocks back to %s: %v %v", dev, err, moveErr)
+	}
+	bs := b.gpuTier().Stats()
+	n := as.BudgetUsed - as.OptionalBytes - as.KVFreeBytes + bs.BudgetUsed - bs.OptionalBytes - bs.KVFreeBytes
+	t.Logf("a whole with its answers spends %d (%d its walks, %d its pools' free pages); b with two blocks %d (%d, %d): budget %d",
+		as.BudgetUsed, as.OptionalBytes, as.KVFreeBytes, bs.BudgetUsed, bs.OptionalBytes, bs.KVFreeBytes, n)
 	return n
 }
 
@@ -168,9 +176,12 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 2048}); err != nil {
+	if _, err := e.CreateSession(SessionOptions{ModelID: "a", SessionID: "a", MaxSeq: 4096}); err != nil {
 		t.Fatal(err)
 	}
+	as, bs := r.a.gpuTier().Stats(), r.b.gpuTier().Stats()
+	t.Logf("loaded: a %d blocks, spends %d (walks %d); b %d blocks, spends %d (walks %d)",
+		instBlocks(r.a), as.BudgetUsed, as.OptionalBytes, instBlocks(r.b), bs.BudgetUsed, bs.OptionalBytes)
 	if n, all := instBlocks(r.a), int(r.a.m.Cfg.NLayer); n != all || instBlocks(r.b) == 0 {
 		t.Fatalf("a holds %d of %d blocks and b %d at the load: the card does not hold a whole and b beside it, so the gate sees nothing", n, all, instBlocks(r.b))
 	}
@@ -178,8 +189,10 @@ func newHistoryRoom(t *testing.T, cfg Config, session bool, budget uint64) *hist
 	return r
 }
 
-// historyTokens is the length of each of a's answers.
-const historyTokens = 640
+// historyTokens is the length of each of a's answers: its history's growth
+// past the pages a takes at its load is several of b's blocks, so the room
+// left beside b's last one never holds it.
+const historyTokens = 1536
 
 func talkPrompt() string {
 	return strings.Repeat(story+" there was a little girl who lived in a village near the forest. ", 12)
@@ -202,8 +215,11 @@ func (r *historyRoomRun) talk(t *testing.T, tokens int) {
 			r.history++
 		}
 	}
-	t.Logf("a %d of %d blocks on the card, %d sent to the CPU, %d history pages to host memory; b %d blocks; %d moves for a's history",
-		r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, instBlocks(r.b), r.history)
+	as, bs := r.a.gpuTier().Stats(), r.b.gpuTier().Stats()
+	t.Logf("a %d of %d blocks on the card, %d sent to the CPU, %d history pages to host memory; b %d blocks; %d moves for a's history; "+
+		"a spends %d (walks %d, history %d), b %d (walks %d, history %d)",
+		r.aBlocks, r.a.m.Cfg.NLayer, r.relocs, r.evicts, instBlocks(r.b), r.history,
+		as.BudgetUsed, as.OptionalBytes, as.KVBytes, bs.BudgetUsed, bs.OptionalBytes, bs.KVBytes)
 }
 
 // TestAHistoryMakesRoomOnItsCard: a talking model holds its card whole, an
