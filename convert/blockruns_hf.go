@@ -1,6 +1,10 @@
 package convert
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -66,4 +70,46 @@ type mjPictureSide struct {
 	// what its reference processor uses.
 	Mean []string `json:"mean"`
 	Std  []string `json:"std"`
+}
+
+// processorNormalisation reads the publisher's processor config beside the
+// source and takes the channels it states over the ones the statement named.
+// A statement names the class's own default, which is what its reference
+// processor uses; a checkpoint whose processor states its own is normalised
+// by that, since the weights were trained under it.
+func processorNormalisation(dir hfDir, v *jlm.Vision) error {
+	raw, err := dir.read("preprocessor_config.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("convert: %w", err)
+	}
+	var p struct {
+		Mean []float32 `json:"image_mean"`
+		Std  []float32 `json:"image_std"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("convert: %s: %w", dir.path("preprocessor_config.json"), err)
+	}
+	for _, c := range []struct {
+		what string
+		from []float32
+		to   *[3]float32
+	}{{"image_mean", p.Mean, &v.Mean}, {"image_std", p.Std, &v.Std}} {
+		if len(c.from) == 0 {
+			continue
+		}
+		if len(c.from) != 3 {
+			return fmt.Errorf("convert: %s states %d channels of %s", dir.path("preprocessor_config.json"), len(c.from), c.what)
+		}
+		copy(c.to[:], c.from)
+	}
+	for i, x := range v.Std {
+		if x == 0 {
+			return fmt.Errorf("convert: %s divides channel %d by a standard deviation of zero",
+				dir.path("preprocessor_config.json"), i)
+		}
+	}
+	return nil
 }

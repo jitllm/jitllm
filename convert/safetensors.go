@@ -490,6 +490,9 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		if err != nil {
 			return nil, err
 		}
+		if err := processorNormalisation(dir, v); err != nil {
+			return nil, err
+		}
 		s.Vision = v
 	}
 
