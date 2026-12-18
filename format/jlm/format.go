@@ -197,9 +197,17 @@ func WriterID() string {
 // a verbatim one's from its dims and type. Unquantised tensors (norms, biases)
 // are carried verbatim, since the container must be self-sufficient.
 type Entry struct {
-	Role  Role
-	Block int32 // DenseBlock for a non-block tensor
-	Index int32 // -1 unless the role is stored per expert
+	Role Role
+	// Block is the PAGE this tensor is read from, not the block that runs
+	// it: several blocks may read one page (Config.WeightsOf), and the page
+	// is counted within its own array, the array being whichever the role
+	// belongs to. DenseBlock for a tensor of no page.
+	Block int32
+	// Index is -1 but for a tensor a role holds several of, each named by
+	// its place: a tap's rows (Model.TowerTapFormats). An expert is NOT one
+	// of these -- a mixture's experts are one tensor of three dimensions,
+	// the bank, with the count in Dims[2] and Index -1.
+	Index int32
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64 // fastest-varying first: k = Dims[0], rows = Dims[1]
