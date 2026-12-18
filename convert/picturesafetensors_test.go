@@ -1,6 +1,11 @@
 package convert
 
 import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -71,3 +76,133 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 		}
 	}
 }
+
+// TestTheFusedProjectionIsCutAsTheSourceHoldsIt reads the three projections
+// the container holds back against the one matrix the source carries, and the
+// patch convolution back against its five-dimensional source. Both are
+// transforms the statement asks for -- three slices and a reshape -- and a
+// slice taken at the wrong offset is a model that loads, runs, and answers
+// wrongly, which no shape or role check can see.
+func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
+	dir := testmodels.Path("synth-hf-qwen35")
+	if _, err := dirFiles(dir).read("config.json"); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+	}
+	src, err := readSTFloats(t, filepath.Join(dir, "model.safetensors"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "out.jlm")
+	if _, err := FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}); err != nil {
+		t.Fatalf("converting %s: %v", dir, err)
+	}
+	f, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	held := func(r jlm.Role) []float32 {
+		for i := range f.Entries() {
+			e := &f.Entries()[i]
+			if e.Role != r {
+				continue
+			}
+			b, err := f.ReadPayload(e)
+			if err != nil {
+				t.Fatalf("reading %v: %v", r, err)
+			}
+			// Dims is four slots and a tensor fills the ones it has.
+			n := 1
+			for _, d := range e.Dims {
+				if d != 0 {
+					n *= int(d)
+				}
+			}
+			xs, err := floatsOf(e.Type, b, n)
+			if err != nil {
+				t.Fatalf("reading %v as floats: %v", r, err)
+			}
+			return xs
+		}
+		t.Fatalf("the container holds no %v", r)
+		return nil
+	}
+
+	// qkv is one matrix of 3*W rows; q is its first W, k the next, v the last.
+	qkv := src["model.visual.blocks.0.attn.qkv.weight"]
+	if len(qkv) == 0 {
+		t.Fatal("the source carries no fused projection, so this gate proved nothing")
+	}
+	w := len(qkv) / 3
+	for i, c := range []struct {
+		role jlm.Role
+		from int
+	}{{jlm.RoleVAttnQ, 0}, {jlm.RoleVAttnK, w}, {jlm.RoleVAttnV, 2 * w}} {
+		got := held(c.role)
+		if len(got) != w {
+			t.Errorf("VIOLATION: %v holds %d floats and the source's third is %d", c.role, len(got), w)
+			continue
+		}
+		for j := range got {
+			if got[j] != qkv[c.from+j] {
+				t.Errorf("VIOLATION: %v element %d is %v and the source's row %d is %v (cut %d of three)",
+					c.role, j, got[j], c.from+j, qkv[c.from+j], i)
+				break
+			}
+		}
+	}
+
+	// The patch convolution is the same numbers, read as a matrix.
+	pe, got := src["model.visual.patch_embed.proj.weight"], held(jlm.RoleVPatchEmbd)
+	if len(got) != len(pe) {
+		t.Fatalf("VIOLATION: the patch convolution holds %d floats and the source %d", len(got), len(pe))
+	}
+	for j := range got {
+		if got[j] != pe[j] {
+			t.Errorf("VIOLATION: the patch convolution's element %d is %v and the source's %v", j, got[j], pe[j])
+			break
+		}
+	}
+}
+
+// readSTFloats is every f32 tensor a safetensors file holds, by name: the
+// source's own bytes, read without the converter, so a gate compares what it
+// wrote against what it was given rather than against itself.
+func readSTFloats(t *testing.T, path string) (map[string][]float32, error) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) < 8 {
+		return nil, errShortSafetensors
+	}
+	n := binary.LittleEndian.Uint64(b[:8])
+	if uint64(len(b)) < 8+n {
+		return nil, errShortSafetensors
+	}
+	var head map[string]struct {
+		DType   string  `json:"dtype"`
+		Shape   []int64 `json:"shape"`
+		Offsets []int64 `json:"data_offsets"`
+	}
+	if err := json.Unmarshal(b[8:8+n], &head); err != nil {
+		return nil, err
+	}
+	out := map[string][]float32{}
+	for name, e := range head {
+		if e.DType != "F32" || len(e.Offsets) != 2 {
+			continue
+		}
+		raw := b[8+n+uint64(e.Offsets[0]) : 8+n+uint64(e.Offsets[1])]
+		xs := make([]float32, len(raw)/4)
+		for i := range xs {
+			xs[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*4:]))
+		}
+		out[name] = xs
+	}
+	return out, nil
+}
+
+var errShortSafetensors = fmt.Errorf("convert: the safetensors file ends inside its header")

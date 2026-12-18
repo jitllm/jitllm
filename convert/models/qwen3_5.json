@@ -174,9 +174,9 @@
     },
     "gather": [
       {"role": "v.patch_embd.weight", "model": true, "from": [{"from": ["model.visual.patch_embed.proj.weight"]}], "do": [{"reshape": ["$.vision_config.hidden_size", -1]}]},
-      {"role": "v.attn_q.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"slice": [0, 0, "$.vision_config.hidden_size"]}]},
-      {"role": "v.attn_k.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
-      {"role": "v.attn_v.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"]}], "do": [{"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_q.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, 0, "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_k.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
+      {"role": "v.attn_v.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"]}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
       {"role": "v.attn_q.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"], "keep": true}], "do": [{"slice": [0, 0, "$.vision_config.hidden_size"]}]},
       {"role": "v.attn_k.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"], "keep": true}], "do": [{"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
       {"role": "v.attn_v.bias", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.bias"]}], "do": [{"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
