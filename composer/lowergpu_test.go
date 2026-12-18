@@ -11,7 +11,7 @@ import (
 // to a name a backend accepts: PTX refuses "reduce+map" and "reduce.part".
 func TestGPUEntryNamesAreIdentifiers(t *testing.T) {
 	f := newSynth(t, jlm.TypeQ8)
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		t.Fatal(err)
 	}

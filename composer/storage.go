@@ -144,11 +144,8 @@ type Storage struct {
 	Block  int
 	Index  int32
 	Region int
-	// Segment is the segment of the part that binds it first: a weight's
-	// is the view its Role and Block are found in (Model.Segment).
-	Segment Segment
-	Bytes   int64
-	Words   []uint32
+	Bytes  int64
+	Words  []uint32
 }
 
 // StorageKeys names the storage an operand lands in: a graph value by its
@@ -299,9 +296,6 @@ func (p *Plan) storages(parts []Part) error {
 					if key.Of >= 0 && key.Of < len(parts) {
 						st.Index = parts[key.Of].Index()
 					}
-					// The binding part's: a table no part owns (its key's
-					// Of is 0) is not part 0's segment's.
-					st.Segment = p.Parts[pi].Part.Segment
 					p.Storages = append(p.Storages, st)
 				}
 				b.Storage = i

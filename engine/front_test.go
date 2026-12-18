@@ -57,7 +57,7 @@ func TestFrontStatesTheModelAsOps(t *testing.T) {
 			if m.Cfg.LayerNorm != (hg.Ops[0].Kind == graph.OpLayerNorm) {
 				t.Fatalf("the head's first op is %v, where the model's norms are LayerNorm: %v", hg.Ops[0].Kind, m.Cfg.LayerNorm)
 			}
-			parts, err := composer.Front(f, false)
+			parts, err := composer.Front(f)
 			if err != nil {
 				t.Fatal(err)
 			}

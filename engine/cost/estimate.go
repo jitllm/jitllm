@@ -83,7 +83,7 @@ func CallIssued(k *composer.Kernel, s composer.Step, d composer.Device) int64 {
 // placed is model f's parts on placement p: each part's plan for the
 // composer, and the device it is priced on.
 func placed(f composer.Model, p Placement) ([]composer.Part, []composer.PartPlan, []Device, error) {
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -225,7 +225,7 @@ func Suggest(r Former, f composer.Model, s composer.Step, devices []Device) (Pla
 	if len(devices) == 0 {
 		return nil, Cost{}, fmt.Errorf("cost: no device to place on")
 	}
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		return nil, Cost{}, err
 	}

@@ -49,7 +49,7 @@ func TestSuggestPlacesFromTheIR(t *testing.T) {
 		}
 		t.Logf("%-13s %+v", name, e)
 	}
-	parts, _ := composer.Front(f, false)
+	parts, _ := composer.Front(f)
 	for _, part := range parts {
 		t.Logf("suggested: %s on %d", part, p(part).Kind)
 	}

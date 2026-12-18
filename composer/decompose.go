@@ -63,7 +63,6 @@ func decompositions() map[graph.OpKind]Decomposition {
 		graph.OpRegroup:        decomposeRegroup,
 		graph.OpRowsAttend:     decomposeRowsAttend,
 		graph.OpFold:           decomposeFold,
-		graph.OpSplice:         decomposeSplice,
 		graph.OpPosResample:    decomposePosResample,
 		graph.OpPicture:        decomposePicture,
 		graph.OpSound:          decomposeSound,

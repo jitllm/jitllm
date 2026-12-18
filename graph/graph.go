@@ -220,10 +220,6 @@ const (
 	// k*Width.. of input row r, w its width (a frame's features as a grid's
 	// cells).
 	OpSplitRows
-	// OpSplice is In[0] with a picture's rows in place: row r takes the row
-	// of In[1] (the vision segment's projector, a picture's step's rows)
-	// that the step's request names for it, where it names one.
-	OpSplice
 	// OpPosResample is each row's position-table row resampled to the
 	// step's grid: Weight[0] a Span x Span table, the row's cell (its
 	// position less Offset, a grid the request's first word wide and the
@@ -532,8 +528,6 @@ func (k OpKind) String() string {
 		return "fold"
 	case OpSplitRows:
 		return "split_rows"
-	case OpSplice:
-		return "splice"
 	case OpPosResample:
 		return "pos_resample"
 	case OpStateScan:
