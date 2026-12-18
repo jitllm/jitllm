@@ -65,7 +65,11 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	if len(unbound) != 0 {
 		t.Errorf("VIOLATION: the block stores %v, which its graph does not bind", unbound)
 	}
-	t.Logf("the picture block states %d ops over %d values", len(g.Ops), len(g.Values))
+	kinds := map[string]int{}
+	for i := range g.Ops {
+		kinds[g.Ops[i].Kind.String()]++
+	}
+	t.Logf("the picture block states %d ops over %d values: %v", len(g.Ops), len(g.Values), kinds)
 }
 
 func mustRead(t *testing.T, dir, name string) []byte {
