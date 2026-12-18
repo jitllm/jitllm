@@ -754,8 +754,14 @@ func (f *File) StreamGroups() int {
 
 // BlockOf is the page an entry's bytes live in, counted across the arrays:
 // the inventory that binds it says which array, and the second one's pages
-// follow the first's.
+// follow the first's. An entry of no page is DenseBlock, whichever inventory
+// binds it: adding the first array's count to it would name the first array's
+// last page, which is a page, and a caller holding it would read another
+// block's bytes with nothing to tell it so.
 func (f *File) BlockOf(e *Entry) int {
+	if e.Block == DenseBlock {
+		return DenseBlock
+	}
 	if e.Owner == OwnerOther {
 		return int(f.H.NBlocks) + int(e.Block)
 	}

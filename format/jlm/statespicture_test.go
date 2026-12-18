@@ -27,3 +27,28 @@ func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
 		})
 	}
 }
+
+// TestAPageIsNotTheLastPageOfTheOtherArray holds that an entry of no page is
+// no page whichever inventory binds it. The second array's pages follow the
+// first's, so adding the first's count to an entry of no page names the
+// first's LAST page, which is a page: a caller holding it reads another
+// block's bytes, at the right size, with nothing to tell it so.
+func TestAPageIsNotTheLastPageOfTheOtherArray(t *testing.T) {
+	f := &File{H: &Header{NBlocks: 24, NVisBlocks: 12}}
+	for _, c := range []struct {
+		name  string
+		e     Entry
+		wants int
+	}{
+		{"a token block's page", Entry{Block: 3, Owner: OwnerTokens}, 3},
+		{"another block's page", Entry{Block: 3, Owner: OwnerOther}, 27},
+		{"a token-side tensor of no page", Entry{Block: DenseBlock, Owner: OwnerTokens}, DenseBlock},
+		{"another inventory's tensor of no page", Entry{Block: DenseBlock, Owner: OwnerOther}, DenseBlock},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := f.BlockOf(&c.e); got != c.wants {
+				t.Errorf("VIOLATION: %s is page %d, wants %d", c.name, got, c.wants)
+			}
+		})
+	}
+}
