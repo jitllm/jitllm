@@ -1112,8 +1112,11 @@ type hfGatherStep struct {
 	do           mjPipe
 	cond, count  *exprNode
 	every, model bool
-	name         string
-	f64          bool
+	// run is the prefix of the run of blocks the sources sit under, empty
+	// for the model's own blocks.
+	run  string
+	name string
+	f64  bool
 }
 
 // mjOperand is one of a gather's inputs: a source by its block-relative name,

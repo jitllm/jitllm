@@ -485,6 +485,13 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		return nil, err
 	}
 	s := &jlm.Source{Config: cfg.Config}
+	if ha.picture != nil {
+		v, err := ha.picture(cfg)
+		if err != nil {
+			return nil, err
+		}
+		s.Vision = v
+	}
 
 	voc, err := hfVocabOf(dir, cfg.NVocab)
 	if err != nil {
@@ -759,6 +766,21 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	StateDelta(cfg.Config, sourceStores(s))
 	if err := StateRevision(cfg); err != nil {
 		return nil, err
+	}
+	// The picture blocks' statement is read once their tensors are on the
+	// source: it refuses a source missing one it requires, by name.
+	if s.Vision != nil {
+		raw, err := dir.read("config.json")
+		if err != nil {
+			return nil, err
+		}
+		src, err := hfKeys(raw)
+		if err != nil {
+			return nil, err
+		}
+		if s.Vision.Tower, err = statedTower(s, src, options{taken: taken}); err != nil {
+			return nil, err
+		}
 	}
 	if stated != nil {
 		stated(s)
@@ -1149,6 +1171,10 @@ type hfArch struct {
 	ignorePrefix []string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
+	// picture, where the statement names a picture side, is what its blocks
+	// are: the numbers the library's statement reads, from the source's own
+	// configuration.
+	picture func(*Config) (*jlm.Vision, error)
 	// blockRuns are further runs of blocks the statement names, each by the
 	// prefix its tensors carry and the role each name past the index takes.
 	// A model whose container holds a second array of blocks -- the ones

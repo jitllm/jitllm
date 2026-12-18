@@ -17,6 +17,7 @@ import (
 	"github.com/jitllm/jitllm/convert/meta"
 	"github.com/jitllm/jitllm/convert/safetensors"
 	"github.com/jitllm/jitllm/format/jlm"
+	"math"
 )
 
 // A model.json states what the converter reads from a model's files: which
@@ -47,8 +48,14 @@ type modelJSON struct {
 	// Graph states the blocks' graph (blockgraph.go); absent, the engine
 	// builds it from the config. GGUF names the GGUF architectures
 	// (general.architecture) whose files the graph states too.
-	Graph *mjGraph `json:"graph"`
-	GGUF  []string `json:"gguf"`
+	// Pictures, where stated, is what the model's picture blocks are: the
+	// projector whose statement runs them, and each number the statement
+	// reads, as an expression over the source's own configuration. A source
+	// states its picture side in its own vocabulary, so nothing here is
+	// another file format's key.
+	Pictures *mjPictureSide `json:"pictures"`
+	Graph    *mjGraph       `json:"graph"`
+	GGUF     []string       `json:"gguf"`
 	// Container is what the container states for each GGUF architecture
 	// the file names (mjStates).
 	Container map[string]*mjStates `json:"container"`
@@ -428,6 +435,10 @@ type mjGather struct {
 	Name      string      `json:"name"`
 	Count     string      `json:"count"`
 	Precision string      `json:"precision"`
+	// Run is the prefix of the run of blocks this gather's sources sit
+	// under, empty for the model's own blocks (Tensors.BlockPrefix). A run
+	// states its blocks under its own prefix, so a gather over them names it.
+	Run string `json:"run"`
 }
 
 // wide reports whether g computes in float64, refusing a precision that is
@@ -817,7 +828,6 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		}
 		template = string(b)
 	}
-	roleOf := rolesByName()
 	var runs []hfBlockRun
 	for _, r := range mj.Tensors.Blocks {
 		if r.Prefix == "" {
@@ -825,7 +835,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		}
 		rs := map[string]jlm.Role{}
 		for n, role := range r.Map {
-			rr, ok := roleOf[role]
+			rr, ok := mj.names.roleOf(role)
 			if !ok {
 				return nil, fmt.Errorf("convert: %s states %q for %q, which is no role of this container", mj.name, role, n)
 			}
@@ -1069,9 +1079,26 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				*x.to = n
 			}
+			step.run = g.Run
 			gs[i] = step
 		}
 		steps = gs
+	}
+	byRun := map[string][]hfGatherStep{}
+	for _, st := range steps {
+		byRun[st.run] = append(byRun[st.run], st)
+	}
+	for r := range byRun {
+		if r == "" {
+			continue
+		}
+		known := false
+		for _, run := range runs {
+			known = known || run.prefix == r
+		}
+		if !known {
+			return nil, fmt.Errorf("convert: %s gathers over the run %q, which it does not state", mj.name, r)
+		}
 	}
 	tern := mj.Tensors.Ternary
 	ternaryRoles := map[jlm.Role]bool{}
@@ -1084,13 +1111,118 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			ternaryRoles[retarget(r)] = true
 		}
 	}
+	if ps := mj.Pictures; ps != nil {
+		proj := ps.Projector
+		if proj == "" {
+			return nil, fmt.Errorf("convert: %s states a picture side and names no projector", mj.name)
+		}
+		a.picture = func(c *Config) (*jlm.Vision, error) {
+			st.mu.Lock()
+			env := st.env
+			st.mu.Unlock()
+			whole := func(what, src string) (uint32, error) {
+				if src == "" {
+					return 0, nil
+				}
+				x, err := parseExpr(src)
+				if err != nil {
+					return 0, fmt.Errorf("convert: %s: the picture side's %s: %w", mj.name, what, err)
+				}
+				n, err := evalNum(x, env)
+				if err != nil {
+					return 0, fmt.Errorf("convert: %s: the picture side's %s: %w", mj.name, what, err)
+				}
+				if n < 0 || n != math.Trunc(n) {
+					return 0, fmt.Errorf("convert: %s: the picture side's %s is %v", mj.name, what, n)
+				}
+				return uint32(n), nil
+			}
+			v := &jlm.Vision{Projector: jlm.Projector{Name: proj}}
+			for _, f := range []struct {
+				what string
+				src  string
+				to   *uint32
+			}{{"layers", ps.Layers, &v.NLayer}, {"embd", ps.Embd, &v.NEmbd}, {"heads", ps.Heads, &v.NHead},
+				{"ffn", ps.FFN, &v.NFFN}, {"patch_size", ps.PatchSize, &v.PatchSize}, {"square", ps.Square, &v.ImageSize},
+				{"proj_dim", ps.ProjDim, &v.ProjDim}, {"scale", ps.Scale, &v.Scale}} {
+				n, err := whole(f.what, f.src)
+				if err != nil {
+					return nil, err
+				}
+				*f.to = n
+			}
+			if ps.Eps != "" {
+				x, err := parseExpr(ps.Eps)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: the picture side's eps: %w", mj.name, err)
+				}
+				e, err := evalNum(x, env)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: the picture side's eps: %w", mj.name, err)
+				}
+				v.Eps = float32(e)
+			}
+			for _, ch := range []struct {
+				what string
+				srcs []string
+				to   *[3]float32
+			}{{"mean", ps.Mean, &v.Mean}, {"std", ps.Std, &v.Std}} {
+				if len(ch.srcs) == 0 {
+					continue
+				}
+				if len(ch.srcs) != 3 {
+					return nil, fmt.Errorf("convert: %s: the picture side's %s names %d channels", mj.name, ch.what, len(ch.srcs))
+				}
+				for i, src := range ch.srcs {
+					x, err := parseExpr(src)
+					if err != nil {
+						return nil, fmt.Errorf("convert: %s: the picture side's %s: %w", mj.name, ch.what, err)
+					}
+					n, err := evalNum(x, env)
+					if err != nil {
+						return nil, fmt.Errorf("convert: %s: the picture side's %s: %w", mj.name, ch.what, err)
+					}
+					ch.to[i] = float32(n)
+				}
+			}
+			if ps.GELU != "" {
+				x, err := parseExpr(ps.GELU)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: the picture side's gelu: %w", mj.name, err)
+				}
+				g, err := evalNum(x, env)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: the picture side's gelu: %w", mj.name, err)
+				}
+				if g != 0 {
+					v.Flags |= jlm.FlagGELU
+				}
+			}
+			return v, nil
+		}
+	}
 	a.gather = func(c *Config, names []string, read func(string) ([]float32, error)) ([]jlm.Tensor, map[string]bool, error) {
 		st.mu.Lock()
 		env, act := st.env, st.act
 		st.mu.Unlock()
-		out, used, err := gatherBlocks(env, a.blockPrefix, steps, names, read, nil, int(c.NLayer))
+		out, used, err := gatherBlocks(env, a.blockPrefix, byRun[""], names, read, nil, int(c.NLayer))
 		if err != nil {
 			return nil, nil, err
+		}
+		// A further run's blocks are counted from the names the source
+		// carries: the run states what a block holds, the source how many.
+		for _, run := range runs {
+			rs := byRun[run.prefix]
+			if len(rs) == 0 {
+				continue
+			}
+			n := runBlocks(names, run.prefix)
+			more, moreUsed, err := gatherBlocks(env, run.prefix, rs, names, read, nil, n)
+			if err != nil {
+				return nil, nil, fmt.Errorf("convert: the run %q: %w", run.prefix, err)
+			}
+			out = append(out, more...)
+			maps.Copy(used, moreUsed)
 		}
 		if err := mjActivationCover(act, c, out); err != nil {
 			return nil, nil, err
