@@ -1,0 +1,78 @@
+package convert
+
+import (
+	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/internal/testmodels"
+)
+
+// TestThePictureBlockIsStatedAsABlock builds a picture block's graph from the
+// statement, through the same path a token block's graph is built through, and
+// holds that it binds what the source carries. A picture block is a block: its
+// graph is ops over its own weights, and the only thing that was special about
+// it was that it had no way to be stated.
+func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
+	dir := testmodels.Path("synth-hf-qwen35")
+	if _, err := dirFiles(dir).read("config.json"); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+	}
+	s := hfSourceLazy(t, dir)
+	if s.Vision == nil {
+		t.Fatal("VIOLATION: the source states no picture side, so this gate proved nothing")
+	}
+	hc, err := readHFConfig(dirFiles(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ha, err := hfArchFor(dirFiles(dir), hc, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run *hfBlockRun
+	for i := range ha.blockRuns {
+		if ha.blockRuns[i].graph != nil {
+			run = &ha.blockRuns[i]
+		}
+	}
+	if run == nil {
+		t.Fatal("VIOLATION: no run of blocks states a graph, so this gate proved nothing")
+	}
+
+	names, err := readTensorNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := runConfig(s.Vision)
+	if rc.NEmbd == 0 || rc.NLayer == 0 {
+		t.Fatalf("VIOLATION: the run's blocks are %d of width %d", rc.NLayer, rc.NEmbd)
+	}
+	src, err := hfKeys(mustRead(t, dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := usedGraphs(run.graph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, unbound, err := blockGraphOf(rc, s, 0, jlm.OwnerOther, run.graph, used, src, names, nil)
+	if err != nil {
+		t.Fatalf("the picture block's stated graph: %v", err)
+	}
+	if len(g.Ops) == 0 {
+		t.Fatal("VIOLATION: the picture block's graph holds no ops")
+	}
+	if len(unbound) != 0 {
+		t.Errorf("VIOLATION: the block stores %v, which its graph does not bind", unbound)
+	}
+	t.Logf("the picture block states %d ops over %d values", len(g.Ops), len(g.Values))
+}
+
+func mustRead(t *testing.T, dir, name string) []byte {
+	t.Helper()
+	b, err := dirFiles(dir).read(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

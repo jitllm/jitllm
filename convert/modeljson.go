@@ -562,6 +562,17 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 			return nil, fmt.Errorf("convert: %s: %w", name, err)
 		}
 	}
+	// A further run's blocks state a graph in the same language, so its
+	// expressions are checked the same way: an op it names, a weight it
+	// binds and an expression it reads are held to the same statement.
+	for i, r := range mj.Tensors.Blocks {
+		if r.Graph == nil {
+			continue
+		}
+		if err := r.Graph.check(names); err != nil {
+			return nil, fmt.Errorf("convert: %s: the run of blocks at %q: %w", name, mj.Tensors.Blocks[i].Prefix, err)
+		}
+	}
 	if len(mj.GGUF) != 0 && mj.Graph == nil {
 		return nil, fmt.Errorf("convert: %s names architectures and states no graph for them", name)
 	}
@@ -846,7 +857,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				m.to[n] = rr
 			}
 		}
-		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs, model: ms})
+		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs, model: ms, graph: r.Graph})
 	}
 	a := &hfArch{
 		name:         mj.Config.Arch,

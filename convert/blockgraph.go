@@ -759,7 +759,7 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 	// layer's later passes may read what its first does not.
 	unbound := map[int][]jlm.Role{}
 	for li := range n {
-		bg, u, err := blockGraphOf(c.Config, s, li, g, used, src, names, taken)
+		bg, u, err := blockGraphOf(c.Config, s, li, jlm.OwnerTokens, g, used, src, names, taken)
 		if err != nil {
 			return fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -835,9 +835,9 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // blockGraphOf is block li's graph as g states it, or as the first of used
 // (g.Use's graphs) whose condition holds for it, each feature it takes added
 // to taken where that is not nil.
-func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGraph, src jinja.Value, names tensorNames,
-	taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
-	bf := blockFactsOf(c, s, li, jlm.OwnerTokens, names)
+func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *mjGraph, used []*mjGraph, src jinja.Value,
+	names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
+	bf := blockFactsOf(c, s, li, own, names)
 	bf.src = src
 	uses, err := g.withFacts(bf.vars())
 	if err != nil {

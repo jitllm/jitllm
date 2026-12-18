@@ -15,7 +15,9 @@ import (
 // index takes.
 type hfBlockRun struct {
 	prefix string
-	roles  map[string]jlm.Role
+	// graph is what this run's blocks compute, stated in the one language.
+	graph *mjGraph
+	roles map[string]jlm.Role
 	// model are the run's tensors of no block, by the name the source gives
 	// them: a projector's matrices and a position table are the run's as
 	// much as its blocks' norms are, and nothing about their roles says so.
@@ -30,6 +32,10 @@ type mjBlockRun struct {
 	Map    map[string]string `json:"map"`
 	// Model are the run's tensors of no block, by their whole name.
 	Model map[string]string `json:"model"`
+	// Graph is what its blocks compute, in the same language the token
+	// blocks' graph is stated in. A block is stated as a block whatever its
+	// graph reads.
+	Graph *mjGraph `json:"graph"`
 }
 
 // runBlocks is how many blocks the source carries under a run's prefix: one
@@ -160,4 +166,26 @@ func ownTensors(s *jlm.Source) {
 			t.Owner = jlm.OwnerOther
 		}
 	}
+}
+
+// runConfig is the configuration a run's blocks are stated under: their
+// geometry, and nothing of the token blocks'. The token blocks' config says
+// what a token runs; a run's blocks are a different width, a different count
+// and attend both ways, so a graph of theirs is built under their own.
+func runConfig(v *jlm.Vision) *jlm.Config {
+	heads := v.NHead
+	if heads == 0 {
+		heads = 1
+	}
+	c := &jlm.Config{
+		NLayer: v.NLayer, NEmbd: v.NEmbd, NHead: v.NHead, NKVHead: v.NHead,
+		HeadDim: v.NEmbd / heads, NFFN: v.NFFN, RMSEps: v.Eps,
+	}
+	// Every row of a picture reads every other: its blocks are no token's.
+	c.Flags |= jlm.FlagNonCausal
+	// The activation its blocks apply, as the picture's statement states it.
+	if v.Tower != nil {
+		c.Acts = []jlm.Expr{v.Tower.Block.Act}
+	}
+	return c
 }
