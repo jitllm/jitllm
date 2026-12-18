@@ -197,12 +197,13 @@ func readSTFloats(t *testing.T, path string) (map[string][]float32, error) {
 	if err != nil {
 		return nil, err
 	}
+	short := func() error { return fmt.Errorf("convert: the safetensors file ends inside its header") }
 	if len(b) < 8 {
-		return nil, errShortSafetensors
+		return nil, short()
 	}
 	n := binary.LittleEndian.Uint64(b[:8])
 	if uint64(len(b)) < 8+n {
-		return nil, errShortSafetensors
+		return nil, short()
 	}
 	var head map[string]struct {
 		DType   string  `json:"dtype"`
@@ -226,8 +227,6 @@ func readSTFloats(t *testing.T, path string) (map[string][]float32, error) {
 	}
 	return out, nil
 }
-
-var errShortSafetensors = fmt.Errorf("convert: the safetensors file ends inside its header")
 
 // TestTwoInventoriesShareBlockNumbers holds that a model's two inventories of
 // weights -- the blocks a token runs and the blocks a picture runs -- both use

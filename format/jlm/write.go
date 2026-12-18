@@ -443,6 +443,14 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 			return nil, fmt.Errorf("jlm: %v has type code %d, which this format does not define", t.Role, t.Type)
 		}
 		e := Entry{Role: t.Role, Block: t.Block, Index: t.Index, Owner: t.Owner, Type: t.Type, NDim: t.NDim, Name: t.Name}
+		// A tensor whose producer stated no inventory takes the one its role
+		// says, here and nowhere else on this side: a caller that forgets
+		// would otherwise have its pages written into another inventory's
+		// array, which is a container that opens and is wrong. The role says
+		// it until a container states it.
+		if e.Owner == OwnerTokens && t.Role.Vision() {
+			e.Owner = OwnerOther
+		}
 		e.Dims = t.Dims
 		qs, d, sc, err := spans(t.Type, e.Dims, e.NDim)
 		if err != nil {
