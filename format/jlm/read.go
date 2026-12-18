@@ -1797,7 +1797,7 @@ func (f *File) Vision() *Vision { return f.vis }
 // and motion entries inside that record, so a model that reads only a clip
 // carries it too.
 func (f *File) StatesAPicture() bool { return f.vis != nil && f.vis.Tower != nil }
-func (f *File) Vocab() *Vocab   { return f.voc }
+func (f *File) Vocab() *Vocab        { return f.voc }
 
 // Find resolves a tensor by what it is: (role, block, index). index is -1 for
 // every role but the per-expert ones.
