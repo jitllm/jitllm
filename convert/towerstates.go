@@ -190,6 +190,10 @@ type mjTowerOp struct {
 	// GridW is a grid op's input grid's width in rows and Stride its step.
 	GridW  string `json:"grid_w"`
 	Stride string `json:"stride"`
+	// Extent is the rows the op writes as an expression in the class's grid,
+	// for an op that RESHAPES rows (jlm.RowExtent). An op that leaves the
+	// count alone states none.
+	Extent *mjExtent `json:"extent"`
 }
 
 // mjNGramHash is an n-gram rows op's hash (jlm.NGramHash), each an

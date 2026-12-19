@@ -64,15 +64,34 @@ func LowerProgram(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows i
 	return vals[p.Out], nil
 }
 
+// LowerClass is LowerProgram for a graph stored ONCE for every picture class:
+// each step that reshapes rows takes the extent its statement carries in place
+// of a count, so the result is a graph with no class in it, bound to a class's
+// grid by whatever runs it (Graph.Bind).
+//
+// It is the same lowering and the same ops; only where a row COUNT would be
+// computed does it differ, because a count cannot be derived from the count
+// coming in: a strided step takes a ceiling on each side of the grid, and a
+// count of rows has no sides.
+func LowerClass(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, f Facts) (ValueID, error) {
+	vals, err := LowerValues(b, t, p, in, 0, f, nil, true)
+	if err != nil {
+		return 0, err
+	}
+	return vals[p.Out], nil
+}
+
 // lowerValuesOf is LowerProgram's every value: the inputs, then each op's.
 func lowerValuesOf(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows int, f Facts) ([]ValueID, error) {
 	return LowerValues(b, t, p, in, rows, f, nil)
 }
 
 // LowerValues is lowerValuesOf where blockOps lowers the ops only a block
-// has (the model's blockOps).
+// has (the model's blockOps). A trailing true lowers for every class
+// (LowerClass) rather than for one.
 func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows int, f Facts,
-	blockOps func([]ValueID, *jlm.TowerOp) (ValueID, error)) ([]ValueID, error) {
+	blockOps func([]ValueID, *jlm.TowerOp) (ValueID, error), forClass ...bool) ([]ValueID, error) {
+	class := len(forClass) != 0 && forClass[0]
 	_, window := TowerTiles(t)
 	if len(in) != int(p.NIn) {
 		return nil, fmt.Errorf("a program of %d inputs over %d", p.NIn, len(in))
@@ -106,6 +125,23 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 		}
 	}
 	width := func(v ValueID) int { return b.G.Values[v].Width }
+	// reshaped is the rows an op that CHANGES the count writes: the extent
+	// its statement carries where one graph is stored for every class, and
+	// the count n where the graph is built for one class.
+	//
+	// n is a thunk because in the parameterised form there is no count coming
+	// in to compute it from: a strided step takes a ceiling on each side of
+	// the grid, and a count of rows has no sides.
+	reshaped := func(i int, op *jlm.TowerOp, n func() int) (int, RowExpr, error) {
+		if !class {
+			return n(), RowExpr{}, nil
+		}
+		if !op.Extent.Set() {
+			return 0, RowExpr{}, fmt.Errorf("op %d (code %d) reshapes a class's rows and its statement "+
+				"carries no extent for them: convert the model again", i, op.Code)
+		}
+		return 0, RowExpr(op.Extent), nil
+	}
 	// rowsOf is a value's rows: its own, where an op that changes the count
 	// made it, else the program's.
 	rowsOf := func(v ValueID) int {
@@ -242,14 +278,22 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 				Attrs{Offset: int(op.Offset), Width: int(op.Width)}, nil, nil)[0]
 		case jlm.TOpRegroup:
 			S := int(op.Span)
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) / (S * S) })
+			if err != nil {
+				return nil, err
+			}
 			out = b.Emit(OpRegroup, ins, []Result{{Name: "grouped", Width: S * S * width(ins[0]),
-				Rows: rowsOf(ins[0]) / (S * S)}}, nil, Attrs{Span: S}, nil, nil)[0]
+				Rows: n, Extent: ex}}, nil, Attrs{Span: S}, nil, nil)[0]
 		case jlm.TOpPool:
 			// The mean of each block's S*S rows: the block regrouped into one
 			// row, its slots summed and scaled by 1/S^2.
 			S, E := int(op.Span), width(ins[0])
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) / (S * S) })
+			if err != nil {
+				return nil, err
+			}
 			g := b.Emit(OpRegroup, ins, []Result{{Name: "pool.grouped", Width: S * S * E,
-				Rows: rowsOf(ins[0]) / (S * S)}}, nil, Attrs{Span: S, GridW: int(op.GridW)}, nil, nil)[0]
+				Rows: n, Extent: ex}}, nil, Attrs{Span: S, GridW: int(op.GridW)}, nil, nil)[0]
 			slot := func(k int) ValueID {
 				return b.Emit(OpSlice, []ValueID{g}, []Result{{Name: "pool.slot", Width: E}}, nil,
 					Attrs{Offset: k * E, Width: E}, nil, nil)[0]
@@ -261,7 +305,6 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			var e jlm.ExprBuilder
 			e.Fn(jlm.FnMul, jlm.Operand(0), jlm.Num(1/float32(S*S)))
 			mean := jlm.Expr{Terms: e.T}
-			var err error
 			if out, err = b.Stated("pooled", &mean, []ValueID{acc}, E, f); err != nil {
 				return nil, fmt.Errorf("the pool's mean: %w", err)
 			}
@@ -282,8 +325,12 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			out = b.RowGroupSpread(ins[0], ins[1], fine)
 		case jlm.TOpFold:
 			S := int(op.Span)
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) / S })
+			if err != nil {
+				return nil, err
+			}
 			out = b.Emit(OpFold, ins, []Result{{Name: "folded", Width: S * width(ins[0]),
-				Rows: rowsOf(ins[0]) / S}}, nil, Attrs{Span: S}, nil, nil)[0]
+				Rows: n, Extent: ex}}, nil, Attrs{Span: S}, nil, nil)[0]
 		case jlm.TOpGather:
 			var bind []Binding
 			for _, r := range op.Bind {
@@ -298,7 +345,11 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			case len(ins) > 0:
 				res.Width = width(ins[0])
 				if op.Width > 0 {
-					res.Rows = rowsOf(ins[0]) * int(op.Width)
+					n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) * int(op.Width) })
+					if err != nil {
+						return nil, err
+					}
+					res.Rows, res.Extent = n, ex
 				}
 			case op.Width > 0:
 				return nil, fmt.Errorf("gathers %d rows a row of no input", op.Width)
@@ -389,7 +440,11 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if width(ins[0])%w != 0 {
 				return nil, fmt.Errorf("splits rows of %d into rows of %d", width(ins[0]), w)
 			}
-			out = b.Emit(OpSplitRows, ins, []Result{{Name: name, Width: w, Rows: rowsOf(ins[0]) * (width(ins[0]) / w)}}, nil,
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) * (width(ins[0]) / w) })
+			if err != nil {
+				return nil, err
+			}
+			out = b.Emit(OpSplitRows, ins, []Result{{Name: name, Width: w, Rows: n, Extent: ex}}, nil,
 				Attrs{Width: w}, nil, nil)[0]
 		case jlm.TOpRowConv:
 			s, err := shape(op.Bind[0])
@@ -424,7 +479,11 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if S < 2 || op.GridW < 1 || rowsOf(ins[0])%int(op.GridW) != 0 {
 				return nil, fmt.Errorf("upsamples %d rows %d wide by %d", rowsOf(ins[0]), op.GridW, S)
 			}
-			out = b.Emit(OpGatherRows, ins, []Result{{Name: name, Width: width(ins[0]), Rows: rowsOf(ins[0]) * S * S}}, nil,
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) * S * S })
+			if err != nil {
+				return nil, err
+			}
+			out = b.Emit(OpGatherRows, ins, []Result{{Name: name, Width: width(ins[0]), Rows: n, Extent: ex}}, nil,
 				UpsampleRows(S, int(op.GridW)), nil, nil)[0]
 		case jlm.TOpAppendRow:
 			s, err := shape(op.Bind[0])
@@ -434,7 +493,11 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if s.K != width(ins[0]) || int(op.Offset) >= max(s.Rows, 1) {
 				return nil, fmt.Errorf("appends row %d of a %dx%d table to rows %d wide", op.Offset, s.Rows, s.K, width(ins[0]))
 			}
-			out = b.Emit(OpGatherRows, ins, []Result{{Name: name, Width: width(ins[0]), Rows: rowsOf(ins[0]) + 1}},
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) + 1 })
+			if err != nil {
+				return nil, err
+			}
+			out = b.Emit(OpGatherRows, ins, []Result{{Name: name, Width: width(ins[0]), Rows: n, Extent: ex}},
 				[]Binding{{Role: op.Bind[0], K: s.K, Rows: s.Rows}}, AppendRow(int(op.Offset)), nil, nil)[0]
 		case jlm.TOpTailRow:
 			out = b.Emit(OpGatherRows, ins, []Result{{Name: "class", Width: width(ins[0])}},
@@ -443,22 +506,34 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if op.Span < 1 {
 				return nil, fmt.Errorf("breaks rows of a grid over %d", op.Span)
 			}
-			out = b.Emit(OpGatherRows, ins, []Result{{Name: "lines", Width: width(ins[0]), Rows: 2 * rowsOf(ins[0])}},
+			n, ex, err := reshaped(i, op, func() int { return 2 * rowsOf(ins[0]) })
+			if err != nil {
+				return nil, err
+			}
+			out = b.Emit(OpGatherRows, ins, []Result{{Name: "lines", Width: width(ins[0]), Rows: n, Extent: ex}},
 				[]Binding{{Role: op.Bind[0], K: width(ins[0])}}, RowBreakRows(int(op.Span), int(op.Offset)), nil, nil)[0]
 		case jlm.TOpWrapRows:
 			line, _, _ := ProgramFrame(p)
 			if op.Span < 1 {
 				return nil, fmt.Errorf("wraps rows of a grid over %d", op.Span)
 			}
-			out = b.Emit(OpGatherRows, ins, []Result{{Name: "framed", Width: width(ins[0]), Rows: rowsOf(ins[0]) + 2}},
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) + 2 })
+			if err != nil {
+				return nil, err
+			}
+			out = b.Emit(OpGatherRows, ins, []Result{{Name: "framed", Width: width(ins[0]), Rows: n, Extent: ex}},
 				[]Binding{{Role: op.Bind[0], K: width(ins[0])}, {Role: op.Bind[1], K: width(ins[0])}},
 				WrapRows(int(op.Span), line), nil, nil)[0]
 		case jlm.TOpDropRows:
 			if op.Offset < 1 {
 				return nil, fmt.Errorf("drops %d rows", op.Offset)
 			}
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) - int(op.Offset) })
+			if err != nil {
+				return nil, err
+			}
 			out = b.Emit(OpGatherRows, ins, []Result{{Name: "rows", Width: width(ins[0]),
-				Rows: rowsOf(ins[0]) - int(op.Offset)}}, nil, DropRows(int(op.Offset)), nil, nil)[0]
+				Rows: n, Extent: ex}}, nil, DropRows(int(op.Offset)), nil, nil)[0]
 		case jlm.TOpStated:
 			w := int(op.Width)
 			if w == 0 {

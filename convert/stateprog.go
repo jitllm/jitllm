@@ -213,6 +213,13 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 				return fmt.Errorf("convert: %s: %w", sp.where, err)
 			}
 		}
+		if e := o.Extent; e != nil {
+			x, err := rowExpr(e, sp.num)
+			if err != nil {
+				return fmt.Errorf("convert: %s: op %s: %w", sp.where, o.Op, err)
+			}
+			op.Extent = jlm.RowExtent{WDiv: x.WDiv, HDiv: x.HDiv, Mul: x.Mul, Div: x.Div, Add: x.Add}
+		}
 		ins, err := sp.operands(p, o, named, *last)
 		if err != nil {
 			return err
@@ -435,6 +442,9 @@ func progsCheck(progs [][]mjTowerOp, extra []string, defs map[string][]mjTowerOp
 			}
 			if o.Hash != nil {
 				srcs = append(srcs, o.Hash.EOS, o.Hash.Image, o.Hash.HeadsPer, o.Hash.Mul, o.Hash.Off, o.Hash.Voc)
+			}
+			if e := o.Extent; e != nil {
+				srcs = append(srcs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
 			}
 			for _, n := range append(slices.Clone(o.In), o.Out) {
 				if at, ok := strings.CutPrefix(n, "@"); ok {

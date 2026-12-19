@@ -397,7 +397,31 @@ type TowerOp struct {
 	// TOpUpsample; TOpPool where set, the request's grid where not) and
 	// Stride its step (TOpUnfold, TOpConv); zero on every other op.
 	GridW, Stride int32
+	// Extent, where stated, is the rows the op writes as an expression in the
+	// grid the class carries, for an op that RESHAPES rows -- a merge, a fold,
+	// a pool, an appended or dropped row. It is what lets one graph be built
+	// for every class instead of one program instantiated per class: the row
+	// count itself cannot be derived from the count coming in, because a
+	// strided step takes a ceiling on each side of the grid and a count of
+	// rows has no sides. Zero on every op that leaves the count alone.
+	Extent RowExtent
 }
+
+// RowExtent is a count of rows as an expression in the grid a class carries,
+// W patches across and H down:
+//
+//	(ceil(W/WDiv) * ceil(H/HDiv) * Mul) / Div + Add
+//
+// with a zero divisor reading as one. It is graph.RowExpr, stated here
+// because a container is read without the graph language; the two have the
+// same fields in the same order and convert into one another.
+type RowExtent struct {
+	WDiv, HDiv    int32
+	Mul, Div, Add int32
+}
+
+// Set reports whether e states an extent at all.
+func (e RowExtent) Set() bool { return e != RowExtent{} }
 
 // NGramHash is an n-gram op's hash: for n = 2..Span, HeadsPer heads each,
 // head h of a token reads table row
