@@ -570,13 +570,22 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 		// the first table's unstated rows.
 		if class {
 			for k := at0; k < len(b.G.Ops); k++ {
-				if len(b.G.Ops[k].In) != 0 {
-					continue
-				}
-				for _, id := range b.G.Ops[k].Out {
-					if v := &b.G.Values[id]; v.Rows == 0 && !v.Extent.Set() {
-						v.Extent = classRows
+				o := &b.G.Ops[k]
+				// A step reading nothing takes the class's rows; one reading
+				// something takes its first operand's, AGAIN -- the step may
+				// have read a table whose rows were not known when it read
+				// them, and a graph passes rows on as it is built.
+				for _, id := range o.Out {
+					v := &b.G.Values[id]
+					if v.Rows != 0 || v.Extent.Set() {
+						continue
 					}
+					if len(o.In) == 0 {
+						v.Extent = classRows
+						continue
+					}
+					in := &b.G.Values[o.In[0]]
+					v.Rows, v.Extent = in.Rows, in.Extent
 				}
 			}
 		}

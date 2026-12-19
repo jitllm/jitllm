@@ -641,14 +641,14 @@
      {"op": "add", "in": ["kv", "pos"]},
      {"op": "linear", "w": ["v_rs_k", "v_rs_k.bias"], "out": "k"},
      {"op": "linear", "in": "kv", "w": ["v_rs_v", "v_rs_v.bias"], "out": "values"},
-     {"op": "table_rows", "in": [], "w": "v_rs_query"},
+     {"op": "table_rows", "in": [], "w": "v_rs_query", "extent": {"mul": "0", "add": "dims['v_rs_query'][1]"}},
      {"op": "layer_norm", "w": ["v_rs_ln_q", "v_rs_ln_q.bias"], "eps": "1e-6"},
      {"op": "linear", "w": ["v_rs_q", "v_rs_q.bias"], "out": "q"},
      {"op": "rows_attend", "in": ["q", "k", "values"], "span": "dims['v_rs_query'][0] // 128"},
      {"op": "linear", "w": ["v_rs_out", "v_rs_out.bias"]},
      {"op": "layer_norm", "w": ["v_rs_ln_post", "v_rs_ln_post.bias"], "eps": "1e-6"},
      {"op": "linear", "w": "v_rs_proj"},
-     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "2", "offset": "1", "extent": {"mul": "0", "add": "rows('v_query') + 3"}}
+     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "2", "offset": "1", "extent": {"mul": "0", "add": "dims['v_rs_query'][1] + 3"}}
     ],
     "tables": [
      {"kind": "sincos_axes", "width": "dims['v_rs_query'][0]", "length": "v.widest_picture // v.patch_size + 1"}
@@ -1134,7 +1134,7 @@
      {"op": "row_break", "w": "v_img_newline", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2"}},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
      {"op": "rms_norm", "w": "v_proj_norm", "eps": "v.eps"},
-     {"op": "wrap_rows", "w": ["v_img_begin", "v_img_end"], "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2", "add": "4"}}
+     {"op": "wrap_rows", "w": ["v_img_begin", "v_img_end"], "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2", "add": "2"}}
     ],
     "span": {"mark": "<｜hy_place▁holder▁no▁100｜><｜hy_place▁holder▁no▁102｜><｜hy_place▁holder▁no▁101｜>", "before_marks": ["<｜hy_place▁holder▁no▁100｜>"], "after_marks": ["<｜hy_place▁holder▁no▁101｜>"], "grid_div": "v.scale"}
    }

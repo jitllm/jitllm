@@ -106,9 +106,7 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 				}
 				every, err := loweredAt(tw, part.prog, part.width, 0, pad, facts, true)
 				if err != nil {
-					// The work list: a step that reshapes rows and states no
-					// extent for them.
-					t.Logf("%s states no extent yet: %v", part.what, err)
+					t.Errorf("VIOLATION: %s does not lower for every class: %v", part.what, err)
 					ok = false
 					continue
 				}
@@ -131,6 +129,9 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 	}
 	if ran == 0 {
 		t.Skip("no family's fixtures are on this box")
+	}
+	if agree != ran {
+		t.Errorf("VIOLATION: %d of %d families lower their entry and head for every class", agree, ran)
 	}
 	t.Logf("%d of %d families lower their entry and head for every class", agree, ran)
 }
