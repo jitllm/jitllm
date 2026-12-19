@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -281,4 +282,64 @@ func TestTwoInventoriesShareBlockNumbers(t *testing.T) {
 	if got, want := f.BlockOf(other[0]), f.TextPages(); got < want {
 		t.Errorf("VIOLATION: the other blocks' page %d is inside the token blocks' %d pages", got, want)
 	}
+}
+
+// TestThePictureRunCarriesItsBlocksGraphs holds that the graphs the statement
+// builds for a picture's blocks are in the container, one named per block the
+// run covers, and that each decodes at the block's place in the model's block
+// space. A statement that is built and not written is a statement nothing
+// reads, and a run that names fewer graphs than it covers blocks is a
+// container that is wrong rather than one to be built some other way.
+func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
+	dir := testmodels.Path("synth-hf-qwen35")
+	if _, err := dirFiles(dir).read("config.json"); err != nil {
+		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+	}
+	dst := filepath.Join(t.TempDir(), "runs.jlm")
+	if _, err := FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	var pic *jlm.BlockRun
+	for _, r := range f.BlockRuns() {
+		if r.Use == jlm.UseReads && r.Reads == jlm.ReadsPixels {
+			pic = &r
+		}
+	}
+	if pic == nil {
+		t.Fatal("VIOLATION: the container states no run that reads a picture")
+	}
+	if pic.Graphs == nil {
+		t.Fatal("VIOLATION: the picture's run names no graphs for the blocks it covers")
+	}
+	if got, want := len(pic.Graphs.Of), int(pic.Blocks); got != want {
+		t.Fatalf("VIOLATION: the picture's run covers %d blocks and names %d graphs", want, got)
+	}
+	if len(pic.Graphs.Graphs) == 0 {
+		t.Fatal("VIOLATION: the picture's run names graphs and holds none")
+	}
+	for j := range pic.Graphs.Of {
+		enc := pic.Graphs.Graph(j)
+		if enc == "" {
+			t.Fatalf("VIOLATION: the picture's block %d names a graph the run does not hold", j)
+		}
+		at := f.TextSpace() + int(pic.First) + j
+		g, err := graph.DecodeUnverified([]byte(enc), at)
+		if err != nil {
+			t.Fatalf("the picture's block %d: %v", j, err)
+		}
+		if g.Block != at {
+			t.Errorf("VIOLATION: the picture's block %d decodes as block %d of the model, wants %d", j, g.Block, at)
+		}
+		if len(g.Ops) == 0 {
+			t.Errorf("VIOLATION: the picture's block %d states no ops", j)
+		}
+	}
+	t.Logf("the picture's run covers %d blocks and names %d graphs of %d distinct",
+		pic.Blocks, len(pic.Graphs.Of), len(pic.Graphs.Graphs))
 }

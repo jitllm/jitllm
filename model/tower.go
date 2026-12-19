@@ -668,8 +668,20 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			return nil, err
 		}
 	} else {
+		// A run that states its blocks' graphs is read, not rebuilt: the
+		// container names one graph per block it covers, and each is decoded
+		// at that block's place in the model's block space with that block's
+		// own facts. A run that states them and is missing one is a container
+		// that is wrong, never a block to build another way.
+		stated := m.runGraphs(jlm.ReadsPixels)
 		for i := range int(v.NLayer) {
-			g, err := towerBlock(m.segBase+i, i, t, v, m.TowerFacts(int32(i)))
+			var g *graph.Graph
+			var err error
+			if stated != nil {
+				g, err = m.statedRunBlock(stated, i, m.segBase+i)
+			} else {
+				g, err = towerBlock(m.segBase+i, i, t, v, m.TowerFacts(int32(i)))
+			}
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's block %d: %w", i, err)
 			}
@@ -1610,4 +1622,33 @@ func clipInput(p jlm.Program) (jlm.Program, error) {
 		return q, fmt.Errorf("no frames op reads the clip")
 	}
 	return q, nil
+}
+
+// runGraphs is the graphs the container states for the blocks of the run that
+// reads r, nil where it states none.
+func (m *Model) runGraphs(r jlm.Reads) *jlm.BlockGraphs {
+	if m.Container == nil {
+		return nil
+	}
+	for _, run := range m.Container.BlockRuns() {
+		if run.Use == jlm.UseReads && run.Reads == r && run.Graphs != nil {
+			return run.Graphs
+		}
+	}
+	return nil
+}
+
+// statedRunBlock is block j of a run as the container states it, decoded at
+// its place in the model's block space (at) with that block's own facts. A
+// block the run states no graph for is a refusal: the run said it states them.
+func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, at int) (*graph.Graph, error) {
+	enc := gs.Graph(j)
+	if enc == "" {
+		return nil, fmt.Errorf("the run states graphs and names none for its block %d: convert the model again", j)
+	}
+	g, err := graph.Decode([]byte(enc), at, m.TowerFacts(int32(j)))
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
 }

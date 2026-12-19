@@ -92,6 +92,12 @@ type BlockRun struct {
 	// Stated are its graphs, nil where the container holds its blocks and
 	// states nothing that runs them.
 	Stated *Tower
+	// Graphs are its blocks' graphs, one selected per block of the run:
+	// Graphs.Of[j] names the graph of its jth block. Nil where it declares
+	// none; a run that declares them states one for every block it covers,
+	// and a short table is a container that is wrong rather than a licence
+	// to build those blocks some other way.
+	Graphs *BlockGraphs
 }
 
 // BlockRuns is every run of the model's blocks: the trunk a token runs
@@ -195,15 +201,38 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 		w.u32(r.NEmbd)
 		w.u32(r.NFFN)
 		w.u32(r.Out)
+		if r.Graphs == nil {
+			w.u8(0)
+			continue
+		}
+		w.u8(1)
+		encodeBlockGraphs(w, r.Graphs)
 	}
 }
 
 func decodeBlockRuns(r *rbuf) []BlockRun {
 	// A run is a use, what it reads, its inventory, and four widths.
 	var out []BlockRun
-	for range r.count(1 + 1 + 1 + 4*5) {
-		out = append(out, BlockRun{Use: BlockUse(r.u8()), Reads: Reads(r.u8()), Owner: Owner(r.u8()),
-			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()})
+	for range r.count(1 + 1 + 1 + 4*5 + 1) {
+		b := BlockRun{Use: BlockUse(r.u8()), Reads: Reads(r.u8()), Owner: Owner(r.u8()),
+			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()}
+		if r.u8() != 0 {
+			g := decodeBlockGraphs(r)
+			b.Graphs = &g
+		}
+		out = append(out, b)
 	}
 	return out
+}
+
+// WithRunGraphs is rs with the graphs g attached to the run that reads r. A
+// run states the graphs of the blocks it covers; the rest are left as they
+// were.
+func WithRunGraphs(rs []BlockRun, r Reads, g *BlockGraphs) []BlockRun {
+	for i := range rs {
+		if rs[i].Use == UseReads && rs[i].Reads == r {
+			rs[i].Graphs = g
+		}
+	}
+	return rs
 }

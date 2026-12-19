@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // hfBlockRun is one run of a safetensors model's blocks: the prefix its
@@ -188,4 +191,43 @@ func runConfig(v *jlm.Vision) *jlm.Config {
 		c.Acts = []jlm.Expr{v.Tower.Block.Act}
 	}
 	return c
+}
+
+// stateRunGraphs states the graphs of every block a run covers into the run
+// itself: Of[j] names the graph of its jth block, built at that block's place
+// in its own inventory and at its place in the model's one block space, which
+// are two numbers (blockGraphOf). A run that states a graph language states
+// one for every block it covers.
+func stateRunGraphs(run hfBlockRun, rc *jlm.Config, s *jlm.Source, blocks, base int, src jinja.Value,
+	names tensorNames, taken map[string]bool) (*jlm.BlockGraphs, error) {
+	if run.graph == nil {
+		return nil, nil
+	}
+	used, err := usedGraphs(run.graph)
+	if err != nil {
+		return nil, err
+	}
+	out := &jlm.BlockGraphs{}
+	at := map[string]uint16{}
+	for j := range blocks {
+		bg, _, err := blockGraphOf(rc, s, j, base+j, jlm.OwnerOther, run.graph, used, src, names, taken)
+		if err != nil {
+			return nil, fmt.Errorf("convert: the run at %q: block %d: %w", run.prefix, j, err)
+		}
+		b, err := graph.Encode(bg)
+		if err != nil {
+			return nil, err
+		}
+		i, ok := at[string(b)]
+		if !ok {
+			if len(out.Graphs) > math.MaxUint16 {
+				return nil, fmt.Errorf("convert: the run at %q states more than %d distinct graphs", run.prefix, math.MaxUint16)
+			}
+			i = uint16(len(out.Graphs))
+			at[string(b)] = i
+			out.Graphs = append(out.Graphs, string(b))
+		}
+		out.Of = append(out.Of, i)
+	}
+	return out, nil
 }

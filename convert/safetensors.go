@@ -792,6 +792,33 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	}
 	if g != nil {
 		ownTensors(s)
+		// Each further run of blocks states its own blocks' graphs, at its
+		// place in its own inventory and at its place in the model's block
+		// space. The runs the record states are where they land.
+		if s.Vision != nil {
+			raw, err := dir.read("config.json")
+			if err != nil {
+				return nil, err
+			}
+			rsrc, err := hfKeys(raw)
+			if err != nil {
+				return nil, err
+			}
+			rc := runConfig(s.Vision)
+			tn, err := readTensorNames()
+			if err != nil {
+				return nil, err
+			}
+			for i := range ha.blockRuns {
+				gs, err := stateRunGraphs(ha.blockRuns[i], rc, s, int(s.Vision.NLayer), int(cfg.NLayer), rsrc, tn, taken)
+				if err != nil {
+					return nil, err
+				}
+				if gs != nil {
+					s.Config.Runs = jlm.WithRunGraphs(jlm.RunsOf(s.Config, s.Vision), jlm.ReadsPixels, gs)
+				}
+			}
+		}
 		if err := StateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
