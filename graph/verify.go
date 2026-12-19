@@ -34,6 +34,15 @@ func Verify(g *Graph, f Facts) error {
 	if g.Version != Version {
 		return fmt.Errorf("graph: block %d is op language v%d; this build reads v%d", g.Block, g.Version, Version)
 	}
+	// A graph is bound before it is verified: an extent is a statement about
+	// a class, and every pass past this point reads concrete rows. Verifying
+	// one that still states an extent would pass a graph nothing can allocate.
+	for i := range g.Values {
+		if g.Values[i].Extent.Set() {
+			return fmt.Errorf("graph: block %d's %q states an extent and was not bound to a class: "+
+				"a graph is bound before it is verified", g.Block, g.Values[i].Name)
+		}
+	}
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	n := len(g.Values)

@@ -786,6 +786,79 @@ type Value struct {
 	// Rows, where set, is the value's own count of rows, a grid's that a
 	// strided op made from the step's; 0 is the step's rows.
 	Rows int
+	// Extent, where set, is Rows as an expression in the rows the class the
+	// graph is bound for carries. A graph stored for a picture's entry or its
+	// head holds one graph for every class, and what each strided step makes
+	// of the rows is an expression in them; binding a class resolves every
+	// extent to the Rows above, and nothing past that boundary sees one.
+	//
+	// It never stands for the STEP's rows: Rows 0 says those, and a step's
+	// rows are the live picture's, not the class's. The two are different
+	// numbers -- a class states the capacity its rows are allocated for.
+	Extent RowExpr
+}
+
+// RowExpr is a count of rows as an expression in R, the rows a class carries:
+// (R*Mul)/Div + Add, Div dividing exactly. Every extent a tower's entry or
+// head derives from its rows is of that form -- a merge's R/(S*S), a gather's
+// R*S*S, a pair of lines' 2R, an appended row's R+1, a drop's R-offset -- and
+// a constant count is Mul 0 with the count in Add. The zero value states
+// nothing, so a graph that needs no binding encodes exactly as it did.
+type RowExpr struct {
+	Mul, Div, Add int32
+}
+
+// Set reports whether e states an extent at all.
+func (e RowExpr) Set() bool { return e != RowExpr{} }
+
+// Rows is e over r rows, and an error where r does not divide as e states or
+// the count would not be a count. A graph binds before it is verified, so a
+// statement that cannot be bound is refused with its own numbers rather than
+// allocating something of a negative size.
+func (e RowExpr) Rows(r int) (int, error) {
+	if !e.Set() {
+		return 0, fmt.Errorf("graph: no extent to bind")
+	}
+	div := int(e.Div)
+	if div == 0 {
+		div = 1
+	}
+	n := r * int(e.Mul)
+	if n%div != 0 {
+		return 0, fmt.Errorf("graph: %d rows times %d is not a whole number of %d", r, e.Mul, div)
+	}
+	n = n/div + int(e.Add)
+	if n <= 0 {
+		return 0, fmt.Errorf("graph: %d rows gives an extent of %d", r, n)
+	}
+	return n, nil
+}
+
+// Bind resolves every extent g states over r rows, so what the rest of the
+// engine reads is the concrete graph. A graph that states none is unchanged.
+func (g *Graph) Bind(r int) error {
+	for i := range g.Values {
+		v := &g.Values[i]
+		if !v.Extent.Set() {
+			continue
+		}
+		n, err := v.Extent.Rows(r)
+		if err != nil {
+			return fmt.Errorf("graph: block %d's %q: %w", g.Block, v.Name, err)
+		}
+		v.Rows, v.Extent = n, RowExpr{}
+	}
+	return nil
+}
+
+// Bound reports whether g states no extent left to bind.
+func (g *Graph) Bound() bool {
+	for i := range g.Values {
+		if g.Values[i].Extent.Set() {
+			return false
+		}
+	}
+	return true
 }
 
 // Elem is a value's element type.
