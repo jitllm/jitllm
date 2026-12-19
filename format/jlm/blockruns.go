@@ -104,8 +104,54 @@ type BlockRun struct {
 // the uses are told apart here rather than by subtracting counts from one
 // another.
 func (f *File) BlockRuns() []BlockRun {
+	if c := f.cfg; c != nil && len(c.Runs) != 0 {
+		out := append([]BlockRun(nil), c.Runs...)
+		// The graphs a run runs are stated where they have always been and
+		// are attached here by what the run reads, until they move into the
+		// run itself. A run states its extent; it does not yet state them.
+		for i := range out {
+			out[i].Stated = f.statedFor(out[i].Reads)
+		}
+		return out
+	}
+	return f.derivedRuns()
+}
+
+// statedFor is the graphs the container states for a run reading r.
+func (f *File) statedFor(r Reads) *Tower {
+	v := f.vis
+	if v == nil {
+		return nil
+	}
+	switch r {
+	case ReadsPixels:
+		return v.Tower
+	case ReadsSamples:
+		if v.Audio != nil {
+			return v.Audio.Tower
+		}
+	case ReadsRows:
+		if v.Motion != nil {
+			return v.Motion.Tower
+		}
+	}
+	return nil
+}
+
+// derivedRuns is BlockRuns for a container written before it stated them. A
+// container that states its runs never reaches here.
+func (f *File) derivedRuns() []BlockRun { return RunsOf(f.cfg, f.vis) }
+
+// RunsOf is the runs a model's blocks make, told apart from the pieces a
+// record states rather than from one another: the trunk is the config's
+// layers, a head's or a prediction's blocks are what the record says follow
+// them, and each thing the prompt carries is a run of its own beginning where
+// the one before it ended. It is what a conversion states and what a
+// container written before the statement is read by, so the two cannot
+// disagree.
+func RunsOf(c *Config, v *Vision) []BlockRun {
 	var out []BlockRun
-	if c := f.cfg; c != nil {
+	if c != nil {
 		out = append(out, BlockRun{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: c.NLayer,
 			NEmbd: c.NEmbd, NFFN: c.NFFN})
 		if n := c.HeadBlocks(); n != 0 {
@@ -117,7 +163,6 @@ func (f *File) BlockRuns() []BlockRun {
 				NEmbd: c.NEmbd, NFFN: c.NFFN})
 		}
 	}
-	v := f.vis
 	if v == nil {
 		return out
 	}
@@ -134,6 +179,31 @@ func (f *File) BlockRuns() []BlockRun {
 	}
 	if mo := v.Motion; mo != nil {
 		out = append(out, run(ReadsRows, uint32(mo.MotionBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Tower))
+	}
+	return out
+}
+
+func encodeBlockRuns(w *wbuf, rs []BlockRun) {
+	w.u32(uint32(len(rs)))
+	for i := range rs {
+		r := &rs[i]
+		w.u8(uint8(r.Use))
+		w.u8(uint8(r.Reads))
+		w.u8(uint8(r.Owner))
+		w.u32(r.First)
+		w.u32(r.Blocks)
+		w.u32(r.NEmbd)
+		w.u32(r.NFFN)
+		w.u32(r.Out)
+	}
+}
+
+func decodeBlockRuns(r *rbuf) []BlockRun {
+	// A run is a use, what it reads, its inventory, and four widths.
+	var out []BlockRun
+	for range r.count(1 + 1 + 1 + 4*5) {
+		out = append(out, BlockRun{Use: BlockUse(r.u8()), Reads: Reads(r.u8()), Owner: Owner(r.u8()),
+			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()})
 	}
 	return out
 }

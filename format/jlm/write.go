@@ -423,6 +423,14 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	if src == nil || src.Config == nil {
 		return nil, fmt.Errorf("jlm: Write needs a Source with a Config")
 	}
+	// Every container written states its runs of blocks, so a reader asks
+	// rather than subtracting one count from another. A caller that states
+	// them itself is left alone; the rest take the runs its record's pieces
+	// make, which is the same derivation a container written before them is
+	// read by, so the two cannot disagree.
+	if len(src.Config.Runs) == 0 {
+		src.Config.Runs = RunsOf(src.Config, src.Vision)
+	}
 	// --- pass 1: shapes and sizes, no packing ------------------------------
 	es := make([]Entry, 0, len(src.Tensors))
 	// Two page arrays, one file: a vision block gets its own array only

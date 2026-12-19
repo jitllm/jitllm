@@ -77,3 +77,35 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 		t.Error("VIOLATION: the trunk's use is the unstated one, so an unstated run reads as the trunk")
 	}
 }
+
+// TestAWrittenContainerStatesItsRuns holds that the runs a container is
+// written with are the runs it is read back with, so a reader asks the
+// statement rather than subtracting one count from another. A record that
+// wrote them and did not read them back would leave every reader on the
+// derivation and the statement would carry nothing.
+func TestAWrittenContainerStatesItsRuns(t *testing.T) {
+	c := &Config{NLayer: 6, NEmbd: 32, NFFN: 64,
+		Runs: []BlockRun{
+			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
+			{Use: UsePredict, Owner: OwnerTokens, First: 6, Blocks: 2, NEmbd: 32, NFFN: 64},
+			{Use: UseReads, Reads: ReadsSamples, Owner: OwnerOther, First: 0, Blocks: 4, NEmbd: 16, NFFN: 32, Out: 32},
+		}}
+	got, err := decodeConfig(encodeConfig(c))
+	if err != nil {
+		t.Fatalf("reading back what it wrote: %v", err)
+	}
+	if len(got.Runs) != len(c.Runs) {
+		t.Fatalf("VIOLATION: it was written with %d runs and read back with %d", len(c.Runs), len(got.Runs))
+	}
+	for i, want := range c.Runs {
+		if got.Runs[i] != want {
+			t.Errorf("VIOLATION: run %d was written %+v and read back %+v", i, want, got.Runs[i])
+		}
+	}
+	// And the counts a reader asks for come from them, not from a subtraction:
+	// this record states two prediction blocks and its block-graph table says
+	// nothing at all.
+	if n := got.PredictionBlocks(); n != 2 {
+		t.Errorf("VIOLATION: it states 2 prediction blocks and reads %d", n)
+	}
+}
