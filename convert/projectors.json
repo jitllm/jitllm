@@ -1748,6 +1748,21 @@
      {"op": "rms_norm", "w": "v.conv_stem.bn", "eps": "v.eps"},
      {"op": "stated", "fn": "gelu_tanh"}
     ],
+    "entry_graph": {"block": [
+      {"op": "in", "out": "px", "width": "3"},
+      {"op": "emit", "kind": "patchify", "in": ["px"], "out": "p",
+       "attr": {"Span": "1"},
+       "outs": [{"name": "patches", "width": "3"}]},
+      {"op": "emit", "kind": "unfold", "in": ["p"], "out": "u",
+       "attr": {"Taps": "3", "Stride": "2", "GridW": "v.image_size"},
+       "outs": [{"name": "unfolded", "width": "k('v.conv_stem.conv')",
+                 "rows": "((v.image_size + 1) // 2) * ((v.image_size + 1) // 2)"}]},
+      {"op": "matvec", "in": ["u"], "w": ["v.conv_stem.conv", "v.conv_stem.conv.bias?"],
+       "rows": "rows('v.conv_stem.conv')", "out": "x"},
+      {"op": "norm", "in": ["x"], "w": ["v.conv_stem.bn"], "eps": "v.eps", "out": "n"},
+      {"op": "fn", "fn": "gelu_tanh", "in": ["n"], "width": "rows('v.conv_stem.conv')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "block": {
     },
     "chain": {
@@ -1926,6 +1941,37 @@
      {"op": "rms_norm", "eps": "v.eps"},
      {"op": "append_row", "w": "mm.hard_embd", "offset": "eoi - first"}
     ],
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "outs[last].c", "rows": "outs[last].h * outs[last].w"},
+      {"op": "in", "out": "x1", "width": "outs[from].c", "rows": "outs[from].h * outs[from].w"},
+      {"op": "emit", "kind": "gather_rows", "in": ["x"], "out": "up",
+       "gather": {"form": "upsample_rows", "args": ["outs[from].h // outs[last].h", "outs[last].w"]},
+       "outs": [{"name": "upsampled", "width": "outs[last].c",
+                 "rows": "outs[last].h * outs[last].w * (outs[from].h // outs[last].h) * (outs[from].h // outs[last].h)"}]},
+      {"op": "concat", "in": ["x1", "up"], "name": "joined", "out": "j"},
+      {"op": "matvec", "in": ["j"], "w": ["v.msfa.ffn.pw_exp.conv"], "rows": "rows('v.msfa.ffn.pw_exp.conv')", "out": "pe"},
+      {"op": "norm", "in": ["pe"], "w": ["v.msfa.ffn.pw_exp.bn"], "eps": "v.eps", "out": "pn"},
+      {"op": "fn", "fn": "gelu_tanh", "in": ["pn"], "width": "rows('v.msfa.ffn.pw_exp.conv')", "out": "e"},
+      {"op": "matvec", "in": ["e"], "w": ["v.msfa.ffn.pw_proj.conv"], "rows": "rows('v.msfa.ffn.pw_proj.conv')", "out": "pp"},
+      {"op": "norm", "in": ["pp"], "w": ["v.msfa.ffn.pw_proj.bn"], "eps": "v.eps", "out": "po"},
+      {"op": "pool", "in": ["po"], "out": "pl",
+       "attr": {"Span": "outs[from].h // (v.image_size // (v.patch_size if v.patch_size >= 1 else 1))", "GridW": "outs[from].w"},
+       "rows": "(outs[from].h * outs[from].w) // ((outs[from].h // (v.image_size // (v.patch_size if v.patch_size >= 1 else 1))) * (outs[from].h // (v.image_size // (v.patch_size if v.patch_size >= 1 else 1))))"},
+      {"op": "norm", "in": ["pl"], "w": ["v.msfa.norm"], "eps": "v.eps", "out": "mn"},
+      {"op": "fn", "fn": "scale", "const": "k('v_proj_norm') ** 0.5", "in": ["mn"],
+       "width": "rows('v.msfa.ffn.pw_proj.conv')", "out": "sc"},
+      {"op": "norm", "in": ["sc"], "w": ["v_proj_norm"], "eps": "v.eps", "out": "pn2"},
+      {"op": "matvec", "in": ["pn2"], "w": ["v_proj"], "rows": "rows('v_proj')", "out": "pr"},
+      {"op": "emit", "kind": "head_norm", "in": ["pr"], "out": "hn",
+       "attr": {"Eps": "v.eps", "HeadDim": "rows('v_proj')"},
+       "outs": [{"name": "normed", "width": "rows('v_proj')"}]},
+      {"op": "emit", "kind": "gather_rows", "in": ["hn"], "out": "y",
+       "bind": [{"w": "mm.hard_embd"}],
+       "gather": {"form": "append_row", "args": ["eoi - first"]},
+       "outs": [{"name": "appended", "width": "rows('v_proj')",
+                 "rows": "(outs[from].h * outs[from].w) // ((outs[from].h // (v.image_size // (v.patch_size if v.patch_size >= 1 else 1))) * (outs[from].h // (v.image_size // (v.patch_size if v.patch_size >= 1 else 1)))) + 1"}]},
+      {"op": "out", "in": ["y"]}
+    ]},
     "span": {"before": "\n\n<start_of_image>", "after": "\n\n"},
     "drops": ["v.mn_geom", "mm.hard_offset"]
    }

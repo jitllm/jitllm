@@ -1510,7 +1510,14 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 			return fmt.Errorf("model: the tower's block %d: %w", i, err)
 		}
 		tg.ChainFrom = append(tg.ChainFrom, from)
-		out, err := graph.LowerProgram(b, t, &cb.Prog, append([]graph.ValueID{x}, ins...), rows, f)
+		// What the block RUNS is the graph its family stated; the opcode
+		// program it was held to at conversion is not read here.
+		var out graph.ValueID
+		if cb.Graph != "" {
+			out, err = towerStored(b, cb.Graph, append([]graph.ValueID{x}, ins...), rows)
+		} else {
+			out, err = graph.LowerProgram(b, t, &cb.Prog, append([]graph.ValueID{x}, ins...), rows, f)
+		}
 		if err != nil {
 			return fmt.Errorf("model: the tower's block %d: %w", i, err)
 		}
@@ -1532,7 +1539,12 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	}
 	ins = append(ins, more...)
 	tg.HeadFrom = from
-	out, err := graph.LowerProgram(b, t, &t.Head, ins, rows, dense)
+	var out graph.ValueID
+	if t.HeadGraph != "" {
+		out, err = towerStored(b, t.HeadGraph, ins, rows)
+	} else {
+		out, err = graph.LowerProgram(b, t, &t.Head, ins, rows, dense)
+	}
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)
 	}

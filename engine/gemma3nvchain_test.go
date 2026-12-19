@@ -102,12 +102,23 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		t.Fatal("the container keeps the blocks' places or the hard tokens' offset, which the stated tower holds")
 	}
 
-	// The violation: the first block stated without its downsample.
-	op := &v.Tower.Chain[0].Prog.Ops[0]
-	st := op.Stride
-	op.Stride = 1
+	// The violation: the first block stated without its downsample, in the
+	// artefact the engine RUNS -- the stored graph. Perturbing the opcode
+	// program beside it changes nothing.
+	undo := storedEdit(t, &v.Tower.Chain[0].Graph, func(g *graph.Graph) int {
+		for i := range g.Ops {
+			o := &g.Ops[i]
+			if o.Kind != graph.OpConv && o.Kind != graph.OpUnfold {
+				continue
+			}
+			o.Attr.Stride = 1
+			g.Values[o.Out[0]].Rows = g.Values[o.In[0]].Rows
+			return 1
+		}
+		return 0
+	})
 	bad, err := m.BuildSegment(model.InputPixels, 0)
-	op.Stride = st
+	undo()
 	if err == nil {
 		g := bad.Blocks[0]
 		o := g.Values[g.Out[0]]

@@ -843,8 +843,9 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	if out.Entry, err = prog(t.Entry, entryIn, held); err != nil {
 		return nil, err
 	}
+	var chainShapes [][2]int
 	if ch := t.Chain; ch != nil {
-		if err := t.chain(s, ch, out, facts, src, jlm.OwnerOther, value, num, require, let, prog); err != nil {
+		if chainShapes, err = t.chain(s, ch, out, facts, src, jlm.OwnerOther, value, num, require, let, prog); err != nil {
 			return nil, err
 		}
 	}
@@ -1159,6 +1160,13 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		}
 		s.Tensors = kept
 	}
+	// A chained tower states its entry and its head here, where the chain's
+	// own values are still in hand and its shape is already stated.
+	if t.Chain != nil {
+		if err := chainTowerGraphs(s, t, out, src, facts, jlm.OwnerOther, chainShapes); err != nil {
+			return nil, fmt.Errorf("convert: %s: %v: %w", by, proj, err)
+		}
+	}
 	return out, nil
 }
 
@@ -1177,20 +1185,20 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
 	require func([]mjRequire) error, let func([][2]string) error,
-	prog func([]mjTowerOp, int, func(string) bool) (jlm.Program, error)) error {
+	prog func([]mjTowerOp, int, func(string) bool) (jlm.Program, error)) ([][2]int, error) {
 	names, err := readTensorNames()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rc := runConfig(s.Vision)
 	n, err := num(ch.Count)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var grid [3]float64
 	for k, src := range []string{ch.Start.H, ch.Start.W, ch.Start.C} {
 		if grid[k], err = num(src); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	gridOf := func(g [3]float64) jinja.Value {
@@ -1202,12 +1210,15 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 	}
 	var outs []jinja.Value
 	var lastOf []int
+	// Each block's OUTPUT, as its stated graph writes it: what the head reads
+	// from the last block and from whichever earlier block its kind names.
+	var shapes [][2]int
 	for i := range int(n) {
 		blk, has := chainBlockFacts(s, int32(i))
 		facts["blk"], facts["i"] = blk, jinja.NewInt(int64(i))
 		facts["h"], facts["w"], facts["c"] = jinja.NewInt(int64(grid[0])), jinja.NewInt(int64(grid[1])), jinja.NewInt(int64(grid[2]))
 		if err := let(ch.Let); err != nil {
-			return err
+			return nil, err
 		}
 		var kind *mjKind
 		for k := range ch.Kinds {
@@ -1217,7 +1228,7 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 			}
 			on, err := value(ch.Kinds[k].If)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if on.IsTruthy() {
 				kind = &ch.Kinds[k]
@@ -1225,48 +1236,50 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 			}
 		}
 		if kind == nil {
-			return fmt.Errorf("convert: block %d is none of the kinds the tower states", i)
+			return nil, fmt.Errorf("convert: block %d is none of the kinds the tower states", i)
 		}
 		for _, r := range kind.Requires {
 			if !has[r] {
-				return fmt.Errorf("convert: block %d has no %s", i, r)
+				return nil, fmt.Errorf("convert: block %d has no %s", i, r)
 			}
 		}
 		if err := let(kind.Let); err != nil {
-			return err
+			return nil, err
 		}
 		if err := require(kind.Require); err != nil {
-			return err
+			return nil, err
 		}
 		var next [3]float64
 		for k, src := range []string{kind.Next.H, kind.Next.W, kind.Next.C} {
 			if next[k], err = num(src); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		facts["next"] = gridOf(next)
 		from, err := chainFrom(kind.From, i, num)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		p, err := prog(kind.Ops, 1+len(from), func(r string) bool { return has[r] })
 		if err != nil {
-			return err
+			return nil, err
 		}
 		cb := jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from, Prog: p}
 		// What the block RUNS is its kind's statement, held to what its
 		// program lowers to while both are written.
+		shape := [2]int{int(cb.Rows), int(cb.Width)}
 		if kind.Graph != nil {
-			g, err := chainBlockGraph(rc, s, i, own, kind.Graph, src, facts, names, &cb, p)
+			g, sh, err := chainBlockGraph(rc, s, i, own, kind.Graph, src, facts, names, &cb, p)
 			if err != nil {
-				return fmt.Errorf("convert: block %d: %w", i, err)
+				return nil, fmt.Errorf("convert: block %d: %w", i, err)
 			}
-			cb.Graph = g
+			cb.Graph, shape = g, sh
 		}
+		shapes = append(shapes, shape)
 		out.Chain = append(out.Chain, cb)
 		stage, err := num(ch.Stage)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		o := gridOf(next)
 		o.AsDict().Set("stage", jinja.NewInt(int64(stage)))
@@ -1289,7 +1302,7 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 		}
 	}
 	if len(outs) == 0 {
-		return fmt.Errorf("convert: the tower has no blocks")
+		return nil, fmt.Errorf("convert: the tower has no blocks")
 	}
 	ls := make([]jinja.Value, len(lastOf))
 	for k, x := range lastOf {
@@ -1297,7 +1310,7 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 	}
 	facts["outs"], facts["last"], facts["last_of_stage"] = jinja.NewList(outs), jinja.NewInt(int64(len(outs)-1)), jinja.NewList(ls)
 	if out.HeadFrom, err = chainFrom(ch.HeadFrom, len(outs), num); err != nil {
-		return err
+		return nil, err
 	}
 	if len(out.HeadFrom) > 0 {
 		facts["from"] = jinja.NewInt(int64(out.HeadFrom[0]))
@@ -1305,11 +1318,11 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 	if ch.Group != "" {
 		g, err := num(ch.Group)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		out.ChainGroup = int32(g)
 	}
-	return require(ch.Require)
+	return shapes, require(ch.Require)
 }
 
 // chainFrom is the sources a chained block or the head reads beside the rows

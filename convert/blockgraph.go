@@ -644,8 +644,8 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			return fmt.Errorf("op %d's split_sum states no parts or no name", i)
 		case o.Op == "concat" && o.Name == "":
 			return fmt.Errorf("op %d's concat states no name", i)
-		case o.Op == "pool" && (o.Attr["Span"] == "" || o.Extent == nil):
-			return fmt.Errorf("op %d's pool states no Span over the grid or no extent for the rows it writes", i)
+		case o.Op == "pool" && (o.Attr["Span"] == "" || o.Extent == nil && o.Rows == ""):
+			return fmt.Errorf("op %d's pool states no Span over the grid, and no extent or count for the rows it writes", i)
 		}
 		named[o.Out] = true
 	}
@@ -1391,11 +1391,20 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			if err != nil {
 				return fmt.Errorf("op %d (pool): %w", i, err)
 			}
-			ex, err := rowExpr(o.Extent, num)
-			if err != nil {
-				return fmt.Errorf("op %d (pool): %w", i, err)
+			var ex graph.RowExpr
+			rows := 0
+			if o.Extent != nil {
+				if ex, err = rowExpr(o.Extent, num); err != nil {
+					return fmt.Errorf("op %d (pool): %w", i, err)
+				}
+			} else {
+				n, err := num(o.Rows)
+				if err != nil {
+					return fmt.Errorf("op %d (pool): %w", i, err)
+				}
+				rows = int(n)
 			}
-			if y, err = b.Pool(in[0], a.Span, a.GridW, 0, ex, bf.facts); err != nil {
+			if y, err = b.Pool(in[0], a.Span, a.GridW, rows, ex, bf.facts); err != nil {
 				return fmt.Errorf("op %d (pool): %w", i, err)
 			}
 		case "split_sum":

@@ -407,17 +407,17 @@ func chainBlockGraphOf(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *
 // carries at that point, which is a number here.
 func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said *mjGraph,
 	src jinja.Value, extra map[string]jinja.Value, names tensorNames,
-	cb *jlm.ChainBlock, p jlm.Program) (string, error) {
+	cb *jlm.ChainBlock, p jlm.Program) (string, [2]int, error) {
 	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(extra))...); err != nil {
-		return "", fmt.Errorf("its statement: %w", err)
+		return "", [2]int{}, fmt.Errorf("its statement: %w", err)
 	}
 	used, err := usedGraphs(said)
 	if err != nil {
-		return "", err
+		return "", [2]int{}, err
 	}
 	g, err := chainBlockGraphOf(rc, s, li, own, said, used, src, extra, names)
 	if err != nil {
-		return "", fmt.Errorf("its stated graph: %w", err)
+		return "", [2]int{}, fmt.Errorf("its stated graph: %w", err)
 	}
 	f := blockFactsOf(rc, s, li, own, names).facts
 	ob := graph.NewBlock(li)
@@ -431,15 +431,113 @@ func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said 
 	}
 	out, err := graph.LowerProgram(ob, nil, &p, ins, rows, f)
 	if err != nil {
-		return "", fmt.Errorf("lowering its program: %w", err)
+		return "", [2]int{}, fmt.Errorf("lowering its program: %w", err)
 	}
 	ob.Out(out)
 	if err := sameTowerGraph("the block", g, ob.G); err != nil {
-		return "", err
+		return "", [2]int{}, err
 	}
 	raw, err := graph.Encode(g)
 	if err != nil {
-		return "", err
+		return "", [2]int{}, err
 	}
-	return string(raw), nil
+	o := g.Values[g.Out[0]]
+	n := o.Rows
+	if n == 0 {
+		n = rows
+	}
+	return string(raw), [2]int{n, o.Width}, nil
+}
+
+// chainTowerGraphs states a CHAINED tower's entry and head as graphs and
+// holds each to what its program lowers to.
+//
+// They are stated here, where the chain's own values are still in hand --
+// each block's grid and stage, the block the head reads past the last -- and
+// not beside the other families', whose entry and head read nothing of the
+// sort. A chained tower's rows are numbers throughout: its grid comes from
+// the tower's own size rather than from a picture class.
+func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Value,
+	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int) error {
+	names, err := readTensorNames()
+	if err != nil {
+		return err
+	}
+	if out.Shape == nil || out.Shape.Patch < 1 {
+		return fmt.Errorf("states nothing about what its picture's rows are cut from")
+	}
+	rc, f := runConfig(s.Vision), towerDenseFacts(s, own)
+	side := int(s.Vision.ImageSize) / int(out.Shape.Patch)
+	if side < 1 {
+		return fmt.Errorf("a picture of %d pixels holds no patch of %d", s.Vision.ImageSize, out.Shape.Patch)
+	}
+	P := int(out.Shape.Patch)
+	// The head reads the last block's rows and, past them, each block its
+	// statement names; the entry reads the picture's patches.
+	head := [][2]int{{0, 0}}
+	if n := len(shapes); n > 0 {
+		head[0] = shapes[n-1]
+	}
+	for _, j := range out.HeadFrom {
+		if j == jlm.ChainBounds {
+			return fmt.Errorf("its head reads the chain's grouping bounds, which no statement writes yet")
+		}
+		if int(j) >= len(shapes) || shapes[j][0] == 0 {
+			return fmt.Errorf("its head reads block %d's rows, which no block before it left", j)
+		}
+		head = append(head, shapes[j])
+	}
+	for _, part := range []struct {
+		what string
+		said *mjGraph
+		prog *jlm.Program
+		// ins is each input's rows and width, a row count of 0 meaning the
+		// call's live rows, as the picture op's are; rows is the count the
+		// program is lowered for.
+		ins  [][2]int
+		rows int
+		to   *string
+	}{
+		{"entry", lt.EntryGraph, &out.Entry, [][2]int{{0, 3 * P * P}}, side * side, &out.EntryGraph},
+		{"head", lt.HeadGraph, &out.Head, head, head[0][0], &out.HeadGraph},
+	} {
+		if len(part.prog.Ops) == 0 {
+			continue
+		}
+		if part.said == nil {
+			return fmt.Errorf("states no graph for its %s", part.what)
+		}
+		ob := graph.NewBlock(-1)
+		ins := make([]graph.ValueID, len(part.ins))
+		for k, sh := range part.ins {
+			ins[k] = ob.In("rows", sh[1])
+			ob.G.Values[ins[k]].Rows = sh[0]
+		}
+		o, err := graph.LowerProgram(ob, out, part.prog, ins, part.rows, f)
+		if err != nil {
+			return fmt.Errorf("lowering the %s's program: %w", part.what, err)
+		}
+		ob.Out(o)
+		if err := part.said.check(names.forTower(), slices.Sorted(maps.Keys(facts))...); err != nil {
+			return fmt.Errorf("the %s's statement: %w", part.what, err)
+		}
+		used, err := usedGraphs(part.said)
+		if err != nil {
+			return err
+		}
+		g, err := towerGraphOf(rc, s, own, part.said, used, src, facts, names,
+			[2]int{side, side}, nil)
+		if err != nil {
+			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
+		}
+		if err := sameTowerGraph("the "+part.what, g, ob.G); err != nil {
+			return err
+		}
+		raw, err := graph.Encode(g)
+		if err != nil {
+			return err
+		}
+		*part.to = string(raw)
+	}
+	return nil
 }

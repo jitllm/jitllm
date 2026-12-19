@@ -237,16 +237,32 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		name string
 		edit func() func()
 	}{
+		// A violation goes into the artefact the engine RUNS, which is the
+		// stored graph: perturbing the opcode program beside it changes
+		// nothing, and a violation applied to an artefact nobody reads reads
+		// exactly as clean.
 		{"the fusion's inputs swapped", func() func() {
-			in := rec.Head.Ops[1].In
-			rec.Head.Ops[1].In = []uint16{in[1], in[0]}
-			return func() { rec.Head.Ops[1].In = in }
+			return storedEdit(t, &rec.HeadGraph, func(g *graph.Graph) int {
+				n := 0
+				for i := range g.Ops {
+					if o := &g.Ops[i]; o.Kind == graph.OpConcat && len(o.In) == 2 {
+						o.In[0], o.In[1] = o.In[1], o.In[0]
+						n++
+					}
+				}
+				return n
+			})
 		}},
 		{fmt.Sprintf("block %d's skip dropped", uir), func() func() {
-			op := &rec.Chain[uir].Prog.Ops[len(rec.Chain[uir].Prog.Ops)-1]
-			in := op.In
-			op.In = []uint16{in[1], in[1]}
-			return func() { op.In = in }
+			return storedEdit(t, &rec.Chain[uir].Graph, func(g *graph.Graph) int {
+				for i := len(g.Ops) - 1; i >= 0; i-- {
+					if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
+						o.In[0] = o.In[1]
+						return 1
+					}
+				}
+				return 0
+			})
 		}},
 	} {
 		undo := f.edit()
@@ -264,4 +280,29 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 			t.Fatalf("VIOLATION: %s reads %.3e against a clean %.3e", f.name, nb, clean)
 		}
 	}
+}
+
+// storedEdit applies edit to the graph stored at dst and hands back what
+// restores it. edit reports how many ops it changed, and none is a failure:
+// a violation that lands nowhere reads exactly as a clean run, which is the
+// shape every dead gate in this tree has had.
+func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
+	t.Helper()
+	was := *dst
+	if was == "" {
+		t.Fatal("VIOLATION: the container stores no graph here, so this violation would land nowhere")
+	}
+	g, err := graph.DecodeUnverified([]byte(was), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := edit(g); n != 1 {
+		t.Fatalf("VIOLATION: the violation changed %d ops of the stored graph, wants the one it names", n)
+	}
+	raw, err := graph.Encode(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*dst = string(raw)
+	return func() { *dst = was }
 }
