@@ -2424,12 +2424,12 @@
     },
     "head": [
      {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
-     {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.root_dim", "out": "r5", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
+     {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.root_dim", "out": "r5"},
      {"op": "linear", "in": "h", "w": ["m.body.out", "m.body.out.bias"], "out": "bo"},
      {"op": "concat", "in": ["r5", "bo"], "out": "o"},
      {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0", "out": "x"},
      {"op": "pic_floats", "in": [], "span": "1", "width": "1", "offset": "v.max_frames * v.dim + v.text_width", "out": "ang"},
-     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2"}},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w"},
      {"op": "gather", "in": ["x", "o"], "expr": "where(row + v.text_rows + 2 < window, v.max_frames + row + v.text_rows + 2, none)", "out": "t"},
      {
       "op": "gather",
