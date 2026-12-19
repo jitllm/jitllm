@@ -111,6 +111,48 @@ func everyTowerFixture() []string {
 	}
 }
 
+// probeGrid is a grid at least w by h that every step dividing the grid
+// divides exactly, read off the container's own class graphs -- the ones the
+// converter lowered from the programs' extents, so the grid comes from the
+// programs and not from the statement being held to them.
+//
+// The two derivations agree only on such a grid: a step counts its rows off
+// the total when a count comes in (floor) and off each side of the grid when
+// an extent does (two ceilings). Where a family's geometry forces both sides
+// to a multiple of its merge -- every family's does, which is what makes its
+// reference's reshape exact -- that is the same number. A grid of 16 rows
+// down pooled by 3 is not a picture any of them has, and holding a statement
+// over one compares two answers to a question neither is asked.
+func probeGrid(t *testing.T, tw *jlm.Tower, w, h int) (int, int) {
+	t.Helper()
+	gcd := func(a, b int) int {
+		for b != 0 {
+			a, b = b, a%b
+		}
+		return a
+	}
+	cw, ch := 1, 1
+	for _, s := range []string{tw.EntryGraph, tw.HeadGraph} {
+		if s == "" {
+			continue
+		}
+		g, err := graph.DecodeUnverified([]byte(s), -1)
+		if err != nil {
+			t.Fatalf("the container's class graph: %v", err)
+		}
+		for i := range g.Values {
+			e := &g.Values[i].Extent
+			if d := int(e.WDiv); d > 1 {
+				cw = cw / gcd(cw, d) * d
+			}
+			if d := int(e.HDiv); d > 1 {
+				ch = ch / gcd(ch, d) * d
+			}
+		}
+	}
+	return (w + cw - 1) / cw * cw, (h + ch - 1) / ch * ch
+}
+
 // statedTowerGraphs holds one family's stated entry and head to what its
 // programs lower to, and reports whether it states them at all.
 func statedTowerGraphs(t *testing.T, name string) bool {
@@ -137,9 +179,9 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 	tw := v.Tower
 	facts := denseFactsOf(f)
 
-	// The oracle: the program over a picture of one class, 24 patches across
-	// and 16 down, as the engine lowers it at load.
-	const gw, gh = 24, 16
+	// The oracle: the program over a picture of one class, about 24 patches
+	// across and 16 down, as the engine lowers it at load.
+	gw, gh := probeGrid(t, tw, 24, 16)
 	rows := gw * gh
 	P := int(tw.Entry.Ops[0].Span)
 	ob := graph.NewBlock(-1)

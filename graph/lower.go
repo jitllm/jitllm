@@ -292,28 +292,13 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			out = b.Emit(OpRegroup, ins, []Result{{Name: "grouped", Width: S * S * width(ins[0]),
 				Rows: n, Extent: ex}}, nil, Attrs{Span: S}, nil, nil)[0]
 		case jlm.TOpPool:
-			// The mean of each block's S*S rows: the block regrouped into one
-			// row, its slots summed and scaled by 1/S^2.
-			S, E := int(op.Span), width(ins[0])
+			S := int(op.Span)
 			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) / (S * S) })
 			if err != nil {
 				return nil, err
 			}
-			g := b.Emit(OpRegroup, ins, []Result{{Name: "pool.grouped", Width: S * S * E,
-				Rows: n, Extent: ex}}, nil, Attrs{Span: S, GridW: int(op.GridW)}, nil, nil)[0]
-			slot := func(k int) ValueID {
-				return b.Emit(OpSlice, []ValueID{g}, []Result{{Name: "pool.slot", Width: E}}, nil,
-					Attrs{Offset: k * E, Width: E}, nil, nil)[0]
-			}
-			acc := slot(0)
-			for k := 1; k < S*S; k++ {
-				acc = b.Add(acc, slot(k))
-			}
-			var e jlm.ExprBuilder
-			e.Fn(jlm.FnMul, jlm.Operand(0), jlm.Num(1/float32(S*S)))
-			mean := jlm.Expr{Terms: e.T}
-			if out, err = b.Stated("pooled", &mean, []ValueID{acc}, E, f); err != nil {
-				return nil, fmt.Errorf("the pool's mean: %w", err)
+			if out, err = b.Pool(ins[0], S, int(op.GridW), n, ex, f); err != nil {
+				return nil, err
 			}
 		case jlm.TOpRowGroupSum, jlm.TOpRowGroupMean:
 			if e := b.G.Values[ins[1]].Elem; e != ElemU32 || width(ins[1]) < 2 {

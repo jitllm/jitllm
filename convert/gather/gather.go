@@ -26,21 +26,8 @@ func Untile(merge, window int) (jlm.TowerOp, error) {
 	if merge < 1 || window < 1 {
 		return jlm.TowerOp{}, fmt.Errorf("gather: an untile of %d-cell merges in windows of %d cells: both must be at least one", merge, window)
 	}
-	var x graph.Index
-	m := merge
-	gw := x.Max(x.Div(x.In(graph.GatherGridW), x.K(m)), x.K(1))
-	gh := x.Max(x.Div(x.Div(x.In(graph.GatherLive), x.K(m*m)), gw), x.K(1))
-	r := x.In(graph.GatherRow)
-	cy := x.Div(r, gw)
-	cx := x.Rem(r, gw, cy)
-	win := x.K(window)
-	wy, wx := x.Div(cy, win), x.Div(cx, win)
-	top, left := x.Mul(wy, win), x.Mul(wx, win)
-	wh := x.Max(x.Min(win, x.Sub(x.Max(gh, top), top)), x.K(1))
-	ww := x.Max(x.Min(win, x.Sub(x.Max(gw, left), left)), x.K(1))
-	at := x.Add(x.Mul(top, gw), x.Mul(left, wh))
-	at = x.Add(at, x.Add(x.Mul(x.Sub(cy, top), ww), x.Sub(cx, left)))
-	return op(&x, x.Min(at, x.InLast()), 1), nil
+	e, bound := graph.GatherIndex(graph.UntileRows(merge, window))
+	return jlm.TowerOp{Code: jlm.TOpGather, Expr: e, Span: bound, Width: 1}, nil
 }
 
 // ClipMask is the input with the rows past a clip's valid length zero: the

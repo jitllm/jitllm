@@ -84,6 +84,10 @@ type mjBlockOp struct {
 	// Gather is the row map a gather reads its input by, the attributes it
 	// states underneath Attr's.
 	Gather *mjRowMap `json:"gather"`
+	// Extent is what a step makes of a class's rows where it reshapes them
+	// and states no result of its own to carry it: a pool's one row per
+	// block of the grid.
+	Extent *mjExtent `json:"extent"`
 	// Words are the op's word attributes (graph.Attrs.Words), each an
 	// expression, where it states them.
 	Words []string `json:"words"`
@@ -239,6 +243,7 @@ func gatherForms() map[string]gatherForm {
 		"first_row":      {0, func([]int) graph.Attrs { return graph.FirstRow() }},
 		"frame_samples":  {3, func(a []int) graph.Attrs { return graph.FrameSamples(a[0], a[1], a[2]) }},
 		"rel_rows":       {1, func(a []int) graph.Attrs { return graph.RelRows(a[0]) }},
+		"untile":         {2, func(a []int) graph.Attrs { return graph.UntileRows(a[0], a[1]) }},
 	}
 }
 
@@ -354,7 +359,11 @@ func graphSteps() map[string][4]int {
 		"stated":       {1, -1, 0, 0},
 		// emit binds what its op binds: a position table is read by an op
 		// that takes no value at all, so a weight here does not imply an operand.
-		"emit":           {0, -1, 0, -1},
+		"emit": {0, -1, 0, -1},
+		// pool writes one row per block of a grid's rows, which is more ops
+		// than a statement spells out one by one: a regroup, a slice per
+		// slot, their sum and a scale.
+		"pool":           {1, 1, 0, 0},
 		"split_sum":      {1, 1, 0, 0},
 		"mark":           {0, 0, 0, 0},
 		"routed":         {0, 0, 0, 0},
@@ -502,6 +511,9 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 				xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
 			}
 		}
+		if e := o.Extent; e != nil {
+			xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
+		}
 		if o.Op == "fn" {
 			if _, ok := towerFns()[o.Fn]; !ok {
 				return fmt.Errorf("op %d runs %q, which is no function a stated op runs", i, o.Fn)
@@ -628,6 +640,8 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			return fmt.Errorf("op %d's split_sum states no parts or no name", i)
 		case o.Op == "concat" && o.Name == "":
 			return fmt.Errorf("op %d's concat states no name", i)
+		case o.Op == "pool" && (o.Attr["Span"] == "" || o.Extent == nil):
+			return fmt.Errorf("op %d's pool states no Span over the grid or no extent for the rows it writes", i)
 		}
 		named[o.Out] = true
 	}
@@ -1352,6 +1366,18 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			bias, _ := bf.names.blockRole(strings.TrimSuffix(o.Bind[0].W, "?"))
 			if y, err = historyPool(b, reads[0], a, bias, int(width)); err != nil {
 				return fmt.Errorf("op %d (history_pool): %w", i, err)
+			}
+		case "pool":
+			a, err := overridden(graph.Attrs{}, g, o, vars)
+			if err != nil {
+				return fmt.Errorf("op %d (pool): %w", i, err)
+			}
+			ex, err := rowExpr(o.Extent, num)
+			if err != nil {
+				return fmt.Errorf("op %d (pool): %w", i, err)
+			}
+			if y, err = b.Pool(in[0], a.Span, a.GridW, 0, ex, bf.facts); err != nil {
+				return fmt.Errorf("op %d (pool): %w", i, err)
 			}
 		case "split_sum":
 			parts, err := num(o.Parts)

@@ -451,6 +451,16 @@
      {"op": "rms_norm", "w": "v_proj_norm", "eps": "v.eps"},
      {"op": "linear", "w": "v_proj"}
     ],
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "layer_norm", "in": ["x"], "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps", "out": "n"},
+      {"op": "pool", "in": ["n"], "out": "p",
+       "attr": {"Span": "v.scale"},
+       "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
+      {"op": "norm", "in": ["p"], "w": ["v_proj_norm"], "eps": "v.eps", "out": "r"},
+      {"op": "matvec", "in": ["r"], "w": ["v_proj"], "rows": "rows('v_proj')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "span": {"before": "\n\n<start_of_image>", "after": "<end_of_image>\n\n", "bidir": true}
    }
   },
@@ -553,6 +563,14 @@
      {"op": "patchify", "span": "v.patch_size", "width": "v.scale"},
      {"op": "linear", "w": ["v_patch_embd", "v_patch_bias?"]}
     ],
+    "entry_graph": {"block": [
+      {"op": "in", "out": "px", "width": "3 * v.patch_size * v.patch_size"},
+      {"op": "emit", "kind": "patchify", "in": ["px"], "out": "p",
+       "attr": {"Span": "v.patch_size", "Width": "v.scale", "Window": "tiles_window"},
+       "outs": [{"name": "patches", "width": "[3 * v.patch_size * v.patch_size, k('v_patch_embd')] | max"}]},
+      {"op": "matvec", "in": ["p"], "w": ["v_patch_embd", "v_patch_bias?"], "rows": "rows('v_patch_embd')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "graph": {"block": [
       {"op": "in", "out": "x", "width": "embd"},
       {"op": "norm", "in": "x", "w": ["v.ln1?"], "eps": "eps", "out": "n"},
@@ -596,6 +614,22 @@
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
      {"op": "untile", "span": "v.scale", "width": "v.win_size // v.patch_size // v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}
     ],
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "norm", "in": ["x"], "w": ["v_post_norm"], "eps": "v.eps", "out": "n"},
+      {"op": "emit", "kind": "fold", "in": ["n"], "out": "f",
+       "attr": {"Span": "v.scale * v.scale"},
+       "outs": [{"name": "folded", "width": "v.scale * v.scale * v.embd",
+                 "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}]},
+      {"op": "matvec", "in": ["f"], "w": ["v_proj", "v_proj.bias?"], "rows": "rows('v_proj')", "out": "p"},
+      {"op": "fn", "fn": "gelu_erf", "in": ["p"], "width": "rows('v_proj')", "out": "a"},
+      {"op": "matvec", "in": ["a"], "w": ["v_proj2", "v_proj2.bias?"], "rows": "rows('v_proj2')", "out": "m"},
+      {"op": "emit", "kind": "gather_rows", "in": ["m"], "out": "y",
+       "gather": {"form": "untile", "args": ["v.scale", "v.win_size // v.patch_size // v.scale"]},
+       "outs": [{"name": "untiled", "width": "rows('v_proj2')",
+                 "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}]},
+      {"op": "out", "in": ["y"]}
+    ]},
     "span": {"mark": "<|vision_start|><|image_pad|><|vision_end|>", "before_marks": ["<|vision_start|>"], "after_marks": ["<|vision_end|>"], "grid_div": "v.scale"},
     "video": {
      "if": "'v.patch_embd.weight.1' in has",
@@ -1585,6 +1619,24 @@
      {"op": "pos_axes", "in": [], "w": "v_pos_embd", "span": "dims['v_pos_embd'][1]", "out": "pos"},
      {"op": "add", "in": ["x", "pos"]}
     ],
+    "entry_graph": {"block": [
+      {"op": "in", "out": "px", "width": "3 * v.patch_size * v.patch_size"},
+      {"op": "emit", "kind": "patchify", "in": ["px"], "out": "p",
+       "attr": {"Span": "v.patch_size", "Window": "tiles_window"},
+       "outs": [{"name": "patches", "width": "[3 * v.patch_size * v.patch_size, k('v_patch_embd')] | max"}]},
+      {"op": "matvec", "in": ["p"], "w": ["v_patch_embd", "v_patch_bias?"], "rows": "rows('v_patch_embd')", "out": "x"},
+      {"op": "emit", "kind": "gather_rows", "in": [], "out": "pcols",
+       "bind": [{"w": "v_pos_embd"}],
+       "gather": {"form": "pos_axis", "args": ["dims['v_pos_embd'][1]", "0", "0"]},
+       "outs": [{"name": "pos.cols", "width": "k('v_pos_embd')"}]},
+      {"op": "emit", "kind": "gather_rows", "in": [], "out": "prows",
+       "bind": [{"w": "v_pos_embd"}],
+       "gather": {"form": "pos_axis", "args": ["dims['v_pos_embd'][1]", "0", "1"]},
+       "outs": [{"name": "pos.rows", "width": "k('v_pos_embd')"}]},
+      {"op": "add", "in": ["pcols", "prows"], "out": "pos"},
+      {"op": "add", "in": ["x", "pos"], "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "graph": {"block": [
       {"op": "in", "out": "x", "width": "embd"},
       {"op": "norm", "in": "x", "w": ["v.ln1?"], "eps": "eps", "out": "n"},
@@ -1643,6 +1695,26 @@
      {"op": "rms_norm", "eps": "v.eps"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]}
     ],
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "pool", "in": ["x"], "out": "p",
+       "attr": {"Span": "v.scale"},
+       "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
+      {"op": "fn", "fn": "scale", "const": "v.embd ** 0.5", "in": ["p"], "width": "v.embd", "out": "s"},
+      {"op": "emit", "kind": "map", "if": "'v.std_bias' in has", "in": ["s"], "out": "s",
+       "attr": {"Fn": "'add'"},
+       "bind": [{"w": "v.std_bias"}],
+       "outs": [{"name": "shifted", "width": "v.embd"}]},
+      {"op": "emit", "kind": "map", "if": "'v.std_bias' in has", "in": ["s"], "out": "s",
+       "attr": {"Fn": "'mul'"},
+       "bind": [{"w": "v.std_scale"}],
+       "outs": [{"name": "scaled", "width": "v.embd"}]},
+      {"op": "emit", "kind": "head_norm", "in": ["s"], "out": "n",
+       "attr": {"Eps": "v.eps", "HeadDim": "v.embd"},
+       "outs": [{"name": "normed", "width": "v.embd"}]},
+      {"op": "matvec", "in": ["n"], "w": ["v_proj", "v_proj.bias?"], "rows": "rows('v_proj')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "span": {"mark": "<|image|>", "before_marks": ["<|image>"], "after_marks": ["<image|>"], "bidir_if": "text.bidir_layers > 0"},
     "video": {
      "default_fps": "24",

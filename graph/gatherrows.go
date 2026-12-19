@@ -421,3 +421,29 @@ func GatherReads(a Attrs, out, in, tables int) error {
 	}
 	return nil
 }
+
+// UntileRows is the input's rows -- the cells of a grid in nested order,
+// window x window windows of cells, each window's cells in raster order and
+// consecutive, the windows in raster order and those at the grid's right and
+// lower edges cut to it -- in the cells' raster order: the grid the request's
+// patch grid over merge wide, its live rows over merge*merge over that tall.
+//
+// Both merge and window are at least one; a caller holding a statement's
+// numbers checks that before building an index over them.
+func UntileRows(merge, window int) Attrs {
+	var x Index
+	m := merge
+	gw := x.Max(x.Div(x.In(GatherGridW), x.K(m)), x.K(1))
+	gh := x.Max(x.Div(x.Div(x.In(GatherLive), x.K(m*m)), gw), x.K(1))
+	r := x.In(GatherRow)
+	cy := x.Div(r, gw)
+	cx := x.Rem(r, gw, cy)
+	win := x.K(window)
+	wy, wx := x.Div(cy, win), x.Div(cx, win)
+	top, left := x.Mul(wy, win), x.Mul(wx, win)
+	wh := x.Max(x.Min(win, x.Sub(x.Max(gh, top), top)), x.K(1))
+	ww := x.Max(x.Min(win, x.Sub(x.Max(gw, left), left)), x.K(1))
+	at := x.Add(x.Mul(top, gw), x.Mul(left, wh))
+	at = x.Add(at, x.Add(x.Mul(x.Sub(cy, top), ww), x.Sub(cx, left)))
+	return x.Attrs(x.Min(at, x.InLast()))
+}
