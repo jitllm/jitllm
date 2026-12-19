@@ -52,9 +52,13 @@ type mjTower struct {
 	Drops []string    `json:"drops"`
 	// Readout is a motion denoiser's readout (jlm.Motion.Readout): a
 	// program of no inputs over the picture table, run once the last step
-	// has written it.
-	Readout []mjTowerOp `json:"readout"`
-	exprs   map[string]*jinja.Expr
+	// has written it. ReadoutGraph is the same thing as the graph language
+	// states it, which is what the converter stores and a reader runs.
+	Readout      []mjTowerOp `json:"readout"`
+	ReadoutGraph *mjGraph    `json:"readout_graph"`
+	// ReadoutRows is how many rows the readout works over, an expression.
+	ReadoutRows string `json:"readout_rows"`
+	exprs       map[string]*jinja.Expr
 }
 
 // mjRowShape is what a picture's rows ARE (jlm.TowerShape), each an expression:
@@ -495,6 +499,7 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 		return err
 	}
 	srcs = append(srcs, read...)
+	srcs = append(srcs, t.ReadoutRows)
 	// What a picture's rows are is a statement every tower over a PICTURE
 	// makes: the engine reads it off the container, and a tower that states
 	// nothing leaves it reading zeros. A front that reads a clip's frames or
@@ -876,6 +881,22 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if *readout, err = prog(t.Readout, 0, held); err != nil {
 			return nil, err
 		}
+		if t.ReadoutGraph == nil {
+			return nil, fmt.Errorf("convert: %s: %v: states no graph for its readout", by, proj)
+		}
+		names, err := readTensorNames()
+		if err != nil {
+			return nil, err
+		}
+		n, err := num(t.ReadoutRows)
+		if err != nil {
+			return nil, fmt.Errorf("convert: %s: %v: the readout's rows: %w", by, proj, err)
+		}
+		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n), *readout)
+		if err != nil {
+			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
+		}
+		out.ReadoutGraph = g
 	}
 	b := t.Block
 	if t.Chain != nil {

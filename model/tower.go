@@ -510,8 +510,11 @@ func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
 	if err := m.chainGraphs(tg, t, mo.MotionBlocks(), off, b.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's %w", err)
 	}
+	if t.ReadoutGraph == "" {
+		return nil, fmt.Errorf("model: the container stores no graph for the motion denoiser's readout: convert it again")
+	}
 	rb := graph.NewBlock(-1)
-	ro, err := graph.LowerProgram(rb, t, &mo.Readout, nil, int(mo.MaxFrames), dense)
+	ro, err := towerStored(rb, t.ReadoutGraph, nil, int(mo.MaxFrames))
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
@@ -1488,14 +1491,11 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 		}
 		tg.ChainFrom = append(tg.ChainFrom, from)
 		// What the block RUNS is the graph its family stated; the opcode
-		// program it was held to at conversion is not read here. A motion
-		// denoiser's chain states none yet and is lowered from its program.
-		var out graph.ValueID
-		if cb.Graph != "" {
-			out, err = towerStored(b, cb.Graph, append([]graph.ValueID{x}, ins...), rows)
-		} else {
-			out, err = graph.LowerProgram(b, t, &cb.Prog, append([]graph.ValueID{x}, ins...), rows, f)
+		// program it was held to at conversion is not read here.
+		if cb.Graph == "" {
+			return fmt.Errorf("model: the container stores no graph for the tower's block %d: convert it again", i)
 		}
+		out, err := towerStored(b, cb.Graph, append([]graph.ValueID{x}, ins...), rows)
 		if err != nil {
 			return fmt.Errorf("model: the tower's block %d: %w", i, err)
 		}
@@ -1517,12 +1517,10 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 	}
 	ins = append(ins, more...)
 	tg.HeadFrom = from
-	var out graph.ValueID
-	if t.HeadGraph != "" {
-		out, err = towerStored(b, t.HeadGraph, ins, rows)
-	} else {
-		out, err = graph.LowerProgram(b, t, &t.Head, ins, rows, dense)
+	if t.HeadGraph == "" {
+		return fmt.Errorf("model: the container stores no graph for the tower's head: convert it again")
 	}
+	out, err := towerStored(b, t.HeadGraph, ins, rows)
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)
 	}

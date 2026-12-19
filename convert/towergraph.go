@@ -712,3 +712,35 @@ func readsClip(p *jlm.Program) bool {
 	}
 	return false
 }
+
+// towerReadoutGraph is a denoiser's readout as the container stores it, held
+// to what its program lowers to. It reads nothing: its first step takes the
+// step's own floats from the request's table.
+func towerReadoutGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, src jinja.Value,
+	facts map[string]jinja.Value, names tensorNames, rows int, p jlm.Program) (string, error) {
+	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(facts))...); err != nil {
+		return "", fmt.Errorf("its statement: %w", err)
+	}
+	used, err := usedGraphs(said)
+	if err != nil {
+		return "", err
+	}
+	g, err := towerGraphOf(rc, s, own, said, used, src, facts, names, [2]int{1, 1}, nil)
+	if err != nil {
+		return "", fmt.Errorf("its stated graph: %w", err)
+	}
+	ob := graph.NewBlock(-1)
+	out, err := graph.LowerProgram(ob, nil, &p, nil, rows, towerDenseFacts(s, own))
+	if err != nil {
+		return "", fmt.Errorf("lowering its program: %w", err)
+	}
+	ob.Out(out)
+	if err := sameTowerGraph("the readout", g, ob.G); err != nil {
+		return "", err
+	}
+	raw, err := graph.Encode(g)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}

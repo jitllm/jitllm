@@ -300,11 +300,9 @@ func rowExpr(e *mjExtent, num func(string) (float64, error)) (graph.RowExpr, err
 
 // gathered is the attributes form states over args, the base a gather's
 // statement builds its index from.
-func gathered(gt *mjRowMap, num func(string) (float64, error)) (graph.Attrs, error) {
+func gathered(gt *mjRowMap, num func(string) (float64, error), list func(string) ([]float64, error)) (graph.Attrs, error) {
 	if gt.Expr != "" {
-		e, err := statedIndex(gt.Expr, num, func(string) ([]float64, error) {
-			return nil, fmt.Errorf("a gather's index reads no list")
-		})
+		e, err := statedIndex(gt.Expr, num, list)
 		if err != nil {
 			return graph.Attrs{}, fmt.Errorf("gathers rows by %q: %w", gt.Expr, err)
 		}
@@ -1748,7 +1746,7 @@ func emitted(b *graph.Builder, g *mjGraph, o mjBlockOp, in []graph.ValueID, hist
 	}
 	base := graph.Attrs{}
 	if o.Gather != nil {
-		if base, err = gathered(o.Gather, num); err != nil {
+		if base, err = gathered(o.Gather, num, func(x string) ([]float64, error) { return g.list(x, vars) }); err != nil {
 			return nil, err
 		}
 	}
@@ -2739,4 +2737,28 @@ func widened(b *graph.Builder, x graph.ValueID, r jlm.Role, f graph.Facts) graph
 		return x
 	}
 	return b.Pad(x, k)
+}
+
+// list is expression src's value as a list of numbers, which a gather's
+// index reads through pick.
+func (g *mjGraph) list(src string, vars map[string]jinja.Value) ([]float64, error) {
+	v, err := g.value(src, vars)
+	if err != nil {
+		return nil, err
+	}
+	if !v.IsList() {
+		return nil, fmt.Errorf("expression %q is %v, not a list", src, v)
+	}
+	var out []float64
+	for _, x := range v.AsList().Items {
+		switch {
+		case x.IsInt():
+			out = append(out, float64(x.AsInt()))
+		case x.IsFloat():
+			out = append(out, x.AsFloat())
+		default:
+			return nil, fmt.Errorf("expression %q holds %v, which is not a number", src, x)
+		}
+	}
+	return out, nil
 }

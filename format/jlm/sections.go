@@ -998,9 +998,9 @@ func encodeVision(v *Vision) []byte {
 	// what a picture's rows are beside them: a tower carrying none of the
 	// three is the bytes it was. A chained tower stores no graphs and states
 	// its shape, so the shape alone opens the record.
-	if ts := towersOf(v); slices.ContainsFunc(ts, func(t *Tower) bool {
+	if ts := graphTowers(v); slices.ContainsFunc(ts, func(t *Tower) bool {
 		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "" || t.Shape != nil ||
-			t.Video != nil && t.Video.EntryGraph != "" ||
+			t.Video != nil && t.Video.EntryGraph != "" || t.ReadoutGraph != "" ||
 			slices.ContainsFunc(t.Chain, func(c ChainBlock) bool { return c.Graph != "" }) ||
 			slices.ContainsFunc(t.Taps, func(p TowerTap) bool { return p.Graph != "" }))
 	}) {
@@ -1016,10 +1016,10 @@ const labelTag = 0x7fc00004
 // tail, after the labels: a quiet NaN of a payload no other tail record's is.
 const graphsTag = 0x7fc00007
 
-// graphsRecord is the graph record's revision: 5 carries a tower's taps as
-// graphs, 4 a chained tower's blocks, 3 a video's entry beside the picture's,
-// and 2 what a picture's rows are beside the graphs.
-const graphsRecord = 5
+// graphsRecord is the graph record's revision: 6 carries a denoiser's readout
+// as a graph, 5 a tower's taps, 4 a chained tower's blocks, 3 a video's entry
+// beside the picture's, and 2 what a picture's rows are beside the graphs.
+const graphsRecord = 6
 
 // encodeGraphs writes each tower's entry and head graphs, in the order the
 // towers were encoded.
@@ -1043,6 +1043,7 @@ func encodeGraphs(w *wbuf, ts []*Tower) {
 		for i := range t.Taps {
 			w.str(t.Taps[i].Graph)
 		}
+		w.str(t.ReadoutGraph)
 		w.bool(t.Shape != nil)
 		if t.Shape != nil {
 			sh := t.Shape
@@ -1099,9 +1100,11 @@ func decodeGraphs(r *rbuf, ts []*Tower) {
 		for k := range int(tn) {
 			ts[i].Taps[k].Graph = r.str()
 		}
+		ro := r.str()
 		if r.err != nil {
 			return
 		}
+		ts[i].ReadoutGraph = ro
 		if !r.bool() || r.err != nil {
 			continue
 		}
@@ -1190,7 +1193,7 @@ func decodeVision(b []byte) (*Vision, error) {
 		}
 	}
 	if r.err == nil && len(r.b) > 0 && tailTag(r) == graphsTag {
-		decodeGraphs(r, towersOf(v))
+		decodeGraphs(r, graphTowers(v))
 	}
 	if r.err == nil && len(r.b) > 0 {
 		r.err = fmt.Errorf("jlm: %d bytes after the vision section's last record", len(r.b))

@@ -18,9 +18,14 @@ type Tower struct {
 	Version uint16
 	Pre     []PreStep
 	Entry   Program
-	Block   TowerBlock
-	Head    Program
-	Span    TowerSpan
+	// ReadoutGraph is a denoiser's readout as a graph (jlm.Motion.Readout
+	// is the program it was held to): what the family STATES and a reader
+	// runs, carried in the vision section's graph record. Only a denoiser's
+	// tower has one.
+	ReadoutGraph string
+	Block        TowerBlock
+	Head         Program
+	Span         TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
 	// block leaves, in their blocks' order: text block i adds tap i's rows
 	// into the picture's after it runs (Qwen3-VL's deepstack).
@@ -1242,6 +1247,18 @@ func towersOf(v *Vision) []*Tower {
 		if v.Audio != nil && v.Audio.Tower != nil {
 			ts = append(ts, v.Audio.Tower)
 		}
+	}
+	return ts
+}
+
+// graphTowers is every tower whose entry, head, blocks or taps are stated as
+// graphs, in the order the graph record writes them: the picture's, the
+// clip's, and the denoiser's after them. It is the graph record's order alone
+// -- the other records are positional over towersOf and must not shift.
+func graphTowers(v *Vision) []*Tower {
+	ts := towersOf(v)
+	if v.Motion != nil && v.Motion.Tower != nil {
+		ts = append(ts, v.Motion.Tower)
 	}
 	return ts
 }
