@@ -119,6 +119,11 @@ type ChainBlock struct {
 type TowerTap struct {
 	Block int32
 	Prog  Program
+	// Graph is the tap as the family STATES it, as the graph package stores
+	// one (graph.Encode), bound to a class by its reader: what runs. The
+	// program above is what it was held to while both were written. It is
+	// carried in the vision section's graph record, not here.
+	Graph string
 }
 
 // PreKind is one preprocessing step: an algorithm with its parameters, never

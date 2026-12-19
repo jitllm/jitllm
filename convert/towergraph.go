@@ -612,3 +612,94 @@ func atF32(ts []graph.Term) []graph.Term {
 	}
 	return out
 }
+
+// towerTapFacts is what a tower's tap at index binds: the tensors stored
+// beside the blocks at that index of the dense region, as the load side reads
+// them (model.Model.towerTapFacts).
+func towerTapFacts(s *jlm.Source, own jlm.Owner, index int32) graph.Facts {
+	inv := map[jlm.Role]graph.Shape{}
+	for i := range s.Tensors {
+		t := &s.Tensors[i]
+		if t.Block != jlm.DenseBlock || t.Index != index || t.Owner != own {
+			continue
+		}
+		sh := graph.Shape{K: int(t.Dims[0])}
+		flat := true
+		for d := 1; d < int(t.NDim); d++ {
+			if t.Dims[d] != 1 {
+				flat = false
+			}
+		}
+		if t.NDim >= 2 && !flat {
+			sh.Rows = 1
+			for d := 1; d < int(t.NDim); d++ {
+				sh.Rows *= int(t.Dims[d])
+			}
+		}
+		inv[t.Role] = sh
+	}
+	return graph.Facts{Inventory: inv}
+}
+
+// towerTapGraph is tap index's stated graph as the container stores it, held
+// to what its program lowers to. A tap reads the rows its block leaves and
+// writes as many as the head does, so it is one graph for every class like
+// the head's.
+func towerTapGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, src jinja.Value,
+	tower map[string]jinja.Value, names tensorNames, index int32, probe [2]int, rows int,
+	p jlm.Program) (string, error) {
+	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(tower))...); err != nil {
+		return "", fmt.Errorf("its statement: %w", err)
+	}
+	used, err := usedGraphs(said)
+	if err != nil {
+		return "", err
+	}
+	f := towerTapFacts(s, own, index)
+	bf := blockFactsOf(rc, s, 0, own, names.forTower())
+	bf.src, bf.tower, bf.facts = src, tower, f
+	uses, err := said.withFacts(bf.vars())
+	if err != nil {
+		return "", err
+	}
+	g := said
+	for i, u := range g.Use {
+		on, err := g.flag(u.If, uses)
+		if err != nil {
+			return "", fmt.Errorf("use %d: %w", i, err)
+		}
+		if on {
+			g = used[i]
+			break
+		}
+	}
+	b := graph.NewBlock(-1)
+	if err := g.run(b, g.Block, bf, 0, 0, nil); err != nil {
+		return "", err
+	}
+	if err := verifiedAt(b.G, f, probe); err != nil {
+		return "", err
+	}
+	ob := graph.NewBlock(-1)
+	x := ob.In("rows", int(s.Vision.NEmbd))
+	out, err := graph.LowerProgram(ob, nil, &p, []graph.ValueID{x}, rows, f)
+	if err != nil {
+		return "", fmt.Errorf("lowering its program: %w", err)
+	}
+	ob.Out(out)
+	raw, err := graph.Encode(b.G)
+	if err != nil {
+		return "", err
+	}
+	at, err := graph.DecodeUnverified(raw, -1)
+	if err != nil {
+		return "", err
+	}
+	if err := at.Bind(probe[0], probe[1]); err != nil {
+		return "", fmt.Errorf("binding it to a grid of %d by %d: %w", probe[0], probe[1], err)
+	}
+	if err := sameTowerGraph("the tap", at, ob.G); err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}

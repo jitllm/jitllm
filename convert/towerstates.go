@@ -142,6 +142,10 @@ type mjKind struct {
 type mjTaps struct {
 	Of   string      `json:"of"`
 	Prog []mjTowerOp `json:"prog"`
+	// Graph is the tap as the graph language states it: the same ops over the
+	// same weights the program above lowers to, which is what the converter
+	// stores and a reader runs.
+	Graph *mjGraph `json:"graph"`
 }
 
 // mjEach is the places i below Count where If holds.
@@ -1043,6 +1047,19 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		}
 	}
 	if tp := t.Taps; tp != nil {
+		names, err := readTensorNames()
+		if err != nil {
+			return nil, err
+		}
+		// A tap reads the rows its block leaves and writes as many as the
+		// head does, so it is held over the same grid and the same count as
+		// the head is.
+		tapProbe, tapRows := [2]int{24, 16}, 24*16
+		if out.Shape != nil && out.Shape.Patch >= 1 {
+			gw, gh := probeGrid(out, 24, 16)
+			tapProbe = [2]int{gw, gh}
+			tapRows = gw*gh + int(out.Shape.Lead) + int(out.Shape.Tail)
+		}
 		at := map[int32][]uint64{}
 		r := roles[tp.Of]
 		for i := range s.Tensors {
@@ -1063,7 +1080,16 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 			if err != nil {
 				return nil, err
 			}
-			out.Taps = append(out.Taps, jlm.TowerTap{Block: b, Prog: p})
+			rec := jlm.TowerTap{Block: b, Prog: p}
+			if tp.Graph != nil && rc != nil && s.Vision != nil {
+				g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts,
+					names, b, tapProbe, tapRows, p)
+				if err != nil {
+					return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
+				}
+				rec.Graph = g
+			}
+			out.Taps = append(out.Taps, rec)
 		}
 		delete(facts, "tap")
 	}

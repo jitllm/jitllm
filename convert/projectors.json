@@ -1208,7 +1208,19 @@
       {"op": "linear", "w": ["v_ds_fc1", "v_ds_fc1.bias"]},
       {"op": "stated", "fn": "gelu_erf", "width": "tap.dims[1]"},
       {"op": "linear", "w": ["v_ds_fc2", "v_ds_fc2.bias"]}
-     ]
+     ],
+     "graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "emit", "kind": "fold", "in": ["x"], "out": "f",
+       "attr": {"Span": "v.scale * v.scale"},
+       "outs": [{"name": "folded", "width": "v.scale * v.scale * v.embd",
+                 "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}]},
+      {"op": "layer_norm", "in": ["f"], "w": ["v_ds_norm", "v_ds_norm.bias"], "eps": "v.eps", "out": "n"},
+      {"op": "matvec", "in": ["n"], "w": ["v_ds_fc1", "v_ds_fc1.bias"], "rows": "rows('v_ds_fc1')", "out": "p"},
+      {"op": "fn", "fn": "gelu_erf", "in": ["p"], "width": "tap.dims[1]", "out": "a"},
+      {"op": "matvec", "in": ["a"], "w": ["v_ds_fc2", "v_ds_fc2.bias"], "rows": "rows('v_ds_fc2')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+     ]}
     },
     "span": {"mark": "<|vision_start|><|image_pad|><|vision_end|>", "before_marks": ["<|vision_start|>"], "after_marks": ["<|vision_end|>"], "grid_div": "v.scale"},
     "video": {

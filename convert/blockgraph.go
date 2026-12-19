@@ -217,6 +217,11 @@ type mjExtent struct {
 type mjRowMap struct {
 	Form string   `json:"form"`
 	Args []string `json:"args"`
+	// Expr, in place of Form, is the source row as an expression in the
+	// gather's own operands (row, pos, step, col and the rest; none for a row
+	// no source holds), read by the same compiler a program's gather is
+	// (statedIndex), so one index is written one way.
+	Expr string `json:"expr"`
 }
 
 // gatherForm is one of the maps a gather's rows may take: how many parameters
@@ -290,6 +295,15 @@ func rowExpr(e *mjExtent, num func(string) (float64, error)) (graph.RowExpr, err
 // gathered is the attributes form states over args, the base a gather's
 // statement builds its index from.
 func gathered(gt *mjRowMap, num func(string) (float64, error)) (graph.Attrs, error) {
+	if gt.Expr != "" {
+		e, err := statedIndex(gt.Expr, num, func(string) ([]float64, error) {
+			return nil, fmt.Errorf("a gather's index reads no list")
+		})
+		if err != nil {
+			return graph.Attrs{}, fmt.Errorf("gathers rows by %q: %w", gt.Expr, err)
+		}
+		return graph.StatedGather(&e, 0), nil
+	}
 	f, ok := gatherForms()[gt.Form]
 	if !ok {
 		return graph.Attrs{}, fmt.Errorf("gathers rows by %q, which is no row map of the graph language", gt.Form)
@@ -532,7 +546,18 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			}
 			xs = append(xs, o.Width, o.Const)
 		}
-		if gt := o.Gather; gt != nil {
+		if gt := o.Gather; gt != nil && gt.Expr != "" {
+			if o.Op != "emit" {
+				return fmt.Errorf("op %d (%s) gathers rows, which only an emit does", i, o.Op)
+			}
+			if gt.Form != "" || len(gt.Args) != 0 {
+				return fmt.Errorf("op %d gathers rows by an expression AND by %q over %d parameters", i, gt.Form, len(gt.Args))
+			}
+			if _, err := statedIndex(gt.Expr, func(string) (float64, error) { return 0, nil },
+				func(string) ([]float64, error) { return nil, nil }); err != nil {
+				return fmt.Errorf("op %d gathers rows by %q: %w", i, gt.Expr, err)
+			}
+		} else if gt := o.Gather; gt != nil {
 			f, ok := gatherForms()[gt.Form]
 			switch {
 			case o.Op != "emit":

@@ -718,8 +718,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 		if tp.Block >= int32(v.NLayer) {
 			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, v.NLayer)
 		}
-		// A tap is a program of its own and carries no stored graph.
-		g, n, err := towerTap(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block))
+		g, n, err := towerTap(v, tg.Rows, m.towerTapFacts(tp.Block), tp.Graph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's tap %d: %w", j, err)
 		}
@@ -1118,13 +1117,15 @@ func towerHead(v *jlm.Vision, rows int, f graph.Facts, stored string, patches in
 	return b.G, rowsOrLive(b.G, out, rows), graph.Verify(b.G, f)
 }
 
-// towerTap is one tap's program over the rows its block leaves, and the rows
-// it writes. A tap is the last program a picture tower runs: it carries no
-// stated graph yet.
-func towerTap(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts) (*graph.Graph, int, error) {
+// towerTap is one tap as the family STATES it, over the rows its block
+// leaves and bound to a class of patches patches, and the rows it writes.
+func towerTap(v *jlm.Vision, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
+	if stored == "" {
+		return nil, 0, fmt.Errorf("the container stores no graph for it: convert the model again")
+	}
 	b := graph.NewBlock(-1)
 	x := b.In("rows", int(v.NEmbd))
-	out, err := graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
+	out, err := towerStored(b, stored, []graph.ValueID{x}, patches)
 	if err != nil {
 		return nil, 0, err
 	}
