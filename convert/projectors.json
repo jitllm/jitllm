@@ -745,6 +745,20 @@
      {"op": "pos_resample", "in": [], "w": "v_pos_embd", "span": "(dims['v_pos_embd'][1] ** 0.5) | int", "width": "v.scale", "chain": "aligned", "taps": "linear", "out": "pos"},
      {"op": "add", "in": ["x", "pos"]}
     ],
+    "entry_graph": {"block": [
+      {"op": "in", "out": "px", "width": "3 * v.patch_size * v.patch_size"},
+      {"op": "emit", "kind": "patchify", "in": ["px"], "out": "p",
+       "attr": {"Span": "v.patch_size", "Width": "v.scale", "Window": "tiles_window"},
+       "outs": [{"name": "patches", "width": "[3 * v.patch_size * v.patch_size, k('v_patch_embd')] | max"}]},
+      {"op": "matvec", "in": ["p"], "w": ["v_patch_embd", "v_patch_bias?"], "rows": "rows('v_patch_embd')", "out": "x"},
+      {"op": "emit", "kind": "pos_resample", "in": [], "out": "pos",
+       "bind": [{"w": "v_pos_embd"}],
+       "attr": {"Span": "(dims['v_pos_embd'][1] ** 0.5) | int", "Width": "v.scale", "Window": "tiles_window",
+                "Chain": "ir.chain.aligned", "Filter": "ir.filter.linear"},
+       "outs": [{"name": "pos", "width": "k('v_pos_embd')"}]},
+      {"op": "add", "in": ["x", "pos"], "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "graph": {"block": [
       {"op": "in", "out": "x", "width": "embd"},
       {"op": "layer_norm", "in": "x", "w": ["v.ln1?", "v.ln1.bias?"], "eps": "eps", "out": "n"},
@@ -783,6 +797,18 @@
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
     ],
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "layer_norm", "in": ["x"], "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps", "out": "n"},
+      {"op": "emit", "kind": "fold", "in": ["n"], "out": "f",
+       "attr": {"Span": "v.scale * v.scale"},
+       "outs": [{"name": "folded", "width": "v.scale * v.scale * v.embd",
+                 "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}]},
+      {"op": "matvec", "in": ["f"], "w": ["v_proj", "v_proj.bias?"], "rows": "rows('v_proj')", "out": "p"},
+      {"op": "fn", "fn": "gelu_erf", "in": ["p"], "width": "rows('v_proj')", "out": "a"},
+      {"op": "matvec", "in": ["a"], "w": ["v_proj2", "v_proj2.bias?"], "rows": "rows('v_proj2')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "taps": {
      "of": "v_ds_fc1",
      "prog": [

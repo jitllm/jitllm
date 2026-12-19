@@ -176,14 +176,34 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 		}
 	}
 
-	// The patch convolution is the same numbers, read as a matrix.
+	// The patch convolution is the source's two temporal planes ADDED, read
+	// as a matrix: a still picture feeds both, and x*W0 + x*W1 = x*(W0+W1),
+	// so the container holds one plane's worth of floats and each is the sum
+	// of the two the source gives. Concatenating them instead leaves a matrix
+	// twice as wide as the patch gather's row, which the engine zero-pads --
+	// every picture then runs through plane 0 alone.
 	pe, got := src["model.visual.patch_embed.proj.weight"], held(jlm.RoleVPatchEmbd)
-	if len(got) != len(pe) {
-		t.Fatalf("VIOLATION: the patch convolution holds %d floats and the source %d", len(got), len(pe))
+	if 2*len(got) != len(pe) {
+		t.Fatalf("VIOLATION: the patch convolution holds %d floats and the source's two planes %d",
+			len(got), len(pe))
 	}
-	for j := range got {
-		if got[j] != pe[j] {
-			t.Errorf("VIOLATION: the patch convolution's element %d is %v and the source's %v", j, got[j], pe[j])
+	// The source is [out, channels, temporal, py, px] and the container
+	// [out, channels*py*px], so element (o, c, k) of the matrix is the sum of
+	// the source's (o, c, 0, k) and (o, c, 1, k).
+	v := f.Vision()
+	p2 := int(v.PatchSize) * int(v.PatchSize)
+	perOut := len(got) / int(v.NEmbd)
+	if p2 == 0 || perOut == 0 || perOut%p2 != 0 {
+		t.Fatalf("the patch convolution is %d floats over %d rows of patches of %d",
+			len(got), v.NEmbd, v.PatchSize)
+	}
+	for g := range got {
+		o, rest := g/perOut, g%perOut
+		c, k := rest/p2, rest%p2
+		at := o*2*perOut + c*2*p2 + k
+		if want := pe[at] + pe[at+p2]; got[g] != want {
+			t.Errorf("VIOLATION: the patch convolution's element %d (row %d, channel %d, cell %d) is %v "+
+				"and the source's two planes add to %v (%v + %v)", g, o, c, k, got[g], want, pe[at], pe[at+p2])
 			break
 		}
 	}

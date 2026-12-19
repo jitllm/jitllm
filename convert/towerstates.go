@@ -38,12 +38,12 @@ type mjTower struct {
 	EntryGraph *mjGraph    `json:"entry_graph"`
 	HeadGraph  *mjGraph    `json:"head_graph"`
 	Head       []mjTowerOp `json:"head"`
-	Span   mjTowerSpan `json:"span"`
-	Tables []mjTable   `json:"tables"`
-	Marks  *mjMarks    `json:"marks"`
-	Video  *mjVideo    `json:"video"`
-	Taps   *mjTaps     `json:"taps"`
-	Chain  *mjChain    `json:"chain"`
+	Span       mjTowerSpan `json:"span"`
+	Tables     []mjTable   `json:"tables"`
+	Marks      *mjMarks    `json:"marks"`
+	Video      *mjVideo    `json:"video"`
+	Taps       *mjTaps     `json:"taps"`
+	Chain      *mjChain    `json:"chain"`
 	// Let is values the rest reads, each named and evaluated in order once
 	// the required tensors are found; Drops the tensors the statement
 	// states, by role name, which then leave the container.

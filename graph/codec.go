@@ -2,8 +2,8 @@ package graph
 
 import (
 	"bytes"
-	"errors"
 	"encoding/gob"
+	"errors"
 	"fmt"
 )
 
