@@ -798,51 +798,72 @@ type Value struct {
 	Extent RowExpr
 }
 
-// RowExpr is a count of rows as an expression in R, the rows a class carries:
-// (R*Mul)/Div + Add, Div dividing exactly. Every extent a tower's entry or
-// head derives from its rows is of that form -- a merge's R/(S*S), a gather's
-// R*S*S, a pair of lines' 2R, an appended row's R+1, a drop's R-offset -- and
-// a constant count is Mul 0 with the count in Add. The zero value states
-// nothing, so a graph that needs no binding encodes exactly as it did.
+// RowExpr is a count of rows as an expression in the GRID a class carries, W
+// patches across and H down:
+//
+//	(ceil(W/WDiv) * ceil(H/HDiv) * Mul) / Div + Add
+//
+// with a zero divisor reading as one. The grid rather than the row count,
+// because a strided convolution's rows are ceil(H/stride) * ceil(W/stride) --
+// a ceiling on each side, which no expression in W*H alone can state.
+//
+// Every extent a tower's entry or head derives is of that form: the rows
+// themselves (the identity), a merge's W/S by H/S, a strided convolution's
+// ceilings, a gather's R*S*S, a pair of lines' 2R, an appended row's R+1, a
+// dropped class token's R-1, a frame's R+2, and a count of its own as Mul 0
+// with the count in Add. The zero value states nothing, so a graph that needs
+// no binding encodes exactly as it did.
 type RowExpr struct {
+	WDiv, HDiv    int32
 	Mul, Div, Add int32
 }
 
 // Set reports whether e states an extent at all.
 func (e RowExpr) Set() bool { return e != RowExpr{} }
 
-// Rows is e over r rows, and an error where r does not divide as e states or
-// the count would not be a count. A graph binds before it is verified, so a
-// statement that cannot be bound is refused with its own numbers rather than
-// allocating something of a negative size.
-func (e RowExpr) Rows(r int) (int, error) {
+// Rows is e over a grid w across and h down, and an error where it does not
+// divide as e states or the count would not be a count. A graph binds before
+// it is verified, so a statement that cannot be bound is refused with its own
+// numbers rather than allocating something of a size nothing can hold.
+func (e RowExpr) Rows(w, h int) (int, error) {
 	if !e.Set() {
 		return 0, fmt.Errorf("graph: no extent to bind")
+	}
+	if w <= 0 || h <= 0 {
+		return 0, fmt.Errorf("graph: a grid of %d by %d", w, h)
+	}
+	ceilBy := func(x int, by int32) int {
+		d := int(by)
+		if d <= 1 {
+			return x
+		}
+		return (x + d - 1) / d
 	}
 	div := int(e.Div)
 	if div == 0 {
 		div = 1
 	}
-	n := r * int(e.Mul)
+	n := ceilBy(w, e.WDiv) * ceilBy(h, e.HDiv) * int(e.Mul)
 	if n%div != 0 {
-		return 0, fmt.Errorf("graph: %d rows times %d is not a whole number of %d", r, e.Mul, div)
+		return 0, fmt.Errorf("graph: a grid of %d by %d gives %d, which is not a whole number of %d", w, h, n, div)
 	}
 	n = n/div + int(e.Add)
 	if n <= 0 {
-		return 0, fmt.Errorf("graph: %d rows gives an extent of %d", r, n)
+		return 0, fmt.Errorf("graph: a grid of %d by %d gives an extent of %d", w, h, n)
 	}
 	return n, nil
 }
 
-// Bind resolves every extent g states over r rows, so what the rest of the
-// engine reads is the concrete graph. A graph that states none is unchanged.
-func (g *Graph) Bind(r int) error {
+// Bind resolves every extent g states over the grid a class carries, w patches
+// across and h down, so what the rest of the engine reads is the concrete
+// graph. A graph that states none is unchanged.
+func (g *Graph) Bind(w, h int) error {
 	for i := range g.Values {
 		v := &g.Values[i]
 		if !v.Extent.Set() {
 			continue
 		}
-		n, err := v.Extent.Rows(r)
+		n, err := v.Extent.Rows(w, h)
 		if err != nil {
 			return fmt.Errorf("graph: block %d's %q: %w", g.Block, v.Name, err)
 		}
