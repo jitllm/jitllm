@@ -2250,6 +2250,10 @@ type blockFacts struct {
 	// geometry, its tensors' shapes and the markers its statement reads. A
 	// block's is empty.
 	tower map[string]jinja.Value
+	// own is the inventory these facts are of: a window over rows that each
+	// read every other means one thing to the blocks something other than a
+	// token runs and another to a token's.
+	own jlm.Owner
 }
 
 // blockFactsOf is what the container stores for block li of the inventory
@@ -2258,7 +2262,7 @@ type blockFacts struct {
 // one's tensors binds the same roles at the same shapes.
 func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
-		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names}
+		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names, own: own}
 	if s.Vision != nil && s.Vision.Tower != nil {
 		bf.taps = len(s.Vision.Tower.Taps)
 	}
@@ -2580,10 +2584,13 @@ func (bf *blockFacts) attend() graph.Attrs {
 		Softcap: float64(c.AttnSoftcap), Bidir: bidir, RowWindows: bidir && c.Flags2.Has(jlm.Flag2MediaPrefix),
 		NoRuns: bf.li < len(c.BidirLayers) && !c.BidirLayers[bf.li]}
 	if w := bf.c.WindowAt(bf.li); w != 0 {
-		if bidir {
-			// Over rows that each read every other, a window is the ROW's own
-			// window -- the rows it attends within -- and not a count of
-			// positions behind it, which is what a window means to a token.
+		if bidir && bf.own == jlm.OwnerOther {
+			// Over a PICTURE's rows, which each read every other, a window is
+			// the ROW's own -- the rows it attends within, read from the
+			// step's window table -- and not a count of positions behind it.
+			// An encoder's rows read every other too and its window is still
+			// a count of rows either side: nothing fills a table for it, and
+			// reading one would leave every block attending over everything.
 			a.RowWindows = true
 		} else {
 			a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
