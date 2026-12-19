@@ -244,7 +244,8 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	// The thirty-sixth, the instruction a text is embedded in, implies the
 	// first thirty-five, a pool of every row standing for none; an older
 	// reader drops it and embeds the bare text.
-	wrap := c.EmbedWrap != [2]string{}
+	runs := v >= 35 && len(c.Runs) != 0
+	wrap := runs || c.EmbedWrap != [2]string{}
 	poolFrom := wrap || c.PoolFrom != 0
 	tokenLabels := poolFrom || len(c.TokenLabels) != 0
 	windows := tokenLabels || len(c.Windows) != 0
@@ -488,6 +489,9 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	if wrap {
 		w.str(c.EmbedWrap[0])
 		w.str(c.EmbedWrap[1])
+	}
+	if runs {
+		encodeBlockRuns(w, c.Runs)
 	}
 	return w.b
 }
@@ -744,6 +748,9 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	}
 	if r.err == nil && len(r.b) > 0 {
 		c.EmbedWrap = [2]string{r.str(), r.str()}
+	}
+	if r.err == nil && len(r.b) > 0 {
+		c.Runs = decodeBlockRuns(r)
 	}
 	if r.err != nil {
 		return nil, r.err

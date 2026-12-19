@@ -720,12 +720,16 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 			}
 		}
 	}
-	// A tensor the converter makes, by splitting or folding, has the
-	// container's name alone (ssm_x.dt of ssm_x); the block roles are the
-	// low codes.
-	for r := jlm.Role(1); r < 2048; r++ {
-		if r.Valid() && r.String() == name {
-			return r, true
+	// A tensor the converter makes, by splitting, folding or gathering, has
+	// the container's name alone (ssm_x.dt of ssm_x, v.clamp of a block's
+	// clipped linears' bounds). The token blocks' roles are the low codes and
+	// a picture's blocks' the high ones, and a role no source names is
+	// reachable only here.
+	for _, rng := range [2][2]jlm.Role{{1, 2048}, {65024, 65535}} {
+		for r := rng[0]; r <= rng[1]; r++ {
+			if r.Valid() && r.String() == name {
+				return r, true
+			}
 		}
 	}
 	return 0, false
@@ -759,7 +763,7 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 	// layer's later passes may read what its first does not.
 	unbound := map[int][]jlm.Role{}
 	for li := range n {
-		bg, u, err := blockGraphOf(c.Config, s, li, g, used, src, names, taken)
+		bg, u, err := blockGraphOf(c.Config, s, li, li, jlm.OwnerTokens, g, used, src, names, taken)
 		if err != nil {
 			return fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -835,9 +839,15 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // blockGraphOf is block li's graph as g states it, or as the first of used
 // (g.Use's graphs) whose condition holds for it, each feature it takes added
 // to taken where that is not nil.
-func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGraph, src jinja.Value, names tensorNames,
-	taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
-	bf := blockFactsOf(c, s, li, names)
+// Two coordinates name the block and they are not the same number: local is
+// its place in its own inventory, which indexes its configuration, names the
+// recipe's layer and finds its weights; global is its place in the model's one
+// block space, which is the graph's identity and the number a reference to
+// another block's history is read by. They differ for every inventory but the
+// token blocks', whose base is zero.
+func blockGraphOf(c *jlm.Config, s *jlm.Source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+	src jinja.Value, names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
+	bf := blockFactsOf(c, s, local, own, names)
 	bf.src = src
 	uses, err := g.withFacts(bf.vars())
 	if err != nil {
@@ -856,8 +866,8 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGr
 	if taken != nil && g.Streams != nil {
 		taken[streamsFeature] = true
 	}
-	b := graph.NewBlock(li)
-	if err := g.run(b, g.Block, bf, li, taken); err != nil {
+	b := graph.NewBlock(global)
+	if err := g.run(b, g.Block, bf, local, global-local, taken); err != nil {
 		return nil, nil, err
 	}
 	if err := graph.Verify(b.G, bf.facts); err != nil {
@@ -868,7 +878,12 @@ func blockGraphOf(c *jlm.Config, s *jlm.Source, li int, g *mjGraph, used []*mjGr
 
 // run emits steps into b over bf's facts as block li's, each feature a step
 // takes added to taken where that is not nil.
-func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li int, taken map[string]bool) error {
+// base is where li's inventory begins in the model's one block space, which a
+// reference to another block's history is read by: the statement names such a
+// block by its place in its own inventory, and the reference carries its place
+// in the model's. The token blocks begin at zero and the two are the same
+// number there.
+func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, base int, taken map[string]bool) error {
 	vals := map[string]graph.ValueID{}
 	hists := map[string]graph.StateRef{}
 	marks := map[string]int{}
@@ -914,6 +929,36 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 				return fmt.Errorf("op %d (%s) reads %q, which no op this block runs names", i, o.Op, v)
 			}
 			in[k] = id
+		}
+		// An op whose OWN weight the model does not hold is not a step the
+		// model takes: what would have been its output is its input. A norm
+		// the model holds no weight for is no norm, and running it over no
+		// weight at all would be a step the reference never takes. A later
+		// weight left out is an op that runs without it -- a matvec with no
+		// bias is still that matvec.
+		own := ""
+		if st, ok := graphSteps()[o.Op]; ok && st[2] >= 1 {
+			// Only an op the language says NEEDS a weight is defined by it.
+			// Attention takes sinks it may not hold and is still attention;
+			// a norm with no weight is not a norm.
+			switch {
+			case len(o.W) != 0:
+				own = o.W[0]
+			case len(o.Bind) != 0:
+				own = o.Bind[0].W
+			}
+		}
+		if strings.HasSuffix(own, "?") {
+			r, _ := bf.names.blockRole(strings.TrimSuffix(own, "?"))
+			if _, held := bf.facts.Inventory[r]; !held {
+				if len(in) != 1 || o.Out == "" {
+					return fmt.Errorf("op %d (%s) states its own weight %q as one the model may not hold, "+
+						"and takes %d values and writes %q: an op that may be left out reads one value and writes one",
+						i, o.Op, own, len(in), o.Out)
+				}
+				vals[o.Out] = in[0]
+				continue
+			}
 		}
 		var w []jlm.Role
 		for _, name := range o.W {
@@ -979,7 +1024,7 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 				}
 			}
 			if !q8 {
-				y = b.MatVec(in[0], w[0], int(rows), w[1:]...)
+				y = b.MatVec(widened(b, in[0], w[0], bf.facts), w[0], int(rows), w[1:]...)
 				break
 			}
 			q, ok := codes[in[0]]
@@ -1053,7 +1098,10 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li in
 			if at != math.Trunc(at) || at < 0 || int(at) >= li {
 				return fmt.Errorf("op %d reads block %v's history, which is not an earlier block's", i, at)
 			}
-			hists[o.Out] = graph.SharedHistory(int(at))
+			// Stated in its own inventory, carried in the model's: a run
+			// based past the token blocks would otherwise name a token
+			// block's history, which is a history of the same shape.
+			hists[o.Out] = graph.SharedHistory(base + int(at))
 			continue
 		case "attend":
 			a, err := overridden(bf.attend(), g, o, vars)
@@ -1782,6 +1830,11 @@ func attrSettable(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Int, reflect.Float64, reflect.Bool, reflect.Uint8:
 		return true
+	case reflect.Slice:
+		// A list of small whole numbers: a rotary's pair map (Attrs.Axes),
+		// which says the axis each pair turns by. The op that reads it is
+		// lowered already; what was missing was a statement's way to say it.
+		return t.Elem().Kind() == reflect.Uint8
 	}
 	return false
 }
@@ -1792,6 +1845,22 @@ func setAttr(a *graph.Attrs, f string, v jinja.Value) error {
 	fv := reflect.ValueOf(a).Elem().FieldByName(f)
 	if !fv.IsValid() || !attrSettable(fv.Type()) {
 		return fmt.Errorf("%q is not an attribute a stated op sets", f)
+	}
+	if fv.Kind() == reflect.Slice {
+		if !v.IsList() {
+			return fmt.Errorf("attribute %s is %v, not a list", f, v)
+		}
+		l := v.AsList()
+		out := reflect.MakeSlice(fv.Type(), l.Len(), l.Len())
+		for i := range l.Len() {
+			x := l.Get(i)
+			if !x.IsInt() || x.AsInt() < 0 || x.AsInt() > 255 {
+				return fmt.Errorf("attribute %s element %d is %v, not a number of one byte", f, i, x)
+			}
+			out.Index(i).SetUint(uint64(x.AsInt()))
+		}
+		fv.Set(out)
+		return nil
 	}
 	if fv.Type() == reflect.TypeOf(jlm.Fn(0)) {
 		var fn jlm.Fn
@@ -1888,7 +1957,11 @@ type blockFacts struct {
 	part *frontPart
 }
 
-func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *blockFacts {
+// blockFactsOf is what the container stores for block li of the inventory
+// own, as a graph of that block binds it. Which inventory is the caller's to
+// say: two inventories hold a block li, and a graph built from the other
+// one's tensors binds the same roles at the same shapes.
+func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
 		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names}
 	if s.Vision != nil && s.Vision.Tower != nil {
@@ -1897,13 +1970,19 @@ func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, names tensorNames) *bloc
 	tables := map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {
 		if t.Block == jlm.DenseBlock {
-			bf.dense[t.Role] = true
-			if t.RowTable && t.NDim >= 2 {
-				tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+			// A run reads the tensors of its OWN inventory, the ones beside
+			// its blocks among them. A picture's blocks that saw the token
+			// model's would turn by its rope frequencies -- a table of the
+			// wrong model, read because both are dense.
+			if t.Owner == own {
+				bf.dense[t.Role] = true
+				if t.RowTable && t.NDim >= 2 {
+					tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+				}
 			}
 			continue
 		}
-		if int(t.Block) != c.PageOf(li) || t.Role.Vision() || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != pageIn(c, li, own) || t.Owner != own || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -2183,7 +2262,14 @@ func (bf *blockFacts) attend() graph.Attrs {
 		Softcap: float64(c.AttnSoftcap), Bidir: bidir, RowWindows: bidir && c.Flags2.Has(jlm.Flag2MediaPrefix),
 		NoRuns: bf.li < len(c.BidirLayers) && !c.BidirLayers[bf.li]}
 	if w := bf.c.WindowAt(bf.li); w != 0 {
-		a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		if bidir {
+			// Over rows that each read every other, a window is the ROW's own
+			// window -- the rows it attends within -- and not a count of
+			// positions behind it, which is what a window means to a token.
+			a.RowWindows = true
+		} else {
+			a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		}
 	}
 	return a
 }
@@ -2250,4 +2336,16 @@ func (bf *blockFacts) rope(global bool) (graph.Attrs, error) {
 		}
 	}
 	return a, nil
+}
+
+// widened is x read as wide as the matrix r is stored. A matrix whose k was
+// padded to whole blocks at conversion is wider than the row it reads, and
+// the padding is zeros, so the row is widened with zeros to meet it. A
+// matrix stored at the row's width is read as it is.
+func widened(b *graph.Builder, x graph.ValueID, r jlm.Role, f graph.Facts) graph.ValueID {
+	k := int(f.Inventory[r].K)
+	if k <= b.G.Values[x].Width {
+		return x
+	}
+	return b.Pad(x, k)
 }

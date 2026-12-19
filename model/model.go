@@ -1434,6 +1434,9 @@ func (m *Model) PageIn(fr *jlm.Frames, li int, l *Layer) error {
 	// router has chosen. EnsureRanges tracks which chunks hold real bytes, so an
 	// expert nobody ensured is absent rather than stale, and every consumer of
 	// a packed span has to ensure it.
+	// The block ran, so its page was used: counted here, where every block of
+	// every stated entry is paged in, rather than per kind of input.
+	fr.UsePage(m.Container.PageOf(li), 1)
 	if err := m.ensureBlock(fr, li); err != nil {
 		return err
 	}
@@ -1647,7 +1650,7 @@ func (m *Model) RolesPlan(li int, roles []jlm.Role) []jlm.Range {
 	pg := int32(c.PageOf(li))
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Role.Vision() || e.Block != pg || e.Role.Expanded() || c.ExpertPaged(e) || !slices.Contains(roles, e.Role) {
+		if e.Owner != jlm.OwnerTokens || e.Block != pg || e.Role.Expanded() || c.ExpertPaged(e) || !slices.Contains(roles, e.Role) {
 			continue
 		}
 		switch e.Role {
@@ -1697,7 +1700,7 @@ func (m *Model) blockPlan(li int, experts bool) []jlm.Range {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Role.Vision() != vision || e.Block != bi || e.Role.Expanded() {
+		if (e.Owner == jlm.OwnerOther) != vision || e.Block != bi || e.Role.Expanded() {
 			continue
 		}
 		// A bank in expert pages is not in this page at all: moe() holds the
@@ -1772,7 +1775,7 @@ func (m *Model) selectedRanges(li int, sel []uint32, base bool) ([]jlm.Range, er
 	pg := int32(c.PageOf(li))
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Role.Vision() || e.Block != pg || e.Role.Expanded() {
+		if e.Owner != jlm.OwnerTokens || e.Block != pg || e.Role.Expanded() {
 			continue
 		}
 		// A bank in expert pages is not in this block's page: its sheets are
@@ -2205,7 +2208,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		// A model-level tensor of one dimension is a vector whatever its
 		// role: a joint head's norms, biases and scales, a scorer stored as
 		// the one row it is.
-		if e.Index != -1 || !(e.Role.Expanded() || e.NDim == 1) || e.Role.Vision() || e.Block != jlm.DenseBlock {
+		if e.Index != -1 || !(e.Role.Expanded() || e.NDim == 1) || e.Owner != jlm.OwnerTokens || e.Block != jlm.DenseBlock {
 			continue
 		}
 		v, err := vec(e.Role, e.Block)
@@ -2329,7 +2332,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Block != jlm.DenseBlock || e.Index != -1 || e.Role.Expanded() || e.Role.Vision() || e.NDim < 2 ||
+		if e.Block != jlm.DenseBlock || e.Index != -1 || e.Role.Expanded() || e.Owner != jlm.OwnerTokens || e.NDim < 2 ||
 			c.RowTable(e) || denseNamed(e.Role) {
 			continue
 		}
@@ -2363,7 +2366,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if e.Index != -1 || !e.Role.Expanded() || e.Role.Vision() || e.Block < 0 || int(e.Block) >= len(readers) {
+		if e.Index != -1 || !e.Role.Expanded() || e.Owner != jlm.OwnerTokens || e.Block < 0 || int(e.Block) >= len(readers) {
 			continue
 		}
 		// Read once: every block reading the page holds the same floats.

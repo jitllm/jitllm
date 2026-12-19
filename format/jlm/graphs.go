@@ -45,10 +45,30 @@ func decodeBlockGraphs(r *rbuf) BlockGraphs {
 // block like any other; what it reads and produces is its graph's and its
 // tensors', and the record keeps no count of them.
 func (c *Config) PredictionBlocks() uint32 {
+	if n, ok := c.runBlocks(UsePredict); ok {
+		return n
+	}
 	if c.HeadBlocks() != 0 || len(c.Blocks.Of) <= int(c.NLayer) {
 		return 0
 	}
 	return uint32(len(c.Blocks.Of)) - c.NLayer
+}
+
+// runBlocks is how many blocks the runs this record STATES are run for use,
+// and whether it states any at all. Where it states them they are the
+// authority; the subtraction below is what a container written before them
+// is read by, and nothing else.
+func (c *Config) runBlocks(use BlockUse) (uint32, bool) {
+	if len(c.Runs) == 0 {
+		return 0, false
+	}
+	n := uint32(0)
+	for _, r := range c.Runs {
+		if r.Use == use {
+			n += r.Blocks
+		}
+	}
+	return n, true
 }
 
 // TextBlocks is the trunk's blocks and the prediction blocks after it.

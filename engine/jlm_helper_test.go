@@ -214,6 +214,13 @@ func convertPair(path, mmproj string) (string, error) {
 		path, tag = src, "-"+strings.TrimPrefix(sf, "@")
 		opts = append(opts, convert.WithStatedSource(statedSuffixes()[sf]))
 	}
+	// A GGUF that states a LongRoPE its own file holds no factors of converts
+	// only with its publisher's config beside it (modelConfigs); without it
+	// the conversion is refused, which is a gate reading a refusal rather
+	// than the thing it means to hold.
+	if cfg, ok := modelConfigs()[filepath.Base(path)]; ok {
+		opts = append(opts, convert.WithModelConfig(testmodels.Path(cfg)))
+	}
 	dst := strings.TrimSuffix(path, filepath.Ext(path)) + tag + jlm.Ext
 	if mmproj != "" {
 		// A distinct destination: the merged container is not the text-only one

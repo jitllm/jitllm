@@ -22,7 +22,7 @@ func stateStoredPooled(f *jlm.File, jc *jlm.Config) (bool, error) {
 	s := &jlm.Source{Config: jc, Vision: f.Vision()}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Type: e.Type, NDim: e.NDim,
+		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Owner: e.Owner, Type: e.Type, NDim: e.NDim,
 			Dims: e.Dims, Name: e.Name, RowTable: f.RowTable(e)})
 	}
 	graphs := slices.Clone(jc.Blocks.Graphs)
@@ -38,7 +38,7 @@ func stateStoredPooled(f *jlm.File, jc *jlm.Config) (bool, error) {
 		if err := restatePooled(g); err != nil {
 			return false, fmt.Errorf("convert: block %d's pooled selection: %w", li, err)
 		}
-		if err := graph.Verify(g, blockFactsOf(jc, s, li, tensorNames{}).facts); err != nil {
+		if err := graph.Verify(g, blockFactsOf(jc, s, li, jlm.OwnerTokens, tensorNames{}).facts); err != nil {
 			return false, fmt.Errorf("convert: block %d's pooled selection restated: %w", li, err)
 		}
 		b, err := graph.Encode(g)

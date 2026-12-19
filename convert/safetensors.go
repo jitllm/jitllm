@@ -289,7 +289,7 @@ func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
 	}
 	values := map[pageRole]bool{}
 	for li := range c.Blocks.Of {
-		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -485,6 +485,16 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		return nil, err
 	}
 	s := &jlm.Source{Config: cfg.Config}
+	if ha.picture != nil {
+		v, err := ha.picture(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if err := processorNormalisation(dir, v); err != nil {
+			return nil, err
+		}
+		s.Vision = v
+	}
 
 	voc, err := hfVocabOf(dir, cfg.NVocab)
 	if err != nil {
@@ -618,6 +628,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		}
 		e := jlm.Tensor{Role: role, Block: block, Index: -1, Type: ty,
 			NDim: uint8(len(shape)), Name: name}
+		e.Owner = ha.ownerOf(name)
 		// The shape is reversed and no byte moves: safetensors lists axes
 		// slowest-first, C-contiguous, so a Linear weight is [out, in]; this
 		// container's Dims are ne0-fastest, so the same bytes are [in, out].
@@ -760,10 +771,54 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := StateRevision(cfg); err != nil {
 		return nil, err
 	}
+	ownTensors(s)
+	// The picture blocks' statement is read once their tensors are on the
+	// source: it refuses a source missing one it requires, by name.
+	if s.Vision != nil {
+		raw, err := dir.read("config.json")
+		if err != nil {
+			return nil, err
+		}
+		src, err := hfKeys(raw)
+		if err != nil {
+			return nil, err
+		}
+		if s.Vision.Tower, err = statedTower(s, src, options{taken: taken}); err != nil {
+			return nil, err
+		}
+	}
 	if stated != nil {
 		stated(s)
 	}
 	if g != nil {
+		ownTensors(s)
+		// Each further run of blocks states its own blocks' graphs, at its
+		// place in its own inventory and at its place in the model's block
+		// space. The runs the record states are where they land.
+		if s.Vision != nil {
+			raw, err := dir.read("config.json")
+			if err != nil {
+				return nil, err
+			}
+			rsrc, err := hfKeys(raw)
+			if err != nil {
+				return nil, err
+			}
+			rc := runConfig(s.Vision)
+			tn, err := readTensorNames()
+			if err != nil {
+				return nil, err
+			}
+			for i := range ha.blockRuns {
+				gs, err := stateRunGraphs(ha.blockRuns[i], rc, s, int(s.Vision.NLayer), int(cfg.NLayer), rsrc, tn, taken)
+				if err != nil {
+					return nil, err
+				}
+				if gs != nil {
+					s.Config.Runs = jlm.WithRunGraphs(jlm.RunsOf(s.Config, s.Vision), jlm.ReadsPixels, gs)
+				}
+			}
+		}
 		if err := StateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
@@ -1149,6 +1204,17 @@ type hfArch struct {
 	ignorePrefix []string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
+	// picture, where the statement names a picture side, is what its blocks
+	// are: the numbers the library's statement reads, from the source's own
+	// configuration.
+	picture func(*Config) (*jlm.Vision, error)
+	// blockRuns are further runs of blocks the statement names, each by the
+	// prefix its tensors carry and the role each name past the index takes.
+	// A model whose container holds a second array of blocks -- the ones
+	// whose graphs read a picture -- states them here, so a block is stated
+	// as a block whatever its graphs read. A role says which array it sits
+	// in (jlm.Role.Vision), so the index in the name is the index in its run.
+	blockRuns []hfBlockRun
 	// expertPrefix is the block suffix before an expert's index, and expert
 	// maps what follows the index onto a bank role: HuggingFace ships one
 	// matrix per expert, the container one bank per role (stackBanks).
@@ -1274,6 +1340,24 @@ func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, bl
 	}
 	rest := name
 	block = jlm.DenseBlock
+	for _, run := range a.blockRuns {
+		if rr, ok := run.model[name]; ok {
+			return rr, jlm.DenseBlock, -1, false, nil
+		}
+		if !strings.HasPrefix(name, run.prefix) {
+			continue
+		}
+		n, r, err := leadingIndex(name, name[len(run.prefix):])
+		if err != nil {
+			return 0, 0, -1, false, err
+		}
+		if rr, ok := run.roles[r]; ok {
+			return rr, n, -1, false, nil
+		}
+		return 0, 0, -1, false, fmt.Errorf("convert: tensor %q: %q has no role in this "+
+			"container's vocabulary; a tensor dropped at conversion is a model that "+
+			"loads and is wrong, so this is a refusal", name, r)
+	}
 	if strings.HasPrefix(rest, a.blockPrefix) {
 		n, r, err := leadingIndex(name, rest[len(a.blockPrefix):])
 		if err != nil {

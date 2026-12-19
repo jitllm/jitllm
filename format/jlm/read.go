@@ -485,6 +485,12 @@ func openAt(path string, want uint32) (*File, error) {
 	f.byID = make(map[tensorID]int, len(f.tab))
 	for i := range f.tab {
 		e := &f.tab[i]
+		// Which inventory binds it. A container states this from v35 on; one
+		// written before it says so only in the role's number, so this is
+		// the one place that reads the number for it.
+		if e.Role.Vision() {
+			e.Owner = OwnerOther
+		}
 		id := tensorID{e.Role, e.Block, e.Index}
 		if j, dup := f.byID[id]; dup {
 			fh.Close()
@@ -667,7 +673,7 @@ func (f *File) FirstExpertPage(li int) int {
 	b := f.PageOf(li)
 	for i := range f.tab {
 		e := &f.tab[i]
-		if int(e.Block) != b || e.Role.Vision() {
+		if int(e.Block) != b || e.Owner != OwnerTokens {
 			continue
 		}
 		if p := f.ExpertPage(e, 0); p >= 0 {
@@ -746,10 +752,17 @@ func (f *File) StreamGroups() int {
 	return int(f.H.StreamGroups)
 }
 
-// BlockOf is the logical block index an entry's bytes live in. A vision role
-// indexes the vision array, which sits after the text one.
+// BlockOf is the page an entry's bytes live in, counted across the arrays:
+// the inventory that binds it says which array, and the second one's pages
+// follow the first's. An entry of no page is DenseBlock, whichever inventory
+// binds it: adding the first array's count to it would name the first array's
+// last page, which is a page, and a caller holding it would read another
+// block's bytes with nothing to tell it so.
 func (f *File) BlockOf(e *Entry) int {
-	if e.Role.Vision() {
+	if e.Block == DenseBlock {
+		return DenseBlock
+	}
+	if e.Owner == OwnerOther {
 		return int(f.H.NBlocks) + int(e.Block)
 	}
 	return int(e.Block)
@@ -1791,7 +1804,13 @@ func (f *Frames) Close() {
 // caller needs to know what this model is, in no other format's vocabulary.
 func (f *File) Config() *Config { return f.cfg }
 func (f *File) Vision() *Vision { return f.vis }
-func (f *File) Vocab() *Vocab   { return f.voc }
+
+// StatesAPicture reports whether the container states an entry that reads a
+// picture. The vision record alone is not one: a container states its audio
+// and motion entries inside that record, so a model that reads only a clip
+// carries it too.
+func (f *File) StatesAPicture() bool { return f.vis != nil && f.vis.Tower != nil }
+func (f *File) Vocab() *Vocab        { return f.voc }
 
 // Find resolves a tensor by what it is: (role, block, index). index is -1 for
 // every role but the per-expert ones.

@@ -446,6 +446,14 @@ type Config struct {
 	// removed, between EmbedWrap[0] and EmbedWrap[1]. The thirty-sixth
 	// optional tail.
 	EmbedWrap [2]string
+	// Runs is every run of the model's blocks: what each is run for, which
+	// inventory holds its weights, where its blocks begin in that
+	// inventory's block space and how many it covers. It is what makes
+	// membership a statement rather than a subtraction, and it is the
+	// thirty-seventh optional tail of the record. Empty in a container
+	// written before it, whose runs are derived from the pieces it states
+	// (File.BlockRuns).
+	Runs []BlockRun
 
 	// Acts are the FFN activations the blocks apply, each stated in the op
 	// language (Expr), and ActLayers each layer's index into them (none:
@@ -659,6 +667,9 @@ func (c *Config) NFFNAt(b int) uint32 { return c.GeomAt(b).NFFN }
 // HeadBlocks is how many blocks after the trunk are the model's blocks
 // (Flag2HeadBlocks's DecisionBlocks), before any prediction block.
 func (c *Config) HeadBlocks() uint32 {
+	if n, ok := c.runBlocks(UseHead); ok {
+		return n
+	}
 	if c.Flags2.Has(Flag2HeadBlocks) {
 		return c.DecisionBlocks
 	}

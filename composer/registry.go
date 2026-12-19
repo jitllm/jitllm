@@ -424,11 +424,6 @@ func Default() *Registry {
 
 func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *exprSplit) ([]Prim, error) {
 	view, rots, base := f, f.Rotaries(), 0
-	if part.Segment == SegmentVision {
-		view, base = f.Segment(), len(textRotaries(f))
-		rots = view.Rotaries()
-	}
-	s = s.stepOf(part.Segment)
 	c := r.context(part.Graph, part.Kind, formats(view, part), rots, s, d)
 	c.RotaryBase, c.Of, c.split = base, of, sp
 	return r.decomposeOps(c, of)

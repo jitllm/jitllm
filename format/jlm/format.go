@@ -81,7 +81,7 @@ const Magic = "JITLLM\x00\x00"
 //	     block, index) identity, a typed config and pre-tokenizer stages
 //	v5   Q6_K's payload is a 4-bit plus a 2-bit plane
 //	v3   no tensor is in GGUF layout
-const Version = 34
+const Version = 35
 
 // HeaderBytes is the fixed header. Everything after it is located by offset.
 // It is 192 because every offset in this header is u64; squeezing offsets
@@ -197,9 +197,17 @@ func WriterID() string {
 // a verbatim one's from its dims and type. Unquantised tensors (norms, biases)
 // are carried verbatim, since the container must be self-sufficient.
 type Entry struct {
-	Role  Role
-	Block int32 // DenseBlock for a non-block tensor
-	Index int32 // -1 unless the role is stored per expert
+	Role Role
+	// Block is the PAGE this tensor is read from, not the block that runs
+	// it: several blocks may read one page (Config.WeightsOf), and the page
+	// is counted within its own array, the array being whichever the role
+	// belongs to. DenseBlock for a tensor of no page.
+	Block int32
+	// Index is -1 but for a tensor a role holds several of, each named by
+	// its place: a tap's rows (Model.TowerTapFormats). An expert is NOT one
+	// of these -- a mixture's experts are one tensor of three dimensions,
+	// the bank, with the count in Dims[2] and Index -1.
+	Index int32
 	Type  Type
 	NDim  uint8
 	Dims  [4]uint64 // fastest-varying first: k = Dims[0], rows = Dims[1]
@@ -207,6 +215,34 @@ type Entry struct {
 	DOff  uint64
 	SCOff uint64
 	Name  string // diagnostics only
+	// Owner is which of the model's inventories binds this tensor: the
+	// blocks a token runs, or the blocks something else does. It answers
+	// what the role's number answered before, and it answers it for a
+	// tensor of no page too, which a page cannot -- a projector's matrix
+	// and the vocabulary's rows are both of no page and of different
+	// inventories. Open derives it; a reader asks it rather than asking
+	// what kind of thing the role is.
+	Owner Owner
+}
+
+// Owner is one of a model's inventories of weights.
+type Owner uint8
+
+const (
+	// OwnerTokens is the blocks a token runs, their pages the first array's.
+	OwnerTokens Owner = iota
+	// OwnerOther is the blocks something other than a token runs -- a
+	// picture's, a clip's, a denoiser's -- their pages the second array's.
+	// They share one array and are told apart by what runs them, not by
+	// what their weights are called.
+	OwnerOther
+)
+
+func (o Owner) String() string {
+	if o == OwnerTokens {
+		return "the token blocks'"
+	}
+	return "the other blocks'"
 }
 
 // Rows and K are ne1 and ne0, matching model.tensor.

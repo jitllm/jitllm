@@ -218,7 +218,8 @@ func markRows(s *jlm.Source, ids []int32) error {
 	if table == nil {
 		return fmt.Errorf("convert: a marker table of no markers")
 	}
-	e := jlm.Tensor{Role: jlm.RoleVTileMarks, Block: jlm.DenseBlock, Index: -1, Name: "v.token_embd.tile_marks"}
+	e := jlm.Tensor{Role: jlm.RoleVTileMarks, Block: jlm.DenseBlock, Index: -1,
+		Owner: jlm.OwnerOther, Name: "v.token_embd.tile_marks"}
 	setF32Dims(&e, table, uint64(k), uint64(len(ids)))
 	s.Tensors = append(s.Tensors, e)
 	return nil

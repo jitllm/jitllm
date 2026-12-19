@@ -49,6 +49,8 @@ func migrationFor(v uint32, st Stating) func(path string) error {
 		return migrate32
 	case 33:
 		return migrate33
+	case 34:
+		return migrate34
 	}
 	return nil
 }
@@ -193,6 +195,25 @@ func (f *File) storedBytes(e *Entry) ([]byte, error) {
 // outside the blocks (Config.Front); a v33 container states none, so only the
 // version word changes, in place, and the upgrade's restatement states them
 // over what the container holds (Restate, convert.StateStored).
+// migrate34 is version 34 to 35. v35's config record states its runs of
+// blocks -- what each is run for, which inventory holds its weights, where its
+// blocks begin and how many it covers -- as a tail no v34 reader knew. A v34
+// container states the pieces those runs are derived from and nothing of it
+// moved or changed meaning, so the record is rewritten with the runs its own
+// pieces make and every tensor's planes are carried as they are.
+func migrate34(path string) error {
+	f, err := openAt(path, 34)
+	if err != nil {
+		return err
+	}
+	f.cfg.Runs = RunsOf(f.cfg, f.vis)
+	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
+	for i := range f.tab {
+		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
+	}
+	return f.publish(path, src, 35)
+}
+
 func migrate33(path string) error {
 	f, err := openAt(path, 33)
 	if err != nil {
@@ -357,7 +378,7 @@ func Restate(path string, state func(f *File, c *Config) (bool, error)) (bool, e
 // carried is entry e as Write takes it back: its stored planes, read when the
 // writer reaches it, placed without packing.
 func (f *File) carried(e *Entry) Tensor {
-	return Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Type: e.Type, NDim: e.NDim,
+	return Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Owner: e.Owner, Type: e.Type, NDim: e.NDim,
 		Dims: e.Dims, Name: e.Name, Stored: true, RowTable: f.RowTable(e), Load: func() ([]byte, error) { return f.storedBytes(e) }}
 }
 

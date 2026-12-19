@@ -82,7 +82,7 @@ func Probe(e *Entry) {
 		e.NLayer, e.NEmbd, e.NCtx, e.NVocab = c.NLayer, c.NEmbd, c.NCtx, c.NVocab
 		e.NExpert, e.NExpertUsed = c.NExpert, c.NExpertUsed
 	}
-	e.HasVision = f.Vision() != nil
+	e.HasVision = f.StatesAPicture()
 	if e.Quant == "" {
 		e.Quant = QuantFromTensors(f.Entries())
 	}

@@ -110,64 +110,53 @@ func (m *Model) pixels() *TowerGraphs {
 
 // buildSegments lowers every segment the container states, in the order
 // their blocks follow each other in the block space.
+// kindRead is the input kind a run of blocks reads, InputNone for one this
+// build does not run.
+func kindRead(r jlm.Reads) InputKind {
+	switch r {
+	case jlm.ReadsPixels:
+		return InputPixels
+	case jlm.ReadsSamples:
+		return InputPCM
+	case jlm.ReadsRows:
+		return InputRows
+	}
+	return InputNone
+}
+
+// buildSegments lowers every run of blocks the container states, in the order
+// their blocks sit in the array. A run the container holds blocks for but
+// states no graphs for is not lowered and is not skipped over: the blocks
+// after it begin where they were written.
 func (m *Model) buildSegments() error {
-	at := 0
-	for k := InputPixels; k < InputKinds; k++ {
-		sg, n, err := m.buildSegment(k, at)
+	if m.Container == nil {
+		return nil
+	}
+	for _, in := range m.Container.BlockRuns() {
+		// Where a run begins is what it states, never how many blocks the
+		// runs before it turned out to state graphs for: a run the container
+		// holds blocks for and states none of is still in its place.
+		if in.Owner != jlm.OwnerOther {
+			continue
+		}
+		k := kindRead(in.Reads)
+		if in.Stated == nil || k == InputNone {
+			continue
+		}
+		at := int(in.First)
+		g, err := m.BuildSegment(k, at)
 		if err != nil {
 			return err
 		}
-		if sg != nil {
-			m.Segments = append(m.Segments, *sg)
-		}
-		at += n
+		m.Segments = append(m.Segments, Segment{
+			Input:  k,
+			Base:   m.segBase + at,
+			Graphs: g,
+			Stated: in.Stated,
+			Dims:   SegmentDims{int(in.Blocks), int(in.NEmbd), int(in.NFFN), int(in.Out)},
+		})
 	}
 	return nil
-}
-
-// buildSegment is the segment reading inputs of kind k, its blocks off
-// blocks into the segments' block space, and the blocks the container holds
-// for it; nil where the container states none.
-func (m *Model) buildSegment(k InputKind, off int) (*Segment, int, error) {
-	v := m.Container.Vision()
-	if v == nil {
-		return nil, 0, nil
-	}
-	var n int
-	var d SegmentDims
-	var t *jlm.Tower
-	switch k {
-	case InputPixels:
-		n = int(v.NLayer)
-		if v.Tower == nil && v.Motion != nil {
-			return nil, n, nil
-		}
-		d, t = SegmentDims{int(v.NLayer), int(v.NEmbd), int(v.NFFN), int(v.ProjDim)}, v.Tower
-	case InputPCM:
-		a := v.Audio
-		if a == nil {
-			return nil, 0, nil
-		}
-		n = int(a.NLayer)
-		if a.Tower == nil || v.Tower == nil && v.Motion != nil {
-			return nil, n, nil
-		}
-		d, t = SegmentDims{int(a.NLayer), int(a.NEmbd), int(a.NFFN), int(a.ProjDim)}, a.Tower
-	case InputRows:
-		mo := v.Motion
-		if mo == nil {
-			return nil, 0, nil
-		}
-		n = mo.MotionBlocks()
-		d, t = SegmentDims{int(mo.NLayer), int(mo.NEmbd), int(mo.NFFN), int(mo.Dim)}, mo.Tower
-	default:
-		return nil, 0, nil
-	}
-	g, err := m.BuildSegment(k, off)
-	if err != nil {
-		return nil, 0, err
-	}
-	return &Segment{Input: k, Base: m.segBase + off, Graphs: g, Stated: t, Dims: d}, n, nil
 }
 
 // BuildSegment lowers the container's stated segment reading inputs of kind

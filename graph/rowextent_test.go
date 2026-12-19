@@ -1,0 +1,101 @@
+package graph
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestAnExtentIsBoundBeforeAnythingReadsIt holds the boundary a stored entry
+// or head graph crosses: its extents are expressions in the rows a class
+// carries, binding a class resolves every one of them, and nothing past that
+// reads a graph that still states one.
+func TestAnExtentIsBoundBeforeAnythingReadsIt(t *testing.T) {
+	// Every form the tower's lowering derives from its rows.
+	for _, c := range []struct {
+		name string
+		e    RowExpr
+		w, h int
+		want int
+		says string
+	}{
+		{name: "the rows themselves", e: RowExpr{Mul: 1}, w: 8, h: 8, want: 64},
+		{name: "a merge by two a side", e: RowExpr{WDiv: 2, HDiv: 2, Mul: 1}, w: 8, h: 8, want: 16},
+		// What no expression in the row count alone can state: a stride
+		// takes a ceiling on EACH side, so an odd grid keeps its last row
+		// and its last column.
+		{name: "a stride over an odd grid", e: RowExpr{WDiv: 2, HDiv: 2, Mul: 1}, w: 7, h: 5, want: 12},
+		{name: "a gather over a merge", e: RowExpr{Mul: 4}, w: 8, h: 8, want: 256},
+		{name: "two lines", e: RowExpr{Mul: 2}, w: 7, h: 1, want: 14},
+		{name: "an appended row", e: RowExpr{Mul: 1, Add: 1}, w: 8, h: 8, want: 65},
+		{name: "a dropped class token", e: RowExpr{Mul: 1, Add: -1}, w: 8, h: 8, want: 63},
+		{name: "a frame", e: RowExpr{Mul: 1, Add: 2}, w: 3, h: 3, want: 11},
+		{name: "a count of its own", e: RowExpr{Add: 1}, w: 8, h: 8, want: 1},
+		{name: "a grid that does not divide", e: RowExpr{Mul: 1, Div: 4}, w: 11, h: 6,
+			says: "not a whole number of 4"},
+		{name: "a drop past every row", e: RowExpr{Mul: 1, Add: -9}, w: 2, h: 2,
+			says: "gives an extent of -5"},
+		{name: "no grid at all", e: RowExpr{Mul: 1}, w: 0, h: 8, says: "a grid of 0 by 8"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := c.e.Rows(c.w, c.h)
+			switch {
+			case c.says != "":
+				if err == nil {
+					t.Fatalf("VIOLATION: a grid of %d by %d was accepted as %d", c.w, c.h, got)
+				}
+				if !strings.Contains(err.Error(), c.says) {
+					t.Errorf("VIOLATION: it is refused as %q, which does not say %q", err, c.says)
+				}
+			case err != nil:
+				t.Fatalf("binding a grid of %d by %d: %v", c.w, c.h, err)
+			case got != c.want:
+				t.Errorf("VIOLATION: a grid of %d by %d gives %d, wants %d", c.w, c.h, got, c.want)
+			}
+		})
+	}
+
+	t.Run("binding leaves a concrete graph", func(t *testing.T) {
+		g := &Graph{Version: Version, Values: []Value{
+			{Name: "rows", Width: 8},
+			{Name: "merged", Width: 8, Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1}},
+		}}
+		if g.Bound() {
+			t.Fatal("VIOLATION: a graph stating an extent reads as bound")
+		}
+		if err := g.Bind(8, 8); err != nil {
+			t.Fatal(err)
+		}
+		if !g.Bound() {
+			t.Error("VIOLATION: it still states an extent after binding")
+		}
+		if g.Values[1].Rows != 16 {
+			t.Errorf("VIOLATION: the merged rows are %d, wants 16", g.Values[1].Rows)
+		}
+		if g.Values[0].Rows != 0 {
+			t.Errorf("VIOLATION: binding gave the step's own rows a count of %d; 0 is the step's rows "+
+				"and a class's capacity is not that", g.Values[0].Rows)
+		}
+	})
+
+	t.Run("verify refuses one that was not bound", func(t *testing.T) {
+		g := &Graph{Version: Version, Values: []Value{{Name: "merged", Width: 8, Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1}}}}
+		err := Verify(g, Facts{})
+		if err == nil {
+			t.Fatal("VIOLATION: a graph stating an extent was verified")
+		}
+		if !strings.Contains(err.Error(), "bound before it is verified") {
+			t.Errorf("VIOLATION: it is refused as %q, which does not say it was never bound", err)
+		}
+	})
+
+	// An extent stated nowhere is a graph that encodes exactly as it did, so
+	// every block graph already written is unchanged.
+	t.Run("stating none is the zero value", func(t *testing.T) {
+		if (RowExpr{}).Set() {
+			t.Error("VIOLATION: the zero value states an extent")
+		}
+		if _, err := (RowExpr{}).Rows(8, 8); err == nil {
+			t.Error("VIOLATION: binding nothing gave a count")
+		}
+	})
+}

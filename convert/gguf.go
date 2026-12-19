@@ -187,10 +187,11 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 			return nil, fmt.Errorf("convert: %s resizes a picture's longer side to %d pixels", mmproj, edge)
 		}
 		o.longestEdge = int32(edge)
+		ownTensors(s)
 		if err := o.applyProcessorConfig(s.Vision); err != nil {
 			return nil, err
 		}
-		if s.Vision.Tower, err = statedTower(s, o); err != nil {
+		if s.Vision.Tower, err = statedTower(s, ggufKeys(vf), o); err != nil {
 			return nil, err
 		}
 	}
@@ -214,6 +215,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		if err := stateGGUFRotary(f, s); err != nil {
 			return nil, err
 		}
+		ownTensors(s)
 		if err := StateBlockGraphs(&Config{Config: s.Config}, s, g, ggufKeys(f), o.taken); err != nil {
 			return nil, err
 		}
@@ -390,6 +392,12 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		e := jlm.Tensor{
 			Role: role, Block: block, Index: index, Type: ty,
 			NDim: uint8(len(t.Dims)), Data: data, Name: t.Name,
+		}
+		// Which inventory binds it is which file it was read from: the
+		// picture's blocks are stated in their own, whatever their roles
+		// are called.
+		if tower {
+			e.Owner = jlm.OwnerOther
 		}
 		copy(e.Dims[:], t.Dims)
 		// A per-expert matrix (Mixtral-era blk.N.ffn_gate.E.weight) is held back

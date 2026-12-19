@@ -32,7 +32,9 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 				if b == 2 && last != nil {
 					last(d)
 				}
-				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Type: jlm.TypeF32,
+				// A producer says which inventory binds what it builds; these
+				// are the picture blocks'.
+				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Owner: jlm.OwnerOther, Type: jlm.TypeF32,
 					NDim: 1, Dims: [4]uint64{2}, Data: d})
 			}
 		}

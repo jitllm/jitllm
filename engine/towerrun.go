@@ -395,7 +395,6 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	switch tr.seg.Input {
 	case model.InputPixels:
 		tr.encodes++
-		s.fr.Pictures(1)
 		if err := in.Src.Decode(&tr.in); err != nil {
 			return err
 		}
