@@ -84,7 +84,7 @@ func towerFactNames(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) []string
 func towerGraphOf(rc *jlm.Config, s *jlm.Source, own jlm.Owner, g *mjGraph, used []*mjGraph,
 	src jinja.Value, tower map[string]jinja.Value, names tensorNames, probe [2]int,
 	taken map[string]bool) (*graph.Graph, error) {
-	bf := blockFactsOf(rc, s, 0, own, names)
+	bf := blockFactsOf(rc, s, 0, own, names.forTower())
 	bf.src, bf.tower = src, tower
 	bf.facts = towerDenseFacts(s, own)
 	uses, err := g.withFacts(bf.vars())

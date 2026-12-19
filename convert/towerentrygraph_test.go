@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -211,7 +212,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 	s := sourceOfFile(f)
 	geom := visionGeom(v, 0)
 	tower := towerGraphFacts(s, geom, jinja.NewDict(), tw)
-	if err := lt.EntryGraph.check(names, towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
+	if err := lt.EntryGraph.check(names.forTower(), towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
 		t.Fatalf("the entry's statement: %v", err)
 	}
 	used, err := usedGraphs(lt.EntryGraph)
@@ -234,7 +235,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Logf("%v states no graph for its head yet", v.Projector)
 		return false
 	}
-	if err := lt.HeadGraph.check(names, towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
+	if err := lt.HeadGraph.check(names.forTower(), towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
 		t.Fatalf("the head's statement: %v", err)
 	}
 	hused, err := usedGraphs(lt.HeadGraph)
@@ -268,10 +269,17 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 // that no end-to-end gate could see.
 func sameTowerGraph(t *testing.T, what string, got, want *graph.Graph) {
 	t.Helper()
+	// Each op with what it writes, since an op count that differs is almost
+	// always a value one side reads at a width the other does not.
 	kinds := func(g *graph.Graph) []string {
 		out := make([]string, len(g.Ops))
 		for i := range g.Ops {
-			out[i] = g.Ops[i].Kind.String()
+			o := &g.Ops[i]
+			out[i] = o.Kind.String()
+			if len(o.Out) > 0 {
+				v := &g.Values[o.Out[0]]
+				out[i] = fmt.Sprintf("%v(%dx%d)", o.Kind, v.Width, v.Rows)
+			}
 		}
 		return out
 	}
@@ -306,6 +314,10 @@ func sameTowerGraph(t *testing.T, what string, got, want *graph.Graph) {
 			return x
 		}
 		ga.Mscale, wa.Mscale = one(ga.Mscale), one(wa.Mscale)
+		// A program carries its epsilon as a float32 (jlm.TowerOp.Eps), so a
+		// statement naming 1e-5 and a program carrying it are the same number
+		// at the only precision the container has for it.
+		ga.Eps, wa.Eps = float64(float32(ga.Eps)), float64(float32(wa.Eps))
 		if !reflect.DeepEqual(ga, wa) {
 			t.Errorf("VIOLATION: %s op %d (%v) states attributes\n  %+v\nand its program lowers to\n  %+v",
 				what, i, a.Kind, ga, wa)

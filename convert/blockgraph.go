@@ -876,6 +876,11 @@ func (g *mjGraph) flag(src string, vars map[string]jinja.Value) (bool, error) {
 // model.json's tensors map onto: attn_q for attn_q.weight, attn_q.bias for
 // itself.
 func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
+	if v.tower {
+		if r, ok := v.roles[name]; ok {
+			return r, true
+		}
+	}
 	if r, ok := v.roleOf(name + ".weight"); ok {
 		return r, true
 	}
