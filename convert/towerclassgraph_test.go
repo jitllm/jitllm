@@ -24,9 +24,6 @@ import (
 // A family that states no extent for a step that reshapes rows fails here by
 // name, which is the work list: that is the whole of what is left to state.
 func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
-	// A class 24 patches across and 16 down: rectangular on purpose, since a
-	// square grid cannot tell a count divided by four from each side halved.
-	const gw, gh = 24, 16
 	agree, ran := 0, 0
 	for _, name := range everyTowerFixture() {
 		t.Run(name, func(t *testing.T) {
@@ -38,7 +35,17 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 				}
 			}
 			dst := filepath.Join(t.TempDir(), name+".jlm")
-			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}); err != nil {
+			// The tower the STATEMENT makes, caught as the library states it:
+			// an extent is what the converter builds a stored graph from, and
+			// the container carries the graph rather than the extent, so a
+			// tower read back from a file has none.
+			var stated *jlm.Tower
+			catch := WithStatedSource(func(s *jlm.Source) {
+				if s.Vision != nil && s.Vision.Tower != nil {
+					stated = s.Vision.Tower
+				}
+			})
+			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, catch); err != nil {
 				t.Fatal(err)
 			}
 			f, err := jlm.Open(dst)
@@ -50,7 +57,31 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 			if v == nil || v.Tower == nil {
 				t.Fatal("VIOLATION: the container states no tower, so this gate proved nothing")
 			}
-			tw, facts := v.Tower, denseFactsOf(f)
+			if stated == nil {
+				t.Fatal("VIOLATION: the library stated no tower, so this gate proved nothing")
+			}
+			tw, facts := stated, denseFactsOf(f)
+			// A class about 24 patches across and 16 down, rectangular on
+			// purpose -- a square grid cannot tell a count divided by four
+			// from each side halved -- and rounded up to a whole number of
+			// the merge, because a grid the merge does not divide is a grid
+			// this family never has: its own requirement says the merge
+			// divides it, and the two lowerings then differ by the truncation
+			// rather than by a defect.
+			merge := max(int(v.Scale), 1)
+			up := func(n int) int { return (n + merge - 1) / merge * merge }
+			gw, gh := up(24), up(16)
+			if gw == gh {
+				gh = up(gh - merge)
+			}
+			// A class's rows are its grid's plus the rows the entry puts
+			// around them: a leading class row and a trailing one.
+			extra := int(tw.Entry.Ops[0].Offset)
+			for _, op := range tw.Entry.Ops {
+				if op.Code == jlm.TOpTailRow {
+					extra++
+				}
+			}
 			ok := true
 			for _, part := range []struct {
 				what  string
@@ -63,11 +94,17 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 				if len(part.prog.Ops) == 0 {
 					continue
 				}
-				one, err := loweredAt(tw, part.prog, part.width, gw*gh, facts, false)
+				rows, pad := gw*gh+extra, extra
+				if part.what == "the head" {
+					// The head reads the rows the entry left, which already
+					// hold whatever it put around the grid.
+					pad = extra
+				}
+				one, err := loweredAt(tw, part.prog, part.width, rows, pad, facts, false)
 				if err != nil {
 					t.Fatalf("%s for one class: %v", part.what, err)
 				}
-				every, err := loweredAt(tw, part.prog, part.width, 0, facts, true)
+				every, err := loweredAt(tw, part.prog, part.width, 0, pad, facts, true)
 				if err != nil {
 					// The work list: a step that reshapes rows and states no
 					// extent for them.
@@ -101,9 +138,15 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 // loweredAt is prog lowered over an input of the width given: for one class of
 // rows rows, or for every class where class, which takes each reshaping step's
 // stated extent in place of a count.
-func loweredAt(tw *jlm.Tower, prog *jlm.Program, width, rows int, f graph.Facts, class bool) (*graph.Graph, error) {
+func loweredAt(tw *jlm.Tower, prog *jlm.Program, width, rows, pad int, f graph.Facts, class bool) (*graph.Graph, error) {
 	b := graph.NewBlock(-1)
 	in := b.In("in", width)
+	if class {
+		// What comes in is a class's rows: its grid, plus the rows the entry
+		// puts around them. Nothing flows without it -- an input of no rows
+		// means the step's, a live picture's, which is not a class's count.
+		b.G.Values[in].Extent = graph.RowExpr{WDiv: 1, HDiv: 1, Mul: 1, Div: 1, Add: int32(pad)}
+	}
 	var out graph.ValueID
 	var err error
 	if class {

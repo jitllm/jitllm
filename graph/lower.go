@@ -132,6 +132,12 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 	// n is a thunk because in the parameterised form there is no count coming
 	// in to compute it from: a strided step takes a ceiling on each side of
 	// the grid, and a count of rows has no sides.
+	// classRows is the rows a class carries, which a parameterised lowering
+	// reads off what comes in: its grid and whatever the entry puts around it.
+	var classRows RowExpr
+	if class && len(in) > 0 {
+		classRows = b.G.Values[in[0]].Extent
+	}
 	reshaped := func(i int, op *jlm.TowerOp, n func() int) (int, RowExpr, error) {
 		if !class {
 			return n(), RowExpr{}, nil
@@ -157,6 +163,7 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			ins[j] = vals[v]
 		}
 		at := len(in) + i
+		at0 := len(b.G.Ops)
 		name := fmt.Sprintf("op%d", i)
 		var out ValueID
 		switch op.Code {
@@ -376,8 +383,12 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			if op.Span < 1 || op.Offset < 0 {
 				return nil, fmt.Errorf("marks rows with runs of %d before and %d after", op.Span, op.Offset)
 			}
+			n, ex, err := reshaped(i, op, func() int { return rowsOf(ins[0]) + int(op.Span+op.Offset) })
+			if err != nil {
+				return nil, err
+			}
 			out = b.Emit(OpGatherRows, ins, []Result{{Name: "marked", Width: width(ins[0]),
-				Rows: rowsOf(ins[0]) + int(op.Span+op.Offset)}},
+				Rows: n, Extent: ex}},
 				[]Binding{{Role: op.Bind[0], K: s.K, Rows: s.Rows}},
 				MarkRows(int(op.Width), int(op.Span), int(op.Offset), s.Rows), nil, nil)[0]
 		case jlm.TOpPosBuckets:
@@ -546,6 +557,28 @@ func LowerValues(b *Builder, t *jlm.Tower, p *jlm.Program, in []ValueID, rows in
 			out = v
 		default:
 			return nil, fmt.Errorf("op %d is code %d, which this engine does not lower", i, op.Code)
+		}
+		// A step that reads NO value writes one row per row of the step -- a
+		// position table is the grid's own table, read per row -- and states
+		// no count, meaning the step's rows. Nothing can pass an extent into
+		// it, because it reads nothing, so it takes the class's: without that
+		// the row it is added to carries an extent and it does not, and the
+		// two are of different grids the moment a class is bound.
+		//
+		// Every op the step built, not only the value it left: an op may read
+		// two tables and add them (a rotary's axes), and the add would take
+		// the first table's unstated rows.
+		if class {
+			for k := at0; k < len(b.G.Ops); k++ {
+				if len(b.G.Ops[k].In) != 0 {
+					continue
+				}
+				for _, id := range b.G.Ops[k].Out {
+					if v := &b.G.Values[id]; v.Rows == 0 && !v.Extent.Set() {
+						v.Extent = classRows
+					}
+				}
+			}
 		}
 		vals = append(vals, out)
 	}

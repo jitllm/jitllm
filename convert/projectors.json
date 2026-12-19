@@ -148,9 +148,9 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
-     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "(tokens('\\n\\n') | length) + 2", "offset": "1"}
+     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "(tokens('\\n\\n') | length) + 2", "offset": "1", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "add": "(tokens('\\n\\n') | length) + 3"}}
     ],
     "marks": {"ids": ["token('\\n')", "tokens('\\n\\n')", "token('<fake_token_around_image>')", "token('<global-img>')"], "grid": {"side": "grid", "each": ["token('<fake_token_around_image>')", "token('<row_' ~ (r + 1) ~ '_col_' ~ (c + 1) ~ '>')"]}},
     "span": {},
@@ -239,7 +239,7 @@
     },
     "head": [
      {"op": "layer_norm", "if": "'v_post_norm' in has", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "drop_rows", "if": "'v_class_embd' in has", "offset": "1"},
+     {"op": "drop_rows", "if": "'v_class_embd' in has", "offset": "1", "extent": {}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
@@ -319,7 +319,7 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "fold", "span": "v.scale * v.scale"},
+     {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
@@ -406,7 +406,7 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "pool", "span": "v.scale"},
+     {"op": "pool", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "rms_norm", "w": "v_proj_norm", "eps": "v.eps"},
      {"op": "linear", "w": "v_proj"}
     ],
@@ -472,8 +472,8 @@
      "fn": "gelu_erf"
     },
     "head": [
-     {"op": "drop_rows", "offset": "1"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "drop_rows", "offset": "1", "extent": {}},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "layer_norm", "w": ["v_proj_norm", "v_proj_norm.bias?"], "eps": "1e-5"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
@@ -549,11 +549,11 @@
     },
     "head": [
      {"op": "rms_norm", "w": "v_post_norm", "eps": "v.eps"},
-     {"op": "fold", "span": "v.scale * v.scale"},
+     {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
-     {"op": "untile", "span": "v.scale", "width": "v.win_size // v.patch_size // v.scale"}
+     {"op": "untile", "span": "v.scale", "width": "v.win_size // v.patch_size // v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}
     ],
     "span": {"mark": "<|vision_start|><|image_pad|><|vision_end|>", "before_marks": ["<|vision_start|>"], "after_marks": ["<|vision_end|>"], "grid_div": "v.scale"},
     "video": {
@@ -648,7 +648,7 @@
      {"op": "linear", "w": ["v_rs_out", "v_rs_out.bias"]},
      {"op": "layer_norm", "w": ["v_rs_ln_post", "v_rs_ln_post.bias"], "eps": "1e-6"},
      {"op": "linear", "w": "v_rs_proj"},
-     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "2", "offset": "1"}
+     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "2", "offset": "1", "extent": {"mul": "0", "add": "rows('v_query') + 3"}}
     ],
     "tables": [
      {"kind": "sincos_axes", "width": "dims['v_rs_query'][0]", "length": "v.widest_picture // v.patch_size + 1"}
@@ -778,7 +778,7 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "fold", "span": "v.scale * v.scale"},
+     {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
@@ -895,7 +895,7 @@
     },
     "head": [
      {"op": "rms_norm", "w": "v_post_norm", "eps": "v.eps"},
-     {"op": "fold", "span": "v.scale * v.scale"},
+     {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_merge_conv", "v_merge_conv.bias?"]},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "layer_norm", "w": ["v_proj_norm", "v_proj_norm.bias?"], "eps": "1e-5"},
@@ -995,7 +995,7 @@
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "layer_norm", "w": ["v_proj_in_norm", "v_proj_in_norm.bias?"], "eps": "1e-5"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
@@ -1059,7 +1059,7 @@
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "layer_norm", "w": ["v_proj_in_norm", "v_proj_in_norm.bias?"], "eps": "1e-5"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]}
@@ -1127,14 +1127,14 @@
     },
     "head": [
      {"op": "rms_norm", "w": "v_proj_in_norm", "eps": "v.eps"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_merge_conv", "v_merge_conv.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_merge_conv'][1]"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
-     {"op": "row_break", "w": "v_img_newline", "span": "v.scale"},
+     {"op": "row_break", "w": "v_img_newline", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2"}},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
      {"op": "rms_norm", "w": "v_proj_norm", "eps": "v.eps"},
-     {"op": "wrap_rows", "w": ["v_img_begin", "v_img_end"], "span": "v.scale"}
+     {"op": "wrap_rows", "w": ["v_img_begin", "v_img_end"], "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2", "add": "4"}}
     ],
     "span": {"mark": "<｜hy_place▁holder▁no▁100｜><｜hy_place▁holder▁no▁102｜><｜hy_place▁holder▁no▁101｜>", "before_marks": ["<｜hy_place▁holder▁no▁100｜>"], "after_marks": ["<｜hy_place▁holder▁no▁101｜>"], "grid_div": "v.scale"}
    }
@@ -1192,12 +1192,12 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "layer_norm", "if": "'v_proj_norm' in has", "w": ["v_proj_norm", "v_proj_norm.bias?"], "eps": "1e-5"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
-     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "1", "width": "v.scale"}
+     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "1", "width": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "add": "1"}}
     ],
     "marks": {"grid": {"side": "v.max_tiles", "if": "(r + 1) * (c + 1) <= side", "name": "'<|img_row_' ~ (r + 1) ~ '_col_' ~ (c + 1) ~ '|>'"}, "after": ["<|img_thumbnail|>"]},
     "span": {"mark": "<image>", "before_marks": ["<|image_start|>"], "after_marks": ["<|image_end|>"]}
@@ -1519,7 +1519,7 @@
      "rope": {"base": "100", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}]}]}
     },
     "head": [
-     {"op": "pool", "span": "v.scale"},
+     {"op": "pool", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "stated", "fn": "scale", "const": "v.embd ** 0.5"},
      {"op": "shift", "if": "'v.std_bias' in has", "w": "v.std_bias"},
      {"op": "scale", "if": "'v.std_bias' in has", "w": "v.std_scale"},
@@ -1601,13 +1601,13 @@
     },
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
-     {"op": "regroup", "span": "v.scale"},
+     {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
      {"op": "stated", "fn": "gelu_erf"},
      {"op": "linear", "w": "mm.model.fc"},
-     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "1", "width": "v.scale", "offset": "1"}
+     {"op": "mark_row", "w": "v.token_embd.tile_marks", "span": "1", "width": "v.scale", "offset": "1", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "add": "2"}}
     ],
     "marks": {"names": ["<|tile_x_separator|>", "<|tile_y_separator|>", "<|image|>"]},
     "span": {"mark": "<|image|>", "before_marks": ["<|image_start|>"], "after_marks": ["<|image_end|>"]}
@@ -1672,12 +1672,12 @@
     },
     "head": [
      {"op": "rms_norm", "if": "'v_post_norm' in has", "w": "v_post_norm", "eps": "v.eps"},
-     {"op": "regroup", "if": "v.scale > 1", "span": "v.scale"},
+     {"op": "regroup", "if": "v.scale > 1", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "if": "v.scale > 1", "w": "mm.patch_merger"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
      {"op": "linear", "w": ["v_proj2", "v_proj2.bias?"]},
-     {"op": "row_break", "w": "v.token_embd.img_break", "span": "v.scale if v.scale > 1 else 1", "offset": "1"}
+     {"op": "row_break", "w": "v.token_embd.img_break", "span": "v.scale if v.scale > 1 else 1", "offset": "1", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2"}}
     ],
     "span": {"mark": "[IMG]", "after_marks": ["[IMG_END]"]}
    }
@@ -2424,12 +2424,12 @@
     },
     "head": [
      {"op": "slice", "in": "in", "offset": "0", "width": "v.embd", "out": "h"},
-     {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.root_dim", "out": "r5"},
+     {"op": "slice", "in": "in", "offset": "v.embd", "width": "v.root_dim", "out": "r5", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "linear", "in": "h", "w": ["m.body.out", "m.body.out.bias"], "out": "bo"},
      {"op": "concat", "in": ["r5", "bo"], "out": "o"},
      {"op": "pic_floats", "in": [], "span": "v.max_frames", "width": "v.dim", "offset": "0", "out": "x"},
      {"op": "pic_floats", "in": [], "span": "1", "width": "1", "offset": "v.max_frames * v.dim + v.text_width", "out": "ang"},
-     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w"},
+     {"op": "pic_floats", "in": [], "span": "1", "width": "2", "offset": "v.max_frames * v.dim + v.text_width + 1", "out": "w", "extent": {"wdiv": "v.scale", "hdiv": "v.scale", "mul": "2"}},
      {"op": "gather", "in": ["x", "o"], "expr": "where(row + v.text_rows + 2 < window, v.max_frames + row + v.text_rows + 2, none)", "out": "t"},
      {
       "op": "gather",
