@@ -236,7 +236,12 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 		return err
 	}
 	ts = append(ts, tabs...)
-	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, src, towerTook(taken, name), &m.Readout, nil, 0); err != nil {
+	// A denoiser's blocks are the other blocks' inventory, like a picture's
+	// and a clip's: which inventory binds a tensor is what runs it.
+	for i := range ts {
+		ts[i].Owner = jlm.OwnerOther
+	}
+	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, src, towerTook(taken, name), &m.Readout, motionRunConfig(m), 0); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
 	if s.Vision == nil {
@@ -821,4 +826,16 @@ func yamlScalar(s string) jinja.Value {
 		return jinja.NewFloat(f)
 	}
 	return jinja.NewString(s)
+}
+
+// motionRunConfig is the block facts a denoiser's graphs are built over: its
+// blocks' width, heads and epsilon, as runConfig is a picture tower's. Every
+// row of a step reads every other, so its blocks are no token's.
+func motionRunConfig(m *jlm.Motion) *jlm.Config {
+	heads := m.NHead
+	if heads == 0 {
+		heads = 1
+	}
+	return &jlm.Config{NLayer: m.NLayer, NEmbd: m.NEmbd, NHead: m.NHead, NKVHead: m.NHead,
+		HeadDim: m.NEmbd / heads, NFFN: m.NFFN, RMSEps: m.Eps, Flags: jlm.FlagNonCausal}
 }

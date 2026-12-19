@@ -482,7 +482,7 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 	var entry [][2]int
 	var rows int
 	switch ch := lt.Chain; {
-	case ch != nil && len(ch.EntryIn) > 0:
+	case ch != nil && ch.EntryRows != "":
 		for k, g := range ch.EntryIn {
 			w, err := num(g.W)
 			if err != nil {
@@ -494,6 +494,11 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 			}
 			entry = append(entry, [2]int{int(r), int(w)})
 		}
+		n, err := num(ch.EntryRows)
+		if err != nil {
+			return fmt.Errorf("the entry's rows: %w", err)
+		}
+		rows = int(n)
 	case out.Shape == nil || out.Shape.Patch < 1:
 		return fmt.Errorf("states nothing about what its picture's rows are cut from")
 	default:
@@ -502,13 +507,6 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 			return fmt.Errorf("a picture of %d pixels holds no patch of %d", s.Vision.ImageSize, out.Shape.Patch)
 		}
 		entry, rows = [][2]int{{0, 3 * int(out.Shape.Patch) * int(out.Shape.Patch)}}, side*side
-	}
-	if ch := lt.Chain; ch != nil && ch.EntryRows != "" {
-		n, err := num(ch.EntryRows)
-		if err != nil {
-			return fmt.Errorf("the entry's rows: %w", err)
-		}
-		rows = int(n)
 	}
 	// The head reads the last block's rows and, past them, each block its
 	// statement names; the entry reads the picture's patches.
@@ -544,7 +542,7 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 		clip bool
 		to   *string
 	}{
-		{"entry", lt.EntryGraph, &out.Entry, entry, rows, out.Entry.NIn == 0, &out.EntryGraph},
+		{"entry", lt.EntryGraph, &out.Entry, entry, rows, readsClip(&out.Entry), &out.EntryGraph},
 		{"head", lt.HeadGraph, &out.Head, head, head[0][0], false, &out.HeadGraph},
 	} {
 		if len(part.prog.Ops) == 0 {
@@ -702,4 +700,15 @@ func towerTapGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, 
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// readsClip reports that p's frames read a clip the reader hands them: a
+// frames op that names no input at all (graph.ClipInput).
+func readsClip(p *jlm.Program) bool {
+	for i := range p.Ops {
+		if o := &p.Ops[i]; o.Code == jlm.TOpFrames && len(o.In) == 0 {
+			return true
+		}
+	}
+	return false
 }

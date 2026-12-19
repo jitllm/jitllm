@@ -105,6 +105,12 @@ type mjBlockOp struct {
 	// the operands, constants, the bound vectors' elements and earlier
 	// terms (graph.Term).
 	Terms []mjTerm `json:"terms"`
+	// Expr, in place of Terms, is an expr's function written as an
+	// expression in x, y and z -- its operands -- and With's values, read by
+	// the same compiler a program's stated op is, so one function is written
+	// one way.
+	Expr string      `json:"expr"`
+	With [][2]string `json:"with"`
 	// Axes are a scan's operands' axes, one an operand, each an
 	// expression naming them ("head", "group", "cycle", "row", "col", space
 	// separated; graph.ScanAxis).
@@ -525,8 +531,22 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			}
 		}
 		xs = append(xs, o.Axes...)
-		if o.Op == "expr" && (len(o.Terms) == 0 || o.Width == "") {
-			return fmt.Errorf("op %d's expr states no terms or no width", i)
+		if o.Op == "expr" && (len(o.Terms) == 0 && o.Expr == "" || o.Width == "") {
+			return fmt.Errorf("op %d's expr states no terms, no expression or no width", i)
+		}
+		if o.Expr != "" {
+			if len(o.Terms) != 0 {
+				return fmt.Errorf("op %d states its function as terms AND as %q", i, o.Expr)
+			}
+			bound := []string{"x", "y", "z"}
+			for _, w := range append(slices.Clone(o.With), [2]string{"", o.Expr}) {
+				x, err := parseExpr(w[1])
+				if err != nil {
+					return fmt.Errorf("op %d: %q: %w", i, w[1], err)
+				}
+				xs = append(xs, exprPaths(x, bound...)...)
+				bound = append(bound, w[0])
+			}
 		}
 		for _, r := range o.Outs {
 			xs = append(xs, r.Width, r.Rows)
@@ -553,10 +573,15 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			if gt.Form != "" || len(gt.Args) != 0 {
 				return fmt.Errorf("op %d gathers rows by an expression AND by %q over %d parameters", i, gt.Form, len(gt.Args))
 			}
-			if _, err := statedIndex(gt.Expr, func(string) (float64, error) { return 0, nil },
-				func(string) ([]float64, error) { return nil, nil }); err != nil {
+			x, err := parseExpr(gt.Expr)
+			if err != nil {
 				return fmt.Errorf("op %d gathers rows by %q: %w", i, gt.Expr, err)
 			}
+			// What the index reads of the model is compiled like any other
+			// expression; what it reads of the gather itself (row, pos, step
+			// and the rest) is bound when it runs.
+			bound := append(slices.Collect(maps.Keys(gatherOperandNames())), "none")
+			xs = append(xs, exprPaths(x, bound...)...)
 		} else if gt := o.Gather; gt != nil {
 			f, ok := gatherForms()[gt.Form]
 			switch {
@@ -1504,6 +1529,22 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			}
 		case "expr":
 			var err error
+			if o.Expr != "" {
+				// The same function the program's stated op states, compiled
+				// by the same compiler and lowered the same way.
+				e, err := statedExpr(o.Expr, o.With, map[string]uint32{"x": 0, "y": 1, "z": 2}, num)
+				if err != nil {
+					return fmt.Errorf("op %d (expr) %q: %w", i, o.Expr, err)
+				}
+				width, err := num(o.Width)
+				if err != nil {
+					return err
+				}
+				if y, err = b.Stated(o.Name, &e, in, int(width), bf.facts); err != nil {
+					return fmt.Errorf("op %d (expr) %q: %w", i, o.Expr, err)
+				}
+				break
+			}
 			if y, err = exprOp(b, g, o, in, bf, vars); err != nil {
 				return fmt.Errorf("op %d (expr): %w", i, err)
 			}

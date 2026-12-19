@@ -492,8 +492,13 @@ func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
 	dense := m.TowerFacts(jlm.DenseBlock)
 	rows := int(t.Chain[0].Rows)
 	tg := &TowerGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
+	// The entry the family STATES; the opcode program it was held to at
+	// conversion is not read here.
+	if t.EntryGraph == "" {
+		return nil, fmt.Errorf("model: the container stores no graph for the motion denoiser's entry: convert it again")
+	}
 	b := graph.NewBlock(-1)
-	out, err := graph.LowerProgram(b, t, &t.Entry, nil, rows, dense)
+	out, err := towerStored(b, t.EntryGraph, nil, rows)
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
 	}
