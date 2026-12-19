@@ -700,8 +700,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			}
 			tg.Blocks = append(tg.Blocks, g)
 		}
-		h, out, err := towerProgram(t, &t.Head, v, tg.Rows, dense,
-			t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
+		h, out, err := towerHead(v, tg.Rows, dense, t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's head: %w", err)
 		}
@@ -721,7 +720,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, v.NLayer)
 		}
 		// A tap is a program of its own and carries no stored graph.
-		g, n, err := towerProgram(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block), "", 0)
+		g, n, err := towerTap(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block))
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's tap %d: %w", j, err)
 		}
@@ -931,13 +930,10 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 	// format's -- its canvas, its resize's taps, its bytes -- and nothing a
 	// statement says, which is why the stored graph begins at the picture's
 	// ROWS and the reader builds what makes them.
-	var out graph.ValueID
-	var err error
-	if t.EntryGraph != "" {
-		out, err = towerStored(b, t.EntryGraph, []graph.ValueID{pix}, grid)
-	} else {
-		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{pix}, grid+extra, f)
+	if t.EntryGraph == "" {
+		return nil, nil, fmt.Errorf("the container stores no graph for the tower's entry: convert it again")
 	}
+	out, err := towerStored(b, t.EntryGraph, []graph.ValueID{pix}, grid)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1107,67 +1103,43 @@ func classSides(b jlm.PictureBounds) []int {
 	return append(out, most)
 }
 
-// towerHead is the head over the last block's rows, and the rows it writes.
-func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts,
-	stored string, patches int) (*graph.Graph, int, error) {
+// towerHead is the head the family STATES over the last block's rows, bound
+// to a class of patches patches, and the rows it writes.
+func towerHead(v *jlm.Vision, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
+	if stored == "" {
+		return nil, 0, fmt.Errorf("the container stores no graph for the tower's head: convert it again")
+	}
 	b := graph.NewBlock(-1)
 	x := b.In("rows", int(v.NEmbd))
-	var out graph.ValueID
-	var err error
-	if stored != "" {
-		out, err = towerStored(b, stored, []graph.ValueID{x}, patches)
-	} else {
-		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
-	}
+	out, err := towerStored(b, stored, []graph.ValueID{x}, patches)
 	if err != nil {
 		return nil, 0, err
 	}
 	b.Out(out)
-	// The rows a head writes are a CAPACITY, and the rows a picture occupies
-	// in the prompt are counted from it (TowerGraphs.Fixed, SquareOut). Two
-	// statements of that capacity -- the stored graph bound to a class, and
-	// the program instantiated for it -- must agree, or a prompt reserves one
-	// count and the tower writes another, which is a buffer overrun rather
-	// than an error. So they are held to each other while both are stated.
-	if stored != "" {
-		pb := graph.NewBlock(-1)
-		px := pb.In("rows", int(v.NEmbd))
-		po, err := graph.LowerProgram(pb, t, p, []graph.ValueID{px}, rows, f)
-		if err != nil {
-			return nil, 0, err
-		}
-		if a, want := b.G.Values[out].Rows, pb.G.Values[po].Rows; a != want {
-			return nil, 0, fmt.Errorf("the stored head writes %d rows for a class of %d patches and its program writes %d "+
-				"(%s): convert the model again", a, patches, want, graphRowsDiffer(b.G, pb.G))
-		}
-	}
-	n := b.G.Values[out].Rows
-	if n == 0 {
-		n = rows
-	}
-	return b.G, n, graph.Verify(b.G, f)
+	return b.G, rowsOrLive(b.G, out, rows), graph.Verify(b.G, f)
 }
 
-// graphRowsDiffer names where two lowerings of one program stop agreeing: the
-// first op whose kind or whose result's rows differ, so a refusal says which
-// step disagrees instead of only that the totals do.
-func graphRowsDiffer(a, b *graph.Graph) string {
-	for i := range min(len(a.Ops), len(b.Ops)) {
-		x, y := &a.Ops[i], &b.Ops[i]
-		if x.Kind != y.Kind {
-			return fmt.Sprintf("op %d is %v stored and %v lowered", i, x.Kind, y.Kind)
-		}
-		for k := range min(len(x.Out), len(y.Out)) {
-			if p, q := a.Values[x.Out[k]].Rows, b.Values[y.Out[k]].Rows; p != q {
-				return fmt.Sprintf("from op %d (%v), which writes %d rows stored and %d lowered",
-					i, x.Kind, p, q)
-			}
-		}
+// towerTap is one tap's program over the rows its block leaves, and the rows
+// it writes. A tap is the last program a picture tower runs: it carries no
+// stated graph yet.
+func towerTap(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts) (*graph.Graph, int, error) {
+	b := graph.NewBlock(-1)
+	x := b.In("rows", int(v.NEmbd))
+	out, err := graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
+	if err != nil {
+		return nil, 0, err
 	}
-	if len(a.Ops) != len(b.Ops) {
-		return fmt.Sprintf("the stored graph holds %d ops and the program lowers to %d", len(a.Ops), len(b.Ops))
+	b.Out(out)
+	return b.G, rowsOrLive(b.G, out, rows), graph.Verify(b.G, f)
+}
+
+// rowsOrLive is the rows v writes: its own where it states a capacity, else
+// the call's live count.
+func rowsOrLive(g *graph.Graph, v graph.ValueID, rows int) int {
+	if n := g.Values[v].Rows; n > 0 {
+		return n
 	}
-	return "their ops agree row for row"
+	return rows
 }
 
 // SegmentDims is the sizes of one segment's blocks, each as its own
@@ -1511,7 +1483,8 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 		}
 		tg.ChainFrom = append(tg.ChainFrom, from)
 		// What the block RUNS is the graph its family stated; the opcode
-		// program it was held to at conversion is not read here.
+		// program it was held to at conversion is not read here. A motion
+		// denoiser's chain states none yet and is lowered from its program.
 		var out graph.ValueID
 		if cb.Graph != "" {
 			out, err = towerStored(b, cb.Graph, append([]graph.ValueID{x}, ins...), rows)

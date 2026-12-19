@@ -482,14 +482,17 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 		return err
 	}
 	srcs = append(srcs, read...)
-	// What a picture's rows are is a statement every tower makes: the engine
-	// reads it off the container, and a tower that states nothing leaves it
-	// reading zeros.
-	if t.Shape == nil || t.Shape.Patch == "" {
+	// What a picture's rows are is a statement every tower over a PICTURE
+	// makes: the engine reads it off the container, and a tower that states
+	// nothing leaves it reading zeros. A front that reads a clip's frames or
+	// a denoiser's own values has no picture grid and states none.
+	if len(t.Entry) > 0 && t.Entry[0].Op == "patchify" && (t.Shape == nil || t.Shape.Patch == "") {
 		return fmt.Errorf("states nothing about what its picture's rows are cut from")
 	}
-	srcs = append(srcs, t.Shape.Patch, t.Shape.Lead, t.Shape.Tail, t.Shape.Merge, t.Shape.Marks,
-		t.Shape.Line, t.Shape.Frame, t.Shape.Trim, t.Shape.Ends, t.Shape.RowsAttend)
+	if sh := t.Shape; sh != nil {
+		srcs = append(srcs, sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Marks,
+			sh.Line, sh.Frame, sh.Trim, sh.Ends, sh.RowsAttend)
+	}
 	b := t.Block
 	if _, ok := towerNorms()[b.Norm]; !ok && (t.Chain == nil || b.Norm != "") {
 		return fmt.Errorf("norm %q is not layer or rms", b.Norm)
@@ -1190,7 +1193,6 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 	if err != nil {
 		return nil, err
 	}
-	rc := runConfig(s.Vision)
 	n, err := num(ch.Count)
 	if err != nil {
 		return nil, err
@@ -1268,8 +1270,8 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 		// What the block RUNS is its kind's statement, held to what its
 		// program lowers to while both are written.
 		shape := [2]int{int(cb.Rows), int(cb.Width)}
-		if kind.Graph != nil {
-			g, sh, err := chainBlockGraph(rc, s, i, own, kind.Graph, src, facts, names, &cb, p)
+		if kind.Graph != nil && s.Vision != nil {
+			g, sh, err := chainBlockGraph(runConfig(s.Vision), s, i, own, kind.Graph, src, facts, names, &cb, p)
 			if err != nil {
 				return nil, fmt.Errorf("convert: block %d: %w", i, err)
 			}

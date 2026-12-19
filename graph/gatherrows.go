@@ -447,3 +447,22 @@ func UntileRows(merge, window int) Attrs {
 	at = x.Add(at, x.Add(x.Mul(x.Sub(cy, top), ww), x.Sub(cx, left)))
 	return x.Attrs(x.Min(at, x.InLast()))
 }
+
+// ClipMaskRows is the input with the rows past a clip's valid length zero: the
+// rows a grid w wide (0: one row a grid row), a grid row kept below L, L the
+// request's samples over stride halved halvings times as a stride-two
+// convolution of three taps padded by one halves it (L = (L-1)/2+1): row*2^h
+// < L0 is (row*2^h + 1)*stride <= the samples, no division of the count.
+//
+// w is at least zero, stride at least one and halvings 0 to 16; a caller
+// holding a statement's numbers checks that before building an index over them.
+func ClipMaskRows(w, stride, halvings int) Attrs {
+	var x Index
+	r := x.In(GatherRow)
+	row := r
+	if w > 0 {
+		row = x.Div(r, x.K(w))
+	}
+	end := x.Mul(x.Add(x.Mul(row, x.K(1<<halvings)), x.K(1)), x.K(stride))
+	return x.Attrs(x.Where(x.Less(x.In(GatherSamples), end), x.K(GatherNone), r))
+}

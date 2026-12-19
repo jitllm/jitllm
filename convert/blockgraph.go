@@ -248,6 +248,7 @@ func gatherForms() map[string]gatherForm {
 		"frame_samples":  {3, func(a []int) graph.Attrs { return graph.FrameSamples(a[0], a[1], a[2]) }},
 		"rel_rows":       {1, func(a []int) graph.Attrs { return graph.RelRows(a[0]) }},
 		"untile":         {2, func(a []int) graph.Attrs { return graph.UntileRows(a[0], a[1]) }},
+		"clip_mask":      {3, func(a []int) graph.Attrs { return graph.ClipMaskRows(a[0], a[1], a[2]) }},
 	}
 }
 
@@ -366,8 +367,12 @@ func graphSteps() map[string][4]int {
 		"emit": {0, -1, 0, -1},
 		// pool writes one row per block of a grid's rows, which is more ops
 		// than a statement spells out one by one: a regroup, a slice per
-		// slot, their sum and a scale.
+		// slot, their sum and a scale. frames and feature_norm are the same
+		// shape -- a clip's frames are two gathers and a preemphasis, and a
+		// feature norm is ten ops over the live rows' mean and deviation.
 		"pool":           {1, 1, 0, 0},
+		"frames":         {1, 1, 0, 0},
+		"feature_norm":   {1, 1, 0, 0},
 		"split_sum":      {1, 1, 0, 0},
 		"mark":           {0, 0, 0, 0},
 		"routed":         {0, 0, 0, 0},
@@ -644,6 +649,10 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			return fmt.Errorf("op %d's split_sum states no parts or no name", i)
 		case o.Op == "concat" && o.Name == "":
 			return fmt.Errorf("op %d's concat states no name", i)
+		case o.Op == "frames" && (o.Width == "" || o.Attr["Stride"] == "" || o.Rows == ""):
+			return fmt.Errorf("op %d's frames states no width, no stride or no count of frames", i)
+		case o.Op == "feature_norm" && o.Width == "":
+			return fmt.Errorf("op %d's feature norm states no count of live rows to read", i)
 		case o.Op == "pool" && (o.Attr["Span"] == "" || o.Extent == nil && o.Rows == ""):
 			return fmt.Errorf("op %d's pool states no Span over the grid, and no extent or count for the rows it writes", i)
 		}
@@ -1407,6 +1416,38 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			if y, err = b.Pool(in[0], a.Span, a.GridW, rows, ex, bf.facts); err != nil {
 				return fmt.Errorf("op %d (pool): %w", i, err)
 			}
+		case "frames":
+			a, err := overridden(graph.Attrs{}, g, o, vars)
+			if err != nil {
+				return fmt.Errorf("op %d (frames): %w", i, err)
+			}
+			width, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			n, err := num(o.Rows)
+			if err != nil {
+				return err
+			}
+			eps := 0.0
+			if o.Eps != "" {
+				if eps, err = num(o.Eps); err != nil {
+					return err
+				}
+			}
+			y = graph.Frames(b, in[0], int(width), a.Stride, int(n), eps)
+		case "feature_norm":
+			drop, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			eps := bf.eps
+			if o.Eps != "" {
+				if eps, err = num(o.Eps); err != nil {
+					return err
+				}
+			}
+			y = graph.FeatureNorm(b, o.Name, in[0], int(drop), eps)
 		case "split_sum":
 			parts, err := num(o.Parts)
 			if err != nil {

@@ -459,6 +459,12 @@ func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said 
 // the tower's own size rather than from a picture class.
 func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Value,
 	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int) error {
+	// An audio front is a chained tower too, and states none of this yet: its
+	// entry reads a clip's frames rather than a picture's patches, so it has
+	// no grid and no shape of one.
+	if lt.EntryGraph == nil && lt.HeadGraph == nil || s.Vision == nil {
+		return nil
+	}
 	names, err := readTensorNames()
 	if err != nil {
 		return err

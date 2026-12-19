@@ -343,13 +343,10 @@ func videoEntry(t *jlm.Tower, px0, px1 uint8, grid, extra, side int, f graph.Fac
 	f1 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame.next", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	// The entry the family STATES, bound to this class; the opcode program it
 	// was held to at conversion is not read here.
-	var out graph.ValueID
-	var err error
-	if v.EntryGraph != "" {
-		out, err = towerStored(b, v.EntryGraph, []graph.ValueID{f0, f1}, grid)
-	} else {
-		out, err = graph.LowerProgram(b, t, &v.Entry, []graph.ValueID{f0, f1}, grid+extra, f)
+	if v.EntryGraph == "" {
+		return nil, fmt.Errorf("the container stores no graph for the video's entry: convert it again")
 	}
+	out, err := towerStored(b, v.EntryGraph, []graph.ValueID{f0, f1}, grid)
 	if err != nil {
 		return nil, err
 	}

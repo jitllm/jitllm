@@ -10,13 +10,6 @@ import (
 	"github.com/jitllm/jitllm/graph"
 )
 
-// op is the gather of x's index with r its source row, rows output rows an
-// input row (0: the program's).
-func op(x *graph.Index, r graph.Arg, rows int32) jlm.TowerOp {
-	e, bound := graph.GatherIndex(x.Attrs(r))
-	return jlm.TowerOp{Code: jlm.TOpGather, Expr: e, Span: bound, Width: rows}
-}
-
 // Untile is the input's rows -- the cells of a grid in nested order, window x
 // window windows of cells, each window's cells in raster order and
 // consecutive, the windows in raster order and those at the grid's right and
@@ -40,12 +33,6 @@ func ClipMask(w, stride, halvings int) (jlm.TowerOp, error) {
 		return jlm.TowerOp{}, fmt.Errorf("gather: a clip mask on a grid %d wide, %d samples a frame, %d halvings: "+
 			"the width must not be negative, the stride at least one and the halvings 0 to 16", w, stride, halvings)
 	}
-	var x graph.Index
-	r := x.In(graph.GatherRow)
-	row := r
-	if w > 0 {
-		row = x.Div(r, x.K(w))
-	}
-	end := x.Mul(x.Add(x.Mul(row, x.K(1<<halvings)), x.K(1)), x.K(stride))
-	return op(&x, x.Where(x.Less(x.In(graph.GatherSamples), end), x.K(graph.GatherNone), r), 0), nil
+	e, bound := graph.GatherIndex(graph.ClipMaskRows(w, stride, halvings))
+	return jlm.TowerOp{Code: jlm.TOpGather, Expr: e, Span: bound}, nil
 }
