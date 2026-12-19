@@ -78,6 +78,12 @@ func statedTower(s *jlm.Source, src jinja.Value, o options) (*jlm.Tower, error) 
 			return nil, err
 		}
 	}
+	// And what its entry and its head run, as graphs: one for every picture
+	// class, which a reader binds a class and runs. The programs stay beside
+	// them for a reader of those.
+	if err := stateTowerGraphs(t, s, jlm.OwnerOther, int(s.Vision.NEmbd)); err != nil {
+		return nil, fmt.Errorf("convert: %v's tower: %w", s.Vision.Projector, err)
+	}
 	return t, nil
 }
 

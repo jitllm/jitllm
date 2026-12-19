@@ -94,17 +94,11 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 				if len(part.prog.Ops) == 0 {
 					continue
 				}
-				rows, pad := gw*gh+extra, extra
-				if part.what == "the head" {
-					// The head reads the rows the entry left, which already
-					// hold whatever it put around the grid.
-					pad = extra
-				}
-				one, err := loweredAt(tw, part.prog, part.width, rows, pad, facts, false)
+				one, err := loweredAt(tw, part.prog, part.width, gw*gh+extra, facts, false)
 				if err != nil {
 					t.Fatalf("%s for one class: %v", part.what, err)
 				}
-				every, err := loweredAt(tw, part.prog, part.width, 0, pad, facts, true)
+				every, err := loweredAt(tw, part.prog, part.width, 0, facts, true)
 				if err != nil {
 					t.Errorf("VIOLATION: %s does not lower for every class: %v", part.what, err)
 					ok = false
@@ -139,15 +133,14 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 // loweredAt is prog lowered over an input of the width given: for one class of
 // rows rows, or for every class where class, which takes each reshaping step's
 // stated extent in place of a count.
-func loweredAt(tw *jlm.Tower, prog *jlm.Program, width, rows, pad int, f graph.Facts, class bool) (*graph.Graph, error) {
+func loweredAt(tw *jlm.Tower, prog *jlm.Program, width, rows int, f graph.Facts, class bool) (*graph.Graph, error) {
 	b := graph.NewBlock(-1)
 	in := b.In("in", width)
-	if class {
-		// What comes in is a class's rows: its grid, plus the rows the entry
-		// puts around them. Nothing flows without it -- an input of no rows
-		// means the step's, a live picture's, which is not a class's count.
-		b.G.Values[in].Extent = graph.RowExpr{WDiv: 1, HDiv: 1, Mul: 1, Div: 1, Add: int32(pad)}
-	}
+	// What comes in states NO rows, in both lowerings: 0 means the call's live
+	// rows, and a picture of a size of its own is encoded in the smallest class
+	// the entry is formed for with its own rows. Giving it the class's count
+	// would turn every value before the first merge from a live count into a
+	// capacity -- the same number in the same field meaning something else.
 	var out graph.ValueID
 	var err error
 	if class {

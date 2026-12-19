@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // The encoders and decoders for the container's own sections. One encoding
@@ -982,8 +983,8 @@ func encodeVision(v *Vision) []byte {
 	if ts := groupedTowers(v); len(ts) > 0 {
 		encodeGroups(w, ts)
 	}
-	// The projectors' labels last, opened by their tag: a container written
-	// before them carries only the codes.
+	// The projectors' labels after them, opened by their tag: a container
+	// written before them carries only the codes.
 	if label {
 		w.u32(labelTag)
 		w.str(v.Projector.Name)
@@ -993,11 +994,62 @@ func encodeVision(v *Vision) []byte {
 		}
 		w.str(name)
 	}
+	// The towers' entry and head graphs last, opened by their own tag: a
+	// tower carrying neither is the bytes it was.
+	if ts := towersOf(v); slices.ContainsFunc(ts, func(t *Tower) bool {
+		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "")
+	}) {
+		encodeGraphs(w, ts)
+	}
 	return w.b
 }
 
 // labelTag opens the projectors' labels in the vision section's tail.
 const labelTag = 0x7fc00004
+
+// graphsTag opens the towers' entry and head graphs in the vision section's
+// tail, after the labels: a quiet NaN of a payload no other tail record's is.
+const graphsTag = 0x7fc00007
+
+// graphsRecord is the graph record's revision.
+const graphsRecord = 1
+
+// encodeGraphs writes each tower's entry and head graphs, in the order the
+// towers were encoded.
+func encodeGraphs(w *wbuf, ts []*Tower) {
+	w.u32(graphsTag)
+	w.u32(graphsRecord)
+	w.u32(uint32(len(ts)))
+	for _, t := range ts {
+		w.str(t.EntryGraph)
+		w.str(t.HeadGraph)
+	}
+}
+
+// decodeGraphs reads the graph record into the towers given, in the order
+// they were encoded; a record for more towers than there are is refused.
+func decodeGraphs(r *rbuf, ts []*Tower) {
+	if tag := r.u32(); r.err == nil && tag != graphsTag {
+		r.err = fmt.Errorf("jlm: tower graphs tagged %#x", tag)
+		return
+	}
+	if rev := r.u32(); r.err == nil && rev != graphsRecord {
+		r.err = fmt.Errorf("jlm: tower graphs of revision %d, which this build does not read", rev)
+		return
+	}
+	n := r.u32()
+	if r.err == nil && int(n) > len(ts) {
+		r.err = fmt.Errorf("jlm: graphs for %d towers and the container states %d", n, len(ts))
+		return
+	}
+	for i := range int(n) {
+		e, h := r.str(), r.str()
+		if r.err != nil {
+			return
+		}
+		ts[i].EntryGraph, ts[i].HeadGraph = e, h
+	}
+}
 
 func decodeVision(b []byte) (*Vision, error) {
 	if len(b) == 0 {
@@ -1042,7 +1094,7 @@ func decodeVision(b []byte) (*Vision, error) {
 	}
 	more := func() bool {
 		t := tailTag(r)
-		return r.err == nil && len(r.b) > 0 && t != labelTag && t != groupTag
+		return r.err == nil && len(r.b) > 0 && t != labelTag && t != groupTag && t != graphsTag
 	}
 	if more() {
 		v.Tower = decodeTower(r)
@@ -1069,6 +1121,9 @@ func decodeVision(b []byte) (*Vision, error) {
 		if name := r.str(); v.Audio != nil {
 			v.Audio.Projector.Name = name
 		}
+	}
+	if r.err == nil && len(r.b) > 0 && tailTag(r) == graphsTag {
+		decodeGraphs(r, towersOf(v))
 	}
 	if r.err == nil && len(r.b) > 0 {
 		r.err = fmt.Errorf("jlm: %d bytes after the vision section's last record", len(r.b))

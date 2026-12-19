@@ -50,6 +50,22 @@ type Tower struct {
 	// steps say it (.notes/design/picture-statement.md). It is written after
 	// the video, in the tail.
 	Geometry *PictureGeometry
+	// EntryGraph and HeadGraph are the tower's entry and head as GRAPHS, one
+	// for every picture class: the ops the programs above lower to, with the
+	// rows each reshaping step writes stated as an expression in the grid the
+	// class carries rather than as a number (graph.RowExpr). A reader binds a
+	// class and runs them; a container stating neither is read through the
+	// programs, which is what a container written before them states.
+	//
+	// The entry's is ops over a picture's ROWS and not over its pixels: what
+	// makes those rows is the picture op, whose attributes are the class's and
+	// the pixel format's -- its canvas, its resize's taps, its bytes -- rather
+	// than anything a statement says, so a reader builds that op and the
+	// stored graph follows it (graph.Graph.Append).
+	//
+	// They are written in the vision section's tail, so a tower stating
+	// neither is the bytes it was.
+	EntryGraph, HeadGraph string
 }
 
 // ChainBounds, as a chained block's or the head's source, is the chain's

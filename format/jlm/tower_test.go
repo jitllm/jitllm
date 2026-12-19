@@ -154,3 +154,50 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 		}
 	}
 }
+
+// TestATowersStoredGraphsReadBack holds that the entry and head graphs a
+// container is written with are the ones it is read back with, and that a
+// tower carrying neither is the bytes it was.
+//
+// A graph is what a reader RUNS, so a container that wrote one and read back
+// nothing would run the programs instead and nobody would see the difference
+// until a class did not divide. And the record is written in the section's
+// tail, so a container from before it must still be byte for byte itself.
+func TestATowersStoredGraphsReadBack(t *testing.T) {
+	mk := func() *Vision {
+		return &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
+	}
+	bare := encodeVision(mk())
+
+	v := mk()
+	v.Tower.EntryGraph, v.Tower.HeadGraph = "the entry's ops", "the head's ops"
+	with := encodeVision(v)
+	if len(with) <= len(bare) {
+		t.Fatalf("VIOLATION: a tower with graphs encodes to %d bytes and one without to %d", len(with), len(bare))
+	}
+	if string(with[:len(bare)]) != string(bare) {
+		t.Error("VIOLATION: the graphs changed the bytes before them, so a container from before them is not itself")
+	}
+
+	got, err := decodeVision(with)
+	if err != nil {
+		t.Fatalf("reading back what it wrote: %v", err)
+	}
+	if got.Tower == nil {
+		t.Fatal("VIOLATION: it read back no tower")
+	}
+	if got.Tower.EntryGraph != "the entry's ops" || got.Tower.HeadGraph != "the head's ops" {
+		t.Errorf("VIOLATION: it was written with %q and %q and read back with %q and %q",
+			"the entry's ops", "the head's ops", got.Tower.EntryGraph, got.Tower.HeadGraph)
+	}
+	// And one written with none reads back with none rather than with empty
+	// strings that came from a record nobody wrote.
+	none, err := decodeVision(bare)
+	if err != nil {
+		t.Fatalf("reading back a tower with no graphs: %v", err)
+	}
+	if none.Tower == nil || none.Tower.EntryGraph != "" || none.Tower.HeadGraph != "" {
+		t.Errorf("VIOLATION: a tower stating no graphs read back %+v", none.Tower)
+	}
+}

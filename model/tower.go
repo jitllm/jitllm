@@ -1538,3 +1538,38 @@ func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, at int) (*graph.Graph, er
 	}
 	return g, nil
 }
+
+// classGrid is the patch grid a picture class is bound as: the square that
+// covers its patch count, rounded up to a whole number of the merge.
+//
+// A class is a CAPACITY and not a geometry -- a picture of the same area may be
+// any shape -- so there is no grid to recover from it. What a class binds is
+// the shape that allocates at least what any picture it admits needs: where
+// the class IS a square grid of whole merge blocks the count is exactly the
+// one the program computes, and where it is not it is larger, never smaller.
+//
+// The live rows a picture actually runs are a separate, smaller number, and
+// stay what they have always been: the call's (graph.Value.Rows of 0).
+func classGrid(patches, merge int) (int, int) {
+	if merge < 1 {
+		merge = 1
+	}
+	s := int(math.Ceil(math.Sqrt(float64(max(patches, 1)))))
+	s = (s + merge - 1) / merge * merge
+	return s, s
+}
+
+// towerStored is the graph stored for a tower's entry or head, bound to a
+// class of patches patches, over the inputs in: the ops the program lowers
+// to, read from the container rather than lowered at load.
+func towerStored(b *graph.Builder, stored string, in []graph.ValueID, patches, merge int) (graph.ValueID, error) {
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		return 0, err
+	}
+	gw, gh := classGrid(patches, merge)
+	if err := g.Bind(gw, gh); err != nil {
+		return 0, fmt.Errorf("binding a class of %d patches as %d by %d: %w", patches, gw, gh, err)
+	}
+	return g.Append(b, in)
+}

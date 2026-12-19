@@ -131,3 +131,49 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 	}
 	return graph.Verify(at, f)
 }
+
+// stateTowerGraphs writes t's entry and head as graphs, one for every picture
+// class: the ops its programs lower to, with the rows each reshaping step
+// writes stated as an expression in the grid rather than as a number.
+//
+// What the engine reads is the graph; the programs stay beside it for a
+// container a reader of them still opens. A tower whose programs cannot be
+// lowered for every class is refused HERE, naming the step -- at conversion,
+// where there is a file and a person in front of it -- rather than at load.
+func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) error {
+	if t == nil || len(t.Entry.Ops) == 0 {
+		return nil
+	}
+	// A chained tower's blocks are each a program of their own and its entry
+	// feeds them rather than one grid of rows; stating those is its own work.
+	if len(t.Chain) != 0 {
+		return nil
+	}
+	f := towerDenseFacts(s, own)
+	P := int(t.Entry.Ops[0].Span)
+	for _, part := range []struct {
+		prog  *jlm.Program
+		width int
+		to    *string
+	}{
+		{&t.Entry, 3 * P * P, &t.EntryGraph},
+		{&t.Head, embd, &t.HeadGraph},
+	} {
+		if len(part.prog.Ops) == 0 {
+			continue
+		}
+		b := graph.NewBlock(-1)
+		in := b.In("rows", part.width)
+		out, err := graph.LowerClass(b, t, part.prog, []graph.ValueID{in}, f)
+		if err != nil {
+			return err
+		}
+		b.Out(out)
+		raw, err := graph.Encode(b.G)
+		if err != nil {
+			return err
+		}
+		*part.to = string(raw)
+	}
+	return nil
+}

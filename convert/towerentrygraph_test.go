@@ -257,11 +257,12 @@ func sameTowerGraph(t *testing.T, what string, got, want *graph.Graph) {
 				what, i, a.Kind, len(a.In), len(a.Out), len(b.In), len(b.Out))
 			continue
 		}
-		// Rows 0 MEANS the step's rows, so a value counting them and a value
-		// stating the same number are the same value: a parameterised graph
-		// bound to a class states every count, where one built for that class
-		// leaves the ones that are the step's unstated.
-		sameRows := func(x, y graph.Value) bool { return x.Rows == y.Rows || x.Rows == 0 || y.Rows == 0 }
+		// Rows is compared EXACTLY, because 0 and a number are not the same
+		// claim: 0 is the call's live rows and a number is the capacity a
+		// class allocates. A comparison that let one stand for the other
+		// could not see a graph that turned every live count into a capacity,
+		// which is the defect this form is most able to introduce.
+		sameRows := func(x, y graph.Value) bool { return x.Rows == y.Rows }
 		for k := range a.In {
 			if x, y := got.Values[a.In[k]], want.Values[b.In[k]]; x.Width != y.Width || !sameRows(x, y) {
 				t.Errorf("VIOLATION: %s op %d (%v) operand %d is %d wide over %d rows stated, %d over %d lowered",
