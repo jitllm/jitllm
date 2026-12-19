@@ -1029,7 +1029,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 			if err != nil {
 				return err
 			}
-			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, out, in...); err != nil {
+			if err := ch.ChainBlock(i, li, w, tr.req, tr.posTab, in, out); err != nil {
 				return err
 			}
 		}
@@ -1047,7 +1047,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32
 		}
 		tr.headIn[1+j] = tr.kept[tr.keepAt[from]]
 	}
-	return ch.ChainHead(tr.req, tr.posTab, words, dst, tr.headIn...)
+	return ch.ChainHead(tr.req, tr.posTab, words, tr.headIn, dst)
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.

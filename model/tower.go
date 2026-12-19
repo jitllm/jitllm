@@ -547,6 +547,15 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 		return nil, fmt.Errorf("model: the container states no shape for its tower's picture rows (%v): "+
 			"convert it again", v.Projector)
 	}
+	// While the opcode programs are still carried beside the statement, a
+	// container states the same thing twice and the two can disagree: a
+	// stated shape with the programs of another head reserves one count per
+	// picture and runs another. It is held here rather than left to whoever
+	// reads one of them, and goes with the programs.
+	if was := graph.TowerShapeOf(t); was != *sh {
+		return nil, fmt.Errorf("model: the container states its picture's rows as %+v and its tower's ops read as %+v: "+
+			"convert it again", *sh, was)
+	}
 	P := int(sh.Patch)
 	tg := &TowerGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
 		Merge: int(sh.Merge), Window: int(sh.Window),

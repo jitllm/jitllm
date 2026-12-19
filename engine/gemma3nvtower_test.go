@@ -165,7 +165,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(i, m.SegmentBase()+i, w, tr.req, tr.posTab, prev, out); err != nil {
+		if err := ch.ChainBlock(i, m.SegmentBase()+i, w, tr.req, tr.posTab, [][]float32{prev}, out); err != nil {
 			t.Fatal(err)
 		}
 		ref := g3nvTap(t, name+".a8", len(out))

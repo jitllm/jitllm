@@ -210,8 +210,9 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	rec := m.Container.Vision().Tower
 	was := rec.Entry.Ops[0].Width
 	rec.Entry.Ops[0].Width = 0
+	shape := restatedShape(rec)
 	raster, err := m.BuildSegment(model.InputPixels, 0)
-	rec.Entry.Ops[0].Width = was
+	rec.Entry.Ops[0].Width, rec.Shape = was, shape
 	if err != nil {
 		t.Fatal(err)
 	}

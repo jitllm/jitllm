@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -118,20 +119,50 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	if !(nb > 1e-6) {
 		t.Fatalf("VIOLATION: BICUBIC reads NMSE %.3e: the gate cannot see the filter", nb)
 	}
+	// The table violation goes into the ENTRY THE ENGINE RUNS. That is the
+	// stored graph where the container carries one, and perturbing the
+	// program beside it would change nothing: a violation applied to an
+	// artefact nobody reads is not a violation.
 	var res *jlm.TowerOp
 	for i := range rec.Entry.Ops {
 		if rec.Entry.Ops[i].Code == jlm.TOpPosResample {
 			res = &rec.Entry.Ops[i]
 		}
 	}
-	stated := *res
-	ts := rebuilt(func() {
-		if res.Code == jlm.TOpPosResample {
-			*res = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: stated.Bind}
-		} else {
-			*res = stated
+	if res == nil {
+		t.Fatal("the stated entry resamples no table: that violation has nothing to change")
+	}
+	stated, hadGraph := *res, rec.EntryGraph
+	if hadGraph != "" {
+		eg, err := graph.DecodeUnverified([]byte(hadGraph), -1)
+		if err != nil {
+			t.Fatal(err)
 		}
-	})
+		n := 0
+		for i := range eg.Ops {
+			if o := &eg.Ops[i]; o.Kind == graph.OpPosResample {
+				o.Kind, o.Attr = graph.OpEmbed, graph.Attrs{Positional: true, Offset: o.Attr.Offset}
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("VIOLATION: the stored entry resamples %d tables, wants the one it states", n)
+		}
+		raw, err := graph.Encode(eg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.EntryGraph = string(raw)
+	} else {
+		*res = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: stated.Bind}
+	}
+	flat, err := m.BuildSegment(model.InputPixels, 0)
+	rec.EntryGraph, *res = hadGraph, stated
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixelSeg(m).Graphs = flat
+	ts := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(ts, img)
 	if err != nil {
 		t.Fatal(err)

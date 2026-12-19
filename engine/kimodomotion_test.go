@@ -178,7 +178,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(b, tr.base+b, w, tr.req, tr.posTab, cur, out); err != nil {
+		if err := ch.ChainBlock(b, tr.base+b, w, tr.req, tr.posTab, [][]float32{cur}, out); err != nil {
 			t.Fatal(err)
 		}
 		cur, width = out, o.Width

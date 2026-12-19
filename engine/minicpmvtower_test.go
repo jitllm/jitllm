@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -155,12 +156,22 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 		}
 	}
 
-	// The tower alone: the head its post-LayerNorm.
+	// The tower alone: the head its post-LayerNorm. The head the engine runs
+	// is the STORED graph where the container carries one, so a head cut back
+	// to one op has to put the program back in its place -- a container
+	// carrying a seventeen-op graph beside a one-op program states two
+	// different heads, which the engine refuses rather than picks between.
+	// What a picture's rows are is STATED beside the head, so a head cut back
+	// to one op states the rows of THAT head: a shape describing the markers
+	// and the fixed count of a resampler the run no longer reaches shifts
+	// every piece after the first.
 	rec := v.Tower
-	full := rec.Head
+	full, stored := rec.Head, rec.HeadGraph
 	rec.Head = jlm.Program{NIn: 1, Out: 1, Ops: []jlm.TowerOp{full.Ops[0]}}
+	rec.HeadGraph = ""
+	shape := restatedShape(rec)
 	vt, err := m.BuildSegment(model.InputPixels, 0)
-	rec.Head = full
+	rec.Head, rec.HeadGraph, rec.Shape = full, stored, shape
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,9 +289,35 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 		alone bool
 	}{
 		{"positions unbucketed", func(r *jlm.Tower) func() {
-			op := r.Entry.Ops[2]
-			r.Entry.Ops[2] = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: op.Bind}
-			return func() { r.Entry.Ops[2] = op }
+			// Read through the whole tower, so it goes into the entry the
+			// ENGINE runs: the stored graph where the container carries one.
+			op, raw := r.Entry.Ops[2], r.EntryGraph
+			r.Entry.Ops[2] = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: op.Bind, Offset: op.Offset}
+			if raw != "" {
+				eg, err := graph.DecodeUnverified([]byte(raw), -1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				n := 0
+				for i := range eg.Ops {
+					// The bucketing is the entry's one step that reads no
+					// value: it gathers the table at its own cell.
+					if o := &eg.Ops[i]; o.Kind == graph.OpGatherRows && len(o.In) == 0 {
+						o.Kind = graph.OpEmbed
+						o.Attr = graph.Attrs{Positional: true, Offset: int(op.Offset)}
+						n++
+					}
+				}
+				if n != 1 {
+					t.Fatalf("VIOLATION: the stored entry reads %d tables of its own, wants the one it buckets", n)
+				}
+				enc, err := graph.Encode(eg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.EntryGraph = string(enc)
+			}
+			return func() { r.Entry.Ops[2], r.EntryGraph = op, raw }
 		}, false},
 		{"keys without their position", func(r *jlm.Tower) func() {
 			in := r.Head.Ops[5].In

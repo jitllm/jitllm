@@ -141,8 +141,8 @@ type BandScratch struct{ Acc, HAcc, BandOut int }
 // block's rows and the earlier blocks' it reads beside them, into out, its
 // picture's words pic.
 type TowerChain interface {
-	ChainBlock(i, li int, w Tensors, req, pos []uint32, out []float32, in ...[]float32) error
-	ChainHead(req, pos, pic []uint32, out []float32, in ...[]float32) error
+	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
+	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
 }
 
 // PartWeights is where a part's form reads its weights: block Block's

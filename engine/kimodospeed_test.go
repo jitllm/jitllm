@@ -108,7 +108,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := ch.ChainBlock(b, li, w, tr.req, tr.posTab, cur, out); err != nil {
+				if err := ch.ChainBlock(b, li, w, tr.req, tr.posTab, [][]float32{cur}, out); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -122,7 +122,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		th := time.Now()
 		tr.headIn[0] = cur
 		copy(tr.headIn[1:], tr.kept)
-		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, mr.out, tr.headIn...); err != nil {
+		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, tr.headIn, mr.out); err != nil {
 			t.Fatal(err)
 		}
 		n := mr.frames * int(mo.Dim)

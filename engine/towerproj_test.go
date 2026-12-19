@@ -162,3 +162,18 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 		})
 	}
 }
+
+// restatedShape states what a picture's rows are for the tower AS IT NOW
+// STANDS, and returns what was stated before it, for a gate to put back.
+//
+// A gate that rewrites a tower's programs -- a head cut back to one op, a
+// patchify told to merge nothing -- has to restate the shape beside them: the
+// engine reads the statement rather than the ops, and refuses a container
+// whose two disagree rather than reserving one count per picture and writing
+// another.
+func restatedShape(rec *jlm.Tower) *jlm.TowerShape {
+	was := rec.Shape
+	sh := graph.TowerShapeOf(rec)
+	rec.Shape = &sh
+	return was
+}
