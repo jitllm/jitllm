@@ -1792,7 +1792,7 @@ func (bf *blockFacts) indexer(b *graph.Builder, g *mjGraph, o mjBlockOp, vars ma
 	turn := bf.ops(b, g, o, vars)
 	ix := map[string]graph.ValueID{}
 	if s.Key != nil {
-		key, err := graph.LowerValues(b, nil, s.Key, []graph.ValueID{n}, 1, bf.facts, turn)
+		key, err := graph.LowerValues(b, s.Key, []graph.ValueID{n}, 1, bf.facts, turn)
 		if err != nil {
 			return nil, fmt.Errorf("the indexer's key: %w", err)
 		}
@@ -1805,13 +1805,13 @@ func (bf *blockFacts) indexer(b *graph.Builder, g *mjGraph, o mjBlockOp, vars ma
 		}
 		ix["key"] = k
 	}
-	q, err := graph.LowerValues(b, nil, s.Query, []graph.ValueID{n, qIn}, 1, bf.facts, turn)
+	q, err := graph.LowerValues(b, s.Query, []graph.ValueID{n, qIn}, 1, bf.facts, turn)
 	if err != nil {
 		return nil, fmt.Errorf("the indexer's query: %w", err)
 	}
 	ix["query"] = q[s.Query.Out]
 	if s.Weight != nil {
-		w, err := graph.LowerValues(b, nil, s.Weight, []graph.ValueID{n}, 1, bf.facts, turn)
+		w, err := graph.LowerValues(b, s.Weight, []graph.ValueID{n}, 1, bf.facts, turn)
 		if err != nil {
 			return nil, fmt.Errorf("the indexer's weight: %w", err)
 		}
@@ -2176,7 +2176,7 @@ func stated(b *graph.Builder, c *jlm.Config, o mjBlockOp, in []graph.ValueID, bf
 		}
 		return in[p.Out], nil
 	}
-	return graph.LowerProgram(b, nil, p, in, 1, bf.facts)
+	return graph.LowerProgram(b, p, in, 1, bf.facts)
 }
 
 // attrSettable says a stated op may set an attribute of type t: a number, a

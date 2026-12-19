@@ -28,12 +28,10 @@ type Video struct {
 	// (operands 0 and 1).
 	Group int32
 	Sized Expr
-	// Pre and Entry are the frames' own resize and entry, a group of two
-	// frames read by the entry as the conv3d's two planes; neither stated,
-	// each frame (a group of one) is read as a picture is, at the picture's
-	// last square.
-	Pre   []PreStep
-	Entry Program
+	// Pre is the frames' own resize, a group of two frames read by the
+	// entry as the conv3d's two planes; not stated, each frame (a group of
+	// one) is read as a picture is, at the picture's last square.
+	Pre []PreStep
 	// EntryGraph is that entry as a graph, one for every picture class, as
 	// the graph package stores one (graph.Encode): what the family STATES,
 	// which is what a reader runs. The program above is what it was held to
@@ -187,18 +185,17 @@ func (v *Video) Valid() error {
 		v.Pre[1].Kind != PreNormalize && v.Pre[1].Kind != PreNormalizeBF16 || len(v.Pre[1].Floats) != 6 {
 		return fmt.Errorf("jlm: the video's steps are not a resize to the frames' size and a normalisation")
 	}
-	if v.Group != 2 || v.Entry.NIn != 2 || len(v.Entry.Ops) == 0 || v.Entry.Ops[0].Code != TOpPatchify {
-		return fmt.Errorf("jlm: the video's entry reads %d frames of a group of %d and does not start with their patches",
-			v.Entry.NIn, v.Group)
+	if v.Group != 2 {
+		return fmt.Errorf("jlm: the video's entry reads a group of %d frames, want two the conv3d's planes are", v.Group)
 	}
-	return v.Entry.valid("video entry")
+	return nil
 }
 
 // AsPictures reports a video whose frames are each read as a picture is,
 // through the picture's entry and steps: it states neither of its own, its
 // frames' own resize, where they have one, their geometry's (Frames).
 func (v *Video) AsPictures() bool {
-	return v.Entry.NIn == 0 && len(v.Entry.Ops) == 0
+	return v.EntryGraph == ""
 }
 
 // scalar refuses an expression of sizes that reads a stored vector, the
@@ -320,7 +317,6 @@ func encodeVideo(w *wbuf, v *Video) {
 			w.f32(x)
 		}
 	}
-	encodeProgram(w, &v.Entry)
 	if v.Stride != nil {
 		encodeExpr(w, v.Stride)
 	}
@@ -392,7 +388,6 @@ func decodeVideo(r *rbuf) *Video {
 		}
 		v.Pre = append(v.Pre, s)
 	}
-	decodeProgram(r, &v.Entry)
 	if fl&2 != 0 {
 		v.Stride = &Expr{}
 		decodeExpr(r, v.Stride)

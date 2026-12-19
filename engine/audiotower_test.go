@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -39,9 +38,9 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatal("Open lowered no vision tower")
 	case a == nil || a.Tower == nil:
 		t.Fatal("the container states no audio tower")
-	case a.Tower.Entry.Ops[0].Code != jlm.TOpFrames || len(a.Tower.Chain) != int(a.NLayer) || a.MaxSamples != 30*a.SampleRate:
-		t.Fatalf("an audio entry from op %d, %d chained blocks of %d, clips of %d samples",
-			a.Tower.Entry.Ops[0].Code, len(a.Tower.Chain), a.NLayer, a.MaxSamples)
+	case a.Tower.EntryGraph == "" || len(a.Tower.Chain) != int(a.NLayer) || a.MaxSamples != 30*a.SampleRate:
+		t.Fatalf("an audio entry graph of %d bytes, %d chained blocks of %d, clips of %d samples",
+			len(a.Tower.EntryGraph), len(a.Tower.Chain), a.NLayer, a.MaxSamples)
 	}
 	ag := pcmGraphs(m)
 	if ag == nil || !ag.Chain || len(ag.Blocks) != int(a.NLayer) || ag.Head == nil {

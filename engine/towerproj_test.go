@@ -56,26 +56,32 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	}
 	m, tr := s.m, runOf(s, model.InputPixels)
 	ts := tr.s
-	h := m.Container.Vision().Tower.Head
-	if to == 0 {
-		to = len(h.Ops)
-	}
-	p := jlm.Program{NIn: 1, Out: uint16(to - from)}
-	for _, op := range h.Ops[from:to] {
-		op.In = append([]uint16(nil), op.In...)
-		for i := range op.In {
-			op.In[i] -= uint16(from)
-		}
-		p.Ops = append(p.Ops, op)
-	}
 	E := int(m.Container.Vision().NEmbd)
 	n := len(rows) / E
-	b := graph.NewBlock(-1)
-	out, err := graph.LowerProgram(b, m.Container.Vision().Tower, &p, []graph.ValueID{b.In("rows", E)}, n, m.TowerFacts(jlm.DenseBlock))
+	// The head the container STORES, bound to this grid and cut to the ops
+	// asked for: the graph is the artefact, so a gate that runs part of the
+	// head runs part of that.
+	full, err := graph.DecodeUnverified([]byte(m.Container.Vision().Tower.HeadGraph), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.Out(out)
+	if err := full.Bind(gw, gh); err != nil {
+		t.Fatal(err)
+	}
+	if to == 0 {
+		to = len(full.Ops)
+	}
+	_, g, err := graph.Cut(full, graph.Region{Lo: 0, Hi: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to-from < len(g.Ops) {
+		if g, _, err = graph.Cut(g, graph.Region{Lo: 0, Hi: to - from}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := &graph.Builder{G: g}
+	out := g.Out[0]
 	if err := graph.Verify(b.G, m.TowerFacts(jlm.DenseBlock)); err != nil {
 		t.Fatal(err)
 	}
@@ -161,19 +167,4 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			}
 		})
 	}
-}
-
-// restatedShape states what a picture's rows are for the tower AS IT NOW
-// STANDS, and returns what was stated before it, for a gate to put back.
-//
-// A gate that rewrites a tower's programs -- a head cut back to one op, a
-// patchify told to merge nothing -- has to restate the shape beside them: the
-// engine reads the statement rather than the ops, and refuses a container
-// whose two disagree rather than reserving one count per picture and writing
-// another.
-func restatedShape(rec *jlm.Tower) *jlm.TowerShape {
-	was := rec.Shape
-	sh := graph.TowerShapeOf(rec)
-	rec.Shape = &sh
-	return was
 }

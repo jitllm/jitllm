@@ -82,36 +82,25 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	// applied to an artefact nobody reads is not a violation.
 	rec := m.Container.Vision().Tower
 	restore := rec.HeadGraph
-	if rec.HeadGraph != "" {
-		hg, err := graph.DecodeUnverified([]byte(rec.HeadGraph), -1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := 0
-		for i := range hg.Ops {
-			if o := &hg.Ops[i]; o.Kind == graph.OpGatherRows && len(o.Weight) == 2 {
-				o.Weight[0], o.Weight[1] = o.Weight[1], o.Weight[0]
-				n++
-			}
-		}
-		if n != 1 {
-			t.Fatalf("VIOLATION: the stored head holds %d runs wrapped by two rows, wants the one it states", n)
-		}
-		raw, err := graph.Encode(hg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rec.HeadGraph = string(raw)
-	} else {
-		var wrap *jlm.TowerOp
-		for i := range rec.Head.Ops {
-			if rec.Head.Ops[i].Code == jlm.TOpWrapRows {
-				wrap = &rec.Head.Ops[i]
-			}
-		}
-		wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0]
-		defer func() { wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0] }()
+	hg, err := graph.DecodeUnverified([]byte(rec.HeadGraph), -1)
+	if err != nil {
+		t.Fatal(err)
 	}
+	n := 0
+	for i := range hg.Ops {
+		if o := &hg.Ops[i]; o.Kind == graph.OpGatherRows && len(o.Weight) == 2 {
+			o.Weight[0], o.Weight[1] = o.Weight[1], o.Weight[0]
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("VIOLATION: the stored head holds %d runs wrapped by two rows, wants the one it states", n)
+	}
+	raw, err := graph.Encode(hg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.HeadGraph = string(raw)
 	swapped, err := m.BuildSegment(model.InputPixels, 0)
 	rec.HeadGraph = restore
 	if err != nil {

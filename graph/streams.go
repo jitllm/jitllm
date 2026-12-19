@@ -39,7 +39,7 @@ func StreamRead(b *Builder, f Facts, u *jlm.SubStreams, xs []ValueID, in, run, s
 		}
 		return ins[u.Read.Out], ex, nil
 	}
-	vals, err := LowerValues(b, nil, u.Read, ins, 1, f, ops)
+	vals, err := LowerValues(b, u.Read, ins, 1, f, ops)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -91,5 +91,5 @@ func LowerStated(b *Builder, p *jlm.Program, in []ValueID, f Facts) (ValueID, er
 	if len(p.Ops) == 0 {
 		return in[p.Out], nil
 	}
-	return LowerProgram(b, nil, p, in, 1, f)
+	return LowerProgram(b, p, in, 1, f)
 }

@@ -39,7 +39,6 @@ type Motion struct {
 	// Parents is each joint's parent, the root its own.
 	Parents []int32
 	Tower   *Tower
-	Readout Program
 }
 
 // MotionTemplate names the vocabulary's template a motion's prompt is
@@ -306,7 +305,6 @@ func encodeMotion(w *wbuf, m *Motion) {
 		w.i32(p)
 	}
 	encodeTower(w, m.Tower)
-	encodeProgram(w, &m.Readout)
 }
 
 func decodeMotion(r *rbuf) *Motion {
@@ -324,7 +322,6 @@ func decodeMotion(r *rbuf) *Motion {
 		m.Parents[i] = r.i32()
 	}
 	m.Tower = decodeTower(r)
-	decodeProgram(r, &m.Readout)
 	return m
 }
 
@@ -352,9 +349,6 @@ func (m *Motion) Valid() error {
 		}
 	}
 	if err := m.Tower.Valid(); err != nil {
-		return fmt.Errorf("jlm: the motion denoiser: %w", err)
-	}
-	if err := m.Readout.valid("readout"); err != nil {
 		return fmt.Errorf("jlm: the motion denoiser: %w", err)
 	}
 	return nil

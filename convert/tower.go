@@ -59,7 +59,11 @@ func statedTower(s *jlm.Source, src jinja.Value, o options) (*jlm.Tower, error) 
 		}
 		v.Pre = nil
 	case v != nil && !v.AsPictures():
-		if v.Frames, v.Pre, err = videoFrames(pics, v); err != nil {
+		patch := 0
+		if t.Shape != nil {
+			patch = int(t.Shape.Patch)
+		}
+		if v.Frames, v.Pre, err = videoFrames(pics, v, patch); err != nil {
 			return nil, err
 		}
 	}

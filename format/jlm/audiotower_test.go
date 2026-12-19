@@ -6,29 +6,14 @@ import (
 )
 
 // TestAudioTowerRoundTrips: an audio tower comes back from the vision record
-// as it went in, beside the vision tower, with the longest clip it reads; a
-// record whose audio states none reads as none, and a tower whose entry
-// reads a value it has not made is refused.
+// as it went in, beside the vision tower, with the longest clip it reads and
+// with the graphs its family states for its entry, its blocks and its head; a
+// record whose audio states none reads as none, and a chained block of no
+// rows is refused.
 func TestAudioTowerRoundTrips(t *testing.T) {
-	var e ExprBuilder
-	e.Fn(FnLog, e.Fn(FnAdd, Operand(0), Num(1.0/(1<<24))))
-	logx := &Expr{Terms: e.T}
 	at := &Tower{Version: TowerVersion,
-		Entry: Program{NIn: 0, Out: 4, Ops: []TowerOp{
-			{Code: TOpFrames, Width: 512, Stride: 160, Eps: 0.97},
-			{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleADFTCos}},
-			{Code: TOpStated, In: []uint16{1}, Expr: logx},
-			{Code: TOpFeatureNorm, In: []uint16{2}, Offset: 1, Eps: 1e-5},
-			{Code: TOpGather, In: []uint16{3}, Expr: &Expr{Terms: []Term{
-				{Fn: FnLess, Args: [3]Arg{{Kind: ArgIn, Index: GatherSamples}, {Kind: ArgIn, Index: GatherRow}}},
-				{Fn: FnWhere, Args: [3]Arg{{Kind: ArgTerm, Index: 0}, ExactNum(GatherNone), {Kind: ArgIn, Index: GatherRow}}},
-			}}},
-		}},
-		Chain: []ChainBlock{{Rows: 376, Width: 8, Prog: Program{NIn: 1, Out: 2, Ops: []TowerOp{
-			{Code: TOpRowsAttend, In: []uint16{0, 0, 0, 0}, Bind: []Role{RoleAPos}, Span: 2},
-			{Code: TOpRowConv, In: []uint16{1}, Bind: []Role{RoleADW}, Span: 9},
-		}}}},
-		Head: Program{NIn: 1, Out: 1, Ops: []TowerOp{{Code: TOpSplitRows, In: []uint16{0}, Width: 1}}},
+		EntryGraph: "the clip's entry", HeadGraph: "the clip's head", ClipDrop: 1,
+		Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}},
 	}
 	if err := at.Valid(); err != nil {
 		t.Fatal(err)
@@ -52,8 +37,8 @@ func TestAudioTowerRoundTrips(t *testing.T) {
 		}
 	}
 	bad := *at
-	bad.Entry.Ops = append([]TowerOp{{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleADFTCos}}}, bad.Entry.Ops...)
+	bad.Chain = []ChainBlock{{Rows: 0, Width: 8, Graph: "a conformer block"}}
 	if err := bad.Valid(); err == nil {
-		t.Fatal("an entry of no inputs whose first op reads a value is valid")
+		t.Fatal("a chained block of no rows is valid")
 	}
 }

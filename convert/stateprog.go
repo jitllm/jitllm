@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jitllm/jitllm/convert/gather"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
@@ -182,37 +181,6 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			continue
 		}
 		op := jlm.TowerOp{Code: towerOps()[o.Op]}
-		if o.Op == "untile" {
-			merge, err := sp.num(o.Span)
-			if err != nil {
-				return err
-			}
-			window, err := sp.num(o.Width)
-			if err != nil {
-				return err
-			}
-			if op, err = gather.Untile(int(merge), int(window)); err != nil {
-				return fmt.Errorf("convert: %s: %w", sp.where, err)
-			}
-		}
-		// A clip mask's grid width, samples a frame and halvings.
-		if o.Op == "clip_mask" {
-			var w, st, h float64
-			for _, f := range []struct {
-				src string
-				to  *float64
-			}{{o.GridW, &w}, {o.Stride, &st}, {o.Span, &h}} {
-				x, err := sp.num(f.src)
-				if err != nil {
-					return err
-				}
-				*f.to = x
-			}
-			var err error
-			if op, err = gather.ClipMask(int(w), int(st), int(h)); err != nil {
-				return fmt.Errorf("convert: %s: %w", sp.where, err)
-			}
-		}
 		if e := o.Extent; e != nil {
 			x, err := rowExpr(e, sp.num)
 			if err != nil {

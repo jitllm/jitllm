@@ -54,9 +54,8 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Tower.Entry.NIn != 0 || m.Readout.NIn != 0 || len(m.Readout.Ops) == 0 || m.Tower.Head.NIn != 1 {
-		t.Fatalf("entry of %d inputs, readout of %d inputs and %d ops, head of %d",
-			m.Tower.Entry.NIn, m.Readout.NIn, len(m.Readout.Ops), m.Tower.Head.NIn)
+	if m.Tower.EntryGraph == "" || m.Tower.ReadoutGraph == "" || m.Tower.HeadGraph == "" {
+		t.Fatal("the denoiser states no graph for its entry, its readout or its head")
 	}
 	at := map[jlm.Role]map[int32][]uint64{}
 	for _, e := range s.Tensors {

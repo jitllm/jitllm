@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -51,23 +51,24 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 	}
 	tg := pixelGraphs(m)
 	rec := m.Container.Vision().Tower
-	pos := -1
-	for i, op := range rec.Entry.Ops {
-		if op.Code == jlm.TOpPosResample {
-			pos = i
-		}
-	}
-	if pos < 0 || rec.Entry.Ops[pos].Chain != jlm.ResampleHalfPixel {
-		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %+v", rec.Entry.Ops)
+	if at := storedAttrsOf(t, rec.EntryGraph, graph.OpPosResample); at.Chain != graph.ChainHalfPixel {
+		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %v", at.Chain)
 	}
 	aligned := func() *model.TowerGraphs {
 		// Plain bilinear: on a grid past the table's side, where antialiasing
 		// changes nothing, the corners alone move it.
-		op := &rec.Entry.Ops[pos]
-		filter := op.Filter
-		op.Chain, op.Filter = jlm.ResampleAligned, jlm.TapsBilinear
+		undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+			n := 0
+			for i := range g.Ops {
+				if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
+					o.Attr.Chain, o.Attr.Filter = graph.ChainAligned, graph.FilterBilinear
+					n++
+				}
+			}
+			return n
+		})
 		bad, err := m.BuildSegment(model.InputPixels, 0)
-		op.Chain, op.Filter = jlm.ResampleHalfPixel, filter
+		undo()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -140,4 +141,21 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		t.Fatal("the photo's arm did not run")
 	}
 	towerRunsOnTheCard(t, m, readPNG(photo), photoEmb, 0, opts...)
+}
+
+// storedAttrsOf is the attributes of the first op of kind k in a stored
+// graph; a graph with none is a gate that would prove nothing.
+func storedAttrsOf(t *testing.T, stored string, k graph.OpKind) graph.Attrs {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Ops {
+		if g.Ops[i].Kind == k {
+			return g.Ops[i].Attr
+		}
+	}
+	t.Fatalf("VIOLATION: the stored graph holds no %v", k)
+	return graph.Attrs{}
 }

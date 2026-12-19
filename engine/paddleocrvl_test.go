@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -98,23 +99,29 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		}
 		t.Logf("violation (%s): NMSE %.3e", what, nb)
 	}
-	opOf := func(p *jlm.Program, code jlm.OpCode) *jlm.TowerOp {
-		t.Helper()
-		for i := range p.Ops {
-			if p.Ops[i].Code == code {
-				return &p.Ops[i]
+	var undo func()
+	violate("the table resampled with aligned corners", func() {
+		undo = storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+			n := 0
+			for i := range g.Ops {
+				if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
+					o.Attr.Chain, n = graph.ChainAligned, n+1
+				}
 			}
-		}
-		t.Fatalf("the tower states no op %d", code)
-		return nil
-	}
-	pos := opOf(&rec.Entry, jlm.TOpPosResample)
-	chain := pos.Chain
-	violate("the table resampled with aligned corners", func() { pos.Chain = jlm.ResampleAligned }, func() { pos.Chain = chain })
-	merge := opOf(&rec.Head, jlm.TOpRegroup)
-	violate("the merge read as four raster rows",
-		func() { merge.Code, merge.Span = jlm.TOpFold, merge.Span*merge.Span },
-		func() { merge.Code, merge.Span = jlm.TOpRegroup, int32(math.Sqrt(float64(merge.Span))) })
+			return n
+		})
+	}, func() { undo() })
+	violate("the merge read as four raster rows", func() {
+		undo = storedEdit(t, &rec.HeadGraph, func(g *graph.Graph) int {
+			n := 0
+			for i := range g.Ops {
+				if o := &g.Ops[i]; o.Kind == graph.OpRegroup {
+					o.Kind, o.Attr.Span, n = graph.OpFold, o.Attr.Span*o.Attr.Span, n+1
+				}
+			}
+			return n
+		})
+	}, func() { undo() })
 	runs := slices.Clone(rec.Block.Rope.Runs)
 	violate("the rotary's row and column swapped", func() {
 		for i := range rec.Block.Rope.Runs {

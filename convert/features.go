@@ -267,9 +267,13 @@ func tableFeatures() (map[string]string, error) {
 		if t == nil {
 			continue
 		}
-		for _, ops := range t.programs() {
-			if err := towerOpFeatures(ops, func(f string) { add("convert/projectors.json", towerFeature(name, f)) }); err != nil {
+		for _, g := range t.graphs() {
+			set := map[string]bool{}
+			if err := opFeatures(g.Block, set); err != nil {
 				return nil, err
+			}
+			for f := range set {
+				add("convert/projectors.json", towerFeature(name, f))
 			}
 		}
 	}

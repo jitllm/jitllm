@@ -561,10 +561,10 @@ func llama4Violations(x *e2eArm) {
 func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
 	D := m.Cfg.NEmbd
-	last := m.Container.Vision().Tower.Head.Ops[len(m.Container.Vision().Tower.Head.Ops)-1]
+	at := appendedRow(t, m.Container.Vision().Tower.HeadGraph)
 	for _, x := range m.TowerDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
-			return append(slices.Clone(rows), x.V[int(last.Offset)*D:(int(last.Offset)+1)*D]...)
+			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)
 		}
 	}
 	t.Fatal("the tower states no table of hard tokens")

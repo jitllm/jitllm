@@ -4,7 +4,7 @@ import "fmt"
 
 // TowerVersion is the stated tower's revision. A record of a later one is
 // refused, not read as this one.
-const TowerVersion = 12
+const TowerVersion = 13
 
 // Tower is a vision tower as the converter states it: what the engine builds
 // the tower from, with no family's name in it. The converter knows a family
@@ -17,15 +17,17 @@ const TowerVersion = 12
 type Tower struct {
 	Version uint16
 	Pre     []PreStep
-	Entry   Program
-	// ReadoutGraph is a denoiser's readout as a graph (jlm.Motion.Readout
-	// is the program it was held to): what the family STATES and a reader
-	// runs, carried in the vision section's graph record. Only a denoiser's
-	// tower has one.
+	// ReadoutGraph is a denoiser's readout as a graph: what the family
+	// STATES and a reader runs, carried in the vision section's graph
+	// record. Only a denoiser's tower has one.
 	ReadoutGraph string
-	Block        TowerBlock
-	Head         Program
-	Span         TowerSpan
+	// ClipDrop is the rows a clip front's entry leaves out of its live rows
+	// -- its feature norm reads all but the last ClipDrop -- which a clip's
+	// row count is counted from (model.Model.ClipRows). A graph states the
+	// rows it writes, not the rows it leaves out, so the fact is stated here.
+	ClipDrop int32
+	Block    TowerBlock
+	Span     TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
 	// block leaves, in their blocks' order: text block i adds tap i's rows
 	// into the picture's after it runs (Qwen3-VL's deepstack).
@@ -110,23 +112,19 @@ type ChainBlock struct {
 	// across the blocks between, which the run holds for the whole forward
 	// (HeadFrom is the same source read by the head).
 	From []int32
-	Prog Program
 	// Graph is the block's ops as the family STATES them, as the graph
-	// package stores one (graph.Encode): what a reader runs. The program
-	// above is what it was held to while both were written. It is carried in
-	// the vision section's graph record, not here.
+	// package stores one (graph.Encode): what a reader runs. It is carried
+	// in the vision section's graph record, not here.
 	Graph string
 }
 
-// TowerTap is a program over the rows tower block Block leaves (value 0),
+// TowerTap is a graph over the rows tower block Block leaves (value 0),
 // whose result is as many rows as the head's at the text model's width. Its
 // binds read the tensors stored at index Block of the dense region.
 type TowerTap struct {
 	Block int32
-	Prog  Program
 	// Graph is the tap as the family STATES it, as the graph package stores
-	// one (graph.Encode), bound to a class by its reader: what runs. The
-	// program above is what it was held to while both were written. It is
+	// one (graph.Encode), bound to a class by its reader: what runs. It is
 	// carried in the vision section's graph record, not here.
 	Graph string
 }
@@ -212,18 +210,9 @@ type PreStep struct {
 type OpCode uint16
 
 const (
-	// TOpPatchify is the picture's Span x Span patches as rows, raster
-	// order -- where Width is set, in the raster order of the grid's Width x
-	// Width windows, each window's patches in raster order -- each patch
-	// channel-planar, after Offset rows left for a class row
-	// (graph.OpPatchify).
-	TOpPatchify OpCode = 1
 	// TOpLinear is In[0] through the matrix Bind[0] (out width its rows),
 	// plus the bias Bind[1] where bound.
 	TOpLinear OpCode = 2
-	// TOpPosTable is each row's row of the position table Bind[0], from row
-	// Offset on (a table at the tower's own grid).
-	TOpPosTable OpCode = 3
 	// TOpAdd is In[0] plus In[1].
 	TOpAdd OpCode = 4
 	// TOpLayerNorm is In[0]'s LayerNorm, weight Bind[0], bias Bind[1]
@@ -232,30 +221,9 @@ const (
 	// TOpRMSNorm is In[0]'s RMS norm, weight Bind[0] where bound, epsilon
 	// Eps, each Span-wide head of it where Span is set.
 	TOpRMSNorm OpCode = 6
-	// TOpRegroup is space-to-depth: each Span x Span block of the grid's
-	// rows one row, the block's rows in raster order (graph.OpRegroup).
-	TOpRegroup OpCode = 7
-	// TOpLeadRow puts Bind[0]'s one row in In[0]'s first Offset rows (a
-	// class row before the patches).
-	TOpLeadRow OpCode = 8
-	// TOpDropRows is In[0] from row Offset on.
-	TOpDropRows OpCode = 9
 	// TOpStated is the expression Expr over the In values, Width wide, or as
 	// wide as In[0] where Width is zero.
 	TOpStated OpCode = 10
-	// TOpPool is an average pool: each Span x Span block of the grid's rows
-	// their mean, the blocks in raster order; the grid GridW rows wide where
-	// set, the request's where not.
-	TOpPool OpCode = 11
-	// TOpFold is each Span consecutive rows of In[0] one row (graph.OpFold):
-	// a merge window's patches, which the patch order made consecutive.
-	TOpFold OpCode = 12
-	// TOpPosResample is each row's row of the position table Bind[0], a
-	// Span x Span grid, resampled to the picture's patch grid at the row's
-	// cell (graph.OpPosResample): the source coordinate on each axis by
-	// Chain, read through Filter's taps, the rows in TOpPatchify's order
-	// where Width is set, from row Offset on.
-	TOpPosResample OpCode = 14
 	// TOpScale is In[0] times the stored vector Bind[0], element by
 	// element.
 	TOpScale OpCode = 15
@@ -281,116 +249,8 @@ const (
 	TOpTailConv OpCode = 22
 	// TOpShift is In[0] plus the stored vector Bind[0], element by element.
 	TOpShift OpCode = 23
-	// TOpRowBreak is In[0]'s rows -- the merged grid's raster, its width the
-	// picture's patch grid's over Span -- with Bind[0]'s one row after each
-	// of the grid's rows (HunyuanVL's newline), or after each but the last
-	// where Offset is 1 (Pixtral's [IMG_BREAK]).
-	TOpRowBreak OpCode = 24
-	// TOpWrapRows is Bind[0]'s one row, In[0]'s rows -- the patch grid over
-	// Span, with a TOpRowBreak's row after each of its rows where one came
-	// before in the program -- and Bind[1]'s one row.
-	TOpWrapRows OpCode = 25
-	// TOpPosAxes is each row's rows of two position tables of Span rows an
-	// axis, back to back in Bind[0]: the first's at the patch's column plus
-	// the second's at its row (a graph.OpGatherRows), from row Offset on.
-	TOpPosAxes OpCode = 26
-	// TOpMarkRow is In[0]'s rows -- a piece's merged grid, its width the
-	// patch grid's over Width, or where Width is 0 all of In[0]'s rows --
-	// after a run of at most Span consecutive
-	// rows of Bind[0] and before a run of at most Offset: the runs the
-	// picture's geometry names for the piece (PictureGeometry's Mark and
-	// Trail fields); a piece it names none takes none.
-	TOpMarkRow OpCode = 27
-	// TOpTailRow is In[0] with its last row Bind[0]'s one row: a class row
-	// after the patches, in the row the entry leaves for it.
-	TOpTailRow OpCode = 28
-	// TOpPosBuckets is each row's row of the position table Bind[0], a Span
-	// x Span grid, at the patch's cell bucketed onto it: of a gh x gw grid,
-	// row floor(Span*y/gh) and column floor(Span*x/gw) -- NaViT's bucketing
-	// of the cell's fractional coordinates, at the rational -- from row
-	// Offset on (a graph.OpGatherRows).
-	TOpPosBuckets OpCode = 29
-	// TOpTableRows is Bind[0]'s rows as a value of their own (a graph.OpGatherRows).
-	TOpTableRows OpCode = 30
-	// TOpRowsAttend is each row of In[0] attending over the live rows of
-	// In[1] (keys) and In[2] (values), every row and both ways, Span heads
-	// scaled by one over the root of their width, over Width key/value heads
-	// (0: Span) each read by Span/Width of them (graph.OpRowsAttend): a value
-	// of In[0]'s rows, whatever the picture's grid. With In[3] and Bind[0]
-	// it is a relative-position attention: row q's score over key j adds
-	// In[3]'s row q dotted with Bind[0]'s row for the position q-j. Where
-	// Offset is set, row q reads only the keys from the request's slot
-	// Offset to its slot Offset+1 (its row q): windows of rows, each
-	// attending itself.
-	TOpRowsAttend OpCode = 31
-	// TOpUnfold is each output row of a grid GridW rows wide as the Span x
-	// Span window of rows around it at Stride, tap-major, Width wide, zero
-	// past the taps (graph.OpUnfold), padded as TensorFlow pads or, where
-	// Offset is set, by Offset all round (PyTorch's padding): a full
-	// convolution's input, its matrix the next op's.
-	TOpUnfold OpCode = 32
-	// TOpConv is a depthwise convolution of a grid GridW rows wide by
-	// Bind[0]'s Span x Span taps (tap-major rows of the width) at Stride,
-	// padded as TensorFlow pads or by Offset all round where it is set
-	// (graph.OpConv).
-	TOpConv OpCode = 33
-	// TOpUpsample is a grid GridW rows wide Span times as large each way,
-	// each row its nearest (a graph.OpGatherRows).
-	TOpUpsample OpCode = 34
-	// TOpAppendRow is In[0]'s rows, then row Offset of Bind[0]
-	// (a graph.OpGatherRows): a marker the reference embeds through a table of
-	// the tower's.
-	TOpAppendRow OpCode = 35
-	// TOpFrames is the call's clip as frames (graph.OpGatherElems): the samples
-	// the step's picture table holds, as many as the request's picture
-	// width, Width of them a frame every Stride, centred, each less Eps
-	// times the one before it (a preemphasis), zero past the clip. It reads
-	// no value: an audio tower's entry has none.
-	TOpFrames OpCode = 36
-	// TOpFeatureNorm is each column of In[0] normalised over the step's
-	// first live-Offset rows by their mean and their std over n-1, plus Eps,
-	// the rows after zero (graph.OpMeanRows).
-	TOpFeatureNorm OpCode = 37
-	// TOpSplitRows is each row of In[0] as rows of Width of its elements
-	// (graph.OpSplitRows).
-	TOpSplitRows OpCode = 38
-	// TOpRowConv is a centred depthwise convolution of In[0] across the
-	// step's live rows by Bind[0]'s Span taps a channel, channel-major, zero
-	// past the live rows (graph.OpRowConv).
-	TOpRowConv OpCode = 40
 	// TOpSub is In[0] less In[1].
 	TOpSub OpCode = 41
-	// TOpGather is rows gathered from each In's rows in order, then
-	// the Bind tables' rows in order (a graph.OpGatherRows): each output row
-	// the source row Expr's last term is, over the gather's operands
-	// (GatherRow...), GatherNone a row of zeros; where Span is set its term
-	// Span-1 the last row written. Its rows are In[0]'s times Width, the
-	// program's where Width is 0.
-	TOpGather OpCode = 42
-	// TOpPicFloats is the step's picture table's words as floats: Span rows
-	// of Width from word Offset (graph.OpPicFloats). It reads no value: a
-	// motion denoiser's step input.
-	TOpPicFloats OpCode = 43
-	// TOpGatherElems is each element of a result Width wide an element of
-	// In[0], its rows read end to end: the one Expr's last term is, over the
-	// gather's operands (GatherRow to GatherCol, the element's row and
-	// column), zero for one past them (a graph.OpGatherElems). Its rows are
-	// In[0]'s.
-	TOpGatherElems OpCode = 44
-	// TOpRowGroupSum is In[0]'s rows summed into the groups In[1]'s bounds
-	// state (graph.OpRowGroupPool): In[1] is one index row of the groups and
-	// one past them, so a group is a run of rows, and the result's rows are
-	// its elements less one. Span is the largest group the form reads, 0 as
-	// many rows as In[0] has.
-	TOpRowGroupSum OpCode = 45
-	// TOpRowGroupMean is TOpRowGroupSum over each group's size
-	// (graph.OpRowGroupPool pooling a mean), an empty group's zero.
-	TOpRowGroupMean OpCode = 46
-	// TOpRowGroupSpread is each of Width rows the row of In[0] for the group
-	// the same bounds In[1] put it in, zero for a row no group holds
-	// (graph.OpRowGroupSpread); Width 0 is the program's rows.
-	TOpRowGroupSpread OpCode = 47
-	topCodes          OpCode = 48
 )
 
 // A stated rotary's layout (TOpRope's Chain).
@@ -616,21 +476,9 @@ func (t *Tower) Valid() error {
 			return fmt.Errorf("jlm: the tower's step %d is kind %d, which this build does not know", i, s.Kind)
 		}
 	}
-	if err := t.Entry.valid("entry"); err != nil {
-		return err
-	}
-	if err := t.Head.valid("head"); err != nil {
-		return err
-	}
 	for i, tp := range t.Taps {
 		if tp.Block < 0 || i > 0 && tp.Block <= t.Taps[i-1].Block {
 			return fmt.Errorf("jlm: the tower's tap %d reads block %d, not after the tap before it", i, tp.Block)
-		}
-		if tp.Prog.NIn != 1 {
-			return fmt.Errorf("jlm: the tower's tap %d reads %d values, want its block's rows", i, tp.Prog.NIn)
-		}
-		if err := tp.Prog.valid(fmt.Sprintf("tap %d", i)); err != nil {
-			return err
 		}
 	}
 	switch {
@@ -725,7 +573,7 @@ func resizes(f Filter, p Precision) bool {
 }
 
 func (p *Program) valid(name string) error {
-	if len(p.Ops) == 0 || p.NIn == 0 && p.Ops[0].Code != TOpFrames && p.Ops[0].Code != TOpPicFloats {
+	if len(p.Ops) == 0 || p.NIn == 0 {
 		return fmt.Errorf("jlm: the tower's %s has %d inputs and %d ops", name, p.NIn, len(p.Ops))
 	}
 	for i, op := range p.Ops {
@@ -735,41 +583,15 @@ func (p *Program) valid(name string) error {
 				return fmt.Errorf("jlm: the tower's %s op %d reads value %d before it is made", name, i, v)
 			}
 		}
-		in, bind := op.arity()
+		in, bind, known := op.arity()
 		switch {
-		case retired(op.Code) != "":
-			return fmt.Errorf("jlm: the tower's %s op %d is code %d, %s, which this build reads as a stated gather: convert the model again",
-				name, i, op.Code, retired(op.Code))
-		case op.Code == 0 || op.Code >= topCodes:
-			return fmt.Errorf("jlm: the tower's %s op %d is code %d, which this build does not know", name, i, op.Code)
+		case !known:
+			return fmt.Errorf("jlm: the tower's %s op %d is code %d, which a tower's own program once named and this build reads as a graph: convert the model again",
+				name, i, op.Code)
 		case in >= 0 && len(op.In) != in:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) reads %d values, want %d", name, i, op.Code, len(op.In), in)
 		case len(op.Bind) < bind[0] || len(op.Bind) > bind[1]:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) binds %d weights, want %d to %d", name, i, op.Code, len(op.Bind), bind[0], bind[1])
-		case (op.Code == TOpPatchify || op.Code == TOpRegroup || op.Code == TOpPool || op.Code == TOpFold ||
-			op.Code == TOpRowBreak || op.Code == TOpWrapRows || op.Code == TOpPosAxes || op.Code == TOpMarkRow || op.Code == TOpPosBuckets ||
-			op.Code == TOpRowsAttend) && op.Span <= 0:
-			return fmt.Errorf("jlm: the tower's %s op %d groups by %d", name, i, op.Span)
-		case op.Code == TOpRowBreak && op.Offset&^1 != 0:
-			return fmt.Errorf("jlm: the tower's %s op %d breaks rows with an offset of %d", name, i, op.Offset)
-		case op.Code == TOpRowsAttend && !(len(op.In) == 3 && len(op.Bind) == 0 || len(op.In) == 4 && len(op.Bind) == 1):
-			return fmt.Errorf("jlm: the tower's %s op %d attends over %d values by %d tables", name, i, len(op.In), len(op.Bind))
-		case (op.Code == TOpRowGroupSum || op.Code == TOpRowGroupMean) && (op.Span < 0 || op.Width != 0):
-			return fmt.Errorf("jlm: the tower's %s op %d pools groups of at most %d into rows of %d", name, i, op.Span, op.Width)
-		case op.Code == TOpRowGroupSpread && (op.Span != 0 || op.Width < 0):
-			return fmt.Errorf("jlm: the tower's %s op %d spreads groups of at most %d over %d rows", name, i, op.Span, op.Width)
-		case op.Code == TOpGatherElems && (op.Width < 1 || op.Expr == nil):
-			return fmt.Errorf("jlm: the tower's %s op %d gathers elements into rows of %d", name, i, op.Width)
-		case op.Code == TOpPicFloats && (op.Width < 1 || op.Span < 1):
-			return fmt.Errorf("jlm: the tower's %s op %d reads %d rows of %d floats", name, i, op.Span, op.Width)
-		case op.Code == TOpFrames && (op.Width < 2 || op.Stride < 1):
-			return fmt.Errorf("jlm: the tower's %s op %d frames %d samples every %d", name, i, op.Width, op.Stride)
-		case op.Code == TOpFeatureNorm && op.Eps <= 0:
-			return fmt.Errorf("jlm: the tower's %s op %d normalises features with an epsilon of %v", name, i, op.Eps)
-		case op.Code == TOpSplitRows && op.Width < 1:
-			return fmt.Errorf("jlm: the tower's %s op %d splits rows into %d elements", name, i, op.Width)
-		case op.Code == TOpRowConv && (op.Span < 1 || op.Span%2 == 0):
-			return fmt.Errorf("jlm: the tower's %s op %d convolves rows by %d taps", name, i, op.Span)
 		case (op.Code == TOpLayerNorm || op.Code == TOpRMSNorm) && op.Eps <= 0:
 			return fmt.Errorf("jlm: the tower's %s op %d has an epsilon of %v", name, i, op.Eps)
 		case op.Code == TOpNGramRows && (op.Span < 2 || op.Width <= 0 || !op.Hash.fits(op.Span, op.Width)):
@@ -783,37 +605,18 @@ func (p *Program) valid(name string) error {
 			return fmt.Errorf("jlm: the tower's %s op %d turns heads of %d laid out as %d", name, i, op.Span, op.Chain)
 		case op.Code == TOpSlice && op.Width <= 0:
 			return fmt.Errorf("jlm: the tower's %s op %d slices %d elements", name, i, op.Width)
-		case op.Code == TOpGather && len(op.In) == 0 && len(op.Bind) == 0:
-			return fmt.Errorf("jlm: the tower's %s op %d gathers from no source", name, i)
 		case op.Code == TOpStated && (op.Expr == nil || op.Width < 0 || op.Width == 0 && len(op.In) == 0):
 			return fmt.Errorf("jlm: the tower's %s op %d states no expression or no width", name, i)
 		case op.Offset < 0:
 			return fmt.Errorf("jlm: the tower's %s op %d offsets by %d", name, i, op.Offset)
-		case op.Code == TOpPosResample && (op.Span < 2 || op.Chain < ResampleAligned || op.Chain > ResampleHalfPixel ||
-			op.Filter < TapsBilinear || op.Filter > TapsAntialias):
-			return fmt.Errorf("jlm: the tower's %s op %d resamples a table %d a side by chain %d and taps %d",
-				name, i, op.Span, op.Chain, op.Filter)
-		case op.Code != TOpPosResample && (op.Chain != 0 && op.Code != TOpRope || op.Filter != 0):
+		case op.Chain != 0 && op.Code != TOpRope || op.Filter != 0:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a resample", name, i, op.Code)
-		case (op.Code == TOpUnfold || op.Code == TOpConv) && (op.Span < 1 || op.Span%2 == 0 || op.Stride < 1 || op.GridW < 1):
-			return fmt.Errorf("jlm: the tower's %s op %d convolves %d taps a side at stride %d over a grid %d wide", name, i,
-				op.Span, op.Stride, op.GridW)
-		case op.Code == TOpUnfold && op.Width < op.Span*op.Span:
-			return fmt.Errorf("jlm: the tower's %s op %d unfolds %d taps into %d", name, i, op.Span*op.Span, op.Width)
-		case op.Code == TOpUpsample && (op.Span < 2 || op.GridW < 1):
-			return fmt.Errorf("jlm: the tower's %s op %d upsamples by %d a grid %d wide", name, i, op.Span, op.GridW)
-		case op.Code == TOpRowsAttend && (op.Width < 0 || op.Width > 0 && op.Span%op.Width != 0):
-			return fmt.Errorf("jlm: the tower's %s op %d attends %d heads over %d", name, i, op.Span, op.Width)
-		case op.Code != TOpUnfold && op.Code != TOpConv && op.Code != TOpUpsample && op.Code != TOpPool && op.GridW != 0:
+		case op.GridW != 0:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a grid %d wide", name, i, op.Code, op.GridW)
-		case op.Code != TOpUnfold && op.Code != TOpConv && op.Code != TOpFrames && op.Stride != 0:
+		case op.Stride != 0:
 			return fmt.Errorf("jlm: the tower's %s op %d (code %d) states a stride of %d", name, i, op.Code, op.Stride)
 		}
-		if op.Code == TOpGather || op.Code == TOpGatherElems {
-			if err := op.validGather(); err != nil {
-				return fmt.Errorf("jlm: the tower's %s op %d: %w", name, i, err)
-			}
-		} else if op.Expr != nil {
+		if op.Expr != nil {
 			if err := op.Expr.Valid(); err != nil {
 				return fmt.Errorf("jlm: the tower's %s op %d: %w", name, i, err)
 			}
@@ -828,71 +631,30 @@ func (p *Program) valid(name string) error {
 	return nil
 }
 
-// arity is the values op reads (-1 for any number) and the least and most
-// weights it binds.
-func (op *TowerOp) arity() (in int, bind [2]int) {
+// arity is the values op reads (-1 for any number), the least and most
+// weights it binds, and whether this build knows the code at all: the codes a
+// tower's own programs once used are holes in the numbering now, and a
+// container carrying one states a tower this build reads as graphs.
+func (op *TowerOp) arity() (in int, bind [2]int, ok bool) {
 	switch op.Code {
-	case TOpPatchify, TOpDropRows, TOpRegroup, TOpPool, TOpFold:
-		return 1, [2]int{0, 0}
-	case TOpPosAxes, TOpPosBuckets, TOpTableRows:
-		return 0, [2]int{1, 1}
-	case TOpRowsAttend:
-		return -1, [2]int{0, 1}
-	case TOpFrames, TOpPicFloats:
-		return 0, [2]int{0, 0}
-	case TOpFeatureNorm, TOpSplitRows, TOpGatherElems:
-		return 1, [2]int{0, 0}
-	case TOpRowGroupSum, TOpRowGroupMean, TOpRowGroupSpread:
-		return 2, [2]int{0, 0}
-	case TOpRowConv:
-		return 1, [2]int{1, 1}
-	case TOpUnfold, TOpUpsample:
-		return 1, [2]int{0, 0}
-	case TOpConv, TOpAppendRow:
-		return 1, [2]int{1, 1}
-	case TOpMarkRow, TOpTailRow:
-		return 1, [2]int{1, 1}
 	case TOpLinear, TOpLayerNorm:
-		return 1, [2]int{1, 2}
+		return 1, [2]int{1, 2}, true
 	case TOpRMSNorm:
-		return 1, [2]int{0, 1}
-	case TOpLeadRow, TOpScale, TOpShift, TOpTailConv, TOpRowBreak:
-		return 1, [2]int{1, 1}
-	case TOpWrapRows:
-		return 1, [2]int{2, 2}
+		return 1, [2]int{0, 1}, true
+	case TOpScale, TOpShift, TOpTailConv:
+		return 1, [2]int{1, 1}, true
 	case TOpNGramRows:
-		return 0, [2]int{1, 1}
+		return 0, [2]int{1, 1}, true
 	case TOpSum, TOpMax, TOpSlice, TOpRope:
-		return 1, [2]int{0, 0}
+		return 1, [2]int{0, 0}, true
 	case TOpConcat:
-		return -1, [2]int{0, 0}
-	case TOpPosTable, TOpPosResample:
-		return 0, [2]int{1, 1}
+		return -1, [2]int{0, 0}, true
 	case TOpAdd, TOpSub:
-		return 2, [2]int{0, 0}
+		return 2, [2]int{0, 0}, true
 	case TOpStated:
-		return -1, [2]int{0, 0}
-	case TOpGather:
-		return -1, [2]int{0, 2}
+		return -1, [2]int{0, 0}, true
 	}
-	return -1, [2]int{0, 0}
-}
-
-// Roles is every role the tower's programs bind, each once, in order.
-func (t *Tower) Roles() []Role {
-	var out []Role
-	seen := map[Role]bool{}
-	for _, p := range []*Program{&t.Entry, &t.Head} {
-		for _, op := range p.Ops {
-			for _, r := range op.Bind {
-				if !seen[r] {
-					seen[r] = true
-					out = append(out, r)
-				}
-			}
-		}
-	}
-	return out
+	return -1, [2]int{0, 0}, false
 }
 
 func encodeTower(w *wbuf, t *Tower) {
@@ -909,7 +671,6 @@ func encodeTower(w *wbuf, t *Tower) {
 			w.f32(v)
 		}
 	}
-	encodeProgram(w, &t.Entry)
 	b := &t.Block
 	w.u32(b.NHead)
 	w.u32(b.NKVHead)
@@ -934,7 +695,6 @@ func encodeTower(w *wbuf, t *Tower) {
 	}
 	w.bool(b.VNorm)
 	w.i32(b.Rope.Origin)
-	encodeProgram(w, &t.Head)
 	for _, ids := range [][]int32{t.Span.Before, t.Span.After} {
 		w.u32(uint32(len(ids)))
 		for _, id := range ids {
@@ -948,16 +708,15 @@ func encodeTower(w *wbuf, t *Tower) {
 	w.bool(t.Span.Bidir)
 	w.str(t.Span.Mark)
 	w.i32(t.Span.GridDiv)
+	w.i32(t.ClipDrop)
 	w.u32(uint32(len(t.Taps)))
 	for i := range t.Taps {
 		w.i32(t.Taps[i].Block)
-		encodeProgram(w, &t.Taps[i].Prog)
 	}
 	w.u32(uint32(len(t.Chain)))
 	for i := range t.Chain {
 		w.i32(t.Chain[i].Rows)
 		w.i32(t.Chain[i].Width)
-		encodeProgram(w, &t.Chain[i].Prog)
 	}
 	w.u32(uint32(len(t.HeadFrom)))
 	for _, b := range t.HeadFrom {
@@ -1018,7 +777,6 @@ func decodeTower(r *rbuf) *Tower {
 		}
 		t.Pre = append(t.Pre, s)
 	}
-	decodeProgram(r, &t.Entry)
 	b := &t.Block
 	b.NHead, b.NKVHead, b.HeadDim = r.u32(), r.u32(), r.u32()
 	b.Norm = NormKind(r.u8())
@@ -1034,7 +792,6 @@ func decodeTower(r *rbuf) *Tower {
 	}
 	b.VNorm = r.bool()
 	b.Rope.Origin = r.i32()
-	decodeProgram(r, &t.Head)
 	for _, ids := range []*[]int32{&t.Span.Before, &t.Span.After} {
 		for range r.count(4) {
 			*ids = append(*ids, r.i32())
@@ -1044,18 +801,14 @@ func decodeTower(r *rbuf) *Tower {
 	t.Span.Bidir = r.bool()
 	t.Span.Mark = r.str()
 	t.Span.GridDiv = r.i32()
-	// A tap is at least its block and an empty program's three counts.
-	for range r.count(12) {
-		tp := TowerTap{Block: r.i32()}
-		decodeProgram(r, &tp.Prog)
-		t.Taps = append(t.Taps, tp)
+	t.ClipDrop = r.i32()
+	// A tap is its block.
+	for range r.count(4) {
+		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})
 	}
-	// A chained block is at least its rows, its width and an empty
-	// program's three counts.
-	for range r.count(16) {
-		cb := ChainBlock{Rows: r.i32(), Width: r.i32()}
-		decodeProgram(r, &cb.Prog)
-		t.Chain = append(t.Chain, cb)
+	// A chained block is its rows and its width.
+	for range r.count(8) {
+		t.Chain = append(t.Chain, ChainBlock{Rows: r.i32(), Width: r.i32()})
 	}
 	for range r.count(4) {
 		t.HeadFrom = append(t.HeadFrom, r.i32())
@@ -1120,19 +873,12 @@ func (t *Tower) chainValid() error {
 	}
 	for i := range t.Chain {
 		cb := &t.Chain[i]
-		if cb.Rows < 1 || cb.Width < 1 || int(cb.Prog.NIn) != 1+len(cb.From) {
-			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d in %d values beside %d sources",
-				i, cb.Rows, cb.Width, cb.Prog.NIn, len(cb.From))
+		if cb.Rows < 1 || cb.Width < 1 {
+			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d", i, cb.Rows, cb.Width)
 		}
 		if err := t.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
 			return err
 		}
-		if err := cb.Prog.valid(fmt.Sprintf("chained block %d", i)); err != nil {
-			return err
-		}
-	}
-	if int(t.Head.NIn) != 1+len(t.HeadFrom) {
-		return fmt.Errorf("jlm: the tower's head reads %d values and %d blocks' rows beside the last's", t.Head.NIn, len(t.HeadFrom))
 	}
 	return t.sourcesValid(t.HeadFrom, len(t.Chain)-1, "head")
 }

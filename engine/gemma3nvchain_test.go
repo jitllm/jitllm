@@ -64,7 +64,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	if s := want["stem"]; ev.Rows != s[1]*s[2] || ev.Width != s[0] {
 		t.Fatalf("the stem writes %d rows of %d, the reference %dx%d of %d", ev.Rows, ev.Width, s[1], s[2], s[0])
 	}
-	kinds := map[jlm.OpCode]int{}
+	kinds := map[graph.OpKind]int{}
 	for i, g := range tg.Blocks {
 		o := g.Values[g.Out[0]]
 		s, ok := want[fmt.Sprintf("blk%d", i)]
@@ -74,10 +74,13 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		ops := v.Tower.Chain[i].Prog.Ops
-		for _, op := range ops {
-			if op.Code == jlm.TOpUnfold || op.Code == jlm.TOpRowsAttend {
-				kinds[op.Code]++
+		cg, err := graph.DecodeUnverified([]byte(v.Tower.Chain[i].Graph), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range cg.Ops {
+			if k := cg.Ops[j].Kind; k == graph.OpUnfold || k == graph.OpRowsAttend {
+				kinds[k]++
 			}
 		}
 	}
@@ -93,9 +96,9 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	last := tg.Blocks[len(tg.Blocks)-1]
 	lo := last.Values[last.Out[0]]
 	t.Logf("%d blocks (%d edge residuals, %d attention), every one the reference's shape; the head fuses block %d's %d rows of %d "+
-		"with the last's %d of %d into 257 rows of %d", len(tg.Blocks), kinds[jlm.TOpUnfold], kinds[jlm.TOpRowsAttend],
+		"with the last's %d of %d into 257 rows of %d", len(tg.Blocks), kinds[graph.OpUnfold], kinds[graph.OpRowsAttend],
 		tg.HeadFrom[0], fo.Rows, fo.Width, lo.Rows, lo.Width, v.ProjDim)
-	if kinds[jlm.TOpUnfold] == 0 || kinds[jlm.TOpRowsAttend] == 0 {
+	if kinds[graph.OpUnfold] == 0 || kinds[graph.OpRowsAttend] == 0 {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
 	if c := m.Container; c.Has(jlm.RoleVStagePlace, 0, -1) || c.Has(jlm.RoleVMarkerOffset, jlm.DenseBlock, -1) {

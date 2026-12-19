@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -71,10 +70,8 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 				t.Fatal(err)
 			}
 			D, tail := int(m.Container.Vision().ProjDim), 0
-			for _, op := range m.Container.Vision().Tower.Head.Ops {
-				if op.Code == jlm.TOpAppendRow {
-					tail++
-				}
+			if sh := m.Container.Vision().Tower.Shape; sh != nil && sh.Marks > 0 {
+				tail = int(sh.Marks)
 			}
 			full := rows
 			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)

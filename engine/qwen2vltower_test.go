@@ -208,11 +208,25 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	clean := append([]float32(nil), rows...)
 	// The violation: a tower whose patches and rotary lie in raster order.
 	rec := m.Container.Vision().Tower
-	was := rec.Entry.Ops[0].Width
-	rec.Entry.Ops[0].Width = 0
-	shape := restatedShape(rec)
+	shape := rec.Shape
+	undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+		n := 0
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpPatchify && o.Attr.Width > 1 {
+				o.Attr.Width, n = 1, n+1
+			}
+		}
+		return n
+	})
+	// The rows a patchify lays out in raster order are the rows the shape
+	// states too: the engine reads the statement, so it is restated beside
+	// the graph the gate rewrote.
+	rec.Shape = &jlm.TowerShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
+		Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
+		Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
 	raster, err := m.BuildSegment(model.InputPixels, 0)
-	rec.Entry.Ops[0].Width, rec.Shape = was, shape
+	undo()
+	rec.Shape = shape
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -123,41 +123,18 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	// stored graph where the container carries one, and perturbing the
 	// program beside it would change nothing: a violation applied to an
 	// artefact nobody reads is not a violation.
-	var res *jlm.TowerOp
-	for i := range rec.Entry.Ops {
-		if rec.Entry.Ops[i].Code == jlm.TOpPosResample {
-			res = &rec.Entry.Ops[i]
-		}
-	}
-	if res == nil {
-		t.Fatal("the stated entry resamples no table: that violation has nothing to change")
-	}
-	stated, hadGraph := *res, rec.EntryGraph
-	if hadGraph != "" {
-		eg, err := graph.DecodeUnverified([]byte(hadGraph), -1)
-		if err != nil {
-			t.Fatal(err)
-		}
+	undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
 		n := 0
-		for i := range eg.Ops {
-			if o := &eg.Ops[i]; o.Kind == graph.OpPosResample {
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
 				o.Kind, o.Attr = graph.OpEmbed, graph.Attrs{Positional: true, Offset: o.Attr.Offset}
 				n++
 			}
 		}
-		if n != 1 {
-			t.Fatalf("VIOLATION: the stored entry resamples %d tables, wants the one it states", n)
-		}
-		raw, err := graph.Encode(eg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rec.EntryGraph = string(raw)
-	} else {
-		*res = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: stated.Bind}
-	}
+		return n
+	})
 	flat, err := m.BuildSegment(model.InputPixels, 0)
-	rec.EntryGraph, *res = hadGraph, stated
+	undo()
 	if err != nil {
 		t.Fatal(err)
 	}

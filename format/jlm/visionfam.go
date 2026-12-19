@@ -86,12 +86,12 @@ const (
 	RoleVMarkerOffset Role = 65498
 	// RoleVTileMarks is a tiled picture's marker rows, [rows][text width]:
 	// the text table's rows of the tokens that stand before each tile and
-	// before its thumbnail (TOpMarkRow), copied at conversion.
+	// before its thumbnail (a marker gather), copied at conversion.
 	RoleVTileMarks Role = 65495
 	// RoleVRsPosAxes is the resampler's key positions as two tables of the
 	// same length, [2*length][D]: row x of the first the column's sin and
 	// cos over the first half, row y of the second the row's over the
-	// second (TOpPosAxes), written at conversion (resampler.py's
+	// second (two axis gathers added), written at conversion (resampler.py's
 	// get_2d_sincos_pos_embed, for any grid a picture's piece reaches).
 	RoleVRsPosAxes Role = 65494
 	// RoleVPatchEmbd2 is a two-frame patch embedding's second plane, in

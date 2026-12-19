@@ -12,6 +12,7 @@ import (
 	"github.com/jitllm/jitllm/convert"
 	"github.com/jitllm/jitllm/engine/device/gpu"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/sched"
@@ -95,35 +96,57 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		rows, width := int(last.Rows), int(last.Width)
 		vs := twoGeoVecs(width)
 		add := func(cb jlm.ChainBlock) { t.Chain = append(t.Chain, cb) }
+		// The blocks are graphs, as every chained block is: the gate builds
+		// the ops a grouping runs rather than a statement of them.
+		gain := func(b *graph.Builder, x graph.ValueID) graph.ValueID {
+			return b.Map("gain", graph.Attrs{Fn: graph.MapMul},
+				[]graph.Binding{{Role: jlm.RoleVFFNNorm, K: width}}, width, x)
+		}
 		switch {
 		case sh.Flat:
 			// One block over the fine rows: the trunk with no geometry
 			// change, so an arm that groups nothing runs the same weights.
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), Prog: jlm.Program{NIn: 1, Out: 1,
-				Ops: []jlm.TowerOp{{Code: jlm.TOpScale, In: []uint16{0}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+			b := graph.NewBlock(-1)
+			x := b.In("x", width)
+			b.G.Values[x].Rows = rows
+			b.Out(gain(b, x))
+			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), Graph: mustEncode(b.G)})
 			t.ChainGroup = 0
 		default:
 			groups := (rows + int(sh.Group) - 1) / int(sh.Group)
 			t.ChainGroup = sh.Group
 			// The pool: the fine rows into one row a group, then the pool's
 			// own gain.
+			pb := graph.NewBlock(-1)
+			px := pb.In("x", width)
+			pb.G.Values[px].Rows = rows
+			pbounds := pb.In("bounds", groups+1)
+			pb.G.Values[pbounds].Rows, pb.G.Values[pbounds].Elem = 1, graph.ElemU32
+			pb.Out(gain(pb, pb.RowGroupPool(px, pbounds, groups, int(sh.Group), true)))
 			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds},
-				Prog: jlm.Program{NIn: 2, Out: 3, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupMean, In: []uint16{0, 1}},
-					{Code: jlm.TOpScale, In: []uint16{2}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+				Graph: mustEncode(pb.G)})
 			// The trunk over the coarse rows.
-			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width), Prog: jlm.Program{NIn: 1, Out: 1,
-				Ops: []jlm.TowerOp{{Code: jlm.TOpScale, In: []uint16{0}, Bind: []jlm.Role{jlm.RoleVFFNNorm}}}}})
+			tb := graph.NewBlock(-1)
+			tx := tb.In("x", width)
+			tb.G.Values[tx].Rows = groups
+			tb.Out(gain(tb, tx))
+			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width), Graph: mustEncode(tb.G)})
 			// The spread back onto the fine rows, the skip added after it.
-			sp := jlm.ChainBlock{Rows: int32(groups), Width: int32(width), From: []int32{jlm.ChainBounds},
-				Prog: jlm.Program{NIn: 2, Out: 2, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupSpread, In: []uint16{0, 1}, Width: int32(rows)}}}}
+			sb := graph.NewBlock(-1)
+			sx := sb.In("x", width)
+			sb.G.Values[sx].Rows = groups
+			sbounds := sb.In("bounds", groups+1)
+			sb.G.Values[sbounds].Rows, sb.G.Values[sbounds].Elem = 1, graph.ElemU32
+			out := sb.RowGroupSpread(sx, sbounds, rows)
+			sp := jlm.ChainBlock{Rows: int32(groups), Width: int32(width), From: []int32{jlm.ChainBounds}}
 			if sh.Skip {
 				sp.From = append(sp.From, int32(n-1))
-				sp.Prog = jlm.Program{NIn: 3, Out: 4, Ops: []jlm.TowerOp{
-					{Code: jlm.TOpRowGroupSpread, In: []uint16{0, 1}, Width: int32(rows)},
-					{Code: jlm.TOpAdd, In: []uint16{3, 2}}}}
+				skip := sb.In("skip", width)
+				sb.G.Values[skip].Rows = rows
+				out = sb.Add(out, skip)
 			}
+			sb.Out(out)
+			sp.Graph = mustEncode(sb.G)
 			add(sp)
 		}
 		// Every appended block is a page of its own: its vector, so the
@@ -562,4 +585,14 @@ func TestTwoGeometryWarmForwardDoesNotAllocate(t *testing.T) {
 		t.Fatalf("a warm two-geometry forward made %d engine allocations:\n%s", warm.engine, warm.where)
 	}
 	t.Logf("cold %d engine allocations, warm %d (%d in the runtime's caches)", cold.engine, warm.engine, warm.caches)
+}
+
+// mustEncode is g as the container stores it; a graph this gate built itself
+// cannot fail to encode, and an empty string would be refused at load.
+func mustEncode(g *graph.Graph) string {
+	raw, err := graph.Encode(g)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }

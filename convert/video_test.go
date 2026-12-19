@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok"
@@ -79,10 +80,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 			t.Error("a video of one frame was sized as a pair")
 		}
 	}
-	var binds []jlm.Role
-	for _, op := range vid.Entry.Ops {
-		binds = append(binds, op.Bind...)
-	}
+	binds := graphRoles(t, vid.EntryGraph)
 	if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 		t.Fatalf("the video's entry binds %v", binds)
 	}
@@ -167,10 +165,7 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				}
 				holdVideo(t, vid, []videoCase{vc}, wholeSeconds)
 			}
-			var binds []jlm.Role
-			for _, op := range vid.Entry.Ops {
-				binds = append(binds, op.Bind...)
-			}
+			binds := graphRoles(t, vid.EntryGraph)
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 				t.Fatalf("the video's entry binds %v", binds)
 			}
@@ -252,12 +247,8 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 						f[max(len(f)-3, 0):], got)
 				}
 			}
-			var binds []jlm.Role
-			resampled := false
-			for _, op := range vid.Entry.Ops {
-				binds = append(binds, op.Bind...)
-				resampled = resampled || op.Code == jlm.TOpPosResample
-			}
+			binds := graphRoles(t, vid.EntryGraph)
+			resampled := slices.Contains(storedKinds(t, vid.EntryGraph), "pos_resample")
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVEmbdNorm) || !resampled {
 				t.Fatalf("the video's entry binds %v, its table resampled %v", binds, resampled)
 			}
@@ -622,4 +613,20 @@ func videoResize(t *testing.T, stated []jlm.PreStep, vid *jlm.Video) []int32 {
 	}
 	t.Fatalf("the processor's steps %+v resize no video", stated)
 	return nil
+}
+
+// graphRoles is every role a stored graph's ops bind, in order.
+func graphRoles(t *testing.T, stored string) []jlm.Role {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []jlm.Role
+	for i := range g.Ops {
+		for _, w := range g.Ops[i].Weight {
+			out = append(out, w.Role)
+		}
+	}
+	return out
 }

@@ -241,7 +241,7 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 	for i := range ts {
 		ts[i].Owner = jlm.OwnerOther
 	}
-	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, src, towerTook(taken, name), &m.Readout, motionRunConfig(m), 0); err != nil {
+	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: ts}, jlm.Projector{Name: name}, geom, src, towerTook(taken, name), true, motionRunConfig(m), 0); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
 	if s.Vision == nil {

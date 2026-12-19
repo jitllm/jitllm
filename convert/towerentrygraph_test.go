@@ -51,22 +51,17 @@ func sourceOfFile(f *jlm.File) *jlm.Source {
 	return s
 }
 
-// TestAStatedEntryIsTheLoweredOne holds that every family's entry and head,
-// stated as graphs, are the graphs its opcode programs lower to.
+// TestEveryFamilyStatesItsEntryAndHead holds that every family states its
+// entry, its head and the rest of what a tower runs as GRAPHS, and that the
+// container carries them.
 //
-// The comparison itself is the converter's (stateTowerGraphs, sameTowerGraph):
-// it runs on every model anyone converts, not only on a fixture, because a
-// statement is a family's and the numbers in it are a model's. What this gate
+// There is nothing else left to run one: a tower's ops are the statement's,
+// and a container carrying none is refused at Open by name. What this gate
 // adds is the sweep -- every family, each with a fixture whose every parameter
 // and buffer is randomised -- and the count, so a family added to the library
-// and left unstated shows up as a family the opcodes still run.
-//
-// What the programs lower to is what the engine ran, so a statement that
-// differs from them changes a tower's arithmetic, and the end-to-end gates
-// cannot see most of what could differ: a patchify over the wrong window, a
-// matrix read at the wrong stride and a merge of the wrong span all encode a
-// picture, all differ from a blank, and all give the wrong rows.
-func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
+// and left unstated shows up as a family that cannot be opened rather than as
+// a family that silently runs something else.
+func TestEveryFamilyStatesItsEntryAndHead(t *testing.T) {
 	stated, ran := 0, 0
 	for _, name := range everyTowerFixture() {
 		t.Run(name, func(t *testing.T) {
@@ -98,10 +93,9 @@ func towerFixtureConfig(name string) []Option {
 	return []Option{WithModelConfig(testmodels.Path(cfg))}
 }
 
-// everyTowerFixture is every family whose entry and head a fixture pair holds
-// to its program. A family added to the library is added here, stated or not:
-// what it shows while it is unstated is how much of the opcode program is
-// left (RULE 11d).
+// everyTowerFixture is every family a fixture pair converts, whose entry and
+// head the conversion states as graphs. A family added to the library is added
+// here (RULE 11d).
 func everyTowerFixture() []string {
 	return []string{
 		"synth-gemma4v", "synth-glm4v", "synth-glm4vmoe", "synth-hunyuanvl",
@@ -112,9 +106,8 @@ func everyTowerFixture() []string {
 	}
 }
 
-// statedTowerGraphs converts one family's fixture -- which is where the
-// statement is held to its program -- and reports whether the container came
-// out carrying both graphs.
+// statedTowerGraphs converts one family's fixture and reports whether the
+// container came out carrying every graph a tower runs.
 func statedTowerGraphs(t *testing.T, name string) bool {
 	t.Helper()
 	src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
@@ -147,7 +140,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 	}
 	// A family that reads a video reads a group of frames through an entry of
 	// its own, which is a statement like any other.
-	if vd := tw.Video; vd != nil && len(vd.Entry.Ops) > 0 && vd.EntryGraph == "" {
+	if vd := tw.Video; vd != nil && !vd.AsPictures() && vd.EntryGraph == "" {
 		t.Logf("%v states no graph for its video's entry yet", v.Projector)
 		return false
 	}

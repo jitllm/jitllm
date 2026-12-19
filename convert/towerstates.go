@@ -23,7 +23,6 @@ type mjTower struct {
 	// Pre, by the class its config.json names (WithModelConfig): what a
 	// GGUF of that class does not state.
 	Processors map[string][]mjPreStep `json:"processors"`
-	Entry      []mjTowerOp            `json:"entry"`
 	Block      mjTowerBlock           `json:"block"`
 	// Graph is what its blocks RUN, as the graph language states a block --
 	// the ops over the tensors the inventory holds. Block states the numbers
@@ -38,7 +37,6 @@ type mjTower struct {
 	EntryGraph *mjGraph    `json:"entry_graph"`
 	HeadGraph  *mjGraph    `json:"head_graph"`
 	Shape      *mjRowShape `json:"shape"`
-	Head       []mjTowerOp `json:"head"`
 	Span       mjTowerSpan `json:"span"`
 	Tables     []mjTable   `json:"tables"`
 	Marks      *mjMarks    `json:"marks"`
@@ -50,12 +48,12 @@ type mjTower struct {
 	// states, by role name, which then leave the container.
 	Let   [][2]string `json:"let"`
 	Drops []string    `json:"drops"`
-	// Readout is a motion denoiser's readout (jlm.Motion.Readout): a
-	// program of no inputs over the picture table, run once the last step
-	// has written it. ReadoutGraph is the same thing as the graph language
-	// states it, which is what the converter stores and a reader runs.
-	Readout      []mjTowerOp `json:"readout"`
-	ReadoutGraph *mjGraph    `json:"readout_graph"`
+	// ReadoutGraph is a motion denoiser's readout: a graph of no inputs over
+	// the picture table, run once the last step has written it.
+	ReadoutGraph *mjGraph `json:"readout_graph"`
+	// ClipDrop is the rows a clip front's entry leaves out of its live rows,
+	// an expression (jlm.Tower.ClipDrop).
+	ClipDrop string `json:"clip_drop"`
 	// ReadoutRows is how many rows the readout works over, an expression.
 	ReadoutRows string `json:"readout_rows"`
 	exprs       map[string]*jinja.Expr
@@ -133,7 +131,6 @@ type mjKind struct {
 	Require  []mjRequire `json:"require"`
 	Next     mjGrid      `json:"next"`
 	From     []string    `json:"from"`
-	Ops      []mjTowerOp `json:"ops"`
 	// Graph is the kind's ops as the graph language states them: the same
 	// ops over the same weights the program above lowers to, which is what
 	// the converter stores and a reader runs.
@@ -144,8 +141,7 @@ type mjKind struct {
 // tensors of role Of are stored at, the tapped block's, its expressions
 // reading tap (the block, and dims, the tensor's shape there).
 type mjTaps struct {
-	Of   string      `json:"of"`
-	Prog []mjTowerOp `json:"prog"`
+	Of string `json:"of"`
 	// Graph is the tap as the graph language states it: the same ops over the
 	// same weights the program above lowers to, which is what the converter
 	// stores and a reader runs.
@@ -320,19 +316,17 @@ type mjTowerSpan struct {
 	GridDiv     string   `json:"grid_div"`
 }
 
+// towerOps is every op a stated PROGRAM names, by name. A tower's own ops
+// are graphs now; what is left is the little programs a block's statement
+// states beside its graph -- an indexer's key, query and weight, a delta
+// rule's decay and gate, a residual stream's mixing.
 func towerOps() map[string]jlm.OpCode {
 	return map[string]jlm.OpCode{
-		"patchify": jlm.TOpPatchify, "linear": jlm.TOpLinear, "pos_table": jlm.TOpPosTable, "add": jlm.TOpAdd,
-		"layer_norm": jlm.TOpLayerNorm, "rms_norm": jlm.TOpRMSNorm, "regroup": jlm.TOpRegroup, "lead_row": jlm.TOpLeadRow,
-		"drop_rows": jlm.TOpDropRows, "stated": jlm.TOpStated, "pool": jlm.TOpPool, "fold": jlm.TOpFold,
-		"scale": jlm.TOpScale, "sum": jlm.TOpSum, "max": jlm.TOpMax, "concat": jlm.TOpConcat, "slice": jlm.TOpSlice,
-		"mark_row": jlm.TOpMarkRow, "tail_row": jlm.TOpTailRow, "append_row": jlm.TOpAppendRow, "sub": jlm.TOpSub,
-		"pos_resample": jlm.TOpPosResample, "rope": jlm.TOpRope, "ngram_rows": jlm.TOpNGramRows, "tail_conv": jlm.TOpTailConv,
-		"shift": jlm.TOpShift, "row_break": jlm.TOpRowBreak, "wrap_rows": jlm.TOpWrapRows, "pos_axes": jlm.TOpPosAxes,
-		"pos_buckets": jlm.TOpPosBuckets, "table_rows": jlm.TOpTableRows, "rows_attend": jlm.TOpRowsAttend,
-		"unfold": jlm.TOpUnfold, "conv": jlm.TOpConv, "upsample": jlm.TOpUpsample, "frames": jlm.TOpFrames, "pic_floats": jlm.TOpPicFloats,
-		"feature_norm": jlm.TOpFeatureNorm, "split_rows": jlm.TOpSplitRows, "row_conv": jlm.TOpRowConv, "gather": jlm.TOpGather, "gather_elems": jlm.TOpGatherElems,
-		"row_group_sum": jlm.TOpRowGroupSum, "row_group_mean": jlm.TOpRowGroupMean, "row_group_spread": jlm.TOpRowGroupSpread,
+		"linear": jlm.TOpLinear, "add": jlm.TOpAdd, "sub": jlm.TOpSub,
+		"layer_norm": jlm.TOpLayerNorm, "rms_norm": jlm.TOpRMSNorm, "stated": jlm.TOpStated,
+		"scale": jlm.TOpScale, "shift": jlm.TOpShift, "sum": jlm.TOpSum, "max": jlm.TOpMax,
+		"concat": jlm.TOpConcat, "slice": jlm.TOpSlice,
+		"rope": jlm.TOpRope, "ngram_rows": jlm.TOpNGramRows, "tail_conv": jlm.TOpTailConv,
 	}
 }
 
@@ -400,7 +394,7 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 	for _, r := range t.Require {
 		srcs = append(srcs, r.That)
 	}
-	pre, progs := slices.Clone(t.Pre), [][]mjTowerOp{t.Entry, t.Head, t.Readout}
+	pre := slices.Clone(t.Pre)
 	for _, c := range slices.Sorted(maps.Keys(t.Processors)) {
 		if len(t.Processors[c]) == 0 {
 			return fmt.Errorf("processor %q states no steps", c)
@@ -444,17 +438,15 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 				srcs = append(srcs, r.That)
 			}
 			srcs = append(srcs, k.If, k.Next.H, k.Next.W, k.Next.C)
-			progs = append(progs, k.Ops)
 		}
 	}
 	if tp := t.Taps; tp != nil {
 		if err := role(tp.Of); err != nil {
 			return err
 		}
-		progs = append(progs, tp.Prog)
 	}
 	if vd := t.Video; vd != nil {
-		pre, progs = append(slices.Clone(pre), vd.Pre...), append(progs, vd.Entry)
+		pre = append(slices.Clone(pre), vd.Pre...)
 		srcs = append(srcs, vd.DefaultFps, vd.MaxFrames, vd.Group, vd.If)
 		var pieces func([]mjPiece) error
 		pieces = func(ps []mjPiece) error {
@@ -494,17 +486,14 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 		}
 		srcs = append(append(srcs, p.Ints...), p.Floats...)
 	}
-	read, _, err := progsCheck(progs, []string{"untile", "clip_mask"}, nil, role)
-	if err != nil {
-		return err
-	}
-	srcs = append(srcs, read...)
-	srcs = append(srcs, t.ReadoutRows)
+	srcs = append(srcs, t.ReadoutRows, t.ClipDrop)
 	// What a picture's rows are is a statement every tower over a PICTURE
 	// makes: the engine reads it off the container, and a tower that states
 	// nothing leaves it reading zeros. A front that reads a clip's frames or
-	// a denoiser's own values has no picture grid and states none.
-	if len(t.Entry) > 0 && t.Entry[0].Op == "patchify" && (t.Shape == nil || t.Shape.Patch == "") {
+	// a denoiser's own values has no picture grid and states none; which it
+	// is, is the chain's to say (EntryRows).
+	picture := t.Chain == nil || t.Chain.EntryRows == ""
+	if picture && (t.Shape == nil || t.Shape.Patch == "") {
 		return fmt.Errorf("states nothing about what its picture's rows are cut from")
 	}
 	if sh := t.Shape; sh != nil {
@@ -712,35 +701,14 @@ func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
 func (t *mjTower) state(by string, s *jlm.Source, src jinja.Value, longestEdge int32, took func(mjTowerOp) error) (*jlm.Tower, error) {
-	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), src, took, nil, runConfig(s.Vision), 0)
-}
-
-// programs is each op list t states as a program: its entry, its head, each
-// chain kind's, its video's entry and its taps'.
-func (t *mjTower) programs() [][]mjTowerOp {
-	out := [][]mjTowerOp{t.Entry, t.Head}
-	if len(t.Readout) > 0 {
-		out = append(out, t.Readout)
-	}
-	if t.Chain != nil {
-		for _, k := range t.Chain.Kinds {
-			out = append(out, k.Ops)
-		}
-	}
-	if t.Video != nil {
-		out = append(out, t.Video.Entry)
-	}
-	if t.Taps != nil {
-		out = append(out, t.Taps.Prog)
-	}
-	return out
+	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), src, took, false, runConfig(s.Vision), 0)
 }
 
 // stateOf is the tower t states over s's tensors, projector proj's, its
 // geometry geom, took (where not nil) called with each op its programs run,
 // its readout stated into readout where that is not nil.
 func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, src jinja.Value, took func(mjTowerOp) error,
-	readout *jlm.Program, rc *jlm.Config, base int) (*jlm.Tower, error) {
+	readout bool, rc *jlm.Config, base int) (*jlm.Tower, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
 	held := func(n string) bool {
@@ -807,12 +775,6 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		return nil, err
 	}
 	roles := rolesByName()
-	pb := &stateProg{where: fmt.Sprintf("%s: %v", by, proj), value: value, num: num, facts: facts, took: took,
-		role: func(n string) (jlm.Role, bool) {
-			r, ok := roles[n]
-			return r, ok
-		}}
-	prog := pb.prog
 	kinds, err := towerSteps()
 	if err != nil {
 		return nil, err
@@ -843,44 +805,13 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	if out.Pre, err = steps(t.Pre); err != nil {
 		return nil, err
 	}
-	// The entry's input is the picture, where an op reads it: the first op
-	// that runs reads it unless it names its inputs, and any op may name it.
-	// An entry that never does (a clip's frames, read from the call) has none.
-	entryIn, first := 0, true
-	for _, o := range t.Entry {
-		if o.If != "" {
-			on, err := value(o.If)
-			if err != nil {
-				return nil, err
-			}
-			if !on.IsTruthy() {
-				continue
-			}
-		}
-		if first && o.In == nil || slices.Contains(o.In, "in") {
-			entryIn = 1
-		}
-		first = false
-	}
-	if out.Entry, err = prog(t.Entry, entryIn, held); err != nil {
-		return nil, err
-	}
 	var chainShapes [][2]int
 	if ch := t.Chain; ch != nil {
-		if chainShapes, err = t.chain(s, ch, out, rc, base, facts, src, jlm.OwnerOther, value, num, require, let, prog); err != nil {
+		if chainShapes, err = t.chain(s, ch, out, rc, base, facts, src, jlm.OwnerOther, value, num, require, let); err != nil {
 			return nil, err
 		}
 	}
-	if out.Head, err = prog(t.Head, 1+len(out.HeadFrom), held); err != nil {
-		return nil, err
-	}
-	if readout != nil {
-		if len(t.Readout) == 0 {
-			return nil, fmt.Errorf("convert: %s: %v: the tower states no readout", by, proj)
-		}
-		if *readout, err = prog(t.Readout, 0, held); err != nil {
-			return nil, err
-		}
+	if readout {
 		if t.ReadoutGraph == nil {
 			return nil, fmt.Errorf("convert: %s: %v: states no graph for its readout", by, proj)
 		}
@@ -892,7 +823,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout's rows: %w", by, proj, err)
 		}
-		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n), *readout)
+		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n))
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
 		}
@@ -942,6 +873,13 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if out.Shape, err = towerShapeOf(sh, int(out.Block.Window), num, value); err != nil {
 			return nil, err
 		}
+	}
+	if t.ClipDrop != "" {
+		n, err := num(t.ClipDrop)
+		if err != nil {
+			return nil, fmt.Errorf("convert: %s: %v: the clip's dropped rows: %w", by, proj, err)
+		}
+		out.ClipDrop = int32(n)
 	}
 	if f := b.Full; f != nil {
 		n, err := num(f.Count)
@@ -1054,11 +992,6 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if v.Pre, err = steps(vd.Pre); err != nil {
 			return nil, err
 		}
-		if len(vd.Entry) != 0 {
-			if v.Entry, err = prog(vd.Entry, max(vd.Inputs, 1), held); err != nil {
-				return nil, err
-			}
-		}
 		if v.Prompt, err = prompt(vd.Prompt, s, &out.Span, num); err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the video's prompt: %w", by, proj, err)
 		}
@@ -1073,13 +1006,10 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 			return nil, err
 		}
 		// A tap reads the rows its block leaves and writes as many as the
-		// head does, so it is held over the same grid and the same count as
-		// the head is.
+		// head does, so its graph is bound over the same grid the head's is.
 		tapProbe, tapRows := [2]int{24, 16}, 24*16
 		if out.Shape != nil && out.Shape.Patch >= 1 {
-			gw, gh := probeGrid(out, 24, 16)
-			tapProbe = [2]int{gw, gh}
-			tapRows = gw*gh + int(out.Shape.Lead) + int(out.Shape.Tail)
+			tapRows += int(out.Shape.Lead) + int(out.Shape.Tail)
 		}
 		at := map[int32][]uint64{}
 		r := roles[tp.Of]
@@ -1097,20 +1027,14 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 			}
 			tap.AsDict().Set("dims", jinja.NewList(ds))
 			facts["tap"] = tap
-			p, err := prog(tp.Prog, 1, held)
+			if tp.Graph == nil {
+				return nil, fmt.Errorf("convert: %s: %v: states no graph for its taps", by, proj)
+			}
+			g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts, names, b, tapProbe, tapRows)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
 			}
-			rec := jlm.TowerTap{Block: b, Prog: p}
-			if tp.Graph != nil && rc != nil && s.Vision != nil {
-				g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts,
-					names, b, tapProbe, tapRows, p)
-				if err != nil {
-					return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
-				}
-				rec.Graph = g
-			}
-			out.Taps = append(out.Taps, rec)
+			out.Taps = append(out.Taps, jlm.TowerTap{Block: b, Graph: g})
 		}
 		delete(facts, "tap")
 	}
@@ -1230,6 +1154,24 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	return out, nil
 }
 
+// graphs is every graph t states: its entry, its head, its readout, each
+// chain kind's, its video's entry and its taps'.
+func (t *mjTower) graphs() []*mjGraph {
+	out := []*mjGraph{t.EntryGraph, t.HeadGraph, t.ReadoutGraph}
+	if t.Chain != nil {
+		for _, k := range t.Chain.Kinds {
+			out = append(out, k.Graph)
+		}
+	}
+	if t.Video != nil {
+		out = append(out, t.Video.EntryGraph)
+	}
+	if t.Taps != nil {
+		out = append(out, t.Taps.Graph)
+	}
+	return slices.DeleteFunc(out, func(g *mjGraph) bool { return g == nil })
+}
+
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
 func libraryTower(p jlm.Projector) (*mjTower, string, error) {
@@ -1244,8 +1186,7 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 // facts set while its kind and program are read.
 func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, rc *jlm.Config, base int, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
-	require func([]mjRequire) error, let func([][2]string) error,
-	prog func([]mjTowerOp, int, func(string) bool) (jlm.Program, error)) ([][2]int, error) {
+	require func([]mjRequire) error, let func([][2]string) error) ([][2]int, error) {
 	names, err := readTensorNames()
 	if err != nil {
 		return nil, err
@@ -1319,22 +1260,16 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, rc *jlm.Conf
 		if err != nil {
 			return nil, err
 		}
-		p, err := prog(kind.Ops, 1+len(from), func(r string) bool { return has[r] })
+		cb := jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from}
+		if kind.Graph == nil {
+			return nil, fmt.Errorf("convert: block %d states no graph", i)
+		}
+		g, sh, err := chainBlockGraph(rc, s, base+i, own, kind.Graph, src, facts, names, &cb)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("convert: block %d: %w", i, err)
 		}
-		cb := jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from, Prog: p}
-		// What the block RUNS is its kind's statement, held to what its
-		// program lowers to while both are written.
-		shape := [2]int{int(cb.Rows), int(cb.Width)}
-		if kind.Graph != nil && rc != nil {
-			g, sh, err := chainBlockGraph(rc, s, base+i, own, kind.Graph, src, facts, names, &cb, p)
-			if err != nil {
-				return nil, fmt.Errorf("convert: block %d: %w", i, err)
-			}
-			cb.Graph, shape = g, sh
-		}
-		shapes = append(shapes, shape)
+		cb.Graph = g
+		shapes = append(shapes, sh)
 		out.Chain = append(out.Chain, cb)
 		stage, err := num(ch.Stage)
 		if err != nil {

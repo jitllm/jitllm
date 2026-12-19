@@ -8,7 +8,7 @@ import (
 )
 
 // The operands an OpGatherRows index expression reads (an ArgIn's Index):
-// the container's (jlm.GatherRow...), which states them in a TOpGather.
+// the container's (jlm.GatherRow...), which names them for an index.
 const (
 	GatherRow      = jlm.GatherRow
 	GatherOutRows  = jlm.GatherOutRows
@@ -83,7 +83,7 @@ func (x *Index) Attrs(r Arg) Attrs {
 func (x *Index) InLast() Arg { return x.Sub(x.In(GatherInRows), x.K(1)) }
 
 // StatedGather is a gather's attributes from the index e a container states
-// (TOpGather's Expr) and its bound term, 0 for none.
+// (jlm.Expr over the gather's operands) and its bound term, 0 for none.
 func StatedGather(e *jlm.Expr, bound int32) Attrs {
 	terms := make([]Term, len(e.Terms))
 	for k, t := range e.Terms {
@@ -104,7 +104,7 @@ func StatedGather(e *jlm.Expr, bound int32) Attrs {
 	return Attrs{Expr: terms, Span: int(bound)}
 }
 
-// GatherIndex is a's index as a container states it (TOpGather's Expr) and
+// GatherIndex is a's index as a container states it (jlm.Expr) and
 // its bound term: a constant a binary32 cannot hold exact.
 func GatherIndex(a Attrs) (*jlm.Expr, int32) {
 	e := &jlm.Expr{Terms: make([]jlm.Term, len(a.Expr))}

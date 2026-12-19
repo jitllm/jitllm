@@ -152,7 +152,7 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 	// The clip's statement reads no source keys yet: an expression that asks
 	// for one is undefined and refused, never silently zero.
 	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
-		jinja.NewDict(), towerTook(taken, proj), nil, audioRunConfig(a), int(nVis)); err != nil {
+		jinja.NewDict(), towerTook(taken, proj), false, audioRunConfig(a), int(nVis)); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
 	if err := a.Tower.Valid(); err != nil {

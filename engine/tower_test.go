@@ -84,10 +84,17 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	t.Logf("%d entries, %d blocks over %d rows, a head of %d rows: verified and composed", len(tg.Classes[0].Entry), len(tg.Blocks), tg.Rows, tg.Out)
 
 	// The violation: the head's matrix a tensor the container does not hold.
-	saved := v.Tower.Head.Ops[2].Bind[0]
-	v.Tower.Head.Ops[2].Bind[0] = jlm.RoleVProj2
+	undo := storedEdit(t, &v.Tower.HeadGraph, func(g *graph.Graph) int {
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpMatVec && len(o.Weight) > 0 {
+				o.Weight[0].Role = jlm.RoleVProj2
+				return 1
+			}
+		}
+		return 0
+	})
 	_, err = m.BuildSegment(model.InputPixels, 0)
-	v.Tower.Head.Ops[2].Bind[0] = saved
+	undo()
 	if err == nil || !strings.Contains(err.Error(), "does not hold") {
 		t.Fatalf("a head binding a tensor the container lacks lowered: %v", err)
 	}
@@ -407,7 +414,7 @@ func flatSpans(spans []model.Span) []int32 {
 // numerical gate sees: SmolVLM's own template writes "User:" before an
 // image-led turn and the picture where its placeholder ("<image>", read off
 // the template) stands. The picture's markers are its own rows, the head's
-// (TOpMarkRow), so its span is one run between the text's tokens.
+// (a marker gather), so its span is one run between the text's tokens.
 func TestChatSpansFollowTheTemplate(t *testing.T) {
 	m, _ := openSmolVLM(t)
 	defer m.Close()

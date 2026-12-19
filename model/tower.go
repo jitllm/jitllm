@@ -65,21 +65,21 @@ type TowerGraphs struct {
 	// windows (towerTiles); full says block i attends the whole picture.
 	GridDiv, Merge, Window int
 	// Line and Ends are the rows the head adds to the merged grid's: Line
-	// after each of its rows (TOpRowBreak), Ends before and after it
-	// (TOpWrapRows); Frame the merge they count the grid over.
+	// after each of its rows, Ends before and after it; Frame the merge they
+	// count the grid over.
 	Line, Ends, Frame int
 	// Trim is the break rows the frame leaves off its last row: 1 where the
-	// head breaks after each merged row but the last (TOpRowBreak's Offset).
+	// head breaks after each merged row but the last.
 	Trim int
 	// Fixed is the rows the head writes for a square whatever its grid,
-	// its marker rows aside (a resampler's queries, TOpRowsAttend); 0 for
+	// its marker rows aside (a resampler's queries attend); 0 for
 	// a head whose rows follow the grid.
 	Fixed int
 	// Marks is the most marker rows the head writes around a square's rows
-	// (TOpMarkRow's Span and Offset), each run where the square names one
+	// (the runs before and after the grid), each run where the square names one
 	// (Square.Mark, Square.Trail).
 	Marks int
-	// Tail is the class rows after the patches (TOpTailRow).
+	// Tail is the class rows after the patches.
 	Tail int
 	// Geometry is how a picture becomes the tower's squares
 	// (jlm.PictureGeometry, PictureSquares).
@@ -233,11 +233,17 @@ func (m *Model) bindTower(c *jlm.File) error {
 	return nil
 }
 
-// tapBinds says tap tp's program binds role r.
+// tapBinds says tap tp's graph binds role r.
 func tapBinds(tp jlm.TowerTap, r jlm.Role) bool {
-	for _, op := range tp.Prog.Ops {
-		if slices.Contains(op.Bind, r) {
-			return true
+	g, err := graph.DecodeUnverified([]byte(tp.Graph), -1)
+	if err != nil {
+		return false
+	}
+	for i := range g.Ops {
+		for _, w := range g.Ops[i].Weight {
+			if w.Role == r {
+				return true
+			}
 		}
 	}
 	return false
@@ -359,19 +365,24 @@ func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 
 // ClipRows is the frames a clip of n samples makes in the audio tower's
 // entry and the rows of them the blocks read, both from the stated entry:
-// the centred frames one more than its hops (TOpFrames), the clip's those
-// the feature norm keeps (its Offset fewer), then each strided convolution's
-// output side, (L + 2*Offset - Span)/Stride + 1.
+// the centred frames one more than its hops, the clip's those the feature
+// norm keeps (ClipDrop fewer), then each strided convolution's output side,
+// (L + 2*Offset - Taps)/Stride + 1.
 func (m *Model) ClipRows(n int) (frames, rows int) {
-	for _, op := range m.Container.Vision().Audio.Tower.Entry.Ops {
-		switch {
-		case op.Code == jlm.TOpFrames:
-			frames = n/int(op.Stride) + 1
-			rows = frames
-		case op.Code == jlm.TOpFeatureNorm:
-			rows -= int(op.Offset)
-		case (op.Code == jlm.TOpUnfold || op.Code == jlm.TOpConv) && op.Stride > 1:
-			rows = max(rows+2*int(op.Offset)-int(op.Span), 0)/int(op.Stride) + 1
+	a := m.Container.Vision().Audio
+	if a == nil || a.Tower == nil || a.Hop == 0 {
+		return 0, 0
+	}
+	g, err := graph.DecodeUnverified([]byte(a.Tower.EntryGraph), -1)
+	if err != nil {
+		return 0, 0
+	}
+	frames = n/int(a.Hop) + 1
+	rows = frames - int(a.Tower.ClipDrop)
+	for i := range g.Ops {
+		o := &g.Ops[i]
+		if (o.Kind == graph.OpUnfold || o.Kind == graph.OpConv) && o.Attr.Stride > 1 {
+			rows = max(rows+2*o.Attr.Offset-o.Attr.Taps, 0)/o.Attr.Stride + 1
 		}
 	}
 	return frames, rows
@@ -537,10 +548,6 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			"with a converter that states this family (jlm.Tower)", v.Projector)
 	}
 	dense := m.TowerFacts(jlm.DenseBlock)
-	ops := t.Entry.Ops
-	if len(ops) == 0 || ops[0].Code != jlm.TOpPatchify || t.Entry.NIn != 1 {
-		return nil, fmt.Errorf("model: the tower's entry does not begin with the picture's patches")
-	}
 	geom := t.Geometry
 	if geom == nil {
 		return nil, fmt.Errorf("model: the container states no picture geometry (%v): convert it again", v.Projector)
@@ -553,15 +560,6 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 	if sh == nil {
 		return nil, fmt.Errorf("model: the container states no shape for its tower's picture rows (%v): "+
 			"convert it again", v.Projector)
-	}
-	// While the opcode programs are still carried beside the statement, a
-	// container states the same thing twice and the two can disagree: a
-	// stated shape with the programs of another head reserves one count per
-	// picture and runs another. It is held here rather than left to whoever
-	// reads one of them, and goes with the programs.
-	if was := graph.TowerShapeOf(t); was != *sh {
-		return nil, fmt.Errorf("model: the container states its picture's rows as %+v and its tower's ops read as %+v: "+
-			"convert it again", *sh, was)
 	}
 	P := int(sh.Patch)
 	tg := &TowerGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
@@ -924,9 +922,8 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 		}
 		band, a.PicPass = bb.G, graph.PicFinish
 	}
-	p := &t.Entry
 	b := graph.NewBlock(-1)
-	P := int(p.Ops[0].Span)
+	P := int(t.Shape.Patch)
 	pix := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "pixels", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	if a.PicLive && grid*P*P > a.Area() || !a.PicLive && a.PicW*a.PicH != grid*P*P {
 		return nil, nil, fmt.Errorf("a %dx%d picture is not %d patches of %d", a.PicW, a.PicH, grid, P)
@@ -964,19 +961,18 @@ func towerRotary(t *jlm.Tower) (*graph.Graph, []float32) {
 	return composer.TableGraph(TowerRotaryOf(t), 0), append(r.TabPlanes(len(axes)), axes...)
 }
 
-// towerRotaryOf is the blocks' rotary as their graphs state it: every turned
+// TowerRotaryOf is the blocks' rotary as their graphs state it: every turned
 // pair's element, each row's position the cell of the grid in the order the
-// patch gather lays the rows out (TOpPatchify's Width and Offset).
+// patch gather lays the rows out (the stated shape's merge and lead rows).
 func TowerRotaryOf(t *jlm.Tower) graph.Rotary {
 	g := graph.Rotary{Base: float64(t.Block.Rope.Base), Grid: true}
 	for _, run := range t.Block.Rope.Runs {
 		g.NRot += 2 * int(run.Pairs)
 	}
-	if ops := t.Entry.Ops; len(ops) > 0 && ops[0].Code == jlm.TOpPatchify {
-		g.Lead = int(ops[0].Offset)
+	if sh := t.Shape; sh != nil {
+		g.Lead, g.Merge, g.Window = int(sh.Lead), int(sh.Merge), int(sh.Window)
 	}
 	g.Origin = int(t.Block.Rope.Origin)
-	g.Merge, g.Window = graph.TowerTiles(t)
 	return g
 }
 
@@ -989,7 +985,7 @@ type Square struct {
 	Gw, Gh                 int
 	// Mark and Trail are the first rows of the square's marker runs in the
 	// head's table plus one, before its rows and after them, 0 for none, and
-	// MarkN and TrailN their lengths (TOpMarkRow, composer.RequestMark and
+	// MarkN and TrailN their lengths (composer.RequestMark and
 	// RequestTrail).
 	Mark, Trail, MarkN, TrailN int
 	// Cw x Ch is the canvas the resized picture is laid on and (Cx, Cy) its

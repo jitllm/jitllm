@@ -203,14 +203,17 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the soft rows are NMSE %.3e from the reference (bound 1e-3)", clean)
 	}
 	rec := v.Tower
-	last := rec.Head.Ops[len(rec.Head.Ops)-1]
+	// The row the head appends is the hard table's, at the offset its gather
+	// states (graph.AppendRow): the stated graph is the artefact, so the row
+	// the gate reads comes from it.
+	row := appendedRow(t, rec.HeadGraph)
 	var hard []float32
 	for _, x := range m.TowerDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			hard = x.V
 		}
 	}
-	mark := hard[int(last.Offset)*D : (int(last.Offset)+1)*D]
+	mark := hard[row*D : (row+1)*D]
 	for j, x := range rows[soft*D:] {
 		if x != mark[j] {
 			t.Fatalf("the marker's row's element %d is %v, the hard table's %v", j, x, mark[j])
@@ -220,13 +223,17 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	// The violations, each a rewrite of the stated graph.
 	uir := -1
 	for i, cb := range rec.Chain {
-		ops := cb.Prog.Ops
-		o := ops[len(ops)-1]
-		plain := true
-		for _, op := range ops {
-			plain = plain && op.Code != jlm.TOpUnfold && op.Code != jlm.TOpRowsAttend
+		cg, err := graph.DecodeUnverified([]byte(cb.Graph), -1)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if plain && o.Code == jlm.TOpAdd && o.In[0] == 0 && uir < 0 {
+		o := &cg.Ops[len(cg.Ops)-1]
+		plain := true
+		for j := range cg.Ops {
+			k := cg.Ops[j].Kind
+			plain = plain && k != graph.OpUnfold && k != graph.OpRowsAttend
+		}
+		if plain && o.Kind == graph.OpAdd && len(o.In) == 2 && o.In[0] == cg.In[0] && uir < 0 {
 			uir = i
 		}
 	}
@@ -305,4 +312,33 @@ func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
 	}
 	*dst = string(raw)
 	return func() { *dst = was }
+}
+
+// appendedRow is the table row a stored head's gather appends after the
+// picture's rows: the constant its index adds to the input's row count
+// (graph.AppendRow).
+func appendedRow(t *testing.T, stored string) int {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(g.Ops) - 1; i >= 0; i-- {
+		o := &g.Ops[i]
+		if o.Kind != graph.OpGatherRows {
+			continue
+		}
+		for _, term := range o.Attr.Expr {
+			if term.Fn != graph.MapAdd {
+				continue
+			}
+			for _, a := range term.Args {
+				if a.Kind == graph.ArgConst && a.Const > 0 {
+					return int(a.Const)
+				}
+			}
+		}
+	}
+	t.Fatal("VIOLATION: the stored head appends no table row, so this gate proved nothing")
+	return 0
 }
