@@ -179,16 +179,31 @@ func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value,
 	tower := towerGraphFacts(s, geom, src, t)
 	P := int(t.Shape.Patch)
 	gw, gh := probeGrid(t, 24, 16)
-	for _, part := range []struct {
+	parts := []struct {
 		what  string
 		said  *mjGraph
 		prog  *jlm.Program
 		width int
+		ins   int
 		to    *string
 	}{
-		{"entry", lt.EntryGraph, &t.Entry, 3 * P * P, &t.EntryGraph},
-		{"head", lt.HeadGraph, &t.Head, embd, &t.HeadGraph},
-	} {
+		{"entry", lt.EntryGraph, &t.Entry, 3 * P * P, 1, &t.EntryGraph},
+		{"head", lt.HeadGraph, &t.Head, embd, 1, &t.HeadGraph},
+	}
+	// A video's entry reads a group of frames as the conv3d's planes rather
+	// than one picture, so it is a statement of its own over as many inputs
+	// as the group holds.
+	if v := t.Video; v != nil && lt.Video != nil && len(v.Entry.Ops) > 0 {
+		parts = append(parts, struct {
+			what  string
+			said  *mjGraph
+			prog  *jlm.Program
+			width int
+			ins   int
+			to    *string
+		}{"video's entry", lt.Video.EntryGraph, &v.Entry, 3 * P * P, max(int(v.Entry.NIn), 1), &v.EntryGraph})
+	}
+	for _, part := range parts {
 		if len(part.prog.Ops) == 0 {
 			continue
 		}
@@ -208,8 +223,11 @@ func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value,
 			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
 		}
 		ob := graph.NewBlock(-1)
-		in := ob.In("rows", part.width)
-		out, err := graph.LowerProgram(ob, t, part.prog, []graph.ValueID{in}, gw*gh, f)
+		ins := make([]graph.ValueID, part.ins)
+		for k := range ins {
+			ins[k] = ob.In("rows", part.width)
+		}
+		out, err := graph.LowerProgram(ob, t, part.prog, ins, gw*gh, f)
 		if err != nil {
 			return fmt.Errorf("lowering the %s's program: %w", part.what, err)
 		}

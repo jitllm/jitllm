@@ -17,15 +17,19 @@ import (
 // facts; each video expression one over the video's operands (videoOperands;
 // a sized count's are sampled and filled).
 type mjVideo struct {
-	DefaultFps string       `json:"default_fps"`
-	Count      mjVideoExpr  `json:"count"`
-	Index      mjVideoExpr  `json:"index"`
-	Once       bool         `json:"once"`
-	MaxFrames  string       `json:"max_frames"`
-	Group      string       `json:"group"`
-	Sized      mjVideoExpr  `json:"sized"`
-	Pre        []mjPreStep  `json:"pre"`
-	Entry      []mjTowerOp  `json:"entry"`
+	DefaultFps string      `json:"default_fps"`
+	Count      mjVideoExpr `json:"count"`
+	Index      mjVideoExpr `json:"index"`
+	Once       bool        `json:"once"`
+	MaxFrames  string      `json:"max_frames"`
+	Group      string      `json:"group"`
+	Sized      mjVideoExpr `json:"sized"`
+	Pre        []mjPreStep `json:"pre"`
+	Entry      []mjTowerOp `json:"entry"`
+	// EntryGraph is that entry as the graph language states it: the same ops
+	// over the same weights the program above lowers to, which is what the
+	// converter stores and a reader runs.
+	EntryGraph *mjGraph     `json:"entry_graph"`
 	Stride     *mjVideoExpr `json:"stride"`
 	Prompt     []mjPiece    `json:"prompt"`
 	Template   string       `json:"template"`

@@ -145,6 +145,12 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Logf("%v states no graph for its head yet", v.Projector)
 		return false
 	}
+	// A family that reads a video reads a group of frames through an entry of
+	// its own, which is a statement like any other.
+	if vd := tw.Video; vd != nil && len(vd.Entry.Ops) > 0 && vd.EntryGraph == "" {
+		t.Logf("%v states no graph for its video's entry yet", v.Projector)
+		return false
+	}
 	// The graphs the container carries are the STATEMENT's, not the programs'
 	// lowering, so a reader of them reads what the family says.
 	for _, g := range []string{tw.EntryGraph, tw.HeadGraph} {

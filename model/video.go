@@ -333,12 +333,23 @@ func videoEntry(t *jlm.Tower, px0, px1 uint8, grid, extra, side int, f graph.Fac
 		// their sums.
 		a.PicPass = graph.PicFinish
 	}
-	P := int(v.Entry.Ops[0].Span)
+	if t.Shape == nil {
+		return nil, fmt.Errorf("the container states no shape for its tower's picture rows: convert it again")
+	}
+	P := int(t.Shape.Patch)
 	b := graph.NewBlock(-1)
 	f0 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	a.Pixels, a.PicFrame = px1, true
 	f1 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame.next", Width: 3 * P * P}}, nil, a, nil, nil)[0]
-	out, err := graph.LowerProgram(b, t, &v.Entry, []graph.ValueID{f0, f1}, grid+extra, f)
+	// The entry the family STATES, bound to this class; the opcode program it
+	// was held to at conversion is not read here.
+	var out graph.ValueID
+	var err error
+	if v.EntryGraph != "" {
+		out, err = towerStored(b, v.EntryGraph, []graph.ValueID{f0, f1}, grid)
+	} else {
+		out, err = graph.LowerProgram(b, t, &v.Entry, []graph.ValueID{f0, f1}, grid+extra, f)
+	}
 	if err != nil {
 		return nil, err
 	}

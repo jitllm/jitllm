@@ -34,6 +34,11 @@ type Video struct {
 	// last square.
 	Pre   []PreStep
 	Entry Program
+	// EntryGraph is that entry as a graph, one for every picture class, as
+	// the graph package stores one (graph.Encode): what the family STATES,
+	// which is what a reader runs. The program above is what it was held to
+	// while both were written.
+	EntryGraph string
 	// Frames is how a frame read as a picture becomes the tower's squares
 	// where its steps are its own, nil where they are the picture's. It is
 	// written after the picture's geometry, in the vision section's tail.
