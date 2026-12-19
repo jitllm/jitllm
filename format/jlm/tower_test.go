@@ -1,6 +1,8 @@
 package jlm
 
 import (
+	"bytes"
+	"encoding/binary"
 	"reflect"
 	"strings"
 	"testing"
@@ -98,11 +100,33 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	}
 	b := encodeVision(&Vision{NLayer: 12, NEmbd: 768, NHead: 12, ImageSize: 512, PatchSize: 16, Scale: 4,
 		Eps: 1e-6, Tower: sampleTower(t)})
-	for n := len(b) - 1; n > len(b)-120; n-- {
+	// The graph record is the LAST of the section's optional tail records, so
+	// a cut that removes the whole of it leaves a container from before it,
+	// which reads. A cut that lands INSIDE it must be refused: a half-read
+	// record would leave a tower running graphs nobody wrote.
+	at := graphsRecordAt(t, b)
+	for n := len(b) - 1; n > at; n-- {
 		if _, err := decodeVision(b[:n]); err == nil {
-			t.Fatalf("a record cut to %d of %d bytes decoded", n, len(b))
+			t.Fatalf("a record cut to %d of %d bytes decoded, its graphs opening at %d", n, len(b), at)
 		}
 	}
+	if _, err := decodeVision(b[:at]); err != nil {
+		t.Fatalf("a container cut back to before its graph record, which is one from before the record: %v", err)
+	}
+}
+
+// graphsRecordAt is the offset the vision section's graph record opens at,
+// which a gate cutting bytes off the end needs to tell a half-read record
+// from a container written before there was one.
+func graphsRecordAt(t *testing.T, b []byte) int {
+	t.Helper()
+	var tag [4]byte
+	binary.LittleEndian.PutUint32(tag[:], graphsTag)
+	at := bytes.LastIndex(b, tag[:])
+	if at < 0 {
+		t.Fatal("VIOLATION: the sample's bytes carry no graph record, so this gate would prove nothing")
+	}
+	return at
 }
 
 // TestATowersStoredGraphsReadBack holds that the entry and head graphs a
@@ -118,7 +142,16 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 		return &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
 	}
-	bare := encodeVision(mk())
+	// The bare arm is a container from BEFORE the record: a tower stating no
+	// graph of any kind and no shape, which is what an old one holds and
+	// what the engine refuses by name rather than running.
+	old := mk()
+	old.Tower.EntryGraph, old.Tower.HeadGraph, old.Tower.ReadoutGraph = "", "", ""
+	old.Tower.Shape = nil
+	for i := range old.Tower.Taps {
+		old.Tower.Taps[i].Graph = ""
+	}
+	bare := encodeVision(old)
 
 	v := mk()
 	v.Tower.EntryGraph, v.Tower.HeadGraph = "the entry's ops", "the head's ops"
@@ -126,7 +159,7 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 	if len(with) <= len(bare) {
 		t.Fatalf("VIOLATION: a tower with graphs encodes to %d bytes and one without to %d", len(with), len(bare))
 	}
-	if string(with[:len(bare)]) != string(bare) {
+	if at := graphsRecordAt(t, with); string(with[:at]) != string(bare) {
 		t.Error("VIOLATION: the graphs changed the bytes before them, so a container from before them is not itself")
 	}
 
