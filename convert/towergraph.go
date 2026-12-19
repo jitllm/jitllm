@@ -179,6 +179,12 @@ func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value,
 	tower := towerGraphFacts(s, geom, src, t)
 	P := int(t.Shape.Patch)
 	gw, gh := probeGrid(t, 24, 16)
+	// The rows a program is lowered over are the grid's and whatever the
+	// entry puts around them -- a class row before the grid, one after -- as
+	// the reader lowers them (towerEntry, towerHead over TowerGraphs.Rows).
+	// A head that drops the class row again counts from that total, and a
+	// grid alone would leave it one row short.
+	rows := gw*gh + int(t.Shape.Lead) + int(t.Shape.Tail)
 	parts := []struct {
 		what  string
 		said  *mjGraph
@@ -227,7 +233,7 @@ func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value,
 		for k := range ins {
 			ins[k] = ob.In("rows", part.width)
 		}
-		out, err := graph.LowerProgram(ob, t, part.prog, ins, gw*gh, f)
+		out, err := graph.LowerProgram(ob, t, part.prog, ins, rows, f)
 		if err != nil {
 			return fmt.Errorf("lowering the %s's program: %w", part.what, err)
 		}
@@ -338,6 +344,7 @@ func sameTowerGraph(what string, got, want *graph.Graph) error {
 		}
 		ga.Mscale, wa.Mscale = one(ga.Mscale), one(wa.Mscale)
 		ga.Eps, wa.Eps = float64(float32(ga.Eps)), float64(float32(wa.Eps))
+		ga.Expr, wa.Expr = atF32(ga.Expr), atF32(wa.Expr)
 		if !reflect.DeepEqual(ga, wa) {
 			return fmt.Errorf("%s op %d (%v) states attributes\n  %+v\nand its program lowers to\n  %+v",
 				what, i, a.Kind, ga, wa)
@@ -457,27 +464,52 @@ func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said 
 // not beside the other families', whose entry and head read nothing of the
 // sort. A chained tower's rows are numbers throughout: its grid comes from
 // the tower's own size rather than from a picture class.
-func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Value,
-	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int) error {
-	// An audio front is a chained tower too, and states none of this yet: its
-	// entry reads a clip's frames rather than a picture's patches, so it has
-	// no grid and no shape of one.
-	if lt.EntryGraph == nil && lt.HeadGraph == nil || s.Vision == nil {
+func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config, src jinja.Value,
+	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int, num func(string) (float64, error)) error {
+	// A front whose entry states no graph yet keeps its programs; a motion
+	// denoiser is one.
+	if lt.EntryGraph == nil && lt.HeadGraph == nil || rc == nil {
 		return nil
 	}
 	names, err := readTensorNames()
 	if err != nil {
 		return err
 	}
-	if out.Shape == nil || out.Shape.Patch < 1 {
+	f := towerDenseFacts(s, own)
+	// What the entry reads and over how many rows: whatever the chain states
+	// where it reads something other than a picture, else the picture's
+	// patches over its grid.
+	var entry [][2]int
+	var rows int
+	switch ch := lt.Chain; {
+	case ch != nil && len(ch.EntryIn) > 0:
+		for k, g := range ch.EntryIn {
+			w, err := num(g.W)
+			if err != nil {
+				return fmt.Errorf("the entry's input %d: %w", k, err)
+			}
+			r, err := num(g.H)
+			if err != nil {
+				return fmt.Errorf("the entry's input %d: %w", k, err)
+			}
+			entry = append(entry, [2]int{int(r), int(w)})
+		}
+	case out.Shape == nil || out.Shape.Patch < 1:
 		return fmt.Errorf("states nothing about what its picture's rows are cut from")
+	default:
+		side := int(s.Vision.ImageSize) / int(out.Shape.Patch)
+		if side < 1 {
+			return fmt.Errorf("a picture of %d pixels holds no patch of %d", s.Vision.ImageSize, out.Shape.Patch)
+		}
+		entry, rows = [][2]int{{0, 3 * int(out.Shape.Patch) * int(out.Shape.Patch)}}, side*side
 	}
-	rc, f := runConfig(s.Vision), towerDenseFacts(s, own)
-	side := int(s.Vision.ImageSize) / int(out.Shape.Patch)
-	if side < 1 {
-		return fmt.Errorf("a picture of %d pixels holds no patch of %d", s.Vision.ImageSize, out.Shape.Patch)
+	if ch := lt.Chain; ch != nil && ch.EntryRows != "" {
+		n, err := num(ch.EntryRows)
+		if err != nil {
+			return fmt.Errorf("the entry's rows: %w", err)
+		}
+		rows = int(n)
 	}
-	P := int(out.Shape.Patch)
 	// The head reads the last block's rows and, past them, each block its
 	// statement names; the entry reads the picture's patches.
 	head := [][2]int{{0, 0}}
@@ -493,19 +525,27 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Valu
 		}
 		head = append(head, shapes[j])
 	}
+	probe := [2]int{1, 1}
+	if out.Shape != nil && out.Shape.Patch >= 1 && s.Vision != nil {
+		if side := int(s.Vision.ImageSize) / int(out.Shape.Patch); side >= 1 {
+			probe = [2]int{side, side}
+		}
+	}
 	for _, part := range []struct {
 		what string
 		said *mjGraph
 		prog *jlm.Program
 		// ins is each input's rows and width, a row count of 0 meaning the
 		// call's live rows, as the picture op's are; rows is the count the
-		// program is lowered for.
+		// program is lowered for, and clip says the program's frames read a
+		// clip the reader hands them.
 		ins  [][2]int
 		rows int
+		clip bool
 		to   *string
 	}{
-		{"entry", lt.EntryGraph, &out.Entry, [][2]int{{0, 3 * P * P}}, side * side, &out.EntryGraph},
-		{"head", lt.HeadGraph, &out.Head, head, head[0][0], &out.HeadGraph},
+		{"entry", lt.EntryGraph, &out.Entry, entry, rows, out.Entry.NIn == 0, &out.EntryGraph},
+		{"head", lt.HeadGraph, &out.Head, head, head[0][0], false, &out.HeadGraph},
 	} {
 		if len(part.prog.Ops) == 0 {
 			continue
@@ -519,7 +559,15 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Valu
 			ins[k] = ob.In("rows", sh[1])
 			ob.G.Values[ins[k]].Rows = sh[0]
 		}
-		o, err := graph.LowerProgram(ob, out, part.prog, ins, part.rows, f)
+		prog := *part.prog
+		if part.clip {
+			// A clip's entry reads the sound the reader makes; the program
+			// states its frames with no input at all.
+			if prog, err = graph.ClipInput(prog); err != nil {
+				return fmt.Errorf("the %s's program: %w", part.what, err)
+			}
+		}
+		o, err := graph.LowerProgram(ob, out, &prog, ins, part.rows, f)
 		if err != nil {
 			return fmt.Errorf("lowering the %s's program: %w", part.what, err)
 		}
@@ -531,8 +579,7 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Valu
 		if err != nil {
 			return err
 		}
-		g, err := towerGraphOf(rc, s, own, part.said, used, src, facts, names,
-			[2]int{side, side}, nil)
+		g, err := towerGraphOf(rc, s, own, part.said, used, src, facts, names, probe, nil)
 		if err != nil {
 			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
 		}
@@ -546,4 +593,22 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, src jinja.Valu
 		*part.to = string(raw)
 	}
 	return nil
+}
+
+// atF32 is terms with every constant at float32, which is the precision a
+// program carries one at (jlm.Arg.Value): a statement naming 0.97 and a
+// program carrying 0.9700000286102295 are the same number there, and the
+// composer rounds both to the same float32 when it emits.
+func atF32(ts []graph.Term) []graph.Term {
+	if len(ts) == 0 {
+		return ts
+	}
+	out := make([]graph.Term, len(ts))
+	for i, t := range ts {
+		for k, a := range t.Args {
+			t.Args[k].Const = float64(float32(a.Const))
+		}
+		out[i] = t
+	}
+	return out
 }

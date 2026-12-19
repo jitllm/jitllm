@@ -140,13 +140,19 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 		}
 	}
 	out = append(out, lay.frontTables(a)...)
+	// A clip's blocks are the other blocks' inventory, like a picture's:
+	// which inventory binds a tensor is which file it was read from, and its
+	// graphs are built over that one.
+	for i := range out {
+		out[i].Owner = jlm.OwnerOther
+	}
 	if err := quantizeTower(out); err != nil {
 		return nil, nil, err
 	}
 	// The clip's statement reads no source keys yet: an expression that asks
 	// for one is undefined and refused, never silently zero.
 	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
-		jinja.NewDict(), towerTook(taken, proj), nil); err != nil {
+		jinja.NewDict(), towerTook(taken, proj), nil, audioRunConfig(a), int(nVis)); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
 	if err := a.Tower.Valid(); err != nil {
@@ -578,4 +584,16 @@ func withoutAudio(f *meta.File) *meta.File {
 	g.Tensors = ts
 	g.Reindex()
 	return &g
+}
+
+// audioRunConfig is the block facts an audio front's graphs are built over:
+// its blocks' width, heads and epsilon, as runConfig is a picture tower's.
+// Every row of a clip reads every other, so its blocks are no token's.
+func audioRunConfig(a *jlm.Audio) *jlm.Config {
+	heads := a.NHead
+	if heads == 0 {
+		heads = 1
+	}
+	return &jlm.Config{NLayer: a.NLayer, NEmbd: a.NEmbd, NHead: a.NHead, NKVHead: a.NHead,
+		HeadDim: a.NEmbd / heads, NFFN: a.NFFN, RMSEps: a.Eps, Flags: jlm.FlagNonCausal}
 }
