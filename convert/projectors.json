@@ -274,6 +274,18 @@
       {"op": "matvec", "in": ["p"], "w": ["v_patch_embd", "v_patch_bias?"], "rows": "rows('v_patch_embd')", "out": "y"},
       {"op": "out", "in": ["y"]}
     ]},
+    "head_graph": {"block": [
+      {"op": "in", "out": "x", "width": "v.embd"},
+      {"op": "layer_norm", "in": ["x"], "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps", "out": "n"},
+      {"op": "emit", "kind": "fold", "in": ["n"], "out": "f",
+       "attr": {"Span": "v.scale * v.scale"},
+       "outs": [{"name": "folded", "width": "v.scale * v.scale * v.embd",
+                 "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}}]},
+      {"op": "matvec", "in": ["f"], "w": ["v_proj", "v_proj.bias?"], "rows": "rows('v_proj')", "out": "p"},
+      {"op": "fn", "fn": "gelu_erf", "in": ["p"], "width": "rows('v_proj')", "out": "a"},
+      {"op": "matvec", "in": ["a"], "w": ["v_proj2", "v_proj2.bias?"], "rows": "rows('v_proj2')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "graph": {"block": [
       {"op": "in", "out": "x", "width": "embd"},
       {"op": "layer_norm", "in": "x", "w": ["v.ln1?", "v.ln1.bias?"], "eps": "eps", "out": "n"},

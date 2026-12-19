@@ -64,7 +64,39 @@ func sourceOfFile(f *jlm.File) *jlm.Source {
 // wrong stride and a merge of the wrong span all encode a picture, all differ
 // from a blank, and all give the wrong rows.
 func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
-	const name = "synth-qwen2vl"
+	stated, ran := 0, 0
+	for _, name := range everyTowerFixture() {
+		t.Run(name, func(t *testing.T) {
+			if statedTowerGraphs(t, name) {
+				stated++
+			}
+			ran++
+		})
+	}
+	if ran == 0 {
+		t.Skip("no family's fixtures are on this box")
+	}
+	t.Logf("%d of %d families state their entry and head as graphs", stated, ran)
+}
+
+// everyTowerFixture is every family whose entry and head a fixture pair holds
+// to its program. A family added to the library is added here, stated or not:
+// what it shows while it is unstated is how much of the opcode program is
+// left (RULE 11d).
+func everyTowerFixture() []string {
+	return []string{
+		"synth-gemma4v", "synth-glm4v", "synth-glm4vmoe", "synth-hunyuanvl",
+		"synth-janus", "synth-kimivl", "synth-lfm2vl", "synth-llama4v",
+		"synth-paddleocrvl", "synth-phi4v", "synth-pixtral", "synth-qwen25vl",
+		"synth-qwen2vl", "synth-qwen35vl", "synth-qwen3vl", "synth-qwen3vlmoe",
+		"synth-smolvlm2",
+	}
+}
+
+// statedTowerGraphs holds one family's stated entry and head to what its
+// programs lower to, and reports whether it states them at all.
+func statedTowerGraphs(t *testing.T, name string) bool {
+	t.Helper()
 	src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
 	for _, p := range []string{src, mm} {
 		if _, err := os.Stat(p); err != nil {
@@ -109,7 +141,8 @@ func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	if lt == nil || lt.EntryGraph == nil {
-		t.Skipf("%v states no graph for its entry yet", v.Projector)
+		t.Logf("%v states no graph for its entry yet", v.Projector)
+		return false
 	}
 	names, err := readTensorNames()
 	if err != nil {
@@ -134,6 +167,40 @@ func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
 		t.Fatalf("binding a %d by %d grid: %v", gw, gh, err)
 	}
 	sameTowerGraph(t, "the entry", g, ob.G)
+
+	// The head, over the rows the entry leaves: where the extents are, since
+	// a head reshapes rows and a block never does.
+	if lt.HeadGraph == nil {
+		t.Logf("%v states no graph for its head yet", v.Projector)
+		return false
+	}
+	if err := lt.HeadGraph.check(names, towerFactNames(s, geom, jinja.NewDict())...); err != nil {
+		t.Fatalf("the head's statement: %v", err)
+	}
+	hused, err := usedGraphs(lt.HeadGraph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb := graph.NewBlock(-1)
+	hin := hb.In("rows", int(v.NEmbd))
+	hout, err := graph.LowerProgram(hb, tw, &tw.Head, []graph.ValueID{hin}, rows, facts)
+	if err != nil {
+		t.Fatalf("lowering the head's program: %v", err)
+	}
+	hb.Out(hout)
+	if err := graph.Verify(hb.G, facts); err != nil {
+		t.Fatalf("the lowered head: %v", err)
+	}
+	hg, err := towerGraphOf(runConfig(v), s, jlm.OwnerOther, lt.HeadGraph, hused,
+		jinja.NewDict(), tower, names, [2]int{gw, gh}, nil)
+	if err != nil {
+		t.Fatalf("the head's stated graph: %v", err)
+	}
+	if err := hg.Bind(gw, gh); err != nil {
+		t.Fatalf("binding the head to a %d by %d grid: %v", gw, gh, err)
+	}
+	sameTowerGraph(t, "the head", hg, hb.G)
+	return true
 }
 
 // sameTowerGraph holds got to want op for op: the comparison a statement is

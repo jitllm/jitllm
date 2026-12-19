@@ -162,3 +162,38 @@ func TestAStoredExtentSurvivesTheContainer(t *testing.T) {
 		t.Errorf("VIOLATION: a 6 by 4 grid merged by 2 is %d rows, wants %d", n, 3*2)
 	}
 }
+
+// TestAnExtentFlowsToTheStepsPastIt holds that an extent passes from a step to
+// the steps that read it, as a row count does.
+//
+// A head reshapes rows and then goes on computing over them: a merge states
+// what it writes, and the projection after it states nothing, taking its rows
+// from what it reads. If only a NUMBER flowed, every step past the first merge
+// would state no rows -- meaning the step's, a live picture's, which is not
+// the class's count -- and binding would leave a graph whose own verifier
+// refuses it for mixing two grids.
+func TestAnExtentFlowsToTheStepsPastIt(t *testing.T) {
+	const d = 8
+	b := NewBlock(-1)
+	x := b.In("x", d)
+	folded := b.Emit(OpFold, []ValueID{x}, []Result{{Name: "folded", Width: 4 * d,
+		Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1, Div: 1}}}, nil, Attrs{Span: 4}, nil, nil)[0]
+	// The projection past it states no rows of its own.
+	y := b.MatVec(folded, jlm.RoleVProj, d)
+	b.Out(y)
+	if got := b.G.Values[y].Extent; got != b.G.Values[folded].Extent {
+		t.Fatalf("VIOLATION: the merge states the extent %+v and the step reading it %+v",
+			b.G.Values[folded].Extent, got)
+	}
+
+	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleVProj: {K: 4 * d, Rows: d}}}
+	if err := b.G.Bind(6, 4); err != nil {
+		t.Fatalf("binding a 6 by 4 grid: %v", err)
+	}
+	if n := b.G.Values[y].Rows; n != 3*2 {
+		t.Errorf("VIOLATION: the step past a merge of a 6 by 4 grid is %d rows, wants %d", n, 3*2)
+	}
+	if err := Verify(b.G, f); err != nil {
+		t.Errorf("VIOLATION: a bound graph whose extent flowed is refused: %v", err)
+	}
+}

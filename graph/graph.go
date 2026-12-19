@@ -1453,12 +1453,21 @@ func (g *Graph) ReadsRowCodes() bool {
 }
 
 // op appends o, an output stating no rows over its first input's grid.
+//
+// An input whose rows are an EXTENT passes that on in the same way: a count
+// still to be bound is as much a count as a number, and an output that took
+// the number but not the expression would state no rows at all -- the step's,
+// which are a live picture's and not the class's. The first step past a merge
+// is where that shows.
 func (g *Graph) op(o Op) {
 	if len(o.In) > 0 {
+		in := &g.Values[o.In[0]]
 		for _, v := range o.Out {
-			if g.Values[v].Rows == 0 {
-				g.Values[v].Rows = g.Values[o.In[0]].Rows
+			out := &g.Values[v]
+			if out.Rows != 0 || out.Extent.Set() {
+				continue
 			}
+			out.Rows, out.Extent = in.Rows, in.Extent
 		}
 	}
 	g.Ops = append(g.Ops, o)

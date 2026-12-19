@@ -89,6 +89,11 @@ type mjBlockOp struct {
 	Words []string `json:"words"`
 	// Of is the statement a stated op runs (statements).
 	Of string `json:"of"`
+	// Fn is a named op's function by name (towerFns), with Const its
+	// constant where the function reads one: what an entry's or a head's
+	// statement names where a block takes the model's own activation.
+	Fn    string `json:"fn"`
+	Const string `json:"const"`
 	// Advances are the block states an emit reads at their version in force
 	// and writes the next of (states).
 	Advances []string `json:"advances"`
@@ -345,6 +350,7 @@ func graphSteps() map[string][4]int {
 		"indexer":        {2, 2, 0, 0},
 		"select":         {1, 2, 0, 0},
 		"act":            {1, -1, 0, 0},
+		"fn":             {1, -1, 0, 0},
 		"stated":         {1, -1, 0, 0},
 		"emit":           {0, -1, 0, 0},
 		"split_sum":      {1, 1, 0, 0},
@@ -493,6 +499,15 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			if e := r.Extent; e != nil {
 				xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
 			}
+		}
+		if o.Op == "fn" {
+			if _, ok := towerFns()[o.Fn]; !ok {
+				return fmt.Errorf("op %d runs %q, which is no function a stated op runs", i, o.Fn)
+			}
+			if o.Width == "" {
+				return fmt.Errorf("op %d (%s) states no width", i, o.Fn)
+			}
+			xs = append(xs, o.Width, o.Const)
 		}
 		if gt := o.Gather; gt != nil {
 			f, ok := gatherForms()[gt.Form]
@@ -1279,6 +1294,26 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			}
 			if y, err = b.Stated(name, bf.c.ActAt(li), in, int(width), bf.facts); err != nil {
 				return fmt.Errorf("op %d's stated activation: %w", i, err)
+			}
+		case "fn":
+			width, err := num(o.Width)
+			if err != nil {
+				return err
+			}
+			c := 0.0
+			if o.Const != "" {
+				if c, err = num(o.Const); err != nil {
+					return err
+				}
+			}
+			var e jlm.ExprBuilder
+			towerFns()[o.Fn](&e, float32(c))
+			name := o.Name
+			if name == "" {
+				name = o.Fn
+			}
+			if y, err = b.Stated(name, &jlm.Expr{Terms: e.T}, in, int(width), bf.facts); err != nil {
+				return fmt.Errorf("op %d's %s: %w", i, o.Fn, err)
 			}
 		case "stated":
 			var err error
