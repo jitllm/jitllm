@@ -173,7 +173,12 @@
       "mlp.down_proj.weight":            "ffn_down.weight"
     },
     "gather": [
-      {"role": "v.patch_embd.weight", "model": true, "run": "model.visual.blocks.", "from": [{"from": ["model.visual.patch_embed.proj.weight"]}], "do": [{"reshape": ["$.vision_config.hidden_size", -1]}]},
+      {"role": "v.patch_embd.weight", "model": true, "run": "model.visual.blocks.",
+       "from": [{"from": ["model.visual.patch_embed.proj.weight"], "keep": true,
+                 "do": [{"reshape": ["$.vision_config.hidden_size", "$.vision_config.in_channels", "$.vision_config.temporal_patch_size", "$.vision_config.patch_size * $.vision_config.patch_size"]}, {"slice": [2, 0, 1]}]},
+                {"from": ["model.visual.patch_embed.proj.weight"],
+                 "do": [{"reshape": ["$.vision_config.hidden_size", "$.vision_config.in_channels", "$.vision_config.temporal_patch_size", "$.vision_config.patch_size * $.vision_config.patch_size"]}, {"slice": [2, 1, 1]}]}],
+       "do": [{"map": "x + y"}, {"reshape": ["$.vision_config.hidden_size", -1]}]},
       {"role": "v.attn_q.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, 0, "$.vision_config.hidden_size"]}]},
       {"role": "v.attn_k.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"], "keep": true}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "$.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},
       {"role": "v.attn_v.weight", "run": "model.visual.blocks.", "every": true, "from": [{"from": ["attn.qkv.weight"]}], "do": [{"reshape": ["3 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}, {"slice": [0, "2 * $.vision_config.hidden_size", "$.vision_config.hidden_size"]}]},

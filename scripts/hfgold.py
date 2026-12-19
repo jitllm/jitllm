@@ -432,6 +432,15 @@ def synth_qwen35(name):
         for n, p in m.named_parameters():
             if p.dim() == 1:
                 p.copy_(torch.randn_like(p) * 0.5 + (1 if n.endswith("linear_attn.norm.weight") else 0))
+        # The TOWER's matrices and its position table, away from the tiny
+        # default init: left as transformers makes them, the table moves the
+        # tower's rows by 8e-5 of themselves, so no feature of the tower is
+        # load-bearing and a gate over its rows cannot see one removed (RULE
+        # 7). Drawn AFTER the loop above, so every text parameter keeps the
+        # value this seed already gave it and no text golden moves.
+        for n, p in m.named_parameters():
+            if n.startswith("model.visual.") and p.dim() >= 2:
+                p.copy_(torch.randn_like(p) * (0.5 if "pos_embed" in n else 0.2))
     m.save_pretrained(dst)
     for f in TOKFILES:
         if os.path.exists(os.path.join(src, f)):
@@ -440,12 +449,23 @@ def synth_qwen35(name):
 
 
 def qwen35Stale(name):
-    """True when name has no fixture, or one whose text_config disagrees with QWEN35_TEXT."""
+    """True when name has no fixture, one whose text_config disagrees with
+    QWEN35_TEXT, or one whose TOWER is still at the default init -- a position
+    table around 0.02 moves the tower's rows by 8e-5 of themselves, and a gate
+    over those rows cannot see a feature removed."""
     p = os.path.join(MODELS, name, "config.json")
     if not os.path.exists(p):
         return True
     have = json.load(open(p)).get("text_config", {})
-    return any(k in have and have[k] != v for k, v in QWEN35_TEXT.items() if k != "rope_parameters")
+    if any(k in have and have[k] != v for k, v in QWEN35_TEXT.items() if k != "rope_parameters"):
+        return True
+    w = os.path.join(MODELS, name, "model.safetensors")
+    if not os.path.exists(w):
+        return True
+    from safetensors import safe_open
+    with safe_open(w, framework="pt") as f:
+        k = "model.visual.pos_embed.weight"
+        return k not in f.keys() or float(f.get_tensor(k).float().std()) < 0.1
 
 
 BUILT = {"synth-hf-qwen35": (synth_qwen35, qwen35Stale)}
