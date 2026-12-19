@@ -319,11 +319,32 @@ func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
 // which may be 0 -- the table's first row is a row like any other.
 func appendedRow(t *testing.T, stored string) int {
 	t.Helper()
+	at, n := appendedRowsOf(t, stored)
+	if n == 0 {
+		t.Fatal("VIOLATION: the stored head appends no table row, so this gate proved nothing")
+	}
+	return at
+}
+
+// appendedRows is how many rows a stored head appends past the grid's.
+func appendedRows(t *testing.T, stored string) int {
+	t.Helper()
+	_, n := appendedRowsOf(t, stored)
+	return n
+}
+
+// appendedRowsOf is the last appended table row and how many a stored head
+// appends: the gathers whose index is graph.AppendRow's, one row each.
+func appendedRowsOf(t *testing.T, stored string) (at, rows int) {
+	t.Helper()
+	if stored == "" {
+		return 0, 0
+	}
 	g, err := graph.DecodeUnverified([]byte(stored), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := len(g.Ops) - 1; i >= 0; i-- {
+	for i := range g.Ops {
 		o := &g.Ops[i]
 		if o.Kind != graph.OpGatherRows {
 			continue
@@ -334,10 +355,10 @@ func appendedRow(t *testing.T, stored string) int {
 			}
 			if a, b := term.Args[0], term.Args[1]; a.Kind == graph.ArgIn &&
 				a.Index == graph.GatherInRows && b.Kind == graph.ArgConst {
-				return int(b.Const)
+				at, rows = int(b.Const), rows+1
+				break
 			}
 		}
 	}
-	t.Fatal("VIOLATION: the stored head appends no table row, so this gate proved nothing")
-	return 0
+	return at, rows
 }

@@ -69,10 +69,13 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			D, tail := int(m.Container.Vision().ProjDim), 0
-			if sh := m.Container.Vision().Tower.Shape; sh != nil && sh.Marks > 0 {
-				tail = int(sh.Marks)
-			}
+			// The rows the head appends past the grid's -- Gemma 3n's
+			// end-of-image row -- are not transformers' output, so they come
+			// off before the comparison. They are counted from the stored
+			// head itself: the shape's marker count is the runs a SQUARE
+			// names, which a family appending one row states as none.
+			D := int(m.Container.Vision().ProjDim)
+			tail := appendedRows(t, m.Container.Vision().Tower.HeadGraph)
 			full := rows
 			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)
 			nm, worst := nmseOf(rows, want)
