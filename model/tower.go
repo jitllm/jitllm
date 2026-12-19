@@ -688,7 +688,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			tg.Blocks = append(tg.Blocks, g)
 		}
 		h, out, err := towerProgram(t, &t.Head, v, tg.Rows, dense,
-			t.HeadGraph, tg.Rows-tg.Lead-tg.Tail, tg.Merge)
+			t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's head: %w", err)
 		}
@@ -725,7 +725,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, v.NLayer)
 		}
 		// A tap is a program of its own and carries no stored graph.
-		g, n, err := towerProgram(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block), "", 0, 0)
+		g, n, err := towerProgram(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block), "", 0)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's tap %d: %w", j, err)
 		}
@@ -938,8 +938,7 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 	var out graph.ValueID
 	var err error
 	if t.EntryGraph != "" {
-		merge, _ := graph.TowerTiles(t)
-		out, err = towerStored(b, t.EntryGraph, []graph.ValueID{pix}, grid, merge)
+		out, err = towerStored(b, t.EntryGraph, []graph.ValueID{pix}, grid)
 	} else {
 		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{pix}, grid+extra, f)
 	}
@@ -1114,13 +1113,13 @@ func classSides(b jlm.PictureBounds) []int {
 
 // towerHead is the head over the last block's rows, and the rows it writes.
 func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts,
-	stored string, patches, merge int) (*graph.Graph, int, error) {
+	stored string, patches int) (*graph.Graph, int, error) {
 	b := graph.NewBlock(-1)
 	x := b.In("rows", int(v.NEmbd))
 	var out graph.ValueID
 	var err error
 	if stored != "" {
-		out, err = towerStored(b, stored, []graph.ValueID{x}, patches, merge)
+		out, err = towerStored(b, stored, []graph.ValueID{x}, patches)
 	} else {
 		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
 	}
@@ -1578,35 +1577,68 @@ func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, at int) (*graph.Graph, er
 	return g, nil
 }
 
-// classGrid is the patch grid a picture class is bound as: the square that
-// covers its patch count, rounded up to a whole number of the merge.
+// classGrid is the patch grid a picture class is bound as: the grid of whole
+// merge blocks whose merged rows are the rows the class allocates, as near a
+// square as its factors allow.
 //
 // A class is a CAPACITY and not a geometry -- a picture of the same area may be
-// any shape -- so there is no grid to recover from it. What a class binds is
-// the shape that allocates at least what any picture it admits needs: where
-// the class IS a square grid of whole merge blocks the count is exactly the
-// one the program computes, and where it is not it is larger, never smaller.
+// any shape -- so there is nothing to recover from it, and what it binds is a
+// shape that counts what the class counts. The count is the merged rows the
+// class holds, which is its patches over the merge's square, truncated exactly
+// as the program truncates it; the grid is that count factored into two sides
+// and each multiplied by the merge, so every side is a whole number of merge
+// blocks and the merge's ceilings fall where the class's do.
+//
+// A covering SQUARE is the wrong shape: a class of 4704 patches merged by two
+// holds 1176 merged rows, and the smallest square of whole merge blocks that
+// covers it holds 1225. Those nine extra rows are not spare room -- the rows a
+// picture occupies in a prompt are counted from this capacity.
 //
 // The live rows a picture actually runs are a separate, smaller number, and
 // stay what they have always been: the call's (graph.Value.Rows of 0).
-func classGrid(patches, merge int) (int, int) {
-	if merge < 1 {
-		merge = 1
+func classGrid(patches int, g *graph.Graph) (int, int) {
+	// What the GRAPH divides its sides by, not what the entry patches by: a
+	// tower may patch without merging and merge in its head (Gemma 4 pools by
+	// three over patches it did not pre-merge), so the divisibility a class
+	// has to honour is the one its own steps state.
+	merge := 1
+	for i := range g.Values {
+		e := g.Values[i].Extent
+		for _, d := range [2]int32{e.WDiv, e.HDiv} {
+			if d > 1 {
+				merge = lcm(merge, int(d))
+			}
+		}
 	}
-	s := int(math.Ceil(math.Sqrt(float64(max(patches, 1)))))
-	s = (s + merge - 1) / merge * merge
-	return s, s
+	q := max(patches/(merge*merge), 1)
+	a := int(math.Sqrt(float64(q)))
+	for a > 1 && q%a != 0 {
+		a--
+	}
+	return a * merge, q / a * merge
+}
+
+// lcm is the least common multiple of two positive counts.
+func lcm(a, b int) int {
+	x, y := a, b
+	for y != 0 {
+		x, y = y, x%y
+	}
+	if x == 0 {
+		return a * b
+	}
+	return a / x * b
 }
 
 // towerStored is the graph stored for a tower's entry or head, bound to a
 // class of patches patches, over the inputs in: the ops the program lowers
 // to, read from the container rather than lowered at load.
-func towerStored(b *graph.Builder, stored string, in []graph.ValueID, patches, merge int) (graph.ValueID, error) {
+func towerStored(b *graph.Builder, stored string, in []graph.ValueID, patches int) (graph.ValueID, error) {
 	g, err := graph.DecodeUnverified([]byte(stored), -1)
 	if err != nil {
 		return 0, err
 	}
-	gw, gh := classGrid(patches, merge)
+	gw, gh := classGrid(patches, g)
 	if err := g.Bind(gw, gh); err != nil {
 		return 0, fmt.Errorf("binding a class of %d patches as %d by %d: %w", patches, gw, gh, err)
 	}
