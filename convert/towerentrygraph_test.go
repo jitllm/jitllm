@@ -81,6 +81,20 @@ func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
 	t.Logf("%d of %d families state their entry and head as graphs", stated, ran)
 }
 
+// towerFixtureConfig is the publisher's config a fixture converts with, where
+// its GGUF does not hold what the converter reads: MiniCPM-V's names LongRoPE
+// and holds none of its factors, so without the config the conversion is
+// refused and a gate reads a refusal in place of the thing it holds.
+func towerFixtureConfig(name string) []Option {
+	cfg := map[string]string{
+		"synth-minicpmv": "vlmb/fixtures/synth-minicpmv/config.json",
+	}[name]
+	if cfg == "" {
+		return nil
+	}
+	return []Option{WithModelConfig(testmodels.Path(cfg))}
+}
+
 // everyTowerFixture is every family whose entry and head a fixture pair holds
 // to its program. A family added to the library is added here, stated or not:
 // what it shows while it is unstated is how much of the opcode program is
@@ -89,7 +103,7 @@ func everyTowerFixture() []string {
 	return []string{
 		"synth-gemma4v", "synth-glm4v", "synth-glm4vmoe", "synth-hunyuanvl",
 		"synth-janus", "synth-kimivl", "synth-lfm2vl", "synth-llama4v",
-		"synth-paddleocrvl", "synth-phi4v", "synth-pixtral", "synth-qwen25vl",
+		"synth-minicpmv", "synth-paddleocrvl", "synth-phi4v", "synth-pixtral", "synth-qwen25vl",
 		"synth-qwen2vl", "synth-qwen35vl", "synth-qwen3vl", "synth-qwen3vlmoe",
 		"synth-smolvlm2",
 	}
@@ -106,7 +120,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		}
 	}
 	dst := filepath.Join(t.TempDir(), name+".jlm")
-	if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}); err != nil {
+	if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, towerFixtureConfig(name)...); err != nil {
 		t.Fatal(err)
 	}
 	f, err := jlm.Open(dst)

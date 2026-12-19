@@ -45,7 +45,7 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 					stated = s.Vision.Tower
 				}
 			})
-			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, catch); err != nil {
+			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, append([]Option{catch}, towerFixtureConfig(name)...)...); err != nil {
 				t.Fatal(err)
 			}
 			f, err := jlm.Open(dst)

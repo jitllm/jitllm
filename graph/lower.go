@@ -659,3 +659,45 @@ func RelativeBias(b *Builder, name string, x ValueID, t Binding, heads, keys, ro
 	return b.Emit(OpHeadDots, []ValueID{x}, []Result{{Name: name + ".bias", Width: heads * keys, Rows: rows}},
 		[]Binding{t}, a, nil, nil)[0]
 }
+
+// TowerShapeOf is what a picture's rows are, read off a tower's ops: the only
+// place that derivation lives, so the converter states it and a gate holds the
+// stated value to it rather than two readers each scanning for themselves.
+//
+// It is the last reader of the ops, and goes with them: once every container
+// states the shape, nothing derives it.
+func TowerShapeOf(t *jlm.Tower) jlm.TowerShape {
+	var sh jlm.TowerShape
+	if t == nil {
+		return sh
+	}
+	if ops := t.Entry.Ops; len(ops) > 0 && ops[0].Code == jlm.TOpPatchify {
+		sh.Patch, sh.Lead = ops[0].Span, ops[0].Offset
+	}
+	for i := range t.Entry.Ops {
+		if t.Entry.Ops[i].Code == jlm.TOpTailRow {
+			sh.Tail = 1
+		}
+	}
+	merge, window := TowerTiles(t)
+	sh.Merge, sh.Window = int32(merge), int32(window)
+	line, frame, trim := ProgramFrame(&t.Head)
+	sh.Line, sh.Frame, sh.Trim = int32(line), int32(frame), int32(trim)
+	for i := range t.Head.Ops {
+		switch op := &t.Head.Ops[i]; op.Code {
+		case jlm.TOpMarkRow:
+			sh.Marks = op.Span + op.Offset
+		case jlm.TOpRowsAttend:
+			sh.RowsAttend = true
+		case jlm.TOpWrapRows:
+			// A head that wraps its rows ends them. Where no step breaks the
+			// grid into lines, the wrap's own span is the merge the frame is
+			// counted over -- there is no other statement of it.
+			sh.Ends = 1
+			if frame == 0 {
+				sh.Frame = op.Span
+			}
+		}
+	}
+	return sh
+}

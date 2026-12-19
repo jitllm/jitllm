@@ -144,6 +144,12 @@ func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) erro
 	if t == nil || len(t.Entry.Ops) == 0 {
 		return nil
 	}
+	// What a picture's rows are, stated beside the graphs: every number of it
+	// was read off these ops by whoever needed it, and the statement is what
+	// those readers read now. A chained tower states its shape too -- its
+	// entry patches a picture and its head frames rows like any other.
+	sh := graph.TowerShapeOf(t)
+	t.Shape = &sh
 	// A chained tower's blocks are each a program of their own and its entry
 	// feeds them rather than one grid of rows; stating those is its own work.
 	if len(t.Chain) != 0 {

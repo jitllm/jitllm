@@ -31,7 +31,7 @@ func TestEveryContainerCarriesItsEntryAndHeadAsGraphs(t *testing.T) {
 				}
 			}
 			dst := filepath.Join(t.TempDir(), name+".jlm")
-			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}); err != nil {
+			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, towerFixtureConfig(name)...); err != nil {
 				t.Fatal(err)
 			}
 			f, err := jlm.Open(dst)
@@ -108,4 +108,60 @@ func TestEveryContainerCarriesItsEntryAndHeadAsGraphs(t *testing.T) {
 			"and the class is baked in somewhere this gate cannot see")
 	}
 	t.Logf("%d graphs carried across %d families, %d of them stating an extent", carried, ran, parametric)
+}
+
+// TestEveryContainerStatesWhatItsPictureRowsAre holds that every family's
+// container carries jlm.TowerShape, and that what it carries is the derivation
+// it replaced.
+//
+// The engine READS that statement now: the lead and trailing rows a picture
+// carries, the merge and window its tiles take, the markers its head writes and
+// the frame it puts round its lines were each read off the opcodes by whoever
+// needed them, which is a second derivation of the same numbers in a second
+// place. A chained tower is here too: its blocks are not stored as graphs yet,
+// but its picture has a shape like any other.
+func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
+	ran := 0
+	for _, name := range append(everyTowerFixture(), "synth-gemma3nv") {
+		t.Run(name, func(t *testing.T) {
+			src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
+			for _, p := range []string{src, mm} {
+				if _, err := os.Stat(p); err != nil {
+					testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+				}
+			}
+			ran++
+			dst := filepath.Join(t.TempDir(), name+".jlm")
+			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}, towerFixtureConfig(name)...); err != nil {
+				t.Fatal(err)
+			}
+			f, err := jlm.Open(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			v := f.Vision()
+			if v == nil || v.Tower == nil {
+				t.Fatal("VIOLATION: the container states no tower, so this gate proved nothing")
+			}
+			tw := v.Tower
+			if tw.Shape == nil {
+				t.Fatal("VIOLATION: the container states no shape for its picture's rows, so a reader " +
+					"of it has to scan the opcodes again")
+			}
+			if got, want := *tw.Shape, graph.TowerShapeOf(tw); got != want {
+				t.Errorf("VIOLATION: the container states the picture's rows as\n  %+v\nand its ops read as\n  %+v",
+					got, want)
+			}
+			// A statement nothing distinguishes from zero is not a statement:
+			// every tower patches a picture.
+			if tw.Shape.Patch < 1 {
+				t.Errorf("VIOLATION: the container states a patch of %d", tw.Shape.Patch)
+			}
+		})
+	}
+	if ran == 0 {
+		t.Skip("no family's fixtures are on this box")
+	}
+	t.Logf("%d families state what their picture's rows are", ran)
 }

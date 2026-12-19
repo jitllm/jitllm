@@ -66,6 +66,28 @@ type Tower struct {
 	// They are written in the vision section's tail, so a tower stating
 	// neither is the bytes it was.
 	EntryGraph, HeadGraph string
+	// Shape is what a picture's rows ARE, stated beside the graphs, nil for a
+	// tower that states none. Every one of its numbers is read off the ops
+	// today by whoever needs it -- the patch and the class rows from the
+	// entry's first op, the merge and the window from it and the block, the
+	// markers and the line breaks by scanning the head -- and those scans are
+	// the last readers of the ops. Stated, they are not.
+	Shape *TowerShape
+}
+
+// TowerShape is what a picture's rows are: the patch a row covers, the rows
+// the entry puts before and after the grid, the merge the rows are grouped by
+// and the window a block attends over in merged rows, the marker rows the head
+// adds, whether it attends across its own rows, and how it breaks the grid's
+// rows into lines (a line after each row of the grid, the grid's width in
+// merged rows, the rows trimmed from the end, and a row at each end).
+type TowerShape struct {
+	Patch, Lead, Tail int32
+	Merge, Window     int32
+	Marks             int32
+	Line, Frame, Trim int32
+	Ends              int32
+	RowsAttend        bool
 }
 
 // ChainBounds, as a chained block's or the head's source, is the chain's

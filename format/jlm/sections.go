@@ -994,10 +994,12 @@ func encodeVision(v *Vision) []byte {
 		}
 		w.str(name)
 	}
-	// The towers' entry and head graphs last, opened by their own tag: a
-	// tower carrying neither is the bytes it was.
+	// The towers' entry and head graphs last, opened by their own tag, with
+	// what a picture's rows are beside them: a tower carrying none of the
+	// three is the bytes it was. A chained tower stores no graphs and states
+	// its shape, so the shape alone opens the record.
 	if ts := towersOf(v); slices.ContainsFunc(ts, func(t *Tower) bool {
-		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "")
+		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "" || t.Shape != nil)
 	}) {
 		encodeGraphs(w, ts)
 	}
@@ -1011,8 +1013,9 @@ const labelTag = 0x7fc00004
 // tail, after the labels: a quiet NaN of a payload no other tail record's is.
 const graphsTag = 0x7fc00007
 
-// graphsRecord is the graph record's revision.
-const graphsRecord = 1
+// graphsRecord is the graph record's revision: 2 carries what a picture's rows
+// are beside the graphs.
+const graphsRecord = 2
 
 // encodeGraphs writes each tower's entry and head graphs, in the order the
 // towers were encoded.
@@ -1023,6 +1026,15 @@ func encodeGraphs(w *wbuf, ts []*Tower) {
 	for _, t := range ts {
 		w.str(t.EntryGraph)
 		w.str(t.HeadGraph)
+		w.bool(t.Shape != nil)
+		if t.Shape != nil {
+			sh := t.Shape
+			for _, n := range [...]int32{sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Window,
+				sh.Marks, sh.Line, sh.Frame, sh.Trim, sh.Ends} {
+				w.i32(n)
+			}
+			w.bool(sh.RowsAttend)
+		}
 	}
 }
 
@@ -1048,6 +1060,19 @@ func decodeGraphs(r *rbuf, ts []*Tower) {
 			return
 		}
 		ts[i].EntryGraph, ts[i].HeadGraph = e, h
+		if !r.bool() || r.err != nil {
+			continue
+		}
+		sh := &TowerShape{}
+		for _, f := range [...]*int32{&sh.Patch, &sh.Lead, &sh.Tail, &sh.Merge, &sh.Window,
+			&sh.Marks, &sh.Line, &sh.Frame, &sh.Trim, &sh.Ends} {
+			*f = r.i32()
+		}
+		sh.RowsAttend = r.bool()
+		if r.err != nil {
+			return
+		}
+		ts[i].Shape = sh
 	}
 }
 

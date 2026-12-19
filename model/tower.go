@@ -538,19 +538,23 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 	if geom == nil {
 		return nil, fmt.Errorf("model: the container states no picture geometry (%v): convert it again", v.Projector)
 	}
-	P := int(ops[0].Span)
-	merge, window := graph.TowerTiles(t)
-	tg := &TowerGraphs{Lead: int(ops[0].Offset), GridDiv: int(t.Span.GridDiv), Merge: merge, Window: window,
+	// What a picture's rows are is STATED (jlm.TowerShape), not read off the
+	// ops here: a container written before it was stated carries none, and
+	// the answer to that is to convert the model again rather than to scan
+	// the opcodes for a second derivation of the same numbers.
+	sh := t.Shape
+	if sh == nil {
+		return nil, fmt.Errorf("model: the container states no shape for its tower's picture rows (%v): "+
+			"convert it again", v.Projector)
+	}
+	P := int(sh.Patch)
+	tg := &TowerGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
+		Merge: int(sh.Merge), Window: int(sh.Window),
 		Side: int(v.ImageSize / v.PatchSize), Patch: P, Geometry: geom}
 	if len(t.Chain) > 0 {
 		// A chain's entry reads the picture's every patch of P: its grid is
 		// the picture's, whatever the container's patch.
 		tg.Side = int(v.ImageSize) / P
-	}
-	for _, op := range ops {
-		if op.Code == jlm.TOpTailRow {
-			tg.Tail = 1
-		}
 	}
 	bounds := geom.Bounds
 	sides := []int{0}
@@ -694,29 +698,12 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 		}
 		tg.Head, tg.Out = h, out
 	}
-	for _, op := range t.Head.Ops {
-		if op.Code == jlm.TOpMarkRow {
-			tg.Marks = int(op.Span + op.Offset)
-		}
-		if op.Code == jlm.TOpRowsAttend {
-			tg.Fixed = -1
-		}
-	}
-	if tg.Fixed < 0 {
+	tg.Marks = int(sh.Marks)
+	tg.Line, tg.Frame, tg.Trim, tg.Ends = int(sh.Line), int(sh.Frame), int(sh.Trim), int(sh.Ends)
+	// A head whose rows attend writes a count of its own, fixed whatever the
+	// grid is: its capacity less the markers around it.
+	if sh.RowsAttend {
 		tg.Fixed = tg.Out - tg.Marks
-	}
-	if tg.Line, tg.Frame, tg.Trim = graph.ProgramFrame(&t.Head); tg.Frame > 0 {
-		for _, op := range t.Head.Ops {
-			if op.Code == jlm.TOpWrapRows {
-				tg.Ends = 1
-			}
-		}
-	} else {
-		for _, op := range t.Head.Ops {
-			if op.Code == jlm.TOpWrapRows {
-				tg.Ends, tg.Frame = 1, int(op.Span)
-			}
-		}
 	}
 	D := int(v.ProjDim)
 	for j := range t.Taps {
@@ -1141,8 +1128,8 @@ func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph
 			return nil, 0, err
 		}
 		if a, want := b.G.Values[out].Rows, pb.G.Values[po].Rows; a != want {
-			return nil, 0, fmt.Errorf("the stored head writes %d rows for a class of %d patches and its program writes %d: "+
-				"convert the model again", a, patches, want)
+			return nil, 0, fmt.Errorf("the stored head writes %d rows for a class of %d patches and its program writes %d "+
+				"(%s): convert the model again", a, patches, want, graphRowsDiffer(b.G, pb.G))
 		}
 	}
 	n := b.G.Values[out].Rows
@@ -1150,6 +1137,28 @@ func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph
 		n = rows
 	}
 	return b.G, n, graph.Verify(b.G, f)
+}
+
+// graphRowsDiffer names where two lowerings of one program stop agreeing: the
+// first op whose kind or whose result's rows differ, so a refusal says which
+// step disagrees instead of only that the totals do.
+func graphRowsDiffer(a, b *graph.Graph) string {
+	for i := range min(len(a.Ops), len(b.Ops)) {
+		x, y := &a.Ops[i], &b.Ops[i]
+		if x.Kind != y.Kind {
+			return fmt.Sprintf("op %d is %v stored and %v lowered", i, x.Kind, y.Kind)
+		}
+		for k := range min(len(x.Out), len(y.Out)) {
+			if p, q := a.Values[x.Out[k]].Rows, b.Values[y.Out[k]].Rows; p != q {
+				return fmt.Sprintf("from op %d (%v), which writes %d rows stored and %d lowered",
+					i, x.Kind, p, q)
+			}
+		}
+	}
+	if len(a.Ops) != len(b.Ops) {
+		return fmt.Sprintf("the stored graph holds %d ops and the program lowers to %d", len(a.Ops), len(b.Ops))
+	}
+	return "their ops agree row for row"
 }
 
 // SegmentDims is the sizes of one segment's blocks, each as its own
