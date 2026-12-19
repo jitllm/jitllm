@@ -106,6 +106,11 @@ type ChainBlock struct {
 	// (HeadFrom is the same source read by the head).
 	From []int32
 	Prog Program
+	// Graph is the block's ops as the family STATES them, as the graph
+	// package stores one (graph.Encode): what a reader runs. The program
+	// above is what it was held to while both were written. It is carried in
+	// the vision section's graph record, not here.
+	Graph string
 }
 
 // TowerTap is a program over the rows tower block Block leaves (value 0),

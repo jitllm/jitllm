@@ -183,6 +183,10 @@ type mjResult struct {
 	Width string `json:"width"`
 	Elem  string `json:"elem"`
 	As    string `json:"as"`
+	// Rows, where stated, is the result's rows as a NUMBER: what a step
+	// writes where the count is known when the graph is built, as a chained
+	// tower's blocks are. Extent is the same thing where it is not.
+	Rows string `json:"rows"`
 	// Extent, where stated, is the result's rows as an expression in the grid
 	// the class carries, for a graph stored once and bound per class.
 	Extent *mjExtent `json:"extent"`
@@ -506,7 +510,7 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 			return fmt.Errorf("op %d's expr states no terms or no width", i)
 		}
 		for _, r := range o.Outs {
-			xs = append(xs, r.Width)
+			xs = append(xs, r.Width, r.Rows)
 			if e := r.Extent; e != nil {
 				xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
 			}
@@ -1160,6 +1164,16 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 				return err
 			}
 			y = b.In(o.Out, int(width))
+			// An input whose rows are known when the graph is built states
+			// them: a chained tower's block reads the rows the block before
+			// it left, and that is a number, not the call's live count.
+			if o.Rows != "" {
+				n, err := num(o.Rows)
+				if err != nil {
+					return err
+				}
+				b.G.Values[y].Rows = int(n)
+			}
 		case "norm":
 			eps := bf.eps
 			if o.Eps != "" {
@@ -1598,6 +1612,13 @@ func emitted(b *graph.Builder, g *mjGraph, o mjBlockOp, in []graph.ValueID, hist
 			return nil, err
 		}
 		res := graph.Result{Name: r.Name, Width: int(w), Elem: elems()[r.Elem]}
+		if r.Rows != "" {
+			n, err := num(r.Rows)
+			if err != nil {
+				return nil, fmt.Errorf("result %q: %w", r.Name, err)
+			}
+			res.Rows = int(n)
+		}
 		if r.Extent != nil {
 			if res.Extent, err = rowExpr(r.Extent, num); err != nil {
 				return nil, fmt.Errorf("result %q: %w", r.Name, err)

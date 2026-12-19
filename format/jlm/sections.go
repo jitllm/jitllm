@@ -1000,7 +1000,8 @@ func encodeVision(v *Vision) []byte {
 	// its shape, so the shape alone opens the record.
 	if ts := towersOf(v); slices.ContainsFunc(ts, func(t *Tower) bool {
 		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "" || t.Shape != nil ||
-			t.Video != nil && t.Video.EntryGraph != "")
+			t.Video != nil && t.Video.EntryGraph != "" ||
+			slices.ContainsFunc(t.Chain, func(c ChainBlock) bool { return c.Graph != "" }))
 	}) {
 		encodeGraphs(w, ts)
 	}
@@ -1014,10 +1015,10 @@ const labelTag = 0x7fc00004
 // tail, after the labels: a quiet NaN of a payload no other tail record's is.
 const graphsTag = 0x7fc00007
 
-// graphsRecord is the graph record's revision: 3 carries a video's entry as a
-// graph beside the picture's, 2 carries what a picture's rows
-// are beside the graphs.
-const graphsRecord = 3
+// graphsRecord is the graph record's revision: 4 carries a chained tower's
+// blocks as graphs, 3 a video's entry as a graph beside the picture's, and 2
+// what a picture's rows are beside the graphs.
+const graphsRecord = 4
 
 // encodeGraphs writes each tower's entry and head graphs, in the order the
 // towers were encoded.
@@ -1032,6 +1033,10 @@ func encodeGraphs(w *wbuf, ts []*Tower) {
 			w.str(v.EntryGraph)
 		} else {
 			w.str("")
+		}
+		w.u32(uint32(len(t.Chain)))
+		for i := range t.Chain {
+			w.str(t.Chain[i].Graph)
 		}
 		w.bool(t.Shape != nil)
 		if t.Shape != nil {
@@ -1071,6 +1076,17 @@ func decodeGraphs(r *rbuf, ts []*Tower) {
 			v.EntryGraph = ve
 		} else if ve != "" {
 			r.err = fmt.Errorf("jlm: tower %d carries a video's entry graph and states no video", i)
+			return
+		}
+		cn := r.u32()
+		if r.err == nil && int(cn) != len(ts[i].Chain) {
+			r.err = fmt.Errorf("jlm: graphs for %d chained blocks and tower %d chains %d", cn, i, len(ts[i].Chain))
+			return
+		}
+		for k := range int(cn) {
+			ts[i].Chain[k].Graph = r.str()
+		}
+		if r.err != nil {
 			return
 		}
 		if !r.bool() || r.err != nil {

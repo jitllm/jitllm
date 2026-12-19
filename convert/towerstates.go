@@ -124,6 +124,10 @@ type mjKind struct {
 	Next     mjGrid      `json:"next"`
 	From     []string    `json:"from"`
 	Ops      []mjTowerOp `json:"ops"`
+	// Graph is the kind's ops as the graph language states them: the same
+	// ops over the same weights the program above lowers to, which is what
+	// the converter stores and a reader runs.
+	Graph *mjGraph `json:"graph"`
 }
 
 // mjTaps is a tower's taps (jlm.TowerTap): one program for each index the
@@ -840,7 +844,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		return nil, err
 	}
 	if ch := t.Chain; ch != nil {
-		if err := t.chain(s, ch, out, facts, value, num, require, let, prog); err != nil {
+		if err := t.chain(s, ch, out, facts, src, jlm.OwnerOther, value, num, require, let, prog); err != nil {
 			return nil, err
 		}
 	}
@@ -1171,8 +1175,14 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
 // facts set while its kind and program are read.
 func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[string]jinja.Value,
-	value func(string) (jinja.Value, error), num func(string) (float64, error), require func([]mjRequire) error,
-	let func([][2]string) error, prog func([]mjTowerOp, int, func(string) bool) (jlm.Program, error)) error {
+	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
+	require func([]mjRequire) error, let func([][2]string) error,
+	prog func([]mjTowerOp, int, func(string) bool) (jlm.Program, error)) error {
+	names, err := readTensorNames()
+	if err != nil {
+		return err
+	}
+	rc := runConfig(s.Vision)
 	n, err := num(ch.Count)
 	if err != nil {
 		return err
@@ -1243,7 +1253,17 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, facts map[st
 		if err != nil {
 			return err
 		}
-		out.Chain = append(out.Chain, jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from, Prog: p})
+		cb := jlm.ChainBlock{Rows: int32(grid[0] * grid[1]), Width: int32(grid[2]), From: from, Prog: p}
+		// What the block RUNS is its kind's statement, held to what its
+		// program lowers to while both are written.
+		if kind.Graph != nil {
+			g, err := chainBlockGraph(rc, s, i, own, kind.Graph, src, facts, names, &cb, p)
+			if err != nil {
+				return fmt.Errorf("convert: block %d: %w", i, err)
+			}
+			cb.Graph = g
+		}
+		out.Chain = append(out.Chain, cb)
 		stage, err := num(ch.Stage)
 		if err != nil {
 			return err

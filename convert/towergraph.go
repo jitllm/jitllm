@@ -361,3 +361,85 @@ func sameTowerGraph(what string, got, want *graph.Graph) error {
 	}
 	return nil
 }
+
+// chainBlockGraphOf is the graph a chained tower's block STATES: the same
+// statement language over the tensors stored at that block's own index, with
+// the chain's own values beside a block's facts -- its grid, its stage, and
+// whatever its kind named.
+//
+// A chained block's rows are a number when the graph is built, not an
+// expression in a picture class's grid: the chain's first grid comes from the
+// tower's own size and every block after it from the one before.
+func chainBlockGraphOf(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+	src jinja.Value, extra map[string]jinja.Value, names tensorNames) (*graph.Graph, error) {
+	bf := blockFactsOf(rc, s, li, own, names.forTower())
+	bf.src, bf.tower = src, extra
+	uses, err := g.withFacts(bf.vars())
+	if err != nil {
+		return nil, err
+	}
+	for i, u := range g.Use {
+		on, err := g.flag(u.If, uses)
+		if err != nil {
+			return nil, fmt.Errorf("use %d: %w", i, err)
+		}
+		if on {
+			g = used[i]
+			break
+		}
+	}
+	b := graph.NewBlock(li)
+	if err := g.run(b, g.Block, bf, li, 0, nil); err != nil {
+		return nil, err
+	}
+	if err := graph.Verify(b.G, bf.facts); err != nil {
+		return nil, err
+	}
+	return b.G, nil
+}
+
+// chainBlockGraph is block li's stated graph as the container stores it, held
+// to what its program lowers to: the same ops in the same order, over values
+// of the same widths and row counts, binding the same weights.
+//
+// Its inputs are the rows the block before it left and, past them, the rows of
+// whichever earlier block its kind reads -- each as many rows as the chain
+// carries at that point, which is a number here.
+func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said *mjGraph,
+	src jinja.Value, extra map[string]jinja.Value, names tensorNames,
+	cb *jlm.ChainBlock, p jlm.Program) (string, error) {
+	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(extra))...); err != nil {
+		return "", fmt.Errorf("its statement: %w", err)
+	}
+	used, err := usedGraphs(said)
+	if err != nil {
+		return "", err
+	}
+	g, err := chainBlockGraphOf(rc, s, li, own, said, used, src, extra, names)
+	if err != nil {
+		return "", fmt.Errorf("its stated graph: %w", err)
+	}
+	f := blockFactsOf(rc, s, li, own, names).facts
+	ob := graph.NewBlock(li)
+	rows, width := int(cb.Rows), int(cb.Width)
+	ins := []graph.ValueID{ob.In("x", width)}
+	ob.G.Values[ins[0]].Rows = rows
+	for range cb.From {
+		v := ob.In("in", width)
+		ob.G.Values[v].Rows = rows
+		ins = append(ins, v)
+	}
+	out, err := graph.LowerProgram(ob, nil, &p, ins, rows, f)
+	if err != nil {
+		return "", fmt.Errorf("lowering its program: %w", err)
+	}
+	ob.Out(out)
+	if err := sameTowerGraph("the block", g, ob.G); err != nil {
+		return "", err
+	}
+	raw, err := graph.Encode(g)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}

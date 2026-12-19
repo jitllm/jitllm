@@ -1774,7 +1774,21 @@
         {"op": "linear", "w": "v.conv_pwl"},
         {"op": "rms_norm", "w": "v.bn2", "eps": "v.eps", "out": "o"},
         {"op": "add", "if": "stride == 1 and next.c == c", "in": ["in", "o"]}
-       ]
+       ],
+       "graph": {"block": [
+      {"op": "in", "out": "x", "width": "c", "rows": "h * w"},
+      {"op": "emit", "kind": "unfold", "in": ["x"], "out": "u",
+       "attr": {"Taps": "3", "Stride": "stride", "GridW": "w"},
+       "outs": [{"name": "unfolded", "width": "blk.kr['v.conv_exp'][0]",
+                 "rows": "next.h * next.w if stride > 1 else 0"}]},
+      {"op": "matvec", "in": ["u"], "w": ["v.conv_exp"], "rows": "rows('v.conv_exp')", "out": "p"},
+      {"op": "norm", "in": ["p"], "w": ["v.bn1"], "eps": "v.eps", "out": "n1"},
+      {"op": "fn", "fn": "gelu_tanh", "in": ["n1"], "width": "rows('v.conv_exp')", "out": "a"},
+      {"op": "matvec", "in": ["a"], "w": ["v.conv_pwl"], "rows": "rows('v.conv_pwl')", "out": "pw"},
+      {"op": "norm", "in": ["pw"], "w": ["v.bn2"], "eps": "v.eps", "out": "o"},
+      {"op": "add", "if": "stride == 1 and next.c == c", "in": ["x", "o"], "out": "o"},
+      {"op": "out", "in": ["o"]}
+       ]}
       },
       {
        "if": "'v_attn_q' in blk.has",
@@ -1805,7 +1819,32 @@
         {"op": "rows_attend", "in": ["q", "k", "vv"], "span": "qd // kd", "width": "1"},
         {"op": "linear", "w": "v_attn_out", "out": "a"},
         {"op": "add", "in": ["in", "a"]}
-       ]
+       ],
+       "graph": {"block": [
+      {"op": "in", "out": "x", "width": "c", "rows": "h * w"},
+      {"op": "norm", "in": ["x"], "w": ["v_attn_norm"], "eps": "v.eps", "out": "n"},
+      {"op": "matvec", "in": ["n"], "w": ["v_attn_q"], "rows": "rows('v_attn_q')", "out": "q"},
+      {"op": "emit", "kind": "conv", "if": "down", "in": ["n"], "out": "kc",
+       "attr": {"Taps": "((blk.kr['v.attn.key.down_conv'][1]) ** 0.5) | round | int", "Stride": "2", "GridW": "w"},
+       "bind": [{"w": "v.attn.key.down_conv", "k": "c", "rows": "(((blk.kr['v.attn.key.down_conv'][1]) ** 0.5) | round | int) * (((blk.kr['v.attn.key.down_conv'][1]) ** 0.5) | round | int)"}],
+       "outs": [{"name": "conv", "width": "c", "rows": "((h + 1) // 2) * ((w + 1) // 2)"}]},
+      {"op": "norm", "if": "down", "in": ["kc"], "w": ["v.attn.key.norm"], "eps": "v.eps", "out": "kin"},
+      {"op": "emit", "kind": "conv", "if": "down", "in": ["n"], "out": "vc",
+       "attr": {"Taps": "((blk.kr['v.attn.value.down_conv'][1]) ** 0.5) | round | int", "Stride": "2", "GridW": "w"},
+       "bind": [{"w": "v.attn.value.down_conv", "k": "c", "rows": "(((blk.kr['v.attn.value.down_conv'][1]) ** 0.5) | round | int) * (((blk.kr['v.attn.value.down_conv'][1]) ** 0.5) | round | int)"}],
+       "outs": [{"name": "conv", "width": "c", "rows": "((h + 1) // 2) * ((w + 1) // 2)"}]},
+      {"op": "norm", "if": "down", "in": ["vc"], "w": ["v.attn.value.norm"], "eps": "v.eps", "out": "vin"},
+      {"op": "matvec", "if": "down", "in": ["kin"], "w": ["v_attn_k"], "rows": "rows('v_attn_k')", "out": "k"},
+      {"op": "matvec", "if": "not down", "in": ["n"], "w": ["v_attn_k"], "rows": "rows('v_attn_k')", "out": "k"},
+      {"op": "matvec", "if": "down", "in": ["vin"], "w": ["v_attn_v"], "rows": "rows('v_attn_v')", "out": "vv"},
+      {"op": "matvec", "if": "not down", "in": ["n"], "w": ["v_attn_v"], "rows": "rows('v_attn_v')", "out": "vv"},
+      {"op": "emit", "kind": "rows_attend", "in": ["q", "k", "vv"], "out": "att",
+       "attr": {"NHead": "qd // kd", "NKVHead": "1", "HeadDim": "kd", "Scale": "1 / (kd ** 0.5)"},
+       "outs": [{"name": "attended", "width": "qd", "rows": "h * w"}]},
+      {"op": "matvec", "in": ["att"], "w": ["v_attn_out"], "rows": "rows('v_attn_out')", "out": "a"},
+      {"op": "add", "in": ["x", "a"], "out": "y"},
+      {"op": "out", "in": ["y"]}
+       ]}
       },
       {
        "requires": ["v.pw_exp.conv", "v.pw_exp.bn", "v.pw_proj.conv", "v.pw_proj.bn"],
@@ -1838,7 +1877,30 @@
         {"op": "linear", "if": "not mid", "in": "e", "w": "v.pw_proj.conv"},
         {"op": "rms_norm", "w": "v.pw_proj.bn", "eps": "v.eps", "out": "o"},
         {"op": "add", "if": "next.h == h and next.w == w and next.c == c", "in": ["in", "o"]}
-       ]
+       ],
+       "graph": {"block": [
+      {"op": "in", "out": "x", "width": "c", "rows": "h * w"},
+      {"op": "emit", "kind": "conv", "if": "start", "in": ["x"], "out": "c0",
+       "attr": {"Taps": "((blk.kr['v.dw_start.conv'][1]) ** 0.5) | round | int", "Stride": "s_start", "GridW": "w"},
+       "bind": [{"w": "v.dw_start.conv", "k": "c", "rows": "(((blk.kr['v.dw_start.conv'][1]) ** 0.5) | round | int) * (((blk.kr['v.dw_start.conv'][1]) ** 0.5) | round | int)"}],
+       "outs": [{"name": "conv", "width": "c", "rows": "hm * wm if s_start > 1 else 0"}]},
+      {"op": "norm", "if": "start", "in": ["c0"], "w": ["v.dw_start.bn"], "eps": "v.eps", "out": "x0"},
+      {"op": "matvec", "if": "start", "in": ["x0"], "w": ["v.pw_exp.conv"], "rows": "rows('v.pw_exp.conv')", "out": "pe"},
+      {"op": "matvec", "if": "not start", "in": ["x"], "w": ["v.pw_exp.conv"], "rows": "rows('v.pw_exp.conv')", "out": "pe"},
+      {"op": "norm", "in": ["pe"], "w": ["v.pw_exp.bn"], "eps": "v.eps", "out": "pn"},
+      {"op": "fn", "fn": "gelu_tanh", "in": ["pn"], "width": "cexp", "out": "e"},
+      {"op": "emit", "kind": "conv", "if": "mid", "in": ["e"], "out": "cm",
+       "attr": {"Taps": "((blk.kr['v.dw_mid.conv'][1]) ** 0.5) | round | int", "Stride": "s_mid", "GridW": "wm"},
+       "bind": [{"w": "v.dw_mid.conv", "k": "cexp", "rows": "(((blk.kr['v.dw_mid.conv'][1]) ** 0.5) | round | int) * (((blk.kr['v.dw_mid.conv'][1]) ** 0.5) | round | int)"}],
+       "outs": [{"name": "conv", "width": "cexp", "rows": "next.h * next.w if s_mid > 1 else 0"}]},
+      {"op": "norm", "if": "mid", "in": ["cm"], "w": ["v.dw_mid.bn"], "eps": "v.eps", "out": "mn"},
+      {"op": "fn", "fn": "gelu_tanh", "if": "mid", "in": ["mn"], "width": "cexp", "out": "m"},
+      {"op": "matvec", "if": "mid", "in": ["m"], "w": ["v.pw_proj.conv"], "rows": "rows('v.pw_proj.conv')", "out": "pp"},
+      {"op": "matvec", "if": "not mid", "in": ["e"], "w": ["v.pw_proj.conv"], "rows": "rows('v.pw_proj.conv')", "out": "pp"},
+      {"op": "norm", "in": ["pp"], "w": ["v.pw_proj.bn"], "eps": "v.eps", "out": "o"},
+      {"op": "add", "if": "next.h == h and next.w == w and next.c == c", "in": ["x", "o"], "out": "o"},
+      {"op": "out", "in": ["o"]}
+       ]}
       }
      ],
      "head_from": ["last_of_stage[outs[last].stage - 1] if outs[last].stage >= 1 and outs[last].stage - 1 < (last_of_stage | length) else -1"],
