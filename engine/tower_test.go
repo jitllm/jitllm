@@ -95,7 +95,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	})
 	_, err = m.BuildSegment(model.InputPixels, 0)
 	undo()
-	if err == nil || !strings.Contains(err.Error(), "does not hold") {
+	if err == nil || !strings.Contains(err.Error(), "does not store") {
 		t.Fatalf("a head binding a tensor the container lacks lowered: %v", err)
 	}
 }

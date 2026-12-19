@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	ts := tr.s
 	E := int(m.Container.Vision().NEmbd)
 	n := len(rows) / E
-	// The head the container STORES, bound to this grid and cut to the ops
+	// The head the container STORES, bound to this grid and sliced to the ops
 	// asked for: the graph is the artefact, so a gate that runs part of the
 	// head runs part of that.
 	full, err := graph.DecodeUnverified([]byte(m.Container.Vision().Tower.HeadGraph), -1)
@@ -71,17 +72,11 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	if to == 0 {
 		to = len(full.Ops)
 	}
-	_, g, err := graph.Cut(full, graph.Region{Lo: 0, Hi: from})
+	g, out, err := headSlice(full, from, to, n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if to-from < len(g.Ops) {
-		if g, _, err = graph.Cut(g, graph.Region{Lo: 0, Hi: to - from}); err != nil {
-			t.Fatal(err)
-		}
-	}
 	b := &graph.Builder{G: g}
-	out := g.Out[0]
 	if err := graph.Verify(b.G, m.TowerFacts(jlm.DenseBlock)); err != nil {
 		t.Fatal(err)
 	}
@@ -167,4 +162,62 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// headSlice is ops [from, to) of a bound head as a graph of its own, over one
+// input of rows rows -- the value the first of them reads -- and the value the
+// last of them writes.
+//
+// A slice is not a cut: graph.Cut splits a graph for two DEVICES, by what each
+// side reads, and a gate running the projector alone wants the ops themselves,
+// in their order, with whatever they read from before them handed in.
+func headSlice(g *graph.Graph, from, to, rows int) (*graph.Graph, graph.ValueID, error) {
+	if from < 0 || to > len(g.Ops) || from >= to {
+		return nil, 0, fmt.Errorf("ops [%d, %d) of a head of %d", from, to, len(g.Ops))
+	}
+	// The two sets are kept apart: a value made BEFORE the slice is one it
+	// reads from outside, and one made INSIDE it is its own. Counting both as
+	// made would call every intermediate value an input.
+	before := map[graph.ValueID]bool{}
+	for i := range from {
+		for _, v := range g.Ops[i].Out {
+			before[v] = true
+		}
+	}
+	inside := map[graph.ValueID]bool{}
+	for i := from; i < to; i++ {
+		for _, v := range g.Ops[i].Out {
+			inside[v] = true
+		}
+	}
+	// Everything but the ops is the head's own -- its block index among the
+	// rest, which is what its tensors' formats are looked up under.
+	cp := *g
+	out := &cp
+	out.Values = append([]graph.Value(nil), g.Values...)
+	out.Ops = append([]graph.Op(nil), g.Ops[from:to]...)
+	out.Routed = graph.Region{}
+	// Whatever the slice reads from before it is its one input: the rows the
+	// call hands in. More than one and the slice is not a run of its own.
+	var in graph.ValueID
+	for i := range out.Ops {
+		for _, v := range out.Ops[i].In {
+			if inside[v] || !(before[v] || v == g.In[0]) {
+				continue
+			}
+			if in != 0 && v != in {
+				return nil, 0, fmt.Errorf("ops [%d, %d) read %s and %s from before them",
+					from, to, out.Values[in].Name, out.Values[v].Name)
+			}
+			in = v
+		}
+	}
+	if in == 0 {
+		in = g.In[0]
+	}
+	out.Values[in].Rows = rows
+	out.In = []graph.ValueID{in}
+	last := out.Ops[len(out.Ops)-1].Out[0]
+	out.Out = []graph.ValueID{last}
+	return out, last, nil
 }

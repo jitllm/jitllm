@@ -895,6 +895,11 @@ type Model struct {
 	// actWindow is how many activation elements share one int8 scale, the
 	// same on every device (actWindowOf).
 	ActWindow int
+	// clipConvs is the strided convolutions of the audio tower's entry, in
+	// its order, read ONCE at Open: a clip's rows follow from them, and
+	// decoding the stored graph to find them would be a gob decode a clip
+	// (clipConvsOf, ClipRows).
+	clipConvs []clipConv
 	// gc is where the weights live and what their budget leaves the
 	// collector (WithGCPlan).
 	Gc sched.GCPlan
@@ -1135,6 +1140,10 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	}
 	m.Gc, m.chatClock = lo.gc, lo.ChatClock
 	m.ActWindow = m.ActWindowOf()
+	if err := m.readClipConvs(); err != nil {
+		c.Close()
+		return nil, err
+	}
 	m.Id = newModelID()
 	m.segBase = len(m.Layers)
 	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {

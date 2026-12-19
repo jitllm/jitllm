@@ -315,8 +315,8 @@ func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
 }
 
 // appendedRow is the table row a stored head's gather appends after the
-// picture's rows: the constant its index adds to the input's row count
-// (graph.AppendRow).
+// picture's rows: the constant graph.AppendRow adds to the input's row count,
+// which may be 0 -- the table's first row is a row like any other.
 func appendedRow(t *testing.T, stored string) int {
 	t.Helper()
 	g, err := graph.DecodeUnverified([]byte(stored), -1)
@@ -332,10 +332,9 @@ func appendedRow(t *testing.T, stored string) int {
 			if term.Fn != graph.MapAdd {
 				continue
 			}
-			for _, a := range term.Args {
-				if a.Kind == graph.ArgConst && a.Const > 0 {
-					return int(a.Const)
-				}
+			if a, b := term.Args[0], term.Args[1]; a.Kind == graph.ArgIn &&
+				a.Index == graph.GatherInRows && b.Kind == graph.ArgConst {
+				return int(b.Const)
 			}
 		}
 	}

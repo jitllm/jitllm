@@ -373,19 +373,37 @@ func (m *Model) ClipRows(n int) (frames, rows int) {
 	if a == nil || a.Tower == nil || a.Hop == 0 {
 		return 0, 0
 	}
-	g, err := graph.DecodeUnverified([]byte(a.Tower.EntryGraph), -1)
-	if err != nil {
-		return 0, 0
-	}
 	frames = n/int(a.Hop) + 1
 	rows = frames - int(a.Tower.ClipDrop)
+	for _, c := range m.clipConvs {
+		rows = max(rows+2*c.Offset-c.Taps, 0)/c.Stride + 1
+	}
+	return frames, rows
+}
+
+// clipConv is one strided convolution of the audio tower's entry: what a
+// clip's rows come out of it.
+type clipConv struct{ Taps, Stride, Offset int }
+
+// readClipConvs reads the audio tower's strided convolutions from its stored
+// entry, once, so no clip decodes a graph to count its rows.
+func (m *Model) readClipConvs() error {
+	a := m.Container.Vision().Audio
+	if a == nil || a.Tower == nil || a.Tower.EntryGraph == "" {
+		return nil
+	}
+	g, err := graph.DecodeUnverified([]byte(a.Tower.EntryGraph), -1)
+	if err != nil {
+		return fmt.Errorf("model: the audio tower's stored entry: %w", err)
+	}
 	for i := range g.Ops {
 		o := &g.Ops[i]
 		if (o.Kind == graph.OpUnfold || o.Kind == graph.OpConv) && o.Attr.Stride > 1 {
-			rows = max(rows+2*o.Attr.Offset-o.Attr.Taps, 0)/o.Attr.Stride + 1
+			m.clipConvs = append(m.clipConvs, clipConv{Taps: o.Attr.Taps, Stride: o.Attr.Stride,
+				Offset: o.Attr.Offset})
 		}
 	}
-	return frames, rows
+	return nil
 }
 
 // ClipLength is the samples the audio tower reads of a clip that makes
