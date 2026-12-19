@@ -687,7 +687,8 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			}
 			tg.Blocks = append(tg.Blocks, g)
 		}
-		h, out, err := towerProgram(t, &t.Head, v, tg.Rows, dense)
+		h, out, err := towerProgram(t, &t.Head, v, tg.Rows, dense,
+			t.HeadGraph, tg.Rows-tg.Lead-tg.Tail, tg.Merge)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's head: %w", err)
 		}
@@ -723,7 +724,8 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 		if tp.Block >= int32(v.NLayer) {
 			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, v.NLayer)
 		}
-		g, n, err := towerProgram(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block))
+		// A tap is a program of its own and carries no stored graph.
+		g, n, err := towerProgram(t, &tp.Prog, v, tg.Rows, m.towerTapFacts(tp.Block), "", 0, 0)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's tap %d: %w", j, err)
 		}
@@ -928,7 +930,19 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 	if a.PicLive && grid*P*P > a.Area() || !a.PicLive && a.PicW*a.PicH != grid*P*P {
 		return nil, nil, fmt.Errorf("a %dx%d picture is not %d patches of %d", a.PicW, a.PicH, grid, P)
 	}
-	out, err := graph.LowerProgram(b, t, p, []graph.ValueID{pix}, grid+extra, f)
+	// The entry's ops come from the container where it carries them, run after
+	// the picture op: that op's attributes are the class's and the pixel
+	// format's -- its canvas, its resize's taps, its bytes -- and nothing a
+	// statement says, which is why the stored graph begins at the picture's
+	// ROWS and the reader builds what makes them.
+	var out graph.ValueID
+	var err error
+	if t.EntryGraph != "" {
+		merge, _ := graph.TowerTiles(t)
+		out, err = towerStored(b, t.EntryGraph, []graph.ValueID{pix}, grid, merge)
+	} else {
+		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{pix}, grid+extra, f)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1099,14 +1113,39 @@ func classSides(b jlm.PictureBounds) []int {
 }
 
 // towerHead is the head over the last block's rows, and the rows it writes.
-func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts) (*graph.Graph, int, error) {
+func towerProgram(t *jlm.Tower, p *jlm.Program, v *jlm.Vision, rows int, f graph.Facts,
+	stored string, patches, merge int) (*graph.Graph, int, error) {
 	b := graph.NewBlock(-1)
 	x := b.In("rows", int(v.NEmbd))
-	out, err := graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
+	var out graph.ValueID
+	var err error
+	if stored != "" {
+		out, err = towerStored(b, stored, []graph.ValueID{x}, patches, merge)
+	} else {
+		out, err = graph.LowerProgram(b, t, p, []graph.ValueID{x}, rows, f)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
 	b.Out(out)
+	// The rows a head writes are a CAPACITY, and the rows a picture occupies
+	// in the prompt are counted from it (TowerGraphs.Fixed, SquareOut). Two
+	// statements of that capacity -- the stored graph bound to a class, and
+	// the program instantiated for it -- must agree, or a prompt reserves one
+	// count and the tower writes another, which is a buffer overrun rather
+	// than an error. So they are held to each other while both are stated.
+	if stored != "" {
+		pb := graph.NewBlock(-1)
+		px := pb.In("rows", int(v.NEmbd))
+		po, err := graph.LowerProgram(pb, t, p, []graph.ValueID{px}, rows, f)
+		if err != nil {
+			return nil, 0, err
+		}
+		if a, want := b.G.Values[out].Rows, pb.G.Values[po].Rows; a != want {
+			return nil, 0, fmt.Errorf("the stored head writes %d rows for a class of %d patches and its program writes %d: "+
+				"convert the model again", a, patches, want)
+		}
+	}
 	n := b.G.Values[out].Rows
 	if n == 0 {
 		n = rows
