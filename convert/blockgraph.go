@@ -3,6 +3,7 @@ package convert
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -80,6 +81,9 @@ type mjBlockOp struct {
 	Outs []mjResult        `json:"outs"`
 	Attr map[string]string `json:"attr"`
 	Bind []mjBinding       `json:"bind"`
+	// Gather is the row map a gather reads its input by, the attributes it
+	// states underneath Attr's.
+	Gather *mjRowMap `json:"gather"`
 	// Words are the op's word attributes (graph.Attrs.Words), each an
 	// expression, where it states them.
 	Words []string `json:"words"`
@@ -170,6 +174,124 @@ type mjResult struct {
 	Width string `json:"width"`
 	Elem  string `json:"elem"`
 	As    string `json:"as"`
+	// Extent, where stated, is the result's rows as an expression in the grid
+	// the class carries, for a graph stored once and bound per class.
+	Extent *mjExtent `json:"extent"`
+}
+
+// mjExtent is a count of rows as an expression in the class's grid, W patches
+// across and H down (graph.RowExpr):
+//
+//	(ceil(W/wdiv) * ceil(H/hdiv) * mul) / div + add
+//
+// each an expression, an absent divisor and an absent multiplier one, an
+// absent addend none. It states what a step makes of a class's rows, which is
+// not a number until a class is bound: the rows themselves, a merge's W/S by
+// H/S, a convolution's ceilings, an appended row's R+1, a dropped class row's
+// R-1, or a count of its own (mul 0, the count in add).
+type mjExtent struct {
+	WDiv string `json:"wdiv"`
+	HDiv string `json:"hdiv"`
+	Mul  string `json:"mul"`
+	Div  string `json:"div"`
+	Add  string `json:"add"`
+}
+
+// mjRowMap is a gather's row map: one of the graph language's forms by name
+// and its parameters as expressions. A gather's index is an expression tree
+// over the row names (graph.Index), which no attribute can spell, so the
+// statement names the form the tree comes from rather than writing one.
+type mjRowMap struct {
+	Form string   `json:"form"`
+	Args []string `json:"args"`
+}
+
+// gatherForm is one of the maps a gather's rows may take: how many parameters
+// it reads, and the attributes it makes of them.
+type gatherForm struct {
+	args int
+	of   func([]int) graph.Attrs
+}
+
+// gatherForms are every row map a statement may name, each the graph
+// language's own (graph/gatherrows.go). A form absent here is one no
+// statement can ask for, and adding one adds a row map, never a family.
+func gatherForms() map[string]gatherForm {
+	return map[string]gatherForm{
+		"lead_rows":      {1, func(a []int) graph.Attrs { return graph.LeadRows(a[0]) }},
+		"tail_row":       {0, func([]int) graph.Attrs { return graph.TailRow() }},
+		"drop_rows":      {1, func(a []int) graph.Attrs { return graph.DropRows(a[0]) }},
+		"upsample_rows":  {2, func(a []int) graph.Attrs { return graph.UpsampleRows(a[0], a[1]) }},
+		"append_row":     {1, func(a []int) graph.Attrs { return graph.AppendRow(a[0]) }},
+		"table_rows":     {0, func([]int) graph.Attrs { return graph.TableRows() }},
+		"row_break_rows": {2, func(a []int) graph.Attrs { return graph.RowBreakRows(a[0], a[1]) }},
+		"wrap_rows":      {2, func(a []int) graph.Attrs { return graph.WrapRows(a[0], a[1]) }},
+		"mark_rows":      {4, func(a []int) graph.Attrs { return graph.MarkRows(a[0], a[1], a[2], a[3]) }},
+		"pos_buckets":    {2, func(a []int) graph.Attrs { return graph.PosBuckets(a[0], a[1]) }},
+		"pos_axis":       {3, func(a []int) graph.Attrs { return graph.PosAxis(a[0], a[1], a[2]) }},
+		"live_rows":      {1, func(a []int) graph.Attrs { return graph.LiveRows(a[0]) }},
+		"keep_live_rows": {1, func(a []int) graph.Attrs { return graph.KeepLiveRows(a[0]) }},
+		"first_row":      {0, func([]int) graph.Attrs { return graph.FirstRow() }},
+		"frame_samples":  {3, func(a []int) graph.Attrs { return graph.FrameSamples(a[0], a[1], a[2]) }},
+		"rel_rows":       {1, func(a []int) graph.Attrs { return graph.RelRows(a[0]) }},
+	}
+}
+
+// rowExpr is e's five numbers over the statement's facts.
+func rowExpr(e *mjExtent, num func(string) (float64, error)) (graph.RowExpr, error) {
+	one := func(x string, missing int32) (int32, error) {
+		if x == "" {
+			return missing, nil
+		}
+		v, err := num(x)
+		if err != nil {
+			return 0, err
+		}
+		return int32(v), nil
+	}
+	var out graph.RowExpr
+	var err error
+	if out.WDiv, err = one(e.WDiv, 1); err != nil {
+		return out, err
+	}
+	if out.HDiv, err = one(e.HDiv, 1); err != nil {
+		return out, err
+	}
+	if out.Mul, err = one(e.Mul, 1); err != nil {
+		return out, err
+	}
+	if out.Div, err = one(e.Div, 1); err != nil {
+		return out, err
+	}
+	if out.Add, err = one(e.Add, 0); err != nil {
+		return out, err
+	}
+	if !out.Set() {
+		return out, errors.New("states an extent of no rows at all")
+	}
+	return out, nil
+}
+
+// gathered is the attributes form states over args, the base a gather's
+// statement builds its index from.
+func gathered(gt *mjRowMap, num func(string) (float64, error)) (graph.Attrs, error) {
+	f, ok := gatherForms()[gt.Form]
+	if !ok {
+		return graph.Attrs{}, fmt.Errorf("gathers rows by %q, which is no row map of the graph language", gt.Form)
+	}
+	if len(gt.Args) != f.args {
+		return graph.Attrs{}, fmt.Errorf("gathers rows by %q over %d parameters, which reads %d",
+			gt.Form, len(gt.Args), f.args)
+	}
+	args := make([]int, len(gt.Args))
+	for i, x := range gt.Args {
+		v, err := num(x)
+		if err != nil {
+			return graph.Attrs{}, fmt.Errorf("gathers rows by %q: %w", gt.Form, err)
+		}
+		args[i] = int(v)
+	}
+	return f.of(args), nil
 }
 
 // mjBinding is one of an emit's weights: a tensor name (a trailing ? binds
@@ -366,6 +488,22 @@ func (g *mjGraph) checkOps(ops []mjBlockOp, named map[string]bool, runs []string
 		}
 		for _, r := range o.Outs {
 			xs = append(xs, r.Width)
+			if e := r.Extent; e != nil {
+				xs = append(xs, e.WDiv, e.HDiv, e.Mul, e.Div, e.Add)
+			}
+		}
+		if gt := o.Gather; gt != nil {
+			f, ok := gatherForms()[gt.Form]
+			switch {
+			case o.Op != "emit":
+				return fmt.Errorf("op %d (%s) gathers rows, which only an emit does", i, o.Op)
+			case !ok:
+				return fmt.Errorf("op %d gathers rows by %q, which is no row map of the graph language", i, gt.Form)
+			case len(gt.Args) != f.args:
+				return fmt.Errorf("op %d gathers rows by %q over %d parameters, which reads %d",
+					i, gt.Form, len(gt.Args), f.args)
+			}
+			xs = append(xs, gt.Args...)
 		}
 		for _, b := range o.Bind {
 			xs = append(xs, b.K, b.Rows, b.Sheets)
@@ -1389,13 +1527,25 @@ func emitted(b *graph.Builder, g *mjGraph, o mjBlockOp, in []graph.ValueID, hist
 		if err != nil {
 			return nil, err
 		}
-		outs = append(outs, graph.Result{Name: r.Name, Width: int(w), Elem: elems()[r.Elem]})
+		res := graph.Result{Name: r.Name, Width: int(w), Elem: elems()[r.Elem]}
+		if r.Extent != nil {
+			if res.Extent, err = rowExpr(r.Extent, num); err != nil {
+				return nil, fmt.Errorf("result %q: %w", r.Name, err)
+			}
+		}
+		outs = append(outs, res)
 	}
 	ws, err := bindings(o, bf, num)
 	if err != nil {
 		return nil, err
 	}
-	a, err := overridden(graph.Attrs{}, g, o, vars)
+	base := graph.Attrs{}
+	if o.Gather != nil {
+		if base, err = gathered(o.Gather, num); err != nil {
+			return nil, err
+		}
+	}
+	a, err := overridden(base, g, o, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -1955,6 +2105,10 @@ type blockFacts struct {
 	// part is a part outside the blocks the facts state (frontFacts), nil
 	// for a block's.
 	part *frontPart
+	// tower is the tower's own facts, for a picture's entry and head: its
+	// geometry, its tensors' shapes and the markers its statement reads. A
+	// block's is empty.
+	tower map[string]jinja.Value
 }
 
 // blockFactsOf is what the container stores for block li of the inventory
@@ -2043,7 +2197,7 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 		sh, held := bf.facts.Inventory[r]
 		return r, sh, held, nil
 	}
-	return map[string]jinja.Value{
+	out := map[string]jinja.Value{
 		"layer":                  jinja.NewInt(int64(li)),
 		"page":                   jinja.NewInt(int64(c.PageOf(li))),
 		"trunk":                  i(c.NLayer),
@@ -2178,6 +2332,17 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 			return jinja.NewInt(int64(sh.Rows)), err
 		}),
 	}
+	// A picture's entry and head are stated over the tower's own facts beside
+	// the run's -- its patches, its grid, its merge -- which a block never had
+	// to name because a block reads rows that are already rows. A fact the
+	// tower states does not displace one of the run's: a statement reading
+	// "embd" reads the run's width either way.
+	for k, v := range bf.tower {
+		if _, taken := out[k]; !taken {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // kind is the block's kind as the container states it (jlm.LayerKind's

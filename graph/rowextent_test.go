@@ -3,6 +3,8 @@ package graph
 import (
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestAnExtentIsBoundBeforeAnythingReadsIt holds the boundary a stored entry
@@ -98,4 +100,66 @@ func TestAnExtentIsBoundBeforeAnythingReadsIt(t *testing.T) {
 			t.Error("VIOLATION: binding nothing gave a count")
 		}
 	})
+}
+
+// TestAStoredExtentSurvivesTheContainer holds that an extent a graph is built
+// with is in the bytes the container stores and comes back from them, and that
+// what comes back is still unbound.
+//
+// The encoding is reflective: a field is carried because its name is in the
+// struct, so nothing in the codec mentions an extent and nothing would fail if
+// it were dropped. A stored entry or head whose extents came back as zero
+// would bind to no rows at all and allocate nothing, which is why this is
+// checked rather than assumed.
+func TestAStoredExtentSurvivesTheContainer(t *testing.T) {
+	const d = 8
+	b := NewBlock(-1)
+	x := b.In("x", d)
+	// A merge of 2 by 2 patches into one row of four patches' width.
+	y := b.Emit(OpRegroup, []ValueID{x}, []Result{{Name: "grouped", Width: 4 * d,
+		Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1, Div: 1}}}, nil, Attrs{Span: 2}, nil, nil)[0]
+	b.Out(y)
+	want := b.G.Values[y].Extent
+	if !want.Set() {
+		t.Fatal("VIOLATION: the graph was built with no extent, so this gate proved nothing")
+	}
+
+	raw, err := Encode(b.G)
+	if err != nil {
+		t.Fatalf("storing it: %v", err)
+	}
+	g, err := DecodeUnverified(raw, -1)
+	if err != nil {
+		t.Fatalf("reading it back: %v", err)
+	}
+	if g.Bound() {
+		t.Fatal("VIOLATION: what came back states no extent: the container dropped it")
+	}
+	var got RowExpr
+	for i := range g.Values {
+		if g.Values[i].Name == "grouped" {
+			got = g.Values[i].Extent
+		}
+	}
+	if got != want {
+		t.Fatalf("VIOLATION: it was stored with the extent %+v and read back with %+v", want, got)
+	}
+
+	// And an unbound graph is refused before anything reads it, so a reader
+	// that forgot to bind cannot run one.
+	f := Facts{Inventory: map[jlm.Role]Shape{}}
+	if err := Verify(g, f); err == nil || !strings.Contains(err.Error(), "was not bound") {
+		t.Errorf("VIOLATION: an unbound graph verified: %v", err)
+	}
+	if err := g.Bind(6, 4); err != nil {
+		t.Fatalf("binding a 6 by 4 grid: %v", err)
+	}
+	if !g.Bound() {
+		t.Error("VIOLATION: a bound graph still states an extent")
+	}
+	for i := range g.Values {
+		if g.Values[i].Name == "grouped" && g.Values[i].Rows != 3*2 {
+			t.Errorf("VIOLATION: a 6 by 4 grid merged by 2 is %d rows, wants %d", g.Values[i].Rows, 3*2)
+		}
+	}
 }

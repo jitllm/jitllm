@@ -101,7 +101,8 @@ func storedFields() map[string][]string {
 	return map[string][]string{
 		"storedGraph": {"Version", "Values", "Ops", "In", "Out", "Routed"},
 		"storedOp":    {"Kind", "In", "Out", "Weight", "Reads", "Writes", "Attr"},
-		"Value":       {"Name", "Width", "Elem", "Rows"},
+		"Value":       {"Name", "Width", "Elem", "Rows", "Extent"},
+		"RowExpr":     {"WDiv", "HDiv", "Mul", "Div", "Add"},
 		"Binding":     {"Role", "K", "Rows", "Sheets", "From"},
 		"StateRef":    {"State", "From", "Version", "Hist"},
 		"Region":      {"Lo", "Hi"},
@@ -134,7 +135,7 @@ func retiredAttrs() map[string]string {
 // Attrs to every field it has now: a name renamed or removed fails here
 // before a container reads it as zero.
 func TestStoredFieldsOnlyGrow(t *testing.T) {
-	for _, v := range []any{storedGraph{}, storedOp{}, Value{}, Binding{}, StateRef{}, Region{}, Term{}, Arg{}} {
+	for _, v := range []any{storedGraph{}, storedOp{}, Value{}, RowExpr{}, Binding{}, StateRef{}, Region{}, Term{}, Arg{}} {
 		ty := reflect.TypeOf(v)
 		have := map[string]bool{}
 		for i := range ty.NumField() {
