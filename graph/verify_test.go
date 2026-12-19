@@ -472,3 +472,49 @@ func TestVerifierHoldsAnAttentionsBiasAndSinks(t *testing.T) {
 		}
 	}
 }
+
+// TestARotaryThatTurnsNothingIsRefused holds that a rope op must state a
+// rotary that turns: elements, in pairs, in a pairing, at a base.
+//
+// This is the one defect in this class the rest of the verifier cannot see. A
+// rotary whose width is 0, whose base is 0 or whose pairing is unstated has
+// every shape right and every weight present -- it reads a row of d and writes
+// a row of d -- and it leaves the row exactly as it found it. The arithmetic
+// is the only witness, and a picture that encodes to rows which depend on the
+// picture is not that witness: a tower whose rotary turned by nothing still
+// encodes, still differs from a blank, and is still wrong.
+func TestARotaryThatTurnsNothingIsRefused(t *testing.T) {
+	const d = 8
+	ropeBlock := func(a Attrs) (*Graph, Facts) {
+		b := NewBlock(0)
+		x := b.In("x", d)
+		q := b.MatVec(x, jlm.RoleAttnQ, d)
+		r := b.Emit(OpRope, []ValueID{q}, []Result{{Name: "rope", Width: d}}, nil, a, nil, nil)[0]
+		b.Out(b.Add(x, b.MatVec(r, jlm.RoleAttnOut, d)))
+		return b.G, Facts{Inventory: map[jlm.Role]Shape{
+			jlm.RoleAttnQ: {K: d, Rows: d}, jlm.RoleAttnOut: {K: d, Rows: d}}}
+	}
+	turning := Attrs{NRot: 4, Base: 10000, Layout: RopeNorm, HeadDim: 4}
+	g, f := ropeBlock(turning)
+	if err := Verify(g, f); err != nil {
+		t.Fatalf("a rotary that turns is refused: %v", err)
+	}
+	for _, c := range []struct {
+		name, want string
+		break_     func(a *Attrs)
+	}{
+		{"no elements", "turns 0 of a head's", func(a *Attrs) { a.NRot = 0 }},
+		{"elements that do not pair", "do not pair", func(a *Attrs) { a.NRot = 3 }},
+		{"no pairing", "states no pairing", func(a *Attrs) { a.Layout = 0 }},
+		{"no base", "at a base of 0", func(a *Attrs) { a.Base = 0 }},
+		{"more elements than a head holds", "of heads of", func(a *Attrs) { a.NRot = 6 }},
+	} {
+		a := turning
+		c.break_(&a)
+		g, f := ropeBlock(a)
+		err := Verify(g, f)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("VIOLATION: a rotary of %s: Verify said %v, want an error naming %q", c.name, err, c.want)
+		}
+	}
+}

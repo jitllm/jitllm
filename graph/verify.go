@@ -211,6 +211,25 @@ func Verify(g *Graph, f Facts) error {
 			if len(o.Weight) > 0 && o.Weight[0].K != o.Attr.HeadDim {
 				bad("%s: a scale of %d over heads of %d", at, o.Weight[0].K, o.Attr.HeadDim)
 			}
+		case OpRope:
+			// A rotary that turns nothing is not a rotary. It runs, it costs
+			// what turning costs, and it leaves every row as it found it: no
+			// shape is wrong, no weight is missing, and the only evidence is
+			// the answer. A statement saying "rope" over a run that states no
+			// rotary builds exactly that, so a graph refuses it here rather
+			// than leaving the arithmetic to say so.
+			switch {
+			case o.Attr.NRot <= 0:
+				bad("%s: turns %d of a head's elements", at, o.Attr.NRot)
+			case o.Attr.NRot%2 != 0:
+				bad("%s: turns %d elements, which do not pair", at, o.Attr.NRot)
+			case o.Attr.Layout == 0:
+				bad("%s: turns %d elements and states no pairing", at, o.Attr.NRot)
+			case o.Attr.Base <= 0:
+				bad("%s: turns %d elements at a base of %v", at, o.Attr.NRot, o.Attr.Base)
+			case o.Attr.HeadDim > 0 && o.Attr.NRot > o.Attr.HeadDim:
+				bad("%s: turns %d elements of heads of %d", at, o.Attr.NRot, o.Attr.HeadDim)
+			}
 		case OpExpr:
 			if len(o.Out) != 1 || len(o.Attr.Expr) == 0 {
 				bad("%s: wants one output and a term", at)
