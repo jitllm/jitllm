@@ -39,10 +39,12 @@ func denseFactsOf(f *jlm.File) graph.Facts {
 	return graph.Facts{Inventory: inv}
 }
 
-// sourceOfFile is a source holding the tensors a container stores, enough for
-// a statement to be built over the inventory it binds.
+// sourceOfFile is a source holding the tensors a container stores and its
+// vocabulary, enough for a statement to be built over the inventory it binds
+// and over the pieces it tokenizes: a head that marks rows counts the ids of
+// the piece between them.
 func sourceOfFile(f *jlm.File) *jlm.Source {
-	s := &jlm.Source{Config: f.Config(), Vision: f.Vision()}
+	s := &jlm.Source{Config: f.Config(), Vision: f.Vision(), Vocab: f.Vocab()}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index,
