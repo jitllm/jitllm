@@ -3,6 +3,7 @@ package model
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/jitllm/jitllm/convert"
@@ -104,6 +105,18 @@ func samePictureBlock(t *testing.T, i int, got, want *graph.Graph) {
 				t.Errorf("VIOLATION: picture block %d op %d (%v) binds %v stated and %v built",
 					i, j, a.Kind, a.Weight[k].Role, b.Weight[k].Role)
 			}
+		}
+		// The attributes are the arithmetic: a block that lost Bidir attends
+		// causally over a picture, one that lost its scale divides by the
+		// wrong number, and both run at the same speed.
+		ga, wa := a.Attr, b.Attr
+		// A rotary of no scaling is written either 0 or 1 across this tree,
+		// and scaleOne is what says they are the same thing; the comparison
+		// uses it rather than calling two spellings of no scaling a difference.
+		ga.Mscale, wa.Mscale = scaleOne(ga.Mscale), scaleOne(wa.Mscale)
+		if !reflect.DeepEqual(ga, wa) {
+			t.Errorf("VIOLATION: picture block %d op %d (%v) states attributes %+v and the built one %+v",
+				i, j, a.Kind, ga, wa)
 		}
 		if len(a.In) != len(b.In) || len(a.Out) != len(b.Out) {
 			t.Errorf("VIOLATION: picture block %d op %d (%v) takes %d operands and writes %d stated, %d and %d built",

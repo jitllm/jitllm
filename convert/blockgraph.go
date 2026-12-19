@@ -926,6 +926,24 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 			}
 			in[k] = id
 		}
+		// An op whose OWN weight the model does not hold is not a step the
+		// model takes: what would have been its output is its input. A norm
+		// the model holds no weight for is no norm, and running it over no
+		// weight at all would be a step the reference never takes. A later
+		// weight left out is an op that runs without it -- a matvec with no
+		// bias is still that matvec.
+		if len(o.W) != 0 && strings.HasSuffix(o.W[0], "?") {
+			r, _ := bf.names.blockRole(strings.TrimSuffix(o.W[0], "?"))
+			if _, held := bf.facts.Inventory[r]; !held {
+				if len(in) != 1 || o.Out == "" {
+					return fmt.Errorf("op %d (%s) states its own weight %q as one the model may not hold, "+
+						"and takes %d values and writes %q: an op that may be left out reads one value and writes one",
+						i, o.Op, o.W[0], len(in), o.Out)
+				}
+				vals[o.Out] = in[0]
+				continue
+			}
+		}
 		var w []jlm.Role
 		for _, name := range o.W {
 			r, _ := bf.names.blockRole(strings.TrimSuffix(name, "?"))

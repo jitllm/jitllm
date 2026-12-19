@@ -186,9 +186,27 @@ func runConfig(v *jlm.Vision) *jlm.Config {
 	}
 	// Every row of a picture reads every other: its blocks are no token's.
 	c.Flags |= jlm.FlagNonCausal
-	// The activation its blocks apply, as the picture's statement states it.
 	if v.Tower != nil {
+		// The activation its blocks apply, as the picture's statement states it.
 		c.Acts = []jlm.Expr{v.Tower.Block.Act}
+		// And the rotary they turn by. A run's rotary is its own: stated here,
+		// a rope its statement names turns by the picture's grid, and left out
+		// it would turn by nothing -- NRot 0 over a base of 0, which runs and
+		// rotates nothing.
+		b := &v.Tower.Block
+		c.RopeBase = b.Rope.Base
+		for _, run := range b.Rope.Runs {
+			c.NRot += 2 * uint32(run.Pairs)
+		}
+		if b.Rope.Neox {
+			c.Flags |= jlm.FlagRopeNeox
+		}
+		if b.HeadDim != 0 {
+			c.HeadDim = b.HeadDim
+		}
+		if b.NHead != 0 {
+			c.NHead, c.NKVHead = b.NHead, b.NKVHead
+		}
 	}
 	return c
 }
