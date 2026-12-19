@@ -700,14 +700,14 @@ func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 // state is the picture tower t states for s, its pictures' longest edge
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
-func (t *mjTower) state(by string, s *jlm.Source, src jinja.Value, longestEdge int32, took func(mjTowerOp) error) (*jlm.Tower, error) {
+func (t *mjTower) state(by string, s *jlm.Source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Tower, error) {
 	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), src, took, false, runConfig(s.Vision), 0)
 }
 
 // stateOf is the tower t states over s's tensors, projector proj's, its
-// geometry geom, took (where not nil) called with each op its programs run,
-// its readout stated into readout where that is not nil.
-func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, src jinja.Value, took func(mjTowerOp) error,
+// geometry geom, each step its graphs run recorded in took where that is not
+// nil, its readout stated into readout where that is not nil.
+func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, src jinja.Value, took map[string]bool,
 	readout bool, rc *jlm.Config, base int) (*jlm.Tower, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
@@ -807,7 +807,8 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	}
 	var chainShapes [][2]int
 	if ch := t.Chain; ch != nil {
-		if chainShapes, err = t.chain(s, ch, out, rc, base, facts, src, jlm.OwnerOther, value, num, require, let); err != nil {
+		if chainShapes, err = t.chain(s, ch, out, rc, base, facts, src, jlm.OwnerOther, value, num, require, let,
+			took); err != nil {
 			return nil, err
 		}
 	}
@@ -823,7 +824,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout's rows: %w", by, proj, err)
 		}
-		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n))
+		g, err := towerReadoutGraph(rc, s, jlm.OwnerOther, t.ReadoutGraph, src, facts, names, int(n), took)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
 		}
@@ -1030,7 +1031,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 			if tp.Graph == nil {
 				return nil, fmt.Errorf("convert: %s: %v: states no graph for its taps", by, proj)
 			}
-			g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts, names, b, tapProbe, tapRows)
+			g, err := towerTapGraph(rc, s, jlm.OwnerOther, tp.Graph, src, facts, names, b, tapProbe, tapRows, took)
 			if err != nil {
 				return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
 			}
@@ -1147,7 +1148,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	// A chained tower states its entry and its head here, where the chain's
 	// own values are still in hand and its shape is already stated.
 	if t.Chain != nil {
-		if err := chainTowerGraphs(s, t, out, rc, src, facts, jlm.OwnerOther, chainShapes, num); err != nil {
+		if err := chainTowerGraphs(s, t, out, rc, src, facts, jlm.OwnerOther, chainShapes, num, took); err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: %w", by, proj, err)
 		}
 	}
@@ -1186,7 +1187,7 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 // facts set while its kind and program are read.
 func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, rc *jlm.Config, base int, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
-	require func([]mjRequire) error, let func([][2]string) error) ([][2]int, error) {
+	require func([]mjRequire) error, let func([][2]string) error, took map[string]bool) ([][2]int, error) {
 	names, err := readTensorNames()
 	if err != nil {
 		return nil, err
@@ -1264,7 +1265,7 @@ func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, rc *jlm.Conf
 		if kind.Graph == nil {
 			return nil, fmt.Errorf("convert: block %d states no graph", i)
 		}
-		g, sh, err := chainBlockGraph(rc, s, base+i, own, kind.Graph, src, facts, names, &cb)
+		g, sh, err := chainBlockGraph(rc, s, base+i, own, kind.Graph, src, facts, names, &cb, took)
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d: %w", i, err)
 		}

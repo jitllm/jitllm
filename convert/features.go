@@ -309,54 +309,19 @@ func towerTensorFeature(p, kind, name string) string {
 // towerFeature is op feature f of projector p's tower.
 func towerFeature(p, f string) string { return "tower " + p + " " + f }
 
-// towerOpFeature is o as a feature: its fields as the file writes them but
-// its condition, the values it names and the ops it runs, the unset ones
-// left out.
-func towerOpFeature(o mjTowerOp) (string, error) {
-	o.If, o.In, o.Out, o.Var, o.Ops = "", nil, "", "", nil
-	b, err := json.Marshal(o)
-	if err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
-	}
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
-	}
-	if b, err = json.Marshal(setFields(v)); err != nil {
-		return "", fmt.Errorf("convert: a tower op as a feature: %w", err)
-	}
-	return "op " + string(b), nil
-}
-
-// towerOpFeatures calls add with each of ops' features, an each's ops among
-// them.
-func towerOpFeatures(ops []mjTowerOp, add func(string)) error {
-	for _, o := range ops {
-		f, err := towerOpFeature(o)
-		if err != nil {
-			return err
-		}
-		add(f)
-		if err := towerOpFeatures(o.Ops, add); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// towerTook records each op projector p's tower runs in taken; nil where
-// taken is.
-func towerTook(taken map[string]bool, p string) func(mjTowerOp) error {
+// towerTakes is the scratch set a tower's graphs record their steps in, and
+// the fold that copies each into taken as that projector's. The graphs are
+// built by the one block-graph runner, which records a step's feature plainly;
+// which tower ran it is this caller's to say.
+func towerTakes(taken map[string]bool, p string) (map[string]bool, func()) {
 	if taken == nil {
-		return nil
+		return nil, func() {}
 	}
-	return func(o mjTowerOp) error {
-		f, err := towerOpFeature(o)
-		if err != nil {
-			return err
+	sub := map[string]bool{}
+	return sub, func() {
+		for f := range sub {
+			taken[towerFeature(p, f)] = true
 		}
-		taken[towerFeature(p, f)] = true
-		return nil
 	}
 }
 
