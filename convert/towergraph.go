@@ -51,7 +51,10 @@ func towerDenseFacts(s *jlm.Source, own jlm.Owner) graph.Facts {
 // statement reads and what runs it cannot disagree.
 func towerGraphFacts(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) map[string]jinja.Value {
 	out := towerFacts(s, geom, src)
-	merge, window := graph.TowerTiles(t)
+	merge, window := 1, 0
+	if t != nil && t.Shape != nil {
+		merge, window = int(t.Shape.Merge), int(t.Shape.Window)
+	}
 	out["tiles_merge"] = jinja.NewInt(int64(merge))
 	out["tiles_window"] = jinja.NewInt(int64(window))
 	return out
@@ -144,12 +147,21 @@ func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) erro
 	if t == nil || len(t.Entry.Ops) == 0 {
 		return nil
 	}
-	// What a picture's rows are, stated beside the graphs: every number of it
-	// was read off these ops by whoever needed it, and the statement is what
-	// those readers read now. A chained tower states its shape too -- its
-	// entry patches a picture and its head frames rows like any other.
-	sh := graph.TowerShapeOf(t)
-	t.Shape = &sh
+	// What a picture's rows are is STATED by the family (mjRowShape), not read
+	// off these ops: every number of it was read off them by whoever needed it,
+	// and the statement is what those readers read now. A chained tower states
+	// its shape too -- its entry patches a picture and its head frames rows
+	// like any other.
+	//
+	// While the opcode programs are still written beside it, the statement is
+	// held to the derivation it replaces, which is the only thing that can
+	// catch a family stating the wrong number for rows no gate counts.
+	if t.Shape == nil {
+		return fmt.Errorf("states nothing about what its picture's rows are")
+	}
+	if was := graph.TowerShapeOf(t); *t.Shape != was {
+		return fmt.Errorf("states its picture's rows as %+v and its ops read as %+v", *t.Shape, was)
+	}
 	// A chained tower's blocks are each a program of their own and its entry
 	// feeds them rather than one grid of rows; stating those is its own work.
 	if len(t.Chain) != 0 {

@@ -159,6 +159,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size", "marks": "(tokens('\\n\\n') | length) + 3"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -283,6 +284,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size", "lead": "1 if 'v_class_embd' in has else 0"},
     "head": [
      {"op": "layer_norm", "if": "'v_post_norm' in has", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "drop_rows", "if": "'v_class_embd' in has", "offset": "1", "extent": {}},
@@ -374,6 +376,7 @@
      "eps": "v.eps",
      "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size", "merge": "v.scale"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -474,6 +477,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "pool", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -568,6 +572,7 @@
      "eps": "v.eps",
      "fn": "gelu_erf"
     },
+    "shape": {"patch": "v.patch_size", "lead": "1"},
     "head": [
      {"op": "drop_rows", "offset": "1", "extent": {}},
      {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -667,6 +672,7 @@
      "window": "v.win_size // v.patch_size",
      "full": {"count": "v.layers", "if": "(i + 1) % v.win_pattern == 0"}
     },
+    "shape": {"patch": "v.patch_size", "merge": "v.scale"},
     "head": [
      {"op": "rms_norm", "w": "v_post_norm", "eps": "v.eps"},
      {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -782,6 +788,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size", "marks": "3", "rows_attend": "true"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "linear", "w": "v_rs_kv"},
@@ -905,6 +912,7 @@
      "eps": "v.eps",
      "act": "gelu_erf"
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "layer_norm", "if": "'v_post_norm' in has", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
@@ -1007,6 +1015,7 @@
      "eps": "v.eps",
      "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size", "merge": "v.scale"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -1150,6 +1159,7 @@
      "gated": true,
      "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size", "merge": "v.scale"},
     "head": [
      {"op": "rms_norm", "w": "v_post_norm", "eps": "v.eps"},
      {"op": "fold", "span": "v.scale * v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -1279,6 +1289,7 @@
      "eps": "v.eps",
      "rope": {"base": "10000", "dim": "v.embd // v.heads", "runs": [{"count": "v.embd // v.heads // 4", "each": [{"pairs": "1", "axis": "1", "freq": "2 * j"}, {"pairs": "1", "axis": "0", "freq": "2 * j"}]}]}
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "layer_norm", "w": ["v_proj_in_norm", "v_proj_in_norm.bias?"], "eps": "1e-5"},
@@ -1369,6 +1380,7 @@
      "eps": "v.eps",
      "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "layer_norm", "w": ["v_proj_in_norm", "v_proj_in_norm.bias?"], "eps": "1e-5"},
@@ -1464,6 +1476,7 @@
      "eps": "v.eps",
      "act": "gelu_erf"
     },
+    "shape": {"patch": "v.patch_size", "line": "1", "frame": "v.scale", "ends": "1"},
     "head": [
      {"op": "rms_norm", "w": "v_proj_in_norm", "eps": "v.eps"},
      {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -1566,6 +1579,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size", "marks": "1"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -1752,6 +1766,7 @@
       {"that": "kr['v.msfa.ffn.pw_exp.conv'][0] == outs[from].c + outs[last].c", "else": "the adapter reads another count of channels than the two stages leave"}
      ]
     },
+    "shape": {"patch": "1"},
     "head": [
      {"op": "upsample", "in": "in", "span": "outs[from].h // outs[last].h", "grid_w": "outs[last].w", "out": "up"},
      {"op": "concat", "in": ["in1", "up"]},
@@ -1833,6 +1848,7 @@
      "norm": "layer",
      "eps": "v.eps"
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "linear", "w": ["v_proj", "v_proj.bias?"]},
      {"op": "stated", "fn": "gelu_erf", "width": "dims['v_proj'][1]"},
@@ -1951,6 +1967,7 @@
      "v_norm": true,
      "rope": {"base": "100", "dim": "v.embd // v.heads // 2", "neox": true, "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size"},
     "head": [
      {"op": "pool", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
      {"op": "stated", "fn": "scale", "const": "v.embd ** 0.5"},
@@ -2070,6 +2087,7 @@
      "fn": "gelu_erf",
      "rope": {"base": "10000", "dim": "v.embd // v.heads // 2", "origin": "1", "runs": [{"count": "1", "each": [{"pairs": "v.embd // v.heads // 4", "axis": "1", "freq": "0"}, {"pairs": "v.embd // v.heads // 4", "axis": "0", "freq": "0"}]}]}
     },
+    "shape": {"patch": "v.patch_size", "tail": "1", "marks": "2"},
     "head": [
      {"op": "layer_norm", "w": ["v_post_norm", "v_post_norm.bias?"], "eps": "v.eps"},
      {"op": "regroup", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},
@@ -2169,6 +2187,7 @@
      "gated": true,
      "rope": {"base": "10000", "dim": "v.embd // v.heads", "runs": [{"count": "v.embd // v.heads // 4", "each": [{"pairs": "1", "axis": "0", "freq": "2 * j"}]}, {"count": "v.embd // v.heads // 4", "each": [{"pairs": "1", "axis": "1", "freq": "2 * j + 1"}]}]}
     },
+    "shape": {"patch": "v.patch_size", "line": "1", "frame": "v.scale if v.scale > 1 else 1", "trim": "1"},
     "head": [
      {"op": "rms_norm", "if": "'v_post_norm' in has", "w": "v_post_norm", "eps": "v.eps"},
      {"op": "regroup", "if": "v.scale > 1", "span": "v.scale", "extent": {"wdiv": "v.scale", "hdiv": "v.scale"}},

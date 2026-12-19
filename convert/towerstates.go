@@ -37,6 +37,7 @@ type mjTower struct {
 	// numbers, because one graph is stored for every class.
 	EntryGraph *mjGraph    `json:"entry_graph"`
 	HeadGraph  *mjGraph    `json:"head_graph"`
+	Shape      *mjRowShape `json:"shape"`
 	Head       []mjTowerOp `json:"head"`
 	Span       mjTowerSpan `json:"span"`
 	Tables     []mjTable   `json:"tables"`
@@ -54,6 +55,32 @@ type mjTower struct {
 	// has written it.
 	Readout []mjTowerOp `json:"readout"`
 	exprs   map[string]*jinja.Expr
+}
+
+// mjRowShape is what a picture's rows ARE (jlm.TowerShape), each an expression:
+// the patches a row is cut from, the class rows an entry puts before and
+// after the grid, the cells a merged row holds, the marker rows a head puts
+// around the picture, whether a head breaks the grid into lines and over what
+// merge, how many of a line's rows are its break, whether a head ends the
+// rows, and whether its rows attend (a fixed count of its own).
+//
+// The window a block attends over is not here: it is the block's own window
+// in merged rows, which the record already states.
+//
+// Every number of it was read off a tower's opcodes by whoever needed it.
+// The statement is what those readers read now, so the facts outlive the
+// opcodes they were read from.
+type mjRowShape struct {
+	Patch      string `json:"patch"`
+	Lead       string `json:"lead"`
+	Tail       string `json:"tail"`
+	Merge      string `json:"merge"`
+	Marks      string `json:"marks"`
+	Line       string `json:"line"`
+	Frame      string `json:"frame"`
+	Trim       string `json:"trim"`
+	Ends       string `json:"ends"`
+	RowsAttend string `json:"rows_attend"`
 }
 
 // mjChain is a tower whose blocks are each a program of its own
@@ -451,6 +478,14 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 		return err
 	}
 	srcs = append(srcs, read...)
+	// What a picture's rows are is a statement every tower makes: the engine
+	// reads it off the container, and a tower that states nothing leaves it
+	// reading zeros.
+	if t.Shape == nil || t.Shape.Patch == "" {
+		return fmt.Errorf("states nothing about what its picture's rows are cut from")
+	}
+	srcs = append(srcs, t.Shape.Patch, t.Shape.Lead, t.Shape.Tail, t.Shape.Merge, t.Shape.Marks,
+		t.Shape.Line, t.Shape.Frame, t.Shape.Trim, t.Shape.Ends, t.Shape.RowsAttend)
 	b := t.Block
 	if _, ok := towerNorms()[b.Norm]; !ok && (t.Chain == nil || b.Norm != "") {
 		return fmt.Errorf("norm %q is not layer or rms", b.Norm)
@@ -859,6 +894,11 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	if t.Chain == nil {
 		out.Block = jlm.TowerBlock{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
+	}
+	if sh := t.Shape; sh != nil {
+		if out.Shape, err = towerShapeOf(sh, int(out.Block.Window), num, value); err != nil {
+			return nil, err
+		}
 	}
 	if f := b.Full; f != nil {
 		n, err := num(f.Count)
@@ -1337,4 +1377,38 @@ func filterNames() map[string]jlm.Filter {
 // precisionNames is the resample arithmetics a statement names (prec.<name>).
 func precisionNames() map[string]jlm.Precision {
 	return map[string]jlm.Precision{"float": jlm.PrecFloat, "pil": jlm.PrecPIL, "torch": jlm.PrecTorch, "vips": jlm.PrecVips}
+}
+
+// towerShapeOf is sh's numbers over the statement's facts, with the window a
+// block attends over in merged rows read off the block's own window.
+func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
+	value func(string) (jinja.Value, error)) (*jlm.TowerShape, error) {
+	out := jlm.TowerShape{Merge: 1}
+	for _, f := range []struct {
+		src string
+		to  *int32
+	}{{sh.Patch, &out.Patch}, {sh.Lead, &out.Lead}, {sh.Tail, &out.Tail}, {sh.Merge, &out.Merge},
+		{sh.Marks, &out.Marks}, {sh.Line, &out.Line}, {sh.Frame, &out.Frame}, {sh.Trim, &out.Trim},
+		{sh.Ends, &out.Ends}} {
+		if f.src == "" {
+			continue
+		}
+		x, err := num(f.src)
+		if err != nil {
+			return nil, fmt.Errorf("the picture's rows: %w", err)
+		}
+		*f.to = int32(x)
+	}
+	if sh.RowsAttend != "" {
+		x, err := value(sh.RowsAttend)
+		if err != nil {
+			return nil, fmt.Errorf("the picture's rows: %w", err)
+		}
+		out.RowsAttend = x.IsTruthy()
+	}
+	if out.Patch < 1 || out.Merge < 1 {
+		return nil, fmt.Errorf("the picture's rows are cut from %d patches and merged %d a side", out.Patch, out.Merge)
+	}
+	out.Window = int32(window) / out.Merge
+	return &out, nil
 }
