@@ -114,7 +114,10 @@ func TestEveryTowersEntryAndHeadLowerForEveryClass(t *testing.T) {
 					ok = false
 					continue
 				}
-				sameTowerGraph(t, part.what, every, one)
+				if err := sameTowerGraph(part.what, every, one); err != nil {
+					t.Errorf("VIOLATION: %v", err)
+					ok = false
+				}
 			}
 			if ok {
 				agree++

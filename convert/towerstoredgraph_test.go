@@ -95,7 +95,9 @@ func TestEveryContainerCarriesItsEntryAndHeadAsGraphs(t *testing.T) {
 				if err != nil {
 					t.Fatalf("lowering %s's program: %v", part.what, err)
 				}
-				sameTowerGraph(t, part.what, g, one)
+				if err := sameTowerGraph(part.what, g, one); err != nil {
+					t.Errorf("VIOLATION: %v", err)
+				}
 				carried++
 			}
 		})

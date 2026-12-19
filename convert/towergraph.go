@@ -3,6 +3,7 @@ package convert
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -136,14 +137,21 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 }
 
 // stateTowerGraphs writes t's entry and head as graphs, one for every picture
-// class: the ops its programs lower to, with the rows each reshaping step
-// writes stated as an expression in the grid rather than as a number.
+// class: the ops its FAMILY states, with the rows each reshaping step writes
+// an expression in the grid rather than a number.
 //
-// What the engine reads is the graph; the programs stay beside it for a
-// container a reader of them still opens. A tower whose programs cannot be
-// lowered for every class is refused HERE, naming the step -- at conversion,
-// where there is a file and a person in front of it -- rather than at load.
-func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) error {
+// The programs stay beside them for a container a reader of those still
+// opens, and while they do, each stated graph is held to what its program
+// lowers to -- op for op, over values of the same widths, binding the same
+// weights, with the same attributes. That comparison runs here, on the model
+// in front of a person, and not only on a fixture: a statement is a family's
+// and the numbers in it are the model's, so a family can be right about every
+// fixture and wrong about a checkpoint whose config takes another branch.
+//
+// A tower whose statement cannot be built, or cannot be bound for every
+// class, is refused HERE, naming the step, rather than at load.
+func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value, geom jinja.Value,
+	own jlm.Owner, embd int) error {
 	if t == nil || len(t.Entry.Ops) == 0 {
 		return nil
 	}
@@ -152,10 +160,6 @@ func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) erro
 	// and the statement is what those readers read now. A chained tower states
 	// its shape too -- its entry patches a picture and its head frames rows
 	// like any other.
-	//
-	// While the opcode programs are still written beside it, the statement is
-	// held to the derivation it replaces, which is the only thing that can
-	// catch a family stating the wrong number for rows no gate counts.
 	if t.Shape == nil {
 		return fmt.Errorf("states nothing about what its picture's rows are")
 	}
@@ -167,31 +171,175 @@ func stateTowerGraphs(t *jlm.Tower, s *jlm.Source, own jlm.Owner, embd int) erro
 	if len(t.Chain) != 0 {
 		return nil
 	}
+	names, err := readTensorNames()
+	if err != nil {
+		return err
+	}
 	f := towerDenseFacts(s, own)
-	P := int(t.Entry.Ops[0].Span)
+	tower := towerGraphFacts(s, geom, src, t)
+	P := int(t.Shape.Patch)
+	gw, gh := probeGrid(t, 24, 16)
 	for _, part := range []struct {
+		what  string
+		said  *mjGraph
 		prog  *jlm.Program
 		width int
 		to    *string
 	}{
-		{&t.Entry, 3 * P * P, &t.EntryGraph},
-		{&t.Head, embd, &t.HeadGraph},
+		{"entry", lt.EntryGraph, &t.Entry, 3 * P * P, &t.EntryGraph},
+		{"head", lt.HeadGraph, &t.Head, embd, &t.HeadGraph},
 	} {
 		if len(part.prog.Ops) == 0 {
 			continue
 		}
-		b := graph.NewBlock(-1)
-		in := b.In("rows", part.width)
-		out, err := graph.LowerClass(b, t, part.prog, []graph.ValueID{in}, f)
+		if part.said == nil {
+			return fmt.Errorf("states no graph for its %s", part.what)
+		}
+		if err := part.said.check(names.forTower(), towerFactNames(s, geom, src, t)...); err != nil {
+			return fmt.Errorf("the %s's statement: %w", part.what, err)
+		}
+		used, err := usedGraphs(part.said)
 		if err != nil {
 			return err
 		}
-		b.Out(out)
-		raw, err := graph.Encode(b.G)
+		g, err := towerGraphOf(runConfig(s.Vision), s, own, part.said, used, src, tower, names,
+			[2]int{gw, gh}, nil)
 		if err != nil {
+			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
+		}
+		ob := graph.NewBlock(-1)
+		in := ob.In("rows", part.width)
+		out, err := graph.LowerProgram(ob, t, part.prog, []graph.ValueID{in}, gw*gh, f)
+		if err != nil {
+			return fmt.Errorf("lowering the %s's program: %w", part.what, err)
+		}
+		ob.Out(out)
+		raw, err := graph.Encode(g)
+		if err != nil {
+			return err
+		}
+		at, err := graph.DecodeUnverified(raw, g.Block)
+		if err != nil {
+			return err
+		}
+		if err := at.Bind(gw, gh); err != nil {
+			return fmt.Errorf("binding the %s to a grid of %d by %d: %w", part.what, gw, gh, err)
+		}
+		if err := sameTowerGraph("the "+part.what, at, ob.G); err != nil {
 			return err
 		}
 		*part.to = string(raw)
+	}
+	return nil
+}
+
+// probeGrid is a grid at least w by h that every step dividing the grid
+// divides exactly, read off the steps' own extents.
+//
+// A step counts its rows off the total where a count comes in (floor) and off
+// each side of the grid where an extent does (two ceilings), and the two are
+// the same number only where both sides divide. Every family's geometry
+// forces that -- it is what makes its reference's reshape exact -- so a grid
+// 16 rows down pooled by 3 is no picture any of them has, and holding one
+// derivation to the other over it compares two answers to a question neither
+// is asked.
+func probeGrid(t *jlm.Tower, w, h int) (int, int) {
+	gcd := func(a, b int) int {
+		for b != 0 {
+			a, b = b, a%b
+		}
+		return a
+	}
+	cw, ch := 1, 1
+	for _, p := range []*jlm.Program{&t.Entry, &t.Head} {
+		for i := range p.Ops {
+			e := &p.Ops[i].Extent
+			if d := int(e.WDiv); d > 1 {
+				cw = cw / gcd(cw, d) * d
+			}
+			if d := int(e.HDiv); d > 1 {
+				ch = ch / gcd(ch, d) * d
+			}
+		}
+	}
+	return (w + cw - 1) / cw * cw, (h + ch - 1) / ch * ch
+}
+
+// sameTowerGraph holds got to want op for op: the same ops in the same order,
+// over values of the same widths and row counts, binding the same weights,
+// with the same attributes.
+//
+// Rows is compared EXACTLY, because 0 and a number are not the same claim: 0
+// is the call's live rows and a number is the capacity a class allocates. A
+// comparison that let one stand for the other could not see a graph that
+// turned every live count into a capacity, which is the defect this form is
+// most able to introduce.
+func sameTowerGraph(what string, got, want *graph.Graph) error {
+	kinds := func(g *graph.Graph) []string {
+		out := make([]string, len(g.Ops))
+		for i := range g.Ops {
+			o := &g.Ops[i]
+			out[i] = o.Kind.String()
+			if len(o.Out) > 0 {
+				v := &g.Values[o.Out[0]]
+				out[i] = fmt.Sprintf("%v(%dx%d)", o.Kind, v.Width, v.Rows)
+			}
+		}
+		return out
+	}
+	if len(got.Ops) != len(want.Ops) {
+		return fmt.Errorf("%s states %d ops and its program lowers to %d\n  stated: %v\n  lowered: %v",
+			what, len(got.Ops), len(want.Ops), kinds(got), kinds(want))
+	}
+	for i := range got.Ops {
+		a, b := &got.Ops[i], &want.Ops[i]
+		if a.Kind != b.Kind {
+			return fmt.Errorf("%s op %d is %v stated and %v lowered", what, i, a.Kind, b.Kind)
+		}
+		if len(a.Weight) != len(b.Weight) {
+			return fmt.Errorf("%s op %d (%v) binds %d weights stated and %d lowered",
+				what, i, a.Kind, len(a.Weight), len(b.Weight))
+		}
+		for k := range a.Weight {
+			if a.Weight[k] != b.Weight[k] {
+				return fmt.Errorf("%s op %d (%v) binds %+v stated and %+v lowered",
+					what, i, a.Kind, a.Weight[k], b.Weight[k])
+			}
+		}
+		ga, wa := a.Attr, b.Attr
+		// No scaling is written either 0 or 1 across this tree; the two
+		// spellings are the same rotary, not a difference. And a program
+		// carries its epsilon as a float32, so a statement naming 1e-5 and a
+		// program carrying 9.999999747378752e-06 are the same number at the
+		// only precision the container has for it.
+		one := func(x float64) float64 {
+			if x == 0 {
+				return 1
+			}
+			return x
+		}
+		ga.Mscale, wa.Mscale = one(ga.Mscale), one(wa.Mscale)
+		ga.Eps, wa.Eps = float64(float32(ga.Eps)), float64(float32(wa.Eps))
+		if !reflect.DeepEqual(ga, wa) {
+			return fmt.Errorf("%s op %d (%v) states attributes\n  %+v\nand its program lowers to\n  %+v",
+				what, i, a.Kind, ga, wa)
+		}
+		if len(a.In) != len(b.In) || len(a.Out) != len(b.Out) {
+			return fmt.Errorf("%s op %d (%v) takes %d operands and writes %d stated, %d and %d lowered",
+				what, i, a.Kind, len(a.In), len(a.Out), len(b.In), len(b.Out))
+		}
+		for k := range a.In {
+			if x, y := got.Values[a.In[k]], want.Values[b.In[k]]; x.Width != y.Width || x.Rows != y.Rows {
+				return fmt.Errorf("%s op %d (%v) operand %d is %d wide over %d rows stated, %d over %d lowered",
+					what, i, a.Kind, k, x.Width, x.Rows, y.Width, y.Rows)
+			}
+		}
+		for k := range a.Out {
+			if x, y := got.Values[a.Out[k]], want.Values[b.Out[k]]; x.Width != y.Width || x.Rows != y.Rows {
+				return fmt.Errorf("%s op %d (%v) writes %d wide over %d rows stated, %d over %d lowered",
+					what, i, a.Kind, x.Width, x.Rows, y.Width, y.Rows)
+			}
+		}
 	}
 	return nil
 }
