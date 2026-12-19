@@ -990,7 +990,7 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 				}
 			}
 			if !q8 {
-				y = b.MatVec(in[0], w[0], int(rows), w[1:]...)
+				y = b.MatVec(widened(b, in[0], w[0], bf.facts), w[0], int(rows), w[1:]...)
 				break
 			}
 			q, ok := codes[in[0]]
@@ -2289,4 +2289,16 @@ func (bf *blockFacts) rope(global bool) (graph.Attrs, error) {
 		}
 	}
 	return a, nil
+}
+
+// widened is x read as wide as the matrix r is stored. A matrix whose k was
+// padded to whole blocks at conversion is wider than the row it reads, and
+// the padding is zeros, so the row is widened with zeros to meet it. A
+// matrix stored at the row's width is read as it is.
+func widened(b *graph.Builder, x graph.ValueID, r jlm.Role, f graph.Facts) graph.ValueID {
+	k := int(f.Inventory[r].K)
+	if k <= b.G.Values[x].Width {
+		return x
+	}
+	return b.Pad(x, k)
 }

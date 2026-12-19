@@ -23,8 +23,25 @@ func TestAStatedPictureBlockIsTheBuiltOne(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
 	}
+	for _, c := range []struct {
+		name string
+		opts []convert.Option
+	}{
+		{"as the source holds it", nil},
+		// Quantized too: the roles a tower holds and the widths it binds are
+		// not the same as unquantized. This fixture's matrices still land on
+		// whole blocks, so it does NOT cover a matrix stored wider than its
+		// row -- convert.TestAStatedMatVecReadsItsMatrixsWidth does that.
+		{"quantized", []convert.Option{convert.WithQ8()}},
+	} {
+		t.Run(c.name, func(t *testing.T) { statedIsBuilt(t, dir, c.opts) })
+	}
+}
+
+func statedIsBuilt(t *testing.T, dir string, opts []convert.Option) {
+	t.Helper()
 	dst := filepath.Join(t.TempDir(), "stated.jlm")
-	if _, err := convert.FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}); err != nil {
+	if _, err := convert.FromSafetensors(dir, dst, jlm.Fingerprint{Host: "test"}, opts...); err != nil {
 		t.Fatalf("converting %s: %v", dir, err)
 	}
 	m, err := Open(dst)
