@@ -29,8 +29,15 @@ type mjTower struct {
 	// the ops over the tensors the inventory holds. Block states the numbers
 	// the same blocks are built from where a container carries no graph of
 	// its own.
-	Graph  *mjGraph    `json:"graph"`
-	Head   []mjTowerOp `json:"head"`
+	Graph *mjGraph `json:"graph"`
+	// EntryGraph and HeadGraph are what the tower's entry and its head RUN,
+	// as the graph language states them: the same ops over the same weights
+	// the programs above lower to, with the rows a step writes stated as
+	// expressions in the grid the class carries (mjExtent) rather than as
+	// numbers, because one graph is stored for every class.
+	EntryGraph *mjGraph    `json:"entry_graph"`
+	HeadGraph  *mjGraph    `json:"head_graph"`
+	Head       []mjTowerOp `json:"head"`
 	Span   mjTowerSpan `json:"span"`
 	Tables []mjTable   `json:"tables"`
 	Marks  *mjMarks    `json:"marks"`

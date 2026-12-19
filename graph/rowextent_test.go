@@ -135,12 +135,13 @@ func TestAStoredExtentSurvivesTheContainer(t *testing.T) {
 	if g.Bound() {
 		t.Fatal("VIOLATION: what came back states no extent: the container dropped it")
 	}
-	var got RowExpr
-	for i := range g.Values {
-		if g.Values[i].Name == "grouped" {
-			got = g.Values[i].Extent
-		}
+	// By the value's id, not its name: the builder names a value for its
+	// place, so a name match is a guess about the builder rather than a read
+	// of the graph.
+	if int(y) >= len(g.Values) {
+		t.Fatalf("VIOLATION: what came back holds %d values and the merge was value %d", len(g.Values), y)
 	}
+	got := g.Values[y].Extent
 	if got != want {
 		t.Fatalf("VIOLATION: it was stored with the extent %+v and read back with %+v", want, got)
 	}
@@ -157,9 +158,7 @@ func TestAStoredExtentSurvivesTheContainer(t *testing.T) {
 	if !g.Bound() {
 		t.Error("VIOLATION: a bound graph still states an extent")
 	}
-	for i := range g.Values {
-		if g.Values[i].Name == "grouped" && g.Values[i].Rows != 3*2 {
-			t.Errorf("VIOLATION: a 6 by 4 grid merged by 2 is %d rows, wants %d", g.Values[i].Rows, 3*2)
-		}
+	if n := g.Values[y].Rows; n != 3*2 {
+		t.Errorf("VIOLATION: a 6 by 4 grid merged by 2 is %d rows, wants %d", n, 3*2)
 	}
 }

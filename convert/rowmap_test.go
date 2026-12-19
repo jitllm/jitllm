@@ -36,6 +36,8 @@ func TestAStatementNamesItsRowMapAndItsExtent(t *testing.T) {
 	}
 	c := &jlm.Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NFFN: 16, RMSEps: 1e-6}
 	s := &jlm.Source{Config: c}
+	// Built as a tower's entry is built: at no block of its own, its extents
+	// bound to a probe grid and verified there, and returned unbound.
 	build := func(g *mjGraph) (*graph.Graph, error) {
 		if err := g.check(names); err != nil {
 			return nil, err
@@ -44,8 +46,7 @@ func TestAStatementNamesItsRowMapAndItsExtent(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		out, _, err := blockGraphOf(c, s, 0, 0, jlm.OwnerTokens, g, used, jinja.NewDict(), names, nil)
-		return out, err
+		return towerGraphOf(c, s, jlm.OwnerTokens, g, used, jinja.NewDict(), nil, names, [2]int{8, 8}, nil)
 	}
 
 	// A merge of 2 by 2 patches: the rows it writes are the grid's, each side
@@ -54,14 +55,16 @@ func TestAStatementNamesItsRowMapAndItsExtent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a stated row map: %v", err)
 	}
+	// The builder names a value for its place ("rows.1"), so the result is
+	// found by the op that writes it rather than by a name match.
 	var got *graph.Value
-	for i := range g.Values {
-		if g.Values[i].Name == "rows" {
-			got = &g.Values[i]
+	for i := range g.Ops {
+		if g.Ops[i].Kind == graph.OpGatherRows {
+			got = &g.Values[g.Ops[i].Out[0]]
 		}
 	}
 	if got == nil {
-		t.Fatal("VIOLATION: the statement's result is not in the graph")
+		t.Fatal("VIOLATION: the statement built no gather at all")
 	}
 	if want := (graph.RowExpr{WDiv: 2, HDiv: 2, Mul: 1, Div: 1}); got.Extent != want {
 		t.Errorf("VIOLATION: it states the extent %+v, wants %+v", got.Extent, want)

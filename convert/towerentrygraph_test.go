@@ -1,0 +1,204 @@
+package convert
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
+	"github.com/jitllm/jitllm/internal/testmodels"
+	"github.com/jitllm/jitllm/tok/jinja"
+)
+
+// denseFactsOf is what a container stores outside a tower's blocks, as the
+// engine reads it (model.Model.TowerFacts of jlm.DenseBlock).
+func denseFactsOf(f *jlm.File) graph.Facts {
+	inv := map[jlm.Role]graph.Shape{}
+	for i := range f.Entries() {
+		e := &f.Entries()[i]
+		if e.Block != jlm.DenseBlock || e.Owner != jlm.OwnerOther || e.Index >= 0 {
+			continue
+		}
+		sh := graph.Shape{K: e.K()}
+		flat := true
+		for d := 1; d < int(e.NDim); d++ {
+			if e.Dims[d] != 1 {
+				flat = false
+			}
+		}
+		if e.NDim >= 2 && !flat {
+			sh.Rows = 1
+			for d := 1; d < int(e.NDim); d++ {
+				sh.Rows *= int(e.Dims[d])
+			}
+		}
+		inv[e.Role] = sh
+	}
+	return graph.Facts{Inventory: inv}
+}
+
+// sourceOfFile is a source holding the tensors a container stores, enough for
+// a statement to be built over the inventory it binds.
+func sourceOfFile(f *jlm.File) *jlm.Source {
+	s := &jlm.Source{Config: f.Config(), Vision: f.Vision()}
+	for i := range f.Entries() {
+		e := &f.Entries()[i]
+		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index,
+			Owner: e.Owner, Type: e.Type, NDim: e.NDim, Dims: e.Dims})
+	}
+	return s
+}
+
+// TestAStatedEntryIsTheLoweredOne holds that a tower's entry stated as a graph
+// is the graph its opcode program lowers to: the same ops in the same order,
+// over values of the same widths, binding the same weights, with the same
+// attributes.
+//
+// The program is the oracle here, exactly as the Go block builder was the
+// oracle for a picture block's statement -- and for the same reason. What it
+// lowers to is what the engine runs today, so a statement that differs from it
+// changes a tower's arithmetic, and the end-to-end gates cannot see most of
+// what could differ: a patchify over the wrong window, a matrix read at the
+// wrong stride and a merge of the wrong span all encode a picture, all differ
+// from a blank, and all give the wrong rows.
+func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
+	const name = "synth-qwen2vl"
+	src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
+	for _, p := range []string{src, mm} {
+		if _, err := os.Stat(p); err != nil {
+			testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), name+".jlm")
+	if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	v := f.Vision()
+	if v == nil || v.Tower == nil {
+		t.Fatal("VIOLATION: the container states no tower, so this gate proved nothing")
+	}
+	tw := v.Tower
+	facts := denseFactsOf(f)
+
+	// The oracle: the program over a picture of one class, 24 patches across
+	// and 16 down, as the engine lowers it at load.
+	const gw, gh = 24, 16
+	rows := gw * gh
+	P := int(tw.Entry.Ops[0].Span)
+	ob := graph.NewBlock(-1)
+	px := ob.In("px", 3*P*P)
+	out, err := graph.LowerProgram(ob, tw, &tw.Entry, []graph.ValueID{px}, rows, facts)
+	if err != nil {
+		t.Fatalf("lowering the entry's program: %v", err)
+	}
+	ob.Out(out)
+	if err := graph.Verify(ob.G, facts); err != nil {
+		t.Fatalf("the lowered entry: %v", err)
+	}
+
+	// The statement: the same entry as a graph, bound to the same class.
+	lt, _, err := libraryTower(v.Projector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lt == nil || lt.EntryGraph == nil {
+		t.Skipf("%v states no graph for its entry yet", v.Projector)
+	}
+	names, err := readTensorNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sourceOfFile(f)
+	geom := visionGeom(v, 0)
+	tower := towerFacts(s, geom, jinja.NewDict())
+	if err := lt.EntryGraph.check(names, towerFactNames(s, geom, jinja.NewDict())...); err != nil {
+		t.Fatalf("the entry's statement: %v", err)
+	}
+	used, err := usedGraphs(lt.EntryGraph)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := towerGraphOf(runConfig(v), s, jlm.OwnerOther, lt.EntryGraph, used,
+		jinja.NewDict(), tower, names, [2]int{gw, gh}, nil)
+	if err != nil {
+		t.Fatalf("the entry's stated graph: %v", err)
+	}
+	if err := g.Bind(gw, gh); err != nil {
+		t.Fatalf("binding a %d by %d grid: %v", gw, gh, err)
+	}
+	sameTowerGraph(t, "the entry", g, ob.G)
+}
+
+// sameTowerGraph holds got to want op for op: the comparison a statement is
+// held to, which is what found four defects in the picture blocks' statements
+// that no end-to-end gate could see.
+func sameTowerGraph(t *testing.T, what string, got, want *graph.Graph) {
+	t.Helper()
+	kinds := func(g *graph.Graph) []string {
+		out := make([]string, len(g.Ops))
+		for i := range g.Ops {
+			out[i] = g.Ops[i].Kind.String()
+		}
+		return out
+	}
+	if len(got.Ops) != len(want.Ops) {
+		t.Fatalf("VIOLATION: %s states %d ops and its program lowers to %d\n  stated: %v\n  lowered: %v",
+			what, len(got.Ops), len(want.Ops), kinds(got), kinds(want))
+	}
+	for i := range got.Ops {
+		a, b := &got.Ops[i], &want.Ops[i]
+		if a.Kind != b.Kind {
+			t.Errorf("VIOLATION: %s op %d is %v stated and %v lowered", what, i, a.Kind, b.Kind)
+			continue
+		}
+		if len(a.Weight) != len(b.Weight) {
+			t.Errorf("VIOLATION: %s op %d (%v) binds %d weights stated and %d lowered",
+				what, i, a.Kind, len(a.Weight), len(b.Weight))
+		} else {
+			for k := range a.Weight {
+				if a.Weight[k] != b.Weight[k] {
+					t.Errorf("VIOLATION: %s op %d (%v) binds %+v stated and %+v lowered",
+						what, i, a.Kind, a.Weight[k], b.Weight[k])
+				}
+			}
+		}
+		ga, wa := a.Attr, b.Attr
+		// No scaling is written either 0 or 1 across this tree; the two
+		// spellings are the same rotary, not a difference.
+		one := func(x float64) float64 {
+			if x == 0 {
+				return 1
+			}
+			return x
+		}
+		ga.Mscale, wa.Mscale = one(ga.Mscale), one(wa.Mscale)
+		if !reflect.DeepEqual(ga, wa) {
+			t.Errorf("VIOLATION: %s op %d (%v) states attributes\n  %+v\nand its program lowers to\n  %+v",
+				what, i, a.Kind, ga, wa)
+		}
+		if len(a.In) != len(b.In) || len(a.Out) != len(b.Out) {
+			t.Errorf("VIOLATION: %s op %d (%v) takes %d operands and writes %d stated, %d and %d lowered",
+				what, i, a.Kind, len(a.In), len(a.Out), len(b.In), len(b.Out))
+			continue
+		}
+		for k := range a.In {
+			if x, y := got.Values[a.In[k]], want.Values[b.In[k]]; x.Width != y.Width || x.Rows != y.Rows {
+				t.Errorf("VIOLATION: %s op %d (%v) operand %d is %d wide over %d rows stated, %d over %d lowered",
+					what, i, a.Kind, k, x.Width, x.Rows, y.Width, y.Rows)
+			}
+		}
+		for k := range a.Out {
+			if x, y := got.Values[a.Out[k]], want.Values[b.Out[k]]; x.Width != y.Width || x.Rows != y.Rows {
+				t.Errorf("VIOLATION: %s op %d (%v) writes %d wide over %d rows stated, %d over %d lowered",
+					what, i, a.Kind, x.Width, x.Rows, y.Width, y.Rows)
+			}
+		}
+	}
+}

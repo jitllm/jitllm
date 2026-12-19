@@ -390,7 +390,9 @@ func states() map[string]graph.State {
 // check refuses a graph naming a step this converter does not take, an op
 // of the wrong arity, a value read before an op names it, an expression
 // that does not parse or an op with no output it needs.
-func (g *mjGraph) check(names tensorNames) error {
+// extra are fact names the statement may read beside a block's, for a graph
+// stated over a tower's own facts (its geometry, its tensors' shapes).
+func (g *mjGraph) check(names tensorNames, extra ...string) error {
 	if len(g.Block) == 0 {
 		return fmt.Errorf("a graph states no block")
 	}
@@ -400,7 +402,7 @@ func (g *mjGraph) check(names tensorNames) error {
 		if f[0] == "" || fact || slices.ContainsFunc(g.Facts[:i], func(e [2]string) bool { return e[0] == f[0] }) {
 			return fmt.Errorf("fact %d names %q, which is a block's fact already or no name", i, f[0])
 		}
-		if err := g.compile(f[1]); err != nil {
+		if err := g.compile(f[1], extra...); err != nil {
 			return fmt.Errorf("fact %s: %w", f[0], err)
 		}
 		if x := g.exprs[f[1]]; x != nil {
@@ -415,11 +417,11 @@ func (g *mjGraph) check(names tensorNames) error {
 		if u.If == "" || u.Graph == "" {
 			return fmt.Errorf("use %d names no condition or no graph", i)
 		}
-		if err := g.compile(u.If); err != nil {
+		if err := g.compile(u.If, extra...); err != nil {
 			return fmt.Errorf("use %d: %w", i, err)
 		}
 	}
-	if err := g.checkOps(g.Block, map[string]bool{}, nil, names); err != nil {
+	if err := g.checkOps(g.Block, map[string]bool{}, extra, names); err != nil {
 		return err
 	}
 	if last := g.Block[len(g.Block)-1].Op; last != "out" && last != "out_streams" {

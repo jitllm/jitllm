@@ -266,6 +266,14 @@
      {"op": "patchify", "span": "v.patch_size", "width": "v.scale"},
      {"op": "linear", "w": ["v_patch_embd", "v_patch_bias?"]}
     ],
+    "entry_graph": {"block": [
+      {"op": "in", "out": "px", "width": "3 * v.patch_size * v.patch_size"},
+      {"op": "emit", "kind": "patchify", "in": ["px"], "out": "p",
+       "attr": {"Span": "v.patch_size", "Width": "v.scale", "Window": "v.win_size // v.scale"},
+       "outs": [{"name": "patches", "width": "[3 * v.patch_size * v.patch_size, k('v_patch_embd')] | max"}]},
+      {"op": "matvec", "in": ["p"], "w": ["v_patch_embd", "v_patch_bias?"], "rows": "rows('v_patch_embd')", "out": "y"},
+      {"op": "out", "in": ["y"]}
+    ]},
     "graph": {"block": [
       {"op": "in", "out": "x", "width": "embd"},
       {"op": "layer_norm", "in": "x", "w": ["v.ln1?", "v.ln1.bias?"], "eps": "eps", "out": "n"},
