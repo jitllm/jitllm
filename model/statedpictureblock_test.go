@@ -83,7 +83,8 @@ func samePictureBlock(t *testing.T, i int, got, want *graph.Graph) {
 		t.Errorf("VIOLATION: picture block %d is block %d stated and %d built", i, got.Block, want.Block)
 	}
 	if len(got.Ops) != len(want.Ops) {
-		t.Fatalf("VIOLATION: picture block %d states %d ops and the built one has %d", i, len(got.Ops), len(want.Ops))
+		t.Fatalf("VIOLATION: picture block %d states %d ops and the built one has %d\n  stated: %v\n   built: %v",
+			i, len(got.Ops), len(want.Ops), opKinds(got), opKinds(want))
 	}
 	if len(got.Values) != len(want.Values) {
 		t.Errorf("VIOLATION: picture block %d states %d values and the built one has %d",
@@ -147,4 +148,12 @@ func samePictureBlock(t *testing.T, i int, got, want *graph.Graph) {
 			}
 		}
 	}
+}
+
+func opKinds(g *graph.Graph) []string {
+	out := make([]string, len(g.Ops))
+	for i := range g.Ops {
+		out[i] = g.Ops[i].Kind.String()
+	}
+	return out
 }

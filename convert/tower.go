@@ -67,7 +67,37 @@ func statedTower(s *jlm.Source, src jinja.Value, o options) (*jlm.Tower, error) 
 	if err := t.Valid(); err != nil {
 		return nil, fmt.Errorf("convert: the stated tower (%v): %w", s.Vision.Projector, err)
 	}
+	// What its blocks RUN, stated into the run of blocks that reads a picture:
+	// one graph per block, each built at its place in its own inventory and at
+	// its place in the model's one block space. One statement per family,
+	// whatever the source was, so a GGUF and a safetensors checkpoint of one
+	// family run the same blocks.
+	if lt.Graph != nil {
+		s.Vision.Tower = t
+		if err := statePictureRun(lt.Graph, s, src, o); err != nil {
+			return nil, err
+		}
+	}
 	return t, nil
+}
+
+// statePictureRun states the graphs of the blocks that read a picture into the
+// container's run for them.
+func statePictureRun(g *mjGraph, s *jlm.Source, src jinja.Value, o options) error {
+	names, err := readTensorNames()
+	if err != nil {
+		return err
+	}
+	if err := g.check(names); err != nil {
+		return fmt.Errorf("convert: the picture's blocks: %w", err)
+	}
+	gs, err := stateRunGraphs(hfBlockRun{graph: g, prefix: "the picture's blocks"},
+		runConfig(s.Vision), s, int(s.Vision.NLayer), int(s.Config.NLayer), src, names, o.taken)
+	if err != nil {
+		return err
+	}
+	s.Config.Runs = jlm.WithRunGraphs(jlm.RunsOf(s.Config, s.Vision), jlm.ReadsPixels, gs)
+	return nil
 }
 
 // StatesTower reports whether the converter states projector p's tower, so a

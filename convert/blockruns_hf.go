@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -206,6 +207,18 @@ func runConfig(v *jlm.Vision) *jlm.Config {
 		}
 		if b.NHead != 0 {
 			c.NHead, c.NKVHead = b.NHead, b.NKVHead
+		}
+		// Which of its blocks attend within their row's window and which the
+		// whole picture. A windowed block's attention is local, which is what
+		// a config says with a window per block, so a statement names it by
+		// the fact every block statement already reads.
+		if b.Window > 0 {
+			c.Windows = make([]uint32, v.NLayer)
+			for i := range c.Windows {
+				if !slices.Contains(b.Full, int32(i)) {
+					c.Windows[i] = uint32(b.Window)
+				}
+			}
 		}
 	}
 	return c

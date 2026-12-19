@@ -21,28 +21,24 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	if s.Vision == nil {
 		t.Fatal("VIOLATION: the source states no picture side, so this gate proved nothing")
 	}
-	hc, err := readHFConfig(dirFiles(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ha, err := hfArchFor(dirFiles(dir), hc, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var run *hfBlockRun
-	for i := range ha.blockRuns {
-		if ha.blockRuns[i].graph != nil {
-			run = &ha.blockRuns[i]
-		}
-	}
-	if run == nil {
-		t.Fatal("VIOLATION: no run of blocks states a graph, so this gate proved nothing")
-	}
-
 	names, err := readTensorNames()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Where a picture block is stated: its family's own statement, the one
+	// every source of that family converts through.
+	lt, _, err := libraryTower(s.Vision.Projector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lt == nil || lt.Graph == nil {
+		t.Fatalf("VIOLATION: %v states no graph for its blocks, so this gate proved nothing", s.Vision.Projector)
+	}
+	run := &hfBlockRun{graph: lt.Graph, prefix: "the picture's blocks"}
+	if err := run.graph.check(names); err != nil {
+		t.Fatalf("the picture's blocks: %v", err)
+	}
+
 	rc := runConfig(s.Vision)
 	if rc.NEmbd == 0 || rc.NLayer == 0 {
 		t.Fatalf("VIOLATION: the run's blocks are %d of width %d", rc.NLayer, rc.NEmbd)

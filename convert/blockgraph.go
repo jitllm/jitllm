@@ -720,12 +720,16 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 			}
 		}
 	}
-	// A tensor the converter makes, by splitting or folding, has the
-	// container's name alone (ssm_x.dt of ssm_x); the block roles are the
-	// low codes.
-	for r := jlm.Role(1); r < 2048; r++ {
-		if r.Valid() && r.String() == name {
-			return r, true
+	// A tensor the converter makes, by splitting, folding or gathering, has
+	// the container's name alone (ssm_x.dt of ssm_x, v.clamp of a block's
+	// clipped linears' bounds). The token blocks' roles are the low codes and
+	// a picture's blocks' the high ones, and a role no source names is
+	// reachable only here.
+	for _, rng := range [2][2]jlm.Role{{1, 2048}, {65024, 65535}} {
+		for r := rng[0]; r <= rng[1]; r++ {
+			if r.Valid() && r.String() == name {
+				return r, true
+			}
 		}
 	}
 	return 0, false
@@ -932,13 +936,25 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 		// weight at all would be a step the reference never takes. A later
 		// weight left out is an op that runs without it -- a matvec with no
 		// bias is still that matvec.
-		if len(o.W) != 0 && strings.HasSuffix(o.W[0], "?") {
-			r, _ := bf.names.blockRole(strings.TrimSuffix(o.W[0], "?"))
+		own := ""
+		if st, ok := graphSteps()[o.Op]; ok && st[2] >= 1 {
+			// Only an op the language says NEEDS a weight is defined by it.
+			// Attention takes sinks it may not hold and is still attention;
+			// a norm with no weight is not a norm.
+			switch {
+			case len(o.W) != 0:
+				own = o.W[0]
+			case len(o.Bind) != 0:
+				own = o.Bind[0].W
+			}
+		}
+		if strings.HasSuffix(own, "?") {
+			r, _ := bf.names.blockRole(strings.TrimSuffix(own, "?"))
 			if _, held := bf.facts.Inventory[r]; !held {
 				if len(in) != 1 || o.Out == "" {
 					return fmt.Errorf("op %d (%s) states its own weight %q as one the model may not hold, "+
 						"and takes %d values and writes %q: an op that may be left out reads one value and writes one",
-						i, o.Op, o.W[0], len(in), o.Out)
+						i, o.Op, own, len(in), o.Out)
 				}
 				vals[o.Out] = in[0]
 				continue
@@ -1954,9 +1970,15 @@ func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, names ten
 	tables := map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {
 		if t.Block == jlm.DenseBlock {
-			bf.dense[t.Role] = true
-			if t.RowTable && t.NDim >= 2 {
-				tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+			// A run reads the tensors of its OWN inventory, the ones beside
+			// its blocks among them. A picture's blocks that saw the token
+			// model's would turn by its rope frequencies -- a table of the
+			// wrong model, read because both are dense.
+			if t.Owner == own {
+				bf.dense[t.Role] = true
+				if t.RowTable && t.NDim >= 2 {
+					tables[t.Role] = graph.Shape{K: int(t.Dims[0]), Rows: int(t.Dims[1])}
+				}
 			}
 			continue
 		}
@@ -2240,7 +2262,14 @@ func (bf *blockFacts) attend() graph.Attrs {
 		Softcap: float64(c.AttnSoftcap), Bidir: bidir, RowWindows: bidir && c.Flags2.Has(jlm.Flag2MediaPrefix),
 		NoRuns: bf.li < len(c.BidirLayers) && !c.BidirLayers[bf.li]}
 	if w := bf.c.WindowAt(bf.li); w != 0 {
-		a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		if bidir {
+			// Over rows that each read every other, a window is the ROW's own
+			// window -- the rows it attends within -- and not a count of
+			// positions behind it, which is what a window means to a token.
+			a.RowWindows = true
+		} else {
+			a.Window, a.Chunked = int(w), c.Flags.Has(jlm.FlagSWAChunked)
+		}
 	}
 	return a
 }

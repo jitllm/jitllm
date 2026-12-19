@@ -25,13 +25,18 @@ type mjTower struct {
 	Processors map[string][]mjPreStep `json:"processors"`
 	Entry      []mjTowerOp            `json:"entry"`
 	Block      mjTowerBlock           `json:"block"`
-	Head       []mjTowerOp            `json:"head"`
-	Span       mjTowerSpan            `json:"span"`
-	Tables     []mjTable              `json:"tables"`
-	Marks      *mjMarks               `json:"marks"`
-	Video      *mjVideo               `json:"video"`
-	Taps       *mjTaps                `json:"taps"`
-	Chain      *mjChain               `json:"chain"`
+	// Graph is what its blocks RUN, as the graph language states a block --
+	// the ops over the tensors the inventory holds. Block states the numbers
+	// the same blocks are built from where a container carries no graph of
+	// its own.
+	Graph  *mjGraph    `json:"graph"`
+	Head   []mjTowerOp `json:"head"`
+	Span   mjTowerSpan `json:"span"`
+	Tables []mjTable   `json:"tables"`
+	Marks  *mjMarks    `json:"marks"`
+	Video  *mjVideo    `json:"video"`
+	Taps   *mjTaps     `json:"taps"`
+	Chain  *mjChain    `json:"chain"`
 	// Let is values the rest reads, each named and evaluated in order once
 	// the required tensors are found; Drops the tensors the statement
 	// states, by role name, which then leave the container.
