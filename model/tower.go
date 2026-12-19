@@ -369,7 +369,11 @@ func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 // norm keeps (ClipDrop fewer), then each strided convolution's output side,
 // (L + 2*Offset - Taps)/Stride + 1.
 func (m *Model) ClipRows(n int) (frames, rows int) {
-	a := m.Container.Vision().Audio
+	v := m.Container.Vision()
+	if v == nil {
+		return 0, 0
+	}
+	a := v.Audio
 	if a == nil || a.Tower == nil || a.Hop == 0 {
 		return 0, 0
 	}
@@ -388,7 +392,11 @@ type clipConv struct{ Taps, Stride, Offset int }
 // readClipConvs reads the audio tower's strided convolutions from its stored
 // entry, once, so no clip decodes a graph to count its rows.
 func (m *Model) readClipConvs() error {
-	a := m.Container.Vision().Audio
+	v := m.Container.Vision()
+	if v == nil {
+		return nil
+	}
+	a := v.Audio
 	if a == nil || a.Tower == nil || a.Tower.EntryGraph == "" {
 		return nil
 	}

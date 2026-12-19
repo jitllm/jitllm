@@ -430,7 +430,7 @@ func towerTapGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, 
 		}
 	}
 	b := graph.NewBlock(-1)
-	if err := g.run(b, g.Block, bf, 0, 0, nil); err != nil {
+	if err := g.run(b, g.Block, bf, 0, 0, taken); err != nil {
 		return "", err
 	}
 	if err := verifiedAt(b.G, f, probe); err != nil {
