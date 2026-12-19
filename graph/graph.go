@@ -1584,3 +1584,17 @@ const (
 	PicFinish
 	PicCols
 )
+
+// Chains and Filters are a resample's coordinate chain and its filter by
+// name, so a statement that builds an OpPosResample names what it resamples
+// by rather than a number. They are the graph language's own enumerations,
+// which is why they are published here and not transcribed where they are
+// read (RULE 7's "a statement over the graph's ops").
+func Chains() map[string]uint8 {
+	return map[string]uint8{"aligned": ChainAligned, "half_pixel": ChainHalfPixel, "pil": ChainPIL}
+}
+
+func Filters() map[string]uint8 {
+	return map[string]uint8{"bilinear": FilterBilinear, "linear": FilterLinear, "cubic": FilterCubic,
+		"antialias": FilterAntialias, "lanczos": FilterLanczos}
+}

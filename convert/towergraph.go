@@ -44,11 +44,24 @@ func towerDenseFacts(s *jlm.Source, own jlm.Owner) graph.Facts {
 	return graph.Facts{Inventory: inv}
 }
 
+// towerGraphFacts is what a tower's entry or head statement reads: the tower
+// namespace (towerFacts) and how a picture's rows are tiled, as the engine
+// reads it off the record -- the merge the entry patches by, and the window a
+// block attends over in merged rows. Both come from the record, so what the
+// statement reads and what runs it cannot disagree.
+func towerGraphFacts(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) map[string]jinja.Value {
+	out := towerFacts(s, geom, src)
+	merge, window := graph.TowerTiles(t)
+	out["tiles_merge"] = jinja.NewInt(int64(merge))
+	out["tiles_window"] = jinja.NewInt(int64(window))
+	return out
+}
+
 // towerFactNames are the names a tower's statement may read beside a block's,
-// taken from the namespace itself so the two cannot drift: a name added to
-// towerFacts is a name a statement may read, with nothing else to update.
-func towerFactNames(s *jlm.Source, geom, src jinja.Value) []string {
-	out := slices.Collect(maps.Keys(towerFacts(s, geom, src)))
+// taken from the namespace itself so the two cannot drift: a name added there
+// is a name a statement may read, with nothing else to update.
+func towerFactNames(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) []string {
+	out := slices.Collect(maps.Keys(towerGraphFacts(s, geom, src, t)))
 	slices.Sort(out)
 	return out
 }

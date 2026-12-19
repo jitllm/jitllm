@@ -2369,6 +2369,18 @@ func (bf *blockFacts) vars() map[string]jinja.Value {
 			return jinja.NewInt(int64(sh.Rows)), err
 		}),
 	}
+	// The graph language's own enumerations, for a statement that builds an
+	// op taking one: a resample names what it resamples by rather than a
+	// number nobody can read.
+	ir := jinja.NewDict()
+	for n, m := range map[string]map[string]uint8{"chain": graph.Chains(), "filter": graph.Filters()} {
+		d := jinja.NewDict()
+		for k, v := range m {
+			d.AsDict().Set(k, jinja.NewInt(int64(v)))
+		}
+		ir.AsDict().Set(n, d)
+	}
+	out["ir"] = ir
 	// A picture's entry and head are stated over the tower's own facts beside
 	// the run's -- its patches, its grid, its merge -- which a block never had
 	// to name because a block reads rows that are already rows. A fact the

@@ -67,10 +67,12 @@ func TestAStatedEntryIsTheLoweredOne(t *testing.T) {
 	stated, ran := 0, 0
 	for _, name := range everyTowerFixture() {
 		t.Run(name, func(t *testing.T) {
+			// Counted before it is held, so a family that FAILS is not also
+			// reported as a family whose fixtures are missing.
+			ran++
 			if statedTowerGraphs(t, name) {
 				stated++
 			}
-			ran++
 		})
 	}
 	if ran == 0 {
@@ -150,8 +152,8 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 	}
 	s := sourceOfFile(f)
 	geom := visionGeom(v, 0)
-	tower := towerFacts(s, geom, jinja.NewDict())
-	if err := lt.EntryGraph.check(names, towerFactNames(s, geom, jinja.NewDict())...); err != nil {
+	tower := towerGraphFacts(s, geom, jinja.NewDict(), tw)
+	if err := lt.EntryGraph.check(names, towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
 		t.Fatalf("the entry's statement: %v", err)
 	}
 	used, err := usedGraphs(lt.EntryGraph)
@@ -174,7 +176,7 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Logf("%v states no graph for its head yet", v.Projector)
 		return false
 	}
-	if err := lt.HeadGraph.check(names, towerFactNames(s, geom, jinja.NewDict())...); err != nil {
+	if err := lt.HeadGraph.check(names, towerFactNames(s, geom, jinja.NewDict(), tw)...); err != nil {
 		t.Fatalf("the head's statement: %v", err)
 	}
 	hused, err := usedGraphs(lt.HeadGraph)
