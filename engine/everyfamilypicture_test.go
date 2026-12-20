@@ -16,12 +16,14 @@ import (
 //
 // gemma3nv is not here: its blocks come from its chain, not from a run of
 // blocks of this shape.
-var everyPictureFamily = []string{
-	"synth-gemma4v", "synth-glm4v", "synth-glm4vmoe",
-	"synth-hunyuanvl", "synth-janus", "synth-kimivl", "synth-lfm2vl",
-	"synth-llama4v", "synth-minicpmv", "synth-paddleocrvl", "synth-phi4v",
-	"synth-pixtral", "synth-qwen25vl", "synth-qwen2vl", "synth-qwen35vl",
-	"synth-qwen3vl", "synth-qwen3vlmoe", "synth-smolvlm2",
+func everyPictureFamily() []string {
+	return []string{
+		"synth-gemma4v", "synth-glm4v", "synth-glm4vmoe",
+		"synth-hunyuanvl", "synth-janus", "synth-kimivl", "synth-lfm2vl",
+		"synth-llama4v", "synth-minicpmv", "synth-paddleocrvl", "synth-phi4v",
+		"synth-pixtral", "synth-qwen25vl", "synth-qwen2vl", "synth-qwen35vl",
+		"synth-qwen3vl", "synth-qwen3vlmoe", "synth-smolvlm2",
+	}
 }
 
 // TestEveryFamilyEncodesAPicture runs a picture through EVERY family's blocks,
@@ -38,7 +40,7 @@ var everyPictureFamily = []string{
 // checkable here is that the picture reaches the blocks and the blocks move it.
 func TestEveryFamilyEncodesAPicture(t *testing.T) {
 	ran := 0
-	for _, name := range everyPictureFamily {
+	for _, name := range everyPictureFamily() {
 		t.Run(name, func(t *testing.T) {
 			for _, p := range []string{testmodels.Path(name + ".gguf"), testmodels.Path("mmproj-" + name + ".gguf")} {
 				if _, err := os.Stat(p); err != nil {
@@ -91,7 +93,7 @@ func TestEveryFamilyEncodesAPicture(t *testing.T) {
 	if ran == 0 {
 		t.Skip("no family's fixtures are on this box")
 	}
-	t.Logf("%d of %d families encoded a picture through their own blocks", ran, len(everyPictureFamily))
+	t.Logf("%d of %d families encoded a picture through their own blocks", ran, len(everyPictureFamily()))
 }
 
 // quadrants is a picture of four flat colours, so a tower that reads any part

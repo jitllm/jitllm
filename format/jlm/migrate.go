@@ -29,7 +29,7 @@ import (
 // A step rewrites the container through Write from its own entries, their
 // stored planes carried verbatim (Tensor.Stored), so the result is byte for
 // byte what a fresh conversion at the new version writes
-// (TestUpgradeIsAFreshConversion).
+// what a fresh conversion at the new version writes.
 
 // OldestMigrated is the oldest container version a chain of migrations
 // reaches Version from. It is Version itself: nothing older is read.

@@ -17,11 +17,10 @@ import (
 // TestOpenRefusesARotaryLayoutItDoesNotState holds Open to refusing a
 // container with rotary sections written before revision 3, which states no
 // table for them (jlm.Config.RopeTable) and would turn
-// Qwen3-VL's interleaved split as contiguous runs, with the upgrade command;
-// and `jitllm upgrade`'s restatement to refusing to state a layout only the
-// architecture says, which a v31 container records none of (the v30
-// migration states it: TestLegacyStatedRefusesWhatV31CannotRecover), so the
-// container is never opened with the split turned contiguous.
+// Qwen3-VL's interleaved split as contiguous runs, with the convert command.
+// A container older than this build states no such table and is refused for
+// its version before it is read at all, so the container is never opened
+// with the split turned contiguous.
 func TestOpenRefusesARotaryLayoutItDoesNotState(t *testing.T) {
 	path := testmodels.Path("synth-qwen3vl.gguf")
 	if _, err := os.Stat(path); err != nil {
