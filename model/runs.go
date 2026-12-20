@@ -42,6 +42,29 @@ func otherRunBlocks(c *jlm.File) int {
 	return n
 }
 
+// runBlocksReading is the blocks the container's run reading r covers, 0
+// where no run reads it.
+func runBlocksReading(c *jlm.File, r jlm.Reads) int {
+	for _, in := range c.BlockRuns() {
+		if in.Owner == jlm.OwnerOther && in.Reads == r {
+			return int(in.Blocks)
+		}
+	}
+	return 0
+}
+
+// statedReading is the statement of the container's run reading r, nil where
+// no run reads it. It asks the container rather than the built runs, so a
+// caller before they are built reads the same answer.
+func statedReading(c *jlm.File, r jlm.Reads) *jlm.Tower {
+	for _, in := range c.BlockRuns() {
+		if in.Owner == jlm.OwnerOther && in.Reads == r {
+			return in.Stated
+		}
+	}
+	return nil
+}
+
 // runStating is the first run whose statement f holds, nil where none does:
 // what a caller means by "the model's stated run" without naming a section.
 func runStating(c *jlm.File) *jlm.Tower {

@@ -169,21 +169,24 @@ func (m *Model) bindTower(c *jlm.File) error {
 	// head blocks) keep their pages: the tower's start after them.
 	m.Layers = m.Layers[:c.TextSpace()]
 	m.runBase = c.TextSpace()
-	v := c.Vision()
-	// The tower's blocks are bound where they live: a matrix is recorded by a
+	// Each run's blocks are the run's own: how many it covers is what the
+	// container states, not a sum written out for the kinds a record
+	// happened to hold.
+	npix, rest := runBlocksReading(c, jlm.ReadsPixels), otherRunBlocks(c)
+	// The blocks are bound where they live: a matrix is recorded by a
 	// pointer into its layer (layer.mats), which a copy would leave behind.
 	n := len(m.Layers)
-	if cap(m.Layers)-n < int(v.NLayer) {
-		return fmt.Errorf("model: room for %d tower blocks after the text's, %d made", v.NLayer, cap(m.Layers)-n)
+	if cap(m.Layers)-n < npix {
+		return fmt.Errorf("model: room for %d tower blocks after the text's, %d made", npix, cap(m.Layers)-n)
 	}
-	m.Layers = m.Layers[:n+int(v.NLayer)+audioBlocks(v)]
-	ls := m.Layers[n : n+int(v.NLayer)]
-	audio := m.Layers[n+int(v.NLayer):]
+	m.Layers = m.Layers[:n+rest]
+	ls := m.Layers[n : n+npix]
+	audio := m.Layers[n+npix:]
 	// A tap's tensors sit at its block's index of the dense region, each tap
 	// a layer of its own.
 	var taps []jlm.TowerTap
-	if v.Tower != nil {
-		taps = v.Tower.Taps
+	if t := statedReading(c, jlm.ReadsPixels); t != nil {
+		taps = t.Taps
 	}
 	m.TowerTaps = make([]Layer, len(taps))
 	tapAt := map[int32]int{}
@@ -388,15 +391,11 @@ type clipConv struct{ Taps, Stride, Offset int }
 // readClipConvs reads the audio tower's strided convolutions from its stored
 // entry, once, so no clip decodes a graph to count its rows.
 func (m *Model) readClipConvs() error {
-	v := m.Container.Vision()
-	if v == nil {
+	t := statedReading(m.Container, jlm.ReadsSamples)
+	if t == nil || t.EntryGraph == "" {
 		return nil
 	}
-	a := v.Audio
-	if a == nil || a.Tower == nil || a.Tower.EntryGraph == "" {
-		return nil
-	}
-	g, err := graph.DecodeUnverified([]byte(a.Tower.EntryGraph), -1)
+	g, err := graph.DecodeUnverified([]byte(t.EntryGraph), -1)
 	if err != nil {
 		return fmt.Errorf("model: the audio tower's stored entry: %w", err)
 	}
@@ -421,12 +420,7 @@ func (m *Model) ClipLength(outputs int) int {
 // samplesStated is the statement of the run reading samples, nil where no run
 // reads any: the sample facts an entry needs, asked of the run rather than of
 // a record named for one kind of input.
-func (m *Model) samplesStated() *jlm.Tower {
-	if i := m.RunOf(jlm.ReadsSamples); i >= 0 {
-		return m.Runs[i].Stated
-	}
-	return nil
-}
+func (m *Model) samplesStated() *jlm.Tower { return statedReading(m.Container, jlm.ReadsSamples) }
 
 // ClipSamples is the samples a clip makes at the audio tower's rate as the
 // tower reads them: ffmpeg's resample of its mono mix (composer.SWR,
