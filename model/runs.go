@@ -179,7 +179,19 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 		return nil, fmt.Errorf("model: the run of %d blocks at %d states nothing to run: "+
 			"convert the model again", blocks, at)
 	}
-	if t.Geometry != nil {
+	// The selection is by what the statement SAYS, so a statement that says
+	// two things is refused rather than silently taking one of them. A
+	// geometry with a readout took the picture's path and never built that
+	// readout; a statement framing its input but bounding none of it gave a
+	// framed capacity with nothing to read.
+	switch {
+	case t.Geometry != nil && t.ReadoutGraph != "":
+		return nil, fmt.Errorf("model: the run of %d blocks at %d states both a picture's geometry and a "+
+			"readout, and runs one or the other: convert the model again", blocks, at)
+	case t.Hop != 0 && t.MostSamples == 0:
+		return nil, fmt.Errorf("model: the run of %d blocks at %d frames its input every %d and bounds it "+
+			"at none: convert the model again", blocks, at, t.Hop)
+	case t.Geometry != nil:
 		return m.buildPictureGraphs(in)
 	}
 	return m.buildStatedGraphs(t, blocks, at)

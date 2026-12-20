@@ -721,8 +721,12 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	if r := t.Block.Rope; len(r.Runs) > 0 {
 		tg.Table, tg.Planes = towerRotary(t)
 	}
+	// Where this run's blocks begin in the inventory that holds them. The
+	// generic builder takes it as its off; this one took 0, which binds the
+	// run BEFORE it for any run that does not begin at block 0.
+	at := int(in.First)
 	if len(t.Chain) > 0 {
-		if err := m.chainGraphs(tg, t, npix, 0, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
+		if err := m.chainGraphs(tg, t, npix, at, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
 			return nil, err
 		}
 	} else {
@@ -739,7 +743,7 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 				"convert the model again", npix)
 		}
 		for i := range npix {
-			g, err := m.statedRunBlock(stated, i, m.runBase+i)
+			g, err := m.statedRunBlock(stated, i, at+i, m.runBase+at+i)
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's block %d: %w", i, err)
 			}
@@ -1572,12 +1576,18 @@ func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Statement, n, base int, e *gra
 // statedRunBlock is block j of a run as the container states it, decoded at
 // its place in the model's block space (at) with that block's own facts. A
 // block the run states no graph for is a refusal: the run said it states them.
-func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, at int) (*graph.Graph, error) {
+// statedRunBlock is the graph of the run's jth block: j indexes the graphs
+// the RUN states, inv the block in the inventory that holds its weights, and
+// at the block in the model's one block space. The three are the same number
+// only for a run that begins at its inventory's first block; a run past one
+// another reads its own graphs and the inventory's blocks from its own First,
+// so a reader taking one index for all three binds the run before it.
+func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, inv, at int) (*graph.Graph, error) {
 	enc := gs.Graph(j)
 	if enc == "" {
 		return nil, fmt.Errorf("the run states graphs and names none for its block %d: convert the model again", j)
 	}
-	g, err := graph.Decode([]byte(enc), at, m.StatementFacts(int32(j)))
+	g, err := graph.Decode([]byte(enc), at, m.StatementFacts(int32(inv)))
 	if err != nil {
 		return nil, err
 	}

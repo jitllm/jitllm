@@ -215,15 +215,41 @@ func RunsRestated(c *Config, prev []BlockRun) []BlockRun {
 			out = append(out, prev[j])
 		}
 	}
-	for i := range out {
-		for j := range prev {
-			if prev[j].Use == out[i].Use && prev[j].Reads == out[i].Reads && prev[j].Graphs != nil {
-				out[i].Graphs = prev[j].Graphs
-				break
-			}
-		}
-	}
+	CarryRunGraphs(out, prev)
 	return out
+}
+
+// CarryRunGraphs copies each of prev's block graphs onto the run of out it was
+// stated for: the Nth run of a (use, reads) in prev onto the Nth of that same
+// pair in out.
+//
+// The pair alone is not an identity. Two runs may read the SAME thing -- a
+// model whose statement names a second run of picture blocks -- and matching
+// on the pair gave both of them the first one's graphs, so one run ran another
+// run's blocks. Nor is First an identity: the counts are taken afresh here, so
+// a run's place may legitimately move between prev and out, which is the whole
+// reason these are carried rather than re-derived. What does not move is the
+// ORDER runs of a kind are stated in.
+func CarryRunGraphs(out, prev []BlockRun) {
+	type key struct {
+		use   BlockUse
+		reads Reads
+	}
+	seen := map[key]int{}
+	at := map[key][]int{}
+	for i := range out {
+		k := key{out[i].Use, out[i].Reads}
+		at[k] = append(at[k], i)
+	}
+	for j := range prev {
+		k := key{prev[j].Use, prev[j].Reads}
+		n := seen[k]
+		seen[k]++
+		if prev[j].Graphs == nil || n >= len(at[k]) {
+			continue
+		}
+		out[at[k][n]].Graphs = prev[j].Graphs
+	}
 }
 
 // WithRunGraphs is rs with the graphs g attached to the run that reads r. A

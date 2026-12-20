@@ -46,18 +46,12 @@ func (s *source) stated() *jlm.Source {
 	return s.Source
 }
 
-// withGraphsOf is out with the block graphs an earlier stage attached kept,
-// matched by what each run is for: a conversion states a run's graphs before
-// the counts beside them are known.
+// withGraphsOf is out with the block graphs an earlier stage attached kept: a
+// conversion states a run's graphs before the counts beside them are known.
+// The Nth run of a kind takes the Nth one's graphs, because two runs may read
+// the same thing and the pair alone would give both the first one's.
 func withGraphsOf(out, prev []jlm.BlockRun) []jlm.BlockRun {
-	for i := range out {
-		for j := range prev {
-			if prev[j].Use == out[i].Use && prev[j].Reads == out[i].Reads && prev[j].Graphs != nil {
-				out[i].Graphs = prev[j].Graphs
-				break
-			}
-		}
-	}
+	jlm.CarryRunGraphs(out, prev)
 	return out
 }
 
