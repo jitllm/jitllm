@@ -22,15 +22,15 @@ type Statement struct {
 	// STATES and a reader runs, carried in the statement's graph
 	// record. Only a denoiser's tower has one.
 	ReadoutGraph string
-	// ClipDrop is the rows a clip front's entry leaves out of its live rows
-	// -- its feature norm reads all but the last ClipDrop -- which a clip's
+	// EntryDrop is the rows a clip front's entry leaves out of its live rows
+	// -- its feature norm reads all but the last EntryDrop -- which a clip's
 	// row count is counted from (model.Model.ClipRows). A graph states the
 	// rows it writes, not the rows it leaves out, so the fact is stated here.
-	ClipDrop int32
+	EntryDrop int32
 	// Rate, Hop and MostSamples are what an entry reading samples needs of
 	// the samples themselves: the rate it reads them at, the samples a frame
 	// advances, and the most it reads of a clip. They sit on the run's own
-	// statement, beside ClipDrop, so a reader asks the run rather than a
+	// statement, beside EntryDrop, so a reader asks the run rather than a
 	// record named for one kind of input. Zero for a run that reads no
 	// samples.
 	Rate, Hop, MostSamples uint32
@@ -51,9 +51,9 @@ type Statement struct {
 	// the shape of any one kind of conditioning. 0 where a run is
 	// conditioned by nothing.
 	CondWidth, CondRows uint32
-	// Joints is the parts one output row is laid out over
-	// (MotionOutputs.Offset), 0 where a run's rows have no parts.
-	Joints uint32
+	// RowParts is the parts one output row is laid out over
+	// (RowArrays.Offset), 0 where a run's rows have no parts.
+	RowParts uint32
 	// Asks is what a request may name and what it is held to. It is named
 	// for WHO consumes it -- the caller -- so every run states its asks the
 	// same way whatever it reads.
@@ -853,7 +853,7 @@ func encodeTower(w *wbuf, t *Statement) {
 	w.bool(t.Span.Bidir)
 	w.str(t.Span.Mark)
 	w.i32(t.Span.GridDiv)
-	w.i32(t.ClipDrop)
+	w.i32(t.EntryDrop)
 	w.u32(t.Rate)
 	w.u32(t.Hop)
 	w.u32(t.MostSamples)
@@ -861,7 +861,7 @@ func encodeTower(w *wbuf, t *Statement) {
 	w.u32(t.Side)
 	w.u32(t.CondWidth)
 	w.u32(t.CondRows)
-	w.u32(t.Joints)
+	w.u32(t.RowParts)
 	w.bool(t.Asks != nil)
 	if a := t.Asks; a != nil {
 		w.u32(a.Steps)
@@ -963,11 +963,11 @@ func decodeTower(r *rbuf) *Statement {
 	t.Span.Bidir = r.bool()
 	t.Span.Mark = r.str()
 	t.Span.GridDiv = r.i32()
-	t.ClipDrop = r.i32()
+	t.EntryDrop = r.i32()
 	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
 	t.ReadoutRows = r.u32()
 	t.Side = r.u32()
-	t.CondWidth, t.CondRows, t.Joints = r.u32(), r.u32(), r.u32()
+	t.CondWidth, t.CondRows, t.RowParts = r.u32(), r.u32(), r.u32()
 	if r.bool() {
 		a := &Asks{}
 		a.Steps, a.DefaultSteps = r.u32(), r.u32()

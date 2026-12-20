@@ -48,7 +48,7 @@ func TestKimodoMotionLowers(t *testing.T) {
 		t.Fatalf("%d run layers after the model's, want %d", got, blocks)
 	}
 	out := mg.Classes[model.StatedReadout].Entry[0].Values[mg.Classes[model.StatedReadout].Entry[0].Out[0]]
-	if want := int(3 + 2 + 4 + 21*mo.Joints + 3); out.Width != want || out.Rows != int(mo.ReadoutRows) {
+	if want := int(3 + 2 + 4 + 21*mo.RowParts + 3); out.Width != want || out.Rows != int(mo.ReadoutRows) {
 		t.Fatalf("the readout writes %d rows of %d, want %d of %d", out.Rows, out.Width, mo.ReadoutRows, want)
 	}
 }
@@ -96,8 +96,8 @@ func kimodoMotionGolden(t *testing.T) map[string]*kimodoMotionCase {
 
 // motionOutputs is each decoded array of the golden by the readout's
 // output it is.
-func motionOutputs() map[string]jlm.MotionOutput {
-	return map[string]jlm.MotionOutput{"smooth_root_pos": jlm.MotionSmoothRoot, "global_root_heading": jlm.MotionHeading,
+func motionOutputs() map[string]jlm.RowArray {
+	return map[string]jlm.RowArray{"smooth_root_pos": jlm.MotionSmoothRoot, "global_root_heading": jlm.MotionHeading,
 		"foot_contacts": jlm.MotionFootContacts, "global_rot_mats": jlm.MotionGlobalRots, "local_rot_mats": jlm.MotionLocalRots,
 		"posed_joints": jlm.MotionPosedJoints, "root_positions": jlm.MotionRootPosition}
 }
@@ -118,7 +118,7 @@ func motionNMSE(got, want []float32) float64 {
 // text feature the golden's (not the encoder's), guided by cfg (nil: c's),
 // each window when every is set: after each step, step k of them, check
 // sees x. The readout's rows are a copy.
-func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool, cfg []float32, check func(k int, x []float32)) MotionRows {
+func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool, cfg []float32, check func(k int, x []float32)) SteppedRows {
 	t.Helper()
 	if cfg == nil {
 		cfg = c.CFG
@@ -203,7 +203,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 
 // motionAgainst holds a motion's readout to the golden's decoded arrays:
 // each within bound NMSE, the foot contacts exactly; it returns the worst.
-func motionAgainst(t *testing.T, what string, r MotionRows, c *kimodoMotionCase, bound float64) float64 {
+func motionAgainst(t *testing.T, what string, r SteppedRows, c *kimodoMotionCase, bound float64) float64 {
 	t.Helper()
 	worst := 0.0
 	for name, o := range motionOutputs() {

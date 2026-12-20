@@ -35,11 +35,11 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 	if err := attachMotion(s, dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b, ok := s.Vocab.Template(jlm.MotionTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
+	if b, ok := s.Vocab.Template(jlm.StepPromptTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
 		t.Fatalf("the prompt template is not stated beside the chat template: %+v", s.Vocab.Templates)
 	}
 	m := s.front.Motion
-	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.Joints != 30 || m.MaxFrames != 300 ||
+	if m == nil || m.NLayer != 16 || m.NEmbd != 1024 || m.Dim != 369 || m.RowParts != 30 || m.MaxFrames != 300 ||
 		m.Steps != 1000 || m.DefaultSteps != 100 || m.TextWidth != 4096 || m.TextRows != 50 || m.CFG != [2]float32{2, 2} ||
 		m.Windows != 3 || m.FreeWindows != 2 {
 		t.Fatalf("the motion record is %+v", m)

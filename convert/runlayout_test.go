@@ -26,7 +26,7 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 			Blocks: jlm.BlockGraphs{Of: make([]uint16, 24), Graphs: []string{"a block"}}}
 	}
 	// A picture of 2 blocks, a clip of 3, and a denoiser of one layer a stage
-	// -- MotionBlocks is both stages', so 2 blocks. The picture states no
+	// -- StepBlocks is both stages', so 2 blocks. The picture states no
 	// tower at all: it must still take its place.
 	front := func() *vision {
 		return &vision{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64,

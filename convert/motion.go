@@ -43,7 +43,7 @@ func IsMotion(dir string) bool {
 // for them (Skeleton), its tensors, the tables the converter computes, and
 // its tower. Prompt is the template the caller's text is rendered through,
 // as text, before the text model encodes it: the publisher's preprocessing
-// of a prompt, kept as the container's template named MotionTemplate.
+// of a prompt, kept as the container's template named StepPromptTemplate.
 type motionStates struct {
 	Describe  string                    `json:"describe"`
 	Target    string                    `json:"target"`
@@ -173,7 +173,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 	if !ok || len(sk.Parents) == 0 || len(sk.Neutral) != len(sk.Parents) || sk.Root < 0 || sk.Root >= len(sk.Parents) {
 		return fmt.Errorf("convert: %s: the skeleton %s, which %s states none of: %w", dir, skelName.AsString(), by, ErrUnstated)
 	}
-	m := &denoiser{Joints: uint32(len(sk.Parents))}
+	m := &denoiser{RowParts: uint32(len(sk.Parents))}
 	vars["joints"] = jinja.NewInt(int64(len(sk.Parents)))
 	if err := motionGeometry(by, st, m, vars); err != nil {
 		return err
@@ -261,7 +261,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 	// What a request may name and what its buffers are sized by go on the
 	// run's own statement, so a reader asks the run (jlm.Statement.Asks).
 	if m.Statement != nil {
-		m.Statement.CondWidth, m.Statement.CondRows, m.Statement.Joints = m.TextWidth, m.TextRows, m.Joints
+		m.Statement.CondWidth, m.Statement.CondRows, m.Statement.RowParts = m.TextWidth, m.TextRows, m.RowParts
 		m.Statement.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,
 			Guidance: m.CFG, Windows: m.Windows, FreeWindows: m.FreeWindows}
 	}
@@ -277,7 +277,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 	if s.Vocab == nil {
 		return fmt.Errorf("convert: %s: the text model carries no tokenizer to read the motion's prompts", dir)
 	}
-	withTemplate(s.Vocab, jlm.MotionTemplate, st.Prompt)
+	withTemplate(s.Vocab, jlm.StepPromptTemplate, st.Prompt)
 	s.front.Motion = m
 	s.Tensors = append(s.Tensors, ts...)
 	return nil
@@ -337,7 +337,7 @@ func motionGeom(m *denoiser, depth, root int) jinja.Value {
 	for k, x := range motionFields(m) {
 		geom.AsDict().Set(k, jinja.NewInt(int64(*x)))
 	}
-	geom.AsDict().Set("joints", jinja.NewInt(int64(m.Joints)))
+	geom.AsDict().Set("joints", jinja.NewInt(int64(m.RowParts)))
 	geom.AsDict().Set("depth", jinja.NewInt(int64(depth)))
 	geom.AsDict().Set("root", jinja.NewInt(int64(root)))
 	geom.AsDict().Set("eps", jinja.NewFloat(float64(m.Eps)))

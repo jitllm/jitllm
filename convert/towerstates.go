@@ -51,9 +51,9 @@ type mjTower struct {
 	// ReadoutGraph is a motion denoiser's readout: a graph of no inputs over
 	// the picture table, run once the last step has written it.
 	ReadoutGraph *mjGraph `json:"readout_graph"`
-	// ClipDrop is the rows a clip front's entry leaves out of its live rows,
-	// an expression (jlm.Statement.ClipDrop).
-	ClipDrop string `json:"clip_drop"`
+	// EntryDrop is the rows a clip front's entry leaves out of its live rows,
+	// an expression (jlm.Statement.EntryDrop).
+	EntryDrop string `json:"clip_drop"`
 	// ReadoutRows is how many rows the readout works over, an expression.
 	ReadoutRows string `json:"readout_rows"`
 	exprs       map[string]*jinja.Expr
@@ -486,7 +486,7 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 		}
 		srcs = append(append(srcs, p.Ints...), p.Floats...)
 	}
-	srcs = append(srcs, t.ReadoutRows, t.ClipDrop)
+	srcs = append(srcs, t.ReadoutRows, t.EntryDrop)
 	// What a picture's rows are is a statement every tower over a PICTURE
 	// makes: the engine reads it off the container, and a tower that states
 	// nothing leaves it reading zeros. A front that reads a clip's frames or
@@ -879,12 +879,12 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 			return nil, err
 		}
 	}
-	if t.ClipDrop != "" {
-		n, err := num(t.ClipDrop)
+	if t.EntryDrop != "" {
+		n, err := num(t.EntryDrop)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the clip's dropped rows: %w", by, proj, err)
 		}
-		out.ClipDrop = int32(n)
+		out.EntryDrop = int32(n)
 	}
 	if f := b.Full; f != nil {
 		n, err := num(f.Count)

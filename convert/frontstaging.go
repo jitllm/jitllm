@@ -132,7 +132,7 @@ type denoiser struct {
 	Eps                        float32
 	TextWidth, TextRows        uint32 // the pooled text feature's width; the text rows a window
 	Dim, RootDim, LocalDim     uint32 // a frame's features; its global root's; its local root's
-	Joints, FPS, MaxFrames     uint32
+	RowParts, FPS, MaxFrames   uint32
 	// Steps is the base schedule's steps and DefaultSteps the sampler's
 	// unless the call says; CFG the guidance weights, text then constraint.
 	Steps, DefaultSteps uint32
@@ -146,9 +146,9 @@ type denoiser struct {
 	Statement *jlm.Statement
 }
 
-// MotionBlocks is the blocks one denoising step runs: both stages of each
+// StepBlocks is the blocks one denoising step runs: both stages of each
 // layer.
-func (m *denoiser) MotionBlocks() int { return 2 * int(m.NLayer) }
+func (m *denoiser) StepBlocks() int { return 2 * int(m.NLayer) }
 
 // Valid checks the record's geometry and its programs.
 func (m *denoiser) Valid() error {
@@ -159,14 +159,14 @@ func (m *denoiser) Valid() error {
 	case m.TextWidth == 0 || m.TextRows == 0 || m.Dim == 0 || m.RootDim == 0 || m.LocalDim == 0 || m.RootDim >= m.Dim:
 		return fmt.Errorf("convert: a denoiser reading a text feature %d wide in %d rows, frames of %d features, a root of %d and %d",
 			m.TextWidth, m.TextRows, m.Dim, m.RootDim, m.LocalDim)
-	case m.Joints == 0 || int(m.Joints) != len(m.Parents) || m.FPS == 0 || m.MaxFrames == 0 || m.Steps == 0 ||
+	case m.RowParts == 0 || int(m.RowParts) != len(m.Parents) || m.FPS == 0 || m.MaxFrames == 0 || m.Steps == 0 ||
 		m.DefaultSteps == 0 || m.DefaultSteps > m.Steps:
 		return fmt.Errorf("convert: a denoiser of %d joints (%d parents) at %d fps, at most %d frames, %d steps of %d",
-			m.Joints, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
+			m.RowParts, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
 	case m.FreeWindows < 2 || m.FreeWindows > m.Windows:
 		return fmt.Errorf("convert: a denoiser of %d guidance windows, %d with no constraint", m.Windows, m.FreeWindows)
-	case m.Statement == nil || len(m.Statement.Chain) != m.MotionBlocks():
-		return fmt.Errorf("convert: a denoiser of %d blocks states no chained tower of them", m.MotionBlocks())
+	case m.Statement == nil || len(m.Statement.Chain) != m.StepBlocks():
+		return fmt.Errorf("convert: a denoiser of %d blocks states no chained tower of them", m.StepBlocks())
 	}
 	for j, p := range m.Parents {
 		if p < 0 || int(p) >= len(m.Parents) || int(p) >= j && j != int(p) {
@@ -209,7 +209,7 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 		add(jlm.ReadsSamples, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}
 	if mo := v.Motion; mo != nil {
-		add(jlm.ReadsRows, uint32(mo.MotionBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
+		add(jlm.ReadsRows, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
 	}
 	return out
 }

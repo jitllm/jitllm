@@ -10,7 +10,7 @@ func sampleDenoiser() *Statement {
 		EntryGraph:   "the step's entry",
 		HeadGraph:    "the guided update",
 		ReadoutGraph: "the pose",
-		Joints:       3,
+		RowParts:     3,
 		Asks:         &Asks{Steps: 10, DefaultSteps: 4, Guidance: [2]float32{2, 1.5}, Windows: 3, FreeWindows: 2},
 		Chain:        []ChainBlock{{Rows: 30, Width: 8, Graph: "a block"}, {Rows: 30, Width: 8, Graph: "a block"}},
 	}
@@ -73,8 +73,8 @@ func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
 		t.Fatalf("the run read back %+v", got)
 	}
 	a, b := in[0].Stated, got[0].Stated
-	if b.Joints != a.Joints {
-		t.Errorf("VIOLATION: %d joints written, %d read back", a.Joints, b.Joints)
+	if b.RowParts != a.RowParts {
+		t.Errorf("VIOLATION: %d joints written, %d read back", a.RowParts, b.RowParts)
 	}
 	if b.ReadoutGraph != a.ReadoutGraph {
 		t.Errorf("VIOLATION: the readout read back %q, wrote %q", b.ReadoutGraph, a.ReadoutGraph)

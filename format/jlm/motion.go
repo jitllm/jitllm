@@ -1,27 +1,27 @@
 package jlm
 
-// MotionTemplate names the vocabulary's template a motion's prompt is
+// StepPromptTemplate names the vocabulary's template a motion's prompt is
 // rendered through, the caller's text as text, before the text model reads
 // it.
-const MotionTemplate = "motion"
+const StepPromptTemplate = "motion"
 
-// MotionOutput is one of the arrays a motion's readout row holds, in this
+// RowArray is one of the arrays a motion's readout row holds, in this
 // order, each its width a frame.
-type MotionOutput uint8
+type RowArray uint8
 
 const (
-	MotionSmoothRoot   MotionOutput = iota // the smoothed root's position, 3
-	MotionHeading                          // the global root's heading as cos, sin: 2
-	MotionFootContacts                     // each foot contact, 1 or 0: 4
-	MotionGlobalRots                       // each joint's global rotation, row-major: 9 a joint
-	MotionLocalRots                        // each joint's rotation in its parent's frame: 9 a joint
-	MotionPosedJoints                      // each joint's position: 3 a joint
-	MotionRootPosition                     // the root joint's position: 3
-	MotionOutputs
+	MotionSmoothRoot   RowArray = iota // the smoothed root's position, 3
+	MotionHeading                      // the global root's heading as cos, sin: 2
+	MotionFootContacts                 // each foot contact, 1 or 0: 4
+	MotionGlobalRots                   // each joint's global rotation, row-major: 9 a joint
+	MotionLocalRots                    // each joint's rotation in its parent's frame: 9 a joint
+	MotionPosedJoints                  // each joint's position: 3 a joint
+	MotionRootPosition                 // the root joint's position: 3
+	RowArrays
 )
 
 // Width is the output's elements a frame at j joints.
-func (o MotionOutput) Width(j int) int {
+func (o RowArray) Width(j int) int {
 	switch o {
 	case MotionSmoothRoot, MotionRootPosition:
 		return 3
@@ -38,9 +38,9 @@ func (o MotionOutput) Width(j int) int {
 }
 
 // Offset is where the output starts in a readout row at j joints.
-func (o MotionOutput) Offset(j int) int {
+func (o RowArray) Offset(j int) int {
 	n := 0
-	for k := MotionOutput(0); k < o; k++ {
+	for k := RowArray(0); k < o; k++ {
 		n += k.Width(j)
 	}
 	return n

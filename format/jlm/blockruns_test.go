@@ -81,7 +81,7 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 // field a reader silently loses.
 func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 	st := &Statement{Version: StatementVersion, EntryGraph: "the clip's entry", HeadGraph: "the clip's head",
-		ClipDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}}}
+		EntryDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}}}
 	if err := st.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 	if s == nil {
 		t.Fatal("VIOLATION: the run's statement did not survive the bytes, so its blocks run nothing")
 	}
-	if s.EntryGraph != st.EntryGraph || s.HeadGraph != st.HeadGraph || s.ClipDrop != st.ClipDrop ||
+	if s.EntryGraph != st.EntryGraph || s.HeadGraph != st.HeadGraph || s.EntryDrop != st.EntryDrop ||
 		len(s.Chain) != len(st.Chain) {
 		t.Errorf("VIOLATION: the statement read back %+v, wrote %+v", s, st)
 	}

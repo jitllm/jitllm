@@ -360,7 +360,7 @@ func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 
 // RunRows is the frames an input of n samples makes in run r's entry and the
 // rows of them its blocks read, both from the stated entry: the centred
-// frames one more than its hops, those the feature norm keeps (ClipDrop
+// frames one more than its hops, those the feature norm keeps (EntryDrop
 // fewer), then each strided convolution's output side,
 // (L + 2*Offset - Taps)/Stride + 1.
 //
@@ -373,7 +373,7 @@ func (m *Model) RunRows(r *Run, n int) (frames, rows int) {
 		return 0, 0
 	}
 	frames = n/int(t.Hop) + 1
-	rows = frames - int(t.ClipDrop)
+	rows = frames - int(t.EntryDrop)
 	for _, c := range r.Convs {
 		rows = max(rows+2*c.Offset-c.Taps, 0)/c.Stride + 1
 	}

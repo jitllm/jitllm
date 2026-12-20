@@ -33,7 +33,7 @@ func TestARunCarriesEveryPartOfItsStatement(t *testing.T) {
 	encodeGeometry(gw, &PictureGeometry{Bounds: PictureBounds{Unit: 14, MaxPatches: 64}})
 	in.Geometry = decodeGeometry(&rbuf{b: gw.b})
 	in.Rate, in.Hop, in.MostSamples = 16000, 160, 480000
-	in.ReadoutRows, in.Side, in.CondWidth, in.CondRows, in.Joints = 300, 27, 1024, 2, 30
+	in.ReadoutRows, in.Side, in.CondWidth, in.CondRows, in.RowParts = 300, 27, 1024, 2, 30
 	in.Asks = &Asks{Steps: 50, DefaultSteps: 10, Guidance: [2]float32{1.5, 2.5}, Windows: 4, FreeWindows: 1}
 
 	w := &wbuf{}
