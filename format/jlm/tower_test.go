@@ -92,28 +92,27 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 		}
 	}
 
-	// A run's statement is the LAST thing the config record holds, so a cut
-	// that lands inside it must be refused rather than leaving a run with a
-	// half-read statement: its blocks would run graphs nobody wrote.
-	//
-	// Where the runs open is taken from the same config with no runs on it,
-	// not from a bare one: the record has optional tails between the two, and
-	// a cut landing in one of THOSE reads as a container written before that
-	// tail, which is faithful.
-	full := statedConfig(sampleTower(t), 12)
-	noRuns := statedConfig(sampleTower(t), 12)
-	noRuns.Runs = nil
-	b, at := encodeConfig(full), len(encodeConfig(noRuns))
-	if len(b) <= at {
-		t.Fatalf("VIOLATION: a config stating a run encodes to %d bytes and one stating none to %d: "+
-			"this gate cuts nothing", len(b), at)
+	// A cut inside a run's statement must be an error and not a zero
+	// statement: a run whose blocks run graphs nobody wrote is worse than a
+	// refusal. The cut is made in the RUNS record rather than in the whole
+	// config record, because the config record ends where its bytes end --
+	// it reads optional tails while bytes remain, so an arbitrary cut is a
+	// SHORTER record and not a corrupt one, and a truncated container is
+	// caught by the length the header states for it (Header.CfgLen).
+	w := &wbuf{}
+	encodeBlockRuns(w, statedConfig(sampleTower(t), 12).Runs, Version)
+	if len(w.b) == 0 {
+		t.Fatal("VIOLATION: the runs encoded to nothing, so this gate cuts nothing")
 	}
-	if _, err := decodeConfig(b[:at]); err != nil {
-		t.Fatalf("a config cut back to exactly before its runs is refused: %v", err)
+	if r := (&rbuf{b: w.b}); len(decodeBlockRuns(r, Version)) != 2 || r.err != nil {
+		t.Fatalf("the whole runs record does not read back: %v", r.err)
 	}
-	for n := len(b) - 1; n > at; n-- {
-		if _, err := decodeConfig(b[:n]); err == nil {
-			t.Fatalf("a record cut to %d of %d bytes decoded, its runs opening at %d", n, len(b), at)
+	for n := len(w.b) - 1; n >= 0; n-- {
+		r := &rbuf{b: w.b[:n]}
+		runs := decodeBlockRuns(r, Version)
+		if r.err == nil {
+			t.Fatalf("a runs record cut to %d of %d bytes read back %d runs with no error",
+				n, len(w.b), len(runs))
 		}
 	}
 }
