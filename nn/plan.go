@@ -122,7 +122,7 @@ type TowerPlans struct {
 	Scratch []BandScratch
 	Head    PartPlan
 	Taps    []PartPlan
-	// Chain is a chained tower's blocks' plans in order (jlm.Tower.Chain),
+	// Chain is a chained tower's blocks' plans in order (jlm.Statement.Chain),
 	// each over its block's own grid, its weights the block's tensors.
 	Chain []PartPlan
 }

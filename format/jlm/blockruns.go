@@ -91,7 +91,7 @@ type BlockRun struct {
 	NEmbd, NFFN, Out uint32
 	// Stated are its graphs, nil where the container holds its blocks and
 	// states nothing that runs them.
-	Stated *Tower
+	Stated *Statement
 	// Graphs are its blocks' graphs, one selected per block of the run:
 	// Graphs.Of[j] names the graph of its jth block. Nil where it declares
 	// none; a run that declares them states one for every block it covers,

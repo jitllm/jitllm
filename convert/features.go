@@ -256,11 +256,11 @@ func tableFeatures() (map[string]string, error) {
 	towers := map[string]*mjTower{}
 	for name, ps := range lib {
 		if pf.Projectors[name].As == "" {
-			towers[name] = ps.Tower
+			towers[name] = ps.Statement
 		}
 	}
 	for name, a := range pf.Audio {
-		towers[name] = a.Tower
+		towers[name] = a.Statement
 	}
 	for name, t := range towers {
 		if t == nil {

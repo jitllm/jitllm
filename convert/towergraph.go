@@ -49,7 +49,7 @@ func towerDenseFacts(s *source, own jlm.Owner) graph.Facts {
 // reads it off the record -- the merge the entry patches by, and the window a
 // block attends over in merged rows. Both come from the record, so what the
 // statement reads and what runs it cannot disagree.
-func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Tower) map[string]jinja.Value {
+func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Statement) map[string]jinja.Value {
 	out := towerFacts(s, geom, src)
 	merge, window := 1, 0
 	if t != nil && t.Shape != nil {
@@ -63,7 +63,7 @@ func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Tower) map[string]
 // towerFactNames are the names a tower's statement may read beside a block's,
 // taken from the namespace itself so the two cannot drift: a name added there
 // is a name a statement may read, with nothing else to update.
-func towerFactNames(s *source, geom, src jinja.Value, t *jlm.Tower) []string {
+func towerFactNames(s *source, geom, src jinja.Value, t *jlm.Statement) []string {
 	out := slices.Collect(maps.Keys(towerGraphFacts(s, geom, src, t)))
 	slices.Sort(out)
 	return out
@@ -141,7 +141,7 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 //
 // A tower whose statement cannot be built, or cannot be bound for every
 // class, is refused HERE, naming the step, rather than at load.
-func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *source, src jinja.Value, geom jinja.Value,
+func stateTowerGraphs(t *jlm.Statement, lt *mjTower, s *source, src jinja.Value, geom jinja.Value,
 	own jlm.Owner, embd int, taken map[string]bool) error {
 	if t == nil || lt.EntryGraph == nil {
 		return nil
@@ -216,7 +216,7 @@ func videoGraph(lt *mjTower) *mjGraph {
 // entry, one frame a picture (jlm.Video.AsPictures), and that absence is the
 // family's statement rather than a gap: what takes a group of frames together
 // is a video entry, and a family that wants one states it.
-func videoTo(lt *mjTower, t *jlm.Tower) *string {
+func videoTo(lt *mjTower, t *jlm.Statement) *string {
 	if t.Video == nil || videoGraph(lt) == nil {
 		return nil
 	}
@@ -301,7 +301,7 @@ func chainBlockGraph(rc *jlm.Config, s *source, li int, own jlm.Owner, said *mjG
 // not beside the other families', whose entry and head read nothing of the
 // sort. A chained tower's rows are numbers throughout: its grid comes from
 // the tower's own size rather than from a picture class.
-func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Tower, rc *jlm.Config, src jinja.Value,
+func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config, src jinja.Value,
 	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int, num func(string) (float64, error),
 	taken map[string]bool) error {
 	// A front whose entry states no graph yet keeps its programs; a motion

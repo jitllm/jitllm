@@ -783,7 +783,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		if err != nil {
 			return nil, err
 		}
-		if s.front.Tower, err = statedTower(s, src, options{taken: taken}); err != nil {
+		if s.front.Statement, err = statedTower(s, src, options{taken: taken}); err != nil {
 			return nil, err
 		}
 	}

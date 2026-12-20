@@ -191,7 +191,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		if err := o.applyProcessorConfig(s.front); err != nil {
 			return nil, err
 		}
-		if s.front.Tower, err = statedTower(s, ggufKeys(vf), o); err != nil {
+		if s.front.Statement, err = statedTower(s, ggufKeys(vf), o); err != nil {
 			return nil, err
 		}
 	}

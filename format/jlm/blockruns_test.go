@@ -80,7 +80,7 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 // beside the runs to fall back on -- so a field that does not round-trip is a
 // field a reader silently loses.
 func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
-	st := &Tower{Version: TowerVersion, EntryGraph: "the clip's entry", HeadGraph: "the clip's head",
+	st := &Statement{Version: StatementVersion, EntryGraph: "the clip's entry", HeadGraph: "the clip's head",
 		ClipDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}}}
 	if err := st.Valid(); err != nil {
 		t.Fatal(err)

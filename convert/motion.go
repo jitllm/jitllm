@@ -54,7 +54,7 @@ type motionStates struct {
 	Geometry  map[string]string         `json:"geometry"`
 	Tensors   []motionTensor            `json:"tensors"`
 	Tables    []motionTable             `json:"tables"`
-	Tower     *mjTower                  `json:"tower"`
+	Statement *mjTower                  `json:"tower"`
 }
 
 // motionSkeleton is a skeleton's joints: each one's parent (-1 for the
@@ -121,14 +121,14 @@ func libraryMotion(target string) (*motionStates, string, error) {
 		if st.Target != target {
 			continue
 		}
-		if st.Tower == nil {
+		if st.Statement == nil {
 			return nil, "", fmt.Errorf("convert: projectors.json: motion %s states no tower", name)
 		}
 		kinds, err := towerSteps()
 		if err != nil {
 			return nil, "", err
 		}
-		if err := st.Tower.check(kinds); err != nil {
+		if err := st.Statement.check(kinds); err != nil {
 			return nil, "", fmt.Errorf("convert: projectors.json: motion %s: %w", name, err)
 		}
 		return st, name, nil
@@ -242,7 +242,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 		ts[i].Owner = jlm.OwnerOther
 	}
 	took, tookDone := towerTakes(taken, name)
-	if m.Tower, err = st.Tower.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: ts}), Projector{Name: name}, geom, src, took, true, motionRunConfig(m), 0); err != nil {
+	if m.Statement, err = st.Statement.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: ts}), Projector{Name: name}, geom, src, took, true, motionRunConfig(m), 0); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}
 	tookDone()
@@ -259,10 +259,10 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 		}
 	}
 	// What a request may name and what its buffers are sized by go on the
-	// run's own statement, so a reader asks the run (jlm.Tower.Asks).
-	if m.Tower != nil {
-		m.Tower.CondWidth, m.Tower.CondRows, m.Tower.Joints = m.TextWidth, m.TextRows, m.Joints
-		m.Tower.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,
+	// run's own statement, so a reader asks the run (jlm.Statement.Asks).
+	if m.Statement != nil {
+		m.Statement.CondWidth, m.Statement.CondRows, m.Statement.Joints = m.TextWidth, m.TextRows, m.Joints
+		m.Statement.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,
 			Guidance: m.CFG, Windows: m.Windows, FreeWindows: m.FreeWindows}
 	}
 	if err := m.Valid(); err != nil {

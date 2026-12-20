@@ -44,7 +44,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 		m.Windows != 3 || m.FreeWindows != 2 {
 		t.Fatalf("the motion record is %+v", m)
 	}
-	ch := m.Tower.Chain
+	ch := m.Statement.Chain
 	rows := int32(3 * (50 + 2 + 300))
 	for i, cb := range ch {
 		w := int32(2 * 1024)
@@ -55,7 +55,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Tower.EntryGraph == "" || m.Tower.ReadoutGraph == "" || m.Tower.HeadGraph == "" {
+	if m.Statement.EntryGraph == "" || m.Statement.ReadoutGraph == "" || m.Statement.HeadGraph == "" {
 		t.Fatal("the denoiser states no graph for its entry, its readout or its head")
 	}
 	at := map[jlm.Role]map[int32][]uint64{}

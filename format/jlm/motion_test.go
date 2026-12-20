@@ -5,8 +5,8 @@ import "testing"
 // sampleDenoiser is the statement a motion denoiser's run carries: a
 // text-to-motion diffusion model of one layer a stage, its two stages'
 // blocks chained, over a skeleton of three joints.
-func sampleDenoiser() *Tower {
-	return &Tower{Version: TowerVersion,
+func sampleDenoiser() *Statement {
+	return &Statement{Version: StatementVersion,
 		EntryGraph:   "the step's entry",
 		HeadGraph:    "the guided update",
 		ReadoutGraph: "the pose",

@@ -26,7 +26,7 @@ func graphsOf(m *model.Model, k jlm.Reads) *model.RunGraphs {
 // beside it. Until version 36 these came from a record named for one kind of
 // input; a container holds no such record now, and a test that reads one
 // reads nil.
-func statedOf(m *model.Model, k jlm.Reads) *jlm.Tower {
+func statedOf(m *model.Model, k jlm.Reads) *jlm.Statement {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Stated
 	}
@@ -217,7 +217,7 @@ func decodePicture(tr *towerRun, img image.Image) ([]uint32, model.PictureLayout
 // restated, nil where it states none; runBlocksSet puts the blocks that run
 // covers back. A restate reaches the runs, since the record it used to reach
 // is not written from version 36 on.
-func statedRun(s *jlm.Source, r jlm.Reads) *jlm.Tower {
+func statedRun(s *jlm.Source, r jlm.Reads) *jlm.Statement {
 	if s.Config == nil {
 		return nil
 	}

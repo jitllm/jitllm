@@ -314,7 +314,7 @@ func (tg *RunGraphs) VideoSquare(ow, oh int) Square {
 // frames' rows, grid patch rows and extra rows beside them, for frames at
 // most side pixels a side, sized as the frames' geometry says
 // (jlm.Video.Frames) and tapped as a picture of its own size is.
-func videoEntry(t *jlm.Tower, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
+func videoEntry(t *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
 	v := t.Video
 	r := v.Pre[0].Ints
 	a := graph.Attrs{Pixels: px0, PicW: composer.PictureMaxSide, PicH: composer.PictureMaxSide, PicArea: side * side, PicLive: true}

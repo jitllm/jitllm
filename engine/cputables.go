@@ -32,7 +32,7 @@ func (s *Instance) segGraphs() *model.RunGraphs {
 	return s.seg.Graphs
 }
 
-func (s *Instance) segStated() *jlm.Tower {
+func (s *Instance) segStated() *jlm.Statement {
 	if s.seg == nil {
 		return nil
 	}

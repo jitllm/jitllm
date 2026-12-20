@@ -297,7 +297,7 @@ func pictureOperands() map[string]jlm.Arg {
 // or a video's frames read as pictures), and steps lowered: read in the
 // entry's patches, a fixed square's grid side x side, with the markers
 // where the head writes them.
-func towerPicture(l *mjPictures, t *jlm.Tower, v *vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
+func towerPicture(l *mjPictures, t *jlm.Statement, v *vision, steps []jlm.PreStep) (*jlm.PictureGeometry, []jlm.PreStep, error) {
 	sh := t.Shape
 	if sh == nil || sh.Patch < 1 || v.PatchSize == 0 {
 		return nil, nil, fmt.Errorf("convert: a picture's geometry of a tower that states nothing about its rows")

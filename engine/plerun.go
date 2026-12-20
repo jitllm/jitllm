@@ -33,7 +33,7 @@ func (s *Instance) inputSideW() int {
 }
 
 // givenSide says given rows carry the head of each row's side inputs: the
-// rows the tower's taps write (jlm.TowerTap), over the input rows' zeros
+// rows the tower's taps write (jlm.StatedTap), over the input rows' zeros
 // (fillGivenSide).
 func (s *Instance) givenSide() bool { return s.c.TapsWidth() != 0 }
 

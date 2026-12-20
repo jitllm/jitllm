@@ -200,30 +200,30 @@ func TestVideoRefusesWhatItCannotRead(t *testing.T) {
 // pictures read no video.
 func TestPictureVideoStatesNoStepsOfItsOwn(t *testing.T) {
 	for name, c := range map[string]struct {
-		edit func(v *Video, tw *Tower)
+		edit func(v *Video, tw *Statement)
 		ok   bool
 	}{
-		"the picture's":         {func(v *Video, tw *Tower) {}, true},
-		"a geometry of its own": {func(v *Video, tw *Tower) { v.Frames = testGeometry() }, true},
-		"a step of its own": {func(v *Video, tw *Tower) {
+		"the picture's":         {func(v *Video, tw *Statement) {}, true},
+		"a geometry of its own": {func(v *Video, tw *Statement) { v.Frames = testGeometry() }, true},
+		"a step of its own": {func(v *Video, tw *Statement) {
 			v.Pre = []PreStep{{Kind: PreResizeLive, Ints: []int32{int32(FilterPILBicubic), int32(PrecPIL)}}}
 		}, false},
-		"a geometry below a unit": {func(v *Video, tw *Tower) {
+		"a geometry below a unit": {func(v *Video, tw *Statement) {
 			v.Frames = testGeometry()
 			v.Frames.Bounds.Unit = -1
 		}, false},
-		"frames within the pictures' classes": {func(v *Video, tw *Tower) {
+		"frames within the pictures' classes": {func(v *Video, tw *Statement) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 		}, true},
-		"frames past the pictures' pixels": {func(v *Video, tw *Tower) {
+		"frames past the pictures' pixels": {func(v *Video, tw *Statement) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 			v.Frames.Bounds.MaxPix = tw.Geometry.Bounds.MaxPix + 1
 		}, false},
-		"frames past the pictures' patches": {func(v *Video, tw *Tower) {
+		"frames past the pictures' patches": {func(v *Video, tw *Statement) {
 			tw.Geometry, v.Frames = testGeometry(), testGeometry()
 			v.Frames.Bounds.MaxPatches = tw.Geometry.Bounds.MaxPatches + 1
 		}, false},
-		"a chain's pictures": {func(v *Video, tw *Tower) { tw.Chain = []ChainBlock{{}} }, false},
+		"a chain's pictures": {func(v *Video, tw *Statement) { tw.Chain = []ChainBlock{{}} }, false},
 	} {
 		tw := sampleTower(t)
 		v := testPictureVideo()

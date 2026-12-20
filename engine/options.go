@@ -23,7 +23,7 @@ import (
 // width. engine/model/optioniso_test.go is the gate.
 
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
-// at Open and onto the Tower beside it, so two models cannot collide.
+// at Open and onto the Statement beside it, so two models cannot collide.
 type modelOpts struct {
 	// tune is the instance's tune store, and seamPeer the store's name of
 	// the CPU device the seam tuner keys its answer by (seamKey).

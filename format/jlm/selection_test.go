@@ -18,10 +18,10 @@ func TestSelectionRoundTrips(t *testing.T) {
 	stated := func() *Config {
 		c := base()
 		c.Selection = &Selection{Blocks: []bool{false, true},
-			Key: &Program{NIn: 1, Ops: []TowerOp{{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleIdxK}},
+			Key: &Program{NIn: 1, Ops: []StatedOp{{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleIdxK}},
 				{Code: TOpRMSNorm, In: []uint16{1}, Bind: []Role{RoleIdxKNorm}, Eps: 1e-5},
 				{Code: TOpRope, In: []uint16{2}, Span: 16}}, Out: 3},
-			Query: &Program{NIn: 2, Ops: []TowerOp{{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleIdxQ}},
+			Query: &Program{NIn: 2, Ops: []StatedOp{{Code: TOpLinear, In: []uint16{0}, Bind: []Role{RoleIdxQ}},
 				{Code: TOpRope, In: []uint16{2}, Span: 16, Chain: RopeNeox}}, Out: 3},
 			KeyWidth: 16, Heads: 2, HeadDim: 16, Groups: 2, Rank: RankBest, Block: 4, Keep: 2, Local: 1}
 		return c

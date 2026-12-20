@@ -25,7 +25,7 @@ func TestARunCarriesEveryPartOfItsStatement(t *testing.T) {
 		{Rows: 4, Width: 8, Graph: "the first chained block's ops", From: []int32{0, 1}},
 		{Rows: 4, Width: 8, Graph: "the second chained block's ops", From: []int32{ChainBounds}},
 	}
-	in.Shape = &TowerShape{Patch: 14, Lead: 1, Tail: 2, Merge: 2, Marks: 3, RowsAttend: true}
+	in.Shape = &RowShape{Patch: 14, Lead: 1, Tail: 2, Merge: 2, Marks: 3, RowsAttend: true}
 	// In the geometry codec's own normal form: it reads a list the writer
 	// left absent back as an empty one, which is faithful and not a loss, so
 	// the fixture states it the way a container holds it.

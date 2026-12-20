@@ -17,7 +17,7 @@ import (
 )
 
 // TestSmolVLMStatesItsTower converts SmolVLM-256M's two files and holds the
-// container's stated tower (jlm.Tower) to what the converter knows of
+// container's stated tower (jlm.Statement) to what the converter knows of
 // idefics3: it validates, every weight its programs bind is a tensor of the
 // container, its square and patch grid are the tower's, its shuffle the
 // file's; the picture cut as Idefics3's processor cuts it (long_tiles, the
@@ -462,7 +462,7 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 	}
 	hd := embdFor(f, jlm.ReadsPixels) / v.Block.NHead
 	if r := tw.Block.Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
-		!reflect.DeepEqual(r.Runs, []jlm.TowerRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
+		!reflect.DeepEqual(r.Runs, []jlm.StatedRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
 		t.Errorf("the blocks' rotary is %+v, want NEOX at 10000 over %d, %d pairs the row's and %d the column's", r, hd/2, hd/4, hd/4)
 	}
 	head := storedKinds(t, tw.HeadGraph)
@@ -758,7 +758,7 @@ func storedAttrs(t *testing.T, stored, k string) graph.Attrs {
 
 // storedRoles is every role a tower's stored graphs bind, each once, in the
 // order its entry, its head and its taps bind them.
-func storedRoles(t *testing.T, tw *jlm.Tower) []jlm.Role {
+func storedRoles(t *testing.T, tw *jlm.Statement) []jlm.Role {
 	t.Helper()
 	var out []jlm.Role
 	seen := map[jlm.Role]bool{}

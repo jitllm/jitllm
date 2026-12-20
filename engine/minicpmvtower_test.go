@@ -171,7 +171,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// to one op states the rows of THAT head: a shape describing the markers
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
-	rec.Shape = &jlm.TowerShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
+	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
 	vt, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rec.HeadGraph, rec.Shape = stored, shape
 	if err != nil {
@@ -288,10 +288,10 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// through the whole tower, the resampler's through the resampler alone.
 	for _, f := range []struct {
 		name  string
-		edit  func(r *jlm.Tower) func()
+		edit  func(r *jlm.Statement) func()
 		alone bool
 	}{
-		{"positions unbucketed", func(r *jlm.Tower) func() {
+		{"positions unbucketed", func(r *jlm.Statement) func() {
 			return storedEdit(t, &r.EntryGraph, func(g *graph.Graph) int {
 				n := 0
 				for i := range g.Ops {
@@ -305,7 +305,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return n
 			})
 		}, false},
-		{"keys without their position", func(r *jlm.Tower) func() {
+		{"keys without their position", func(r *jlm.Statement) func() {
 			// The keys read the rows the positions were added to; without it
 			// they read the rows before that add.
 			return storedEdit(t, &r.HeadGraph, func(g *graph.Graph) int {
@@ -322,7 +322,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return 0
 			})
 		}, true},
-		{"queries without their LayerNorm", func(r *jlm.Tower) func() {
+		{"queries without their LayerNorm", func(r *jlm.Statement) func() {
 			// The query matrix reads the normed table rows; without the norm
 			// it reads the table itself.
 			return storedEdit(t, &r.HeadGraph, func(g *graph.Graph) int {

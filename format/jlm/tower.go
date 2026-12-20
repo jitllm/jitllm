@@ -2,11 +2,11 @@ package jlm
 
 import "fmt"
 
-// TowerVersion is the stated tower's revision. A record of a later one is
+// StatementVersion is the stated tower's revision. A record of a later one is
 // refused, not read as this one.
-const TowerVersion = 14
+const StatementVersion = 14
 
-// Tower is a vision tower as the converter states it: what the engine builds
+// Statement is a vision tower as the converter states it: what the engine builds
 // the tower from, with no family's name in it. The converter knows a family
 // (RULE 7) and writes down what its reference does: the steps a picture
 // passes through, the program that turns its pixels into the first block's
@@ -15,11 +15,11 @@ const TowerVersion = 14
 // stand in a prompt (Span). It carries no name of the family it came from:
 // what a reader needs is the statement, and a run that states nothing is
 // refused by what it lacks rather than by what it is called.
-type Tower struct {
+type Statement struct {
 	Version uint16
 	Pre     []PreStep
 	// ReadoutGraph is a denoiser's readout as a graph: what the family
-	// STATES and a reader runs, carried in the vision section's graph
+	// STATES and a reader runs, carried in the statement's graph
 	// record. Only a denoiser's tower has one.
 	ReadoutGraph string
 	// ClipDrop is the rows a clip front's entry leaves out of its live rows
@@ -58,12 +58,12 @@ type Tower struct {
 	// for WHO consumes it -- the caller -- so every run states its asks the
 	// same way whatever it reads.
 	Asks  *Asks
-	Block TowerBlock
-	Span  TowerSpan
+	Block StatedBlock
+	Span  PromptSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
 	// block leaves, in their blocks' order: text block i adds tap i's rows
 	// into the picture's after it runs (Qwen3-VL's deepstack).
-	Taps []TowerTap
+	Taps []StatedTap
 	// Chain, where set, is the tower's blocks each a program of its own in
 	// place of the repeated Block: block i runs Chain[i] over the rows the
 	// block before it left (the entry's, for the first), a grid of its own
@@ -79,11 +79,11 @@ type Tower struct {
 	// group of ChainGroup of them, the last group short where the rows do
 	// not divide -- and a block or the head may read the grouping's bounds
 	// (ChainBounds) beside the rows of the block before it. It is written
-	// in the vision section's tail, so a container stating no grouping is
+	// in the statement's tail, so a container stating no grouping is
 	// the bytes it was.
 	ChainGroup int32
 	// Video is how the tower reads a video, nil for none. It is written
-	// after the record, in the vision section's tail.
+	// after the record, in the statement's tail.
 	Video *Video
 	// Geometry is how a picture becomes the tower's squares, nil where the
 	// steps say it (.notes/design/picture-statement.md). It is written after
@@ -102,7 +102,7 @@ type Tower struct {
 	// than anything a statement says, so a reader builds that op and the
 	// stored graph follows it (graph.Graph.Append).
 	//
-	// They are written in the vision section's tail, so a tower stating
+	// They are written in the statement's tail, so a tower stating
 	// neither is the bytes it was.
 	EntryGraph, HeadGraph string
 	// Shape is what a picture's rows ARE, stated beside the graphs, nil for a
@@ -111,7 +111,7 @@ type Tower struct {
 	// entry's first op, the merge and the window from it and the block, the
 	// markers and the line breaks by scanning the head -- and those scans are
 	// the last readers of the ops. Stated, they are not.
-	Shape *TowerShape
+	Shape *RowShape
 }
 
 // Asks is a request's room: the value a request takes when it names none,
@@ -128,13 +128,13 @@ type Asks struct {
 	Windows, FreeWindows uint32
 }
 
-// TowerShape is what a picture's rows are: the patch a row covers, the rows
+// RowShape is what a picture's rows are: the patch a row covers, the rows
 // the entry puts before and after the grid, the merge the rows are grouped by
 // and the window a block attends over in merged rows, the marker rows the head
 // adds, whether it attends across its own rows, and how it breaks the grid's
 // rows into lines (a line after each row of the grid, the grid's width in
 // merged rows, the rows trimmed from the end, and a row at each end).
-type TowerShape struct {
+type RowShape struct {
 	Patch, Lead, Tail int32
 	Merge, Window     int32
 	Marks             int32
@@ -145,7 +145,7 @@ type TowerShape struct {
 
 // ChainBounds, as a chained block's or the head's source, is the chain's
 // grouping bounds in place of a block's rows: the index row the grouping's
-// pools and spreads read (Tower.ChainGroup).
+// pools and spreads read (Statement.ChainGroup).
 const ChainBounds = -1
 
 // ChainBlock is one block of a chained tower: the rows and width of the
@@ -160,18 +160,18 @@ type ChainBlock struct {
 	From []int32
 	// Graph is the block's ops as the family STATES them, as the graph
 	// package stores one (graph.Encode): what a reader runs. It is carried
-	// in the vision section's graph record, not here.
+	// in the statement's graph record, not here.
 	Graph string
 }
 
-// TowerTap is a graph over the rows tower block Block leaves (value 0),
+// StatedTap is a graph over the rows tower block Block leaves (value 0),
 // whose result is as many rows as the head's at the text model's width. Its
 // binds read the tensors stored at index Block of the dense region.
-type TowerTap struct {
+type StatedTap struct {
 	Block int32
 	// Graph is the tap as the family STATES it, as the graph package stores
 	// one (graph.Encode), bound to a class by its reader: what runs. It is
-	// carried in the vision section's graph record, not here.
+	// carried in the statement's graph record, not here.
 	Graph string
 }
 
@@ -335,10 +335,10 @@ const (
 	TapsAntialias
 )
 
-// TowerOp is one operation of a program: its inputs are values (a program's
+// StatedOp is one operation of a program: its inputs are values (a program's
 // inputs first, then each op's output in order), its weights roles of the
 // container's tensors.
-type TowerOp struct {
+type StatedOp struct {
 	Code   OpCode
 	In     []uint16
 	Bind   []Role
@@ -399,7 +399,7 @@ type NGramHash struct {
 // Out is the program's result.
 type Program struct {
 	NIn uint16
-	Ops []TowerOp
+	Ops []StatedOp
 	Out uint16
 }
 
@@ -411,9 +411,9 @@ const (
 	NormRMS   NormKind = 2
 )
 
-// TowerBlock is the tower's repeated block. Which tensors a block has (the
+// StatedBlock is the tower's repeated block. Which tensors a block has (the
 // biases, a gate, post-norms) is its inventory; what that cannot say is here.
-type TowerBlock struct {
+type StatedBlock struct {
 	NHead, NKVHead, HeadDim uint32
 	Norm                    NormKind
 	Eps                     float32
@@ -424,7 +424,7 @@ type TowerBlock struct {
 	Act Expr
 	// Rope turns q and k by the rows' places on the picture's grid; none
 	// where it has no runs.
-	Rope TowerRope
+	Rope StatedRope
 	// Window, where set, is the side in patches of the square windows the
 	// patch rows are ordered in -- the grid's windows in raster order, those
 	// at its right and lower edges cut to it, each window's merge windows in
@@ -437,7 +437,7 @@ type TowerBlock struct {
 	VNorm bool
 }
 
-// TowerRope is a tower block's rotary over the picture's grid: each head's
+// StatedRope is a tower block's rotary over the picture's grid: each head's
 // pairs -- an element and the one half the turned width on (NEOX) where
 // Neox, adjacent elements where not -- turned in runs, run i's Pairs pairs
 // by the row's position on axis Axis (0 its grid row, 1 its column), pair j
@@ -445,20 +445,20 @@ type TowerBlock struct {
 // first 2*sum(Pairs) elements; the rest are not turned. A cell's position
 // on each axis counts from Origin; a row past the grid's cells (a class row
 // after them) is not turned.
-type TowerRope struct {
+type StatedRope struct {
 	Base   float32
 	Dim    int32
 	Neox   bool
-	Runs   []TowerRopeRun
+	Runs   []StatedRopeRun
 	Origin int32
 }
 
-// TowerRopeRun is one run of a tower's rotary.
-type TowerRopeRun struct {
+// StatedRopeRun is one run of a tower's rotary.
+type StatedRopeRun struct {
 	Pairs, Axis, Freq int32
 }
 
-// TowerSpan is a picture's place in a prompt: the token ids before its rows,
+// PromptSpan is a picture's place in a prompt: the token ids before its rows,
 // the ids after them, and text before and after those -- text the prompt's
 // tokenizer encodes with the prompt beside it, as a reference processor
 // expands its placeholder into a string before tokenizing the whole. The
@@ -467,7 +467,7 @@ type TowerRopeRun struct {
 // string carries for each of its pictures, before its text -- what the
 // reference processor's template writes for an image part -- for a chat
 // template that reads no typed parts; empty where the family has none.
-type TowerSpan struct {
+type PromptSpan struct {
 	Before, After         []int32
 	BeforeText, AfterText string
 	// IndexBefore and IndexAfter are the text around the picture's number
@@ -486,9 +486,9 @@ type TowerSpan struct {
 // steps and op codes, every value read after it is made, every op's
 // required weights and attributes stated. Whether the bound tensors exist is
 // the container's to say (ValidAgainst).
-func (t *Tower) Valid() error {
-	if t.Version != TowerVersion {
-		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", t.Version, TowerVersion)
+func (t *Statement) Valid() error {
+	if t.Version != StatementVersion {
+		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", t.Version, StatementVersion)
 	}
 	// A guided step reads its rows in windows, of which the ones under no
 	// constraint are a subset and at least the two a guidance scale is
@@ -600,7 +600,7 @@ func (t *Tower) Valid() error {
 // chain's pictures are not each of a size of their own, and frames read as
 // pictures go through the pictures' classes, so their resize reaches no
 // more than the pictures' does. A pair's classes are its frames' own.
-func (t *Tower) videoReadable() error {
+func (t *Statement) videoReadable() error {
 	v, g := t.Video, t.Geometry
 	switch {
 	case len(t.Chain) > 0:
@@ -690,7 +690,7 @@ func (p *Program) valid(name string) error {
 // weights it binds, and whether this build knows the code at all: the codes a
 // tower's own programs once used are holes in the numbering now, and a
 // container carrying one states a tower this build reads as graphs.
-func (op *TowerOp) arity() (in int, bind [2]int, ok bool) {
+func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 	switch op.Code {
 	case TOpLinear, TOpLayerNorm:
 		return 1, [2]int{1, 2}, true
@@ -714,11 +714,11 @@ func (op *TowerOp) arity() (in int, bind [2]int, ok bool) {
 
 // encodeTowerWhole writes t and everything hanging off it -- its video, its
 // picture geometry and that video's frame geometry -- as one self-contained
-// record. The vision section writes those four pieces as separate appends,
+// record. The record this replaced wrote those four pieces as separate appends,
 // each read back by position and by sniffing the next tag, which is why a
 // reader there has to know which piece belongs to which kind of input. A run
 // carries its statement whole instead, so nothing has to be told apart.
-func encodeTowerWhole(w *wbuf, t *Tower) {
+func encodeTowerWhole(w *wbuf, t *Statement) {
 	encodeTower(w, t)
 	// The graphs are the statement: a run that carried everything but what
 	// its blocks RUN would decode a statement that states nothing.
@@ -760,7 +760,7 @@ func encodeTowerWhole(w *wbuf, t *Tower) {
 }
 
 // decodeTowerWhole reads what encodeTowerWhole wrote.
-func decodeTowerWhole(r *rbuf) *Tower {
+func decodeTowerWhole(r *rbuf) *Statement {
 	t := decodeTower(r)
 	if t == nil {
 		return nil
@@ -778,7 +778,7 @@ func decodeTowerWhole(r *rbuf) *Tower {
 		t.Taps[i].Graph = r.str()
 	}
 	if r.bool() {
-		sh := &TowerShape{}
+		sh := &RowShape{}
 		for _, f := range [...]*int32{&sh.Patch, &sh.Lead, &sh.Tail, &sh.Merge, &sh.Window,
 			&sh.Marks, &sh.Line, &sh.Frame, &sh.Trim, &sh.Ends} {
 			*f = r.i32()
@@ -802,7 +802,7 @@ func decodeTowerWhole(r *rbuf) *Tower {
 	return t
 }
 
-func encodeTower(w *wbuf, t *Tower) {
+func encodeTower(w *wbuf, t *Statement) {
 	w.u16(t.Version)
 	w.u32(uint32(len(t.Pre)))
 	for _, s := range t.Pre {
@@ -919,11 +919,11 @@ func encodeProgram(w *wbuf, p *Program) {
 	w.u16(p.Out)
 }
 
-func decodeTower(r *rbuf) *Tower {
-	t := &Tower{Version: r.u16()}
+func decodeTower(r *rbuf) *Statement {
+	t := &Statement{Version: r.u16()}
 	// The record is the section's last: another revision's is left unread
 	// and refused by Valid by its number.
-	if t.Version != TowerVersion {
+	if t.Version != StatementVersion {
 		r.b = nil
 		return t
 	}
@@ -946,7 +946,7 @@ func decodeTower(r *rbuf) *Tower {
 	decodeExpr(r, &b.Act)
 	b.Rope.Base, b.Rope.Dim, b.Rope.Neox = r.f32(), r.i32(), r.bool()
 	for range r.count(12) {
-		b.Rope.Runs = append(b.Rope.Runs, TowerRopeRun{Pairs: r.i32(), Axis: r.i32(), Freq: r.i32()})
+		b.Rope.Runs = append(b.Rope.Runs, StatedRopeRun{Pairs: r.i32(), Axis: r.i32(), Freq: r.i32()})
 	}
 	b.Window = r.i32()
 	for range r.count(4) {
@@ -977,7 +977,7 @@ func decodeTower(r *rbuf) *Tower {
 	}
 	// A tap is its block.
 	for range r.count(4) {
-		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})
+		t.Taps = append(t.Taps, StatedTap{Block: r.i32()})
 	}
 	// A chained block is its rows and its width.
 	for range r.count(8) {
@@ -992,7 +992,7 @@ func decodeTower(r *rbuf) *Tower {
 func decodeProgram(r *rbuf, p *Program) {
 	p.NIn = r.u16()
 	for range r.count(37) {
-		op := TowerOp{Code: OpCode(r.u16())}
+		op := StatedOp{Code: OpCode(r.u16())}
 		for range r.count(2) {
 			op.In = append(op.In, r.u16())
 		}
@@ -1037,7 +1037,7 @@ func (p *Program) Tail() int {
 // chainValid holds a chained tower to its shape: every block a program over
 // one grid of rows, no repeated block or taps beside the chain, and the head
 // reading the last block's rows and each HeadFrom block's, earlier ones.
-func (t *Tower) chainValid() error {
+func (t *Statement) chainValid() error {
 	if b := t.Block; b.NHead != 0 || b.NKVHead != 0 || b.HeadDim != 0 || len(b.Rope.Runs) > 0 || b.Window != 0 || len(t.Taps) > 0 {
 		return fmt.Errorf("jlm: the tower states a chain of %d blocks and a repeated block or taps beside it", len(t.Chain))
 	}
@@ -1060,7 +1060,7 @@ func (t *Tower) chainValid() error {
 // beside the rows the one before it left, to the chain: each an earlier
 // block than at, in ascending order, or the grouping's bounds, which only a
 // chain that groups rows has.
-func (t *Tower) sourcesValid(from []int32, at int, what string) error {
+func (t *Statement) sourcesValid(from []int32, at int, what string) error {
 	last := int32(-1)
 	for _, b := range from {
 		if b == ChainBounds {
@@ -1077,17 +1077,9 @@ func (t *Tower) sourcesValid(from []int32, at int, what string) error {
 	return nil
 }
 
-// groupTag opens the chain's grouping record in the vision section's tail:
-// a quiet NaN of a payload no other tail record's is, so a build that reads
-// no grouping refuses the tail rather than read it as a label.
-const groupTag = 0x7fc00005
-
-// groupRecord is the grouping record's revision.
-const groupRecord = 1
-
 // groups says t's chain states a grouping or any block source, so a record
 // is written for it: a tower with neither is the bytes it was.
-func (t *Tower) groups() bool {
+func (t *Statement) groups() bool {
 	if t == nil {
 		return false
 	}

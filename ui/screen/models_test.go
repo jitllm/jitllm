@@ -22,7 +22,7 @@ func writeStaleContainer(t *testing.T, path string, version uint32) {
 }
 
 // writeHeader writes a container header: the magic, the version and, when
-// tower is set, a non-zero vision section where catalog.HasTower reads it.
+// tower is set, a non-zero vision section where catalog.HasStatedRun reads it.
 func writeHeader(t *testing.T, path string, version uint32, tower bool) {
 	t.Helper()
 	b := make([]byte, 256)

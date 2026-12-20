@@ -52,14 +52,14 @@ type mjTower struct {
 	// the picture table, run once the last step has written it.
 	ReadoutGraph *mjGraph `json:"readout_graph"`
 	// ClipDrop is the rows a clip front's entry leaves out of its live rows,
-	// an expression (jlm.Tower.ClipDrop).
+	// an expression (jlm.Statement.ClipDrop).
 	ClipDrop string `json:"clip_drop"`
 	// ReadoutRows is how many rows the readout works over, an expression.
 	ReadoutRows string `json:"readout_rows"`
 	exprs       map[string]*jinja.Expr
 }
 
-// mjRowShape is what a picture's rows ARE (jlm.TowerShape), each an expression:
+// mjRowShape is what a picture's rows ARE (jlm.RowShape), each an expression:
 // the patches a row is cut from, the class rows an entry puts before and
 // after the grid, the cells a merged row holds, the marker rows a head puts
 // around the picture, whether a head breaks the grid into lines and over what
@@ -86,7 +86,7 @@ type mjRowShape struct {
 }
 
 // mjChain is a tower whose blocks are each a program of its own
-// (jlm.Tower.Chain): Count blocks, block i reading the grid the block before
+// (jlm.Statement.Chain): Count blocks, block i reading the grid the block before
 // it left (Start's for the first: h, w and c), Let's values evaluated for
 // it, its kind the first of Kinds whose If holds, the kind's Next the grid
 // it leaves, and Stage its stage. Its expressions read blk (the block's
@@ -137,7 +137,7 @@ type mjKind struct {
 	Graph *mjGraph `json:"graph"`
 }
 
-// mjTaps is a tower's taps (jlm.TowerTap): one program for each index the
+// mjTaps is a tower's taps (jlm.StatedTap): one program for each index the
 // tensors of role Of are stored at, the tapped block's, its expressions
 // reading tap (the block, and dims, the tensor's shape there).
 type mjTaps struct {
@@ -276,7 +276,7 @@ type mjTowerBlock struct {
 }
 
 // mjTowerRope is the block's rotary over the picture's grid
-// (jlm.TowerRope): its base, width, NEOX pairs and origin, and its runs in
+// (jlm.StatedRope): its base, width, NEOX pairs and origin, and its runs in
 // groups: for each place j of a group's Count, its Each runs in order, their
 // pairs, axis and frequency expressions of j.
 type mjTowerRope struct {
@@ -298,7 +298,7 @@ type mjRopeRun struct {
 	Freq  string `json:"freq"`
 }
 
-// mjTowerSpan is where a picture's rows sit in the prompt (jlm.TowerSpan):
+// mjTowerSpan is where a picture's rows sit in the prompt (jlm.PromptSpan):
 // the text around them, or the marker tokens by their pieces (before_marks,
 // after_marks), the text around a picture's number, its mark, whether its
 // rows attend both ways (or where an expression over the text model's facts
@@ -700,7 +700,7 @@ func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 // state is the picture tower t states for s, its pictures' longest edge
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
-func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Tower, error) {
+func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Statement, error) {
 	return t.stateOf(by, s, s.front.Projector, visionGeom(s.front, longestEdge), src, took, false, runConfig(s.front), 0)
 }
 
@@ -708,7 +708,7 @@ func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32
 // geometry geom, each step its graphs run recorded in took where that is not
 // nil, its readout stated into readout where that is not nil.
 func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.Value, took map[string]bool,
-	readout bool, rc *jlm.Config, base int) (*jlm.Tower, error) {
+	readout bool, rc *jlm.Config, base int) (*jlm.Statement, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
 	held := func(n string) bool {
@@ -801,7 +801,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 		}
 		return out, nil
 	}
-	out := &jlm.Tower{Version: jlm.TowerVersion}
+	out := &jlm.Statement{Version: jlm.StatementVersion}
 	if out.Pre, err = steps(t.Pre); err != nil {
 		return nil, err
 	}
@@ -867,7 +867,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 		return nil, err
 	}
 	if t.Chain == nil {
-		out.Block = jlm.TowerBlock{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
+		out.Block = jlm.StatedBlock{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
 	}
 	if sh := t.Shape; sh != nil {
@@ -929,7 +929,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 							return nil, err
 						}
 					}
-					rope.Runs = append(rope.Runs, jlm.TowerRopeRun{Pairs: int32(run[0]), Axis: int32(run[1]), Freq: int32(run[2])})
+					rope.Runs = append(rope.Runs, jlm.StatedRopeRun{Pairs: int32(run[0]), Axis: int32(run[1]), Freq: int32(run[2])})
 				}
 			}
 			delete(facts, "j")
@@ -940,7 +940,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	if err != nil {
 		return nil, err
 	}
-	out.Span = jlm.TowerSpan{BeforeText: sp.Before, AfterText: sp.After, IndexBefore: sp.IndexBefore, IndexAfter: sp.IndexAfter,
+	out.Span = jlm.PromptSpan{BeforeText: sp.Before, AfterText: sp.After, IndexBefore: sp.IndexBefore, IndexAfter: sp.IndexAfter,
 		Mark: sp.Mark, Bidir: sp.Bidir, GridDiv: int32(div)}
 	if sp.BidirIf != "" {
 		on, err := value(sp.BidirIf)
@@ -1039,7 +1039,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 			if err != nil {
 				return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
 			}
-			out.Taps = append(out.Taps, jlm.TowerTap{Block: b, Graph: g})
+			out.Taps = append(out.Taps, jlm.StatedTap{Block: b, Graph: g})
 		}
 		delete(facts, "tap")
 	}
@@ -1181,15 +1181,15 @@ func (t *mjTower) graphs() []*mjGraph {
 // tower, and the file stating it; nil where it states none.
 func libraryTower(p Projector) (*mjTower, string, error) {
 	e, err := projectorFor(p)
-	if err != nil || e == nil || e.Tower == nil {
+	if err != nil || e == nil || e.Statement == nil {
 		return nil, "", err
 	}
-	return e.Tower, "convert/projectors.json", nil
+	return e.Statement, "convert/projectors.json", nil
 }
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
 // facts set while its kind and program are read.
-func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Tower, rc *jlm.Config, base int, facts map[string]jinja.Value,
+func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, rc *jlm.Config, base int, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
 	require func([]mjRequire) error, let func([][2]string) error, took map[string]bool) ([][2]int, error) {
 	names, err := readTensorNames()
@@ -1420,8 +1420,8 @@ func precisionNames() map[string]jlm.Precision {
 // a record defaulting to 1 beside a head that groups by 4 would be a
 // container describing a model it does not hold.
 func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, error),
-	value func(string) (jinja.Value, error)) (*jlm.TowerShape, error) {
-	out := jlm.TowerShape{Merge: int32(merge)}
+	value func(string) (jinja.Value, error)) (*jlm.RowShape, error) {
+	out := jlm.RowShape{Merge: int32(merge)}
 	for _, f := range []struct {
 		src string
 		to  *int32

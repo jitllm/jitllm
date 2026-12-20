@@ -9,7 +9,7 @@ import "testing"
 // What makes a picture is a run that reads pixels AND states something that
 // runs its blocks.
 func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
-	reads := func(r Reads, blocks uint32, stated *Tower) BlockRun {
+	reads := func(r Reads, blocks uint32, stated *Statement) BlockRun {
 		return BlockRun{Use: UseReads, Reads: r, Owner: OwnerOther, Blocks: blocks, Stated: stated}
 	}
 	trunk := BlockRun{Use: UseTrunk, Owner: OwnerTokens, Blocks: 12}
@@ -19,12 +19,12 @@ func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
 		wants bool
 	}{
 		{"no run but the trunk", []BlockRun{trunk}, false},
-		{"a clip's run alone", []BlockRun{trunk, reads(ReadsSamples, 17, &Tower{})}, false},
-		{"a denoiser's run alone", []BlockRun{trunk, reads(ReadsRows, 8, &Tower{})}, false},
+		{"a clip's run alone", []BlockRun{trunk, reads(ReadsSamples, 17, &Statement{})}, false},
+		{"a denoiser's run alone", []BlockRun{trunk, reads(ReadsRows, 8, &Statement{})}, false},
 		{"a picture's run stating nothing", []BlockRun{trunk, reads(ReadsPixels, 12, nil)}, false},
-		{"a stated picture run", []BlockRun{trunk, reads(ReadsPixels, 12, &Tower{})}, true},
+		{"a stated picture run", []BlockRun{trunk, reads(ReadsPixels, 12, &Statement{})}, true},
 		{"a stated picture run beside a clip's", []BlockRun{trunk,
-			reads(ReadsPixels, 12, &Tower{}), reads(ReadsSamples, 17, &Tower{})}, true},
+			reads(ReadsPixels, 12, &Statement{}), reads(ReadsSamples, 17, &Statement{})}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &File{cfg: &Config{Runs: c.runs}}

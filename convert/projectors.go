@@ -75,8 +75,8 @@ type projStates struct {
 	// TextRows are the tower's rows that are text tokens' embeddings
 	// (textRows).
 	TextRows []projTextRow `json:"text_rows"`
-	// Tower is the tower as its reference runs it (mjTower).
-	Tower *mjTower `json:"tower"`
+	// Statement is the tower as its reference runs it (mjTower).
+	Statement *mjTower `json:"tower"`
 	// Tensors is the tower's tensor table over its file's names: model
 	// entries, block entries by the name past v.blk.N. (as v.<name>), sizes,
 	// and gathers, each run for every block holding its first source (named
@@ -293,7 +293,7 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 	if p.Output.Tensor == "" || p.Output.Dim < 0 || p.Output.Dim > 1 {
 		return fmt.Errorf("an entry states its output matrix's tensor and dim (0 or 1)")
 	}
-	if t := p.Tower; t != nil {
+	if t := p.Statement; t != nil {
 		if err := t.check(kinds); err != nil {
 			return fmt.Errorf("tower: %w", err)
 		}
@@ -605,7 +605,7 @@ type audioStates struct {
 	Names       audioNames        `json:"names"`
 	Layout      audioLayout       `json:"layout"`
 	RequireRead []mjRequire       `json:"require_read"`
-	Tower       *mjTower          `json:"tower"`
+	Statement   *mjTower          `json:"tower"`
 }
 
 // audioNames is an audio tower's tensor vocabulary, each name to its
@@ -747,14 +747,14 @@ func libraryAudio(name string) (*audioStates, error) {
 		return nil, fmt.Errorf("convert: projectors.json: %w", err)
 	}
 	a := lib.Audio[name]
-	if a == nil || a.Tower == nil {
+	if a == nil || a.Statement == nil {
 		return nil, fmt.Errorf("convert: projectors.json states no audio tower %q", name)
 	}
 	kinds, err := towerSteps()
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Tower.check(kinds); err != nil {
+	if err := a.Statement.check(kinds); err != nil {
 		return nil, fmt.Errorf("convert: projectors.json: audio %s: %w", name, err)
 	}
 	return a, nil

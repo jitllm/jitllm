@@ -6,14 +6,14 @@ import (
 )
 
 // sampleTower is a stated tower of every part, SmolVLM's shape.
-func sampleTower(t *testing.T) *Tower {
+func sampleTower(t *testing.T) *Statement {
 	t.Helper()
 	act, err := FlaggedActivation(FlagGELU, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Tower{
-		Version: TowerVersion,
+	return &Statement{
+		Version: StatementVersion,
 		Pre: []PreStep{
 			{Kind: PreResize, Ints: []int32{512, 512, int32(FilterTwoTap), int32(PrecFloat)}},
 			{Kind: PreNormalize, Floats: []float32{0.5, 0.5, 0.5, 0.5, 0.5, 0.5}},
@@ -21,20 +21,20 @@ func sampleTower(t *testing.T) *Tower {
 			{Kind: PreCanvas, Ints: []int32{127, 127, 127, 0, 0}},
 		},
 		EntryGraph: "the entry's ops",
-		Block: TowerBlock{NHead: 12, NKVHead: 12, HeadDim: 64, Norm: NormLayer, Eps: 1e-6, Act: act,
-			Rope:   TowerRope{Base: 10000, Dim: 32, Neox: true, Runs: []TowerRopeRun{{16, 0, 0}, {16, 1, 0}}},
+		Block: StatedBlock{NHead: 12, NKVHead: 12, HeadDim: 64, Norm: NormLayer, Eps: 1e-6, Act: act,
+			Rope:   StatedRope{Base: 10000, Dim: 32, Neox: true, Runs: []StatedRopeRun{{16, 0, 0}, {16, 1, 0}}},
 			Window: 8, Full: []int32{3, 7}},
 		HeadGraph: "the head's ops",
-		Span: TowerSpan{Before: []int32{198, 49189, 49152}, After: []int32{49189},
+		Span: PromptSpan{Before: []int32{198, 49189, 49152}, After: []int32{49189},
 			BeforeText: "\n\n<start_of_image>", AfterText: "<end_of_image>\n\n", Bidir: true, Mark: "<image>\n", GridDiv: 2},
-		Taps: []TowerTap{{Block: 1, Graph: "a tap's ops"}, {Block: 5, Graph: "another tap's ops"}},
+		Taps: []StatedTap{{Block: 1, Graph: "a tap's ops"}, {Block: 5, Graph: "another tap's ops"}},
 	}
 }
 
 // statedConfig is a config whose one run carries tw, as a container holds it
 // from version 36 on: a statement reaches a reader on its run and nowhere
 // else, so this is the only way to put one into bytes and get it back.
-func statedConfig(tw *Tower, blocks uint32) *Config {
+func statedConfig(tw *Statement, blocks uint32) *Config {
 	return &Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4, NFFN: 16,
 		NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1,
 		Runs: []BlockRun{
@@ -50,26 +50,26 @@ func statedConfig(tw *Tower, blocks uint32) *Config {
 func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	cases := []struct {
 		name, want string
-		break_     func(*Tower)
+		break_     func(*Statement)
 	}{
-		{"a later revision", "revision", func(t *Tower) { t.Version = TowerVersion + 1 }},
-		{"an unknown step", "kind", func(t *Tower) { t.Pre[0].Kind = 99 }},
-		{"a filter in the wrong arithmetic", "resizes", func(t *Tower) { t.Pre[0].Ints[3] = int32(PrecPIL) }},
-		{"a std of zero", "std of 0", func(t *Tower) { t.Pre[1].Floats[4] = 0 }},
-		{"a processor's own step", "kind", func(t *Tower) { t.Pre[2].Kind = 100 }},
-		{"a live resize in the wrong arithmetic", "each square's size", func(t *Tower) { t.Pre[2].Ints[1] = int32(PrecFloat) }},
-		{"a canvas before any live resize", "canvas", func(t *Tower) { t.Pre[2], t.Pre[3] = t.Pre[3], t.Pre[2] }},
-		{"a canvas colour past a byte", "canvas", func(t *Tower) { t.Pre[3].Ints[1] = 256 }},
-		{"a canvas of a width and no height", "canvas", func(t *Tower) { t.Pre[3].Ints[3] = 384 }},
-		{"a rotary on a third axis", "run", func(t *Tower) { t.Block.Rope.Runs[1].Axis = 2 }},
-		{"a rotary wider than the head", "pairs", func(t *Tower) { t.Block.Rope.Runs[0].Pairs = 40 }},
-		{"whole-picture blocks with no windows", "windows of 0", func(t *Tower) { t.Block.Window = 0 }},
-		{"taps out of their blocks' order", "not after the tap before it", func(t *Tower) { t.Taps[1].Block = 1 }},
-		{"a whole-picture block before the first", "whole-picture block -1", func(t *Tower) { t.Block.Full[0] = -1 }},
-		{"heads over no kv heads", "kv heads", func(t *Tower) { t.Block.NKVHead = 5 }},
-		{"no activation", "activation", func(t *Tower) { t.Block.Act = Expr{} }},
+		{"a later revision", "revision", func(t *Statement) { t.Version = StatementVersion + 1 }},
+		{"an unknown step", "kind", func(t *Statement) { t.Pre[0].Kind = 99 }},
+		{"a filter in the wrong arithmetic", "resizes", func(t *Statement) { t.Pre[0].Ints[3] = int32(PrecPIL) }},
+		{"a std of zero", "std of 0", func(t *Statement) { t.Pre[1].Floats[4] = 0 }},
+		{"a processor's own step", "kind", func(t *Statement) { t.Pre[2].Kind = 100 }},
+		{"a live resize in the wrong arithmetic", "each square's size", func(t *Statement) { t.Pre[2].Ints[1] = int32(PrecFloat) }},
+		{"a canvas before any live resize", "canvas", func(t *Statement) { t.Pre[2], t.Pre[3] = t.Pre[3], t.Pre[2] }},
+		{"a canvas colour past a byte", "canvas", func(t *Statement) { t.Pre[3].Ints[1] = 256 }},
+		{"a canvas of a width and no height", "canvas", func(t *Statement) { t.Pre[3].Ints[3] = 384 }},
+		{"a rotary on a third axis", "run", func(t *Statement) { t.Block.Rope.Runs[1].Axis = 2 }},
+		{"a rotary wider than the head", "pairs", func(t *Statement) { t.Block.Rope.Runs[0].Pairs = 40 }},
+		{"whole-picture blocks with no windows", "windows of 0", func(t *Statement) { t.Block.Window = 0 }},
+		{"taps out of their blocks' order", "not after the tap before it", func(t *Statement) { t.Taps[1].Block = 1 }},
+		{"a whole-picture block before the first", "whole-picture block -1", func(t *Statement) { t.Block.Full[0] = -1 }},
+		{"heads over no kv heads", "kv heads", func(t *Statement) { t.Block.NKVHead = 5 }},
+		{"no activation", "activation", func(t *Statement) { t.Block.Act = Expr{} }},
 		{"more free guidance windows than windows", "under no constraint",
-			func(t *Tower) { t.Asks = &Asks{Windows: 3, FreeWindows: 4} }},
+			func(t *Statement) { t.Asks = &Asks{Windows: 3, FreeWindows: 4} }},
 	}
 	if err := sampleTower(t).Valid(); err != nil {
 		t.Fatalf("the sample does not validate: %v", err)
@@ -126,7 +126,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 // until a class did not divide. And the record is written in the section's
 // tail, so a container from before it must still be byte for byte itself.
 func TestATowersStoredGraphsReadBack(t *testing.T) {
-	mk := func() *Tower { return sampleTower(t) }
+	mk := func() *Statement { return sampleTower(t) }
 	// The bare arm is a statement that names no graph of any kind and no
 	// shape, which is what an old container holds and what the engine
 	// refuses by name rather than running.
@@ -172,7 +172,7 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 
 // statedOf is the statement the run reading r carries, nil where there is no
 // such run or it states nothing.
-func statedOf(c *Config, r Reads) *Tower {
+func statedOf(c *Config, r Reads) *Statement {
 	for i := range c.Runs {
 		if c.Runs[i].Use == UseReads && c.Runs[i].Reads == r {
 			return c.Runs[i].Stated

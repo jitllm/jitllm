@@ -174,7 +174,7 @@ func (sp *stateProg) run(p *jlm.Program, ops []mjTowerOp, held func(string) bool
 			}
 			continue
 		}
-		op := jlm.TowerOp{Code: towerOps()[o.Op]}
+		op := jlm.StatedOp{Code: towerOps()[o.Op]}
 		if e := o.Extent; e != nil {
 			x, err := rowExpr(e, sp.num)
 			if err != nil {

@@ -20,7 +20,7 @@ import (
 // container's), the first frame facing Heading radians about the vertical.
 // EveryWindow runs the constraint branch in a window of its own, as a step
 // with a constraint does; with none, its answer is the unconditioned
-// branch's, which a step otherwise runs once (jlm.Tower.Asks.FreeWindows).
+// branch's, which a step otherwise runs once (jlm.Statement.Asks.FreeWindows).
 type MotionRequest struct {
 	Text        string
 	Frames      int
@@ -53,7 +53,7 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 type motionRun struct {
 	tr     *towerRun
 	prompt *jinja.Template
-	mo     *jlm.Tower
+	mo     *jlm.Statement
 	outw   int
 	in     []float32
 	words  []uint32
@@ -69,7 +69,7 @@ type motionRun struct {
 func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 	// Everything this loop needs of the run is on the run's own statement:
 	// the rows it writes, the width it writes them at, the parts a row is
-	// laid out over, and what a request may name (jlm.Tower.Asks).
+	// laid out over, and what a request may name (jlm.Statement.Asks).
 	mo := tr.seg.Stated
 	out := int(tr.seg.Out)
 	src, ok := s.m.ChatTemplate(jlm.MotionTemplate)

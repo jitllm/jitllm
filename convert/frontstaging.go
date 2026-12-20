@@ -99,9 +99,9 @@ type vision struct {
 	// because one contains another.
 	Audio  *audioFront
 	Motion *denoiser
-	// Tower is the statement the picture's run carries (jlm.Tower), nil until
+	// Statement is the statement the picture's run carries (jlm.Statement), nil until
 	// it is stated.
-	Tower *jlm.Tower
+	Statement *jlm.Statement
 }
 
 // audioFront is a source's clip front: the blocks a clip's frames run
@@ -122,7 +122,7 @@ type audioFront struct {
 	// MaxSamples is the longest clip the reference reads; the blocks are
 	// formed for its rows.
 	MaxSamples uint32
-	Tower      *jlm.Tower
+	Statement  *jlm.Statement
 }
 
 // denoiser is a source's denoising front: the blocks one step runs, the
@@ -142,8 +142,8 @@ type denoiser struct {
 	// windows a step with no constraint runs.
 	Windows, FreeWindows uint32
 	// Parents is each joint's parent, the root its own.
-	Parents []int32
-	Tower   *jlm.Tower
+	Parents   []int32
+	Statement *jlm.Statement
 }
 
 // MotionBlocks is the blocks one denoising step runs: both stages of each
@@ -165,7 +165,7 @@ func (m *denoiser) Valid() error {
 			m.Joints, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
 	case m.FreeWindows < 2 || m.FreeWindows > m.Windows:
 		return fmt.Errorf("convert: a denoiser of %d guidance windows, %d with no constraint", m.Windows, m.FreeWindows)
-	case m.Tower == nil || len(m.Tower.Chain) != m.MotionBlocks():
+	case m.Statement == nil || len(m.Statement.Chain) != m.MotionBlocks():
 		return fmt.Errorf("convert: a denoiser of %d blocks states no chained tower of them", m.MotionBlocks())
 	}
 	for j, p := range m.Parents {
@@ -173,7 +173,7 @@ func (m *denoiser) Valid() error {
 			return fmt.Errorf("convert: joint %d's parent is %d", j, p)
 		}
 	}
-	if err := m.Tower.Valid(); err != nil {
+	if err := m.Statement.Valid(); err != nil {
 		return fmt.Errorf("convert: the denoiser: %w", err)
 	}
 	return nil
@@ -199,17 +199,17 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 		return out
 	}
 	at := uint32(0)
-	add := func(r jlm.Reads, blocks, embd, ffn, outw uint32, st *jlm.Tower) {
+	add := func(r jlm.Reads, blocks, embd, ffn, outw uint32, st *jlm.Statement) {
 		out = append(out, jlm.BlockRun{Use: jlm.UseReads, Reads: r, Owner: jlm.OwnerOther,
 			First: at, Blocks: blocks, NEmbd: embd, NFFN: ffn, Out: outw, Stated: st})
 		at += blocks
 	}
-	add(jlm.ReadsPixels, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Tower)
+	add(jlm.ReadsPixels, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
 	if a := v.Audio; a != nil {
-		add(jlm.ReadsSamples, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Tower)
+		add(jlm.ReadsSamples, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}
 	if mo := v.Motion; mo != nil {
-		add(jlm.ReadsRows, uint32(mo.MotionBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Tower)
+		add(jlm.ReadsRows, uint32(mo.MotionBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
 	}
 	return out
 }

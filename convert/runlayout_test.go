@@ -30,8 +30,8 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	// tower at all: it must still take its place.
 	front := func() *vision {
 		return &vision{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64,
-			Audio:  &audioFront{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Tower: &jlm.Tower{}},
-			Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45, Tower: &jlm.Tower{}}}
+			Audio:  &audioFront{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Statement: &jlm.Statement{}},
+			Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45, Statement: &jlm.Statement{}}}
 	}
 
 	runs := runsOf(cfg(), front())

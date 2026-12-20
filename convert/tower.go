@@ -10,10 +10,10 @@ import (
 )
 
 // statedTower is the tower s carries written down as its reference runs it
-// (jlm.Tower), as the projector library states it (libraryTower), so the
+// (jlm.Statement), as the projector library states it (libraryTower), so the
 // engine knows no family. A projector the library states no tower for gets
 // none, and the engine refuses its container by name.
-func statedTower(s *source, src jinja.Value, o options) (*jlm.Tower, error) {
+func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) {
 	if s.front == nil {
 		return nil, nil
 	}
@@ -100,7 +100,7 @@ func statedTower(s *source, src jinja.Value, o options) (*jlm.Tower, error) {
 				t.Side = s.front.ImageSize / p
 			}
 		}
-		s.front.Tower = t
+		s.front.Statement = t
 		if err := statePictureRun(lt.Graph, s, src, o); err != nil {
 			return nil, err
 		}

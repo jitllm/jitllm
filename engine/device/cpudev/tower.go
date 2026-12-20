@@ -7,12 +7,12 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Tower is a vision tower's parts on the CPU device, apart from its blocks
+// Statement is a vision tower's parts on the CPU device, apart from its blocks
 // (nn.TowerParts): each picture class's entry forms, one a sample format,
 // the head's and each tap's, composed once when the instance is made, their
 // weights -- the tower's tensors, which no page holds -- bound at each run,
 // and the call record their runs read.
-type Tower struct {
+type Statement struct {
 	x     *Exec
 	entry []map[uint8]*Form
 	// band is each class's band forms (graph.Attrs.PicPass), need each
@@ -44,8 +44,8 @@ type Tower struct {
 
 // NewTower composes p's parts on x, their weights read in dense and each
 // tap's in taps.
-func NewTower(x *Exec, p TowerPlans, dense Tensors, taps []Tensors) (*Tower, error) {
-	t := &Tower{x: x, dense: dense, tapsW: taps}
+func NewTower(x *Exec, p TowerPlans, dense Tensors, taps []Tensors) (*Statement, error) {
+	t := &Statement{x: x, dense: dense, tapsW: taps}
 	for _, cl := range p.Entry {
 		forms := map[uint8]*Form{}
 		for px, pp := range cl {
@@ -104,7 +104,7 @@ func NewTower(x *Exec, p TowerPlans, dense Tensors, taps []Tensors) (*Tower, err
 // run runs f over n rows at request req and positions pos, its weights read
 // in w (block li's, or no block's for li -1), its picture's words pic, its
 // graph's inputs and outputs io.
-func (t *Tower) run(f *Form, li int, w Tensors, n int, req, pos, pic []uint32, io ...[]float32) error {
+func (t *Statement) run(f *Form, li int, w Tensors, n int, req, pos, pic []uint32, io ...[]float32) error {
 	ws, why := t.x.Bindings().Bind(f, li, w)
 	if why != nn.DeclineServes {
 		return fmt.Errorf("its weights: %w", t.x.Bindings().Err())
@@ -121,7 +121,7 @@ func (t *Tower) run(f *Form, li int, w Tensors, n int, req, pos, pic []uint32, i
 
 // fit holds class's band scratch: the device's own words, replacing smaller
 // ones at the first run of a class that needs more.
-func (t *Tower) fit(class int) {
+func (t *Statement) fit(class int) {
 	n, d := t.need[class], t.x.Device()
 	if len(t.acc[0]) < n.Acc {
 		for i := range t.acc {
@@ -143,13 +143,13 @@ func (t *Tower) fit(class int) {
 }
 
 // ScratchWords is the words of band scratch t holds.
-func (t *Tower) ScratchWords() int {
+func (t *Statement) ScratchWords() int {
 	return len(t.acc[0]) + len(t.acc[1]) + len(t.hacc[0]) + len(t.hacc[1]) + len(t.bandOut)
 }
 
 // Entry runs picture class class's entry of sample format px over the
 // picture's words pic into a square's n patch rows (nn.TowerParts).
-func (t *Tower) Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error {
+func (t *Statement) Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error {
 	if class < 0 || class >= len(t.entry) || t.entry[class][px] == nil {
 		return fmt.Errorf("the tower's entry has no form for class %d's samples of format %d", class, px)
 	}
@@ -162,7 +162,7 @@ func (t *Tower) Entry(class int, px uint8, pic, req, pos []uint32, n int, rows [
 
 // Band runs picture class class's band form key over the band req names
 // into its accumulator (nn.TowerParts).
-func (t *Tower) Band(class int, key uint8, pic, req, pos []uint32, n int) error {
+func (t *Statement) Band(class int, key uint8, pic, req, pos []uint32, n int) error {
 	if class < 0 || class >= len(t.band) || t.band[class][key] == nil {
 		return fmt.Errorf("the tower's entry has no band form %d for class %d", key, class)
 	}
@@ -176,7 +176,7 @@ func (t *Tower) Band(class int, key uint8, pic, req, pos []uint32, n int) error 
 
 // Head runs the tower's head over a square's n rows the last block left in
 // in, into out (nn.TowerParts).
-func (t *Tower) Head(n int, req, pos []uint32, in, out []float32) error {
+func (t *Statement) Head(n int, req, pos []uint32, in, out []float32) error {
 	if err := t.run(t.head, -1, t.dense, n, req, pos, nil, in, out); err != nil {
 		return fmt.Errorf("the tower's head: %w", err)
 	}
@@ -185,7 +185,7 @@ func (t *Tower) Head(n int, req, pos []uint32, in, out []float32) error {
 
 // Tap runs tap j over the n rows its block left in in, into out
 // (nn.TowerParts).
-func (t *Tower) Tap(j, n int, req, pos []uint32, in, out []float32) error {
+func (t *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 	if j < 0 || j >= len(t.taps) {
 		return fmt.Errorf("the tower has no tap %d", j)
 	}
@@ -199,7 +199,7 @@ func (t *Tower) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 // before it left, then the earlier blocks' and the grouping bounds it reads
 // beside them -- into out, its weights block li's tensors w
 // (nn.TowerChain).
-func (t *Tower) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error {
+func (t *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error {
 	if i < 0 || i >= len(t.chain) {
 		return fmt.Errorf("the tower has no chained block %d", i)
 	}
@@ -213,7 +213,7 @@ func (t *Tower) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float
 // ChainHead runs a chained tower's head over the last block's rows and the
 // earlier blocks' it reads, in, into out, its picture's words pic
 // (nn.TowerChain).
-func (t *Tower) ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error {
+func (t *Statement) ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error {
 	t.io = append(append(t.io[:0], in...), out)
 	if err := t.run(t.head, -1, t.dense, t.headN, req, pos, pic, t.io...); err != nil {
 		return fmt.Errorf("the tower's head: %w", err)
@@ -222,4 +222,4 @@ func (t *Tower) ChainHead(req, pos, pic []uint32, in [][]float32, out []float32)
 }
 
 // ChainForms is a chained tower's blocks' forms, block i's at i.
-func (t *Tower) ChainForms() []*Form { return t.chain }
+func (t *Statement) ChainForms() []*Form { return t.chain }

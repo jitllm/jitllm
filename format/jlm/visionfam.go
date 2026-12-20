@@ -1,6 +1,6 @@
 package jlm
 
-// Tower roles numbered from the top of the code space down, while others
+// Statement roles numbered from the top of the code space down, while others
 // count up from below: a role number is the container's forever, and the two
 // sets cannot meet by accident.
 const (
@@ -33,7 +33,7 @@ const (
 	RoleVStdBias  Role = 65527
 	RoleVStdScale Role = 65526
 
-	// A convolutional tower's blocks (Tower.Chain). Each convolution's
+	// A convolutional tower's blocks (Statement.Chain). Each convolution's
 	// weight is tap-major: a full or pointwise one a matrix whose k is (ky,
 	// kx, c), a depthwise filter K*K rows of channels. Every norm is an
 	// RMSNorm over a position's channels; a block's layer scale is folded

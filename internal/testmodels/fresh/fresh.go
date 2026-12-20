@@ -160,10 +160,9 @@ func storesAny(c *jlm.File, rs ...jlm.Role) bool {
 	return false
 }
 
-
 // runStating is the statement the container's run reading r carries, nil
 // where no such run does.
-func runStating(c *jlm.File, r jlm.Reads) *jlm.Tower {
+func runStating(c *jlm.File, r jlm.Reads) *jlm.Statement {
 	for _, run := range c.BlockRuns() {
 		if run.Use == jlm.UseReads && run.Reads == r {
 			return run.Stated

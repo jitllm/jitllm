@@ -135,7 +135,7 @@ type encoderRun struct {
 // newRun is the instance's run of segment seg: a run of its blocks, and
 // where its statement says a request may ask for steps, their step loop.
 //
-// What a request may ask is the statement's (jlm.Tower.Asks), so a run that
+// What a request may ask is the statement's (jlm.Statement.Asks), so a run that
 // takes steps says so itself. Asking what it READS instead would make the
 // step loop the property of one kind of input.
 func (in *Instance) newRun(seg *model.Run) (*towerRun, error) {

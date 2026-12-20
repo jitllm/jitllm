@@ -204,7 +204,7 @@ type Config struct {
 	// zero for none.
 	NKVShared, PLEDim int
 	// DeepTaps is how many of the first blocks add a picture's tap rows into
-	// its rows after they run (jlm.TowerTap, Qwen3-VL's deepstack): the
+	// its rows after they run (jlm.StatedTap, Qwen3-VL's deepstack): the
 	// container's tower's taps, tap i after block i.
 	DeepTaps int
 	// sel is how the blocks' attention selects the history it reads, the
@@ -847,7 +847,7 @@ type Model struct {
 	Runs       []Run
 	runBase    int
 	TowerDense Layer
-	// towerTaps is each tap's tensors (jlm.TowerTap): the dense region's at
+	// towerTaps is each tap's tensors (jlm.StatedTap): the dense region's at
 	// its block's index.
 	TowerTaps []Layer
 
@@ -1152,7 +1152,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 			return nil, err
 		}
 	}
-	// A segment is the container's statement of it (jlm.Tower), lowered
+	// A segment is the container's statement of it (jlm.Statement), lowered
 	// into graphs and verified here; an unstated one is refused by its
 	// family's name.
 	if err := m.buildRuns(); err != nil {
@@ -1700,16 +1700,16 @@ func (m *Model) ensureBlockRanges(fr *jlm.Frames, li int, experts bool) error {
 func (m *Model) blockPlan(li int, experts bool) []jlm.Range {
 	c := m.Container
 	var rs []jlm.Range
-	// A vision block's entries say Block i of the vision section; it is block
-	// TextSpace+i of the one block space. A text block's say the page it
-	// reads (PageOf).
-	vision, bi := li >= c.TextSpace(), int32(c.PageOf(li))
-	if vision {
+	// A block of the second inventory names its index THERE; it is block
+	// TextSpace+i of the one block space. A token block's entries name the
+	// page it reads (PageOf).
+	other, bi := li >= c.TextSpace(), int32(c.PageOf(li))
+	if other {
 		bi = int32(li - c.TextSpace())
 	}
 	for i := range c.Entries() {
 		e := &c.Entries()[i]
-		if (e.Owner == jlm.OwnerOther) != vision || e.Block != bi || e.Role.Expanded() {
+		if (e.Owner == jlm.OwnerOther) != other || e.Block != bi || e.Role.Expanded() {
 			continue
 		}
 		// A bank in expert pages is not in this page at all: moe() holds the

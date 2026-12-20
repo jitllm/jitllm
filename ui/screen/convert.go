@@ -112,7 +112,7 @@ func (c *convertScreen) list() widget.Widget {
 			text(convertjob.SourceFacts),
 			text(convertjob.SourceState),
 			text(func(e catalog.Entry) string {
-				if e.Tower {
+				if e.Statement {
 					return ""
 				}
 				return discover.FitWordsOf(discover.EntryFits(e, st.Machine.Get()))
@@ -155,7 +155,7 @@ func (c *convertScreen) pick(row int) {
 		return
 	}
 	e := all[row]
-	if e.Tower {
+	if e.Statement {
 		c.mmproj.Set(e.Path)
 		c.note.Set("")
 		return

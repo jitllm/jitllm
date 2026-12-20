@@ -27,7 +27,7 @@ func LowerProgram(b *Builder, p *jlm.Program, in []ValueID, rows int, f Facts) (
 // lowering the ops only a block has (a rotary, an n-gram's rows, a recurrent
 // tail): nil refuses them.
 func LowerValues(b *Builder, p *jlm.Program, in []ValueID, rows int, f Facts,
-	blockOps func([]ValueID, *jlm.TowerOp) (ValueID, error)) ([]ValueID, error) {
+	blockOps func([]ValueID, *jlm.StatedOp) (ValueID, error)) ([]ValueID, error) {
 	if len(in) != int(p.NIn) {
 		return nil, fmt.Errorf("a program of %d inputs over %d", p.NIn, len(in))
 	}

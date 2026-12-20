@@ -44,7 +44,7 @@ func gemma3nvShapes(t *testing.T) map[string][3]int {
 // TestGemma3nStatesItsChain holds Gemma 3n's stated MobileNet-V5 tower to
 // the reference's own shapes (the golden's taps, transformers' hooks on the
 // stem and every block): the converter states each block as a program of its
-// own (jlm.Tower.Chain) over the grid the block before it left, and the
+// own (jlm.Statement.Chain) over the grid the block before it left, and the
 // model's graphs write every block's rows and channels as the reference's
 // block does; the head reads the last block and the last of the stage before
 // it, and writes the 256 soft rows and the end-of-image marker's. The first

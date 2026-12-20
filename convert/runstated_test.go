@@ -6,7 +6,7 @@ import "github.com/jitllm/jitllm/format/jlm"
 // itself. Until version 36 these came from a record named for one kind of
 // input; a container holds no such record now.
 
-func statedFor(f *jlm.File, r jlm.Reads) *jlm.Tower {
+func statedFor(f *jlm.File, r jlm.Reads) *jlm.Statement {
 	for _, run := range f.BlockRuns() {
 		if run.Use == jlm.UseReads && run.Reads == r {
 			return run.Stated

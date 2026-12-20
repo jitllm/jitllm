@@ -30,10 +30,10 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a == nil || a.Tower == nil {
+	if a == nil || a.Statement == nil {
 		t.Fatal("the mmproj's audio tower is not stated")
 	}
-	tw := a.Tower
+	tw := a.Statement
 	entry, head := storedKinds(t, tw.EntryGraph), storedKinds(t, tw.HeadGraph)
 	if len(entry) == 0 || entry[0] != "gather_elems" || len(tw.Chain) != int(a.NLayer) || len(head) == 0 {
 		t.Fatalf("an entry of %v, %d chained blocks of %d, a head of %v", entry, len(tw.Chain), a.NLayer, head)

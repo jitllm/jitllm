@@ -55,7 +55,7 @@ func runReading(c *jlm.File, r jlm.Reads) (jlm.BlockRun, bool) {
 // statedReading is the statement of the container's run reading r, nil where
 // no run reads it. It asks the container rather than the built runs, so a
 // caller before they are built reads the same answer.
-func statedReading(c *jlm.File, r jlm.Reads) *jlm.Tower {
+func statedReading(c *jlm.File, r jlm.Reads) *jlm.Statement {
 	for _, in := range c.BlockRuns() {
 		if in.Owner == jlm.OwnerOther && in.Reads == r {
 			return in.Stated
@@ -66,7 +66,7 @@ func statedReading(c *jlm.File, r jlm.Reads) *jlm.Tower {
 
 // runStating is the first run whose statement f holds, nil where none does:
 // what a caller means by "the model's stated run" without naming a section.
-func runStating(c *jlm.File) *jlm.Tower {
+func runStating(c *jlm.File) *jlm.Statement {
 	for _, in := range c.BlockRuns() {
 		if in.Owner == jlm.OwnerOther && in.Stated != nil {
 			return in.Stated
@@ -160,7 +160,7 @@ func (m *Model) buildRuns() error {
 // covers and where they begin.
 //
 // What the run READS does not select a builder. The statement does: one that
-// says how a picture becomes the run's rows (jlm.Tower.Geometry) is lowered
+// says how a picture becomes the run's rows (jlm.Statement.Geometry) is lowered
 // through that, and one whose rows are handed to it or decoded from a buffer
 // whose bounds it states goes through the one generic builder.
 func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {

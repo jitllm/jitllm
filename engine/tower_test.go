@@ -26,7 +26,7 @@ import (
 )
 
 // TestStatedTowerComposesOnTheCPU opens SmolVLM-256M's container, whose
-// tower its converter states (jlm.Tower), and holds what Open lowered it to:
+// tower its converter states (jlm.Statement), and holds what Open lowered it to:
 // an entry for each picture format that reads the picture through
 // graph.OpPicture and writes the tower's patch rows, one graph a block of
 // the tower, and a head writing the picture's span of rows -- every one
@@ -295,7 +295,7 @@ func TestStatedTowerEncodesAPicture(t *testing.T) {
 // are described with one of their colours, and a blank grey picture with
 // none of them -- a tower wired to nothing still answers fluently, so the
 // blank is the violation. The prompt is SmolVLM's own template's, its
-// picture's markers the container's (jlm.TowerSpan), laid out by ChatSpans.
+// picture's markers the container's (jlm.PromptSpan), laid out by ChatSpans.
 func TestStatedTowerSeesThePicture(t *testing.T) {
 	m, img := openSmolVLM(t)
 	defer m.Close()

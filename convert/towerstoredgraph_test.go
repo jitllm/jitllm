@@ -11,7 +11,7 @@ import (
 )
 
 // TestEveryContainerStatesWhatItsPictureRowsAre holds that every family's
-// container carries jlm.TowerShape, and that what it carries is the derivation
+// container carries jlm.RowShape, and that what it carries is the derivation
 // it replaced.
 //
 // The engine READS that statement now: the lead and trailing rows a picture

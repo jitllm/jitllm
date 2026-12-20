@@ -303,7 +303,7 @@ func RenderChatTemplate(src, bos, eos string, clock func() time.Time, msgs []Cha
 // only ChatSpans asks for: everywhere else a picture is refused, since its
 // placeholder's text is not the picture. A template that reads no typed
 // parts is handed mark before the message's text for each image, where the
-// tower states one (jlm.TowerSpan.Mark).
+// tower states one (jlm.PromptSpan.Mark).
 func RenderCompiled(c *CompiledChat, src, bos, eos string, clock func() time.Time, msgs []ChatMessage,
 	o ChatOptions, pics bool, mark string) (string, error) {
 	tools, choice := o.Tools, o.Choice
@@ -636,7 +636,7 @@ func contentValue(text string, images, videos int, parts bool) any {
 // pics[i] -- a picture the prefill encodes (Model.PictureSpan), or rows
 // already encoded (Instance.Encode), named by their Key where the
 // caller knows it -- between the markers the container states the
-// rows are wrapped in (jlm.TowerSpan). The template renders the whole prompt;
+// rows are wrapped in (jlm.PromptSpan). The template renders the whole prompt;
 // only what it writes for an image part is replaced, and that text is read
 // off the template (picturePlaceholder), never named per family. In place
 // of each video of the messages, in order, is videos[i] (Model.VideoParts),
@@ -714,7 +714,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 
 // PromptSpans is a rendered prompt as spans: text, in which ph stands for
 // each of pics in order, the text around each encoded with the markers the
-// container wraps a picture's rows in (jlm.TowerSpan) and each picture the
+// container wraps a picture's rows in (jlm.PromptSpan) and each picture the
 // span pics holds for it.
 func (m *Model) PromptSpans(text, ph string, pics []Span) ([]Span, error) {
 	return m.PromptSpansMedia(text, ph, "", pics, nil)

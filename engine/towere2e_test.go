@@ -76,7 +76,7 @@ type towerE2E struct {
 // transformers from the pixels:
 // the reference's prompt around the picture, the picture encoded by the
 // prefill through the stated tower, its rows attending as the container
-// states (jlm.TowerSpan.Bidir, jlm.Config.BidirLayers), then the
+// states (jlm.PromptSpan.Bidir, jlm.Config.BidirLayers), then the
 // continuation decoded -- on the CPU device and on each card with every text
 // and tower block placed. The bound is the Qwen2-VL gate's: twice the worst
 // of the reference's int8 rows and eight draws of the tower's own error

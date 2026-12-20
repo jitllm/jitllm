@@ -156,7 +156,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		fmt.Fprintf(&b, "  stage %d: a block %.2f ms, %.1f GFLOP/s of its %.2f GFLOP\n", i, float64(d.Microseconds())/1e3/fs/float64(nl),
 			flops*fs*float64(nl)/d.Seconds()/1e9, flops/1e9)
 	}
-	if ct, ok := tr.parts.(*cpudev.Tower); ok && prof {
+	if ct, ok := tr.parts.(*cpudev.Statement); ok && prof {
 		type row struct {
 			name        string
 			calls       []int

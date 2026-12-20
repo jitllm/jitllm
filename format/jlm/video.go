@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// Video is how a tower reads a video (Tower.Video; .notes/design/
+// Video is how a tower reads a video (Statement.Video; .notes/design/
 // video-statement.md): which frames it samples, how many frames one picture
 // of the tower reads, how they are sized, and what the prompt writes around
 // them -- every one stated, none a processor's kind.
@@ -39,7 +39,7 @@ type Video struct {
 	EntryGraph string
 	// Frames is how a frame read as a picture becomes the tower's squares
 	// where its steps are its own, nil where they are the picture's. It is
-	// written after the picture's geometry, in the vision section's tail.
+	// written after the picture's geometry, in the statement's tail.
 	Frames *PictureGeometry
 	// Stride, where stated, makes the groups one grid, group j at j times
 	// its value on the text model's temporal axis, of N and R; where not,
