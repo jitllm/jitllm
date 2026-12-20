@@ -707,7 +707,7 @@ func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32
 // stateOf is the tower t states over s's tensors, projector proj's, its
 // geometry geom, each step its graphs run recorded in took where that is not
 // nil, its readout stated into readout where that is not nil.
-func (t *mjTower) stateOf(by string, s *source, proj jlm.Projector, geom, src jinja.Value, took map[string]bool,
+func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.Value, took map[string]bool,
 	readout bool, rc *jlm.Config, base int) (*jlm.Tower, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
@@ -1179,7 +1179,7 @@ func (t *mjTower) graphs() []*mjGraph {
 
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
-func libraryTower(p jlm.Projector) (*mjTower, string, error) {
+func libraryTower(p Projector) (*mjTower, string, error) {
 	e, err := projectorFor(p)
 	if err != nil || e == nil || e.Tower == nil {
 		return nil, "", err

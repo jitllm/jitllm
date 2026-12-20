@@ -874,26 +874,6 @@ type SSMConfig struct {
 	NHeadV     uint32 // value heads, which is also how many decay rates there are
 }
 
-// Projector names how a tower's rows become the language model's: Name is
-// the converter's label for it, written by the converter (its key in
-// convert/projectors.json), and Code the number a container written before
-// the label carried in its place, which the converter's library names. It
-// is a label: nothing past the converter reads it but a message.
-type Projector struct {
-	Name string
-	Code uint16
-}
-
-func (p Projector) String() string {
-	switch {
-	case p.Name != "":
-		return p.Name
-	case p.Code != 0:
-		return "projector code " + itoa(uint64(p.Code))
-	}
-	return "no projector"
-}
-
 // GLU is the bounded gated unit an FFN's activation is, as the container
 // states it, in numbers: act(gate) * up, where the gate is clamped above at
 // GateMax and up to [UpMin, UpMax] (where Clamp), up then shifted by UpShift;

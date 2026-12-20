@@ -1153,7 +1153,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				return uint32(n), nil
 			}
-			v := &vision{Projector: jlm.Projector{Name: proj}}
+			v := &vision{Projector: Projector{Name: proj}}
 			for _, f := range []struct {
 				what string
 				src  string

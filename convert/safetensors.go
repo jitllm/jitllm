@@ -164,7 +164,7 @@ type options struct {
 	head         string             // WithHead, GGUF only
 	modelConfig  string             // WithModelConfig, GGUF only
 	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
-	statedSource func(*jlm.Source) // WithStatedSource
+	statedSource func(*jlm.Source)  // WithStatedSource
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
 	modelJSON    string             // WithModelJSON, safetensors only
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)

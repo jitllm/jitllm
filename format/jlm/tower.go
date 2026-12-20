@@ -12,8 +12,9 @@ const TowerVersion = 14
 // passes through, the program that turns its pixels into the first block's
 // rows (Entry), the repeated block (Block), the program that turns the last
 // block's rows into the language model's (Head), and where the picture's rows
-// stand in a prompt (Span). Projector is the converter's label for
-// it, which nothing past the converter reads but a message.
+// stand in a prompt (Span). It carries no name of the family it came from:
+// what a reader needs is the statement, and a run that states nothing is
+// refused by what it lacks rather than by what it is called.
 type Tower struct {
 	Version uint16
 	Pre     []PreStep

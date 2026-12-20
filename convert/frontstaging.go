@@ -74,7 +74,7 @@ type vision struct {
 	ProjDim   uint32
 	Scale     uint32 // pixel-shuffle factor: Scale*Scale patches become one token
 	Eps       float32
-	Projector jlm.Projector
+	Projector Projector
 	Mean, Std [3]float32
 	Flags     jlm.Flags
 	// MinTiles and MaxTiles bound a tiling preprocessor's crop count: a
@@ -115,7 +115,7 @@ type audioFront struct {
 	ProjDim                    uint32 // the adapter's output: the text model's width
 	ResWidth                   uint32 // the residual correction's bottleneck
 	Eps                        float32
-	Projector                  jlm.Projector
+	Projector                  Projector
 	// The framing: a window of Window samples every Hop, padded to NFFT, at
 	// SampleRate.
 	SampleRate, NFFT, Window, Hop uint32

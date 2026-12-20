@@ -130,14 +130,14 @@ func statePictureRun(g *mjGraph, s *source, src jinja.Value, o options) error {
 
 // StatesTower reports whether the converter states projector p's tower, so a
 // container of p written without one is a stale conversion.
-func StatesTower(p jlm.Projector) bool {
+func StatesTower(p Projector) bool {
 	t, _, err := libraryTower(p)
 	return err == nil && t != nil
 }
 
 // StatesVideo reports whether the converter states how a projector's tower
 // reads a video (jlm.Video).
-func StatesVideo(p jlm.Projector) bool {
+func StatesVideo(p Projector) bool {
 	if t, _, err := libraryTower(p); err == nil && t != nil {
 		return t.Video != nil
 	}

@@ -227,7 +227,7 @@ func alnum(s string) string {
 
 // inContainer is every declaration in format/jlm source named for a family,
 // a projector or a class, and every string literal that is one of those
-// names: the container carries each as data (jlm.Projector, the graph it
+// names: the container carries each as data (convert.Projector, the graph it
 // states), never as a constant, a table or a label.
 func (f families) inContainer(rel string, src []byte, labels, classes []string) []string {
 	fset := token.NewFileSet()

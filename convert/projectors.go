@@ -194,7 +194,7 @@ func (p *projStates) statement() (*Statement, error) {
 // projectorFor is what the library states for a container's projector: the
 // entry its label names, or, for a container written before the label, the
 // entry whose legacy code it carries; nil for one no entry states.
-func projectorFor(p jlm.Projector) (*projStates, error) {
+func projectorFor(p Projector) (*projStates, error) {
 	lib, err := projectorLibrary()
 	if err != nil {
 		return nil, err
@@ -212,7 +212,7 @@ func projectorFor(p jlm.Projector) (*projStates, error) {
 
 // NamedProjector is p with its label: a container written before the label
 // carries only a legacy code, which the library's entries name.
-func NamedProjector(p jlm.Projector) jlm.Projector {
+func NamedProjector(p Projector) Projector {
 	if p.Name != "" {
 		return p
 	}
@@ -434,7 +434,7 @@ func (p *projStates) state(name string, src, shape jinja.Value, v *vision) error
 			return fmt.Errorf("convert: clip: %s with no %s", name, t)
 		}
 	}
-	v.Projector = jlm.Projector{Name: p.name}
+	v.Projector = Projector{Name: p.name}
 	for _, fl := range p.Flags {
 		v.Flags |= projFlags()[fl]
 	}
@@ -682,7 +682,7 @@ func libraryEval(by, what, expr string, vars map[string]jinja.Value) (jinja.Valu
 // geometry is the audio geometry st states for an mmproj of keys src, held
 // to st.Require.
 func (st *audioStates) geometry(name string, src jinja.Value) (*audioFront, error) {
-	a := &audioFront{Projector: jlm.Projector{Name: name}}
+	a := &audioFront{Projector: Projector{Name: name}}
 	fields := audioFields(a)
 	vars := map[string]jinja.Value{"src": src}
 	for _, k := range slices.Sorted(maps.Keys(st.Geometry)) {
