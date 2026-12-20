@@ -24,11 +24,6 @@ import (
 // makes rather than a drift.
 func composerTestConverterImports() map[string][]string {
 	return map[string][]string{
-		// gather.ClipMask and gather.Untile are the converter's own
-		// definitions of the mask and of the windows' order; the composed
-		// CPU kernels are gated against them.
-		"composer/cpuclipmask_test.go": {"github.com/jitllm/jitllm/convert/gather"},
-		"composer/cputiles_test.go":    {"github.com/jitllm/jitllm/convert/gather"},
 		// The replay gate reads a real GGUF's tensors to drive a composed
 		// form over the weights a model ships with.
 		"composer/gpureplay_test.go": {
@@ -142,7 +137,7 @@ func TestTheComposerBuildsOnNothingOfTheConverter(t *testing.T) {
 	// The violation: a composer source importing the converter.
 	tmp := t.TempDir()
 	src := filepath.Join(tmp, "violation.go")
-	if err := os.WriteFile(src, []byte("package composer\n\nimport _ \"github.com/jitllm/jitllm/convert/gather\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(src, []byte("package composer\n\nimport _ \"github.com/jitllm/jitllm/convert/meta\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ov := filepath.Join(tmp, "overlay.json")
@@ -151,7 +146,7 @@ func TestTheComposerBuildsOnNothingOfTheConverter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if in := converter(goListDeps(t, root, ov, "./composer/...")); len(in) == 0 {
-		t.Error("a composer file importing convert/gather was not seen: the gate cannot fail")
+		t.Error("a composer file importing the converter was not seen: the gate cannot fail")
 	}
 
 	// The violation: a source that embeds, parses and opens.
