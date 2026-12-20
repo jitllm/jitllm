@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"github.com/jitllm/jitllm/format/jlm"
 	"path/filepath"
 	"testing"
 )
@@ -21,7 +22,7 @@ func TestMiniCPMVTowerRunsOnTheCard(t *testing.T) {
 	if len(g.Pieces) != 1 {
 		t.Fatalf("the square is %d pieces, want 1", len(g.Pieces))
 	}
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	marks := markerTable(t, m, D)
 	emb := readF32n(t, filepath.Join(dir, fmt.Sprintf("%s.p0.emb", "quad-and-disc")), pixelGraphs(m).Fixed*D)
 	ref := append(append(append([]float32(nil), marks[:D]...), emb...), marks[D:2*D]...)

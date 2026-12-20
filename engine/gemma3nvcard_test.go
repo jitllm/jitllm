@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"math"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestGemma3nTowerRunsOnTheCard(t *testing.T) {
 	m := openGemma3nV(t)
 	defer m.Close()
 	g, img := readG3nv(t)
-	D, soft := int(m.Container.Vision().ProjDim), g.Image.Soft
+	D, soft := int(outOf(m, jlm.ReadsPixels)), g.Image.Soft
 	host := testInstance(t, m, 64)
 	want, err := testEncodePicture(host, img)
 	if err != nil {

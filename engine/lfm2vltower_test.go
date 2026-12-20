@@ -116,7 +116,7 @@ func TestLFM2VLTowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	emb := readF32File(t, base+".emb_a8")
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	marks := tileMarks(t, m)
 	var got, want []float32
 	pos, ref := 0, 0
@@ -168,7 +168,7 @@ func TestLFM2VLTowerMatchesTransformers(t *testing.T) {
 // writes before a piece's rows, the text table's row of its token.
 func tileMarks(t *testing.T, m *model.Model) []float32 {
 	t.Helper()
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
 		if e.Role != jlm.RoleVTileMarks {

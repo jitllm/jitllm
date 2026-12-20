@@ -90,7 +90,7 @@ func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32
 		t.Fatal(err)
 	}
 	n := sq.Gw * sq.Gh
-	tr.size(tg.Lead+n, int(m.Container.Vision().NEmbd))
+	tr.size(tg.Lead+n, int(embdOf(m, jlm.ReadsPixels)))
 	out := make([]float32, cl.Rows*3*P*P)
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: tg.Lead + n, Req: tr.req, Pos: tr.posTab, Pic: words,
@@ -201,13 +201,13 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	arith, _ := nmseOf(g.Image.EmbdA8, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower, "+
-		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(m.Container.Vision().ProjDim), nmse, worst, f32, arith)
+		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, worst, f32, arith)
 	if !(nmse < 2e-3) {
 		t.Fatalf("the tower's rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: a tower whose patches and rotary lie in raster order.
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	shape := rec.Shape
 	undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
 		n := 0

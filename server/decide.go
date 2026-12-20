@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok/jinja"
 )

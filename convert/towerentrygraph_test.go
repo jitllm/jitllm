@@ -125,23 +125,22 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
-		t.Fatal("VIOLATION: the container states no tower, so this gate proved nothing")
+	tw := statedFor(f, jlm.ReadsPixels)
+	if tw == nil {
+		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
-	tw := v.Tower
 	if tw.EntryGraph == "" {
-		t.Logf("%v states no graph for its entry yet", v.Projector)
+		t.Logf("%s states no graph for its entry yet", name)
 		return false
 	}
 	if tw.HeadGraph == "" {
-		t.Logf("%v states no graph for its head yet", v.Projector)
+		t.Logf("%s states no graph for its head yet", name)
 		return false
 	}
 	// A family that reads a video reads a group of frames through an entry of
 	// its own, which is a statement like any other.
 	if vd := tw.Video; vd != nil && !vd.AsPictures() && vd.EntryGraph == "" {
-		t.Logf("%v states no graph for its video's entry yet", v.Projector)
+		t.Logf("%s states no graph for its video's entry yet", name)
 		return false
 	}
 	// The graphs the container carries are the STATEMENT's, not the programs'

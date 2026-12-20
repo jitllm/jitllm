@@ -196,7 +196,7 @@ func twoGeoModel(t *testing.T, name string, sh twoGeoShape) *model.Model {
 // every pixel its own value, so no channel is constant and no row of the
 // tower's is another's.
 func twoGeoPicture(m *model.Model) image.Image {
-	n := int(m.Container.Vision().ImageSize)
+	n := int(pixelSquare(m))
 	if n == 0 {
 		n = 64
 	}

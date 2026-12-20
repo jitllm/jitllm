@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"image/png"
 	"math"
 	"os"
@@ -74,8 +75,8 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			// off before the comparison. They are counted from the stored
 			// head itself: the shape's marker count is the runs a SQUARE
 			// names, which a family appending one row states as none.
-			D := int(m.Container.Vision().ProjDim)
-			tail := appendedRows(t, m.Container.Vision().Tower.HeadGraph)
+			D := int(outOf(m, jlm.ReadsPixels))
+			tail := appendedRows(t, statedOf(m, jlm.ReadsPixels).HeadGraph)
 			full := rows
 			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)
 			nm, worst := nmseOf(rows, want)

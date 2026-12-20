@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"image"
 	"image/color"
 	"math"
@@ -63,7 +64,7 @@ func TestASquareReservesTheRowsItsHeadWrites(t *testing.T) {
 // tower wrote with the rows a reader reserved for its squares.
 func holdSquareRows(t *testing.T, m *model.Model, tg *model.RunGraphs, shapes [][2]int) {
 	t.Helper()
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	if D == 0 {
 		D = m.Cfg.NEmbd
 	}

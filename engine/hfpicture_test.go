@@ -33,8 +33,8 @@ func TestASafetensorsVisionModelEncodesAPicture(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	if v := m.Container.Vision(); v == nil || v.Tower == nil {
-		t.Fatal("VIOLATION: the container carries no vision tower, so this gate proved nothing")
+	if statedOf(m, jlm.ReadsPixels) == nil {
+		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
 	s := testInstance(t, m, 512)
 	defer s.Close()
@@ -112,9 +112,10 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	v := m.Container.Vision()
-	if v == nil || v.Tower == nil {
-		t.Fatal("VIOLATION: the container carries no vision tower, so this gate proved nothing")
+	v := statedOf(m, jlm.ReadsPixels)
+	D := int(outOf(m, jlm.ReadsPixels))
+	if v == nil {
+		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
 	tg := pixelGraphs(m)
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
@@ -146,7 +147,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	clean, worst := nmseOf(rows, g.Image.EmbdA8)
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.4f at the engine's arithmetic (%.3e against the f32 tower)",
-		len(rows)/int(v.ProjDim), clean, worst, f32)
+		len(rows)/D, clean, worst, f32)
 	if math.IsNaN(clean) || clean > 2e-3 {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
@@ -155,7 +156,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	// merge's. It goes into the entry THE ENGINE RUNS -- the stored graph,
 	// where the merge is the patchify op's own attribute -- because the
 	// program beside it states nothing the run reads.
-	rec := v.Tower
+	rec := v
 	stored := rec.EntryGraph
 	if stored == "" {
 		t.Fatal("the container carries its entry as a program: this gate holds the stored graph")

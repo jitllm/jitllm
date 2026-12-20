@@ -22,6 +22,49 @@ func graphsOf(m *model.Model, k jlm.Reads) *model.RunGraphs {
 	return nil
 }
 
+// What a run IS, asked of the run: the statement it carries and the counts
+// beside it. Until version 36 these came from a record named for one kind of
+// input; a container holds no such record now, and a test that reads one
+// reads nil.
+func statedOf(m *model.Model, k jlm.Reads) *jlm.Tower {
+	if sg := segOf(m, k); sg != nil {
+		return sg.Stated
+	}
+	return nil
+}
+
+func blocksOf(m *model.Model, k jlm.Reads) uint32 {
+	if sg := segOf(m, k); sg != nil {
+		return sg.Blocks
+	}
+	return 0
+}
+
+func embdOf(m *model.Model, k jlm.Reads) uint32 {
+	if sg := segOf(m, k); sg != nil {
+		return sg.NEmbd
+	}
+	return 0
+}
+
+func outOf(m *model.Model, k jlm.Reads) uint32 {
+	if sg := segOf(m, k); sg != nil {
+		return sg.Out
+	}
+	return 0
+}
+
+// pixelSquare is the fixed square a picture's entry is formed for, in
+// pixels: the patches across it times the patch, both of which the run's
+// graphs hold.
+func pixelSquare(m *model.Model) uint32 {
+	tg := pixelGraphs(m)
+	if tg == nil {
+		return 0
+	}
+	return uint32(tg.Side * tg.Patch)
+}
+
 func pixelSeg(m *model.Model) *model.Run          { return segOf(m, jlm.ReadsPixels) }
 func pixelGraphs(m *model.Model) *model.RunGraphs { return graphsOf(m, jlm.ReadsPixels) }
 func pcmGraphs(m *model.Model) *model.RunGraphs   { return graphsOf(m, jlm.ReadsSamples) }

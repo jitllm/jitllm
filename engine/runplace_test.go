@@ -120,16 +120,24 @@ func TestARunReadsItsOwnStatement(t *testing.T) {
 	if err := readyOf(s, jlm.ReadsSamples); err != nil {
 		t.Fatal(err)
 	}
-	a, v := runOf(s, jlm.ReadsSamples).s, m.Container.Vision()
+	a := runOf(s, jlm.ReadsSamples).s
+	pe, pf := embdOf(m, jlm.ReadsPixels), 0
+	if sg := pixelSeg(m); sg != nil {
+		pf = int(sg.NFFN)
+	}
+	ae, af, an := embdOf(m, jlm.ReadsSamples), int(outOf(m, jlm.ReadsSamples)), int(blocksOf(m, jlm.ReadsSamples))
+	if sg := segOf(m, jlm.ReadsSamples); sg != nil {
+		af = int(sg.NFFN)
+	}
 	if a.seg == nil || a.seg.Graphs != pcmGraphs(m) {
-		t.Fatal("the audio run's instance is not over the audio tower's graphs")
+		t.Fatal("the run reading samples is not over its own graphs")
 	}
-	if v.NEmbd == v.Audio.NEmbd && v.NFFN == v.Audio.NFFN {
-		t.Fatal("the vision and audio towers share their sizes: the arm cannot tell them apart")
+	if pe == ae && pf == af {
+		t.Fatal("the two runs share their sizes: the arm cannot tell them apart")
 	}
-	if a.c.NEmbd != int(v.Audio.NEmbd) || a.c.NFFN != int(v.Audio.NFFN) || a.c.NLayer != runOf(s, jlm.ReadsSamples).base+int(v.Audio.NLayer) {
-		t.Fatalf("the audio run's config is %d wide, %d ffn, %d layers; the audio tower's are %d, %d, %d",
-			a.c.NEmbd, a.c.NFFN, a.c.NLayer, v.Audio.NEmbd, v.Audio.NFFN, runOf(s, jlm.ReadsSamples).base+int(v.Audio.NLayer))
+	if a.c.NEmbd != int(ae) || a.c.NFFN != af || a.c.NLayer != runOf(s, jlm.ReadsSamples).base+an {
+		t.Fatalf("the clip run's config is %d wide, %d ffn, %d layers; the run states %d, %d, %d",
+			a.c.NEmbd, a.c.NFFN, a.c.NLayer, ae, af, runOf(s, jlm.ReadsSamples).base+an)
 	}
 }
 

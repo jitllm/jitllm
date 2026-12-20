@@ -118,7 +118,7 @@ func TestPixtralTowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the rotary's axes swapped.
-	runs := m.Container.Vision().Tower.Block.Rope.Runs
+	runs := statedOf(m, jlm.ReadsPixels).Block.Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis

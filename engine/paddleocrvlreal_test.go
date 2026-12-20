@@ -99,7 +99,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	if math.IsNaN(tower) || tower > 1e-2 {
 		t.Fatalf("the real tower reads %.3e against the publisher's (bound 1e-2)", tower)
 	}
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	runs := slices.Clone(rec.Block.Rope.Runs)
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis

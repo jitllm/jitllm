@@ -51,12 +51,12 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	sim, _ := nmseOf(g.Image.EmbdA8, g.Image.Embd)
 	t.Logf("%d rows: NMSE %.3e, max|d| %.3g against Moonshot's tower at the engine's arithmetic, %.3e against its float32 "+
-		"(where that arithmetic alone moves it %.3e)", len(rows)/int(m.Container.Vision().ProjDim), a8, worst, f32, sim)
+		"(where that arithmetic alone moves it %.3e)", len(rows)/int(outOf(m, jlm.ReadsPixels)), a8, worst, f32, sim)
 	if math.IsNaN(a8) || a8 > 5e-3 {
 		t.Fatalf("the real tower reads %.3e against Moonshot's (bound 5e-3)", a8)
 	}
 	tg := pixelGraphs(m)
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	runs := slices.Clone(rec.Block.Rope.Runs)
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis

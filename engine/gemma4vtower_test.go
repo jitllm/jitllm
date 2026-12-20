@@ -115,7 +115,7 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the row's quarter turned first.
-	runs := m.Container.Vision().Tower.Block.Rope.Runs
+	runs := statedOf(m, jlm.ReadsPixels).Block.Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis

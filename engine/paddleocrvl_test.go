@@ -70,7 +70,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		return slices.Clone(rows)
 	}
 	rows := encode()
-	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(m.Container.Vision().ProjDim) {
+	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.ReadsPixels)) {
 		t.Fatalf("%d values, the publisher's tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
@@ -81,7 +81,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()

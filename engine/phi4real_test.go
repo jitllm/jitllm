@@ -51,7 +51,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 		return img
 	}
 	tg := pixelGraphs(m)
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	if at := storedAttrsOf(t, rec.EntryGraph, graph.OpPosResample); at.Chain != graph.ChainHalfPixel {
 		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %v", at.Chain)
 	}

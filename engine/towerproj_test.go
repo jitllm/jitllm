@@ -57,12 +57,12 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	}
 	m, tr := s.m, runOf(s, jlm.ReadsPixels)
 	ts := tr.s
-	E := int(m.Container.Vision().NEmbd)
+	E := int(embdOf(m, jlm.ReadsPixels))
 	n := len(rows) / E
 	// The head the container STORES, bound to this grid and sliced to the ops
 	// asked for: the graph is the artefact, so a gate that runs part of the
 	// head runs part of that.
-	full, err := graph.DecodeUnverified([]byte(m.Container.Vision().Tower.HeadGraph), -1)
+	full, err := graph.DecodeUnverified([]byte(statedOf(m, jlm.ReadsPixels).HeadGraph), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestProjectorMatchesTransformers(t *testing.T) {
 			defer m.Close()
 			s := testInstance(t, m, 64)
 			defer s.Close()
-			side, E := pixelGraphs(m).Side, int(m.Container.Vision().NEmbd)
+			side, E := pixelGraphs(m).Side, int(embdOf(m, jlm.ReadsPixels))
 			x := projectorRows(side*side, E)
 			run := func(x []float32) []float32 {
 				return projectorFrom(t, s, fam.from, 0, append(make([]float32, fam.lead*E), x...), side, side)

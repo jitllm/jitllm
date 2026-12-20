@@ -112,8 +112,8 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	defer m.Close()
 	g, img := readG3nv(t)
 	shapes := gemma3nvShapes(t)
-	tg, v := pixelGraphs(m), m.Container.Vision()
-	D := int(v.ProjDim)
+	tg := pixelGraphs(m)
+	D := int(outOf(m, jlm.ReadsPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 
@@ -201,7 +201,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(clean) || clean > 1e-3 {
 		t.Fatalf("the soft rows are NMSE %.3e from the reference (bound 1e-3)", clean)
 	}
-	rec := v.Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	// The row the head appends is the hard table's, at the offset its gather
 	// states (graph.AppendRow): the stated graph is the artefact, so the row
 	// the gate reads comes from it.

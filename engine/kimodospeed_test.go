@@ -59,7 +59,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 		where = dev
 	}
-	mo := m.Container.Vision().Motion
+	mo := statedOf(m, jlm.ReadsRows)
 	req := MotionRequest{Text: c.Text, Frames: c.Frames, Steps: steps, CFG: c.CFG, Heading: c.Heading, Noise: c.Noise}
 	t0 := time.Now()
 	if _, err := s.motionBegin(&req); err != nil {
@@ -70,7 +70,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	tr := mr.tr
 	tg := rowsGraphs(s.m)
 	ch := tr.parts.(nn.TowerChain)
-	nl := int(mo.NLayer)
+	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
 	stage := make([]time.Duration, 2)
 	first := time.Duration(0)
@@ -126,7 +126,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, tr.headIn, mr.out); err != nil {
 			t.Fatal(err)
 		}
-		n := mr.frames * int(mo.Dim)
+		n := mr.frames * int(outOf(s.m, jlm.ReadsRows))
 		copy(mr.in[:n], mr.out[:n])
 		head += time.Since(th)
 		if i == steps-1 {
@@ -143,7 +143,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	// A block's matrix products over its live rows: q, k, v and the output
 	// (4 E^2), the two feed-forward matrices (2 E F), and attention's scores
 	// and values over each window's rows (2 R E a row).
-	E, F, R, live := float64(mo.NEmbd), float64(mo.NFFN), float64(int(mo.TextRows)+2+c.Frames), float64(mr.live)
+	E, F, R, live := float64(embdOf(s.m, jlm.ReadsRows)), float64(segOf(s.m, jlm.ReadsRows).NFFN), float64(int(mo.CondRows)+2+c.Frames), float64(mr.live)
 	flops := 2 * live * (4*E*E + 2*E*F + 2*R*E)
 	fs := float64(steps)
 	var b strings.Builder

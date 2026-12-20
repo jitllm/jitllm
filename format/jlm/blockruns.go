@@ -123,27 +123,33 @@ func (f *File) BlockRuns() []BlockRun {
 // container that states its runs never reaches here.
 func (f *File) derivedRuns() []BlockRun { return RunsOf(f.cfg, f.vis) }
 
-// RunsOf is the runs a model's blocks make, told apart from the pieces a
-// record states rather than from one another: the trunk is the config's
-// layers, a head's or a prediction's blocks are what the record says follow
-// them, and each thing the prompt carries is a run of its own beginning where
-// the one before it ended. It is what a conversion states and what a
-// container written before the statement is read by, so the two cannot
-// disagree.
-func RunsOf(c *Config, v *Vision) []BlockRun {
-	var out []BlockRun
-	if c != nil {
-		out = append(out, BlockRun{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: c.NLayer,
-			NEmbd: c.NEmbd, NFFN: c.NFFN})
-		if n := c.HeadBlocks(); n != 0 {
-			out = append(out, BlockRun{Use: UseHead, Owner: OwnerTokens, First: c.NLayer, Blocks: n,
-				NEmbd: c.NEmbd, NFFN: c.NFFN})
-		}
-		if n := c.PredictionBlocks(); n != 0 {
-			out = append(out, BlockRun{Use: UsePredict, Owner: OwnerTokens, First: c.NLayer, Blocks: n,
-				NEmbd: c.NEmbd, NFFN: c.NFFN})
-		}
+// ModelRuns is the runs a token goes through, derived from the config's own
+// counts: the trunk is its layers, and a head's or a prediction's blocks are
+// what its graph statement says follow them. It is the one derivation of
+// them, so a conversion and a container written before the runs were stated
+// cannot disagree.
+func ModelRuns(c *Config) []BlockRun {
+	if c == nil {
+		return nil
 	}
+	out := []BlockRun{{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: c.NLayer,
+		NEmbd: c.NEmbd, NFFN: c.NFFN}}
+	if n := c.HeadBlocks(); n != 0 {
+		out = append(out, BlockRun{Use: UseHead, Owner: OwnerTokens, First: c.NLayer, Blocks: n,
+			NEmbd: c.NEmbd, NFFN: c.NFFN})
+	}
+	if n := c.PredictionBlocks(); n != 0 {
+		out = append(out, BlockRun{Use: UsePredict, Owner: OwnerTokens, First: c.NLayer, Blocks: n,
+			NEmbd: c.NEmbd, NFFN: c.NFFN})
+	}
+	return out
+}
+
+// RunsOf is ModelRuns followed by the runs the pre-36 record states, each
+// beginning where the one before it ended. Only a container written before
+// the runs carried their own statements is read through it.
+func RunsOf(c *Config, v *Vision) []BlockRun {
+	out := ModelRuns(c)
 	if v == nil {
 		return out
 	}

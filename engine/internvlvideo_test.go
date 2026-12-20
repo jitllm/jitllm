@@ -114,7 +114,7 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 		t.Fatal("VIOLATION: no line between the frames writes the processor's prompt")
 	}
 
-	D := int(m.Container.Vision().ProjDim)
+	D := int(outOf(m, jlm.ReadsPixels))
 	frame, err := pixelGraphs(m).LastSquare(g.W, g.H)
 	if err != nil {
 		t.Fatal(err)

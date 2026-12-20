@@ -167,7 +167,7 @@ func statedTowerEndToEnd(t *testing.T, c towerE2E) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mk := m.Container.Vision().Tower.Span
+	mk := statedOf(m, jlm.ReadsPixels).Span
 	picture.Bidir = mk.Bidir
 	pre, post := c.around(g)
 	// The ids that open and close the picture's run are the ones the
@@ -561,7 +561,7 @@ func llama4Violations(x *e2eArm) {
 func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
 	D := m.Cfg.NEmbd
-	at := appendedRow(t, m.Container.Vision().Tower.HeadGraph)
+	at := appendedRow(t, statedOf(m, jlm.ReadsPixels).HeadGraph)
 	for _, x := range m.TowerDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)

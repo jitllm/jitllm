@@ -33,21 +33,23 @@ func TestKimodoMotionLowers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	mo, mg := m.Container.Vision().Motion, rowsGraphs(m)
-	if mo == nil || mg == nil {
-		t.Fatalf("the container's motion denoiser %v lowered to %v", mo != nil, mg != nil)
+	seg, mg := segOf(m, jlm.ReadsRows), rowsGraphs(m)
+	mo := statedOf(m, jlm.ReadsRows)
+	if mo == nil || mg == nil || mo.Asks == nil {
+		t.Fatalf("the run reading rows states %v and lowered to %v", mo != nil, mg != nil)
 	}
-	rows := int(mo.Windows * (mo.TextRows + 2 + mo.MaxFrames))
-	if len(mg.Blocks) != mo.MotionBlocks() || mg.Rows != rows || mg.Head == nil || mg.Classes[model.StatedReadout].Entry[0] == nil {
+	blocks := int(seg.Blocks)
+	rows := int(mo.Asks.Windows) * (int(mo.CondRows) + 2 + int(mo.ReadoutRows))
+	if len(mg.Blocks) != blocks || mg.Rows != rows || mg.Head == nil || mg.Classes[model.StatedReadout].Entry[0] == nil {
 		t.Fatalf("%d blocks of %d over %d rows (want %d), head %v, readout %v",
-			len(mg.Blocks), mo.MotionBlocks(), mg.Rows, rows, mg.Head != nil, mg.Classes[model.StatedReadout].Entry[0] != nil)
+			len(mg.Blocks), blocks, mg.Rows, rows, mg.Head != nil, mg.Classes[model.StatedReadout].Entry[0] != nil)
 	}
-	if got := len(m.Layers) - m.RunBase(); got != mo.MotionBlocks() {
-		t.Fatalf("%d tower layers after the text's, want %d", got, mo.MotionBlocks())
+	if got := len(m.Layers) - m.RunBase(); got != blocks {
+		t.Fatalf("%d run layers after the model's, want %d", got, blocks)
 	}
 	out := mg.Classes[model.StatedReadout].Entry[0].Values[mg.Classes[model.StatedReadout].Entry[0].Out[0]]
-	if want := int(3 + 2 + 4 + 21*mo.Joints + 3); out.Width != want || out.Rows != int(mo.MaxFrames) {
-		t.Fatalf("the readout writes %d rows of %d, want %d of %d", out.Rows, out.Width, mo.MaxFrames, want)
+	if want := int(3 + 2 + 4 + 21*mo.Joints + 3); out.Width != want || out.Rows != int(mo.ReadoutRows) {
+		t.Fatalf("the readout writes %d rows of %d, want %d of %d", out.Rows, out.Width, mo.ReadoutRows, want)
 	}
 }
 
@@ -168,10 +170,10 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	if err := tr.entry(nil, 0, 0, mr.words, cl.Rows, cur); err != nil {
 		t.Fatal(err)
 	}
-	// The reference numbers come off the publisher's record; the engine under
-	// test reads the run.
-	ref := s.m.Container.Vision().Motion
-	nl := int(ref.NLayer)
+	// The reference numbers come off the GOLDEN -- the root prediction it
+	// holds is three branches of a frame's root each -- and the counts off
+	// the run. Neither is the engine's own bookkeeping.
+	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	width := 0
 	for b := 0; b <= nl; b++ {
 		g := tg.Blocks[b]
@@ -186,7 +188,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		}
 		cur, width = out, o.Width
 	}
-	R, E, RD := int(mr.mo.CondRows)+2+c.Frames, int(ref.NEmbd), int(ref.RootDim)
+	R, E, RD := int(mr.mo.CondRows)+2+c.Frames, int(embdOf(s.m, jlm.ReadsRows)), len(c.RootPred)/(3*c.Frames)
 	var wins [][]float32
 	for w := range mr.windows {
 		var p []float32
@@ -274,7 +276,7 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 	defer m.Close()
 	s := testInstance(t, m, 256)
 	defer s.Close()
-	mo := m.Container.Vision().Motion
+	mo := statedOf(m, jlm.ReadsRows)
 	for _, name := range []string{"walk", "two", "empty", "long"} {
 		c := cs[name]
 		if c == nil {
@@ -315,9 +317,9 @@ func TestKimodoMotionMatchesThePublisher(t *testing.T) {
 			if _, err := s.motionBegin(&req); err != nil {
 				t.Fatal(err)
 			}
-			copy(runOf(s, jlm.ReadsRows).steps.in[int(mo.MaxFrames*mo.Dim):], c.Feat)
+			copy(runOf(s, jlm.ReadsRows).steps.in[int(mo.ReadoutRows)*int(outOf(m, jlm.ReadsRows)):], c.Feat)
 			wins := motionRootStage(t, s, c)
-			n := c.Frames * int(mo.RootDim)
+			n := len(c.RootPred) / 3
 			branch := []int{0, 2}
 			if every {
 				branch = []int{0, 1, 2}

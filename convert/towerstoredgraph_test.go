@@ -40,11 +40,11 @@ func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := f.Vision()
-			if v == nil || v.Tower == nil {
-				t.Fatal("VIOLATION: the container states no tower, so this gate proved nothing")
+			v := statedFor(f, jlm.ReadsPixels)
+			if v == nil {
+				t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 			}
-			tw := v.Tower
+			tw := v
 			if tw.Shape == nil {
 				t.Fatal("VIOLATION: the container states no shape for its picture's rows, so a reader " +
 					"of it has to scan the opcodes again")

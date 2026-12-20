@@ -77,7 +77,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()

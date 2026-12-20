@@ -227,7 +227,7 @@ func towerAudioPagesWithItsRows(t *testing.T) {
 		t.Fatal("VIOLATION: a resident audio block's page overwritten encodes the same rows: the rows are not read from the pages")
 	}
 	m := d1OmniOpen(t)
-	base := m.RunBase() + int(m.Container.Vision().NLayer)
+	base := m.RunBase() + int(blocksOf(m, jlm.ReadsPixels))
 	nb, page := len(pcmGraphs(m).Blocks), uint64(0)
 	for li := base; li < base+nb; li++ {
 		page = max(page, m.Container.PageBytes(li))

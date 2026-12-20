@@ -129,8 +129,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	if n != len(g.Pieces) {
 		t.Fatalf("%d pieces, the processor cut %d", n, len(g.Pieces))
 	}
-	v := m.Container.Vision()
-	E, D := int(v.NEmbd), int(v.ProjDim)
+	E, D := int(embdOf(m, jlm.ReadsPixels)), int(outOf(m, jlm.ReadsPixels))
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	for i, gp := range g.Pieces {
@@ -165,7 +164,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// to one op states the rows of THAT head: a shape describing the markers
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
-	rec := v.Tower
+	rec := statedOf(m, jlm.ReadsPixels)
 	stored, shape := rec.HeadGraph, rec.Shape
 	rec.HeadGraph = cutHead(t, stored, 1)
 	// What a picture's rows are is STATED beside the head, so a head cut back
@@ -407,7 +406,7 @@ func TestMiniCPMVPicturesAreNumbered(t *testing.T) {
 		}
 	}
 	t.Logf("two pictures, each after its number's ids")
-	span := &m.Container.Vision().Tower.Span
+	span := &statedOf(m, jlm.ReadsPixels).Span
 	ib, ia := span.IndexBefore, span.IndexAfter
 	span.IndexBefore, span.IndexAfter = "", ""
 	bad := before()

@@ -55,9 +55,11 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	defer m.Close()
 	want := gemma3nvShapes(t)
 	tg := pixelGraphs(m)
-	v := m.Container.Vision()
-	if !tg.Chain || len(tg.Blocks) != int(v.NLayer) || len(tg.Blocks) == 0 {
-		t.Fatalf("a chain of %d blocks (chained %v) for the tower's %d", len(tg.Blocks), tg.Chain, v.NLayer)
+	v := statedOf(m, jlm.ReadsPixels)
+	D := int(outOf(m, jlm.ReadsPixels))
+	npix := int(blocksOf(m, jlm.ReadsPixels))
+	if !tg.Chain || len(tg.Blocks) != npix || len(tg.Blocks) == 0 {
+		t.Fatalf("a chain of %d blocks (chained %v) for the run's %d", len(tg.Blocks), tg.Chain, npix)
 	}
 	e := tg.Classes[0].Entry[graph.PixRGBA8]
 	ev := e.Values[e.Out[0]]
@@ -74,7 +76,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		cg, err := graph.DecodeUnverified([]byte(v.Tower.Chain[i].Graph), -1)
+		cg, err := graph.DecodeUnverified([]byte(v.Chain[i].Graph), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,9 +86,9 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 			}
 		}
 	}
-	if tg.Out != 257 || tg.Fixed != 257 || tg.Head.Values[tg.Head.Out[0]].Width != int(v.ProjDim) {
+	if tg.Out != 257 || tg.Fixed != 257 || tg.Head.Values[tg.Head.Out[0]].Width != D {
 		t.Fatalf("the head writes %d rows (fixed %d) of %d, want 256 soft rows and the marker's of %d", tg.Out, tg.Fixed,
-			tg.Head.Values[tg.Head.Out[0]].Width, v.ProjDim)
+			tg.Head.Values[tg.Head.Out[0]].Width, D)
 	}
 	if len(tg.HeadFrom) != 1 {
 		t.Fatalf("the head reads %d earlier blocks, want the last of the stage before the last", len(tg.HeadFrom))
@@ -97,7 +99,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	lo := last.Values[last.Out[0]]
 	t.Logf("%d blocks (%d edge residuals, %d attention), every one the reference's shape; the head fuses block %d's %d rows of %d "+
 		"with the last's %d of %d into 257 rows of %d", len(tg.Blocks), kinds[graph.OpUnfold], kinds[graph.OpRowsAttend],
-		tg.HeadFrom[0], fo.Rows, fo.Width, lo.Rows, lo.Width, v.ProjDim)
+		tg.HeadFrom[0], fo.Rows, fo.Width, lo.Rows, lo.Width, D)
 	if kinds[graph.OpUnfold] == 0 || kinds[graph.OpRowsAttend] == 0 {
 		t.Fatal("the chain states no edge residual or no attention block")
 	}
@@ -108,7 +110,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	// The violation: the first block stated without its downsample, in the
 	// artefact the engine RUNS -- the stored graph. Perturbing the opcode
 	// program beside it changes nothing.
-	undo := storedEdit(t, &v.Tower.Chain[0].Graph, func(g *graph.Graph) int {
+	undo := storedEdit(t, &v.Chain[0].Graph, func(g *graph.Graph) int {
 		for i := range g.Ops {
 			o := &g.Ops[i]
 			if o.Kind != graph.OpConv && o.Kind != graph.OpUnfold {

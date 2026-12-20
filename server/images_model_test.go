@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/jitllm/jitllm/format/jlm"
 	"image"
 	"image/color"
 	"image/jpeg"

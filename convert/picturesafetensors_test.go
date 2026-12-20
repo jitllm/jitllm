@@ -190,12 +190,12 @@ func TestTheFusedProjectionIsCutAsTheSourceHoldsIt(t *testing.T) {
 	// The source is [out, channels, temporal, py, px] and the container
 	// [out, channels*py*px], so element (o, c, k) of the matrix is the sum of
 	// the source's (o, c, 0, k) and (o, c, 1, k).
-	v := f.Vision()
-	p2 := int(v.PatchSize) * int(v.PatchSize)
-	perOut := len(got) / int(v.NEmbd)
+	v := statedFor(f, jlm.ReadsPixels)
+	p2 := int(uint32(v.Shape.Patch)) * int(uint32(v.Shape.Patch))
+	perOut := len(got) / int(embdFor(f, jlm.ReadsPixels))
 	if p2 == 0 || perOut == 0 || perOut%p2 != 0 {
 		t.Fatalf("the patch convolution is %d floats over %d rows of patches of %d",
-			len(got), v.NEmbd, v.PatchSize)
+			len(got), embdFor(f, jlm.ReadsPixels), uint32(v.Shape.Patch))
 	}
 	for g := range got {
 		o, rest := g/perOut, g%perOut
