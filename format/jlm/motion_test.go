@@ -67,8 +67,8 @@ func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
 	in := []BlockRun{{Use: UseReads, Reads: ReadsRows, Owner: OwnerOther,
 		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
 	w := &wbuf{}
-	encodeBlockRuns(w, in, Version)
-	got := decodeBlockRuns(&rbuf{b: w.b}, Version)
+	encodeBlockRuns(w, in)
+	got := decodeBlockRuns(&rbuf{b: w.b})
 	if len(got) != 1 || got[0].Stated == nil {
 		t.Fatalf("the run read back %+v", got)
 	}

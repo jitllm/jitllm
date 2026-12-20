@@ -102,11 +102,6 @@ func (k LayerKind) String() string {
 // Config is the model description. Every field is written by the converter and
 // read by the engine; nothing is derived at load from a string.
 type Config struct {
-	// legacy is the architecture code a record written before v31 named: an
-	// opaque number the migrations carry from one old version to the next
-	// and hand the converter's check (Stating). From v31 a record names none.
-	legacy uint16
-
 	NLayer  uint32
 	NEmbd   uint32
 	NHead   uint32
@@ -256,12 +251,6 @@ type Config struct {
 	// ungrouped one.
 	NExpertGroup     uint32
 	NExpertGroupUsed uint32
-
-	// legacyPredict is the count of prediction blocks a record written before
-	// v33 carried, which the migration to v33 holds to the blocks the graph
-	// statement states past the trunk (PredictionBlocks). A v33 record
-	// carries no count.
-	legacyPredict uint32
 
 	// MoEStep interleaves dense and mixture blocks: block il has a mixture
 	// feed-forward when (il+1) % MoEStep == 0. Zero or one means every block

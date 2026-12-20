@@ -100,16 +100,16 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	// SHORTER record and not a corrupt one, and a truncated container is
 	// caught by the length the header states for it (Header.CfgLen).
 	w := &wbuf{}
-	encodeBlockRuns(w, statedConfig(sampleTower(t), 12).Runs, Version)
+	encodeBlockRuns(w, statedConfig(sampleTower(t), 12).Runs)
 	if len(w.b) == 0 {
 		t.Fatal("VIOLATION: the runs encoded to nothing, so this gate cuts nothing")
 	}
-	if r := (&rbuf{b: w.b}); len(decodeBlockRuns(r, Version)) != 2 || r.err != nil {
+	if r := (&rbuf{b: w.b}); len(decodeBlockRuns(r)) != 2 || r.err != nil {
 		t.Fatalf("the whole runs record does not read back: %v", r.err)
 	}
 	for n := len(w.b) - 1; n >= 0; n-- {
 		r := &rbuf{b: w.b[:n]}
-		runs := decodeBlockRuns(r, Version)
+		runs := decodeBlockRuns(r)
 		if r.err == nil {
 			t.Fatalf("a runs record cut to %d of %d bytes read back %d runs with no error",
 				n, len(w.b), len(runs))

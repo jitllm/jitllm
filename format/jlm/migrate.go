@@ -179,7 +179,7 @@ func (f *File) storedBytes(e *Entry) ([]byte, error) {
 // forward by, with no version word to change. A container state reports
 // unchanged is left as it is.
 func Restate(path string, state func(f *File, c *Config) (bool, error)) (bool, error) {
-	f, err := openAt(path, Version)
+	f, err := openAt(path)
 	if err != nil {
 		return false, err
 	}
@@ -193,7 +193,7 @@ func Restate(path string, state func(f *File, c *Config) (bool, error)) (bool, e
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}
-	return true, f.publish(path, src, Version)
+	return true, f.publish(path, src)
 }
 
 // carried is entry e as Write takes it back: its stored planes, read when the
@@ -203,13 +203,12 @@ func (f *File) carried(e *Entry) Tensor {
 		Dims: e.Dims, Name: e.Name, Stored: true, RowTable: f.RowTable(e), Load: func() ([]byte, error) { return f.storedBytes(e) }}
 }
 
-// publish writes src as a version ver container in place of the one f was opened from,
-// beside it, and moves it over path once f is closed: Windows refuses to
-// replace a file that is still open. One streaming copy; the peak is a
-// tensor.
-func (f *File) publish(path string, src *Source, ver uint32) error {
+// publish writes src in place of the container f was opened from, beside it,
+// and moves it over path once f is closed: Windows refuses to replace a file
+// that is still open. One streaming copy; the peak is a tensor.
+func (f *File) publish(path string, src *Source) error {
 	next := path + ".upgrade"
-	if _, err := writeAt(next, src, f.FP, ver); err != nil {
+	if _, err := Write(next, src, f.FP); err != nil {
 		f.Close()
 		os.Remove(next)
 		return err

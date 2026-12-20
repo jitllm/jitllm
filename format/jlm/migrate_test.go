@@ -70,7 +70,13 @@ func TestAContainerBelowTheFloorIsRefusedAndNamed(t *testing.T) {
 	}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "old"+Ext)
-	if _, err := writeAt(p, smallSource(), Fingerprint{Host: "test", Writer: "test"}, Version-1); err != nil {
+	if _, err := Write(p, smallSource(), Fingerprint{Host: "test", Writer: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	// Stamped back a version: there is one shape a container can be, so an
+	// older one is made by changing the word that says what this is rather
+	// than by writing older bytes -- and the word is what a reader refuses on.
+	if err := setVersion(p, Version-1); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(p)

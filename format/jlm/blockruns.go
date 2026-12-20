@@ -141,11 +141,9 @@ func ModelRuns(c *Config) []BlockRun {
 	return out
 }
 
-// encodeBlockRuns writes the runs as version v states them: a run carries its
-// own statement from 36 on, and before that the statements are in the vision
-// section, so writing one at an older version must not put them here. The
-// version word has to mean what the bytes are.
-func encodeBlockRuns(w *wbuf, rs []BlockRun, v uint32) {
+// encodeBlockRuns writes the runs. A run carries its own statement: there is
+// no section beside the runs for one to ride in, and nothing older is read.
+func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 	w.u32(uint32(len(rs)))
 	for i := range rs {
 		r := &rs[i]
@@ -159,11 +157,9 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun, v uint32) {
 		w.u32(r.Out)
 		// The statement a run runs, carried by the run: a reader takes it
 		// whole and never asks what kind of input it is for.
-		if v >= 36 {
-			w.bool(r.Stated != nil)
-			if r.Stated != nil {
-				encodeTowerWhole(w, r.Stated)
-			}
+		w.bool(r.Stated != nil)
+		if r.Stated != nil {
+			encodeTowerWhole(w, r.Stated)
 		}
 		if r.Graphs == nil {
 			w.u8(0)
@@ -174,17 +170,15 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun, v uint32) {
 	}
 }
 
-func decodeBlockRuns(r *rbuf, v uint32) []BlockRun {
-	// A run is a use, what it reads, its inventory, and four widths.
+func decodeBlockRuns(r *rbuf) []BlockRun {
+	// A run is a use, what it reads, its inventory, four widths, and a byte
+	// each for whether it carries a statement and whether it declares graphs.
 	var out []BlockRun
-	stride := 1 + 1 + 1 + 4*5 + 1
-	if v >= 36 {
-		stride++
-	}
+	stride := 1 + 1 + 1 + 4*5 + 1 + 1
 	for range r.count(stride) {
 		b := BlockRun{Use: BlockUse(r.u8()), Reads: Reads(r.u8()), Owner: Owner(r.u8()),
 			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()}
-		if v >= 36 && r.bool() {
+		if r.bool() {
 			b.Stated = decodeTowerWhole(r)
 		}
 		if r.u8() != 0 {

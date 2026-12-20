@@ -107,20 +107,14 @@ func (r *rbuf) count(minPer int) int {
 
 // --- Config -------------------------------------------------------------
 
-func encodeConfig(c *Config) []byte { return encodeConfigAt(c, Version) }
-
 // encodeConfigAt encodes c as a version v container's record: a migration
 // writes the version after the one it read (migrate.go). Write refuses a
 // config that version cannot state (writeAt).
-func encodeConfigAt(c *Config, v uint32) []byte {
+func encodeConfig(c *Config) []byte {
 	w := &wbuf{}
-	// From v31 the record names no architecture; the slot stays, zero, so
-	// nothing after it moves.
-	if v >= 31 {
-		w.u16(0)
-	} else {
-		w.u16(c.legacy)
-	}
+	// The record names no architecture; the slot stays, zero, so nothing
+	// after it moves.
+	w.u16(0)
 	for _, v := range []uint32{c.NLayer, c.NEmbd, c.NHead, c.NKVHead, c.HeadDim, c.NRot,
 		c.NFFN, c.NVocab, c.NCtx, c.NExpert, c.NExpertUsed, c.NFFNExp, c.SWAWindow, c.SWAPeriod} {
 		w.u32(v)
@@ -158,15 +152,6 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	w.f32(c.ExpertScale)
 	w.u32(c.NExpertGroup)
 	w.u32(c.NExpertGroupUsed)
-	// v28 to v32: the count of prediction blocks after the trunk, which v33
-	// reads from the graph statement instead.
-	if v >= 28 && v < 33 {
-		n := c.legacyPredict
-		if n == 0 {
-			n = c.PredictionBlocks()
-		}
-		w.u32(n)
-	}
 	// The optional tails, each written when a field of it or of a later one
 	// is set, costing no version bump: the record is length-delimited
 	// (CfgLen), so an older reader stops before a tail it does not know, and
@@ -244,7 +229,7 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 	// The thirty-sixth, the instruction a text is embedded in, implies the
 	// first thirty-five, a pool of every row standing for none; an older
 	// reader drops it and embeds the bare text.
-	runs := v >= 35 && len(c.Runs) != 0
+	runs := len(c.Runs) != 0
 	wrap := runs || c.EmbedWrap != [2]string{}
 	poolFrom := wrap || c.PoolFrom != 0
 	tokenLabels := poolFrom || len(c.TokenLabels) != 0
@@ -491,21 +476,18 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		w.str(c.EmbedWrap[1])
 	}
 	if runs {
-		encodeBlockRuns(w, c.Runs, v)
+		encodeBlockRuns(w, c.Runs)
 	}
 	return w.b
 }
 
-func decodeConfig(b []byte) (*Config, error) { return decodeConfigAt(b, Version) }
-
-// decodeConfigAt decodes the config record of a version v container: a
-// migration reads an older one (migrate.go).
-func decodeConfigAt(b []byte, v uint32) (*Config, error) {
+// decodeConfig decodes a container's config record. There is one shape it
+// can be: nothing below Version is read (migrate.go).
+func decodeConfig(b []byte) (*Config, error) {
 	r := &rbuf{b: b}
 	c := &Config{}
-	if a := r.u16(); v < 31 {
-		c.legacy = a
-	}
+	// The architecture slot, zero since v31 and read by nothing.
+	r.u16()
 	for _, p := range []*uint32{&c.NLayer, &c.NEmbd, &c.NHead, &c.NKVHead, &c.HeadDim, &c.NRot,
 		&c.NFFN, &c.NVocab, &c.NCtx, &c.NExpert, &c.NExpertUsed, &c.NFFNExp, &c.SWAWindow, &c.SWAPeriod} {
 		*p = r.u32()
@@ -542,11 +524,6 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	c.ExpertScale = r.f32()
 	c.NExpertGroup = r.u32()
 	c.NExpertGroupUsed = r.u32()
-	// v28 to v32 carried the prediction blocks' count, which v33 reads from
-	// the graph statement.
-	if v >= 28 && v < 33 {
-		c.legacyPredict = r.u32()
-	}
 	// The optional tails; see encodeConfig. Absent means all zero.
 	if r.err == nil && len(r.b) > 0 {
 		c.MoEStep = r.u32()
@@ -750,7 +727,7 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 		c.EmbedWrap = [2]string{r.str(), r.str()}
 	}
 	if r.err == nil && len(r.b) > 0 {
-		c.Runs = decodeBlockRuns(r, v)
+		c.Runs = decodeBlockRuns(r)
 	}
 	if r.err != nil {
 		return nil, r.err

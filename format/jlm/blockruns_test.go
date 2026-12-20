@@ -95,8 +95,8 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 			Out: 32, Stated: st, Graphs: gs},
 	}
 	w := &wbuf{}
-	encodeBlockRuns(w, in, Version)
-	got := decodeBlockRuns(&rbuf{b: w.b}, Version)
+	encodeBlockRuns(w, in)
+	got := decodeBlockRuns(&rbuf{b: w.b})
 	if len(got) != len(in) {
 		t.Fatalf("VIOLATION: %d runs written, %d read back", len(in), len(got))
 	}

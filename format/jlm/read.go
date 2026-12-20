@@ -31,9 +31,6 @@ type File struct {
 	Path string
 	H    *Header
 	FP   Fingerprint
-	// ver is the version the container was opened at: Version, or an older
-	// one a migration reads (migrate.go).
-	ver uint32
 	// reads counts readAt calls, the quantity the pager is priced in. Atomic
 	// because EnsureRanges' run goroutines call it unlocked.
 	reads int64
@@ -304,7 +301,7 @@ type frameCore struct {
 // Open reads and validates a container's metadata. No page is read.
 //
 // Every offset in the file is checked before it slices anything (RULE 9).
-func Open(path string) (*File, error) { return openAt(path, Version) }
+func Open(path string) (*File, error) { return openAt(path) }
 
 // FramesOption is a choice NewFrames makes for the frames it makes.
 type FramesOption func(*framesOpts)
@@ -391,9 +388,10 @@ func NewFrames(f *File, opts ...FramesOption) (*Frames, error) {
 // File is the container these frames hold the pages of.
 func (f *Frames) File() *File { return f.file }
 
-// openAt is Open for a container of version want: the current one, or an
-// older one a migration reads (migrate.go).
-func openAt(path string, want uint32) (*File, error) {
+// openAt is Open. There is one version a container may be: a chain of
+// migrations would be the only reason to read another, and there is none
+// (migrate.go), so nothing below Version is read rather than refused.
+func openAt(path string) (*File, error) {
 	fh, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -420,14 +418,13 @@ func openAt(path string, want uint32) (*File, error) {
 		closeDirect(direct)
 		return nil, fmt.Errorf("jlm: reading the header of %s: %w", path, err)
 	}
-	h, err := decodeHeader(hb, size, want)
+	h, err := decodeHeader(hb, size, Version)
 	if err != nil {
 		fh.Close()
 		closeDirect(direct)
 		return nil, err
 	}
 	f.H = h
-	f.ver = want
 
 	// One read for everything between the header and the dense region: the KV
 	// block, the tensor table and the fingerprint are contiguous by construction
@@ -447,7 +444,7 @@ func openAt(path string, want uint32) (*File, error) {
 			return nil, fmt.Errorf("jlm: reading the metadata of %s: %w", path, err)
 		}
 	}
-	if f.cfg, err = decodeConfigAt(f.meta[h.CfgOff:h.CfgOff+h.CfgLen], want); err != nil {
+	if f.cfg, err = decodeConfig(f.meta[h.CfgOff : h.CfgOff+h.CfgLen]); err != nil {
 		fh.Close()
 		closeDirect(direct)
 		return nil, err
