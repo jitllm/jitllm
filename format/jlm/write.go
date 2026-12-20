@@ -20,9 +20,14 @@ import (
 // so a new source format is a new file in convert/, not a change here.
 type Source struct {
 	Config  *Config
-	Vision  *Vision // a tower only
 	Vocab   *Vocab
 	Tensors []Tensor
+	// carried is the pre-36 record of the runs the prompt's inputs went
+	// through, as the container being migrated holds it: bytes, carried
+	// across unchanged by a migration that republishes below 36. A
+	// conversion states its runs instead (Config.Runs) and leaves this
+	// empty, and nothing writes these bytes from a struct.
+	carried []byte
 	// Origin names the bytes the tensors come from, immutably: a pinned
 	// repository commit and its files, or local files with their sizes and
 	// times. A write of a named origin can be resumed (see Write); "" is a
@@ -428,7 +433,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	// them itself is left alone; the rest take the runs its record's pieces
 	// make, which is the same derivation a container written before them is
 	// read by, so the two cannot disagree.
-	src.Config.Runs = RunsRestated(src.Config, src.Vision, src.Config.Runs)
+	src.Config.Runs = RunsRestated(src.Config, src.Config.Runs)
 	// --- pass 1: shapes and sizes, no packing ------------------------------
 	es := make([]Entry, 0, len(src.Tensors))
 	// Two page arrays, one file: a vision block gets its own array only
@@ -583,7 +588,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	// because the version word has to mean what the bytes are.
 	var visb []byte
 	if ver < 36 {
-		visb = encodeVision(src.Vision)
+		visb = src.carried
 	}
 	vocb := encodeVocab(src.Vocab)
 	fpb := encodeFP(fp)

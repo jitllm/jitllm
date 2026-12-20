@@ -12,7 +12,7 @@ const TowerVersion = 14
 // passes through, the program that turns its pixels into the first block's
 // rows (Entry), the repeated block (Block), the program that turns the last
 // block's rows into the language model's (Head), and where the picture's rows
-// stand in a prompt (Span). Vision.Projector is the converter's label for
+// stand in a prompt (Span). before36.Projector is the converter's label for
 // it, which nothing past the converter reads but a message.
 type Tower struct {
 	Version uint16
@@ -1149,7 +1149,7 @@ func decodeGroups(r *rbuf, ts []*Tower) {
 // towersOf is the vision section's chained towers in the order they are
 // encoded: the vision tower, then the audio tower where the section carries
 // both.
-func towersOf(v *Vision) []*Tower {
+func towersOf(v *before36) []*Tower {
 	var ts []*Tower
 	if v.Tower != nil {
 		ts = append(ts, v.Tower)
@@ -1164,7 +1164,7 @@ func towersOf(v *Vision) []*Tower {
 // graphs, in the order the graph record writes them: the picture's, the
 // clip's, and the denoiser's after them. It is the graph record's order alone
 // -- the other records are positional over towersOf and must not shift.
-func graphTowers(v *Vision) []*Tower {
+func graphTowers(v *before36) []*Tower {
 	ts := towersOf(v)
 	if v.Motion != nil && v.Motion.Tower != nil {
 		ts = append(ts, v.Motion.Tower)
@@ -1175,7 +1175,7 @@ func graphTowers(v *Vision) []*Tower {
 // groupedTowers is towersOf up to the last tower that states a grouping,
 // empty where none does: the record is positional, so a tower before a
 // grouped one is written with none of its own.
-func groupedTowers(v *Vision) []*Tower {
+func groupedTowers(v *before36) []*Tower {
 	ts := towersOf(v)
 	for len(ts) > 0 && !ts[len(ts)-1].groups() {
 		ts = ts[:len(ts)-1]

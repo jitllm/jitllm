@@ -18,7 +18,7 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 		testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
 	}
 	s := hfSourceLazy(t, dir)
-	if s.Vision == nil {
+	if s.front == nil {
 		t.Fatal("VIOLATION: the source states no picture side, so this gate proved nothing")
 	}
 	names, err := readTensorNames()
@@ -27,19 +27,19 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	}
 	// Where a picture block is stated: its family's own statement, the one
 	// every source of that family converts through.
-	lt, _, err := libraryTower(s.Vision.Projector)
+	lt, _, err := libraryTower(s.front.Projector)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lt == nil || lt.Graph == nil {
-		t.Fatalf("VIOLATION: %v states no graph for its blocks, so this gate proved nothing", s.Vision.Projector)
+		t.Fatalf("VIOLATION: %v states no graph for its blocks, so this gate proved nothing", s.front.Projector)
 	}
 	run := &hfBlockRun{graph: lt.Graph, prefix: "the picture's blocks"}
 	if err := run.graph.check(names); err != nil {
 		t.Fatalf("the picture's blocks: %v", err)
 	}
 
-	rc := runConfig(s.Vision)
+	rc := runConfig(s.front)
 	if rc.NEmbd == 0 || rc.NLayer == 0 {
 		t.Fatalf("VIOLATION: the run's blocks are %d of width %d", rc.NLayer, rc.NEmbd)
 	}

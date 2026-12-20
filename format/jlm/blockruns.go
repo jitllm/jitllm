@@ -121,7 +121,7 @@ func (f *File) BlockRuns() []BlockRun {
 
 // derivedRuns is BlockRuns for a container written before it stated them. A
 // container that states its runs never reaches here.
-func (f *File) derivedRuns() []BlockRun { return RunsOf(f.cfg, f.vis) }
+func (f *File) derivedRuns() []BlockRun { return runsBefore36(f.cfg, f.vis) }
 
 // ModelRuns is the runs a token goes through, derived from the config's own
 // counts: the trunk is its layers, and a head's or a prediction's blocks are
@@ -148,7 +148,7 @@ func ModelRuns(c *Config) []BlockRun {
 // RunsOf is ModelRuns followed by the runs the pre-36 record states, each
 // beginning where the one before it ended. Only a container written before
 // the runs carried their own statements is read through it.
-func RunsOf(c *Config, v *Vision) []BlockRun {
+func runsBefore36(c *Config, v *before36) []BlockRun {
 	out := ModelRuns(c)
 	if v == nil {
 		return out
@@ -236,18 +236,18 @@ func decodeBlockRuns(r *rbuf, v uint32) []BlockRun {
 // With no record to derive the prompt's runs from -- a container read back
 // from version 36 on, which holds none -- the runs the caller already has ARE
 // the statement, and only the token blocks' own runs are taken afresh.
-func RunsRestated(c *Config, v *Vision, prev []BlockRun) []BlockRun {
+func RunsRestated(c *Config, prev []BlockRun) []BlockRun {
 	// The old record must not be the input to its own replacement: HeadBlocks
 	// and PredictionBlocks read c.Runs and treat a record that states no run
 	// of a use as stating none, so a frozen record keeps its own omission.
 	// Cleared, they derive the counts from the blocks themselves.
 	c.Runs = nil
-	out := RunsOf(c, v)
-	if v == nil {
-		for j := range prev {
-			if prev[j].Use == UseReads {
-				out = append(out, prev[j])
-			}
+	out := ModelRuns(c)
+	// The runs the prompt's inputs go through are the caller's statement and
+	// are taken whole: there is no second place they could be derived from.
+	for j := range prev {
+		if prev[j].Use == UseReads {
+			out = append(out, prev[j])
 		}
 	}
 	for i := range out {

@@ -19,11 +19,11 @@ func TestAudioTowerRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, with := range []bool{true, false} {
-		a := &Audio{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000}
+		a := &clipBefore36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000}
 		if with {
 			a.Tower = at
 		}
-		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 960, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Audio: a}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {

@@ -20,7 +20,7 @@ import (
 // container's), the first frame facing Heading radians about the vertical.
 // EveryWindow runs the constraint branch in a window of its own, as a step
 // with a constraint does; with none, its answer is the unconditioned
-// branch's, which a step otherwise runs once (jlm.Motion.FreeWindows).
+// branch's, which a step otherwise runs once (jlm.Tower.Asks.FreeWindows).
 type MotionRequest struct {
 	Text        string
 	Frames      int

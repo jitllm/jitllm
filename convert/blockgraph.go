@@ -976,13 +976,20 @@ func (v tensorNames) blockRole(name string) (jlm.Role, bool) {
 // tensors s stores for it: the trunk's, the head blocks' and the
 // prediction blocks'. Each feature a block takes is added to taken where it
 // is not nil (FeaturesOf).
-func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
+func StateBlockGraphs(c *Config, from *jlm.Source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
+	return stateBlockGraphs(c, newSource(from), g, src, taken)
+}
+
+// stateBlockGraphs is StateBlockGraphs for a conversion in progress, which
+// holds what it has staged about the prompt's runs beside the container's
+// source.
+func stateBlockGraphs(c *Config, s *source, g *mjGraph, src jinja.Value, taken map[string]bool) error {
 	np := predictionBlocks(c.Config, s.Tensors)
 	if c.HeadBlocks() != 0 && np != 0 {
 		return fmt.Errorf("convert: %d head blocks beside %d prediction blocks, which both follow the trunk", c.HeadBlocks(), np)
 	}
 	// The rotary ops turn by the factors stated per pair.
-	if err := StateRotary(c.Config, s); err != nil {
+	if err := StateRotary(c.Config, s.Source); err != nil {
 		return err
 	}
 	names, err := readTensorNames()
@@ -1038,7 +1045,8 @@ func StateBlockGraphs(c *Config, s *jlm.Source, g *mjGraph, src jinja.Value, tak
 // GGUF architecture arch whose keys past the architecture's prefix are keys:
 // by arch's library graph, over each block's config and tensors. An
 // architecture whose library file states no graph states none.
-func StateBlocksAs(s *jlm.Source, arch string, keys map[string]int64) error {
+func StateBlocksAs(from *jlm.Source, arch string, keys map[string]int64) error {
+	s := newSource(from)
 	g, err := ggufGraph(arch)
 	if err != nil || g == nil {
 		return err
@@ -1047,10 +1055,10 @@ func StateBlocksAs(s *jlm.Source, arch string, keys map[string]int64) error {
 	for k, v := range keys {
 		d.AsDict().Set(k, jinja.NewInt(v))
 	}
-	if err := StateBlockGraphs(&Config{Config: s.Config}, s, g, d, nil); err != nil {
+	if err := stateBlockGraphs(&Config{Config: s.Config}, s, g, d, nil); err != nil {
 		return err
 	}
-	return StateFront(s.Config, s, nil)
+	return StateFront(s.Config, s.Source, nil)
 }
 
 // usedGraphs are the library's graphs g's uses name, in their order.
@@ -1082,7 +1090,7 @@ func usedGraphs(g *mjGraph) ([]*mjGraph, error) {
 // block space, which is the graph's identity and the number a reference to
 // another block's history is read by. They differ for every inventory but the
 // token blocks', whose base is zero.
-func blockGraphOf(c *jlm.Config, s *jlm.Source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+func blockGraphOf(c *jlm.Config, s *source, local, global int, own jlm.Owner, g *mjGraph, used []*mjGraph,
 	src jinja.Value, names tensorNames, taken map[string]bool) (*graph.Graph, []jlm.Role, error) {
 	bf := blockFactsOf(c, s, local, own, names)
 	bf.src = src
@@ -2324,11 +2332,11 @@ type blockFacts struct {
 // own, as a graph of that block binds it. Which inventory is the caller's to
 // say: two inventories hold a block li, and a graph built from the other
 // one's tensors binds the same roles at the same shapes.
-func blockFactsOf(c *jlm.Config, s *jlm.Source, li int, own jlm.Owner, names tensorNames) *blockFacts {
+func blockFactsOf(c *jlm.Config, s *source, li int, own jlm.Owner, names tensorNames) *blockFacts {
 	bf := &blockFacts{c: c, li: li, facts: graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}, dense: map[jlm.Role]bool{},
 		headDim: int(c.HeadDimAt(li)), eps: float64(c.RMSEps), names: names, own: own}
-	if s.Vision != nil && s.Vision.Tower != nil {
-		bf.taps = len(s.Vision.Tower.Taps)
+	if s.front != nil && s.front.Tower != nil {
+		bf.taps = len(s.front.Tower.Taps)
 	}
 	tables := map[jlm.Role]graph.Shape{}
 	for _, t := range s.Tensors {

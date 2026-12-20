@@ -109,7 +109,7 @@ type Header struct {
 	NTensors uint32
 	CfgOff   uint64 // jlm.Config, the typed model description
 	CfgLen   uint64
-	VisOff   uint64 // jlm.Vision, present only for a tower
+	VisOff   uint64 // the pre-36 record of the prompt's runs; empty from 36 on
 	VisLen   uint64
 	VocOff   uint64 // jlm.Vocab, the tokenizer
 	VocLen   uint64

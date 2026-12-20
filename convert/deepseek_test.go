@@ -32,7 +32,7 @@ const dsDir = "synth-deepseek"
 // ---------------------------------------------------------------------------
 // the real fixture
 
-func deepseekSource(t testing.TB) (*jlm.Source, *safetensors.File) {
+func deepseekSource(t testing.TB) (*source, *safetensors.File) {
 	t.Helper()
 	dir := testmodels.Path(dsDir)
 	p := filepath.Join(dir, "model.safetensors")
@@ -220,7 +220,7 @@ func TestDeepseekKVBSplitIsAbsorbed(t *testing.T) {
 // deepseekCheckKVB is the arithmetic, shared by the real fixture (the three
 // widths equal, so only arithmetic separates the readings) and the hermetic
 // one (all different, so the indexing is exercised).
-func deepseekCheckKVB(t *testing.T, s *jlm.Source, c *jlm.Config, src map[int32][]float32) {
+func deepseekCheckKVB(t *testing.T, s *source, c *jlm.Config, src map[int32][]float32) {
 	t.Helper()
 	nope := int(c.HeadDim - c.NRot)
 	vdim := int(hfHeadDimV(&Config{Config: c}))
@@ -690,7 +690,7 @@ func TestDeepseekYarnIsRead(t *testing.T) {
 func TestDeepseekContainerRoundTrips(t *testing.T) {
 	s, _ := deepseekSource(t)
 	dst := filepath.Join(t.TempDir(), "deepseek.jlm")
-	if _, err := jlm.Write(dst, s, jlm.Fingerprint{}); err != nil {
+	if _, err := jlm.Write(dst, s.stated(), jlm.Fingerprint{}); err != nil {
 		t.Fatalf("jlm.Write: %v", err)
 	}
 	f, err := jlm.Open(dst)

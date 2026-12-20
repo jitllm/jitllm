@@ -6,7 +6,7 @@ const errVisionActs constError = "jlm: the vision tower asks for GELU and quick-
 // ExprBuilder builds an expression term by term; each method is a term's
 // value. The converter states a text block's activation with it
 // (convert.Activation), and a vision tower's is read through it from the
-// tower's flags (Vision.Activation).
+// tower's flags (before36.Activation).
 type ExprBuilder struct{ T []Term }
 
 // Fn is the term f of args.
@@ -79,4 +79,4 @@ func FlaggedActivation(f Flags, gated bool) (Expr, error) {
 
 // Activation is FlaggedActivation of the record's flags, for the pre-36
 // reader that holds them.
-func (v *Vision) Activation(gated bool) (Expr, error) { return FlaggedActivation(v.Flags, gated) }
+func (v *before36) Activation(gated bool) (Expr, error) { return FlaggedActivation(v.Flags, gated) }

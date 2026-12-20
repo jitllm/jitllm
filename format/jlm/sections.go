@@ -901,9 +901,9 @@ func bitsSet(f Flags) int {
 	return n
 }
 
-// --- Vision -------------------------------------------------------------
+// --- before36 -------------------------------------------------------------
 
-func encodeVision(v *Vision) []byte {
+func encodeVision(v *before36) []byte {
 	if v == nil {
 		return nil
 	}
@@ -949,7 +949,7 @@ func encodeVision(v *Vision) []byte {
 	case v.Audio != nil:
 		encodeAudio(w, v.Audio)
 	case v.Tower != nil || v.Motion != nil || label:
-		encodeAudio(w, &Audio{})
+		encodeAudio(w, &clipBefore36{})
 	}
 	// The motion denoiser before the vision tower's record, opened by its
 	// tag: a container with no motion is the bytes it was.
@@ -1121,12 +1121,12 @@ func decodeGraphs(r *rbuf, ts []*Tower) {
 	}
 }
 
-func decodeVision(b []byte) (*Vision, error) {
+func decodeVision(b []byte) (*before36, error) {
 	if len(b) == 0 {
 		return nil, nil
 	}
 	r := &rbuf{b: b}
-	v := &Vision{}
+	v := &before36{}
 	for _, p := range []*uint32{&v.NLayer, &v.NEmbd, &v.NHead, &v.NFFN, &v.ImageSize, &v.PatchSize,
 		&v.ProjDim, &v.Scale} {
 		*p = r.u32()

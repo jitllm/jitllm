@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/jitllm/jitllm/convert/meta"
-	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // A feature is one thing a statement of the library states: an op of a
@@ -377,7 +376,7 @@ func FeaturesOf(src, mmproj string, opts ...Option) ([]string, error) {
 		}
 		arch = ha.name
 	} else {
-		if err := withGGUF(src, mmproj, o, func(f *meta.File, _ *jlm.Source) error {
+		if err := withGGUF(src, mmproj, o, func(f *meta.File, _ *source) error {
 			arch = f.Arch()
 			return nil
 		}); err != nil {

@@ -19,7 +19,7 @@ func stateStoredPooled(f *jlm.File, jc *jlm.Config) (bool, error) {
 	if jc.Selection == nil || jc.Selection.Rank != jlm.RankPooledAtStep {
 		return false, nil
 	}
-	s := &jlm.Source{Config: jc, Vision: f.Vision()}
+	s := newSource(&jlm.Source{Config: jc})
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Owner: e.Owner, Type: e.Type, NDim: e.NDim,

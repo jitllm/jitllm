@@ -1,12 +1,12 @@
 package jlm
 
 // An audio tower. It rides the tower's page array after the vision blocks
-// -- audio block j is tower block Vision.NLayer+j -- and its description is
-// an optional tail of the Vision record (Vision.Audio), so a container with
+// -- audio block j is tower block before36.NLayer+j -- and its description is
+// an optional tail of the before36 record (before36.Audio), so a container with
 // no audio is the bytes it was. What its blocks compute is its stated tower
 // (Tower); the fields below are the widths and the front end's framing the
 // converter reads off the file.
-type Audio struct {
+type clipBefore36 struct {
 	NLayer, NEmbd, NHead, NFFN uint32
 	ConvKernel                 uint32 // the convolution module's depthwise taps
 	MelBins                    uint32 // log-mel features per frame
@@ -31,7 +31,7 @@ type Audio struct {
 // The audio tower's roles. Every one is a tower tensor (Role.Vision) and
 // pages with the tower's blocks; the subsampling, adapter and residual sit
 // in the dense region. Block j of an audio tensor is tower block
-// Vision.NLayer+j.
+// before36.NLayer+j.
 const (
 	RoleASubOut  Role = 1002 // the linear after the subsampling
 	RoleASubOutB Role = 1003
@@ -295,8 +295,8 @@ func audioRole(r Role) bool {
 // convolutions' taps, which a reader copies out at load.
 func audioExpanded(r Role) bool { return audioRole(r) && !audioMatrix(r) && !audioTable(r) }
 
-// encodeAudio is the Vision record's audio tail.
-func encodeAudio(w *wbuf, a *Audio) {
+// encodeAudio is the before36 record's audio tail.
+func encodeAudio(w *wbuf, a *clipBefore36) {
 	for _, x := range []uint32{a.NLayer, a.NEmbd, a.NHead, a.NFFN, a.ConvKernel, a.MelBins, a.SubChannels,
 		a.ProjDim, a.ResWidth} {
 		w.u32(x)
@@ -308,8 +308,8 @@ func encodeAudio(w *wbuf, a *Audio) {
 	}
 }
 
-func decodeAudio(r *rbuf) *Audio {
-	a := &Audio{}
+func decodeAudio(r *rbuf) *clipBefore36 {
+	a := &clipBefore36{}
 	for _, p := range []*uint32{&a.NLayer, &a.NEmbd, &a.NHead, &a.NFFN, &a.ConvKernel, &a.MelBins,
 		&a.SubChannels, &a.ProjDim, &a.ResWidth} {
 		*p = r.u32()

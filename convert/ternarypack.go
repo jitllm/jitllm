@@ -234,7 +234,7 @@ func (s *Statement) ternaryScaleOf(name string) (string, bool) {
 // its optional per-tensor scale folded into each block's scale, and anything
 // that is not ternary is refused by name. scales maps a weight's name to its
 // scale.
-func ternaryTensors(c *Config, s *jlm.Source, scales map[string]float32) error {
+func ternaryTensors(c *Config, s *source, scales map[string]float32) error {
 	if c == nil || c.Stated == nil || len(c.Stated.ternaryRoles) == 0 {
 		if len(scales) > 0 {
 			return fmt.Errorf("convert: %d projection scales on a model whose statement states no ternary projections", len(scales))

@@ -73,7 +73,7 @@ type File struct {
 	tab  []Entry
 	byID map[tensorID]int
 	cfg  *Config
-	vis  *Vision
+	vis  *before36
 	voc  *Vocab
 }
 
@@ -805,8 +805,10 @@ func (f *File) ChunkBytes() uint64 {
 	return f.H.Chunk
 }
 
-// VisionBlocks is how many of them are the vision tower's.
-func (f *File) VisionBlocks() int { return int(f.H.NVisBlocks) }
+// RunBlocks is how many of them are the prompt's runs': the second page
+// array's, which exists because one page size is wrong in both directions
+// and not because of what those blocks read.
+func (f *File) RunBlocks() int { return int(f.H.NVisBlocks) }
 
 // take reuses a buffer of exactly this size, or allocates one. Aligned, because
 // an unaligned frame silently demotes its page-in to buffered I/O.
@@ -1800,10 +1802,19 @@ func (f *Frames) Close() {
 	f.unmapExp()
 }
 
-// Config, Vision and Vocab are the container's own sections: everything a
+// Config and Vocab are the container's own sections: everything a
 // caller needs to know what this model is, in no other format's vocabulary.
 func (f *File) Config() *Config { return f.cfg }
-func (f *File) Vision() *Vision { return f.vis }
+
+// visRaw is the pre-36 record of the runs the prompt's inputs went through,
+// as these bytes lie in the file. A migration that republishes below version
+// 36 carries them across unchanged; nothing else reads them.
+func (f *File) visRaw() []byte {
+	if f.H == nil || f.H.VisLen == 0 {
+		return nil
+	}
+	return f.meta[f.H.VisOff : f.H.VisOff+f.H.VisLen]
+}
 
 // StatesAPicture reports whether the container states a run that reads a
 // picture AND says what that run computes. A run of no statement is a run

@@ -111,7 +111,7 @@ func TestHeadJoinsAsIfTheTrunkCarriedIt(t *testing.T) {
 		t.Fatalf("a head stating ratio 0 for its QSA block: %v", err)
 	}
 	zp := filepath.Join(dir, "zero.jlm")
-	if _, err := jlm.Write(zp, src, fp); err != nil {
+	if _, err := jlm.Write(zp, src.stated(), fp); err != nil {
 		t.Fatal(err)
 	}
 	if zb, err := os.ReadFile(zp); err != nil {

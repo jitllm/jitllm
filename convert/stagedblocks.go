@@ -89,7 +89,7 @@ func towerNames(f *meta.File, p *projStates) map[string]string {
 
 // stagePlaces appends each block's place, {stage, place in the stage}, so the
 // tower's program can say which blocks open a stage.
-func stagePlaces(s *jlm.Source, places [][2]int) {
+func stagePlaces(s *source, places [][2]int) {
 	for i, p := range places {
 		e := jlm.Tensor{Role: jlm.RoleVStagePlace, Block: int32(i), Index: -1, Owner: jlm.OwnerOther,
 			Name: "v.blk." + strconv.Itoa(i) + ".mn_geom"}

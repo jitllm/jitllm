@@ -311,10 +311,10 @@ func TestInternVLTilesAreTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Vision.MinTiles, s.Vision.MaxTiles = 2, 6
-	lt, by, err := libraryTower(s.Vision.Projector)
+	s.front.MinTiles, s.front.MaxTiles = 2, 6
+	lt, by, err := libraryTower(s.front.Projector)
 	if err != nil || lt == nil {
-		t.Fatalf("the library states no %v tower: %v", s.Vision.Projector, err)
+		t.Fatalf("the library states no %v tower: %v", s.front.Projector, err)
 	}
 	tw, err := lt.state(by, s, ggufKeys(vf), 0, nil)
 	if err != nil {
@@ -707,10 +707,10 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 		}
 		f.Close()
 	}
-	if _, err := erfGELU(&jlm.Vision{Flags: jlm.FlagQuickGELU}, "x"); err == nil {
+	if _, err := erfGELU(&vision{Flags: jlm.FlagQuickGELU}, "x"); err == nil {
 		t.Fatal("a tower of QuickGELU was stated as the exact GELU")
 	}
-	if _, err := erfGELU(&jlm.Vision{}, "x"); err == nil {
+	if _, err := erfGELU(&vision{}, "x"); err == nil {
 		t.Fatal("a tower of SiLU was stated as the exact GELU")
 	}
 }

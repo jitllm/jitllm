@@ -805,11 +805,11 @@ func ropeSectionsFit(name string, secs []int32, c *Config) error {
 }
 
 // visionOf reads a vision tower's description. A tower is its own container.
-func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
+func visionOf(f *meta.File) (*vision, *projStates, error) {
 	if f.Arch() != towerArch {
 		return nil, nil, nil
 	}
-	v := &jlm.Vision{
+	v := &vision{
 		NLayer:    uint32(f.UintKey("vision.block_count", 0)),
 		NEmbd:     uint32(f.UintKey("vision.embedding_length", 0)),
 		NHead:     uint32(f.UintKey("vision.attention.head_count", 0)),

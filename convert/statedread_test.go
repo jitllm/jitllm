@@ -30,12 +30,12 @@ func TestEveryStatedTensorIsRead(t *testing.T) {
 	if len(s.Tensors) == 0 {
 		t.Fatal("the conversion stated no tensors, so this gate proves nothing")
 	}
-	if err := StateFront(s.Config, s, nil); err != nil {
+	if err := StateFront(s.Config, s.Source, nil); err != nil {
 		t.Fatalf("a real conversion's model-wide tensors are not all read: %v", err)
 	}
 	s.Tensors = append(s.Tensors, jlm.Tensor{Role: jlm.RoleRouter, Block: jlm.DenseBlock, Index: -1,
 		Type: jlm.TypeF32, NDim: 2, Dims: [4]uint64{uint64(s.Config.NEmbd), uint64(s.Config.NEmbd)}})
-	err := StateFront(s.Config, s, nil)
+	err := StateFront(s.Config, s.Source, nil)
 	if err == nil {
 		t.Fatal("a model-wide tensor no stated part reads converts")
 	}
@@ -68,7 +68,7 @@ func TestAPoolingReadoutStatesNoHead(t *testing.T) {
 		s := ggufConverted(t, p, true)
 		s.Config.Flags = (s.Config.Flags &^ (jlm.FlagPoolMean | jlm.FlagPoolCLS | jlm.FlagPoolLast)) | c.pool
 		s.Config.Front = jlm.FrontGraphs{}
-		if err := StateFront(s.Config, s, nil); err != nil {
+		if err := StateFront(s.Config, s.Source, nil); err != nil {
 			t.Fatalf("%s: %v", c.what, err)
 		}
 		got := slices.Contains(s.Config.Front.Names, "head")
@@ -108,7 +108,7 @@ func TestAHeadNoReadoutReadsMayGoUnread(t *testing.T) {
 		{"a logits readout", jlm.Config{}, true},
 	} {
 		cfg := c.cfg
-		err := readsEveryStated(&cfg, &jlm.Source{Config: &cfg, Tensors: head}, tensorNames{}, map[jlm.Role]bool{}, c.headStated)
+		err := readsEveryStated(&cfg, newSource(&jlm.Source{Config: &cfg, Tensors: head}), tensorNames{}, map[jlm.Role]bool{}, c.headStated)
 		switch {
 		case c.headStated && err == nil:
 			t.Errorf("%s: a container missing the head its readout reads converts", c.what)

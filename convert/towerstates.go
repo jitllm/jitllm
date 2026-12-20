@@ -563,7 +563,7 @@ func (t *mjTower) check(kinds map[string]jlm.PreKind) error {
 // visionGeom is a picture tower's geometry, a statement's v: longest_edge
 // the longer side a picture is resized to before it is cut, as the mmproj
 // or the publisher's processor config states it, 0 where neither does.
-func visionGeom(v *jlm.Vision, longestEdge int32) jinja.Value {
+func visionGeom(v *vision, longestEdge int32) jinja.Value {
 	list := func(xs [3]float32) jinja.Value {
 		out := make([]jinja.Value, len(xs))
 		for i, x := range xs {
@@ -589,7 +589,7 @@ func visionGeom(v *jlm.Vision, longestEdge int32) jinja.Value {
 
 // audioGeom is an audio tower's geometry, a statement's v: rows the rows a
 // block is formed for (audioRows).
-func audioGeom(a *jlm.Audio) jinja.Value {
+func audioGeom(a *audioFront) jinja.Value {
 	geom := jinja.NewDict()
 	for k, x := range map[string]uint32{"layers": a.NLayer, "embd": a.NEmbd, "heads": a.NHead, "ffn": a.NFFN,
 		"conv_kernel": a.ConvKernel, "mel_bins": a.MelBins, "sub_channels": a.SubChannels, "proj_dim": a.ProjDim,
@@ -609,7 +609,7 @@ func audioGeom(a *jlm.Audio) jinja.Value {
 // own keys, the same fact the trunk's statements read (ggufKeys, hfKeys), so a
 // statement can take a fact from the file in front of it rather than from a
 // record another file format's keys filled.
-func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
+func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 	has, dims := jinja.NewDict(), jinja.NewDict()
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
@@ -700,14 +700,14 @@ func towerFacts(s *jlm.Source, geom, src jinja.Value) map[string]jinja.Value {
 // state is the picture tower t states for s, its pictures' longest edge
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
-func (t *mjTower) state(by string, s *jlm.Source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Tower, error) {
-	return t.stateOf(by, s, s.Vision.Projector, visionGeom(s.Vision, longestEdge), src, took, false, runConfig(s.Vision), 0)
+func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Tower, error) {
+	return t.stateOf(by, s, s.front.Projector, visionGeom(s.front, longestEdge), src, took, false, runConfig(s.front), 0)
 }
 
 // stateOf is the tower t states over s's tensors, projector proj's, its
 // geometry geom, each step its graphs run recorded in took where that is not
 // nil, its readout stated into readout where that is not nil.
-func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, src jinja.Value, took map[string]bool,
+func (t *mjTower) stateOf(by string, s *source, proj jlm.Projector, geom, src jinja.Value, took map[string]bool,
 	readout bool, rc *jlm.Config, base int) (*jlm.Tower, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
@@ -845,11 +845,11 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 	}
 	var act jlm.Expr
 	if t.Chain == nil {
-		act, err = s.Vision.Activation(b.Gated)
+		act, err = s.front.Activation(b.Gated)
 	}
 	switch {
 	case b.Act == "gelu_erf":
-		act, err = erfGELU(s.Vision, by)
+		act, err = erfGELU(s.front, by)
 	case b.Fn != "":
 		var e jlm.ExprBuilder
 		towerFns()[b.Fn](&e, 0)
@@ -1185,7 +1185,7 @@ func libraryTower(p jlm.Projector) (*mjTower, string, error) {
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
 // facts set while its kind and program are read.
-func (t *mjTower) chain(s *jlm.Source, ch *mjChain, out *jlm.Tower, rc *jlm.Config, base int, facts map[string]jinja.Value,
+func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Tower, rc *jlm.Config, base int, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
 	require func([]mjRequire) error, let func([][2]string) error, took map[string]bool) ([][2]int, error) {
 	names, err := readTensorNames()
@@ -1349,7 +1349,7 @@ func krOf(t *jlm.Tensor) jinja.Value {
 }
 
 // vecFact is the values of the vector of role args[0] stored at block b.
-func vecFact(s *jlm.Source, b int32, args []jinja.Value) (jinja.Value, error) {
+func vecFact(s *source, b int32, args []jinja.Value) (jinja.Value, error) {
 	if len(args) != 1 || !args[0].IsString() {
 		return jinja.Undefined(), fmt.Errorf("vec reads one role")
 	}
@@ -1375,7 +1375,7 @@ func vecFact(s *jlm.Source, b int32, args []jinja.Value) (jinja.Value, error) {
 
 // chainBlockFacts is block b's tensors as a chain's expressions read them (blk:
 // has, kr, vec), and which roles it holds.
-func chainBlockFacts(s *jlm.Source, b int32) (jinja.Value, map[string]bool) {
+func chainBlockFacts(s *source, b int32) (jinja.Value, map[string]bool) {
 	has, kr := jinja.NewDict(), jinja.NewDict()
 	held := map[string]bool{}
 	for i := range s.Tensors {

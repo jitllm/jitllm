@@ -18,7 +18,7 @@ func TestOneContainerCarriesTextAndVision(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	nText, nVis := int(c.H.NBlocks), c.VisionBlocks()
+	nText, nVis := int(c.H.NBlocks), c.RunBlocks()
 	if nText == 0 || nVis == 0 {
 		t.Fatalf("the container has %d text and %d vision blocks; one file must carry both", nText, nVis)
 	}

@@ -212,3 +212,30 @@ func decodePicture(tr *towerRun, img image.Image) ([]uint32, model.PictureLayout
 	}
 	return tr.in.Words, tr.in.Layout, nil
 }
+
+// statedRun is the statement the run reading r carries on a source being
+// restated, nil where it states none; runBlocksSet puts the blocks that run
+// covers back. A restate reaches the runs, since the record it used to reach
+// is not written from version 36 on.
+func statedRun(s *jlm.Source, r jlm.Reads) *jlm.Tower {
+	if s.Config == nil {
+		return nil
+	}
+	for i := range s.Config.Runs {
+		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Reads == r {
+			return s.Config.Runs[i].Stated
+		}
+	}
+	return nil
+}
+
+func runBlocksSet(s *jlm.Source, r jlm.Reads, n uint32) {
+	if s.Config == nil {
+		return
+	}
+	for i := range s.Config.Runs {
+		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Reads == r {
+			s.Config.Runs[i].Blocks = n
+		}
+	}
+}

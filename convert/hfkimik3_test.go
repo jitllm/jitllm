@@ -46,7 +46,7 @@ func k3Sources(t *testing.T, dir, gp string) (hf, gg map[k3Key]*jlm.Tensor) {
 			t.Errorf("Config.%s: safetensors %v, gguf %v", ca.Type().Field(i).Name, x, y)
 		}
 	}
-	index := func(s *jlm.Source) map[k3Key]*jlm.Tensor {
+	index := func(s *source) map[k3Key]*jlm.Tensor {
 		m := map[k3Key]*jlm.Tensor{}
 		for i := range s.Tensors {
 			e := &s.Tensors[i]

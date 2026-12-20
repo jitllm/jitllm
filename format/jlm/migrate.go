@@ -199,7 +199,7 @@ func migrate35(path string) error {
 	for i := range f.cfg.Runs {
 		f.cfg.Runs[i].Stated = statedBefore36(f.vis, f.cfg.Runs[i].Reads)
 	}
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
+	src := &Source{Config: f.cfg, Vocab: f.voc}
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}
@@ -210,7 +210,7 @@ func migrate35(path string) error {
 // of the run reading r: the vision section, told apart by what the run reads.
 // The migration is the only thing that knows this, and it is the only thing
 // that should: a reader past it takes the statement off the run.
-func statedBefore36(v *Vision, r Reads) *Tower {
+func statedBefore36(v *before36, r Reads) *Tower {
 	if v == nil {
 		return nil
 	}
@@ -240,8 +240,8 @@ func migrate34(path string) error {
 	if err != nil {
 		return err
 	}
-	f.cfg.Runs = RunsOf(f.cfg, f.vis)
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
+	f.cfg.Runs = runsBefore36(f.cfg, f.vis)
+	src := &Source{Config: f.cfg, Vocab: f.voc, carried: f.visRaw()}
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}
@@ -274,7 +274,7 @@ func migrate32(path string) error {
 		return &UpgradeError{What: fmt.Sprintf("%d prediction blocks", n), Reconvert: true}
 	}
 	f.cfg.legacyPredict = 0
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
+	src := &Source{Config: f.cfg, Vocab: f.voc, carried: f.visRaw()}
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}
@@ -311,7 +311,7 @@ func Restate(path string, state func(f *File, c *Config) (bool, error)) (bool, e
 		f.Close()
 		return false, err
 	}
-	src := &Source{Config: &c, Vision: f.vis, Vocab: f.voc}
+	src := &Source{Config: &c, Vocab: f.voc}
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}

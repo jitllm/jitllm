@@ -214,7 +214,7 @@ func (f *mjFormat) format(num func(string) (float64, error)) (jlm.ValueFormat, e
 }
 
 // prompt is ps as the container writes a video's prompt, span the picture's.
-func prompt(ps []mjPiece, s *jlm.Source, span *jlm.TowerSpan, num func(string) (float64, error)) ([]jlm.VideoPiece, error) {
+func prompt(ps []mjPiece, s *source, span *jlm.TowerSpan, num func(string) (float64, error)) ([]jlm.VideoPiece, error) {
 	var out []jlm.VideoPiece
 	for _, p := range ps {
 		switch {

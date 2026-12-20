@@ -40,7 +40,7 @@ func TestAForeignHistoryIsReadByTheModelsBlockNumber(t *testing.T) {
 	}
 
 	c := &jlm.Config{NLayer: 2, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NFFN: 16, RMSEps: 1e-6}
-	s := &jlm.Source{Config: c}
+	s := newSource(&jlm.Source{Config: c})
 	for b := range int32(2) {
 		for _, r := range []struct {
 			role jlm.Role

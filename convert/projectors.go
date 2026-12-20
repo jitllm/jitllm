@@ -97,7 +97,7 @@ type projTextRow struct {
 // up for it, at the precision the text file keeps it. An mmproj carries such a row
 // only where its writer could see the text table, and the container holds the
 // text model too.
-func textRows(s *jlm.Source, p *projStates) error {
+func textRows(s *source, p *projStates) error {
 	if p == nil {
 		return nil
 	}
@@ -388,7 +388,7 @@ func dimsIn(shape jinja.Value, name string) ([]int64, bool) {
 // source only through the namespaces a recipe reads: src, its keys, and
 // shape, its tensors' dimensions. Which source supplied them is the caller's,
 // so a tower is stated the same way off any of them.
-func (p *projStates) state(name string, src, shape jinja.Value, v *jlm.Vision) error {
+func (p *projStates) state(name string, src, shape jinja.Value, v *vision) error {
 	vars := map[string]jinja.Value{"src": src, "shape": shape}
 	value := func(what, src string) (jinja.Value, error) {
 		x, err := p.exprs[src].Eval(vars, blockExprSteps)
@@ -550,7 +550,7 @@ func (p *projStates) state(name string, src, shape jinja.Value, v *jlm.Vision) e
 
 // restate applies what p replaces of the file's own statements, after they
 // are read.
-func (p *projStates) restate(v *jlm.Vision) {
+func (p *projStates) restate(v *vision) {
 	if p.Mean != nil {
 		v.Mean = *p.Mean
 	}
@@ -647,7 +647,7 @@ func (st *audioStates) roles(name string) (audioRoles, error) {
 }
 
 // audioFields is where each geometry field of an audio statement lands.
-func audioFields(a *jlm.Audio) map[string]*uint32 {
+func audioFields(a *audioFront) map[string]*uint32 {
 	return map[string]*uint32{"layers": &a.NLayer, "embd": &a.NEmbd, "heads": &a.NHead, "ffn": &a.NFFN,
 		"mel_bins": &a.MelBins, "proj_dim": &a.ProjDim, "sample_rate": &a.SampleRate, "n_fft": &a.NFFT,
 		"window": &a.Window, "hop": &a.Hop, "max_samples": &a.MaxSamples, "conv_kernel": &a.ConvKernel,
@@ -681,8 +681,8 @@ func libraryEval(by, what, expr string, vars map[string]jinja.Value) (jinja.Valu
 
 // geometry is the audio geometry st states for an mmproj of keys src, held
 // to st.Require.
-func (st *audioStates) geometry(name string, src jinja.Value) (*jlm.Audio, error) {
-	a := &jlm.Audio{Projector: jlm.Projector{Name: name}}
+func (st *audioStates) geometry(name string, src jinja.Value) (*audioFront, error) {
+	a := &audioFront{Projector: jlm.Projector{Name: name}}
 	fields := audioFields(a)
 	vars := map[string]jinja.Value{"src": src}
 	for _, k := range slices.Sorted(maps.Keys(st.Geometry)) {
@@ -720,7 +720,7 @@ func (st *audioStates) geometry(name string, src jinja.Value) (*jlm.Audio, error
 
 // holds is nil when geometry a of an mmproj of keys src satisfies every one
 // of reqs.
-func (st *audioStates) holds(name string, src jinja.Value, a *jlm.Audio, reqs []mjRequire) error {
+func (st *audioStates) holds(name string, src jinja.Value, a *audioFront, reqs []mjRequire) error {
 	geom := jinja.NewDict()
 	for k, x := range audioFields(a) {
 		geom.AsDict().Set(k, jinja.NewInt(int64(*x)))

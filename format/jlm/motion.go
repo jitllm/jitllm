@@ -4,10 +4,10 @@ import "fmt"
 
 // A motion denoiser: a text-to-motion diffusion model's two-stage
 // transformer (Kimodo's TwostageDenoiser), the container's text model its
-// text encoder. Its record rides the Vision record's tail, opened by its own
+// text encoder. Its record rides the before36 record's tail, opened by its own
 // tag, so a container with no motion is the bytes it was; its blocks follow
 // the vision and audio blocks in the tower's page array -- motion block j is
-// tower block Vision.NLayer + Audio.NLayer + j.
+// tower block before36.NLayer + clipBefore36.NLayer + j.
 //
 // A step runs the denoiser over windows of rows, one for each guidance
 // branch (Windows), each window TextRows text rows, a timestep row, a
@@ -19,7 +19,7 @@ import "fmt"
 // combines the branches and takes the sampler's step. Readout is the
 // motion of the last step's result: one row a frame, MotionOutputs' arrays
 // side by side.
-type Motion struct {
+type rowsBefore36 struct {
 	NLayer, NEmbd, NHead, NFFN uint32
 	Eps                        float32
 	TextWidth, TextRows        uint32 // the pooled text feature's width; the text rows a window
@@ -50,7 +50,7 @@ const MotionTemplate = "motion"
 const motionTag = 0x7fc00003
 
 // MotionBlocks is the motion denoiser's blocks: both stages'.
-func (m *Motion) MotionBlocks() int { return 2 * int(m.NLayer) }
+func (m *rowsBefore36) MotionBlocks() int { return 2 * int(m.NLayer) }
 
 // MotionOutput is one of the arrays a motion's readout row holds, in this
 // order, each its width a frame.
@@ -291,7 +291,7 @@ func motionExpanded(r Role) bool {
 	return motionRole(r) && !motionMatrix(r) && r != RoleMPos && r != RoleMSchedule
 }
 
-func encodeMotion(w *wbuf, m *Motion) {
+func encodeMotion(w *wbuf, m *rowsBefore36) {
 	w.u32(motionTag)
 	for _, x := range []uint32{m.NLayer, m.NEmbd, m.NHead, m.NFFN, m.TextWidth, m.TextRows, m.Dim, m.RootDim, m.LocalDim,
 		m.Joints, m.FPS, m.MaxFrames, m.Steps, m.DefaultSteps, m.Windows, m.FreeWindows} {
@@ -307,9 +307,9 @@ func encodeMotion(w *wbuf, m *Motion) {
 	encodeTower(w, m.Tower)
 }
 
-func decodeMotion(r *rbuf) *Motion {
+func decodeMotion(r *rbuf) *rowsBefore36 {
 	r.u32()
-	m := &Motion{}
+	m := &rowsBefore36{}
 	for _, p := range []*uint32{&m.NLayer, &m.NEmbd, &m.NHead, &m.NFFN, &m.TextWidth, &m.TextRows, &m.Dim, &m.RootDim, &m.LocalDim,
 		&m.Joints, &m.FPS, &m.MaxFrames, &m.Steps, &m.DefaultSteps, &m.Windows, &m.FreeWindows} {
 		*p = r.u32()
@@ -326,7 +326,7 @@ func decodeMotion(r *rbuf) *Motion {
 }
 
 // Valid checks the record's geometry and its programs.
-func (m *Motion) Valid() error {
+func (m *rowsBefore36) Valid() error {
 	switch {
 	case m.NLayer == 0 || m.NEmbd == 0 || m.NHead == 0 || m.NEmbd%m.NHead != 0 || m.NFFN == 0 || !(m.Eps > 0):
 		return fmt.Errorf("jlm: a motion denoiser of %d blocks a stage %d wide in %d heads, FFN %d, epsilon %v",

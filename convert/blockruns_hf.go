@@ -93,7 +93,7 @@ type mjPictureSide struct {
 // A statement names the class's own default, which is what its reference
 // processor uses; a checkpoint whose processor states its own is normalised
 // by that, since the weights were trained under it.
-func processorNormalisation(dir hfDir, v *jlm.Vision) error {
+func processorNormalisation(dir hfDir, v *vision) error {
 	raw, err := dir.read("preprocessor_config.json")
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -163,7 +163,7 @@ func pageIn(c *jlm.Config, li int, own jlm.Owner) int {
 // picture's own file is what its role is called, so this is the one place on
 // the writing side that reads the role for it -- as Open is the one place on
 // the reading side. Every filter past here asks the tensor.
-func ownTensors(s *jlm.Source) {
+func ownTensors(s *source) {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		if t.Role.Vision() {
@@ -176,7 +176,7 @@ func ownTensors(s *jlm.Source) {
 // geometry, and nothing of the token blocks'. The token blocks' config says
 // what a token runs; a run's blocks are a different width, a different count
 // and attend both ways, so a graph of theirs is built under their own.
-func runConfig(v *jlm.Vision) *jlm.Config {
+func runConfig(v *vision) *jlm.Config {
 	heads := v.NHead
 	if heads == 0 {
 		heads = 1
@@ -229,7 +229,7 @@ func runConfig(v *jlm.Vision) *jlm.Config {
 // in its own inventory and at its place in the model's one block space, which
 // are two numbers (blockGraphOf). A run that states a graph language states
 // one for every block it covers.
-func stateRunGraphs(run hfBlockRun, rc *jlm.Config, s *jlm.Source, blocks, base int, src jinja.Value,
+func stateRunGraphs(run hfBlockRun, rc *jlm.Config, s *source, blocks, base int, src jinja.Value,
 	names tensorNames, taken map[string]bool) (*jlm.BlockGraphs, error) {
 	if run.graph == nil {
 		return nil, nil

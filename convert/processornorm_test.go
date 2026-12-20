@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
-
-	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestTheProcessorStatesTheNormalisation holds that a publisher's processor
@@ -15,8 +13,8 @@ import (
 // nothing downstream can tell.
 func TestTheProcessorStatesTheNormalisation(t *testing.T) {
 	const classMean, classStd = 0.48145466, 0.26862954
-	dflt := func() *jlm.Vision {
-		return &jlm.Vision{
+	dflt := func() *vision {
+		return &vision{
 			Mean: [3]float32{classMean, 0.4578275, 0.40821073},
 			Std:  [3]float32{classStd, 0.26130258, 0.27577711},
 		}

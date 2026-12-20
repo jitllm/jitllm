@@ -82,11 +82,10 @@ func twoGeoVecs(width int) [3][]float32 {
 // last block left, so the head and every earlier block are untouched.
 func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 	return func(s *jlm.Source) {
-		v := s.Vision
-		if v == nil || v.Tower == nil || len(v.Tower.Chain) == 0 {
+		t := statedRun(s, jlm.ReadsPixels)
+		if t == nil || len(t.Chain) == 0 {
 			return
 		}
-		t := v.Tower
 		n := len(t.Chain)
 		last := t.Chain[n-1]
 		// The rows and width the family's last block leaves: the next block's
@@ -161,7 +160,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			}
 			s.Tensors = append(s.Tensors, tn)
 		}
-		v.NLayer = uint32(len(t.Chain))
+		runBlocksSet(s, jlm.ReadsPixels, uint32(len(t.Chain)))
 	}
 }
 

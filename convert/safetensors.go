@@ -137,7 +137,7 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	}
 	s.Origin = originOf(name, open)
 	stateToolForm(s, o.taken)
-	return jlm.Write(dst, s, fp)
+	return jlm.Write(dst, s.stated(), fp)
 }
 
 // originOf names a model's shards for a resumed write (jlm.Source.Origin). A
@@ -164,7 +164,7 @@ type options struct {
 	head         string             // WithHead, GGUF only
 	modelConfig  string             // WithModelConfig, GGUF only
 	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
-	statedSource func(*jlm.Source)  // WithStatedSource
+	statedSource func(*jlm.Source) // WithStatedSource
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
 	modelJSON    string             // WithModelJSON, safetensors only
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
@@ -236,7 +236,7 @@ func WithQ8() Option { return func(o *options) { o.q8 = true } }
 // read as its values, whatever its shape. Routers stay float: a flipped top-k
 // selection is a different model, not a noisier one. Vectors, convolution taps
 // and ragged k are carried as they are.
-func quantizeMatrices(s *jlm.Source) error {
+func quantizeMatrices(s *source) error {
 	values, err := readAsValues(s)
 	if err != nil {
 		return err
@@ -281,7 +281,7 @@ type pageRole struct {
 
 // readAsValues is every block tensor s's stated graphs bind to an op other
 // than a matrix product, by its page and role.
-func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
+func readAsValues(s *source) (map[pageRole]bool, error) {
 	c := s.Config
 	names, err := readTensorNames()
 	if err != nil {
@@ -410,14 +410,14 @@ func (d hfDir) path(f string) string          { return filepath.Join(d.name, f) 
 func (d hfDir) String() string                { return d.name }
 
 // hfSourceOf translates a HuggingFace directory into the container's own terms.
-func hfSourceOf(dir hfDir, shards []*safetensors.File) (*jlm.Source, error) {
+func hfSourceOf(dir hfDir, shards []*safetensors.File) (*source, error) {
 	return hfSourceWith(dir, shards, "", nil, nil, nil)
 }
 
 // hfSourceWith is hfSourceOf by the caller's model.json, where there is one,
 // each feature its blocks take added to taken where that is not nil.
 func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken map[string]bool,
-	stated func(*jlm.Source), merge *loraMerge) (*jlm.Source, error) {
+	stated func(*jlm.Source), merge *loraMerge) (*source, error) {
 	hc, err := readHFConfig(dir)
 	if err != nil {
 		return nil, err
@@ -484,7 +484,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := localAxes(cfg); err != nil {
 		return nil, err
 	}
-	s := &jlm.Source{Config: cfg.Config}
+	s := newSource(&jlm.Source{Config: cfg.Config})
 	if ha.picture != nil {
 		v, err := ha.picture(cfg)
 		if err != nil {
@@ -493,7 +493,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		if err := processorNormalisation(dir, v); err != nil {
 			return nil, err
 		}
-		s.Vision = v
+		s.front = v
 	}
 
 	voc, err := hfVocabOf(dir, cfg.NVocab)
@@ -735,7 +735,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := labelsFit(cfg, s); err != nil {
 		return nil, err
 	}
-	if err := StateActivations(cfg, s); err != nil {
+	if err := StateActivations(cfg, s.Source); err != nil {
 		return nil, err
 	}
 	if err := unrollBlocks(cfg, s); err != nil {
@@ -774,7 +774,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	ownTensors(s)
 	// The picture blocks' statement is read once their tensors are on the
 	// source: it refuses a source missing one it requires, by name.
-	if s.Vision != nil {
+	if s.front != nil {
 		raw, err := dir.read("config.json")
 		if err != nil {
 			return nil, err
@@ -783,19 +783,19 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		if err != nil {
 			return nil, err
 		}
-		if s.Vision.Tower, err = statedTower(s, src, options{taken: taken}); err != nil {
+		if s.front.Tower, err = statedTower(s, src, options{taken: taken}); err != nil {
 			return nil, err
 		}
 	}
 	if stated != nil {
-		stated(s)
+		stated(s.Source)
 	}
 	if g != nil {
 		ownTensors(s)
 		// Each further run of blocks states its own blocks' graphs, at its
 		// place in its own inventory and at its place in the model's block
 		// space. The runs the record states are where they land.
-		if s.Vision != nil {
+		if s.front != nil {
 			raw, err := dir.read("config.json")
 			if err != nil {
 				return nil, err
@@ -804,25 +804,25 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 			if err != nil {
 				return nil, err
 			}
-			rc := runConfig(s.Vision)
+			rc := runConfig(s.front)
 			tn, err := readTensorNames()
 			if err != nil {
 				return nil, err
 			}
 			for i := range ha.blockRuns {
-				gs, err := stateRunGraphs(ha.blockRuns[i], rc, s, int(s.Vision.NLayer), int(cfg.NLayer), rsrc, tn, taken)
+				gs, err := stateRunGraphs(ha.blockRuns[i], rc, s, int(s.front.NLayer), int(cfg.NLayer), rsrc, tn, taken)
 				if err != nil {
 					return nil, err
 				}
 				if gs != nil {
-					s.Config.Runs = jlm.WithRunGraphs(jlm.RunsOf(s.Config, s.Vision), jlm.ReadsPixels, gs)
+					s.Config.Runs = jlm.WithRunGraphs(runsOf(s.Config, s.front), jlm.ReadsPixels, gs)
 				}
 			}
 		}
-		if err := StateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
+		if err := stateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s, taken); err != nil {
+		if err := StateFront(s.Config, s.Source, taken); err != nil {
 			return nil, err
 		}
 	}
@@ -831,7 +831,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 
 // labelsFit holds a token classifier's labels to its classifier: a label a
 // row of it.
-func labelsFit(c *Config, s *jlm.Source) error {
+func labelsFit(c *Config, s *source) error {
 	if len(c.TokenLabels) == 0 {
 		return nil
 	}
@@ -1207,7 +1207,7 @@ type hfArch struct {
 	// picture, where the statement names a picture side, is what its blocks
 	// are: the numbers the library's statement reads, from the source's own
 	// configuration.
-	picture func(*Config) (*jlm.Vision, error)
+	picture func(*Config) (*vision, error)
 	// blockRuns are further runs of blocks the statement names, each by the
 	// prefix its tensors carry and the role each name past the index takes.
 	// A model whose container holds a second array of blocks -- the ones

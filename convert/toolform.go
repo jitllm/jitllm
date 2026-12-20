@@ -14,7 +14,7 @@ import (
 // template a request with tools renders (the one named tool_use, else the
 // default), read from that template and the vocabulary (ToolFormOf), the
 // form added to taken where that is not nil.
-func stateToolForm(s *jlm.Source, taken map[string]bool) {
+func stateToolForm(s *source, taken map[string]bool) {
 	v := s.Vocab
 	if v == nil || len(v.Templates) == 0 {
 		return

@@ -200,7 +200,7 @@ func WithStopPieces(pieces []string) Option {
 }
 
 // applyStated states WithSampling's fields and WithStopPieces' pieces in s.
-func (o *options) applyStated(s *jlm.Source) error {
+func (o *options) applyStated(s *source) error {
 	if len(o.sampling) > 0 {
 		var gf generationFields
 		for _, name := range slices.Sorted(maps.Keys(o.sampling)) {

@@ -72,7 +72,7 @@ func restatedIsFresh(t *testing.T, fp jlm.Fingerprint, name string, strip func(c
 		t.Fatal("the conversion states nothing the strip takes away: the case proves nothing")
 	}
 	old := filepath.Join(dir, "old"+jlm.Ext)
-	_, err = jlm.Write(old, s, fp)
+	_, err = jlm.Write(old, s.stated(), fp)
 	f.Close()
 	if err != nil {
 		t.Fatal(err)

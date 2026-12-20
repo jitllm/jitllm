@@ -35,7 +35,7 @@ func TestSectionsRoundTrip(t *testing.T) {
 		t.Errorf("config round-trip:\n got %+v\nwant %+v", got, cfg)
 	}
 
-	vis := &Vision{
+	vis := &before36{
 		NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 		ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Code: 1},
 		Mean: [3]float32{0.5, 0.5, 0.5}, Std: [3]float32{0.5, 0.5, 0.5}, Flags: FlagGELU,
@@ -48,7 +48,7 @@ func TestSectionsRoundTrip(t *testing.T) {
 		t.Errorf("vision round-trip:\n got %+v\nwant %+v", gv, vis)
 	}
 	// The optional tail, alone and with the fields before it set.
-	for _, tail := range []Vision{{MinPixels: 65536, MaxPixels: 921600},
+	for _, tail := range []before36{{MinPixels: 65536, MaxPixels: 921600},
 		{MinTiles: 1, MaxTiles: 12, WinPattern: 8, WinSize: 112, MinPixels: 3136, MaxPixels: 313600},
 		{TileSize: 512, Tolerance: 2},
 		{MinTiles: 2, MaxTiles: 10, MinPixels: 65536, MaxPixels: 262144, TileSize: 512, Tolerance: 2}} {
@@ -80,7 +80,7 @@ func TestSectionsRoundTrip(t *testing.T) {
 		}
 	}
 	v := *vis
-	v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 1, NFFN: 8, Eps: 1e-5, Projector: Projector{Name: "audio"}}
+	v.Audio = &clipBefore36{NLayer: 1, NEmbd: 8, NHead: 1, NFFN: 8, Eps: 1e-5, Projector: Projector{Name: "audio"}}
 	if gv, err := decodeVision(encodeVision(&v)); err != nil || !reflect.DeepEqual(gv, &v) {
 		t.Errorf("vision round-trip with its audio tower's label (%v):\n got %+v\nwant %+v", err, gv, &v)
 	}

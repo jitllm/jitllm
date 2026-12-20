@@ -89,7 +89,7 @@ func StreamGGUFs(src, mmproj Remote, dst string, fp jlm.Fingerprint, opts ...Opt
 			}
 		}
 	}
-	var s *jlm.Source
+	var s *source
 	for {
 		var held uint64
 		for _, sf := range files {
@@ -104,7 +104,7 @@ func StreamGGUFs(src, mmproj Remote, dst string, fp jlm.Fingerprint, opts ...Opt
 				src.Name(), held>>20, ErrStreamHolds)
 		}
 		var berr error
-		s, berr = buildCaught(func() (*jlm.Source, error) {
+		s, berr = buildCaught(func() (*source, error) {
 			s, err := buildGGUF(text.f, vf, src.Name(), mmName, o)
 			if err != nil {
 				return nil, err
@@ -162,7 +162,7 @@ func StreamGGUFs(src, mmproj Remote, dst string, fp jlm.Fingerprint, opts ...Opt
 	if fp.Writer == "" {
 		fp.Writer = jlm.WriterID()
 	}
-	return jlm.Write(dst, s, fp)
+	return jlm.Write(dst, s.stated(), fp)
 }
 
 // ErrStreamHolds is StreamGGUFs refusing a model whose conversion reads more
@@ -261,7 +261,7 @@ func (sf *streamFile) allHeld(off, n uint64) bool {
 // tensor not yet read is zeros and a build may fail on them -- even panic,
 // dividing by a zero it read. That failure is the build asking for bytes:
 // the pages it touched say which, and the next build has them.
-func buildCaught(build func() (*jlm.Source, error)) (s *jlm.Source, err error) {
+func buildCaught(build func() (*source, error)) (s *source, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			s, err = nil, fmt.Errorf("convert: %v", r)

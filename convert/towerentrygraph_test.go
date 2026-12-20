@@ -41,8 +41,8 @@ func denseFactsOf(f *jlm.File) graph.Facts {
 // vocabulary, enough for a statement to be built over the inventory it binds
 // and over the pieces it tokenizes: a head that marks rows counts the ids of
 // the piece between them.
-func sourceOfFile(f *jlm.File) *jlm.Source {
-	s := &jlm.Source{Config: f.Config(), Vision: f.Vision(), Vocab: f.Vocab()}
+func sourceOfFile(f *jlm.File) *source {
+	s := newSource(&jlm.Source{Config: f.Config(), Vocab: f.Vocab()})
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index,

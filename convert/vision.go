@@ -232,7 +232,7 @@ func f32ToF16(f float32) uint16 {
 // frames differ, so the second plane stays in the container beside the sum
 // (RoleVPatchEmbd2), and a video's pair of frames runs as
 // x0*(W0+W1) + (x1-x0)*W1 = x0*W0 + x1*W1.
-func foldPatchPlanes(s *jlm.Source) error {
+func foldPatchPlanes(s *source) error {
 	var base *jlm.Tensor
 	for i := range s.Tensors {
 		if s.Tensors[i].Role == jlm.RoleVPatchEmbd && s.Tensors[i].Index < 0 {

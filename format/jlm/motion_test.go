@@ -8,8 +8,8 @@ import (
 // sampleMotion is a motion denoiser of one layer a stage over a skeleton
 // of three joints: an entry and a readout of the step's floats, two
 // chained blocks and a head.
-func sampleMotion() *Motion {
-	return &Motion{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, Eps: 1e-5, TextWidth: 16, TextRows: 4,
+func sampleMotion() *rowsBefore36 {
+	return &rowsBefore36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, Eps: 1e-5, TextWidth: 16, TextRows: 4,
 		Dim: 45, RootDim: 5, LocalDim: 4, Joints: 3, FPS: 30, MaxFrames: 6, Steps: 10, DefaultSteps: 4,
 		CFG: [2]float32{2, 1.5}, Windows: 3, FreeWindows: 2, Parents: []int32{0, 0, 1},
 		Tower: &Tower{Version: TowerVersion,
@@ -31,7 +31,7 @@ func TestMotionRoundTrips(t *testing.T) {
 	if err := m.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []*Vision{{Motion: m},
+	for _, v := range []*before36{{Motion: m},
 		{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16, ProjDim: 960, Eps: 1e-6,
 			Projector: Projector{Name: "tower"}, Tower: sampleTower(t), Motion: m}} {
 		got, err := decodeVision(encodeVision(v))

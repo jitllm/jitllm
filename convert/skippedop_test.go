@@ -44,7 +44,7 @@ func TestAnOpWhoseWeightTheModelLacksIsNotAStep(t *testing.T) {
 			s.Tensors = append(s.Tensors, jlm.Tensor{Role: jlm.RoleAttnNorm, Block: 0, Index: -1,
 				Type: jlm.TypeF32, NDim: 1, Dims: [4]uint64{8}})
 		}
-		g, _, err := blockGraphOf(cfg, s, 0, 0, jlm.OwnerTokens, recipe, used, jinja.NewDict(), names, nil)
+		g, _, err := blockGraphOf(cfg, newSource(s), 0, 0, jlm.OwnerTokens, recipe, used, jinja.NewDict(), names, nil)
 		if err != nil {
 			t.Fatalf("the stated block: %v", err)
 		}

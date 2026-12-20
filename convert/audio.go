@@ -17,7 +17,7 @@ import (
 // for an mmproj with none or of an audio projector the library does not
 // state. The statement (projectors.json's audio entries) gives its
 // geometry, its tensors' names and layouts, and its tower.
-func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jlm.Tensor, error) {
+func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*audioFront, []jlm.Tensor, error) {
 	if v, ok := f.KV["clip.has_audio_encoder"]; !ok || v.Type != meta.Bool || len(v.Raw) != 1 || v.Raw[0] == 0 {
 		return nil, nil, nil
 	}
@@ -152,7 +152,7 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 	// The clip's statement reads no source keys yet: an expression that asks
 	// for one is undefined and refused, never silently zero.
 	took, tookDone := towerTakes(taken, proj)
-	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", &jlm.Source{Tensors: out}, a.Projector, audioGeom(a),
+	if a.Tower, err = st.Tower.stateOf("convert/projectors.json", newSource(&jlm.Source{Tensors: out}), a.Projector, audioGeom(a),
 		jinja.NewDict(), took, false, audioRunConfig(a), int(nVis)); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
@@ -170,7 +170,7 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 // audioRows is the rows an audio block is formed for: the centred frames of
 // the longest clip (one more than its hops), halved three times as the
 // subsampling's stride-two convolutions padded by one halve them.
-func audioRows(a *jlm.Audio) int {
+func audioRows(a *audioFront) int {
 	t := int(a.MaxSamples/a.Hop) + 1
 	for range 3 {
 		t = (t + 1) / 2
@@ -313,7 +313,7 @@ func (l *audioLayout) resolve(name string) (*audioLay, error) {
 		out.conv[role(n)] = w
 	}
 	for field, w := range l.Widths {
-		if audioFields(&jlm.Audio{})[field] == nil || w.Of == "" || w.Dim < 0 || w.Dim >= len(jlm.Tensor{}.Dims) {
+		if audioFields(&audioFront{})[field] == nil || w.Of == "" || w.Dim < 0 || w.Dim >= len(jlm.Tensor{}.Dims) {
 			return nil, fmt.Errorf("convert: projectors.json: audio %s: width %s is no geometry field, or no tensor's dimension", name, field)
 		}
 		out.widths[role(w.Of)] = audioWidthOf{field, w.Dim}
@@ -327,7 +327,7 @@ func (l *audioLayout) resolve(name string) (*audioLay, error) {
 // depthwise filter F32 as the file lays it out (channel-major), a vector of
 // the width one vector, and a relative-position projection the table of the
 // projected positions.
-func (l *audioLay) block(e jlm.Tensor, a *jlm.Audio) ([]jlm.Tensor, error) {
+func (l *audioLay) block(e jlm.Tensor, a *audioFront) ([]jlm.Tensor, error) {
 	d := int(a.NEmbd)
 	switch {
 	case l.halves[e.Role] != 0:
@@ -454,7 +454,7 @@ func (l *audioLay) subsampling(e *jlm.Tensor) error {
 
 // channelLast reorders a matrix's inputs from a channel-major flattening
 // (c*F + f) of the subsampling's channels to channel-last (f*C + c).
-func channelLast(e *jlm.Tensor, a *jlm.Audio) error {
+func channelLast(e *jlm.Tensor, a *audioFront) error {
 	vals, err := normF32(e)
 	if err != nil {
 		return err
@@ -537,7 +537,7 @@ func foldBiasShift(out []jlm.Tensor, biasRole, scaleRole, shiftRole jlm.Role) ([
 // stored F32: the DFT bases with a symmetric Hann window of Window samples
 // folded in (torch.hann_window(Window, periodic=False)), centred in the
 // NFFT frame as torch.stft pads it, and librosa's Slaney filterbank.
-func (l *audioLay) frontTables(a *jlm.Audio) []jlm.Tensor {
+func (l *audioLay) frontTables(a *audioFront) []jlm.Tensor {
 	n, win, nm := int(a.NFFT), int(a.Window), int(a.MelBins)
 	bins := n/2 + 1
 	var out []jlm.Tensor
@@ -595,7 +595,7 @@ func withoutAudio(f *meta.File) *meta.File {
 // audioRunConfig is the block facts an audio front's graphs are built over:
 // its blocks' width, heads and epsilon, as runConfig is a picture tower's.
 // Every row of a clip reads every other, so its blocks are no token's.
-func audioRunConfig(a *jlm.Audio) *jlm.Config {
+func audioRunConfig(a *audioFront) *jlm.Config {
 	heads := a.NHead
 	if heads == 0 {
 		heads = 1

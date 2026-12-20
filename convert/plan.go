@@ -86,7 +86,7 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 	}
 	s.Origin = originOf(name, shards)
 	stateToolForm(s, o.taken)
-	h, size, err := jlm.Plan(s, jlm.Fingerprint{Writer: jlm.WriterID()})
+	h, size, err := jlm.Plan(s.stated(), jlm.Fingerprint{Writer: jlm.WriterID()})
 	if err != nil {
 		return nil, err
 	}

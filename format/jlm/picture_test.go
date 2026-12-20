@@ -39,7 +39,7 @@ func testGeometry() *PictureGeometry {
 // back; a section whose tail holds bytes past its records is refused.
 func TestGeometryRoundTrips(t *testing.T) {
 	for i, video := range []bool{false, true, false} {
-		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
 		v.Tower.Geometry = testGeometry()
 		if g := v.Tower.Geometry; i == 2 {

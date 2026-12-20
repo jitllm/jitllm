@@ -54,7 +54,7 @@ func TestAStatedMatVecReadsItsMatrixsWidth(t *testing.T) {
 			s := &jlm.Source{Config: cfg, Tensors: []jlm.Tensor{{
 				Role: jlm.RoleAttnOut, Block: 0, Index: -1, Type: jlm.TypeF32,
 				NDim: 2, Dims: [4]uint64{c.k, row}}}}
-			g, _, err := blockGraphOf(cfg, s, 0, 0, jlm.OwnerTokens, recipe, used, jinja.NewDict(), names, nil)
+			g, _, err := blockGraphOf(cfg, newSource(s), 0, 0, jlm.OwnerTokens, recipe, used, jinja.NewDict(), names, nil)
 			if err != nil {
 				t.Fatalf("the stated block: %v", err)
 			}

@@ -213,7 +213,7 @@ func TestThePublishersGenerationConfigIsTheDraw(t *testing.T) {
 		{"", keys},
 	} {
 		g := keys
-		s := &jlm.Source{Config: &jlm.Config{Generation: &g}}
+		s := newSource(&jlm.Source{Config: &jlm.Config{Generation: &g}})
 		o := &options{modelConfig: c.config}
 		if err := o.applyGenerationConfig(s); err != nil {
 			t.Fatal(err)

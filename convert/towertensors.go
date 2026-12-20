@@ -75,7 +75,7 @@ func readTowerTensors() (*towerTensors, error) {
 }
 
 // towerVocabOf is v's projector's tower names, over the text vocabulary.
-func towerVocabOf(v *jlm.Vision, text tensorNames) (*towerVocab, error) {
+func towerVocabOf(v *vision, text tensorNames) (*towerVocab, error) {
 	t, err := readTowerTensors()
 	if err != nil {
 		return nil, err

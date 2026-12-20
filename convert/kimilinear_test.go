@@ -20,7 +20,7 @@ const klDir = "synth-kimilinear"
 // synth-kimilinear interleaves its layer kinds (linear, full, linear) on
 // purpose: a reader that treats the kind map as a prefix gives the middle
 // block the wrong graph while every shape still checks out.
-func kimiSource(t testing.TB) (*jlm.Source, *safetensors.File) {
+func kimiSource(t testing.TB) (*source, *safetensors.File) {
 	t.Helper()
 	dir := testmodels.Path(klDir)
 	p := filepath.Join(dir, "model.safetensors")
@@ -40,7 +40,7 @@ func kimiSource(t testing.TB) (*jlm.Source, *safetensors.File) {
 	return s, f
 }
 
-func klTensor(t testing.TB, s *jlm.Source, role jlm.Role, block int32) *jlm.Tensor {
+func klTensor(t testing.TB, s *source, role jlm.Role, block int32) *jlm.Tensor {
 	t.Helper()
 	for i := range s.Tensors {
 		if s.Tensors[i].Role == role && s.Tensors[i].Block == block {
@@ -265,7 +265,7 @@ func TestKimiDenseBlockTakesTheCheckpointsSpelling(t *testing.T) {
 
 // klSameTensors requires b to carry every tensor of a, by role and block, with
 // the same shape and bytes.
-func klSameTensors(t *testing.T, a, b *jlm.Source) {
+func klSameTensors(t *testing.T, a, b *source) {
 	t.Helper()
 	if len(a.Tensors) != len(b.Tensors) {
 		t.Fatalf("%d tensors against %d", len(a.Tensors), len(b.Tensors))

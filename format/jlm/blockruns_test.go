@@ -18,8 +18,8 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 	f := &File{
 		H:   &Header{NBlocks: 25, NVisBlocks: 5},
 		cfg: &Config{NLayer: 24, NEmbd: 64, NFFN: 128, Blocks: BlockGraphs{Of: make([]uint16, 25), Graphs: []string{""}}},
-		vis: &Vision{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64, Tower: &Tower{},
-			Audio: &Audio{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Tower: &Tower{}}},
+		vis: &before36{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64, Tower: &Tower{},
+			Audio: &clipBefore36{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Tower: &Tower{}}},
 	}
 	runs := f.BlockRuns()
 

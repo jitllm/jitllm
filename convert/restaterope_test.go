@@ -62,7 +62,7 @@ func TestRestatedRotaryTableIsAFreshConversion(t *testing.T) {
 			}{{tc.bits, true}, {tc.wrong, false}} {
 				s.Config.Flags = flags | arm.bits
 				old := filepath.Join(dir, "old"+jlm.Ext)
-				if _, err := jlm.Write(old, s, fp); err != nil {
+				if _, err := jlm.Write(old, s.stated(), fp); err != nil {
 					t.Fatal(err)
 				}
 				if c, err := jlm.Open(old); err != nil {

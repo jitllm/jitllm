@@ -19,7 +19,7 @@ import (
 // tower's outside one are every trailing dimension's, because a stack of
 // tables is its tables' rows back to back. A shape stated here that the load
 // side reads otherwise is refused at load by Verify, naming the role.
-func towerDenseFacts(s *jlm.Source, own jlm.Owner) graph.Facts {
+func towerDenseFacts(s *source, own jlm.Owner) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
@@ -49,7 +49,7 @@ func towerDenseFacts(s *jlm.Source, own jlm.Owner) graph.Facts {
 // reads it off the record -- the merge the entry patches by, and the window a
 // block attends over in merged rows. Both come from the record, so what the
 // statement reads and what runs it cannot disagree.
-func towerGraphFacts(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) map[string]jinja.Value {
+func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Tower) map[string]jinja.Value {
 	out := towerFacts(s, geom, src)
 	merge, window := 1, 0
 	if t != nil && t.Shape != nil {
@@ -63,7 +63,7 @@ func towerGraphFacts(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) map[str
 // towerFactNames are the names a tower's statement may read beside a block's,
 // taken from the namespace itself so the two cannot drift: a name added there
 // is a name a statement may read, with nothing else to update.
-func towerFactNames(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) []string {
+func towerFactNames(s *source, geom, src jinja.Value, t *jlm.Tower) []string {
 	out := slices.Collect(maps.Keys(towerGraphFacts(s, geom, src, t)))
 	slices.Sort(out)
 	return out
@@ -84,7 +84,7 @@ func towerFactNames(s *jlm.Source, geom, src jinja.Value, t *jlm.Tower) []string
 // copy so a statement that cannot be bound at all is refused here, where there
 // is a file and a person in front of it, rather than at load. What is returned
 // is the UNBOUND graph: the engine binds it per class.
-func towerGraphOf(rc *jlm.Config, s *jlm.Source, own jlm.Owner, g *mjGraph, used []*mjGraph,
+func towerGraphOf(rc *jlm.Config, s *source, own jlm.Owner, g *mjGraph, used []*mjGraph,
 	src jinja.Value, tower map[string]jinja.Value, names tensorNames, probe [2]int,
 	taken map[string]bool) (*graph.Graph, error) {
 	bf := blockFactsOf(rc, s, 0, own, names.forTower())
@@ -141,7 +141,7 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 //
 // A tower whose statement cannot be built, or cannot be bound for every
 // class, is refused HERE, naming the step, rather than at load.
-func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value, geom jinja.Value,
+func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *source, src jinja.Value, geom jinja.Value,
 	own jlm.Owner, embd int, taken map[string]bool) error {
 	if t == nil || lt.EntryGraph == nil {
 		return nil
@@ -187,7 +187,7 @@ func stateTowerGraphs(t *jlm.Tower, lt *mjTower, s *jlm.Source, src jinja.Value,
 		if err != nil {
 			return err
 		}
-		g, err := towerGraphOf(runConfig(s.Vision), s, own, part.said, used, src, tower, names,
+		g, err := towerGraphOf(runConfig(s.front), s, own, part.said, used, src, tower, names,
 			[2]int{24, 16}, taken)
 		if err != nil {
 			return fmt.Errorf("the %s's stated graph: %w", part.what, err)
@@ -231,7 +231,7 @@ func videoTo(lt *mjTower, t *jlm.Tower) *string {
 // A chained block's rows are a number when the graph is built, not an
 // expression in a picture class's grid: the chain's first grid comes from the
 // tower's own size and every block after it from the one before.
-func chainBlockGraphOf(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *mjGraph, used []*mjGraph,
+func chainBlockGraphOf(rc *jlm.Config, s *source, li int, own jlm.Owner, g *mjGraph, used []*mjGraph,
 	src jinja.Value, extra map[string]jinja.Value, names tensorNames,
 	taken map[string]bool) (*graph.Graph, error) {
 	bf := blockFactsOf(rc, s, li, own, names.forTower())
@@ -267,7 +267,7 @@ func chainBlockGraphOf(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, g *
 // Its inputs are the rows the block before it left and, past them, the rows of
 // whichever earlier block its kind reads -- each as many rows as the chain
 // carries at that point, which is a number here.
-func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said *mjGraph,
+func chainBlockGraph(rc *jlm.Config, s *source, li int, own jlm.Owner, said *mjGraph,
 	src jinja.Value, extra map[string]jinja.Value, names tensorNames, cb *jlm.ChainBlock,
 	taken map[string]bool) (string, [2]int, error) {
 	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(extra))...); err != nil {
@@ -301,7 +301,7 @@ func chainBlockGraph(rc *jlm.Config, s *jlm.Source, li int, own jlm.Owner, said 
 // not beside the other families', whose entry and head read nothing of the
 // sort. A chained tower's rows are numbers throughout: its grid comes from
 // the tower's own size rather than from a picture class.
-func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config, src jinja.Value,
+func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Tower, rc *jlm.Config, src jinja.Value,
 	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int, num func(string) (float64, error),
 	taken map[string]bool) error {
 	// A front whose entry states no graph yet keeps its programs; a motion
@@ -333,8 +333,8 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 		}
 	}
 	probe := [2]int{1, 1}
-	if out.Shape != nil && out.Shape.Patch >= 1 && s.Vision != nil {
-		if side := int(s.Vision.ImageSize) / int(out.Shape.Patch); side >= 1 {
+	if out.Shape != nil && out.Shape.Patch >= 1 && s.front != nil {
+		if side := int(s.front.ImageSize) / int(out.Shape.Patch); side >= 1 {
 			probe = [2]int{side, side}
 		}
 	}
@@ -372,7 +372,7 @@ func chainTowerGraphs(s *jlm.Source, lt *mjTower, out *jlm.Tower, rc *jlm.Config
 // towerTapFacts is what a tower's tap at index binds: the tensors stored
 // beside the blocks at that index of the dense region, as the load side reads
 // them (model.Model.towerTapFacts).
-func towerTapFacts(s *jlm.Source, own jlm.Owner, index int32) graph.Facts {
+func towerTapFacts(s *source, own jlm.Owner, index int32) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
@@ -401,7 +401,7 @@ func towerTapFacts(s *jlm.Source, own jlm.Owner, index int32) graph.Facts {
 // to what its program lowers to. A tap reads the rows its block leaves and
 // writes as many as the head does, so it is one graph for every class like
 // the head's.
-func towerTapGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, src jinja.Value,
+func towerTapGraph(rc *jlm.Config, s *source, own jlm.Owner, said *mjGraph, src jinja.Value,
 	tower map[string]jinja.Value, names tensorNames, index int32, probe [2]int, rows int,
 	taken map[string]bool) (string, error) {
 	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(tower))...); err != nil {
@@ -446,7 +446,7 @@ func towerTapGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, 
 // towerReadoutGraph is a denoiser's readout as the container stores it, held
 // to what its program lowers to. It reads nothing: its first step takes the
 // step's own floats from the request's table.
-func towerReadoutGraph(rc *jlm.Config, s *jlm.Source, own jlm.Owner, said *mjGraph, src jinja.Value,
+func towerReadoutGraph(rc *jlm.Config, s *source, own jlm.Owner, said *mjGraph, src jinja.Value,
 	facts map[string]jinja.Value, names tensorNames, rows int,
 	taken map[string]bool) (string, error) {
 	if err := said.check(names.forTower(), slices.Sorted(maps.Keys(facts))...); err != nil {

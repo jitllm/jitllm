@@ -11,7 +11,7 @@ import (
 // sampleTower is a stated tower of every part, SmolVLM's shape.
 func sampleTower(t *testing.T) *Tower {
 	t.Helper()
-	act, err := (&Vision{Flags: FlagGELU}).Activation(false)
+	act, err := (&before36{Flags: FlagGELU}).Activation(false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,8 +39,8 @@ func sampleTower(t *testing.T) *Tower {
 // tower writes reads back as no audio), and a record with no tower reads as
 // none.
 func TestTowerRoundTrips(t *testing.T) {
-	for _, aud := range []*Audio{nil, {NLayer: 2, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8}} {
-		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+	for _, aud := range []*clipBefore36{nil, {NLayer: 2, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8}} {
+		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Audio: aud, Tower: sampleTower(t)}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {
@@ -50,7 +50,7 @@ func TestTowerRoundTrips(t *testing.T) {
 			t.Fatalf("audio %v: the vision record came back as\n%+v\nnot\n%+v", aud != nil, got, v)
 		}
 	}
-	plain := &Vision{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6}
+	plain := &before36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6}
 	got, err := decodeVision(encodeVision(plain))
 	if err != nil || got.Tower != nil || got.Audio != nil {
 		t.Fatalf("a record with no tower read back as %+v, %v", got, err)
@@ -93,12 +93,12 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 			t.Errorf("%s: Valid = %v, want an error naming %q", c.name, err, c.want)
 			continue
 		}
-		v := &Vision{NLayer: 1, NEmbd: 8, NHead: 2, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6, Tower: tw}
+		v := &before36{NLayer: 1, NEmbd: 8, NHead: 2, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6, Tower: tw}
 		if _, err := decodeVision(encodeVision(v)); err == nil {
 			t.Errorf("%s: the decoder read it", c.name)
 		}
 	}
-	b := encodeVision(&Vision{NLayer: 12, NEmbd: 768, NHead: 12, ImageSize: 512, PatchSize: 16, Scale: 4,
+	b := encodeVision(&before36{NLayer: 12, NEmbd: 768, NHead: 12, ImageSize: 512, PatchSize: 16, Scale: 4,
 		Eps: 1e-6, Tower: sampleTower(t)})
 	// The graph record is the LAST of the section's optional tail records, so
 	// a cut that removes the whole of it leaves a container from before it,
@@ -138,8 +138,8 @@ func graphsRecordAt(t *testing.T, b []byte) int {
 // until a class did not divide. And the record is written in the section's
 // tail, so a container from before it must still be byte for byte itself.
 func TestATowersStoredGraphsReadBack(t *testing.T) {
-	mk := func() *Vision {
-		return &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+	mk := func() *before36 {
+		return &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
 	}
 	// The bare arm is a container from BEFORE the record: a tower stating no

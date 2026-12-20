@@ -885,8 +885,13 @@ type SSMConfig struct {
 	NHeadV     uint32 // value heads, which is also how many decay rates there are
 }
 
-// Vision is the tower's description. Present only in a tower's source.
-type Vision struct {
+// before36 is how a container written before version 36 stated the runs of
+// blocks the prompt's inputs go through: one record holding their counts and
+// nesting the others, each with the statement its blocks run. From 36 on a
+// run carries its own statement and no such record is written, so this is a
+// READER of old bytes and nothing else builds one. Its field names are the
+// names those bytes carry, and they do not move.
+type before36 struct {
 	NLayer    uint32
 	NEmbd     uint32
 	NHead     uint32
@@ -929,14 +934,14 @@ type Vision struct {
 	Tolerance float32
 
 	// Audio is the container's audio tower, nil for none: its blocks follow
-	// the vision blocks in the tower's page array (see Audio). An optional
+	// the vision blocks in the tower's page array (see clipBefore36). An optional
 	// tail of the record; a stated tower after it with no audio writes it
 	// as zeros, which reads back as none.
-	Audio *Audio
+	Audio *clipBefore36
 
 	// Motion is the container's motion denoiser, nil for none: its blocks
-	// follow the audio blocks in the tower's page array (see Motion).
-	Motion *Motion
+	// follow the audio blocks in the tower's page array (see rowsBefore36).
+	Motion *rowsBefore36
 
 	// Tower is the tower as the converter states it (Tower), nil for a
 	// container converted before towers were stated, which must be

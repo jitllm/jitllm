@@ -75,12 +75,12 @@ func testPictureVideo() *Video {
 // not read, are refused rather than read.
 func TestVideoRoundTrips(t *testing.T) {
 	for _, audio := range []bool{false, true} {
-		v := &Vision{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
+		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
 			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
 		// The frames' geometry is written after the picture's.
 		v.Tower.Geometry = testGeometry()
 		if audio {
-			v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000, Tower: sampleTower(t)}
+			v.Audio = &clipBefore36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000, Tower: sampleTower(t)}
 		}
 		got, err := decodeVision(encodeVision(v))
 		if err != nil {

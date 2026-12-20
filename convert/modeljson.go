@@ -1132,7 +1132,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		if proj == "" {
 			return nil, fmt.Errorf("convert: %s states a picture side and names no projector", mj.name)
 		}
-		a.picture = func(c *Config) (*jlm.Vision, error) {
+		a.picture = func(c *Config) (*vision, error) {
 			st.mu.Lock()
 			env := st.env
 			st.mu.Unlock()
@@ -1153,7 +1153,7 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 				}
 				return uint32(n), nil
 			}
-			v := &jlm.Vision{Projector: jlm.Projector{Name: proj}}
+			v := &vision{Projector: jlm.Projector{Name: proj}}
 			for _, f := range []struct {
 				what string
 				src  string

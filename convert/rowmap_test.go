@@ -35,7 +35,7 @@ func TestAStatementNamesItsRowMapAndItsExtent(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &jlm.Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NFFN: 16, RMSEps: 1e-6}
-	s := &jlm.Source{Config: c}
+	s := newSource(&jlm.Source{Config: c})
 	// Built as a tower's entry is built: at no block of its own, its extents
 	// bound to a probe grid and verified there, and returned unbound.
 	build := func(g *mjGraph) (*graph.Graph, error) {

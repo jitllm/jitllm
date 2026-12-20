@@ -10,14 +10,14 @@ import "testing"
 func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
 	for _, c := range []struct {
 		name  string
-		vis   *Vision
+		vis   *before36
 		wants bool
 	}{
 		{"no record at all", nil, false},
-		{"a clip's entry alone", &Vision{Audio: &Audio{NLayer: 17, Tower: &Tower{}}}, false},
-		{"a denoiser's entry alone", &Vision{Motion: &Motion{NLayer: 8, Tower: &Tower{}}}, false},
-		{"a stated tower", &Vision{NLayer: 12, Tower: &Tower{}}, true},
-		{"a tower beside a clip's entry", &Vision{NLayer: 12, Tower: &Tower{}, Audio: &Audio{NLayer: 17, Tower: &Tower{}}}, true},
+		{"a clip's entry alone", &before36{Audio: &clipBefore36{NLayer: 17, Tower: &Tower{}}}, false},
+		{"a denoiser's entry alone", &before36{Motion: &rowsBefore36{NLayer: 8, Tower: &Tower{}}}, false},
+		{"a stated tower", &before36{NLayer: 12, Tower: &Tower{}}, true},
+		{"a tower beside a clip's entry", &before36{NLayer: 12, Tower: &Tower{}, Audio: &clipBefore36{NLayer: 17, Tower: &Tower{}}}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &File{vis: c.vis}

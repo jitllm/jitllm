@@ -390,7 +390,7 @@ const (
 	RoleSSMGA Role = 115 // output gate down-projection, NEmbd -> r
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
-	// Vision tower. Its blocks are a second page array (see Role.Vision).
+	// before36 tower. Its blocks are a second page array (see Role.Vision).
 	RoleVPatchEmbd    Role = 64
 	RoleVPatchBias    Role = 65
 	RoleVPosEmbd      Role = 66
@@ -968,7 +968,7 @@ func TypeOf(t quant.Type) (Type, bool) {
 	return 0, false
 }
 
-// Vision reports whether this role belongs to the vision tower, which decides
+// before36 reports whether this role belongs to the vision tower, which decides
 // which page array the tensor lives in: one container, two arrays. There are
 // two arrays because one page size is wrong in both directions (SmolVLM's tower
 // blocks are twice its text blocks; a 30B's text blocks are a hundred times
