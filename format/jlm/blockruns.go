@@ -225,6 +225,31 @@ func decodeBlockRuns(r *rbuf) []BlockRun {
 	return out
 }
 
+// RunsRestated is RunsOf with the graphs an earlier statement attached kept,
+// matched by what each run is for. A conversion states a run's graphs before
+// the counts beside them are known -- a tower states the picture's blocks
+// while the trunk's block graphs do not exist yet, so PredictionBlocks has
+// nothing to read -- and a record frozen then names one run too few. The
+// counts are taken afresh here, once everything is stated, and the graphs are
+// carried over, so the runs and the graphs cannot disagree.
+func RunsRestated(c *Config, v *Vision, prev []BlockRun) []BlockRun {
+	// The old record must not be the input to its own replacement: HeadBlocks
+	// and PredictionBlocks read c.Runs and treat a record that states no run
+	// of a use as stating none, so a frozen record keeps its own omission.
+	// Cleared, they derive the counts from the blocks themselves.
+	c.Runs = nil
+	out := RunsOf(c, v)
+	for i := range out {
+		for j := range prev {
+			if prev[j].Use == out[i].Use && prev[j].Reads == out[i].Reads && prev[j].Graphs != nil {
+				out[i].Graphs = prev[j].Graphs
+				break
+			}
+		}
+	}
+	return out
+}
+
 // WithRunGraphs is rs with the graphs g attached to the run that reads r. A
 // run states the graphs of the blocks it covers; the rest are left as they
 // were.

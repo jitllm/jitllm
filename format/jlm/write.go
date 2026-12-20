@@ -428,9 +428,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 	// them itself is left alone; the rest take the runs its record's pieces
 	// make, which is the same derivation a container written before them is
 	// read by, so the two cannot disagree.
-	if len(src.Config.Runs) == 0 {
-		src.Config.Runs = RunsOf(src.Config, src.Vision)
-	}
+	src.Config.Runs = RunsRestated(src.Config, src.Vision, src.Config.Runs)
 	// --- pass 1: shapes and sizes, no packing ------------------------------
 	es := make([]Entry, 0, len(src.Tensors))
 	// Two page arrays, one file: a vision block gets its own array only
