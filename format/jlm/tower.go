@@ -715,8 +715,13 @@ func encodeTowerWhole(w *wbuf, t *Tower) {
 	w.str(t.EntryGraph)
 	w.str(t.HeadGraph)
 	w.str(t.ReadoutGraph)
+	w.i32(t.ChainGroup)
 	for i := range t.Chain {
 		w.str(t.Chain[i].Graph)
+		w.u32(uint32(len(t.Chain[i].From)))
+		for _, b := range t.Chain[i].From {
+			w.i32(b)
+		}
 	}
 	for i := range t.Taps {
 		w.str(t.Taps[i].Graph)
@@ -751,8 +756,13 @@ func decodeTowerWhole(r *rbuf) *Tower {
 		return nil
 	}
 	t.EntryGraph, t.HeadGraph, t.ReadoutGraph = r.str(), r.str(), r.str()
+	t.ChainGroup = r.i32()
 	for i := range t.Chain {
 		t.Chain[i].Graph = r.str()
+		t.Chain[i].From = nil
+		for range r.count(4) {
+			t.Chain[i].From = append(t.Chain[i].From, r.i32())
+		}
 	}
 	for i := range t.Taps {
 		t.Taps[i].Graph = r.str()
