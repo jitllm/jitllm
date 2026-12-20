@@ -1460,7 +1460,7 @@ input	engine/forward.go	"model: the placement names block %d of %d"
 context	engine/forward.go	"the draw"
 context	engine/forward.go	"the greedy token"
 bug	engine/forward.go	"model: %d rotary tables, past the %d a call carries"	the front end states at most nn.MaxRopeTables rotaries; one more is a front end the call's array was not grown for
-context	engine/forward.go	"model: the blocks of the segment reading %v: %w"
+context	engine/forward.go	"model: the blocks of the run reading %v: %w"
 context	engine/forward.go	"model: the chained blocks of the segment reading %v: %w"
 bug	engine/histcross.go	"model: block %d's history is read across the CPU and a card, and the device keeps no copy of a history"
 context	engine/histcross.go	"model: block %d's positions %d..%d would not come from its card to the CPU device's copy: %s"
