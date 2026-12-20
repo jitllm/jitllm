@@ -22,12 +22,6 @@ type Source struct {
 	Config  *Config
 	Vocab   *Vocab
 	Tensors []Tensor
-	// carried is the pre-36 record of the runs the prompt's inputs went
-	// through, as the container being migrated holds it: bytes, carried
-	// across unchanged by a migration that republishes below 36. A
-	// conversion states its runs instead (Config.Runs) and leaves this
-	// empty, and nothing writes these bytes from a struct.
-	carried []byte
 	// Origin names the bytes the tensors come from, immutably: a pinned
 	// repository commit and its files, or local files with their sizes and
 	// times. A write of a named origin can be resumed (see Write); "" is a
@@ -417,11 +411,11 @@ func Plan(src *Source, fp Fingerprint) (*Header, uint64, error) {
 // fileLayout is pass 1's result: every entry placed, the encoded sections, and
 // the file's size.
 type fileLayout struct {
-	es                    []Entry
-	h                     *Header
-	cfgb, visb, vocb, fpb []byte
-	expPageSize, total    uint64
-	ver                   uint32 // the version word written
+	es                 []Entry
+	h                  *Header
+	cfgb, vocb, fpb    []byte
+	expPageSize, total uint64
+	ver                uint32 // the version word written
 }
 
 func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
@@ -582,14 +576,6 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 
 	// --- layout -------------------------------------------------------------
 	cfgb := encodeConfigAt(src.Config, ver)
-	// From 36 on every run carries what it runs, so the record the statements
-	// used to be split across is not written at all: a container holds blocks,
-	// graphs and ops in one space. Older versions are still written whole,
-	// because the version word has to mean what the bytes are.
-	var visb []byte
-	if ver < 36 {
-		visb = src.carried
-	}
 	vocb := encodeVocab(src.Vocab)
 	fpb := encodeFP(fp)
 	// The table's size does not depend on the offsets it holds -- they are
@@ -601,8 +587,11 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		StreamGroups: streamGroupsFor(es, int(src.Config.NExpertUsed))}
 	h.CfgOff = HeaderBytes
 	h.CfgLen = uint64(len(cfgb))
+	// No section of its own holds a record of the runs the prompt's inputs go
+	// through: every run carries what it runs. The offsets stay in the header
+	// at this version and name an empty span.
 	h.VisOff = h.CfgOff + h.CfgLen
-	h.VisLen = uint64(len(visb))
+	h.VisLen = 0
 	h.VocOff = h.VisOff + h.VisLen
 	h.VocLen = uint64(len(vocb))
 	h.TabOff = h.VocOff + h.VocLen
@@ -686,7 +675,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 		es[i].DOff, es[i].SCOff = es[i].QSOff+qs, es[i].QSOff+qs
 		total = es[i].QSOff + qs
 	}
-	return &fileLayout{es: es, h: h, cfgb: cfgb, visb: visb, vocb: vocb, fpb: fpb,
+	return &fileLayout{es: es, h: h, cfgb: cfgb, vocb: vocb, fpb: fpb,
 		expPageSize: expPageSize, total: total, ver: ver}, nil
 }
 
@@ -710,7 +699,7 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 // at the journal's count. Anything else starts over.
 func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	es, h, expPageSize, total := l.es, l.h, l.expPageSize, l.total
-	cfgb, visb, vocb, fpb := l.cfgb, l.visb, l.vocb, l.fpb
+	cfgb, vocb, fpb := l.cfgb, l.vocb, l.fpb
 	hdr := make([]byte, HeaderBytes)
 	h.encode(hdr)
 	binary.LittleEndian.PutUint32(hdr[8:], l.ver)
@@ -724,7 +713,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	tmp := PartPath(dst)
 	jn := tmp + journalSuffix
 	journal := src.Origin != ""
-	sum := resumeDigest(src.Origin, hdr, cfgb, visb, vocb, tab, fpb)
+	sum := resumeDigest(src.Origin, hdr, cfgb, vocb, tab, fpb)
 	start := 0
 	if journal {
 		start = resumeAt(tmp, jn, sum, total, len(es))
@@ -758,7 +747,7 @@ func (l *fileLayout) write(dst string, src *Source) (*Header, error) {
 	for _, w := range []struct {
 		off uint64
 		b   []byte
-	}{{0, hdr}, {h.CfgOff, cfgb}, {h.VisOff, visb}, {h.VocOff, vocb},
+	}{{0, hdr}, {h.CfgOff, cfgb}, {h.VocOff, vocb},
 		{h.TabOff, tab}, {h.FPOff, fpb}} {
 		if _, err := out.WriteAt(w.b, int64(w.off)); err != nil {
 			return nil, err

@@ -74,34 +74,40 @@ func testPictureVideo() *Video {
 // the build before this one's statement, and one of a flag this build does
 // not read, are refused rather than read.
 func TestVideoRoundTrips(t *testing.T) {
-	for _, audio := range []bool{false, true} {
-		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
-		// The frames' geometry is written after the picture's.
-		v.Tower.Geometry = testGeometry()
-		if audio {
-			v.Audio = &clipBefore36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8, MaxSamples: 480000, Tower: sampleTower(t)}
-		}
-		got, err := decodeVision(encodeVision(v))
+	// A statement carries its video on its run: there is no section beside
+	// the runs for it to ride in.
+	tw := sampleTower(t)
+	tw.Geometry = testGeometry()
+	if got, err := decodeConfig(encodeConfig(statedConfig(tw, 12))); err != nil {
+		t.Fatal(err)
+	} else if st := statedOf(got, ReadsPixels); st == nil || st.Video != nil {
+		t.Fatalf("a statement with no video read one back: %+v", st)
+	}
+	for _, name := range []string{"pairs", "grid", "pictures"} {
+		vid := map[string]*Video{"pairs": testVideo(), "grid": testGridVideo(),
+			"pictures": testPictureVideo()}[name]
+		tw := sampleTower(t)
+		tw.Geometry = testGeometry()
+		tw.Video = vid
+		got, err := decodeConfig(encodeConfig(statedConfig(tw, 12)))
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		if got.Tower.Video != nil {
-			t.Fatalf("audio %v: a section with no video read one back", audio)
+		st := statedOf(got, ReadsPixels)
+		if st == nil {
+			t.Fatalf("%s: the run read back no statement", name)
 		}
-		for name, vid := range map[string]*Video{"pairs": testVideo(), "grid": testGridVideo(), "pictures": testPictureVideo()} {
-			v.Tower.Video = vid
-			if got, err = decodeVision(encodeVision(v)); err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			if !reflect.DeepEqual(got.Tower.Video, v.Tower.Video) {
-				t.Fatalf("audio %v: the %s video read back as\n%+v\nnot\n%+v", audio, name, got.Tower.Video, v.Tower.Video)
-			}
+		if !reflect.DeepEqual(st.Video, vid) {
+			t.Fatalf("the %s video read back as\n%+v\nnot\n%+v", name, st.Video, vid)
 		}
-		if audio && (got.Audio == nil || got.Audio.Tower == nil) {
-			t.Fatal("the audio tower did not survive the video after it")
+		// The frames' geometry is written after the picture's, so a reader
+		// taking them in the wrong order reads one as the other.
+		if !reflect.DeepEqual(st.Geometry, tw.Geometry) {
+			t.Fatalf("the %s video's picture geometry read back as\n%+v\nnot\n%+v",
+				name, st.Geometry, tw.Geometry)
 		}
 	}
+
 	var w wbuf
 	encodeVideo(&w, testGridVideo())
 	b := append([]byte(nil), w.b...)

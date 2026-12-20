@@ -110,18 +110,14 @@ type BlockRun struct {
 // the uses are told apart here rather than by subtracting counts from one
 // another.
 func (f *File) BlockRuns() []BlockRun {
-	if c := f.cfg; c != nil && len(c.Runs) != 0 {
-		// A run carries the statement it runs. A container written before it
-		// did is upgraded before it is read (jitllm upgrade, migrate35);
-		// nothing here tells one kind of input from another.
-		return append([]BlockRun(nil), c.Runs...)
+	if c := f.cfg; c == nil {
+		return nil
 	}
-	return f.derivedRuns()
+	// A run carries the statement it runs, and every container this build
+	// opens states its runs: nothing here tells one kind of input from
+	// another, and there is no second place the runs could come from.
+	return append([]BlockRun(nil), f.cfg.Runs...)
 }
-
-// derivedRuns is BlockRuns for a container written before it stated them. A
-// container that states its runs never reaches here.
-func (f *File) derivedRuns() []BlockRun { return runsBefore36(f.cfg, f.vis) }
 
 // ModelRuns is the runs a token goes through, derived from the config's own
 // counts: the trunk is its layers, and a head's or a prediction's blocks are
@@ -141,31 +137,6 @@ func ModelRuns(c *Config) []BlockRun {
 	if n := c.PredictionBlocks(); n != 0 {
 		out = append(out, BlockRun{Use: UsePredict, Owner: OwnerTokens, First: c.NLayer, Blocks: n,
 			NEmbd: c.NEmbd, NFFN: c.NFFN})
-	}
-	return out
-}
-
-// RunsOf is ModelRuns followed by the runs the pre-36 record states, each
-// beginning where the one before it ended. Only a container written before
-// the runs carried their own statements is read through it.
-func runsBefore36(c *Config, v *before36) []BlockRun {
-	out := ModelRuns(c)
-	if v == nil {
-		return out
-	}
-	at := uint32(0)
-	run := func(r Reads, blocks, embd, ffn, out uint32, st *Tower) BlockRun {
-		b := BlockRun{Use: UseReads, Reads: r, Owner: OwnerOther, First: at, Blocks: blocks,
-			NEmbd: embd, NFFN: ffn, Out: out, Stated: st}
-		at += blocks
-		return b
-	}
-	out = append(out, run(ReadsPixels, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Tower))
-	if a := v.Audio; a != nil {
-		out = append(out, run(ReadsSamples, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Tower))
-	}
-	if mo := v.Motion; mo != nil {
-		out = append(out, run(ReadsRows, uint32(mo.MotionBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Tower))
 	}
 	return out
 }

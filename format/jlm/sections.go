@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 )
 
 // The encoders and decoders for the container's own sections. One encoding
@@ -890,7 +889,38 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 	if c.Flags.Has(FlagSWAChunked) && c.SWAWindow == 0 {
 		return nil, fmt.Errorf("jlm: chunked attention with no chunk size")
 	}
+	if err := runsValid(c.Runs); err != nil {
+		return nil, err
+	}
 	return c, nil
+}
+
+// runsValid refuses a run whose statement does not describe the blocks the
+// container holds for it. A run states its extent and its statement states
+// what runs over it, and the two are written by different stages of a
+// conversion: a statement chaining a number of blocks other than the run's
+// would run a block the container has no page for, or leave one unrun.
+//
+// Only a chaining statement is held to this. A run whose blocks are selected
+// per block (BlockRun.Graphs) chains nothing and states no chain.
+func runsValid(rs []BlockRun) error {
+	for i := range rs {
+		t := rs[i].Stated
+		if t == nil {
+			continue
+		}
+		// The statement is checked where it is read, so a container stating
+		// something this build cannot run is refused at Open rather than at
+		// the block that trips over it.
+		if err := t.Valid(); err != nil {
+			return fmt.Errorf("the run of %d blocks at %d: %w", rs[i].Blocks, rs[i].First, err)
+		}
+		if len(t.Chain) != 0 && uint32(len(t.Chain)) != rs[i].Blocks {
+			return fmt.Errorf("jlm: the run of %d blocks at %d states a chain of %d",
+				rs[i].Blocks, rs[i].First, len(t.Chain))
+		}
+	}
+	return nil
 }
 
 func bitsSet(f Flags) int {
@@ -899,324 +929,6 @@ func bitsSet(f Flags) int {
 		n++
 	}
 	return n
-}
-
-// --- before36 -------------------------------------------------------------
-
-func encodeVision(v *before36) []byte {
-	if v == nil {
-		return nil
-	}
-	w := &wbuf{}
-	for _, x := range []uint32{v.NLayer, v.NEmbd, v.NHead, v.NFFN, v.ImageSize, v.PatchSize,
-		v.ProjDim, v.Scale} {
-		w.u32(x)
-	}
-	w.f32(v.Eps)
-	w.u16(v.Projector.Code)
-	for i := 0; i < 3; i++ {
-		w.f32(v.Mean[i])
-	}
-	for i := 0; i < 3; i++ {
-		w.f32(v.Std[i])
-	}
-	w.u32(uint32(v.Flags))
-	// The optional tail: a tiling preprocessor's crop count bounds, then the
-	// window attention, each written only when it or a field after it is set,
-	// so every earlier tower's section is byte-identical. The pixel bounds of
-	// a tower read at its own size come third, and a tiler's tile size and
-	// tolerance fourth.
-	label := v.Projector.Name != "" || v.Audio != nil && v.Audio.Projector.Name != ""
-	tile := v.TileSize != 0 || v.Tolerance != 0 || v.Audio != nil || v.Tower != nil || v.Motion != nil || label
-	pix := v.MinPixels != 0 || v.MaxPixels != 0 || tile
-	if v.MinTiles != 0 || v.MaxTiles != 0 || v.WinPattern != 0 || v.WinSize != 0 || pix {
-		w.u32(v.MinTiles)
-		w.u32(v.MaxTiles)
-	}
-	if v.WinPattern != 0 || v.WinSize != 0 || pix {
-		w.u32(v.WinPattern)
-		w.u32(v.WinSize)
-	}
-	if pix {
-		w.u32(v.MinPixels)
-		w.u32(v.MaxPixels)
-	}
-	if tile {
-		w.u32(v.TileSize)
-		w.f32(v.Tolerance)
-	}
-	switch {
-	case v.Audio != nil:
-		encodeAudio(w, v.Audio)
-	case v.Tower != nil || v.Motion != nil || label:
-		encodeAudio(w, &clipBefore36{})
-	}
-	// The motion denoiser before the vision tower's record, opened by its
-	// tag: a container with no motion is the bytes it was.
-	if v.Motion != nil {
-		encodeMotion(w, v.Motion)
-	}
-	if v.Tower != nil {
-		encodeTower(w, v.Tower)
-	}
-	// The audio tower after the vision tower's record, which a reader takes
-	// whole: a container with no audio tower is the bytes it was.
-	if a := v.Audio; a != nil && a.Tower != nil && v.Tower != nil {
-		w.u32(a.MaxSamples)
-		encodeTower(w, a.Tower)
-	}
-	// The video record last, after the audio tower's where there is one: a
-	// container with no video is the bytes it was.
-	if v.Tower != nil && v.Tower.Video != nil {
-		encodeVideo(w, v.Tower.Video)
-	}
-	// The picture's geometry after it, each record opened by its own tag.
-	if v.Tower != nil && v.Tower.Geometry != nil {
-		encodeGeometry(w, v.Tower.Geometry)
-		if v.Tower.Video != nil && v.Tower.Video.Frames != nil {
-			encodeGeometry(w, v.Tower.Video.Frames)
-		}
-	}
-	// The chain's grouping after them, opened by its own tag: a tower whose
-	// chain groups no rows and whose blocks read no earlier block's is the
-	// bytes it was.
-	if ts := groupedTowers(v); len(ts) > 0 {
-		encodeGroups(w, ts)
-	}
-	// The projectors' labels after them, opened by their tag: a container
-	// written before them carries only the codes.
-	if label {
-		w.u32(labelTag)
-		w.str(v.Projector.Name)
-		name := ""
-		if v.Audio != nil {
-			name = v.Audio.Projector.Name
-		}
-		w.str(name)
-	}
-	// The towers' entry and head graphs last, opened by their own tag, with
-	// what a picture's rows are beside them: a tower carrying none of the
-	// three is the bytes it was. A chained tower stores no graphs and states
-	// its shape, so the shape alone opens the record.
-	if ts := graphTowers(v); slices.ContainsFunc(ts, func(t *Tower) bool {
-		return t != nil && (t.EntryGraph != "" || t.HeadGraph != "" || t.Shape != nil ||
-			t.Video != nil && t.Video.EntryGraph != "" || t.ReadoutGraph != "" ||
-			slices.ContainsFunc(t.Chain, func(c ChainBlock) bool { return c.Graph != "" }) ||
-			slices.ContainsFunc(t.Taps, func(p TowerTap) bool { return p.Graph != "" }))
-	}) {
-		encodeGraphs(w, ts)
-	}
-	return w.b
-}
-
-// labelTag opens the projectors' labels in the vision section's tail.
-const labelTag = 0x7fc00004
-
-// graphsTag opens the towers' entry and head graphs in the vision section's
-// tail, after the labels: a quiet NaN of a payload no other tail record's is.
-const graphsTag = 0x7fc00007
-
-// graphsRecord is the graph record's revision: 6 carries a denoiser's readout
-// as a graph, 5 a tower's taps, 4 a chained tower's blocks, 3 a video's entry
-// beside the picture's, and 2 what a picture's rows are beside the graphs.
-const graphsRecord = 6
-
-// encodeGraphs writes each tower's entry and head graphs, in the order the
-// towers were encoded.
-func encodeGraphs(w *wbuf, ts []*Tower) {
-	w.u32(graphsTag)
-	w.u32(graphsRecord)
-	w.u32(uint32(len(ts)))
-	for _, t := range ts {
-		w.str(t.EntryGraph)
-		w.str(t.HeadGraph)
-		if v := t.Video; v != nil {
-			w.str(v.EntryGraph)
-		} else {
-			w.str("")
-		}
-		w.u32(uint32(len(t.Chain)))
-		for i := range t.Chain {
-			w.str(t.Chain[i].Graph)
-		}
-		w.u32(uint32(len(t.Taps)))
-		for i := range t.Taps {
-			w.str(t.Taps[i].Graph)
-		}
-		w.str(t.ReadoutGraph)
-		w.bool(t.Shape != nil)
-		if t.Shape != nil {
-			sh := t.Shape
-			for _, n := range [...]int32{sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Window,
-				sh.Marks, sh.Line, sh.Frame, sh.Trim, sh.Ends} {
-				w.i32(n)
-			}
-			w.bool(sh.RowsAttend)
-		}
-	}
-}
-
-// decodeGraphs reads the graph record into the towers given, in the order
-// they were encoded; a record for more towers than there are is refused.
-func decodeGraphs(r *rbuf, ts []*Tower) {
-	if tag := r.u32(); r.err == nil && tag != graphsTag {
-		r.err = fmt.Errorf("jlm: tower graphs tagged %#x", tag)
-		return
-	}
-	if rev := r.u32(); r.err == nil && rev != graphsRecord {
-		r.err = fmt.Errorf("jlm: tower graphs of revision %d, which this build does not read", rev)
-		return
-	}
-	n := r.u32()
-	if r.err == nil && int(n) > len(ts) {
-		r.err = fmt.Errorf("jlm: graphs for %d towers and the container states %d", n, len(ts))
-		return
-	}
-	for i := range int(n) {
-		e, h, ve := r.str(), r.str(), r.str()
-		if r.err != nil {
-			return
-		}
-		ts[i].EntryGraph, ts[i].HeadGraph = e, h
-		if v := ts[i].Video; v != nil {
-			v.EntryGraph = ve
-		} else if ve != "" {
-			r.err = fmt.Errorf("jlm: tower %d carries a video's entry graph and states no video", i)
-			return
-		}
-		cn := r.u32()
-		if r.err == nil && int(cn) != len(ts[i].Chain) {
-			r.err = fmt.Errorf("jlm: graphs for %d chained blocks and tower %d chains %d", cn, i, len(ts[i].Chain))
-			return
-		}
-		for k := range int(cn) {
-			ts[i].Chain[k].Graph = r.str()
-		}
-		tn := r.u32()
-		if r.err == nil && int(tn) != len(ts[i].Taps) {
-			r.err = fmt.Errorf("jlm: graphs for %d taps and tower %d taps %d", tn, i, len(ts[i].Taps))
-			return
-		}
-		for k := range int(tn) {
-			ts[i].Taps[k].Graph = r.str()
-		}
-		ro := r.str()
-		if r.err != nil {
-			return
-		}
-		ts[i].ReadoutGraph = ro
-		if !r.bool() || r.err != nil {
-			continue
-		}
-		sh := &TowerShape{}
-		for _, f := range [...]*int32{&sh.Patch, &sh.Lead, &sh.Tail, &sh.Merge, &sh.Window,
-			&sh.Marks, &sh.Line, &sh.Frame, &sh.Trim, &sh.Ends} {
-			*f = r.i32()
-		}
-		sh.RowsAttend = r.bool()
-		if r.err != nil {
-			return
-		}
-		ts[i].Shape = sh
-	}
-}
-
-func decodeVision(b []byte) (*before36, error) {
-	if len(b) == 0 {
-		return nil, nil
-	}
-	r := &rbuf{b: b}
-	v := &before36{}
-	for _, p := range []*uint32{&v.NLayer, &v.NEmbd, &v.NHead, &v.NFFN, &v.ImageSize, &v.PatchSize,
-		&v.ProjDim, &v.Scale} {
-		*p = r.u32()
-	}
-	v.Eps = r.f32()
-	v.Projector = Projector{Code: r.u16()}
-	for i := 0; i < 3; i++ {
-		v.Mean[i] = r.f32()
-	}
-	for i := 0; i < 3; i++ {
-		v.Std[i] = r.f32()
-	}
-	v.Flags = Flags(r.u32())
-	// The optional tail; absent is a tower that takes one square and has no
-	// windows.
-	if r.err == nil && len(r.b) > 0 {
-		v.MinTiles, v.MaxTiles = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.WinPattern, v.WinSize = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.MinPixels, v.MaxPixels = r.u32(), r.u32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		v.TileSize, v.Tolerance = r.u32(), r.f32()
-	}
-	if r.err == nil && len(r.b) > 0 {
-		if v.Audio = decodeAudio(r); v.Audio.NLayer == 0 {
-			v.Audio = nil
-		}
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == motionTag {
-		v.Motion = decodeMotion(r)
-	}
-	more := func() bool {
-		t := tailTag(r)
-		return r.err == nil && len(r.b) > 0 && t != labelTag && t != groupTag && t != graphsTag
-	}
-	if more() {
-		v.Tower = decodeTower(r)
-	}
-	if more() && v.Audio != nil {
-		v.Audio.MaxSamples = r.u32()
-		v.Audio.Tower = decodeTower(r)
-	}
-	if more() && v.Tower != nil && tailTag(r) != geometryTag {
-		v.Tower.Video = decodeVideo(r)
-	}
-	if more() && v.Tower != nil {
-		v.Tower.Geometry = decodeGeometry(r)
-	}
-	if more() && v.Tower != nil && v.Tower.Video != nil {
-		v.Tower.Video.Frames = decodeGeometry(r)
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == groupTag {
-		decodeGroups(r, towersOf(v))
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == labelTag {
-		r.u32()
-		v.Projector.Name = r.str()
-		if name := r.str(); v.Audio != nil {
-			v.Audio.Projector.Name = name
-		}
-	}
-	if r.err == nil && len(r.b) > 0 && tailTag(r) == graphsTag {
-		decodeGraphs(r, graphTowers(v))
-	}
-	if r.err == nil && len(r.b) > 0 {
-		r.err = fmt.Errorf("jlm: %d bytes after the vision section's last record", len(r.b))
-	}
-	if r.err != nil {
-		return nil, r.err
-	}
-	if v.Tower != nil {
-		if err := v.Tower.Valid(); err != nil {
-			return nil, err
-		}
-	}
-	if v.Audio != nil && v.Audio.Tower != nil {
-		if err := v.Audio.Tower.Valid(); err != nil {
-			return nil, fmt.Errorf("jlm: the audio tower: %w", err)
-		}
-	}
-	if v.Motion != nil {
-		if err := v.Motion.Valid(); err != nil {
-			return nil, err
-		}
-	}
-	return v, nil
 }
 
 // --- Vocab --------------------------------------------------------------

@@ -12,16 +12,15 @@ import "testing"
 // for -- a run whose blocks the container holds and whose graphs it states
 // none of still takes its place, and deriving the next run's place from the
 // graphs moves every run after an unstated one.
+//
+// The runs the prompt's inputs go through are laid out by the converter and
+// not here (convert.TestARunBeginsWhereTheOneBeforeItEnded); what this holds
+// is the one derivation this package still makes, the token blocks' own runs.
 func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
-	// A model of 24 token blocks with one prediction block past them, and two
-	// things the prompt carries: a picture of 2 blocks and a clip of 3.
-	f := &File{
-		H:   &Header{NBlocks: 25, NVisBlocks: 5},
-		cfg: &Config{NLayer: 24, NEmbd: 64, NFFN: 128, Blocks: BlockGraphs{Of: make([]uint16, 25), Graphs: []string{""}}},
-		vis: &before36{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64, Tower: &Tower{},
-			Audio: &clipBefore36{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Tower: &Tower{}}},
-	}
-	runs := f.BlockRuns()
+	// A model of 24 token blocks with one prediction block past them.
+	c := &Config{NLayer: 24, NEmbd: 64, NFFN: 128,
+		Blocks: BlockGraphs{Of: make([]uint16, 25), Graphs: []string{""}}}
+	runs := ModelRuns(c)
 
 	type want struct {
 		use    BlockUse
@@ -33,8 +32,6 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 	wants := []want{
 		{UseTrunk, OwnerTokens, ReadsNothing, 0, 24},
 		{UsePredict, OwnerTokens, ReadsNothing, 24, 1},
-		{UseReads, OwnerOther, ReadsPixels, 0, 2},
-		{UseReads, OwnerOther, ReadsSamples, 2, 3},
 	}
 	if len(runs) != len(wants) {
 		t.Fatalf("VIOLATION: the model states %d runs of blocks, wants %d: %+v", len(runs), len(wants), runs)
@@ -54,17 +51,15 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 			t.Errorf("VIOLATION: run %d covers %d blocks, wants %d", i, r.Blocks, w.blocks)
 		}
 	}
-
-	// The clip's run begins past the picture's, in the same inventory. A
-	// reader that took its blocks from its own index instead of its stated
-	// first block would bind the PICTURE's pages -- the same inventory, the
-	// same shapes, another run's weights.
-	pic, clip := runs[2], runs[3]
-	if clip.First != pic.First+pic.Blocks {
-		t.Errorf("VIOLATION: the clip's run begins at %d and the picture's covers %d blocks from %d",
-			clip.First, pic.Blocks, pic.First)
+	// The prediction's blocks begin where the trunk's end, in the same
+	// inventory: a reader taking them from its own index would bind the
+	// TRUNK's pages.
+	trunk, pred := runs[0], runs[1]
+	if pred.First != trunk.First+trunk.Blocks {
+		t.Errorf("VIOLATION: the prediction's run begins at %d and the trunk's covers %d blocks from %d",
+			pred.First, trunk.Blocks, trunk.First)
 	}
-	if pic.Owner != clip.Owner {
+	if trunk.Owner != pred.Owner {
 		t.Fatal("VIOLATION: the two runs read different inventories, so this gate proved nothing about either")
 	}
 
@@ -75,6 +70,79 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 	}
 	if UseTrunk == UseNone {
 		t.Error("VIOLATION: the trunk's use is the unstated one, so an unstated run reads as the trunk")
+	}
+}
+
+// TestARunCarriesItsStatementThroughTheBytes holds that everything a run says
+// survives the container's bytes: where it begins, how many blocks it covers,
+// the statement its blocks run and the graphs selected per block. This is the
+// only place those statements live from version 36 on -- there is no section
+// beside the runs to fall back on -- so a field that does not round-trip is a
+// field a reader silently loses.
+func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
+	st := &Tower{Version: TowerVersion, EntryGraph: "the clip's entry", HeadGraph: "the clip's head",
+		ClipDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}}}
+	if err := st.Valid(); err != nil {
+		t.Fatal(err)
+	}
+	gs := &BlockGraphs{Of: []uint16{0, 1, 0}, Graphs: []string{"a block", "another"}}
+	in := []BlockRun{
+		{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
+		// A run the container holds blocks for and states nothing that runs
+		// them: it still takes its place, so the run after it begins past it.
+		{Use: UseReads, Reads: ReadsPixels, Owner: OwnerOther, First: 0, Blocks: 2, NEmbd: 16, NFFN: 32, Out: 32},
+		{Use: UseReads, Reads: ReadsSamples, Owner: OwnerOther, First: 2, Blocks: 1, NEmbd: 16, NFFN: 32,
+			Out: 32, Stated: st, Graphs: gs},
+	}
+	w := &wbuf{}
+	encodeBlockRuns(w, in, Version)
+	got := decodeBlockRuns(&rbuf{b: w.b}, Version)
+	if len(got) != len(in) {
+		t.Fatalf("VIOLATION: %d runs written, %d read back", len(in), len(got))
+	}
+	for i := range in {
+		a, b := in[i], got[i]
+		if a.Use != b.Use || a.Reads != b.Reads || a.Owner != b.Owner || a.First != b.First ||
+			a.Blocks != b.Blocks || a.NEmbd != b.NEmbd || a.NFFN != b.NFFN || a.Out != b.Out {
+			t.Errorf("VIOLATION: run %d was written %+v and read back %+v", i, a, b)
+		}
+	}
+	if got[1].Stated != nil {
+		t.Errorf("VIOLATION: a run that stated nothing read back the statement %+v", got[1].Stated)
+	}
+	if got[1].Graphs != nil {
+		t.Errorf("VIOLATION: a run that declared no graphs read back %+v", got[1].Graphs)
+	}
+	s := got[2].Stated
+	if s == nil {
+		t.Fatal("VIOLATION: the run's statement did not survive the bytes, so its blocks run nothing")
+	}
+	if s.EntryGraph != st.EntryGraph || s.HeadGraph != st.HeadGraph || s.ClipDrop != st.ClipDrop ||
+		len(s.Chain) != len(st.Chain) {
+		t.Errorf("VIOLATION: the statement read back %+v, wrote %+v", s, st)
+	}
+	if len(s.Chain) == len(st.Chain) && (s.Chain[0].Rows != st.Chain[0].Rows ||
+		s.Chain[0].Width != st.Chain[0].Width || s.Chain[0].Graph != st.Chain[0].Graph) {
+		t.Errorf("VIOLATION: the chained block read back %+v, wrote %+v", s.Chain[0], st.Chain[0])
+	}
+	g := got[2].Graphs
+	if g == nil {
+		t.Fatal("VIOLATION: the run's block graphs did not survive the bytes")
+	}
+	if len(g.Of) != len(gs.Of) || len(g.Graphs) != len(gs.Graphs) {
+		t.Fatalf("VIOLATION: the graphs read back %+v, wrote %+v", g, gs)
+	}
+	for j := range gs.Of {
+		if g.Of[j] != gs.Of[j] {
+			t.Errorf("VIOLATION: block %d names graph %d, wrote %d", j, g.Of[j], gs.Of[j])
+		}
+	}
+	// A chained block of no rows is refused: the statement is checked, not
+	// taken on trust, and this is the violation that proves the check runs.
+	bad := *st
+	bad.Chain = []ChainBlock{{Rows: 0, Width: 8, Graph: "a conformer block"}}
+	if err := bad.Valid(); err == nil {
+		t.Fatal("a chained block of no rows is valid")
 	}
 }
 

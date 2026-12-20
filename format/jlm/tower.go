@@ -12,7 +12,7 @@ const TowerVersion = 14
 // passes through, the program that turns its pixels into the first block's
 // rows (Entry), the repeated block (Block), the program that turns the last
 // block's rows into the language model's (Head), and where the picture's rows
-// stand in a prompt (Span). before36.Projector is the converter's label for
+// stand in a prompt (Span). Projector is the converter's label for
 // it, which nothing past the converter reads but a message.
 type Tower struct {
 	Version uint16
@@ -488,6 +488,15 @@ type TowerSpan struct {
 func (t *Tower) Valid() error {
 	if t.Version != TowerVersion {
 		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", t.Version, TowerVersion)
+	}
+	// A guided step reads its rows in windows, of which the ones under no
+	// constraint are a subset and at least the two a guidance scale is
+	// measured between. A statement asking for more free windows than it
+	// runs, or for fewer than two, describes a step that cannot be guided.
+	// The pre-36 record carried this refusal; the statement carries it now.
+	if a := t.Asks; a != nil && a.Windows != 0 && (a.FreeWindows < 2 || a.FreeWindows > a.Windows) {
+		return fmt.Errorf("jlm: a statement of %d guidance windows, %d of them under no constraint",
+			a.Windows, a.FreeWindows)
 	}
 	for i, s := range t.Pre {
 		switch s.Kind {
@@ -1090,95 +1099,4 @@ func (t *Tower) groups() bool {
 		}
 	}
 	return false
-}
-
-// encodeGroups writes the chain's grouping of each tower given, in the
-// order they were encoded, as the vision section's tail record: how many
-// fine rows a group holds and the sources each block reads beside the rows
-// the block before it left.
-func encodeGroups(w *wbuf, ts []*Tower) {
-	w.u32(groupTag)
-	w.u32(groupRecord)
-	w.u32(uint32(len(ts)))
-	for _, t := range ts {
-		w.i32(t.ChainGroup)
-		w.u32(uint32(len(t.Chain)))
-		for i := range t.Chain {
-			w.u32(uint32(len(t.Chain[i].From)))
-			for _, b := range t.Chain[i].From {
-				w.i32(b)
-			}
-		}
-	}
-}
-
-// decodeGroups reads the grouping record into the towers given, in the
-// order they were encoded; a record for more towers than there are is
-// refused.
-func decodeGroups(r *rbuf, ts []*Tower) {
-	if tag := r.u32(); r.err == nil && tag != groupTag {
-		r.err = fmt.Errorf("jlm: a chain grouping tagged %#x", tag)
-		return
-	}
-	rev := r.u32()
-	if r.err == nil && rev != groupRecord {
-		r.err = fmt.Errorf("jlm: a chain grouping of revision %d, where this build reads %d", rev, groupRecord)
-		return
-	}
-	n := r.count(8)
-	if r.err == nil && n > len(ts) {
-		r.err = fmt.Errorf("jlm: a chain grouping for %d towers and the container states %d", n, len(ts))
-		return
-	}
-	for k := range n {
-		t := ts[k]
-		group, blocks := r.i32(), r.count(4)
-		if r.err == nil && blocks != len(t.Chain) {
-			r.err = fmt.Errorf("jlm: a chain grouping over %d blocks and the tower chains %d", blocks, len(t.Chain))
-			return
-		}
-		t.ChainGroup = group
-		for i := range blocks {
-			for range r.count(4) {
-				t.Chain[i].From = append(t.Chain[i].From, r.i32())
-			}
-		}
-	}
-}
-
-// towersOf is the vision section's chained towers in the order they are
-// encoded: the vision tower, then the audio tower where the section carries
-// both.
-func towersOf(v *before36) []*Tower {
-	var ts []*Tower
-	if v.Tower != nil {
-		ts = append(ts, v.Tower)
-		if v.Audio != nil && v.Audio.Tower != nil {
-			ts = append(ts, v.Audio.Tower)
-		}
-	}
-	return ts
-}
-
-// graphTowers is every tower whose entry, head, blocks or taps are stated as
-// graphs, in the order the graph record writes them: the picture's, the
-// clip's, and the denoiser's after them. It is the graph record's order alone
-// -- the other records are positional over towersOf and must not shift.
-func graphTowers(v *before36) []*Tower {
-	ts := towersOf(v)
-	if v.Motion != nil && v.Motion.Tower != nil {
-		ts = append(ts, v.Motion.Tower)
-	}
-	return ts
-}
-
-// groupedTowers is towersOf up to the last tower that states a grouping,
-// empty where none does: the record is positional, so a tower before a
-// grouped one is written with none of its own.
-func groupedTowers(v *before36) []*Tower {
-	ts := towersOf(v)
-	for len(ts) > 0 && !ts[len(ts)-1].groups() {
-		ts = ts[:len(ts)-1]
-	}
-	return ts
 }

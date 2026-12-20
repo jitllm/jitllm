@@ -73,7 +73,6 @@ type File struct {
 	tab  []Entry
 	byID map[tensorID]int
 	cfg  *Config
-	vis  *before36
 	voc  *Vocab
 }
 
@@ -454,11 +453,6 @@ func openAt(path string, want uint32) (*File, error) {
 		return nil, err
 	}
 	if err = f.weightPagesValid(); err != nil {
-		fh.Close()
-		closeDirect(direct)
-		return nil, err
-	}
-	if f.vis, err = decodeVision(f.meta[h.VisOff : h.VisOff+h.VisLen]); err != nil {
 		fh.Close()
 		closeDirect(direct)
 		return nil, err
@@ -1805,16 +1799,6 @@ func (f *Frames) Close() {
 // Config and Vocab are the container's own sections: everything a
 // caller needs to know what this model is, in no other format's vocabulary.
 func (f *File) Config() *Config { return f.cfg }
-
-// visRaw is the pre-36 record of the runs the prompt's inputs went through,
-// as these bytes lie in the file. A migration that republishes below version
-// 36 carries them across unchanged; nothing else reads them.
-func (f *File) visRaw() []byte {
-	if f.H == nil || f.H.VisLen == 0 {
-		return nil
-	}
-	return f.meta[f.H.VisOff : f.H.VisOff+f.H.VisLen]
-}
 
 // StatesAPicture reports whether the container states a run that reads a
 // picture AND says what that run computes. A run of no statement is a run

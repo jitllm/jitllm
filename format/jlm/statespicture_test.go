@@ -2,25 +2,32 @@ package jlm
 
 import "testing"
 
-// TestOnlyAStatedTowerIsAPicture holds that the vision record's presence is
-// not a picture entry. A container states its audio and motion entries inside
-// that record, so a model that reads only a clip carries one, and reading the
-// record's presence as picture support advertises a tower the model has not
-// got.
+// TestOnlyAStatedTowerIsAPicture holds that a run the prompt's inputs go
+// through is not a picture entry. A model that reads only a clip, or only
+// rows a caller brings, states runs of its own, and reading the presence of
+// ANY such run as picture support advertises a tower the model has not got.
+// What makes a picture is a run that reads pixels AND states something that
+// runs its blocks.
 func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
+	reads := func(r Reads, blocks uint32, stated *Tower) BlockRun {
+		return BlockRun{Use: UseReads, Reads: r, Owner: OwnerOther, Blocks: blocks, Stated: stated}
+	}
+	trunk := BlockRun{Use: UseTrunk, Owner: OwnerTokens, Blocks: 12}
 	for _, c := range []struct {
 		name  string
-		vis   *before36
+		runs  []BlockRun
 		wants bool
 	}{
-		{"no record at all", nil, false},
-		{"a clip's entry alone", &before36{Audio: &clipBefore36{NLayer: 17, Tower: &Tower{}}}, false},
-		{"a denoiser's entry alone", &before36{Motion: &rowsBefore36{NLayer: 8, Tower: &Tower{}}}, false},
-		{"a stated tower", &before36{NLayer: 12, Tower: &Tower{}}, true},
-		{"a tower beside a clip's entry", &before36{NLayer: 12, Tower: &Tower{}, Audio: &clipBefore36{NLayer: 17, Tower: &Tower{}}}, true},
+		{"no run but the trunk", []BlockRun{trunk}, false},
+		{"a clip's run alone", []BlockRun{trunk, reads(ReadsSamples, 17, &Tower{})}, false},
+		{"a denoiser's run alone", []BlockRun{trunk, reads(ReadsRows, 8, &Tower{})}, false},
+		{"a picture's run stating nothing", []BlockRun{trunk, reads(ReadsPixels, 12, nil)}, false},
+		{"a stated picture run", []BlockRun{trunk, reads(ReadsPixels, 12, &Tower{})}, true},
+		{"a stated picture run beside a clip's", []BlockRun{trunk,
+			reads(ReadsPixels, 12, &Tower{}), reads(ReadsSamples, 17, &Tower{})}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := &File{vis: c.vis}
+			f := &File{cfg: &Config{Runs: c.runs}}
 			if got := f.StatesAPicture(); got != c.wants {
 				t.Errorf("VIOLATION: %s states a picture = %v, wants %v", c.name, got, c.wants)
 			}

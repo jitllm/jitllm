@@ -9,42 +9,37 @@ import (
 )
 
 // Container migrations. The reader opens one version (Version); a container
-// written by an older build is brought forward by a chain of migrations, one
-// per version, each rewriting only what that version changed and carrying
-// every other byte across. A container is self-sufficient -- its source may be
-// gone -- so this chain is how an old one survives a format change.
+// written by an older build would be brought forward by a chain of
+// migrations, one per version, each rewriting only what that version changed
+// and carrying every other byte across.
 //
-// A migration that changes no byte but the version word runs in place. One
-// that changes what tensors exist, or their sizes, rewrites the container
-// through Write from its own entries, their stored planes carried verbatim
-// (Tensor.Stored), so the result is byte for byte the container a fresh
-// conversion at the new version writes (TestUpgradeIsAFreshConversion).
+// THERE IS NO CHAIN. Every container below Version is refused and
+// reconverted. A migration earns its keep by what it saves re-making, and it
+// is paid for in the reader: every version a step reaches back to is a second
+// shape the package must still be able to read, and the record of the runs
+// the prompt's inputs went through was held in a section of its own until
+// 36 -- so a step reaching below 36 is what kept a per-modality record alive
+// in a format that states none. The sources every container on the model
+// disks was made from sit beside it, so what a step would save is conversion
+// time and not a download.
+//
+// The machinery below stays, with nothing in it: a future version whose
+// predecessor is worth not re-making adds its step to migrationFor, and
+// upgradeWith walks whatever is there (TestEveryVersionHasItsMigration).
+// A step rewrites the container through Write from its own entries, their
+// stored planes carried verbatim (Tensor.Stored), so the result is byte for
+// byte what a fresh conversion at the new version writes
+// (TestUpgradeIsAFreshConversion).
+
+// OldestMigrated is the oldest container version a chain of migrations
+// reaches Version from. It is Version itself: nothing older is read.
+const OldestMigrated = Version
 
 // migrationFor is the step that rewrites the version v container at path as
-// version v+1, or nil when there is none, st what v30 must state. Every
-// Version bump adds the entry for the version before it
+// version v+1, or nil when there is none. Every Version bump that is worth a
+// migration adds the entry for the version before it
 // (TestEveryVersionHasItsMigration).
-// OldestMigrated is the oldest container version a chain of migrations
-// reaches Version from. Below it a container is refused and reconverted: a
-// migration earns its keep by what it saves re-making, and no artefact on the
-// model disks carries a version below this one.
-const OldestMigrated = 31
-
-func migrationFor(v uint32) func(path string) error {
-	switch v {
-	case 31:
-		return migrate31
-	case 32:
-		return migrate32
-	case 33:
-		return migrate33
-	case 34:
-		return migrate34
-	case 35:
-		return migrate35
-	}
-	return nil
-}
+func migrationFor(v uint32) func(path string) error { return nil }
 
 // Upgradable reports whether a chain of migrations reaches Version from v.
 func Upgradable(v uint32) bool {
@@ -145,10 +140,6 @@ func (f *File) storedBytes(e *Entry) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if f.ver < 27 && layout.ScStream(q) {
-			// v26 spent a word on two sub-blocks' pairs, four a super-block.
-			nsc = int(rows) * e.K() / 256 * scWords26
-		}
 		planes = []plane{{e.QSOff, uint64(nq) * 4}, {e.DOff, uint64(nd) * 4}, {e.SCOff, uint64(nsc) * 4}}
 	} else {
 		per, err := verbatimBytes(e.Type, rows, e.Dims[0])
@@ -180,119 +171,6 @@ func (f *File) storedBytes(e *Entry) ([]byte, error) {
 		}
 	}
 	return out, nil
-}
-
-// migrate33 is version 33 to 34. v34's config record may state the parts
-// outside the blocks (Config.Front); a v33 container states none, so only the
-// version word changes, in place, and the upgrade's restatement states them
-// over what the container holds (Restate, convert.StateStored).
-// migrate35 is version 35 to 36. v36's runs carry the statement each run
-// runs; a v35 container holds those statements in the vision section, told
-// apart there by what each run reads. BlockRuns attaches them for a container
-// of that version, so the migration reads them that way and the writer puts
-// each on its run. Nothing else moved.
-func migrate35(path string) error {
-	f, err := openAt(path, 35)
-	if err != nil {
-		return err
-	}
-	for i := range f.cfg.Runs {
-		f.cfg.Runs[i].Stated = statedBefore36(f.vis, f.cfg.Runs[i].Reads)
-	}
-	src := &Source{Config: f.cfg, Vocab: f.voc}
-	for i := range f.tab {
-		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
-	}
-	return f.publish(path, src, 36)
-}
-
-// statedBefore36 is where a container written before 36 holds the statement
-// of the run reading r: the vision section, told apart by what the run reads.
-// The migration is the only thing that knows this, and it is the only thing
-// that should: a reader past it takes the statement off the run.
-func statedBefore36(v *before36, r Reads) *Tower {
-	if v == nil {
-		return nil
-	}
-	switch r {
-	case ReadsPixels:
-		return v.Tower
-	case ReadsSamples:
-		if v.Audio != nil {
-			return v.Audio.Tower
-		}
-	case ReadsRows:
-		if v.Motion != nil {
-			return v.Motion.Tower
-		}
-	}
-	return nil
-}
-
-// migrate34 is version 34 to 35. v35's config record states its runs of
-// blocks -- what each is run for, which inventory holds its weights, where its
-// blocks begin and how many it covers -- as a tail no v34 reader knew. A v34
-// container states the pieces those runs are derived from and nothing of it
-// moved or changed meaning, so the record is rewritten with the runs its own
-// pieces make and every tensor's planes are carried as they are.
-func migrate34(path string) error {
-	f, err := openAt(path, 34)
-	if err != nil {
-		return err
-	}
-	f.cfg.Runs = runsBefore36(f.cfg, f.vis)
-	src := &Source{Config: f.cfg, Vocab: f.voc, carried: f.visRaw()}
-	for i := range f.tab {
-		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
-	}
-	return f.publish(path, src, 35)
-}
-
-func migrate33(path string) error {
-	f, err := openAt(path, 33)
-	if err != nil {
-		return err
-	}
-	f.Close()
-	return setVersion(path, 34)
-}
-
-// migrate32 is version 32 to 33. v33's config record keeps no count of
-// prediction blocks: they are the blocks the graph statement states past the
-// trunk (PredictionBlocks). A v32 record's count is held to that statement,
-// which every v32 writer wrote beside it, and the record is rewritten four
-// bytes shorter, every tensor's planes carried as they are. A count the
-// statement does not cover has no graph for its blocks, which is refused for
-// a conversion from the source.
-func migrate32(path string) error {
-	f, err := openAt(path, 32)
-	if err != nil {
-		return err
-	}
-	if n := f.cfg.legacyPredict; n != f.cfg.PredictionBlocks() {
-		f.Close()
-		return &UpgradeError{What: fmt.Sprintf("%d prediction blocks", n), Reconvert: true}
-	}
-	f.cfg.legacyPredict = 0
-	src := &Source{Config: f.cfg, Vocab: f.voc, carried: f.visRaw()}
-	for i := range f.tab {
-		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
-	}
-	return f.publish(path, src, 33)
-}
-
-// migrate31 is version 31 to 32. v32 added PrePattern, a pre-tokenizer stage
-// that is its Split's regex, carried in the vocab record's last tail: a stage
-// kind no v31 reader knew. A v31 container's stages are kinds every v32
-// reader runs (as the patterns they stand for), and nothing it holds moved or
-// changed meaning, so only the version word changes, in place.
-func migrate31(path string) error {
-	f, err := openAt(path, 31)
-	if err != nil {
-		return err
-	}
-	f.Close()
-	return setVersion(path, 32)
 }
 
 // Restate rewrites the current container at path with the config state
@@ -342,66 +220,4 @@ func (f *File) publish(path string, src *Source, ver uint32) error {
 		return fmt.Errorf("jlm: publishing %s: %w", path, err)
 	}
 	return nil
-}
-
-// scWords26 is the SC words a row's super-block held in a v26 Q4_K or Q5_K
-// tensor: eight sub-blocks' 6-bit scale and minimum, a byte each, two
-// sub-blocks a word.
-const scWords26 = 4
-
-// restream26 is a v26 Q4_K or Q5_K entry's stored planes with every sheet's SC
-// plane re-laid as v27's stream. v26 word w of a row (sc[w*rows+r]) held
-// sub-blocks 2w and 2w+1: the scale in bits 0-7 and 16-23, the minimum in
-// 8-15 and 24-31. v27 word w of super-block s is sc[(s*3+w)*rows+r], each
-// field where kernels.ScField puts it.
-func (f *File) restream26(e *Entry, q layout.Quant) ([]byte, error) {
-	b, err := f.storedBytes(e)
-	if err != nil {
-		return nil, err
-	}
-	sheets, rows := sheetsOf(e.Dims, e.NDim)
-	nq, nd, nsc, err := layout.PackedWords(q, int(rows), e.K())
-	if err != nil {
-		return nil, err
-	}
-	nsuper := e.K() / 256
-	old := int(rows) * nsuper * scWords26
-	head := (nq + nd) * 4 * int(sheets)
-	if len(b) != head+old*4*int(sheets) || nsc != int(rows)*nsuper*layout.ScStreamWords {
-		return nil, fmt.Errorf("jlm: %s: %d stored bytes for a v26 %v of %d sheets of %d rows",
-			e.Name, len(b), e.Type, sheets, rows)
-	}
-	out := make([]byte, head+nsc*4*int(sheets))
-	copy(out, b[:head])
-	le := binary.LittleEndian
-	for sh := 0; sh < int(sheets); sh++ {
-		in := b[head+sh*old*4:]
-		dst := out[head+sh*nsc*4:]
-		for r := 0; r < int(rows); r++ {
-			for s := 0; s < nsuper; s++ {
-				var ws [layout.ScStreamWords]uint32
-				for sub := 0; sub < 8; sub++ {
-					si := s*8 + sub
-					v := le.Uint32(in[4*((si/2)*int(rows)+r):])
-					lane := uint(si%2) * 16
-					scPut26(&ws, sub, false, uint8(v>>lane))
-					scPut26(&ws, sub, true, uint8(v>>(lane+8)))
-				}
-				for w, v := range ws {
-					le.PutUint32(dst[4*((s*layout.ScStreamWords+w)*int(rows)+r):], v)
-				}
-			}
-		}
-	}
-	return out, nil
-}
-
-// scPut26 ORs a 6-bit field into a super-block's stream words, where
-// kernels.ScField places it.
-func scPut26(ws *[layout.ScStreamWords]uint32, sub int, min bool, v uint8) {
-	w, b, hi := layout.ScField(sub, min)
-	ws[w] |= uint32(v&63) << uint(b)
-	if hi > 0 {
-		ws[w+1] |= uint32(v&63) >> uint(6-hi)
-	}
 }

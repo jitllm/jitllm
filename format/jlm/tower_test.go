@@ -1,9 +1,6 @@
 package jlm
 
 import (
-	"bytes"
-	"encoding/binary"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -11,7 +8,7 @@ import (
 // sampleTower is a stated tower of every part, SmolVLM's shape.
 func sampleTower(t *testing.T) *Tower {
 	t.Helper()
-	act, err := (&before36{Flags: FlagGELU}).Activation(false)
+	act, err := FlaggedActivation(FlagGELU, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,32 +31,22 @@ func sampleTower(t *testing.T) *Tower {
 	}
 }
 
-// TestTowerRoundTrips: a stated tower comes back from the vision record as
-// it went in, beside an audio tower and with none (the empty audio record a
-// tower writes reads back as no audio), and a record with no tower reads as
-// none.
-func TestTowerRoundTrips(t *testing.T) {
-	for _, aud := range []*clipBefore36{nil, {NLayer: 2, NEmbd: 8, NHead: 2, NFFN: 16, ProjDim: 8}} {
-		v := &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Audio: aud, Tower: sampleTower(t)}
-		got, err := decodeVision(encodeVision(v))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(got, v) {
-			t.Fatalf("audio %v: the vision record came back as\n%+v\nnot\n%+v", aud != nil, got, v)
-		}
-	}
-	plain := &before36{NLayer: 1, NEmbd: 8, NHead: 2, NFFN: 16, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6}
-	got, err := decodeVision(encodeVision(plain))
-	if err != nil || got.Tower != nil || got.Audio != nil {
-		t.Fatalf("a record with no tower read back as %+v, %v", got, err)
-	}
+// statedConfig is a config whose one run carries tw, as a container holds it
+// from version 36 on: a statement reaches a reader on its run and nowhere
+// else, so this is the only way to put one into bytes and get it back.
+func statedConfig(tw *Tower, blocks uint32) *Config {
+	return &Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4, NFFN: 16,
+		NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1,
+		Runs: []BlockRun{
+			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 1, NEmbd: 8, NFFN: 16},
+			{Use: UseReads, Reads: ReadsPixels, Owner: OwnerOther, First: 0, Blocks: blocks,
+				NEmbd: 8, NFFN: 16, Out: 8, Stated: tw},
+		}}
 }
 
 // TestTowerRefusesWhatItCannotRead runs Valid against each violation it
-// exists to catch, on the record and through the decoder, and a truncated
-// record, which must be an error and not a panic.
+// exists to catch, on the statement and through the decoder that reads it off
+// a run, and a truncated record, which must be an error and not a panic.
 func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	cases := []struct {
 		name, want string
@@ -81,9 +68,16 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 		{"a whole-picture block before the first", "whole-picture block -1", func(t *Tower) { t.Block.Full[0] = -1 }},
 		{"heads over no kv heads", "kv heads", func(t *Tower) { t.Block.NKVHead = 5 }},
 		{"no activation", "activation", func(t *Tower) { t.Block.Act = Expr{} }},
+		{"more free guidance windows than windows", "under no constraint",
+			func(t *Tower) { t.Asks = &Asks{Windows: 3, FreeWindows: 4} }},
 	}
 	if err := sampleTower(t).Valid(); err != nil {
 		t.Fatalf("the sample does not validate: %v", err)
+	}
+	// The sample on a run must read back, or every arm below would "refuse"
+	// bytes that were never readable and the gate would see nothing.
+	if _, err := decodeConfig(encodeConfig(statedConfig(sampleTower(t), 12))); err != nil {
+		t.Fatalf("the sample on a run is refused: %v", err)
 	}
 	for _, c := range cases {
 		tw := sampleTower(t)
@@ -93,40 +87,26 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 			t.Errorf("%s: Valid = %v, want an error naming %q", c.name, err, c.want)
 			continue
 		}
-		v := &before36{NLayer: 1, NEmbd: 8, NHead: 2, ImageSize: 32, PatchSize: 16, Scale: 1, Eps: 1e-6, Tower: tw}
-		if _, err := decodeVision(encodeVision(v)); err == nil {
-			t.Errorf("%s: the decoder read it", c.name)
+		if _, err := decodeConfig(encodeConfig(statedConfig(tw, 12))); err == nil {
+			t.Errorf("%s: the decoder read it off the run", c.name)
 		}
 	}
-	b := encodeVision(&before36{NLayer: 12, NEmbd: 768, NHead: 12, ImageSize: 512, PatchSize: 16, Scale: 4,
-		Eps: 1e-6, Tower: sampleTower(t)})
-	// The graph record is the LAST of the section's optional tail records, so
-	// a cut that removes the whole of it leaves a container from before it,
-	// which reads. A cut that lands INSIDE it must be refused: a half-read
-	// record would leave a tower running graphs nobody wrote.
-	at := graphsRecordAt(t, b)
-	for n := len(b) - 1; n > at; n-- {
-		if _, err := decodeVision(b[:n]); err == nil {
-			t.Fatalf("a record cut to %d of %d bytes decoded, its graphs opening at %d", n, len(b), at)
-		}
-	}
-	if _, err := decodeVision(b[:at]); err != nil {
-		t.Fatalf("a container cut back to before its graph record, which is one from before the record: %v", err)
-	}
-}
 
-// graphsRecordAt is the offset the vision section's graph record opens at,
-// which a gate cutting bytes off the end needs to tell a half-read record
-// from a container written before there was one.
-func graphsRecordAt(t *testing.T, b []byte) int {
-	t.Helper()
-	var tag [4]byte
-	binary.LittleEndian.PutUint32(tag[:], graphsTag)
-	at := bytes.LastIndex(b, tag[:])
-	if at < 0 {
-		t.Fatal("VIOLATION: the sample's bytes carry no graph record, so this gate would prove nothing")
+	// A run's statement is the LAST thing the config record holds, so a cut
+	// that lands inside it must be refused rather than leaving a run with a
+	// half-read statement: its blocks would run graphs nobody wrote.
+	b := encodeConfig(statedConfig(sampleTower(t), 12))
+	bare := encodeConfig(&Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4,
+		NFFN: 16, NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1})
+	if len(b) <= len(bare) {
+		t.Fatalf("VIOLATION: a config stating a run encodes to %d bytes and one stating none to %d",
+			len(b), len(bare))
 	}
-	return at
+	for n := len(b) - 1; n > len(bare); n-- {
+		if _, err := decodeConfig(b[:n]); err == nil {
+			t.Fatalf("a record cut to %d of %d bytes decoded, its runs opening past %d", n, len(b), len(bare))
+		}
+	}
 }
 
 // TestATowersStoredGraphsReadBack holds that the entry and head graphs a
@@ -138,49 +118,57 @@ func graphsRecordAt(t *testing.T, b []byte) int {
 // until a class did not divide. And the record is written in the section's
 // tail, so a container from before it must still be byte for byte itself.
 func TestATowersStoredGraphsReadBack(t *testing.T) {
-	mk := func() *before36 {
-		return &before36{NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-			ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Name: "tower"}, Tower: sampleTower(t)}
-	}
-	// The bare arm is a container from BEFORE the record: a tower stating no
-	// graph of any kind and no shape, which is what an old one holds and
-	// what the engine refuses by name rather than running.
+	mk := func() *Tower { return sampleTower(t) }
+	// The bare arm is a statement that names no graph of any kind and no
+	// shape, which is what an old container holds and what the engine
+	// refuses by name rather than running.
 	old := mk()
-	old.Tower.EntryGraph, old.Tower.HeadGraph, old.Tower.ReadoutGraph = "", "", ""
-	old.Tower.Shape = nil
-	for i := range old.Tower.Taps {
-		old.Tower.Taps[i].Graph = ""
+	old.EntryGraph, old.HeadGraph, old.ReadoutGraph = "", "", ""
+	old.Shape = nil
+	for i := range old.Taps {
+		old.Taps[i].Graph = ""
 	}
-	bare := encodeVision(old)
+	bare := encodeConfig(statedConfig(old, 12))
 
 	v := mk()
-	v.Tower.EntryGraph, v.Tower.HeadGraph = "the entry's ops", "the head's ops"
-	with := encodeVision(v)
+	v.EntryGraph, v.HeadGraph = "the entry's ops", "the head's ops"
+	with := encodeConfig(statedConfig(v, 12))
 	if len(with) <= len(bare) {
-		t.Fatalf("VIOLATION: a tower with graphs encodes to %d bytes and one without to %d", len(with), len(bare))
-	}
-	if at := graphsRecordAt(t, with); string(with[:at]) != string(bare) {
-		t.Error("VIOLATION: the graphs changed the bytes before them, so a container from before them is not itself")
+		t.Fatalf("VIOLATION: a statement with graphs encodes to %d bytes and one without to %d",
+			len(with), len(bare))
 	}
 
-	got, err := decodeVision(with)
+	got, err := decodeConfig(with)
 	if err != nil {
 		t.Fatalf("reading back what it wrote: %v", err)
 	}
-	if got.Tower == nil {
-		t.Fatal("VIOLATION: it read back no tower")
+	tw := statedOf(got, ReadsPixels)
+	if tw == nil {
+		t.Fatal("VIOLATION: the run read back no statement")
 	}
-	if got.Tower.EntryGraph != "the entry's ops" || got.Tower.HeadGraph != "the head's ops" {
+	if tw.EntryGraph != "the entry's ops" || tw.HeadGraph != "the head's ops" {
 		t.Errorf("VIOLATION: it was written with %q and %q and read back with %q and %q",
-			"the entry's ops", "the head's ops", got.Tower.EntryGraph, got.Tower.HeadGraph)
+			"the entry's ops", "the head's ops", tw.EntryGraph, tw.HeadGraph)
 	}
 	// And one written with none reads back with none rather than with empty
 	// strings that came from a record nobody wrote.
-	none, err := decodeVision(bare)
+	none, err := decodeConfig(bare)
 	if err != nil {
-		t.Fatalf("reading back a tower with no graphs: %v", err)
+		t.Fatalf("reading back a statement with no graphs: %v", err)
 	}
-	if none.Tower == nil || none.Tower.EntryGraph != "" || none.Tower.HeadGraph != "" {
-		t.Errorf("VIOLATION: a tower stating no graphs read back %+v", none.Tower)
+	nt := statedOf(none, ReadsPixels)
+	if nt == nil || nt.EntryGraph != "" || nt.HeadGraph != "" {
+		t.Errorf("VIOLATION: a statement naming no graphs read back %+v", nt)
 	}
+}
+
+// statedOf is the statement the run reading r carries, nil where there is no
+// such run or it states nothing.
+func statedOf(c *Config, r Reads) *Tower {
+	for i := range c.Runs {
+		if c.Runs[i].Use == UseReads && c.Runs[i].Reads == r {
+			return c.Runs[i].Stated
+		}
+	}
+	return nil
 }

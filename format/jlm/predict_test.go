@@ -14,7 +14,7 @@ import (
 // after it: block 1 stores the projection, and the statement states stated
 // blocks.
 func predictSource(stated int) *Source {
-	src := migrateSource(false, false)
+	src := smallSource()
 	k := uint64(src.Config.NEmbd)
 	e := Tensor{Role: RolePredictProj, Block: 1, Index: -1, Type: TypeF32, NDim: 2, Data: make([]byte, 4*2*k*k),
 		Name: RolePredictProj.String()}
@@ -92,7 +92,7 @@ func TestPredictionBlocksAreTheStatedBlocks(t *testing.T) {
 	}
 
 	// A v31 record counting a block its statement leaves out.
-	short := migrateSource(false, false)
+	short := smallSource()
 	short.Config.Blocks = BlockGraphs{Graphs: []string{"a"}, Of: []uint16{0}}
 	short.Config.legacyPredict = 1
 	sp := filepath.Join(dir, "short"+Ext)
