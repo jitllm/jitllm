@@ -56,8 +56,8 @@ func (m Model) Vision() bool { return m.MMProj != "" }
 // Ref is the model file's Hugging Face reference.
 func (m Model) Ref() hf.Ref { return hf.Ref{Repo: m.Repo, Rev: m.rev(), File: m.File} }
 
-// TowerRef is the vision tower's reference; ok is false for a text model.
-func (m Model) TowerRef() (r hf.Ref, ok bool) {
+// StatementRef is the vision tower's reference; ok is false for a text model.
+func (m Model) StatementRef() (r hf.Ref, ok bool) {
 	if m.MMProj == "" {
 		return hf.Ref{}, false
 	}

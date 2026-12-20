@@ -69,7 +69,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	mr := runOf(s, jlm.ReadsRows).steps
 	tr := mr.tr
 	tg := rowsGraphs(s.m)
-	ch := tr.parts.(nn.TowerChain)
+	ch := tr.parts.(nn.ChainedParts)
 	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
 	stage := make([]time.Duration, 2)

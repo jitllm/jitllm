@@ -193,7 +193,7 @@ type Instance struct {
 	// entryDev is the device the prediction block's entry is formed on
 	// beside the block (entrycard.go), entryRows that part and entryToks a
 	// call's tokens.
-	entryDev  nn.PictureRowsDevice
+	entryDev  nn.RowsRunner
 	entryRows *nn.RowsPart
 	entryToks []uint32
 	// tables is the device writing a call's rotary tables, tabDesc the
@@ -1078,7 +1078,7 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *towerRun) error {
 	if !tg.Chain {
 		return nil
 	}
-	dev, ok := d.(nn.PictureRowsDevice)
+	dev, ok := d.(nn.RowsRunner)
 	n := len(tg.Blocks)
 	if !ok {
 		n = 0

@@ -161,7 +161,7 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	tr, tg := mr.tr, rowsGraphs(s.m)
 	mr.stepWords(c.Steps - 1)
 	defer s.fr.Enter()()
-	ch := tr.parts.(nn.TowerChain)
+	ch := tr.parts.(nn.ChainedParts)
 	cl := tg.Classes[0]
 	tr.posTab[0] = uint32(mr.live)
 	e := cl.Entry[0]

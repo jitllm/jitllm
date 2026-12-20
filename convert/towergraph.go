@@ -14,7 +14,7 @@ import (
 // -- the tensors its entry and its head bind, which sit in the dense region at
 // no block's index -- as a graph of them binds it.
 //
-// It is the load side's arithmetic (model.Model.TowerFacts of jlm.DenseBlock)
+// It is the load side's arithmetic (model.Model.StatementFacts of jlm.DenseBlock)
 // and not a block's: a block's rows are its matrix's second dimension, and a
 // tower's outside one are every trailing dimension's, because a stack of
 // tables is its tables' rows back to back. A shape stated here that the load

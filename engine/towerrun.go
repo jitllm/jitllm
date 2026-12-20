@@ -19,8 +19,8 @@ import (
 // composed when the instance is made.
 type towerRun struct {
 	// parts is the entry, the head and the taps on the device that runs
-	// them (nn.TowerParts).
-	parts nn.TowerParts
+	// them (nn.StatedParts).
+	parts nn.StatedParts
 	// cols says the square squareRequest wrote runs in column bands, its
 	// windows outrunning its taps, and colsPl, colsSq and colsPic are its
 	// picture, square and class's picture op (columnEntry).
@@ -89,7 +89,7 @@ type towerRun struct {
 	// chainOn is the device each chained block runs on where it is not the
 	// CPU device, chainParts its part there (nn.RowsPart), both nil for a
 	// block on the CPU device.
-	chainOn    []nn.PictureRowsDevice
+	chainOn    []nn.RowsRunner
 	chainParts []*nn.RowsPart
 	act        [2][]float32
 	kept       [][]float32
@@ -201,7 +201,7 @@ func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 			chain = append(chain, ts.partPlan(g, g.Values[g.In[0]].Rows, in.m.TowerFormats(g)))
 		}
 	}
-	plans := nn.TowerPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
+	plans := nn.PartPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
 	for _, cl := range classes {
 		e := map[uint8]nn.PartPlan{}
 		for px, g := range cl.Entry {
@@ -220,9 +220,9 @@ func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 	tapsW := make([]nn.Tensors, len(tg.Taps))
 	for j, g := range tg.Taps {
 		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.TowerTapFormats(int32(tg.TapBlocks[j]), g)))
-		tapsW[j] = &ts.dense.TowerTaps[j]
+		tapsW[j] = &ts.dense.TapTensors[j]
 	}
-	parts, err := ts.places[routeLanes].(nn.TowerPlacer).PlaceTower(plans, &ts.dense.TowerDense, tapsW)
+	parts, err := ts.places[routeLanes].(nn.PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
 	if err != nil {
 		ts.Close()
 		return nil, fmt.Errorf("model: %w", err)
@@ -924,7 +924,7 @@ func (tr *towerRun) rowsCheck(in *model.Input) error {
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
 func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
-	if _, ok := tr.parts.(nn.TowerChain); !ok {
+	if _, ok := tr.parts.(nn.ChainedParts); !ok {
 		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
 	}
 	// The entry's rows as long as its widest class's: a clip's sample
@@ -1022,7 +1022,7 @@ func (tr *towerRun) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
 func (ts *Instance) chainRun(tr *towerRun, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
-	ch := tr.parts.(nn.TowerChain)
+	ch := tr.parts.(nn.ChainedParts)
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
 	tr.posTab[0] = uint32(live)
@@ -1075,7 +1075,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.RunGraphs, words []uint32, 
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.
-func (tr *towerRun) chainDev(i int) nn.PictureRowsDevice {
+func (tr *towerRun) chainDev(i int) nn.RowsRunner {
 	if i < len(tr.chainOn) {
 		return tr.chainOn[i]
 	}
@@ -1090,7 +1090,7 @@ func (tr *towerRun) chainDev(i int) nn.PictureRowsDevice {
 // means -- that is its choice to make -- and the engine keeps no per-kind
 // door, so a run of a kind this build has never heard of is placed by the
 // same call as any other.
-func (s *Instance) PlaceChain(k jlm.Reads, dev nn.PictureRowsDevice, n int) error {
+func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
 	i, err := s.readyFor(k)
 	if err != nil {
 		return err
@@ -1100,13 +1100,13 @@ func (s *Instance) PlaceChain(k jlm.Reads, dev nn.PictureRowsDevice, n int) erro
 
 // placeChain puts the first n of the chained blocks tr runs on dev and the
 // rest on the CPU device.
-func (s *Instance) placeChain(tr *towerRun, dev nn.PictureRowsDevice, n int) error {
+func (s *Instance) placeChain(tr *towerRun, dev nn.RowsRunner, n int) error {
 	tg := tr.seg.Graphs
 	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
 		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
 	if tr.chainOn == nil {
-		tr.chainOn, tr.chainParts = make([]nn.PictureRowsDevice, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
+		tr.chainOn, tr.chainParts = make([]nn.RowsRunner, len(tg.Blocks)), make([]*nn.RowsPart, len(tg.Blocks))
 	}
 	for i, g := range tg.Blocks {
 		was, wp := tr.chainOn[i], tr.chainParts[i]

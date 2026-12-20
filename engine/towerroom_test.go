@@ -106,7 +106,7 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 			}
 			d, s := place(0)
 			st := d.Stats()
-			used, first := st.BudgetUsed, st.TowerRows
+			used, first := st.BudgetUsed, st.RowsBuilt
 			got, err := testEncodePicture(s, img)
 			if err != nil {
 				t.Fatal(err)

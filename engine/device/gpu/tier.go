@@ -490,10 +490,10 @@ type Stats struct {
 	// width was refused runs in the next wider scratch built, a 3-row
 	// verification in the 512-row prompt scratch.
 	RowsSteps, RowsPadded int
-	// TowerRows is the rows the device's tower blocks are built for
+	// RowsBuilt is the rows the device's tower blocks are built for
 	// (visrows.go): a picture's, rounded up, never the tower's largest grid
 	// unless a picture asked for it. 0 with no tower block placed.
-	TowerRows int
+	RowsBuilt int
 	// ScratchRefused counts batched scratches of another width a prompt or a
 	// step did not build because the budget had no room; it ran at the
 	// reserved width instead.
@@ -1152,7 +1152,7 @@ func (s *Stats) add(o Stats) {
 	s.Allocated += o.Allocated
 	s.RoundingBytes += o.RoundingBytes
 	s.ReservedPrompt = max(s.ReservedPrompt, o.ReservedPrompt)
-	s.TowerRows = max(s.TowerRows, o.TowerRows)
+	s.RowsBuilt = max(s.RowsBuilt, o.RowsBuilt)
 	s.ReservedStep = max(s.ReservedStep, o.ReservedStep)
 	s.RowsSteps += o.RowsSteps
 	s.RowsComposedWalks += o.RowsComposedWalks
@@ -2771,7 +2771,7 @@ func (d *devTier) stats() Stats {
 	if bb := d.bbs[d.promptW]; d.stepW == 0 && d.StepRows > 0 && bb != nil && bb.ragLogits != nil {
 		s.ReservedStep = d.promptW
 	}
-	s.TowerRows = d.towerVis().cap
+	s.RowsBuilt = d.towerVis().cap
 	s.Allocated, s.RoundingBytes = uint64(d.allocated()), d.rounding
 	s.BlockForms = append([]int(nil), d.blockForms...)
 	s.PromptForms = append([]int(nil), d.promptFormed...)

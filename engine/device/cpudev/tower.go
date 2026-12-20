@@ -8,7 +8,7 @@ import (
 )
 
 // Statement is a vision tower's parts on the CPU device, apart from its blocks
-// (nn.TowerParts): each picture class's entry forms, one a sample format,
+// (nn.StatedParts): each picture class's entry forms, one a sample format,
 // the head's and each tap's, composed once when the instance is made, their
 // weights -- the tower's tensors, which no page holds -- bound at each run,
 // and the call record their runs read.
@@ -33,7 +33,7 @@ type Statement struct {
 	bound    Bound
 	// places is the calls' IO, held from one to the next.
 	places places
-	// chain is a chained tower's blocks' forms (nn.TowerChain), chainN the
+	// chain is a chained tower's blocks' forms (nn.ChainedParts), chainN the
 	// rows each runs over, headN the rows of the head's first input, and
 	// io a chained head's call's buffers.
 	chain  []*Form
@@ -44,7 +44,7 @@ type Statement struct {
 
 // NewTower composes p's parts on x, their weights read in dense and each
 // tap's in taps.
-func NewTower(x *Exec, p TowerPlans, dense Tensors, taps []Tensors) (*Statement, error) {
+func NewTower(x *Exec, p PartPlans, dense Tensors, taps []Tensors) (*Statement, error) {
 	t := &Statement{x: x, dense: dense, tapsW: taps}
 	for _, cl := range p.Entry {
 		forms := map[uint8]*Form{}
@@ -148,7 +148,7 @@ func (t *Statement) ScratchWords() int {
 }
 
 // Entry runs picture class class's entry of sample format px over the
-// picture's words pic into a square's n patch rows (nn.TowerParts).
+// picture's words pic into a square's n patch rows (nn.StatedParts).
 func (t *Statement) Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error {
 	if class < 0 || class >= len(t.entry) || t.entry[class][px] == nil {
 		return fmt.Errorf("the tower's entry has no form for class %d's samples of format %d", class, px)
@@ -161,7 +161,7 @@ func (t *Statement) Entry(class int, px uint8, pic, req, pos []uint32, n int, ro
 }
 
 // Band runs picture class class's band form key over the band req names
-// into its accumulator (nn.TowerParts).
+// into its accumulator (nn.StatedParts).
 func (t *Statement) Band(class int, key uint8, pic, req, pos []uint32, n int) error {
 	if class < 0 || class >= len(t.band) || t.band[class][key] == nil {
 		return fmt.Errorf("the tower's entry has no band form %d for class %d", key, class)
@@ -175,7 +175,7 @@ func (t *Statement) Band(class int, key uint8, pic, req, pos []uint32, n int) er
 }
 
 // Head runs the tower's head over a square's n rows the last block left in
-// in, into out (nn.TowerParts).
+// in, into out (nn.StatedParts).
 func (t *Statement) Head(n int, req, pos []uint32, in, out []float32) error {
 	if err := t.run(t.head, -1, t.dense, n, req, pos, nil, in, out); err != nil {
 		return fmt.Errorf("the tower's head: %w", err)
@@ -184,7 +184,7 @@ func (t *Statement) Head(n int, req, pos []uint32, in, out []float32) error {
 }
 
 // Tap runs tap j over the n rows its block left in in, into out
-// (nn.TowerParts).
+// (nn.StatedParts).
 func (t *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 	if j < 0 || j >= len(t.taps) {
 		return fmt.Errorf("the tower has no tap %d", j)
@@ -198,7 +198,7 @@ func (t *Statement) Tap(j, n int, req, pos []uint32, in, out []float32) error {
 // ChainBlock runs a chained tower's block i over in -- the rows the block
 // before it left, then the earlier blocks' and the grouping bounds it reads
 // beside them -- into out, its weights block li's tensors w
-// (nn.TowerChain).
+// (nn.ChainedParts).
 func (t *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error {
 	if i < 0 || i >= len(t.chain) {
 		return fmt.Errorf("the tower has no chained block %d", i)
@@ -212,7 +212,7 @@ func (t *Statement) ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]f
 
 // ChainHead runs a chained tower's head over the last block's rows and the
 // earlier blocks' it reads, in, into out, its picture's words pic
-// (nn.TowerChain).
+// (nn.ChainedParts).
 func (t *Statement) ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error {
 	t.io = append(append(t.io[:0], in...), out)
 	if err := t.run(t.head, -1, t.dense, t.headN, req, pos, pic, t.io...); err != nil {

@@ -82,13 +82,13 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	if !g.ReserveRows(0, p.MaxSeq) {
 		t.Fatalf("a %d-row picture refused row-chunked on a %d MB card: %s", p.MaxSeq, budget>>20, g.Err())
 	}
-	if c := g.TowerChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().TowerChunked == 0 {
+	if c := g.RowsChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().TowerChunked == 0 {
 		t.Fatalf("a %d-row picture took a set of %d-row chunks (%d chunked sets)", p.MaxSeq, c, g.Stats().TowerChunked)
 	}
-	t.Logf("a %d-row picture: a row-chunked set of %d-row chunks", p.MaxSeq, g.TowerChunk())
+	t.Logf("a %d-row picture: a row-chunked set of %d-row chunks", p.MaxSeq, g.RowsChunk())
 	run(3000)
-	if g.TowerChunk() != 0 {
-		t.Fatalf("a 3000-row picture after the chunked one kept %d-row chunks: a whole set fits it", g.TowerChunk())
+	if g.RowsChunk() != 0 {
+		t.Fatalf("a 3000-row picture after the chunked one kept %d-row chunks: a whole set fits it", g.RowsChunk())
 	}
 	// Sizes that alternate keep the set: the shrink waits for visShrinkCalls
 	// calls in a row that need half of it or less.

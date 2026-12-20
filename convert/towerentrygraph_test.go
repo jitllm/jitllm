@@ -11,7 +11,7 @@ import (
 )
 
 // denseFactsOf is what a container stores outside a tower's blocks, as the
-// engine reads it (model.Model.TowerFacts of jlm.DenseBlock).
+// engine reads it (model.Model.StatementFacts of jlm.DenseBlock).
 func denseFactsOf(f *jlm.File) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range f.Entries() {

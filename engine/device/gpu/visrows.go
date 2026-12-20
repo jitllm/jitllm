@@ -413,9 +413,9 @@ func (g *devTier) reserveSetRows(n int) bool {
 	return g.chunkTower(n, want)
 }
 
-// TowerChunk is the rows a row-chunked tower set takes a call (LayersPhase),
+// RowsChunk is the rows a row-chunked tower set takes a call (LayersPhase),
 // 0 when the set takes a picture whole. Read after ReserveRows.
-func (g *devTier) TowerChunk() int {
+func (g *devTier) RowsChunk() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if v := g.towerVis(); v.keys != 0 {
@@ -454,7 +454,7 @@ func (g *devTier) towerWindowed() bool {
 // phases a chunk at a time (LayersPhase). Refused for windowed towers, a
 // trunk whose decision head holds a set resized with it (geoNCTrunk), a call
 // of more than one geometry (each set would have to take the one chunk
-// TowerChunk reports), and where even the narrowest chunk does not fit.
+// RowsChunk reports), and where even the narrowest chunk does not fit.
 // Callers hold g.mu with the set in use.
 func (g *devTier) chunkTower(n, want int) bool {
 	if g.NoTowerChunks || g.towerWindowed() || g.geoCur.flags&geoNCTrunk != 0 && g.hasHeadSet() ||
@@ -781,16 +781,16 @@ func (s *gpuSession) ReserveRows(li, n int) bool {
 	return s.g.ReserveRows(li, n)
 }
 
-// TowerChunk is the rows every device's row-chunked tower set takes a call,
+// RowsChunk is the rows every device's row-chunked tower set takes a call,
 // 0 when every set takes a picture whole (nn.RowChunker). Devices that
 // disagree report the narrowest: a phase call is cut to it on all of them.
-func (g *GPU) TowerChunk() int {
+func (g *GPU) RowsChunk() int {
 	g.mu.Lock()
 	ds := g.devs
 	g.mu.Unlock()
 	c := 0
 	for _, d := range ds {
-		if k := d.TowerChunk(); k > 0 && (c == 0 || k < c) {
+		if k := d.RowsChunk(); k > 0 && (c == 0 || k < c) {
 			c = k
 		}
 	}
@@ -831,10 +831,10 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 	return g.layersFor(sid, lo, hi, pos, n, x, cs, nil)
 }
 
-// TowerChunk and LayersPhase forward under the session's locks.
-func (s *gpuSession) TowerChunk() int {
+// RowsChunk and LayersPhase forward under the session's locks.
+func (s *gpuSession) RowsChunk() int {
 	defer s.leave(s.enter())
-	return s.g.TowerChunk()
+	return s.g.RowsChunk()
 }
 
 func (s *gpuSession) LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs nn.RopeTables) bool {

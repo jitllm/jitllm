@@ -182,7 +182,7 @@ func (m *Model) bindTower(c *jlm.File) error {
 		}
 		taps = run.Stated.Taps
 	}
-	m.TowerTaps = make([]Layer, len(taps))
+	m.TapTensors = make([]Layer, len(taps))
 	tapAt := map[int32]int{}
 	for j, tp := range taps {
 		tapAt[tp.Block] = j
@@ -192,13 +192,13 @@ func (m *Model) bindTower(c *jlm.File) error {
 		if e.Owner != jlm.OwnerOther {
 			continue
 		}
-		l := &m.TowerDense
+		l := &m.RunsDense
 		if e.Index >= 0 {
 			j, ok := tapAt[e.Index]
 			if e.Block != jlm.DenseBlock || !ok || !tapBinds(taps[j], e.Role) {
 				continue
 			}
-			l = &m.TowerTaps[j]
+			l = &m.TapTensors[j]
 		}
 		switch {
 		case e.Block >= 0 && int(e.Block) < len(ls):
@@ -318,7 +318,7 @@ func (l *Layer) towerSlot(r jlm.Role) *Tensor {
 
 // towerFacts is the shapes of the tower's tensors in its block b (the
 // tower's own index), jlm.DenseBlock the entry's and the head's.
-func (m *Model) TowerFacts(b int32) graph.Facts {
+func (m *Model) StatementFacts(b int32) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range m.Container.Entries() {
 		e := &m.Container.Entries()[i]
@@ -507,7 +507,7 @@ const StatedReadout = 1
 // entry that reads the rows it is given takes none and is built once. A run
 // stating a readout gets its class; a run stating none has one class.
 func (m *Model) buildStatedGraphs(t *jlm.Statement, blocks, off int) (*RunGraphs, error) {
-	dense := m.TowerFacts(jlm.DenseBlock)
+	dense := m.StatementFacts(jlm.DenseBlock)
 	// The rows the entry writes: one per frame of the most input it reads
 	// where the statement advances by frames, otherwise the rows its first
 	// block runs over.
@@ -595,7 +595,7 @@ func (m *Model) entrySources(t *jlm.Statement) map[uint8]entrySource {
 func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	t := in.Stated
 	npix, embd, proj := int(in.Blocks), int(in.NEmbd), int(in.Out)
-	dense := m.TowerFacts(jlm.DenseBlock)
+	dense := m.StatementFacts(jlm.DenseBlock)
 	geom := t.Geometry
 	// What a picture's rows are is STATED (jlm.RowShape), not read off the
 	// ops here: a container written before it was stated carries none, and
@@ -1517,7 +1517,7 @@ func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Statement, n, base int, e *gra
 		if int(cb.Rows) != rows || int(cb.Width) != width {
 			return fmt.Errorf("model: the tower's block %d reads %d rows of %d after %d rows of %d", i, cb.Rows, cb.Width, rows, width)
 		}
-		f := m.TowerFacts(int32(base + i))
+		f := m.StatementFacts(int32(base + i))
 		b := graph.NewBlock(m.runBase + base + i)
 		x := b.In("x", width)
 		b.G.Values[x].Rows = rows
@@ -1577,7 +1577,7 @@ func (m *Model) statedRunBlock(gs *jlm.BlockGraphs, j, at int) (*graph.Graph, er
 	if enc == "" {
 		return nil, fmt.Errorf("the run states graphs and names none for its block %d: convert the model again", j)
 	}
-	g, err := graph.Decode([]byte(enc), at, m.TowerFacts(int32(j)))
+	g, err := graph.Decode([]byte(enc), at, m.StatementFacts(int32(j)))
 	if err != nil {
 		return nil, err
 	}

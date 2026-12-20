@@ -112,9 +112,9 @@ type KVConvPlan struct {
 	Narrow, Widen PartPlan
 }
 
-// TowerPlans is what a tower's parts are composed from: each class's entry
+// PartPlans is what a tower's parts are composed from: each class's entry
 // by sample format, the head and each tap.
-type TowerPlans struct {
+type PartPlans struct {
 	Entry []map[uint8]PartPlan
 	// Band is each class's band forms, nil where its resize runs whole
 	// (graph.Attrs.PicPass), and Scratch each class's words they need.
@@ -134,13 +134,13 @@ type TowerPlans struct {
 // video's frames are a class far past any picture's.
 type BandScratch struct{ Acc, HAcc, BandOut int }
 
-// TowerChain is a chained tower's blocks on a device: block i over the rows
+// ChainedParts is a chained tower's blocks on a device: block i over the rows
 // in -- the rows the block before it left, then the earlier blocks' and the
 // grouping bounds it reads beside them -- into out, its weights block li's
 // tensors w as the instance's pager holds them; and the head over the last
 // block's rows and the earlier blocks' it reads beside them, into out, its
 // picture's words pic.
-type TowerChain interface {
+type ChainedParts interface {
 	ChainBlock(i, li int, w Tensors, req, pos []uint32, in [][]float32, out []float32) error
 	ChainHead(req, pos, pic []uint32, in [][]float32, out []float32) error
 }
@@ -190,10 +190,10 @@ type PartsAheadFormer interface {
 	FormPartsAhead(*PartsPlan) (wait func())
 }
 
-// TowerPlacer composes a tower's parts on a device, their weights read in
+// PartPlacer composes a tower's parts on a device, their weights read in
 // dense and each tap's in taps.
-type TowerPlacer interface {
-	PlaceTower(p TowerPlans, dense Tensors, taps []Tensors) (TowerParts, error)
+type PartPlacer interface {
+	PlaceStated(p PartPlans, dense Tensors, taps []Tensors) (StatedParts, error)
 }
 
 // BlockRows says whether block li's rows run on the device as one call, and

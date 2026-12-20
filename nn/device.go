@@ -61,7 +61,7 @@ func (p *RowsPart) Kind() Part {
 	return p.Part
 }
 
-// PictureRowsDevice runs a RowsPart over live rows: in the graph's input
+// RowsRunner runs a RowsPart over live rows: in the graph's input
 // rows, a value of its inputs in order, out its output's, req the request's
 // words, pos the positions' and toks the rows' tokens (each nil where the
 // graph reads none); false where the device does not. PrepRows forms p and
@@ -70,7 +70,7 @@ func (p *RowsPart) Kind() Part {
 //
 // PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
 // the device giving back its form and tensors once no placement holds it.
-type PictureRowsDevice interface {
+type RowsRunner interface {
 	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
 	PrepRows(p *RowsPart) bool
 	ReleaseRows(p *RowsPart)
@@ -1115,12 +1115,12 @@ type RowsReserver interface {
 
 // RowChunker is an optional RowsReserver whose non-causal set may take a
 // picture in row chunks when the whole does not fit (paging is the design):
-// TowerChunk, read after ReserveRows, is the rows a call takes (0: the
+// RowsChunk, read after ReserveRows, is the rows a call takes (0: the
 // picture goes whole). Such a picture runs block by block, every chunk's
 // phase 1 (its k and v written at its rows of keys) before any chunk's phase
 // 2 (its queries over every key, and the rest of the block on its rows).
 type RowChunker interface {
-	TowerChunk() int
+	RowsChunk() int
 	LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs RopeTables) bool
 }
 
@@ -1787,14 +1787,14 @@ type RecRowsDevice interface {
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// TowerParts is a device running a vision tower's parts apart from its
+// StatedParts is a device running a vision tower's parts apart from its
 // blocks: a square's entry, picture class class's of sample format px, over
 // the picture's words into its n patch rows; a banded entry's band, its band
 // form key over the band the request names, added into its accumulator,
 // every band before the entry; the head over the rows the last block left
 // into the projected rows; and tap j over the rows its block left. req is
 // the square's request words and pos its live rows and positions.
-type TowerParts interface {
+type StatedParts interface {
 	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
 	Band(class int, key uint8, pic, req, pos []uint32, n int) error
 	Head(n int, req, pos []uint32, in, out []float32) error

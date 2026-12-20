@@ -84,7 +84,7 @@ func (g *GPU) runRows(sid uint64, p *nn.RowsPart, live int, req, pos, toks []uin
 	return v.RunRows(p, live, req, pos, toks, out, in...)
 }
 
-// RunRows is nn.PictureRowsDevice under this session's device locks.
+// RunRows is nn.RowsRunner under this session's device locks.
 func (s *gpuSession) RunRows(p *nn.RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool {
 	defer s.leave(s.enter())
 	return s.g.runRows(s.sid, p, live, req, pos, toks, out, in...)

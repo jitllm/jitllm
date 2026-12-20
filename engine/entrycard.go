@@ -12,7 +12,7 @@ import (
 // A prediction block's entry -- its tokens' rows and the trunk's hidden
 // rows, normed, side by side through its projection (mtpEntryGraph) -- runs
 // where the block does. On a device that runs rows apart from any block
-// (nn.PictureRowsDevice) it is a part of that device, formed when the block
+// (nn.RowsRunner) it is a part of that device, formed when the block
 // is placed there, its tensors read by the device from the file; the block's
 // host page then goes as any placed block's does (releasePlacedPage). On the
 // CPU device it is the instance's CPU part (Instance.entry), which reads the
@@ -25,7 +25,7 @@ func (s *Instance) entryOnDevice(li int) bool {
 	if li != s.lo || li < s.c.NLayer {
 		return false
 	}
-	rd, ok := s.ld.(nn.PictureRowsDevice)
+	rd, ok := s.ld.(nn.RowsRunner)
 	if !ok {
 		return false
 	}
@@ -85,7 +85,7 @@ func (s *Instance) entryPart(li int) *nn.RowsPart {
 // device or the device declined a call (counted there), which leaves the
 // rows to the CPU device's part.
 func (s *Instance) deviceEntry(z, x []float32, toks []int32, rows int) bool {
-	if rd, ok := s.ld.(nn.PictureRowsDevice); !ok || s.entryDev == nil || s.entryDev != rd || !s.devAt(s.lo) {
+	if rd, ok := s.ld.(nn.RowsRunner); !ok || s.entryDev == nil || s.entryDev != rd || !s.devAt(s.lo) {
 		return false
 	}
 	p := s.entryRows

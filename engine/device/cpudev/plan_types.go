@@ -17,7 +17,7 @@ type (
 	PartsPlan   = nn.PartsPlan
 	TablePlan   = nn.TablePlan
 	KVConvPlan  = nn.KVConvPlan
-	TowerPlans  = nn.TowerPlans
+	PartPlans   = nn.PartPlans
 )
 
 // Weights is where a part's form reads its weights, resolved for the block
@@ -70,8 +70,8 @@ func (e *Exec) PlaceParts(p *nn.PartsPlan) nn.PlacedParts {
 	return out
 }
 
-// PlaceTower composes a tower's parts on the execution (nn.TowerPlacer).
-func (e *Exec) PlaceTower(p nn.TowerPlans, dense nn.Tensors, taps []nn.Tensors) (nn.TowerParts, error) {
+// PlaceStated composes a tower's parts on the execution (nn.PartPlacer).
+func (e *Exec) PlaceStated(p nn.PartPlans, dense nn.Tensors, taps []nn.Tensors) (nn.StatedParts, error) {
 	defer e.comp.Place()()
 	t, err := NewTower(e, p, dense, taps)
 	if err != nil {

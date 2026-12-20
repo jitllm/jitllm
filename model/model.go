@@ -842,14 +842,14 @@ type Model struct {
 	Front frontState
 	// Runs is every segment the container states (Run), in the
 	// order their blocks follow the text's in the block space, from
-	// runBase on; TowerDense is their entries' and heads' tensors, which no
+	// runBase on; RunsDense is their entries' and heads' tensors, which no
 	// block holds.
-	Runs       []Run
-	runBase    int
-	TowerDense Layer
+	Runs      []Run
+	runBase   int
+	RunsDense Layer
 	// towerTaps is each tap's tensors (jlm.StatedTap): the dense region's at
 	// its block's index.
-	TowerTaps []Layer
+	TapTensors []Layer
 
 	// basePlans is ensureBlock's read plan for every text block -- the block's
 	// own weights, without its routed banks -- built once. The entries are

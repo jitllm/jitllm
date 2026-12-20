@@ -28,7 +28,7 @@ func libraryArgs(args []string) []string {
 		return args
 	}
 	out := []string{m.Ref().String()}
-	if t, ok := m.TowerRef(); ok {
+	if t, ok := m.StatementRef(); ok {
 		out = append(out, t.String())
 	}
 	return append(out, args[1:]...)
@@ -44,7 +44,7 @@ func libraryCmd(args []string) error {
 	for _, m := range library.Models() {
 		if *refs {
 			line := fmt.Sprintf("%s %d %s", m.Name, m.Bytes, m.Ref())
-			if t, ok := m.TowerRef(); ok {
+			if t, ok := m.StatementRef(); ok {
 				line += " " + t.String()
 			}
 			fmt.Println(line)

@@ -562,7 +562,7 @@ func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32,
 	t.Helper()
 	D := m.Cfg.NEmbd
 	at := appendedRow(t, statedOf(m, jlm.ReadsPixels).HeadGraph)
-	for _, x := range m.TowerDense.Vecs {
+	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)
 		}

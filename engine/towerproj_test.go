@@ -77,14 +77,14 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 		t.Fatal(err)
 	}
 	b := &graph.Builder{G: g}
-	if err := graph.Verify(b.G, m.TowerFacts(jlm.DenseBlock)); err != nil {
+	if err := graph.Verify(b.G, m.StatementFacts(jlm.DenseBlock)); err != nil {
 		t.Fatal(err)
 	}
 	f, err := ts.towerForm(b.G, n, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.TowerDense); err != nil {
+	if err := execOf(ts).Bindings().Check(f, -1, &ts.dense.RunsDense); err != nil {
 		t.Fatalf("the projector's weights: %v", err)
 	}
 	outRows := b.G.Values[out].Rows
@@ -98,7 +98,7 @@ func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, 
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: n, Req: tr.req, Pos: tr.posTab,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.TowerDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
 	bd.IO[0], bd.IO[1] = unsafe.Pointer(&tr.blk[0]), unsafe.Pointer(&got[0])
 	execOf(ts).Runner().Run(bd, f)
 	return got

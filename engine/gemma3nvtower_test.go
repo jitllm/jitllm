@@ -89,7 +89,7 @@ func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: cl.Rows, Req: tr.req, Pos: tr.posTab, Pic: words,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.TowerDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
 	bd.IO[0] = unsafe.Pointer(&out[0])
 	execOf(ts).Runner().Run(bd, f)
 	return out
@@ -133,7 +133,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	}
 
 	tr := runOf(s, jlm.ReadsPixels)
-	ch := tr.parts.(nn.TowerChain)
+	ch := tr.parts.(nn.ChainedParts)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +207,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	// the gate reads comes from it.
 	row := appendedRow(t, rec.HeadGraph)
 	var hard []float32
-	for _, x := range m.TowerDense.Vecs {
+	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			hard = x.V
 		}
