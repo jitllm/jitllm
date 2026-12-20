@@ -710,9 +710,29 @@ func (op *TowerOp) arity() (in int, bind [2]int, ok bool) {
 // carries its statement whole instead, so nothing has to be told apart.
 func encodeTowerWhole(w *wbuf, t *Tower) {
 	encodeTower(w, t)
+	// The graphs are the statement: a run that carried everything but what
+	// its blocks RUN would decode a statement that states nothing.
+	w.str(t.EntryGraph)
+	w.str(t.HeadGraph)
+	w.str(t.ReadoutGraph)
+	for i := range t.Chain {
+		w.str(t.Chain[i].Graph)
+	}
+	for i := range t.Taps {
+		w.str(t.Taps[i].Graph)
+	}
+	w.bool(t.Shape != nil)
+	if sh := t.Shape; sh != nil {
+		for _, n := range [...]int32{sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Window,
+			sh.Marks, sh.Line, sh.Frame, sh.Trim, sh.Ends} {
+			w.i32(n)
+		}
+		w.bool(sh.RowsAttend)
+	}
 	w.bool(t.Video != nil)
 	if t.Video != nil {
 		encodeVideo(w, t.Video)
+		w.str(t.Video.EntryGraph)
 		w.bool(t.Video.Frames != nil)
 		if t.Video.Frames != nil {
 			encodeGeometry(w, t.Video.Frames)
@@ -730,8 +750,28 @@ func decodeTowerWhole(r *rbuf) *Tower {
 	if t == nil {
 		return nil
 	}
+	t.EntryGraph, t.HeadGraph, t.ReadoutGraph = r.str(), r.str(), r.str()
+	for i := range t.Chain {
+		t.Chain[i].Graph = r.str()
+	}
+	for i := range t.Taps {
+		t.Taps[i].Graph = r.str()
+	}
+	if r.bool() {
+		sh := &TowerShape{}
+		for _, f := range [...]*int32{&sh.Patch, &sh.Lead, &sh.Tail, &sh.Merge, &sh.Window,
+			&sh.Marks, &sh.Line, &sh.Frame, &sh.Trim, &sh.Ends} {
+			*f = r.i32()
+		}
+		sh.RowsAttend = r.bool()
+		t.Shape = sh
+	}
 	if r.bool() {
 		t.Video = decodeVideo(r)
+		g := r.str()
+		if t.Video != nil {
+			t.Video.EntryGraph = g
+		}
 		if r.bool() && t.Video != nil {
 			t.Video.Frames = decodeGeometry(r)
 		}

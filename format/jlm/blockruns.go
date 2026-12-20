@@ -111,39 +111,12 @@ type BlockRun struct {
 // another.
 func (f *File) BlockRuns() []BlockRun {
 	if c := f.cfg; c != nil && len(c.Runs) != 0 {
-		out := append([]BlockRun(nil), c.Runs...)
-		// A container written before the runs carried their statements has
-		// them in the vision section, told apart there by what each run
-		// reads; one written since carries each run's whole.
-		if f.ver < 36 {
-			for i := range out {
-				out[i].Stated = f.statedFor(out[i].Reads)
-			}
-		}
-		return out
+		// A run carries the statement it runs. A container written before it
+		// did is upgraded before it is read (jitllm upgrade, migrate35);
+		// nothing here tells one kind of input from another.
+		return append([]BlockRun(nil), c.Runs...)
 	}
 	return f.derivedRuns()
-}
-
-// statedFor is the graphs the container states for a run reading r.
-func (f *File) statedFor(r Reads) *Tower {
-	v := f.vis
-	if v == nil {
-		return nil
-	}
-	switch r {
-	case ReadsPixels:
-		return v.Tower
-	case ReadsSamples:
-		if v.Audio != nil {
-			return v.Audio.Tower
-		}
-	case ReadsRows:
-		if v.Motion != nil {
-			return v.Motion.Tower
-		}
-	}
-	return nil
 }
 
 // derivedRuns is BlockRuns for a container written before it stated them. A

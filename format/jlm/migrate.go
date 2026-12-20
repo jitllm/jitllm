@@ -196,12 +196,37 @@ func migrate35(path string) error {
 	if err != nil {
 		return err
 	}
-	f.cfg.Runs = f.BlockRuns()
+	for i := range f.cfg.Runs {
+		f.cfg.Runs[i].Stated = statedBefore36(f.vis, f.cfg.Runs[i].Reads)
+	}
 	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
 	for i := range f.tab {
 		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
 	}
 	return f.publish(path, src, 36)
+}
+
+// statedBefore36 is where a container written before 36 holds the statement
+// of the run reading r: the vision section, told apart by what the run reads.
+// The migration is the only thing that knows this, and it is the only thing
+// that should: a reader past it takes the statement off the run.
+func statedBefore36(v *Vision, r Reads) *Tower {
+	if v == nil {
+		return nil
+	}
+	switch r {
+	case ReadsPixels:
+		return v.Tower
+	case ReadsSamples:
+		if v.Audio != nil {
+			return v.Audio.Tower
+		}
+	case ReadsRows:
+		if v.Motion != nil {
+			return v.Motion.Tower
+		}
+	}
+	return nil
 }
 
 // migrate34 is version 34 to 35. v35's config record states its runs of
