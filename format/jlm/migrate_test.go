@@ -83,10 +83,17 @@ func migrateSource(audio, unfolded bool) *Source {
 			BOS: 0, EOS: -1, Unk: 0, Pad: -1, Sep: -1, Mask: -1},
 	}
 	if audio {
-		src.carried = encodeVision(&before36{NEmbd: k, ProjDim: k, Eps: 1e-5, Projector: Projector{Code: 7},
+		// The same model in both of its representations: the record a
+		// container below 36 carries, and the runs one from 36 on states.
+		// A converter states whichever the version it writes calls for, and
+		// the runs are derived from the record by the one derivation the
+		// migration reads it with, so the two cannot describe two models.
+		rec := &before36{NEmbd: k, ProjDim: k, Eps: 1e-5, Projector: Projector{Code: 7},
 			Audio: &clipBefore36{NLayer: 1, NEmbd: k, NHead: 1, NFFN: k, ConvKernel: 3, MelBins: 8,
 				SubChannels: 4, ProjDim: k, ResWidth: 4, Eps: 1e-5, Projector: Projector{Name: "audio"},
-				SampleRate: 16000, NFFT: 512, Window: 400, Hop: 160}})
+				SampleRate: 16000, NFFT: 512, Window: 400, Hop: 160}}
+		src.carried = encodeVision(rec)
+		src.Config.Runs = runsBefore36(src.Config, rec)
 		dwb := func(i int) float32 { return 0.1 * float32(i%7) }
 		scale := func(i int) float32 { return 1 + 0.01*float32(i) }
 		shift := func(i int) float32 { return -0.2 + 0.03*float32(i%5) }
