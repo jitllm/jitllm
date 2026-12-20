@@ -24,6 +24,12 @@ import (
 // version v+1, or nil when there is none, st what v30 must state. Every
 // Version bump adds the entry for the version before it
 // (TestEveryVersionHasItsMigration).
+// OldestMigrated is the oldest container version a chain of migrations
+// reaches Version from. Below it a container is refused and reconverted: a
+// migration earns its keep by what it saves re-making, and no artefact on the
+// model disks carries a version below this one.
+const OldestMigrated = 31
+
 func migrationFor(v uint32) func(path string) error {
 	switch v {
 	case 31:

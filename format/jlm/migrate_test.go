@@ -11,15 +11,30 @@ import (
 )
 
 // TestEveryVersionHasItsMigration fails the build that bumps Version without
-// the migration from the version before it: a container its source no
-// longer exists for would otherwise have no way forward.
+// the migration from the version before it: a container its source no longer
+// exists for would otherwise have no way forward.
+//
+// The chain reaches back to OldestMigrated and no further, and the gate holds
+// both ends: a hole inside the chain fails it, and so does a migration from
+// below the floor, which would be dead weight for a version no artefact
+// carries. Moving the floor is a decision, so it is a number here.
 func TestEveryVersionHasItsMigration(t *testing.T) {
 	if migrationFor(Version-1) == nil {
 		t.Fatalf("Version is %d and there is no migration from %d (migrate.go): every bump adds one",
 			Version, Version-1)
 	}
-	if !Upgradable(26) {
-		t.Fatalf("version 26 no longer upgrades to %d: a migration in the chain is missing", Version)
+	if !Upgradable(OldestMigrated) {
+		t.Fatalf("version %d no longer upgrades to %d: a migration in the chain is missing",
+			OldestMigrated, Version)
+	}
+	if migrationFor(OldestMigrated-1) != nil {
+		t.Fatalf("a migration from version %d, below the floor of %d: a version no container carries "+
+			"is refused and reconverted, never migrated", OldestMigrated-1, OldestMigrated)
+	}
+	for v := uint32(0); v < OldestMigrated; v++ {
+		if Upgradable(v) {
+			t.Errorf("version %d upgrades and the floor is %d", v, OldestMigrated)
+		}
 	}
 	for v := uint32(0); v < 1000; v++ {
 		if migrationFor(v) != nil && v >= Version {
@@ -109,9 +124,11 @@ func TestUpgradeIsAFreshConversion(t *testing.T) {
 			}
 			old := func() string {
 				p := filepath.Join(t.TempDir(), "old"+Ext)
-				// v29's config record, which carries the prediction blocks'
-				// count v33's does not.
-				if _, err := writeAt(p, migrateSource(audio, true), fp, 29); err != nil {
+				// The oldest container this build migrates (OldestMigrated),
+				// written by that version's own writer. Its audio is FOLDED:
+				// the unfolded shape is a v29 converter's, and the migration
+				// that folded it is below the floor.
+				if _, err := writeAt(p, migrateSource(audio, false), fp, OldestMigrated); err != nil {
 					t.Fatal(err)
 				}
 				return p
@@ -119,12 +136,12 @@ func TestUpgradeIsAFreshConversion(t *testing.T) {
 			p := old()
 			if f, err := Open(p); err == nil {
 				f.Close()
-				t.Fatal("a version 29 container opened: the reader is not version-strict")
+				t.Fatalf("a version %d container opened: the reader is not version-strict", OldestMigrated)
 			} else if !strings.Contains(err.Error(), "jitllm upgrade") {
 				t.Fatalf("the refusal %q does not name jitllm upgrade", err)
 			}
 			from, err := Upgrade(p)
-			if err != nil || from != 29 {
+			if err != nil || from != OldestMigrated {
 				t.Fatalf("Upgrade: from %d, %v", from, err)
 			}
 			got, err := os.ReadFile(p)
@@ -145,10 +162,14 @@ func TestUpgradeIsAFreshConversion(t *testing.T) {
 			if !audio {
 				return
 			}
-			// The violation: the step that only stamps the version.
+			// The violation: one step of the chain reduced to stamping the
+			// version word. v34 writes the runs record a v34 container has
+			// none of, so a chain that only stamps past it cannot give what
+			// a fresh conversion gives -- and a gate that says it does is
+			// not reading the step.
 			stamp := func(v uint32) func(string) error {
-				if v == 29 {
-					return func(path string) error { return setVersion(path, 30) }
+				if v == Version-1 {
+					return func(path string) error { return setVersion(path, Version) }
 				}
 				return migrationFor(v)
 			}
@@ -161,7 +182,8 @@ func TestUpgradeIsAFreshConversion(t *testing.T) {
 				t.Fatal(err)
 			}
 			if bytes.Equal(bad, want) {
-				t.Fatal("a chain that skipped the fold gave the fresh container: the gate does not see the step")
+				t.Fatalf("a chain that only stamped %d to %d gave the fresh container: "+
+					"the gate does not see the step", Version-1, Version)
 			}
 		})
 	}
