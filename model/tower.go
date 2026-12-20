@@ -483,11 +483,9 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 // sit off blocks into the segments' block space, each block over the
 // rows the subsampling leaves, and the head -- each graph verified against
 // the tensors it binds.
-func (m *Model) buildPCMGraphs(off int) (*RunGraphs, error) {
-	a := m.Container.Vision().Audio
-	t := a.Tower
+func (m *Model) buildPCMGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error) {
 	dense := m.TowerFacts(jlm.DenseBlock)
-	frames := int(a.MaxSamples/a.Hop) + 1
+	frames := int(t.MostSamples/t.Hop) + 1
 	// An entry a sample format: the clip's samples at the tower's rate, made
 	// by the sound op from its PCM as it lies, are what the stated entry's
 	// frames read.
@@ -498,7 +496,7 @@ func (m *Model) buildPCMGraphs(off int) (*RunGraphs, error) {
 	var first *graph.Graph
 	for f := graph.SoundU8; f < graph.SoundFormats; f++ {
 		b := graph.NewBlock(-1)
-		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(a.MaxSamples), Rows: 1}}, nil,
+		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(t.MostSamples), Rows: 1}}, nil,
 			graph.Attrs{Sound: f, Taps: composer.SoundTapsMax}, nil, nil)[0]
 		out, err := towerStored(b, t.EntryGraph, []graph.ValueID{snd}, frames)
 		if err != nil {
@@ -513,7 +511,7 @@ func (m *Model) buildPCMGraphs(off int) (*RunGraphs, error) {
 			first = b.G
 		}
 	}
-	if err := m.chainGraphs(tg, t, int(a.NLayer), off, first, dense); err != nil {
+	if err := m.chainGraphs(tg, t, blocks, off, first, dense); err != nil {
 		return nil, fmt.Errorf("model: the audio %w", err)
 	}
 	return tg, nil
@@ -529,9 +527,7 @@ const MotionReadout = 1
 // block for each layer of both stages, its head the guided update -- its
 // blocks off blocks into the segments' block space, and the readout
 // (MotionReadout), each graph verified against the tensors it binds.
-func (m *Model) buildRowsGraphs(off int) (*RunGraphs, error) {
-	mo := m.Container.Vision().Motion
-	t := mo.Tower
+func (m *Model) buildRowsGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error) {
 	dense := m.TowerFacts(jlm.DenseBlock)
 	rows := int(t.Chain[0].Rows)
 	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
@@ -550,14 +546,14 @@ func (m *Model) buildRowsGraphs(off int) (*RunGraphs, error) {
 		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
 	}
 	tg.Classes[0].Entry[0] = b.G
-	if err := m.chainGraphs(tg, t, mo.MotionBlocks(), off, b.G, dense); err != nil {
+	if err := m.chainGraphs(tg, t, blocks, off, b.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's %w", err)
 	}
 	if t.ReadoutGraph == "" {
 		return nil, fmt.Errorf("model: the container stores no graph for the motion denoiser's readout: convert it again")
 	}
 	rb := graph.NewBlock(-1)
-	ro, err := towerStored(rb, t.ReadoutGraph, nil, int(mo.MaxFrames))
+	ro, err := towerStored(rb, t.ReadoutGraph, nil, int(t.ReadoutRows))
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
@@ -565,7 +561,7 @@ func (m *Model) buildRowsGraphs(off int) (*RunGraphs, error) {
 	if err := graph.Verify(rb.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
 	}
-	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(mo.MaxFrames)})
+	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(t.ReadoutRows)})
 	return tg, nil
 }
 

@@ -123,7 +123,7 @@ func (m *Model) buildRuns() error {
 			continue
 		}
 		at := int(in.First)
-		g, err := m.BuildRun(in.Reads, at)
+		g, err := m.buildRun(in)
 		if err != nil {
 			return err
 		}
@@ -132,18 +132,32 @@ func (m *Model) buildRuns() error {
 	return nil
 }
 
-// BuildRun lowers the run reading r, its blocks off blocks into the runs'
-// block space, verifying each graph against the tensors it binds.
-func (m *Model) BuildRun(k jlm.Reads, off int) (*RunGraphs, error) {
-	switch k {
+// buildRun lowers in, its blocks off blocks into the runs' block space,
+// verifying each graph against the tensors it binds. Everything the pipelines
+// below need of the run comes from the run: its statement, the blocks it
+// covers and where they begin.
+func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
+	t, at, blocks := in.Stated, int(in.First), int(in.Blocks)
+	switch in.Reads {
 	case jlm.ReadsPixels:
 		return m.buildPixelGraphs()
 	case jlm.ReadsSamples:
-		return m.buildPCMGraphs(off)
+		return m.buildPCMGraphs(t, blocks, at)
 	case jlm.ReadsRows:
-		return m.buildRowsGraphs(off)
+		return m.buildRowsGraphs(t, blocks, at)
 	}
-	return nil, fmt.Errorf("model: no segment reads %v", k)
+	return nil, fmt.Errorf("model: no run reads %v", in.Reads)
+}
+
+// BuildRun lowers the run reading r, for a caller that has the kind and not
+// the run.
+func (m *Model) BuildRun(r jlm.Reads, off int) (*RunGraphs, error) {
+	for _, in := range m.Container.BlockRuns() {
+		if in.Owner == jlm.OwnerOther && in.Reads == r {
+			return m.buildRun(in)
+		}
+	}
+	return nil, fmt.Errorf("model: no run reads %v", r)
 }
 
 // Input is one input of a prompt as a span holds it: the segment that runs

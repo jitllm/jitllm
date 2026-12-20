@@ -33,6 +33,11 @@ type Tower struct {
 	// record named for one kind of input. Zero for a run that reads no
 	// samples.
 	Rate, Hop, MostSamples uint32
+	// ReadoutRows is the rows the readout graph works over: the bound on the
+	// rows a run of this statement writes out, stated rather than re-derived
+	// downstream from a record named for one kind of input. 0 for a run with
+	// no readout.
+	ReadoutRows uint32
 	Block    TowerBlock
 	Span     TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
@@ -719,6 +724,7 @@ func encodeTower(w *wbuf, t *Tower) {
 	w.u32(t.Rate)
 	w.u32(t.Hop)
 	w.u32(t.MostSamples)
+	w.u32(t.ReadoutRows)
 	w.u32(uint32(len(t.Taps)))
 	for i := range t.Taps {
 		w.i32(t.Taps[i].Block)
@@ -813,6 +819,7 @@ func decodeTower(r *rbuf) *Tower {
 	t.Span.GridDiv = r.i32()
 	t.ClipDrop = r.i32()
 	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
+	t.ReadoutRows = r.u32()
 	// A tap is its block.
 	for range r.count(4) {
 		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})

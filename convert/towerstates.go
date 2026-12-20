@@ -828,7 +828,7 @@ func (t *mjTower) stateOf(by string, s *jlm.Source, proj jlm.Projector, geom, sr
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
 		}
-		out.ReadoutGraph = g
+		out.ReadoutGraph, out.ReadoutRows = g, uint32(n)
 	}
 	b := t.Block
 	if t.Chain != nil {
