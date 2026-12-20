@@ -20,7 +20,7 @@ import (
 // code for the device in front of it; which of a model's calls that program
 // is, and whether that call reads pixels, samples or tokens, is the
 // container's statement and the engine's to act on. A predicate named for a
-// kind of input -- jlm.Role.Vision(), a Statement() on an interface the composer
+// kind of input -- jlm.Role.Vision(), a Tower() on an interface the composer
 // declares -- is the composer reasoning about model structure, which is what
 // put a container check (unread) in the code generator; that check is the
 // converter's now (convert.readsEveryStated).
@@ -33,12 +33,12 @@ import (
 func TestTheComposerAsksNoModality(t *testing.T) {
 	fset := token.NewFileSet()
 	planted := parseSrc(t, fset, "package p\n"+
-		"type model interface{ Statement() bool }\n"+
+		"type model interface{ Tower() bool }\n"+
 		"type swr struct{}\n"+
 		"func (s swr) Clip(lo, hi int) int { return lo + hi }\n"+
 		"func (s swr) Rows() int { return 0 }\n"+
 		"func divisionOperands() int { return 0 }\n"+
-		"func f(m model, e entry, s swr) bool { return e.Role.Vision() != m.Statement() || s.Clip(1, 2)+s.Rows()+divisionOperands() == 0 }\n"+
+		"func f(m model, e entry, s swr) bool { return e.Role.Vision() != m.Tower() || s.Clip(1, 2)+s.Rows()+divisionOperands() == 0 }\n"+
 		"type entry struct{ Role role }\n"+
 		"type role int\n"+
 		"func (r role) Vision() bool { return false }\n")
@@ -46,7 +46,7 @@ func TestTheComposerAsksNoModality(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("a planted interface method, its call, a Role.Vision() call and its declaration, beside Clip(lo, hi), Rows() and divisionOperands(), read as %v: the gate cannot tell", got)
 	}
-	for _, want := range []string{"Statement", "Vision"} {
+	for _, want := range []string{"Tower", "Vision"} {
 		if !strings.Contains(strings.Join(got, " "), want) {
 			t.Fatalf("the planted violation %s is not seen: %v", want, got)
 		}

@@ -37,21 +37,21 @@ func modality() *regexp.Regexp {
 func TestNoPackageNamesAPerModalityModelField(t *testing.T) {
 	fset := token.NewFileSet()
 	plantedModel := plantedPackage(t, fset, modelPath, nil,
-		"package model\ntype Model struct{ Statement *int; Runs []int }\n")
+		"package model\ntype Model struct{ Vision *int; Runs []int }\n")
 	plantedStatement := plantedPackage(t, fset, "github.com/jitllm/jitllm/format/jlm", nil,
 		"package jlm\ntype Statement struct{ Video *int }\n")
 	planted := map[string]*types.Package{modelPath: plantedModel, plantedStatement.Path(): plantedStatement}
 	files := []*ast.File{parseSrc(t, fset, "package p\n"+
 		"import (\n\"github.com/jitllm/jitllm/model\"\n\"github.com/jitllm/jitllm/format/jlm\"\n)\n"+
-		"func f(m *model.Model, t *jlm.Statement) (*int, *int, int) { return m.Statement, t.Video, len(m.Runs) }\n")}
+		"func f(m *model.Model, t *jlm.Statement) (*int, *int, int) { return m.Vision, t.Video, len(m.Runs) }\n")}
 	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	conf := types.Config{Importer: importerOf(planted)}
 	if _, err := conf.Check("planted", fset, files, info); err != nil {
 		t.Fatal(err)
 	}
 	got := modalityFieldUses(fset, info, plantedModel)
-	if len(got) != 1 || !strings.HasSuffix(got[0], ": model.Model.Statement") {
-		t.Fatalf("a planted read of model.Model.Statement beside a run statement's own modality-named field and model.Model.Runs reads as %v: the gate cannot tell", got)
+	if len(got) != 1 || !strings.HasSuffix(got[0], ": model.Model.Vision") {
+		t.Fatalf("a planted read of model.Model.Vision beside a run statement's own modality-named field and model.Model.Runs reads as %v: the gate cannot tell", got)
 	}
 	t.Logf("the planted violation: %s", got[0])
 

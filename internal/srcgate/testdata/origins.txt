@@ -848,8 +848,6 @@ bug	composer/x86/sse_ops.go	"x86: BLENDVPS into XMM0 would overwrite its implici
 bug	composer/x86/sse_ops.go	"x86: PBLENDVB into XMM0 would overwrite its implicit mask"
 bug	composer/x86/sse_ops.go	"x86: legacy CMPPS has predicates 0..7 only; 8..31 are VEX"
 context	engine/altuprun.go	"model: the device refused a %d-row step: %s"	the device's reason, recorded where it declines
-context	engine/audiorun.go	"model: the audio tower: %w"
-input	engine/audiorun.go	"a clip of %d rows and the tower writes %d"
 bug	engine/batch.go	"model: a batch runs on a device only with every block and the head on one device that runs ragged rows; this placement splits the model, and a split device holds one sequence's KV cache"	every device runs rows (nn.RowsDevice)
 input	engine/blocklease.go	"engine: block %d is not one of this instance's [%d, %d)"
 input	engine/cost/estimate.go	"cost: no device to place on"
@@ -2383,7 +2381,6 @@ input	model/tower.go	"model: a clip of sample format %d, %d channel(s) at %d Hz"
 input	model/tower.go	"model: a picture of %d bytes is past the %d its samples' U32 offsets reach"	a picture past 4 GiB, the reach of its samples' 32-bit offsets: the index width
 input	model/tower.go	"model: an empty clip"
 input	model/tower.go	"model: an empty picture"
-input	model/tower.go	"model: the model has no audio tower"
 input	model/tower.go	"model: the model has no vision tower"
 input	model/tower.go	"model: the tower chains %d blocks of its %d"
 input	model/tower.go	"model: the tower's block %d reads %d rows of %d after %d rows of %d"
@@ -2404,7 +2401,6 @@ context	model/tower.go	"binding a class of %d patches as %d by %d: %w"
 input	model/tower.go	"libvips' resize takes a picture to a square's stated size (RunGraphs.Vips), not to a size of its own, a stage's or a frame's"
 input	model/tower.go	"model: a run holds %v in block %d of %d"
 bug	model/tower.go	"model: room for %d run blocks after the model's, %d made"
-context	model/tower.go	"model: the audio tower's stored entry: %w"
 input	model/tower.go	"model: the container states no graphs for its %d picture blocks: convert the model again"
 input	model/tower.go	"model: the container stores no graph for the run's entry: convert the model again"
 input	model/tower.go	"model: the container stores no graph for the tower's block %d: convert it again"
@@ -2419,6 +2415,8 @@ input	model/tower.go	"the container stores no graph for it: convert the model ag
 input	model/tower.go	"the container stores no graph for the tower's entry: convert it again"
 input	model/tower.go	"the container stores no graph for the tower's head: convert it again"
 input	model/tower.go	"the run states graphs and names none for its block %d: convert the model again"
+input	model/tower.go	"model: no run of this model reads samples"
+context	model/tower.go	"model: the run of %d blocks at %d: its stored entry: %w"
 input	model/video.go	"model: %dx%d frames sized together in %d are %d squares, which the video's resize refuses (%v)"	the reference processor's own refusal (frames past an aspect of 200, fewer than its temporal patch), stated as frames of no square: the input's check
 input	model/video.go	"model: a clock of %v seconds"
 input	model/video.go	"model: a value of %v past its table of %d"	a video value past its stated table: the container's check
