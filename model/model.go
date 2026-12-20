@@ -840,12 +840,12 @@ type Model struct {
 	load ModelLoad
 	// front is the model's graphs as the composer reads them (front.go).
 	Front frontState
-	// Segments is every segment the container states (Segment), in the
+	// Runs is every segment the container states (Run), in the
 	// order their blocks follow the text's in the block space, from
-	// segBase on; TowerDense is their entries' and heads' tensors, which no
+	// runBase on; TowerDense is their entries' and heads' tensors, which no
 	// block holds.
-	Segments   []Segment
-	segBase    int
+	Runs       []Run
+	runBase    int
 	TowerDense Layer
 	// towerTaps is each tap's tensors (jlm.TowerTap): the dense region's at
 	// its block's index.
@@ -1145,7 +1145,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 		return nil, err
 	}
 	m.Id = newModelID()
-	m.segBase = len(m.Layers)
+	m.runBase = len(m.Layers)
 	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
 		if err := m.bindTower(c); err != nil {
 			c.Close()
@@ -1155,7 +1155,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	// A segment is the container's statement of it (jlm.Tower), lowered
 	// into graphs and verified here; an unstated one is refused by its
 	// family's name.
-	if err := m.buildSegments(); err != nil {
+	if err := m.buildRuns(); err != nil {
 		c.Close()
 		return nil, err
 	}

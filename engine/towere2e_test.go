@@ -260,11 +260,11 @@ func (x *e2eArm) run(m *model.Model, sp model.Span) [][]float32 {
 // picture rows (placeChain).
 func towerOnCard(s *Instance) int {
 	if !pixelGraphs(s.m).Chain {
-		return runOf(s, model.InputPixels).s.GPULayers()
+		return runOf(s, jlm.ReadsPixels).s.GPULayers()
 	}
 	n := 0
 	for i := range pixelGraphs(s.m).Blocks {
-		if runOf(s, model.InputPixels).chainDev(i) != nil {
+		if runOf(s, jlm.ReadsPixels).chainDev(i) != nil {
 			n++
 		}
 	}

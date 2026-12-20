@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -54,7 +55,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 	if at := storedAttrsOf(t, rec.EntryGraph, graph.OpPosResample); at.Chain != graph.ChainHalfPixel {
 		t.Fatalf("the tower's entry resamples no position table at half-pixel centres: %v", at.Chain)
 	}
-	aligned := func() *model.TowerGraphs {
+	aligned := func() *model.RunGraphs {
 		// Plain bilinear: on a grid past the table's side, where antialiasing
 		// changes nothing, the corners alone move it.
 		undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
@@ -67,7 +68,7 @@ func TestPhi4RealMatchesTransformers(t *testing.T) {
 			}
 			return n
 		})
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatal(err)

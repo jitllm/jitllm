@@ -219,7 +219,7 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := runOf(s, model.InputPixels)
+	tr := runOf(s, jlm.ReadsPixels)
 	if tr == nil {
 		t.Fatal("the instance runs no segment over pixels")
 	}
@@ -276,7 +276,7 @@ func TestTwoGeometryForwardMatchesTheHost(t *testing.T) {
 
 // twoGeoCheck holds the chain's fine rows to the host reference over the
 // skip's rows and the bounds, and to three violations.
-func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bounds []uint32, W int) {
+func twoGeoCheck(t *testing.T, tg *model.RunGraphs, got, skip []float32, bounds []uint32, W int) {
 	t.Helper()
 	if len(skip) == 0 {
 		t.Fatal("no block's rows were kept: the skip is not the forward-lived value this gate reads")
@@ -322,7 +322,7 @@ func twoGeoCheck(t *testing.T, tg *model.TowerGraphs, got, skip []float32, bound
 // of the fine rows bounds holds, the pool's gain and the trunk's over it,
 // spread back onto the fine rows -- zero for a row no group holds -- and the
 // fine rows added where skip is kept.
-func twoGeoReference(tg *model.TowerGraphs, fine []float32, bounds []uint32, vs [3][]float32, W int, skip bool) []float32 {
+func twoGeoReference(tg *model.RunGraphs, fine []float32, bounds []uint32, vs [3][]float32, W int, skip bool) []float32 {
 	rows := len(fine) / W
 	coarse := make([]float32, tg.Groups*W)
 	for g := range tg.Groups {
@@ -452,7 +452,7 @@ func TestTwoGeometryForwardRunsOnTheCard(t *testing.T) {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, model.InputPixels)); n != blocks {
+				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
 					s.Close()
 					t.Fatalf("%d of the chain's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 				}
@@ -505,7 +505,7 @@ func TestTwoGeometryBlocksMoveBetweenDevices(t *testing.T) {
 				if err := s.PlaceTowerChain(g, blocks); err != nil {
 					t.Fatalf("moving %d of the chain's %d blocks to %s: %v (%s)", blocks, nb, dev, err, g.Err())
 				}
-				if n := placedBlocks(runOf(s, model.InputPixels)); n != blocks {
+				if n := placedBlocks(runOf(s, jlm.ReadsPixels)); n != blocks {
 					t.Fatalf("%d of the chain's %d blocks on %s after the move, want %d", n, nb, dev, blocks)
 				}
 				got, err := testEncodePicture(s, img)
@@ -539,7 +539,7 @@ func TestTwoGeometryPagesWithTheSameAnswer(t *testing.T) {
 	want = slices.Clone(want)
 	s.Close()
 	nb := len(pixelGraphs(m).Blocks)
-	page := m.Container.PageBytes(m.SegmentBase())
+	page := m.Container.PageBytes(m.RunBase())
 	if page == 0 {
 		t.Fatal("the tower's pages are 0 bytes: the budget below cannot bite")
 	}

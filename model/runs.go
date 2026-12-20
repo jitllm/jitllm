@@ -8,127 +8,82 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 )
 
-// InputKind is what a segment's entry reads: the kind of input a prompt
-// hands the segment that runs it.
-type InputKind uint8
-
-const (
-	InputNone InputKind = iota
-	// InputPixels is a picture's samples.
-	InputPixels
-	// InputPixelPair is two frames of a video read as one square, by a
-	// segment reading pixels that states a video (jlm.Video).
-	InputPixelPair
-	// InputPCM is a clip's samples as its container stores them.
-	InputPCM
-	// InputRows is a request's own rows: a denoiser's step input.
-	InputRows
-	InputKinds
-)
-
-func (k InputKind) String() string {
-	switch k {
-	case InputPixels:
-		return "pixels"
-	case InputPixelPair:
-		return "pixel pairs"
-	case InputPCM:
-		return "PCM"
-	case InputRows:
-		return "rows"
-	}
-	return fmt.Sprintf("input kind %d", uint8(k))
-}
-
-// Segment is one stated range of the model's block space after the text's:
+// Run is one stated range of the model's block space after the text's:
 // the kind of input its entry reads, its first block, its graphs, the
 // container's statement of it and the sizes of its blocks.
-type Segment struct {
-	Input  InputKind
+type Run struct {
+	// BlockRun is the container's own record of the run, read as it was
+	// written: what it reads, where its blocks begin, how many, and their
+	// sizes. Nothing here restates it.
+	jlm.BlockRun
+	// Base is the block its first block sits at in the model's block space,
+	// which is RunBase past the run's own First.
 	Base   int
-	Graphs *TowerGraphs
-	Stated *jlm.Tower
-	Dims   SegmentDims
+	Graphs *RunGraphs
 }
 
-// Accepts says whether the segment reads inputs of kind k.
-func (sg *Segment) Accepts(k InputKind) bool {
-	return k == sg.Input || k == InputPixelPair && sg.Input == InputPixels && sg.Graphs != nil && sg.Graphs.Video != nil
+// Dims is the sizes of the run's blocks, as the container's own record
+// states them: derived, never stored a second time.
+func (r *Run) Dims() RunDims {
+	return RunDims{int(r.Blocks), int(r.NEmbd), int(r.NFFN), int(r.Out)}
 }
 
-// SegmentOf is the index of the segment reading inputs of kind k, -1 where
-// none does.
-func (m *Model) SegmentOf(k InputKind) int {
-	for i := range m.Segments {
-		if m.Segments[i].Accepts(k) {
+// RunOf is the index of the run reading r, -1 where none does.
+func (m *Model) RunOf(r jlm.Reads) int {
+	for i := range m.Runs {
+		if m.Runs[i].Reads == r {
 			return i
 		}
 	}
 	return -1
 }
 
-// Accepts says whether a segment of the model reads inputs of kind k.
-func (m *Model) Accepts(k InputKind) bool { return m.SegmentOf(k) >= 0 }
+// Accepts says whether a run of the model reads r.
+func (m *Model) Accepts(r jlm.Reads) bool { return m.RunOf(r) >= 0 }
 
-// SegmentBase is the first block of the segments' block space: every block
+// RunBase is the first block of the segments' block space: every block
 // from it on is a segment's, past every text and prediction block.
-func (m *Model) SegmentBase() int { return m.segBase }
+func (m *Model) RunBase() int { return m.runBase }
 
-// segmentAt is the segment block li is one of, nil for a block of none.
-func (m *Model) segmentAt(li int) *Segment {
-	for i := range m.Segments {
-		if sg := &m.Segments[i]; li >= sg.Base && li < sg.Base+len(sg.Graphs.Blocks) {
+// runAt is the segment block li is one of, nil for a block of none.
+func (m *Model) runAt(li int) *Run {
+	for i := range m.Runs {
+		if sg := &m.Runs[i]; li >= sg.Base && li < sg.Base+len(sg.Graphs.Blocks) {
 			return sg
 		}
 	}
 	return nil
 }
 
-// SegmentBaseAt is the first block of the segment block li is one of, which
-// names that segment (nn.LayerPlan.Segment), and 0 for a block of the
+// RunBaseAt is the first block of the segment block li is one of, which
+// names that segment (nn.LayerPlan.Run), and 0 for a block of the
 // model's own block space. A block past the segments' base that no stated
 // segment covers takes that base: it is of the segments' space, and there is
 // no other call it can be of.
-func (m *Model) SegmentBaseAt(li int) int {
-	if sg := m.segmentAt(li); sg != nil {
+func (m *Model) RunBaseAt(li int) int {
+	if sg := m.runAt(li); sg != nil {
 		return sg.Base
 	}
-	if li >= m.segBase && m.segBase < len(m.Layers) {
-		return m.segBase
+	if li >= m.runBase && m.runBase < len(m.Layers) {
+		return m.runBase
 	}
 	return 0
 }
 
 // pixels is the graphs of the segment reading pixels, nil for a model with
 // none.
-func (m *Model) pixels() *TowerGraphs {
-	if i := m.SegmentOf(InputPixels); i >= 0 {
-		return m.Segments[i].Graphs
+func (m *Model) pixels() *RunGraphs {
+	if i := m.RunOf(jlm.ReadsPixels); i >= 0 {
+		return m.Runs[i].Graphs
 	}
 	return nil
 }
 
-// buildSegments lowers every segment the container states, in the order
-// their blocks follow each other in the block space.
-// kindRead is the input kind a run of blocks reads, InputNone for one this
-// build does not run.
-func kindRead(r jlm.Reads) InputKind {
-	switch r {
-	case jlm.ReadsPixels:
-		return InputPixels
-	case jlm.ReadsSamples:
-		return InputPCM
-	case jlm.ReadsRows:
-		return InputRows
-	}
-	return InputNone
-}
-
-// buildSegments lowers every run of blocks the container states, in the order
+// buildRuns lowers every run of blocks the container states, in the order
 // their blocks sit in the array. A run the container holds blocks for but
 // states no graphs for is not lowered and is not skipped over: the blocks
 // after it begin where they were written.
-func (m *Model) buildSegments() error {
+func (m *Model) buildRuns() error {
 	if m.Container == nil {
 		return nil
 	}
@@ -139,36 +94,28 @@ func (m *Model) buildSegments() error {
 		if in.Owner != jlm.OwnerOther {
 			continue
 		}
-		k := kindRead(in.Reads)
-		if in.Stated == nil || k == InputNone {
+		if in.Stated == nil || in.Reads == jlm.ReadsNothing {
 			continue
 		}
 		at := int(in.First)
-		g, err := m.BuildSegment(k, at)
+		g, err := m.BuildRun(in.Reads, at)
 		if err != nil {
 			return err
 		}
-		m.Segments = append(m.Segments, Segment{
-			Input:  k,
-			Base:   m.segBase + at,
-			Graphs: g,
-			Stated: in.Stated,
-			Dims:   SegmentDims{int(in.Blocks), int(in.NEmbd), int(in.NFFN), int(in.Out)},
-		})
+		m.Runs = append(m.Runs, Run{BlockRun: in, Base: m.runBase + at, Graphs: g})
 	}
 	return nil
 }
 
-// BuildSegment lowers the container's stated segment reading inputs of kind
-// k, its blocks off blocks into the segments' block space, verifying each
-// graph against the tensors it binds.
-func (m *Model) BuildSegment(k InputKind, off int) (*TowerGraphs, error) {
+// BuildRun lowers the run reading r, its blocks off blocks into the runs'
+// block space, verifying each graph against the tensors it binds.
+func (m *Model) BuildRun(k jlm.Reads, off int) (*RunGraphs, error) {
 	switch k {
-	case InputPixels:
+	case jlm.ReadsPixels:
 		return m.buildPixelGraphs()
-	case InputPCM:
+	case jlm.ReadsSamples:
 		return m.buildPCMGraphs(off)
-	case InputRows:
+	case jlm.ReadsRows:
 		return m.buildRowsGraphs(off)
 	}
 	return nil, fmt.Errorf("model: no segment reads %v", k)
@@ -194,7 +141,7 @@ type InputShape struct {
 // InputSource is an input as the API handed it, and the boundary decoder
 // that turns it into the words a segment's entry reads.
 type InputSource interface {
-	Kind() InputKind
+	Kind() jlm.Reads
 	Shape() InputShape
 	// Decode writes the input's words and their layout into sc, over its
 	// buffers: a warm decode allocates nothing.
@@ -229,7 +176,7 @@ type PictureInput struct {
 	Last bool
 }
 
-func (p *PictureInput) Kind() InputKind { return InputPixels }
+func (p *PictureInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
 func (p *PictureInput) Shape() InputShape {
 	b := p.Img.Bounds()
@@ -251,7 +198,7 @@ type PairInput struct {
 	W, H          int
 }
 
-func (p *PairInput) Kind() InputKind { return InputPixelPair }
+func (p *PairInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
 func (p *PairInput) Shape() InputShape { return InputShape{W: p.W, H: p.H} }
 
@@ -264,7 +211,7 @@ func (p *PairInput) Decode(sc *InputScratch) error {
 	return nil
 }
 
-func (c *Clip) Kind() InputKind { return InputPCM }
+func (c *Clip) Kind() jlm.Reads { return jlm.ReadsSamples }
 
 func (c *Clip) Shape() InputShape { return InputShape{W: c.Frames()} }
 

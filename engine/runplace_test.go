@@ -77,9 +77,9 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
 						}
-						got := map[string]int{"tower": placedBlocks(runOf(s, model.InputPixels)), "audio": placedBlocks(runOf(s, model.InputPCM))}
+						got := map[string]int{"tower": placedBlocks(runOf(s, jlm.ReadsPixels)), "audio": placedBlocks(runOf(s, jlm.ReadsSamples))}
 						got["motion"] = -1
-						if r := runOf(s, model.InputRows); r != nil && r.steps != nil {
+						if r := runOf(s, jlm.ReadsRows); r != nil && r.steps != nil {
 							got["motion"] = placedBlocks(r.steps.tr)
 						}
 						s.Close()
@@ -111,43 +111,43 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 	}
 }
 
-// TestASegmentReadsItsOwnStatement holds an audio run's instance to the audio
+// TestARunReadsItsOwnStatement holds an audio run's instance to the audio
 // tower's sizes, graphs and statement, not the vision tower's.
-func TestASegmentReadsItsOwnStatement(t *testing.T) {
+func TestARunReadsItsOwnStatement(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	s := testInstance(t, m, 64)
-	if err := readyOf(s, model.InputPCM); err != nil {
+	if err := readyOf(s, jlm.ReadsSamples); err != nil {
 		t.Fatal(err)
 	}
-	a, v := runOf(s, model.InputPCM).s, m.Container.Vision()
+	a, v := runOf(s, jlm.ReadsSamples).s, m.Container.Vision()
 	if a.seg == nil || a.seg.Graphs != pcmGraphs(m) {
 		t.Fatal("the audio run's instance is not over the audio tower's graphs")
 	}
 	if v.NEmbd == v.Audio.NEmbd && v.NFFN == v.Audio.NFFN {
 		t.Fatal("the vision and audio towers share their sizes: the arm cannot tell them apart")
 	}
-	if a.c.NEmbd != int(v.Audio.NEmbd) || a.c.NFFN != int(v.Audio.NFFN) || a.c.NLayer != runOf(s, model.InputPCM).base+int(v.Audio.NLayer) {
+	if a.c.NEmbd != int(v.Audio.NEmbd) || a.c.NFFN != int(v.Audio.NFFN) || a.c.NLayer != runOf(s, jlm.ReadsSamples).base+int(v.Audio.NLayer) {
 		t.Fatalf("the audio run's config is %d wide, %d ffn, %d layers; the audio tower's are %d, %d, %d",
-			a.c.NEmbd, a.c.NFFN, a.c.NLayer, v.Audio.NEmbd, v.Audio.NFFN, runOf(s, model.InputPCM).base+int(v.Audio.NLayer))
+			a.c.NEmbd, a.c.NFFN, a.c.NLayer, v.Audio.NEmbd, v.Audio.NFFN, runOf(s, jlm.ReadsSamples).base+int(v.Audio.NLayer))
 	}
 }
 
-// TestASegmentTurnsByItsOwnRotary gives an instance over blocks of a
+// TestARunTurnsByItsOwnRotary gives an instance over blocks of a
 // segment that states no rotary and no table, in a model whose vision tower
 // states both: it composes none.
-func TestASegmentTurnsByItsOwnRotary(t *testing.T) {
+func TestARunTurnsByItsOwnRotary(t *testing.T) {
 	m, _, opts := openQVLTower(t, "synth-qwen2vl")
 	defer m.Close()
 	s := testInstance(t, m, 64, opts...)
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	vis := runOf(s, model.InputPixels).s
+	vis := runOf(s, jlm.ReadsPixels).s
 	if len(vis.rotaries()) == 0 || len(vis.tableGraphs()) == 0 || len(vis.gridPlanes()) == 0 || len(vis.tablePlanes(0)) == 0 {
 		t.Fatal("the vision tower states no rotary or table: the arm cannot tell the segments apart")
 	}
-	bare := &Instance{m: m, lo: m.SegmentBase(), seg: &model.Segment{Graphs: &model.TowerGraphs{}, Stated: &jlm.Tower{}}}
+	bare := &Instance{m: m, lo: m.RunBase(), seg: &model.Run{Graphs: &model.RunGraphs{}, Stated: &jlm.Tower{}}}
 	if got := bare.rotaries(); len(got) != 0 {
 		t.Fatalf("a segment that states no rotary turns by %d of the vision tower's", len(got))
 	}
@@ -168,10 +168,10 @@ func TestEveryEncoderBlockIsWindowless(t *testing.T) {
 	m := d1OmniOpen(t)
 	defer m.Close()
 	wins := attendWindows(m, 0, len(m.Layers))
-	if len(m.Layers) <= m.SegmentBase() {
+	if len(m.Layers) <= m.RunBase() {
 		t.Fatal("the model has no tower blocks")
 	}
-	for li := m.SegmentBase(); li < len(m.Layers); li++ {
+	for li := m.RunBase(); li < len(m.Layers); li++ {
 		if wins[li].w != 0 || wins[li].chunked {
 			t.Fatalf("block %d of a tower has a window of %d (chunked %v)", li, wins[li].w, wins[li].chunked)
 		}

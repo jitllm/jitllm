@@ -192,7 +192,7 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	// The violation: a cell's positions counted from zero.
 	rope := &m.Container.Vision().Tower.Block.Rope
 	rope.Origin = 0
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rope.Origin = 1
 	if err != nil {
 		t.Fatal(err)

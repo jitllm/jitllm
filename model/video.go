@@ -129,7 +129,7 @@ type VideoPlan struct {
 
 // VideoPlan is the plan for a video of n frames of w x h pixels at fps
 // frames a second, 0 where the caller states none.
-func (tg *TowerGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
+func (tg *RunGraphs) VideoPlan(n, w, h int, fps float64) (VideoPlan, error) {
 	v := tg.Video
 	if v == nil {
 		return VideoPlan{}, fmt.Errorf("model: the tower reads no video")
@@ -300,7 +300,7 @@ func formatValue(f *jlm.ValueFormat, v float64) (string, error) {
 
 // VideoSquare is a video pair's square, its frames resized to ow x oh: the
 // smallest video class whose frame holds it, else the largest.
-func (tg *TowerGraphs) VideoSquare(ow, oh int) Square {
+func (tg *RunGraphs) VideoSquare(ow, oh int) Square {
 	c := 0
 	for c < len(tg.Videos)-1 && !tg.Videos[c].Pic.Holds(ow, oh) {
 		c++
@@ -388,11 +388,11 @@ func (m *Model) VideoSpans(frames []image.Image, fps float64) ([]Span, error) {
 // rows a picture span. The frames are one size, as the reference stacks
 // them.
 func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error) {
-	seg := m.SegmentOf(InputPixelPair)
+	seg := m.RunOf(jlm.ReadsPixels)
 	if seg < 0 {
 		return VideoParts{}, fmt.Errorf("model: the model reads no video")
 	}
-	tg := m.Segments[seg].Graphs
+	tg := m.Runs[seg].Graphs
 	if len(frames) == 0 {
 		return VideoParts{}, fmt.Errorf("model: a video of no frames")
 	}
@@ -642,7 +642,7 @@ func columnBands(bands map[uint8]*graph.Graph, key uint8, f graph.Facts) error {
 }
 
 // PairKey is the entry a video pair of frames in sample formats px0 and px1
-// takes (TowerGraphs.Videos): every ordered pair of formats is an entry of
+// takes (RunGraphs.Videos): every ordered pair of formats is an entry of
 // its own, each frame's picture op reading its own layout.
 func PairKey(px0, px1 uint8) uint8 { return px0<<4 | px1 }
 

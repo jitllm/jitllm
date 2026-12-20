@@ -21,11 +21,11 @@ func (s *Instance) towered() bool { return s.towerBlock(s.lo) }
 // towerBlock says block li is a tower's: a vision, audio or motion
 // tower's, after the text's block space.
 func (s *Instance) towerBlock(li int) bool {
-	b := s.m.SegmentBase()
+	b := s.m.RunBase()
 	return li >= b && b < len(s.m.Layers)
 }
 
-func (s *Instance) segGraphs() *model.TowerGraphs {
+func (s *Instance) segGraphs() *model.RunGraphs {
 	if s.seg == nil {
 		return nil
 	}

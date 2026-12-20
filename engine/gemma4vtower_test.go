@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -121,7 +122,7 @@ func TestGemma4VisionTowerMatchesTransformers(t *testing.T) {
 		}
 	}
 	swap()
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)

@@ -134,9 +134,9 @@ type Instance struct {
 	// seg is the segment an instance made for a segment's run is over (nil
 	// on any other): the graphs and statement its blocks and rotary tables
 	// read.
-	seg *model.Segment
+	seg *model.Run
 	// encoders is the instance's run of each of its model's segments,
-	// indexed like Model.Segments; encSpans a prompt's spans with its
+	// indexed like Model.Runs; encSpans a prompt's spans with its
 	// inputs' rows in place (encodeSpans).
 	encoders []encoderRun
 	encSpans []model.Span
@@ -774,7 +774,7 @@ func (s *Instance) deviceSeq() int {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Segment) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Run) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -882,11 +882,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// compose, or whose instance did not prepare, keeps its error for the
 	// input that asks.
 	if c == m.Cfg {
-		s.encoders = make([]encoderRun, len(m.Segments))
+		s.encoders = make([]encoderRun, len(m.Runs))
 		for i := range s.encoders {
 			e := &s.encoders[i]
 			if e.err = s.prepErr(); e.err == nil {
-				if e.run, e.err = s.newSegmentRun(&m.Segments[i]); e.err != nil {
+				if e.run, e.err = s.newRun(&m.Runs[i]); e.err != nil {
 					e.run = nil
 				}
 			}
@@ -1050,25 +1050,25 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// placeSegments offers the blocks of each of the instance's segments to d,
+// placeRuns offers the blocks of each of the instance's segments to d,
 // each at most WithTowerGPULayers of them, a chained segment's as parts of
 // d's picture rows.
-func (s *Instance) placeSegments(d nn.LayerDevice) error {
+func (s *Instance) placeRuns(d nn.LayerDevice) error {
 	for i := range s.encoders {
-		if err := s.placeSegment(d, s.encoders[i].run); err != nil {
+		if err := s.placeRun(d, s.encoders[i].run); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Instance) placeSegment(d nn.LayerDevice, tr *towerRun) error {
+func (s *Instance) placeRun(d nn.LayerDevice, tr *towerRun) error {
 	if tr == nil {
 		return nil
 	}
 	tg, limit := tr.seg.Graphs, s.opt.towerGPULayers
 	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
-		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Input, err)
+		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Reads, err)
 	}
 	if !tg.Chain {
 		return nil
@@ -1082,7 +1082,7 @@ func (s *Instance) placeSegment(d nn.LayerDevice, tr *towerRun) error {
 		n = 0
 	}
 	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the segment reading %v: %w", tr.seg.Input, err)
+		return fmt.Errorf("model: the chained blocks of the segment reading %v: %w", tr.seg.Reads, err)
 	}
 	return nil
 }
@@ -1114,7 +1114,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// Every tower's blocks go where the text's do, as many as
 	// WithTowerGPULayers allows (options.go); a chain's run as parts of the
 	// device that serves picture rows, and come home with a detach.
-	if err := s.placeSegments(d); err != nil {
+	if err := s.placeRuns(d); err != nil {
 		return err
 	}
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
@@ -2609,7 +2609,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
 	// Which stated segment's call the block runs in: a device sizes a
 	// scratch set per call (geoOf).
-	plan.Segment = int32(s.m.SegmentBaseAt(li))
+	plan.Run = int32(s.m.RunBaseAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps

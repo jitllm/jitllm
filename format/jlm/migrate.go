@@ -3,7 +3,6 @@ package jlm
 import (
 	"encoding/binary"
 	"fmt"
-	"math"
 	"os"
 
 	"github.com/jitllm/jitllm/format/layout"
@@ -21,28 +20,12 @@ import (
 // (Tensor.Stored), so the result is byte for byte the container a fresh
 // conversion at the new version writes (TestUpgradeIsAFreshConversion).
 
-// Stating is what a container written before v31 must state that only the
-// architecture code its record names says, an error naming what it lacks
-// (convert.LegacyStated): the converter's knowledge, handed to the migration
-// that reads the old record. The code is opaque here. Nil checks nothing.
-type Stating func(code uint16, c *Config) error
-
 // migrationFor is the step that rewrites the version v container at path as
 // version v+1, or nil when there is none, st what v30 must state. Every
 // Version bump adds the entry for the version before it
 // (TestEveryVersionHasItsMigration).
-func migrationFor(v uint32, st Stating) func(path string) error {
+func migrationFor(v uint32) func(path string) error {
 	switch v {
-	case 26:
-		return migrate26
-	case 27:
-		return migrate27
-	case 28:
-		return migrate28
-	case 29:
-		return migrate29
-	case 30:
-		return func(path string) error { return migrate30(path, st) }
 	case 31:
 		return migrate31
 	case 32:
@@ -57,7 +40,7 @@ func migrationFor(v uint32, st Stating) func(path string) error {
 
 // Upgradable reports whether a chain of migrations reaches Version from v.
 func Upgradable(v uint32) bool {
-	return upgradableWith(func(v uint32) func(string) error { return migrationFor(v, nil) }, v)
+	return upgradableWith(func(v uint32) func(string) error { return migrationFor(v) }, v)
 }
 
 func upgradableWith(steps func(uint32) func(string) error, v uint32) bool {
@@ -93,8 +76,8 @@ func ReadVersion(path string) (uint32, error) {
 // st what a v30 container must state, and reports the version it started at.
 // A current container is left as it is; one no chain reaches is refused,
 // naming the convert command.
-func Upgrade(path string, st Stating) (from uint32, err error) {
-	return upgradeWith(func(v uint32) func(string) error { return migrationFor(v, st) }, path)
+func Upgrade(path string) (from uint32, err error) {
+	return upgradeWith(func(v uint32) func(string) error { return migrationFor(v) }, path)
 }
 
 func upgradeWith(steps func(uint32) func(string) error, path string) (from uint32, err error) {
@@ -261,97 +244,6 @@ func migrate31(path string) error {
 	return setVersion(path, 32)
 }
 
-// migrate30 is version 30 to 31. v31's config record names no
-// architecture: its first two bytes are written zero. Every other byte of
-// the record, and every tensor, is what v30 wrote, carried as it is. Where
-// only an architecture's code says what a container must state, st says it,
-// and a container that does not state it yet is refused here, where the
-// architecture is last read, for a conversion from its source.
-func migrate30(path string, st Stating) error {
-	f, err := openAt(path, 30)
-	if err != nil {
-		return err
-	}
-	if st != nil {
-		if err := st(f.cfg.legacy, f.cfg); err != nil {
-			f.Close()
-			return fmt.Errorf("jlm: %s %w, which v31 cannot recover: convert the model again", path, err)
-		}
-	}
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
-	for i := range f.tab {
-		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
-	}
-	return f.publish(path, src, 31)
-}
-
-// migrate29 is version 29 to 30: the audio tower's depthwise bias folded into
-// its BatchNorm shift (RoleABNShift becomes dwB*scale + shift, RoleADWB goes).
-// A container with no audio tower changes only its version word, in place.
-func migrate29(path string) error {
-	f, err := openAt(path, 29)
-	if err != nil {
-		return err
-	}
-	if f.vis == nil || f.vis.Audio == nil {
-		f.Close()
-		return setVersion(path, 30)
-	}
-	defer f.Close()
-	f32 := func(e *Entry) ([]float32, error) {
-		if e.Type != TypeF32 {
-			return nil, fmt.Errorf("%v block %d is %v, not f32", e.Role, e.Block, e.Type)
-		}
-		b, err := f.storedBytes(e)
-		if err != nil {
-			return nil, err
-		}
-		v := make([]float32, len(b)/4)
-		for i := range v {
-			v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
-		}
-		return v, nil
-	}
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
-	for i := range f.tab {
-		e := &f.tab[i]
-		if e.Role == RoleADWB {
-			continue
-		}
-		t := f.carried(e)
-		if e.Role == RoleABNShift {
-			dw, ok := f.Find(RoleADWB, e.Block, e.Index)
-			sc, ok2 := f.Find(RoleABNScale, e.Block, e.Index)
-			if !ok || !ok2 {
-				return fmt.Errorf("audio block %d carries its BatchNorm shift without the depthwise bias and scale", e.Block)
-			}
-			bias, err := f32(dw)
-			if err != nil {
-				return err
-			}
-			scale, err := f32(sc)
-			if err != nil {
-				return err
-			}
-			shift, err := f32(e)
-			if err != nil {
-				return err
-			}
-			if len(bias) != len(shift) || len(scale) != len(shift) {
-				return fmt.Errorf("audio block %d: depthwise bias %d, BatchNorm %d and %d wide",
-					e.Block, len(bias), len(scale), len(shift))
-			}
-			b := make([]byte, 4*len(shift))
-			for c := range shift {
-				binary.LittleEndian.PutUint32(b[4*c:], math.Float32bits(bias[c]*scale[c]+shift[c]))
-			}
-			t.Load, t.Data = nil, b
-		}
-		src.Tensors = append(src.Tensors, t)
-	}
-	return f.publish(path, src, 30)
-}
-
 // Restate rewrites the current container at path with the config state
 // leaves, every tensor's planes carried as they are: what a container
 // written before a config field an older reader drops was stated is brought
@@ -401,64 +293,10 @@ func (f *File) publish(path string, src *Source, ver uint32) error {
 	return nil
 }
 
-// migrate28 is version 28 to 29. v29 added the row table (placed after every
-// page array, and only for RoleNGramTable, which no v28 writer knew) and
-// TypeIQ4NL (a type code no v28 container carries). Nothing a v28 container
-// holds moved or changed meaning, so only the version word changes, in place.
-func migrate28(path string) error {
-	f, err := openAt(path, 28)
-	if err != nil {
-		return err
-	}
-	f.Close()
-	return setVersion(path, 29)
-}
-
-// migrate27 is version 27 to 28. v28 put the count of multi-token-prediction
-// blocks into the config record after NExpertGroupUsed (v33 took it out); a v27
-// container has none, so it is zero. The record grows by four bytes, which
-// moves every offset after it, so the container is rewritten with every
-// tensor's planes carried as they are.
-func migrate27(path string) error {
-	f, err := openAt(path, 27)
-	if err != nil {
-		return err
-	}
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
-	for i := range f.tab {
-		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
-	}
-	return f.publish(path, src, 28)
-}
-
 // scWords26 is the SC words a row's super-block held in a v26 Q4_K or Q5_K
 // tensor: eight sub-blocks' 6-bit scale and minimum, a byte each, two
 // sub-blocks a word.
 const scWords26 = 4
-
-// migrate26 is version 26 to 27. v27 packs Q4_K's and Q5_K's sub-block scales
-// and minima as a 96-bit stream, three words a super-block (kernels.ScStream),
-// where v26 gave each 6-bit field a byte, four words. The fields are the same
-// numbers, so the SC plane of every such tensor is re-laid from the v26 one;
-// its QS and D planes, and every other tensor, are carried as they are. The
-// planes shrink, which moves every offset after the first, so the container
-// is rewritten.
-func migrate26(path string) error {
-	f, err := openAt(path, 26)
-	if err != nil {
-		return err
-	}
-	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
-	for i := range f.tab {
-		e := &f.tab[i]
-		t := f.carried(e)
-		if q, ok := packerOf(e.Type); ok && layout.ScStream(q) {
-			t.Load = func() ([]byte, error) { return f.restream26(e, q) }
-		}
-		src.Tensors = append(src.Tensors, t)
-	}
-	return f.publish(path, src, 27)
-}
 
 // restream26 is a v26 Q4_K or Q5_K entry's stored planes with every sheet's SC
 // plane re-laid as v27's stream. v26 word w of a row (sc[w*rows+r]) held

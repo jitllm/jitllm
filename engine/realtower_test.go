@@ -91,7 +91,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 // withFeatures is rows with the features gridFeatures reads in them
 // replaced by feats: transformers' features among the rows the head lays
 // between and after them, which are stored rows the same on every device.
-func withFeatures(tg *model.TowerGraphs, sq model.Square, rows, feats []float32, D int) []float32 {
+func withFeatures(tg *model.RunGraphs, sq model.Square, rows, feats []float32, D int) []float32 {
 	out := slices.Clone(rows)
 	if tg.Frame == 0 {
 		copy(out, feats)
@@ -110,7 +110,7 @@ func withFeatures(tg *model.TowerGraphs, sq model.Square, rows, feats []float32,
 // between them (tg.Line after each merged row, tg.Trim fewer, tg.Ends around
 // them): the features alone, as transformers' tower writes them and the
 // prompt carries the rest as tokens.
-func gridFeatures(tg *model.TowerGraphs, sq model.Square, rows []float32, D int) []float32 {
+func gridFeatures(tg *model.RunGraphs, sq model.Square, rows []float32, D int) []float32 {
 	if tg.Frame == 0 {
 		return rows
 	}

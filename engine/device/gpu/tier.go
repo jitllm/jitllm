@@ -1034,8 +1034,8 @@ type Stats struct {
 	// submission was through.
 	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// Chains is the submissions that ran several scratch sets' runs as one
-	// (chain.go), and ChainSegments the runs they carried.
-	Chains, ChainSegments int
+	// (chain.go), and ChainRuns the runs they carried.
+	Chains, ChainRuns int
 }
 
 // add sums another device's counters into this one. Four kinds do not sum: a
@@ -1325,7 +1325,7 @@ func (s *Stats) add(o Stats) {
 	s.CardHeads += o.CardHeads
 	s.CardReads += o.CardReads
 	s.Chains += o.Chains
-	s.ChainSegments += o.ChainSegments
+	s.ChainRuns += o.ChainRuns
 	s.PageIns += o.PageIns
 	s.PageOuts += o.PageOuts
 	s.HeadPageIns += o.HeadPageIns

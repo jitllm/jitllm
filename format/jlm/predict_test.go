@@ -58,7 +58,7 @@ func TestPredictionBlocksAreTheStatedBlocks(t *testing.T) {
 		if _, err := writeAt(old, predictSource(2), fp, v); err != nil {
 			t.Fatal(err)
 		}
-		if from, err := Upgrade(old, nil); err != nil || from != v {
+		if from, err := Upgrade(old); err != nil || from != v {
 			t.Fatalf("Upgrade of v%d: from %d, %v", v, from, err)
 		}
 		got, err := os.ReadFile(old)
@@ -75,7 +75,7 @@ func TestPredictionBlocksAreTheStatedBlocks(t *testing.T) {
 		if v == 32 {
 			return func(path string) error { return setVersion(path, 33) }
 		}
-		return migrationFor(v, nil)
+		return migrationFor(v)
 	}
 	sq := filepath.Join(dir, "stamped"+Ext)
 	if _, err := writeAt(sq, predictSource(2), fp, 32); err != nil {
@@ -100,7 +100,7 @@ func TestPredictionBlocksAreTheStatedBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ue *UpgradeError
-	if _, err := Upgrade(sp, nil); !errors.As(err, &ue) || !ue.Reconvert {
+	if _, err := Upgrade(sp); !errors.As(err, &ue) || !ue.Reconvert {
 		t.Fatalf("a v31 count of 1 over a one-block statement upgraded: %v", err)
 	} else {
 		t.Logf("a count the statement does not cover: %v", err)

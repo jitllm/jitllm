@@ -389,7 +389,7 @@ func (d *Decider) answer(state jinja.Value, q *DecisionQuestion) (DecisionAnswer
 // its options' scores at their markers, each option one group of its score.
 func (d *Decider) answerMarked(state jinja.Value, q *DecisionQuestion) (DecisionAnswer, error) {
 	prefix := 0
-	var inputs inputCounts
+	inputs := inputCounts{}
 	for i := range d.pics {
 		prefix += d.pics[i].N(d.in.c.NEmbd)
 		inputs[d.in.inputKind(&d.pics[i])]++

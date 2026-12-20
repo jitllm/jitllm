@@ -76,7 +76,7 @@ func TestKindOf(t *testing.T) {
 		"model.gguf":        KindGGUF,
 		"model.safetensors": KindSafetensors,
 		"notes.md":          KindUnknown,
-		"model.jlm.part":    KindUnknown,
+		"jlm.part":          KindUnknown,
 	}
 	for name, want := range cases {
 		if got := KindOf(name); got != want {

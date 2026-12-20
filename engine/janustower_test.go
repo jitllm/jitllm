@@ -116,7 +116,7 @@ func TestJanusTowerMatchesTransformers(t *testing.T) {
 	fill := rec.Pre[ci].Ints[:3]
 	keep := [3]int32{fill[0], fill[1], fill[2]}
 	fill[0], fill[1], fill[2] = 0, 0, 0
-	black, err := m.BuildSegment(model.InputPixels, 0)
+	black, err := m.BuildRun(jlm.ReadsPixels, 0)
 	fill[0], fill[1], fill[2] = keep[0], keep[1], keep[2]
 	if err != nil {
 		t.Fatal(err)

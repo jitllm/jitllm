@@ -173,7 +173,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
 	rec.Shape = &jlm.TowerShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
-	vt, err := m.BuildSegment(model.InputPixels, 0)
+	vt, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rec.HeadGraph, rec.Shape = stored, shape
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 			}
 			continue
 		}
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)

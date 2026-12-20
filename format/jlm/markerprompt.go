@@ -105,10 +105,11 @@ const (
 	// PromptPick the Args[1+i] for Args[0] = i.
 	PromptSelect
 	PromptPick
-	// PromptPictures is how many pictures the request carries, PromptClips
-	// how many voice clips.
-	PromptPictures
-	PromptClips
+	// PromptInputs is how many inputs the request carries for the thing a run
+	// reads, which Int names (Reads). One operation, not one per kind: a
+	// prompt that counts a new kind of input states that kind, and the format
+	// grows no opcode for it.
+	PromptInputs
 	numPromptOps
 )
 

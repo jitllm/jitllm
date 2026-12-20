@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -46,10 +46,10 @@ func TestTowerBlocksMoveBetweenDevices(t *testing.T) {
 					s := testInstance(t, m, 64, opts...)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					if err := readyOf(s, model.InputPixels); err != nil {
+					if err := readyOf(s, jlm.ReadsPixels); err != nil {
 						t.Fatal(err)
 					}
-					ts := runOf(s, model.InputPixels).s
+					ts := runOf(s, jlm.ReadsPixels).s
 					if err := ts.SetDeviceLayers(d, nb); err != nil {
 						t.Fatal(err)
 					}
@@ -134,7 +134,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.SetDeviceLayers(d, -1); err != nil {
 				t.Fatalf("%v (%s)", err, d.Err())
 			}
-			if n := placedBlocks(runOf(s, model.InputPCM)); n != nb {
+			if n := placedBlocks(runOf(s, jlm.ReadsSamples)); n != nb {
 				t.Fatalf("%d of the audio tower's %d blocks placed on %s: %s", n, nb, dev, d.Err())
 			}
 			encode := func(where string) []float32 {
@@ -155,7 +155,7 @@ func towerAudioBlocksMoveBetweenDevices(t *testing.T) {
 			if err := s.PlaceAudioChain(d, 0); err != nil {
 				t.Fatal(err)
 			}
-			if n := placedBlocks(runOf(s, model.InputPCM)); n != 0 {
+			if n := placedBlocks(runOf(s, jlm.ReadsSamples)); n != 0 {
 				t.Fatalf("%d of the audio tower's blocks are left on %s after a move to the CPU", n, dev)
 			}
 			if cpu := encode("moved to the CPU"); !slices.Equal(cpu, want) {

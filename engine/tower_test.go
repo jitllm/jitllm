@@ -93,7 +93,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 		}
 		return 0
 	})
-	_, err = m.BuildSegment(model.InputPixels, 0)
+	_, err = m.BuildRun(jlm.ReadsPixels, 0)
 	undo()
 	if err == nil || !strings.Contains(err.Error(), "does not store") {
 		t.Fatalf("a head binding a tensor the container lacks lowered: %v", err)
@@ -117,7 +117,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := probe.Container.PageBytes(probe.SegmentBase())
+	page := probe.Container.PageBytes(probe.RunBase())
 	probe.Close()
 	m, err := model.Open(src)
 	if err != nil {
@@ -125,8 +125,8 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 	}
 	defer m.Close()
 	v := m.Container.Vision()
-	if m.SegmentBase() != m.Cfg.NLayer+m.Cfg.NPredict || m.Blocks() != m.SegmentBase()+int(v.NLayer) {
-		t.Fatalf("the tower's %d blocks start at %d of %d, want after the %d text blocks", v.NLayer, m.SegmentBase(), m.Blocks(), m.Cfg.NLayer)
+	if m.RunBase() != m.Cfg.NLayer+m.Cfg.NPredict || m.Blocks() != m.RunBase()+int(v.NLayer) {
+		t.Fatalf("the tower's %d blocks start at %d of %d, want after the %d text blocks", v.NLayer, m.RunBase(), m.Blocks(), m.Cfg.NLayer)
 	}
 	fr := testFrames(t, m, jlm.Budget(page))
 	bound := func(li int) error {
@@ -142,7 +142,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 		}
 		return nil
 	}
-	a, b := m.SegmentBase(), m.SegmentBase()+1
+	a, b := m.RunBase(), m.RunBase()+1
 	for _, li := range []int{a, b, a} {
 		if err := m.PageIn(fr, li, &m.Layers[li]); err != nil {
 			t.Fatal(err)
@@ -184,7 +184,7 @@ func TestStatedTowerBlocksArePagedBlocks(t *testing.T) {
 			t.Fatalf("logit %d is %v beside the tower and %v alone", i, got[i], want[i])
 		}
 	}
-	t.Logf("%d tower blocks from %d, paged and rebound under one page; %d logits as the text model's", v.NLayer, m.SegmentBase(), len(want))
+	t.Logf("%d tower blocks from %d, paged and rebound under one page; %d logits as the text model's", v.NLayer, m.RunBase(), len(want))
 }
 
 // openSmolVLM is SmolVLM-256M's container and the picture the gates show it.
@@ -643,7 +643,7 @@ func TestANarrowTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOf(s, model.InputPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks) {
+			if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			for range 3 {
@@ -691,17 +691,17 @@ func TestStatedTowerRunsOnTheCard(t *testing.T) {
 			if err := s.SetDevice(g); err != nil {
 				t.Fatal(err)
 			}
-			ts := runOf(s, model.InputPixels).s
+			ts := runOf(s, jlm.ReadsPixels).s
 			if n := ts.GPULayers(); n != len(pixelGraphs(m).Blocks) {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", n, len(pixelGraphs(m).Blocks), dev, g.Err())
 			}
 			half := testInstance(t, m, 256)
 			defer half.Close()
 			half.SetDeviceFallback(false)
-			if err := runOf(half, model.InputPixels).s.SetDeviceLayers(g, len(pixelGraphs(m).Blocks)/2); err != nil {
+			if err := runOf(half, jlm.ReadsPixels).s.SetDeviceLayers(g, len(pixelGraphs(m).Blocks)/2); err != nil {
 				t.Fatal(err)
 			}
-			if n := runOf(half, model.InputPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks)/2 {
+			if n := runOf(half, jlm.ReadsPixels).s.GPULayers(); n != len(pixelGraphs(m).Blocks)/2 {
 				t.Fatalf("%d of the tower's %d blocks placed on %s for a half seam", n, len(pixelGraphs(m).Blocks), dev)
 			}
 			hgot, err := testEncodePicture(half, img)
@@ -909,10 +909,10 @@ func TestTinyOpenJevTowerRunsOnTheCard(t *testing.T) {
 			for _, on := range []int{n, n / 2} {
 				s := testInstance(t, m, 2048)
 				s.SetDeviceFallback(false)
-				if err := runOf(s, model.InputPixels).s.SetDeviceLayers(g, on); err != nil {
+				if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(g, on); err != nil {
 					t.Fatal(err)
 				}
-				if got := runOf(s, model.InputPixels).s.GPULayers(); got != on {
+				if got := runOf(s, jlm.ReadsPixels).s.GPULayers(); got != on {
 					t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", got, n, dev, on, g.Err())
 				}
 				got, err := testEncodePicture(s, img)

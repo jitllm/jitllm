@@ -15,7 +15,6 @@ import (
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
-	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -64,10 +63,10 @@ func g3nvTap(t *testing.T, name string, n int) []float32 {
 // its 768x768 pixels, [y][x][channel].
 func chainPixels(t *testing.T, s *Instance, img image.Image) []float32 {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, tg := runOf(s, model.InputPixels), pixelGraphs(s.m)
+	tr, tg := runOf(s, jlm.ReadsPixels), pixelGraphs(s.m)
 	ts := tr.s
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
@@ -133,7 +132,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		t.Fatal("the preprocessing is not the processor's")
 	}
 
-	tr := runOf(s, model.InputPixels)
+	tr := runOf(s, jlm.ReadsPixels)
 	ch := tr.parts.(nn.TowerChain)
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
@@ -161,11 +160,11 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	for i := range tg.Blocks {
 		name := fmt.Sprintf("blk%d", i)
 		out := make([]float32, size(name))
-		w, err := tr.lease.Ensure(m.SegmentBase() + i)
+		w, err := tr.lease.Ensure(m.RunBase() + i)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ch.ChainBlock(i, m.SegmentBase()+i, w, tr.req, tr.posTab, [][]float32{prev}, out); err != nil {
+		if err := ch.ChainBlock(i, m.RunBase()+i, w, tr.req, tr.posTab, [][]float32{prev}, out); err != nil {
 			t.Fatal(err)
 		}
 		ref := g3nvTap(t, name+".a8", len(out))
@@ -273,7 +272,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		}},
 	} {
 		undo := f.edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", f.name, err)

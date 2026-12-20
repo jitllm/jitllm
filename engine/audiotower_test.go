@@ -53,7 +53,7 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatalf("the entry writes %d rows of %d from %d frames, the blocks read %d, the head writes %d of %d",
 			eo.Rows, eo.Width, ag.Rows, in.Rows, ho.Rows, ho.Width)
 	}
-	if got, want := ag.Blocks[0].Block, m.SegmentBase()+int(m.Container.Vision().NLayer); got != want {
+	if got, want := ag.Blocks[0].Block, m.RunBase()+int(m.Container.Vision().NLayer); got != want {
 		t.Fatalf("the audio's first block is block %d of the model, want %d (after the vision tower's)", got, want)
 	}
 }

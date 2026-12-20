@@ -25,7 +25,7 @@ import (
 
 // towerGraphs is a stated tower's graphs: an entry for each sample format a
 // decoded picture arrives in, a graph a block, and the head.
-type TowerGraphs struct {
+type RunGraphs struct {
 	// classes is every size the entry is formed for, smallest first: a
 	// fixed tower's one, or squares of growing sides for a picture resized
 	// to a size of its own (jlm.PreResizeLive).
@@ -123,7 +123,7 @@ type towerClass struct {
 
 // placeholder is what the template src writes for an image part, or a video
 // part, read off it once.
-func (tg *TowerGraphs) placeholder(c *CompiledChat, src, bos, eos, mark string, video bool) (string, error) {
+func (tg *RunGraphs) placeholder(c *CompiledChat, src, bos, eos, mark string, video bool) (string, error) {
 	key := holderKey{src, video}
 	if ph, ok := tg.holders.Load(key); ok {
 		return ph.(string), nil
@@ -161,14 +161,14 @@ func audioBlocks(v *jlm.Vision) int {
 // matrix a descriptor recorded by its role (layer.mats), which an instance's
 // copy binds (BindDense, BindBlock).
 func (m *Model) bindTower(c *jlm.File) error {
-	if m.segBase > c.TextSpace() {
+	if m.runBase > c.TextSpace() {
 		return fmt.Errorf("model: %d text blocks over a block space of %d: the tower's pages would be another block's",
-			m.segBase, c.TextSpace())
+			m.runBase, c.TextSpace())
 	}
 	// Blocks the container holds past the text model's (a decision model's
 	// head blocks) keep their pages: the tower's start after them.
 	m.Layers = m.Layers[:c.TextSpace()]
-	m.segBase = c.TextSpace()
+	m.runBase = c.TextSpace()
 	v := c.Vision()
 	// The tower's blocks are bound where they live: a matrix is recorded by a
 	// pointer into its layer (layer.mats), which a copy would leave behind.
@@ -350,7 +350,7 @@ func (m *Model) TowerFacts(b int32) graph.Facts {
 func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 	b := int32(jlm.DenseBlock)
 	if g.Block >= 0 {
-		b = int32(g.Block - m.segBase)
+		b = int32(g.Block - m.runBase)
 	}
 	out := map[jlm.Role]jlm.Type{}
 	for _, o := range g.Ops {
@@ -426,7 +426,7 @@ func (m *Model) ClipLength(outputs int) int {
 // tower reads them: ffmpeg's resample of its mono mix (composer.SWR,
 // composer.MonoMix), cut and padded (ClipLength).
 func (m *Model) ClipSamples(c Clip) (int, error) {
-	if !m.Accepts(InputPCM) {
+	if !m.Accepts(jlm.ReadsSamples) {
 		return 0, fmt.Errorf("model: the model has no audio tower")
 	}
 	if composer.SoundBytes(c.Format) == 0 || c.Channels < 1 || c.Rate < 1 {
@@ -469,7 +469,7 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 	h.Write(clip.PCM)
 	var k RowsKey
 	h.Sum(k[:0])
-	return Span{Input: &Input{Seg: m.SegmentOf(InputPCM), Src: &clip, Rows: rows}, Key: &k}, nil
+	return Span{Input: &Input{Seg: m.RunOf(jlm.ReadsSamples), Src: &clip, Rows: rows}, Key: &k}, nil
 }
 
 // buildPCMGraphs lowers the container's stated audio tower (jlm.Audio):
@@ -477,7 +477,7 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 // sit off blocks into the segments' block space, each block over the
 // rows the subsampling leaves, and the head -- each graph verified against
 // the tensors it binds.
-func (m *Model) buildPCMGraphs(off int) (*TowerGraphs, error) {
+func (m *Model) buildPCMGraphs(off int) (*RunGraphs, error) {
 	a := m.Container.Vision().Audio
 	t := a.Tower
 	dense := m.TowerFacts(jlm.DenseBlock)
@@ -485,7 +485,7 @@ func (m *Model) buildPCMGraphs(off int) (*TowerGraphs, error) {
 	// An entry a sample format: the clip's samples at the tower's rate, made
 	// by the sound op from its PCM as it lies, are what the stated entry's
 	// frames read.
-	tg := &TowerGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: frames}}, Rows: frames}
+	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: frames}}, Rows: frames}
 	if t.EntryGraph == "" {
 		return nil, fmt.Errorf("model: the container stores no graph for the audio tower's entry: convert it again")
 	}
@@ -523,12 +523,12 @@ const MotionReadout = 1
 // block for each layer of both stages, its head the guided update -- its
 // blocks off blocks into the segments' block space, and the readout
 // (MotionReadout), each graph verified against the tensors it binds.
-func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
+func (m *Model) buildRowsGraphs(off int) (*RunGraphs, error) {
 	mo := m.Container.Vision().Motion
 	t := mo.Tower
 	dense := m.TowerFacts(jlm.DenseBlock)
 	rows := int(t.Chain[0].Rows)
-	tg := &TowerGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
+	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
 	// The entry the family STATES; the opcode program it was held to at
 	// conversion is not read here.
 	if t.EntryGraph == "" {
@@ -566,7 +566,7 @@ func (m *Model) buildRowsGraphs(off int) (*TowerGraphs, error) {
 // buildPixelGraphs lowers the container's stated vision tower, verifying each graph
 // against the tensors it binds. A container whose tower is not stated has
 // none to lower, and says which family it is so its converter can be told.
-func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
+func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 	v := m.Container.Vision()
 	t := v.Tower
 	if t == nil {
@@ -588,7 +588,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 			"convert it again", v.Projector)
 	}
 	P := int(sh.Patch)
-	tg := &TowerGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
+	tg := &RunGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
 		Merge: int(sh.Merge), Window: int(sh.Window),
 		Side: int(v.ImageSize / v.PatchSize), Patch: P, Geometry: geom}
 	if len(t.Chain) > 0 {
@@ -725,7 +725,7 @@ func (m *Model) buildPixelGraphs() (*TowerGraphs, error) {
 				"convert the model again", v.NLayer)
 		}
 		for i := range int(v.NLayer) {
-			g, err := m.statedRunBlock(stated, i, m.segBase+i)
+			g, err := m.statedRunBlock(stated, i, m.runBase+i)
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's block %d: %w", i, err)
 			}
@@ -822,7 +822,7 @@ func stageClass(t *jlm.Tower, maxPix int, f graph.Facts) (towerClass, error) {
 }
 
 // VipsStrip is the most columns a pass of libvips' resize writes at once
-// (TowerGraphs.Vips): a wider pass runs in strips of its columns, each to
+// (RunGraphs.Vips): a wider pass runs in strips of its columns, each to
 // its whole height, laid side by side.
 const VipsStrip = 1024
 
@@ -891,7 +891,7 @@ func towerEntry(t *jlm.Tower, px uint8, grid, extra, side, maxPix int, f graph.F
 			f := jlm.Filter(s.Ints[2])
 			if f == jlm.FilterVipsLanczos3 {
 				// libvips' passes bring the picture to the square's size
-				// (TowerGraphs.Vips), and the square's resize holds it there.
+				// (RunGraphs.Vips), and the square's resize holds it there.
 				f = jlm.FilterPILLanczos
 			}
 			if err := resizeChain(&a, f); err != nil {
@@ -1022,7 +1022,7 @@ type Square struct {
 
 // squareOut is the rows the head writes for square sq: its patches over
 // the head's ratio of rows out to patch rows in.
-func (tg *TowerGraphs) SquareOut(sq Square) int {
+func (tg *RunGraphs) SquareOut(sq Square) int {
 	if tg.Frame > 0 {
 		m := tg.Frame
 		return (sq.Gh/m)*(sq.Gw/m+tg.Line) - tg.Trim + 2*tg.Ends
@@ -1065,7 +1065,7 @@ func resizeChain(a *graph.Attrs, f jlm.Filter) error {
 	case jlm.FilterPILLanczos:
 		a.Chain, a.Filter, a.PicSide = graph.ChainPIL, graph.FilterLanczos, composer.PictureSide
 	case jlm.FilterVipsLanczos3:
-		return fmt.Errorf("libvips' resize takes a picture to a square's stated size (TowerGraphs.Vips), not to a size of its own, a stage's or a frame's")
+		return fmt.Errorf("libvips' resize takes a picture to a square's stated size (RunGraphs.Vips), not to a size of its own, a stage's or a frame's")
 	default:
 		return fmt.Errorf("a resize by filter %d, which no picture op runs", f)
 	}
@@ -1074,7 +1074,7 @@ func resizeChain(a *graph.Attrs, f jlm.Filter) error {
 
 // Square is square i of a w x h picture and how many the picture has, as
 // the tower's geometry states them (PictureSquares).
-func (tg *TowerGraphs) Square(w, h, i int) (Square, int, error) {
+func (tg *RunGraphs) Square(w, h, i int) (Square, int, error) {
 	var ps PictureSquares
 	n, err := ps.Of(tg, w, h)
 	if err != nil {
@@ -1086,7 +1086,7 @@ func (tg *TowerGraphs) Square(w, h, i int) (Square, int, error) {
 
 // LastSquare is a w x h picture's last square: a tiled tower's thumbnail,
 // or its one square.
-func (tg *TowerGraphs) LastSquare(w, h int) (Square, error) {
+func (tg *RunGraphs) LastSquare(w, h int) (Square, error) {
 	var ps PictureSquares
 	if _, err := ps.Of(tg, w, h); err != nil {
 		return Square{}, err
@@ -1097,7 +1097,7 @@ func (tg *TowerGraphs) LastSquare(w, h int) (Square, error) {
 // FrameSquare is the square a video's w x h frame read as a picture is
 // (jlm.Video.AsPictures): its last square, under the frames' own geometry
 // where the video states one.
-func (tg *TowerGraphs) FrameSquare(w, h int) (Square, error) {
+func (tg *RunGraphs) FrameSquare(w, h int) (Square, error) {
 	var ps PictureSquares
 	if _, err := ps.FrameOf(tg, w, h); err != nil {
 		return Square{}, err
@@ -1106,7 +1106,7 @@ func (tg *TowerGraphs) FrameSquare(w, h int) (Square, error) {
 }
 
 // PicRows is the rows a w x h picture becomes: its squares' every row.
-func (tg *TowerGraphs) PicRows(w, h int) (int, error) {
+func (tg *RunGraphs) PicRows(w, h int) (int, error) {
 	var ps PictureSquares
 	if _, err := ps.Of(tg, w, h); err != nil {
 		return 0, err
@@ -1172,16 +1172,16 @@ func rowsOrLive(g *graph.Graph, v graph.ValueID, rows int) int {
 	return rows
 }
 
-// SegmentDims is the sizes of one segment's blocks, each as its own
+// RunDims is the sizes of one segment's blocks, each as its own
 // container record states them, and Out the width of the rows its head
 // writes.
-type SegmentDims struct{ NLayer, NEmbd, NFFN, Out int }
+type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 
 // towerConfig is the tower's segment as a Config: its blocks' geometry,
 // attending both ways, with its own rotary where it turns q and k and no
 // vocabulary. Its block indices are the model's (base on), so a block is
 // asked by the index it runs at.
-func TowerConfig(base, rows int, d SegmentDims, t *jlm.Tower) *Config {
+func TowerConfig(base, rows int, d RunDims, t *jlm.Tower) *Config {
 	b := &t.Block
 	r := TowerRotaryOf(t)
 	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(b.NHead),
@@ -1375,17 +1375,17 @@ func PictureWords(img image.Image, pad *[]uint32, ent *[4 * 256]byte) ([]uint32,
 
 // SeesPictures reports whether the model carries a tower, so a prompt may hold
 // a picture.
-func (m *Model) SeesPictures() bool { return m.Accepts(InputPixels) }
+func (m *Model) SeesPictures() bool { return m.Accepts(jlm.ReadsPixels) }
 
 // PictureSpan is the span a picture stands in a prompt as, for ChatSpans or
 // PrefillMixed: the picture, which the prefill encodes through the tower,
 // the rows it takes, and the key naming them (pictureKey).
 func (m *Model) PictureSpan(img image.Image) (Span, error) {
-	seg := m.SegmentOf(InputPixels)
+	seg := m.RunOf(jlm.ReadsPixels)
 	if seg < 0 {
 		return Span{}, fmt.Errorf("model: the model has no vision tower")
 	}
-	tg := m.Segments[seg].Graphs
+	tg := m.Runs[seg].Graphs
 	k, err := pictureKey(img)
 	if err != nil {
 		return Span{}, err
@@ -1405,7 +1405,7 @@ func (m *Model) PictureSpan(img image.Image) (Span, error) {
 // SpanGrid is the grid a w x h picture's rows are for the language model's
 // rotary (jlm.TowerSpan.GridDiv): its one square's patch grid with each side
 // divided; none where the rows advance as text.
-func (tg *TowerGraphs) SpanGrid(w, h int) (ImageGrid, error) {
+func (tg *RunGraphs) SpanGrid(w, h int) (ImageGrid, error) {
 	if tg.GridDiv == 0 {
 		return ImageGrid{}, nil
 	}
@@ -1441,7 +1441,7 @@ func pictureKey(img image.Image) (*RowsKey, error) {
 
 // classOf is the class a picture of side pixels is encoded in: the smallest
 // whose picture holds it, else the largest.
-func (tg *TowerGraphs) classOf(w, h int) int {
+func (tg *RunGraphs) classOf(w, h int) int {
 	c := 0
 	for c < len(tg.Classes)-1 && !tg.Classes[c].Pic.Holds(w, h) {
 		c++
@@ -1456,7 +1456,7 @@ func (tg *TowerGraphs) classOf(w, h int) int {
 // geometry the grouping groups is the chain's rows where its bounds are
 // first read. It is the values in order and the sources as the run reads
 // them.
-func chainSources(b *graph.Builder, tg *TowerGraphs, from []int32, outs [][2]int, rows int) ([]graph.ValueID, []int, error) {
+func chainSources(b *graph.Builder, tg *RunGraphs, from []int32, outs [][2]int, rows int) ([]graph.ValueID, []int, error) {
 	var ins []graph.ValueID
 	var srcs []int
 	for _, j := range from {
@@ -1487,7 +1487,7 @@ func chainSources(b *graph.Builder, tg *TowerGraphs, from []int32, outs [][2]int
 // before it left (the entry's, for the first) and bound to its own tensors,
 // and its head over the last block's rows and each HeadFrom block's: the
 // head writes as many rows whatever the picture.
-func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph.Graph, dense graph.Facts) error {
+func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Tower, n, base int, e *graph.Graph, dense graph.Facts) error {
 	if len(t.Chain) != n {
 		return fmt.Errorf("model: the tower chains %d blocks of its %d", len(t.Chain), n)
 	}
@@ -1504,7 +1504,7 @@ func (m *Model) chainGraphs(tg *TowerGraphs, t *jlm.Tower, n, base int, e *graph
 			return fmt.Errorf("model: the tower's block %d reads %d rows of %d after %d rows of %d", i, cb.Rows, cb.Width, rows, width)
 		}
 		f := m.TowerFacts(int32(base + i))
-		b := graph.NewBlock(m.segBase + base + i)
+		b := graph.NewBlock(m.runBase + base + i)
 		x := b.In("x", width)
 		b.G.Values[x].Rows = rows
 		ins, from, err := chainSources(b, tg, cb.From, outs, rows)

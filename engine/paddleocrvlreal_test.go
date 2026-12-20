@@ -104,7 +104,7 @@ func TestPaddleOCRVLRealMatchesThePublisher(t *testing.T) {
 	for i := range rec.Block.Rope.Runs {
 		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildSegment(model.InputPixels, 0)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
 	copy(rec.Block.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)

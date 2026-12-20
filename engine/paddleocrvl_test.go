@@ -85,7 +85,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)

@@ -1535,6 +1535,7 @@ func PILFilter(f uint8) bool { return f == FilterBilinear || f == FilterCubic ||
 
 // A picture's sample formats (OpPicture), as an image decoder leaves them.
 const (
+
 	// PixRGBA8 is four samples a pixel, red, green, blue and an alpha the
 	// picture drops, each a byte or, as the step's request says, two bytes
 	// of which the first is read; or, as the request says, cyan, magenta,
@@ -1560,6 +1561,20 @@ const (
 	// PixFormats is one past the last sample format.
 	PixFormats
 )
+
+// SourceFormats is the sample formats an op that reads an outside input
+// spans, as the half-open range [lo, hi). An op whose input has one form
+// spans [0, 1): nothing asks what KIND of input it is, only how many forms
+// the op itself has, so a reader enumerating them needs to know no modality.
+func SourceFormats(k OpKind) (lo, hi int) {
+	switch k {
+	case OpPicture:
+		return int(PixRGBA8), int(PixFormats)
+	case OpSound:
+		return int(SoundU8), int(SoundFormats)
+	}
+	return 0, 1
+}
 
 // A clip's sample formats (OpSound), as a WAV stores them, interleaved.
 const (

@@ -13,7 +13,7 @@ import (
 // TestASquareReservesTheRowsItsHeadWrites encodes a picture of every shape a
 // family's geometry admits -- thin each way, rectangular, prime-sided, smaller
 // than one square -- and holds that the rows the tower WRITES are the rows a
-// reader RESERVED for it (TowerGraphs.SquareOut, which the prompt's span and
+// reader RESERVED for it (RunGraphs.SquareOut, which the prompt's span and
 // every buffer along the way are sized by).
 //
 // SquareOut scales the head's rows per patch by the square's grid, in integer
@@ -61,7 +61,7 @@ func TestASquareReservesTheRowsItsHeadWrites(t *testing.T) {
 
 // holdSquareRows encodes a picture of each shape and compares the rows the
 // tower wrote with the rows a reader reserved for its squares.
-func holdSquareRows(t *testing.T, m *model.Model, tg *model.TowerGraphs, shapes [][2]int) {
+func holdSquareRows(t *testing.T, m *model.Model, tg *model.RunGraphs, shapes [][2]int) {
 	t.Helper()
 	D := int(m.Container.Vision().ProjDim)
 	if D == 0 {

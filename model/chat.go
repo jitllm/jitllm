@@ -667,7 +667,7 @@ func (m *Model) ChatSpans(msgs []ChatMessage, pics []Span, videos []VideoParts, 
 	for i, p := range pics {
 		switch {
 		case p.Embd == nil && p.Input != nil:
-			if k := p.Input.Src.Kind(); k != InputPixels {
+			if k := p.Input.Src.Kind(); k != jlm.ReadsPixels {
 				return nil, fmt.Errorf("model: picture %d is an input of %v", i, k)
 			}
 			sh := p.Input.Src.Shape()

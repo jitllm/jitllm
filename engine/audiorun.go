@@ -22,7 +22,7 @@ func (s *Instance) encodeClip(tr *towerRun, src model.InputSource, dst []float32
 	n := s.m.ClipLength(tr.in.Samples)
 	tr.req[composer.RequestPicW] = uint32(n)
 	frames, rows := s.m.ClipRows(n)
-	D := tr.seg.Dims.Out
+	D := tr.seg.Dims().Out
 	if cap(tr.out) < tg.Out*D {
 		tr.out = make([]float32, tg.Out*D)
 	}

@@ -739,7 +739,7 @@ type LayerPlan struct {
 	// default (a vision tower's picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
-	// call is one whole run, never a chunk of one. A vision segment's blocks
+	// call is one whole run, never a chunk of one. A stated run's blocks
 	// are this; their MLP and rotary are the text kit's fields (UngatedFFN,
 	// NRot over Layers' cs).
 	NonCausal bool
@@ -756,15 +756,15 @@ type LayerPlan struct {
 	// out (the blocks before Trunk of a call whose Head is stated): one call
 	// runs the trunk and its head, so a device that resizes this block's
 	// scratch set moves the head's set with it. Every other non-causal
-	// call -- a plain encoder's, a stated segment's -- sizes its sets alone.
+	// call -- a plain encoder's, a stated run's -- sizes its sets alone.
 	HeadTrunk bool
-	// Segment is the first block of the stated segment a NonCausal block is
+	// Run is the first block of the stated run a NonCausal block is
 	// one of, and 0 for a block of the model's own block space. Each stated
-	// segment's blocks are one call, whose rows the segment's entry gives and
+	// a run's blocks are one call, whose rows the run's entry gives and
 	// whose residual and heads are its own, so a device sizes a scratch set
-	// per segment rather than one for two calls that size independently
+	// per run rather than one for two calls that size independently
 	// (d1-omni's encoder beside its vision tower, its audio beside both).
-	Segment int32
+	Run int32
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//

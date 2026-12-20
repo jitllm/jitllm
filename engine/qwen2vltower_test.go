@@ -56,10 +56,10 @@ func towerPixels(t *testing.T, s *Instance, img image.Image) ([]float32, model.S
 // towerPixelsAt is towerPixels of img's square i.
 func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32, model.Square) {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, m := runOf(s, model.InputPixels), s.m
+	tr, m := runOf(s, jlm.ReadsPixels), s.m
 	tg, ts := pixelGraphs(m), tr.s
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
@@ -224,7 +224,7 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	rec.Shape = &jlm.TowerShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
 		Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
 		Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
-	raster, err := m.BuildSegment(model.InputPixels, 0)
+	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
 	undo()
 	rec.Shape = shape
 	if err != nil {

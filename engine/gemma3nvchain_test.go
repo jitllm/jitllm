@@ -120,7 +120,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		}
 		return 0
 	})
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	undo()
 	if err == nil {
 		g := bad.Blocks[0]

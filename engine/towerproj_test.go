@@ -52,10 +52,10 @@ func readF32(t *testing.T, path string) []float32 {
 // CPU device over rows, the head's input grid gw x gh.
 func projectorFrom(t *testing.T, s *Instance, from, to int, rows []float32, gw, gh int) []float32 {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	m, tr := s.m, runOf(s, model.InputPixels)
+	m, tr := s.m, runOf(s, jlm.ReadsPixels)
 	ts := tr.s
 	E := int(m.Container.Vision().NEmbd)
 	n := len(rows) / E

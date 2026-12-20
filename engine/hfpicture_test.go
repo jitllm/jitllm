@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -177,7 +178,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.EntryGraph = string(enc)
-	raster, err := m.BuildSegment(model.InputPixels, 0)
+	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rec.EntryGraph = stored
 	if err != nil {
 		t.Fatal(err)

@@ -215,7 +215,7 @@ func (g *devTier) chainRun(sid uint64, rs []run, pos int, x []float32, cs nn.Rop
 	if ok {
 		g.noteSubmit(g.chainBS[0].rows, hi-lo, time.Since(t0))
 		g.Chains++
-		g.ChainSegments += n
+		g.ChainRuns += n
 	}
 	if ok && g.hits.miss >= 0 {
 		bss := g.chainBS[len(g.chainBS)-len(rs):]

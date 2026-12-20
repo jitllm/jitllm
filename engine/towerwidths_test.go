@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -34,7 +35,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			img.Set(x, y, color.RGBA{uint8(x * 255 / 299), uint8(y * 255 / 199), uint8((x + y) % 256), 255})
 		}
 	}
-	nb, base := len(pixelGraphs(m).Blocks), m.SegmentBase()
+	nb, base := len(pixelGraphs(m).Blocks), m.RunBase()
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			g, err := openGPU(t, gpu.WithDevices(dev), gpu.WithDeviceTune(gpu.TuneOff))
@@ -45,7 +46,7 @@ func TestATowerMovedBackFormsItsWidths(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			ts := runOf(s, model.InputPixels).s
+			ts := runOf(s, jlm.ReadsPixels).s
 			if err := ts.SetDeviceLayers(g, nb); err != nil {
 				t.Fatal(err)
 			}

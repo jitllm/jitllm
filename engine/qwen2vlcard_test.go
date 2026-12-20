@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
-	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestQwen2VLTowerRunsOnTheCard places the Qwen2-VL family's towers on each
@@ -43,13 +43,13 @@ func TestQwen2VLTowerRunsOnTheCard(t *testing.T) {
 					for _, blocks := range []int{nb, nb / 2} {
 						s := testInstance(t, m, 64, openOpts...)
 						s.SetDeviceFallback(false)
-						if err := readyOf(s, model.InputPixels); err != nil {
+						if err := readyOf(s, jlm.ReadsPixels); err != nil {
 							t.Fatal(err)
 						}
-						if err := runOf(s, model.InputPixels).s.SetDeviceLayers(d, blocks); err != nil {
+						if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(d, blocks); err != nil {
 							t.Fatal(err)
 						}
-						if n := runOf(s, model.InputPixels).s.GPULayers(); n != blocks {
+						if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != blocks {
 							s.Close()
 							t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, d.Err())
 						}

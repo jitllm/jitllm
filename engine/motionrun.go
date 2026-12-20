@@ -93,7 +93,7 @@ func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 
 // motionRun is the instance's motion run, or why it cannot make a motion.
 func (s *Instance) motionRun() (*motionRun, error) {
-	i, err := s.readyFor(model.InputRows)
+	i, err := s.readyFor(jlm.ReadsRows)
 	if err != nil {
 		return nil, err
 	}
@@ -251,5 +251,5 @@ func (mr *motionRun) readout() (MotionRows, error) {
 // PlaceMotionChain puts the motion denoiser's first n blocks on dev and the
 // rest on the CPU device, as PlaceTowerChain does the vision tower's.
 func (s *Instance) PlaceMotionChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(model.InputRows, dev, n)
+	return s.placeChainOf(jlm.ReadsRows, dev, n)
 }

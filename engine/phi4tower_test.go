@@ -81,7 +81,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		edit()
 		if err != nil {
 			t.Fatal(err)
@@ -133,7 +133,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		}
 		return n
 	})
-	flat, err := m.BuildSegment(model.InputPixels, 0)
+	flat, err := m.BuildRun(jlm.ReadsPixels, 0)
 	undo()
 	if err != nil {
 		t.Fatal(err)

@@ -60,7 +60,7 @@ type towerRun struct {
 	// own (a card's row windows).
 	wins, rowWins []nn.KeyRun
 	// seg is the segment the run is of, base its first block.
-	seg  *model.Segment
+	seg  *model.Run
 	base int
 	// in is the input being encoded, decoded (model.InputSource.Decode);
 	// out is a head's rows where it writes more than the input's (a
@@ -114,11 +114,11 @@ type towerRun struct {
 	// denoiser's step loop), nil on any other.
 	steps *motionRun
 	// stageOut is the picture's bytes after each whole-picture resize
-	// (model.TowerGraphs.Stages), a word a pixel, the stages taking turns:
+	// (model.RunGraphs.Stages), a word a pixel, the stages taking turns:
 	// each reads the last one's.
 	stageOut [2][]float32
 	// passes are a picture's passes of libvips' resize
-	// (model.TowerGraphs.Vips), vipsTile a strip's bytes as its entry writes
+	// (model.RunGraphs.Vips), vipsTile a strip's bytes as its entry writes
 	// them, and vipsOut each pass's picture, the passes taking turns.
 	passes   []composer.VipsPass
 	vipsTile []float32
@@ -132,11 +132,11 @@ type encoderRun struct {
 	err error
 }
 
-// newSegmentRun is the instance's run of segment seg: a run of its blocks,
+// newRun is the instance's run of segment seg: a run of its blocks,
 // and where its input is a request's rows, their step loop.
-func (in *Instance) newSegmentRun(seg *model.Segment) (*towerRun, error) {
+func (in *Instance) newRun(seg *model.Run) (*towerRun, error) {
 	tr, err := in.newTowerRun(seg)
-	if err != nil || seg.Input != model.InputRows {
+	if err != nil || seg.Reads != jlm.ReadsRows {
 		return tr, err
 	}
 	if tr.steps, err = in.newMotionRun(tr); err != nil {
@@ -147,10 +147,10 @@ func (in *Instance) newSegmentRun(seg *model.Segment) (*towerRun, error) {
 }
 
 // newTowerRun is a run of the segment seg.
-func (in *Instance) newTowerRun(seg *model.Segment) (*towerRun, error) {
+func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 	tg, base := seg.Graphs, seg.Base
 	n := tg.Rows
-	c := model.TowerConfig(base, n, seg.Dims, seg.Stated)
+	c := model.TowerConfig(base, n, seg.Dims(), seg.Stated)
 	hi := base + len(tg.Blocks)
 	if tg.Chain {
 		// A chain's blocks run as forms over their own grids (chainRun),
@@ -311,7 +311,7 @@ func (tr *towerRun) size(n, e int) {
 // windows is a gw x gh patch grid's windows as runs of its rows in their
 // nested order (towerTiles): the lead rows one run, then window by window;
 // nil for a tower whose blocks attend the whole picture.
-func (tr *towerRun) windows(tg *model.TowerGraphs, gw, gh int) []nn.KeyRun {
+func (tr *towerRun) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 	if tg.Window < 1 {
 		return nil
 	}
@@ -361,24 +361,24 @@ func (s *Instance) ready(i int) error {
 	case s.encoders[i].run != nil:
 		return nil
 	case s.encoders[i].err != nil:
-		return fmt.Errorf("model: the segment reading %v did not compose: %w", s.m.Segments[i].Input, s.encoders[i].err)
+		return fmt.Errorf("model: the segment reading %v did not compose: %w", s.m.Runs[i].Reads, s.encoders[i].err)
 	}
-	return fmt.Errorf("model: the segment reading %v has no run", s.m.Segments[i].Input)
+	return fmt.Errorf("model: the segment reading %v has no run", s.m.Runs[i].Reads)
 }
 
 // inputKind is the kind of input span sp is, as its segment's statement
 // reads it; rows a caller encoded itself are a picture's.
-func (s *Instance) inputKind(sp *model.Span) model.InputKind {
+func (s *Instance) inputKind(sp *model.Span) jlm.Reads {
 	if sp.Input == nil {
-		return model.InputPixels
+		return jlm.ReadsPixels
 	}
-	return s.m.Segments[sp.Input.Seg].Input
+	return s.m.Runs[sp.Input.Seg].Reads
 }
 
 // readyFor is the index of the segment reading inputs of kind k and why the
 // instance cannot run it, nil when it can.
-func (s *Instance) readyFor(k model.InputKind) (int, error) {
-	i := s.m.SegmentOf(k)
+func (s *Instance) readyFor(k jlm.Reads) (int, error) {
+	i := s.m.RunOf(k)
 	if i < 0 {
 		return i, fmt.Errorf("model: no segment of the model reads %v", k)
 	}
@@ -389,24 +389,24 @@ func (s *Instance) readyFor(k model.InputKind) (int, error) {
 // input's entry runs is its segment's input kind's, here alone.
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
-	if k := in.Src.Kind(); !tr.seg.Accepts(k) {
-		return fmt.Errorf("model: an input of %v and its segment reads %v", k, tr.seg.Input)
+	if k := in.Src.Kind(); tr.seg.Reads != k {
+		return fmt.Errorf("model: an input of %v and its segment reads %v", k, tr.seg.Reads)
 	}
-	switch tr.seg.Input {
-	case model.InputPixels:
+	switch tr.seg.Reads {
+	case jlm.ReadsPixels:
 		tr.encodes++
 		if err := in.Src.Decode(&tr.in); err != nil {
 			return err
 		}
-		if in.Src.Kind() == model.InputPixelPair {
+		if in.Src.Kind() == jlm.ReadsPixels {
 			sh := in.Src.Shape()
 			return s.encodePair(tr, tr.seg.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
 		}
 		return s.encodePicture(tr, in.Src.Shape().Last, dst, deep)
-	case model.InputPCM:
+	case jlm.ReadsSamples:
 		return s.encodeClip(tr, in.Src, dst)
 	}
-	return fmt.Errorf("model: no prompt input runs through a segment reading %v", tr.seg.Input)
+	return fmt.Errorf("model: no prompt input runs through a segment reading %v", tr.seg.Reads)
 }
 
 // encodePicture is a decoded picture's rows into dst, the head's, and deep,
@@ -419,7 +419,7 @@ func (s *Instance) encodePicture(tr *towerRun, whole bool, dst, deep []float32) 
 	if tr.tapsVideo {
 		tr.tapsW, tr.tapsVideo = 0, false
 	}
-	D := tr.seg.Dims.Out
+	D := tr.seg.Dims().Out
 	ps := &tr.squares
 	var sq model.Square
 	var squares, want int
@@ -546,14 +546,14 @@ func (tr *towerRun) columnEntry(runs []uint8, class int, px uint8, words []uint3
 // words laid out as pl, each a stage class's entry writing its bytes a word a
 // pixel, which the next reads as an RGBA8 picture; it is the last one's words
 // and layout, the picture's own where it states none.
-func (tr *towerRun) stages(tg *model.TowerGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
+func (tr *towerRun) stages(tg *model.RunGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
 	base := len(tg.Classes) + len(tg.Videos)
 	for i := range ps.Stages() {
 		w, h, err := ps.Stage(i)
 		if err != nil {
 			return nil, pl, err
 		}
-		// The smallest stage class that holds it (model.TowerGraphs.Stages).
+		// The smallest stage class that holds it (model.RunGraphs.Stages).
 		c := -1
 		for j := range tg.Stages {
 			if tg.Stages[j].Pic.Holds(w, h) {
@@ -579,7 +579,7 @@ func (tr *towerRun) stages(tg *model.TowerGraphs, ps *model.PictureSquares, word
 
 // bandRuns is the band forms part class class's entry of sample format px
 // runs first: a picture class's, or past them a video class's.
-func bandRuns(tg *model.TowerGraphs, class int, px uint8) []uint8 {
+func bandRuns(tg *model.RunGraphs, class int, px uint8) []uint8 {
 	switch {
 	case class < len(tg.Classes):
 		return tg.Classes[class].BandRuns[px]
@@ -593,10 +593,10 @@ func bandRuns(tg *model.TowerGraphs, class int, px uint8) []uint8 {
 }
 
 // resized is the picture as square sq's resize reads it: where the tower
-// resizes by libvips' (model.TowerGraphs.Vips), its passes' picture at the
+// resizes by libvips' (model.RunGraphs.Vips), its passes' picture at the
 // square's size, the request laid out for it; the picture itself where it
 // does not.
-func (tr *towerRun) resized(tg *model.TowerGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+func (tr *towerRun) resized(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
 	if tg.Vips == nil {
 		return words, pl, nil
 	}
@@ -615,7 +615,7 @@ func (tr *towerRun) resized(tg *model.TowerGraphs, words []uint32, pl model.Pict
 // pass's bytes, in strips of at most its width each to the pass's whole
 // height laid side by side into the pass's picture; it is the last pass's
 // words and layout, the picture's own where it is ow x oh already.
-func (tr *towerRun) vips(tg *model.TowerGraphs, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
+func (tr *towerRun) vips(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
 	tr.passes = composer.VipsPasses(pl.W, pl.H, ow, oh, tr.passes[:0])
 	if len(tr.passes) == 0 {
 		return words, pl, nil
@@ -686,7 +686,7 @@ func squareFits(sq model.Square, a graph.Attrs) error {
 // into dst's rows from at, and each tap into deep's.
 func (ts *Instance) towerSquare(tr *towerRun, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
 	tg := tr.seg.Graphs
-	D, E := tr.seg.Dims.Out, tr.seg.Dims.NEmbd
+	D, E := tr.seg.Dims().Out, tr.seg.Dims().NEmbd
 	n := tg.Lead + sq.Gw*sq.Gh + tg.Tail
 	tr.size(n, E)
 	if err := tr.entry(bandRuns(tg, class, px), class, px, words, n, tr.rows); err != nil {
@@ -724,7 +724,7 @@ func (s *Instance) encodePair(tr *towerRun, sq model.Square, dst, deep []float32
 	words, pl, pl1, off := tr.in.Words, tr.in.Layout, tr.in.Second, tr.in.SecondAt
 	tg := tr.seg.Graphs
 	a := tg.Videos[sq.Class].Pic
-	if want := tg.SquareOut(sq) * tr.seg.Dims.Out; len(dst) != want {
+	if want := tg.SquareOut(sq) * tr.seg.Dims().Out; len(dst) != want {
 		return fmt.Errorf("model: %d values for a video pair's %d", len(dst), want)
 	}
 	pl.Request(tr.req)
@@ -849,7 +849,7 @@ func (s *Instance) encodeSpans(spans []model.Span, from int) ([]model.Span, erro
 // buffers is the next of the prompt's buffers for an input of rows rows
 // and its taps' rows.
 func (tr *towerRun) buffers(rows int) (dst, deep []float32) {
-	k, D, taps := tr.used, tr.seg.Dims.Out, len(tr.seg.Graphs.Taps)
+	k, D, taps := tr.used, tr.seg.Dims().Out, len(tr.seg.Graphs.Taps)
 	tr.used++
 	if k == len(tr.pics) {
 		tr.pics, tr.deeps = append(tr.pics, nil), append(tr.deeps, nil)
@@ -864,14 +864,14 @@ func (tr *towerRun) buffers(rows int) (dst, deep []float32) {
 // it, nil when it does: a picture's, read from its squares, before any
 // block runs; a clip's are checked as it is encoded (encodeClip).
 func (tr *towerRun) rowsCheck(in *model.Input) error {
-	if tr.seg.Input != model.InputPixels {
+	if tr.seg.Reads != jlm.ReadsPixels {
 		return nil
 	}
 	tg, sh := tr.seg.Graphs, in.Src.Shape()
 	var want int
 	var err error
 	switch {
-	case in.Src.Kind() == model.InputPixelPair:
+	case in.Src.Kind() == jlm.ReadsPixels:
 		want = tg.SquareOut(tg.VideoSquare(sh.W, sh.H))
 	case sh.Last:
 		var sq model.Square
@@ -899,7 +899,7 @@ func (tr *towerRun) rowsCheck(in *model.Input) error {
 // largest grid of rows any block or the entry writes, a buffer for each
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
-func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGraphs) error {
+func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
 	if _, ok := tr.parts.(nn.TowerChain); !ok {
 		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
 	}
@@ -947,13 +947,13 @@ func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.TowerGrap
 // live rows of the call: the call's where the grouping is over the chain's
 // first grid, and the grid's own where it is over an inner one, which a
 // block runs whole.
-func (tr *towerRun) liveFine(tg *model.TowerGraphs, live int) int { return min(live, tg.Fine) }
+func (tr *towerRun) liveFine(tg *model.RunGraphs, live int) int { return min(live, tg.Fine) }
 
 // chainLive is the live rows a chained grid of rows form rows holds at live
 // rows of the call: the groups of the live fine rows where the grid is the
 // coarse geometry's, and the rows the call states on every other, which is
 // every grid of a chain that groups no rows.
-func (tr *towerRun) chainLive(tg *model.TowerGraphs, rows, live, blockLive int) int {
+func (tr *towerRun) chainLive(tg *model.RunGraphs, rows, live, blockLive int) int {
 	if tg.Groups > 0 && rows == tg.Groups {
 		return (tr.liveFine(tg, live) + tg.ChainGroup - 1) / tg.ChainGroup
 	}
@@ -963,7 +963,7 @@ func (tr *towerRun) chainLive(tg *model.TowerGraphs, rows, live, blockLive int) 
 // chainBounds writes the grouping's bounds for the live fine rows: group g
 // starts at row g*ChainGroup, held to the live rows, so the groups past the
 // live ones are empty and the rows past the live ones are in no group.
-func (tr *towerRun) chainBounds(tg *model.TowerGraphs, live int) {
+func (tr *towerRun) chainBounds(tg *model.RunGraphs, live int) {
 	n := tr.liveFine(tg, live)
 	for g := range tg.Groups + 1 {
 		tr.boundsW[g] = uint32(min(g*tg.ChainGroup, n))
@@ -973,7 +973,7 @@ func (tr *towerRun) chainBounds(tg *model.TowerGraphs, live int) {
 // chainValues is the values chained block i reads: the rows the block
 // before it left, then each source's -- an earlier block's kept rows, or
 // the grouping's bounds.
-func (tr *towerRun) chainValues(tg *model.TowerGraphs, i int, cur []float32) [][]float32 {
+func (tr *towerRun) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]float32 {
 	in := append(tr.chainIn[:0], cur)
 	if i < len(tg.ChainFrom) {
 		for _, j := range tg.ChainFrom[i] {
@@ -997,7 +997,7 @@ func (tr *towerRun) chainValues(tg *model.TowerGraphs, i int, cur []float32) [][
 // then the head into dst. Where the chain groups its rows the blocks of its
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
-func (ts *Instance) chainRun(tr *towerRun, tg *model.TowerGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
+func (ts *Instance) chainRun(tr *towerRun, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
 	ch := tr.parts.(nn.TowerChain)
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
@@ -1062,16 +1062,16 @@ func (tr *towerRun) chainDev(i int) nn.PictureRowsDevice {
 // on the CPU device: each placed block's part formed and its tensors held
 // there now, so no picture forms one. n 0 brings every block back.
 func (s *Instance) PlaceTowerChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(model.InputPixels, dev, n)
+	return s.placeChainOf(jlm.ReadsPixels, dev, n)
 }
 
 // PlaceAudioChain is PlaceTowerChain for the audio tower's blocks.
 func (s *Instance) PlaceAudioChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(model.InputPCM, dev, n)
+	return s.placeChainOf(jlm.ReadsSamples, dev, n)
 }
 
 // placeChainOf is placeChain for the segment reading inputs of kind k.
-func (s *Instance) placeChainOf(k model.InputKind, dev nn.PictureRowsDevice, n int) error {
+func (s *Instance) placeChainOf(k jlm.Reads, dev nn.PictureRowsDevice, n int) error {
 	i, err := s.readyFor(k)
 	if err != nil {
 		return err

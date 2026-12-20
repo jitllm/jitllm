@@ -101,7 +101,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.HeadGraph = string(raw)
-	swapped, err := m.BuildSegment(model.InputPixels, 0)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rec.HeadGraph = restore
 	if err != nil {
 		t.Fatal(err)

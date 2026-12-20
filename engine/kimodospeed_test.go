@@ -12,6 +12,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -65,7 +66,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	begin := time.Since(t0)
-	mr := runOf(s, model.InputRows).steps
+	mr := runOf(s, jlm.ReadsRows).steps
 	tr := mr.tr
 	tg := rowsGraphs(s.m)
 	ch := tr.parts.(nn.TowerChain)
@@ -133,7 +134,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 	}
 	tr0 := time.Now()
-	if _, err := runOf(s, model.InputRows).steps.readout(); err != nil {
+	if _, err := runOf(s, jlm.ReadsRows).steps.readout(); err != nil {
 		t.Fatal(err)
 	}
 	readout := time.Since(tr0)

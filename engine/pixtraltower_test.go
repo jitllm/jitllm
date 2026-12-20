@@ -125,7 +125,7 @@ func TestPixtralTowerMatchesTransformers(t *testing.T) {
 		}
 	}
 	swap()
-	bad, err := m.BuildSegment(model.InputPixels, 0)
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)

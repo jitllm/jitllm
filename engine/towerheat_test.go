@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestAnEntrysBlocksHeatAlone encodes a clip on a model whose container states
@@ -18,16 +18,16 @@ func TestAnEntrysBlocksHeatAlone(t *testing.T) {
 	s := testInstance(t, m, 256)
 	defer s.Close()
 
-	blocksOf := func(k model.InputKind) []int {
-		i := m.SegmentOf(k)
+	blocksOf := func(k jlm.Reads) []int {
+		i := m.RunOf(k)
 		if i < 0 {
 			t.Fatalf("the fixture states no entry reading %v, so this gate covers nothing", k)
 		}
-		sg := m.Segments[i]
-		if sg.Dims.NLayer == 0 {
+		sg := m.Runs[i]
+		if sg.Dims().NLayer == 0 {
 			t.Fatalf("the entry reading %v states no blocks", k)
 		}
-		li := make([]int, sg.Dims.NLayer)
+		li := make([]int, sg.Dims().NLayer)
 		for j := range li {
 			li[j] = sg.Base + j
 		}
@@ -40,7 +40,7 @@ func TestAnEntrysBlocksHeatAlone(t *testing.T) {
 		}
 		return h
 	}
-	pcm, pixels := blocksOf(model.InputPCM), blocksOf(model.InputPixels)
+	pcm, pixels := blocksOf(jlm.ReadsSamples), blocksOf(jlm.ReadsPixels)
 	for _, l := range pcm {
 		for _, p := range pixels {
 			if l == p {

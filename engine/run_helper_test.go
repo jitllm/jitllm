@@ -3,33 +3,34 @@ package engine
 import (
 	"image"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 )
 
 // segOf is the model's segment reading inputs of kind k, nil for none.
-func segOf(m *model.Model, k model.InputKind) *model.Segment {
-	if i := m.SegmentOf(k); i >= 0 {
-		return &m.Segments[i]
+func segOf(m *model.Model, k jlm.Reads) *model.Run {
+	if i := m.RunOf(k); i >= 0 {
+		return &m.Runs[i]
 	}
 	return nil
 }
 
-func graphsOf(m *model.Model, k model.InputKind) *model.TowerGraphs {
+func graphsOf(m *model.Model, k jlm.Reads) *model.RunGraphs {
 	if sg := segOf(m, k); sg != nil {
 		return sg.Graphs
 	}
 	return nil
 }
 
-func pixelSeg(m *model.Model) *model.Segment        { return segOf(m, model.InputPixels) }
-func pixelGraphs(m *model.Model) *model.TowerGraphs { return graphsOf(m, model.InputPixels) }
-func pcmGraphs(m *model.Model) *model.TowerGraphs   { return graphsOf(m, model.InputPCM) }
-func rowsGraphs(m *model.Model) *model.TowerGraphs  { return graphsOf(m, model.InputRows) }
+func pixelSeg(m *model.Model) *model.Run          { return segOf(m, jlm.ReadsPixels) }
+func pixelGraphs(m *model.Model) *model.RunGraphs { return graphsOf(m, jlm.ReadsPixels) }
+func pcmGraphs(m *model.Model) *model.RunGraphs   { return graphsOf(m, jlm.ReadsSamples) }
+func rowsGraphs(m *model.Model) *model.RunGraphs  { return graphsOf(m, jlm.ReadsRows) }
 
 // runOf is the instance's run of the segment reading inputs of kind k, nil
 // for none.
-func runOf(s *Instance, k model.InputKind) *towerRun {
-	if i := s.m.SegmentOf(k); i >= 0 && i < len(s.encoders) {
+func runOf(s *Instance, k jlm.Reads) *towerRun {
+	if i := s.m.RunOf(k); i >= 0 && i < len(s.encoders) {
 		return s.encoders[i].run
 	}
 	return nil
@@ -37,7 +38,7 @@ func runOf(s *Instance, k model.InputKind) *towerRun {
 
 // readyOf is why the instance cannot run the segment reading inputs of kind
 // k, nil when it can.
-func readyOf(s *Instance, k model.InputKind) error {
+func readyOf(s *Instance, k jlm.Reads) error {
 	_, err := s.readyFor(k)
 	return err
 }
@@ -78,7 +79,7 @@ type inputEncoder struct {
 // picture is img's rows and its taps' rows, the encoder's until its next
 // encode.
 func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
-	i, err := e.s.readyFor(model.InputPixels)
+	i, err := e.s.readyFor(jlm.ReadsPixels)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -101,8 +102,8 @@ func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
 	if err := e.s.ready(in.Seg); err != nil {
 		return nil, nil, err
 	}
-	seg := &e.s.m.Segments[in.Seg]
-	n := in.Rows * seg.Dims.Out
+	seg := &e.s.m.Runs[in.Seg]
+	n := in.Rows * seg.Dims().Out
 	k := 0
 	if seg.Graphs != nil {
 		k = len(seg.Graphs.Taps) * n

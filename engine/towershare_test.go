@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -57,12 +58,12 @@ func TestASharedPictureRestoresPastIt(t *testing.T) {
 			}
 			r.imgAt += s.N(m.Cfg.NEmbd)
 		}
-		before := runOf(st, model.InputPixels).encodes
+		before := runOf(st, jlm.ReadsPixels).encodes
 		lg, err := st.PrefillCachedMixed(spans...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.encodes = runOf(st, model.InputPixels).encodes - before
+		r.encodes = runOf(st, jlm.ReadsPixels).encodes - before
 		r.restored, r.n = st.KVRestored(), model.SpanPositions(spans, m.Cfg.NEmbd)
 		for range 6 {
 			id := Greedy(lg)

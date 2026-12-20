@@ -186,10 +186,10 @@ func TestInternVLVideoMatchesTransformers(t *testing.T) {
 			s := testInstance(t, m, 64)
 			defer s.Close()
 			s.SetDeviceFallback(false)
-			if err := runOf(s, model.InputPixels).s.SetDeviceLayers(gd, nb); err != nil {
+			if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(gd, nb); err != nil {
 				t.Fatal(err)
 			}
-			if p := runOf(s, model.InputPixels).s.GPULayers(); p != nb {
+			if p := runOf(s, jlm.ReadsPixels).s.GPULayers(); p != nb {
 				t.Fatalf("%d of the tower's %d blocks placed on %s: %s", p, nb, dev, gd.Err())
 			}
 			rows := encode(s)

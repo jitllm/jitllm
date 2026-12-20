@@ -17,7 +17,7 @@ import (
 // buffers grown to the largest picture yet (synth-qwen2vl), and on every
 // stated tower's fixture over a picture of no tower's square, and on
 // moondream2's, whose processor resizes by libvips' passes
-// (model.TowerGraphs.Vips) -- a box, a reduce and strips of columns for a
+// (model.RunGraphs.Vips) -- a box, a reduce and strips of columns for a
 // picture this size. The counter
 // must see an allocation where there is one: the first encode, which grows
 // the tower's buffers and its forms' own.
