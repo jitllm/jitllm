@@ -429,7 +429,7 @@ func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error
 				return VideoParts{}, err
 			}
 			// A group's rows see each other as a picture's do.
-			sp.Bidir = m.Container.Vision().Tower.Span.Bidir
+			sp.Bidir = runStating(m.Container).Span.Bidir
 			out.Spans = append(out.Spans, sp)
 		case it.IDs != nil:
 			toks = append(toks, it.IDs...)

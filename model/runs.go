@@ -28,6 +28,31 @@ func (r *Run) Dims() RunDims {
 	return RunDims{int(r.Blocks), int(r.NEmbd), int(r.NFFN), int(r.Out)}
 }
 
+// otherRunBlocks is the blocks every run past the model's own covers, as the
+// container states them: the question "has this model anything besides its
+// trunk" asked of the runs rather than of a record named for one kind of
+// input, so a run of a kind nothing here knows is counted too.
+func otherRunBlocks(c *jlm.File) int {
+	n := 0
+	for _, in := range c.BlockRuns() {
+		if in.Owner == jlm.OwnerOther {
+			n += int(in.Blocks)
+		}
+	}
+	return n
+}
+
+// runStating is the first run whose statement f holds, nil where none does:
+// what a caller means by "the model's stated run" without naming a section.
+func runStating(c *jlm.File) *jlm.Tower {
+	for _, in := range c.BlockRuns() {
+		if in.Owner == jlm.OwnerOther && in.Stated != nil {
+			return in.Stated
+		}
+	}
+	return nil
+}
+
 // RunOf is the index of the run reading r, -1 where none does.
 func (m *Model) RunOf(r jlm.Reads) int {
 	for i := range m.Runs {

@@ -1146,7 +1146,7 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	}
 	m.Id = newModelID()
 	m.runBase = len(m.Layers)
-	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
+	if otherRunBlocks(c) > 0 {
 		if err := m.bindTower(c); err != nil {
 			c.Close()
 			return nil, err
@@ -2131,8 +2131,8 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 		}
 		cfg.mixed = cfg.mixed || h.HeadDim != cfg.HeadDim || h.NKVHead != cfg.NKVHead || h.NRot != cfg.NRot
 	}
-	if v := c.Vision(); v != nil && v.Tower != nil && len(v.Tower.Taps) > 0 {
-		cfg.DeepTaps = len(v.Tower.Taps)
+	if t := runStating(c); t != nil && len(t.Taps) > 0 {
+		cfg.DeepTaps = len(t.Taps)
 		if cfg.DeepTaps > cfg.NLayer {
 			return nil, fmt.Errorf("model: %d tap rows added after the first of %d blocks", cfg.DeepTaps, cfg.NLayer)
 		}
@@ -2355,10 +2355,7 @@ func build(c *jlm.File, options ...tok.Option) (*Model, error) {
 	// Room for the tower's blocks after the text's (bindTower): a layer's
 	// matrices are recorded by pointers into it (layer.mats), so the slice
 	// is never reallocated once a block is bound.
-	nvis := 0
-	if v := c.Vision(); v != nil && (v.Tower != nil || v.Motion != nil) {
-		nvis = int(v.NLayer) + audioBlocks(v)
-	}
+	nvis := otherRunBlocks(c)
 	m.Layers = make([]Layer, cfg.NLayer+cfg.NPredict, max(cfg.NLayer+cfg.NPredict, c.TextSpace())+nvis)
 	first = make([]int, c.TextPages())
 	readers := make([][]int, c.TextPages())
