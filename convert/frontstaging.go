@@ -36,7 +36,12 @@ func newSource(s *jlm.Source) *source { return &source{Source: s} }
 // run begins.
 func (s *source) stated() *jlm.Source {
 	if s.Config != nil {
-		s.Config.Runs = withGraphsOf(runsOf(s.Config, s.front), s.Config.Runs)
+		// What the stages before this one stated is read BEFORE the runs are
+		// taken afresh: runsOf clears Config.Runs, and Go does not order a
+		// sibling operand against a call beside it, so reading it in the
+		// argument list hands this nil and drops every graph stated so far.
+		prev := s.Config.Runs
+		s.Config.Runs = withGraphsOf(runsOf(s.Config, s.front), prev)
 	}
 	return s.Source
 }
