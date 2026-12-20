@@ -258,6 +258,13 @@ func attachMotion(s *jlm.Source, dir string, taken map[string]bool) error {
 			ts[i].Block += base
 		}
 	}
+	// What a request may name and what its buffers are sized by go on the
+	// run's own statement, so a reader asks the run (jlm.Tower.Asks).
+	if m.Tower != nil {
+		m.Tower.CondWidth, m.Tower.CondRows, m.Tower.Joints = m.TextWidth, m.TextRows, m.Joints
+		m.Tower.Asks = &jlm.Asks{Steps: m.Steps, DefaultSteps: m.DefaultSteps,
+			Guidance: m.CFG, Windows: m.Windows, FreeWindows: m.FreeWindows}
+	}
 	if err := m.Valid(); err != nil {
 		return fmt.Errorf("convert: the motion denoiser: %w", err)
 	}

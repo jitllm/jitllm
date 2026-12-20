@@ -53,7 +53,8 @@ func (r MotionRows) Of(o jlm.MotionOutput, f int) []float32 {
 type motionRun struct {
 	tr     *towerRun
 	prompt *jinja.Template
-	mo     *jlm.Motion
+	mo     *jlm.Tower
+	outw   int
 	in     []float32
 	words  []uint32
 	out    []float32
@@ -66,7 +67,11 @@ type motionRun struct {
 // newMotionRun is the step loop of tr, the instance's run of its model's
 // motion denoiser.
 func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
-	mo := s.m.Container.Vision().Motion
+	// Everything this loop needs of the run is on the run's own statement:
+	// the rows it writes, the width it writes them at, the parts a row is
+	// laid out over, and what a request may name (jlm.Tower.Asks).
+	mo := tr.seg.Stated
+	out := int(tr.seg.Out)
 	src, ok := s.m.ChatTemplate(jlm.MotionTemplate)
 	if !ok {
 		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
@@ -81,8 +86,8 @@ func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 	// The blocks' attention reads each row's key range from request slots
 	// 1 and 2 (OpRowsAttend's Offset).
 	tr.req = make([]uint32, max(len(tr.req), composer.RequestRows+3*n))
-	F, D := int(mo.MaxFrames), int(mo.Dim)
-	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, in: make([]float32, F*D+int(mo.TextWidth)+3), out: make([]float32, tg.Out*D),
+	F, D := int(mo.ReadoutRows), int(uint32(out))
+	mr := &motionRun{tr: tr, prompt: prompt, mo: mo, outw: out, in: make([]float32, F*D+int(mo.CondWidth)+3), out: make([]float32, tg.Out*D),
 		rows: make([]float32, F*jlm.MotionOutputs.Offset(int(mo.Joints)))}
 	mr.words = unsafe.Slice((*uint32)(unsafe.Pointer(&mr.in[0])), len(mr.in))
 	if tg.Out < F {
@@ -129,12 +134,12 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 		return nil, err
 	}
 	mo := mr.mo
-	F, D, T := int(mo.MaxFrames), int(mo.Dim), req.Frames
+	F, D, T := int(mo.ReadoutRows), mr.outw, req.Frames
 	steps := req.Steps
 	if steps == 0 {
-		steps = int(mo.DefaultSteps)
+		steps = int(mo.Asks.DefaultSteps)
 	}
-	cfg := mo.CFG
+	cfg := mo.Asks.Guidance
 	if req.CFG != nil {
 		if len(req.CFG) != 2 {
 			return nil, fmt.Errorf("model: %d guidance weights, and a motion takes the text's and the constraint's", len(req.CFG))
@@ -144,12 +149,12 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	switch {
 	case T < 2 || T > F:
 		return nil, fmt.Errorf("model: a motion of %d frames, and the denoiser makes 2 to %d", T, F)
-	case steps < 1 || steps > int(mo.Steps):
-		return nil, fmt.Errorf("model: %d denoising steps, and the denoiser's schedule has 1 to %d", steps, mo.Steps)
+	case steps < 1 || steps > int(mo.Asks.Steps):
+		return nil, fmt.Errorf("model: %d denoising steps, and the denoiser's schedule has 1 to %d", steps, mo.Asks.Steps)
 	case len(req.Noise) != T*D:
 		return nil, fmt.Errorf("model: %d noise values for %d frames of %d features", len(req.Noise), T, D)
 	}
-	feat := mr.in[F*D : F*D+int(mo.TextWidth)]
+	feat := mr.in[F*D : F*D+int(mo.CondWidth)]
 	text, err := mr.promptOf(req.Text)
 	if err != nil {
 		return nil, err
@@ -171,13 +176,13 @@ func (s *Instance) motionBegin(req *MotionRequest) (*motionRun, error) {
 	}
 	clear(mr.in[:F*D])
 	copy(mr.in, req.Noise)
-	at := F*D + int(mo.TextWidth)
+	at := F*D + int(mo.CondWidth)
 	mr.in[at], mr.in[at+1], mr.in[at+2] = req.Heading, cfg[0], cfg[1]
-	mr.windows = int(mo.FreeWindows)
+	mr.windows = int(mo.Asks.FreeWindows)
 	if req.EveryWindow {
-		mr.windows = int(mo.Windows)
+		mr.windows = int(mo.Asks.Windows)
 	}
-	R := int(mo.TextRows) + 2 + T
+	R := int(mo.CondRows) + 2 + T
 	mr.frames, mr.steps, mr.live = T, steps, mr.windows*R
 	tr := mr.tr
 	tr.req[composer.RequestWindow] = uint32(R)
@@ -211,7 +216,7 @@ func (mr *motionRun) step(i int) error {
 	if err := tr.s.chainRun(tr, tr.seg.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
 	}
-	n := mr.frames * int(mr.mo.Dim)
+	n := mr.frames * mr.outw
 	copy(mr.in[:n], mr.out[:n])
 	return nil
 }
@@ -231,7 +236,7 @@ func (mr *motionRun) stepWords(i int) {
 // steps spaced evenly over the schedule, rounded half to even in f32, as
 // the publisher's space_timesteps rounds them.
 func (mr *motionRun) timestep(i int) int {
-	last := int(mr.mo.Steps) - 1
+	last := int(mr.mo.Asks.Steps) - 1
 	stride := float32(float64(last) / float64(max(1, mr.steps-1)))
 	return min(int(math.RoundToEven(float64(float32(i)*stride))), last)
 }
@@ -241,7 +246,7 @@ func (mr *motionRun) timestep(i int) int {
 func (mr *motionRun) readout() (MotionRows, error) {
 	tr := mr.tr
 	tr.posTab[0] = uint32(mr.frames)
-	if err := tr.entry(nil, model.MotionReadout, 0, mr.words, int(mr.mo.MaxFrames), mr.rows); err != nil {
+	if err := tr.entry(nil, model.MotionReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
 		return MotionRows{}, fmt.Errorf("model: the motion's readout: %w", err)
 	}
 	J := int(mr.mo.Joints)

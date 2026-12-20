@@ -126,8 +126,8 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 		t.Fatal(err)
 	}
 	mr := runOf(s, jlm.ReadsRows).steps
-	at := int(mr.mo.MaxFrames * mr.mo.Dim)
-	copy(mr.in[at:at+int(mr.mo.TextWidth)], c.Feat)
+	at := int(mr.mo.ReadoutRows * uint32(mr.outw))
+	copy(mr.in[at:at+int(mr.mo.CondWidth)], c.Feat)
 	for i, ts := range c.Timesteps {
 		if got := mr.timestep(i); got != ts {
 			t.Fatalf("%s: step %d takes the schedule's timestep %d, the publisher's %d", c.Name, i, got, ts)
@@ -139,7 +139,7 @@ func runKimodoMotion(t *testing.T, s *Instance, c *kimodoMotionCase, every bool,
 			t.Fatal(err)
 		}
 		if check != nil {
-			check(c.Steps-1-i, mr.in[:c.Frames*int(mr.mo.Dim)])
+			check(c.Steps-1-i, mr.in[:c.Frames*int(uint32(mr.outw))])
 		}
 	}
 	r, err := runOf(s, jlm.ReadsRows).steps.readout()
@@ -168,7 +168,10 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 	if err := tr.entry(nil, 0, 0, mr.words, cl.Rows, cur); err != nil {
 		t.Fatal(err)
 	}
-	nl := int(mr.mo.NLayer)
+	// The reference numbers come off the publisher's record; the engine under
+	// test reads the run.
+	ref := s.m.Container.Vision().Motion
+	nl := int(ref.NLayer)
 	width := 0
 	for b := 0; b <= nl; b++ {
 		g := tg.Blocks[b]
@@ -183,12 +186,12 @@ func motionRootStage(t *testing.T, s *Instance, c *kimodoMotionCase) [][]float32
 		}
 		cur, width = out, o.Width
 	}
-	R, E, RD := int(mr.mo.TextRows)+2+c.Frames, int(mr.mo.NEmbd), int(mr.mo.RootDim)
+	R, E, RD := int(mr.mo.CondRows)+2+c.Frames, int(ref.NEmbd), int(ref.RootDim)
 	var wins [][]float32
 	for w := range mr.windows {
 		var p []float32
 		for f := range c.Frames {
-			at := (w*R+int(mr.mo.TextRows)+2+f)*width + E
+			at := (w*R+int(mr.mo.CondRows)+2+f)*width + E
 			p = append(p, cur[at:at+RD]...)
 		}
 		wins = append(wins, p)

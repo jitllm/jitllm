@@ -142,19 +142,6 @@ type holderKey struct {
 	video bool
 }
 
-// audioBlocks is how many audio blocks follow the vision blocks in v's
-// page array (jlm.Audio).
-func audioBlocks(v *jlm.Vision) int {
-	n := 0
-	if v.Audio != nil {
-		n += int(v.Audio.NLayer)
-	}
-	if v.Motion != nil {
-		n += v.Motion.MotionBlocks()
-	}
-	return n
-}
-
 // bindTower makes the tower's blocks layers of the model from towerBase on,
 // the page each is read from the container's vision block of that index, and
 // its entry's and head's tensors towerDense: every vector read once, every
@@ -472,7 +459,7 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 	return Span{Input: &Input{Seg: m.RunOf(jlm.ReadsSamples), Src: &clip, Rows: rows}, Key: &k}, nil
 }
 
-// buildPCMGraphs lowers the container's stated audio tower (jlm.Audio):
+// buildPCMGraphs lowers the run reading samples:
 // its entry over the longest clip's frames, a chained tower whose blocks
 // sit off blocks into the segments' block space, each block over the
 // rows the subsampling leaves, and the head -- each graph verified against
@@ -516,7 +503,7 @@ func (m *Model) buildPCMGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error
 // step's entry does.
 const MotionReadout = 1
 
-// buildRowsGraphs lowers the container's motion denoiser (jlm.Motion): one
+// buildRowsGraphs lowers the run reading rows: one
 // denoising step as a chained tower -- its entry over the step's floats, a
 // block for each layer of both stages, its head the guided update -- its
 // blocks off blocks into the segments' block space, and the readout

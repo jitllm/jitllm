@@ -45,6 +45,18 @@ type Tower struct {
 	// is the converter's to know, not a branch downstream. 0 for a run whose
 	// entry reads no picture.
 	Side uint32
+	// CondWidth and CondRows are the conditioning input's width and the rows
+	// of it one window reads: the shape a reader sizes its buffers by, not
+	// the shape of any one kind of conditioning. 0 where a run is
+	// conditioned by nothing.
+	CondWidth, CondRows uint32
+	// Joints is the parts one output row is laid out over
+	// (MotionOutputs.Offset), 0 where a run's rows have no parts.
+	Joints uint32
+	// Asks is what a request may name and what it is held to. It is named
+	// for WHO consumes it -- the caller -- so every run states its asks the
+	// same way whatever it reads.
+	Asks *Asks
 	Block    TowerBlock
 	Span     TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
@@ -99,6 +111,20 @@ type Tower struct {
 	// markers and the line breaks by scanning the head -- and those scans are
 	// the last readers of the ops. Stated, they are not.
 	Shape *TowerShape
+}
+
+// Asks is a request's room: the value a request takes when it names none,
+// and the bound past which it is refused. A reader holds a request to these
+// without knowing what the run computes.
+type Asks struct {
+	// Steps is the most steps a request may ask for and DefaultSteps what it
+	// takes when it names none.
+	Steps, DefaultSteps uint32
+	// Guidance is the two scales a guided step reads.
+	Guidance [2]float32
+	// Windows is the windows a request's rows are read in, and FreeWindows
+	// the windows a request that names none takes.
+	Windows, FreeWindows uint32
 }
 
 // TowerShape is what a picture's rows are: the patch a row covers, the rows
@@ -733,6 +759,18 @@ func encodeTower(w *wbuf, t *Tower) {
 	w.u32(t.MostSamples)
 	w.u32(t.ReadoutRows)
 	w.u32(t.Side)
+	w.u32(t.CondWidth)
+	w.u32(t.CondRows)
+	w.u32(t.Joints)
+	w.bool(t.Asks != nil)
+	if a := t.Asks; a != nil {
+		w.u32(a.Steps)
+		w.u32(a.DefaultSteps)
+		w.f32(a.Guidance[0])
+		w.f32(a.Guidance[1])
+		w.u32(a.Windows)
+		w.u32(a.FreeWindows)
+	}
 	w.u32(uint32(len(t.Taps)))
 	for i := range t.Taps {
 		w.i32(t.Taps[i].Block)
@@ -829,6 +867,14 @@ func decodeTower(r *rbuf) *Tower {
 	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
 	t.ReadoutRows = r.u32()
 	t.Side = r.u32()
+	t.CondWidth, t.CondRows, t.Joints = r.u32(), r.u32(), r.u32()
+	if r.bool() {
+		a := &Asks{}
+		a.Steps, a.DefaultSteps = r.u32(), r.u32()
+		a.Guidance[0], a.Guidance[1] = r.f32(), r.f32()
+		a.Windows, a.FreeWindows = r.u32(), r.u32()
+		t.Asks = a
+	}
 	// A tap is its block.
 	for range r.count(4) {
 		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})
