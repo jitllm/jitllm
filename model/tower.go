@@ -369,16 +369,12 @@ func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 // norm keeps (ClipDrop fewer), then each strided convolution's output side,
 // (L + 2*Offset - Taps)/Stride + 1.
 func (m *Model) ClipRows(n int) (frames, rows int) {
-	v := m.Container.Vision()
-	if v == nil {
+	t := m.samplesStated()
+	if t == nil || t.Hop == 0 {
 		return 0, 0
 	}
-	a := v.Audio
-	if a == nil || a.Tower == nil || a.Hop == 0 {
-		return 0, 0
-	}
-	frames = n/int(a.Hop) + 1
-	rows = frames - int(a.Tower.ClipDrop)
+	frames = n/int(t.Hop) + 1
+	rows = frames - int(t.ClipDrop)
 	for _, c := range m.clipConvs {
 		rows = max(rows+2*c.Offset-c.Taps, 0)/c.Stride + 1
 	}
@@ -418,8 +414,18 @@ func (m *Model) readClipConvs() error {
 // outputs at its rate: cut to the longest clip the reference reads and padded
 // with silence to half a second, as audio.waveform makes them.
 func (m *Model) ClipLength(outputs int) int {
-	a := m.Container.Vision().Audio
-	return max(min(outputs, int(a.MaxSamples)), int(a.SampleRate)/2)
+	t := m.samplesStated()
+	return max(min(outputs, int(t.MostSamples)), int(t.Rate)/2)
+}
+
+// samplesStated is the statement of the run reading samples, nil where no run
+// reads any: the sample facts an entry needs, asked of the run rather than of
+// a record named for one kind of input.
+func (m *Model) samplesStated() *jlm.Tower {
+	if i := m.RunOf(jlm.ReadsSamples); i >= 0 {
+		return m.Runs[i].Stated
+	}
+	return nil
 }
 
 // ClipSamples is the samples a clip makes at the audio tower's rate as the
@@ -438,7 +444,7 @@ func (m *Model) ClipSamples(c Clip) (int, error) {
 	if _, err := composer.MonoMix(c.Channels, c.Mask); err != nil {
 		return 0, err
 	}
-	s, err := composer.NewSWR(c.Rate, int(m.Container.Vision().Audio.SampleRate))
+	s, err := composer.NewSWR(c.Rate, int(m.samplesStated().Rate))
 	if err != nil {
 		return 0, err
 	}

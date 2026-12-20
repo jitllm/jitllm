@@ -4,7 +4,7 @@ import "fmt"
 
 // TowerVersion is the stated tower's revision. A record of a later one is
 // refused, not read as this one.
-const TowerVersion = 13
+const TowerVersion = 14
 
 // Tower is a vision tower as the converter states it: what the engine builds
 // the tower from, with no family's name in it. The converter knows a family
@@ -26,6 +26,13 @@ type Tower struct {
 	// row count is counted from (model.Model.ClipRows). A graph states the
 	// rows it writes, not the rows it leaves out, so the fact is stated here.
 	ClipDrop int32
+	// Rate, Hop and MostSamples are what an entry reading samples needs of
+	// the samples themselves: the rate it reads them at, the samples a frame
+	// advances, and the most it reads of a clip. They sit on the run's own
+	// statement, beside ClipDrop, so a reader asks the run rather than a
+	// record named for one kind of input. Zero for a run that reads no
+	// samples.
+	Rate, Hop, MostSamples uint32
 	Block    TowerBlock
 	Span     TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
@@ -709,6 +716,9 @@ func encodeTower(w *wbuf, t *Tower) {
 	w.str(t.Span.Mark)
 	w.i32(t.Span.GridDiv)
 	w.i32(t.ClipDrop)
+	w.u32(t.Rate)
+	w.u32(t.Hop)
+	w.u32(t.MostSamples)
 	w.u32(uint32(len(t.Taps)))
 	for i := range t.Taps {
 		w.i32(t.Taps[i].Block)
@@ -802,6 +812,7 @@ func decodeTower(r *rbuf) *Tower {
 	t.Span.Mark = r.str()
 	t.Span.GridDiv = r.i32()
 	t.ClipDrop = r.i32()
+	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
 	// A tap is its block.
 	for range r.count(4) {
 		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})

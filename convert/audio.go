@@ -157,6 +157,10 @@ func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*jlm.Audio, []jl
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}
 	tookDone()
+	// What the entry needs of the samples themselves goes on the run's own
+	// statement, so a reader asks the run rather than the record this front
+	// is held in (jlm.Tower.Rate).
+	a.Tower.Rate, a.Tower.Hop, a.Tower.MostSamples = a.SampleRate, a.Hop, a.MaxSamples
 	if err := a.Tower.Valid(); err != nil {
 		return nil, nil, fmt.Errorf("convert: the audio tower: %w", err)
 	}

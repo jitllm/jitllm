@@ -13,9 +13,9 @@ import (
 // (Model.ClipLength), through its entry, its chained blocks and its head,
 // one row of the text model's width for each row the blocks read.
 func (s *Instance) encodeClip(tr *towerRun, src model.InputSource, dst []float32) error {
-	a := s.m.Container.Vision().Audio
+	t := tr.seg.Stated
 	tg := tr.seg.Graphs
-	tr.in.Rate, tr.in.MaxSamples = int(a.SampleRate), int(a.MaxSamples)
+	tr.in.Rate, tr.in.MaxSamples = int(t.Rate), int(t.MostSamples)
 	if err := src.Decode(&tr.in); err != nil {
 		return err
 	}
