@@ -246,7 +246,7 @@ func (mr *motionRun) timestep(i int) int {
 func (mr *motionRun) readout() (MotionRows, error) {
 	tr := mr.tr
 	tr.posTab[0] = uint32(mr.frames)
-	if err := tr.entry(nil, model.MotionReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
+	if err := tr.entry(nil, model.StatedReadout, 0, mr.words, int(mr.mo.ReadoutRows), mr.rows); err != nil {
 		return MotionRows{}, fmt.Errorf("model: the motion's readout: %w", err)
 	}
 	J := int(mr.mo.Joints)

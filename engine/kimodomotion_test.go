@@ -38,14 +38,14 @@ func TestKimodoMotionLowers(t *testing.T) {
 		t.Fatalf("the container's motion denoiser %v lowered to %v", mo != nil, mg != nil)
 	}
 	rows := int(mo.Windows * (mo.TextRows + 2 + mo.MaxFrames))
-	if len(mg.Blocks) != mo.MotionBlocks() || mg.Rows != rows || mg.Head == nil || mg.Classes[model.MotionReadout].Entry[0] == nil {
+	if len(mg.Blocks) != mo.MotionBlocks() || mg.Rows != rows || mg.Head == nil || mg.Classes[model.StatedReadout].Entry[0] == nil {
 		t.Fatalf("%d blocks of %d over %d rows (want %d), head %v, readout %v",
-			len(mg.Blocks), mo.MotionBlocks(), mg.Rows, rows, mg.Head != nil, mg.Classes[model.MotionReadout].Entry[0] != nil)
+			len(mg.Blocks), mo.MotionBlocks(), mg.Rows, rows, mg.Head != nil, mg.Classes[model.StatedReadout].Entry[0] != nil)
 	}
 	if got := len(m.Layers) - m.RunBase(); got != mo.MotionBlocks() {
 		t.Fatalf("%d tower layers after the text's, want %d", got, mo.MotionBlocks())
 	}
-	out := mg.Classes[model.MotionReadout].Entry[0].Values[mg.Classes[model.MotionReadout].Entry[0].Out[0]]
+	out := mg.Classes[model.StatedReadout].Entry[0].Values[mg.Classes[model.StatedReadout].Entry[0].Out[0]]
 	if want := int(3 + 2 + 4 + 21*mo.Joints + 3); out.Width != want || out.Rows != int(mo.MaxFrames) {
 		t.Fatalf("the readout writes %d rows of %d, want %d of %d", out.Rows, out.Width, mo.MaxFrames, want)
 	}

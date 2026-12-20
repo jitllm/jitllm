@@ -52,17 +52,6 @@ func runReading(c *jlm.File, r jlm.Reads) (jlm.BlockRun, bool) {
 	return jlm.BlockRun{}, false
 }
 
-// runBlocksReading is the blocks the container's run reading r covers, 0
-// where no run reads it.
-func runBlocksReading(c *jlm.File, r jlm.Reads) int {
-	for _, in := range c.BlockRuns() {
-		if in.Owner == jlm.OwnerOther && in.Reads == r {
-			return int(in.Blocks)
-		}
-	}
-	return 0
-}
-
 // statedReading is the statement of the container's run reading r, nil where
 // no run reads it. It asks the container rather than the built runs, so a
 // caller before they are built reads the same answer.
@@ -169,17 +158,21 @@ func (m *Model) buildRuns() error {
 // verifying each graph against the tensors it binds. Everything the pipelines
 // below need of the run comes from the run: its statement, the blocks it
 // covers and where they begin.
+//
+// What the run READS does not select a builder. The statement does: one that
+// says how a picture becomes the run's rows (jlm.Tower.Geometry) is lowered
+// through that, and one whose rows are handed to it or decoded from a buffer
+// whose bounds it states goes through the one generic builder.
 func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 	t, at, blocks := in.Stated, int(in.First), int(in.Blocks)
-	switch in.Reads {
-	case jlm.ReadsPixels:
-		return m.buildPixelGraphs()
-	case jlm.ReadsSamples:
-		return m.buildPCMGraphs(t, blocks, at)
-	case jlm.ReadsRows:
-		return m.buildRowsGraphs(t, blocks, at)
+	if t == nil {
+		return nil, fmt.Errorf("model: the run of %d blocks at %d states nothing to run: "+
+			"convert the model again", blocks, at)
 	}
-	return nil, fmt.Errorf("model: no run reads %v", in.Reads)
+	if t.Geometry != nil {
+		return m.buildPictureGraphs(in)
+	}
+	return m.buildStatedGraphs(t, blocks, at)
 }
 
 // BuildRun lowers the run reading r, for a caller that has the kind and not

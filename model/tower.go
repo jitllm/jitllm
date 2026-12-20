@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -156,24 +157,30 @@ func (m *Model) bindTower(c *jlm.File) error {
 	// head blocks) keep their pages: the tower's start after them.
 	m.Layers = m.Layers[:c.TextSpace()]
 	m.runBase = c.TextSpace()
-	// Each run's blocks are the run's own: how many it covers is what the
-	// container states, not a sum written out for the kinds a record
-	// happened to hold.
-	npix, rest := runBlocksReading(c, jlm.ReadsPixels), otherRunBlocks(c)
+	// Every run's blocks sit in ONE space, in the order the runs state, and
+	// a block is bound at the index it carries. There is no second array
+	// here and no kind of input to tell one run's blocks from another's.
+	rest := otherRunBlocks(c)
 	// The blocks are bound where they live: a matrix is recorded by a
 	// pointer into its layer (layer.mats), which a copy would leave behind.
 	n := len(m.Layers)
-	if cap(m.Layers)-n < npix {
-		return fmt.Errorf("model: room for %d tower blocks after the text's, %d made", npix, cap(m.Layers)-n)
+	if cap(m.Layers)-n < rest {
+		return fmt.Errorf("model: room for %d run blocks after the model's, %d made", rest, cap(m.Layers)-n)
 	}
 	m.Layers = m.Layers[:n+rest]
-	ls := m.Layers[n : n+npix]
-	audio := m.Layers[n+npix:]
+	ls := m.Layers[n : n+rest]
 	// A tap's tensors sit at its block's index of the dense region, each tap
-	// a layer of its own.
+	// a layer of its own. Whichever run states taps states them; nothing here
+	// asks what that run reads.
 	var taps []jlm.TowerTap
-	if t := statedReading(c, jlm.ReadsPixels); t != nil {
-		taps = t.Taps
+	for _, run := range c.BlockRuns() {
+		if run.Owner != jlm.OwnerOther || run.Stated == nil || len(run.Stated.Taps) == 0 {
+			continue
+		}
+		if taps != nil {
+			return fmt.Errorf("model: two runs state taps; the tap's block would name both")
+		}
+		taps = run.Stated.Taps
 	}
 	m.TowerTaps = make([]Layer, len(taps))
 	tapAt := map[int32]int{}
@@ -196,10 +203,8 @@ func (m *Model) bindTower(c *jlm.File) error {
 		switch {
 		case e.Block >= 0 && int(e.Block) < len(ls):
 			l = &ls[e.Block]
-		case e.Block >= 0 && int(e.Block) < len(ls)+len(audio):
-			l = &audio[int(e.Block)-len(ls)]
 		case e.Block != jlm.DenseBlock:
-			return fmt.Errorf("model: the tower holds %v in block %d of %d", e.Role, e.Block, len(ls))
+			return fmt.Errorf("model: a run holds %v in block %d of %d", e.Role, e.Block, len(ls))
 		}
 		if e.Role.Expanded() || e.NDim < 2 || squeezed(e) {
 			x, err := entryVector(c, e)
@@ -459,109 +464,112 @@ func (m *Model) ClipSpan(clip Clip) (Span, error) {
 	return Span{Input: &Input{Seg: m.RunOf(jlm.ReadsSamples), Src: &clip, Rows: rows}, Key: &k}, nil
 }
 
-// buildPCMGraphs lowers the run reading samples:
-// its entry over the longest clip's frames, a chained tower whose blocks
-// sit off blocks into the segments' block space, each block over the
-// rows the subsampling leaves, and the head -- each graph verified against
-// the tensors it binds.
-func (m *Model) buildPCMGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error) {
+// StatedReadout is the readout's class among a run's classes, for a run that
+// states one: the rows its chain leaves, read as its entry reads its input.
+const StatedReadout = 1
+
+// buildStatedGraphs lowers a run whose classes are one -- its entry over the
+// rows the statement gives it, its chain of blocks off blocks into the runs'
+// block space, and the readout where it states one -- each graph verified
+// against the tensors it binds.
+//
+// Nothing here is told what kind of input the run reads. What varies between
+// one run and another is STATED and read as a fact: an entry that reads a
+// buffer of samples says how many it reads at most and how far a frame
+// advances (Hop), so it is built once per sample format over that buffer; an
+// entry that reads the rows it is given takes none and is built once. A run
+// stating a readout gets its class; a run stating none has one class.
+func (m *Model) buildStatedGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error) {
 	dense := m.TowerFacts(jlm.DenseBlock)
-	frames := int(t.MostSamples/t.Hop) + 1
-	// An entry a sample format: the clip's samples at the tower's rate, made
-	// by the sound op from its PCM as it lies, are what the stated entry's
-	// frames read.
-	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: frames}}, Rows: frames}
+	// The rows the entry writes: one per frame of the most input it reads
+	// where the statement advances by frames, otherwise the rows its first
+	// block runs over.
+	rows := 0
+	switch {
+	case t.Hop != 0:
+		rows = int(t.MostSamples/t.Hop) + 1
+	case len(t.Chain) > 0:
+		rows = int(t.Chain[0].Rows)
+	default:
+		return nil, fmt.Errorf("model: the run states neither a frame's hop nor a chain: convert the model again")
+	}
+	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
+	// The entry the family STATES; the opcode program it was held to at
+	// conversion is not read here.
 	if t.EntryGraph == "" {
-		return nil, fmt.Errorf("model: the container stores no graph for the audio tower's entry: convert it again")
+		return nil, fmt.Errorf("model: the container stores no graph for the run's entry: convert the model again")
 	}
 	var first *graph.Graph
-	for f := graph.SoundU8; f < graph.SoundFormats; f++ {
-		b := graph.NewBlock(-1)
-		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(t.MostSamples), Rows: 1}}, nil,
-			graph.Attrs{Sound: f, Taps: composer.SoundTapsMax}, nil, nil)[0]
-		out, err := towerStored(b, t.EntryGraph, []graph.ValueID{snd}, frames)
+	srcs := m.entrySources(t)
+	for _, key := range slices.Sorted(maps.Keys(srcs)) {
+		b := srcs[key].b
+		out, err := towerStored(b, t.EntryGraph, srcs[key].vals, rows)
 		if err != nil {
-			return nil, fmt.Errorf("model: the audio tower's entry: %w", err)
+			return nil, fmt.Errorf("model: the run's entry: %w", err)
 		}
 		b.Out(out)
 		if err := graph.Verify(b.G, dense); err != nil {
-			return nil, fmt.Errorf("model: the audio tower's entry: %w", err)
+			return nil, fmt.Errorf("model: the run's entry: %w", err)
 		}
-		tg.Classes[0].Entry[f] = b.G
+		tg.Classes[0].Entry[key] = b.G
 		if first == nil {
 			first = b.G
 		}
 	}
 	if err := m.chainGraphs(tg, t, blocks, off, first, dense); err != nil {
-		return nil, fmt.Errorf("model: the audio %w", err)
-	}
-	return tg, nil
-}
-
-// MotionReadout is the readout's class among a motion's tower classes: the
-// readout of the last step's frames, which reads the step's floats as the
-// step's entry does.
-const MotionReadout = 1
-
-// buildRowsGraphs lowers the run reading rows: one
-// denoising step as a chained tower -- its entry over the step's floats, a
-// block for each layer of both stages, its head the guided update -- its
-// blocks off blocks into the segments' block space, and the readout
-// (MotionReadout), each graph verified against the tensors it binds.
-func (m *Model) buildRowsGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, error) {
-	dense := m.TowerFacts(jlm.DenseBlock)
-	rows := int(t.Chain[0].Rows)
-	tg := &RunGraphs{Classes: []towerClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
-	// The entry the family STATES; the opcode program it was held to at
-	// conversion is not read here.
-	if t.EntryGraph == "" {
-		return nil, fmt.Errorf("model: the container stores no graph for the motion denoiser's entry: convert it again")
-	}
-	b := graph.NewBlock(-1)
-	out, err := towerStored(b, t.EntryGraph, nil, rows)
-	if err != nil {
-		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
-	}
-	b.Out(out)
-	if err := graph.Verify(b.G, dense); err != nil {
-		return nil, fmt.Errorf("model: the motion denoiser's entry: %w", err)
-	}
-	tg.Classes[0].Entry[0] = b.G
-	if err := m.chainGraphs(tg, t, blocks, off, b.G, dense); err != nil {
-		return nil, fmt.Errorf("model: the motion denoiser's %w", err)
+		return nil, fmt.Errorf("model: the run's %w", err)
 	}
 	if t.ReadoutGraph == "" {
-		return nil, fmt.Errorf("model: the container stores no graph for the motion denoiser's readout: convert it again")
+		return tg, nil
 	}
 	rb := graph.NewBlock(-1)
 	ro, err := towerStored(rb, t.ReadoutGraph, nil, int(t.ReadoutRows))
 	if err != nil {
-		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
+		return nil, fmt.Errorf("model: the run's readout: %w", err)
 	}
 	rb.Out(ro)
 	if err := graph.Verify(rb.G, dense); err != nil {
-		return nil, fmt.Errorf("model: the motion denoiser's readout: %w", err)
+		return nil, fmt.Errorf("model: the run's readout: %w", err)
 	}
 	tg.Classes = append(tg.Classes, towerClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(t.ReadoutRows)})
 	return tg, nil
 }
 
-// buildPixelGraphs lowers the container's stated vision tower, verifying each graph
-// against the tensors it binds. A container whose tower is not stated has
-// none to lower, and says which family it is so its converter can be told.
-func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
-	in, ok := runReading(m.Container, jlm.ReadsPixels)
+// entrySource is one block the entry is built into, with the values the entry
+// reads in it.
+type entrySource struct {
+	b    *graph.Builder
+	vals []graph.ValueID
+}
+
+// entrySources is the entry's classes by the key a caller reaches them by: an
+// entry reading a buffer it decodes itself gets one per format the buffer may
+// be in, made by the op that decodes it; one reading the rows it is handed
+// gets a single source of no values.
+func (m *Model) entrySources(t *jlm.Tower) map[uint8]entrySource {
+	out := map[uint8]entrySource{}
+	if t.MostSamples == 0 {
+		out[0] = entrySource{b: graph.NewBlock(-1)}
+		return out
+	}
+	for f := graph.SoundU8; f < graph.SoundFormats; f++ {
+		b := graph.NewBlock(-1)
+		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(t.MostSamples), Rows: 1}}, nil,
+			graph.Attrs{Sound: f, Taps: composer.SoundTapsMax}, nil, nil)[0]
+		out[f] = entrySource{b: b, vals: []graph.ValueID{snd}}
+	}
+	return out
+}
+
+// buildPictureGraphs lowers a run whose statement says how a picture becomes
+// its rows, verifying each graph against the tensors it binds. It is reached
+// from the statement alone (jlm.Tower.Geometry), never from what the run is
+// said to read.
+func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	t := in.Stated
 	npix, embd, proj := int(in.Blocks), int(in.NEmbd), int(in.Out)
-	if !ok || t == nil {
-		return nil, fmt.Errorf("model: the run reading pixels states no tower: convert the model again " +
-			"with a converter that states its family (jlm.Tower)")
-	}
 	dense := m.TowerFacts(jlm.DenseBlock)
 	geom := t.Geometry
-	if geom == nil {
-		return nil, fmt.Errorf("model: the run reading pixels states no picture geometry: convert the model again")
-	}
 	// What a picture's rows are is STATED (jlm.TowerShape), not read off the
 	// ops here: a container written before it was stated carries none, and
 	// the answer to that is to convert the model again rather than to scan
@@ -698,7 +706,7 @@ func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 		// and the answer to that is to convert the model again, never to build
 		// the blocks from numbers and hope they are the blocks the statement
 		// would have made.
-		stated := m.runGraphs(jlm.ReadsPixels)
+		stated := in.Graphs
 		if stated == nil {
 			return nil, fmt.Errorf("model: the container states no graphs for its %d picture blocks: "+
 				"convert the model again", npix)
@@ -1531,20 +1539,6 @@ func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Tower, n, base int, e *graph.G
 	}
 	hn := b.G.Values[out].Rows
 	tg.Head, tg.Out, tg.Fixed, tg.Chain = b.G, hn, hn, true
-	return nil
-}
-
-// runGraphs is the graphs the container states for the blocks of the run that
-// reads r, nil where it states none.
-func (m *Model) runGraphs(r jlm.Reads) *jlm.BlockGraphs {
-	if m.Container == nil {
-		return nil
-	}
-	for _, run := range m.Container.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == r && run.Graphs != nil {
-			return run.Graphs
-		}
-	}
 	return nil
 }
 
