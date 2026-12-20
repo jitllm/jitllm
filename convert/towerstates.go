@@ -871,7 +871,11 @@ func (t *mjTower) stateOf(by string, s *source, proj jlm.Projector, geom, src ji
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
 	}
 	if sh := t.Shape; sh != nil {
-		if out.Shape, err = towerShapeOf(sh, int(out.Block.Window), num, value); err != nil {
+		merge := 1
+		if s.front != nil && s.front.Scale != 0 {
+			merge = int(s.front.Scale)
+		}
+		if out.Shape, err = towerShapeOf(sh, int(out.Block.Window), merge, num, value); err != nil {
 			return nil, err
 		}
 	}
@@ -1409,9 +1413,15 @@ func precisionNames() map[string]jlm.Precision {
 
 // towerShapeOf is sh's numbers over the statement's facts, with the window a
 // block attends over in merged rows read off the block's own window.
-func towerShapeOf(sh *mjRowShape, window int, num func(string) (float64, error),
+//
+// merge is how many patches a side the front's merger takes, which every
+// picture front states (clip refuses a merge of 0). A statement that names
+// no merge of its own means that one: the head's ops already group by it, so
+// a record defaulting to 1 beside a head that groups by 4 would be a
+// container describing a model it does not hold.
+func towerShapeOf(sh *mjRowShape, window, merge int, num func(string) (float64, error),
 	value func(string) (jinja.Value, error)) (*jlm.TowerShape, error) {
-	out := jlm.TowerShape{Merge: 1}
+	out := jlm.TowerShape{Merge: int32(merge)}
 	for _, f := range []struct {
 		src string
 		to  *int32
