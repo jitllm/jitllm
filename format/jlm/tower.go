@@ -38,6 +38,13 @@ type Tower struct {
 	// downstream from a record named for one kind of input. 0 for a run with
 	// no readout.
 	ReadoutRows uint32
+	// Side is the width of the patch grid a fixed square is read as, in
+	// patches: the picture's size over the patch its entry reads, RESOLVED
+	// at conversion -- a chained tower reads the picture's every patch of its
+	// stated patch rather than the container's, and which of the two applies
+	// is the converter's to know, not a branch downstream. 0 for a run whose
+	// entry reads no picture.
+	Side uint32
 	Block    TowerBlock
 	Span     TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
@@ -725,6 +732,7 @@ func encodeTower(w *wbuf, t *Tower) {
 	w.u32(t.Hop)
 	w.u32(t.MostSamples)
 	w.u32(t.ReadoutRows)
+	w.u32(t.Side)
 	w.u32(uint32(len(t.Taps)))
 	for i := range t.Taps {
 		w.i32(t.Taps[i].Block)
@@ -820,6 +828,7 @@ func decodeTower(r *rbuf) *Tower {
 	t.ClipDrop = r.i32()
 	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
 	t.ReadoutRows = r.u32()
+	t.Side = r.u32()
 	// A tap is its block.
 	for range r.count(4) {
 		t.Taps = append(t.Taps, TowerTap{Block: r.i32()})

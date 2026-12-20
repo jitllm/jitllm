@@ -89,6 +89,17 @@ func statedTower(s *jlm.Source, src jinja.Value, o options) (*jlm.Tower, error) 
 	// whatever the source was, so a GGUF and a safetensors checkpoint of one
 	// family run the same blocks.
 	if lt.Graph != nil {
+		// The patch grid a fixed square is read as, resolved here: a chained
+		// tower reads the picture's every patch of the shape's own patch,
+		// every other the container's.
+		if p := uint32(0); true {
+			if p = s.Vision.PatchSize; len(t.Chain) > 0 && t.Shape != nil && t.Shape.Patch > 0 {
+				p = uint32(t.Shape.Patch)
+			}
+			if p > 0 {
+				t.Side = s.Vision.ImageSize / p
+			}
+		}
 		s.Vision.Tower = t
 		if err := statePictureRun(lt.Graph, s, src, o); err != nil {
 			return nil, err

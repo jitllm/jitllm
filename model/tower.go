@@ -563,16 +563,17 @@ func (m *Model) buildRowsGraphs(t *jlm.Tower, blocks, off int) (*RunGraphs, erro
 // against the tensors it binds. A container whose tower is not stated has
 // none to lower, and says which family it is so its converter can be told.
 func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
-	v := m.Container.Vision()
-	t := v.Tower
-	if t == nil {
-		return nil, fmt.Errorf("model: the container's vision tower (%v) is not stated: convert it again "+
-			"with a converter that states this family (jlm.Tower)", v.Projector)
+	in, ok := runReading(m.Container, jlm.ReadsPixels)
+	t := in.Stated
+	npix, embd, proj := int(in.Blocks), int(in.NEmbd), int(in.Out)
+	if !ok || t == nil {
+		return nil, fmt.Errorf("model: the run reading pixels states no tower: convert the model again " +
+			"with a converter that states its family (jlm.Tower)")
 	}
 	dense := m.TowerFacts(jlm.DenseBlock)
 	geom := t.Geometry
 	if geom == nil {
-		return nil, fmt.Errorf("model: the container states no picture geometry (%v): convert it again", v.Projector)
+		return nil, fmt.Errorf("model: the run reading pixels states no picture geometry: convert the model again")
 	}
 	// What a picture's rows are is STATED (jlm.TowerShape), not read off the
 	// ops here: a container written before it was stated carries none, and
@@ -580,18 +581,13 @@ func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 	// the opcodes for a second derivation of the same numbers.
 	sh := t.Shape
 	if sh == nil {
-		return nil, fmt.Errorf("model: the container states no shape for its tower's picture rows (%v): "+
-			"convert it again", v.Projector)
+		return nil, fmt.Errorf("model: the run reading pixels states no shape for its rows: " +
+			"convert the model again")
 	}
 	P := int(sh.Patch)
 	tg := &RunGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
 		Merge: int(sh.Merge), Window: int(sh.Window),
-		Side: int(v.ImageSize / v.PatchSize), Patch: P, Geometry: geom}
-	if len(t.Chain) > 0 {
-		// A chain's entry reads the picture's every patch of P: its grid is
-		// the picture's, whatever the container's patch.
-		tg.Side = int(v.ImageSize) / P
-	}
+		Side: int(t.Side), Patch: P, Geometry: geom}
 	bounds := geom.Bounds
 	sides := []int{0}
 	if bounds.Unit > 0 {
@@ -704,7 +700,7 @@ func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 		tg.Table, tg.Planes = towerRotary(t)
 	}
 	if len(t.Chain) > 0 {
-		if err := m.chainGraphs(tg, t, int(v.NLayer), 0, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
+		if err := m.chainGraphs(tg, t, npix, 0, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
 			return nil, err
 		}
 	} else {
@@ -718,16 +714,16 @@ func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 		stated := m.runGraphs(jlm.ReadsPixels)
 		if stated == nil {
 			return nil, fmt.Errorf("model: the container states no graphs for its %d picture blocks: "+
-				"convert the model again", v.NLayer)
+				"convert the model again", npix)
 		}
-		for i := range int(v.NLayer) {
+		for i := range npix {
 			g, err := m.statedRunBlock(stated, i, m.runBase+i)
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's block %d: %w", i, err)
 			}
 			tg.Blocks = append(tg.Blocks, g)
 		}
-		h, out, err := towerHead(v, tg.Rows, dense, t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
+		h, out, err := towerHead(embd, tg.Rows, dense, t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's head: %w", err)
 		}
@@ -740,13 +736,13 @@ func (m *Model) buildPixelGraphs() (*RunGraphs, error) {
 	if sh.RowsAttend {
 		tg.Fixed = tg.Out - tg.Marks
 	}
-	D := int(v.ProjDim)
+	D := proj
 	for j := range t.Taps {
 		tp := &t.Taps[j]
-		if tp.Block >= int32(v.NLayer) {
-			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, v.NLayer)
+		if tp.Block >= int32(npix) {
+			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, npix)
 		}
-		g, n, err := towerTap(v, tg.Rows, m.towerTapFacts(tp.Block), tp.Graph, tg.Rows-tg.Lead-tg.Tail)
+		g, n, err := towerTap(embd, tg.Rows, m.towerTapFacts(tp.Block), tp.Graph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's tap %d: %w", j, err)
 		}
@@ -1129,12 +1125,12 @@ func classSides(b jlm.PictureBounds) []int {
 
 // towerHead is the head the family STATES over the last block's rows, bound
 // to a class of patches patches, and the rows it writes.
-func towerHead(v *jlm.Vision, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
+func towerHead(embd, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
 	if stored == "" {
 		return nil, 0, fmt.Errorf("the container stores no graph for the tower's head: convert it again")
 	}
 	b := graph.NewBlock(-1)
-	x := b.In("rows", int(v.NEmbd))
+	x := b.In("rows", embd)
 	out, err := towerStored(b, stored, []graph.ValueID{x}, patches)
 	if err != nil {
 		return nil, 0, err
@@ -1145,12 +1141,12 @@ func towerHead(v *jlm.Vision, rows int, f graph.Facts, stored string, patches in
 
 // towerTap is one tap as the family STATES it, over the rows its block
 // leaves and bound to a class of patches patches, and the rows it writes.
-func towerTap(v *jlm.Vision, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
+func towerTap(embd, rows int, f graph.Facts, stored string, patches int) (*graph.Graph, int, error) {
 	if stored == "" {
 		return nil, 0, fmt.Errorf("the container stores no graph for it: convert the model again")
 	}
 	b := graph.NewBlock(-1)
-	x := b.In("rows", int(v.NEmbd))
+	x := b.In("rows", embd)
 	out, err := towerStored(b, stored, []graph.ValueID{x}, patches)
 	if err != nil {
 		return nil, 0, err

@@ -42,6 +42,16 @@ func otherRunBlocks(c *jlm.File) int {
 	return n
 }
 
+// runReading is the container's run reading r, and whether one does.
+func runReading(c *jlm.File, r jlm.Reads) (jlm.BlockRun, bool) {
+	for _, in := range c.BlockRuns() {
+		if in.Owner == jlm.OwnerOther && in.Reads == r {
+			return in, true
+		}
+	}
+	return jlm.BlockRun{}, false
+}
+
 // runBlocksReading is the blocks the container's run reading r covers, 0
 // where no run reads it.
 func runBlocksReading(c *jlm.File, r jlm.Reads) int {
