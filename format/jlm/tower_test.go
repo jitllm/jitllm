@@ -95,16 +95,25 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	// A run's statement is the LAST thing the config record holds, so a cut
 	// that lands inside it must be refused rather than leaving a run with a
 	// half-read statement: its blocks would run graphs nobody wrote.
-	b := encodeConfig(statedConfig(sampleTower(t), 12))
-	bare := encodeConfig(&Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4,
-		NFFN: 16, NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1})
-	if len(b) <= len(bare) {
-		t.Fatalf("VIOLATION: a config stating a run encodes to %d bytes and one stating none to %d",
-			len(b), len(bare))
+	//
+	// Where the runs open is taken from the same config with no runs on it,
+	// not from a bare one: the record has optional tails between the two, and
+	// a cut landing in one of THOSE reads as a container written before that
+	// tail, which is faithful.
+	full := statedConfig(sampleTower(t), 12)
+	noRuns := statedConfig(sampleTower(t), 12)
+	noRuns.Runs = nil
+	b, at := encodeConfig(full), len(encodeConfig(noRuns))
+	if len(b) <= at {
+		t.Fatalf("VIOLATION: a config stating a run encodes to %d bytes and one stating none to %d: "+
+			"this gate cuts nothing", len(b), at)
 	}
-	for n := len(b) - 1; n > len(bare); n-- {
+	if _, err := decodeConfig(b[:at]); err != nil {
+		t.Fatalf("a config cut back to exactly before its runs is refused: %v", err)
+	}
+	for n := len(b) - 1; n > at; n-- {
 		if _, err := decodeConfig(b[:n]); err == nil {
-			t.Fatalf("a record cut to %d of %d bytes decoded, its runs opening past %d", n, len(b), len(bare))
+			t.Fatalf("a record cut to %d of %d bytes decoded, its runs opening at %d", n, len(b), at)
 		}
 	}
 }
