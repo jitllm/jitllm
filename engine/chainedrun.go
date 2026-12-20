@@ -8,7 +8,7 @@ import (
 
 // encodeChained writes the rows a chained run puts in the prompt into dst:
 // the rows its input brought, cut and padded as the statement reads them
-// (Model.ClipLength), through its entry, its chained blocks and its head, one
+// (Model.RunLength), through its entry, its chained blocks and its head, one
 // row of the text model's width for each row the blocks read.
 //
 // It is named for what it RUNS -- a chain over the rows its input brought --
@@ -16,9 +16,9 @@ import (
 // the framing the statement states; nothing here asks what that input was.
 func (s *Instance) encodeChained(tr *towerRun, dst []float32) error {
 	tg := tr.seg.Graphs
-	n := s.m.ClipLength(tr.in.Samples)
+	n := s.m.RunLength(tr.seg, tr.in.Samples)
 	tr.req[composer.RequestPicW] = uint32(n)
-	frames, rows := s.m.ClipRows(n)
+	frames, rows := s.m.RunRows(tr.seg, n)
 	D := tr.seg.Dims().Out
 	if cap(tr.out) < tg.Out*D {
 		tr.out = make([]float32, tg.Out*D)

@@ -358,68 +358,91 @@ func (m *Model) TowerFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 	return out
 }
 
-// ClipRows is the frames a clip of n samples makes in the audio tower's
-// entry and the rows of them the blocks read, both from the stated entry:
-// the centred frames one more than its hops, the clip's those the feature
-// norm keeps (ClipDrop fewer), then each strided convolution's output side,
+// RunRows is the frames an input of n samples makes in run r's entry and the
+// rows of them its blocks read, both from the stated entry: the centred
+// frames one more than its hops, those the feature norm keeps (ClipDrop
+// fewer), then each strided convolution's output side,
 // (L + 2*Offset - Taps)/Stride + 1.
-func (m *Model) ClipRows(n int) (frames, rows int) {
-	t := m.samplesStated()
+//
+// It asks the RUN, not what the run reads: the hop and the convolutions are
+// the statement's, so a run framing its input this way is answered here
+// whatever that input is, and one that states no hop makes no frames.
+func (m *Model) RunRows(r *Run, n int) (frames, rows int) {
+	t := r.Stated
 	if t == nil || t.Hop == 0 {
 		return 0, 0
 	}
 	frames = n/int(t.Hop) + 1
 	rows = frames - int(t.ClipDrop)
-	for _, c := range m.clipConvs {
+	for _, c := range r.Convs {
 		rows = max(rows+2*c.Offset-c.Taps, 0)/c.Stride + 1
 	}
 	return frames, rows
 }
 
-// clipConv is one strided convolution of the audio tower's entry: what a
-// clip's rows come out of it.
-type clipConv struct{ Taps, Stride, Offset int }
+// StridedConv is one strided convolution of a run's entry: what its rows come
+// out of it.
+type StridedConv struct{ Taps, Stride, Offset int }
 
-// readClipConvs reads the audio tower's strided convolutions from its stored
-// entry, once, so no clip decodes a graph to count its rows.
-func (m *Model) readClipConvs() error {
-	t := statedReading(m.Container, jlm.ReadsSamples)
-	if t == nil || t.EntryGraph == "" {
-		return nil
-	}
-	g, err := graph.DecodeUnverified([]byte(t.EntryGraph), -1)
-	if err != nil {
-		return fmt.Errorf("model: the audio tower's stored entry: %w", err)
-	}
-	for i := range g.Ops {
-		o := &g.Ops[i]
-		if (o.Kind == graph.OpUnfold || o.Kind == graph.OpConv) && o.Attr.Stride > 1 {
-			m.clipConvs = append(m.clipConvs, clipConv{Taps: o.Attr.Taps, Stride: o.Attr.Stride,
-				Offset: o.Attr.Offset})
+// readStridedConvs reads every run's strided convolutions off its stored
+// entry, once, so no input decodes a graph to count its rows.
+//
+// It reads them from whichever run STATES them rather than from the run that
+// reads samples: a convolution that strides is a property of the entry, and a
+// reader asking which kind of input it belongs to would have to know every
+// kind there is. A run whose entry strides nothing records none and its rows
+// are its frames.
+func (m *Model) readStridedConvs() error {
+	for i := range m.Runs {
+		t := m.Runs[i].Stated
+		if t == nil || t.EntryGraph == "" {
+			continue
+		}
+		g, err := graph.DecodeUnverified([]byte(t.EntryGraph), -1)
+		if err != nil {
+			return fmt.Errorf("model: the run of %d blocks at %d: its stored entry: %w",
+				m.Runs[i].Blocks, m.Runs[i].First, err)
+		}
+		for j := range g.Ops {
+			o := &g.Ops[j]
+			if (o.Kind == graph.OpUnfold || o.Kind == graph.OpConv) && o.Attr.Stride > 1 {
+				m.Runs[i].Convs = append(m.Runs[i].Convs, StridedConv{Taps: o.Attr.Taps,
+					Stride: o.Attr.Stride, Offset: o.Attr.Offset})
+			}
 		}
 	}
 	return nil
 }
 
-// ClipLength is the samples the audio tower reads of a clip that makes
-// outputs at its rate: cut to the longest clip the reference reads and padded
-// with silence to half a second, as audio.waveform makes them.
-func (m *Model) ClipLength(outputs int) int {
-	t := m.samplesStated()
+// RunLength is the samples run r reads of an input that makes outputs at its
+// stated rate: cut to the longest its statement reads and padded with silence
+// to half a second, as audio.waveform makes them. The bounds are the run's.
+func (m *Model) RunLength(r *Run, outputs int) int {
+	t := r.Stated
+	if t == nil {
+		return 0
+	}
 	return max(min(outputs, int(t.MostSamples)), int(t.Rate)/2)
 }
 
-// samplesStated is the statement of the run reading samples, nil where no run
-// reads any: the sample facts an entry needs, asked of the run rather than of
-// a record named for one kind of input.
-func (m *Model) samplesStated() *jlm.Statement { return statedReading(m.Container, jlm.ReadsSamples) }
+// clipRun is the run a clip the caller brought goes through. Resolving it
+// from what the INPUT is, once and here, is the caller naming what it has;
+// everything past it takes the run.
+func (m *Model) clipRun() (*Run, error) {
+	i := m.RunOf(jlm.ReadsSamples)
+	if i < 0 || m.Runs[i].Stated == nil {
+		return nil, fmt.Errorf("model: no run of this model reads samples")
+	}
+	return &m.Runs[i], nil
+}
 
-// ClipSamples is the samples a clip makes at the audio tower's rate as the
-// tower reads them: ffmpeg's resample of its mono mix (composer.SWR,
-// composer.MonoMix), cut and padded (ClipLength).
+// ClipSamples is the samples a clip makes at its run's stated rate as that
+// run reads them: ffmpeg's resample of its mono mix (composer.SWR,
+// composer.MonoMix), cut and padded (RunLength).
 func (m *Model) ClipSamples(c Clip) (int, error) {
-	if !m.Accepts(jlm.ReadsSamples) {
-		return 0, fmt.Errorf("model: the model has no audio tower")
+	r, err := m.clipRun()
+	if err != nil {
+		return 0, err
 	}
 	if composer.SoundBytes(c.Format) == 0 || c.Channels < 1 || c.Rate < 1 {
 		return 0, fmt.Errorf("model: a clip of sample format %d, %d channel(s) at %d Hz", c.Format, c.Channels, c.Rate)
@@ -430,7 +453,7 @@ func (m *Model) ClipSamples(c Clip) (int, error) {
 	if _, err := composer.MonoMix(c.Channels, c.Mask); err != nil {
 		return 0, err
 	}
-	s, err := composer.NewSWR(c.Rate, int(m.samplesStated().Rate))
+	s, err := composer.NewSWR(c.Rate, int(r.Stated.Rate))
 	if err != nil {
 		return 0, err
 	}
@@ -439,18 +462,22 @@ func (m *Model) ClipSamples(c Clip) (int, error) {
 			c.Channels, c.Rate, s.Taps, composer.SoundTapsMax)
 	}
 	_, n := s.Clip(c.Frames())
-	return m.ClipLength(n), nil
+	return m.RunLength(r, n), nil
 }
 
 // ClipSpan is a voice clip as a span of the prompt: the clip as its
 // container stores it, the rows the audio tower writes for it (ClipSamples)
 // and a key over what decides them.
 func (m *Model) ClipSpan(clip Clip) (Span, error) {
+	r, err := m.clipRun()
+	if err != nil {
+		return Span{}, err
+	}
 	n, err := m.ClipSamples(clip)
 	if err != nil {
 		return Span{}, err
 	}
-	_, rows := m.ClipRows(n)
+	_, rows := m.RunRows(r, n)
 	h := sha256.New()
 	h.Write([]byte("clip"))
 	var w [8]byte

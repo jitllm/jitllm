@@ -20,6 +20,10 @@ type Run struct {
 	// which is RunBase past the run's own First.
 	Base   int
 	Graphs *RunGraphs
+	// Convs are the strided convolutions of its entry, read once at Open
+	// (readStridedConvs): what its rows come out of. Empty for a run whose
+	// entry strides nothing.
+	Convs []StridedConv
 }
 
 // Dims is the sizes of the run's blocks, as the container's own record
@@ -54,15 +58,6 @@ func runReading(c *jlm.File, r jlm.Reads) (jlm.BlockRun, bool) {
 
 // statedReading is the statement of the container's run reading r, nil where
 // no run reads it. It asks the container rather than the built runs, so a
-// caller before they are built reads the same answer.
-func statedReading(c *jlm.File, r jlm.Reads) *jlm.Statement {
-	for _, in := range c.BlockRuns() {
-		if in.Owner == jlm.OwnerOther && in.Reads == r {
-			return in.Stated
-		}
-	}
-	return nil
-}
 
 // runStating is the first run whose statement f holds, nil where none does:
 // what a caller means by "the model's stated run" without naming a section.
@@ -124,6 +119,21 @@ func (m *Model) pixels() *RunGraphs {
 		return m.Runs[i].Graphs
 	}
 	return nil
+}
+
+// ReadsAPromptInput says whether any run of the model is one the prompt's
+// inputs go through -- a picture's, a clip's, a denoiser's or a kind nothing
+// here knows. It is the question "does running this model's prompt encode
+// anything outside a step", asked of the runs rather than of one kind of
+// input, so a model carrying a kind this build has never heard of answers
+// yes like any other.
+func (m *Model) ReadsAPromptInput() bool {
+	for i := range m.Runs {
+		if m.Runs[i].Use == jlm.UseReads {
+			return true
+		}
+	}
+	return false
 }
 
 // buildRuns lowers every run of blocks the container states, in the order

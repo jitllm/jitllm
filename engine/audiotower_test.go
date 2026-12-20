@@ -158,7 +158,7 @@ func TestD1OmniHearsAsItsReference(t *testing.T) {
 
 // TestD1OmniHearsOnTheCard places d1-omni's audio blocks on each device,
 // every block and the first half of them, each a part of its own on the card
-// (PlaceAudioChain), and holds the clip's prefix rows to the reference's
+// (PlaceChain), and holds the clip's prefix rows to the reference's
 // within three times the CPU device's distance from it, or 1e-3. No part
 // forms at a clip; the blocks placed back on the CPU device read the CPU
 // device's rows exactly.
@@ -196,7 +196,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := s.PlaceAudioChain(gd, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsSamples, gd, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -207,7 +207,7 @@ func TestD1OmniHearsOnTheCard(t *testing.T) {
 					t.Fatalf("%v (%s)", err, gd.Err())
 				}
 				got = append([]float32(nil), got...)
-				if err := s.PlaceAudioChain(gd, 0); err != nil {
+				if err := s.PlaceChain(jlm.ReadsSamples, gd, 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

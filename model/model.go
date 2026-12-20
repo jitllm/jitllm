@@ -895,11 +895,6 @@ type Model struct {
 	// actWindow is how many activation elements share one int8 scale, the
 	// same on every device (actWindowOf).
 	ActWindow int
-	// clipConvs is the strided convolutions of the audio tower's entry, in
-	// its order, read ONCE at Open: a clip's rows follow from them, and
-	// decoding the stored graph to find them would be a gob decode a clip
-	// (clipConvsOf, ClipRows).
-	clipConvs []clipConv
 	// gc is where the weights live and what their budget leaves the
 	// collector (WithGCPlan).
 	Gc sched.GCPlan
@@ -1140,10 +1135,6 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	}
 	m.Gc, m.chatClock = lo.gc, lo.ChatClock
 	m.ActWindow = m.ActWindowOf()
-	if err := m.readClipConvs(); err != nil {
-		c.Close()
-		return nil, err
-	}
 	m.Id = newModelID()
 	m.runBase = len(m.Layers)
 	if otherRunBlocks(c) > 0 {
@@ -1156,6 +1147,12 @@ func openContainer(path string, options ...Option) (*Model, error) {
 	// into graphs and verified here; an unstated one is refused by its
 	// family's name.
 	if err := m.buildRuns(); err != nil {
+		c.Close()
+		return nil, err
+	}
+	// Read once per run, now that the runs exist: no input decodes a graph to
+	// count its rows.
+	if err := m.readStridedConvs(); err != nil {
 		c.Close()
 		return nil, err
 	}

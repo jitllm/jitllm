@@ -9,7 +9,6 @@ import (
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
-	"github.com/jitllm/jitllm/nn"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
 
@@ -108,7 +107,7 @@ func (s *Instance) motionRun() (*motionRun, error) {
 // GenerateMotion makes req's motion: its text rendered through the
 // container's prompt template and embedded by the instance's blocks, then
 // each denoising step through the denoiser's entry, its chained blocks
-// (each on the device PlaceMotionChain put it on) and its head, then the
+// (each on the device PlaceChain put it on) and its head, then the
 // readout of the last step's frames on the CPU device. The rows are the
 // instance's until its next motion.
 func (s *Instance) GenerateMotion(req MotionRequest) (MotionRows, error) {
@@ -251,10 +250,4 @@ func (mr *motionRun) readout() (MotionRows, error) {
 	}
 	J := int(mr.mo.Joints)
 	return MotionRows{Frames: mr.frames, Joints: J, Rows: mr.rows[:mr.frames*jlm.MotionOutputs.Offset(J)]}, nil
-}
-
-// PlaceMotionChain puts the motion denoiser's first n blocks on dev and the
-// rest on the CPU device, as PlaceTowerChain does the vision tower's.
-func (s *Instance) PlaceMotionChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(jlm.ReadsRows, dev, n)
 }

@@ -409,7 +409,7 @@ func TestKimodoPromptMatchesThePublisher(t *testing.T) {
 }
 
 // TestKimodoMotionRunsOnTheCard places the denoiser's blocks on each device,
-// every block and the first half of them (PlaceMotionChain), and holds a
+// every block and the first half of them (PlaceChain), and holds a
 // motion's last x and decoded arrays to the publisher's within three times
 // the CPU device's distance from them, or 1e-5, in both forms of a step;
 // with every block placed it moves them to the CPU device halfway through a
@@ -440,7 +440,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 			defer gd.Close()
 			for _, blocks := range []int{nb, nb / 2} {
 				s := testInstance(t, m, 256)
-				if err := s.PlaceMotionChain(gd, blocks); err != nil {
+				if err := s.PlaceChain(jlm.ReadsRows, gd, blocks); err != nil {
 					s.Close()
 					t.Fatalf("%d of %d blocks on %s: %v (%s)", blocks, nb, dev, err, gd.Err())
 				}
@@ -469,7 +469,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 					runKimodoMotion(t, s, c, false, nil, func(k int, x []float32) {
 						if k == half {
 							moved = true
-							if err := s.PlaceMotionChain(gd, 0); err != nil {
+							if err := s.PlaceChain(jlm.ReadsRows, gd, 0); err != nil {
 								t.Fatal(err)
 							}
 						}
@@ -483,7 +483,7 @@ func TestKimodoMotionRunsOnTheCard(t *testing.T) {
 				if st := gd.Stats(); st.UnformedAtStep != formed {
 					t.Fatalf("%d of the denoiser's parts formed at a step on %s, not at the placement", st.UnformedAtStep-formed, dev)
 				}
-				if err := s.PlaceMotionChain(gd, 0); err != nil {
+				if err := s.PlaceChain(jlm.ReadsRows, gd, 0); err != nil {
 					s.Close()
 					t.Fatal(err)
 				}

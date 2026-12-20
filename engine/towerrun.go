@@ -1082,20 +1082,15 @@ func (tr *towerRun) chainDev(i int) nn.PictureRowsDevice {
 	return nil
 }
 
-// PlaceTowerChain puts a chained tower's first n blocks on dev and the rest
-// on the CPU device: each placed block's part formed and its tensors held
-// there now, so no picture forms one. n 0 brings every block back.
-func (s *Instance) PlaceTowerChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(jlm.ReadsPixels, dev, n)
-}
-
-// PlaceAudioChain is PlaceTowerChain for the audio tower's blocks.
-func (s *Instance) PlaceAudioChain(dev nn.PictureRowsDevice, n int) error {
-	return s.placeChainOf(jlm.ReadsSamples, dev, n)
-}
-
-// placeChainOf is placeChain for the segment reading inputs of kind k.
-func (s *Instance) placeChainOf(k jlm.Reads, dev nn.PictureRowsDevice, n int) error {
+// PlaceChain puts the first n chained blocks of the run reading k on dev and
+// the rest on the CPU device: each placed block's part formed and its tensors
+// held there now, so no input forms one. n 0 brings every block back.
+//
+// One entry point, taking the run to place. The caller names which run it
+// means -- that is its choice to make -- and the engine keeps no per-kind
+// door, so a run of a kind this build has never heard of is placed by the
+// same call as any other.
+func (s *Instance) PlaceChain(k jlm.Reads, dev nn.PictureRowsDevice, n int) error {
 	i, err := s.readyFor(k)
 	if err != nil {
 		return err
