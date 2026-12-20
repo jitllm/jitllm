@@ -385,12 +385,12 @@ func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 	return i, s.ready(i)
 }
 
-// encode is Encode under the pager the caller holds. The sequencing of an
-// input's entry runs is its segment's input kind's, here alone.
+// encode is Encode under the pager the caller holds. The sequencing is picked
+// by what the INPUT states it carries, here alone.
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
 	if k := in.Src.Kind(); tr.seg.Reads != k {
-		return fmt.Errorf("model: an input of %v and its segment reads %v", k, tr.seg.Reads)
+		return fmt.Errorf("model: an input of %v and its run reads %v", k, tr.seg.Reads)
 	}
 	switch tr.seg.Reads {
 	case jlm.ReadsPixels:
@@ -398,15 +398,16 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 		if err := in.Src.Decode(&tr.in); err != nil {
 			return err
 		}
-		if in.Src.Kind() == jlm.ReadsPixels {
-			sh := in.Src.Shape()
+		// An input of two sources is a pair of frames and encodes as one;
+		// anything else encodes on its own.
+		if sh := in.Src.Shape(); sh.Sources == 2 {
 			return s.encodePair(tr, tr.seg.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
 		}
 		return s.encodePicture(tr, in.Src.Shape().Last, dst, deep)
 	case jlm.ReadsSamples:
 		return s.encodeClip(tr, in.Src, dst)
 	}
-	return fmt.Errorf("model: no prompt input runs through a segment reading %v", tr.seg.Reads)
+	return fmt.Errorf("model: no prompt input runs through a run reading %v", tr.seg.Reads)
 }
 
 // encodePicture is a decoded picture's rows into dst, the head's, and deep,
@@ -871,7 +872,7 @@ func (tr *towerRun) rowsCheck(in *model.Input) error {
 	var want int
 	var err error
 	switch {
-	case in.Src.Kind() == jlm.ReadsPixels:
+	case sh.Sources == 2:
 		want = tg.SquareOut(tg.VideoSquare(sh.W, sh.H))
 	case sh.Last:
 		var sq model.Square

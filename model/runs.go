@@ -201,6 +201,10 @@ type Input struct {
 type InputShape struct {
 	W, H int
 	Last bool
+	// Sources is how many sources the input carries -- two for a pair of
+	// frames read as one input, one for everything else. A reader asks this
+	// instead of asking what KIND of input it is: the input states it.
+	Sources int
 }
 
 // InputSource is an input as the API handed it, and the boundary decoder
@@ -245,7 +249,7 @@ func (p *PictureInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
 func (p *PictureInput) Shape() InputShape {
 	b := p.Img.Bounds()
-	return InputShape{W: b.Dx(), H: b.Dy(), Last: p.Last}
+	return InputShape{W: b.Dx(), H: b.Dy(), Last: p.Last, Sources: 1}
 }
 
 func (p *PictureInput) Decode(sc *InputScratch) error {
@@ -265,7 +269,7 @@ type PairInput struct {
 
 func (p *PairInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
-func (p *PairInput) Shape() InputShape { return InputShape{W: p.W, H: p.H} }
+func (p *PairInput) Shape() InputShape { return InputShape{W: p.W, H: p.H, Sources: 2} }
 
 func (p *PairInput) Decode(sc *InputScratch) error {
 	words, pl, pl1, off, err := PairWords(p.First, p.Second, &sc.pad, &sc.ent, &sc.ent2)
@@ -278,7 +282,7 @@ func (p *PairInput) Decode(sc *InputScratch) error {
 
 func (c *Clip) Kind() jlm.Reads { return jlm.ReadsSamples }
 
-func (c *Clip) Shape() InputShape { return InputShape{W: c.Frames()} }
+func (c *Clip) Shape() InputShape { return InputShape{W: c.Frames(), Sources: 1} }
 
 // Decode is the clip's PCM as it lies and its plan as the step's picture
 // table (composer.SoundTable): mixed to mono and resampled to sc.Rate as
