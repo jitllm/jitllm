@@ -2463,3 +2463,5 @@ input	model/runs.go	"model: a clip of %d channel(s) at %d Hz resamples through %
 input	model/runs.go	"model: a clip of sample format %d and %d frames"
 input	model/runs.go	"model: no run reads %v"
 input	model/runs.go	"model: the run of %d blocks at %d states nothing to run: convert the model again"
+input	model/runs.go	"model: the run of %d blocks at %d frames its input every %d and bounds it at none: convert the model again"
+input	model/runs.go	"model: the run of %d blocks at %d states both a picture's geometry and a readout, and runs one or the other: convert the model again"
