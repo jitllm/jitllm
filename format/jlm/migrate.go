@@ -40,6 +40,8 @@ func migrationFor(v uint32) func(path string) error {
 		return migrate33
 	case 34:
 		return migrate34
+	case 35:
+		return migrate35
 	}
 	return nil
 }
@@ -184,6 +186,24 @@ func (f *File) storedBytes(e *Entry) ([]byte, error) {
 // outside the blocks (Config.Front); a v33 container states none, so only the
 // version word changes, in place, and the upgrade's restatement states them
 // over what the container holds (Restate, convert.StateStored).
+// migrate35 is version 35 to 36. v36's runs carry the statement each run
+// runs; a v35 container holds those statements in the vision section, told
+// apart there by what each run reads. BlockRuns attaches them for a container
+// of that version, so the migration reads them that way and the writer puts
+// each on its run. Nothing else moved.
+func migrate35(path string) error {
+	f, err := openAt(path, 35)
+	if err != nil {
+		return err
+	}
+	f.cfg.Runs = f.BlockRuns()
+	src := &Source{Config: f.cfg, Vision: f.vis, Vocab: f.voc}
+	for i := range f.tab {
+		src.Tensors = append(src.Tensors, f.carried(&f.tab[i]))
+	}
+	return f.publish(path, src, 36)
+}
+
 // migrate34 is version 34 to 35. v35's config record states its runs of
 // blocks -- what each is run for, which inventory holds its weights, where its
 // blocks begin and how many it covers -- as a tail no v34 reader knew. A v34

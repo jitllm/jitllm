@@ -492,7 +492,7 @@ func encodeConfigAt(c *Config, v uint32) []byte {
 		w.str(c.EmbedWrap[1])
 	}
 	if runs {
-		encodeBlockRuns(w, c.Runs)
+		encodeBlockRuns(w, c.Runs, v)
 	}
 	return w.b
 }
@@ -751,7 +751,7 @@ func decodeConfigAt(b []byte, v uint32) (*Config, error) {
 		c.EmbedWrap = [2]string{r.str(), r.str()}
 	}
 	if r.err == nil && len(r.b) > 0 {
-		c.Runs = decodeBlockRuns(r)
+		c.Runs = decodeBlockRuns(r, v)
 	}
 	if r.err != nil {
 		return nil, r.err

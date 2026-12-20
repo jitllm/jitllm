@@ -56,9 +56,9 @@ type Tower struct {
 	// Asks is what a request may name and what it is held to. It is named
 	// for WHO consumes it -- the caller -- so every run states its asks the
 	// same way whatever it reads.
-	Asks *Asks
-	Block    TowerBlock
-	Span     TowerSpan
+	Asks  *Asks
+	Block TowerBlock
+	Span  TowerSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
 	// block leaves, in their blocks' order: text block i adds tap i's rows
 	// into the picture's after it runs (Qwen3-VL's deepstack).
@@ -700,6 +700,46 @@ func (op *TowerOp) arity() (in int, bind [2]int, ok bool) {
 		return -1, [2]int{0, 0}, true
 	}
 	return -1, [2]int{0, 0}, false
+}
+
+// encodeTowerWhole writes t and everything hanging off it -- its video, its
+// picture geometry and that video's frame geometry -- as one self-contained
+// record. The vision section writes those four pieces as separate appends,
+// each read back by position and by sniffing the next tag, which is why a
+// reader there has to know which piece belongs to which kind of input. A run
+// carries its statement whole instead, so nothing has to be told apart.
+func encodeTowerWhole(w *wbuf, t *Tower) {
+	encodeTower(w, t)
+	w.bool(t.Video != nil)
+	if t.Video != nil {
+		encodeVideo(w, t.Video)
+		w.bool(t.Video.Frames != nil)
+		if t.Video.Frames != nil {
+			encodeGeometry(w, t.Video.Frames)
+		}
+	}
+	w.bool(t.Geometry != nil)
+	if t.Geometry != nil {
+		encodeGeometry(w, t.Geometry)
+	}
+}
+
+// decodeTowerWhole reads what encodeTowerWhole wrote.
+func decodeTowerWhole(r *rbuf) *Tower {
+	t := decodeTower(r)
+	if t == nil {
+		return nil
+	}
+	if r.bool() {
+		t.Video = decodeVideo(r)
+		if r.bool() && t.Video != nil {
+			t.Video.Frames = decodeGeometry(r)
+		}
+	}
+	if r.bool() {
+		t.Geometry = decodeGeometry(r)
+	}
+	return t
 }
 
 func encodeTower(w *wbuf, t *Tower) {
