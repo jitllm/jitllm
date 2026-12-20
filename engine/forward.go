@@ -1050,9 +1050,11 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// placeRuns offers the blocks of each of the instance's segments to d,
-// each at most WithTowerGPULayers of them, a chained segment's as parts of
-// d's picture rows.
+// placeRuns offers the blocks of each of the instance's runs to d, like any
+// other block: no cap of their own, the device's own memory deciding and
+// WithPlacement honoured. A chained run's blocks are offered as parts of the
+// device's rows beside that, because each is a form over its own grid rather
+// than the repeating unit PrepLayer names.
 func (s *Instance) placeRuns(d nn.LayerDevice) error {
 	for i := range s.encoders {
 		if err := s.placeRun(d, s.encoders[i].run); err != nil {
@@ -1066,18 +1068,18 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *towerRun) error {
 	if tr == nil {
 		return nil
 	}
-	tg, limit := tr.seg.Graphs, s.opt.towerGPULayers
-	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
-		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Reads, err)
+	tg := tr.seg.Graphs
+	// -1: every block offered, as the text blocks are. A run's blocks take no
+	// cap of their own -- they compete for the device's budget, count in the
+	// decline counters and relocate like any block.
+	if err := tr.s.SetDeviceLayers(d, -1); err != nil {
+		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.seg.Reads, err)
 	}
 	if !tg.Chain {
 		return nil
 	}
 	dev, ok := d.(nn.PictureRowsDevice)
 	n := len(tg.Blocks)
-	if limit >= 0 {
-		n = min(n, limit)
-	}
 	if !ok {
 		n = 0
 	}

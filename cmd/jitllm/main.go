@@ -1891,14 +1891,6 @@ func modelOptions() []engine.Option {
 			o = append(o, engine.WithAttnPair(n))
 		}
 	}
-	if os.Getenv("JITLLM_ELEM_POOL") == "0" {
-		o = append(o, engine.WithTowerTiling(false))
-	}
-	if v := os.Getenv("JITLLM_TOWER_GPU_LAYERS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			o = append(o, engine.WithTowerGPULayers(n))
-		}
-	}
 	if os.Getenv("JITLLM_GROW_DEBUG") != "" {
 		o = append(o, engine.WithGrowDebug(true))
 	}

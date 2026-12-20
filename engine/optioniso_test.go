@@ -65,10 +65,10 @@ func TestTwoInstancesKeepTheirOwnUnobservableOptions(t *testing.T) {
 		t.Skip(err)
 	}
 	defer m.Close()
-	a := testInstance(t, m, 32, WithHeadPlacement(false), WithTowerTiling(false), WithTowerGPULayers(0),
+	a := testInstance(t, m, 32, WithHeadPlacement(false),
 		WithGrowDebug(true), WithProfile(true), WithSeamTuneSchedule(7, 5, 2, true))
 	defer a.Close()
-	b := testInstance(t, m, 32, WithHeadPlacement(true), WithTowerTiling(true), WithTowerGPULayers(-1),
+	b := testInstance(t, m, 32, WithHeadPlacement(true),
 		WithGrowDebug(false), WithProfile(false), WithSeamTuneSchedule(32, 24, 3, false))
 	defer b.Close()
 
@@ -78,8 +78,6 @@ func TestTwoInstancesKeepTheirOwnUnobservableOptions(t *testing.T) {
 		want [2]any
 	}{
 		{"headPlace", [2]any{a.opt.headPlace, b.opt.headPlace}, [2]any{false, true}},
-		{"elemPool", [2]any{a.opt.elemPool, b.opt.elemPool}, [2]any{false, true}},
-		{"towerGPULayers", [2]any{a.opt.towerGPULayers, b.opt.towerGPULayers}, [2]any{0, -1}},
 		{"growDebug", [2]any{a.opt.growDebug, b.opt.growDebug}, [2]any{true, false}},
 		{"profile", [2]any{a.opt.profile, b.opt.profile}, [2]any{true, false}},
 		{"seamWarmup", [2]any{a.opt.seamWarmup, b.opt.seamWarmup}, [2]any{7, 32}},

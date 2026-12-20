@@ -23,11 +23,16 @@ func placedBlocks(tr *towerRun) int {
 	return n
 }
 
-// TestTowerGPULayersCapsWhatMoves places a model's instance on a card
-// (SetDeviceLayers) and counts the blocks of each of its towers on it: every
-// block of the vision, audio and motion towers with no cap, and with
-// WithTowerGPULayers(1) one block of each.
-func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
+// TestEveryRunsBlocksMoveWithTheInstance places a model's instance on a card
+// (SetDeviceLayers) and counts each of its runs' blocks on it: every block of
+// the picture's, the clip's and the denoiser's runs moves, like any block of
+// the model's own.
+//
+// There is no cap of their own to pass: a run's blocks compete for the
+// device's budget through the one offer path, so what moves is what the
+// device had room for and nothing else. A cap would have been a second
+// placement knob for one kind of block, which is the shape this removes.
+func TestEveryRunsBlocksMoveWithTheInstance(t *testing.T) {
 	type arm struct {
 		name string
 		open func(*testing.T) (*model.Model, []Option)
@@ -67,12 +72,8 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 					if rowsGraphs(m) != nil {
 						sizes["motion"] = len(rowsGraphs(m).Blocks)
 					}
-					for _, capped := range []bool{false, true} {
-						o := opts
-						if capped {
-							o = append(append([]Option(nil), opts...), WithTowerGPULayers(1))
-						}
-						s := testInstance(t, m, 64, o...)
+					{
+						s := testInstance(t, m, 64, opts...)
 						if err := s.SetDeviceLayers(gd, -1); err != nil {
 							s.Close()
 							t.Fatalf("%v (%s)", err, gd.Err())
@@ -88,22 +89,15 @@ func TestTowerGPULayersCapsWhatMoves(t *testing.T) {
 							if n == 0 {
 								continue
 							}
-							want := n
-							if capped {
-								want = 1
-								if n < 2 {
-									t.Fatalf("the %s has %d block: a cap of 1 moves as many as none", k, n)
-								}
-							}
-							if got[k] != want {
-								t.Fatalf("capped %v: %d of the %s's %d blocks on %s, want %d (%s)", capped, got[k], k, n, dev, want, gd.Err())
+							if got[k] != n {
+								t.Fatalf("%d of the %s run's %d blocks on %s, want all of them (%s)", got[k], k, n, dev, gd.Err())
 							}
 							ran++
 						}
 						if ran == 0 {
-							t.Fatal("the model has no tower: the arm proved nothing")
+							t.Fatal("the model has no run past its own blocks: the arm proved nothing")
 						}
-						t.Logf("%s capped %v: placed %v of %v", dev, capped, got, sizes)
+						t.Logf("%s: placed %v of %v", dev, got, sizes)
 					}
 				})
 			}
