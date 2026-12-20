@@ -577,7 +577,14 @@ func layoutOf(src *Source, fp Fingerprint, ver uint32) (*fileLayout, error) {
 
 	// --- layout -------------------------------------------------------------
 	cfgb := encodeConfigAt(src.Config, ver)
-	visb := encodeVision(src.Vision)
+	// From 36 on every run carries what it runs, so the record the statements
+	// used to be split across is not written at all: a container holds blocks,
+	// graphs and ops in one space. Older versions are still written whole,
+	// because the version word has to mean what the bytes are.
+	var visb []byte
+	if ver < 36 {
+		visb = encodeVision(src.Vision)
+	}
 	vocb := encodeVocab(src.Vocab)
 	fpb := encodeFP(fp)
 	// The table's size does not depend on the offsets it holds -- they are

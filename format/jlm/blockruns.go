@@ -226,6 +226,10 @@ func decodeBlockRuns(r *rbuf, v uint32) []BlockRun {
 // nothing to read -- and a record frozen then names one run too few. The
 // counts are taken afresh here, once everything is stated, and the graphs are
 // carried over, so the runs and the graphs cannot disagree.
+//
+// With no record to derive the prompt's runs from -- a container read back
+// from version 36 on, which holds none -- the runs the caller already has ARE
+// the statement, and only the token blocks' own runs are taken afresh.
 func RunsRestated(c *Config, v *Vision, prev []BlockRun) []BlockRun {
 	// The old record must not be the input to its own replacement: HeadBlocks
 	// and PredictionBlocks read c.Runs and treat a record that states no run
@@ -233,6 +237,13 @@ func RunsRestated(c *Config, v *Vision, prev []BlockRun) []BlockRun {
 	// Cleared, they derive the counts from the blocks themselves.
 	c.Runs = nil
 	out := RunsOf(c, v)
+	if v == nil {
+		for j := range prev {
+			if prev[j].Use == UseReads {
+				out = append(out, prev[j])
+			}
+		}
+	}
 	for i := range out {
 		for j := range prev {
 			if prev[j].Use == out[i].Use && prev[j].Reads == out[i].Reads && prev[j].Graphs != nil {
