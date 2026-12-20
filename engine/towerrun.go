@@ -132,11 +132,15 @@ type encoderRun struct {
 	err error
 }
 
-// newRun is the instance's run of segment seg: a run of its blocks,
-// and where its input is a request's rows, their step loop.
+// newRun is the instance's run of segment seg: a run of its blocks, and
+// where its statement says a request may ask for steps, their step loop.
+//
+// What a request may ask is the statement's (jlm.Tower.Asks), so a run that
+// takes steps says so itself. Asking what it READS instead would make the
+// step loop the property of one kind of input.
 func (in *Instance) newRun(seg *model.Run) (*towerRun, error) {
 	tr, err := in.newTowerRun(seg)
-	if err != nil || seg.Reads != jlm.ReadsRows {
+	if err != nil || seg.Stated == nil || seg.Stated.Asks == nil {
 		return tr, err
 	}
 	if tr.steps, err = in.newMotionRun(tr); err != nil {
@@ -389,25 +393,42 @@ func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 // by what the INPUT states it carries, here alone.
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
+	// The input names what it brought and the run names what it reads: this
+	// is the one place they are held to each other, and it is a check rather
+	// than a choice -- nothing below branches on either.
 	if k := in.Src.Kind(); tr.seg.Reads != k {
 		return fmt.Errorf("model: an input of %v and its run reads %v", k, tr.seg.Reads)
 	}
-	switch tr.seg.Reads {
-	case jlm.ReadsPixels:
+	t := tr.seg.Stated
+	if t == nil {
+		return fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: "+
+			"convert the model again", tr.seg.Blocks, tr.seg.First)
+	}
+	// The framing the statement states for its input, which a run stating
+	// none leaves zero and a source that does not read samples ignores.
+	tr.in.Rate, tr.in.MaxSamples = int(t.Rate), int(t.MostSamples)
+	if err := in.Src.Decode(&tr.in); err != nil {
+		return err
+	}
+	// What runs the blocks is what the STATEMENT describes: a grid, whose
+	// rows are patches of a plane and known before a block runs, or a chain
+	// over the rows the input brings. Neither is a kind of input: a reader
+	// that asked what the run reads would have to know every kind there is,
+	// and a kind it did not know would run nothing.
+	switch {
+	case t.Geometry != nil:
 		tr.encodes++
-		if err := in.Src.Decode(&tr.in); err != nil {
-			return err
-		}
 		// An input of two sources is a pair of frames and encodes as one;
 		// anything else encodes on its own.
 		if sh := in.Src.Shape(); sh.Sources == 2 {
 			return s.encodePair(tr, tr.seg.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
 		}
 		return s.encodePicture(tr, in.Src.Shape().Last, dst, deep)
-	case jlm.ReadsSamples:
-		return s.encodeClip(tr, in.Src, dst)
+	case len(t.Chain) != 0:
+		return s.encodeChained(tr, dst)
 	}
-	return fmt.Errorf("model: no prompt input runs through a run reading %v", tr.seg.Reads)
+	return fmt.Errorf("model: the run of %d blocks at %d states neither a grid nor a chain "+
+		"over the rows its input brings", tr.seg.Blocks, tr.seg.First)
 }
 
 // encodePicture is a decoded picture's rows into dst, the head's, and deep,
@@ -862,10 +883,12 @@ func (tr *towerRun) buffers(rows int) (dst, deep []float32) {
 }
 
 // rowsCheck is why input in does not take the rows its segment writes for
-// it, nil when it does: a picture's, read from its squares, before any
-// block runs; a clip's are checked as it is encoded (encodeClip).
+// it, nil when it does. Only a run stating a GRID can be checked here: its
+// rows are patches of a plane and follow from the squares alone, before any
+// block runs. A chained run's rows follow from what its input brought and are
+// checked as it is encoded (encodeChained).
 func (tr *towerRun) rowsCheck(in *model.Input) error {
-	if tr.seg.Reads != jlm.ReadsPixels {
+	if tr.seg.Stated == nil || tr.seg.Stated.Geometry == nil {
 		return nil
 	}
 	tg, sh := tr.seg.Graphs, in.Src.Shape()
