@@ -12,6 +12,7 @@
 package tok
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"slices"
@@ -113,9 +114,10 @@ type loadOpts struct {
 // Option adjusts how a vocabulary is loaded.
 type Option func(*loadOpts)
 
-// WithTokenizer replaces the pre-tokenizer with the pipeline described by a
-// HuggingFace tokenizer.json read from r. The GGUF still supplies the vocabulary
-// and merges; only the pre-tokenizer comes from r.
+// WithTokenizer replaces the pipeline with the one a HuggingFace
+// tokenizer.json read from r describes: its pre-tokenizer stages AND its
+// normalizer, which are the two halves of what runs before the merges. The
+// container still supplies the vocabulary and merges.
 //
 // tokenizer.ggml.pre is a label a converter wrote, not proof of what the
 // weights were trained against; the GGUF stays the default authority and this
@@ -152,13 +154,23 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 	// A tokenizer.json on a non-BPE vocabulary is an error, not a no-op: SPM
 	// has no pre-tokenizer stage, so the assertion would silently not apply.
 	var override []pretok.Op
+	var overrideNorm []pretok.Norm
 	if lo.tokenizerJSON != nil {
 		if !isBPE {
 			return nil, fmt.Errorf("tok: WithTokenizer: this vocabulary is %v; a "+
 				"tokenizer.json pre-tokenizer applies to byte-level BPE only", vc.Kind)
 		}
-		var err error
-		if override, err = pretok.ParsePreTokenizer(lo.tokenizerJSON); err != nil {
+		// Both halves of the asserted file, out of one copy of it: the caller
+		// pointed at the artefact, and its normalizer is as much of its
+		// pipeline as its stages are.
+		raw, err := io.ReadAll(lo.tokenizerJSON)
+		if err != nil {
+			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
+		}
+		if override, err = pretok.ParsePreTokenizer(bytes.NewReader(raw)); err != nil {
+			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
+		}
+		if overrideNorm, err = pretok.ParseNormalizer(bytes.NewReader(raw)); err != nil {
 			return nil, fmt.Errorf("tok: WithTokenizer: %w", err)
 		}
 	}
@@ -228,7 +240,7 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 		// BPE never inserts a leading space: the pre-tokenizer keeps the space
 		// attached to the following word, which is what "Ġthe" is.
 		v.AddSpacePrefix = false
-		if err := newBPE(vc, v, override); err != nil {
+		if err := newBPE(vc, v, override, overrideNorm, lo.tokenizerJSON != nil); err != nil {
 			return nil, err
 		}
 		if v.preSplit("x") == nil {
@@ -254,8 +266,11 @@ func New(vc *jlm.Vocab, options ...Option) (*Vocab, error) {
 	}
 	// The stages its file states before the escape to the space mark, which
 	// this encoder runs itself (encodeSPMRun).
-	var err error
-	if v.norm, err = buildNormalizer(vc.Norm); err != nil {
+	ns, err := normsFromContainer(vc.Norm)
+	if err != nil {
+		return nil, err
+	}
+	if v.norm, err = buildNormalizer(ns); err != nil {
 		return nil, err
 	}
 	// SPM partitions on its special tokens too, as the model's tokenizer matches

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/tok/pretok"
 )
 
@@ -22,7 +21,7 @@ import (
 // and whether every one of them keeps each output rune's source span (which
 // EncodeOffsets needs).
 type normStages struct {
-	ops   []jlm.NormOp
+	ops   []pretok.Norm
 	runes bool // every stage is rune-wise, so one pass over normText does it
 	spans bool // every stage keeps source spans
 }
@@ -30,38 +29,25 @@ type normStages struct {
 // normRuneWise reports whether a stage maps runes to runes with each output
 // rune's source known: those run through normText.run, which carries the spans
 // EncodeOffsets reads.
-func normRuneWise(k jlm.NormOpKind) bool {
+func normRuneWise(k pretok.NormKind) bool {
 	switch k {
-	case jlm.NormNFC, jlm.NormNFD, jlm.NormLowercase, jlm.NormStripAccents, jlm.NormStrip:
+	case pretok.NormNFC, pretok.NormNFD, pretok.NormLowercase, pretok.NormStripAccents, pretok.NormStrip:
 		return true
 	}
 	return false
 }
 
-// buildNormalizer composes the stages, refusing a kind it cannot run.
-func buildNormalizer(ops []jlm.NormOp) (*normStages, error) {
-	if len(ops) == 0 {
+// buildNormalizer composes the stages, refusing what this package cannot run
+// (CheckNorms) before any of it reaches a text.
+func buildNormalizer(ns []pretok.Norm) (*normStages, error) {
+	if len(ns) == 0 {
 		return nil, nil
 	}
-	n := &normStages{ops: ops, runes: true, spans: true}
-	for i, op := range ops {
-		switch op.Kind {
-		case jlm.NormNFC, jlm.NormNFD, jlm.NormLowercase, jlm.NormStripAccents:
-		case jlm.NormStrip:
-			if !op.Left && !op.Right {
-				return nil, fmt.Errorf("tok: normalizer stage %d strips neither side", i)
-			}
-		case jlm.NormReplace:
-			if op.Pattern == "" {
-				return nil, fmt.Errorf("tok: normalizer stage %d replaces the empty string", i)
-			}
-		case jlm.NormPrepend:
-			if op.Content == "" {
-				return nil, fmt.Errorf("tok: normalizer stage %d prepends nothing", i)
-			}
-		default:
-			return nil, fmt.Errorf("tok: normalizer stage %d is kind %d, which this build does not run", i, op.Kind)
-		}
+	if err := CheckNorms(ns); err != nil {
+		return nil, fmt.Errorf("tok: %w", err)
+	}
+	n := &normStages{ops: ns, runes: true, spans: true}
+	for _, op := range ns {
 		if !normRuneWise(op.Kind) {
 			// Prepend and Replace put bytes in the text that came from no
 			// rune of the original, so no span maps back to it.
@@ -81,9 +67,19 @@ func buildNormalizer(ops []jlm.NormOp) (*normStages, error) {
 func CheckNorms(ns []pretok.Norm) error {
 	for _, n := range ns {
 		switch n.Kind {
-		case pretok.NormNFC, pretok.NormNFD, pretok.NormLowercase, pretok.NormStripAccents,
-			pretok.NormStrip, pretok.NormPrepend:
+		case pretok.NormNFC, pretok.NormNFD, pretok.NormLowercase, pretok.NormStripAccents:
+		case pretok.NormStrip:
+			if !n.Left && !n.Right {
+				return fmt.Errorf("a Strip normalizer that strips neither side")
+			}
+		case pretok.NormPrepend:
+			if n.Content == "" {
+				return fmt.Errorf("a Prepend normalizer with nothing to prepend")
+			}
 		case pretok.NormReplace:
+			if n.Pattern == "" {
+				return fmt.Errorf("a Replace normalizer with nothing to replace")
+			}
 			if n.Regex {
 				return fmt.Errorf("a Replace normalizer whose pattern is a regex (%q) is not implemented: "+
 					"the pattern engine here splits text and does not substitute in it, so this needs a "+
@@ -125,7 +121,7 @@ func (v *Vocab) normApply(text string, sc *bpeScratch) string {
 	if nz.runes {
 		// NFC alone over text that cannot compose is the whole pipeline doing
 		// nothing, which is most prompts.
-		if len(nz.ops) == 1 && nz.ops[0].Kind == jlm.NormNFC && nfcStable(text) {
+		if len(nz.ops) == 1 && nz.ops[0].Kind == pretok.NormNFC && nfcStable(text) {
 			return text
 		}
 		sc.norm.run(text, 0, nz.ops)
@@ -148,9 +144,9 @@ func (v *Vocab) normApply(text string, sc *bpeScratch) string {
 			continue
 		}
 		switch op := nz.ops[i]; op.Kind {
-		case jlm.NormPrepend:
+		case pretok.NormPrepend:
 			text = op.Content + text
-		case jlm.NormReplace:
+		case pretok.NormReplace:
 			text = strings.ReplaceAll(text, op.Pattern, op.Content)
 		}
 		i++
@@ -160,7 +156,7 @@ func (v *Vocab) normApply(text string, sc *bpeScratch) string {
 
 // normSpanStages is the stage list EncodeOffsets runs: the container's
 // stages, which it reaches only once they all keep spans.
-func (v *Vocab) normSpanStages() []jlm.NormOp {
+func (v *Vocab) normSpanStages() []pretok.Norm {
 	if v.norm == nil {
 		return nil
 	}
