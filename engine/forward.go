@@ -293,8 +293,6 @@ type Instance struct {
 	// expHold pins a layer's routed expert pages while its FFN reads them;
 	// one per instance, reused every layer of every token.
 	expHold model.ExpertHold
-	// traceLayer is the block moe() is running, for traceExperts.
-
 	// declines counts, by reason, the blocks no device took. See DeviceDeclines.
 	declines map[string]int
 
