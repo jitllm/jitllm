@@ -48,6 +48,20 @@ func (g *BlockGraphs) Tap(i int) string {
 	return g.at(g.taps[i])
 }
 
+// Set states the program named slot, which is how a caller that is walking a
+// table of parts names the slot beside the part. An unknown slot states
+// nothing, which is what a part with no slot of its own takes.
+func (g *BlockGraphs) Set(slot, s string) {
+	switch slot {
+	case "entry":
+		g.SetEntry(s)
+	case "head":
+		g.SetHead(s)
+	case "readout":
+		g.SetReadout(s)
+	}
+}
+
 // SetEntry, SetHead, SetReadout and AddTap state those programs, each stored
 // once however many times it is stated. An empty graph states none.
 func (g *BlockGraphs) SetEntry(s string)   { g.entry = g.add(s) }

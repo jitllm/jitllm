@@ -169,10 +169,11 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		said  *mjGraph
 		width int
 		to    *string
+		into  string
 	}{
-		{"entry", lt.EntryGraph, 3 * P * P, &st.EntryGraph},
-		{"head", lt.HeadGraph, embd, &st.HeadGraph},
-		{"video's entry", videoGraph(lt), 3 * P * P, videoTo(lt, st)},
+		{"entry", lt.EntryGraph, 3 * P * P, &st.EntryGraph, "entry"},
+		{"head", lt.HeadGraph, embd, &st.HeadGraph, "head"},
+		{"video's entry", videoGraph(lt), 3 * P * P, videoTo(lt, st), ""},
 	} {
 		if part.to == nil {
 			continue
@@ -197,8 +198,23 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 			return err
 		}
 		*part.to = string(raw)
+		runTable(s.front).Set(part.into, string(raw))
 	}
 	return nil
+}
+
+// runTable is the one table of graphs the picture run carries, made on
+// demand. Every program the run runs goes in it -- its blocks' graphs are
+// merged in later (jlm.WithRunGraphs) -- so a program stated twice is stored
+// once and a reader has one place to look.
+func runTable(v *vision) *jlm.BlockGraphs {
+	if v == nil {
+		return &jlm.BlockGraphs{}
+	}
+	if v.Blocks.Graphs == nil {
+		v.Blocks.Graphs = &jlm.BlockGraphs{}
+	}
+	return v.Blocks.Graphs
 }
 
 // videoGraph is the entry a video's frames read, where the family states one.
@@ -342,9 +358,10 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config
 		what string
 		said *mjGraph
 		to   *string
+		into string
 	}{
-		{"entry", lt.EntryGraph, &out.EntryGraph},
-		{"head", lt.HeadGraph, &out.HeadGraph},
+		{"entry", lt.EntryGraph, &out.EntryGraph, "entry"},
+		{"head", lt.HeadGraph, &out.HeadGraph, "head"},
 	} {
 		if part.said == nil {
 			return fmt.Errorf("states no graph for its %s", part.what)
@@ -365,6 +382,7 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config
 			return err
 		}
 		*part.to = string(raw)
+		runTable(s.front).Set(part.into, string(raw))
 	}
 	return nil
 }
