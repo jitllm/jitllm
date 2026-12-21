@@ -79,17 +79,23 @@ func TestAConvertedRunHasOneTableOfGraphs(t *testing.T) {
 // else. The violation arm is a run whose table is nil or empty while its
 // statement says it runs blocks.
 func TestEveryStatedRunCarriesItsOwnTable(t *testing.T) {
-	for _, name := range []string{"synth-qwen2vl", "synth-ultravox", "synth-d1omni"} {
-		t.Run(name, func(t *testing.T) {
-			src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
+	for _, c := range []struct{ name, text, proj string }{
+		// A picture run, and a CLIP run -- the front whose table this change
+		// made exist. A denoiser's is covered by jlm's own round-trip, which
+		// states its table and reads it back.
+		{"synth-qwen2vl", "synth-qwen2vl.gguf", "mmproj-synth-qwen2vl.gguf"},
+		{"d1-omni", "d1-omni/d1-omni-600M-F16.gguf", "d1-omni/mmproj-d1-omni-600M-F16.gguf"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src, mm := testmodels.Path(c.text), testmodels.Path(c.proj)
 			for _, p := range []string{src, mm} {
 				if _, err := os.Stat(p); err != nil {
 					testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
 				}
 			}
-			dst := filepath.Join(t.TempDir(), name+".jlm")
+			dst := filepath.Join(t.TempDir(), c.name+".jlm")
 			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"},
-				towerFixtureConfig(name)...); err != nil {
+				towerFixtureConfig(c.name)...); err != nil {
 				t.Fatal(err)
 			}
 			f, err := jlm.Open(dst)

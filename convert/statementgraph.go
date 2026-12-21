@@ -198,6 +198,13 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 			return err
 		}
 		runTable(s.front).Set(part.into, string(raw))
+		// A video that states an entry of its OWN is a video whose frames are
+		// read TOGETHER. That used to be read back off the entry graph's
+		// emptiness; the graph is a program and lives in the table now, so
+		// what the run reads is stated here, where the entry is written.
+		if part.into == "video" {
+			st.Video.Grouped = true
+		}
 	}
 	return nil
 }
