@@ -232,6 +232,58 @@ func containerPreOps(ops []pretok.Op) ([]jlm.PreOp, error) {
 	return out, nil
 }
 
+// containerNormOps translates a parsed normalizer into the container's own
+// stage codes, the same shape as containerPreOps for the pre-tokenizer half of
+// the file.
+//
+// The tokenizer is asked first (tok.CheckNorms), so a shape it could state but
+// not run is refused HERE, at the conversion, naming what it would take --
+// rather than written into a container that fails at its first Encode.
+func containerNormOps(ns []pretok.Norm) ([]jlm.NormOp, error) {
+	if len(ns) == 0 {
+		return nil, nil
+	}
+	if err := tok.CheckNorms(ns); err != nil {
+		return nil, err
+	}
+	out := make([]jlm.NormOp, 0, len(ns))
+	for _, n := range ns {
+		op := jlm.NormOp{Left: n.Left, Right: n.Right, Pattern: n.Pattern, Content: n.Content}
+		switch n.Kind {
+		case pretok.NormNFC:
+			op.Kind = jlm.NormNFC
+		case pretok.NormNFD:
+			op.Kind = jlm.NormNFD
+		case pretok.NormLowercase:
+			op.Kind = jlm.NormLowercase
+		case pretok.NormStrip:
+			op.Kind = jlm.NormStrip
+		case pretok.NormStripAccents:
+			op.Kind = jlm.NormStripAccents
+		case pretok.NormReplace:
+			op.Kind = jlm.NormReplace
+		case pretok.NormPrepend:
+			op.Kind = jlm.NormPrepend
+		default:
+			return nil, fmt.Errorf("convert: the container has no code for a %v normalizer", n.Kind)
+		}
+		out = append(out, op)
+	}
+	return out, nil
+}
+
+// normNames names a normalizer pipeline for a refusal.
+func normNames(ns []pretok.Norm) string {
+	if len(ns) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = n.Kind.String()
+	}
+	return strings.Join(parts, " -> ")
+}
+
 // preTokenizersJSON is each pre-tokenizer name's add_bos and ignore_merges
 // where they are not false: llama3's regex group (the pre names that share its
 // pattern) and Llama 4, whose own tokenizer.json says ignore_merges: true and

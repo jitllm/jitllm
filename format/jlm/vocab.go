@@ -146,6 +146,66 @@ type PreOp struct {
 	Invert  bool
 }
 
+// NormOpKind is one normalizer stage, the half of the tokenizer that rewrites
+// the text before the stages above it split it.
+//
+// A kind exists here only for a stage the tokenizer RUNS: a shape it cannot
+// run is refused at conversion, where there is a file in front of a person,
+// rather than stored for a loader to refuse later (pretok.NormKind is the
+// artefact's full list). PreNFC is the one normalizer a container could state
+// before this record existed, and a vocabulary whose normalizer is exactly NFC
+// still states it that way, so such a container is byte-for-byte what it was.
+type NormOpKind uint8
+
+const (
+	NormNFC NormOpKind = 1
+	NormNFD NormOpKind = 2
+	// NormLowercase is the simple lowercase mapping of the pinned tables; see
+	// the divergence it carries in .notes/divergences.md.
+	NormLowercase NormOpKind = 3
+	NormStrip     NormOpKind = 4
+	// NormStripAccents filters combining marks and does not decompose, as the
+	// tokenizers library's standalone stage does.
+	NormStripAccents NormOpKind = 5
+	// NormReplace rewrites every occurrence of a literal Pattern with
+	// Content; a regex pattern is refused at conversion.
+	NormReplace NormOpKind = 6
+	NormPrepend NormOpKind = 7
+)
+
+func (k NormOpKind) String() string {
+	switch k {
+	case NormNFC:
+		return "NFC"
+	case NormNFD:
+		return "NFD"
+	case NormLowercase:
+		return "Lowercase"
+	case NormStrip:
+		return "Strip"
+	case NormStripAccents:
+		return "StripAccents"
+	case NormReplace:
+		return "Replace"
+	case NormPrepend:
+		return "Prepend"
+	}
+	return "norm(" + itoa(uint64(k)) + ")"
+}
+
+// NormOp is one normalizer stage with every parameter it takes. A reader runs
+// these in order, before the pre-tokenizer stages.
+type NormOp struct {
+	Kind NormOpKind
+
+	// NormStrip.
+	Left, Right bool
+
+	// NormReplace's literal, and NormReplace's and NormPrepend's text.
+	Pattern string
+	Content string
+}
+
 // Merge is one BPE merge rule, as an explicit pair: the source's joined
 // "left right" string is ambiguous once either side contains a space.
 type Merge struct{ Left, Right string }
@@ -183,6 +243,13 @@ type Vocab struct {
 	IgnoreMerges bool
 
 	Pre []PreOp // the pipeline, in order
+	// Norm is the normalizer, in order: the stages that rewrite the text
+	// before Pre splits it, as the model's own tokenizer.json states them.
+	// Empty is "the normalizer this vocabulary needs is said by Pre's leading
+	// PreNFC, by AddSpacePrefix, or by nothing at all" -- see NormOpKind. It
+	// travels in the vocab record's last optional tail, so a vocabulary that
+	// states none writes the bytes it wrote before the field existed.
+	Norm []NormOp
 	// PreName is the label the source claimed, kept for provenance and
 	// diagnostics. Nothing resolves a pipeline from it.
 	PreName string

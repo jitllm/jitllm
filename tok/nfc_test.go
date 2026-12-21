@@ -18,13 +18,13 @@ func TestNFCComposes(t *testing.T) {
 		{"́e", "́e"},
 	} {
 		var n normText
-		n.normalize(c.in, 0, true)
+		n.run(c.in, 0, nfcStages)
 		if string(n.out) != c.want {
 			t.Errorf("NFC(%+q) = %+q, want %+q", c.in, n.out, c.want)
 		}
 	}
 	var n normText
-	n.normalize("xéy", 10, true)
+	n.run("xéy", 10, nfcStages)
 	want := [][2]int32{{10, 11}, {11, 12}, {11, 12}, {14, 15}}
 	for i, w := range want {
 		if n.start[i] != w[0] || n.end[i] != w[1] {

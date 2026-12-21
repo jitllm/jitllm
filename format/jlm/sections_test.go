@@ -103,6 +103,43 @@ func TestSectionsRoundTrip(t *testing.T) {
 	if _, err := decodeVocab(encodeVocab(&bad)); err == nil {
 		t.Error("a stop id past the token table was accepted")
 	}
+	// The normalizer's stages ride the last tail of all, which then writes
+	// every tail before it. A vocabulary that states none writes no byte of
+	// it, which is what keeps every container written before the field
+	// existed byte-for-byte what it was.
+	nv := *voc
+	nv.Norm = []NormOp{
+		{Kind: NormNFD},
+		{Kind: NormStripAccents},
+		{Kind: NormLowercase},
+		{Kind: NormStrip, Left: true, Right: true},
+		{Kind: NormReplace, Pattern: " ", Content: "▁"},
+		{Kind: NormPrepend, Content: "▁"},
+	}
+	if got, err := decodeVocab(encodeVocab(&nv)); err != nil {
+		t.Fatal(err)
+	} else if !reflect.DeepEqual(got, &nv) {
+		t.Errorf("vocab round-trip with normalizer stages:\n got %+v\nwant %+v", got, &nv)
+	}
+	if n := len(encodeVocab(&nv)) - len(encodeVocab(voc)); n <= 0 {
+		t.Errorf("the normalizer's stages added %d bytes to the record", n)
+	}
+	// A stage that lost what it rewrites, and a kind this build does not
+	// read, are refused rather than run as a rewrite of nothing.
+	for _, c := range []struct {
+		name string
+		op   NormOp
+	}{
+		{"a Replace with no pattern", NormOp{Kind: NormReplace, Content: "x"}},
+		{"a Prepend with nothing to prepend", NormOp{Kind: NormPrepend}},
+		{"an unread kind", NormOp{Kind: 200}},
+	} {
+		broken := *voc
+		broken.Norm = []NormOp{c.op}
+		if _, err := decodeVocab(encodeVocab(&broken)); err == nil {
+			t.Errorf("%s was accepted", c.name)
+		}
+	}
 }
 
 // A section is untrusted input and must error, never panic, for any bytes
