@@ -162,6 +162,7 @@ func encodeBlockGraphs(w *wbuf, g *BlockGraphs) {
 	w.i32(g.entry)
 	w.i32(g.head)
 	w.i32(g.readout)
+	w.i32(g.video)
 	w.u32(uint32(len(g.taps)))
 	for _, i := range g.taps {
 		w.i32(i)
@@ -177,7 +178,7 @@ func decodeBlockGraphs(r *rbuf) BlockGraphs {
 	for range r.count(2) {
 		g.Of = append(g.Of, r.u16())
 	}
-	g.entry, g.head, g.readout = r.i32(), r.i32(), r.i32()
+	g.entry, g.head, g.readout, g.video = r.i32(), r.i32(), r.i32(), r.i32()
 	for range r.count(4) {
 		g.taps = append(g.taps, r.i32())
 	}

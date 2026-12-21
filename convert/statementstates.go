@@ -887,8 +887,12 @@ func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projec
 		gs = &jlm.BlockGraphs{}
 	}
 	if t.Chain == nil {
+		// The run's table of programs is kept: this states the run's SIZES,
+		// and rebuilding the whole record from a literal dropped the table
+		// the statement's graphs had already been written into.
 		*blocks = jlm.BlockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
-			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
+			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window),
+			Graphs: blocks.Graphs}
 	}
 	if sh := t.Shape; sh != nil {
 		merge := 1

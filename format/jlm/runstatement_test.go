@@ -52,3 +52,53 @@ func TestARunCarriesEveryPartOfItsStatement(t *testing.T) {
 		}
 	}
 }
+
+// TestARunCarriesEveryProgramItStates is the table's half of the gate above,
+// and it exists because the table had none.
+//
+// The video's entry slot was added to BlockGraphs with its accessors and NOT
+// to the codec, so a converter wrote it, the run carried it in memory, and it
+// vanished on the round trip. Seven families shipped containers the engine
+// then refused at Open by name, for a graph the converter had in fact built.
+// A gate that listed the slots it checks would have missed it the same way
+// the statement's gate would have: this one fills EVERY slot with a distinct
+// value and fails for any that does not come back.
+func TestARunCarriesEveryProgramItStates(t *testing.T) {
+	gs := &BlockGraphs{}
+	gs.SetEntry("the entry's ops")
+	gs.SetHead("the head's ops")
+	gs.SetReadout("the readout's ops")
+	gs.SetVideo("the video entry's ops")
+	gs.AddTap("the first tap's ops")
+	gs.AddTap("the second tap's ops")
+	gs.SetBlock(0, "a block's ops")
+	gs.SetBlock(1, "another block's ops")
+
+	in := []BlockRun{{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 2, NEmbd: 8, NFFN: 16,
+		Graphs: gs}}
+	var w wbuf
+	encodeBlockRuns(&w, in)
+	got := decodeBlockRuns(&rbuf{b: w.b})
+	if len(got) != 1 || got[0].Graphs == nil {
+		t.Fatal("VIOLATION: the run's table did not survive the bytes at all")
+	}
+	g := got[0].Graphs
+	for _, c := range []struct{ what, want, got string }{
+		{"entry", gs.Entry(), g.Entry()},
+		{"head", gs.Head(), g.Head()},
+		{"readout", gs.Readout(), g.Readout()},
+		{"video's entry", gs.Video(), g.Video()},
+		{"tap 0", gs.Tap(0), g.Tap(0)},
+		{"tap 1", gs.Tap(1), g.Tap(1)},
+		{"block 0", gs.Graph(0), g.Graph(0)},
+		{"block 1", gs.Graph(1), g.Graph(1)},
+	} {
+		if c.got != c.want {
+			t.Errorf("VIOLATION: the %s read back %q, wrote %q: a slot the codec does not carry "+
+				"is a program the engine refuses the container for", c.what, c.got, c.want)
+		}
+	}
+	if n := g.NTaps(); n != 2 {
+		t.Errorf("VIOLATION: %d taps read back, wrote 2", n)
+	}
+}

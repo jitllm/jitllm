@@ -139,8 +139,16 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 	}
 	// A family that reads a video reads a group of frames through an entry of
 	// its own, which is a statement like any other.
+	//
+	// This is an ERROR and not a note. It logged and returned false while
+	// SEVEN families lost their video entry, so the gate was green on a
+	// container the engine then refused at Open by name ("the container
+	// stores no graph for the video's entry"). A family that says its frames
+	// are read together and carries no entry for them is broken, not
+	// unfinished: the same statement says both.
 	if vd := tw.Video; vd != nil && !vd.AsPictures() && gs.Video() == "" {
-		t.Logf("%s states no graph for its video's entry yet", name)
+		t.Errorf("VIOLATION: %s states its frames are read as a group and carries no graph for "+
+			"their entry, so the engine refuses the container it just wrote", name)
 		return false
 	}
 	// The graphs the container carries are the STATEMENT's, not the programs'

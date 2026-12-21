@@ -367,35 +367,36 @@ func RunsRestated(c *Config, prev []BlockRun) []BlockRun {
 }
 
 // CarryRunGraphs copies each of prev's block graphs onto the run of out it was
-// stated for: the Nth run of a (use, reads) in prev onto the Nth of that same
-// pair in out.
+// stated for: the Nth run of a USE in prev onto the Nth run of that use in
+// out.
 //
-// The pair alone is not an identity. Two runs may read the SAME thing -- a
-// model whose statement names a second run of picture blocks -- and matching
-// on the pair gave both of them the first one's graphs, so one run ran another
-// run's blocks. Nor is First an identity: the counts are taken afresh here, so
-// a run's place may legitimately move between prev and out, which is the whole
-// reason these are carried rather than re-derived. What does not move is the
-// ORDER runs of a kind are stated in.
+// It keys on the use ALONE, never on what a run decodes. What a run reads is
+// derived from its statement, and a conversion attaches that statement AFTER
+// it has stated the run's graphs -- so the same run answers ReadsNothing on
+// one stage and ReadsPixels on the next, the keys miss, and every program
+// carried by that run is silently dropped. That is how seven families lost
+// the entry their video's frames are read by: the container was written
+// without it and the engine refused the container at Open, naming a graph
+// the converter had in fact built.
+//
+// Nor is First an identity: the counts are taken afresh here, so a run's
+// place may legitimately move between prev and out, which is the whole reason
+// these are carried rather than re-derived. What does not move is the ORDER
+// runs of a use are stated in.
 func CarryRunGraphs(out, prev []BlockRun) {
-	type key struct {
-		use   BlockUse
-		reads Reads
-	}
-	seen := map[key]int{}
-	at := map[key][]int{}
+	seen := map[BlockUse]int{}
+	at := map[BlockUse][]int{}
 	for i := range out {
-		k := key{out[i].Use, out[i].Decodes()}
-		at[k] = append(at[k], i)
+		at[out[i].Use] = append(at[out[i].Use], i)
 	}
 	for j := range prev {
-		k := key{prev[j].Use, prev[j].Decodes()}
-		n := seen[k]
-		seen[k]++
-		if prev[j].Graphs == nil || n >= len(at[k]) {
+		u := prev[j].Use
+		n := seen[u]
+		seen[u]++
+		if prev[j].Graphs == nil || n >= len(at[u]) {
 			continue
 		}
-		out[at[k][n]].Graphs = prev[j].Graphs
+		out[at[u][n]].Graphs = prev[j].Graphs
 	}
 }
 
