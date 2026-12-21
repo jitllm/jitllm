@@ -99,12 +99,25 @@ func loadReadsOnce(t *testing.T, path, a, b string) {
 	if where == "" {
 		where = "cpu"
 	}
-	t.Logf("%s: the weights are %d bytes (%d dense); the load read %d (%.4fx), with the tokens %d; Open read %d for itself",
-		where, weights, f.H.DenseLen, loaded, float64(loaded)/float64(weights), read, opened)
+	// What the cards copied out of the host's frames, which is the other way
+	// a byte reaches a card: the file serves it once whichever card takes the
+	// block, so a page read again out of the host's frames costs the same
+	// memory traffic and the file's count cannot see it.
+	var copied int64
+	if g != nil {
+		copied, _ = g.HostSourced()
+	}
+	t.Logf("%s: the weights are %d bytes (%d dense); the load read %d (%.4fx), with the tokens %d; "+
+		"the cards copied %d from the host's frames (%.4fx); Open read %d for itself",
+		where, weights, f.H.DenseLen, loaded, float64(loaded)/float64(weights), read,
+		copied, float64(copied)/float64(weights), opened)
 	switch {
 	case loaded < int64(weights)*9/10:
 		t.Fatalf("the load read %d of the weights' %d bytes: the preload did not read the model", loaded, weights)
 	case read > int64(weights):
 		t.Fatalf("the file served %d bytes for weights of %d: a byte was read again", read, weights)
+	case copied > int64(weights):
+		t.Fatalf("the cards copied %d bytes out of the host's frames for weights of %d: a page was copied again "+
+			"(a block lands on one card, so every card's copies together are the weights at most)", copied, weights)
 	}
 }

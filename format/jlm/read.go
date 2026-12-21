@@ -729,6 +729,40 @@ func (f *Frames) Sheet(e *Entry, x int) (qs, d, sc []byte) {
 	return cut(e.QSOff, nq), cut(e.DOff, nd), cut(e.SCOff, nsc)
 }
 
+// SheetRanges appends to rs the file ranges expert x's sheet of bank entry e
+// occupies in its expert page: the planes Sheet cuts, and nothing else of the
+// page.
+//
+// An expert page holds every bank's sheet for that expert -- gate, up and
+// down side by side -- so a reader after one bank's sheet wants a part of the
+// page. Taking the page whole read the other banks' bytes too, and a walk
+// bank by bank over a staging too small to keep the page read every page
+// once per bank.
+//
+// It returns rs unchanged for an entry whose sheets are not in expert pages,
+// whose bytes Span reaches instead.
+func (f *File) SheetRanges(e *Entry, x int, rs []Range) []Range {
+	if !f.ExpertPaged(e) || f.ExpertPage(e, x) < 0 {
+		return rs
+	}
+	nq, nd, nsc, _, err := sheetPlanes(e)
+	if err != nil {
+		return rs
+	}
+	base, size := f.pageAt(f.ExpertPage(e, x))
+	x0 := uint64(x) * f.H.ExpPageSize
+	for _, pl := range [3][2]uint64{{e.QSOff, nq}, {e.DOff, nd}, {e.SCOff, nsc}} {
+		off := pl[0] + x0
+		// The bound Sheet cuts to: a plane that leaves the page is read by
+		// neither, so the device meets an empty plane rather than another
+		// expert's bytes.
+		if pl[1] > 0 && off >= base && off+pl[1] <= base+size {
+			rs = append(rs, Range{Off: off, N: pl[1]})
+		}
+	}
+	return rs
+}
+
 // PageBounds is block i's page offset and size, for a caller that needs to
 // reason about where a tensor sits inside its page.
 func (f *File) PageBounds(li int) (off, size uint64) { return f.pageAt(li) }
