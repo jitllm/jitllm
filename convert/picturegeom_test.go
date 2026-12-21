@@ -107,7 +107,7 @@ func TestPictureRulesAreTheTowers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projs, err := projectorLibrary()
+	projs, err := projectorLibrary(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

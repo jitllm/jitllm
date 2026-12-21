@@ -312,7 +312,7 @@ func TestInternVLTilesAreTheFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.front.MinTiles, s.front.MaxTiles = 2, 6
-	lt, by, err := libraryTower(s.front.Projector)
+	lt, by, err := libraryTower(s.front.Projector, nil)
 	if err != nil || lt == nil {
 		t.Fatalf("the library states no %v tower: %v", s.front.Projector, err)
 	}

@@ -2,7 +2,10 @@ package convert
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/tok"
@@ -11,15 +14,28 @@ import (
 
 // statedTower is the tower s carries written down as its reference runs it
 // (jlm.Statement), as the projector library states it (libraryTower), so the
-// engine knows no family. A projector the library states no tower for gets
-// none, and the engine refuses its container by name.
+// engine knows no family.
+//
+// A projector no entry states is REFUSED here, naming what it lacks: a
+// statement may name a projector (mjPictureSide.Projector) that neither this
+// build nor a file beside the model states, and converting it wrote a
+// container whose picture blocks state nothing -- a model that fails to open,
+// hours later, on the absence rather than on the name.
 func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) {
 	if s.front == nil {
 		return nil, nil
 	}
-	lt, by, err := libraryTower(s.front.Projector)
-	if err != nil || lt == nil {
+	lt, by, err := libraryTower(s.front.Projector, o.projectorLib)
+	if err != nil {
 		return nil, err
+	}
+	if lt == nil {
+		lib, err := projectorLibrary(o.projectorLib)
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("convert: the projector %v: no statement covers its tower (stated: %s): %w",
+			s.front.Projector, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
 	pics, err := pictureLibrary()
 	if err != nil {
@@ -135,16 +151,17 @@ func statePictureRun(g *mjGraph, s *source, src jinja.Value, o options) error {
 }
 
 // StatesTower reports whether the converter states projector p's tower, so a
-// container of p written without one is a stale conversion.
+// container of p written without one is a stale conversion. It reads what this
+// build SHIPS, as Projectors does.
 func StatesTower(p Projector) bool {
-	t, _, err := libraryTower(p)
+	t, _, err := libraryTower(p, nil)
 	return err == nil && t != nil
 }
 
 // StatesVideo reports whether the converter states how a projector's tower
 // reads a video (jlm.Video).
 func StatesVideo(p Projector) bool {
-	if t, _, err := libraryTower(p); err == nil && t != nil {
+	if t, _, err := libraryTower(p, nil); err == nil && t != nil {
 		return t.Video != nil
 	}
 	return false

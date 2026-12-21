@@ -244,13 +244,15 @@ func tableFeatures() (map[string]string, error) {
 			add("convert/towertensors.json", towerTensorFeature(p, "rename", rn.Prefix+rn.Infix))
 		}
 	}
-	lib, err := projectorLibrary()
+	// The census is of what this build SHIPS: a projector supplied beside a
+	// model belongs to that conversion and to no list here.
+	lib, err := projectorLibrary(nil)
 	if err != nil {
 		return nil, err
 	}
-	var pf projectorFile
-	if err := json.Unmarshal(projectorsJSON, &pf); err != nil {
-		return nil, fmt.Errorf("convert: projectors.json: %w", err)
+	pf, err := projectorFileIn(nil)
+	if err != nil {
+		return nil, err
 	}
 	// An entry that is another's (as) is converted by that one's tower.
 	towers := map[string]*mjTower{}

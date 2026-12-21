@@ -78,7 +78,7 @@ func TestGemma3nHardRowsAreTheEmbedders(t *testing.T) {
 			y[r] *= inv
 		}
 	}
-	s, err := sourceOf(f, nil)
+	s, err := sourceOf(f, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

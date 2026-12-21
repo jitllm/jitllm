@@ -42,6 +42,9 @@ func convertCmd(args []string) error {
 		"apart from it (unsloth's MTP/mtp-*.gguf): converted as the model's prediction block")
 	modelJSON := fs.String("model-json", "", "safetensors only: convert by this model.json, ahead of "+
 		"the model's own and the built-in library's")
+	projectors := fs.String("projectors", "", "convert by this projectors.json, its entries merged over "+
+		"the built-in library's: a projector this build does not state is supplied as a file, beside a "+
+		"safetensors model or here")
 	plan := fs.Bool("plan", false, "safetensors only: read the shards' headers (by range, for a "+
 		"repository) and print the container the conversion would write -- its size, tensor count "+
 		"and anything it would refuse -- without converting")
@@ -142,6 +145,9 @@ func convertCmd(args []string) error {
 	}
 	if *modelCfg != "" {
 		opts = append(opts, convert.WithModelConfig(*modelCfg))
+	}
+	if *projectors != "" {
+		opts = append(opts, convert.WithProjectors(*projectors))
 	}
 	if st {
 		if *q8 {

@@ -60,6 +60,13 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *source) error
 		}
 		return fmt.Errorf("convert: %s is a safetensors model directory, not a GGUF", src)
 	}
+	// A GGUF is a file, so the projector library it converts by is the
+	// caller's alone; a safetensors model takes one beside it too.
+	lib, err := projectorsIn(hfDir{}, o.projectors)
+	if err != nil {
+		return err
+	}
+	o.projectorLib = lib
 	f, err := gguf.Open(src)
 	if err != nil {
 		return err
@@ -104,12 +111,12 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 	if vf == nil {
 		f = withoutAudio(f)
 	}
-	s, err := sourceOf(f, o.taken)
+	s, err := sourceOf(f, o.taken, o.projectorLib)
 	if err != nil {
 		return nil, err
 	}
 	if alone != f && s.front != nil {
-		aud, ats, err := audioOf(alone, s.front.NLayer, o.taken)
+		aud, ats, err := audioOf(alone, s.front.NLayer, o.taken, o.projectorLib)
 		if err != nil {
 			return nil, err
 		}
@@ -134,14 +141,14 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		}
 		af := vf
 		vf = withoutAudio(vf)
-		vs, err := sourceOf(vf, o.taken)
+		vs, err := sourceOf(vf, o.taken, o.projectorLib)
 		if err != nil {
 			return nil, err
 		}
 		if vs.front == nil {
 			return nil, fmt.Errorf("convert: %s carries no vision description", mmproj)
 		}
-		vp, err := projectorFor(vs.front.Projector)
+		vp, err := projectorFor(vs.front.Projector, o.projectorLib)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +168,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		}
 		s.Tensors = append(s.Tensors, vs.Tensors...)
 		// The audio half, its blocks after the vision blocks.
-		aud, ats, err := audioOf(af, s.front.NLayer, o.taken)
+		aud, ats, err := audioOf(af, s.front.NLayer, o.taken, o.projectorLib)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +238,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 // mmproj) declares, whatever its projector.
 const towerArch = "clip"
 
-func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
+func sourceOf(f *meta.File, taken map[string]bool, supplied []byte) (*source, error) {
 	vocab, err := readTensorNames()
 	if err != nil {
 		return nil, err
@@ -242,7 +249,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 	var proj *projStates
 	tower := f.Arch() == towerArch
 	if tower {
-		v, p, err := visionOf(f)
+		v, p, err := visionOf(f, supplied)
 		proj = p
 		if err != nil {
 			return nil, err

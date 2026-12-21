@@ -17,17 +17,21 @@ import (
 // for an mmproj with none or of an audio projector the library does not
 // state. The statement (projectors.json's audio entries) gives its
 // geometry, its tensors' names and layouts, and its tower.
-func audioOf(f *meta.File, nVis uint32, taken map[string]bool) (*audioFront, []jlm.Tensor, error) {
+func audioOf(f *meta.File, nVis uint32, taken map[string]bool, supplied []byte) (*audioFront, []jlm.Tensor, error) {
 	if v, ok := f.KV["clip.has_audio_encoder"]; !ok || v.Type != meta.Bool || len(v.Raw) != 1 || v.Raw[0] == 0 {
 		return nil, nil, nil
 	}
 	// Another family's audio half (Gemma 3n's) is not built: set aside
 	// (withoutAudio), as it was before this one.
 	proj, _ := f.KV["clip.audio.projector_type"].String()
-	if !slices.Contains(AudioProjectors(), proj) {
+	lib, err := projectorFileIn(supplied)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, ok := lib.Audio[proj]; !ok {
 		return nil, nil, nil
 	}
-	st, err := libraryAudio(proj)
+	st, err := libraryAudio(proj, supplied)
 	if err != nil {
 		return nil, nil, err
 	}
