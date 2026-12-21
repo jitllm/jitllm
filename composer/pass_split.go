@@ -11,8 +11,9 @@ import (
 // Split cuts a sum over a loop into contiguous segments, each element's
 // segments threads of their own writing partial planes, and a combine that
 // sums the planes. The segments double while they stay under Max, the
-// threads under twice Slots (the device's where Slots is 0), and the trips
-// divide into Block-wide blocks a segment. Where Parts is set the segments
+// threads under four times the device's resident threads (groupThreads, or
+// Fill of them where it is set), and the trips divide into Block-wide
+// blocks a segment. Where Parts is set the segments
 // are instead the most, at most Parts and a power of two, that divide the
 // trips and keep the elements' threads within the device's slots: elements
 // that fill the device alone -- a vocabulary's rows -- are not split. Where
@@ -25,9 +26,14 @@ import (
 // capacity whose threads each sum a tile of rows is always cut within a
 // workgroup, by the segments one unit of its rows takes (groupSplitRows).
 type Split struct {
-	Slots, Max, Block int
-	Parts             int
-	Group, Matrix     bool
+	Max, Block int
+	Parts      int
+	// Slots, where set, is the resident threads this split sizes against in
+	// place of the device's own: the same figure on every device, so no
+	// shipped profile states one and only a harness forcing a segment count
+	// does (BenchmarkComposedDecode's sweep).
+	Slots         int
+	Group, Matrix bool
 	// Fill is the share of the device's resident threads a workgroup split's threads stay under.
 	Fill float64
 	// Width, where set, forces a workgroup split's threads.
@@ -44,13 +50,16 @@ type Split struct {
 func (Split) Name() string { return "split" }
 
 // unstatedSlots is the resident threads a split takes on a device that
-// states none (Device.Slots 0: Metal, Vulkan without a core-count
-// extension). It is 20 SMs x 1536 threads (sm_86's per-SM thread limit), the
-// profile's target: a choice no device it applies to states.
+// states none at all: its runtime reports none, it carries no profile and
+// its architecture is not described, which is every source the tier asks
+// (engine/device/gpu's devTier.residentThreads). It is 20 SMs x 1536
+// threads (sm_86's per-SM thread limit, CUDA programming guide) -- an RTX
+// 3050 Ti's count, so it is a choice no device it applies to states, and
+// the last resort rather than the figure a Metal or Vulkan device routes to.
 const unstatedSlots = 30720
 
 // slots is the resident threads the split sizes its segments against: its
-// own, else the device's, else unstatedSlots.
+// own where a harness forced one, else the device's, else unstatedSlots.
 func (s Split) slots(d Device) int { return cmp.Or(s.Slots, d.Slots, unstatedSlots) }
 
 func (s Split) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
