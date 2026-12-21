@@ -399,14 +399,27 @@ func CarryRunGraphs(out, prev []BlockRun) {
 	}
 }
 
-// WithRunGraphs is rs with the graphs g attached to the run that reads r. A
-// run states the graphs of the blocks it covers; the rest are left as they
-// were.
+// WithRunGraphs is rs with the graphs g MERGED into the run that reads r: its
+// blocks' graphs take their place in that run's one table, beside whatever
+// programs the run already states there -- its entry, its head, its readout,
+// its taps. A run states the graphs of the blocks it covers; the rest are
+// left as they were.
+//
+// It merges rather than replaces because a conversion states a run's programs
+// in two passes: the entry and the head are stated when the family's
+// statement is read, and the blocks' graphs when the blocks are. Replacing
+// threw the first pass away, which is why those programs lived on the
+// statement as strings of their own and a run carried two graph tables.
 func WithRunGraphs(rs []BlockRun, r Reads, g *BlockGraphs) []BlockRun {
 	for i := range rs {
-		if rs[i].Use == UseReads && rs[i].Decodes() == r {
-			rs[i].Graphs = g
+		if rs[i].Use != UseReads || rs[i].Decodes() != r {
+			continue
 		}
+		if rs[i].Graphs == nil || g == nil {
+			rs[i].Graphs = g
+			continue
+		}
+		rs[i].Graphs.mergeBlocks(g)
 	}
 	return rs
 }
