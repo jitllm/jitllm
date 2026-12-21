@@ -1798,11 +1798,12 @@ func (f *Frames) Close() {
 func (f *File) Config() *Config { return f.cfg }
 
 // StatesAPicture reports whether the container states a run that reads a
-// picture AND says what that run computes. A run of no statement is a run
-// nothing can be built from, so it advertises nothing.
+// picture. A run of no statement reads nothing (BlockRun.Decodes), so it
+// advertises nothing: there is no run whose label says picture and whose
+// statement is absent, because the label IS the statement.
 func (f *File) StatesAPicture() bool {
 	for _, r := range f.BlockRuns() {
-		if r.Reads == ReadsPixels && r.Stated != nil {
+		if r.Decodes() == ReadsPixels {
 			return true
 		}
 	}

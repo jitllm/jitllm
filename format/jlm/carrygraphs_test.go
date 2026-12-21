@@ -16,8 +16,23 @@ func TestTwoRunsReadingAlikeKeepTheirOwnGraphs(t *testing.T) {
 	g := func(name string) *BlockGraphs {
 		return &BlockGraphs{Of: []uint16{0}, Graphs: []string{name}}
 	}
+	// What a run reads is its statement's, not a label: a statement with a
+	// picture's geometry decodes pixels, one that bounds its samples decodes
+	// a signal (BlockRun.Decodes). The fixture states them so the matching
+	// below is the matching the container really does.
+	decoding := func(r Reads) *Statement {
+		t := &Statement{Version: StatementVersion, Side: 32}
+		switch r {
+		case ReadsPixels:
+			t.Geometry = testGeometry()
+		case ReadsSamples:
+			t.MostSamples = 16000
+		}
+		return t
+	}
 	reads := func(r Reads, first, blocks uint32, gs *BlockGraphs) BlockRun {
-		return BlockRun{Use: UseReads, Reads: r, Owner: OwnerOther, First: first, Blocks: blocks, Graphs: gs}
+		return BlockRun{Use: UseReads, Owner: OwnerOther, First: first, Blocks: blocks,
+			Stated: decoding(r), Graphs: gs}
 	}
 	prev := []BlockRun{
 		{Use: UseTrunk, Owner: OwnerTokens, Blocks: 4, Graphs: g("the trunk's")},
@@ -38,11 +53,11 @@ func TestTwoRunsReadingAlikeKeepTheirOwnGraphs(t *testing.T) {
 	want := []string{"the trunk's", "the first picture run's", "the second picture run's", "the clip's"}
 	for i := range out {
 		if out[i].Graphs == nil {
-			t.Fatalf("VIOLATION: run %d (%v) carried no graphs", i, out[i].Reads)
+			t.Fatalf("VIOLATION: run %d (%v) carried no graphs", i, out[i].Decodes())
 		}
 		if got := out[i].Graphs.Graphs[0]; got != want[i] {
 			t.Errorf("VIOLATION: run %d (%v, %d blocks at %d) carries %q, wants %q",
-				i, out[i].Reads, out[i].Blocks, out[i].First, got, want[i])
+				i, out[i].Decodes(), out[i].Blocks, out[i].First, got, want[i])
 		}
 	}
 	// The arm that fails if the identity goes back to (use, reads): the two
@@ -54,7 +69,7 @@ func TestTwoRunsReadingAlikeKeepTheirOwnGraphs(t *testing.T) {
 	// is about nothing.
 	alike := 0
 	for i := range out {
-		if out[i].Use == UseReads && out[i].Reads == ReadsPixels {
+		if out[i].Use == UseReads && out[i].Decodes() == ReadsPixels {
 			alike++
 		}
 	}

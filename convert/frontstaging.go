@@ -193,17 +193,19 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 		return out
 	}
 	at := uint32(0)
-	add := func(r jlm.Reads, blocks, embd, ffn, outw uint32, st *jlm.Statement) {
-		out = append(out, jlm.BlockRun{Use: jlm.UseReads, Reads: r, Owner: jlm.OwnerOther,
+	// No run is labelled with what it reads: the statement attached here says
+	// it (jlm.BlockRun.Decodes), and writing it twice let the two disagree.
+	add := func(blocks, embd, ffn, outw uint32, st *jlm.Statement) {
+		out = append(out, jlm.BlockRun{Use: jlm.UseReads, Owner: jlm.OwnerOther,
 			First: at, Blocks: blocks, NEmbd: embd, NFFN: ffn, Out: outw, Stated: st})
 		at += blocks
 	}
-	add(jlm.ReadsPixels, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
+	add(v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
 	if a := v.Audio; a != nil {
-		add(jlm.ReadsSamples, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
+		add(a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}
 	if mo := v.Motion; mo != nil {
-		add(jlm.ReadsRows, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
+		add(uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
 	}
 	return out
 }

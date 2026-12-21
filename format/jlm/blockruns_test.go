@@ -43,8 +43,8 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 			t.Errorf("VIOLATION: run %d is run for %v, wants %v", i, r.Use, w.use)
 		case r.Owner != w.owner:
 			t.Errorf("VIOLATION: run %d reads %v weights, wants %v", i, r.Owner, w.owner)
-		case r.Reads != w.reads:
-			t.Errorf("VIOLATION: run %d reads %v, wants %v", i, r.Reads, w.reads)
+		case r.Decodes() != w.reads:
+			t.Errorf("VIOLATION: run %d reads %v, wants %v", i, r.Decodes(), w.reads)
 		case r.First != w.first:
 			t.Errorf("VIOLATION: run %d begins at block %d of its inventory, wants %d", i, r.First, w.first)
 		case r.Blocks != w.blocks:
@@ -90,8 +90,8 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 		{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
 		// A run the container holds blocks for and states nothing that runs
 		// them: it still takes its place, so the run after it begins past it.
-		{Use: UseReads, Reads: ReadsPixels, Owner: OwnerOther, First: 0, Blocks: 2, NEmbd: 16, NFFN: 32, Out: 32},
-		{Use: UseReads, Reads: ReadsSamples, Owner: OwnerOther, First: 2, Blocks: 1, NEmbd: 16, NFFN: 32,
+		{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: 2, NEmbd: 16, NFFN: 32, Out: 32},
+		{Use: UseReads, Owner: OwnerOther, First: 2, Blocks: 1, NEmbd: 16, NFFN: 32,
 			Out: 32, Stated: st, Graphs: gs},
 	}
 	w := &wbuf{}
@@ -102,7 +102,7 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 	}
 	for i := range in {
 		a, b := in[i], got[i]
-		if a.Use != b.Use || a.Reads != b.Reads || a.Owner != b.Owner || a.First != b.First ||
+		if a.Use != b.Use || a.Decodes() != b.Decodes() || a.Owner != b.Owner || a.First != b.First ||
 			a.Blocks != b.Blocks || a.NEmbd != b.NEmbd || a.NFFN != b.NFFN || a.Out != b.Out {
 			t.Errorf("VIOLATION: run %d was written %+v and read back %+v", i, a, b)
 		}
@@ -156,7 +156,7 @@ func TestAWrittenContainerStatesItsRuns(t *testing.T) {
 		Runs: []BlockRun{
 			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
 			{Use: UsePredict, Owner: OwnerTokens, First: 6, Blocks: 2, NEmbd: 32, NFFN: 64},
-			{Use: UseReads, Reads: ReadsSamples, Owner: OwnerOther, First: 0, Blocks: 4, NEmbd: 16, NFFN: 32, Out: 32},
+			{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: 4, NEmbd: 16, NFFN: 32, Out: 32},
 		}}
 	got, err := decodeConfig(encodeConfig(c))
 	if err != nil {

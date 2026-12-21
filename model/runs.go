@@ -13,8 +13,9 @@ import (
 // container's statement of it and the sizes of its blocks.
 type Run struct {
 	// BlockRun is the container's own record of the run, read as it was
-	// written: what it reads, where its blocks begin, how many, and their
-	// sizes. Nothing here restates it.
+	// written: where its blocks begin, how many, and their sizes. What it
+	// reads is its statement's (BlockRun.Decodes), not a field beside it.
+	// Nothing here restates it.
 	jlm.BlockRun
 	// Base is the block its first block sits at in the model's block space,
 	// which is RunBase past the run's own First.
@@ -49,7 +50,7 @@ func otherRunBlocks(c *jlm.File) int {
 // runReading is the container's run reading r, and whether one does.
 func runReading(c *jlm.File, r jlm.Reads) (jlm.BlockRun, bool) {
 	for _, in := range c.BlockRuns() {
-		if in.Owner == jlm.OwnerOther && in.Reads == r {
+		if in.Owner == jlm.OwnerOther && in.Decodes() == r {
 			return in, true
 		}
 	}
@@ -73,7 +74,7 @@ func runStating(c *jlm.File) *jlm.Statement {
 // RunOf is the index of the run reading r, -1 where none does.
 func (m *Model) RunOf(r jlm.Reads) int {
 	for i := range m.Runs {
-		if m.Runs[i].Reads == r {
+		if m.Runs[i].Decodes() == r {
 			return i
 		}
 	}
@@ -151,7 +152,7 @@ func (m *Model) buildRuns() error {
 		if in.Owner != jlm.OwnerOther {
 			continue
 		}
-		if in.Stated == nil || in.Reads == jlm.ReadsNothing {
+		if in.Decodes() == jlm.ReadsNothing {
 			continue
 		}
 		at := int(in.First)
@@ -201,7 +202,7 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 // the run.
 func (m *Model) BuildRun(r jlm.Reads, off int) (*RunGraphs, error) {
 	for _, in := range m.Container.BlockRuns() {
-		if in.Owner == jlm.OwnerOther && in.Reads == r {
+		if in.Owner == jlm.OwnerOther && in.Decodes() == r {
 			return m.buildRun(in)
 		}
 	}
@@ -232,7 +233,6 @@ type InputShape struct {
 // InputSource is an input as the API handed it, and the boundary decoder
 // that turns it into the words a segment's entry reads.
 type InputSource interface {
-	Kind() jlm.Reads
 	Shape() InputShape
 	// Decode writes the input's words and their layout into sc, over its
 	// buffers: a warm decode allocates nothing.
@@ -267,7 +267,6 @@ type PictureInput struct {
 	Last bool
 }
 
-func (p *PictureInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
 func (p *PictureInput) Shape() InputShape {
 	b := p.Img.Bounds()
@@ -289,7 +288,6 @@ type PairInput struct {
 	W, H          int
 }
 
-func (p *PairInput) Kind() jlm.Reads { return jlm.ReadsPixels }
 
 func (p *PairInput) Shape() InputShape { return InputShape{W: p.W, H: p.H, Sources: 2} }
 
@@ -302,7 +300,6 @@ func (p *PairInput) Decode(sc *InputScratch) error {
 	return nil
 }
 
-func (c *Clip) Kind() jlm.Reads { return jlm.ReadsSamples }
 
 func (c *Clip) Shape() InputShape { return InputShape{W: c.Frames(), Sources: 1} }
 

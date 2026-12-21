@@ -8,7 +8,7 @@ import "github.com/jitllm/jitllm/format/jlm"
 
 func statedFor(f *jlm.File, r jlm.Reads) *jlm.Statement {
 	for _, run := range f.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == r {
+		if run.Use == jlm.UseReads && run.Decodes() == r {
 			return run.Stated
 		}
 	}
@@ -17,7 +17,7 @@ func statedFor(f *jlm.File, r jlm.Reads) *jlm.Statement {
 
 func runFor(f *jlm.File, r jlm.Reads) jlm.BlockRun {
 	for _, run := range f.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == r {
+		if run.Use == jlm.UseReads && run.Decodes() == r {
 			return run
 		}
 	}

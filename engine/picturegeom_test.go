@@ -182,7 +182,7 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 	defer f.Close()
 	stated := jlm.Statement{}
 	for _, run := range f.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == jlm.ReadsPixels && run.Stated != nil {
+		if run.Use == jlm.UseReads && run.Decodes() == jlm.ReadsPixels && run.Stated != nil {
 			stated = *run.Stated
 		}
 	}

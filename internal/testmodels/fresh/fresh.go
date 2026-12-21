@@ -164,7 +164,7 @@ func storesAny(c *jlm.File, rs ...jlm.Role) bool {
 // where no such run does.
 func runStating(c *jlm.File, r jlm.Reads) *jlm.Statement {
 	for _, run := range c.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == r {
+		if run.Use == jlm.UseReads && run.Decodes() == r {
 			return run.Stated
 		}
 	}
@@ -174,7 +174,7 @@ func runStating(c *jlm.File, r jlm.Reads) *jlm.Statement {
 // runsReading says whether the container holds blocks for a run reading r.
 func runsReading(c *jlm.File, r jlm.Reads) bool {
 	for _, run := range c.BlockRuns() {
-		if run.Use == jlm.UseReads && run.Reads == r && run.Blocks > 0 {
+		if run.Use == jlm.UseReads && run.Decodes() == r && run.Blocks > 0 {
 			return true
 		}
 	}

@@ -6,11 +6,33 @@ import "testing"
 // through is not a picture entry. A model that reads only a clip, or only
 // rows a caller brings, states runs of its own, and reading the presence of
 // ANY such run as picture support advertises a tower the model has not got.
-// What makes a picture is a run that reads pixels AND states something that
-// runs its blocks.
+//
+// What makes a picture is the STATEMENT: a run whose statement gives a
+// picture's geometry reads pixels, and a run with no statement reads nothing
+// at all (BlockRun.Decodes). There is no run that claims pixels and states
+// nothing, because the claim and the statement are the same thing -- the case
+// this gate used to carry for that ("a picture's run stating nothing") is not
+// expressible, and a run with a bare statement, which once passed for a
+// picture's on the strength of a label beside it, now reads as nothing.
 func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
-	reads := func(r Reads, blocks uint32, stated *Statement) BlockRun {
-		return BlockRun{Use: UseReads, Reads: r, Owner: OwnerOther, Blocks: blocks, Stated: stated}
+	// A statement that decodes each thing, as the container states it.
+	decoding := func(r Reads) *Statement {
+		t := &Statement{Version: StatementVersion, Side: 32}
+		switch r {
+		case ReadsPixels:
+			t.Geometry = testGeometry()
+		case ReadsSamples:
+			t.MostSamples = 16000
+		case ReadsRows:
+			t.Asks = &Asks{}
+		}
+		return t
+	}
+	reads := func(r Reads, blocks uint32) BlockRun {
+		return BlockRun{Use: UseReads, Owner: OwnerOther, Blocks: blocks, Stated: decoding(r)}
+	}
+	bare := func(blocks uint32) BlockRun {
+		return BlockRun{Use: UseReads, Owner: OwnerOther, Blocks: blocks, Stated: &Statement{Version: StatementVersion}}
 	}
 	trunk := BlockRun{Use: UseTrunk, Owner: OwnerTokens, Blocks: 12}
 	for _, c := range []struct {
@@ -19,12 +41,13 @@ func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
 		wants bool
 	}{
 		{"no run but the trunk", []BlockRun{trunk}, false},
-		{"a clip's run alone", []BlockRun{trunk, reads(ReadsSamples, 17, &Statement{})}, false},
-		{"a denoiser's run alone", []BlockRun{trunk, reads(ReadsRows, 8, &Statement{})}, false},
-		{"a picture's run stating nothing", []BlockRun{trunk, reads(ReadsPixels, 12, nil)}, false},
-		{"a stated picture run", []BlockRun{trunk, reads(ReadsPixels, 12, &Statement{})}, true},
+		{"a clip's run alone", []BlockRun{trunk, reads(ReadsSamples, 17)}, false},
+		{"a denoiser's run alone", []BlockRun{trunk, reads(ReadsRows, 8)}, false},
+		{"a run of no statement", []BlockRun{trunk, {Use: UseReads, Owner: OwnerOther, Blocks: 12}}, false},
+		{"a run stating none of the three", []BlockRun{trunk, bare(12)}, false},
+		{"a stated picture run", []BlockRun{trunk, reads(ReadsPixels, 12)}, true},
 		{"a stated picture run beside a clip's", []BlockRun{trunk,
-			reads(ReadsPixels, 12, &Statement{}), reads(ReadsSamples, 17, &Statement{})}, true},
+			reads(ReadsPixels, 12), reads(ReadsSamples, 17)}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &File{cfg: &Config{Runs: c.runs}}

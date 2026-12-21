@@ -365,18 +365,19 @@ func (s *Instance) ready(i int) error {
 	case s.encoders[i].run != nil:
 		return nil
 	case s.encoders[i].err != nil:
-		return fmt.Errorf("model: the run reading %v did not compose: %w", s.m.Runs[i].Reads, s.encoders[i].err)
+		return fmt.Errorf("model: the run reading %v did not compose: %w", s.m.Runs[i].Decodes(), s.encoders[i].err)
 	}
-	return fmt.Errorf("model: the run reading %v has no instance", s.m.Runs[i].Reads)
+	return fmt.Errorf("model: the run reading %v has no instance", s.m.Runs[i].Decodes())
 }
 
 // inputKind is the kind of input span sp is, as its segment's statement
-// reads it; rows a caller encoded itself are a picture's.
-func (s *Instance) inputKind(sp *model.Span) jlm.Reads {
+// reads it. A span with no input carries rows the caller encoded itself,
+// which it encoded from a picture, so it counts as one.
+func (s *Instance) inputDecoded(sp *model.Span) jlm.Reads {
 	if sp.Input == nil {
 		return jlm.ReadsPixels
 	}
-	return s.m.Runs[sp.Input.Seg].Reads
+	return s.m.Runs[sp.Input.Seg].Decodes()
 }
 
 // readyFor is the index of the segment reading inputs of kind k and why the
@@ -393,12 +394,6 @@ func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 // by what the INPUT states it carries, here alone.
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
-	// The input names what it brought and the run names what it reads: this
-	// is the one place they are held to each other, and it is a check rather
-	// than a choice -- nothing below branches on either.
-	if k := in.Src.Kind(); tr.run.Reads != k {
-		return fmt.Errorf("model: an input of %v and its run reads %v", k, tr.run.Reads)
-	}
 	t := tr.run.Stated
 	if t == nil {
 		return fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: "+

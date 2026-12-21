@@ -1073,7 +1073,7 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 	// cap of their own -- they compete for the device's budget, count in the
 	// decline counters and relocate like any block.
 	if err := tr.s.SetDeviceLayers(d, -1); err != nil {
-		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Reads, err)
+		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)
 	}
 	if !tg.Chain {
 		return nil
@@ -1084,7 +1084,7 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 		n = 0
 	}
 	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Reads, err)
+		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
 	}
 	return nil
 }

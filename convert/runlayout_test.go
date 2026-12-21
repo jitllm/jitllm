@@ -56,16 +56,16 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	for i, w := range want {
 		r := reads[i]
 		switch {
-		case r.Reads != w.reads:
-			t.Errorf("VIOLATION: run %d reads %v, wants %v", i, r.Reads, w.reads)
+		case r.Decodes() != w.reads:
+			t.Errorf("VIOLATION: run %d reads %v, wants %v", i, r.Decodes(), w.reads)
 		case r.First != w.first:
-			t.Errorf("VIOLATION: the run reading %v begins at block %d, wants %d", r.Reads, r.First, w.first)
+			t.Errorf("VIOLATION: the run reading %v begins at block %d, wants %d", r.Decodes(), r.First, w.first)
 		case r.Blocks != w.blocks:
-			t.Errorf("VIOLATION: the run reading %v covers %d blocks, wants %d", r.Reads, r.Blocks, w.blocks)
+			t.Errorf("VIOLATION: the run reading %v covers %d blocks, wants %d", r.Decodes(), r.Blocks, w.blocks)
 		}
 		if r.Owner != jlm.OwnerOther {
 			t.Errorf("VIOLATION: the run reading %v reads %v weights, wants the second inventory",
-				r.Reads, r.Owner)
+				r.Decodes(), r.Owner)
 		}
 	}
 
@@ -75,7 +75,7 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	for i := 1; i < len(reads); i++ {
 		if got, prev := reads[i].First, reads[i-1]; got != prev.First+prev.Blocks {
 			t.Errorf("VIOLATION: the run reading %v begins at %d and the one before it covers %d from %d",
-				reads[i].Reads, got, prev.Blocks, prev.First)
+				reads[i].Decodes(), got, prev.Blocks, prev.First)
 		}
 	}
 	if reads[0].First != 0 {
@@ -109,11 +109,11 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	for i := 1; i < len(after); i++ {
 		if got, prev := after[i].First, after[i-1]; got != prev.First+prev.Blocks {
 			t.Errorf("VIOLATION: after the picture grew, the run reading %v begins at %d and the one "+
-				"before it covers %d from %d", after[i].Reads, got, prev.Blocks, prev.First)
+				"before it covers %d from %d", after[i].Decodes(), got, prev.Blocks, prev.First)
 		}
 		if after[i].First == reads[i].First {
 			t.Errorf("VIOLATION: the run reading %v still begins at %d after the run before it grew by 5",
-				after[i].Reads, after[i].First)
+				after[i].Decodes(), after[i].First)
 		}
 	}
 

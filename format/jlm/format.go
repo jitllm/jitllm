@@ -46,6 +46,10 @@ const Magic = "JITLLM\x00\x00"
 //
 // Revisions, newest first, each of which a previous reader would misread:
 //
+//	v37  a run of blocks carries no label for what it reads: its statement
+//	     says it (BlockRun.Decodes), so the record is one byte a run shorter
+//	v36  a run of blocks carries the statement it runs, and the container
+//	     holds no record named for a kind of input
 //	v34  the config record may state the parts outside the blocks (Front):
 //	     the head, the input rows, the readout, the prediction blocks' entry
 //	     and head, each a graph the engine decodes
@@ -81,7 +85,7 @@ const Magic = "JITLLM\x00\x00"
 //	     block, index) identity, a typed config and pre-tokenizer stages
 //	v5   Q6_K's payload is a 4-bit plus a 2-bit plane
 //	v3   no tensor is in GGUF layout
-const Version = 36
+const Version = 37
 
 // HeaderBytes is the fixed header. Everything after it is located by offset.
 // It is 192 because every offset in this header is u64; squeezing offsets

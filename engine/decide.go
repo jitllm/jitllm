@@ -392,7 +392,7 @@ func (d *Decider) answerMarked(state jinja.Value, q *DecisionQuestion) (Decision
 	inputs := inputCounts{}
 	for i := range d.pics {
 		prefix += d.pics[i].N(d.in.c.NEmbd)
-		inputs[d.in.inputKind(&d.pics[i])]++
+		inputs[d.in.inputDecoded(&d.pics[i])]++
 	}
 	ids, marks, err := markedPrompt(d.mp, d.encodePlain, state, q, d.in.MaxSeq()-prefix, inputs)
 	if err != nil {

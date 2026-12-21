@@ -222,7 +222,7 @@ func statedRun(s *jlm.Source, r jlm.Reads) *jlm.Statement {
 		return nil
 	}
 	for i := range s.Config.Runs {
-		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Reads == r {
+		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Decodes() == r {
 			return s.Config.Runs[i].Stated
 		}
 	}
@@ -234,7 +234,7 @@ func runBlocksSet(s *jlm.Source, r jlm.Reads, n uint32) {
 		return
 	}
 	for i := range s.Config.Runs {
-		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Reads == r {
+		if s.Config.Runs[i].Use == jlm.UseReads && s.Config.Runs[i].Decodes() == r {
 			s.Config.Runs[i].Blocks = n
 		}
 	}

@@ -29,7 +29,7 @@ func TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt(t *testing.T) {
 	if err := ok.Valid(); err != nil {
 		t.Fatalf("the sample statement is refused: %v", err)
 	}
-	run := []BlockRun{{Use: UseReads, Reads: ReadsRows, Owner: OwnerOther,
+	run := []BlockRun{{Use: UseReads, Owner: OwnerOther,
 		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: ok}}
 	if err := runsValid(run); err != nil {
 		t.Fatalf("a run of 2 blocks chaining 2 is refused: %v", err)
@@ -47,13 +47,13 @@ func TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt(t *testing.T) {
 	if err := bad.Valid(); err == nil {
 		t.Error("VIOLATION: one free guidance window is valid, and a scale is measured between two")
 	}
-	short := []BlockRun{{Use: UseReads, Reads: ReadsRows, Owner: OwnerOther,
+	short := []BlockRun{{Use: UseReads, Owner: OwnerOther,
 		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
 	short[0].Stated.Chain = short[0].Stated.Chain[:1]
 	if err := runsValid(short); err == nil {
 		t.Error("VIOLATION: a chain of one block for a run of two is valid, so a block runs nothing")
 	}
-	long := []BlockRun{{Use: UseReads, Reads: ReadsRows, Owner: OwnerOther,
+	long := []BlockRun{{Use: UseReads, Owner: OwnerOther,
 		First: 0, Blocks: 1, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
 	if err := runsValid(long); err == nil {
 		t.Error("VIOLATION: a chain of two blocks for a run of one is valid, so a block has no page")
@@ -64,7 +64,7 @@ func TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt(t *testing.T) {
 // survives the run's bytes. It is the statement's, not a record's: every run
 // states its asks the same way whatever it reads.
 func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
-	in := []BlockRun{{Use: UseReads, Reads: ReadsRows, Owner: OwnerOther,
+	in := []BlockRun{{Use: UseReads, Owner: OwnerOther,
 		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
 	w := &wbuf{}
 	encodeBlockRuns(w, in)

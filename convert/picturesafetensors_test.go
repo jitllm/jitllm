@@ -42,7 +42,7 @@ func TestPictureBlocksConvertFromSafetensors(t *testing.T) {
 	runs := f.BlockRuns()
 	var pic *jlm.BlockRun
 	for i := range runs {
-		if runs[i].Reads == jlm.ReadsPixels {
+		if runs[i].Decodes() == jlm.ReadsPixels {
 			pic = &runs[i]
 		}
 	}
@@ -327,7 +327,7 @@ func TestThePictureRunCarriesItsBlocksGraphs(t *testing.T) {
 
 	var pic *jlm.BlockRun
 	for _, r := range f.BlockRuns() {
-		if r.Use == jlm.UseReads && r.Reads == jlm.ReadsPixels {
+		if r.Use == jlm.UseReads && r.Decodes() == jlm.ReadsPixels {
 			pic = &r
 		}
 	}

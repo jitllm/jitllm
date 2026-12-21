@@ -3,8 +3,14 @@ package jlm
 import "fmt"
 
 // Reads is what a run of blocks reads: the representation its source hands
-// the first graph over them: the representation its
-// source hands it. It names an input, never a kind of model.
+// the first graph over them. It names an input, never a kind of model.
+//
+// It is DERIVED from the run's statement (BlockRun.Decodes) and is not stored
+// beside it. A model takes one prompt and writes one output whether its
+// prompt carries text alone or pictures and clips with it; the one thing that
+// has to be known is which encoder a piece of that prompt needs, which is this
+// and nothing more. Storing it too made the container say the same thing
+// twice, and two statements of one fact can disagree.
 type Reads uint8
 
 const (
@@ -30,6 +36,30 @@ func (r Reads) String() string {
 		return "rows"
 	}
 	return fmt.Sprintf("Reads(%d)", uint8(r))
+}
+
+// Decodes is what this run's source hands its first graph, read off the
+// statement that run carries rather than off a label beside it: a picture's
+// grid where it states one, a sampled signal where it bounds the samples it
+// takes, and the caller's own rows where a request may ask for steps. A run
+// with no statement, or one that states none of the three, reads nothing
+// outside the model.
+//
+// This is the whole of what "multi-modal" costs the engine: which encoder a
+// piece of the prompt needs. Nothing past this asks.
+func (r BlockRun) Decodes() Reads {
+	t := r.Stated
+	switch {
+	case t == nil:
+		return ReadsNothing
+	case t.Geometry != nil:
+		return ReadsPixels
+	case t.MostSamples != 0:
+		return ReadsSamples
+	case t.Asks != nil:
+		return ReadsRows
+	}
+	return ReadsNothing
 }
 
 // BlockUse is what a run of blocks is run for. It is not the inventory that
@@ -82,7 +112,6 @@ func (u BlockUse) String() string {
 // unstated one.
 type BlockRun struct {
 	Use    BlockUse
-	Reads  Reads
 	Owner  Owner
 	First  uint32
 	Blocks uint32
@@ -148,7 +177,6 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 	for i := range rs {
 		r := &rs[i]
 		w.u8(uint8(r.Use))
-		w.u8(uint8(r.Reads))
 		w.u8(uint8(r.Owner))
 		w.u32(r.First)
 		w.u32(r.Blocks)
@@ -171,12 +199,13 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 }
 
 func decodeBlockRuns(r *rbuf) []BlockRun {
-	// A run is a use, what it reads, its inventory, four widths, and a byte
-	// each for whether it carries a statement and whether it declares graphs.
+	// A run is a use, its inventory, four widths, and a byte each for whether
+	// it carries a statement and whether it declares graphs. What it reads is
+	// not among them: the statement says it (BlockRun.Decodes).
 	var out []BlockRun
-	stride := 1 + 1 + 1 + 4*5 + 1 + 1
+	stride := 1 + 1 + 4*5 + 1 + 1
 	for range r.count(stride) {
-		b := BlockRun{Use: BlockUse(r.u8()), Reads: Reads(r.u8()), Owner: Owner(r.u8()),
+		b := BlockRun{Use: BlockUse(r.u8()), Owner: Owner(r.u8()),
 			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()}
 		if r.bool() {
 			b.Stated = decodeTowerWhole(r)
@@ -238,11 +267,11 @@ func CarryRunGraphs(out, prev []BlockRun) {
 	seen := map[key]int{}
 	at := map[key][]int{}
 	for i := range out {
-		k := key{out[i].Use, out[i].Reads}
+		k := key{out[i].Use, out[i].Decodes()}
 		at[k] = append(at[k], i)
 	}
 	for j := range prev {
-		k := key{prev[j].Use, prev[j].Reads}
+		k := key{prev[j].Use, prev[j].Decodes()}
 		n := seen[k]
 		seen[k]++
 		if prev[j].Graphs == nil || n >= len(at[k]) {
@@ -257,7 +286,7 @@ func CarryRunGraphs(out, prev []BlockRun) {
 // were.
 func WithRunGraphs(rs []BlockRun, r Reads, g *BlockGraphs) []BlockRun {
 	for i := range rs {
-		if rs[i].Use == UseReads && rs[i].Reads == r {
+		if rs[i].Use == UseReads && rs[i].Decodes() == r {
 			rs[i].Graphs = g
 		}
 	}

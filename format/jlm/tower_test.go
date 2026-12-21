@@ -43,7 +43,7 @@ func statedConfig(tw *Statement, blocks uint32) *Config {
 		NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1,
 		Runs: []BlockRun{
 			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 1, NEmbd: 8, NFFN: 16},
-			{Use: UseReads, Reads: ReadsPixels, Owner: OwnerOther, First: 0, Blocks: blocks,
+			{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: blocks,
 				NEmbd: 8, NFFN: 16, Out: 8, Stated: tw},
 		}}
 }
@@ -178,7 +178,7 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 // such run or it states nothing.
 func statedOf(c *Config, r Reads) *Statement {
 	for i := range c.Runs {
-		if c.Runs[i].Use == UseReads && c.Runs[i].Reads == r {
+		if c.Runs[i].Use == UseReads && c.Runs[i].Decodes() == r {
 			return c.Runs[i].Stated
 		}
 	}
