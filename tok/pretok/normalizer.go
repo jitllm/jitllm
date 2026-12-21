@@ -111,24 +111,26 @@ type Norm struct {
 }
 
 // ParseNormalizer reads the ordered normalizer stages out of a HuggingFace
-// tokenizer.json. A file whose normalizer is null or absent has no stages,
-// which is not an error: most byte-level BPE artefacts state none.
+// tokenizer.json. A file whose normalizer is null, or which states none at
+// all, has no stages, which is not an error: most byte-level BPE artefacts
+// state none, and the library's own field is optional.
 //
-// r may hold only a prefix of the file, as for ParsePreTokenizer: the
-// normalizer sits near the top and the vocabulary below it is not read.
+// Unlike ParsePreTokenizer it reads the whole document rather than a prefix:
+// it finds the member by parsing, so a vocabulary token spelled like the key
+// cannot be taken for it, and a truncated file is a parse error rather than a
+// silent "no normalizer".
 func ParseNormalizer(r io.Reader) ([]Norm, error) {
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("tok: reading tokenizer.json: %w", err)
 	}
-	obj, null, err := NormalizerObject(b)
-	if err != nil {
-		return nil, err
+	var doc struct {
+		Normalizer json.RawMessage `json:"normalizer"`
 	}
-	if null {
-		return nil, nil
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, fmt.Errorf("tok: tokenizer.json does not parse: %w", err)
 	}
-	return ParseNormalizerValue(obj)
+	return ParseNormalizerValue(doc.Normalizer)
 }
 
 // ParseNormalizerValue reads the stages out of a normalizer value already cut
@@ -151,18 +153,6 @@ func ParseNormalizerValue(value []byte) ([]Norm, error) {
 		return nil, err
 	}
 	return ns, nil
-}
-
-// NormalizerObject returns the complete normalizer value out of a
-// tokenizer.json (or a prefix of one) by balancing braces, never by scanning
-// for a field. null reports an explicit null, which is a normalizer of no
-// stages rather than a malformed file.
-func NormalizerObject(b []byte) (obj []byte, null bool, err error) {
-	o, isNull, err := jsonMemberObject(string(b), "normalizer")
-	if err != nil {
-		return nil, false, err
-	}
-	return []byte(o), isNull, nil
 }
 
 // jsonMemberObject is the object value of a top-level member, cut out by

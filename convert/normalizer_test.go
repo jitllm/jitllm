@@ -44,16 +44,22 @@ func normBPEVocab() (vocab map[string]int32, merges []string, composed string) {
 	return vocab, []string{string(pretok.ByteToRune(0xC3)) + " " + string(pretok.ByteToRune(0xA9))}, composed
 }
 
-// normDir is a HuggingFace directory holding one tokenizer.json with the given
-// normalizer value, and a tokenizer_config.json naming the unknown token.
-func normDir(t *testing.T, model, pre, normalizer string) hfDir {
+// normTokenizerJSON is one case's artefact.
+func normTokenizerJSON(t *testing.T, model, pre, normalizer string) string {
 	t.Helper()
 	tj := fmt.Sprintf(`{"normalizer": %s, "pre_tokenizer": %s, "model": %s}`, normalizer, pre, model)
 	if !json.Valid([]byte(tj)) {
 		t.Fatalf("the case's tokenizer.json is not valid JSON:\n%s", tj)
 	}
+	return tj
+}
+
+// normDir is a HuggingFace directory holding one tokenizer.json with the given
+// normalizer value, and a tokenizer_config.json naming the unknown token.
+func normDir(t *testing.T, model, pre, normalizer string) hfDir {
+	t.Helper()
 	return hfDir{fstest.MapFS{
-		"tokenizer.json":        &fstest.MapFile{Data: []byte(tj)},
+		"tokenizer.json":        &fstest.MapFile{Data: []byte(normTokenizerJSON(t, model, pre, normalizer))},
 		"tokenizer_config.json": &fstest.MapFile{Data: []byte(`{"unk_token": "[UNK]"}`)},
 	}, "normalizer-case"}
 }
@@ -374,5 +380,55 @@ func normNoStage(t *testing.T, v *jlm.Vocab, kind jlm.PreOpKind) {
 		if op.Kind == kind {
 			t.Fatalf("a %v stage with no normalizer in the file: %+v", kind, v.Pre)
 		}
+	}
+}
+
+// TestAnAssertedTokenizerStatesItsNormalizer: the caller outranks the
+// container (RULE 7m), and a tokenizer.json states both halves of what runs
+// before the merges. Asserting one must therefore bring its normalizer, and
+// asserting one that states none must take the container's away -- both
+// visible in the ids, both ways round, so the gate cannot pass by doing
+// nothing.
+func TestAnAssertedTokenizerStatesItsNormalizer(t *testing.T) {
+	bpeModel, bpeN := normBPEModel(t)
+	const byteLevel = `{"type": "ByteLevel", "add_prefix_space": false, "use_regex": true}`
+	vocab, _, composed := normBPEVocab()
+	decomposed := []int32{vocab[string(pretok.ByteToRune(0x65))],
+		vocab[string(pretok.ByteToRune(0xCC))], vocab[string(pretok.ByteToRune(0x81))]}
+	whole := []int32{vocab[composed]}
+
+	load := func(t *testing.T, stated, asserted string) []int32 {
+		t.Helper()
+		v, err := hfVocabOf(normDir(t, bpeModel, byteLevel, stated), bpeN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var opts []tok.Option
+		if asserted != "" {
+			opts = append(opts, tok.WithTokenizer(strings.NewReader(
+				normTokenizerJSON(t, bpeModel, byteLevel, asserted))))
+		}
+		tv, err := tok.New(v, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tv.Encode("é", true)
+	}
+
+	for _, c := range []struct {
+		name             string
+		stated, asserted string
+		want             []int32
+	}{
+		{"the container alone states NFC", `{"type": "NFC"}`, "", whole},
+		{"the container alone states none", "null", "", decomposed},
+		{"the asserted file states NFC", "null", `{"type": "NFC"}`, whole},
+		{"the asserted file states none", `{"type": "NFC"}`, "null", decomposed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := load(t, c.stated, c.asserted); !slices.Equal(got, c.want) {
+				t.Errorf("Encode(%+q) = %v, want %v", "é", got, c.want)
+			}
+		})
 	}
 }
