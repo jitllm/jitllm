@@ -80,6 +80,23 @@ func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) 
 		}
 	}
 	t.Pre = pre
+	// The patch grid a fixed square is read as: a chained run reads the
+	// picture's every patch of the shape's own patch, every other the
+	// container's. Every run that reads a picture states it, which is why it
+	// is not inside the block statement below -- whether a run's blocks are
+	// one repeating graph or a staged set of their own says nothing about the
+	// grid its entry reads, and stating it there left the one staged tower
+	// (Gemma 3n's MobileNet, which states its blocks under `block` and no
+	// `graph`) with no side at all, so its entry was asked for a grid of 0.
+	// It is stated before Valid, which refuses a geometry with no side.
+	if p := s.front.PatchSize; true {
+		if len(t.Chain) > 0 && t.Shape != nil && t.Shape.Patch > 0 {
+			p = uint32(t.Shape.Patch)
+		}
+		if p > 0 {
+			t.Side = s.front.ImageSize / p
+		}
+	}
 	if err := t.Valid(); err != nil {
 		return nil, fmt.Errorf("convert: the stated tower (%v): %w", s.front.Projector, err)
 	}
@@ -89,17 +106,6 @@ func statedTower(s *source, src jinja.Value, o options) (*jlm.Statement, error) 
 	// whatever the source was, so a GGUF and a safetensors checkpoint of one
 	// family run the same blocks.
 	if lt.Graph != nil {
-		// The patch grid a fixed square is read as, resolved here: a chained
-		// tower reads the picture's every patch of the shape's own patch,
-		// every other the container's.
-		if p := uint32(0); true {
-			if p = s.front.PatchSize; len(t.Chain) > 0 && t.Shape != nil && t.Shape.Patch > 0 {
-				p = uint32(t.Shape.Patch)
-			}
-			if p > 0 {
-				t.Side = s.front.ImageSize / p
-			}
-		}
 		s.front.Statement = t
 		if err := statePictureRun(lt.Graph, s, src, o); err != nil {
 			return nil, err

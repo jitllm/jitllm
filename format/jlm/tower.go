@@ -499,6 +499,14 @@ func (t *Statement) Valid() error {
 		return fmt.Errorf("jlm: a statement of %d guidance windows, %d of them under no constraint",
 			a.Windows, a.FreeWindows)
 	}
+	// A picture's geometry says how a picture becomes squares; Side says how
+	// many patches a square is read as. With the geometry and no side the
+	// entry is asked for a grid of nothing, which surfaces as a picture of the
+	// wrong size rather than as a statement that is short, so it is refused
+	// where the statement is read.
+	if t.Geometry != nil && t.Side == 0 {
+		return fmt.Errorf("jlm: a statement of a picture's geometry and a grid of 0 patches a side")
+	}
 	for i, s := range t.Pre {
 		switch s.Kind {
 		case PreResize:
