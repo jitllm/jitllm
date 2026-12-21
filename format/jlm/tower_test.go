@@ -21,6 +21,10 @@ func sampleTower(t *testing.T) *Statement {
 			{Kind: PreCanvas, Ints: []int32{127, 127, 127, 0, 0}},
 		},
 		EntryGraph: "the entry's ops",
+		// The grid a 512-pixel square is read as at a 16-pixel patch: a
+		// statement that states a picture's geometry and no side is refused
+		// (Statement.Valid), so the fixture states one.
+		Side: 32,
 		Block: StatedBlock{NHead: 12, NKVHead: 12, HeadDim: 64, Norm: NormLayer, Eps: 1e-6, Act: act,
 			Rope:   StatedRope{Base: 10000, Dim: 32, Neox: true, Runs: []StatedRopeRun{{16, 0, 0}, {16, 1, 0}}},
 			Window: 8, Full: []int32{3, 7}},
