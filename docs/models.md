@@ -122,6 +122,12 @@ A vision model is one container: the text model's GGUF and its tower's (`clip`, 
 convert together, the text model one of the architectures above. The projector is the tower's
 `clip.projector_type`.
 
+A safetensors checkpoint reaches a projector only through the picture side of the library file
+that states its class, which today is `qwen3vl_merger` (`Qwen3_5ForConditionalGeneration`).
+Every other projector below converts from a GGUF mmproj. A projector none of them states is
+supplied as a file rather than as code: `jitllm convert -projectors <file>`, or a
+`projectors.json` beside a safetensors model, whose entries merge over the ones here.
+
 | Projector | Models |
 |---|---|
 | `d1omni_v` | d1-omni-600M's vision half (LFM2-VL's tower and projector, bilinear tiles; its rows a prefix of the decision prompt) |

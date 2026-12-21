@@ -543,7 +543,7 @@ func hfSourceLoaded(dir string, fs []*safetensors.File, opts ...Option) (*source
 	for _, fn := range opts {
 		fn(&o)
 	}
-	s, err := hfSourceWith(dirFiles(dir), fs, o.modelJSON, o.textOnly, nil, nil, nil)
+	s, err := hfSourceWith(dirFiles(dir), fs, o.modelJSON, o.textOnly, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}

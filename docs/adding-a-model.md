@@ -291,6 +291,16 @@ and a statement handed in is held to the same rules as a library file: a
 class it states has to be one the `config.json` declares, a GGUF architecture
 one the file declares, and a graph it `use`s has to be a graph of the set.
 
+A projector is supplied the same way: `jitllm convert -projectors my.json ...`,
+or a `projectors.json` in a safetensors model's own directory. Its entries
+merge over the built-in library's rather than replacing it, so a file of one
+entry adds one projector, and an entry under a name the library already states
+replaces that one. A supplied file states `projectors`, `audio` and `motion`
+and nothing else, and its entries state no `code` (that number is what a
+container written before the projector's label carried in its place). A
+statement naming a projector nothing states is refused at conversion, which
+names the projectors that are stated.
+
 ## When an op is missing
 
 If the model computes something the op language cannot express, the work is

@@ -607,13 +607,6 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 				"and not carried or it is unstated, not both", name, u.Prefix)
 		}
 	}
-	// The projector is the picture side's one name out of the projector
-	// library, and a misspelling is one keystroke from a tower that converts.
-	if ps := mj.Pictures; ps != nil {
-		if err := statesProjector(name, ps.Projector); err != nil {
-			return nil, err
-		}
-	}
 	// A file of no class states a GGUF architecture's graph alone, or a
 	// graph other files' blocks use (mjUse).
 	if len(mj.Classes) == 0 && mj.Graph != nil {
@@ -752,6 +745,17 @@ func libraryFiles() ([]*modelJSON, error) {
 		mj, err := parseModelJSON(b, "convert/"+p, names)
 		if err != nil {
 			return nil, err
+		}
+		// The projector is the picture side's one name out of the projector
+		// library, and a misspelling is one keystroke from a tower that
+		// converts. A file of the library is held to this build's projectors;
+		// one supplied to a conversion is held to them and to the
+		// projectors.json supplied beside it, where the conversion reads both
+		// (hfSourceWith).
+		if ps := mj.Pictures; ps != nil {
+			if err := statesProjector(mj.name, ps.Projector, nil); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, mj)
 	}
@@ -965,7 +969,7 @@ func WithTextOnly() Option {
 
 // hfArchFor is the entry a model converts by: the caller's model.json, the
 // directory's, or the library's.
-func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
+func hfArchFor(dir hfDir, c *hfConfig, caller string, supplied []byte) (*hfArch, error) {
 	var mj *modelJSON
 	names, err := readTensorNames()
 	if err != nil {
@@ -1000,6 +1004,17 @@ func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
 		}
 		if mj == nil {
 			return nil, classRefusal(c)
+		}
+	}
+	// The projector is the picture side's one name out of the projector
+	// library, and a misspelling is one keystroke from a tower that converts:
+	// refused by what the statement says, before it is compared with the
+	// model it was asked to convert, so the refusal names the typo and not
+	// whatever else the pair disagrees on. The library is this build's and
+	// the projectors.json supplied to this conversion.
+	if ps := mj.Pictures; ps != nil {
+		if err := statesProjector(mj.name, ps.Projector, supplied); err != nil {
+			return nil, err
 		}
 	}
 	if !slices.ContainsFunc(c.Architectures, func(a string) bool { return slices.Contains(mj.Classes, a) }) {

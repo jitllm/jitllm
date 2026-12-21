@@ -1204,12 +1204,12 @@ func (t *mjTower) graphs() []*mjGraph {
 
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
-func libraryTower(p Projector) (*mjTower, string, error) {
-	e, err := projectorFor(p)
+func libraryTower(p Projector, supplied []byte) (*mjTower, string, error) {
+	e, err := projectorFor(p, supplied)
 	if err != nil || e == nil || e.Statement == nil {
 		return nil, "", err
 	}
-	return e.Statement, "convert/projectors.json", nil
+	return e.Statement, e.from, nil
 }
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
