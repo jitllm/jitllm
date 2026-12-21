@@ -228,6 +228,9 @@ func TestWireConstants(t *testing.T) {
 		{"VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT", pipeStageRequireFullSubgroups, 0x00000002},
 		{"VK_SHADER_STAGE_COMPUTE_BIT", stageCompute, 0x00000020},
 		{"VK_API_VERSION_1_1", apiVersion11, 4198400},
+		{"VK_API_VERSION_1_2", apiVersion12, 4202496},
+		{"VK_API_VERSION_1_3", apiVersion13, 4206592},
+		{"VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES", stDotProdFeat, 1000280000},
 
 		// The cooperative-matrix three. Extension 507's base is 1000506000 and
 		// the features struct is the first. A pNext entry with an unknown sType
@@ -251,6 +254,9 @@ func TestWireConstants(t *testing.T) {
 	}
 	if extSubgroupSizeControl != "VK_EXT_subgroup_size_control" {
 		t.Errorf("extension name %q, C says VK_EXT_subgroup_size_control", extSubgroupSizeControl)
+	}
+	if extShaderIntegerDotProduct != "VK_KHR_shader_integer_dot_product" {
+		t.Errorf("extension name %q, C says VK_KHR_shader_integer_dot_product", extShaderIntegerDotProduct)
 	}
 	// The ranking, stated as an order rather than as five separate numbers.
 	if !(devTypeRank(devTypeDiscrete) > devTypeRank(devTypeIntegrated) &&

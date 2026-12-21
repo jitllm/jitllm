@@ -158,13 +158,14 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 	}
 	d.name = drv.deviceName(d.dev, ord)
 	d.uuid, d.uuidOK = drv.deviceUUID(d.dev)
-	d.Target = "sm_86"
-	if drv.cuDeviceGetAttribute != nil {
-		var maj, min int32
-		if drv.cuDeviceGetAttribute(&maj, attrCCMajor, d.dev) == 0 &&
-			drv.cuDeviceGetAttribute(&min, attrCCMinor, d.dev) == 0 && maj > 0 {
-			d.Target = fmt.Sprintf("sm_%d%d", maj, min)
+	if err := drv.readTarget(d); err != nil {
+		// The context is already created, and Close cannot be used here: it
+		// unlocks the OS thread that OpenDevice's error path unlocks too.
+		if drv.cuCtxDestroy != nil {
+			drv.cuCtxDestroy(d.ctx)
 		}
+		d.ctx = 0
+		return nil, err
 	}
 	// Threads the card can hold resident, asked rather than guessed: the
 	// attention split (tier.accSplitFor) needs a target thread count, and it
@@ -214,6 +215,47 @@ func (drv *Driver) openDevice(ord int) (*Device, error) {
 		d.integrated = drv.cuDeviceGetAttribute(&integ, attrIntegrated, d.dev) == 0 && integ != 0
 	}
 	return d, nil
+}
+
+// readTarget reads this device's compute capability
+// (CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR and _MINOR, cuDeviceGetAttribute
+// in the CUDA Driver API) into Target.
+//
+// It is the one attribute here with no default. Target is the PTX .target of
+// every kernel this card compiles, the input to the matrix-instruction choice
+// (ptx.QuadPairTiles) and the device's Arch(): a substituted architecture hands
+// a Volta card Ampere matrix forms and PTX its driver refuses, and hides a newer
+// card's own forms behind a target ptxas silently accepts. So an unreadable
+// capability is a refusal naming the attribute, never a guess -- and never the
+// card's NAME, which is not a capability and which two different cards share.
+func (drv *Driver) readTarget(d *Device) error {
+	if drv.cuDeviceGetAttribute == nil {
+		return fmt.Errorf("cuda: device %d (%s): this driver has no cuDeviceGetAttribute, so its "+
+			"compute capability cannot be read and there is no architecture to emit PTX for",
+			d.ord, d.name)
+	}
+	var maj, min int32
+	for _, a := range [2]struct {
+		name string
+		attr int32
+		out  *int32
+	}{
+		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR", attrCCMajor, &maj},
+		{"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR", attrCCMinor, &min},
+	} {
+		if r := drv.cuDeviceGetAttribute(a.out, a.attr, d.dev); r != 0 {
+			return fmt.Errorf("cuda: device %d (%s): cuDeviceGetAttribute(%s): %s; that is the PTX "+
+				"target every kernel on this card is emitted for, and nothing may stand in for it",
+				d.ord, d.name, a.name, drv.errStr(r))
+		}
+	}
+	if maj <= 0 {
+		return fmt.Errorf("cuda: device %d (%s): cuDeviceGetAttribute states "+
+			"CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = %d, which names no architecture to "+
+			"emit PTX for", d.ord, d.name, maj)
+	}
+	d.Target = fmt.Sprintf("sm_%d%d", maj, min)
+	return nil
 }
 
 // NUMANode is the host memory node the card's link hangs off, from its PCI

@@ -522,6 +522,11 @@ const (
 	// and VkPhysicalDeviceSubgroupProperties core. A device below it answers
 	// nothing here, which is a refusal and not a crash.
 	apiVersion11 = 1<<22 | 1<<12
+	// VK_API_VERSION_1_2 and VK_API_VERSION_1_3. 1.3 is where
+	// shaderIntegerDotProduct became core; below it the feature exists only
+	// where VK_KHR_shader_integer_dot_product does. See readDotProduct.
+	apiVersion12 = 1<<22 | 2<<12
+	apiVersion13 = 1<<22 | 3<<12
 )
 
 // physProps2 is VkPhysicalDeviceProperties2, 840 bytes: the same payload the
