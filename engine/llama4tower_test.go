@@ -190,7 +190,7 @@ func TestLlama4TowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: a cell's positions counted from zero.
-	rope := &statedOf(m, jlm.ReadsPixels).Block.Rope
+	rope := &segOf(m, jlm.ReadsPixels).Rope
 	rope.Origin = 0
 	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	rope.Origin = 1

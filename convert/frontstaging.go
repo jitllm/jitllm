@@ -93,6 +93,10 @@ type vision struct {
 	// because one contains another.
 	Audio  *audioFront
 	Motion *denoiser
+	// Blocks is what the picture run states its blocks from, as the run
+	// carries it (jlm.BlockRun's block fields); the zero value for a run
+	// whose statement chains its blocks, each a program of its own.
+	Blocks jlm.BlockRun
 	// Statement is the statement the picture's run carries (jlm.Statement), nil until
 	// it is stated.
 	Statement *jlm.Statement
@@ -195,17 +199,20 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 	at := uint32(0)
 	// No run is labelled with what it reads: the statement attached here says
 	// it (jlm.BlockRun.Decodes), and writing it twice let the two disagree.
-	add := func(blocks, embd, ffn, outw uint32, st *jlm.Statement) {
-		out = append(out, jlm.BlockRun{Use: jlm.UseReads, Owner: jlm.OwnerOther,
-			First: at, Blocks: blocks, NEmbd: embd, NFFN: ffn, Out: outw, Stated: st})
+	// b carries what the run states its blocks from; a chained run states
+	// each block as a program of its own and leaves it zero.
+	add := func(b jlm.BlockRun, blocks, embd, ffn, outw uint32, st *jlm.Statement) {
+		b.Use, b.Owner, b.Stated = jlm.UseReads, jlm.OwnerOther, st
+		b.First, b.Blocks, b.NEmbd, b.NFFN, b.Out = at, blocks, embd, ffn, outw
+		out = append(out, b)
 		at += blocks
 	}
-	add(v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
+	add(v.Blocks, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
 	if a := v.Audio; a != nil {
-		add(a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
+		add(jlm.BlockRun{}, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}
 	if mo := v.Motion; mo != nil {
-		add(uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
+		add(jlm.BlockRun{}, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
 	}
 	return out
 }

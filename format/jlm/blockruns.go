@@ -62,6 +62,58 @@ func (r BlockRun) Decodes() Reads {
 	return ReadsNothing
 }
 
+// blocksValid is why the facts a run states its blocks from do not add up,
+// nil when they do. They are held here, beside where they are written, rather
+// than in the statement, which says how the run's INPUT becomes rows and not
+// what a block of it does.
+func (r BlockRun) blocksValid() error {
+	if r.Stated != nil && len(r.Stated.Chain) > 0 {
+		if r.NHead != 0 || r.NKVHead != 0 || r.HeadDim != 0 || len(r.Rope.Runs) > 0 || r.Window != 0 {
+			return fmt.Errorf("jlm: the run of %d blocks at %d chains %d block(s), each a program of its own, "+
+				"and states a repeated block beside them", r.Blocks, r.First, len(r.Stated.Chain))
+		}
+		return nil
+	}
+	if r.Use != UseReads {
+		return nil
+	}
+	switch {
+	case r.NHead == 0 || r.NKVHead == 0 || r.HeadDim == 0 || r.NHead%r.NKVHead != 0:
+		return fmt.Errorf("jlm: the run of %d blocks at %d states %d heads over %d kv heads of %d",
+			r.Blocks, r.First, r.NHead, r.NKVHead, r.HeadDim)
+	case r.Norm != NormLayer && r.Norm != NormRMS:
+		return fmt.Errorf("jlm: the run of %d blocks at %d normalizes by kind %d", r.Blocks, r.First, r.Norm)
+	case r.Eps <= 0:
+		return fmt.Errorf("jlm: the run of %d blocks at %d has an epsilon of %v", r.Blocks, r.First, r.Eps)
+	}
+	if err := r.Act.Valid(); err != nil {
+		return fmt.Errorf("jlm: the run of %d blocks at %d: its activation: %w", r.Blocks, r.First, err)
+	}
+	if rp := r.Rope; len(rp.Runs) > 0 {
+		pairs := int32(0)
+		for _, run := range rp.Runs {
+			if run.Pairs <= 0 || run.Axis < 0 || run.Axis > 1 || run.Freq < 0 {
+				return fmt.Errorf("jlm: the run of %d blocks at %d states a rotary run %+v", r.Blocks, r.First, run)
+			}
+			pairs += run.Pairs
+		}
+		if rp.Base <= 0 || rp.Dim <= 0 || 2*pairs > int32(r.HeadDim) {
+			return fmt.Errorf("jlm: the run of %d blocks at %d turns %d pairs of a %d-wide head at base %v over %d",
+				r.Blocks, r.First, pairs, r.HeadDim, rp.Base, rp.Dim)
+		}
+	}
+	if r.Window < 0 || len(r.Full) > 0 && r.Window == 0 {
+		return fmt.Errorf("jlm: the run of %d blocks at %d attends windows of %d with %d whole-input blocks",
+			r.Blocks, r.First, r.Window, len(r.Full))
+	}
+	for _, i := range r.Full {
+		if i < 0 {
+			return fmt.Errorf("jlm: the run of %d blocks at %d names whole-input block %d", r.Blocks, r.First, i)
+		}
+	}
+	return nil
+}
+
 // BlockUse is what a run of blocks is run for. It is not the inventory that
 // holds its weights: a model's trunk, its head blocks and its prediction
 // blocks all bind the token blocks' weights, so what a run is FOR cannot be
@@ -118,6 +170,35 @@ type BlockRun struct {
 	// NEmbd and NFFN are its blocks' widths, and Out the width of the rows
 	// its last graph writes into the prompt.
 	NEmbd, NFFN, Out uint32
+	// What its blocks DO, stated here rather than in a record of their own: a
+	// run's blocks are blocks, and the facts one is built from are the facts
+	// the trunk's are built from. They sat in a StatedBlock hanging off the
+	// statement, which is why the loader carried a RunConfig whose whole job
+	// was copying them into the record every other block is read through.
+	//
+	// A run whose statement CHAINS its blocks states each as a program of its
+	// own and repeats none, so it leaves all of these zero (blocksValid).
+	NHead, NKVHead, HeadDim uint32
+	Norm                    NormKind
+	Eps                     float32
+	// AttnScale is the score scale, 0 for 1/sqrt(HeadDim).
+	AttnScale float32
+	// Act is the MLP's activation over its gate and up where gated, its up
+	// alone where not.
+	Act Expr
+	// Rope turns q and k by the rows' places on the run's grid; none where it
+	// has no runs.
+	Rope StatedRope
+	// Window, where set, is the side in rows of the square windows the rows
+	// are ordered in -- the grid's windows in raster order, those at its right
+	// and lower edges cut to it, each window's merge windows in raster order
+	// -- and a block attends within its row's; Full the blocks, counted from
+	// the run's first, that attend the whole input.
+	Window int32
+	Full   []int32
+	// VNorm says v takes an RMS norm over each head with no weight (Gemma
+	// 4's); q's and k's norms are the block's tensors where it holds them.
+	VNorm bool
 	// Stated are its graphs, nil where the container holds its blocks and
 	// states nothing that runs them.
 	Stated *Statement
@@ -183,6 +264,29 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 		w.u32(r.NEmbd)
 		w.u32(r.NFFN)
 		w.u32(r.Out)
+		w.u32(r.NHead)
+		w.u32(r.NKVHead)
+		w.u32(r.HeadDim)
+		w.u8(uint8(r.Norm))
+		w.f32(r.Eps)
+		w.f32(r.AttnScale)
+		encodeExpr(w, &r.Act)
+		w.f32(r.Rope.Base)
+		w.i32(r.Rope.Dim)
+		w.bool(r.Rope.Neox)
+		w.i32(r.Rope.Origin)
+		w.u32(uint32(len(r.Rope.Runs)))
+		for _, rr := range r.Rope.Runs {
+			w.i32(rr.Pairs)
+			w.i32(rr.Axis)
+			w.i32(rr.Freq)
+		}
+		w.i32(r.Window)
+		w.u32(uint32(len(r.Full)))
+		for _, i := range r.Full {
+			w.i32(i)
+		}
+		w.bool(r.VNorm)
 		// The statement a run runs, carried by the run: a reader takes it
 		// whole and never asks what kind of input it is for.
 		w.bool(r.Stated != nil)
@@ -199,14 +303,28 @@ func encodeBlockRuns(w *wbuf, rs []BlockRun) {
 }
 
 func decodeBlockRuns(r *rbuf) []BlockRun {
-	// A run is a use, its inventory, four widths, and a byte each for whether
-	// it carries a statement and whether it declares graphs. What it reads is
-	// not among them: the statement says it (BlockRun.Decodes).
+	// A run is a use, its inventory, four widths, the facts its blocks are
+	// built from, and a byte each for whether it carries a statement and
+	// whether it declares graphs. What it READS is not among them: the
+	// statement says it (BlockRun.Decodes).
 	var out []BlockRun
-	stride := 1 + 1 + 4*5 + 1 + 1
+	stride := 1 + 1 + 4*5 + 4*3 + 1 + 4 + 4 + 1 + 4 + 1 + 4 + 4 + 4 + 4 + 1 + 1
 	for range r.count(stride) {
 		b := BlockRun{Use: BlockUse(r.u8()), Owner: Owner(r.u8()),
 			First: r.u32(), Blocks: r.u32(), NEmbd: r.u32(), NFFN: r.u32(), Out: r.u32()}
+		b.NHead, b.NKVHead, b.HeadDim = r.u32(), r.u32(), r.u32()
+		b.Norm = NormKind(r.u8())
+		b.Eps, b.AttnScale = r.f32(), r.f32()
+		decodeExpr(r, &b.Act)
+		b.Rope.Base, b.Rope.Dim, b.Rope.Neox, b.Rope.Origin = r.f32(), r.i32(), r.bool(), r.i32()
+		for range r.count(12) {
+			b.Rope.Runs = append(b.Rope.Runs, StatedRopeRun{Pairs: r.i32(), Axis: r.i32(), Freq: r.i32()})
+		}
+		b.Window = r.i32()
+		for range r.count(4) {
+			b.Full = append(b.Full, r.i32())
+		}
+		b.VNorm = r.bool()
 		if r.bool() {
 			b.Stated = decodeTowerWhole(r)
 		}

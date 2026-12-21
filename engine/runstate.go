@@ -154,7 +154,7 @@ func (in *Instance) newRun(run *model.Run) (*runState, error) {
 func (in *Instance) newRunState(run *model.Run) (*runState, error) {
 	tg, base := run.Graphs, run.Base
 	n := tg.Rows
-	c := model.RunConfig(base, n, run.Dims(), run.Stated)
+	c := model.RunConfig(base, n, run.Dims(), run.BlockRun)
 	hi := base + len(tg.Blocks)
 	if tg.Chain {
 		// A chain's blocks run as forms over their own grids (chainRun),

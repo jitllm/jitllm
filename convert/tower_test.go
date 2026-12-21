@@ -277,9 +277,9 @@ func TestLlavaStatesItsTower(t *testing.T) {
 	// The activation is what the block STATES, so the gate compares the
 	// stated expression against quick-GELU's, not a flag beside it.
 	quick, qerr := jlm.FlaggedActivation(jlm.FlagQuickGELU, false)
-	if blocksFor(f, jlm.ReadsPixels) != 23 || qerr != nil || !reflect.DeepEqual(v.Block.Act, quick) {
+	if blocksFor(f, jlm.ReadsPixels) != 23 || qerr != nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, quick) {
 		t.Errorf("%d blocks, the activation %+v; want the file's 23 under CLIP's quick-GELU %+v",
-			blocksFor(f, jlm.ReadsPixels), v.Block.Act, quick)
+			blocksFor(f, jlm.ReadsPixels), runFor(f, jlm.ReadsPixels).Act, quick)
 	}
 	if s := tw.Span; s.Mark != "<image>\n" || s.AfterText != "\n" || s.Bidir {
 		t.Errorf("the picture's span is %+v, want the processor's \"<image>\" and its newline", s)
@@ -383,8 +383,8 @@ func TestInternVLStatesItsTower(t *testing.T) {
 	}
 	var erf jlm.ExprBuilder
 	erf.GELUErf(jlm.Operand(0))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, erf.T) {
-		t.Errorf("the blocks' activation is %+v, want the exact GELU", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, erf.T) {
+		t.Errorf("the blocks' activation is %+v, want the exact GELU", runFor(f, jlm.ReadsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -460,8 +460,8 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 	if op := storedAttrs(t, tw.EntryGraph, "patchify"); op.Span != 14 || op.Width != 2 || op.Offset != 0 {
 		t.Errorf("the patches are %+v, want 14 a side in 2x2 windows' order", op)
 	}
-	hd := embdFor(f, jlm.ReadsPixels) / v.Block.NHead
-	if r := tw.Block.Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
+	hd := embdFor(f, jlm.ReadsPixels) / runFor(f, jlm.ReadsPixels).NHead
+	if r := runFor(f, jlm.ReadsPixels).Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
 		!reflect.DeepEqual(r.Runs, []jlm.StatedRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
 		t.Errorf("the blocks' rotary is %+v, want NEOX at 10000 over %d, %d pairs the row's and %d the column's", r, hd/2, hd/4, hd/4)
 	}
@@ -474,8 +474,8 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 	}
 	var quick jlm.ExprBuilder
 	quick.QuickGELU(jlm.Operand(0))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, quick.T) {
-		t.Errorf("the blocks' activation is %+v, want quick_gelu", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, quick.T) {
+		t.Errorf("the blocks' activation is %+v, want quick_gelu", runFor(f, jlm.ReadsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -524,13 +524,13 @@ func TestQwen25VLStatesItsTower(t *testing.T) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
 	}
-	if b := tw.Block; b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
+	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
 		t.Errorf("the blocks are norm %v, windows of %d, whole-picture blocks %v; want RMSNorm, 8 and [1 3]", b.Norm, b.Window, b.Full)
 	}
 	var silu jlm.ExprBuilder
 	silu.Fn(jlm.FnMul, silu.SiLU(jlm.Operand(0)), jlm.Operand(1))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, silu.T) {
-		t.Errorf("the blocks' activation is %+v, want the gated SiLU", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, silu.T) {
+		t.Errorf("the blocks' activation is %+v, want the gated SiLU", runFor(f, jlm.ReadsPixels).Act)
 	}
 	head := storedKinds(t, tw.HeadGraph)
 	if want := []string{"norm", "fold", "matvec", "expr", "matvec", "gather_rows"}; !reflect.DeepEqual(head, want) {
@@ -599,7 +599,7 @@ func TestQwen35VLStatesItsTower(t *testing.T) {
 	}
 	var gelu jlm.ExprBuilder
 	gelu.GELUTanh(jlm.Operand(0))
-	if b := tw.Block; b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
+	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
 		t.Errorf("the blocks are norm %v, windows of %d, activation %+v; want LayerNorm, none, the ungated GELU-tanh", b.Norm, b.Window, b.Act)
 	}
 	head := storedKinds(t, tw.HeadGraph)
@@ -701,9 +701,9 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := statedFor(f, jlm.ReadsPixels)
-		if v == nil || !reflect.DeepEqual(v.Block.Act, want) {
+		if v == nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, want) {
 			f.Close()
-			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, v.Block.Act, want)
+			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, runFor(f, jlm.ReadsPixels).Act, want)
 		}
 		f.Close()
 	}

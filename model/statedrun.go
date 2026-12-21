@@ -718,8 +718,8 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 			tg.Videos = append(tg.Videos, cl)
 		}
 	}
-	if r := st.Block.Rope; len(r.Runs) > 0 {
-		tg.Table, tg.Planes = runRotary(st)
+	if r := in.Rope; len(r.Runs) > 0 {
+		tg.Table, tg.Planes = runRotary(in)
 	}
 	// Where this run's blocks begin in the inventory that holds them. The
 	// generic builder takes it as its off; this one took 0, which binds the
@@ -988,12 +988,12 @@ func runEntry(st *jlm.Statement, px uint8, grid, extra, side, maxPix int, f grap
 	return b.G, band, graph.Verify(b.G, f)
 }
 
-// runRotary is the blocks' rotary as the tower's table turns it: the
-// table graph over each row's cell of the picture's grid (graph.RopeTable
-// .Grid), and its planes -- every pair's frequency, then its axis, 0 a
-// cell's row and 1 its column.
-func runRotary(st *jlm.Statement) (*graph.Graph, []float32) {
-	rp := st.Block.Rope
+// runRotary is the run's blocks' rotary as their table turns it: the table
+// graph over each row's cell of the run's grid (graph.RopeTable.Grid), and
+// its planes -- every pair's frequency, then its axis, 0 a cell's row and 1
+// its column.
+func runRotary(in jlm.BlockRun) (*graph.Graph, []float32) {
+	rp := in.Rope
 	r := nn.Rope{NRot: int(rp.Dim), Base: float64(rp.Base), Neox: rp.Neox}
 	var axes []float32
 	for _, run := range rp.Runs {
@@ -1002,21 +1002,21 @@ func runRotary(st *jlm.Statement) (*graph.Graph, []float32) {
 			axes = append(axes, float32(run.Axis))
 		}
 	}
-	return composer.TableGraph(RunRotaryOf(st), 0), append(r.TabPlanes(len(axes)), axes...)
+	return composer.TableGraph(RunRotaryOf(in), 0), append(r.TabPlanes(len(axes)), axes...)
 }
 
 // RunRotaryOf is the blocks' rotary as their graphs state it: every turned
 // pair's element, each row's position the cell of the grid in the order the
 // patch gather lays the rows out (the stated shape's merge and lead rows).
-func RunRotaryOf(st *jlm.Statement) graph.Rotary {
-	g := graph.Rotary{Base: float64(st.Block.Rope.Base), Grid: true}
-	for _, run := range st.Block.Rope.Runs {
+func RunRotaryOf(in jlm.BlockRun) graph.Rotary {
+	g := graph.Rotary{Base: float64(in.Rope.Base), Grid: true}
+	for _, run := range in.Rope.Runs {
 		g.NRot += 2 * int(run.Pairs)
 	}
-	if sh := st.Shape; sh != nil {
-		g.Lead, g.Merge, g.Window = int(sh.Lead), int(sh.Merge), int(sh.Window)
+	if st := in.Stated; st != nil && st.Shape != nil {
+		g.Lead, g.Merge, g.Window = int(st.Shape.Lead), int(st.Shape.Merge), int(st.Shape.Window)
 	}
-	g.Origin = int(st.Block.Rope.Origin)
+	g.Origin = int(in.Rope.Origin)
 	return g
 }
 
@@ -1195,17 +1195,20 @@ func rowsOrLive(g *graph.Graph, v graph.ValueID, rows int) int {
 // writes.
 type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 
-// towerConfig is the tower's segment as a Config: its blocks' geometry,
-// attending both ways, with its own rotary where it turns q and k and no
-// vocabulary. Its block indices are the model's (base on), so a block is
-// asked by the index it runs at.
-func RunConfig(base, rows int, d RunDims, st *jlm.Statement) *Config {
-	b := &st.Block
-	r := RunRotaryOf(st)
-	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(b.NHead),
-		NKVHead: int(b.NKVHead), HeadDim: int(b.HeadDim), NFFN: d.NFFN, NCtx: rows,
-		RMSEps: float64(b.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
-		NRot: r.NRot, RopeBase: r.Base, RopeNeox: b.Rope.Neox, LayerNorm: b.Norm == jlm.NormLayer}
+// RunConfig is a run's blocks as a Config: the facts the RUN states them
+// from, read straight, attending both ways, with its own rotary where it
+// turns q and k and no vocabulary. Its block indices are the model's (base
+// on), so a block is asked by the index it runs at.
+//
+// Nothing is translated here: the run states its blocks in the same fields
+// the trunk's are stated in, so this only places them in the record every
+// block is read through.
+func RunConfig(base, rows int, d RunDims, in jlm.BlockRun) *Config {
+	r := RunRotaryOf(in)
+	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(in.NHead),
+		NKVHead: int(in.NKVHead), HeadDim: int(in.HeadDim), NFFN: d.NFFN, NCtx: rows,
+		RMSEps: float64(in.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
+		NRot: r.NRot, RopeBase: r.Base, RopeNeox: in.Rope.Neox, LayerNorm: in.Norm == jlm.NormLayer}
 }
 
 // pictureLayout is how a decoded picture's samples sit in the step's picture

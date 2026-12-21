@@ -81,7 +81,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec := statedOf(m, jlm.ReadsPixels)
+	rec := segOf(m, jlm.ReadsPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
@@ -101,7 +101,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	}
 	var undo func()
 	violate("the table resampled with aligned corners", func() {
-		undo = storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+		undo = storedEdit(t, &rec.Stated.EntryGraph, func(g *graph.Graph) int {
 			n := 0
 			for i := range g.Ops {
 				if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
@@ -112,7 +112,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		})
 	}, func() { undo() })
 	violate("the merge read as four raster rows", func() {
-		undo = storedEdit(t, &rec.HeadGraph, func(g *graph.Graph) int {
+		undo = storedEdit(t, &rec.Stated.HeadGraph, func(g *graph.Graph) int {
 			n := 0
 			for i := range g.Ops {
 				if o := &g.Ops[i]; o.Kind == graph.OpRegroup {
@@ -122,14 +122,14 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 			return n
 		})
 	}, func() { undo() })
-	runs := slices.Clone(rec.Block.Rope.Runs)
+	runs := slices.Clone(rec.Rope.Runs)
 	violate("the rotary's row and column swapped", func() {
-		for i := range rec.Block.Rope.Runs {
-			rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+		for i := range rec.Rope.Runs {
+			rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 		}
-	}, func() { copy(rec.Block.Rope.Runs, runs) })
+	}, func() { copy(rec.Rope.Runs, runs) })
 	violate("the rotary's halves read as adjacent pairs",
-		func() { rec.Block.Rope.Neox = false }, func() { rec.Block.Rope.Neox = true })
+		func() { rec.Rope.Neox = false }, func() { rec.Rope.Neox = true })
 }
 
 // samePixels fails t unless every sample of got is want's within 2e-4: the

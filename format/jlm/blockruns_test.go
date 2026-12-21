@@ -1,6 +1,30 @@
 package jlm
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+// reading is a run of blocks over an input, stating what its blocks are: a
+// run whose blocks do not add up is refused where it is read (blocksValid),
+// so a fixture states them rather than leaving them zero.
+func reading(t *testing.T, first, blocks uint32) BlockRun {
+	t.Helper()
+	act, err := FlaggedActivation(FlagGELU, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return BlockRun{Use: UseReads, Owner: OwnerOther, First: first, Blocks: blocks,
+		NEmbd: 16, NFFN: 32, Out: 32, NHead: 4, NKVHead: 4, HeadDim: 8, Norm: NormRMS, Eps: 1e-5, Act: act}
+}
+
+// stating is reading with a statement and a graph table on it.
+func stating(t *testing.T, first, blocks uint32, st *Statement, gs *BlockGraphs) BlockRun {
+	t.Helper()
+	r := reading(t, first, blocks)
+	r.Stated, r.Graphs = st, gs
+	return r
+}
 
 // TestEveryRunStatesWhatItIsForAndWhereItBegins holds the two things a run
 // must say that nothing else can say for it.
@@ -90,9 +114,8 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 		{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
 		// A run the container holds blocks for and states nothing that runs
 		// them: it still takes its place, so the run after it begins past it.
-		{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: 2, NEmbd: 16, NFFN: 32, Out: 32},
-		{Use: UseReads, Owner: OwnerOther, First: 2, Blocks: 1, NEmbd: 16, NFFN: 32,
-			Out: 32, Stated: st, Graphs: gs},
+		reading(t, 0, 2),
+		stating(t, 2, 1, st, gs),
 	}
 	w := &wbuf{}
 	encodeBlockRuns(w, in)
@@ -156,7 +179,7 @@ func TestAWrittenContainerStatesItsRuns(t *testing.T) {
 		Runs: []BlockRun{
 			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
 			{Use: UsePredict, Owner: OwnerTokens, First: 6, Blocks: 2, NEmbd: 32, NFFN: 64},
-			{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: 4, NEmbd: 16, NFFN: 32, Out: 32},
+			reading(t, 0, 4),
 		}}
 	got, err := decodeConfig(encodeConfig(c))
 	if err != nil {
@@ -166,7 +189,9 @@ func TestAWrittenContainerStatesItsRuns(t *testing.T) {
 		t.Fatalf("VIOLATION: it was written with %d runs and read back with %d", len(c.Runs), len(got.Runs))
 	}
 	for i, want := range c.Runs {
-		if got.Runs[i] != want {
+		// A run carries an activation expression and two slices now, so it is
+		// compared whole rather than with !=.
+		if !reflect.DeepEqual(got.Runs[i], want) {
 			t.Errorf("VIOLATION: run %d was written %+v and read back %+v", i, want, got.Runs[i])
 		}
 	}

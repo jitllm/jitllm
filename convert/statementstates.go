@@ -866,8 +866,12 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	if err != nil {
 		return nil, err
 	}
+	// What the run states its blocks from goes onto the FRONT, which carries
+	// it to the run (frontstaging's add): a block of a run is a block, and
+	// the statement says how the input becomes rows, not what a block does.
+	blocks := &s.front.Blocks
 	if t.Chain == nil {
-		out.Block = jlm.StatedBlock{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
+		*blocks = jlm.BlockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
 	}
 	if sh := t.Shape; sh != nil {
@@ -875,7 +879,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 		if s.front != nil && s.front.Scale != 0 {
 			merge = int(s.front.Scale)
 		}
-		if out.Shape, err = towerShapeOf(sh, int(out.Block.Window), merge, num, value); err != nil {
+		if out.Shape, err = towerShapeOf(sh, int(blocks.Window), merge, num, value); err != nil {
 			return nil, err
 		}
 	}
@@ -898,13 +902,13 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 				return nil, err
 			}
 			if on.IsTruthy() {
-				out.Block.Full = append(out.Block.Full, int32(i))
+				blocks.Full = append(blocks.Full, int32(i))
 			}
 		}
 		delete(facts, "i")
 	}
 	if r := b.Rope; r != nil {
-		rope := &out.Block.Rope
+		rope := &blocks.Rope
 		var base, dim, origin float64
 		for _, f := range []struct {
 			src string

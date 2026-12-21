@@ -882,6 +882,11 @@ func decodeConfig(b []byte) (*Config, error) {
 // per block (BlockRun.Graphs) chains nothing and states no chain.
 func runsValid(rs []BlockRun) error {
 	for i := range rs {
+		// What its blocks are built from is the run's own, so it is held
+		// whether or not the run carries a statement.
+		if err := rs[i].blocksValid(); err != nil {
+			return err
+		}
 		t := rs[i].Stated
 		if t == nil {
 			continue

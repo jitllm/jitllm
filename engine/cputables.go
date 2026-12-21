@@ -81,8 +81,10 @@ func (s *Instance) rotaries() []graph.Rotary {
 	if !s.inRun() {
 		return s.m.Composing().Rotaries()
 	}
-	if st := s.runStated(); st != nil && len(st.Block.Rope.Runs) > 0 {
-		return []graph.Rotary{model.RunRotaryOf(st)}
+	// The run's own rotary, read off the run: its blocks state it as the
+	// trunk's state theirs.
+	if s.run != nil && len(s.run.Rope.Runs) > 0 {
+		return []graph.Rotary{model.RunRotaryOf(s.run.BlockRun)}
 	}
 	return nil
 }

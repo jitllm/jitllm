@@ -5,13 +5,10 @@ import (
 	"testing"
 )
 
-// sampleTower is a stated tower of every part, SmolVLM's shape.
+// sampleTower is a statement of every part, SmolVLM's shape. What its blocks
+// ARE is not here: a run states that itself (sampleRun).
 func sampleTower(t *testing.T) *Statement {
 	t.Helper()
-	act, err := FlaggedActivation(FlagGELU, false)
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &Statement{
 		Version: StatementVersion,
 		Pre: []PreStep{
@@ -21,13 +18,13 @@ func sampleTower(t *testing.T) *Statement {
 			{Kind: PreCanvas, Ints: []int32{127, 127, 127, 0, 0}},
 		},
 		EntryGraph: "the entry's ops",
-		// The grid a 512-pixel square is read as at a 16-pixel patch: a
-		// statement that states a picture's geometry and no side is refused
-		// (Statement.Valid), so the fixture states one.
-		Side: 32,
-		Block: StatedBlock{NHead: 12, NKVHead: 12, HeadDim: 64, Norm: NormLayer, Eps: 1e-6, Act: act,
-			Rope:   StatedRope{Base: 10000, Dim: 32, Neox: true, Runs: []StatedRopeRun{{16, 0, 0}, {16, 1, 0}}},
-			Window: 8, Full: []int32{3, 7}},
+		// What it decodes, which is the statement's to say: a picture's
+		// geometry, and the grid a 512-pixel square is read as at a 16-pixel
+		// patch beside it, since a geometry with no side is refused
+		// (Statement.Valid). The fixture used to rely on a label on the run
+		// saying "pixels" while stating nothing that reads one.
+		Geometry: testGeometry(),
+		Side:     32,
 		HeadGraph: "the head's ops",
 		Span: PromptSpan{Before: []int32{198, 49189, 49152}, After: []int32{49189},
 			BeforeText: "\n\n<start_of_image>", AfterText: "<end_of_image>\n\n", Bidir: true, Mark: "<image>\n", GridDiv: 2},
@@ -39,12 +36,21 @@ func sampleTower(t *testing.T) *Statement {
 // from version 36 on: a statement reaches a reader on its run and nowhere
 // else, so this is the only way to put one into bytes and get it back.
 func statedConfig(tw *Statement, blocks uint32) *Config {
+	// The run states what its blocks ARE beside the statement that says how
+	// its input becomes rows: a run whose blocks do not add up is refused
+	// where it is read (blocksValid), so the fixture states them.
+	act, err := FlaggedActivation(FlagGELU, false)
+	if err != nil {
+		panic(err)
+	}
+	run := BlockRun{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: blocks,
+		NEmbd: 8, NFFN: 16, Out: 8, Stated: tw,
+		NHead: 2, NKVHead: 2, HeadDim: 4, Norm: NormRMS, Eps: 1e-5, Act: act}
 	return &Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4, NFFN: 16,
 		NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1,
 		Runs: []BlockRun{
 			{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 1, NEmbd: 8, NFFN: 16},
-			{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: blocks,
-				NEmbd: 8, NFFN: 16, Out: 8, Stated: tw},
+			run,
 		}}
 }
 
@@ -65,13 +71,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 		{"a canvas before any live resize", "canvas", func(t *Statement) { t.Pre[2], t.Pre[3] = t.Pre[3], t.Pre[2] }},
 		{"a canvas colour past a byte", "canvas", func(t *Statement) { t.Pre[3].Ints[1] = 256 }},
 		{"a canvas of a width and no height", "canvas", func(t *Statement) { t.Pre[3].Ints[3] = 384 }},
-		{"a rotary on a third axis", "run", func(t *Statement) { t.Block.Rope.Runs[1].Axis = 2 }},
-		{"a rotary wider than the head", "pairs", func(t *Statement) { t.Block.Rope.Runs[0].Pairs = 40 }},
-		{"whole-picture blocks with no windows", "windows of 0", func(t *Statement) { t.Block.Window = 0 }},
 		{"taps out of their blocks' order", "not after the tap before it", func(t *Statement) { t.Taps[1].Block = 1 }},
-		{"a whole-picture block before the first", "whole-picture block -1", func(t *Statement) { t.Block.Full[0] = -1 }},
-		{"heads over no kv heads", "kv heads", func(t *Statement) { t.Block.NKVHead = 5 }},
-		{"no activation", "activation", func(t *Statement) { t.Block.Act = Expr{} }},
 		{"more free guidance windows than windows", "under no constraint",
 			func(t *Statement) { t.Asks = &Asks{Windows: 3, FreeWindows: 4} }},
 	}

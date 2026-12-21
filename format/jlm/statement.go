@@ -57,9 +57,8 @@ type Statement struct {
 	// Asks is what a request may name and what it is held to. It is named
 	// for WHO consumes it -- the caller -- so every run states its asks the
 	// same way whatever it reads.
-	Asks  *Asks
-	Block StatedBlock
-	Span  PromptSpan
+	Asks *Asks
+	Span PromptSpan
 	// Taps are rows of the picture beside the head's, each from the rows a
 	// block leaves, in their blocks' order: text block i adds tap i's rows
 	// into the picture's after it runs (Qwen3-VL's deepstack).
@@ -411,33 +410,7 @@ const (
 	NormRMS   NormKind = 2
 )
 
-// StatedBlock is the tower's repeated block. Which tensors a block has (the
-// biases, a gate, post-norms) is its inventory; what that cannot say is here.
-type StatedBlock struct {
-	NHead, NKVHead, HeadDim uint32
-	Norm                    NormKind
-	Eps                     float32
-	// AttnScale is the score scale, 0 for 1/sqrt(HeadDim).
-	AttnScale float32
-	// Act is the MLP's activation over its gate and up where gated, its up
-	// alone where not.
-	Act Expr
-	// Rope turns q and k by the rows' places on the picture's grid; none
-	// where it has no runs.
-	Rope StatedRope
-	// Window, where set, is the side in patches of the square windows the
-	// patch rows are ordered in -- the grid's windows in raster order, those
-	// at its right and lower edges cut to it, each window's merge windows in
-	// raster order -- and a block attends within its row's; Full the
-	// blocks, counted from the tower's first, that attend the whole picture.
-	Window int32
-	Full   []int32
-	// VNorm says v takes an RMS norm over each head with no weight (Gemma
-	// 4's); q's and k's norms are the block's tensors where it holds them.
-	VNorm bool
-}
-
-// StatedRope is a tower block's rotary over the picture's grid: each head's
+// StatedRope is a run's repeated block's rotary over the run's grid: each head's
 // pairs -- an element and the one half the turned width on (NEOX) where
 // Neox, adjacent elements where not -- turned in runs, run i's Pairs pairs
 // by the row's position on axis Axis (0 its grid row, 1 its column), pair j
@@ -553,39 +526,6 @@ func (st *Statement) Valid() error {
 		return fmt.Errorf("jlm: the tower's head reads %d blocks' rows and the tower has no chain", len(st.HeadFrom))
 	case st.ChainGroup != 0:
 		return fmt.Errorf("jlm: the tower groups its chain's rows %d a group and has no chain", st.ChainGroup)
-	}
-	b := st.Block
-	switch {
-	case len(st.Chain) > 0:
-	case b.NHead == 0 || b.NKVHead == 0 || b.HeadDim == 0 || b.NHead%b.NKVHead != 0:
-		return fmt.Errorf("jlm: the tower's block has %d heads over %d kv heads of %d", b.NHead, b.NKVHead, b.HeadDim)
-	case b.Norm != NormLayer && b.Norm != NormRMS:
-		return fmt.Errorf("jlm: the tower's block normalizes by kind %d", b.Norm)
-	case b.Eps <= 0:
-		return fmt.Errorf("jlm: the tower's block has an epsilon of %v", b.Eps)
-	}
-	if err := b.Act.Valid(); len(st.Chain) == 0 && err != nil {
-		return fmt.Errorf("jlm: the tower's block activation: %w", err)
-	}
-	if r := b.Rope; len(r.Runs) > 0 {
-		pairs := int32(0)
-		for _, run := range r.Runs {
-			if run.Pairs <= 0 || run.Axis < 0 || run.Axis > 1 || run.Freq < 0 {
-				return fmt.Errorf("jlm: the tower's rotary has a run %+v", run)
-			}
-			pairs += run.Pairs
-		}
-		if r.Base <= 0 || r.Dim <= 0 || 2*pairs > int32(b.HeadDim) {
-			return fmt.Errorf("jlm: the tower's rotary turns %d pairs of a %d-wide head at base %v over %d", pairs, b.HeadDim, r.Base, r.Dim)
-		}
-	}
-	if b.Window < 0 || len(b.Full) > 0 && b.Window == 0 {
-		return fmt.Errorf("jlm: the tower's blocks attend windows of %d with %d whole-picture blocks", b.Window, len(b.Full))
-	}
-	for _, i := range b.Full {
-		if i < 0 {
-			return fmt.Errorf("jlm: the tower's whole-picture block %d", i)
-		}
 	}
 	if st.Span.GridDiv < 0 {
 		return fmt.Errorf("jlm: the tower's rows are a grid divided by %d", st.Span.GridDiv)
@@ -824,30 +764,6 @@ func encodeTower(w *wbuf, st *Statement) {
 			w.f32(v)
 		}
 	}
-	b := &st.Block
-	w.u32(b.NHead)
-	w.u32(b.NKVHead)
-	w.u32(b.HeadDim)
-	w.u8(uint8(b.Norm))
-	w.f32(b.Eps)
-	w.f32(b.AttnScale)
-	encodeExpr(w, &b.Act)
-	w.f32(b.Rope.Base)
-	w.i32(b.Rope.Dim)
-	w.bool(b.Rope.Neox)
-	w.u32(uint32(len(b.Rope.Runs)))
-	for _, run := range b.Rope.Runs {
-		w.i32(run.Pairs)
-		w.i32(run.Axis)
-		w.i32(run.Freq)
-	}
-	w.i32(b.Window)
-	w.u32(uint32(len(b.Full)))
-	for _, i := range b.Full {
-		w.i32(i)
-	}
-	w.bool(b.VNorm)
-	w.i32(b.Rope.Origin)
 	for _, ids := range [][]int32{st.Span.Before, st.Span.After} {
 		w.u32(uint32(len(ids)))
 		for _, id := range ids {
@@ -947,21 +863,6 @@ func decodeTower(r *rbuf) *Statement {
 		}
 		st.Pre = append(st.Pre, s)
 	}
-	b := &st.Block
-	b.NHead, b.NKVHead, b.HeadDim = r.u32(), r.u32(), r.u32()
-	b.Norm = NormKind(r.u8())
-	b.Eps, b.AttnScale = r.f32(), r.f32()
-	decodeExpr(r, &b.Act)
-	b.Rope.Base, b.Rope.Dim, b.Rope.Neox = r.f32(), r.i32(), r.bool()
-	for range r.count(12) {
-		b.Rope.Runs = append(b.Rope.Runs, StatedRopeRun{Pairs: r.i32(), Axis: r.i32(), Freq: r.i32()})
-	}
-	b.Window = r.i32()
-	for range r.count(4) {
-		b.Full = append(b.Full, r.i32())
-	}
-	b.VNorm = r.bool()
-	b.Rope.Origin = r.i32()
 	for _, ids := range []*[]int32{&st.Span.Before, &st.Span.After} {
 		for range r.count(4) {
 			*ids = append(*ids, r.i32())
@@ -1046,8 +947,8 @@ func (p *Program) Tail() int {
 // one grid of rows, no repeated block or taps beside the chain, and the head
 // reading the last block's rows and each HeadFrom block's, earlier ones.
 func (st *Statement) chainValid() error {
-	if b := st.Block; b.NHead != 0 || b.NKVHead != 0 || b.HeadDim != 0 || len(b.Rope.Runs) > 0 || b.Window != 0 || len(st.Taps) > 0 {
-		return fmt.Errorf("jlm: the tower states a chain of %d blocks and a repeated block or taps beside it", len(st.Chain))
+	if len(st.Taps) > 0 {
+		return fmt.Errorf("jlm: a statement chains %d blocks and states taps beside them", len(st.Chain))
 	}
 	if st.ChainGroup < 0 {
 		return fmt.Errorf("jlm: the tower's chain groups %d rows a group", st.ChainGroup)

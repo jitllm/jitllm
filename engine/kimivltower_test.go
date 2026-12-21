@@ -72,13 +72,13 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	clean := append([]float32(nil), rows...)
 	// The violation: each column pair turned by the row and each row pair by
 	// the column.
-	rec := statedOf(m, jlm.ReadsPixels)
-	runs := append(rec.Block.Rope.Runs[:0:0], rec.Block.Rope.Runs...)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := append(rec.Rope.Runs[:0:0], rec.Rope.Runs...)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
 	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
-	copy(rec.Block.Rope.Runs, runs)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}

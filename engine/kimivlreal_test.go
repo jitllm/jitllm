@@ -56,13 +56,13 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 		t.Fatalf("the real tower reads %.3e against Moonshot's (bound 5e-3)", a8)
 	}
 	tg := pixelGraphs(m)
-	rec := statedOf(m, jlm.ReadsPixels)
-	runs := slices.Clone(rec.Block.Rope.Runs)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := slices.Clone(rec.Rope.Runs)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
 	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
-	copy(rec.Block.Rope.Runs, runs)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}
