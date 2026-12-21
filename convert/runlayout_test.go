@@ -28,10 +28,17 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 	// A picture of 2 blocks, a clip of 3, and a denoiser of one layer a stage
 	// -- StepBlocks is both stages', so 2 blocks. The picture states no
 	// tower at all: it must still take its place.
+	// What a run reads is its statement's to say (jlm.BlockRun.Decodes), so
+	// the clip's statement bounds the samples it takes and the denoiser's
+	// says what a request may ask. The picture's states nothing at all, on
+	// purpose: it reads nothing and must still take its place, which is the
+	// whole point of this gate.
 	front := func() *vision {
 		return &vision{NLayer: 2, NEmbd: 32, NFFN: 64, ProjDim: 64,
-			Audio:  &audioFront{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64, Statement: &jlm.Statement{}},
-			Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45, Statement: &jlm.Statement{}}}
+			Audio: &audioFront{NLayer: 3, NEmbd: 16, NFFN: 32, ProjDim: 64,
+				Statement: &jlm.Statement{MostSamples: 480000, Rate: 16000}},
+			Motion: &denoiser{NLayer: 1, NEmbd: 16, NFFN: 32, Dim: 45,
+				Statement: &jlm.Statement{Asks: &jlm.Asks{}}}}
 	}
 
 	runs := runsOf(cfg(), front())
@@ -46,7 +53,7 @@ func TestARunBeginsWhereTheOneBeforeItEnded(t *testing.T) {
 		first  uint32
 		blocks uint32
 	}{
-		{jlm.ReadsPixels, 0, 2},
+		{jlm.ReadsNothing, 0, 2},
 		{jlm.ReadsSamples, 2, 3},
 		{jlm.ReadsRows, 5, 2},
 	}
