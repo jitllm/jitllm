@@ -14,12 +14,12 @@ import (
 // It is named for what it RUNS -- a chain over the rows its input brought --
 // and not for a kind of input. The caller has already decoded the input with
 // the framing the statement states; nothing here asks what that input was.
-func (s *Instance) encodeChained(tr *towerRun, dst []float32) error {
-	tg := tr.seg.Graphs
-	n := s.m.RunLength(tr.seg, tr.in.Samples)
+func (s *Instance) encodeChained(tr *runState, dst []float32) error {
+	tg := tr.run.Graphs
+	n := s.m.RunLength(tr.run, tr.in.Samples)
 	tr.req[composer.RequestPicW] = uint32(n)
-	frames, rows := s.m.RunRows(tr.seg, n)
-	D := tr.seg.Dims().Out
+	frames, rows := s.m.RunRows(tr.run, n)
+	D := tr.run.Dims().Out
 	if cap(tr.out) < tg.Out*D {
 		tr.out = make([]float32, tg.Out*D)
 	}

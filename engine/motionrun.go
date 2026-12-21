@@ -50,7 +50,7 @@ func (r SteppedRows) Of(o jlm.RowArray, f int) []float32 {
 // weights, a float a word -- with the head's rows and the readout's, and
 // the template a request's text is rendered through (jlm.StepPromptTemplate).
 type motionRun struct {
-	tr     *towerRun
+	tr     *runState
 	prompt *jinja.Template
 	mo     *jlm.Statement
 	outw   int
@@ -65,12 +65,12 @@ type motionRun struct {
 
 // newMotionRun is the step loop of tr, the instance's run of its model's
 // motion denoiser.
-func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
+func (s *Instance) newMotionRun(tr *runState) (*motionRun, error) {
 	// Everything this loop needs of the run is on the run's own statement:
 	// the rows it writes, the width it writes them at, the parts a row is
 	// laid out over, and what a request may name (jlm.Statement.Asks).
-	mo := tr.seg.Stated
-	out := int(tr.seg.Out)
+	mo := tr.run.Stated
+	out := int(tr.run.Out)
 	src, ok := s.m.ChatTemplate(jlm.StepPromptTemplate)
 	if !ok {
 		return nil, fmt.Errorf("model: the container states no template for the motion's prompt; convert the model again")
@@ -79,7 +79,7 @@ func (s *Instance) newMotionRun(tr *towerRun) (*motionRun, error) {
 	if err != nil {
 		return nil, fmt.Errorf("model: the motion's prompt template: %w", err)
 	}
-	tg := tr.seg.Graphs
+	tg := tr.run.Graphs
 	n := tg.Classes[0].Rows
 	tr.size(n, 0)
 	// The blocks' attention reads each row's key range from request slots
@@ -212,7 +212,7 @@ func (mr *motionRun) promptOf(text string) (string, error) {
 func (mr *motionRun) step(i int) error {
 	tr := mr.tr
 	mr.stepWords(i)
-	if err := tr.s.chainRun(tr, tr.seg.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
+	if err := tr.s.chainRun(tr, tr.run.Graphs, mr.words, 0, mr.out, mr.live, mr.live); err != nil {
 		return fmt.Errorf("model: the motion denoiser's step %d: %w", i, err)
 	}
 	n := mr.frames * mr.outw

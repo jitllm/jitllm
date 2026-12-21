@@ -783,21 +783,21 @@ func (m *Model) PromptSpansMedia(text, ph, vph string, pics []Span, videos []Vid
 		if k < len(holds) {
 			end = holds[k].at
 		}
-		seg := after + text[prev:end]
+		run := after + text[prev:end]
 		after = ""
 		pic := k < len(holds) && !holds[k].video
 		switch {
 		case pic:
 			if mk.IndexBefore != "" || mk.IndexAfter != "" {
-				seg += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
+				run += mk.IndexBefore + strconv.Itoa(pi) + mk.IndexAfter
 			}
-			seg += mk.BeforeText
+			run += mk.BeforeText
 			after = mk.AfterText
 		case k < len(holds):
-			seg += videos[vi].Lead
+			run += videos[vi].Lead
 			after = videos[vi].Tail
 		}
-		add(m.Vocab.EncodeSpecial(seg, false))
+		add(m.Vocab.EncodeSpecial(run, false))
 		switch {
 		case pic:
 			add(mk.Before)

@@ -267,9 +267,9 @@ func (d *Decider) mediaSpans(text string, pics []model.Span, videos [][]model.Sp
 	if len(segs)-1 != len(videos) {
 		return nil, fmt.Errorf("model: the template wrote %d videos for %d", len(segs)-1, len(videos))
 	}
-	for i, seg := range segs {
-		if seg != "" {
-			out = append(out, model.Span{Tokens: d.in.m.Vocab.EncodeSpecial(seg, false)})
+	for i, run := range segs {
+		if run != "" {
+			out = append(out, model.Span{Tokens: d.in.m.Vocab.EncodeSpecial(run, false)})
 		}
 		if i < len(videos) {
 			out = append(out, videos[i]...)

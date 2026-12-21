@@ -72,7 +72,7 @@ func rowsGraphs(m *model.Model) *model.RunGraphs  { return graphsOf(m, jlm.Reads
 
 // runOf is the instance's run of the segment reading inputs of kind k, nil
 // for none.
-func runOf(s *Instance, k jlm.Reads) *towerRun {
+func runOf(s *Instance, k jlm.Reads) *runState {
 	if i := s.m.RunOf(k); i >= 0 && i < len(s.encoders) {
 		return s.encoders[i].run
 	}
@@ -112,7 +112,7 @@ func testEncodeClip(s *Instance, clip model.Clip) ([]float32, error) {
 
 // inputEncoder encodes inputs through an instance's segments into buffers
 // it keeps from one encode to the next, as the prefill keeps its own
-// (towerRun.buffers): a warm encode's allocations are the engine's.
+// (runState.buffers): a warm encode's allocations are the engine's.
 type inputEncoder struct {
 	s         *Instance
 	pic       model.PictureInput
@@ -128,7 +128,7 @@ func (e *inputEncoder) picture(img image.Image) ([]float32, []float32, error) {
 	}
 	tr := e.s.encoders[i].run
 	b := img.Bounds()
-	if _, err := tr.squares.Of(tr.seg.Graphs, b.Dx(), b.Dy()); err != nil {
+	if _, err := tr.squares.Of(tr.run.Graphs, b.Dx(), b.Dy()); err != nil {
 		return nil, nil, err
 	}
 	rows, err := tr.squares.Rows()
@@ -145,11 +145,11 @@ func (e *inputEncoder) encode(in model.Input) ([]float32, []float32, error) {
 	if err := e.s.ready(in.Seg); err != nil {
 		return nil, nil, err
 	}
-	seg := &e.s.m.Runs[in.Seg]
-	n := in.Rows * seg.Dims().Out
+	run := &e.s.m.Runs[in.Seg]
+	n := in.Rows * run.Dims().Out
 	k := 0
-	if seg.Graphs != nil {
-		k = len(seg.Graphs.Taps) * n
+	if run.Graphs != nil {
+		k = len(run.Graphs.Taps) * n
 	}
 	if cap(e.dst) < n {
 		e.dst = make([]float32, n)
@@ -206,7 +206,7 @@ func setPair(sp *model.Span, a, b image.Image) {
 }
 
 // decodePicture is img's words and layout in tr's scratch.
-func decodePicture(tr *towerRun, img image.Image) ([]uint32, model.PictureLayout, error) {
+func decodePicture(tr *runState, img image.Image) ([]uint32, model.PictureLayout, error) {
 	if err := (&model.PictureInput{Img: img}).Decode(&tr.in); err != nil {
 		return nil, model.PictureLayout{}, err
 	}

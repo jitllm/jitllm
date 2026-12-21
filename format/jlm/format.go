@@ -205,7 +205,7 @@ type Entry struct {
 	// belongs to. DenseBlock for a tensor of no page.
 	Block int32
 	// Index is -1 but for a tensor a role holds several of, each named by
-	// its place: a tap's rows (Model.TowerTapFormats). An expert is NOT one
+	// its place: a tap's rows (Model.RunTapFormats). An expert is NOT one
 	// of these -- a mixture's experts are one tensor of three dimensions,
 	// the bank, with the count in Dims[2] and Index -1.
 	Index int32

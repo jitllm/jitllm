@@ -85,7 +85,7 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 	// (a position row, per-layer inputs) is not theirs, and run over them it
 	// wrote the text model's rows in their place.
 	given := fg.Given
-	if s.towered() {
+	if s.inRun() {
 		given = nil
 	}
 	if given != nil {
@@ -107,7 +107,7 @@ func (s *Instance) partsPlan() *nn.PartsPlan {
 			continue
 		}
 		rows := cpuRowsCap
-		if s.towered() {
+		if s.inRun() {
 			rows = s.maxSeq
 		}
 		p.Tables[i] = nn.TablePlan{One: s.tablePlan(g, 1), Many: s.tablePlan(g, rows)}

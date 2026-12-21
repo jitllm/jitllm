@@ -68,7 +68,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	reg := composer.Default()
 	form := func(name string, g *graph.Graph, rows int) {
 		t.Helper()
-		_, _, err := reg.Form(composer.Request{Graph: g, Formats: m.TowerFormats(g),
+		_, _, err := reg.Form(composer.Request{Graph: g, Formats: m.RunFormats(g),
 			Step: composer.Step{Rows: rows, Page: 64, Keys: rows, ActWindow: m.ActWindow}, Device: dev, Apart: true})
 		if err != nil {
 			t.Fatalf("%s does not compose for the CPU: %v", name, err)

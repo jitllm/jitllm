@@ -127,9 +127,9 @@ func TestATowerPictureTheCardCannotHoldRuns(t *testing.T) {
 				t.Fatalf("half the set's growth on %s: %v", dev, err)
 			}
 			held("row-chunked", got)
-			if st := d.Stats(); st.TowerChunked == 0 || st.TowerPhases == 0 || runOf(s, jlm.ReadsPixels).s.GPULayers() != nb {
+			if st := d.Stats(); st.ChunkedSets == 0 || st.ChunkedPhases == 0 || runOf(s, jlm.ReadsPixels).s.GPULayers() != nb {
 				t.Fatalf("half the set's growth on %s: %d chunked sets, %d phase calls, %d of %d blocks on the card; "+
-					"want the picture row-chunked with every block on the card", dev, st.TowerChunked, st.TowerPhases, runOf(s, jlm.ReadsPixels).s.GPULayers(), nb)
+					"want the picture row-chunked with every block on the card", dev, st.ChunkedSets, st.ChunkedPhases, runOf(s, jlm.ReadsPixels).s.GPULayers(), nb)
 			}
 			s.Close()
 			d.Close()

@@ -131,10 +131,10 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
-	// seg is the segment an instance made for a segment's run is over (nil
+	// run is the segment an instance made for a segment's run is over (nil
 	// on any other): the graphs and statement its blocks and rotary tables
 	// read.
-	seg *model.Run
+	run *model.Run
 	// encoders is the instance's run of each of its model's segments,
 	// indexed like Model.Runs; encSpans a prompt's spans with its
 	// inputs' rows in place (encodeSpans).
@@ -774,7 +774,7 @@ func (s *Instance) deviceSeq() int {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Run) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, run *model.Run) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -784,7 +784,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s := &Instance{Session: &Session{model: m}, m: m, c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
-		residFold: opt.residFold, opt: opt, eng: g, seg: seg}
+		residFold: opt.residFold, opt: opt, eng: g, run: run}
 	s.own = s.Session
 	s.own.on = s
 	s.histOf, s.histMore = historySources(m, hi)
@@ -1064,16 +1064,16 @@ func (s *Instance) placeRuns(d nn.LayerDevice) error {
 	return nil
 }
 
-func (s *Instance) placeRun(d nn.LayerDevice, tr *towerRun) error {
+func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 	if tr == nil {
 		return nil
 	}
-	tg := tr.seg.Graphs
+	tg := tr.run.Graphs
 	// -1: every block offered, as the text blocks are. A run's blocks take no
 	// cap of their own -- they compete for the device's budget, count in the
 	// decline counters and relocate like any block.
 	if err := tr.s.SetDeviceLayers(d, -1); err != nil {
-		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.seg.Reads, err)
+		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Reads, err)
 	}
 	if !tg.Chain {
 		return nil
@@ -1084,7 +1084,7 @@ func (s *Instance) placeRun(d nn.LayerDevice, tr *towerRun) error {
 		n = 0
 	}
 	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the segment reading %v: %w", tr.seg.Reads, err)
+		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Reads, err)
 	}
 	return nil
 }
@@ -2663,7 +2663,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.towerBlock(li))
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.runBlock(li))
 }
 
 // place puts block li on route to, handing it over from the route it was on,

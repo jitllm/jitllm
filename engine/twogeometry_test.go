@@ -23,7 +23,7 @@ import (
 // fine ones, and a skip from before the pool added after the spread. The
 // skip's rows live longer than a block and shorter than a request -- the
 // forward lifetime the run already holds for the blocks the head reads
-// (towerRun.kept) -- and the grouping's bounds are the index row the pool
+// (runState.kept) -- and the grouping's bounds are the index row the pool
 // and the spread read (jlm.ChainBounds).
 //
 // The gate restates a chained fixture's tower: the family's own blocks are
@@ -222,7 +222,7 @@ func twoGeoRun(t *testing.T, s *Instance, img image.Image) (head, fine, skip []f
 	if tr == nil {
 		t.Fatal("the instance runs no segment over pixels")
 	}
-	tg := tr.seg.Graphs
+	tg := tr.run.Graphs
 	nb := len(tg.Blocks)
 	g := tg.Blocks[nb-1]
 	o := g.Values[g.Out[0]]

@@ -82,8 +82,8 @@ func TestATowerIsBuiltForItsPicture(t *testing.T) {
 	if !g.ReserveRows(0, p.MaxSeq) {
 		t.Fatalf("a %d-row picture refused row-chunked on a %d MB card: %s", p.MaxSeq, budget>>20, g.Err())
 	}
-	if c := g.RowsChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().TowerChunked == 0 {
-		t.Fatalf("a %d-row picture took a set of %d-row chunks (%d chunked sets)", p.MaxSeq, c, g.Stats().TowerChunked)
+	if c := g.RowsChunk(); c <= 0 || c >= p.MaxSeq || g.Stats().ChunkedSets == 0 {
+		t.Fatalf("a %d-row picture took a set of %d-row chunks (%d chunked sets)", p.MaxSeq, c, g.Stats().ChunkedSets)
 	}
 	t.Logf("a %d-row picture: a row-chunked set of %d-row chunks", p.MaxSeq, g.RowsChunk())
 	run(3000)

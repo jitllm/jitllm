@@ -933,9 +933,9 @@ type Stats struct {
 	// HeadFolds counts batched chunks that ran the output projection on
 	// their last row inside their own submission.
 	HeadFolds int
-	// TowerChunked counts non-causal sets built row-chunked (chunkRun), and
-	// TowerPhases the phase calls run over them (LayersPhase).
-	TowerChunked, TowerPhases int
+	// ChunkedSets counts non-causal sets built row-chunked (chunkRun), and
+	// ChunkedPhases the phase calls run over them (LayersPhase).
+	ChunkedSets, ChunkedPhases int
 	// PickRows counts label picks the head ran as the picked rows' own
 	// projection (pickMV) instead of the whole head and a gather.
 	PickRows int
@@ -1299,8 +1299,8 @@ func (s *Stats) add(o Stats) {
 	s.EmbedReadBacks += o.EmbedReadBacks
 	s.Heads += o.Heads
 	s.HeadFolds += o.HeadFolds
-	s.TowerChunked += o.TowerChunked
-	s.TowerPhases += o.TowerPhases
+	s.ChunkedSets += o.ChunkedSets
+	s.ChunkedPhases += o.ChunkedPhases
 	s.PickRows += o.PickRows
 	s.ExactPrompts += o.ExactPrompts
 	s.PromptWidthsWarmed += o.PromptWidthsWarmed

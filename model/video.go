@@ -329,7 +329,7 @@ func videoEntry(t *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph
 	a.PicBF16 = n.Kind == jlm.PreNormalizeBF16
 	if a.Chain == graph.ChainPIL {
 		a.Taps = composer.LiveTaps(a.Filter, int(math.Sqrt(float64(v.Frames.Bounds.MaxPix))))
-		// Its frames run in bands (towerClass.Band); the entry finishes
+		// Its frames run in bands (runClass.Band); the entry finishes
 		// their sums.
 		a.PicPass = graph.PicFinish
 	}
@@ -346,7 +346,7 @@ func videoEntry(t *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph
 	if v.EntryGraph == "" {
 		return nil, fmt.Errorf("the container stores no graph for the video's entry: convert it again")
 	}
-	out, err := towerStored(b, v.EntryGraph, []graph.ValueID{f0, f1}, grid)
+	out, err := runStored(b, v.EntryGraph, []graph.ValueID{f0, f1}, grid)
 	if err != nil {
 		return nil, err
 	}
@@ -388,11 +388,11 @@ func (m *Model) VideoSpans(frames []image.Image, fps float64) ([]Span, error) {
 // rows a picture span. The frames are one size, as the reference stacks
 // them.
 func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error) {
-	seg := m.RunOf(jlm.ReadsPixels)
-	if seg < 0 {
+	run := m.RunOf(jlm.ReadsPixels)
+	if run < 0 {
 		return VideoParts{}, fmt.Errorf("model: the model reads no video")
 	}
-	tg := m.Runs[seg].Graphs
+	tg := m.Runs[run].Graphs
 	if len(frames) == 0 {
 		return VideoParts{}, fmt.Errorf("model: a video of no frames")
 	}
@@ -424,7 +424,7 @@ func (m *Model) VideoParts(frames []image.Image, fps float64) (VideoParts, error
 				out.Spans = append(out.Spans, Span{Tokens: toks})
 			}
 			toks = nil
-			sp, err := videoSpan(seg, tg.Video, p, frames, it.Group, rows, grid)
+			sp, err := videoSpan(run, tg.Video, p, frames, it.Group, rows, grid)
 			if err != nil {
 				return VideoParts{}, err
 			}
@@ -542,10 +542,10 @@ func (l *videoLayout) groups(pc jlm.VideoPiece) error {
 	return nil
 }
 
-// videoSpan is group j's rows, which segment seg encodes: a frame read as a
+// videoSpan is group j's rows, which segment run encodes: a frame read as a
 // picture, or a group read by the video's entry; one frame of a grid of
 // every group where the video states a stride.
-func videoSpan(seg int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, grid ImageGrid) (Span, error) {
+func videoSpan(run int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows int, grid ImageGrid) (Span, error) {
 	g := int(v.Group)
 	if v.AsPictures() {
 		f := frames[p.Frames[j]]
@@ -553,7 +553,7 @@ func videoSpan(seg int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows
 		if err != nil {
 			return Span{}, err
 		}
-		return Span{Input: &Input{Seg: seg, Src: &PictureInput{Img: f, Last: true}, Rows: rows}, Grid: grid, Key: k}, nil
+		return Span{Input: &Input{Seg: run, Src: &PictureInput{Img: f, Last: true}, Rows: rows}, Grid: grid, Key: k}, nil
 	}
 	f0, f1 := frames[p.Frames[j*g]], frames[p.Frames[j*g+g-1]]
 	k, err := videoKey(p.Square, f0, f1)
@@ -563,7 +563,7 @@ func videoSpan(seg int, v *jlm.Video, p VideoPlan, frames []image.Image, j, rows
 	if v.Stride != nil && !grid.Zero() {
 		grid.T, grid.Frame, grid.Frames, grid.Stride = len(p.Frames)/g, j, 1, p.Stride
 	}
-	return Span{Input: &Input{Seg: seg, Src: &PairInput{First: f0, Second: f1, W: p.Square.Ow, H: p.Square.Oh}, Rows: rows}, Grid: grid, Key: k}, nil
+	return Span{Input: &Input{Seg: run, Src: &PairInput{First: f0, Second: f1, W: p.Square.Ow, H: p.Square.Oh}, Rows: rows}, Grid: grid, Key: k}, nil
 }
 
 // encodeText is text's tokens with no specials added and its specials
@@ -599,7 +599,7 @@ func videoKey(sq Square, frames ...image.Image) (*RowsKey, error) {
 }
 
 // BandKey is the band graph a frame's picture op in sample format px takes
-// (towerClass.Band): a video pair's second frame (frame 1) its own.
+// (runClass.Band): a video pair's second frame (frame 1) its own.
 func BandKey(frame int, px uint8) uint8 { return uint8(frame)<<4 | px }
 
 // ColsKey is the band graph a band key's column bands run (graph.PicCols),

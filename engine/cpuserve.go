@@ -261,7 +261,7 @@ func (s *Instance) specOf(li int, g *graph.Graph) nn.BlockSpec {
 	formats := map[jlm.Role]jlm.Type{}
 	f := s.m.Composing()
 	if li >= s.m.RunBase() {
-		formats = s.m.TowerFormats(g)
+		formats = s.m.RunFormats(g)
 	}
 	for _, o := range g.Ops {
 		if li >= s.m.RunBase() {

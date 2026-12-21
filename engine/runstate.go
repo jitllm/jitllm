@@ -13,11 +13,11 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// towerRun is an instance's tower: an instance of its own over the tower's
+// runState is an instance's tower: an instance of its own over the tower's
 // blocks (towerConfig), whose history holds one picture's rows at a time,
 // and the entry's forms (one a sample format) and the head's on it, all
 // composed when the instance is made.
-type towerRun struct {
+type runState struct {
 	// parts is the entry, the head and the taps on the device that runs
 	// them (nn.StatedParts).
 	parts nn.StatedParts
@@ -59,8 +59,8 @@ type towerRun struct {
 	// wins is a square's windows as runs of its rows, rowWins each row's
 	// own (a card's row windows).
 	wins, rowWins []nn.KeyRun
-	// seg is the segment the run is of, base its first block.
-	seg  *model.Run
+	// run is the segment the run is of, base its first block.
+	run  *model.Run
 	base int
 	// in is the input being encoded, decoded (model.InputSource.Decode);
 	// out is a head's rows where it writes more than the input's (a
@@ -128,19 +128,19 @@ type towerRun struct {
 // encoderRun is an instance's run of one of its model's segments: nil, with
 // err why, for one that did not compose.
 type encoderRun struct {
-	run *towerRun
+	run *runState
 	err error
 }
 
-// newRun is the instance's run of segment seg: a run of its blocks, and
+// newRun is the instance's run of segment run: a run of its blocks, and
 // where its statement says a request may ask for steps, their step loop.
 //
 // What a request may ask is the statement's (jlm.Statement.Asks), so a run that
 // takes steps says so itself. Asking what it READS instead would make the
 // step loop the property of one kind of input.
-func (in *Instance) newRun(seg *model.Run) (*towerRun, error) {
-	tr, err := in.newTowerRun(seg)
-	if err != nil || seg.Stated == nil || seg.Stated.Asks == nil {
+func (in *Instance) newRun(run *model.Run) (*runState, error) {
+	tr, err := in.newRunState(run)
+	if err != nil || run.Stated == nil || run.Stated.Asks == nil {
 		return tr, err
 	}
 	if tr.steps, err = in.newMotionRun(tr); err != nil {
@@ -150,18 +150,18 @@ func (in *Instance) newRun(seg *model.Run) (*towerRun, error) {
 	return tr, nil
 }
 
-// newTowerRun is a run of the segment seg.
-func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
-	tg, base := seg.Graphs, seg.Base
+// newRunState is a run of the segment run.
+func (in *Instance) newRunState(run *model.Run) (*runState, error) {
+	tg, base := run.Graphs, run.Base
 	n := tg.Rows
-	c := model.TowerConfig(base, n, seg.Dims(), seg.Stated)
+	c := model.RunConfig(base, n, run.Dims(), run.Stated)
 	hi := base + len(tg.Blocks)
 	if tg.Chain {
 		// A chain's blocks run as forms over their own grids (chainRun),
 		// not as the instance's blocks over one residual.
 		hi = base
 	}
-	ts, err := newInstanceOver(in.m, in.eng, in.fr, in.opt, c, n, base, hi, nil, seg)
+	ts, err := newInstanceOver(in.m, in.eng, in.fr, in.opt, c, n, base, hi, nil, run)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 	for _, cl := range tg.Stages {
 		stage = max(stage, cl.Rows*model.StageWidth)
 	}
-	tr := &towerRun{s: ts, seg: seg, base: base, req: make([]uint32, composer.RequestPicTaps+words), blockReq: composer.RequestPicTaps}
+	tr := &runState{s: ts, run: run, base: base, req: make([]uint32, composer.RequestPicTaps+words), blockReq: composer.RequestPicTaps}
 	if stage > 0 {
 		tr.stageOut = [2][]float32{make([]float32, stage), make([]float32, stage)}
 	}
@@ -198,7 +198,7 @@ func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 	if tg.Chain {
 		hn = tg.Head.Values[tg.Head.In[0]].Rows
 		for _, g := range tg.Blocks {
-			chain = append(chain, ts.partPlan(g, g.Values[g.In[0]].Rows, in.m.TowerFormats(g)))
+			chain = append(chain, ts.partPlan(g, g.Values[g.In[0]].Rows, in.m.RunFormats(g)))
 		}
 	}
 	plans := nn.PartPlans{Head: ts.partPlan(tg.Head, hn, nil), Chain: chain}
@@ -219,7 +219,7 @@ func (in *Instance) newTowerRun(seg *model.Run) (*towerRun, error) {
 	}
 	tapsW := make([]nn.Tensors, len(tg.Taps))
 	for j, g := range tg.Taps {
-		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.TowerTapFormats(int32(tg.TapBlocks[j]), g)))
+		plans.Taps = append(plans.Taps, in.partPlan(g, n, in.m.RunTapFormats(int32(tg.TapBlocks[j]), g)))
 		tapsW[j] = &ts.dense.TapTensors[j]
 	}
 	parts, err := ts.places[routeLanes].(nn.PartPlacer).PlaceStated(plans, &ts.dense.RunsDense, tapsW)
@@ -263,7 +263,7 @@ func bandScratch(a graph.Attrs, rows int, banded bool) nn.BandScratch {
 // size the op resizes to, and where Pillow's filters resize it the taps of
 // the square's window of the resize -- one picture size's whole-picture taps
 // kept from one picture to the next.
-func (tr *towerRun) squareRequest(pl model.PictureLayout, sq model.Square, a graph.Attrs, squares int) {
+func (tr *runState) squareRequest(pl model.PictureLayout, sq model.Square, a graph.Attrs, squares int) {
 	tr.req[composer.RequestGrid], tr.req[composer.RequestGridH] = uint32(sq.Gw), uint32(sq.Gh)
 	tr.req[composer.RequestMark], tr.req[composer.RequestTrail] = uint32(sq.Mark), uint32(sq.Trail)
 	tr.req[composer.RequestMarkN], tr.req[composer.RequestTrailN] = uint32(sq.MarkN), uint32(sq.TrailN)
@@ -293,7 +293,7 @@ func (tr *towerRun) squareRequest(pl model.PictureLayout, sq model.Square, a gra
 
 // size is the run's buffers over n rows of width e, row i at position i:
 // grown, their positions written, where the square is the largest yet.
-func (tr *towerRun) size(n, e int) {
+func (tr *runState) size(n, e int) {
 	if len(tr.bufS) < n {
 		tr.bufE, tr.bufB = make([]float32, n*e), make([]float32, n*e)
 		tr.bufS, tr.bufP, tr.bufT = make([]int, n), make([]int, n), make([]uint32, 1+n)
@@ -315,7 +315,7 @@ func (tr *towerRun) size(n, e int) {
 // windows is a gw x gh patch grid's windows as runs of its rows in their
 // nested order (towerTiles): the lead rows one run, then window by window;
 // nil for a tower whose blocks attend the whole picture.
-func (tr *towerRun) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
+func (tr *runState) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 	if tg.Window < 1 {
 		return nil
 	}
@@ -337,7 +337,7 @@ func (tr *towerRun) windows(tg *model.RunGraphs, gw, gh int) []nn.KeyRun {
 }
 
 // close lets the tower's instance go.
-func (tr *towerRun) close() {
+func (tr *runState) close() {
 	if tr != nil {
 		tr.releaseChain()
 		tr.s.Close()
@@ -361,13 +361,13 @@ func (s *Instance) Encode(in model.Input, dst, deep []float32) error {
 func (s *Instance) ready(i int) error {
 	switch {
 	case i < 0 || i >= len(s.encoders):
-		return fmt.Errorf("model: the model has no segment %d", i)
+		return fmt.Errorf("model: the model has no run %d", i)
 	case s.encoders[i].run != nil:
 		return nil
 	case s.encoders[i].err != nil:
-		return fmt.Errorf("model: the segment reading %v did not compose: %w", s.m.Runs[i].Reads, s.encoders[i].err)
+		return fmt.Errorf("model: the run reading %v did not compose: %w", s.m.Runs[i].Reads, s.encoders[i].err)
 	}
-	return fmt.Errorf("model: the segment reading %v has no run", s.m.Runs[i].Reads)
+	return fmt.Errorf("model: the run reading %v has no instance", s.m.Runs[i].Reads)
 }
 
 // inputKind is the kind of input span sp is, as its segment's statement
@@ -384,7 +384,7 @@ func (s *Instance) inputKind(sp *model.Span) jlm.Reads {
 func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 	i := s.m.RunOf(k)
 	if i < 0 {
-		return i, fmt.Errorf("model: no segment of the model reads %v", k)
+		return i, fmt.Errorf("model: no run of the model reads %v", k)
 	}
 	return i, s.ready(i)
 }
@@ -396,13 +396,13 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	// The input names what it brought and the run names what it reads: this
 	// is the one place they are held to each other, and it is a check rather
 	// than a choice -- nothing below branches on either.
-	if k := in.Src.Kind(); tr.seg.Reads != k {
-		return fmt.Errorf("model: an input of %v and its run reads %v", k, tr.seg.Reads)
+	if k := in.Src.Kind(); tr.run.Reads != k {
+		return fmt.Errorf("model: an input of %v and its run reads %v", k, tr.run.Reads)
 	}
-	t := tr.seg.Stated
+	t := tr.run.Stated
 	if t == nil {
 		return fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: "+
-			"convert the model again", tr.seg.Blocks, tr.seg.First)
+			"convert the model again", tr.run.Blocks, tr.run.First)
 	}
 	// The framing the statement states for its input, which a run stating
 	// none leaves zero and a source that does not read samples ignores.
@@ -421,27 +421,27 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 		// An input of two sources is a pair of frames and encodes as one;
 		// anything else encodes on its own.
 		if sh := in.Src.Shape(); sh.Sources == 2 {
-			return s.encodePair(tr, tr.seg.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
+			return s.encodePair(tr, tr.run.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
 		}
 		return s.encodePicture(tr, in.Src.Shape().Last, dst, deep)
 	case len(t.Chain) != 0:
 		return s.encodeChained(tr, dst)
 	}
 	return fmt.Errorf("model: the run of %d blocks at %d states neither a grid nor a chain "+
-		"over the rows its input brings", tr.seg.Blocks, tr.seg.First)
+		"over the rows its input brings", tr.run.Blocks, tr.run.First)
 }
 
 // encodePicture is a decoded picture's rows into dst, the head's, and deep,
 // its taps' ([taps][rows][width]); whole, a video's frame read whole, its
 // last square alone (model.InputShape.Last).
-func (s *Instance) encodePicture(tr *towerRun, whole bool, dst, deep []float32) error {
+func (s *Instance) encodePicture(tr *runState, whole bool, dst, deep []float32) error {
 	words, pl := tr.in.Words, tr.in.Layout
-	ts, tg := tr.s, tr.seg.Graphs
+	ts, tg := tr.s, tr.run.Graphs
 	pl.Request(tr.req)
 	if tr.tapsVideo {
 		tr.tapsW, tr.tapsVideo = 0, false
 	}
-	D := tr.seg.Dims().Out
+	D := tr.run.Dims().Out
 	ps := &tr.squares
 	var sq model.Square
 	var squares, want int
@@ -517,7 +517,7 @@ func (s *Instance) encodePicture(tr *towerRun, whole bool, dst, deep []float32) 
 // words into n rows: a banded resize's source rows a band at a time into the
 // accumulator, each of its band forms runs in order, then the entry
 // finishing it.
-func (tr *towerRun) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
+func (tr *runState) entry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
 	if tr.cols {
 		return tr.columnEntry(runs, class, px, words, n, rows)
 	}
@@ -539,7 +539,7 @@ func (tr *towerRun) entry(runs []uint8, class int, px uint8, words []uint32, n i
 // every output's column taps (composer.PILChunk), their sums added into the
 // horizontal accumulator; then the row band's pass over those sums into the
 // vertical one; then the entry finishes it.
-func (tr *towerRun) columnEntry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
+func (tr *runState) columnEntry(runs []uint8, class int, px uint8, words []uint32, n int, rows []float32) error {
 	a, pl, sq := tr.colsPic, tr.colsPl, tr.colsSq
 	K, E := a.Taps, composer.PILEntryWords(a.Taps)
 	side := max(int(tr.req[composer.RequestPicBandRows]), 1)
@@ -568,7 +568,7 @@ func (tr *towerRun) columnEntry(runs []uint8, class int, px uint8, words []uint3
 // words laid out as pl, each a stage class's entry writing its bytes a word a
 // pixel, which the next reads as an RGBA8 picture; it is the last one's words
 // and layout, the picture's own where it states none.
-func (tr *towerRun) stages(tg *model.RunGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
+func (tr *runState) stages(tg *model.RunGraphs, ps *model.PictureSquares, words []uint32, pl model.PictureLayout) ([]uint32, model.PictureLayout, error) {
 	base := len(tg.Classes) + len(tg.Videos)
 	for i := range ps.Stages() {
 		w, h, err := ps.Stage(i)
@@ -618,7 +618,7 @@ func bandRuns(tg *model.RunGraphs, class int, px uint8) []uint8 {
 // resizes by libvips' (model.RunGraphs.Vips), its passes' picture at the
 // square's size, the request laid out for it; the picture itself where it
 // does not.
-func (tr *towerRun) resized(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
+func (tr *runState) resized(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, sq model.Square) ([]uint32, model.PictureLayout, error) {
 	if tg.Vips == nil {
 		return words, pl, nil
 	}
@@ -637,7 +637,7 @@ func (tr *towerRun) resized(tg *model.RunGraphs, words []uint32, pl model.Pictur
 // pass's bytes, in strips of at most its width each to the pass's whole
 // height laid side by side into the pass's picture; it is the last pass's
 // words and layout, the picture's own where it is ow x oh already.
-func (tr *towerRun) vips(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
+func (tr *runState) vips(tg *model.RunGraphs, words []uint32, pl model.PictureLayout, ow, oh int) ([]uint32, model.PictureLayout, error) {
 	tr.passes = composer.VipsPasses(pl.W, pl.H, ow, oh, tr.passes[:0])
 	if len(tr.passes) == 0 {
 		return words, pl, nil
@@ -706,9 +706,9 @@ func squareFits(sq model.Square, a graph.Attrs) error {
 // towerSquare runs square sq, its request written, through the tower: the
 // entry's class class over the step's picture words, the blocks, the head
 // into dst's rows from at, and each tap into deep's.
-func (ts *Instance) towerSquare(tr *towerRun, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
-	tg := tr.seg.Graphs
-	D, E := tr.seg.Dims().Out, tr.seg.Dims().NEmbd
+func (ts *Instance) towerSquare(tr *runState, sq model.Square, class int, px uint8, words []uint32, dst, deep []float32, at int) error {
+	tg := tr.run.Graphs
+	D, E := tr.run.Dims().Out, tr.run.Dims().NEmbd
 	n := tg.Lead + sq.Gw*sq.Gh + tg.Tail
 	tr.size(n, E)
 	if err := tr.entry(bandRuns(tg, class, px), class, px, words, n, tr.rows); err != nil {
@@ -742,11 +742,11 @@ func (ts *Instance) towerSquare(tr *towerRun, sq model.Square, class int, px uin
 // encodePair is a decoded video pair's rows into dst and its taps' into
 // deep: both frames resized to sq's size, the video class's entry over the
 // two, then the tower's blocks and head as a picture's square runs them.
-func (s *Instance) encodePair(tr *towerRun, sq model.Square, dst, deep []float32) error {
+func (s *Instance) encodePair(tr *runState, sq model.Square, dst, deep []float32) error {
 	words, pl, pl1, off := tr.in.Words, tr.in.Layout, tr.in.Second, tr.in.SecondAt
-	tg := tr.seg.Graphs
+	tg := tr.run.Graphs
 	a := tg.Videos[sq.Class].Pic
-	if want := tg.SquareOut(sq) * tr.seg.Dims().Out; len(dst) != want {
+	if want := tg.SquareOut(sq) * tr.run.Dims().Out; len(dst) != want {
 		return fmt.Errorf("model: %d values for a video pair's %d", len(dst), want)
 	}
 	pl.Request(tr.req)
@@ -770,7 +770,7 @@ func (s *Instance) encodePair(tr *towerRun, sq model.Square, dst, deep []float32
 // picture's request (the tower's grid table, on a card the card's own from
 // the rows' cells and the grid's width gw); a windowed block attends within
 // its row's run of wins, every other block the whole picture.
-func (ts *Instance) towerBlocks(tr *towerRun, gw int, wins []nn.KeyRun) error {
+func (ts *Instance) towerBlocks(tr *runState, gw int, wins []nn.KeyRun) error {
 	n := len(tr.pos)
 	ts.bidir = append(ts.bidir[:0], nn.KeyRun{Lo: 0, Hi: n})
 	defer func() { ts.bidir = ts.bidir[:0] }()
@@ -778,7 +778,7 @@ func (ts *Instance) towerBlocks(tr *towerRun, gw int, wins []nn.KeyRun) error {
 		ts.tables.SetGrid(tr.req, tr.posTab)
 	}
 	ts.Reset()
-	if tr.seg.Graphs.Table != nil && ts.devCount() > 0 {
+	if tr.run.Graphs.Table != nil && ts.devCount() > 0 {
 		gc, ok := ts.ld.(nn.GridCellsDevice)
 		if !ok || !gc.SetGridCells(tr.posTab, gw) {
 			return fmt.Errorf("the tower's blocks turn by the picture's grid on a device that holds no grid table")
@@ -788,7 +788,7 @@ func (ts *Instance) towerBlocks(tr *towerRun, gw int, wins []nn.KeyRun) error {
 	// The rows each tapped block leaves, which a run ending at that block
 	// writes back.
 	tr.modeTaps = tr.modeTaps[:0]
-	for j, blk := range tr.seg.Graphs.TapBlocks {
+	for j, blk := range tr.run.Graphs.TapBlocks {
 		tr.modeTaps = append(tr.modeTaps, embedTap{li: ts.lo + blk, rows: tr.tapRows[j]})
 	}
 	tr.mode.taps = tr.modeTaps
@@ -870,8 +870,8 @@ func (s *Instance) encodeSpans(spans []model.Span, from int) ([]model.Span, erro
 
 // buffers is the next of the prompt's buffers for an input of rows rows
 // and its taps' rows.
-func (tr *towerRun) buffers(rows int) (dst, deep []float32) {
-	k, D, taps := tr.used, tr.seg.Dims().Out, len(tr.seg.Graphs.Taps)
+func (tr *runState) buffers(rows int) (dst, deep []float32) {
+	k, D, taps := tr.used, tr.run.Dims().Out, len(tr.run.Graphs.Taps)
 	tr.used++
 	if k == len(tr.pics) {
 		tr.pics, tr.deeps = append(tr.pics, nil), append(tr.deeps, nil)
@@ -887,11 +887,11 @@ func (tr *towerRun) buffers(rows int) (dst, deep []float32) {
 // rows are patches of a plane and follow from the squares alone, before any
 // block runs. A chained run's rows follow from what its input brought and are
 // checked as it is encoded (encodeChained).
-func (tr *towerRun) rowsCheck(in *model.Input) error {
-	if tr.seg.Stated == nil || tr.seg.Stated.Geometry == nil {
+func (tr *runState) rowsCheck(in *model.Input) error {
+	if tr.run.Stated == nil || tr.run.Stated.Geometry == nil {
 		return nil
 	}
-	tg, sh := tr.seg.Graphs, in.Src.Shape()
+	tg, sh := tr.run.Graphs, in.Src.Shape()
 	var want int
 	var err error
 	switch {
@@ -923,7 +923,7 @@ func (tr *towerRun) rowsCheck(in *model.Input) error {
 // largest grid of rows any block or the entry writes, a buffer for each
 // block whose rows a later block or the head reads, and the grouping's
 // bounds where the chain groups its rows.
-func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
+func (tr *runState) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs) error {
 	if _, ok := tr.parts.(nn.ChainedParts); !ok {
 		return fmt.Errorf("model: the device holding the tower runs no chained blocks")
 	}
@@ -971,13 +971,13 @@ func (tr *towerRun) chainSetup(m *model.Model, ts *Instance, tg *model.RunGraphs
 // live rows of the call: the call's where the grouping is over the chain's
 // first grid, and the grid's own where it is over an inner one, which a
 // block runs whole.
-func (tr *towerRun) liveFine(tg *model.RunGraphs, live int) int { return min(live, tg.Fine) }
+func (tr *runState) liveFine(tg *model.RunGraphs, live int) int { return min(live, tg.Fine) }
 
 // chainLive is the live rows a chained grid of rows form rows holds at live
 // rows of the call: the groups of the live fine rows where the grid is the
 // coarse geometry's, and the rows the call states on every other, which is
 // every grid of a chain that groups no rows.
-func (tr *towerRun) chainLive(tg *model.RunGraphs, rows, live, blockLive int) int {
+func (tr *runState) chainLive(tg *model.RunGraphs, rows, live, blockLive int) int {
 	if tg.Groups > 0 && rows == tg.Groups {
 		return (tr.liveFine(tg, live) + tg.ChainGroup - 1) / tg.ChainGroup
 	}
@@ -987,7 +987,7 @@ func (tr *towerRun) chainLive(tg *model.RunGraphs, rows, live, blockLive int) in
 // chainBounds writes the grouping's bounds for the live fine rows: group g
 // starts at row g*ChainGroup, held to the live rows, so the groups past the
 // live ones are empty and the rows past the live ones are in no group.
-func (tr *towerRun) chainBounds(tg *model.RunGraphs, live int) {
+func (tr *runState) chainBounds(tg *model.RunGraphs, live int) {
 	n := tr.liveFine(tg, live)
 	for g := range tg.Groups + 1 {
 		tr.boundsW[g] = uint32(min(g*tg.ChainGroup, n))
@@ -997,7 +997,7 @@ func (tr *towerRun) chainBounds(tg *model.RunGraphs, live int) {
 // chainValues is the values chained block i reads: the rows the block
 // before it left, then each source's -- an earlier block's kept rows, or
 // the grouping's bounds.
-func (tr *towerRun) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]float32 {
+func (tr *runState) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]float32 {
 	in := append(tr.chainIn[:0], cur)
 	if i < len(tg.ChainFrom) {
 		for _, j := range tg.ChainFrom[i] {
@@ -1021,7 +1021,7 @@ func (tr *towerRun) chainValues(tg *model.RunGraphs, i int, cur []float32) [][]f
 // then the head into dst. Where the chain groups its rows the blocks of its
 // coarse geometry run over the groups of the live fine rows, not over
 // blockLive.
-func (ts *Instance) chainRun(tr *towerRun, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
+func (ts *Instance) chainRun(tr *runState, tg *model.RunGraphs, words []uint32, px uint8, dst []float32, live, blockLive int) error {
 	ch := tr.parts.(nn.ChainedParts)
 	cl := tg.Classes[0]
 	tr.size(cl.Rows, 0)
@@ -1075,7 +1075,7 @@ func (ts *Instance) chainRun(tr *towerRun, tg *model.RunGraphs, words []uint32, 
 }
 
 // chainDev is the device chained block i runs on, nil for the CPU device.
-func (tr *towerRun) chainDev(i int) nn.RowsRunner {
+func (tr *runState) chainDev(i int) nn.RowsRunner {
 	if i < len(tr.chainOn) {
 		return tr.chainOn[i]
 	}
@@ -1100,8 +1100,8 @@ func (s *Instance) PlaceChain(k jlm.Reads, dev nn.RowsRunner, n int) error {
 
 // placeChain puts the first n of the chained blocks tr runs on dev and the
 // rest on the CPU device.
-func (s *Instance) placeChain(tr *towerRun, dev nn.RowsRunner, n int) error {
-	tg := tr.seg.Graphs
+func (s *Instance) placeChain(tr *runState, dev nn.RowsRunner, n int) error {
+	tg := tr.run.Graphs
 	if !tg.Chain || n < 0 || n > len(tg.Blocks) {
 		return fmt.Errorf("model: %d of a tower's %d chained blocks (chained %v)", n, len(tg.Blocks), tg.Chain)
 	}
@@ -1132,7 +1132,7 @@ func (s *Instance) placeChain(tr *towerRun, dev nn.RowsRunner, n int) error {
 }
 
 // releaseChain lets every chained block's part go on its device.
-func (tr *towerRun) releaseChain() {
+func (tr *runState) releaseChain() {
 	for i, d := range tr.chainOn {
 		if d != nil {
 			d.ReleaseRows(tr.chainParts[i])

@@ -494,7 +494,7 @@ func (g *devTier) chunkRun(n, want int) bool {
 		g.dropGraph()
 		g.vs().keys = want
 		if g.towerComposedAt(&plan, c) && (keep == 0 || g.slots() >= minSlots) {
-			g.TowerChunked++
+			g.ChunkedSets++
 			if g.prewarming {
 				if g.vs().chunk == nil {
 					g.vs().chunk = map[int]int{}
@@ -822,7 +822,7 @@ func (g *GPU) layersPhase(sid uint64, lo, hi, pos, n, keys, phase int, x []float
 			ss := d.sessOf(sid)
 			ss.ncPhase, ss.ncKeys = ph, k
 			if ph != 0 {
-				d.TowerPhases++
+				d.ChunkedPhases++
 			}
 			d.mu.Unlock()
 		}
