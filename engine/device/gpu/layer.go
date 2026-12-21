@@ -125,7 +125,7 @@ type layer struct {
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
-	// non-causal block reads it through (towerStep).
+	// non-causal block reads it through (runStep).
 	picPool kvLayerPool
 	// swa says the block attends at the sliding layers' geometry, so it runs
 	// in that geometry's scratch set (geomsets.go).
@@ -1434,7 +1434,7 @@ type blockScratch struct {
 	// codes a call runs (nn.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
-	// each) where the composer serves its blocks (towerStep), and picsW
+	// each) where the composer serves its blocks (runStep), and picsW
 	// the same rows each attending its window of the call; picStage and
 	// picStageW are their bytes as a call stages them.
 	pics, picsW         backend.Buf
@@ -2476,7 +2476,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		return nil
 	}
 	// Each row's offset into a picture's query rows, which the tower's
-	// forms read (towerserve.go).
+	// forms read (runserve.go).
 	qdim := p.NHead * p.HeadDim
 	roff := make([]byte, 0, rows*4)
 	for r := range rows {

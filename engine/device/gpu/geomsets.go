@@ -23,7 +23,7 @@ import (
 // and a cache row carrying an index key are the others. A non-causal set is
 // keyed by its blocks' attention geometry whatever the model's: its rows'
 // offsets, its transient pair and its rotary table are built for one
-// (initScratch, towerStep).
+// (initScratch, runStep).
 //
 // The set in use is swapped in place (useGeom): every path below reads g.bs and
 // g.bbs as it always did. The home set is the blocks' at the model's own

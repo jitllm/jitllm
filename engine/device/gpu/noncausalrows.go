@@ -192,13 +192,13 @@ func (g *devTier) prewarmSetWidths(k geoKey) {
 	back := func() bool {
 		g.dropGraph()
 		g.vs().keys = 0
-		return g.towerComposedAt(&plan, first)
+		return g.setComposedAt(&plan, first)
 	}
 	for w := g.vs().first; ; w = min(2*w, g.vs().max) {
 		if w != first || keys != 0 {
 			g.dropGraph()
 			g.vs().keys = 0
-			if !g.towerComposedAt(&plan, w) || !g.headSetAt(w) {
+			if !g.setComposedAt(&plan, w) || !g.headSetAt(w) {
 				if !back() {
 					break
 				}
@@ -235,7 +235,7 @@ func (g *devTier) buildRunScratch(p *nn.LayerPlan) bool {
 	return true
 }
 
-// runPlanesAt is towerPlanes for a set of rows rows whose score rows are
+// runPlanesAt is setPlanes for a set of rows rows whose score rows are
 // keys wide: a row-chunked set's (LayersPhase), where keys is the picture's.
 func (g *devTier) runPlanesAt(p *nn.LayerPlan, rows, keys int) (int, int64) {
 	q := *p
@@ -493,7 +493,7 @@ func (g *devTier) chunkRun(n, want int) bool {
 		}
 		g.dropGraph()
 		g.vs().keys = want
-		if g.towerComposedAt(&plan, c) && (keep == 0 || g.slots() >= minSlots) {
+		if g.setComposedAt(&plan, c) && (keep == 0 || g.slots() >= minSlots) {
 			g.ChunkedSets++
 			if g.prewarming {
 				if g.vs().chunk == nil {
@@ -559,7 +559,7 @@ func (g *devTier) resizeRun(n, want int) bool {
 	prev, prevKeys := g.vs().cap, g.vs().keys
 	g.dropGraph()
 	g.vs().keys = 0 // a whole set
-	if g.towerComposedAt(&plan, want) {
+	if g.setComposedAt(&plan, want) {
 		// The estimate is an estimate: what the set really charged must
 		// still leave a streamed tower its slot, or the first page-in of
 		// the call fails the device mid-picture.
@@ -573,7 +573,7 @@ func (g *devTier) resizeRun(n, want int) bool {
 	// What fitted before fits again, its blocks' composed parts with it: the
 	// old rows, or nothing at all, and the caller moves blocks to the CPU.
 	g.vs().keys = prevKeys
-	if !g.towerComposedAt(&plan, prev) {
+	if !g.setComposedAt(&plan, prev) {
 		g.fail(fmt.Sprintf("%s; and the set's %d rows could not be rebuilt: %s", why, prev, g.LastErr))
 		return false
 	}
@@ -597,7 +597,7 @@ func (g *devTier) runAt(p *nn.LayerPlan, rows int) bool {
 		g.dropScratch(g.bs)
 		g.bs = nil
 		g.vs().cap = rows
-		return g.buildRunScratch(p) && g.towerKVAt(p)
+		return g.buildRunScratch(p) && g.setKVAt(p)
 	}()
 	if ok && g.overBudget() {
 		g.failRoom(fmt.Sprintf("the tower's set at %d rows passes the budget: %d of %d used", rows, g.used, g.limit))
@@ -629,12 +629,12 @@ func (g *devTier) heldWith(k geoKey) bool {
 	return k == g.geoCur || g.geoCur.flags&geoNCTrunk != 0 && k.flags&geoNCHead != 0
 }
 
-// towerComposedAt is runAt holding every tower block's composed part at
+// setComposedAt is runAt holding every tower block's composed part at
 // the set's rows too, as their placement does (prewarmTower): a set whose
 // parts the budget does not hold is refused here, so a picture takes a
 // chunked set rather than meeting no room at its call. Callers hold g.mu
 // and dropped the graph.
-func (g *devTier) towerComposedAt(p *nn.LayerPlan, rows int) bool {
+func (g *devTier) setComposedAt(p *nn.LayerPlan, rows int) bool {
 	if !g.runAt(p, rows) {
 		return false
 	}
@@ -646,9 +646,9 @@ func (g *devTier) towerComposedAt(p *nn.LayerPlan, rows int) bool {
 	return true
 }
 
-// towerKVAt reallocates every tower k/v pair for runRowCap rows, moving its
+// setKVAt reallocates every tower k/v pair for runRowCap rows, moving its
 // charge by the difference. Callers hold g.mu.
-func (g *devTier) towerKVAt(p *nn.LayerPlan) bool {
+func (g *devTier) setKVAt(p *nn.LayerPlan) bool {
 	cp := g.capped(p)
 	cache, vcache := g.kvCacheBytes(p, cp.MaxSeq)
 	for _, kvp := range g.runKV() {

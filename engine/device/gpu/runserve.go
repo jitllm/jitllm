@@ -18,17 +18,17 @@ import (
 // (transientKV), read as the one page of a pool of the block's geometry,
 // written and read inside the block's own launch as the tier's kernels do.
 
-// towerServes is nil where the composer serves non-causal block li at bs's
+// runServes is nil where the composer serves non-causal block li at bs's
 // rows, and what is missing where it does not: the scratch holds the rows'
 // descriptors and, where the block rotates, the rows' rotary table; the
 // device holds its transient pair; the block attends over the whole run or
 // the windows the call staged (SetKeyRuns, SetRowWindows: none staged
 // there is every row over its call, which a tower's windowed block is never
-// handed, towerSquare) -- a window its graph states with Bidir is the form's
+// handed, runSquare) -- a window its graph states with Bidir is the form's
 // own (composer's history.start/end); and the composer forms it at the
 // scratch's rows. The pair and the windows are each call's
 // (errStepCond).
-func (g *devTier) towerServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratch) error {
+func (g *devTier) runServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratch) error {
 	switch {
 	case bs.pics == nil || bs.calls == nil:
 		return errors.New("the scratch holds no picture rows' descriptors")
@@ -39,7 +39,7 @@ func (g *devTier) towerServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 	case l.windowed && len(g.winRuns) == 0 && !g.winPerRow:
 		return fmt.Errorf("%w: a windowed block with no windows staged", errStepCond)
 	}
-	if _, _, _, err := g.towerStep(bs, l, li, p, bs.rows); err != nil {
+	if _, _, _, err := g.runStep(bs, l, li, p, bs.rows); err != nil {
 		return fmt.Errorf("the composed tower block: %w", err)
 	}
 	return nil
@@ -63,7 +63,7 @@ func (g *devTier) prewarmTower(li int) (roomless string) {
 		g.vs().tkv == nil || g.vs().tkv.kc == nil {
 		return ""
 	}
-	_, inst, _, err := g.towerStep(bs, l, li, &bs.p, bs.rows)
+	_, inst, _, err := g.runStep(bs, l, li, &bs.p, bs.rows)
 	if err != nil {
 		g.fail("the composed tower block: " + err.Error())
 		if errors.As(err, new(partRoomError)) {
@@ -88,9 +88,9 @@ func rotates(gr *graph.Graph) bool {
 	return false
 }
 
-// towerStep is non-causal block li's served part at a call of R rows and
+// runStep is non-causal block li's served part at a call of R rows and
 // the scratch's instance it launches in (servedStep).
-func (g *devTier) towerStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
+func (g *devTier) runStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	cpl := g.capped(p)
 	// The pair holds MaxSeq+1 positions of the block's row, at least a
 	// composed page's (kvCacheBytes): the pool's one page.
