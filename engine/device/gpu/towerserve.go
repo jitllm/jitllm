@@ -34,7 +34,7 @@ func (g *devTier) towerServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 		return errors.New("the scratch holds no picture rows' descriptors")
 	case bs.cs == nil && rotates(l.graph):
 		return errors.New("the scratch holds no rotary table for a block that turns its rows")
-	case g.visOf(l.geo).tkv == nil || g.visOf(l.geo).tkv.kc == nil || g.visOf(l.geo).tkv.vc == nil:
+	case g.rowSetOf(l.geo).tkv == nil || g.rowSetOf(l.geo).tkv.kc == nil || g.rowSetOf(l.geo).tkv.vc == nil:
 		return fmt.Errorf("%w: no transient key and value pair on the device", errStepCond)
 	case l.windowed && len(g.winRuns) == 0 && !g.winPerRow:
 		return fmt.Errorf("%w: a windowed block with no windows staged", errStepCond)
@@ -96,7 +96,7 @@ func (g *devTier) towerStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan,
 	// composed page's (kvCacheBytes): the pool's one page.
 	page := max(cpl.MaxSeq+1, minKVPage)
 	pl := &l.picPool
-	tkv := g.visOf(l.geo).tkv
+	tkv := g.rowSetOf(l.geo).tkv
 	pl.geom, pl.k, pl.v, pl.tab = g.kvGeomOf(p), tkv.kc, tkv.vc, bs.zero
 	sv, err = g.servedBlock(l, li, bs.cs, pl, bs.pics, bs.picsW, bs.roff, bs.calls, nil, cpl.MaxSeq, page, R, 0, bs)
 	if err != nil {

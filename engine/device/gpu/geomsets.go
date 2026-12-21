@@ -63,7 +63,7 @@ const (
 	geoIndexKey
 	// geoNCHead is, beside geoNonCausal, a decision head's own non-causal
 	// set (nn.LayerPlan.HeadSet): it resizes with the trunk it reads out
-	// (visrows.go), which is the non-causal set of the same call.
+	// (noncausalrows.go), which is the non-causal set of the same call.
 	geoNCHead
 	// geoNCTrunk is, beside geoNonCausal, the trunk a decision head reads out
 	// (nn.LayerPlan.HeadSet after nn.LayerPlan.Trunk): one call runs the two,

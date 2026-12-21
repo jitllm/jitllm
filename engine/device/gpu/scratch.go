@@ -925,7 +925,7 @@ func (g *devTier) prewarmPromptWidths() {
 	}
 	g.prewarmHeadKernels()
 	g.prewarmComposed()
-	g.prewarmTowerWidths()
+	g.prewarmRunWidths()
 	grain := g.promptGrain()
 	if g.NoExactPrompt || g.promptW <= grain || g.promptsReserved() {
 		return

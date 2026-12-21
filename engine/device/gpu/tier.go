@@ -250,11 +250,11 @@ type Config struct {
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
 	// cuts.
 	SubmitBudget time.Duration
-	// VisionPlaneBudget is the most bytes a vision block's score planes may
-	// take before its attention goes in query chunks (visionattn.go); 0 is
-	// visionPlaneBudget. A gate sets it to force the chunked path on a
-	// picture whose planes would fit.
-	VisionPlaneBudget int
+	// PlaneBudget is the most bytes a non-causal block's score planes may
+	// take before its attention goes in query chunks (noncausalattn.go); 0 is
+	// maxPlaneBudget. A gate sets it to force the chunked path on a run whose
+	// planes would fit.
+	PlaneBudget int
 	// PromptRows is the widest prompt chunk the device reserves its batched
 	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
@@ -334,7 +334,7 @@ type Config struct {
 	// both arms can be live in one process.
 	NoGraph bool
 	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
-	// rather than running it row-chunked (chunkTower, LayersPhase).
+	// rather than running it row-chunked (chunkRun, LayersPhase).
 	NoTowerChunks bool
 	// KVKeepWindow keeps a windowed layer's pages behind its window instead
 	// of releasing them (devTier.windowPages): the other arm of that
@@ -491,7 +491,7 @@ type Stats struct {
 	// verification in the 512-row prompt scratch.
 	RowsSteps, RowsPadded int
 	// RowsBuilt is the rows the device's tower blocks are built for
-	// (visrows.go): a picture's, rounded up, never the tower's largest grid
+	// (noncausalrows.go): a picture's, rounded up, never the tower's largest grid
 	// unless a picture asked for it. 0 with no tower block placed.
 	RowsBuilt int
 	// ScratchRefused counts batched scratches of another width a prompt or a
@@ -933,7 +933,7 @@ type Stats struct {
 	// HeadFolds counts batched chunks that ran the output projection on
 	// their last row inside their own submission.
 	HeadFolds int
-	// TowerChunked counts non-causal sets built row-chunked (chunkTower), and
+	// TowerChunked counts non-causal sets built row-chunked (chunkRun), and
 	// TowerPhases the phase calls run over them (LayersPhase).
 	TowerChunked, TowerPhases int
 	// PickRows counts label picks the head ran as the picked rows' own
@@ -1893,9 +1893,9 @@ type devShared struct {
 	// class (subbudget.go). Guarded by mu.
 	subCost map[int]time.Duration
 	// vis is each non-causal set's sizing and shared k/v pair, by its key
-	// (visrows.go): an encoder's, its decision head's and a tower's are each
+	// (noncausalrows.go): an encoder's, its decision head's and a tower's are each
 	// their own. Guarded by mu.
-	vis map[geoKey]*visState
+	vis map[geoKey]*rowSet
 	// scratch is the budget the device's own buffers hold -- the block
 	// scratches and the staging -- and explicit the running sum of what
 	// charge and refund moved, which a scratch window subtracts so a weight or
@@ -2771,7 +2771,7 @@ func (d *devTier) stats() Stats {
 	if bb := d.bbs[d.promptW]; d.stepW == 0 && d.StepRows > 0 && bb != nil && bb.ragLogits != nil {
 		s.ReservedStep = d.promptW
 	}
-	s.RowsBuilt = d.towerVis().cap
+	s.RowsBuilt = d.runRowSet().cap
 	s.Allocated, s.RoundingBytes = uint64(d.allocated()), d.rounding
 	s.BlockForms = append([]int(nil), d.blockForms...)
 	s.PromptForms = append([]int(nil), d.promptFormed...)

@@ -23,7 +23,7 @@ func (g *devTier) transientKV(p *nn.LayerPlan) *kvPair {
 	cp := g.capped(p)
 	cache, vcache := g.kvCacheBytes(p, cp.MaxSeq)
 	need := uint64(cache + vcache)
-	v := g.visOf(geoOf(p))
+	v := g.rowSetOf(geoOf(p))
 	if v.tkv != nil {
 		if v.tkv.bytes < need {
 			return nil
@@ -56,7 +56,7 @@ func (g *devTier) transientKV(p *nn.LayerPlan) *kvPair {
 // transientKVPut drops one holder of set k's pair and frees it with the
 // last. Callers hold g.mu.
 func (g *devTier) transientKVPut(k geoKey) {
-	v := g.visOf(k)
+	v := g.rowSetOf(k)
 	if v.tkv == nil {
 		return
 	}

@@ -44,7 +44,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
 	for _, k := range []geoKey{ka, kb} {
-		if c := dt.visOf(k).cap; c < n {
+		if c := dt.rowSetOf(k).cap; c < n {
 			t.Fatalf("set %v holds %d rows for a picture of %d", k, c, n)
 		}
 	}
@@ -108,16 +108,16 @@ func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	if !g.ReserveRows(0, n) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
-	if c := dt.visOf(ka).cap; c < n {
+	if c := dt.rowSetOf(ka).cap; c < n {
 		t.Fatalf("the first segment's set holds %d rows for a call of %d", c, n)
 	}
-	if c := dt.visOf(kb).cap; c >= n {
+	if c := dt.rowSetOf(kb).cap; c >= n {
 		t.Fatalf("the second segment's set grew to %d rows with the first's", c)
 	}
 	if !g.ReserveRows(2, n) {
 		t.Fatalf("the second segment's %d rows refused: %s", n, g.Err())
 	}
-	if c := dt.visOf(kb).cap; c < n {
+	if c := dt.rowSetOf(kb).cap; c < n {
 		t.Fatalf("the second segment's set holds %d rows for a call of %d", c, n)
 	}
 	cs := make([]float32, a.NEmbd)

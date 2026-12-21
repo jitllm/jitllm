@@ -12,11 +12,11 @@ import "testing"
 func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 	old := func(rows, heads, sstride, qtile, atile int) int {
 		planes := func(r int) int { return 2 * r * heads * sstride * 4 }
-		if planes(rows) <= visionPlaneBudget {
+		if planes(rows) <= maxPlaneBudget {
 			return rows
 		}
 		for r := rows / 2; r >= 16; r /= 2 {
-			if rows%r == 0 && r%16 == 0 && r%qtile == 0 && r%atile == 0 && planes(r) <= visionPlaneBudget {
+			if rows%r == 0 && r%16 == 0 && r%qtile == 0 && r%atile == 0 && planes(r) <= maxPlaneBudget {
 				return r
 			}
 		}
@@ -27,7 +27,7 @@ func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 		switch {
 		case arows >= capRows:
 			return "the attention is not chunked"
-		case arows*per > visionPlaneBudget:
+		case arows*per > maxPlaneBudget:
 			return "a chunk's planes exceed the budget"
 		case arows%16 != 0 || arows%qtile != 0 || arows%atile != 0:
 			return "a chunk does not keep the tiles whole"
@@ -44,10 +44,10 @@ func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 		{3600, 16, 64, 16},
 	} {
 		sstride := (c.rows + maxKeyTile + 3) &^ 3
-		if c.rows*2*c.heads*sstride*4 <= visionPlaneBudget {
+		if c.rows*2*c.heads*sstride*4 <= maxPlaneBudget {
 			t.Fatalf("%d rows x %d heads fit the budget: the case proves nothing", c.rows, c.heads)
 		}
-		arows, capRows := visionChunk(c.rows, c.heads, sstride, c.qtile, c.atile, visionPlaneBudget)
+		arows, capRows := planeChunk(c.rows, c.heads, sstride, c.qtile, c.atile, maxPlaneBudget)
 		if why := check(arows, capRows, c.rows, c.heads, sstride, c.qtile, c.atile); why != "" {
 			t.Errorf("%d rows, %d heads: %s (chunk %d, scratch %d)", c.rows, c.heads, why, arows, capRows)
 		}
@@ -60,7 +60,7 @@ func TestVisionAttentionAlwaysChunksOverBudget(t *testing.T) {
 		t.Fatalf("the earlier rule chunks 5108 rows (%d): the gate cannot see the whole-plane fallback", ar)
 	}
 	// And a tower that fits takes its rows in one pass, unrounded.
-	if ar, cr := visionChunk(1024, 4, 1024+maxKeyTile, 64, 64, visionPlaneBudget); ar != 1024 || cr != 1024 {
+	if ar, cr := planeChunk(1024, 4, 1024+maxKeyTile, 64, 64, maxPlaneBudget); ar != 1024 || cr != 1024 {
 		t.Fatalf("1024 rows that fit the budget took chunks of %d over %d", ar, cr)
 	}
 }
