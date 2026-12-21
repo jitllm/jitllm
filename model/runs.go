@@ -180,22 +180,38 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 		return nil, fmt.Errorf("model: the run of %d blocks at %d states nothing to run: "+
 			"convert the model again", blocks, at)
 	}
-	// The selection is by what the statement SAYS, so a statement that says
-	// two things is refused rather than silently taking one of them. A
-	// geometry with a readout took the picture's path and never built that
-	// readout; a statement framing its input but bounding none of it gave a
-	// framed capacity with nothing to read.
-	switch {
-	case t.Geometry != nil && t.ReadoutGraph != "":
-		return nil, fmt.Errorf("model: the run of %d blocks at %d states both a picture's geometry and a "+
-			"readout, and runs one or the other: convert the model again", blocks, at)
-	case t.Hop != 0 && t.MostSamples == 0:
-		return nil, fmt.Errorf("model: the run of %d blocks at %d frames its input every %d and bounds it "+
-			"at none: convert the model again", blocks, at, t.Hop)
-	case t.Geometry != nil:
+	if err := shortStatement(t, blocks, at); err != nil {
+		return nil, err
+	}
+	if t.Geometry != nil {
 		return m.buildPictureGraphs(in)
 	}
 	return m.buildStatedGraphs(t, blocks, at)
+}
+
+// shortStatement is why the statement of a run of blocks at at says too
+// little, or too much, to be built from, nil when it says enough. It reads
+// the statement alone, so a container is held to it without a model.
+//
+// A statement that says two things is refused rather than silently taking
+// one: a geometry with a readout took the picture's path and never built
+// that readout. A statement that says how its blocks run and not what they
+// run over is refused too: its input became no rows, and that reached the
+// caller as a run writing none.
+func shortStatement(t *jlm.Statement, blocks, at int) error {
+	switch {
+	case t.Geometry != nil && t.ReadoutGraph != "":
+		return fmt.Errorf("model: the run of %d blocks at %d states both a picture's geometry and a "+
+			"readout, and runs one or the other: convert the model again", blocks, at)
+	case t.Hop != 0 && t.MostSamples == 0:
+		return fmt.Errorf("model: the run of %d blocks at %d frames its input every %d and bounds it "+
+			"at none: convert the model again", blocks, at, t.Hop)
+	case t.Geometry == nil && len(t.Chain) != 0 && t.Hop == 0:
+		return fmt.Errorf("model: the run of %d blocks at %d chains %d block(s) over the rows its "+
+			"input brings and states no geometry and no framing, so the input becomes no rows: "+
+			"convert the model again", blocks, at, len(t.Chain))
+	}
+	return nil
 }
 
 // BuildRun lowers the run reading r, for a caller that has the kind and not

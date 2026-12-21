@@ -405,11 +405,18 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	if err := in.Src.Decode(&tr.in); err != nil {
 		return err
 	}
-	// What runs the blocks is what the STATEMENT describes: a grid, whose
-	// rows are patches of a plane and known before a block runs, or a chain
-	// over the rows the input brings. Neither is a kind of input: a reader
-	// that asked what the run reads would have to know every kind there is,
-	// and a kind it did not know would run nothing.
+	// How the input becomes ROWS is what the statement describes, and that is
+	// what this chooses on: a geometry makes a grid of them, known before a
+	// block runs, and without one they are the rows the input brought, framed
+	// as the statement frames them. Neither is a kind of input: a reader that
+	// asked what the run reads would have to know every kind there is, and a
+	// kind it did not know would run nothing.
+	//
+	// A chain is NOT the other arm of this. It says how the blocks run once
+	// the rows exist, and the two are independent: Gemma 3n's statement gives
+	// a geometry AND chains its blocks, and takes the first arm, whose own
+	// chainRun runs them. Reading them as alternatives left that to the order
+	// of the cases.
 	switch {
 	case st.Geometry != nil:
 		tr.encodes++
