@@ -76,7 +76,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			// head itself: the shape's marker count is the runs a SQUARE
 			// names, which a family appending one row states as none.
 			D := int(outOf(m, jlm.ReadsPixels))
-			tail := appendedRows(t, statedOf(m, jlm.ReadsPixels).HeadGraph)
+			tail := appendedRows(t, tableOf(m, jlm.ReadsPixels).Head())
 			full := rows
 			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)
 			nm, worst := nmseOf(rows, want)

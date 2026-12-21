@@ -19,11 +19,10 @@ import (
 // survive the trip, including parts added after it was written.
 func TestARunCarriesEveryPartOfItsStatement(t *testing.T) {
 	in := sampleTower(t)
-	in.ReadoutGraph = "the readout's ops"
 	in.ChainGroup = 3
 	in.Chain = []ChainBlock{
-		{Rows: 4, Width: 8, Graph: "the first chained block's ops", From: []int32{0, 1}},
-		{Rows: 4, Width: 8, Graph: "the second chained block's ops", From: []int32{ChainBounds}},
+		{Rows: 4, Width: 8, From: []int32{0, 1}},
+		{Rows: 4, Width: 8, From: []int32{ChainBounds}},
 	}
 	in.Shape = &RowShape{Patch: 14, Lead: 1, Tail: 2, Merge: 2, Marks: 3, RowsAttend: true}
 	// In the geometry codec's own normal form: it reads a list the writer

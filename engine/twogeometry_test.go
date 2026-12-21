@@ -94,7 +94,10 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 		// spreading back onto it.
 		rows, width := int(last.Rows), int(last.Width)
 		vs := twoGeoVecs(width)
-		add := func(cb jlm.ChainBlock) { t.Chain = append(t.Chain, cb) }
+		add := func(cb jlm.ChainBlock, enc string) {
+			runBlockGraphSet(s, jlm.ReadsPixels, len(t.Chain), enc)
+			t.Chain = append(t.Chain, cb)
+		}
 		// The blocks are graphs, as every chained block is: the gate builds
 		// the ops a grouping runs rather than a statement of them.
 		gain := func(b *graph.Builder, x graph.ValueID) graph.ValueID {
@@ -109,7 +112,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			x := b.In("x", width)
 			b.G.Values[x].Rows = rows
 			b.Out(gain(b, x))
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), Graph: mustEncode(b.G)})
+			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width)}, mustEncode(b.G))
 			t.ChainGroup = 0
 		default:
 			groups := (rows + int(sh.Group) - 1) / int(sh.Group)
@@ -122,14 +125,14 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 			pbounds := pb.In("bounds", groups+1)
 			pb.G.Values[pbounds].Rows, pb.G.Values[pbounds].Elem = 1, graph.ElemU32
 			pb.Out(gain(pb, pb.RowGroupPool(px, pbounds, groups, int(sh.Group), true)))
-			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds},
-				Graph: mustEncode(pb.G)})
+			add(jlm.ChainBlock{Rows: int32(rows), Width: int32(width), From: []int32{jlm.ChainBounds}},
+				mustEncode(pb.G))
 			// The trunk over the coarse rows.
 			tb := graph.NewBlock(-1)
 			tx := tb.In("x", width)
 			tb.G.Values[tx].Rows = groups
 			tb.Out(gain(tb, tx))
-			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width), Graph: mustEncode(tb.G)})
+			add(jlm.ChainBlock{Rows: int32(groups), Width: int32(width)}, mustEncode(tb.G))
 			// The spread back onto the fine rows, the skip added after it.
 			sb := graph.NewBlock(-1)
 			sx := sb.In("x", width)
@@ -145,8 +148,7 @@ func twoGeoRestate(sh twoGeoShape) func(*jlm.Source) {
 				out = sb.Add(out, skip)
 			}
 			sb.Out(out)
-			sp.Graph = mustEncode(sb.G)
-			add(sp)
+			add(sp, mustEncode(sb.G))
 		}
 		// Every appended block is a page of its own: its vector, so the
 		// block is a weighted op rather than a shape, and so the writer

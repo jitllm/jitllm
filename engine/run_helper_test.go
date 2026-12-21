@@ -239,3 +239,32 @@ func runBlocksSet(s *jlm.Source, r jlm.Reads, n uint32) {
 		}
 	}
 }
+
+// tableOf is the one table of graphs the run reading k carries: every program
+// it runs -- its entry, its head, its readout, a video's own entry, its
+// blocks' graphs and its taps'.
+func tableOf(m *model.Model, k jlm.Reads) *jlm.BlockGraphs {
+	if sg := segOf(m, k); sg != nil {
+		return sg.BlockRun.Graphs
+	}
+	return nil
+}
+
+// runBlockGraphSet states the program the run's jth block runs, in that run's
+// one table: a restatement that builds a block's ops has to put them where a
+// reader looks for them, which is the run's table and not the chain record.
+func runBlockGraphSet(s *jlm.Source, r jlm.Reads, j int, enc string) {
+	if s.Config == nil {
+		return
+	}
+	for i := range s.Config.Runs {
+		run := &s.Config.Runs[i]
+		if run.Use != jlm.UseReads || run.Decodes() != r {
+			continue
+		}
+		if run.Graphs == nil {
+			run.Graphs = &jlm.BlockGraphs{}
+		}
+		run.Graphs.SetBlock(j, enc)
+	}
+}

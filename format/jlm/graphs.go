@@ -22,8 +22,8 @@ type BlockGraphs struct {
 	// states none of them, and they are reached only through the methods
 	// below: an index a caller could set by hand would read graph 0 as the
 	// entry of every run that states no entry at all.
-	entry, head, readout int32
-	taps                 []int32
+	entry, head, readout, video int32
+	taps                        []int32
 }
 
 // Entry, Head and Readout are the run's entry, head and readout graphs as
@@ -31,6 +31,10 @@ type BlockGraphs struct {
 func (g *BlockGraphs) Entry() string   { return g.at(g.entry) }
 func (g *BlockGraphs) Head() string    { return g.at(g.head) }
 func (g *BlockGraphs) Readout() string { return g.at(g.readout) }
+
+// Video is the entry a video's frames read as a group, empty where the family
+// states none.
+func (g *BlockGraphs) Video() string { return g.at(g.video) }
 
 // NTaps is how many taps the run states graphs for.
 func (g *BlockGraphs) NTaps() int {
@@ -59,6 +63,8 @@ func (g *BlockGraphs) Set(slot, s string) {
 		g.SetHead(s)
 	case "readout":
 		g.SetReadout(s)
+	case "video":
+		g.SetVideo(s)
 	}
 }
 
@@ -67,7 +73,23 @@ func (g *BlockGraphs) Set(slot, s string) {
 func (g *BlockGraphs) SetEntry(s string)   { g.entry = g.add(s) }
 func (g *BlockGraphs) SetHead(s string)    { g.head = g.add(s) }
 func (g *BlockGraphs) SetReadout(s string) { g.readout = g.add(s) }
-func (g *BlockGraphs) AddTap(s string)     { g.taps = append(g.taps, g.add(s)) }
+
+// SetVideo states the entry a video's frames read as a GROUP, where the family
+// states one of its own; a video with none reads each frame through the
+// picture entry (Video.AsPictures), which is a statement and not a gap.
+func (g *BlockGraphs) SetVideo(s string) { g.video = g.add(s) }
+func (g *BlockGraphs) AddTap(s string)   { g.taps = append(g.taps, g.add(s)) }
+
+// SetBlock states the graph of the run's jth block, growing Of to reach it.
+// A chained run states each block as a program of its own and reaches this one
+// block at a time; a run of one repeating block states Of whole.
+func (g *BlockGraphs) SetBlock(j int, s string) {
+	at := g.place(s)
+	for len(g.Of) <= j {
+		g.Of = append(g.Of, at)
+	}
+	g.Of[j] = at
+}
 
 // at is the graph one past place i, empty for a place of none.
 func (g *BlockGraphs) at(i int32) string {

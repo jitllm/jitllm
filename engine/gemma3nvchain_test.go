@@ -55,7 +55,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	defer m.Close()
 	want := gemma3nvShapes(t)
 	tg := pixelGraphs(m)
-	v := statedOf(m, jlm.ReadsPixels)
+	gsOf := tableOf(m, jlm.ReadsPixels)
 	D := int(outOf(m, jlm.ReadsPixels))
 	npix := int(blocksOf(m, jlm.ReadsPixels))
 	if !tg.Chain || len(tg.Blocks) != npix || len(tg.Blocks) == 0 {
@@ -76,7 +76,7 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 		if o.Rows != s[1]*s[2] || o.Width != s[0] {
 			t.Fatalf("block %d writes %d rows of %d, the reference %dx%d of %d", i, o.Rows, o.Width, s[1], s[2], s[0])
 		}
-		cg, err := graph.DecodeUnverified([]byte(v.Chain[i].Graph), -1)
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,18 +110,19 @@ func TestGemma3nStatesItsChain(t *testing.T) {
 	// The violation: the first block stated without its downsample, in the
 	// artefact the engine RUNS -- the stored graph. Perturbing the opcode
 	// program beside it changes nothing.
-	undo := storedEdit(t, &v.Chain[0].Graph, func(g *graph.Graph) int {
-		for i := range g.Ops {
-			o := &g.Ops[i]
-			if o.Kind != graph.OpConv && o.Kind != graph.OpUnfold {
-				continue
+	undo := storedEdit(t, func() string { return gsOf.Graph(0) },
+		func(v string) { gsOf.SetBlock(0, v) }, func(g *graph.Graph) int {
+			for i := range g.Ops {
+				o := &g.Ops[i]
+				if o.Kind != graph.OpConv && o.Kind != graph.OpUnfold {
+					continue
+				}
+				o.Attr.Stride = 1
+				g.Values[o.Out[0]].Rows = g.Values[o.In[0]].Rows
+				return 1
 			}
-			o.Attr.Stride = 1
-			g.Values[o.Out[0]].Rows = g.Values[o.In[0]].Rows
-			return 1
-		}
-		return 0
-	})
+			return 0
+		})
 	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	undo()
 	if err == nil {

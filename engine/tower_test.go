@@ -46,7 +46,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	}
 	defer m.Close()
 	tg := pixelGraphs(m)
-	v := statedOf(m, jlm.ReadsPixels)
+	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	blocks := int(blocksOf(m, jlm.ReadsPixels))
 	side := int(v.Side)
 	merge := int(v.Shape.Merge)
@@ -87,7 +87,7 @@ func TestStatedTowerComposesOnTheCPU(t *testing.T) {
 	t.Logf("%d entries, %d blocks over %d rows, a head of %d rows: verified and composed", len(tg.Classes[0].Entry), len(tg.Blocks), tg.Rows, tg.Out)
 
 	// The violation: the head's matrix a tensor the container does not hold.
-	undo := storedEdit(t, &v.HeadGraph, func(g *graph.Graph) int {
+	undo := storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
 		for i := range g.Ops {
 			if o := &g.Ops[i]; o.Kind == graph.OpMatVec && len(o.Weight) > 0 {
 				o.Weight[0].Role = jlm.RoleVProj2

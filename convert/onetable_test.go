@@ -50,23 +50,15 @@ func TestAConvertedRunHasOneTableOfGraphs(t *testing.T) {
 	if len(g.Of) == 0 || len(g.Graphs) == 0 {
 		t.Fatalf("VIOLATION: the table holds %d graph(s) over %d block(s)", len(g.Graphs), len(g.Of))
 	}
-	// And so are the programs stated before them.
-	for _, c := range []struct {
-		what, inTable, onStatement string
-	}{
-		{"entry", g.Entry(), st.EntryGraph},
-		{"head", g.Head(), st.HeadGraph},
-	} {
-		switch {
-		case c.onStatement == "":
-			t.Errorf("the statement states no %s: this arm of the gate sees nothing", c.what)
-		case c.inTable == "":
-			t.Errorf("VIOLATION: the %s is on the statement (%d bytes) and not in the run's table: "+
-				"attaching the blocks' graphs threw it away", c.what, len(c.onStatement))
-		case c.inTable != c.onStatement:
-			t.Errorf("VIOLATION: the %s is %d bytes in the table and %d on the statement",
-				c.what, len(c.inTable), len(c.onStatement))
-		}
+	// And so are the programs stated before them. The statement cannot hold
+	// one any more -- it has no field for a graph -- so the table is the only
+	// place a reader looks, and an empty slot here is a program that reached
+	// no reader.
+	if g.Entry() == "" {
+		t.Error("VIOLATION: the run's table holds no entry, so nothing turns its pixels into rows")
+	}
+	if g.Head() == "" {
+		t.Error("VIOLATION: the run's table holds no head, so its rows reach the text model unprojected")
 	}
 	// One table means a program stated twice is stored once.
 	seen := map[string]int{}
@@ -78,4 +70,64 @@ func TestAConvertedRunHasOneTableOfGraphs(t *testing.T) {
 	}
 	t.Logf("one table: %d distinct graphs over %d blocks, entry %d bytes, head %d bytes",
 		len(g.Graphs), len(g.Of), len(g.Entry()), len(g.Head()))
+}
+
+// TestEveryStatedRunCarriesItsOwnTable holds every run that states something
+// to a table of its own. The chained runs -- a clip's and a denoiser's -- had
+// none: their blocks' graphs sat one per chain record and their readout on the
+// statement, so "one table per run" was true of a picture run and of nothing
+// else. The violation arm is a run whose table is nil or empty while its
+// statement says it runs blocks.
+func TestEveryStatedRunCarriesItsOwnTable(t *testing.T) {
+	for _, name := range []string{"synth-qwen2vl", "synth-ultravox", "synth-d1omni"} {
+		t.Run(name, func(t *testing.T) {
+			src, mm := testmodels.Path(name+".gguf"), testmodels.Path("mmproj-"+name+".gguf")
+			for _, p := range []string{src, mm} {
+				if _, err := os.Stat(p); err != nil {
+					testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
+				}
+			}
+			dst := filepath.Join(t.TempDir(), name+".jlm")
+			if _, err := FromGGUFs(src, mm, dst, jlm.Fingerprint{Writer: "gate"},
+				towerFixtureConfig(name)...); err != nil {
+				t.Fatal(err)
+			}
+			f, err := jlm.Open(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			ran := 0
+			for _, run := range f.BlockRuns() {
+				if run.Use != jlm.UseReads || run.Stated == nil {
+					continue
+				}
+				ran++
+				g := run.Graphs
+				switch {
+				case g == nil:
+					t.Errorf("VIOLATION: the run of %d block(s) at %d states something and carries "+
+						"no table, so every program it runs reached no reader", run.Blocks, run.First)
+					continue
+				case len(g.Graphs) == 0:
+					t.Errorf("VIOLATION: the run of %d block(s) at %d carries an empty table",
+						run.Blocks, run.First)
+					continue
+				}
+				// Each of its blocks names a graph: a chained run states one
+				// per block, a repeating run one for all of them.
+				for i := range int(run.Blocks) {
+					if g.Graph(i) == "" && len(g.Of) > i {
+						t.Errorf("the run at %d: block %d names no graph", run.First, i)
+					}
+				}
+				t.Logf("the run of %d block(s) at %d: %d distinct graph(s), %d named per block, "+
+					"entry %d bytes, head %d bytes, readout %d bytes", run.Blocks, run.First,
+					len(g.Graphs), len(g.Of), len(g.Entry()), len(g.Head()), len(g.Readout()))
+			}
+			if ran == 0 {
+				t.Fatal("VIOLATION: no run states anything, so this gate proved nothing")
+			}
+		})
+	}
 }

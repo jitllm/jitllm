@@ -55,7 +55,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Statement.EntryGraph == "" || m.Statement.ReadoutGraph == "" || m.Statement.HeadGraph == "" {
+	if m.Graphs.Entry() == "" || m.Graphs.Readout() == "" || m.Graphs.Head() == "" {
 		t.Fatal("the denoiser states no graph for its entry, its readout or its head")
 	}
 	at := map[jlm.Role]map[int32][]uint64{}

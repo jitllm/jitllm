@@ -121,6 +121,10 @@ type audioFront struct {
 	// formed for its rows.
 	MaxSamples uint32
 	Statement  *jlm.Statement
+	// Graphs is the one table of the programs its run runs -- its blocks'
+	// graphs and, beside them, its entry, head and readout. Attached to the
+	// run below.
+	Graphs *jlm.BlockGraphs
 }
 
 // denoiser is a source's denoising front: the blocks one step runs, the
@@ -142,6 +146,10 @@ type denoiser struct {
 	// Parents is each joint's parent, the root its own.
 	Parents   []int32
 	Statement *jlm.Statement
+	// Graphs is the one table of the programs its run runs -- its blocks'
+	// graphs and, beside them, its entry, head and readout. Attached to the
+	// run below.
+	Graphs *jlm.BlockGraphs
 }
 
 // StepBlocks is the blocks one denoising step runs: both stages of each
@@ -209,10 +217,10 @@ func runsOf(c *jlm.Config, v *vision) []jlm.BlockRun {
 	}
 	add(v.Blocks, v.NLayer, v.NEmbd, v.NFFN, v.ProjDim, v.Statement)
 	if a := v.Audio; a != nil {
-		add(jlm.BlockRun{}, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
+		add(jlm.BlockRun{Graphs: a.Graphs}, a.NLayer, a.NEmbd, a.NFFN, a.ProjDim, a.Statement)
 	}
 	if mo := v.Motion; mo != nil {
-		add(jlm.BlockRun{}, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
+		add(jlm.BlockRun{Graphs: mo.Graphs}, uint32(mo.StepBlocks()), mo.NEmbd, mo.NFFN, mo.Dim, mo.Statement)
 	}
 	return out
 }

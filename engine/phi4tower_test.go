@@ -77,7 +77,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec := statedOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
@@ -123,7 +123,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	// stored graph where the container carries one, and perturbing the
 	// program beside it would change nothing: a violation applied to an
 	// artefact nobody reads is not a violation.
-	undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
 		n := 0
 		for i := range g.Ops {
 			if o := &g.Ops[i]; o.Kind == graph.OpPosResample {

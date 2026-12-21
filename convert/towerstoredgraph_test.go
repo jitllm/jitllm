@@ -40,7 +40,7 @@ func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := statedFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
 			if v == nil {
 				t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 			}
@@ -52,7 +52,7 @@ func TestEveryContainerStatesWhatItsPictureRowsAre(t *testing.T) {
 			// The rows it says it writes are the rows its stored head writes
 			// for a class: two statements of one capacity, one of which a
 			// prompt reserves by and the other the tower fills.
-			g, err := graph.DecodeUnverified([]byte(tw.HeadGraph), -1)
+			g, err := graph.DecodeUnverified([]byte(gs.Head()), -1)
 			if err != nil {
 				t.Fatal(err)
 			}

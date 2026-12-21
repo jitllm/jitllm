@@ -561,7 +561,7 @@ func llama4Violations(x *e2eArm) {
 func gemma3nLay(t *testing.T, m *model.Model, _ *towerE2EGolden, rows []float32, _ []int) []float32 {
 	t.Helper()
 	D := m.Cfg.NEmbd
-	at := appendedRow(t, statedOf(m, jlm.ReadsPixels).HeadGraph)
+	at := appendedRow(t, tableOf(m, jlm.ReadsPixels).Head())
 	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
 			return append(slices.Clone(rows), x.V[at*D:(at+1)*D]...)

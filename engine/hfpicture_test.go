@@ -112,7 +112,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 		t.Fatalf("opening the container converted from safetensors: %v", err)
 	}
 	defer m.Close()
-	v := statedOf(m, jlm.ReadsPixels)
+	v, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	D := int(outOf(m, jlm.ReadsPixels))
 	if v == nil {
 		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
@@ -156,8 +156,7 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	// merge's. It goes into the entry THE ENGINE RUNS -- the stored graph,
 	// where the merge is the patchify op's own attribute -- because the
 	// program beside it states nothing the run reads.
-	rec := v
-	stored := rec.EntryGraph
+	stored := gsOf.Entry()
 	if stored == "" {
 		t.Fatal("the container carries its entry as a program: this gate holds the stored graph")
 	}
@@ -178,9 +177,9 @@ func TestASafetensorsVisionModelMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.EntryGraph = string(enc)
+	gsOf.SetEntry(string(enc))
 	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
-	rec.EntryGraph = stored
+	gsOf.SetEntry(stored)
 	if err != nil {
 		t.Fatal(err)
 	}

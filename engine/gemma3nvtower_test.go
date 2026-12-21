@@ -201,11 +201,11 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(clean) || clean > 1e-3 {
 		t.Fatalf("the soft rows are NMSE %.3e from the reference (bound 1e-3)", clean)
 	}
-	rec := statedOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	// The row the head appends is the hard table's, at the offset its gather
 	// states (graph.AppendRow): the stated graph is the artefact, so the row
 	// the gate reads comes from it.
-	row := appendedRow(t, rec.HeadGraph)
+	row := appendedRow(t, gsOf.Head())
 	var hard []float32
 	for _, x := range m.RunsDense.Vecs {
 		if x.Role == jlm.RoleVMarkerEmbd {
@@ -221,8 +221,8 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 
 	// The violations, each a rewrite of the stated graph.
 	uir := -1
-	for i, cb := range rec.Chain {
-		cg, err := graph.DecodeUnverified([]byte(cb.Graph), -1)
+	for i := range rec.Chain {
+		cg, err := graph.DecodeUnverified([]byte(gsOf.Graph(i)), -1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 		// nothing, and a violation applied to an artefact nobody reads reads
 		// exactly as clean.
 		{"the fusion's inputs swapped", func() func() {
-			return storedEdit(t, &rec.HeadGraph, func(g *graph.Graph) int {
+			return storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
 				n := 0
 				for i := range g.Ops {
 					if o := &g.Ops[i]; o.Kind == graph.OpConcat && len(o.In) == 2 {
@@ -260,15 +260,16 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 			})
 		}},
 		{fmt.Sprintf("block %d's skip dropped", uir), func() func() {
-			return storedEdit(t, &rec.Chain[uir].Graph, func(g *graph.Graph) int {
-				for i := len(g.Ops) - 1; i >= 0; i-- {
-					if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
-						o.In[0] = o.In[1]
-						return 1
+			return storedEdit(t, func() string { return gsOf.Graph(uir) },
+				func(v string) { gsOf.SetBlock(uir, v) }, func(g *graph.Graph) int {
+					for i := len(g.Ops) - 1; i >= 0; i-- {
+						if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
+							o.In[0] = o.In[1]
+							return 1
+						}
 					}
-				}
-				return 0
-			})
+					return 0
+				})
 		}},
 	} {
 		undo := f.edit()
@@ -292,9 +293,9 @@ func TestGemma3nTowerMatchesTransformers(t *testing.T) {
 // restores it. edit reports how many ops it changed, and none is a failure:
 // a violation that lands nowhere reads exactly as a clean run, which is the
 // shape every dead gate in this tree has had.
-func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
+func storedEdit(t *testing.T, get func() string, set func(string), edit func(*graph.Graph) int) func() {
 	t.Helper()
-	was := *dst
+	was := get()
 	if was == "" {
 		t.Fatal("VIOLATION: the container stores no graph here, so this violation would land nowhere")
 	}
@@ -309,8 +310,8 @@ func storedEdit(t *testing.T, dst *string, edit func(*graph.Graph) int) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	*dst = string(raw)
-	return func() { *dst = was }
+	set(string(raw))
+	return func() { set(was) }
 }
 
 // appendedRow is the table row a stored head's gather appends after the
