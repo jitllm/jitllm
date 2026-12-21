@@ -1348,8 +1348,22 @@ func info(path string, showKV bool) error {
 	fmt.Printf("file      %s\n", path)
 	fmt.Printf("gguf      v%d   %d tensors   %d kv   alignment %d\n",
 		f.Version, len(f.Tensors), len(f.KV), f.Alignment)
-	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   trailing %d\n",
-		f.DataStart, f.DataStart, commas(tb), f.Size()-f.DataStart-tb)
+	// A split model's mapping is part 1's alone while TensorBytes covers every
+	// part, so a trailing figure from the two underflows -- it read
+	// 18446744062189293568 on a two-part model. The parts are reachable only
+	// through the join's Fetch, so their sizes cannot be summed here: say how
+	// many parts there are instead of printing a number that is not one.
+	parts := uint64(1)
+	if v, ok := f.KV["split.count"]; ok {
+		if n, ok := v.Uint(); ok {
+			parts = n
+		}
+	}
+	rest := fmt.Sprintf("%d parts (no trailing figure: this file is part 1 of them)", parts)
+	if parts <= 1 {
+		rest = fmt.Sprintf("trailing %d", f.Size()-f.DataStart-tb)
+	}
+	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   %s\n", f.DataStart, f.DataStart, commas(tb), rest)
 
 	// -kv prints the header verbatim, for keys the summary below does not know.
 	if showKV {
