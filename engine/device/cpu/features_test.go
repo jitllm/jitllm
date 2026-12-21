@@ -4,6 +4,7 @@ package cpu
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,11 +67,23 @@ func TestFeaturesAgreeWithTheKernel(t *testing.T) {
 	if f.AVX2 && !f.UsableAVX2() {
 		t.Errorf("avx2 present but UsableAVX2 false: XCR0 said %v/%v", f.OSAVX, f.OSAVX512)
 	}
-	if f.AVX512F && f.AVX512BW && f.AVX512VL && f.AVX512DQ && !f.UsableAVX512() {
-		t.Errorf("the four AVX-512 subsets are present but UsableAVX512 is false")
+	// The AVX-512 bits reach the hardware report through Unused and nothing
+	// else, so the report is what holds them: each subset the kernel
+	// advertises, named, and the OS half beside them.
+	var unused []string
+	for _, n := range [...]struct{ flag, name string }{
+		{"avx512f", "avx512f"}, {"avx512dq", "avx512dq"}, {"avx512bw", "avx512bw"},
+		{"avx512vl", "avx512vl"}, {"avx512_vnni", "avx512-vnni"},
+	} {
+		if has(n.flag) {
+			unused = append(unused, n.name)
+		}
 	}
-	if f.UsableAVX512() && !f.OSAVX512 {
-		t.Error("UsableAVX512 true with OSAVX512 false: the OS check is not being applied")
+	if len(unused) > 0 && !f.OSAVX512 {
+		unused = append(unused, "no os state")
+	}
+	if got := f.Unused(); !slices.Equal(got, unused) {
+		t.Errorf("Unused() = %v, /proc/cpuinfo says %v", got, unused)
 	}
 	// The tier follows from the flags, checked against the same independent
 	// source.
@@ -86,8 +99,8 @@ func TestFeaturesAgreeWithTheKernel(t *testing.T) {
 	}
 	t.Logf("tier=%v isa=[%v] sse2=%v sse3=%v ssse3=%v sse4.1=%v sse4.2=%v popcnt=%v",
 		New().Tier(), f.ISA(), f.SSE2, f.SSE3, f.SSSE3, f.SSE41, f.SSE42, f.POPCNT)
-	t.Logf("avx2=%v fma=%v f16c=%v | avx-vnni=%v avx512-vnni=%v | avx512 f=%v bw=%v dq=%v vl=%v | os avx=%v avx512=%v | usable: avx2=%v avx512=%v",
+	t.Logf("avx2=%v fma=%v f16c=%v | avx-vnni=%v avx512-vnni=%v | avx512 f=%v bw=%v dq=%v vl=%v | os avx=%v avx512=%v | usable avx2=%v | unused %v",
 		f.AVX2, f.FMA, f.F16C, f.AVXVNNI, f.AVX512VNNI,
 		f.AVX512F, f.AVX512BW, f.AVX512DQ, f.AVX512VL,
-		f.OSAVX, f.OSAVX512, f.UsableAVX2(), f.UsableAVX512())
+		f.OSAVX, f.OSAVX512, f.UsableAVX2(), f.Unused())
 }

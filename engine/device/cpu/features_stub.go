@@ -31,8 +31,7 @@ type Features struct {
 	DotProd bool
 }
 
-func (f Features) UsableAVX512() bool { return false }
-func (f Features) UsableAVX2() bool   { return false }
+func (f Features) UsableAVX2() bool { return false }
 
 // Probe reports no x86 unit: this is not an x86. On arm64 it states
 // FEAT_DotProd.

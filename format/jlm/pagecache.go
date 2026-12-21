@@ -97,6 +97,12 @@ type CacheStats struct {
 	// ReadAhead and ReadAheadBytes are the pages read ahead of a demand, into
 	// room the cache gained: the file's reads less these are the demanded.
 	ReadAhead, ReadAheadBytes int64
+	// ReadAheadElsewhere counts the pages a read ahead passed over because a
+	// device holds them (SetElsewhere). It is what says the guard is live:
+	// with no hook installed it stays 0 while ReadAhead spends host bytes on
+	// pages the cards already hold, and the two readings are otherwise the
+	// same number.
+	ReadAheadElsewhere int64
 	// ColdScans counts the scans of every expert page the cache held for
 	// its coldest (coldSet): one a coldK of them let go, not one a choice.
 	ColdScans int64
@@ -866,6 +872,16 @@ func (c *PageCache) SetElsewhere(fn func(f *File, p int) bool) {
 	c.elsewhere = fn
 }
 
+// HasElsewhere reports a residency hook installed. A read ahead with none
+// reads the hottest pages held nowhere in HOST memory, which is a different
+// measurement from the one this cache claims to make: the pages a card holds
+// are the hottest there are.
+func (c *PageCache) HasElsewhere() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.elsewhere != nil
+}
+
 // readAheadNow starts a read ahead into the room the cache has, where none
 // runs.
 func (c *PageCache) readAheadNow() {
@@ -923,6 +939,9 @@ func (c *PageCache) ReadAhead() int {
 			break
 		}
 		if elsewhere != nil && elsewhere(x.k.file, x.p) {
+			c.mu.Lock()
+			c.st.ReadAheadElsewhere++
+			c.mu.Unlock()
 			continue
 		}
 		if ok, err := x.k.cacheView.Admit(x.p); err != nil || !ok {

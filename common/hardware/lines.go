@@ -120,6 +120,19 @@ func DeviceNote(g GPU) string {
 	return strings.Join(parts, "; ")
 }
 
+// UnusedLine is what this host can execute and no kernel here is emitted for
+// (Report.Unused): empty where there is none. It is stated because no ISA bit
+// names it -- a kernel declares the set it needs, and none declares what no
+// emitter produces -- so the owner of such a part would otherwise read a
+// complete-looking ISA line and be told nothing.
+func UnusedLine(r Report) string {
+	if len(r.Unused) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("present and unused: %s (the assembler is VEX-encoded: these run its 256-bit code)",
+		strings.Join(r.Unused, ", "))
+}
+
 // VulkanLine is one entry of the Vulkan enumeration, with the index that names
 // it in a device spec.
 func VulkanLine(v VulkanDev) string {
@@ -156,6 +169,9 @@ func ReportText(r Report) string {
 		session.Bytes(r.MemBudget), session.Bytes(r.MemLimit), session.Bytes(r.GCBudgetCap))
 	fmt.Fprintf(&b, "composer  %s\n", r.Form)
 	fmt.Fprintf(&b, "          isa %s (%s)\n", r.ISA, r.Arch)
+	if len(r.Unused) > 0 {
+		fmt.Fprintf(&b, "          %s\n", UnusedLine(r))
+	}
 	if len(r.GPUs) == 0 {
 		fmt.Fprintf(&b, "gpu       none opened here\n")
 	}

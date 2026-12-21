@@ -85,7 +85,12 @@ func reportMem() {
 // reportJIT is how the composer forms this host's CPU device.
 func reportJIT() {
 	fmt.Printf("composer  %s\n", engine.CPUForm())
-	fmt.Printf("          isa %s (%s)\n", cpu.Probe().ISA(), runtime.GOARCH)
+	f := cpu.Probe()
+	fmt.Printf("          isa %s (%s)\n", f.ISA(), runtime.GOARCH)
+	if u := f.Unused(); len(u) > 0 {
+		fmt.Printf("          present and unused: %s -- this build's assembler is VEX-encoded,\n", strings.Join(u, ", "))
+		fmt.Printf("          so these run its 256-bit code; no ISA bit names them because no kernel declares one\n")
+	}
 	fmt.Printf("          every kernel a model runs is formed at load for the device in front of it\n")
 }
 
