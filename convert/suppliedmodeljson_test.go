@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -468,6 +469,17 @@ func TestSuppliedModelJSONConvertsAGGUF(t *testing.T) {
 				t.Fatalf("the model.json beside the file: %v", err)
 			}
 			sameSource(t, "the model.json beside the file", want, got)
+
+			// And a statement that does not name this file's architecture is
+			// refused naming both, rather than read and quietly unused: the
+			// same file against the model under its own name.
+			_, err = buildGGUF(f, nil, p, "", options{modelJSON: at})
+			switch {
+			case err == nil:
+				t.Errorf("a model.json stating %s converted a %s", gateArch, tc.arch)
+			case !strings.Contains(err.Error(), gateArch) || !strings.Contains(err.Error(), tc.arch):
+				t.Errorf("refused without naming both %s and %s: %v", gateArch, tc.arch, err)
+			}
 		})
 	}
 	if ran == 0 {
@@ -489,7 +501,7 @@ func sameSource(t *testing.T, what string, want, got *source) {
 				continue
 			}
 			if x, y := a.Field(i).Interface(), b.Field(i).Interface(); !reflect.DeepEqual(x, y) {
-				t.Errorf("%s: Config.%s: the library %v, this %v", what, a.Type().Field(i).Name, x, y)
+				t.Errorf("%s: Config.%s: the library %s, this %s", what, a.Type().Field(i).Name, brief(x), brief(y))
 			}
 		}
 		if !t.Failed() {
@@ -541,6 +553,17 @@ func sameSource(t *testing.T, what string, want, got *source) {
 	if !t.Failed() {
 		t.Logf("%s: every config field, the tokenizer and %d tensors identical to the library's", what, same)
 	}
+}
+
+// brief prints a config field for a message. A block graph holds its stored
+// form, so printing one whole turns a one-field difference into a screen of
+// gob; the name of the field is what sends the reader to the statement.
+func brief(v any) string {
+	s := fmt.Sprintf("%v", v)
+	if len(s) > 120 {
+		return s[:120] + fmt.Sprintf("... (%d bytes)", len(s))
+	}
+	return s
 }
 
 func mustConfig(t *testing.T, dir string) []byte {

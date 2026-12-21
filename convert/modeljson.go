@@ -849,14 +849,19 @@ func libraryOf(files []*modelJSON) (map[string]*modelJSON, error) {
 	return lib, nil
 }
 
-// ggufStatements is what a GGUF named src converts by ahead of the library:
-// the statement handed in (WithModelJSON), or the one beside the file
-// (src+".model.json"), parsed and held to the library's own rules over the
-// merged set -- a graph it uses has to be a graph of the set, and a
-// container it states has to be of an architecture it names. Nothing beside
-// the file and nothing asked for is no statement, and the library answers
-// alone.
-func ggufStatements(src string, o options) ([]*modelJSON, error) {
+// ggufStatements is what a GGUF of architecture arch, named src, converts by
+// ahead of the library: the statement handed in (WithModelJSON), or the one
+// beside the file (src+".model.json"), parsed and held to the library's own
+// rules over the merged set -- a graph it uses has to be a graph of the set,
+// and a container it states has to be of an architecture it names. Nothing
+// beside the file and nothing asked for is no statement, and the library
+// answers alone.
+//
+// Both tiers are statements about THIS file, so one that does not name its
+// architecture is refused naming both, as a class statement is refused
+// against the config.json beside it (hfArchFor): a file handed in and
+// quietly unused is the failure this path is for.
+func ggufStatements(src, arch string, o options) ([]*modelJSON, error) {
 	names, err := readTensorNames()
 	if err != nil {
 		return nil, err
@@ -882,6 +887,10 @@ func ggufStatements(src string, o options) ([]*modelJSON, error) {
 	}
 	if len(sup) == 0 {
 		return nil, nil
+	}
+	if !statesArch(sup, arch) {
+		return nil, fmt.Errorf("convert: %s states the GGUF architectures %v, and %s is %q: %w",
+			sup[0].name, sup[0].GGUF, src, arch, ErrUnstated)
 	}
 	files, err := libraryFiles()
 	if err != nil {

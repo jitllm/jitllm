@@ -100,7 +100,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 	// it, ahead of the library (ggufStatements). A tower reads the library
 	// alone: its projector is stated there, and a text statement says
 	// nothing about it.
-	sup, err := ggufStatements(src, o)
+	sup, err := ggufStatements(src, f.Arch(), o)
 	if err != nil {
 		return nil, err
 	}
