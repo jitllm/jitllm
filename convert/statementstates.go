@@ -869,7 +869,14 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	// What the run states its blocks from goes onto the FRONT, which carries
 	// it to the run (frontstaging's add): a block of a run is a block, and
 	// the statement says how the input becomes rows, not what a block does.
-	blocks := &s.front.Blocks
+	//
+	// A front that is not the picture's -- a clip's, a denoiser's -- chains
+	// its blocks, each a program of its own, so it states none of them and
+	// writes into a scratch that goes nowhere.
+	blocks := &jlm.BlockRun{}
+	if s.front != nil {
+		blocks = &s.front.Blocks
+	}
 	if t.Chain == nil {
 		*blocks = jlm.BlockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
 			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
