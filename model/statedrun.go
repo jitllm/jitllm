@@ -394,11 +394,11 @@ type StridedConv struct{ Taps, Stride, Offset int }
 // are its frames.
 func (m *Model) readStridedConvs() error {
 	for i := range m.Runs {
-		st := m.Runs[i].Stated
-		if st == nil || st.EntryGraph == "" {
+		entry := m.Runs[i].BlockRun.Graphs.Entry()
+		if m.Runs[i].Stated == nil || entry == "" {
 			continue
 		}
-		g, err := graph.DecodeUnverified([]byte(st.EntryGraph), -1)
+		g, err := graph.DecodeUnverified([]byte(entry), -1)
 		if err != nil {
 			return fmt.Errorf("model: the run of %d blocks at %d: its stored entry: %w",
 				m.Runs[i].Blocks, m.Runs[i].First, err)
@@ -506,7 +506,7 @@ const StatedReadout = 1
 // advances (Hop), so it is built once per sample format over that buffer; an
 // entry that reads the rows it is given takes none and is built once. A run
 // stating a readout gets its class; a run stating none has one class.
-func (m *Model) buildStatedGraphs(st *jlm.Statement, blocks, off int) (*RunGraphs, error) {
+func (m *Model) buildStatedGraphs(in jlm.BlockRun, st *jlm.Statement, blocks, off int) (*RunGraphs, error) {
 	dense := m.StatementFacts(jlm.DenseBlock)
 	// The rows the entry writes: one per frame of the most input it reads
 	// where the statement advances by frames, otherwise the rows its first
@@ -543,7 +543,7 @@ func (m *Model) buildStatedGraphs(st *jlm.Statement, blocks, off int) (*RunGraph
 			first = b.G
 		}
 	}
-	if err := m.chainGraphs(tg, st, blocks, off, first, dense); err != nil {
+	if err := m.chainGraphs(tg, in.Graphs, st, blocks, off, first, dense); err != nil {
 		return nil, fmt.Errorf("model: the run's %w", err)
 	}
 	if st.ReadoutGraph == "" {
@@ -622,7 +622,7 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 		}
 		cl := runClass{Entry: map[uint8]*graph.Graph{}, Rows: grid + tg.Lead + tg.Tail}
 		for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
-			g, band, err := runEntry(st, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
+			g, band, err := runEntry(in.Graphs, st, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's entry: %w", err)
 			}
@@ -726,7 +726,7 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	// run BEFORE it for any run that does not begin at block 0.
 	at := int(in.First)
 	if len(st.Chain) > 0 {
-		if err := m.chainGraphs(tg, st, npix, at, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
+		if err := m.chainGraphs(tg, in.Graphs, st, npix, at, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
 			return nil, err
 		}
 	} else {
@@ -900,7 +900,7 @@ func vipsClass(w, h int, f graph.Facts) (runClass, error) {
 // preprocessing as one op (graph.OpPicture), then its entry program over
 // the grid's patch rows and extra rows beside them (a class row's, before
 // or after); for a picture of a size of its own, at most side pixels a side.
-func runEntry(st *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
+func runEntry(gs *jlm.BlockGraphs, st *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
 	a := graph.Attrs{Pixels: px, Std: [3]float64{1, 1, 1}}
 	for _, s := range st.Pre {
 		switch s.Kind {
@@ -1508,7 +1508,7 @@ func chainSources(b *graph.Builder, tg *RunGraphs, from []int32, outs [][2]int, 
 // before it left (the entry's, for the first) and bound to its own tensors,
 // and its head over the last block's rows and each HeadFrom block's: the
 // head writes as many rows whatever the picture.
-func (m *Model) chainGraphs(tg *RunGraphs, st *jlm.Statement, n, base int, e *graph.Graph, dense graph.Facts) error {
+func (m *Model) chainGraphs(tg *RunGraphs, gs *jlm.BlockGraphs, st *jlm.Statement, n, base int, e *graph.Graph, dense graph.Facts) error {
 	if len(st.Chain) != n {
 		return fmt.Errorf("model: the tower chains %d blocks of its %d", len(st.Chain), n)
 	}

@@ -186,7 +186,7 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 	if t.Geometry != nil {
 		return m.buildPictureGraphs(in)
 	}
-	return m.buildStatedGraphs(t, blocks, at)
+	return m.buildStatedGraphs(in, t, blocks, at)
 }
 
 // shortStatement is why the statement of a run of blocks at at says too

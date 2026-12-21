@@ -122,19 +122,27 @@ func setVersion(t *testing.T, path string, v uint32) {
 	}
 }
 
-// TestRunUpgradesAnOlderContainer: a container of the version before this
-// build's, which a migration reaches, is upgraded in place and runs.
-func TestRunUpgradesAnOlderContainer(t *testing.T) {
+// TestRunRemakesAnOlderContainer: a container of an older version, beside the
+// source it was made from, is CONVERTED AGAIN and runs.
+//
+// It used to assert an upgrade in place, and stood on jlm.Upgradable being
+// true of the version before this build's. There is no chain of migrations
+// any more -- a version no artefact carries is refused and reconverted, never
+// migrated -- so that assertion stranded the gate on its own guard: no
+// migration reaches this version from the one before it, and nothing was
+// tested. What freshen does now, and what this holds, is the second half it
+// always had: convert the container again from the source beside it.
+func TestRunRemakesAnOlderContainer(t *testing.T) {
 	dir := firstUseFolder(t)
 	dst := filepath.Join(dir, "stories260K.jlm")
 	if _, _, err := capture(t, func() error { return convertCmd([]string{filepath.Join(dir, "stories260K.gguf"), dst}) }); err != nil {
 		t.Fatal(err)
 	}
-	// The last migration changes the version word alone (migrate33), so this
-	// build's container under the older word is that version's.
+	// Any older word will do: what reaches this build is the source, not a
+	// migration, so the gate does not depend on which version it stood at.
 	old := uint32(jlm.Version - 1)
-	if !jlm.Upgradable(old) {
-		t.Fatalf("no migration reaches %d from %d: pick the version this gate stands in", jlm.Version, old)
+	if jlm.Upgradable(old) {
+		t.Fatalf("a migration reaches %d from %d: this gate holds the reconversion, so aim it again", jlm.Version, old)
 	}
 	setVersion(t, dst, old)
 	if _, err := jlm.Open(dst); err == nil {
@@ -150,13 +158,13 @@ func TestRunUpgradesAnOlderContainer(t *testing.T) {
 	if v, err := jlm.ReadVersion(dst); err != nil || v != jlm.Version {
 		t.Fatalf("version %d after the run (%v):\n%s", v, err, note.String())
 	}
-	if !strings.Contains(note.String(), "upgrading it in place") || strings.Contains(note.String(), "converting") {
-		t.Fatalf("the note:\n%s", note.String())
+	if !strings.Contains(note.String(), "converting it again") {
+		t.Fatalf("the note does not say it converted the container again:\n%s", note.String())
 	}
 	if _, _, err := capture(t, func() error {
 		return runCmd([]string{"-addr", "127.0.0.1:1", "-n", "4", "stories260K", "Once"})
 	}); err != nil {
-		t.Fatalf("the upgraded container does not run: %v", err)
+		t.Fatalf("the container made again does not run: %v", err)
 	}
 }
 
