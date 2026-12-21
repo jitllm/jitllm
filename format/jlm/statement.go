@@ -385,7 +385,7 @@ func (e RowExtent) Set() bool { return e != RowExtent{} }
 // NGramHash is an n-gram op's hash: for n = 2..Span, HeadsPer heads each,
 // head h of a token reads table row
 //
-//	(t0*Mul[0] ^ ... ^ t(n-1)*Mul[n-1]) mod Voc[h] + Off[h]
+//	(t0*Mul[0] ^ ... ^ st(n-1)*Mul[n-1]) mod Voc[h] + Off[h]
 //
 // over the token and its n-1 predecessors; a predecessor at or before an EOS
 // token, or before the sequence, reads as EOS, and Image stands for a
@@ -486,16 +486,16 @@ type PromptSpan struct {
 // steps and op codes, every value read after it is made, every op's
 // required weights and attributes stated. Whether the bound tensors exist is
 // the container's to say (ValidAgainst).
-func (t *Statement) Valid() error {
-	if t.Version != StatementVersion {
-		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", t.Version, StatementVersion)
+func (st *Statement) Valid() error {
+	if st.Version != StatementVersion {
+		return fmt.Errorf("jlm: the stated tower is revision %d and this build reads %d", st.Version, StatementVersion)
 	}
 	// A guided step reads its rows in windows, of which the ones under no
 	// constraint are a subset and at least the two a guidance scale is
 	// measured between. A statement asking for more free windows than it
 	// runs, or for fewer than two, describes a step that cannot be guided.
 	// The pre-36 record carried this refusal; the statement carries it now.
-	if a := t.Asks; a != nil && a.Windows != 0 && (a.FreeWindows < 2 || a.FreeWindows > a.Windows) {
+	if a := st.Asks; a != nil && a.Windows != 0 && (a.FreeWindows < 2 || a.FreeWindows > a.Windows) {
 		return fmt.Errorf("jlm: a statement of %d guidance windows, %d of them under no constraint",
 			a.Windows, a.FreeWindows)
 	}
@@ -504,10 +504,10 @@ func (t *Statement) Valid() error {
 	// entry is asked for a grid of nothing, which surfaces as a picture of the
 	// wrong size rather than as a statement that is short, so it is refused
 	// where the statement is read.
-	if t.Geometry != nil && t.Side == 0 {
+	if st.Geometry != nil && st.Side == 0 {
 		return fmt.Errorf("jlm: a statement of a picture's geometry and a grid of 0 patches a side")
 	}
-	for i, s := range t.Pre {
+	for i, s := range st.Pre {
 		switch s.Kind {
 		case PreResize:
 			if len(s.Ints) != 4 || s.Ints[0] <= 0 || s.Ints[1] <= 0 || !resizes(Filter(s.Ints[2]), Precision(s.Ints[3])) {
@@ -519,7 +519,7 @@ func (t *Statement) Valid() error {
 			}
 		case PreCanvas:
 			if len(s.Ints) != 5 || s.Ints[0]&^255 != 0 || s.Ints[1]&^255 != 0 || s.Ints[2]&^255 != 0 ||
-				s.Ints[3] < 0 || s.Ints[4] < 0 || (s.Ints[3] == 0) != (s.Ints[4] == 0) || i == 0 || t.Pre[i-1].Kind != PreResizeLive {
+				s.Ints[3] < 0 || s.Ints[4] < 0 || (s.Ints[3] == 0) != (s.Ints[4] == 0) || i == 0 || st.Pre[i-1].Kind != PreResizeLive {
 				return fmt.Errorf("jlm: the tower's step %d lays the picture on a canvas with %v, not after a resize to its own size", i, s.Ints)
 			}
 		case PreNormalizeBF16:
@@ -539,24 +539,24 @@ func (t *Statement) Valid() error {
 			return fmt.Errorf("jlm: the tower's step %d is kind %d, which this build does not know", i, s.Kind)
 		}
 	}
-	for i, tp := range t.Taps {
-		if tp.Block < 0 || i > 0 && tp.Block <= t.Taps[i-1].Block {
+	for i, tp := range st.Taps {
+		if tp.Block < 0 || i > 0 && tp.Block <= st.Taps[i-1].Block {
 			return fmt.Errorf("jlm: the tower's tap %d reads block %d, not after the tap before it", i, tp.Block)
 		}
 	}
 	switch {
-	case len(t.Chain) > 0:
-		if err := t.chainValid(); err != nil {
+	case len(st.Chain) > 0:
+		if err := st.chainValid(); err != nil {
 			return err
 		}
-	case len(t.HeadFrom) > 0:
-		return fmt.Errorf("jlm: the tower's head reads %d blocks' rows and the tower has no chain", len(t.HeadFrom))
-	case t.ChainGroup != 0:
-		return fmt.Errorf("jlm: the tower groups its chain's rows %d a group and has no chain", t.ChainGroup)
+	case len(st.HeadFrom) > 0:
+		return fmt.Errorf("jlm: the tower's head reads %d blocks' rows and the tower has no chain", len(st.HeadFrom))
+	case st.ChainGroup != 0:
+		return fmt.Errorf("jlm: the tower groups its chain's rows %d a group and has no chain", st.ChainGroup)
 	}
-	b := t.Block
+	b := st.Block
 	switch {
-	case len(t.Chain) > 0:
+	case len(st.Chain) > 0:
 	case b.NHead == 0 || b.NKVHead == 0 || b.HeadDim == 0 || b.NHead%b.NKVHead != 0:
 		return fmt.Errorf("jlm: the tower's block has %d heads over %d kv heads of %d", b.NHead, b.NKVHead, b.HeadDim)
 	case b.Norm != NormLayer && b.Norm != NormRMS:
@@ -564,7 +564,7 @@ func (t *Statement) Valid() error {
 	case b.Eps <= 0:
 		return fmt.Errorf("jlm: the tower's block has an epsilon of %v", b.Eps)
 	}
-	if err := b.Act.Valid(); len(t.Chain) == 0 && err != nil {
+	if err := b.Act.Valid(); len(st.Chain) == 0 && err != nil {
 		return fmt.Errorf("jlm: the tower's block activation: %w", err)
 	}
 	if r := b.Rope; len(r.Runs) > 0 {
@@ -587,16 +587,16 @@ func (t *Statement) Valid() error {
 			return fmt.Errorf("jlm: the tower's whole-picture block %d", i)
 		}
 	}
-	if t.Span.GridDiv < 0 {
-		return fmt.Errorf("jlm: the tower's rows are a grid divided by %d", t.Span.GridDiv)
+	if st.Span.GridDiv < 0 {
+		return fmt.Errorf("jlm: the tower's rows are a grid divided by %d", st.Span.GridDiv)
 	}
-	if t.Geometry != nil {
-		if err := t.Geometry.Valid(); err != nil {
+	if st.Geometry != nil {
+		if err := st.Geometry.Valid(); err != nil {
 			return err
 		}
 	}
-	if v := t.Video; v != nil {
-		if err := t.videoReadable(); err != nil {
+	if v := st.Video; v != nil {
+		if err := st.videoReadable(); err != nil {
 			return err
 		}
 		return v.Valid()
@@ -608,10 +608,10 @@ func (t *Statement) Valid() error {
 // chain's pictures are not each of a size of their own, and frames read as
 // pictures go through the pictures' classes, so their resize reaches no
 // more than the pictures' does. A pair's classes are its frames' own.
-func (t *Statement) videoReadable() error {
-	v, g := t.Video, t.Geometry
+func (st *Statement) videoReadable() error {
+	v, g := st.Video, st.Geometry
 	switch {
-	case len(t.Chain) > 0:
+	case len(st.Chain) > 0:
 		return fmt.Errorf("jlm: the tower's video is read by a chain's pictures, which are not each of a size of their own")
 	case g == nil || !v.AsPictures() || v.Frames == nil:
 	case v.Frames.Bounds.MaxPix > g.Bounds.MaxPix || v.Frames.Bounds.MaxPatches > g.Bounds.MaxPatches:
@@ -720,70 +720,70 @@ func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 	return -1, [2]int{0, 0}, false
 }
 
-// encodeTowerWhole writes t and everything hanging off it -- its video, its
+// encodeTowerWhole writes st and everything hanging off it -- its video, its
 // picture geometry and that video's frame geometry -- as one self-contained
 // record. The record this replaced wrote those four pieces as separate appends,
 // each read back by position and by sniffing the next tag, which is why a
 // reader there has to know which piece belongs to which kind of input. A run
 // carries its statement whole instead, so nothing has to be told apart.
-func encodeTowerWhole(w *wbuf, t *Statement) {
-	encodeTower(w, t)
+func encodeTowerWhole(w *wbuf, st *Statement) {
+	encodeTower(w, st)
 	// The graphs are the statement: a run that carried everything but what
 	// its blocks RUN would decode a statement that states nothing.
-	w.str(t.EntryGraph)
-	w.str(t.HeadGraph)
-	w.str(t.ReadoutGraph)
-	w.i32(t.ChainGroup)
-	for i := range t.Chain {
-		w.str(t.Chain[i].Graph)
-		w.u32(uint32(len(t.Chain[i].From)))
-		for _, b := range t.Chain[i].From {
+	w.str(st.EntryGraph)
+	w.str(st.HeadGraph)
+	w.str(st.ReadoutGraph)
+	w.i32(st.ChainGroup)
+	for i := range st.Chain {
+		w.str(st.Chain[i].Graph)
+		w.u32(uint32(len(st.Chain[i].From)))
+		for _, b := range st.Chain[i].From {
 			w.i32(b)
 		}
 	}
-	for i := range t.Taps {
-		w.str(t.Taps[i].Graph)
+	for i := range st.Taps {
+		w.str(st.Taps[i].Graph)
 	}
-	w.bool(t.Shape != nil)
-	if sh := t.Shape; sh != nil {
+	w.bool(st.Shape != nil)
+	if sh := st.Shape; sh != nil {
 		for _, n := range [...]int32{sh.Patch, sh.Lead, sh.Tail, sh.Merge, sh.Window,
 			sh.Marks, sh.Line, sh.Frame, sh.Trim, sh.Ends} {
 			w.i32(n)
 		}
 		w.bool(sh.RowsAttend)
 	}
-	w.bool(t.Video != nil)
-	if t.Video != nil {
-		encodeVideo(w, t.Video)
-		w.str(t.Video.EntryGraph)
-		w.bool(t.Video.Frames != nil)
-		if t.Video.Frames != nil {
-			encodeGeometry(w, t.Video.Frames)
+	w.bool(st.Video != nil)
+	if st.Video != nil {
+		encodeVideo(w, st.Video)
+		w.str(st.Video.EntryGraph)
+		w.bool(st.Video.Frames != nil)
+		if st.Video.Frames != nil {
+			encodeGeometry(w, st.Video.Frames)
 		}
 	}
-	w.bool(t.Geometry != nil)
-	if t.Geometry != nil {
-		encodeGeometry(w, t.Geometry)
+	w.bool(st.Geometry != nil)
+	if st.Geometry != nil {
+		encodeGeometry(w, st.Geometry)
 	}
 }
 
 // decodeTowerWhole reads what encodeTowerWhole wrote.
 func decodeTowerWhole(r *rbuf) *Statement {
-	t := decodeTower(r)
-	if t == nil {
+	st := decodeTower(r)
+	if st == nil {
 		return nil
 	}
-	t.EntryGraph, t.HeadGraph, t.ReadoutGraph = r.str(), r.str(), r.str()
-	t.ChainGroup = r.i32()
-	for i := range t.Chain {
-		t.Chain[i].Graph = r.str()
-		t.Chain[i].From = nil
+	st.EntryGraph, st.HeadGraph, st.ReadoutGraph = r.str(), r.str(), r.str()
+	st.ChainGroup = r.i32()
+	for i := range st.Chain {
+		st.Chain[i].Graph = r.str()
+		st.Chain[i].From = nil
 		for range r.count(4) {
-			t.Chain[i].From = append(t.Chain[i].From, r.i32())
+			st.Chain[i].From = append(st.Chain[i].From, r.i32())
 		}
 	}
-	for i := range t.Taps {
-		t.Taps[i].Graph = r.str()
+	for i := range st.Taps {
+		st.Taps[i].Graph = r.str()
 	}
 	if r.bool() {
 		sh := &RowShape{}
@@ -792,28 +792,28 @@ func decodeTowerWhole(r *rbuf) *Statement {
 			*f = r.i32()
 		}
 		sh.RowsAttend = r.bool()
-		t.Shape = sh
+		st.Shape = sh
 	}
 	if r.bool() {
-		t.Video = decodeVideo(r)
+		st.Video = decodeVideo(r)
 		g := r.str()
-		if t.Video != nil {
-			t.Video.EntryGraph = g
+		if st.Video != nil {
+			st.Video.EntryGraph = g
 		}
-		if r.bool() && t.Video != nil {
-			t.Video.Frames = decodeGeometry(r)
+		if r.bool() && st.Video != nil {
+			st.Video.Frames = decodeGeometry(r)
 		}
 	}
 	if r.bool() {
-		t.Geometry = decodeGeometry(r)
+		st.Geometry = decodeGeometry(r)
 	}
-	return t
+	return st
 }
 
-func encodeTower(w *wbuf, t *Statement) {
-	w.u16(t.Version)
-	w.u32(uint32(len(t.Pre)))
-	for _, s := range t.Pre {
+func encodeTower(w *wbuf, st *Statement) {
+	w.u16(st.Version)
+	w.u32(uint32(len(st.Pre)))
+	for _, s := range st.Pre {
 		w.u16(uint16(s.Kind))
 		w.u32(uint32(len(s.Ints)))
 		for _, v := range s.Ints {
@@ -824,7 +824,7 @@ func encodeTower(w *wbuf, t *Statement) {
 			w.f32(v)
 		}
 	}
-	b := &t.Block
+	b := &st.Block
 	w.u32(b.NHead)
 	w.u32(b.NKVHead)
 	w.u32(b.HeadDim)
@@ -848,30 +848,30 @@ func encodeTower(w *wbuf, t *Statement) {
 	}
 	w.bool(b.VNorm)
 	w.i32(b.Rope.Origin)
-	for _, ids := range [][]int32{t.Span.Before, t.Span.After} {
+	for _, ids := range [][]int32{st.Span.Before, st.Span.After} {
 		w.u32(uint32(len(ids)))
 		for _, id := range ids {
 			w.i32(id)
 		}
 	}
-	w.str(t.Span.BeforeText)
-	w.str(t.Span.IndexBefore)
-	w.str(t.Span.IndexAfter)
-	w.str(t.Span.AfterText)
-	w.bool(t.Span.Bidir)
-	w.str(t.Span.Mark)
-	w.i32(t.Span.GridDiv)
-	w.i32(t.EntryDrop)
-	w.u32(t.Rate)
-	w.u32(t.Hop)
-	w.u32(t.MostSamples)
-	w.u32(t.ReadoutRows)
-	w.u32(t.Side)
-	w.u32(t.CondWidth)
-	w.u32(t.CondRows)
-	w.u32(t.RowParts)
-	w.bool(t.Asks != nil)
-	if a := t.Asks; a != nil {
+	w.str(st.Span.BeforeText)
+	w.str(st.Span.IndexBefore)
+	w.str(st.Span.IndexAfter)
+	w.str(st.Span.AfterText)
+	w.bool(st.Span.Bidir)
+	w.str(st.Span.Mark)
+	w.i32(st.Span.GridDiv)
+	w.i32(st.EntryDrop)
+	w.u32(st.Rate)
+	w.u32(st.Hop)
+	w.u32(st.MostSamples)
+	w.u32(st.ReadoutRows)
+	w.u32(st.Side)
+	w.u32(st.CondWidth)
+	w.u32(st.CondRows)
+	w.u32(st.RowParts)
+	w.bool(st.Asks != nil)
+	if a := st.Asks; a != nil {
 		w.u32(a.Steps)
 		w.u32(a.DefaultSteps)
 		w.f32(a.Guidance[0])
@@ -879,17 +879,17 @@ func encodeTower(w *wbuf, t *Statement) {
 		w.u32(a.Windows)
 		w.u32(a.FreeWindows)
 	}
-	w.u32(uint32(len(t.Taps)))
-	for i := range t.Taps {
-		w.i32(t.Taps[i].Block)
+	w.u32(uint32(len(st.Taps)))
+	for i := range st.Taps {
+		w.i32(st.Taps[i].Block)
 	}
-	w.u32(uint32(len(t.Chain)))
-	for i := range t.Chain {
-		w.i32(t.Chain[i].Rows)
-		w.i32(t.Chain[i].Width)
+	w.u32(uint32(len(st.Chain)))
+	for i := range st.Chain {
+		w.i32(st.Chain[i].Rows)
+		w.i32(st.Chain[i].Width)
 	}
-	w.u32(uint32(len(t.HeadFrom)))
-	for _, b := range t.HeadFrom {
+	w.u32(uint32(len(st.HeadFrom)))
+	for _, b := range st.HeadFrom {
 		w.i32(b)
 	}
 }
@@ -928,12 +928,12 @@ func encodeProgram(w *wbuf, p *Program) {
 }
 
 func decodeTower(r *rbuf) *Statement {
-	t := &Statement{Version: r.u16()}
+	st := &Statement{Version: r.u16()}
 	// The record is the section's last: another revision's is left unread
 	// and refused by Valid by its number.
-	if t.Version != StatementVersion {
+	if st.Version != StatementVersion {
 		r.b = nil
-		return t
+		return st
 	}
 	// Each count is bounded by its element's least size in what is left, so
 	// a corrupt record cannot size an allocation (RULE 9).
@@ -945,9 +945,9 @@ func decodeTower(r *rbuf) *Statement {
 		for range r.count(4) {
 			s.Floats = append(s.Floats, r.f32())
 		}
-		t.Pre = append(t.Pre, s)
+		st.Pre = append(st.Pre, s)
 	}
-	b := &t.Block
+	b := &st.Block
 	b.NHead, b.NKVHead, b.HeadDim = r.u32(), r.u32(), r.u32()
 	b.Norm = NormKind(r.u8())
 	b.Eps, b.AttnScale = r.f32(), r.f32()
@@ -962,39 +962,39 @@ func decodeTower(r *rbuf) *Statement {
 	}
 	b.VNorm = r.bool()
 	b.Rope.Origin = r.i32()
-	for _, ids := range []*[]int32{&t.Span.Before, &t.Span.After} {
+	for _, ids := range []*[]int32{&st.Span.Before, &st.Span.After} {
 		for range r.count(4) {
 			*ids = append(*ids, r.i32())
 		}
 	}
-	t.Span.BeforeText, t.Span.IndexBefore, t.Span.IndexAfter, t.Span.AfterText = r.str(), r.str(), r.str(), r.str()
-	t.Span.Bidir = r.bool()
-	t.Span.Mark = r.str()
-	t.Span.GridDiv = r.i32()
-	t.EntryDrop = r.i32()
-	t.Rate, t.Hop, t.MostSamples = r.u32(), r.u32(), r.u32()
-	t.ReadoutRows = r.u32()
-	t.Side = r.u32()
-	t.CondWidth, t.CondRows, t.RowParts = r.u32(), r.u32(), r.u32()
+	st.Span.BeforeText, st.Span.IndexBefore, st.Span.IndexAfter, st.Span.AfterText = r.str(), r.str(), r.str(), r.str()
+	st.Span.Bidir = r.bool()
+	st.Span.Mark = r.str()
+	st.Span.GridDiv = r.i32()
+	st.EntryDrop = r.i32()
+	st.Rate, st.Hop, st.MostSamples = r.u32(), r.u32(), r.u32()
+	st.ReadoutRows = r.u32()
+	st.Side = r.u32()
+	st.CondWidth, st.CondRows, st.RowParts = r.u32(), r.u32(), r.u32()
 	if r.bool() {
 		a := &Asks{}
 		a.Steps, a.DefaultSteps = r.u32(), r.u32()
 		a.Guidance[0], a.Guidance[1] = r.f32(), r.f32()
 		a.Windows, a.FreeWindows = r.u32(), r.u32()
-		t.Asks = a
+		st.Asks = a
 	}
 	// A tap is its block.
 	for range r.count(4) {
-		t.Taps = append(t.Taps, StatedTap{Block: r.i32()})
+		st.Taps = append(st.Taps, StatedTap{Block: r.i32()})
 	}
 	// A chained block is its rows and its width.
 	for range r.count(8) {
-		t.Chain = append(t.Chain, ChainBlock{Rows: r.i32(), Width: r.i32()})
+		st.Chain = append(st.Chain, ChainBlock{Rows: r.i32(), Width: r.i32()})
 	}
 	for range r.count(4) {
-		t.HeadFrom = append(t.HeadFrom, r.i32())
+		st.HeadFrom = append(st.HeadFrom, r.i32())
 	}
-	return t
+	return st
 }
 
 func decodeProgram(r *rbuf, p *Program) {
@@ -1030,72 +1030,72 @@ func (p *Program) Tail() int {
 	if p == nil {
 		return 0
 	}
-	t := 0
+	st := 0
 	for _, op := range p.Ops {
 		switch op.Code {
 		case TOpNGramRows:
-			t += int(op.Span) - 1
+			st += int(op.Span) - 1
 		case TOpTailConv:
-			t += int(op.Span-1) * int(op.Offset) * int(op.Width)
+			st += int(op.Span-1) * int(op.Offset) * int(op.Width)
 		}
 	}
-	return t
+	return st
 }
 
 // chainValid holds a chained tower to its shape: every block a program over
 // one grid of rows, no repeated block or taps beside the chain, and the head
 // reading the last block's rows and each HeadFrom block's, earlier ones.
-func (t *Statement) chainValid() error {
-	if b := t.Block; b.NHead != 0 || b.NKVHead != 0 || b.HeadDim != 0 || len(b.Rope.Runs) > 0 || b.Window != 0 || len(t.Taps) > 0 {
-		return fmt.Errorf("jlm: the tower states a chain of %d blocks and a repeated block or taps beside it", len(t.Chain))
+func (st *Statement) chainValid() error {
+	if b := st.Block; b.NHead != 0 || b.NKVHead != 0 || b.HeadDim != 0 || len(b.Rope.Runs) > 0 || b.Window != 0 || len(st.Taps) > 0 {
+		return fmt.Errorf("jlm: the tower states a chain of %d blocks and a repeated block or taps beside it", len(st.Chain))
 	}
-	if t.ChainGroup < 0 {
-		return fmt.Errorf("jlm: the tower's chain groups %d rows a group", t.ChainGroup)
+	if st.ChainGroup < 0 {
+		return fmt.Errorf("jlm: the tower's chain groups %d rows a group", st.ChainGroup)
 	}
-	for i := range t.Chain {
-		cb := &t.Chain[i]
+	for i := range st.Chain {
+		cb := &st.Chain[i]
 		if cb.Rows < 1 || cb.Width < 1 {
 			return fmt.Errorf("jlm: the tower's chained block %d reads %d rows of %d", i, cb.Rows, cb.Width)
 		}
-		if err := t.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
+		if err := st.sourcesValid(cb.From, i, fmt.Sprintf("chained block %d", i)); err != nil {
 			return err
 		}
 	}
-	return t.sourcesValid(t.HeadFrom, len(t.Chain)-1, "head")
+	return st.sourcesValid(st.HeadFrom, len(st.Chain)-1, "head")
 }
 
 // sourcesValid holds from, the sources a chained block or the head reads
 // beside the rows the one before it left, to the chain: each an earlier
 // block than at, in ascending order, or the grouping's bounds, which only a
 // chain that groups rows has.
-func (t *Statement) sourcesValid(from []int32, at int, what string) error {
+func (st *Statement) sourcesValid(from []int32, at int, what string) error {
 	last := int32(-1)
 	for _, b := range from {
 		if b == ChainBounds {
-			if t.ChainGroup == 0 {
+			if st.ChainGroup == 0 {
 				return fmt.Errorf("jlm: the tower's %s reads the chain's grouping bounds and the chain groups no rows", what)
 			}
 			continue
 		}
 		if b < 0 || int(b) >= at || b <= last {
-			return fmt.Errorf("jlm: the tower's %s reads block %d's rows of a chain of %d", what, b, len(t.Chain))
+			return fmt.Errorf("jlm: the tower's %s reads block %d's rows of a chain of %d", what, b, len(st.Chain))
 		}
 		last = b
 	}
 	return nil
 }
 
-// groups says t's chain states a grouping or any block source, so a record
+// groups says st's chain states a grouping or any block source, so a record
 // is written for it: a tower with neither is the bytes it was.
-func (t *Statement) groups() bool {
-	if t == nil {
+func (st *Statement) groups() bool {
+	if st == nil {
 		return false
 	}
-	if t.ChainGroup != 0 {
+	if st.ChainGroup != 0 {
 		return true
 	}
-	for i := range t.Chain {
-		if len(t.Chain[i].From) > 0 {
+	for i := range st.Chain {
+		if len(st.Chain[i].From) > 0 {
 			return true
 		}
 	}

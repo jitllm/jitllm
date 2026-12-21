@@ -214,15 +214,15 @@ func (m *Model) bindTower(c *jlm.File) error {
 			l.Vecs = append(l.Vecs, nn.RoleVector{Role: e.Role, V: x})
 			continue
 		}
-		t, err := entryTensor(e)
+		st, err := entryTensor(e)
 		if err != nil {
 			return err
 		}
 		dst := l.towerSlot(e.Role)
 		if dst == nil {
-			dst = &t
+			dst = &st
 		}
-		*dst = t
+		*dst = st
 		l.Mats = append(l.Mats, roleTensor{e.Role, dst})
 	}
 	return nil
@@ -368,12 +368,12 @@ func (m *Model) RunFormats(g *graph.Graph) map[jlm.Role]jlm.Type {
 // the statement's, so a run framing its input this way is answered here
 // whatever that input is, and one that states no hop makes no frames.
 func (m *Model) RunRows(r *Run, n int) (frames, rows int) {
-	t := r.Stated
-	if t == nil || t.Hop == 0 {
+	st := r.Stated
+	if st == nil || st.Hop == 0 {
 		return 0, 0
 	}
-	frames = n/int(t.Hop) + 1
-	rows = frames - int(t.EntryDrop)
+	frames = n/int(st.Hop) + 1
+	rows = frames - int(st.EntryDrop)
 	for _, c := range r.Convs {
 		rows = max(rows+2*c.Offset-c.Taps, 0)/c.Stride + 1
 	}
@@ -394,11 +394,11 @@ type StridedConv struct{ Taps, Stride, Offset int }
 // are its frames.
 func (m *Model) readStridedConvs() error {
 	for i := range m.Runs {
-		t := m.Runs[i].Stated
-		if t == nil || t.EntryGraph == "" {
+		st := m.Runs[i].Stated
+		if st == nil || st.EntryGraph == "" {
 			continue
 		}
-		g, err := graph.DecodeUnverified([]byte(t.EntryGraph), -1)
+		g, err := graph.DecodeUnverified([]byte(st.EntryGraph), -1)
 		if err != nil {
 			return fmt.Errorf("model: the run of %d blocks at %d: its stored entry: %w",
 				m.Runs[i].Blocks, m.Runs[i].First, err)
@@ -418,11 +418,11 @@ func (m *Model) readStridedConvs() error {
 // stated rate: cut to the longest its statement reads and padded with silence
 // to half a second, as audio.waveform makes them. The bounds are the run's.
 func (m *Model) RunLength(r *Run, outputs int) int {
-	t := r.Stated
-	if t == nil {
+	st := r.Stated
+	if st == nil {
 		return 0
 	}
-	return max(min(outputs, int(t.MostSamples)), int(t.Rate)/2)
+	return max(min(outputs, int(st.MostSamples)), int(st.Rate)/2)
 }
 
 // clipRun is the run a clip the caller brought goes through. Resolving it
@@ -506,31 +506,31 @@ const StatedReadout = 1
 // advances (Hop), so it is built once per sample format over that buffer; an
 // entry that reads the rows it is given takes none and is built once. A run
 // stating a readout gets its class; a run stating none has one class.
-func (m *Model) buildStatedGraphs(t *jlm.Statement, blocks, off int) (*RunGraphs, error) {
+func (m *Model) buildStatedGraphs(st *jlm.Statement, blocks, off int) (*RunGraphs, error) {
 	dense := m.StatementFacts(jlm.DenseBlock)
 	// The rows the entry writes: one per frame of the most input it reads
 	// where the statement advances by frames, otherwise the rows its first
 	// block runs over.
 	rows := 0
 	switch {
-	case t.Hop != 0:
-		rows = int(t.MostSamples/t.Hop) + 1
-	case len(t.Chain) > 0:
-		rows = int(t.Chain[0].Rows)
+	case st.Hop != 0:
+		rows = int(st.MostSamples/st.Hop) + 1
+	case len(st.Chain) > 0:
+		rows = int(st.Chain[0].Rows)
 	default:
 		return nil, fmt.Errorf("model: the run states neither a frame's hop nor a chain: convert the model again")
 	}
 	tg := &RunGraphs{Classes: []runClass{{Entry: map[uint8]*graph.Graph{}, Rows: rows}}, Rows: rows}
 	// The entry the family STATES; the opcode program it was held to at
 	// conversion is not read here.
-	if t.EntryGraph == "" {
+	if st.EntryGraph == "" {
 		return nil, fmt.Errorf("model: the container stores no graph for the run's entry: convert the model again")
 	}
 	var first *graph.Graph
-	srcs := m.entrySources(t)
+	srcs := m.entrySources(st)
 	for _, key := range slices.Sorted(maps.Keys(srcs)) {
 		b := srcs[key].b
-		out, err := runStored(b, t.EntryGraph, srcs[key].vals, rows)
+		out, err := runStored(b, st.EntryGraph, srcs[key].vals, rows)
 		if err != nil {
 			return nil, fmt.Errorf("model: the run's entry: %w", err)
 		}
@@ -543,14 +543,14 @@ func (m *Model) buildStatedGraphs(t *jlm.Statement, blocks, off int) (*RunGraphs
 			first = b.G
 		}
 	}
-	if err := m.chainGraphs(tg, t, blocks, off, first, dense); err != nil {
+	if err := m.chainGraphs(tg, st, blocks, off, first, dense); err != nil {
 		return nil, fmt.Errorf("model: the run's %w", err)
 	}
-	if t.ReadoutGraph == "" {
+	if st.ReadoutGraph == "" {
 		return tg, nil
 	}
 	rb := graph.NewBlock(-1)
-	ro, err := runStored(rb, t.ReadoutGraph, nil, int(t.ReadoutRows))
+	ro, err := runStored(rb, st.ReadoutGraph, nil, int(st.ReadoutRows))
 	if err != nil {
 		return nil, fmt.Errorf("model: the run's readout: %w", err)
 	}
@@ -558,7 +558,7 @@ func (m *Model) buildStatedGraphs(t *jlm.Statement, blocks, off int) (*RunGraphs
 	if err := graph.Verify(rb.G, dense); err != nil {
 		return nil, fmt.Errorf("model: the run's readout: %w", err)
 	}
-	tg.Classes = append(tg.Classes, runClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(t.ReadoutRows)})
+	tg.Classes = append(tg.Classes, runClass{Entry: map[uint8]*graph.Graph{0: rb.G}, Rows: int(st.ReadoutRows)})
 	return tg, nil
 }
 
@@ -573,15 +573,15 @@ type entrySource struct {
 // entry reading a buffer it decodes itself gets one per format the buffer may
 // be in, made by the op that decodes it; one reading the rows it is handed
 // gets a single source of no values.
-func (m *Model) entrySources(t *jlm.Statement) map[uint8]entrySource {
+func (m *Model) entrySources(st *jlm.Statement) map[uint8]entrySource {
 	out := map[uint8]entrySource{}
-	if t.MostSamples == 0 {
+	if st.MostSamples == 0 {
 		out[0] = entrySource{b: graph.NewBlock(-1)}
 		return out
 	}
 	for f := graph.SoundU8; f < graph.SoundFormats; f++ {
 		b := graph.NewBlock(-1)
-		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(t.MostSamples), Rows: 1}}, nil,
+		snd := b.Emit(graph.OpSound, nil, []graph.Result{{Name: "sound", Width: int(st.MostSamples), Rows: 1}}, nil,
 			graph.Attrs{Sound: f, Taps: composer.SoundTapsMax}, nil, nil)[0]
 		out[f] = entrySource{b: b, vals: []graph.ValueID{snd}}
 	}
@@ -593,23 +593,23 @@ func (m *Model) entrySources(t *jlm.Statement) map[uint8]entrySource {
 // from the statement alone (jlm.Statement.Geometry), never from what the run is
 // said to read.
 func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
-	t := in.Stated
+	st := in.Stated
 	npix, embd, proj := int(in.Blocks), int(in.NEmbd), int(in.Out)
 	dense := m.StatementFacts(jlm.DenseBlock)
-	geom := t.Geometry
+	geom := st.Geometry
 	// What a picture's rows are is STATED (jlm.RowShape), not read off the
 	// ops here: a container written before it was stated carries none, and
 	// the answer to that is to convert the model again rather than to scan
 	// the opcodes for a second derivation of the same numbers.
-	sh := t.Shape
+	sh := st.Shape
 	if sh == nil {
 		return nil, fmt.Errorf("model: the run reading pixels states no shape for its rows: " +
 			"convert the model again")
 	}
 	P := int(sh.Patch)
-	tg := &RunGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(t.Span.GridDiv),
+	tg := &RunGraphs{Lead: int(sh.Lead), Tail: int(sh.Tail), GridDiv: int(st.Span.GridDiv),
 		Merge: int(sh.Merge), Window: int(sh.Window),
-		Side: int(t.Side), Patch: P, Geometry: geom}
+		Side: int(st.Side), Patch: P, Geometry: geom}
 	bounds := geom.Bounds
 	sides := []int{0}
 	if bounds.Unit > 0 {
@@ -622,7 +622,7 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 		}
 		cl := runClass{Entry: map[uint8]*graph.Graph{}, Rows: grid + tg.Lead + tg.Tail}
 		for px := graph.PixRGBA8; px < graph.PixFormats; px++ {
-			g, band, err := runEntry(t, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
+			g, band, err := runEntry(st, px, grid, tg.Lead+tg.Tail, sd, int(bounds.MaxPix), dense)
 			if err != nil {
 				return nil, fmt.Errorf("model: the tower's entry: %w", err)
 			}
@@ -645,25 +645,25 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	// each the tower's resize up to its pixels, smallest first.
 	var most []int
 	stated := [][]jlm.PictureStage{geom.Stages}
-	if t.Video != nil && t.Video.Frames != nil {
-		stated = append(stated, t.Video.Frames.Stages)
+	if st.Video != nil && st.Video.Frames != nil {
+		stated = append(stated, st.Video.Frames.Stages)
 	}
 	for _, stages := range stated {
-		for _, st := range stages {
-			if !slices.Contains(most, int(st.MaxPix)) {
-				most = append(most, int(st.MaxPix))
+		for _, sg := range stages {
+			if !slices.Contains(most, int(sg.MaxPix)) {
+				most = append(most, int(sg.MaxPix))
 			}
 		}
 	}
 	slices.Sort(most)
 	for _, n := range most {
-		cl, err := stageClass(t, n, dense)
+		cl, err := stageClass(st, n, dense)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's picture stage of %d pixels: %w", n, err)
 		}
 		tg.Stages = append(tg.Stages, cl)
 	}
-	if w, h, ok := vipsResize(t); ok {
+	if w, h, ok := vipsResize(st); ok {
 		cl, err := vipsClass(w, h, dense)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's libvips passes: %w", err)
@@ -672,17 +672,17 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 	}
 	// What of a video its pictures cannot read the container refuses
 	// (jlm.Statement.Valid).
-	tg.Video = t.Video
-	if t.Video != nil && !t.Video.AsPictures() {
+	tg.Video = st.Video
+	if st.Video != nil && !st.Video.AsPictures() {
 		// A pair's classes are its frames' own: the squares their resize
 		// reaches, which may be past the picture's, and the rows they hold.
-		fb := t.Video.Frames.Bounds
+		fb := st.Video.Frames.Bounds
 		for _, sd := range classSides(fb) {
 			cl := runClass{Entry: map[uint8]*graph.Graph{}, Rows: min((sd/P)*(sd/P), int(fb.MaxPatches)) + tg.Lead + tg.Tail}
 			tg.Rows = max(tg.Rows, cl.Rows)
 			for px0 := graph.PixRGBA8; px0 < graph.PixFormats; px0++ {
 				for px1 := graph.PixRGBA8; px1 < graph.PixFormats; px1++ {
-					g, err := videoEntry(t, px0, px1, cl.Rows-tg.Lead-tg.Tail, tg.Lead+tg.Tail, sd, dense)
+					g, err := videoEntry(st, px0, px1, cl.Rows-tg.Lead-tg.Tail, tg.Lead+tg.Tail, sd, dense)
 					if err != nil {
 						return nil, fmt.Errorf("model: the tower's video entry: %w", err)
 					}
@@ -718,15 +718,15 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 			tg.Videos = append(tg.Videos, cl)
 		}
 	}
-	if r := t.Block.Rope; len(r.Runs) > 0 {
-		tg.Table, tg.Planes = runRotary(t)
+	if r := st.Block.Rope; len(r.Runs) > 0 {
+		tg.Table, tg.Planes = runRotary(st)
 	}
 	// Where this run's blocks begin in the inventory that holds them. The
 	// generic builder takes it as its off; this one took 0, which binds the
 	// run BEFORE it for any run that does not begin at block 0.
 	at := int(in.First)
-	if len(t.Chain) > 0 {
-		if err := m.chainGraphs(tg, t, npix, at, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
+	if len(st.Chain) > 0 {
+		if err := m.chainGraphs(tg, st, npix, at, tg.Classes[0].Entry[graph.PixRGBA8], dense); err != nil {
 			return nil, err
 		}
 	} else {
@@ -749,7 +749,7 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 			}
 			tg.Blocks = append(tg.Blocks, g)
 		}
-		h, out, err := runHead(embd, tg.Rows, dense, t.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
+		h, out, err := runHead(embd, tg.Rows, dense, st.HeadGraph, tg.Rows-tg.Lead-tg.Tail)
 		if err != nil {
 			return nil, fmt.Errorf("model: the tower's head: %w", err)
 		}
@@ -763,8 +763,8 @@ func (m *Model) buildPictureGraphs(in jlm.BlockRun) (*RunGraphs, error) {
 		tg.Fixed = tg.Out - tg.Marks
 	}
 	D := proj
-	for j := range t.Taps {
-		tp := &t.Taps[j]
+	for j := range st.Taps {
+		tp := &st.Taps[j]
 		if tp.Block >= int32(npix) {
 			return nil, fmt.Errorf("model: the tower's tap %d reads block %d of %d", j, tp.Block, npix)
 		}
@@ -788,9 +788,9 @@ const StageWidth = 4096
 // sample format: the record's resize filter at any size of at most maxPix
 // pixels, its bytes (graph.Attrs.PicBytes) a word a pixel over rows of
 // StageWidth words, Pillow's band passes first.
-func stageClass(t *jlm.Statement, maxPix int, f graph.Facts) (runClass, error) {
+func stageClass(st *jlm.Statement, maxPix int, f graph.Facts) (runClass, error) {
 	var a graph.Attrs
-	for _, s := range t.Pre {
+	for _, s := range st.Pre {
 		switch s.Kind {
 		case jlm.PreResize:
 			if err := resizeChain(&a, jlm.Filter(s.Ints[2])); err != nil {
@@ -846,8 +846,8 @@ const VipsStrip = 1024
 
 // vipsResize is the size the tower's resize step takes a picture to by
 // libvips' resize, if it does.
-func vipsResize(t *jlm.Statement) (w, h int, ok bool) {
-	for _, s := range t.Pre {
+func vipsResize(st *jlm.Statement) (w, h int, ok bool) {
+	for _, s := range st.Pre {
 		if s.Kind == jlm.PreResize && jlm.Filter(s.Ints[2]) == jlm.FilterVipsLanczos3 {
 			return int(s.Ints[0]), int(s.Ints[1]), true
 		}
@@ -900,9 +900,9 @@ func vipsClass(w, h int, f graph.Facts) (runClass, error) {
 // preprocessing as one op (graph.OpPicture), then its entry program over
 // the grid's patch rows and extra rows beside them (a class row's, before
 // or after); for a picture of a size of its own, at most side pixels a side.
-func runEntry(t *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
+func runEntry(st *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph.Facts) (*graph.Graph, *graph.Graph, error) {
 	a := graph.Attrs{Pixels: px, Std: [3]float64{1, 1, 1}}
-	for _, s := range t.Pre {
+	for _, s := range st.Pre {
 		switch s.Kind {
 		case jlm.PreResize:
 			a.PicW, a.PicH = int(s.Ints[0]), int(s.Ints[1])
@@ -967,7 +967,7 @@ func runEntry(t *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph
 		band, a.PicPass = bb.G, graph.PicFinish
 	}
 	b := graph.NewBlock(-1)
-	P := int(t.Shape.Patch)
+	P := int(st.Shape.Patch)
 	pix := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "pixels", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	if a.PicLive && grid*P*P > a.Area() || !a.PicLive && a.PicW*a.PicH != grid*P*P {
 		return nil, nil, fmt.Errorf("a %dx%d picture is not %d patches of %d", a.PicW, a.PicH, grid, P)
@@ -977,10 +977,10 @@ func runEntry(t *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph
 	// format's -- its canvas, its resize's taps, its bytes -- and nothing a
 	// statement says, which is why the stored graph begins at the picture's
 	// ROWS and the reader builds what makes them.
-	if t.EntryGraph == "" {
+	if st.EntryGraph == "" {
 		return nil, nil, fmt.Errorf("the container stores no graph for the tower's entry: convert it again")
 	}
-	out, err := runStored(b, t.EntryGraph, []graph.ValueID{pix}, grid)
+	out, err := runStored(b, st.EntryGraph, []graph.ValueID{pix}, grid)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -992,8 +992,8 @@ func runEntry(t *jlm.Statement, px uint8, grid, extra, side, maxPix int, f graph
 // table graph over each row's cell of the picture's grid (graph.RopeTable
 // .Grid), and its planes -- every pair's frequency, then its axis, 0 a
 // cell's row and 1 its column.
-func runRotary(t *jlm.Statement) (*graph.Graph, []float32) {
-	rp := t.Block.Rope
+func runRotary(st *jlm.Statement) (*graph.Graph, []float32) {
+	rp := st.Block.Rope
 	r := nn.Rope{NRot: int(rp.Dim), Base: float64(rp.Base), Neox: rp.Neox}
 	var axes []float32
 	for _, run := range rp.Runs {
@@ -1002,21 +1002,21 @@ func runRotary(t *jlm.Statement) (*graph.Graph, []float32) {
 			axes = append(axes, float32(run.Axis))
 		}
 	}
-	return composer.TableGraph(RunRotaryOf(t), 0), append(r.TabPlanes(len(axes)), axes...)
+	return composer.TableGraph(RunRotaryOf(st), 0), append(r.TabPlanes(len(axes)), axes...)
 }
 
 // RunRotaryOf is the blocks' rotary as their graphs state it: every turned
 // pair's element, each row's position the cell of the grid in the order the
 // patch gather lays the rows out (the stated shape's merge and lead rows).
-func RunRotaryOf(t *jlm.Statement) graph.Rotary {
-	g := graph.Rotary{Base: float64(t.Block.Rope.Base), Grid: true}
-	for _, run := range t.Block.Rope.Runs {
+func RunRotaryOf(st *jlm.Statement) graph.Rotary {
+	g := graph.Rotary{Base: float64(st.Block.Rope.Base), Grid: true}
+	for _, run := range st.Block.Rope.Runs {
 		g.NRot += 2 * int(run.Pairs)
 	}
-	if sh := t.Shape; sh != nil {
+	if sh := st.Shape; sh != nil {
 		g.Lead, g.Merge, g.Window = int(sh.Lead), int(sh.Merge), int(sh.Window)
 	}
-	g.Origin = int(t.Block.Rope.Origin)
+	g.Origin = int(st.Block.Rope.Origin)
 	return g
 }
 
@@ -1199,9 +1199,9 @@ type RunDims struct{ NLayer, NEmbd, NFFN, Out int }
 // attending both ways, with its own rotary where it turns q and k and no
 // vocabulary. Its block indices are the model's (base on), so a block is
 // asked by the index it runs at.
-func RunConfig(base, rows int, d RunDims, t *jlm.Statement) *Config {
-	b := &t.Block
-	r := RunRotaryOf(t)
+func RunConfig(base, rows int, d RunDims, st *jlm.Statement) *Config {
+	b := &st.Block
+	r := RunRotaryOf(st)
 	return &Config{NLayer: base + d.NLayer, NEmbd: d.NEmbd, NHead: int(b.NHead),
 		NKVHead: int(b.NKVHead), HeadDim: int(b.HeadDim), NFFN: d.NFFN, NCtx: rows,
 		RMSEps: float64(b.Eps), EmbdScale: 1, AttnFactor: 1, NonCausal: true, NoPosEnc: r.NRot == 0,
@@ -1505,19 +1505,19 @@ func chainSources(b *graph.Builder, tg *RunGraphs, from []int32, outs [][2]int, 
 // before it left (the entry's, for the first) and bound to its own tensors,
 // and its head over the last block's rows and each HeadFrom block's: the
 // head writes as many rows whatever the picture.
-func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Statement, n, base int, e *graph.Graph, dense graph.Facts) error {
-	if len(t.Chain) != n {
-		return fmt.Errorf("model: the tower chains %d blocks of its %d", len(t.Chain), n)
+func (m *Model) chainGraphs(tg *RunGraphs, st *jlm.Statement, n, base int, e *graph.Graph, dense graph.Facts) error {
+	if len(st.Chain) != n {
+		return fmt.Errorf("model: the tower chains %d blocks of its %d", len(st.Chain), n)
 	}
 	ev := e.Values[e.Out[0]]
 	rows, width := ev.Rows, ev.Width
 	if rows == 0 {
 		rows = tg.Classes[0].Rows
 	}
-	tg.ChainGroup = int(t.ChainGroup)
-	outs := make([][2]int, len(t.Chain))
-	for i := range t.Chain {
-		cb := &t.Chain[i]
+	tg.ChainGroup = int(st.ChainGroup)
+	outs := make([][2]int, len(st.Chain))
+	for i := range st.Chain {
+		cb := &st.Chain[i]
 		if int(cb.Rows) != rows || int(cb.Width) != width {
 			return fmt.Errorf("model: the tower's block %d reads %d rows of %d after %d rows of %d", i, cb.Rows, cb.Width, rows, width)
 		}
@@ -1551,16 +1551,16 @@ func (m *Model) chainGraphs(tg *RunGraphs, t *jlm.Statement, n, base int, e *gra
 	b := graph.NewBlock(-1)
 	ins := []graph.ValueID{b.In("x", width)}
 	b.G.Values[ins[0]].Rows = rows
-	more, from, err := chainSources(b, tg, t.HeadFrom, outs, rows)
+	more, from, err := chainSources(b, tg, st.HeadFrom, outs, rows)
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)
 	}
 	ins = append(ins, more...)
 	tg.HeadFrom = from
-	if t.HeadGraph == "" {
+	if st.HeadGraph == "" {
 		return fmt.Errorf("model: the container stores no graph for the tower's head: convert it again")
 	}
-	out, err := runStored(b, t.HeadGraph, ins, rows)
+	out, err := runStored(b, st.HeadGraph, ins, rows)
 	if err != nil {
 		return fmt.Errorf("model: the tower's head: %w", err)
 	}

@@ -271,9 +271,9 @@ type frameCore struct {
 	// reallocated so the resident set is this budget's, not the allocator's, and
 	// the GC is not handed a page of garbage per fault.
 	//
-	// The budget is bytes, not a frame count, because the text, vision and
-	// expert page arrays have different page sizes (see Role.Vision): each
-	// view's, and the frames' bound their sum (bound).
+	// The budget is bytes, not a frame count, because the trunk's, the runs'
+	// and the expert page arrays have different page sizes (see Role.InRun):
+	// each view's, and the frames' bound their sum (bound).
 	//
 	// pageTotal is every page's size added up, computed once: page sizes are
 	// fixed at conversion, so CanEvict does not re-walk them per token.

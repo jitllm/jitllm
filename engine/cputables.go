@@ -47,8 +47,8 @@ func (s *Instance) tableGraphs() []*graph.Graph {
 	if !s.inRun() {
 		return s.m.FrontGraphs().Tables
 	}
-	if t := s.runGraphs(); t != nil && t.Table != nil {
-		return []*graph.Graph{t.Table}
+	if st := s.runGraphs(); st != nil && st.Table != nil {
+		return []*graph.Graph{st.Table}
 	}
 	return nil
 }
@@ -68,8 +68,8 @@ func (s *Instance) axesPlanes() []float32 {
 // (nn.LayerPlan.GridPlanes), each pair's axis after them; nil on any other
 // instance and on a tower that turns nothing.
 func (s *Instance) gridPlanes() []float32 {
-	if t := s.runGraphs(); s.inRun() && t != nil {
-		return t.Planes
+	if st := s.runGraphs(); s.inRun() && st != nil {
+		return st.Planes
 	}
 	return nil
 }
@@ -81,8 +81,8 @@ func (s *Instance) rotaries() []graph.Rotary {
 	if !s.inRun() {
 		return s.m.Composing().Rotaries()
 	}
-	if t := s.runStated(); t != nil && len(t.Block.Rope.Runs) > 0 {
-		return []graph.Rotary{model.RunRotaryOf(t)}
+	if st := s.runStated(); st != nil && len(st.Block.Rope.Runs) > 0 {
+		return []graph.Rotary{model.RunRotaryOf(st)}
 	}
 	return nil
 }
@@ -93,8 +93,8 @@ func (s *Instance) tablePlanes(i int) []float32 {
 	if !s.inRun() {
 		return s.m.CpuTablePlanes(i, s.maxSeq)
 	}
-	if t := s.runGraphs(); i == 0 && t != nil {
-		return t.Planes
+	if st := s.runGraphs(); i == 0 && st != nil {
+		return st.Planes
 	}
 	return nil
 }
@@ -179,9 +179,9 @@ func (s *Instance) rowTables(seq, pos []int) error {
 			slots[j] = sj
 		}
 		var at nn.RopeTables
-		for t, b := range s.bcs {
+		for st, b := range s.bcs {
 			if b != nil {
-				at[t] = b[i*s.tabW[t]:]
+				at[st] = b[i*s.tabW[st]:]
 			}
 		}
 		if err := s.ropeTables(&o.rmarks, slots[i:j], pos[i:j], at); err != nil {

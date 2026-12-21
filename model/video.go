@@ -189,13 +189,13 @@ func arg(a jlm.Arg, in, vals []float64) float64 {
 }
 
 func evalTerms(e *jlm.Expr, in, vals []float64) (float64, error) {
-	for k, t := range e.Terms {
-		if t.Reduce {
+	for k, st := range e.Terms {
+		if st.Reduce {
 			return 0, fmt.Errorf("model: term %d of a size reduces a row", k)
 		}
-		a, b, c := arg(t.Args[0], in, vals), arg(t.Args[1], in, vals), arg(t.Args[2], in, vals)
+		a, b, c := arg(st.Args[0], in, vals), arg(st.Args[1], in, vals), arg(st.Args[2], in, vals)
 		var v float64
-		switch t.Fn {
+		switch st.Fn {
 		case jlm.FnAdd:
 			v = a + b
 		case jlm.FnSub:
@@ -246,7 +246,7 @@ func evalTerms(e *jlm.Expr, in, vals []float64) (float64, error) {
 		case jlm.FnExp:
 			v = math.Exp(a)
 		default:
-			return 0, fmt.Errorf("model: term %d of a size is %v, not a function of sizes", k, t.Fn)
+			return 0, fmt.Errorf("model: term %d of a size is %v, not a function of sizes", k, st.Fn)
 		}
 		vals[k] = v
 	}
@@ -314,8 +314,8 @@ func (tg *RunGraphs) VideoSquare(ow, oh int) Square {
 // frames' rows, grid patch rows and extra rows beside them, for frames at
 // most side pixels a side, sized as the frames' geometry says
 // (jlm.Video.Frames) and tapped as a picture of its own size is.
-func videoEntry(t *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
-	v := t.Video
+func videoEntry(st *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph.Facts) (*graph.Graph, error) {
+	v := st.Video
 	r := v.Pre[0].Ints
 	a := graph.Attrs{Pixels: px0, PicW: composer.PictureMaxSide, PicH: composer.PictureMaxSide, PicArea: side * side, PicLive: true}
 	if err := resizeChain(&a, jlm.Filter(r[0])); err != nil {
@@ -333,10 +333,10 @@ func videoEntry(t *jlm.Statement, px0, px1 uint8, grid, extra, side int, f graph
 		// their sums.
 		a.PicPass = graph.PicFinish
 	}
-	if t.Shape == nil {
+	if st.Shape == nil {
 		return nil, fmt.Errorf("the container states no shape for its tower's picture rows: convert it again")
 	}
-	P := int(t.Shape.Patch)
+	P := int(st.Shape.Patch)
 	b := graph.NewBlock(-1)
 	f0 := b.Emit(graph.OpPicture, nil, []graph.Result{{Name: "frame", Width: 3 * P * P}}, nil, a, nil, nil)[0]
 	a.Pixels, a.PicFrame = px1, true

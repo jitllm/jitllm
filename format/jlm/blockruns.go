@@ -48,15 +48,15 @@ func (r Reads) String() string {
 // This is the whole of what "multi-modal" costs the engine: which encoder a
 // piece of the prompt needs. Nothing past this asks.
 func (r BlockRun) Decodes() Reads {
-	t := r.Stated
+	st := r.Stated
 	switch {
-	case t == nil:
+	case st == nil:
 		return ReadsNothing
-	case t.Geometry != nil:
+	case st.Geometry != nil:
 		return ReadsPixels
-	case t.MostSamples != 0:
+	case st.MostSamples != 0:
 		return ReadsSamples
-	case t.Asks != nil:
+	case st.Asks != nil:
 		return ReadsRows
 	}
 	return ReadsNothing

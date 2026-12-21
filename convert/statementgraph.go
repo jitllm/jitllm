@@ -22,24 +22,24 @@ import (
 func towerDenseFacts(s *source, own jlm.Owner) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range s.Tensors {
-		t := &s.Tensors[i]
-		if t.Block != jlm.DenseBlock || t.Owner != own || t.Index >= 0 {
+		st := &s.Tensors[i]
+		if st.Block != jlm.DenseBlock || st.Owner != own || st.Index >= 0 {
 			continue
 		}
-		sh := graph.Shape{K: int(t.Dims[0])}
+		sh := graph.Shape{K: int(st.Dims[0])}
 		flat := true
-		for d := 1; d < int(t.NDim); d++ {
-			if t.Dims[d] != 1 {
+		for d := 1; d < int(st.NDim); d++ {
+			if st.Dims[d] != 1 {
 				flat = false
 			}
 		}
-		if t.NDim >= 2 && !flat {
+		if st.NDim >= 2 && !flat {
 			sh.Rows = 1
-			for d := 1; d < int(t.NDim); d++ {
-				sh.Rows *= int(t.Dims[d])
+			for d := 1; d < int(st.NDim); d++ {
+				sh.Rows *= int(st.Dims[d])
 			}
 		}
-		inv[t.Role] = sh
+		inv[st.Role] = sh
 	}
 	return graph.Facts{Inventory: inv}
 }
@@ -49,11 +49,11 @@ func towerDenseFacts(s *source, own jlm.Owner) graph.Facts {
 // reads it off the record -- the merge the entry patches by, and the window a
 // block attends over in merged rows. Both come from the record, so what the
 // statement reads and what runs it cannot disagree.
-func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Statement) map[string]jinja.Value {
+func towerGraphFacts(s *source, geom, src jinja.Value, st *jlm.Statement) map[string]jinja.Value {
 	out := towerFacts(s, geom, src)
 	merge, window := 1, 0
-	if t != nil && t.Shape != nil {
-		merge, window = int(t.Shape.Merge), int(t.Shape.Window)
+	if st != nil && st.Shape != nil {
+		merge, window = int(st.Shape.Merge), int(st.Shape.Window)
 	}
 	out["tiles_merge"] = jinja.NewInt(int64(merge))
 	out["tiles_window"] = jinja.NewInt(int64(window))
@@ -63,8 +63,8 @@ func towerGraphFacts(s *source, geom, src jinja.Value, t *jlm.Statement) map[str
 // towerFactNames are the names a tower's statement may read beside a block's,
 // taken from the namespace itself so the two cannot drift: a name added there
 // is a name a statement may read, with nothing else to update.
-func towerFactNames(s *source, geom, src jinja.Value, t *jlm.Statement) []string {
-	out := slices.Collect(maps.Keys(towerGraphFacts(s, geom, src, t)))
+func towerFactNames(s *source, geom, src jinja.Value, st *jlm.Statement) []string {
+	out := slices.Collect(maps.Keys(towerGraphFacts(s, geom, src, st)))
 	slices.Sort(out)
 	return out
 }
@@ -135,44 +135,44 @@ func verifiedAt(g *graph.Graph, f graph.Facts, probe [2]int) error {
 	return graph.Verify(at, f)
 }
 
-// stateTowerGraphs writes t's entry and head as graphs, one for every picture
+// stateTowerGraphs writes st's entry and head as graphs, one for every picture
 // class: the ops its FAMILY states, with the rows each reshaping step writes
 // an expression in the grid rather than a number.
 //
 // A tower whose statement cannot be built, or cannot be bound for every
 // class, is refused HERE, naming the step, rather than at load.
-func stateTowerGraphs(t *jlm.Statement, lt *mjTower, s *source, src jinja.Value, geom jinja.Value,
+func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value, geom jinja.Value,
 	own jlm.Owner, embd int, taken map[string]bool) error {
-	if t == nil || lt.EntryGraph == nil {
+	if st == nil || lt.EntryGraph == nil {
 		return nil
 	}
 	// What a picture's rows are is STATED by the family (mjRowShape): every
 	// number of it was read off a tower's opcodes by whoever needed it, and
 	// the statement is what those readers read now.
-	if t.Shape == nil {
+	if st.Shape == nil {
 		return fmt.Errorf("states nothing about what its picture's rows are")
 	}
 	// A chained tower's blocks are each a graph of their own and its entry
 	// feeds them rather than one grid of rows; those are stated beside the
 	// chain, where its own values are in hand.
-	if len(t.Chain) != 0 {
+	if len(st.Chain) != 0 {
 		return nil
 	}
 	names, err := readTensorNames()
 	if err != nil {
 		return err
 	}
-	tower := towerGraphFacts(s, geom, src, t)
-	P := int(t.Shape.Patch)
+	tower := towerGraphFacts(s, geom, src, st)
+	P := int(st.Shape.Patch)
 	for _, part := range []struct {
 		what  string
 		said  *mjGraph
 		width int
 		to    *string
 	}{
-		{"entry", lt.EntryGraph, 3 * P * P, &t.EntryGraph},
-		{"head", lt.HeadGraph, embd, &t.HeadGraph},
-		{"video's entry", videoGraph(lt), 3 * P * P, videoTo(lt, t)},
+		{"entry", lt.EntryGraph, 3 * P * P, &st.EntryGraph},
+		{"head", lt.HeadGraph, embd, &st.HeadGraph},
+		{"video's entry", videoGraph(lt), 3 * P * P, videoTo(lt, st)},
 	} {
 		if part.to == nil {
 			continue
@@ -180,7 +180,7 @@ func stateTowerGraphs(t *jlm.Statement, lt *mjTower, s *source, src jinja.Value,
 		if part.said == nil {
 			return fmt.Errorf("states no graph for its %s", part.what)
 		}
-		if err := part.said.check(names.forTower(), towerFactNames(s, geom, src, t)...); err != nil {
+		if err := part.said.check(names.forTower(), towerFactNames(s, geom, src, st)...); err != nil {
 			return fmt.Errorf("the %s's statement: %w", part.what, err)
 		}
 		used, err := usedGraphs(part.said)
@@ -216,11 +216,11 @@ func videoGraph(lt *mjTower) *mjGraph {
 // entry, one frame a picture (jlm.Video.AsPictures), and that absence is the
 // family's statement rather than a gap: what takes a group of frames together
 // is a video entry, and a family that wants one states it.
-func videoTo(lt *mjTower, t *jlm.Statement) *string {
-	if t.Video == nil || videoGraph(lt) == nil {
+func videoTo(lt *mjTower, st *jlm.Statement) *string {
+	if st.Video == nil || videoGraph(lt) == nil {
 		return nil
 	}
-	return &t.Video.EntryGraph
+	return &st.Video.EntryGraph
 }
 
 // chainBlockGraphOf is the graph a chained tower's block STATES: the same
@@ -375,24 +375,24 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config
 func towerTapFacts(s *source, own jlm.Owner, index int32) graph.Facts {
 	inv := map[jlm.Role]graph.Shape{}
 	for i := range s.Tensors {
-		t := &s.Tensors[i]
-		if t.Block != jlm.DenseBlock || t.Index != index || t.Owner != own {
+		st := &s.Tensors[i]
+		if st.Block != jlm.DenseBlock || st.Index != index || st.Owner != own {
 			continue
 		}
-		sh := graph.Shape{K: int(t.Dims[0])}
+		sh := graph.Shape{K: int(st.Dims[0])}
 		flat := true
-		for d := 1; d < int(t.NDim); d++ {
-			if t.Dims[d] != 1 {
+		for d := 1; d < int(st.NDim); d++ {
+			if st.Dims[d] != 1 {
 				flat = false
 			}
 		}
-		if t.NDim >= 2 && !flat {
+		if st.NDim >= 2 && !flat {
 			sh.Rows = 1
-			for d := 1; d < int(t.NDim); d++ {
-				sh.Rows *= int(t.Dims[d])
+			for d := 1; d < int(st.NDim); d++ {
+				sh.Rows *= int(st.Dims[d])
 			}
 		}
-		inv[t.Role] = sh
+		inv[st.Role] = sh
 	}
 	return graph.Facts{Inventory: inv}
 }

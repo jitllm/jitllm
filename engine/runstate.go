@@ -394,14 +394,14 @@ func (s *Instance) readyFor(k jlm.Reads) (int, error) {
 // by what the INPUT states it carries, here alone.
 func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	tr := s.encoders[in.Seg].run
-	t := tr.run.Stated
-	if t == nil {
+	st := tr.run.Stated
+	if st == nil {
 		return fmt.Errorf("model: the run of %d blocks at %d states nothing to run it: "+
 			"convert the model again", tr.run.Blocks, tr.run.First)
 	}
 	// The framing the statement states for its input, which a run stating
 	// none leaves zero and a source that does not read samples ignores.
-	tr.in.Rate, tr.in.MaxSamples = int(t.Rate), int(t.MostSamples)
+	tr.in.Rate, tr.in.MaxSamples = int(st.Rate), int(st.MostSamples)
 	if err := in.Src.Decode(&tr.in); err != nil {
 		return err
 	}
@@ -411,7 +411,7 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 	// that asked what the run reads would have to know every kind there is,
 	// and a kind it did not know would run nothing.
 	switch {
-	case t.Geometry != nil:
+	case st.Geometry != nil:
 		tr.encodes++
 		// An input of two sources is a pair of frames and encodes as one;
 		// anything else encodes on its own.
@@ -419,7 +419,7 @@ func (s *Instance) encode(in *model.Input, dst, deep []float32) error {
 			return s.encodePair(tr, tr.run.Graphs.VideoSquare(sh.W, sh.H), dst, deep)
 		}
 		return s.encodePicture(tr, in.Src.Shape().Last, dst, deep)
-	case len(t.Chain) != 0:
+	case len(st.Chain) != 0:
 		return s.encodeChained(tr, dst)
 	}
 	return fmt.Errorf("model: the run of %d blocks at %d states neither a grid nor a chain "+
@@ -1150,11 +1150,11 @@ func chainPart(m *model.Model, li int, g *graph.Graph) (*nn.RowsPart, error) {
 				p.Vectors[b.Role] = v
 				continue
 			}
-			t := l.Matrix(b.Role)
-			if t == nil || t.E == nil {
+			st := l.Matrix(b.Role)
+			if st == nil || st.E == nil {
 				return nil, fmt.Errorf("model: block %d binds %v, which it does not hold", li, b.Role)
 			}
-			p.Weights[b.Role] = model.Wt(*t)
+			p.Weights[b.Role] = model.Wt(*st)
 		}
 	}
 	return p, nil
