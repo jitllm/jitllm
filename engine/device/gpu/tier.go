@@ -1036,6 +1036,11 @@ type Stats struct {
 	// Chains is the submissions that ran several scratch sets' runs as one
 	// (chain.go), and ChainRuns the runs they carried.
 	Chains, ChainRuns int
+	// ChainDeclines is the calls a chain was declined for, by reason
+	// (ChainDeclineName). A declined call submits each run on its own, with
+	// the residual read back and uploaded between them -- what a change of
+	// device costs, paid on one card.
+	ChainDeclines [numChainDeclines]int
 }
 
 // add sums another device's counters into this one. Four kinds do not sum: a
@@ -1326,6 +1331,9 @@ func (s *Stats) add(o Stats) {
 	s.CardReads += o.CardReads
 	s.Chains += o.Chains
 	s.ChainRuns += o.ChainRuns
+	for i := range s.ChainDeclines {
+		s.ChainDeclines[i] += o.ChainDeclines[i]
+	}
 	s.PageIns += o.PageIns
 	s.PageOuts += o.PageOuts
 	s.HeadPageIns += o.HeadPageIns

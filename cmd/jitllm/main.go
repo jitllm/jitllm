@@ -1084,6 +1084,25 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
 			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
+		// Whether a hybrid's set boundaries cost a submission each. Chained,
+		// the runs are segments of one submission and the residual stays on
+		// the card (chain.go); declined, each run is its own submission, read
+		// back and uploaded again -- which is the same cost as a change of
+		// device and is what the load banner's set-change count is about.
+		// Read after the tokens: the banner's copy of this would be zero
+		// whatever happened, because nothing has run when it is printed.
+		if sc := g.SetChanges(); sc > 0 {
+			ds := g.Stats()
+			why := ""
+			for i, n := range ds.ChainDeclines {
+				if n > 0 {
+					why += fmt.Sprintf("; %d declined: %s", n, gpu.ChainDeclineName(i))
+				}
+			}
+			fmt.Fprintf(os.Stderr,
+				"submissions: %d scratch-set change(s) per token, %d chained submission(s) over %d run(s)%s\n",
+				sc, ds.Chains, ds.ChainRuns, why)
+		}
 		// The four terms of a page-in, summed over the whole run. TLayer is the
 		// device's own compute: page-in happens in submit(), outside
 		// layersOnce, so TLayer bounds what overlapping a page-in with compute
