@@ -207,7 +207,7 @@ func serve(args []string) {
 		"offer a card the blocks it declined for room at a load again once it has room: a budget raised, "+
 			"another model or session on it closed")
 	turnLeases := fs.Int("turn-leases", 0,
-		"share a card among the models loaded on it alone a turn at a time: n leases n tokens, handed "+
+		"share a load's cards among the models loaded on the same cards a turn at a time: n leases n tokens, handed "+
 			"back between tokens when another model's request nears its deadline; -1 a whole phase; 0 no turns")
 	turnTTFT := fs.Duration("turn-ttft", 10*time.Second, "the first-token deadline -turn-leases measures a waiting request by")
 	turnTBT := fs.Duration("turn-tbt", 100*time.Millisecond, "the deadline between tokens -turn-leases measures a waiting request by")

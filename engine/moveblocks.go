@@ -720,6 +720,23 @@ func (s *Instance) headBack(to string) (bool, error) {
 	return took, err
 }
 
+// headBackAny is headBack with no device named: the projection a move to the
+// CPU took home (headHome) goes back wherever the tier has room for it, as
+// the attach places it. It is what a move over a SET of devices can do --
+// there is no one name to bring the projection to -- and a tier that refuses
+// it leaves it on the CPU, where the instance projects.
+func (s *Instance) headBackAny() bool {
+	if !s.headHome || s.head != nil || s.ld == nil {
+		return false
+	}
+	h := s.newHead()
+	if !s.ld.PrepHead(h) {
+		return false
+	}
+	s.head, s.headReady, s.headHome = h, h, false
+	return true
+}
+
 // MoveHead moves the output projection to the device named to, the CPU
 // (nn.CPU) as any other: a card places it there, beside the blocks or on its
 // own, and the CPU projects with the card's copy given back (ReleaseHead). The
