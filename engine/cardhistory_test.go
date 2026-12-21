@@ -81,17 +81,21 @@ func TestACardHoldsTheHistoryOfTheBlocksItRuns(t *testing.T) {
 		t.Fatal("no card listed (JITLLM_TEST_DEVICES): the gate holds a card's history")
 	}
 	const nctx, half = 192, 96
-	// Both history types a card pages: the shipping default and a history of
-	// plain floats. kvPoolOf reads "none for a history of floats", which names
-	// the row PACKING and not an absence -- a float history takes pool layers
-	// of its own; both arms are here so that reading it as an absence is a
-	// failing gate rather than a plausible explanation.
+	// Two history types a card pages. The default on this fixture is f32,
+	// and kvPoolOf reads "none for a history of floats": that names the row
+	// PACKING and is not an absence, a float history takes pool layers of its
+	// own, so the default arm is already the float one. The second arm asks
+	// for binary16 -- the type a card narrows its rows to -- and checks the
+	// instance selected it, because two arms at one history type are one arm
+	// run twice.
 	types := []struct {
-		name string
-		opts []Option
+		name  string
+		opts  []Option
+		want  model.KVType
+		asked bool
 	}{
-		{"default", nil},
-		{"f32", []Option{WithKVType(model.KVF32)}},
+		{"default", nil, 0, false},
+		{"f16", []Option{WithKVF16(true)}, model.KVF16, true},
 	}
 	for _, dev := range devs {
 		t.Run(dev, func(t *testing.T) {
@@ -111,6 +115,12 @@ func TestACardHoldsTheHistoryOfTheBlocksItRuns(t *testing.T) {
 					}
 					if s.GPULayers() != m.Cfg.NLayer {
 						t.Fatalf("%s took %d of %d blocks: %s", dev, s.GPULayers(), m.Cfg.NLayer, g.Err())
+					}
+					// The arm's configuration was selected: two arms holding
+					// the same history type are one arm run twice.
+					t.Logf("history type %v", s.KVType())
+					if kt.asked && s.KVType() != kt.want {
+						t.Fatalf("a %v history was asked for and %v selected", kt.want, s.KVType())
 					}
 					// What the load banner reads: every block placed, no row
 					// written.
@@ -234,6 +244,26 @@ func TestASetChangeIsNotADeviceChange(t *testing.T) {
 				t.Fatalf("%s reports no scratch-set change over %d blocks of a model that "+
 					"alternates linear and attention: the gate cannot see the boundaries it "+
 					"is about", dev, m.Cfg.NLayer)
+			}
+			// And every set boundary is accounted for: the runs chained, or
+			// the call named what declined the chain. A declined chain costs
+			// a submission per run with the residual read back between them
+			// -- a change of device's cost paid on one card -- so "it
+			// chained" and "nothing was ever attempted" must not be the same
+			// zero (RULE 10).
+			st := g.Stats()
+			why := map[string]int{}
+			declines := 0
+			for i, n := range st.ChainDeclines {
+				if n > 0 {
+					why[gpu.ChainDeclineName(i)], declines = n, declines+n
+				}
+			}
+			t.Logf("%d chained submission(s) over %d run(s); declined %v", st.Chains, st.ChainRuns, why)
+			if st.Chains == 0 && declines == 0 {
+				t.Fatalf("%s chained nothing over %d scratch-set change(s) and named no reason: "+
+					"a chain declined without a count is a submission per run that no run can report",
+					dev, sets)
 			}
 		})
 	}
