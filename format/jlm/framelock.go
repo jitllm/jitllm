@@ -363,7 +363,7 @@ func (f *Frames) expPageAt(b []byte) (int, uintptr) {
 	}
 	base := uintptr(unsafe.Pointer(unsafe.SliceData(f.exp)))
 	x := int((uintptr(unsafe.Pointer(unsafe.SliceData(b))) - base) / ps)
-	p := x + int(f.file.H.NBlocks) + int(f.file.H.NVisBlocks)
+	p := x + int(f.file.H.NBlocks) + int(f.file.H.NRunBlocks)
 	if p >= len(f.pages) {
 		return -1, 0
 	}
@@ -373,7 +373,7 @@ func (f *Frames) expPageAt(b []byte) (int, uintptr) {
 // lockSlot is page p's frame as it is locked: its bytes in the reservation,
 // in whole host pages. Callers hold f.mu.
 func (f *Frames) lockSlot(p int) []byte {
-	at := uint64(p-int(f.file.H.NBlocks)-int(f.file.H.NVisBlocks)) * f.file.H.ExpPageSize
+	at := uint64(p-int(f.file.H.NBlocks)-int(f.file.H.NRunBlocks)) * f.file.H.ExpPageSize
 	_, size := f.file.pageAt(p)
 	n := min((size+Align-1)/Align*Align, f.file.H.ExpPageSize)
 	return f.exp[at : at+n : at+n]

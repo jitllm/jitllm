@@ -158,9 +158,9 @@ func Summary(h *jlm.Header, dst string, srcBytes, dstBytes int64, el time.Durati
 	if h != nil {
 		line += fmt.Sprintf("; %d block(s) of %s, %d tensors",
 			h.NBlocks, session.Bytes(h.PageSize), h.NTensors)
-		if h.NVisBlocks > 0 {
+		if h.NRunBlocks > 0 {
 			line += fmt.Sprintf("; %d vision block(s) of %s",
-				h.NVisBlocks, session.Bytes(h.VisPageSize))
+				h.NRunBlocks, session.Bytes(h.RunPageSize))
 		}
 	}
 	return line + "; written by " + jlm.WriterID()

@@ -313,7 +313,7 @@ func (p *projStates) check(kinds map[string]jlm.PreKind) error {
 		return fmt.Errorf("activation %q: only \"gelu\" is stated", p.Activation)
 	}
 	for _, tr := range p.TextRows {
-		if r, ok := rolesByName()[tr.Role]; !ok || !r.Vision() || tr.Token == "" {
+		if r, ok := rolesByName()[tr.Role]; !ok || !r.InRun() || tr.Token == "" {
 			return fmt.Errorf("text row %q of %q: a tower role and a token", tr.Role, tr.Token)
 		}
 	}

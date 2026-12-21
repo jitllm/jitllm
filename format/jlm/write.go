@@ -440,7 +440,7 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		// would otherwise have its pages written into another inventory's
 		// array, which is a container that opens and is wrong. The role says
 		// it until a container states it.
-		if e.Owner == OwnerTokens && t.Role.Vision() {
+		if e.Owner == OwnerTokens && t.Role.InRun() {
 			e.Owner = OwnerOther
 		}
 		e.Dims = t.Dims
@@ -570,16 +570,16 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	tabLen := uint64(len(encodeTable(es)))
 
 	h := &Header{PageSize: pageSize, NBlocks: nBlocks, NTensors: uint32(len(es)),
-		VisPageSize: visPageSize, NVisBlocks: nVisBlocks, Chunk: chunkFor(es),
+		RunPageSize: visPageSize, NRunBlocks: nVisBlocks, Chunk: chunkFor(es),
 		StreamGroups: streamGroupsFor(es, int(src.Config.NExpertUsed))}
 	h.CfgOff = HeaderBytes
 	h.CfgLen = uint64(len(cfgb))
 	// No section of its own holds a record of the runs the prompt's inputs go
 	// through: every run carries what it runs. The offsets stay in the header
 	// at this version and name an empty span.
-	h.VisOff = h.CfgOff + h.CfgLen
-	h.VisLen = 0
-	h.VocOff = h.VisOff + h.VisLen
+	h.OldRunsOff = h.CfgOff + h.CfgLen
+	h.OldRunsLen = 0
+	h.VocOff = h.OldRunsOff + h.OldRunsLen
 	h.VocLen = uint64(len(vocb))
 	h.TabOff = h.VocOff + h.VocLen
 	h.TabLen = tabLen
@@ -600,8 +600,8 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 	h.DenseLen = dense - h.DenseOff
 	h.DataOff = alignUp(dense)
 
-	h.VisDataOff = alignUp(h.DataOff + uint64(nBlocks)*pageSize)
-	h.ExpDataOff = alignUp(h.VisDataOff + uint64(nVisBlocks)*visPageSize)
+	h.RunDataOff = alignUp(h.DataOff + uint64(nBlocks)*pageSize)
+	h.ExpDataOff = alignUp(h.RunDataOff + uint64(nVisBlocks)*visPageSize)
 	h.NExpPages, h.ExpPageSize = uint32(nExpPages), expPageSize
 	if nExpPages == 0 {
 		h.ExpDataOff, h.ExpPageSize = 0, 0
@@ -630,7 +630,7 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		base, ok := cursor[k]
 		if !ok {
 			if k.vis {
-				base = h.VisDataOff + uint64(k.block)*visPageSize
+				base = h.RunDataOff + uint64(k.block)*visPageSize
 			} else {
 				base = h.DataOff + uint64(k.block)*pageSize
 			}
@@ -642,7 +642,7 @@ func layoutOf(src *Source, fp Fingerprint) (*fileLayout, error) {
 		cursor[k] = base
 	}
 
-	total := h.VisDataOff + uint64(nVisBlocks)*visPageSize
+	total := h.RunDataOff + uint64(nVisBlocks)*visPageSize
 	if nExpPages > 0 {
 		total = h.ExpDataOff + nExpPages*expPageSize
 	}

@@ -8,11 +8,11 @@ import "testing"
 func newFake(text, textPage, vis, visPage uint64) *Frames {
 	f := &Frames{frameCore: &frameCore{file: &File{H: &Header{
 		PageSize: textPage, NBlocks: uint32(text),
-		VisPageSize: visPage, NVisBlocks: uint32(vis),
+		RunPageSize: visPage, NRunBlocks: uint32(vis),
 		DataOff: 1 << 20,
 	}}}, bit: 1}
 	f.views = []*Frames{f}
-	f.file.H.VisDataOff = f.file.H.DataOff + text*textPage
+	f.file.H.RunDataOff = f.file.H.DataOff + text*textPage
 	f.pages = make([][]byte, int(text)+int(vis))
 	f.holders = make([]uint64, len(f.pages))
 	f.free = map[uint64][][]byte{}

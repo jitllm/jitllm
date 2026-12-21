@@ -47,7 +47,7 @@ func (f *Frames) expFrame(li int, size uint64) ([]byte, error) {
 	if f.exp == nil {
 		return nil, nil
 	}
-	at := uint64(li-int(f.file.H.NBlocks)-int(f.file.H.NVisBlocks)) * f.file.H.ExpPageSize
+	at := uint64(li-int(f.file.H.NBlocks)-int(f.file.H.NRunBlocks)) * f.file.H.ExpPageSize
 	if size > f.file.H.ExpPageSize || at+size > uint64(len(f.exp)) {
 		return nil, nil
 	}

@@ -211,9 +211,9 @@ func convertCmd(args []string) error {
 		fmt.Fprintf(os.Stderr, "         %d expert pages of %.2f MiB; expert page i is at %d + i*%d\n",
 			h.NExpPages, float64(h.ExpPageSize)/(1<<20), h.ExpDataOff, h.ExpPageSize)
 	}
-	if h.NVisBlocks > 0 {
+	if h.NRunBlocks > 0 {
 		fmt.Fprintf(os.Stderr, "         %d vision blocks of %.2f MiB; vision page i is at %d + i*%d\n",
-			h.NVisBlocks, float64(h.VisPageSize)/(1<<20), h.VisDataOff, h.VisPageSize)
+			h.NRunBlocks, float64(h.RunPageSize)/(1<<20), h.RunDataOff, h.RunPageSize)
 	}
 	// Which build wrote it: a stale converter's container has a current
 	// format version, so only this identifies it.
@@ -242,7 +242,7 @@ func convertCmd(args []string) error {
 	// block-size variance, not an error. A page-in reads its page's extent,
 	// so the padding is in the file alone, and a hole where the filesystem
 	// keeps one.
-	if h.NBlocks > 0 || h.NVisBlocks > 0 {
+	if h.NBlocks > 0 || h.NRunBlocks > 0 {
 		// SpanLen, not Span: Open reads no page, and Span answers nil for a
 		// block that is out -- which made this report 100% on every model.
 		var used uint64
@@ -258,7 +258,7 @@ func convertCmd(args []string) error {
 		}
 		// Expert pages are pages too: a bank's bytes are counted in `used` and
 		// live in the third array.
-		allPages := uint64(h.NBlocks)*h.PageSize + uint64(h.NVisBlocks)*h.VisPageSize +
+		allPages := uint64(h.NBlocks)*h.PageSize + uint64(h.NRunBlocks)*h.RunPageSize +
 			uint64(h.NExpPages)*h.ExpPageSize
 		pad := allPages - min(used, allPages)
 		fmt.Fprintf(os.Stderr, "         padding %.2f MiB of %.2f GiB in pages (%.1f%%), the block-size variance, never read\n",

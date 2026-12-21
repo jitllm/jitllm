@@ -269,7 +269,7 @@ func (c *PageCache) Frames(f *File, mk func(...FramesOption) (*Frames, error)) (
 	k.cache, k.cacheView = c, fr
 	k.heat = make([]atomic.Uint32, len(fr.pages))
 	k.class = make([]uint8, len(fr.pages))
-	nb, nv := int(f.H.NBlocks), int(f.H.NVisBlocks)
+	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
 	for i := range k.class {
 		switch {
 		case i >= nb+nv:

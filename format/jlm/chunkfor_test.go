@@ -81,7 +81,7 @@ func TestABadStoredChunkIsRefused(t *testing.T) {
 	good := &Header{PageSize: 1 << 20, NBlocks: 1, NTensors: 1, Chunk: 16 << 10,
 		CfgOff: HeaderBytes, DataOff: 1 << 20, DenseOff: HeaderBytes,
 		TabOff: HeaderBytes, FPOff: HeaderBytes, VocOff: HeaderBytes,
-		VisOff: HeaderBytes, VisDataOff: 1 << 20, VisPageSize: Align}
+		OldRunsOff: HeaderBytes, RunDataOff: 1 << 20, RunPageSize: Align}
 	for _, tc := range []struct {
 		name  string
 		chunk uint64
@@ -112,7 +112,7 @@ func TestABadStoredChunkIsRefused(t *testing.T) {
 	// Align and the real pages are the vision array's.
 	tower := *good
 	tower.PageSize, tower.NBlocks = Align, 0
-	tower.VisPageSize, tower.NVisBlocks = 8<<20, 12
+	tower.RunPageSize, tower.NRunBlocks = 8<<20, 12
 	tower.Chunk = 32 << 10
 	b := make([]byte, HeaderBytes)
 	tower.encode(b)

@@ -87,7 +87,7 @@ type Entry struct {
 	HasChat      bool
 
 	PageSize     uint64
-	VisPageSize  uint64
+	RunPageSize  uint64
 	NBlocks      uint32
 	DenseBytes   uint64
 	ChunkBytes   uint64

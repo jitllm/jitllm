@@ -333,7 +333,7 @@ func expertAndBase(path string) (expert, base int64, err error) {
 	perBlockBase := map[int32]int64{}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
-		if e.Block < 0 || e.Role.Vision() {
+		if e.Block < 0 || e.Role.InRun() {
 			continue
 		}
 		if r := e.Role; r == jlm.RoleExpGateBank || r == jlm.RoleExpUpBank || r == jlm.RoleExpDownBank {

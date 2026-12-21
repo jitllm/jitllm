@@ -35,8 +35,8 @@ func newReal(t *testing.T, nblocks int, page, chunk uint64) *Frames {
 		Path: p,
 		H: &Header{
 			PageSize: page, NBlocks: uint32(nblocks),
-			VisPageSize: Align, NVisBlocks: 0,
-			DataOff: dataOff, VisDataOff: dataOff + uint64(nblocks)*page,
+			RunPageSize: Align, NRunBlocks: 0,
+			DataOff: dataOff, RunDataOff: dataOff + uint64(nblocks)*page,
 		},
 		f: h,
 	}, chunk: chunk}, bit: 1}

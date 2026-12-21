@@ -479,7 +479,7 @@ func openAt(path string) (*File, error) {
 		// Which inventory binds it. A container states this from v35 on; one
 		// written before it says so only in the role's number, so this is
 		// the one place that reads the number for it.
-		if e.Role.Vision() {
+		if e.Role.InRun() {
 			e.Owner = OwnerOther
 		}
 		id := tensorID{e.Role, e.Block, e.Index}
@@ -566,12 +566,12 @@ func (f *File) pageAt(li int) (off, size uint64) {
 // pageSlot is page li's offset in the file and its slot there: the array's
 // fixed page size, padding included.
 func (f *File) pageSlot(li int) (off, size uint64) {
-	nb, nv := int(f.H.NBlocks), int(f.H.NVisBlocks)
+	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
 	switch {
 	case li >= nb+nv:
 		return f.H.ExpDataOff + uint64(li-nb-nv)*f.H.ExpPageSize, f.H.ExpPageSize
 	case li >= nb:
-		return f.H.VisDataOff + uint64(li-nb)*f.H.VisPageSize, f.H.VisPageSize
+		return f.H.RunDataOff + uint64(li-nb)*f.H.RunPageSize, f.H.RunPageSize
 	}
 	return f.H.DataOff + uint64(li)*f.H.PageSize, f.H.PageSize
 }
@@ -595,7 +595,7 @@ func (f *File) measureExtents() error {
 			continue
 		}
 		li := f.BlockOf(e)
-		if li < 0 || li >= int(f.H.NBlocks)+int(f.H.NVisBlocks) {
+		if li < 0 || li >= int(f.H.NBlocks)+int(f.H.NRunBlocks) {
 			continue
 		}
 		base, slot := f.pageSlot(li)
@@ -675,7 +675,7 @@ func (f *File) FirstExpertPage(li int) int {
 }
 
 // expertPage reports whether page index li is in the expert array.
-func (f *File) expertPage(li int) bool { return li >= int(f.H.NBlocks)+int(f.H.NVisBlocks) }
+func (f *File) expertPage(li int) bool { return li >= int(f.H.NBlocks)+int(f.H.NRunBlocks) }
 
 // ExpertPage is the page index holding expert x's sheet of bank entry e, or
 // -1 when e is not split into expert pages or x is out of range. Pass it to
@@ -692,7 +692,7 @@ func (f *File) ExpertPage(e *Entry, x int) int {
 	if p >= int(f.H.NExpPages) {
 		return -1
 	}
-	return int(f.H.NBlocks) + int(f.H.NVisBlocks) + p
+	return int(f.H.NBlocks) + int(f.H.NRunBlocks) + p
 }
 
 // ExpertPaged reports whether e's sheets live in expert pages, which is when
@@ -777,7 +777,7 @@ func (f *File) RowTable(e *Entry) bool { return e.Block == DenseBlock && !f.InDe
 
 // NPages is how many block pages this container has, both arrays together, and
 // PageBytes how big one of them is.
-func (f *File) NPages() int { return int(f.H.NBlocks) + int(f.H.NVisBlocks) + int(f.H.NExpPages) }
+func (f *File) NPages() int { return int(f.H.NBlocks) + int(f.H.NRunBlocks) + int(f.H.NExpPages) }
 func (f *File) PageBytes(li int) uint64 {
 	if li < 0 || li >= f.NPages() {
 		return 0
@@ -799,7 +799,7 @@ func (f *File) ChunkBytes() uint64 {
 // RunBlocks is how many of them are the prompt's runs': the second page
 // array's, which exists because one page size is wrong in both directions
 // and not because of what those blocks read.
-func (f *File) RunBlocks() int { return int(f.H.NVisBlocks) }
+func (f *File) RunBlocks() int { return int(f.H.NRunBlocks) }
 
 // take reuses a buffer of exactly this size, or allocates one. Aligned, because
 // an unaligned frame silently demotes its page-in to buffered I/O.
@@ -896,7 +896,7 @@ func (f *Frames) blockVictim() int {
 
 // nBlockPages is the pages before the first expert page: the text blocks'
 // and the vision blocks'.
-func (o *frameCore) nBlockPages() int { return int(o.file.H.NBlocks) + int(o.file.H.NVisBlocks) }
+func (o *frameCore) nBlockPages() int { return int(o.file.H.NBlocks) + int(o.file.H.NRunBlocks) }
 
 // heldExpert puts page i, now retained by view v, in v's victims where it
 // is an expert page. Callers hold f.mu.

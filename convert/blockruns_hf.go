@@ -166,7 +166,7 @@ func pageIn(c *jlm.Config, li int, own jlm.Owner) int {
 func ownTensors(s *source) {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
-		if t.Role.Vision() {
+		if t.Role.InRun() {
 			t.Owner = jlm.OwnerOther
 		}
 	}

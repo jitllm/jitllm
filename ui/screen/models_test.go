@@ -29,8 +29,8 @@ func writeHeader(t *testing.T, path string, version uint32, tower bool) {
 	copy(b, []byte{'J', 'I', 'T', 'L', 'L', 'M', 0, 0})
 	binary.LittleEndian.PutUint32(b[8:], version)
 	if tower {
-		binary.LittleEndian.PutUint64(b[128:], 7<<20) // VisLen
-		binary.LittleEndian.PutUint32(b[152:], 12)    // NVisBlocks
+		binary.LittleEndian.PutUint64(b[128:], 7<<20) // OldRunsLen
+		binary.LittleEndian.PutUint32(b[152:], 12)    // NRunBlocks
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)

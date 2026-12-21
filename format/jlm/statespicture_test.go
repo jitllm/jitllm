@@ -41,7 +41,7 @@ func TestOnlyAStatedTowerIsAPicture(t *testing.T) {
 // first's LAST page, which is a page: a caller holding it reads another
 // block's bytes, at the right size, with nothing to tell it so.
 func TestAPageIsNotTheLastPageOfTheOtherArray(t *testing.T) {
-	f := &File{H: &Header{NBlocks: 24, NVisBlocks: 12}}
+	f := &File{H: &Header{NBlocks: 24, NRunBlocks: 12}}
 	for _, c := range []struct {
 		name  string
 		e     Entry

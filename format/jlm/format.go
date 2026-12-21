@@ -109,19 +109,20 @@ type Header struct {
 	NTensors uint32
 	CfgOff   uint64 // jlm.Config, the typed model description
 	CfgLen   uint64
-	VisOff   uint64 // the pre-36 record of the prompt's runs; empty from 36 on
-	VisLen   uint64
+	OldRunsOff   uint64 // the pre-36 record of the prompt's runs; empty from 36 on
+	OldRunsLen   uint64
 	VocOff   uint64 // jlm.Vocab, the tokenizer
 	VocLen   uint64
 	TabOff   uint64 // the tensor table
 	TabLen   uint64
 	DataOff  uint64 // start of the TEXT page array, Align-aligned
-	// The vision tower is a second page array in the same file: vision block i
-	// is at VisDataOff + i*VisPageSize. A second array rather than a second
-	// size because one page size is wrong in both directions; see Role.Vision.
-	VisDataOff  uint64
-	VisPageSize uint64
-	NVisBlocks  uint32
+	// A run's blocks are a second page array in the same file: run block i is
+	// at RunDataOff + i*RunPageSize, whatever that run reads. A second array
+	// rather than a second size because one page size is wrong in both
+	// directions; see Role.InRun.
+	RunDataOff  uint64
+	RunPageSize uint64
+	NRunBlocks  uint32
 	DenseOff    uint64 // non-block weights
 	DenseLen    uint64
 	FPOff       uint64 // what this file was tuned against; see Fingerprint
@@ -279,11 +280,11 @@ func (h *Header) encode(b []byte) {
 	le.PutUint64(b[96:], h.FPLen)
 	le.PutUint64(b[104:], h.VocOff)
 	le.PutUint64(b[112:], h.VocLen)
-	le.PutUint64(b[120:], h.VisOff)
-	le.PutUint64(b[128:], h.VisLen)
-	le.PutUint64(b[136:], h.VisDataOff)
-	le.PutUint64(b[144:], h.VisPageSize)
-	le.PutUint32(b[152:], h.NVisBlocks)
+	le.PutUint64(b[120:], h.OldRunsOff)
+	le.PutUint64(b[128:], h.OldRunsLen)
+	le.PutUint64(b[136:], h.RunDataOff)
+	le.PutUint64(b[144:], h.RunPageSize)
+	le.PutUint32(b[152:], h.NRunBlocks)
 	le.PutUint64(b[160:], h.Chunk)
 	le.PutUint32(b[168:], h.StreamGroups)
 	le.PutUint32(b[172:], h.NExpPages)
@@ -338,12 +339,12 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 		FPLen:    le.Uint64(b[96:]),
 		VocOff:   le.Uint64(b[104:]),
 		VocLen:   le.Uint64(b[112:]),
-		VisOff:   le.Uint64(b[120:]),
-		VisLen:   le.Uint64(b[128:]),
+		OldRunsOff:   le.Uint64(b[120:]),
+		OldRunsLen:   le.Uint64(b[128:]),
 
-		VisDataOff:   le.Uint64(b[136:]),
-		VisPageSize:  le.Uint64(b[144:]),
-		NVisBlocks:   le.Uint32(b[152:]),
+		RunDataOff:   le.Uint64(b[136:]),
+		RunPageSize:  le.Uint64(b[144:]),
+		NRunBlocks:   le.Uint32(b[152:]),
 		Chunk:        le.Uint64(b[160:]),
 		StreamGroups: le.Uint32(b[168:]),
 		NExpPages:    le.Uint32(b[172:]),
@@ -358,7 +359,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	// ceiling is the largest page array, not PageSize: a tower-only container has
 	// a degenerate PageSize of Align and megabyte vision pages.
 	page := h.PageSize
-	page = max(page, h.VisPageSize, h.ExpPageSize)
+	page = max(page, h.RunPageSize, h.ExpPageSize)
 	if h.Chunk < Align || h.Chunk&(h.Chunk-1) != 0 || (page > 0 && h.Chunk > page) {
 		return nil, fmt.Errorf("jlm: chunk %d is not a power of two in [%d, %d]",
 			h.Chunk, Align, page)
@@ -372,7 +373,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}{
 		{"config", h.CfgOff, h.CfgLen},
 		{"vocab", h.VocOff, h.VocLen},
-		{"vision", h.VisOff, h.VisLen},
+		{"old runs", h.OldRunsOff, h.OldRunsLen},
 		{"table", h.TabOff, h.TabLen},
 		{"dense", h.DenseOff, h.DenseLen},
 		{"fingerprint", h.FPOff, h.FPLen},
@@ -389,7 +390,7 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 		off, psize uint64
 	}{
 		{"block", uint64(h.NBlocks), h.DataOff, h.PageSize},
-		{"vision", uint64(h.NVisBlocks), h.VisDataOff, h.VisPageSize},
+		{"run", uint64(h.NRunBlocks), h.RunDataOff, h.RunPageSize},
 		{"expert", uint64(h.NExpPages), h.ExpDataOff, h.ExpPageSize},
 	} {
 		if a.n == 0 {

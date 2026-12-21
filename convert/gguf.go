@@ -154,7 +154,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		// was a stand-in for a file with no language model in it.
 		s.front = vs.front
 		for i := range vs.Tensors {
-			if !vs.Tensors[i].Role.Vision() {
+			if !vs.Tensors[i].Role.InRun() {
 				return nil, fmt.Errorf("convert: %s carries %q, which is not a tower "+
 					"tensor", mmproj, vs.Tensors[i].Name)
 			}
@@ -353,7 +353,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !role.Vision() {
+		if !role.InRun() {
 			// A second input norm in a block is a layout every block shares.
 			if (role == jlm.RoleAttnNorm2 || role == jlm.RoleAttnNorm2Bias) && !stored("blk.0.attn_norm_2.weight") {
 				return nil, fmt.Errorf("convert: %s: attn_norm_2 in a block when block 0 has none", t.Name)

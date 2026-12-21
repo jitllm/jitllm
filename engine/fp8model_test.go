@@ -33,7 +33,7 @@ func fp8Restated(arm int) func(*jlm.Source) {
 	return func(s *jlm.Source) {
 		for i := range s.Tensors {
 			t := &s.Tensors[i]
-			if t.Block < 0 || t.Role.Vision() || t.NDim < 2 {
+			if t.Block < 0 || t.Role.InRun() || t.NDim < 2 {
 				continue
 			}
 			k, rows := int(t.Dims[0]), int(t.Dims[1])

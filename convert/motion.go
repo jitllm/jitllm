@@ -222,7 +222,7 @@ func attachMotion(s *source, dir string, taken map[string]bool) error {
 	roles := rolesByName()
 	roleOf := func(n string) (jlm.Role, error) {
 		r, ok := roles[n]
-		if !ok || !r.Vision() {
+		if !ok || !r.InRun() {
 			return 0, fmt.Errorf("convert: %s names %q, which is no motion role", by, n)
 		}
 		return r, nil
