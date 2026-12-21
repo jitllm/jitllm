@@ -283,7 +283,7 @@ func (s *Instance) PrepareMove(lo, hi int, to string) (*PendingMove, error) {
 func (s *Instance) readAhead(li int) bool {
 	leave := s.fr.Enter()
 	defer leave()
-	if b := s.fr.Budget(); s.fr.CanEvict() && b > 0 {
+	if b := s.fr.PageBudget(); s.fr.CanEvict() && b > 0 {
 		if s.fr.Held()+s.m.Container.PageBytes(s.m.Container.PageOf(li)) > b {
 			return false
 		}

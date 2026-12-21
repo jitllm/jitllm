@@ -52,6 +52,13 @@ so `-keep-free 10%` keeps a tenth of each card and of the host free. A
 maximum or a floor of 100% or more is refused, and so is a percent of a device
 that reports no total memory.
 
+`-maxmem` is every weight byte the host holds, not only the paged blocks: a
+model's embedding, output projection and norms are read once and stay, and
+they come off the budget before any block page does. On a model with a large
+vocabulary they are a sizeable share of it -- 217.8 MB on
+Llama-3.2-1B-Q4_K_M, against 38.9 MB a block page -- so a budget inside them
+leaves the blocks one frame and reads every one of them on every token.
+
 A floor is memory the device does not have: its budget is planned from what
 it has free less the floor, and a maximum caps that. While the model runs,
 jitllm reads each floored device's free memory every second. When another

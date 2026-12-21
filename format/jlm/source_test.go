@@ -48,7 +48,9 @@ func TestFramesReadThroughTheirSource(t *testing.T) {
 	}
 	wBlock, wE0, wE1, wE2 := want(block), want(e0), want(e0+1), want(e0+2)
 
-	host, err := jlm.NewFrames(c, jlm.Budget(uint64(len(wBlock))+2*h.ExpPageSize))
+	// The budget covers the always-resident dense region too (pageShare), so
+	// room for the block and two expert pages names it.
+	host, err := jlm.NewFrames(c, jlm.Budget(h.DenseLen+uint64(len(wBlock))+2*h.ExpPageSize))
 	if err != nil {
 		t.Fatal(err)
 	}

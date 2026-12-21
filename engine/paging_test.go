@@ -100,7 +100,11 @@ func pagingDoesNotChangeTheAnswer(t *testing.T, path string, opts ...Option) {
 		defer m.Close()
 		budgeted := slices.Clip(instOpts)
 		if frames > 0 {
-			budgeted = append(budgeted, WithPageBudget(sched.Bytes(uint64(frames)*m.PageSize())))
+			// The quota covers the always-resident dense region too, so
+			// frames pages of PAGES is that region and frames pages: on a
+			// bf16 model the region alone is more than two pages, and a
+			// quota of two would leave the pages the one-frame floor.
+			budgeted = append(budgeted, WithPageBudget(sched.Bytes(m.Container.H.DenseLen+uint64(frames)*m.PageSize())))
 		}
 		in := m.Vocab.Encode("The capital of France is", true)
 		st := testInstance(t, m, len(in)+8+1, budgeted...)

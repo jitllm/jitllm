@@ -124,10 +124,15 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}{{"host-cheaper", hostMisses()}, {"upload-cheaper", uploadMisses()}} {
 		t.Run(rate.name, func(t *testing.T) {
 			var holds costLogits
-			bs := []budget{{"holds", total + total/4, true, false, sched.Auto()},
-				{"part", experts / 2, false, false, sched.Mem{}}, {"part, cached", experts / 2, false, false, sched.Auto()}}
+			// Each budget names the always-resident dense region beside the
+			// pages it means to hold: the quota covers the region too, and a
+			// region wider than a quarter of the pages would otherwise make
+			// the "holds" arm one that does not hold them.
+			dense := f.H.DenseLen
+			bs := []budget{{"holds", dense + total + total/4, true, false, sched.Auto()},
+				{"part", dense + experts/2, false, false, sched.Mem{}}, {"part, cached", dense + experts/2, false, false, sched.Auto()}}
 			if locks && rate.name == "upload-cheaper" {
-				bs = append(bs, budget{"holds, pageable", total + total/4, true, true, sched.Auto()})
+				bs = append(bs, budget{"holds, pageable", dense + total + total/4, true, true, sched.Auto()})
 			}
 			for _, b := range bs {
 				t.Run(b.name, func(t *testing.T) {

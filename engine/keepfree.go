@@ -57,10 +57,14 @@ type pageWatch struct {
 	// plan's answer for it from the frames' held bytes, the quota and the
 	// asked quota it read, held, quota and most (PageFloor.divide). Under
 	// set.mu.
-	set               *PageFloor
-	seen, gen, to     uint64
-	op                floorOp
-	held, quota, most uint64
+	set           *PageFloor
+	seen, gen, to uint64
+	op            floorOp
+	// held, quota and most are PAGE bytes: a quota covers the
+	// always-resident dense region too, and no squeeze can give those bytes
+	// back, so the division works in the bytes it can move and dense is
+	// added again when a quota is written (divide).
+	held, quota, most, dense uint64
 }
 
 // floorOp is what a floor's plan asks of one instance's quota.
@@ -163,7 +167,8 @@ func (f *PageFloor) divide(free uint64) {
 	ms := f.members
 	var floor uint64
 	for _, m := range ms {
-		m.held, m.quota, m.most = m.in.fr.Held(), m.in.pageQuota.Load(), m.asked.Load()
+		m.dense = m.in.fr.DenseHeld()
+		m.held, m.quota, m.most = m.in.fr.Held(), m.pages(m.in.pageQuota.Load()), m.pages(m.asked.Load())
 		m.gen, m.op, m.to = f.gen, floorNone, 0
 		floor = max(floor, m.floor)
 	}
@@ -193,7 +198,7 @@ func (f *PageFloor) divide(free uint64) {
 			}
 			left -= share
 			if to := max(sat(b, share), m.in.m.PageSize()); m.quota == 0 || to < m.quota {
-				m.op, m.to = floorSqueeze, to
+				m.op, m.to = floorSqueeze, m.total(to)
 			}
 		}
 	case free > floor+2*keepBand:
@@ -232,7 +237,7 @@ func (f *PageFloor) divide(free uint64) {
 				to = min(to, m.most)
 			}
 			if to > m.quota {
-				m.op, m.to = floorRaise, to
+				m.op, m.to = floorRaise, m.total(to)
 				grant += to - m.quota
 				capped = capped || to == m.most
 			}
@@ -242,12 +247,33 @@ func (f *PageFloor) divide(free uint64) {
 		// grow and shrink on every read.
 		if grant <= keepBand && !capped {
 			for _, m := range ms {
-				if m.op == floorRaise && m.to != m.most {
+				if m.op == floorRaise && m.to != m.total(m.most) {
 					m.op = floorNone
 				}
 			}
 		}
 	}
+}
+
+// pages is the page bytes a quota of q leaves the member: the
+// always-resident dense region comes off the top (jlm.Frames.SetBudget), and
+// a quota the region takes whole still leaves the one-frame floor. 0 --
+// unlimited, or no cap asked -- stays 0.
+func (k *pageWatch) pages(q uint64) uint64 {
+	if q == 0 {
+		return 0
+	}
+	return max(sat(q, k.dense), 1)
+}
+
+// total is the quota that leaves the member to of page bytes: to and the
+// always-resident dense region, never past what the caller asked.
+func (k *pageWatch) total(to uint64) uint64 {
+	q := to + k.dense
+	if a := k.asked.Load(); a != 0 && q > a {
+		return a
+	}
+	return q
 }
 
 // under is what the member's frames hold within its quota, as divide read

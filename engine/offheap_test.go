@@ -73,10 +73,11 @@ func offHeapGate(t *testing.T, path string) {
 }
 
 // TestOffHeapMemoryStaysWithinTheBudget is the ledger on off-heap frames, which
-// no collector frees. Decoding a mixture under a budget of a few pages -- block
-// pages and expert pages are different sizes, so a frame evicted to make room
-// is often not one a page-in can reuse -- every mapped byte is resident, free
-// or the dense region, and free frames take only room the budget has left
+// no collector frees. Decoding a mixture under a budget of the dense region and
+// a few pages -- block pages and expert pages are different sizes, so a frame
+// evicted to make room is often not one a page-in can reuse -- every mapped
+// byte is resident, free or the dense region, and free frames take only room
+// the budget leaves the pages
 // (resident itself may pass the budget while a token's pages are pinned). After
 // TrimFree it is exactly resident plus dense, and after Close nothing this
 // model mapped is left.
@@ -94,7 +95,12 @@ func TestOffHeapMemoryStaysWithinTheBudget(t *testing.T) {
 	if c.MappedBytes() == 0 {
 		t.Skip("this platform maps nothing off the heap -- this gate proved nothing")
 	}
-	budget := 3 * m.PageSize()
+	// The quota covers the always-resident dense region too, so three pages
+	// of PAGES is that region and three pages: a quota of three pages alone
+	// is inside the region and leaves them the one-frame floor, where no two
+	// sizes of frame meet and this gate's arithmetic is vacuous.
+	pages := 3 * m.PageSize()
+	budget := c.DenseHeld() + pages
 	st.SetPageBudget(budget)
 	lg, err := st.Prefill(m.Vocab.Encode("The capital of France is", true))
 	if err != nil {
@@ -111,8 +117,8 @@ func TestOffHeapMemoryStaysWithinTheBudget(t *testing.T) {
 			t.Fatalf("step %d: %d bytes mapped, but resident %d + free %d + dense %d is %d: a frame is mapped and owned by nothing",
 				i, mb, res, fb, c.File().H.DenseLen, acct)
 		}
-		if res+fb > max(budget, res) {
-			t.Fatalf("step %d: %d free bytes beside %d resident, past the %d-byte budget", i, fb, res, budget)
+		if res+fb > max(pages, res) {
+			t.Fatalf("step %d: %d free bytes beside %d resident, past the %d bytes of pages the %d-byte budget leaves", i, fb, res, pages, budget)
 		}
 	}
 	if _, faults, _ := m.PageStats(c); faults == 0 {
