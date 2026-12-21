@@ -316,6 +316,13 @@ const gateArch = "jitllm-external-statement"
 // suppliedGGUFs are the GGUFs this gate converts twice, by the architecture
 // each declares: a dense model, a mixture, and one whose graph the library
 // states for several architectures at once.
+//
+// The list does not shrink. Against a dropped statement -- one lookup on the
+// path left reading the library instead of the file handed in -- the three
+// after the first went red and stories260K did not: llama's container
+// statement moves little enough that reading the wrong one still produces
+// the same container. A one-fixture gate here proves the tiers are wired,
+// not that every lookup on the path uses them.
 var suppliedGGUFs = []struct{ file, arch string }{
 	{"stories260K.gguf", "llama"},
 	{"synth-olmo2.gguf", "olmo2"},
