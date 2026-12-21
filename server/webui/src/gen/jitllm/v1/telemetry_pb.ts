@@ -681,8 +681,9 @@ export type OrchestratorStats = Message<"jitllm.v1.OrchestratorStats"> & {
   demotions: bigint;
 
   /**
-   * The blocks the promotions moved onto the cards, and the demotions onto
-   * the CPU device.
+   * The blocks the moves put on the cards and on the CPU device. It is not
+   * the promotion/demotion split: a demotion onto another card of the
+   * victim's own devices puts blocks on a card.
    *
    * @generated from field: int64 blocks_to_cards = 4;
    */

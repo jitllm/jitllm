@@ -1126,8 +1126,9 @@ type OrchestratorStats struct {
 	Enabled    bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Promotions int64                  `protobuf:"varint,2,opt,name=promotions,proto3" json:"promotions,omitempty"`
 	Demotions  int64                  `protobuf:"varint,3,opt,name=demotions,proto3" json:"demotions,omitempty"`
-	// The blocks the promotions moved onto the cards, and the demotions onto
-	// the CPU device.
+	// The blocks the moves put on the cards and on the CPU device. It is not
+	// the promotion/demotion split: a demotion onto another card of the
+	// victim's own devices puts blocks on a card.
 	BlocksToCards int64               `protobuf:"varint,4,opt,name=blocks_to_cards,json=blocksToCards,proto3" json:"blocks_to_cards,omitempty"`
 	BlocksToCpu   int64               `protobuf:"varint,5,opt,name=blocks_to_cpu,json=blocksToCpu,proto3" json:"blocks_to_cpu,omitempty"`
 	Moves         []*OrchestratorMove `protobuf:"bytes,6,rep,name=moves,proto3" json:"moves,omitempty"`
