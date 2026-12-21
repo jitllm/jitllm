@@ -14,8 +14,8 @@ import (
 
 // statedStops is v's stop ids with the pieces the library states for a GGUF
 // of architecture arch (mjStates.Stop) that v's token table holds.
-func statedStops(arch string, v *jlm.Vocab) ([]int32, error) {
-	st, _, err := ggufStates(arch)
+func statedStops(arch string, v *jlm.Vocab, sup ...*modelJSON) ([]int32, error) {
+	st, _, err := ggufStates(arch, sup...)
 	if err != nil || st == nil || len(st.Stop) == 0 {
 		return v.Stop, err
 	}
@@ -144,12 +144,12 @@ func generationKeys() (map[string]string, error) {
 // field samples at its temperature (0 the greedy draw), one stating none
 // is greedy. Each field the file states is added to taken where that is not
 // nil.
-func ggufGeneration(f *meta.File, taken map[string]bool) (*jlm.Generation, error) {
+func ggufGeneration(f *meta.File, taken map[string]bool, sup ...*modelJSON) (*jlm.Generation, error) {
 	keys, err := generationKeys()
 	if err != nil {
 		return nil, err
 	}
-	st, _, err := ggufStates(f.Arch())
+	st, _, err := ggufStates(f.Arch(), sup...)
 	if err != nil {
 		return nil, err
 	}

@@ -654,14 +654,15 @@ func (st *mjStates) compile(srcs []string) error {
 	return nil
 }
 
-// ggufStates is what the library states for the container of a GGUF of
-// architecture arch, nil where no file states it.
-func ggufStates(arch string) (*mjStates, string, error) {
+// ggufStates is what is stated for the container of a GGUF of architecture
+// arch, nil where nothing states it: a statement in sup ahead of the
+// library's own files (ggufStatements).
+func ggufStates(arch string, sup ...*modelJSON) (*mjStates, string, error) {
 	files, err := libraryFiles()
 	if err != nil {
 		return nil, "", err
 	}
-	for _, mj := range files {
+	for _, mj := range slices.Concat(sup, files) {
 		if st, ok := mj.Container[arch]; ok {
 			return st, mj.name, nil
 		}
@@ -673,14 +674,14 @@ func ggufStates(arch string) (*mjStates, string, error) {
 // GGUF architecture to c, the head width a file leaves to its projections
 // among it (headsOfProjections), and refuses any other rotary width than the
 // head's where the class turns the whole head.
-func stateContainer(f *meta.File, c *Config) error {
-	st, by, err := ggufStates(f.Arch())
+func stateContainer(f *meta.File, c *Config, sup ...*modelJSON) error {
+	st, by, err := ggufStates(f.Arch(), sup...)
 	c.Stated = &Statement{}
 	if err != nil {
 		return err
 	}
 	if st != nil {
-		if err := st.apply(by, f, c); err != nil {
+		if err := st.apply(by, f, c, sup...); err != nil {
 			return err
 		}
 	}
@@ -731,7 +732,7 @@ func statedTensorsAgree(f *meta.File, c *Config) error {
 }
 
 // apply sets what st states, read off f's keys, in c; by names the file.
-func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
+func (st *mjStates) apply(by string, f *meta.File, c *Config, sup ...*modelJSON) error {
 	arch := f.Arch()
 	var err error
 	vars := map[string]jinja.Value{"src": ggufKeys(f), "layer_tensors": layerTensors(f)}
@@ -869,7 +870,7 @@ func (st *mjStates) apply(by string, f *meta.File, c *Config) error {
 	}
 	if st.MergeMixers {
 		c.Stated.mergeMixers = true
-		if err := mergeMixers(f, c); err != nil {
+		if err := mergeMixers(f, c, sup...); err != nil {
 			return fmt.Errorf("convert: %s: %w", arch, err)
 		}
 	}

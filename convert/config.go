@@ -165,13 +165,13 @@ func graphIn(files []*modelJSON, name string) (string, bool) {
 	return "", false
 }
 
-func configOf(f *meta.File) (*Config, error) { return configOfAs(f, false) }
+func configOf(f *meta.File, sup ...*modelJSON) (*Config, error) { return configOfAs(f, false, sup...) }
 
 // classConfigOf is configOf for a class's statement, whose graph may be a
 // container no GGUF reaches.
 func classConfigOf(f *meta.File) (*Config, error) { return configOfAs(f, true) }
 
-func configOfAs(f *meta.File, class bool) (*Config, error) {
+func configOfAs(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) {
 	name, t, err := trunkOf(f)
 	if err != nil {
 		return nil, err
@@ -180,7 +180,7 @@ func configOfAs(f *meta.File, class bool) (*Config, error) {
 	if t != nil {
 		c, err = t.config(name, f)
 	} else {
-		c, err = configOfFile(f, class)
+		c, err = configOfFile(f, class, sup...)
 	}
 	if err != nil {
 		return nil, err
@@ -334,19 +334,22 @@ func statedQKVRows(f *meta.File, c *Config) (uint64, bool, error) {
 
 // configOfFile is configOf for every file but the ones read through a view
 // (a readout's trunk, trunk.go).
-func configOfFile(f *meta.File, class bool) (*Config, error) {
+func configOfFile(f *meta.File, class bool, sup ...*modelJSON) (*Config, error) {
 	name := f.Arch()
 	if name == towerArch {
 		return nil, fmt.Errorf("convert: %q is a vision tower, not a language model", name)
 	}
-	ok := Supported(name)
-	if st, _, err := ggufStates(name); !ok && class && err == nil && st != nil {
+	ok := Supported(name) || statesArch(sup, name)
+	if st, _, err := ggufStates(name, sup...); !ok && class && err == nil && st != nil {
 		ok = true
 	}
 	if !ok {
 		names, err := Architectures()
 		if err != nil {
 			return nil, err
+		}
+		for _, mj := range sup {
+			names = append(names, mj.GGUF...)
 		}
 		return nil, fmt.Errorf("convert: GGUF architecture %q: its graph is not stated "+
 			"over ops in convert/models (stated: %s): %w",
@@ -423,7 +426,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 
 	// What the library's file states for the architecture's container, over
 	// the keys (mjStates).
-	if err := stateContainer(f, c); err != nil {
+	if err := stateContainer(f, c, sup...); err != nil {
 		return nil, err
 	}
 
@@ -554,7 +557,7 @@ func configOfFile(f *meta.File, class bool) (*Config, error) {
 
 	// The per-layer kinds are read off the tensors each layer carries, as the
 	// library states them, not off an "every fourth layer" rule.
-	if err := stateLayers(f, c, class); err != nil {
+	if err := stateLayers(f, c, class, sup...); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	if c.Stated.qsa {

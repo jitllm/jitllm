@@ -232,7 +232,7 @@ func (o *options) applyProcessorConfig(v *vision) error {
 // class maps the config onto the keys (its keys and its sliding window):
 // what the converter that wrote f did not state. A key the config does not
 // state either stays absent.
-func (o *options) stateAbsentKeys(f *meta.File) error {
+func (o *options) stateAbsentKeys(f *meta.File, sup ...*modelJSON) error {
 	if o.modelConfig == "" {
 		return nil
 	}
@@ -246,6 +246,10 @@ func (o *options) stateAbsentKeys(f *meta.File) error {
 	}
 	var mj *modelJSON
 	for _, n := range c.Architectures {
+		if i := slices.IndexFunc(sup, func(s *modelJSON) bool { return slices.Contains(s.Classes, n) }); i >= 0 {
+			mj = sup[i]
+			break
+		}
 		if mj = lib[n]; mj != nil {
 			break
 		}
