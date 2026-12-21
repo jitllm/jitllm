@@ -126,7 +126,10 @@ func deviceStats(d nn.LayerDevice) string {
 	// Where the budget went: a footprint above another build's is read here
 	// before anything is guessed.
 	const gib = 1 << 30
-	s += fmt.Sprintf(" (scratch %.2f, composed %.2f, history pool %.2f GiB)",
+	// "composed" named an ACTION for a BUFFER and read as composition at a
+	// step, which does not happen (composeseal's gates): these are the formed
+	// parts' own buffers, a prompt part's sized at its rows and key bound.
+	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB)",
 		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib)
 	// What ran on the matrix unit: "it made no difference" and "it never
 	// ran" are otherwise the same number.
