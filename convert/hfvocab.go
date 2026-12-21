@@ -114,11 +114,11 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	v := &jlm.Vocab{Kind: jlm.VocabBPE, BOS: -1, EOS: -1, Unk: -1, Pad: -1, Sep: -1, Mask: -1}
 	spm := false
 	if wpm {
-		bert, err := hfBertShape(&tj, shape.Normalizer, shape.PreTokenizer)
+		wp, err := hfWordPieceShape(&tj, shape.Normalizer, shape.PreTokenizer)
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", p, err)
 		}
-		v.Kind, v.Pre = jlm.VocabWPM, []jlm.PreOp{bert}
+		v.Kind, v.Pre = jlm.VocabWPM, []jlm.PreOp{wp}
 	} else {
 		var prefix bool
 		if spm, prefix, err = hfSPMShape(tj.Model.ByteFallback, shape.Normalizer, shape.PreTokenizer); err != nil {
@@ -271,12 +271,12 @@ func hfVocabOf(dir hfDir, nvocab uint32) (*jlm.Vocab, error) {
 	return v, nil
 }
 
-// hfBertShape reads a WordPiece tokenizer.json's normalizer and
+// hfWordPieceShape reads a WordPiece tokenizer.json's normalizer and
 // pre-tokenizer as the one stage tok runs for them (jlm.PreWordPiece): a
 // BertNormalizer that cleans the text and splits CJK ideographs, then a
 // BertPreTokenizer. strip_accents absent or null follows lowercase, as in the
 // tokenizers library. Anything else is refused by name.
-func hfBertShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, error) {
+func hfWordPieceShape(tj *hfTokenizer, norm, pre json.RawMessage) (jlm.PreOp, error) {
 	if tj.Model.ContinuingSubwordPrefix != "##" {
 		return jlm.PreOp{}, fmt.Errorf("WordPiece continuing_subword_prefix %q is not implemented (\"##\" is)",
 			tj.Model.ContinuingSubwordPrefix)
