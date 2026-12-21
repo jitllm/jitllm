@@ -464,8 +464,8 @@ func (r *rotaryReading) divisors(c *Config) ([]float32, error) {
 // statement, on s: its divisors times the per-pair factors s ships, as
 // StateRotary states a container's (scaleRotary). The magnitude and the
 // fields kept were stated with the config (ropeScalingOf).
-func stateGGUFRotary(f *meta.File, s *source) error {
-	st, _, err := ggufStates(f.Arch())
+func stateGGUFRotary(f *meta.File, s *source, sup ...*modelJSON) error {
+	st, _, err := ggufStates(f.Arch(), sup...)
 	if err != nil {
 		return err
 	}
