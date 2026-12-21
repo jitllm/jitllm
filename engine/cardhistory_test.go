@@ -11,6 +11,234 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
+// cardHistoryModel is the hybrid these gates run: synth-qwen4exp, whose
+// blocks are linear, attention, linear, attention -- two geometries over
+// four blocks, which is the 40-block shape (every fourth block attends) at a
+// size a gate can run. Its attention selects (QSA with an indexer), so the
+// attending blocks' scratch set is a set of its own (geoIndexKey).
+const cardHistoryModel = "synth-qwen4exp.gguf"
+
+// openCardHistory opens the hybrid and a card with its history page pinned to
+// the pool's smallest, so a context of a few pages grows by more than one.
+func openCardHistory(t *testing.T, dev string) (*model.Model, *gpu.GPU) {
+	t.Helper()
+	p := testmodels.Path(cardHistoryModel)
+	if !fileExists(p) {
+		testmodels.Missing(t, "MODEL MISSING: %s (set JITLLM_MODELS)", p)
+	}
+	m, err := model.Open(jlmOf(t, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	opts := append([]gpu.Option{
+		gpu.WithDevices(dev),
+		gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.KVPage = 64 }),
+	}, testTierOpts(t)...)
+	g, err := openGPU(t, opts...)
+	if err != nil || g == nil {
+		noDevice(t, dev, err)
+	}
+	t.Cleanup(func() { g.Close() })
+	return m, g
+}
+
+// attendingBlocks is how many of the model's blocks hold an attention
+// history: the ones that are not recurrent.
+func attendingBlocks(m *model.Model) int {
+	n := 0
+	for li := 0; li < m.Cfg.NLayer; li++ {
+		if !m.Cfg.LayerKind(li).Recurrent() {
+			n++
+		}
+	}
+	return n
+}
+
+// TestACardHoldsTheHistoryOfTheBlocksItRuns pins what a card's history
+// figure means. gpu.Stats.KVBytes is what the SESSIONS hold there;
+// KVPoolBytes is the pool reserved for them, and the two are not the same
+// number. A card's text history is paged (devTier.pagedPlan, which initKVCap
+// turns on for every text plan) and a paged history's pages belong to a
+// sequence, taken as that sequence's rows are written -- so with every block
+// placed and no row written yet the pool is charged and the sessions hold
+// nothing, and once the rows are there the card holds the attending blocks'
+// history and it grows with the positions.
+//
+// The gate exists because the first figure was read as the second: a
+// 40-block model with every block on four cards and nothing on the CPU
+// reported zero history on every card, over three contexts, and the figure
+// had been read at placement -- before a token ran -- where it is zero by
+// construction. A counter that read zero because nothing had written it is
+// not evidence (RULE 10), so both readings are gated here, and the arm that
+// makes the gate discriminate is the one that offers the card no block at
+// all: without it "the card holds the history" and "the counter counts
+// anything a session does" are the same pass.
+func TestACardHoldsTheHistoryOfTheBlocksItRuns(t *testing.T) {
+	devs := stepDevices()
+	if len(devs) == 0 {
+		t.Fatal("no card listed (JITLLM_TEST_DEVICES): the gate holds a card's history")
+	}
+	const nctx, half = 192, 96
+	// Both history types a card pages: the shipping default and a history of
+	// plain floats. kvPoolOf reads "none for a history of floats", which names
+	// the row PACKING and not an absence -- a float history takes pool layers
+	// of its own; both arms are here so that reading it as an absence is a
+	// failing gate rather than a plausible explanation.
+	types := []struct {
+		name string
+		opts []Option
+	}{
+		{"default", nil},
+		{"f32", []Option{WithKVType(model.KVF32)}},
+	}
+	for _, dev := range devs {
+		t.Run(dev, func(t *testing.T) {
+			for _, kt := range types {
+				t.Run(kt.name, func(t *testing.T) {
+					m, g := openCardHistory(t, dev)
+					if attendingBlocks(m) == 0 || attendingBlocks(m) == m.Cfg.NLayer {
+						t.Fatalf("%s has %d attending block(s) of %d: the gate wants a hybrid, so that "+
+							"a card holding every block still holds history for only some of them",
+							cardHistoryModel, attendingBlocks(m), m.Cfg.NLayer)
+					}
+					s := testInstance(t, m, nctx, kt.opts...)
+					defer s.Close()
+					s.SetDeviceFallback(false)
+					if err := s.SetDevice(g); err != nil {
+						t.Fatal(err)
+					}
+					if s.GPULayers() != m.Cfg.NLayer {
+						t.Fatalf("%s took %d of %d blocks: %s", dev, s.GPULayers(), m.Cfg.NLayer, g.Err())
+					}
+					// What the load banner reads: every block placed, no row
+					// written.
+					placed := g.Stats()
+					t.Logf("placed: pool %d B, held %d B", placed.KVPoolBytes, placed.KVBytes)
+					if placed.KVPoolBytes == 0 {
+						t.Fatalf("%s charged no history pool with every block placed: the gate's two "+
+							"figures are the same number and it cannot tell them apart", dev)
+					}
+					if placed.KVBytes != 0 {
+						t.Fatalf("%s holds %d B of session history before a row was written: "+
+							"a paged history's pages are taken as a sequence writes its rows",
+							dev, placed.KVBytes)
+					}
+					for i := 0; i < half; i++ {
+						if _, err := s.Forward(int32(1000 + i*7)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					mid := g.Stats().KVBytes
+					for i := half; i < nctx-1; i++ {
+						if _, err := s.Forward(int32(1000 + i*7)); err != nil {
+							t.Fatal(err)
+						}
+					}
+					full := g.Stats()
+					t.Logf("%d position(s): held %d B; %d position(s): held %d B of a %d B pool, "+
+						"%d page(s) in host memory; %d session decline(s), %d over budget",
+						half, mid, nctx-1, full.KVBytes, full.KVPoolBytes, full.KVHomePages,
+						full.SessionDeclines, full.Declined)
+					if mid == 0 {
+						t.Fatalf("%s holds no session history after %d positions with every block on it: "+
+							"the blocks are on the card and their history is not", dev, half)
+					}
+					if full.KVBytes <= mid {
+						t.Errorf("%s held %d B at %d positions and %d B at %d: a history that does not "+
+							"grow with the context is not the session's history", dev, mid, half, full.KVBytes, nctx-1)
+					}
+					if full.KVBytes > full.KVPoolBytes {
+						t.Errorf("%s holds %d B of a %d B pool: what the sessions hold is part of the pool",
+							dev, full.KVBytes, full.KVPoolBytes)
+					}
+					if full.KVHomePages != 0 {
+						t.Errorf("%s sent %d page(s) of a %d-position history to host memory with room "+
+							"to spare: HistoryRoom makes room for a history that outgrows its card, "+
+							"and this one did not", dev, full.KVHomePages, nctx-1)
+					}
+				})
+			}
+			// The discriminating arm: the same card, the same positions, no
+			// block offered to it. A counter that reads the same here reads
+			// something other than this card's history.
+			t.Run("no-block", func(t *testing.T) {
+				m2, g2 := openCardHistory(t, dev)
+				s2 := testInstance(t, m2, nctx)
+				defer s2.Close()
+				if err := s2.SetDeviceLayers(g2, 0); err != nil {
+					t.Fatal(err)
+				}
+				if s2.GPULayers() != 0 {
+					t.Fatalf("%s took %d block(s) when it was offered none", dev, s2.GPULayers())
+				}
+				for i := 0; i < nctx-1; i++ {
+					if _, err := s2.Forward(int32(1000 + i*7)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				st := g2.Stats()
+				t.Logf("no block on the card: held %d B of a %d B pool", st.KVBytes, st.KVPoolBytes)
+				if st.KVBytes != 0 {
+					t.Fatalf("%s holds %d B of history with no block on it", dev, st.KVBytes)
+				}
+			})
+		})
+	}
+}
+
+// TestASetChangeIsNotADeviceChange pins what gpu.GPU.Crossings counts. A
+// device holds one contiguous run of blocks (prepLayer), so a token crosses
+// a device boundary at most (devices - 1) times; runsInto cuts a run at a
+// change of SCRATCH SET as well, which a hybrid attending at one geometry
+// and recurring at another does at every other block. Crossings was
+// (runs - 1) and counted those as device changes: this hybrid's four blocks
+// on ONE card read "3 device change(s) per token: the residual stream comes
+// home and goes out again at each one", with no second device in the run,
+// and the 40-block shape read 20. The set boundaries are real submissions
+// (SetChanges) and cost a submission each unless the runs chain (chain.go),
+// so they are counted -- apart.
+func TestASetChangeIsNotADeviceChange(t *testing.T) {
+	devs := stepDevices()
+	if len(devs) == 0 {
+		t.Fatal("no card listed (JITLLM_TEST_DEVICES): the gate places a hybrid's blocks on a card")
+	}
+	for _, dev := range devs {
+		t.Run(dev, func(t *testing.T) {
+			const nctx = 64
+			m, g := openCardHistory(t, dev)
+			s := testInstance(t, m, nctx)
+			defer s.Close()
+			s.SetDeviceFallback(false)
+			if err := s.SetDevice(g); err != nil {
+				t.Fatal(err)
+			}
+			if s.GPULayers() != m.Cfg.NLayer {
+				t.Fatalf("%s took %d of %d blocks: %s", dev, s.GPULayers(), m.Cfg.NLayer, g.Err())
+			}
+			if _, err := s.Forward(1000); err != nil {
+				t.Fatal(err)
+			}
+			cross, sets := g.Crossings(), g.SetChanges()
+			t.Logf("%d block(s) on one card: %d device change(s), %d scratch-set change(s)",
+				m.Cfg.NLayer, cross, sets)
+			if cross != 0 {
+				t.Errorf("%d device change(s) per token with every block on %s: one device "+
+					"cannot be left and returned to", cross, dev)
+			}
+			// The violation this gate is for: the set boundaries exist, so a
+			// counter that reads zero here is not telling the two apart --
+			// it has stopped counting instead of started distinguishing.
+			if sets == 0 {
+				t.Fatalf("%s reports no scratch-set change over %d blocks of a model that "+
+					"alternates linear and attention: the gate cannot see the boundaries it "+
+					"is about", dev, m.Cfg.NLayer)
+			}
+		})
+	}
+}
+
 // TestCardHistoryIsBinary16 holds an instance a card serves to the width the
 // user decided for a card's history -- binary16 K and V -- whatever width the
 // host CPU beside it narrows to by default. Each arm is held to the counter

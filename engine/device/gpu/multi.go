@@ -3670,8 +3670,54 @@ func (g *GPU) Placed() []int {
 }
 
 // Crossings is how many times a token's residual stream has to come back to the
-// host because the next block is on a different device: (runs - 1).
+// host because the next block is on a different DEVICE. A device holds one
+// contiguous run of blocks (prepLayer), so it is (devices holding a block - 1).
+//
+// It was (runs - 1), and runsInto cuts a run at a change of scratch set as well
+// as at a change of device: on a hybrid attending at one geometry and
+// recurring at another that counted a set boundary inside one card as a change
+// of device. A 40-block model whose every fourth block attends read 20 of
+// them with every block on the cards, and one with every block on a single
+// card reads 3 for four blocks -- see SetChanges, which is the figure those
+// were.
 func (g *GPU) Crossings() int {
+	rs, ok := g.tokenRuns()
+	if !ok || len(rs) == 0 {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(rs); i++ {
+		if rs[i].dev != rs[i-1].dev {
+			n++
+		}
+	}
+	return n
+}
+
+// SetChanges is how many of a token's submission boundaries are a change of
+// scratch set inside one device rather than a change of device: a model whose
+// blocks attend at more than one geometry runs each geometry in its own set
+// (geomsets.go), and a set boundary cuts the run as a device boundary does.
+// Chained (chain.go) the boundary is a segment of one submission and the
+// residual stays on the card; declined, each run is its own submission, read
+// back and uploaded again like a device change.
+func (g *GPU) SetChanges() int {
+	rs, ok := g.tokenRuns()
+	if !ok || len(rs) == 0 {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(rs); i++ {
+		if rs[i].dev == rs[i-1].dev {
+			n++
+		}
+	}
+	return n
+}
+
+// tokenRuns is the runs a token's placed blocks take, false where some block
+// below the highest placed one is on no device.
+func (g *GPU) tokenRuns() ([]run, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	hi := -1
@@ -3680,14 +3726,7 @@ func (g *GPU) Crossings() int {
 			hi = li
 		}
 	}
-	rs, ok := g.runs(0, hi+1)
-	if !ok {
-		return 0
-	}
-	if len(rs) == 0 {
-		return 0
-	}
-	return len(rs) - 1
+	return g.runs(0, hi+1)
 }
 
 // ReleasesHostPage asks whichever device took block li. A block no device owns

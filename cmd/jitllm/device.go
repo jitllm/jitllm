@@ -129,8 +129,19 @@ func deviceStats(d nn.LayerDevice) string {
 	// "composed" named an ACTION for a BUFFER and read as composition at a
 	// step, which does not happen (composeseal's gates): these are the formed
 	// parts' own buffers, a prompt part's sized at its rows and key bound.
-	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB)",
-		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib)
+	// The history figure is what the SESSIONS hold of that pool. It is not a
+	// real allocation the moment a block is taken, which is what the clause it
+	// replaces used to say: a card's text history is paged (devTier.pagedPlan;
+	// initKVCap sets it for every text plan), its pages belong to a sequence
+	// and are taken as that sequence's rows are written. So where this line is
+	// printed at placement it reads zero however much history the cards are
+	// about to hold. It is printed at zero all the same -- the clause it
+	// replaces was printed only above zero, and a clause that disappears reads
+	// as "the card holds no history", which is how it was read against a
+	// 40-block model whose every block was on the cards.
+	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB holding %.2f GiB of session history so far)",
+		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib,
+		float64(st.KVBytes)/gib)
 	// What ran on the matrix unit: "it made no difference" and "it never
 	// ran" are otherwise the same number.
 	if m, a := st.MatrixPart(nn.EveryPart), st.AttendPart(nn.EveryPart); m > 0 || a > 0 {
@@ -155,16 +166,18 @@ func deviceStats(d nn.LayerDevice) string {
 				"comes home and goes out again at each one", c)
 		}
 	}
+	// A set change is not a device change, and reading one as the other sent a
+	// session hunting a 40-block model's "20 device changes" on four cards
+	// that held it in four contiguous runs. It still costs a submission each
+	// unless the runs chain, so it is printed -- for one device too.
+	if c := g.SetChanges(); c > 0 {
+		s += fmt.Sprintf("\n          %d scratch-set change(s) per token: blocks attending at "+
+			"another geometry, a submission each unless the runs chain", c)
+	}
 	if st.NoRoom > 0 {
 		s += fmt.Sprintf("; %d tensors the DEVICE refused (out of memory), so those matvecs "+
 			"ran on the CPU and this rate is not comparable with a run that had the card to itself",
 			st.NoRoom)
-	}
-	// Device KV cache competes with the weights and scales with -n; unlike the
-	// host's, it is a real allocation the moment a block is taken.
-	if st.KVBytes > 0 {
-		s += fmt.Sprintf(" (%.2f GiB of it KV cache, which scales with -n)",
-			float64(st.KVBytes)/(1<<30))
 	}
 	// Device KV paging, which a rate alone cannot show: a history whose oldest
 	// pages are at home is attended in passes of the pool's free ids, through
@@ -205,6 +218,16 @@ func deviceStats(d nn.LayerDevice) string {
 		s += fmt.Sprintf("; %d slot(s), %d page-in(s), %d page-out(s)", st.Slots, st.PageIns, st.PageOuts)
 	}
 	return s
+}
+
+// historyHome names the part of a card's history that is not on the card: the
+// pages HistoryRoom sent to host memory, read back in passes at every step
+// (engine/historyroom.go). Empty where the card holds all of it.
+func historyHome(s gpu.Stats) string {
+	if s.KVHomePages == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d page(s) of it in host memory", s.KVHomePages)
 }
 
 // hostReserved is how much of the host's weight budget the tier may fill with

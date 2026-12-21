@@ -1098,8 +1098,15 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		for i, n := range g.Placed() {
 			served, _ := per[i].ServedPart(nn.EveryPart)
 			held += n
-			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s)\n",
-				per[i].Device, n, per[i].Blocks, served)
+			// The history each card ended the run holding. The load banner's
+			// figure is read before the first row is written, where a paged
+			// history is zero by construction (deviceStats); this one is read
+			// after the tokens, so a zero here is a card that really held
+			// none -- the blocks' history went to host memory, or the blocks
+			// that attend are not on this card.
+			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s), history %.2f GiB of a %.2f GiB pool%s\n",
+				per[i].Device, n, per[i].Blocks, served,
+				float64(per[i].KVBytes)/(1<<30), float64(per[i].KVPoolBytes)/(1<<30), historyHome(per[i]))
 		}
 		if held != st.GPULayers() {
 			fmt.Fprintf(os.Stderr, "★ the cards hold %d block(s) and this instance runs %d on them: a block held "+
