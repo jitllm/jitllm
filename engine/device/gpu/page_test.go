@@ -684,3 +684,127 @@ func TestABlockThatWouldTakeTheSwapSlotJoinsTheStreamed(t *testing.T) {
 		t.Fatalf("six blocks on a four-block budget and no page-in: the test proved nothing (slots %d)", st.Slots)
 	}
 }
+
+// wideBlock is a block of p's shape at Q8_0, which costs about twice what
+// pageBlocks' Q4_0 blocks cost: the widest block on a card that also holds
+// narrow ones.
+func wideBlock(p *nn.LayerPlan) *nn.LayerWeights {
+	return denseWeights(p, func(rows, k int) nn.Weight {
+		return nn.Weight{T: quant.Q8_0, Data: make([]byte, rows*(k/32)*34), Rows: rows, K: k}
+	})
+}
+
+// TestAReleasedBlockTakesItsWidthWithIt: the slot width is the widest block
+// the device HOLDS, so a card that held a wide block and gave it back counts
+// the slots a card that never held it counts. Left at the released block's
+// width, slots() and slotsIfPerm() divide the free bytes by a width nothing
+// on the card has, and every caller that asks whether permanent bytes leave a
+// slot -- a lane's clone (laneFits), the output projection (keepsSlot), a
+// picture's row set (runKeep) -- refuses bytes that fit.
+func TestAReleasedBlockTakesItsWidthWithIt(t *testing.T) {
+	const n = 4
+	p := pagePlan()
+	open := func(t *testing.T) *GPU {
+		t.Helper()
+		g, err := New([]Slot{{Dev: &fakeDev{}, Bytes: cardFor(t, p, 2*n)}}, WithDeviceTune(TuneOff))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(g.Close)
+		streamBlocks(g, n)
+		ws := pageBlocks(p, n)
+		// The narrow blocks are admitted first in both arms, so the only
+		// difference between them is the wide block that came and went.
+		for li := 1; li < n; li++ {
+			if !g.PrepLayer(li, p, ws[li]) {
+				t.Fatalf("narrow block %d declined: %s", li, g.Err())
+			}
+		}
+		return g
+	}
+
+	never := open(t)
+	want := never.Stats().Slots
+	nd := never.devs[0]
+	nd.mu.Lock()
+	narrow := nd.widest
+	nd.mu.Unlock()
+
+	held := open(t)
+	if !held.PrepLayer(0, p, wideBlock(p)) {
+		t.Fatalf("the wide block was declined: %s", held.Err())
+	}
+	d := held.devs[0]
+	d.mu.Lock()
+	wide := d.widest
+	d.mu.Unlock()
+	if wide <= narrow {
+		t.Fatalf("the wide block is %d bytes and the narrow ones %d: the gate proves nothing", wide, narrow)
+	}
+	// The width drives the figure: with the wide block on the card there are
+	// fewer slots than on the card that never took it. A fix that left the
+	// width alone would have to pass this too.
+	if with := held.Stats().Slots; with >= want {
+		t.Fatalf("%d slot(s) with a block %d bytes wide beside %d-byte blocks, %d without it: "+
+			"the slot count does not follow the width, so this gate proves nothing", with, wide, narrow, want)
+	}
+
+	held.ReleaseForms(0, 1)
+	d.mu.Lock()
+	after := d.widest
+	d.mu.Unlock()
+	if got := held.Stats().Slots; got != want {
+		t.Fatalf("after releasing the widest block the card reports %d slot(s), and a card that "+
+			"never held it reports %d: the released block's width stayed behind (widest %d, want %d)",
+			got, want, after, narrow)
+	}
+	if after != narrow {
+		t.Fatalf("the slot width is %d bytes after the %d-byte block was released, want the "+
+			"%d bytes the card still holds", after, wide, narrow)
+	}
+	t.Logf("widest %d -> %d bytes over the release; slots %d, a card that never held it %d", wide, after, held.Stats().Slots, want)
+}
+
+// TestAReleasedBlocksPinGoesWithIt: a pin is a statement about a BLOCK --
+// never a victim (victim, reclaim) -- and the block it named is gone once it
+// is released. A placement only ever SETS a pin
+// (engine.Instance.finishPlacement calls Pin(li, true), and nothing calls
+// Pin(li, false)), so a pin left behind by a release pins whatever block the
+// next placement puts at that index, and the pager cannot evict a block it
+// should, until the model is forgotten.
+func TestAReleasedBlocksPinGoesWithIt(t *testing.T) {
+	const n, fit = 4, 3
+	const li = n - 1
+	g, p := pageTier(t, n, fit, true)
+	if got := placedTotal(g); got != n {
+		t.Fatalf("%d of %d blocks placed: %s", got, n, g.Err())
+	}
+	if !g.Pin(li, true) {
+		t.Fatalf("the pin was declined: %s", g.Err())
+	}
+	d := g.devs[0]
+	d.mu.Lock()
+	landed, pinnedV := d.pinned[li], d.victim(0, 0, n, true)
+	d.mu.Unlock()
+	if !landed || pinnedV == li {
+		t.Fatalf("the pin did not land (pinned %v, victim %d): the gate proves nothing", landed, pinnedV)
+	}
+
+	g.ReleaseForms(li, li+1)
+	if !g.PrepLayer(li, p, pageBlocks(p, n)[li]) {
+		t.Fatalf("block %d was declined after its release: %s", li, g.Err())
+	}
+	d.mu.Lock()
+	still, v := d.pinned[li], d.victim(0, 0, n, true)
+	d.mu.Unlock()
+	if still {
+		t.Errorf("block %d is pinned after the pinned block was released and another took its place", li)
+	}
+	if v != li {
+		t.Fatalf("the furthest-used block is %d and the pager names %d: the released block's pin "+
+			"pinned the one that replaced it", li, v)
+	}
+	if !token(t, g, p, n, 0) {
+		t.Fatalf("token: %s", g.Err())
+	}
+}
