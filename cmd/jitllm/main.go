@@ -687,7 +687,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		// The KV cache is reserved, not resident: Go takes a large span from
 		// mmap without zeroing it, so pages commit only as the context reaches
 		// them.
-		kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+		// The instance's own figure, not every layer's: a recurrent layer holds no
+		// history a position, so counting all of them reads 4x high on a hybrid
+		// whose every fourth layer attends (KVBytesPerToken skips them).
+		kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 		fmt.Fprintf(os.Stderr, "memory   budget %.2f GiB   weights %.2f GiB   kv %.2f GiB reserved (-n %d, commits as the context grows)   touches %.2f GiB of weights a token",
 			float64(maxmem)/(1<<30), float64(m.WeightBytes())/(1<<30),
 			float64(kv)/(1<<30), n, float64(w)/(1<<30))
@@ -1989,7 +1992,10 @@ func setPageBudget(m *model.Model, st *engine.Instance, dev nn.LayerDevice, maxm
 	// memory holds is not subtracted here: the instance takes it off its quota,
 	// and again whenever placement moves it (Instance.SetPageBudget).
 	avail := maxmem
-	kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+	// The instance's own figure, not every layer's: a recurrent layer holds no
+	// history a position, so counting all of them reads 4x high on a hybrid
+	// whose every fourth layer attends (KVBytesPerToken skips them).
+	kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 	if kv < avail {
 		avail -= kv
 	} else {
