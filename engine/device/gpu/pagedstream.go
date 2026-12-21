@@ -25,8 +25,10 @@ import (
 //
 // Uploads into ids a pass is still reading would race it, so a pass that
 // uploads waits for the one before (Session.Sync). The pass width is every id
-// the layers have free, so a pool with room streams in few passes. The
-// resident history takes no id, and goes in passes of the form's width.
+// the layers have free, so a pool with room streams in few passes, and a pool
+// with none reserves a few against a deep prefix rather than streaming it a
+// page a pass (streamReserve). The resident history takes no id, and goes in
+// passes of the form's width.
 //
 // Every pass reads its descriptors from a buffer of the scratch's, made with
 // the scratch (initPagedScratch) and never at a call: a card full when its
@@ -202,6 +204,12 @@ func (g *devTier) pagedStreamPrep(sid uint64, bs *blockScratch, rows []pagedRow)
 	if w < 1 {
 		return fmt.Errorf("%w: no free page to stream %d evicted page(s) through", ErrKVCapacity, e)
 	}
+	// What this call's streaming cost, for a run to read (deviceStats): the
+	// width it got and the passes the deepest prefix took at it.
+	if g.KVStreamWidth == 0 || w < g.KVStreamWidth {
+		g.KVStreamWidth = w
+	}
+	g.KVStreamDeepest = max(g.KVStreamDeepest, (e+w-1)/w)
 	// The resident passes go at the form's width: they upload nothing, so
 	// the free ids bound only the passes that do.
 	keys := max(g.stagedPassKeys(bs), w*kp.p)
