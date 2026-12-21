@@ -42,6 +42,9 @@ func convertCmd(args []string) error {
 		"apart from it (unsloth's MTP/mtp-*.gguf): converted as the model's prediction block")
 	modelJSON := fs.String("model-json", "", "safetensors only: convert by this model.json, ahead of "+
 		"the model's own and the built-in library's")
+	textOnly := fs.Bool("text-only", false, "safetensors only: convert the text model of a release "+
+		"published with a tower no statement covers, leaving the tower behind; without it such a "+
+		"model is refused, naming the subtree and the statement it lacks")
 	plan := fs.Bool("plan", false, "safetensors only: read the shards' headers (by range, for a "+
 		"repository) and print the container the conversion would write -- its size, tensor count "+
 		"and anything it would refuse -- without converting")
@@ -149,6 +152,9 @@ func convertCmd(args []string) error {
 		}
 		if *modelJSON != "" {
 			opts = append(opts, convert.WithModelJSON(*modelJSON))
+		}
+		if *textOnly {
+			opts = append(opts, convert.WithTextOnly())
 		}
 		if *weights != "" {
 			opts = append(opts, convert.WithWeights(*weights))

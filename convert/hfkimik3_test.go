@@ -36,7 +36,10 @@ func k3Sources(t *testing.T, dir, gp string) (hf, gg map[k3Key]*jlm.Tensor) {
 				"checkpoints and their GGUFs come from) -- this gate proved nothing", err)
 		}
 	}
-	a, b := hfSource(t, dir), ggufConverted(t, gp, true)
+	// Kimi-K3's releases publish a vision tower beside the text model and no
+	// library file states a picture side for it, so a conversion says which
+	// half it is taking; these gates are the text half's.
+	a, b := hfSource(t, dir, WithTextOnly()), ggufConverted(t, gp, true)
 	ca, cb := reflect.ValueOf(*a.Config), reflect.ValueOf(*b.Config)
 	for i := 0; i < ca.NumField(); i++ {
 		if !ca.Type().Field(i).IsExported() {
@@ -498,7 +501,9 @@ func TestPlanIsTheWrite(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
 				testmodels.Missing(t, "MODEL MISSING: %v -- this gate proved nothing", err)
 			}
-			p, err := PlanSafetensors(dir)
+			// Kimi-K3 publishes a tower no statement covers; both arms take
+			// the text half, so the plan and the write see one model.
+			p, err := PlanSafetensors(dir, WithTextOnly())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -509,7 +514,7 @@ func TestPlanIsTheWrite(t *testing.T) {
 			}
 			defer os.RemoveAll(tmp)
 			dst := filepath.Join(tmp, "m"+jlm.Ext)
-			h, err := FromSafetensors(dir, dst, jlm.Fingerprint{})
+			h, err := FromSafetensors(dir, dst, jlm.Fingerprint{}, WithTextOnly())
 			if err != nil {
 				t.Fatal(err)
 			}

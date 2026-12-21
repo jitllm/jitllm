@@ -41,7 +41,10 @@ func planConvert(sm *streamed, src, dst string, opts []convert.Option) error {
 	if h.NExpPages > 0 {
 		fmt.Fprintf(os.Stderr, ", %d expert pages of %.2f MiB", h.NExpPages, float64(h.ExpPageSize)/(1<<20))
 	}
-	fmt.Fprintf(os.Stderr, "; %d source tensor(s) named and not carried\n", p.Ignored)
+	fmt.Fprintln(os.Stderr)
+	for _, ig := range p.Ignored {
+		fmt.Fprintf(os.Stderr, "         %s: %d source tensor(s) named and not carried\n", ig.Named, ig.Count)
+	}
 	types := make([]jlm.Type, 0, len(p.ByType))
 	for t := range p.ByType {
 		types = append(types, t)

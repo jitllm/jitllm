@@ -132,7 +132,7 @@ func TestKimiK3ConversionStatesItsChatTemplate(t *testing.T) {
 				testmodels.Missing(t, "MODEL MISSING: %v (docs/testing.md names where the Kimi-K3 checkpoints "+
 					"come from) -- this gate proved nothing", err)
 			}
-			s := hfSource(t, dir)
+			s := hfSource(t, dir, WithTextOnly())
 			if len(s.Vocab.Templates) != 1 || s.Vocab.Templates[0].Body != k3Template(t) {
 				t.Fatalf("the vocabulary states %d chat templates, not the class's transcription", len(s.Vocab.Templates))
 			}

@@ -2,6 +2,7 @@ package convert
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,8 +42,8 @@ func TestSafetensorsArchCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	type row struct{ dir, arch, model string }
-	var done, refused, blocked []row
-	var skipped []string
+	var done, refused, blocked, textHalf []row
+	var skipped, notOne []string
 	pick := os.Getenv("JITLLM_ST_MODEL")
 	for _, d := range dirs {
 		if pick != "" && !strings.Contains(d, pick) {
@@ -64,6 +65,14 @@ func TestSafetensorsArchCoverage(t *testing.T) {
 			continue // config.json without weights beside it
 		}
 		r := row{filepath.Base(d), c.Architectures[0], c.ModelType}
+		if _, _, err := hfShards(d); err != nil {
+			// Not one model release -- several shards and no index to say
+			// which belong together, or an index that does not parse. It is
+			// no class's checkpoint, so it says nothing either way about
+			// coverage; it is named rather than dropped silently.
+			notOne = append(notOne, r.dir+": "+err.Error())
+			continue
+		}
 		known := slices.Contains(HFClasses(), c.Architectures[0])
 		// A real checkpoint is skipped by size, because this gate writes a
 		// whole container (a 31 GB model thrashes a 31 GB box). Coverage is not
@@ -74,8 +83,19 @@ func TestSafetensorsArchCoverage(t *testing.T) {
 			skipped = append(skipped, r.dir)
 			continue
 		}
-		dst := filepath.Join(t.TempDir(), "out.jlm")
+		tmp := t.TempDir()
+		dst := filepath.Join(tmp, "out.jlm")
 		_, cerr := FromSafetensors(d, dst, jlm.Fingerprint{})
+		if known && cerr != nil && errors.Is(cerr, ErrUnstated) {
+			// A release published with a subtree no library file states is
+			// refused by name rather than dropped, and its text half is what
+			// the entry claims; the sweep asks for that half and says which
+			// models it had to ask for, so the count is not silently generous.
+			if _, err := FromSafetensors(d, filepath.Join(tmp, "text.jlm"), jlm.Fingerprint{}, WithTextOnly()); err == nil {
+				cerr = nil
+				textHalf = append(textHalf, r)
+			}
+		}
 		switch {
 		case known && cerr != nil:
 			// A claimed class that fails may be a broken claim or a gap elsewhere
@@ -141,6 +161,14 @@ func TestSafetensorsArchCoverage(t *testing.T) {
 	if len(blocked) > 0 {
 		t.Logf("architecture implemented, checkpoint refused for another reason:\n      %s",
 			names(blocked))
+	}
+	if len(notOne) > 0 {
+		t.Logf("not one model release, so no class's checkpoint:\n      %s",
+			strings.Join(notOne, "\n      "))
+	}
+	if len(textHalf) > 0 {
+		t.Logf("converted as the text half, the release carrying a subtree no "+
+			"library file states (-text-only):\n      %s", names(textHalf))
 	}
 	// The skips are printed: this gate's claim is a count, and a silent
 	// cap would read as coverage.

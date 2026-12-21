@@ -91,7 +91,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		s, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", nil, nil, merge)
+		s, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", false, nil, nil, merge)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func TestAdaptersMergeIntoTheWeights(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if _, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", nil, nil, m); err == nil || !strings.Contains(err.Error(), "x_proj") {
+	if _, err := hfSourceWith(dirFiles(dir), []*safetensors.File{f}, "", false, nil, nil, m); err == nil || !strings.Contains(err.Error(), "x_proj") {
 		t.Fatalf("an adapter of a weight the model lacks: %v", err)
 	}
 }

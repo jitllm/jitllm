@@ -7,6 +7,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/jitllm/jitllm/convert/meta"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -193,21 +195,52 @@ func (p *projStates) statement() (*Statement, error) {
 
 // projectorFor is what the library states for a container's projector: the
 // entry its label names, or, for a container written before the label, the
-// entry whose legacy code it carries; nil for one no entry states.
+// entry whose legacy code it carries. A label or code no entry states is
+// refused by name: it is a tower nothing can build, and handing back no entry
+// made it a container with no tower at all.
 func projectorFor(p Projector) (*projStates, error) {
 	lib, err := projectorLibrary()
 	if err != nil {
 		return nil, err
 	}
 	if p.Name != "" {
-		return lib[p.Name], nil
+		if e := lib[p.Name]; e != nil {
+			return e, nil
+		}
+		return nil, unstatedProjector(strconv.Quote(p.Name), lib)
+	}
+	if p.Code == 0 {
+		return nil, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(lib)) {
-		if e := lib[name]; p.Code != 0 && e.Code == p.Code {
+		if e := lib[name]; e.Code == p.Code {
 			return e, nil
 		}
 	}
-	return nil, nil
+	return nil, unstatedProjector(p.String(), lib)
+}
+
+// unstatedProjector is the refusal of a projector the library does not state,
+// naming what is stated.
+func unstatedProjector(what string, lib map[string]*projStates) error {
+	return fmt.Errorf("convert: the projector %s is not stated in convert/projectors.json "+
+		"(stated: %s): %w", what, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
+}
+
+// statesProjector is why no library entry states the projector a picture side
+// names, nil when one does.
+func statesProjector(by, name string) error {
+	if name == "" {
+		return fmt.Errorf("convert: %s states a picture side and names no projector", by)
+	}
+	lib, err := projectorLibrary()
+	if err != nil {
+		return err
+	}
+	if lib[name] == nil {
+		return fmt.Errorf("convert: %s: %w", by, unstatedProjector(strconv.Quote(name), lib))
+	}
+	return nil
 }
 
 // NamedProjector is p with its label: a container written before the label

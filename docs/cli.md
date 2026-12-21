@@ -64,6 +64,7 @@ nothing in it is moved.
 | `-chat-template FILE` | store this file's chat template(s) in place of the source's |
 | `-config FILE` | GGUF only: the publisher's config.json (or its directory), for what the GGUF dropped: a LongRoPE's factors (MiniCPM-V's), from the preprocessor_config.json beside it the pictures' resampling filter (LFM2-VL's), and by its class the picture steps of its processor (moondream2's: the whole picture resized to the tower's square) |
 | `-plan` | safetensors only: print the container the conversion would write, from the shards' headers, without converting |
+| `-text-only` | safetensors only: convert the text model of a release published with a tower no statement covers, leaving the tower behind; without it such a model is refused, naming the subtree and the statement it lacks |
 
 The container carries the configuration, tokenizer, stop tokens, chat templates
 and any vision tower, in the layout the kernels read, so a page-in is a copy and
