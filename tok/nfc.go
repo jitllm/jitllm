@@ -1,8 +1,13 @@
 package tok
 
-import "unicode/utf8"
+import (
+	"unicode/utf8"
 
-// NFC, the normalizer a byte-level tokenizer.json may state (jlm.PreNFC): the
+	"github.com/jitllm/jitllm/format/jlm"
+)
+
+// NFC, one of the normalizer stages a tokenizer.json states (jlm.NormNFC, and
+// jlm.PreNFC in a container written before the normalizer was a record): the
 // text decomposed canonically, its marks put in combining-class order, and
 // composed again, from the pinned tables (UAX #15). Each output rune keeps the
 // byte span of the source rune it came from; a composite keeps its starter's,
@@ -31,6 +36,9 @@ type normText struct {
 	out        []byte
 	start, end []int32
 	rs         []nfcRune
+	// alt is the second rune buffer the stages ping-pong through: a stage
+	// that expands or drops runes writes into it rather than allocating.
+	alt []nfcRune
 }
 
 // nfcStable reports whether s is certainly its own NFC: every rune below
@@ -108,47 +116,70 @@ func ucCompose(a, b rune) (rune, bool) {
 	return 0, false
 }
 
-// normalize writes text, whose first byte is at base in the original, into
-// n: composed to NFC when nfc is set, and with each invalid byte as U+FFFD
-// either way.
-func (n *normText) normalize(text string, base int32, nfc bool) {
+// nfcStages is the one stage a container states as a leading jlm.PreNFC, so
+// that spelling and a stated NFC run the same code.
+var nfcStages = []jlm.NormOp{{Kind: jlm.NormNFC}}
+
+// run writes text, whose first byte is at base in the original, into n with
+// the normalizer's rune-wise stages applied in order, each invalid byte as
+// U+FFFD. Every stage here keeps each output rune's source span, which is
+// what EncodeOffsets reads; a stage that inserts or substitutes text is
+// refused before it gets here (normStages.spans).
+func (n *normText) run(text string, base int32, ops []jlm.NormOp) {
 	rs := n.rs[:0]
 	for i := 0; i < len(text); {
 		r, w := utf8.DecodeRuneInString(text[i:])
-		s, e := base+int32(i), base+int32(i+w)
-		k := len(rs)
-		if nfc {
-			rs = ucDecompose(r, s, e, rs)
-		} else {
-			rs = append(rs, nfcRune{r: r, s: s, e: e})
-		}
-		for ; k < len(rs); k++ {
-			for j := k; j > 0 && rs[j].ccc != 0 && rs[j-1].ccc > rs[j].ccc; j-- {
-				rs[j], rs[j-1] = rs[j-1], rs[j]
-			}
-		}
+		rs = append(rs, nfcRune{r: r, ccc: ucCCCOf(r), s: base + int32(i), e: base + int32(i + w)})
 		i += w
 	}
-	if nfc {
-		starter, w := -1, 0
-		var last uint8
-		for _, c := range rs {
-			if starter >= 0 && (w-1 == starter || last < c.ccc) {
-				if comp, ok := ucCompose(rs[starter].r, c.r); ok {
-					rs[starter].r = comp
-					continue
+	for _, op := range ops {
+		switch op.Kind {
+		case jlm.NormNFC, jlm.NormNFD:
+			out := n.alt[:0]
+			for _, c := range rs {
+				k := len(out)
+				out = ucDecompose(c.r, c.s, c.e, out)
+				for ; k < len(out); k++ {
+					for j := k; j > 0 && out[j].ccc != 0 && out[j-1].ccc > out[j].ccc; j-- {
+						out[j], out[j-1] = out[j-1], out[j]
+					}
 				}
 			}
-			if c.ccc == 0 {
-				starter = w
+			rs, n.alt = out, rs[:0]
+			if op.Kind == jlm.NormNFC {
+				rs = nfcCompose(rs)
 			}
-			rs[w] = c
-			w++
-			last = c.ccc
+		case jlm.NormLowercase:
+			for i := range rs {
+				rs[i].r = ucToLower(rs[i].r)
+				rs[i].ccc = ucCCCOf(rs[i].r)
+			}
+		case jlm.NormStripAccents:
+			w := 0
+			for _, c := range rs {
+				if ucFlags(c.r)&ucFlagAccentMark != 0 {
+					continue
+				}
+				rs[w] = c
+				w++
+			}
+			rs = rs[:w]
+		case jlm.NormStrip:
+			i, j := 0, len(rs)
+			if op.Left {
+				for i < j && ucIsSpace(rs[i].r) {
+					i++
+				}
+			}
+			if op.Right {
+				for j > i && ucIsSpace(rs[j-1].r) {
+					j--
+				}
+			}
+			rs = append(rs[:0], rs[i:j]...)
 		}
-		rs = rs[:w]
 	}
-	n.rs = rs
+	n.rs = rs[:0]
 	n.out, n.start, n.end = n.out[:0], n.start[:0], n.end[:0]
 	for _, c := range rs {
 		k := len(n.out)
@@ -160,14 +191,23 @@ func (n *normText) normalize(text string, base int32, nfc bool) {
 	}
 }
 
-// nfcText is text composed to NFC, text itself where that changes nothing.
-func (v *Vocab) nfcText(text string, sc *bpeScratch) string {
-	if nfcStable(text) {
-		return text
+// nfcCompose is NFC's composition pass over canonically ordered runes.
+func nfcCompose(rs []nfcRune) []nfcRune {
+	starter, w := -1, 0
+	var last uint8
+	for _, c := range rs {
+		if starter >= 0 && (w-1 == starter || last < c.ccc) {
+			if comp, ok := ucCompose(rs[starter].r, c.r); ok {
+				rs[starter].r = comp
+				continue
+			}
+		}
+		if c.ccc == 0 {
+			starter = w
+		}
+		rs[w] = c
+		w++
+		last = c.ccc
 	}
-	sc.norm.normalize(text, 0, true)
-	if string(sc.norm.out) == text {
-		return text
-	}
-	return string(sc.norm.out)
+	return rs[:w]
 }

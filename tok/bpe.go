@@ -67,8 +67,21 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op) error {
 	// The stages come from the container, resolved at conversion. A container
 	// that stored none is refused: no table of names stands in for them.
 	pre := vc.Pre
+	norm := vc.Norm
 	if len(pre) > 0 && pre[0].Kind == jlm.PreNFC {
-		pre, v.nfc = pre[1:], true
+		// The one normalizer a container could state before Vocab.Norm
+		// existed, and still how a plain NFC is written. A container that
+		// states both says its normalizer twice, and which one runs would be
+		// this function's choice rather than the file's.
+		if len(norm) > 0 {
+			return fmt.Errorf("tok: the vocabulary states a leading NFC pre-tokenizer stage and "+
+				"%d normalizer stages: a normalizer is said once", len(norm))
+		}
+		pre, norm = pre[1:], nfcStages
+	}
+	var err error
+	if v.norm, err = buildNormalizer(norm); err != nil {
+		return err
 	}
 	ops, ok, err := opsFromContainer(pre)
 	if err != nil {
@@ -135,9 +148,7 @@ func (v *Vocab) encodeBPE(text string, addSpecial, control bool) []int32 {
 			out = append(out, run.id)
 			continue
 		}
-		if v.nfc {
-			run.text = v.nfcText(run.text, sc)
-		}
+		run.text = v.normApply(run.text, sc)
 		v.preSplitEach(run.text, sc, word)
 	}
 	return out
