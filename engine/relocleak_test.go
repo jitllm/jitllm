@@ -19,6 +19,7 @@ import (
 
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/offheap"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
@@ -877,11 +878,11 @@ func relocLeakTower(t *testing.T, cards int) {
 		}
 		defer s.Close()
 		s.SetDeviceFallback(false)
-		if err := s.towerReady(); err != nil {
+		if err := readyOf(s, jlm.ReadsPixels); err != nil {
 			t.Fatal(err)
 		}
-		ts := s.tower.s
-		nb := len(m.Tower.Blocks)
+		ts := runOf(s, jlm.ReadsPixels).s
+		nb := len(pixelGraphs(m).Blocks)
 		if err := ts.SetDeviceLayers(g, nb); err != nil {
 			t.Fatal(err)
 		}
@@ -891,7 +892,7 @@ func relocLeakTower(t *testing.T, cards int) {
 		at, _ := ts.DeviceOf(ts.lo)
 		encode := func(c int, where string) {
 			t.Helper()
-			if _, err := s.EncodePicture(img); err != nil {
+			if _, err := testEncodePicture(s, img); err != nil {
 				t.Fatalf("cycle %d, %s: %v", c, where, err)
 			}
 		}

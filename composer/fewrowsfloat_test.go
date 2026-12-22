@@ -71,3 +71,44 @@ func TestAFewRowsCallFillsTheCard(t *testing.T) {
 		}
 	}
 }
+
+// TestAFewOutputsFillTheCard forms a projection of a few outputs over a long
+// row -- a hyper-connection's mixing weights, four float outputs over four
+// streams of 2560 -- at a capacity of 512 rows on a V100's statement. Its
+// rows are tiled two a thread and its four outputs are fewer than a
+// subgroup, so a workgroup's segments hold the unit's four outputs, each sum
+// cut over the workgroup: a call of 128 rows and more spreads over half the card's
+// units. Formed at a subgroup of outputs a segment, as wider units are, the
+// split does not divide the unit and the form ran uncut: 1024 threads, eight
+// workgroups, 0.7 ms a call of 512 rows on a V100.
+func TestAFewOutputsFillTheCard(t *testing.T) {
+	d := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
+		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
+	for _, n := range []int{1, 2, 4, 8} {
+		b := graph.New()
+		x := b.In("x", 4*2560)
+		b.Out(b.MatVec(x, jlm.RoleAttnQ, n))
+		_, codes, err := composer.Default().Form(composer.Request{Graph: b.G, Formats: map[jlm.Role]jlm.Type{jlm.RoleAttnQ: jlm.TypeF32},
+			Step: composer.Step{Rows: 512, Page: 64, Keys: 1, ActWindow: 32}, Device: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rows := range []int{128, 171, 512} {
+			var cs []composer.Code
+			for _, c := range codes {
+				if c.Runs(rows, 0) && bindsRole(c, jlm.RoleAttnQ) {
+					cs = append(cs, c)
+				}
+			}
+			if len(cs) != 1 {
+				t.Fatalf("%d outputs: a call of %d rows runs %d codes of the projection", n, rows, len(cs))
+			}
+			c := cs[0]
+			t.Logf("%d outputs, %d rows: %s by %v in %d workgroups of %d", n, rows, c.Name, c.Passes, c.LiveGroups(rows), c.GPU.Group[0])
+			if g := c.LiveGroups(rows); g < d.Units/2 || !slices.Contains(c.Passes, composer.Split{}.Name()) {
+				t.Errorf("%d outputs over %d: a call of %d rows runs %s by %v in %d workgroups on a card of %d units",
+					n, 4*2560, rows, c.Name, c.Passes, g, d.Units)
+			}
+		}
+	}
+}

@@ -1,6 +1,6 @@
 // Package hip binds AMD's ROCm runtime (libamdhip64 on Linux, amdhip64_N.dll
 // from the HIP SDK on Windows) and code object manager (libamd_comgr) through
-// backend/ffi, with no cgo.
+// cfunc, with no cgo.
 //
 // Both libraries are found and loaded at run time, as backend/cuda finds
 // libcuda: a binary built with CGO_ENABLED=0 runs on a host with ROCm and on
@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // Config is where ROCm is looked for. The zero value searches the default
@@ -225,12 +225,12 @@ func bindSafely(what string, f func()) (err error) {
 	return nil
 }
 
-// openFirst is ffi.Open with the candidate list in its error.
-func openFirst(what string, names []string) (*ffi.Lib, error) {
+// openFirst is cfunc.Open with the candidate list in its error.
+func openFirst(what string, names []string) (*cfunc.Lib, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("hip: no %s candidate to load", what)
 	}
-	l, err := ffi.Open(names...)
+	l, err := cfunc.Open(names...)
 	if err != nil {
 		return nil, fmt.Errorf("hip: %s is not loadable: %w", what, err)
 	}

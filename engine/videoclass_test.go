@@ -19,7 +19,7 @@ func TestEveryVideoPairHasAClassThatHoldsIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m, _, _ := openQVLTower(t, name)
 			defer m.Close()
-			tg := m.Tower
+			tg := pixelGraphs(m)
 			if tg.Video == nil || tg.Video.AsPictures() {
 				t.Fatal("the tower reads no video in pairs: the gate proves nothing of it")
 			}

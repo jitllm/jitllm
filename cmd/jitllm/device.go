@@ -39,7 +39,8 @@ func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGro
 // several cards and the placement question is "which of them", not "GPU or
 // not". gpu.ParseDevices is the grammar:
 //
-//	auto                 one device, measured -- and no GPU is a CPU machine
+//	auto                 the device measured best and every other card of its
+//	                     backend, with the CPU -- and no GPU is a CPU machine
 //	all, gpu             every distinct device on the host, fastest first
 //	cpu                  no device at all
 //	gpu:N                the Nth device backend.Open reports
@@ -47,10 +48,10 @@ func openDevicesBeside(spec string, vram sched.Mem, hostBudget uint64, streamGro
 //	cuda:0, vulkan:1     one named device, by ordinal (CUDA) or index/name (Vulkan)
 //	...=3G               that device's weight budget, overriding -vram
 //
-// auto stays one device on purpose, and a bare backend name or `all` asks for
-// the rest: each change of device costs the residual stream a round trip home,
-// so the router fills the fastest card first and a second one takes only what
-// the first could not hold. A selector pins exactly one device.
+// Each change of device costs the residual stream a round trip home, so the
+// router places a model on the fewest cards that hold it, fastest first: a
+// model that fits one card stays on it, and auto's other cards take only what
+// it could not hold. A selector pins exactly one device.
 //
 // -vram 0 (the default) asks each device what it has free and leaves headroom.
 // See tier.budgetFor.
@@ -125,7 +126,10 @@ func deviceStats(d nn.LayerDevice) string {
 	// Where the budget went: a footprint above another build's is read here
 	// before anything is guessed.
 	const gib = 1 << 30
-	s += fmt.Sprintf(" (scratch %.2f, composed %.2f, history pool %.2f GiB)",
+	// "composed" named an ACTION for a BUFFER and read as composition at a
+	// step, which does not happen (composeseal's gates): these are the formed
+	// parts' own buffers, a prompt part's sized at its rows and key bound.
+	s += fmt.Sprintf(" (scratch %.2f, part buffers %.2f, history pool %.2f GiB)",
 		float64(st.ScratchBytes)/gib, float64(st.ComposedBytes)/gib, float64(st.KVPoolBytes)/gib)
 	// What ran on the matrix unit: "it made no difference" and "it never
 	// ran" are otherwise the same number.
@@ -168,6 +172,14 @@ func deviceStats(d nn.LayerDevice) string {
 	if st.TPack > 0 || st.TUpload > 0 {
 		s += fmt.Sprintf("; prep %.0f ms pack + %.0f ms upload",
 			float64(st.TPack.Microseconds())/1000, float64(st.TUpload.Microseconds())/1000)
+	}
+	// Composition is most of a cold load: the forms the composer made, those
+	// asked side by side ahead of the walk, the kernels compiled and those
+	// taken from a card that held them, and the time the asks took summed
+	// over the cards.
+	if st.FormAsks > 0 {
+		s += fmt.Sprintf("; composed %d form(s), %d ahead, %d kernel(s) compiled, %d taken from the card's, %.1f s asking",
+			st.ComposerRuns, st.FormedAhead, st.PartKernels-st.KernelsShared, st.KernelsShared, st.FormTook.Seconds())
 	}
 	if st.Declined > 0 {
 		s += fmt.Sprintf("; %d over the -vram budget (%s)", st.Declined, st.DeclineWhy)

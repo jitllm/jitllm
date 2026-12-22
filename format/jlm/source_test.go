@@ -120,3 +120,86 @@ func TestFramesReadThroughTheirSource(t *testing.T) {
 		t.Fatalf("Admit with room: %v, %v", ok, err)
 	}
 }
+
+// TestDenseEntriesComeFromTheSource: frames that read dense entries on
+// demand (a card's, jlm.DenseOnDemand) copy an entry out of their source's
+// dense region rather than read it from the file, byte for byte the file's;
+// frames without a source, or whose source has closed, read it.
+//
+// VIOLATION SIGNATURE. A card's frames that read every dense entry from the
+// file read the head again after the host's frames read the dense region:
+// the file's byte count moves by the entry's size.
+func TestDenseEntriesComeFromTheSource(t *testing.T) {
+	src, _ := mixedExpertSource(t)
+	dst := filepath.Join(t.TempDir(), "m.jlm")
+	if _, err := jlm.Write(dst, src, jlm.Fingerprint{Host: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := jlm.Open(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var e *jlm.Entry
+	for i := range c.Entries() {
+		if x := &c.Entries()[i]; c.InDense(x) && (e == nil || x.Rows()*x.K() > e.Rows()*e.K()) {
+			e = x
+		}
+	}
+	if e == nil {
+		t.Fatal("the fixture has no dense entry")
+	}
+	host, err := jlm.NewFrames(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wq, wd, ws := host.Span(e)
+	want := [][]byte{bytes.Clone(wq), bytes.Clone(wd), bytes.Clone(ws)}
+	same := func(who string, f *jlm.Frames) {
+		q, d, s := f.Span(e)
+		for i, got := range [][]byte{q, d, s} {
+			if !bytes.Equal(got, want[i]) {
+				t.Fatalf("%s: plane %d of the entry is not the file's", who, i)
+			}
+		}
+	}
+	card, err := jlm.NewFrames(c, jlm.DenseOnDemand())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer card.Close()
+	if err := card.SetSource(host); err != nil {
+		t.Fatal(err)
+	}
+	read := c.ReadBytes()
+	same("copied", card)
+	if n := c.ReadBytes() - read; n != 0 || card.Sourced() == 0 {
+		t.Fatalf("the card read %d bytes of the file and copied %d for an entry its source holds", n, card.Sourced())
+	}
+
+	alone, err := jlm.NewFrames(c, jlm.DenseOnDemand())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alone.Close()
+	read = c.ReadBytes()
+	same("alone", alone)
+	if c.ReadBytes() == read {
+		t.Fatal("frames without a source read nothing for a dense entry: the count cannot see a read")
+	}
+
+	host.Close()
+	late, err := jlm.NewFrames(c, jlm.DenseOnDemand())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer late.Close()
+	if err := late.SetSource(host); err != nil {
+		t.Fatal(err)
+	}
+	read = c.ReadBytes()
+	same("after the source closed", late)
+	if c.ReadBytes() == read {
+		t.Fatal("frames whose source closed read nothing for a dense entry")
+	}
+}

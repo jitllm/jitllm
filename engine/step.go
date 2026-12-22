@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -61,11 +62,13 @@ type Run struct {
 	// same through Instance.ForwardGreedy.
 	Argmax bool
 	// Draw, on a run that wants its logits for its next token alone, is the
-	// sampler that draws it. A run of one token that steps alone draws it
-	// in the step (Instance.ForwardSample), where a device holding the head
-	// selects the candidates, and leaves it as Argmax does; a joint step
-	// hands the logits back as before. Draw takes the call's uniform only
-	// where it draws.
+	// sampler that draws it, in the step, and the token is left as Argmax
+	// leaves it. A run of one token that steps alone draws it through
+	// Instance.ForwardSample; in a joint step a device that sets each row's
+	// token (nn.RowTokens) draws each row by its own sampler
+	// (nn.Head.RowDraws) and reads back only the logits of the rows that
+	// want them, and a draw it does not serve is drawn on the host over the
+	// row's logits. Draw takes the call's uniform only where it draws.
 	Draw *Sampler
 }
 
@@ -701,18 +704,74 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		s0.stepTok = append(s0.stepTok, tok)
 		return nil
 	}
-	nlogit, argmax := 0, true
+	// The wanted rows lead, those whose logits come back first: a row
+	// wanting them, and a draw the device does not serve, which the step
+	// draws on the host. The rows the device leaves a token for follow.
+	rt, ok := ss.(nn.RowTokens)
+	rowToks := ok && rt.RowTokens()
+	nlogit, nhost, argmax, draws := 0, 0, true, false
 	for i := range runs {
 		if r := &runs[i]; r.Logits {
+			nlogit++
+			argmax = argmax && r.Argmax
+			draws = draws || rowToks && !r.Argmax && r.Draw != nil && s0.drawsOnDevice(r.Draw)
+		}
+	}
+	argmax = argmax && rowToks
+	s0.stepAt = slices.Grow(s0.stepAt[:0], len(runs))[:len(runs)]
+	if draws {
+		s0.stepDraws = slices.Grow(s0.stepDraws[:0], nlogit)[:nlogit]
+		s0.stepU = slices.Grow(s0.stepU[:0], nlogit)[:nlogit]
+		s0.stepRun = slices.Grow(s0.stepRun[:0], len(runs))[:len(runs)]
+		s0.stepRunU = slices.Grow(s0.stepRunU[:0], len(runs))[:len(runs)]
+		defer clear(s0.stepDraws)
+		defer clear(s0.stepRun)
+		// Each device row's draw, its uniform taken once: its form orders
+		// it among the rows.
+		for i := range runs {
+			if r := &runs[i]; r.Logits && !s0.rowComesHome(r, draws) {
+				s0.stepRun[i], s0.stepRunU[i] = s0.rowDraw(r, false)
+			}
+		}
+	}
+	// The host's rows, then the device's by form, the forms' order with the
+	// walks last (nn.RowDraw).
+	for pass := range int(nn.DrawForms) + 1 {
+		for i := range runs {
+			r := &runs[i]
+			if pass == 0 {
+				s0.stepAt[i] = -1
+			}
+			host := s0.rowComesHome(r, draws)
+			if !r.Logits || host != (pass == 0) || !host && s0.stepRun[i].Form != nn.DrawForm(pass%int(nn.DrawForms)) {
+				continue
+			}
+			k := len(s0.stepTok)
+			s0.stepAt[i] = k
 			if err := addRow(r, len(r.Tokens)-1); err != nil {
 				return nil, err
 			}
-			nlogit++
-			argmax = argmax && r.Argmax
+			switch {
+			case host:
+				nhost++
+				if draws {
+					s0.stepDraws[k], s0.stepU[k] = s0.rowDraw(r, true)
+				}
+			default:
+				s0.stepDraws[k], s0.stepU[k] = s0.stepRun[i], s0.stepRunU[i]
+			}
 		}
 	}
-	if rt, ok := ss.(nn.RowTokens); !ok || !rt.RowTokens() {
-		argmax = false
+	if draws && s0.opt.rowDrawFault {
+		// The last drawn row of each form by the first's sampler.
+		first := nhost
+		for j := nhost; j < nlogit; j++ {
+			if j+1 < nlogit && s0.stepDraws[j+1].Form == s0.stepDraws[j].Form {
+				continue
+			}
+			s0.stepDraws[j] = s0.stepDraws[first]
+			first = j + 1
+		}
 	}
 	for i := range runs {
 		r := &runs[i]
@@ -750,7 +809,15 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		logits = s0.stepLogits
 		keep := h.Logits
 		h.RowLogits, h.Logits, h.LogitRows = true, logits, nlogit
-		defer func() { h.RowLogits, h.Logits, h.LogitRows = false, keep, 0 }()
+		if draws {
+			// The device draws the rows past the host's, each by its own
+			// sampler, and reads back the host's logits alone.
+			h.RowDraws, h.HostRows, h.Sampled = s0.stepDraws, nhost, false
+		}
+		defer func() {
+			h.RowLogits, h.Logits, h.LogitRows = false, keep, 0
+			h.RowDraws, h.HostRows, h.Sampled = nil, 0, false
+		}()
 	}
 	s0.layerInputs(s0.bple[:rows*c.SideWidth()])
 	if tr, ok := ss.(nn.TokenReader); ok {
@@ -765,22 +832,41 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 			rows, len(runs), why)
 	}
 	out := s0.stepOut(len(runs))
-	at := 0
+	drawn := draws && h.Sampled
 	lead := s0.Session
 	defer func() { s0.Session = lead }()
 	for i, r := range runs {
-		st, k := r.Instance, len(r.Tokens)
+		st, k, at := r.Instance, len(r.Tokens), s0.stepAt[i]
 		st.Session = r.sess()
 		st.kv.note(st.bpos[0], r.Tokens...)
 		st.argmaxSet = false
 		switch {
-		case r.Logits && argmax:
+		case !r.Logits:
+		case argmax || draws && r.Argmax:
 			st.argmax, st.argmaxSet = h.Tokens[at], true
-			at++
-		case r.Logits:
+		case drawn && at >= nhost && (h.Tokens[at] < 0 || int(h.Tokens[at]) >= c.NVocab):
+			// Handed back: its survivors may pass the candidates the device
+			// read, and its logits came back with the host's.
+			tok, err := s0.drawReadRow(r.Draw, logits[at*c.NVocab:(at+1)*c.NVocab], true, at)
+			if err != nil {
+				return nil, err
+			}
+			st.argmax, st.argmaxSet = tok, true
+			st.SampledBack++
+		case drawn && at >= nhost:
+			st.argmax, st.argmaxSet = h.Tokens[at], true
+			s0.SampledOnDevice++
+		case r.Draw != nil:
+			// The row's draw on the host, in the step: the device's where it
+			// was asked for it and did not draw, at the uniform it was given.
+			tok, err := s0.drawReadRow(r.Draw, logits[at*c.NVocab:(at+1)*c.NVocab], draws && at >= nhost, at)
+			if err != nil {
+				return nil, err
+			}
+			st.argmax, st.argmaxSet = tok, true
+		default:
 			copy(st.logits, logits[at*c.NVocab:(at+1)*c.NVocab])
 			out[i] = st.logits
-			at++
 		}
 		st.advance(0, k)
 		for range k {
@@ -799,6 +885,81 @@ func stepTogether(runs []Run, rows int, ss nn.SessionStepper) ([][]float32, erro
 		}
 	}
 	return out, nil
+}
+
+// drawsOnDevice reports a draw a joint step's device makes for its row
+// (nn.Head.RowDraws), where WithDeviceSample does not keep it home: the
+// largest logit after the penalties, a top-k draw the walk serves, or a
+// draw with no top-k and no cut past top-p and min-p (nn.DrawRow,
+// nn.DrawCut). Top-n-sigma, typical-p, XTC and a dynamic temperature with no
+// top-k, a top-k past the walk's, Mirostat, infill, adaptive-p, DRY and a
+// chain of the caller's stay home.
+func (s *Instance) drawsOnDevice(smp *Sampler) bool {
+	if s.opt.devSample == DeviceSampleOff {
+		return false
+	}
+	if smp.Temp <= 0 {
+		return !smp.dryOn()
+	}
+	if smp.Mirostat != 0 || smp.Infill || smp.staged() || smp.adaptive() || smp.TopNSigma > 0 {
+		return false
+	}
+	n := s.c.NVocab
+	if smp.TopK > 0 && smp.TopK < n {
+		return smp.TopK <= nn.SampleMaxK
+	}
+	_, xtc := smp.xtc()
+	rng, _ := smp.dyn()
+	return xtc == 0 && rng <= 0 && math.IsInf(float64(smp.typical()), 1)
+}
+
+// rowComesHome reports a joint step's run whose wanted row comes home: every
+// run's where nothing draws on the device, else a run wanting its logits
+// and a draw the device does not make.
+func (s *Instance) rowComesHome(r *Run, draws bool) bool {
+	return !draws || !r.Argmax && (r.Draw == nil || !s.drawsOnDevice(r.Draw))
+}
+
+// rowDraw is r's wanted row's draw in a joint step that draws on the device,
+// and the uniform and XTC chance its sampler gave the step: the largest
+// logit for an argmax row and a host row (whose token is not read), else
+// its form (nn.DrawArgs.Form) and its walk's words, a whole row's walk's
+// at nn.SampleMaxK candidates.
+func (s *Instance) rowDraw(r *Run, host bool) (nn.RowDraw, [2]float32) {
+	d := nn.RowDraw{K: 1, Penalty: nn.NoPenalties(), Walk: greedyWalk()}
+	smp := r.Draw
+	if host || r.Argmax {
+		return d, [2]float32{}
+	}
+	if d.Penalty = smp.penalties(); !d.Penalty.Off() {
+		d.Window, d.Log = smp.window(s.c.NVocab), smp.wlog
+	}
+	if smp.Temp <= 0 {
+		return d, [2]float32{}
+	}
+	u := float32(smp.uniform())
+	xtc := smp.xtcDraw()
+	a := s.drawArgs(smp, xtc, 0)
+	d.Form, _ = a.Form(s.c.NVocab)
+	d.K, d.Walk = smp.TopK, walkArgs(smp, u, xtc)
+	if d.Form != nn.DrawWalk {
+		// The whole row's walk over its best.
+		d.K, d.Walk[0] = nn.SampleMaxK, nn.SampleMaxK
+	}
+	return d, [2]float32{u, xtc}
+}
+
+// drawReadRow is smp's token over a joint step's row of logits, drawn on the
+// host: at the uniform the step gave the device for wanted row at where
+// asked says it was asked (stepU), else as Sample draws.
+func (s *Instance) drawReadRow(smp *Sampler, logits []float32, asked bool, at int) (int32, error) {
+	if !asked || smp.Temp <= 0 {
+		return s.Sample(smp, logits)
+	}
+	if t, ok := s.draw(logits, smp, s.stepU[at][0], s.stepU[at][1]); ok {
+		return t, nil
+	}
+	return 0, s.sampleDeclined("the draw")
 }
 
 // stepOut is n nil logits slots in s's reused result slice (StepRuns).

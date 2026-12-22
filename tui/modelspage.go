@@ -39,7 +39,7 @@ func (r row) Render(w io.Writer, l list.Model, i int, li list.Item) {
 		tag = lipgloss.NewStyle().Foreground(cOrange).Render("gguf · convert")
 	case it.Kind == catalog.KindSafetensors:
 		tag = lipgloss.NewStyle().Foreground(cMagenta).Render("safetensors · convert")
-	case strings.Contains(it.Name, "vlm") || it.Tower:
+	case strings.Contains(it.Name, "vlm") || it.Statement:
 		tag = lipgloss.NewStyle().Foreground(cCyan).Render("vision")
 	}
 	for _, lm := range r.env.f.st.Models.Get() {

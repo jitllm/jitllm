@@ -281,6 +281,9 @@ type Result struct {
 	Elem  Elem
 	// Rows is Value.Rows.
 	Rows int
+	// Extent is Value.Extent: Rows as an expression in the grid, for a graph
+	// stored once and bound per class.
+	Extent RowExpr
 }
 
 // Emit is one op of kind over in, binding w, with attributes a, reading and
@@ -290,7 +293,8 @@ func (s *Builder) Emit(kind OpKind, in []ValueID, outs []Result, w []Binding, a 
 	ids := make([]ValueID, len(outs))
 	for i, r := range outs {
 		ids[i] = s.value(r.Name, r.Width)
-		s.G.Values[ids[i]].Elem, s.G.Values[ids[i]].Rows = r.Elem, r.Rows
+		v := &s.G.Values[ids[i]]
+		v.Elem, v.Rows, v.Extent = r.Elem, r.Rows, r.Extent
 	}
 	s.G.op(Op{Kind: kind, In: in, Out: ids, Weight: w, Attr: a, Reads: reads, Writes: writes})
 	return ids
@@ -333,4 +337,25 @@ func (s *Builder) RopeTableAt(a Attrs, span int) ValueID {
 		w *= 2
 	}
 	return s.Emit(OpRopeTable, nil, []Result{{Name: "rope.at", Width: w}}, nil, t, nil, nil)[0]
+}
+
+// RowGroupPool is OpRowGroupPool: the rows of x its groups' bounds hold
+// summed into groups rows, over each group's size where mean, reading at
+// most span rows a group (0: as many as x has).
+func (s *Builder) RowGroupPool(x, bounds ValueID, groups, span int, mean bool) ValueID {
+	a := Attrs{Span: span}
+	if mean {
+		a.Pooling = uint8(jlm.PoolMean)
+	}
+	return s.Emit(OpRowGroupPool, []ValueID{x, bounds}, []Result{{Name: "group.pool", Width: s.width(x), Rows: groups}},
+		nil, a, nil, nil)[0]
+}
+
+// RowGroupSpread is OpRowGroupSpread: each of rows fine rows the row of x
+// for the group the same bounds put it in. The count is stated, since an
+// output stating none takes its first input's rows (Graph.op) -- x's coarse
+// ones.
+func (s *Builder) RowGroupSpread(x, bounds ValueID, rows int) ValueID {
+	return s.Emit(OpRowGroupSpread, []ValueID{x, bounds}, []Result{{Name: "group.spread", Width: s.width(x), Rows: rows}},
+		nil, Attrs{Width: rows}, nil, nil)[0]
 }

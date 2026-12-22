@@ -117,7 +117,7 @@ func Download(m library.Model, dir, token string, fetch FetchFunc, progress func
 		fetch = HubFetch
 	}
 	refs := []hf.Ref{m.Ref()}
-	if tr, ok := m.TowerRef(); ok {
+	if tr, ok := m.StatementRef(); ok {
 		refs = append(refs, tr)
 	}
 	var f Fetched

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // CoopMatShape is one matrix shape and type combination this device supports,
@@ -110,7 +110,7 @@ const structTypeCoopMatProps = 1000506001
 // physical device supports, or nil when the extension is absent.
 //
 // It goes through vkGetInstanceProcAddr, because the loader does not export
-// this symbol (the instance-side counterpart of ffi.Fn4At's device case).
+// this symbol (the instance-side counterpart of cfunc.Fn4At's device case).
 func (l *Loader) CooperativeMatrixShapes(inst Instance, phys PhysDevice) ([]CoopMatShape, error) {
 	name := append([]byte("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"), 0)
 	fn := l.vkGetInstanceProcAddr(inst, unsafe.Pointer(&name[0]))
@@ -119,7 +119,7 @@ func (l *Loader) CooperativeMatrixShapes(inst Instance, phys PhysDevice) ([]Coop
 		// the caller decides what to do about it.
 		return nil, nil
 	}
-	get := ffi.Fn3At[Result, PhysDevice, *uint32, up](fn,
+	get := cfunc.Fn3At[Result, PhysDevice, *uint32, up](fn,
 		"vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR")
 
 	var n uint32

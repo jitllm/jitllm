@@ -102,6 +102,7 @@ func printStats(w io.Writer, s *v1.GetStatsResponse) {
 			m.GetModelId(), m.GetSessions(), m.GetTokensGenerated(), m.GetTokensPrefilled())
 		printResidency(w, "  ", m.GetResidency())
 		printBatch(w, "  ", m.GetBatch())
+		printPageSources(w, "  ", m.GetPageSources())
 	}
 	for _, ss := range s.GetSessions() {
 		state := "idle"
@@ -139,6 +140,8 @@ func printBatch(w io.Writer, pad string, b *v1.BatchStats) {
 		pad, b.GetPromptChunks(), b.GetPromptSteps())
 	fmt.Fprintf(w, "%s         %d admitted, %d ms waiting in all\n",
 		pad, b.GetAdmissions(), b.GetAdmissionWaitMillis())
+	fmt.Fprintf(w, "%s         %d prompt(s) sealed into the memory cache, %d ms in all\n",
+		pad, b.GetSeals(), b.GetSealMillis())
 	if n := b.GetJointRefusals(); n > 0 {
 		fmt.Fprintf(w, "%s         %d joint step(s) refused, last: %s\n", pad, n, b.GetLastRefusal())
 	}
@@ -154,6 +157,21 @@ func printBatch(w io.Writer, pad string, b *v1.BatchStats) {
 		fmt.Fprintf(w, "%s         %d row(s): %s (joint %.2f ms, separate %.2f ms a step, %d probe(s))\n",
 			pad, c.GetRows(), how, c.GetJointStepMillis(), c.GetSeparateStepMillis(), c.GetProbes())
 	}
+}
+
+// printPageSources is where the cards' pages came from: a card holding a page
+// another misses is a source only while its lock is free, and the busy line
+// is what was passed over for it.
+func printPageSources(w io.Writer, pad string, p *v1.PageSources) {
+	if p == nil {
+		return
+	}
+	fmt.Fprintf(w, "%spages    tensors %d from the host (%s), %d from a card (%s)\n",
+		pad, p.GetHostTensors(), p.GetHostTensorBytes().GetHuman(), p.GetPeerTensors(), p.GetPeerTensorBytes().GetHuman())
+	fmt.Fprintf(w, "%s         experts %d hit(s), %d miss(es): %d from the host, %d from a card (%s)\n",
+		pad, p.GetExpertHits(), p.GetExpertMisses(), p.GetHostExpertPages(), p.GetPeerExpertPages(), p.GetPeerExpertBytes().GetHuman())
+	fmt.Fprintf(w, "%s         %d holder(s) passed over busy, %d ms asking holders for their locks\n",
+		pad, p.GetPeerBusy(), p.GetPeerLockMicros()/1000)
 }
 
 func printResidency(w io.Writer, pad string, r *v1.Residency) {

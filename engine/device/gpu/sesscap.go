@@ -19,6 +19,7 @@ func moveHead(dst, src *blockScratch) {
 	}
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph = src.head, src.mvHead, src.heads, src.sampleGraph
 	dst.sampleWalk, src.sampleWalk = src.sampleWalk, nil
+	dst.wholeWalk, src.wholeWalk = src.wholeWalk, nil
 	dst.pickGraph, dst.pickHead, src.pickGraph, src.pickHead = src.pickGraph, src.pickHead, nil, nil
 	dst.hVecs, dst.hVecBytes, dst.logits, dst.hRaw, dst.hOut = src.hVecs, src.hVecBytes, src.logits, src.hRaw, src.hOut
 	dst.embedGraph = src.embedGraph

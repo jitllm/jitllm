@@ -6,6 +6,7 @@ import (
 
 	"github.com/jitllm/jitllm/convert/gguf"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
@@ -29,13 +30,13 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a == nil || a.Tower == nil {
+	if a == nil || a.Statement == nil {
 		t.Fatal("the mmproj's audio tower is not stated")
 	}
-	tw := a.Tower
-	if tw.Entry.NIn != 0 || tw.Entry.Ops[0].Code != jlm.TOpFrames || len(tw.Chain) != int(a.NLayer) || tw.Head.NIn != 1 {
-		t.Fatalf("entry of %d inputs from op %d, %d chained blocks of %d, head of %d inputs",
-			tw.Entry.NIn, tw.Entry.Ops[0].Code, len(tw.Chain), a.NLayer, tw.Head.NIn)
+	tw, gs := a.Statement, a.Graphs
+	entry, head := storedKinds(t, gs.Entry()), storedKinds(t, gs.Head())
+	if len(entry) == 0 || entry[0] != "gather_elems" || len(tw.Chain) != int(a.NLayer) || len(head) == 0 {
+		t.Fatalf("an entry of %v, %d chained blocks of %d, a head of %v", entry, len(tw.Chain), a.NLayer, head)
 	}
 	rows := audioRows(a)
 	if rows != 376 || tw.Chain[0].Rows != int32(rows) {
@@ -71,18 +72,22 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	for _, e := range ts {
 		bound[e.Role] = true
 	}
-	progs := []*jlm.Program{&tw.Entry, &tw.Head}
+	stored := []string{gs.Entry(), gs.Head()}
 	for i := range tw.Chain {
-		progs = append(progs, &tw.Chain[i].Prog)
+		stored = append(stored, gs.Graph(i))
 	}
-	for _, p := range progs {
-		for _, op := range p.Ops {
-			for _, r := range op.Bind {
-				if !bound[r] {
-					t.Errorf("a program binds %v, which the conversion did not write", r)
+	for _, raw := range stored {
+		g, err := graph.DecodeUnverified([]byte(raw), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range g.Ops {
+			for _, w := range g.Ops[i].Weight {
+				if !bound[w.Role] {
+					t.Errorf("a graph binds %v, which the conversion did not write", w.Role)
 				}
 			}
 		}
 	}
-	t.Logf("%d blocks over %d rows, %d entry ops, %d head ops", len(tw.Chain), rows, len(tw.Entry.Ops), len(tw.Head.Ops))
+	t.Logf("%d blocks over %d rows, %d entry ops, %d head ops", len(tw.Chain), rows, len(entry), len(head))
 }

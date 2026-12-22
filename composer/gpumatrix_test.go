@@ -343,7 +343,7 @@ func TestComposedGPUMatrix(t *testing.T) {
 // gpuMatrixTiles is the GPU profile's matrix tile on d, then its
 // alternatives (Matrix.Forms).
 func gpuMatrixTiles(d composer.Device) []composer.MatrixTile {
-	for _, p := range composer.Default().Profiles[composer.DeviceGPU].Passes {
+	for _, p := range composer.Default().Profile(composer.DeviceGPU).Passes {
 		if m, ok := p.(composer.Matrix); ok {
 			return m.Forms(d)
 		}

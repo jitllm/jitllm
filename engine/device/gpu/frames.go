@@ -527,6 +527,21 @@ func (s *pinnedSet) holds(p []byte) bool {
 	return i >= 0 && lo+uintptr(len(p)) <= s.buf[i][1]
 }
 
+// HostSourcedPages is the part of HostSourced's copied figure that came
+// through a page: one page belongs to one block and so to one card, so every
+// card's page copies together are the model's pages at most.
+func (g *GPU) HostSourcedPages() int64 {
+	var n int64
+	for _, d := range g.devs {
+		d.framesMu.Lock()
+		for _, fr := range d.frames.by {
+			n += fr.SourcedPages()
+		}
+		d.framesMu.Unlock()
+	}
+	return n
+}
+
 // HostSourced is the bytes the cards' frames copied from the host's frames
 // rather than read from the file (jlm.Frames.SetSource), and the bytes the
 // host's frames took in from pages the cards read.

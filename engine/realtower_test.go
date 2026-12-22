@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/jitllm/jitllm/format/jlm"
 	"image/png"
 	"math"
 	"os"
@@ -8,7 +9,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -56,7 +56,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			opts := []Option{WithKVF16(false)}
 			s := testInstance(t, m, 64, opts...)
 			px, sq := towerPixels(t, s, img)
-			P := m.Tower.Patch
+			P := pixelGraphs(m).Patch
 			if len(px) != len(wantPx) {
 				t.Fatalf("the photo resized to %dx%d, %d samples; the processor's %d", sq.Gw*P, sq.Gh*P, len(px), len(wantPx))
 			}
@@ -65,25 +65,26 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 			if math.IsNaN(pn) || pn > 1e-10 || pw > 1e-5 {
 				t.Fatalf("the photo's pixels are not the processor's: NMSE %.3e, max|d| %.2e", pn, pw)
 			}
-			rows, err := s.EncodePicture(img)
+			rows, err := testEncodePicture(s, img)
 			s.Close()
 			if err != nil {
 				t.Fatal(err)
 			}
-			D, tail := int(m.Container.Vision().ProjDim), 0
-			for _, op := range m.Container.Vision().Tower.Head.Ops {
-				if op.Code == jlm.TOpAppendRow {
-					tail++
-				}
-			}
+			// The rows the head appends past the grid's -- Gemma 3n's
+			// end-of-image row -- are not transformers' output, so they come
+			// off before the comparison. They are counted from the stored
+			// head itself: the shape's marker count is the runs a SQUARE
+			// names, which a family appending one row states as none.
+			D := int(outOf(m, jlm.ReadsPixels))
+			tail := appendedRows(t, tableOf(m, jlm.ReadsPixels).Head())
 			full := rows
-			rows = gridFeatures(m.Tower, sq, rows[:len(rows)-tail*D], D)
+			rows = gridFeatures(pixelGraphs(m), sq, rows[:len(rows)-tail*D], D)
 			nm, worst := nmseOf(rows, want)
 			t.Logf("%d values: NMSE %.3e, max|d| %.4f against transformers' f32 tower", len(rows), nm, worst)
 			if len(rows) != len(want) || math.IsNaN(nm) || nm > 3e-2 {
 				t.Fatalf("the real tower's %d values read NMSE %.3e against transformers' %d", len(rows), nm, len(want))
 			}
-			towerRunsOnTheCard(t, m, img, withFeatures(m.Tower, sq, full, want, D), 0, opts...)
+			towerRunsOnTheCard(t, m, img, withFeatures(pixelGraphs(m), sq, full, want, D), 0, opts...)
 		})
 	}
 }
@@ -91,7 +92,7 @@ func TestRealTowersMatchTransformers(t *testing.T) {
 // withFeatures is rows with the features gridFeatures reads in them
 // replaced by feats: transformers' features among the rows the head lays
 // between and after them, which are stored rows the same on every device.
-func withFeatures(tg *model.TowerGraphs, sq model.Square, rows, feats []float32, D int) []float32 {
+func withFeatures(tg *model.RunGraphs, sq model.Square, rows, feats []float32, D int) []float32 {
 	out := slices.Clone(rows)
 	if tg.Frame == 0 {
 		copy(out, feats)
@@ -110,7 +111,7 @@ func withFeatures(tg *model.TowerGraphs, sq model.Square, rows, feats []float32,
 // between them (tg.Line after each merged row, tg.Trim fewer, tg.Ends around
 // them): the features alone, as transformers' tower writes them and the
 // prompt carries the rest as tokens.
-func gridFeatures(tg *model.TowerGraphs, sq model.Square, rows []float32, D int) []float32 {
+func gridFeatures(tg *model.RunGraphs, sq model.Square, rows []float32, D int) []float32 {
 	if tg.Frame == 0 {
 		return rows
 	}

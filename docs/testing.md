@@ -194,6 +194,8 @@ sweep by name and are never resolved.
 | `JITLLM_KVPERF_MODEL` | `engine.TestPagedKVCost` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
 | `JITLLM_KVPREFIX_MODEL` | `engine.TestPrefixCacheSpeedup` | file name in the directory | `tinyllama-1.1b-q3_K_M.gguf` |
 | `JITLLM_KVPREC_MODEL` | `engine.TestKVPrecisionCost` | exact base name | every model under 2 GiB |
+| `JITLLM_CHUNK_MODEL` | `engine.TestHostPrefillChunkCost` | a `.jlm` container path | the probe does not run |
+| `JITLLM_CHUNK_PROMPT`, `JITLLM_CHUNK_DEPTH`, `JITLLM_CHUNK_LIST`, `JITLLM_CHUNK_A`, `JITLLM_CHUNK_B`, `JITLLM_CHUNK_ROUNDS` | `engine.TestHostPrefillChunkCost` | the prompt it prefills, how far the decay arm walks, the widths the sweep takes, the paired arm's two widths and its rounds | 4096, 16384, `64,128,256,512`, 256, 512, 20 |
 | `JITLLM_GREEDY_MODEL` | `engine.TestGreedyMatchesLlamaCpp` | substring | every model; over 2 GiB only with `JITLLM_SLOW=1` |
 | `JITLLM_GREEDY_PAIR` | `engine.TestGreedyMatchesLlamaCpp` | `<gguf>=<container>`, each name or path | GGUFs converted by the test |
 | `JITLLM_KVSWEEP_MODEL` | `engine.TestPagedKVIsTokenIdenticalOnEveryModel` | substring | every model under 2 GiB |

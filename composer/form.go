@@ -3,6 +3,7 @@ package composer
 import (
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -81,6 +82,9 @@ func (r *Registry) Form(req Request) (Key, []Code, error) {
 	c.m[key] = f
 	c.n++
 	c.mu.Unlock()
+	if r.here != nil {
+		r.here.Add(1)
+	}
 	defer close(f.done)
 	f.codes, f.err = r.form(req)
 	return key, f.codes, f.err
@@ -108,8 +112,13 @@ func (r *Registry) form(req Request) ([]Code, error) {
 		if err != nil {
 			return nil, err
 		}
-		for i := len(bs) - 1; i >= 0; i-- {
-			b := bs[i]
+		// Each band forms on its own, side by side; their codes join in
+		// band order.
+		bands := make([][]PartCode, len(bs))
+		errs := make([]error, len(bs))
+		formed := make([]bool, len(bs))
+		var wg sync.WaitGroup
+		for i, b := range bs {
 			if b.vec == 0 && req.Device.Tile.Rows > 0 {
 				continue // the caller's tile is the matrix unit's at every call
 			}
@@ -123,11 +132,17 @@ func (r *Registry) form(req Request) ([]Code, error) {
 			} else {
 				br.Device.Tile = b.tile
 			}
-			_, bc, err := r.formRagged(br)
-			if err != nil {
-				return nil, err
+			formed[i] = true
+			wg.Go(func() { _, bands[i], errs[i] = r.formRagged(br) })
+		}
+		wg.Wait()
+		for i := len(bs) - 1; i >= 0; i-- {
+			if errs[i] != nil {
+				return nil, errs[i]
 			}
-			codes = alternatives(bc, codes, b.upto)
+			if formed[i] {
+				codes = alternatives(bands[i], codes, bs[i].upto)
+			}
 		}
 	}
 	out := make([]Code, len(codes))
@@ -146,24 +161,32 @@ const raggedRows = 2
 // for raggedRows at calls of at most that many rows (Device.SplitRows): a
 // joint step of few sessions fills the card rather than running the
 // capacity's partitions in order.
+// The two forms are formed side by side.
 func (r *Registry) formRagged(req Request) ([]*Kernel, []PartCode, error) {
-	ks, codes, err := r.formCodes(req)
-	if err != nil || req.Device.Kind != DeviceGPU || req.Step.Seqs != 0 || req.Step.Rows <= raggedRows ||
+	if req.Device.Kind != DeviceGPU || req.Step.Seqs != 0 || req.Step.Rows <= raggedRows ||
 		req.Device.SplitRows > 0 && req.Device.SplitRows <= raggedRows {
-		return ks, codes, err
+		return r.formCodes(req)
 	}
 	br := req
 	br.Device.SplitRows, br.Device.SplitPast = raggedRows, 0
-	_, bc, err := r.formCodes(br)
+	var bc []PartCode
+	var berr error
+	var wg sync.WaitGroup
+	wg.Go(func() { _, bc, berr = r.formCodes(br) })
+	ks, codes, err := r.formCodes(req)
+	wg.Wait()
 	if err != nil {
-		return nil, nil, err
+		return ks, codes, err
+	}
+	if berr != nil {
+		return nil, nil, berr
 	}
 	return ks, alternatives(bc, codes, raggedRows), nil
 }
 
 // formCodes is req's codes formed one way, and the kernels they lower.
 func (r *Registry) formCodes(req Request) ([]*Kernel, []PartCode, error) {
-	prof, ok := r.Profiles[req.Device.Kind]
+	prof, ok := r.profiles[req.Device.Kind]
 	if !ok {
 		return nil, nil, fmt.Errorf("jit: no profile for %s", req.Device.Kind)
 	}
@@ -228,7 +251,7 @@ func (r *Registry) FormKernels(req Request) ([]*Kernel, []Code, error) {
 // formKernels is a request's final IR: its ops decomposed and generated, the
 // device's passes run.
 func (r *Registry) formKernels(req Request) ([]*Kernel, error) {
-	prof, ok := r.Profiles[req.Device.Kind]
+	prof, ok := r.profiles[req.Device.Kind]
 	if !ok {
 		return nil, fmt.Errorf("jit: no profile for %s", req.Device.Kind)
 	}

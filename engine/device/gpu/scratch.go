@@ -526,13 +526,14 @@ func (g *devTier) ragOutBytes(bs *blockScratch, vocab, nembd int) uint64 {
 // freeRagOut frees a ragged step's per-row logits and tokens.
 func freeRagOut(bs *blockScratch) {
 	bs.headInPlanes = nil
-	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq} {
+	for _, b := range []*backend.Buf{&bs.ragLogits, &bs.ragTok, &bs.headIn, &bs.headReq, &bs.rowWindow, &bs.rowPenalty, &bs.rowWalk, &bs.rowNone, &bs.rowCalls} {
 		if *b != nil {
 			(*b).Free()
 			*b = nil
 		}
 	}
 	bs.ragVocab, bs.ragRows = 0, 0
+	bs.rowWinLog, bs.rowWinSeq = nil, nil
 }
 
 // batchFor is the batched scratch a chunk or step of width w runs in: its own
@@ -924,7 +925,7 @@ func (g *devTier) prewarmPromptWidths() {
 	}
 	g.prewarmHeadKernels()
 	g.prewarmComposed()
-	g.prewarmTowerWidths()
+	g.prewarmRunWidths()
 	grain := g.promptGrain()
 	if g.NoExactPrompt || g.promptW <= grain || g.promptsReserved() {
 		return
@@ -974,6 +975,9 @@ func (g *devTier) prewarmHeadKernels() {
 	}
 	for w := range g.bbs {
 		widths = append(widths, w)
+	}
+	for i, w := range widths {
+		widths[i] = g.takeRows(w)
 	}
 	slices.Sort(widths)
 	for i, w := range widths {

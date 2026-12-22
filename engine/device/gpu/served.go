@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync"
@@ -83,6 +85,11 @@ type composedPart struct {
 // lane's.
 type partForm struct {
 	codes []partCode
+	// asks is each served key that asked for this form, named (FormKernels).
+	asks []string
+	// kerns is the device's kernels, which the codes' are taken from and
+	// go back to.
+	kerns *kernCache
 	args  [][]partArg
 	// own is each of the form's own buffers: its bytes, and the words a
 	// constant is written with.
@@ -240,11 +247,17 @@ func jlmType(q layout.Quant) (jlm.Type, bool) {
 	return 0, false
 }
 
-// launchWords is the words a launch on the card costs, by its profile.
+// launchWords is the words a launch on the card costs, by its profile: its
+// class's (composerClasses), the first of its cards measured.
 func (g *devTier) launchWords() int {
-	if !g.launchSet && g.Profile != nil {
-		if p, ok := g.Profile(g.dev); ok {
-			g.launch = p.Device.LaunchWords()
+	if !g.launchSet {
+		if g.Profile != nil {
+			if p, ok := g.Profile(g.dev); ok {
+				g.launch = p.Device.LaunchWords()
+			}
+		}
+		if c := g.class(); c != nil {
+			g.launch = c.launchOf(g.launch)
 		}
 	}
 	g.launchSet = true
@@ -329,11 +342,19 @@ func (g *devTier) askPart(r *composer.Registry, sl *composedPart, rows int) (com
 // composerDevice is the device as the composer is told of it, its
 // subgroups lanes wide.
 func (g *devTier) composerDevice(lanes int) composer.Device {
+	dev := g.statedDevice(lanes)
+	dev.Launch, dev.Group = g.launchWords(), int(g.groupMost.Load())
+	return dev
+}
+
+// statedDevice is composerDevice without what is measured or narrowed on
+// the card as it runs: what its API and its make state of it.
+func (g *devTier) statedDevice(lanes int) composer.Device {
 	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
-		UnitShared: g.unitShared, Launch: g.launchWords(), Buffers: backend.Bindings(g.dev), Group: int(g.groupMost.Load())}
+		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
 		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
@@ -428,7 +449,7 @@ func (g *devTier) composedLanes() (int, error) {
 // compilePart compiles what the composer formed for sl at a step of rows.
 func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int) (*partForm, error) {
 	gr := sl.graph
-	f := &partForm{}
+	f := &partForm{kerns: &g.kerns}
 	io := map[graph.ValueID]partArg{}
 	for i, v := range gr.In {
 		io[v] = partArg{kind: partIn, i: i}
@@ -533,7 +554,7 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 				args = append(args, partArg{kind: partOwn, i: i})
 			default:
 				for _, k := range kerns[ci+1:] {
-					k.Close()
+					g.kerns.release(k)
 				}
 				f.close()
 				return nil, fmt.Errorf("%s binds %+v, which the part's call site does not provide", c.Name, o)
@@ -1156,20 +1177,47 @@ func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backen
 	return matrix, nil
 }
 
-// compileCodes compiles each code's GPU kernel: side by side, on as many
-// goroutines as the process runs threads, where the device's compiles run
+// compileCodes is each code's GPU kernel: one the device holds already
+// (kernCache) taken, the rest compiled once each, side by side on as many
+// goroutines as the process runs threads where the device's compiles run
 // beside each other (backend.ConcurrentCompiler), else one after another. On
-// an error it closes what it compiled.
+// an error it lets go of what it took and compiled.
 func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) {
+	keys, err := kernelKeys(codes)
+	if err != nil {
+		return nil, err
+	}
 	kerns := make([]backend.Kernel, len(codes))
 	errs := make([]error, len(codes))
+	// A code the device holds is taken; of the rest, one of each kernel
+	// compiles and its equals in this form take it after.
+	var todo []int
+	same := make([]int, len(codes))
+	c := &g.kerns
+	c.mu.Lock()
+	for i, cd := range codes {
+		same[i] = i
+		if kerns[i] = c.find(keys[i], cd.GPU); kerns[i] != nil {
+			continue
+		}
+		for _, j := range todo {
+			if keys[j] == keys[i] && reflect.DeepEqual(codes[j].GPU, cd.GPU) {
+				same[i] = j
+				break
+			}
+		}
+		if same[i] == i {
+			todo = append(todo, i)
+		}
+	}
+	c.mu.Unlock()
 	workers := 1
-	if c, ok := g.dev.(backend.ConcurrentCompiler); ok && c.ConcurrentCompile() {
-		workers = min(runtime.GOMAXPROCS(0), len(codes))
+	if cc, ok := g.dev.(backend.ConcurrentCompiler); ok && cc.ConcurrentCompile() {
+		workers = min(runtime.GOMAXPROCS(0), len(todo))
 	}
 	if workers <= 1 {
-		for i, c := range codes {
-			if kerns[i], errs[i] = g.compile(c.GPU); errs[i] != nil {
+		for _, i := range todo {
+			if kerns[i], errs[i] = g.compile(codes[i].GPU); errs[i] != nil {
 				break
 			}
 		}
@@ -1179,29 +1227,48 @@ func (g *devTier) compileCodes(codes []composer.Code) ([]backend.Kernel, error) 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for i := w; i < len(codes); i += workers {
+				for t := w; t < len(todo); t += workers {
+					i := todo[t]
 					kerns[i], errs[i] = g.compile(codes[i].GPU)
 				}
 			}()
 		}
 		wg.Wait()
 	}
-	for i, err := range errs {
-		if err != nil {
-			for _, k := range kerns {
-				if k != nil {
-					k.Close()
-				}
+	for _, i := range todo {
+		if errs[i] == nil {
+			continue
+		}
+		for _, j := range todo {
+			if kerns[j] != nil {
+				kerns[j].Close()
+				kerns[j] = nil
 			}
-			return nil, fmt.Errorf("compiling %s: %w", codes[i].Name, err)
+		}
+		for j, k := range kerns {
+			if k != nil && same[j] == j {
+				c.release(k)
+			}
+		}
+		return nil, fmt.Errorf("compiling %s: %w", codes[i].Name, errs[i])
+	}
+	g.KernelsShared += len(codes) - len(todo)
+	c.mu.Lock()
+	for _, i := range todo {
+		kerns[i] = c.hold(keys[i], codes[i].GPU, kerns[i])
+	}
+	for i, j := range same {
+		if j != i {
+			kerns[i] = c.find(keys[j], codes[j].GPU)
 		}
 	}
+	c.mu.Unlock()
 	return kerns, nil
 }
 
 func (f *partForm) close() {
 	for _, c := range f.codes {
-		c.k.Close()
+		f.kerns.release(c.k)
 	}
 	f.codes = nil
 }
@@ -1503,6 +1570,16 @@ type servedKey struct {
 	context int
 }
 
+// String names the ask: its part, block, rows and what else keys it.
+func (sk servedKey) String() string {
+	block := -1
+	if sk.graph != nil {
+		block = sk.graph.Block
+	}
+	return fmt.Sprintf("%s block %d rows %d keys %d page %d seqs %d held %d stream %v latent %v context %d",
+		sk.kind, block, sk.rows, sk.keys, sk.page, sk.seqs, sk.held, sk.stream, sk.latent, sk.context)
+}
+
 // servedPart is a served part and its form, with the arguments its launch
 // binds, reused every step: its own instance, or for a prompt part none,
 // its instance its scratch's (promptInst).
@@ -1573,9 +1650,15 @@ func (a *formsAhead) form(r *composer.Registry, req composer.Request) {
 func (g *devTier) formAhead(walk func()) {
 	n0 := g.composerRuns()
 	a := &formsAhead{slot: make(chan struct{}, runtime.GOMAXPROCS(0))}
+	// What the walk ahead fails at is asked, not failed: the walk after
+	// states it.
+	fs := g.failSess()
+	last, own := g.LastErr, fs.ownErr()
 	g.ahead = a
 	walk()
 	g.ahead = nil
+	g.LastErr = last
+	fs.setOwn(own)
 	a.wg.Wait()
 	n1 := g.composerRuns()
 	walk()
@@ -1588,7 +1671,7 @@ func (g *devTier) composerRuns() int {
 	if g.composer == nil {
 		return 0
 	}
-	return int(g.composer.Formed())
+	return int(g.composer.FormedHere())
 }
 
 // servedFor is the lane's served part of key sk, built by build on its
@@ -1641,16 +1724,7 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 		g.servedForms = map[composer.Key]*partForm{}
 	}
 	if g.composer == nil {
-		g.composer = composer.Default()
-		g.rewriteComposer(g.composer)
-		// Poisoned scratch poisons the forms' workgroup arrays too: a kernel
-		// reading one it never wrote changes the logits.
-		if g.kb.poisonScratch {
-			g.composer.PoisonWorkgroupMemory()
-		}
-		if g.kb.dropSegments {
-			g.composer.DropSegments(composer.DeviceGPU)
-		}
+		g.composer = g.newComposer()
 	}
 	r := g.composer
 	if g.ComposedFloat || g.ComposedUnsplit || g.FlashRemainders {
@@ -1679,14 +1753,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	// A pass's attention leaves its maximum, sum and weighted values for the
 	// fold (composer.Registry.ForPasses).
 	if sl.history.Passes {
+		i := 0
 		if r != g.composer {
-			r = r.ForPasses(composer.DeviceGPU)
-		} else {
-			if g.composerPasses == nil {
-				g.composerPasses = g.composer.ForPasses(composer.DeviceGPU)
-			}
-			r = g.composerPasses
+			i = 1
 		}
+		if g.composerPasses[i] == nil {
+			g.composerPasses[i] = r.ForPasses(composer.DeviceGPU)
+		}
+		r = g.composerPasses[i]
 	}
 	if g.ahead != nil {
 		delete(g.served, sk)
@@ -1725,12 +1799,14 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 				g.FormsKept++
 				g.KernelsKept += len(f.codes)
 			}
+			f.asks = append(f.asks, sk.String())
 			break
 		}
 		if f, err = g.compilePart(&sl, codes, sk.rows); err == nil {
 			g.PartsFormed++
 			g.PartKernels += len(codes)
 			f.key = key
+			f.asks = append(f.asks, sk.String())
 			g.servedForms[key] = f
 			break
 		}
@@ -1836,7 +1912,7 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 			live = min(f.selN, max(sv.rows, 1)*k)
 		}
 		if live > k {
-			if !st.cached() || live > st.sp.slots() {
+			if !st.cached() || min(live, st.nExpert) > st.sp.slots() {
 				n := k
 				if st.cached() {
 					n = max(st.sp.slots(), k)
@@ -1946,8 +2022,14 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	if err := s.Read(inst.bufs[f.sel], u32b(st.sel)); err != nil {
 		return err
 	}
+	g.MidReads++
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
+	if st.cached() {
+		if union, _ := st.missed(); union > 0 {
+			g.hits.tokMiss = true
+		}
+	}
 	if st.cached() {
 		split, err := sv.byCost(g, s, bs, inst, l)
 		if split || err != nil {
@@ -2028,7 +2110,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if sv.rows > 1 {
 		ph = 1
 	}
-	if g.missUploads(union, rows) {
+	if g.missUploads(l.stream.sp, union, rows) {
 		g.MissUploads[ph]++
 		return false, nil
 	}
@@ -2109,6 +2191,7 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 			if err := s.Read(inst.bufs[i], f32b(st.stage)); err != nil {
 				return false, err
 			}
+			g.MidReads++
 			for r := range rows {
 				copy(out.Row[r*in+at:r*in+at+hw], st.stage[r*hw:(r+1)*hw])
 			}
@@ -2806,8 +2889,8 @@ func (g *devTier) servedSample(gr *graph.Graph) (*servedPart, error) {
 // servedSampleAt is servedSample over rows rows of logits, a token each.
 func (g *devTier) servedSampleAt(gr *graph.Graph, rows int) (*servedPart, error) {
 	if gr == nil || !(len(gr.In) == 1 && len(gr.Out) == 1 || len(gr.In) == 3 && len(gr.Out) == 2 || len(gr.In) == 2 && len(gr.Out) == 1 ||
-		len(gr.In) == 4 && len(gr.Out) == 1) {
-		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk or the label pick")
+		len(gr.In) == 4 && len(gr.Out) == 1 || len(gr.In) == 5 && len(gr.Out) == 1) {
+		return nil, errors.New("the composed sample: a graph that is not logits in and a token out, the sampler's candidates, its walk, the whole row's or the label pick")
 	}
 	sk := servedKey{kind: nn.PartSample, graph: gr, rows: rows}
 	return g.servedFor(sk, func() (composedPart, error) {
@@ -2956,13 +3039,18 @@ func (l *layer) ins() int {
 }
 
 // pagedRows is the most rows of a call whose selections a streamed block's
-// pages hold whatever its rows choose: its sheets over a row's selection.
+// pages hold whatever its rows choose: any number where the space holds
+// every expert of the block (a call fills each expert once, however many
+// rows select it), else its slots over a row's selection.
 func (l *layer) pagedRows() int {
 	st := l.stream
 	if st == nil || len(st.sel) == 0 {
 		return 0
 	}
 	if st.cached() {
+		if st.sp.slots() >= st.nExpert {
+			return math.MaxInt32
+		}
 		return st.sp.slots() / len(st.sel)
 	}
 	return 1
@@ -3129,7 +3217,7 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 	case l.linear && !l.withAttn:
 		return nil
 	case l.nonCausal:
-		return g.towerServes(l, li, p, bs)
+		return g.runServes(l, li, p, bs)
 	case pk == nil || g.kvp == nil || g.kvp.layers[g.viewKey(l.kvSrc)] == nil:
 		// A block sharing another's history reads its source's pool.
 		return fmt.Errorf("%w: no paged history on the device", errStepCond)
@@ -3225,7 +3313,7 @@ func (g *devTier) bindRec(sv *servedPart, bs *blockScratch, sid uint64, l *layer
 // form writes over x.
 func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	if l.nonCausal {
-		return g.towerStep(bs, l, li, p, R)
+		return g.runStep(bs, l, li, p, R)
 	}
 	rcs := bs.cs
 	qOff := bs.zero
@@ -3447,24 +3535,36 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 		for narrow && err != nil && errors.As(err, new(partRoomError)) && g.narrowReserved(fmt.Sprintf("block %d's composed buffers", li)) {
 			sv, err = serve()
 		}
-		if err != nil {
+		if errors.Is(err, errFormedAhead) {
+			// Asked ahead: its copy and its forms over passes beside it, and
+			// the prompt's below.
+			g.servedCopy(bs, 1)
+			if l.stream != nil && bs.rows == 1 {
+				g.servedRowCopy(bs.p.ResidW(), 1)
+			}
+			g.passesRoomless(l, li, bs, false, "")
+		} else if err != nil {
 			g.fail("the composed block: " + err.Error())
 			if errors.As(err, new(partRoomError)) {
 				return fmt.Sprintf("block %d: its composed part does not fit beside the blocks placed (%s)", li, err)
 			}
 			return fmt.Sprintf("block %d: its composed part does not build on this device (%s)", li, err)
-		}
-		if sv.f.apart(len(l.graph.Out)) {
-			if _, err := g.servedCopy(bs, 1); err != nil {
-				g.fail("the composed block's copy: " + err.Error())
+		} else {
+			if sv.f.apart(len(l.graph.Out)) {
+				if _, err := g.servedCopy(bs, 1); err != nil {
+					g.fail("the composed block's copy: " + err.Error())
+				}
 			}
-		}
-		g.prewarmChain(bs)
-		if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
-			return why
-		}
-		if !g.codeOnly {
-			g.persistPlace(bs, l, li)
+			g.prewarmChain(bs)
+			if l.stream != nil {
+				g.prewarmCard(bs)
+			}
+			if why := g.passesRoomless(l, li, bs, narrow, "the composed block over passes: "); why != "" {
+				return why
+			}
+			if !g.codeOnly {
+				g.persistPlace(bs, l, li)
+			}
 		}
 	}
 	// Every prompt width the lane holds a scratch for, and a ragged step's:
@@ -3472,6 +3572,9 @@ func (g *devTier) prewarmComposedBlock(li int, narrow bool) (roomless string) {
 	for _, bb := range g.bbs {
 		g.prewarmPromptBlock(bb, li)
 		g.prewarmChain(bb)
+	}
+	if g.ahead != nil {
+		return ""
 	}
 	// A block formed from its plan narrows nothing: its prompt part that
 	// does not fit is its reason to hold no code here.
@@ -3809,6 +3912,9 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 			}
 			if _, err := g.servedSampleAt(bs.sampleGraph, w); err != nil {
 				g.fail("the composed rows sample: " + err.Error())
+			}
+			if g.argmaxOut != nil {
+				g.prepRowWalk(w)
 			}
 		}
 		g.prewarming = false

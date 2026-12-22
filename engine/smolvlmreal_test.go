@@ -60,7 +60,7 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 	wantPx := readF32File(t, filepath.Join(gold, "photo.pixels.f32"))
 	want := readF32File(t, filepath.Join(gold, "photo.features.f32"))
 	b := img.Bounds()
-	_, n, err := m.Tower.Square(b.Dx(), b.Dy(), 0)
+	_, n, err := pixelGraphs(m).Square(b.Dx(), b.Dy(), 0)
 	if err != nil || n != meta.Squares || meta.Rows*meta.Cols+1 != n {
 		t.Fatalf("the photo is %d squares (%v), the processor's %d (%dx%d tiles and the global view)", n, err, meta.Squares,
 			meta.Rows, meta.Cols)
@@ -76,7 +76,7 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 		}
 		t.Logf("square %d: pixels NMSE %.3e, max|d| %.3f", i, pn, pw)
 	}
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,12 +85,12 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 		var out [][]float32
 		at := 0
 		for i := range n {
-			sq, _, err := m.Tower.Square(b.Dx(), b.Dy(), i)
+			sq, _, err := pixelGraphs(m).Square(b.Dx(), b.Dy(), i)
 			if err != nil {
 				t.Fatal(err)
 			}
 			// A square's rows are its markers' and its own.
-			k := m.Tower.SquareOut(sq) - sq.MarkN - sq.TrailN
+			k := pixelGraphs(m).SquareOut(sq) - sq.MarkN - sq.TrailN
 			at += sq.MarkN * D
 			out = append(out, rows[at:at+k*D])
 			at += (k + sq.TrailN) * D
@@ -120,7 +120,7 @@ func TestSmolVLMRealMatchesTransformers(t *testing.T) {
 	for i := range grey.Pix {
 		grey.Pix[i] = 128
 	}
-	gr, err := s.EncodePicture(grey)
+	gr, err := testEncodePicture(s, grey)
 	if err != nil {
 		t.Fatal(err)
 	}

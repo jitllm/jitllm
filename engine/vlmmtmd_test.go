@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"github.com/jitllm/jitllm/format/jlm"
 	"image"
 	"image/color"
 	"image/draw"
@@ -98,10 +99,10 @@ func TestTowerAnswersMatchLlamaMtmd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			bidir := m.Container.Vision().Tower.Span.Bidir
+			bidir := statedOf(m, jlm.ReadsPixels).Span.Bidir
 			s := testInstance(t, m, 64)
 			encode := func(pic image.Image) []float32 {
-				rows, err := s.EncodePicture(pic)
+				rows, err := testEncodePicture(s, pic)
 				if err != nil {
 					t.Fatal(err)
 				}

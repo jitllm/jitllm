@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}
 	defer m.Close()
 	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	var total, experts uint64
 	for p := range f.NPages() {
 		_, n := f.PageBounds(p)
@@ -207,7 +208,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option
 	if card == nil {
 		t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
 	}
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	had := make([]bool, nb)
 	for p := range had {
 		had[p] = s.fr.Resident(p)
@@ -397,4 +398,107 @@ func placementReadsOnce(t *testing.T, path, spec string) {
 	case read > pages:
 		t.Fatalf("the placement read the file for %d bytes, its pages are %d: the card read again what the host held", read, pages)
 	}
+}
+
+// TestAWarmPromptReadsNoExpertPage: a card streaming a mixture's experts,
+// the CPU unlisted (its staging's source is the page cache's view), runs a
+// prompt twice; with the cache's room for every page, the second run reads
+// nothing from the file: each expert page the first run's misses read is
+// in host memory, and the misses the second run takes copy it from there.
+// synth-hf-ergo and the mixed-format Qwen3 mixture, every block on the
+// card, a space of one selection a block, the misses sent to the card;
+// the second run's logits are the first's, bit for bit, in both arms.
+//
+// VIOLATION SIGNATURE. Staging that hands host memory the ranges of an
+// earlier read rather than the page it read (jlm.Frames.readPlanned before
+// this gate) leaves the cache without the expert pages, and the second
+// prompt reads every miss from the file again. The arm without a cache
+// (size 0) must read the file the second time too, or the gate cannot tell
+// the cache from none.
+func TestAWarmPromptReadsNoExpertPage(t *testing.T) {
+	prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
+	for _, name := range oneSpaceModels() {
+		t.Run(name, func(t *testing.T) {
+			path := jlmOf(t, testmodels.Path(name))
+			for _, spec := range testdevices.Specs("cuda:0") {
+				t.Run(spec, func(t *testing.T) {
+					var ref []float32
+					for _, arm := range []struct {
+						name  string
+						cache sched.Mem
+					}{{"cache", sched.Auto()}, {"no cache", sched.Mem{}}} {
+						t.Run(arm.name, func(t *testing.T) {
+							first, second, paged := warmPromptArm(t, path, spec, arm.cache, prompt)
+							t.Logf("the second prompt read %d bytes from the file", paged)
+							switch keeps := !arm.cache.Zero(); {
+							case keeps && paged != 0:
+								t.Fatalf("with room for every page, the second prompt read %d bytes from the file", paged)
+							case !keeps && paged == 0:
+								t.Fatal("without the cache the second prompt read nothing: the gate cannot tell the cache from none")
+							}
+							for i := range first {
+								if math.Float32bits(first[i]) != math.Float32bits(second[i]) {
+									t.Fatalf("logit %d: %v the second run, %v the first", i, second[i], first[i])
+								}
+							}
+							if ref == nil {
+								ref = first
+								return
+							}
+							for i := range ref {
+								if math.Float32bits(first[i]) != math.Float32bits(ref[i]) {
+									t.Fatalf("logit %d: %v %s, %v with the cache", i, first[i], arm.name, ref[i])
+								}
+							}
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+// warmPromptArm runs prompt twice on spec, the CPU unlisted, the host's
+// pages through a page cache of size, and returns both runs' logits and the
+// bytes the second read from the file.
+func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int32) (first, second []float32, paged uint64) {
+	t.Helper()
+	m, err := model.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), uploadMisses()}, streamedSpace(splitSlots(m))...)...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	pc := NewPageCache(size)
+	defer pc.Close()
+	s := testInstance(t, m, len(prompt)+8, WithKVF16(false), WithDevices(spec), WithPageCache(pc))
+	defer s.Close()
+	if err := s.SetDevice(g); err != nil {
+		t.Fatal(err)
+	}
+	mix := mixtureBlocks(m)
+	if st := g.Stats(); s.GPULayers() != m.Cfg.NLayer || st.Streaming != mix || st.SpaceBlocks != mix {
+		t.Fatalf("%d of %d blocks on %s, %d of %d mixture blocks streaming, %d in the space: the configuration under test was not selected (%s)",
+			s.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, st.SpaceBlocks, declinesOf(st))
+	}
+	settleWarm(g)
+	run := func() []float32 {
+		l, err := s.Prefill(prompt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append([]float32(nil), l...)
+	}
+	first = run()
+	s.Reset()
+	misses, before := g.Stats().StreamCacheMisses, m.Container.PagedBytes()
+	second = run()
+	if g.Stats().StreamCacheMisses == misses {
+		t.Fatal("the second prompt missed no expert: nothing streamed, and the file had nothing to serve")
+	}
+	return first, second, m.Container.PagedBytes() - before
 }

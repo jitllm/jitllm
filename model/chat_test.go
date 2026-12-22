@@ -70,3 +70,43 @@ func TestASystemPromptIsRefusedWhereTheTemplateHasNoSystemRole(t *testing.T) {
 		t.Errorf("a template with a system role, the message later: %q (%v)", out, err)
 	}
 }
+
+// TestTheSystemRoleProbeIsKeptForThePlainContextOnly: a compiled template
+// keeps its system-role answer for the plain context alone, so a request
+// whose variables change the answer is probed in its own context, whichever
+// is asked first.
+//
+// VIOLATION SIGNATURE. The answer kept for every context: the second
+// request takes the first one's, either refused for a system message the
+// template writes or rendered past one it raises on.
+func TestTheSystemRoleProbeIsKeptForThePlainContextOnly(t *testing.T) {
+	const src = `{% for m in messages %}{% if m.role == 'system' and not allow_system %}` +
+		`{{ raise_exception('no system role') }}{% endif %}<{{ m.role }}>{{ m.content }}{% endfor %}`
+	msgs := []ChatMessage{{Role: "system", Content: "be brief"}, {Role: "user", Content: "hi"}}
+	withVars := ChatOptions{Vars: TemplateVars{"allow_system": true}, AddGenerationPrompt: true}
+	plain := ChatOptions{AddGenerationPrompt: true}
+	for _, first := range []string{"variables", "plain"} {
+		t.Run(first+" first", func(t *testing.T) {
+			c, err := CompileChat(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			order := []ChatOptions{withVars, plain}
+			if first == "plain" {
+				order = []ChatOptions{plain, withVars}
+			}
+			for _, o := range order {
+				out, err := RenderCompiled(c, src, "", "", nil, msgs, o, false, "")
+				var se *SystemRoleError
+				switch {
+				case o.Vars != nil && err != nil:
+					t.Fatalf("with allow_system the template writes a system message, and the render failed: %v", err)
+				case o.Vars != nil && !strings.Contains(out, "<system>be brief"):
+					t.Fatalf("with allow_system the render wrote no system message: %q", out)
+				case o.Vars == nil && !errors.As(err, &se):
+					t.Fatalf("in the plain context the template has no system role, and the render gave %q, %v", out, err)
+				}
+			}
+		})
+	}
+}

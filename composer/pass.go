@@ -2,6 +2,8 @@ package composer
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jitllm/jitllm/composer/x86"
@@ -38,6 +40,44 @@ type Profile struct {
 func (p Profile) on(d Device) Profile {
 	if p.narrows(d) {
 		p.Passes, p.Narrow = p.Narrow, nil
+	}
+	return p
+}
+
+// clone is p holding none of its passes, switches or int8 form with
+// another profile.
+func (p Profile) clone() Profile {
+	p.Passes = slices.Clone(p.Passes)
+	p.Narrow = slices.Clone(p.Narrow)
+	p.Off = maps.Clone(p.Off)
+	if p.Int8 != nil {
+		f := *p.Int8
+		p.Int8 = &f
+	}
+	return p
+}
+
+// eachPass is p with f applied to every pass of BOTH its lists. A profile
+// holds the wide passes and the narrow ones, and `on` swaps them for the
+// host's tier, so a modifier that rewrites one list alone is silently
+// ignored on the other tier's host -- a knob a gate pins and a narrow host
+// never takes.
+func (p Profile) eachPass(f func(Pass) Pass) Profile {
+	p.Passes, p.Narrow = slices.Clone(p.Passes), slices.Clone(p.Narrow)
+	for _, ps := range [][]Pass{p.Passes, p.Narrow} {
+		for i, x := range ps {
+			ps[i] = f(x)
+		}
+	}
+	return p
+}
+
+// withoutPasses is p holding no pass drop reports, in both its lists; see
+// eachPass.
+func (p Profile) withoutPasses(drop func(Pass) bool) Profile {
+	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), drop)
+	if p.Narrow != nil {
+		p.Narrow = slices.DeleteFunc(slices.Clone(p.Narrow), drop)
 	}
 	return p
 }

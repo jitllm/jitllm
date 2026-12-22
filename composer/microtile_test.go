@@ -237,7 +237,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 		}
 	}
 	aliased := composer.Default()
-	p := aliased.Profiles[composer.DeviceGPU]
+	p := aliased.Profile(composer.DeviceGPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, x := range p.Passes {
 		if rt, ok := x.(composer.RowTiles); ok {
@@ -245,7 +245,7 @@ func TestComposedGPUMicrotiles(t *testing.T) {
 			p.Passes[i] = rt
 		}
 	}
-	aliased.Profiles[composer.DeviceGPU] = p
+	aliased.SetProfile(composer.DeviceGPU, p)
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {

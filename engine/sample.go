@@ -129,7 +129,7 @@ func (s *Sampler) Prime(prompt []int32) {
 func (s *Sampler) PrimeSpans(spans []model.Span) {
 	s.hist, s.win, s.dhist, s.wlog = nil, nil, nil, nil
 	for _, sp := range spans {
-		if !sp.Rows() && sp.Clip == nil {
+		if !sp.Rows() {
 			s.observeAll(sp.Tokens)
 		}
 	}

@@ -3,27 +3,27 @@ package cuda
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // errPeerAlreadyEnabled is CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED: a second
 // enable of the same pair, which is success here.
 const errPeerAlreadyEnabled CUresult = 704
 
-func (drv *Driver) loadPeer(lib *ffi.Lib) {
+func (drv *Driver) loadPeer(lib *cfunc.Lib) {
 	for _, n := range []string{"cuMemcpyPeer", "cuDeviceCanAccessPeer", "cuCtxEnablePeerAccess"} {
 		if !lib.Has(n) {
 			return
 		}
 	}
-	drv.cuMemcpyPeer = ffi.Fn5[CUresult, CUdevptr, CUctx, CUdevptr, CUctx, uint64](lib, "cuMemcpyPeer")
-	drv.cuDeviceCanAccessPeer = ffi.Fn3[CUresult, *int32, CUdevice, CUdevice](lib, "cuDeviceCanAccessPeer")
-	drv.cuCtxEnablePeerAccess = ffi.Fn2[CUresult, CUctx, uint32](lib, "cuCtxEnablePeerAccess")
+	drv.cuMemcpyPeer = cfunc.Fn5[CUresult, CUdevptr, CUctx, CUdevptr, CUctx, uint64](lib, "cuMemcpyPeer")
+	drv.cuDeviceCanAccessPeer = cfunc.Fn3[CUresult, *int32, CUdevice, CUdevice](lib, "cuDeviceCanAccessPeer")
+	drv.cuCtxEnablePeerAccess = cfunc.Fn2[CUresult, CUctx, uint32](lib, "cuCtxEnablePeerAccess")
 	if lib.Has("cuDeviceGetP2PAttribute") {
-		drv.cuDeviceGetP2PAttribute = ffi.Fn4[CUresult, *int32, uint32, CUdevice, CUdevice](lib, "cuDeviceGetP2PAttribute")
+		drv.cuDeviceGetP2PAttribute = cfunc.Fn4[CUresult, *int32, uint32, CUdevice, CUdevice](lib, "cuDeviceGetP2PAttribute")
 	}
 	if lib.Has("cuCtxDisablePeerAccess") {
-		drv.cuCtxDisablePeerAccess = ffi.Fn1[CUresult, CUctx](lib, "cuCtxDisablePeerAccess")
+		drv.cuCtxDisablePeerAccess = cfunc.Fn1[CUresult, CUctx](lib, "cuCtxDisablePeerAccess")
 	}
 }
 

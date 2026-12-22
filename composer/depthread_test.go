@@ -23,7 +23,7 @@ func TestDecodeAttentionReadsHistoryRuns(t *testing.T) {
 		b := graph.New()
 		n := b.KVAppend(b.In("k", 8*128), b.In("v", 8*128), 0)
 		b.Out(b.Attend(b.In("q", 32*128), n, graph.Attrs{NHead: 32, NKVHead: 8, HeadDim: 128, Scale: 0.088}))
-		prof := r.Profiles[DeviceGPU].on(dev)
+		prof := r.Profile(DeviceGPU).on(dev)
 		prof.Off = off
 		ks, err := r.formWith(Request{Graph: b.G, Step: Step{Rows: 1, Page: 128, Keys: 16512, ActWindow: 32}, Device: dev,
 			History: History{Keys: Pool{Half: true}, Values: Pool{Half: true}}}, prof, nil)

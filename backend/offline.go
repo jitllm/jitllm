@@ -94,6 +94,7 @@ func (d *Offline) Mem() (free, total uint64, err error) {
 }
 
 func (d *Offline) Slots() int                   { return d.t.Units * d.arch.UnitThreads }
+func (d *Offline) Arch() string                 { return d.t.Arch }
 func (d *Offline) Multiprocessors() int         { return d.t.Units }
 func (d *Offline) SharedPerMultiprocessor() int { return d.arch.UnitShared }
 func (d *Offline) ThreadRegisters() int         { return d.arch.UnitRegs / d.arch.UnitThreads }
@@ -253,4 +254,12 @@ func cudaSource(k *ir.Kernel, target string, lower []ptx.Option, maxRegs int) (s
 		src = strings.Replace(src, "\n{\n", fmt.Sprintf("\n.maxnreg %d\n{\n", maxRegs), 1)
 	}
 	return src, nil
+}
+
+// CodeOf is the code k was compiled as, nil for a kernel of another device.
+func (d *Offline) CodeOf(k Kernel) *OfflineCode {
+	if ok, _ := k.(*offKern); ok != nil && ok.d == d {
+		return ok.c
+	}
+	return nil
 }

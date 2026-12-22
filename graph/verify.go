@@ -34,6 +34,15 @@ func Verify(g *Graph, f Facts) error {
 	if g.Version != Version {
 		return fmt.Errorf("graph: block %d is op language v%d; this build reads v%d", g.Block, g.Version, Version)
 	}
+	// A graph is bound before it is verified: an extent is a statement about
+	// a class, and every pass past this point reads concrete rows. Verifying
+	// one that still states an extent would pass a graph nothing can allocate.
+	for i := range g.Values {
+		if g.Values[i].Extent.Set() {
+			return fmt.Errorf("graph: block %d's %q states an extent and was not bound to a class: "+
+				"a graph is bound before it is verified", g.Block, g.Values[i].Name)
+		}
+	}
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 	n := len(g.Values)
@@ -99,6 +108,10 @@ func Verify(g *Graph, f Facts) error {
 		// A gather reads its input's rows by index and writes its own, the
 		// step's where it states none.
 		gather := o.Kind == OpGatherRows || o.Kind == OpGatherElems
+		// A row grouping reads one geometry's rows and writes the other's,
+		// the bounds between them a row of their own: its values are of
+		// three grids, and its own case holds each to its shape.
+		groups := o.Kind == OpRowGroupPool || o.Kind == OpRowGroupSpread
 		// Attention over the call's own rows takes the call's rows.
 		if o.Kind == OpRowsAttend && len(o.In) > 0 && rows(o.In[0]) == 0 {
 			grid = false
@@ -127,7 +140,7 @@ func Verify(g *Graph, f Facts) error {
 			}
 		}
 		for _, id := range append(slices.Clone(o.In), o.Out...) {
-			if !grid && !gather && len(o.In) > 0 && rows(id) != rows(o.In[0]) {
+			if !grid && !gather && !groups && len(o.In) > 0 && rows(id) != rows(o.In[0]) {
 				bad("%s: %%%s is of %d rows, %%%s of %d", at, g.Values[id].Name, rows(id), g.Values[o.In[0]].Name, rows(o.In[0]))
 			}
 		}
@@ -197,6 +210,25 @@ func Verify(g *Graph, f Facts) error {
 			}
 			if len(o.Weight) > 0 && o.Weight[0].K != o.Attr.HeadDim {
 				bad("%s: a scale of %d over heads of %d", at, o.Weight[0].K, o.Attr.HeadDim)
+			}
+		case OpRope:
+			// A rotary that turns nothing is not a rotary. It runs, it costs
+			// what turning costs, and it leaves every row as it found it: no
+			// shape is wrong, no weight is missing, and the only evidence is
+			// the answer. A statement saying "rope" over a run that states no
+			// rotary builds exactly that, so a graph refuses it here rather
+			// than leaving the arithmetic to say so.
+			switch {
+			case o.Attr.NRot <= 0:
+				bad("%s: turns %d of a head's elements", at, o.Attr.NRot)
+			case o.Attr.NRot%2 != 0:
+				bad("%s: turns %d elements, which do not pair", at, o.Attr.NRot)
+			case o.Attr.Layout == 0:
+				bad("%s: turns %d elements and states no pairing", at, o.Attr.NRot)
+			case o.Attr.Base <= 0:
+				bad("%s: turns %d elements at a base of %v", at, o.Attr.NRot, o.Attr.Base)
+			case o.Attr.HeadDim > 0 && o.Attr.NRot > o.Attr.HeadDim:
+				bad("%s: turns %d elements of heads of %d", at, o.Attr.NRot, o.Attr.HeadDim)
 			}
 		case OpExpr:
 			if len(o.Out) != 1 || len(o.Attr.Expr) == 0 {
@@ -355,6 +387,46 @@ func Verify(g *Graph, f Facts) error {
 			}
 			indexTerms(o.Attr.Expr, GatherCol, func(k, j int) { bad("%s: term %d's operand %d does not name one a count has", at, k, j) },
 				func(k int) { bad("%s: term %d's function is not an index's", at, k) })
+		case OpRowGroupPool, OpRowGroupSpread:
+			pool := o.Kind == OpRowGroupPool
+			if len(o.In) != 2 || len(o.Out) != 1 || len(o.Weight) != 0 || o.Attr.Span < 0 ||
+				width(o.In[0]) != width(o.Out[0]) {
+				bad("%s: a row grouping of %d operands into %d rows %d wide, groups of at most %d", at, len(o.In),
+					len(o.Out), width(o.Out[0]), o.Attr.Span)
+				break
+			}
+			// The bounds are one index row of the groups and one past them,
+			// so a group is a run of rows: a table naming a group a row at a
+			// time states a grouping this op does not have.
+			coarse := rows(o.Out[0])
+			if !pool {
+				coarse = rows(o.In[0])
+			}
+			switch b := o.In[1]; {
+			case g.Values[b].Elem != ElemU32 || rows(b) != 1:
+				bad("%s: groups bounded by %%%s, %d rows of %v", at, g.Values[b].Name, rows(b), g.Values[b].Elem)
+			case coarse < 1:
+				bad("%s: a row grouping whose coarse rows are the step's, which state no group count", at)
+			case width(b) != coarse+1:
+				bad("%s: %d groups bounded by %d elements, not %d", at, coarse, width(b), coarse+1)
+			}
+			switch w := o.Attr.Width; {
+			case pool && w != 0:
+				bad("%s: a row group pool into %d stated rows, a count only a spread states", at, w)
+			case !pool && (w < 1 || rows(o.Out[0]) != w):
+				bad("%s: a row group spread of %d stated rows into %%%s's %d", at, w, g.Values[o.Out[0]].Name, rows(o.Out[0]))
+			}
+			if g.Values[o.In[0]].Elem != ElemF32 || g.Values[o.Out[0]].Elem != ElemF32 {
+				bad("%s: a row grouping of %v into %v, not of floats", at, g.Values[o.In[0]].Elem, g.Values[o.Out[0]].Elem)
+			}
+			switch p := jlm.Pooling(o.Attr.Pooling); {
+			case pool && p != jlm.PoolNone && p != jlm.PoolMean:
+				bad("%s: a row group pool normalised by %v, which it does not state", at, p)
+			case !pool && p != jlm.PoolNone:
+				bad("%s: a row group spread normalised by %v, which only a pool states", at, p)
+			case !pool && o.Attr.Span != 0:
+				bad("%s: a row group spread bounded at %d, a bound only a pool reads", at, o.Attr.Span)
+			}
 		case OpPicture:
 			a := o.Attr
 			switch {

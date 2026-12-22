@@ -422,6 +422,96 @@ func (g *GPU) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights)
 	return false
 }
 
+// plannedRuns is nn.RunPlacer's PlannedRuns for session sid: blocks [lo, hi)
+// cut by the device the plan steers each to (share), every block below lo
+// that the session runs on a device on its planned one, no spill armed and
+// no plan still to price. nil where any of that fails or one device takes
+// them all.
+func (g *GPU) plannedRuns(sid uint64, lo, hi int) [][2]int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.devs) < 2 || lo < 0 || hi > len(g.share) || lo >= hi || g.spillFrom != nil || g.spreadAll && !g.streamPlanned {
+		return nil
+	}
+	for j := range lo {
+		if d := g.at(sid, j); d != nil && d != g.devs[g.share[j]] {
+			return nil
+		}
+	}
+	var runs [][2]int
+	seen := map[int]bool{}
+	for li := lo; li < hi; li++ {
+		if n := len(runs); n > 0 && g.share[runs[n-1][0]] == g.share[li] {
+			runs[n-1][1] = li + 1
+			continue
+		}
+		if seen[g.share[li]] {
+			return nil
+		}
+		seen[g.share[li]] = true
+		runs = append(runs, [2]int{li, li + 1})
+	}
+	if len(runs) < 2 {
+		return nil
+	}
+	return runs
+}
+
+// beginRuns is BeginRuns' admission: the tier admits model once for every
+// offer of the runs, which hold it until EndRuns, and each card measures
+// its links now, before the runs' uploads share them.
+func (g *GPU) beginRuns(model uint64) (func(), bool) {
+	g.settle()
+	done, ok := g.admit(model, "a placement's runs")
+	if !ok {
+		return nil, false
+	}
+	ds := g.devices()
+	for _, d := range ds {
+		d.knowLinks()
+	}
+	return done, true
+}
+
+// prepPlanned is prepLayer for an offer of a run (nn.RunPlacer): block li
+// offered to the device the plan steers it to and no other, beside the
+// other runs' offers to their own devices. It declines, for the caller to
+// offer the block again one at a time, where the plan would change under it
+// (a block that would turn the plan streamed), where the session already
+// runs the block, and where the block reads another block's history, whose
+// copies follow where that block lands.
+func (g *GPU) prepPlanned(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights) bool {
+	for _, src := range readsOf(nil, li, p.Graph) {
+		if src < li {
+			return false
+		}
+	}
+	g.mu.Lock()
+	ok := li < len(g.share) && g.at(sid, li) == nil && g.spillFrom == nil && !(g.spreadAll && !g.streamPlanned) &&
+		!(g.pagesExperts(p) && p.PageExperts && g.SpacePages == 0 && !g.spreadAll)
+	var d *devTier
+	if ok {
+		d = g.devs[g.share[li]]
+	}
+	g.mu.Unlock()
+	if !ok {
+		return false
+	}
+	d.cause.Store(0)
+	if ds := d.sessFor(sid); ds != nil {
+		ds.sessCause.Store(0)
+	}
+	if !d.prepLayer(sid, li, p, w, false) {
+		return false
+	}
+	g.mu.Lock()
+	g.routeTo(sid, li, nil, d, false)
+	g.geo[li] = geoOf(p)
+	g.split = g.split || p.MixedGeom
+	g.mu.Unlock()
+	return true
+}
+
 // carriesWeights says offer w brings the block's weights, or the device
 // binds them (nn.LayerWeights.Bind): an offer a device that does not hold
 // the block can place it from.
@@ -1148,6 +1238,7 @@ func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
 		}
 	}
 	st.join(sp, st.nExpert)
+	g.spaceGen++
 	return true
 }
 
@@ -1170,6 +1261,7 @@ func (g *devTier) unjoin(l *layer) {
 func (g *devTier) leave(st *streamBank) {
 	sp := st.sp
 	st.uncache()
+	g.spaceGen++
 	if sp != nil && len(sp.members) == 0 {
 		g.refund(sp.bytes())
 		sp.buf.Free()
@@ -1278,6 +1370,11 @@ func (g *devTier) makeSpace(owe uint64) {
 		}
 		stride = max(stride, sp.stride)
 		in := g.spaceLayers()
+		// The seed is what its blocks' forms read: a card with no room for
+		// a wider space keeps it, never freed for one that does not fit.
+		if sp.seed && !g.seedOutgrown(sp, append(slices.Clip(ls), in...), stride, owe) {
+			return
+		}
 		for _, l := range in {
 			g.unjoin(l)
 		}
@@ -1293,6 +1390,27 @@ func (g *devTier) makeSpace(owe uint64) {
 	if sp != nil && sp.seed {
 		g.seedSpace(ls, stride)
 	}
+	// A block no space took back runs on its plain bank, formed over it
+	// here, at the placement, as unseed forms it.
+	for _, l := range ls {
+		if li := l.stream.li; !l.stream.cached() {
+			g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
+		}
+	}
+}
+
+// seedOutgrown says a space past seed sp, of stride-byte slots for blocks
+// ls, holds more than a call's selection beside owe once the seed's bytes
+// come back. Callers hold g.mu.
+func (g *devTier) seedOutgrown(sp *expSpace, ls []*layer, stride int, owe uint64) bool {
+	k := 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+	}
+	g.settleRounding()
+	free := g.limit + sp.bytes()
+	held := g.used + g.slack() + g.reserved() + owe
+	return stride > 0 && held < free && int((free-held)/uint64(stride)) > k
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is
@@ -2463,14 +2581,57 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	if ok, taken := g.chain(sid, &rs, hd, pos, n, x, cs, head, ride); taken {
 		return ok
 	}
-	for i, r := range rs {
-		h := (*nn.Head)(nil)
-		if i == len(rs)-1 {
-			h = ride
+	// Where the whole token is not one chain -- its runs span devices, or a
+	// block gathers from row tables, whose ids are read back and rows read in
+	// mid-block (cutRun) so its run is issued and not recorded -- each maximal
+	// group of consecutive runs on ONE device still is. The residual then
+	// crosses the host once a group instead of once a run: a mixture of three
+	// linear blocks and one attention block over 40, spread on three cards,
+	// is 22 submissions a token unchained and 4 chained. A group that would
+	// ride the head is left to the per-run path, the only one that rides one.
+	for i := 0; i < len(rs); {
+		d := rs[i].dev
+		j := i + 1
+		// A run whose blocks cannot be a segment at all -- a row table's
+		// gather reads its ids back and its rows in mid-block (cutRun) -- is a
+		// group of one, so the runs each SIDE of it still group. Giving the
+		// whole card up for it left Qwen4 at two chains a token over 14 of its
+		// 22 runs, the other 8 submitted one by one.
+		if n != 1 || d.blocksChain(rs[i]) {
+			for j < len(rs) && rs[j].dev == d && (n != 1 || d.blocksChain(rs[j])) {
+				j++
+			}
 		}
-		if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
-			return false
+		// Decode only, as chain() is: chainCall switches the scratch set per
+		// run before it decides, so asking it about a prompt's rows leaves the
+		// set at a decode width and the block is declined for it.
+		if n == 1 && j-i > 1 && (j < len(rs) || ride == nil) {
+			for _, r := range rs[i:j] {
+				if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
+					return false
+				}
+			}
+			// A decline has staged the copies above, as chain() does before
+			// layersChain: the per-run path below stages them again.
+			if ok, taken := d.layersChain(sid, rs[i:j], pos, x, cs, nil); taken {
+				if !ok {
+					return false
+				}
+				i = j
+				continue
+			}
 		}
+		for k := i; k < j; k++ {
+			r := rs[k]
+			h := (*nn.Head)(nil)
+			if k == len(rs)-1 {
+				h = ride
+			}
+			if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
+				return false
+			}
+		}
+		i = j
 	}
 	if head != nil && ride == nil {
 		// A head-only submission: the blocks are done, x is back on the host,
@@ -3075,7 +3236,7 @@ func (g *GPU) callDevs(sid uint64, buf []*devTier) []*devTier {
 // copies, every device holding a copy of a history too (hostCopies). A card
 // a page is copied from (fastestHolder) is not among them: the copy reads it
 // under its g.mu, which a staging there holds across each change it makes
-// (prepLayer, prewarmKV), and a holder busy past lockSoon is passed over.
+// (prepLayer, prewarmKV), and a holder whose g.mu is held is passed over.
 func (g *GPU) stepDevs(sid uint64, sids []uint64, copies bool, buf []*devTier) []*devTier {
 	buf = g.callDevs(sid, buf)
 	for i, o := range sids {

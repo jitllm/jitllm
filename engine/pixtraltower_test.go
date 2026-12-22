@@ -63,7 +63,7 @@ func openPixtral(t *testing.T) (*model.Model, *pixtralGolden) {
 func TestPixtralTowerMatchesTransformers(t *testing.T) {
 	m, g := openPixtral(t)
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
 	stated := tg.Geometry
@@ -103,7 +103,7 @@ func TestPixtralTowerMatchesTransformers(t *testing.T) {
 			want = append(want, g.Image.Break...)
 		}
 	}
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,23 +118,23 @@ func TestPixtralTowerMatchesTransformers(t *testing.T) {
 	}
 
 	// The violation: the rotary's axes swapped.
-	runs := m.Container.Vision().Tower.Block.Rope.Runs
+	runs := segOf(m, jlm.ReadsPixels).Rope.Runs
 	swap := func() {
 		for i := range runs {
 			runs[i].Axis = 1 - runs[i].Axis
 		}
 	}
 	swap()
-	bad, err := m.BuildTowerGraphs()
+	bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 	swap()
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Tower = bad
+	pixelSeg(m).Graphs = bad
 	bs := testInstance(t, m, 64, WithKVF16(false))
-	brows, err := bs.EncodePicture(img)
+	brows, err := testEncodePicture(bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	if err != nil {
 		t.Fatal(err)
 	}

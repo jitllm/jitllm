@@ -203,8 +203,9 @@ func usage() {
 run flags:
   -devices SPEC          where to run the blocks (default auto). SPEC is a comma-separated
                          list of:
-                           auto       one device, chosen by measuring each backend; a machine
-                                      with no GPU is a CPU machine, not an error (the default)
+                           auto       the device measured best, every other card of its backend
+                                      and the CPU; a model takes the fewest cards that hold it;
+                                      a machine with no GPU is a CPU machine, not an error (the default)
                            all        every distinct device on this host, fastest first
                            cpu        no device; the host runs the whole model
                            gpu        every GPU, as all
@@ -455,7 +456,9 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// paging where they do not hold the model.
 	opts = append(opts, engine.WithDevices(perfMapSpec(devSpec)))
 	opts = append(opts, open...)
+	t0 := time.Now()
 	m, err := model.Open(path, mo...)
+	opened := time.Since(t0)
 	// The meter starts at Open, not after placement: on a streamed model
 	// admission is the largest read, and starting later leaves it uncounted.
 	// See engine.PhaseRow.
@@ -617,11 +620,13 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		iopts = append(slices.Clip(opts), engine.WithAttach(open, gpuLayers))
 	}
+	t1 := time.Now()
 	st, err := engine.NewInstance(m, max(len(ids)+extra, len(wids))+n+1, iopts...)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	made := time.Since(t1)
 	// The CPU device's frames exist from the instance on: what they map is
 	// off the Go heap, and the preload, when asked, reads into them.
 	cfr := st.FramesOn(nn.CPU)
@@ -682,7 +687,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		// The KV cache is reserved, not resident: Go takes a large span from
 		// mmap without zeroing it, so pages commit only as the context reaches
 		// them.
-		kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+		// The instance's own figure, not every layer's: a recurrent layer holds no
+		// history a position, so counting all of them reads 4x high on a hybrid
+		// whose every fourth layer attends (KVBytesPerToken skips them).
+		kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 		fmt.Fprintf(os.Stderr, "memory   budget %.2f GiB   weights %.2f GiB   kv %.2f GiB reserved (-n %d, commits as the context grows)   touches %.2f GiB of weights a token",
 			float64(maxmem)/(1<<30), float64(m.WeightBytes())/(1<<30),
 			float64(kv)/(1<<30), n, float64(w)/(1<<30))
@@ -704,6 +712,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 	}
 
+	var sourcedAtLoad int64
 	if err := device(); err != nil {
 		return err
 	}
@@ -748,6 +757,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		if s := deviceStats(dev); s != "" {
 			fmt.Fprintf(os.Stderr, ", %s", s)
 		}
+		// What the cards copied out of the host's frames before a token ran:
+		// the end-of-run total alone reads as per-token traffic, and a
+		// placement's copies dwarf a decode's.
+		if g, ok := dev.(*gpu.GPU); ok {
+			sourcedAtLoad, _ = g.HostSourced()
+		}
 		fmt.Fprint(os.Stderr, deviceBudgets(dev))
 		fmt.Fprintln(os.Stderr)
 		// Account for every block the device declined, by reason.
@@ -769,6 +784,14 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 
 	phRead(ph, dev, m, cfr)
+	// Where a cold load went: the container's open, and the instance --
+	// its composition, the devices' placement and their uploads.
+	fmt.Fprintf(os.Stderr, "load     open %.1f s, instance %.1f s, then %.1f s to here",
+		opened.Seconds(), made.Seconds(), time.Since(t1.Add(made)).Seconds())
+	if n, peak := st.RunsPlaced(); n > 0 {
+		fmt.Fprintf(os.Stderr, "; %d block(s) placed in runs, %d card(s) at once", n, peak)
+	}
+	fmt.Fprintln(os.Stderr)
 	ph.Mark("load")
 	loaded()
 	loaded = func() {}
@@ -1070,13 +1093,19 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr,
 				"device cost: pack %.2f s, upload %.2f s, block compute %.2f s  (%.2f GiB landed on the card)\n",
 				sec(ds.TPack), sec(ds.TUpload), sec(ds.TLayer), float64(ds.PageBytes)/(1<<30))
+			// Chains against Submits says whether a token's runs went as one
+			// submission or one by one: chainable() declines before anything
+			// runs, so a declined model reads alike in every other figure.
+			fmt.Fprintf(os.Stderr, "chaining: %d chain(s) over %d run(s) of several scratch sets\n",
+				ds.Chains, ds.ChainRuns)
 			// The stream line splits a streamed mixture's suspension by wall
 			// (drain, host read, upload); a CPU profile cannot, because the
 			// reads overlap. The rotary line says which arm built the table.
 			if ds.Submits > 0 {
 				us := func(d time.Duration) float64 { return float64(d.Microseconds()) / float64(ds.Submits) }
-				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us over %d\n",
-					us(ds.TSubStage), us(ds.TSubLaunch), us(ds.TCapture), ds.Captures, us(ds.TSubRead), ds.Submits)
+				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us over %d (%d replayed, %d issued)\n",
+					us(ds.TSubStage), us(ds.TSubLaunch), us(ds.TCapture), ds.Captures, us(ds.TSubRead), ds.Submits,
+					ds.Replays, ds.Submits-ds.Replays)
 			}
 			if ds.TStreamRead > 0 || ds.TStreamPut > 0 || ds.TStreamWait > 0 {
 				fmt.Fprintf(os.Stderr,
@@ -1095,14 +1124,21 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					ds.StreamTuneFills, ds.StreamTuneChal, ds.StreamTuneBelow, ds.StreamTuneDescents)
 			}
 			if copied, handed := g.HostSourced(); copied > 0 || handed > 0 || ds.StreamStaged > 0 || ds.HostLocked > 0 {
-				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames, %.2f GiB of what the cards read kept there; "+
+				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames (%.2f GiB of it placing the blocks, "+
+					"%.2f GiB in the tokens), %.2f GiB of what the cards read kept there; "+
 					"%.2f GiB staged on the host before a send; %.2f GiB of the host's frames page-locked for the cards\n",
-					float64(copied)/(1<<30), float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
+					float64(copied)/(1<<30), float64(sourcedAtLoad)/(1<<30), float64(copied-sourcedAtLoad)/(1<<30),
+					float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
 			}
 			if ds.StreamCacheHits+ds.StreamCacheMisses > 0 || ds.StreamCacheShort > 0 {
 				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
 					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
+			}
+			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
+				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
+					"%d holder(s) passed over busy, %.2f s asking holders for their locks\n",
+					ds.HostPages, ds.PeerPages, ds.HostExpertPages, ds.PeerExpertPages, ds.PeerBusy, sec(ds.TPeerLock))
 			}
 			if at, tw := g.CacheCoverage(); len(at) > 0 {
 				q := func(v []float64) string {
@@ -1327,8 +1363,22 @@ func info(path string, showKV bool) error {
 	fmt.Printf("file      %s\n", path)
 	fmt.Printf("gguf      v%d   %d tensors   %d kv   alignment %d\n",
 		f.Version, len(f.Tensors), len(f.KV), f.Alignment)
-	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   trailing %d\n",
-		f.DataStart, f.DataStart, commas(tb), f.Size()-f.DataStart-tb)
+	// A split model's mapping is part 1's alone while TensorBytes covers every
+	// part, so a trailing figure from the two underflows -- it read
+	// 18446744062189293568 on a two-part model. The parts are reachable only
+	// through the join's Fetch, so their sizes cannot be summed here: say how
+	// many parts there are instead of printing a number that is not one.
+	parts := uint64(1)
+	if v, ok := f.KV["split.count"]; ok {
+		if n, ok := v.Uint(); ok {
+			parts = n
+		}
+	}
+	rest := fmt.Sprintf("%d parts (no trailing figure: this file is part 1 of them)", parts)
+	if parts <= 1 {
+		rest = fmt.Sprintf("trailing %d", f.Size()-f.DataStart-tb)
+	}
+	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   %s\n", f.DataStart, f.DataStart, commas(tb), rest)
 
 	// -kv prints the header verbatim, for keys the summary below does not know.
 	if showKV {
@@ -1768,6 +1818,11 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_TAIL_ROWS") == "0" {
 		o = append(o, engine.WithTailRows(false))
 	}
+	// JITLLM_RUNS_SIDE_BY_SIDE=0 offers a placement's blocks one card after
+	// another (engine.WithRunsSideBySide).
+	if os.Getenv("JITLLM_RUNS_SIDE_BY_SIDE") == "0" {
+		o = append(o, engine.WithRunsSideBySide(false))
+	}
 	if n := numaNodes(); n != nil {
 		mo = append(mo, model.WithInterleave(n))
 	}
@@ -1868,14 +1923,6 @@ func modelOptions() []engine.Option {
 			o = append(o, engine.WithAttnPair(n))
 		}
 	}
-	if os.Getenv("JITLLM_ELEM_POOL") == "0" {
-		o = append(o, engine.WithTowerTiling(false))
-	}
-	if v := os.Getenv("JITLLM_TOWER_GPU_LAYERS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			o = append(o, engine.WithTowerGPULayers(n))
-		}
-	}
 	if os.Getenv("JITLLM_GROW_DEBUG") != "" {
 		o = append(o, engine.WithGrowDebug(true))
 	}
@@ -1974,7 +2021,10 @@ func setPageBudget(m *model.Model, st *engine.Instance, dev nn.LayerDevice, maxm
 	// memory holds is not subtracted here: the instance takes it off its quota,
 	// and again whenever placement moves it (Instance.SetPageBudget).
 	avail := maxmem
-	kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+	// The instance's own figure, not every layer's: a recurrent layer holds no
+	// history a position, so counting all of them reads 4x high on a hybrid
+	// whose every fourth layer attends (KVBytesPerToken skips them).
+	kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 	if kv < avail {
 		avail -= kv
 	} else {

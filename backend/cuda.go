@@ -1213,6 +1213,16 @@ func (c *cudaDev) ConcurrentCompile() bool { return true }
 
 func (c *cudaDev) ptxTarget() string { return c.d.Target }
 
+// Arch is the compute capability the driver named (Architected), which the
+// documented figures of this architecture are keyed on, or the one
+// Opts.CUDATarget set.
+func (c *cudaDev) Arch() string { return c.d.Target }
+
+// ClockHz, MemoryClockHz and MemoryBusBits are the driver's (Clocked).
+func (c *cudaDev) ClockHz() float64       { return c.d.ClockHz() }
+func (c *cudaDev) MemoryClockHz() float64 { return c.d.MemoryClockHz() }
+func (c *cudaDev) MemoryBusBits() int     { return c.d.MemoryBusBits() }
+
 func (c *cudaDev) Compile(k *ir.Kernel) (Kernel, error) {
 	c.ctr.compiled(k.Name)
 	src, err := cudaSource(k, c.d.Target, c.lower, c.maxRegs)

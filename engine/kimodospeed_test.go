@@ -12,6 +12,7 @@ import (
 
 	"github.com/jitllm/jitllm/engine/device/cpudev"
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
@@ -53,23 +54,23 @@ func TestKimodoMotionSpeed(t *testing.T) {
 			t.Fatalf("%s: %v", dev, err)
 		}
 		defer gd.Close()
-		if err := s.PlaceMotionChain(gd, len(m.Motion.Blocks)); err != nil {
+		if err := s.PlaceChain(jlm.ReadsRows, gd, len(rowsGraphs(m).Blocks)); err != nil {
 			t.Fatalf("%s: %v (%s)", dev, err, gd.Err())
 		}
 		where = dev
 	}
-	mo := m.Container.Vision().Motion
+	mo := statedOf(m, jlm.ReadsRows)
 	req := MotionRequest{Text: c.Text, Frames: c.Frames, Steps: steps, CFG: c.CFG, Heading: c.Heading, Noise: c.Noise}
 	t0 := time.Now()
-	if err := s.motionBegin(&req); err != nil {
+	if _, err := s.motionBegin(&req); err != nil {
 		t.Fatal(err)
 	}
 	begin := time.Since(t0)
-	mr := s.motion
+	mr := runOf(s, jlm.ReadsRows).steps
 	tr := mr.tr
-	tg := s.m.Motion.TowerGraphs
-	ch := tr.parts.(nn.TowerChain)
-	nl := int(mo.NLayer)
+	tg := rowsGraphs(s.m)
+	ch := tr.parts.(nn.ChainedParts)
+	nl := int(blocksOf(s.m, jlm.ReadsRows)) / 2
 	var entry, head time.Duration
 	stage := make([]time.Duration, 2)
 	first := time.Duration(0)
@@ -108,7 +109,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := ch.ChainBlock(b, li, w, tr.req, tr.posTab, cur, out); err != nil {
+				if err := ch.ChainBlock(b, li, w, tr.req, tr.posTab, [][]float32{cur}, out); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -122,10 +123,10 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		th := time.Now()
 		tr.headIn[0] = cur
 		copy(tr.headIn[1:], tr.kept)
-		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, mr.out, tr.headIn...); err != nil {
+		if err := ch.ChainHead(tr.req, tr.posTab, mr.words, tr.headIn, mr.out); err != nil {
 			t.Fatal(err)
 		}
-		n := mr.frames * int(mo.Dim)
+		n := mr.frames * int(outOf(s.m, jlm.ReadsRows))
 		copy(mr.in[:n], mr.out[:n])
 		head += time.Since(th)
 		if i == steps-1 {
@@ -133,7 +134,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		}
 	}
 	tr0 := time.Now()
-	if _, err := s.motionReadout(); err != nil {
+	if _, err := runOf(s, jlm.ReadsRows).steps.readout(); err != nil {
 		t.Fatal(err)
 	}
 	readout := time.Since(tr0)
@@ -142,7 +143,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 	// A block's matrix products over its live rows: q, k, v and the output
 	// (4 E^2), the two feed-forward matrices (2 E F), and attention's scores
 	// and values over each window's rows (2 R E a row).
-	E, F, R, live := float64(mo.NEmbd), float64(mo.NFFN), float64(int(mo.TextRows)+2+c.Frames), float64(mr.live)
+	E, F, R, live := float64(embdOf(s.m, jlm.ReadsRows)), float64(segOf(s.m, jlm.ReadsRows).NFFN), float64(int(mo.CondRows)+2+c.Frames), float64(mr.live)
 	flops := 2 * live * (4*E*E + 2*E*F + 2*R*E)
 	fs := float64(steps)
 	var b strings.Builder
@@ -155,7 +156,7 @@ func TestKimodoMotionSpeed(t *testing.T) {
 		fmt.Fprintf(&b, "  stage %d: a block %.2f ms, %.1f GFLOP/s of its %.2f GFLOP\n", i, float64(d.Microseconds())/1e3/fs/float64(nl),
 			flops*fs*float64(nl)/d.Seconds()/1e9, flops/1e9)
 	}
-	if ct, ok := tr.parts.(*cpudev.Tower); ok && prof {
+	if ct, ok := tr.parts.(*cpudev.Statement); ok && prof {
 		type row struct {
 			name        string
 			calls       []int

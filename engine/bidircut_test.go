@@ -48,7 +48,7 @@ func TestBidirRunIsNeverCut(t *testing.T) {
 	}
 	at, runs := 0, 0
 	for _, sp := range spans {
-		if sp.Picture != nil {
+		if picOf(sp) != nil {
 			if !sp.Bidir {
 				t.Fatal("the picture's span is not a bidirectional run")
 			}
@@ -57,7 +57,7 @@ func TestBidirRunIsNeverCut(t *testing.T) {
 		}
 		at += sp.N(m.Cfg.NEmbd)
 	}
-	if runs != 1 || at%64 == 0 || at/64 == (at+m.Tower.Out)/64 {
+	if runs != 1 || at%64 == 0 || at/64 == (at+pixelGraphs(m).Out)/64 {
 		t.Fatalf("the picture starts at %d (%d runs): no 64-row chunk boundary falls inside it", at, runs)
 	}
 	logits := func(chunk int, cut bool) []float32 {

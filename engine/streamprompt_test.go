@@ -67,3 +67,68 @@ func TestStreamedExpertsTakeAPrompt(t *testing.T) {
 		t.Fatalf("the streamed prompt is %.3e NMSE from the CPU (bound %.0e)", e, band)
 	}
 }
+
+// TestAWholeSpaceTakesAPromptUncut prefills synth-gptoss with its experts
+// streamed through a space of exactly one block's experts: fewer slots than
+// the prompt's rows select, every expert a block has. A call fills each
+// expert once however many rows select it, so the prompt is one call a
+// mixture block -- a fill each -- not a call per slots' worth of
+// selections, and it agrees with the CPU within the card's band.
+func TestAWholeSpaceTakesAPromptUncut(t *testing.T) {
+	m, err := model.Open(jlmOf(t, testmodels.Path("synth-gptoss.gguf")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	e, k := int(m.Cfg.NExpert), int(m.Cfg.NExpertUsed)
+	g, err := openGPU(t, gpu.WithDeviceTune(gpu.TuneOff),
+		gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts, c.SpacePages = true, e }))
+	if err != nil || g == nil {
+		noDevice(t, "cuda:0", err)
+	}
+	defer g.Close()
+	ids := make([]int32, 3*e/k+1)
+	for i := range ids {
+		ids[i] = int32((1000 + i*7) % m.Cfg.NVocab)
+	}
+	st := testInstance(t, m, 64, WithExperts("card"))
+	defer st.Close()
+	if err := st.SetDeviceLayers(g, -1); err != nil {
+		t.Fatal(err)
+	}
+	if n := st.GPULayers(); n != m.Cfg.NLayer {
+		t.Fatalf("the card took %d of %d blocks: %v", n, m.Cfg.NLayer, st.DeviceDeclines())
+	}
+	before := g.Stats()
+	if before.StreamCacheSize < e || before.StreamCacheSize >= len(ids)*k {
+		t.Fatalf("the space holds %d pages, not between a block's %d experts and the prompt's %d selections: the configuration under test was not selected",
+			before.StreamCacheSize, e, len(ids)*k)
+	}
+	got, err := st.Prefill(ids)
+	if err != nil {
+		t.Fatalf("the prompt on the card: %v (%s)", err, g.Err())
+	}
+	got = append([]float32(nil), got...)
+	after := g.Stats()
+	prompt, rows, blocks := after.StreamFills-before.StreamFills, after.StreamRowFills-before.StreamRowFills, mixtureBlocks(m)
+	if rows == 0 {
+		t.Fatalf("%d fills, none of several rows: the streamed space did not run", prompt)
+	}
+	if prompt != blocks {
+		t.Fatalf("a %d-row prompt took %d fills (%d of several rows) over %d mixture blocks: its calls were cut below the space's %d pages",
+			len(ids), prompt, rows, blocks, before.StreamCacheSize)
+	}
+	ref := testInstance(t, m, 64, WithKVF16(false))
+	defer ref.Close()
+	want, err := ref.Prefill(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, w := nmseOf(got, want)
+	t.Logf("a %d-row prompt over a space of %d pages, %d experts of %d a row: %d fills over %d mixture blocks; %.3e NMSE from the CPU (worst logit %.3g)",
+		len(ids), before.StreamCacheSize, k, e, prompt, blocks, n, w)
+	const band = 5e-2
+	if math.IsNaN(n) || !(n < band) {
+		t.Fatalf("the prompt is %.3e NMSE from the CPU (bound %.0e)", n, band)
+	}
+}

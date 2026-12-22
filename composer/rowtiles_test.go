@@ -123,9 +123,9 @@ func TestRowTilesHoldTheOps(t *testing.T) {
 					reg = reg.WithoutInt8(composer.DeviceGPU)
 				}
 				if off {
-					p := reg.Profiles[composer.DeviceGPU]
+					p := reg.Profile(composer.DeviceGPU)
 					p.Off = map[string]bool{"rowtiles": true, "siblings": true}
-					reg.Profiles[composer.DeviceGPU] = p
+					reg.SetProfile(composer.DeviceGPU, p)
 				}
 				n, err := composer.WeightLoads(reg, composer.Request{Graph: ffnBlock(2048, 8192), Formats: formats(jlm.TypeQ4S),
 					Step: composer.Step{Rows: 32, Page: 64, Keys: 1, ActWindow: 32}, Device: d})
@@ -266,12 +266,12 @@ func bandTop(codes []composer.Code, calls []int, L int) int {
 }
 
 func withoutFloatTiles(r *composer.Registry) *composer.Registry {
-	p := r.Profiles[composer.DeviceGPU]
+	p := r.Profile(composer.DeviceGPU)
 	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), func(x composer.Pass) bool {
 		_, ok := x.(composer.FloatTiles)
 		return ok
 	})
-	r.Profiles[composer.DeviceGPU] = p
+	r.SetProfile(composer.DeviceGPU, p)
 	return r
 }
 
@@ -319,8 +319,10 @@ func TestComposedGPURowTiles(t *testing.T) {
 	}
 	const guard, capacity = 64, 512
 	calls := []int{1, 3, 7, 31, 33, 100, 511, 512}
-	// Every format at 2048 rows of 256, and a router's shape: 128 rows of
-	// 2048 floats, a sum long enough that a pass would block it.
+	// Every format at 2048 rows of 256, a router's shape: 128 rows of
+	// 2048 floats, a sum long enough that a pass would block it, and a
+	// hyper-connection's: four rows of 2048 floats, fewer outputs than a
+	// subgroup, each sum cut over a workgroup.
 	type shape struct {
 		typ  quant.Type
 		n, k int
@@ -329,7 +331,7 @@ func TestComposedGPURowTiles(t *testing.T) {
 	for _, typ := range tiledFormats() {
 		shapes = append(shapes, shape{typ, 2048, 256})
 	}
-	shapes = append(shapes, shape{quant.F32, 128, 2048})
+	shapes = append(shapes, shape{quant.F32, 128, 2048}, shape{quant.F32, 4, 2048})
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {

@@ -4,6 +4,8 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { ByteSize } from "./common_pb";
+import { file_jitllm_v1_common } from "./common_pb";
 import type { Device, HostMemory } from "./device_pb";
 import { file_jitllm_v1_device } from "./device_pb";
 import type { HostPageCache, Residency } from "./placement_pb";
@@ -14,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file jitllm/v1/telemetry.proto.
  */
 export const file_jitllm_v1_telemetry: GenFile = /*@__PURE__*/
-  fileDesc("ChlqaXRsbG0vdjEvdGVsZW1ldHJ5LnByb3RvEglqaXRsbG0udjEi2AIKClNlcnZlckluZm8SDwoHdmVyc2lvbhgBIAEoCRIXCg9tb2RlbF9kaXJlY3RvcnkYAiABKAkSGwoTc3RhcnRlZF91bml4X21pbGxpcxgDIAEoAxIVCg11cHRpbWVfbWlsbGlzGAQgASgDEhoKEmF2YWlsYWJsZV9iYWNrZW5kcxgFIAMoCRIVCg1sb2FkZWRfbW9kZWxzGAYgASgFEhUKDW9wZW5fc2Vzc2lvbnMYByABKAUSEAoIcmV2aXNpb24YCCABKAkSEAoIbW9kaWZpZWQYCSABKAgSEwoLYXBpX3ZlcnNpb24YCiABKAUSCgoCb3MYCyABKAkSDAoEYXJjaBgMIAEoCRIiCgdkZXZpY2VzGA0gAygLMhEuaml0bGxtLnYxLkRldmljZRIZChFjYXBhYmlsaXRpZXNfanNvbhgOIAEoCRIQCghmZWF0dXJlcxgPIAMoCSJOCglQb29sU3RhdHMSGAoQcGFyYWxsZWxfcmVnaW9ucxgBIAEoAxIWCg5pbmxpbmVfcmVnaW9ucxgCIAEoAxIPCgd3b3JrZXJzGAMgASgFIn4KDE1peHR1cmVTdGF0cxIYChBiYXRjaGVkX2Rpc3BhdGNoGAEgASgDEhcKD2xvb3BlZF9kaXNwYXRjaBgCIAEoAxIdChViYXRjaGVkX2Rvd25fZGlzcGF0Y2gYAyABKAMSHAoUbG9vcGVkX2Rvd25fZGlzcGF0Y2gYBCABKAMiswEKCk1vZGVsU3RhdHMSEAoIbW9kZWxfaWQYASABKAkSJwoJcmVzaWRlbmN5GAIgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeRIQCghzZXNzaW9ucxgDIAEoBRIYChB0b2tlbnNfZ2VuZXJhdGVkGAQgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBSABKAMSJAoFYmF0Y2gYBiABKAsyFS5qaXRsbG0udjEuQmF0Y2hTdGF0cyKpAwoKQmF0Y2hTdGF0cxINCgV3aWR0aBgBIAEoBRIRCglsaXZlX3Jvd3MYAiABKAUSDwoHd2FpdGluZxgDIAEoBRINCgVzdGVwcxgEIAEoAxIUCgxyb3dzX3N0ZXBwZWQYBSABKAMSEwoLam9pbnRfc3RlcHMYBiABKAMSEgoKam9pbnRfcm93cxgHIAEoAxIRCglzb2xvX3Jvd3MYCCABKAMSGQoRbWF4X3Jvd3NfcGVyX3N0ZXAYCSABKAUSHQoVbWF4X3Nlc3Npb25zX3Blcl9zdGVwGBAgASgFEhUKDXByb21wdF9jaHVua3MYCiABKAMSFAoMcHJvbXB0X3N0ZXBzGAsgASgDEhIKCmFkbWlzc2lvbnMYDCABKAMSHQoVYWRtaXNzaW9uX3dhaXRfbWlsbGlzGA0gASgDEhYKDmpvaW50X3JlZnVzYWxzGA4gASgDEhQKDGxhc3RfcmVmdXNhbBgPIAEoCRIWCg5zZXBhcmF0ZV9zdGVwcxgRIAEoAxInCgdjaG9pY2VzGBIgAygLMhYuaml0bGxtLnYxLkpvaW50Q2hvaWNlIoQBCgtKb2ludENob2ljZRIMCgRyb3dzGAEgASgFEg8KB3NldHRsZWQYAiABKAgSDQoFam9pbnQYAyABKAgSGQoRam9pbnRfc3RlcF9taWxsaXMYBCABKAESHAoUc2VwYXJhdGVfc3RlcF9taWxsaXMYBSABKAESDgoGcHJvYmVzGAYgASgFIvQBCgxTZXNzaW9uU3RhdHMSEgoKc2Vzc2lvbl9pZBgBIAEoCRIQCghtb2RlbF9pZBgCIAEoCRIYChB0b2tlbnNfZ2VuZXJhdGVkGAMgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBCABKAMSEAoIcG9zaXRpb24YBSABKAUSEgoKZ2VuZXJhdGluZxgGIAEoCBIWCg5xdWV1ZV9wb3NpdGlvbhgHIAEoBRIiCgRwb29sGAggASgLMhQuaml0bGxtLnYxLlBvb2xTdGF0cxIoCgdtaXh0dXJlGAkgASgLMhcuaml0bGxtLnYxLk1peHR1cmVTdGF0cyI3Cg9HZXRTdGF0c1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSEgoKc2Vzc2lvbl9pZBgCIAEoCSKpAgoQR2V0U3RhdHNSZXNwb25zZRITCgt1bml4X21pbGxpcxgBIAEoAxIlCgZtb2RlbHMYAiADKAsyFS5qaXRsbG0udjEuTW9kZWxTdGF0cxIpCghzZXNzaW9ucxgDIAMoCzIXLmppdGxsbS52MS5TZXNzaW9uU3RhdHMSIgoHZGV2aWNlcxgEIAMoCzIRLmppdGxsbS52MS5EZXZpY2USIwoEaG9zdBgFIAEoCzIVLmppdGxsbS52MS5Ib3N0TWVtb3J5EjIKDG9yY2hlc3RyYXRvchgGIAEoCzIcLmppdGxsbS52MS5PcmNoZXN0cmF0b3JTdGF0cxIxCg9ob3N0X3BhZ2VfY2FjaGUYByABKAsyGC5qaXRsbG0udjEuSG9zdFBhZ2VDYWNoZSKnAQoRT3JjaGVzdHJhdG9yU3RhdHMSDwoHZW5hYmxlZBgBIAEoCBISCgpwcm9tb3Rpb25zGAIgASgDEhEKCWRlbW90aW9ucxgDIAEoAxIXCg9ibG9ja3NfdG9fY2FyZHMYBCABKAMSFQoNYmxvY2tzX3RvX2NwdRgFIAEoAxIqCgVtb3ZlcxgGIAMoCzIbLmppdGxsbS52MS5PcmNoZXN0cmF0b3JNb3ZlIoYBChBPcmNoZXN0cmF0b3JNb3ZlEhMKC3VuaXhfbWlsbGlzGAEgASgDEhIKCnNlc3Npb25faWQYAiABKAkSEAoIbW9kZWxfaWQYAyABKAkSDgoGYmxvY2tzGAQgASgFEgoKAnRvGAUgASgJEgsKA3doeRgGIAEoCRIOCgZtaWxsaXMYByABKAEiUgoRV2F0Y2hTdGF0c1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSEgoKc2Vzc2lvbl9pZBgCIAEoCRIXCg9pbnRlcnZhbF9taWxsaXMYAyABKAUiFgoUR2V0U2VydmVySW5mb1JlcXVlc3QiPAoVR2V0U2VydmVySW5mb1Jlc3BvbnNlEiMKBGluZm8YASABKAsyFS5qaXRsbG0udjEuU2VydmVySW5mbzL8AQoQVGVsZW1ldHJ5U2VydmljZRJFCghHZXRTdGF0cxIaLmppdGxsbS52MS5HZXRTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAEksKCldhdGNoU3RhdHMSHC5qaXRsbG0udjEuV2F0Y2hTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAMAESVAoNR2V0U2VydmVySW5mbxIfLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVxdWVzdBogLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVzcG9uc2UiAEKcAQoNY29tLmppdGxsbS52MUIOVGVsZW1ldHJ5UHJvdG9QAVo2Z2l0aHViLmNvbS9qaXRsbG0vaml0bGxtL3NlcnZlci9nZW4vaml0bGxtL3YxO2ppdGxsbXYxogIDSlhYqgIJSml0bGxtLlYxygIJSml0bGxtXFYx4gIVSml0bGxtXFYxXEdQQk1ldGFkYXRh6gIKSml0bGxtOjpWMWIGcHJvdG8z", [file_jitllm_v1_device, file_jitllm_v1_placement]);
+  fileDesc("ChlqaXRsbG0vdjEvdGVsZW1ldHJ5LnByb3RvEglqaXRsbG0udjEi2AIKClNlcnZlckluZm8SDwoHdmVyc2lvbhgBIAEoCRIXCg9tb2RlbF9kaXJlY3RvcnkYAiABKAkSGwoTc3RhcnRlZF91bml4X21pbGxpcxgDIAEoAxIVCg11cHRpbWVfbWlsbGlzGAQgASgDEhoKEmF2YWlsYWJsZV9iYWNrZW5kcxgFIAMoCRIVCg1sb2FkZWRfbW9kZWxzGAYgASgFEhUKDW9wZW5fc2Vzc2lvbnMYByABKAUSEAoIcmV2aXNpb24YCCABKAkSEAoIbW9kaWZpZWQYCSABKAgSEwoLYXBpX3ZlcnNpb24YCiABKAUSCgoCb3MYCyABKAkSDAoEYXJjaBgMIAEoCRIiCgdkZXZpY2VzGA0gAygLMhEuaml0bGxtLnYxLkRldmljZRIZChFjYXBhYmlsaXRpZXNfanNvbhgOIAEoCRIQCghmZWF0dXJlcxgPIAMoCSJOCglQb29sU3RhdHMSGAoQcGFyYWxsZWxfcmVnaW9ucxgBIAEoAxIWCg5pbmxpbmVfcmVnaW9ucxgCIAEoAxIPCgd3b3JrZXJzGAMgASgFIn4KDE1peHR1cmVTdGF0cxIYChBiYXRjaGVkX2Rpc3BhdGNoGAEgASgDEhcKD2xvb3BlZF9kaXNwYXRjaBgCIAEoAxIdChViYXRjaGVkX2Rvd25fZGlzcGF0Y2gYAyABKAMSHAoUbG9vcGVkX2Rvd25fZGlzcGF0Y2gYBCABKAMi4QEKCk1vZGVsU3RhdHMSEAoIbW9kZWxfaWQYASABKAkSJwoJcmVzaWRlbmN5GAIgASgLMhQuaml0bGxtLnYxLlJlc2lkZW5jeRIQCghzZXNzaW9ucxgDIAEoBRIYChB0b2tlbnNfZ2VuZXJhdGVkGAQgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBSABKAMSJAoFYmF0Y2gYBiABKAsyFS5qaXRsbG0udjEuQmF0Y2hTdGF0cxIsCgxwYWdlX3NvdXJjZXMYByABKAsyFi5qaXRsbG0udjEuUGFnZVNvdXJjZXMi2AIKC1BhZ2VTb3VyY2VzEhQKDGhvc3RfdGVuc29ycxgBIAEoAxIUCgxwZWVyX3RlbnNvcnMYAiABKAMSLgoRaG9zdF90ZW5zb3JfYnl0ZXMYAyABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSLgoRcGVlcl90ZW5zb3JfYnl0ZXMYBCABKAsyEy5qaXRsbG0udjEuQnl0ZVNpemUSEwoLZXhwZXJ0X2hpdHMYBSABKAMSFQoNZXhwZXJ0X21pc3NlcxgGIAEoAxIZChFob3N0X2V4cGVydF9wYWdlcxgHIAEoAxIZChFwZWVyX2V4cGVydF9wYWdlcxgIIAEoAxIuChFwZWVyX2V4cGVydF9ieXRlcxgJIAEoCzITLmppdGxsbS52MS5CeXRlU2l6ZRIRCglwZWVyX2J1c3kYCiABKAMSGAoQcGVlcl9sb2NrX21pY3JvcxgLIAEoAyLNAwoKQmF0Y2hTdGF0cxINCgV3aWR0aBgBIAEoBRIRCglsaXZlX3Jvd3MYAiABKAUSDwoHd2FpdGluZxgDIAEoBRINCgVzdGVwcxgEIAEoAxIUCgxyb3dzX3N0ZXBwZWQYBSABKAMSEwoLam9pbnRfc3RlcHMYBiABKAMSEgoKam9pbnRfcm93cxgHIAEoAxIRCglzb2xvX3Jvd3MYCCABKAMSGQoRbWF4X3Jvd3NfcGVyX3N0ZXAYCSABKAUSHQoVbWF4X3Nlc3Npb25zX3Blcl9zdGVwGBAgASgFEhUKDXByb21wdF9jaHVua3MYCiABKAMSFAoMcHJvbXB0X3N0ZXBzGAsgASgDEhIKCmFkbWlzc2lvbnMYDCABKAMSHQoVYWRtaXNzaW9uX3dhaXRfbWlsbGlzGA0gASgDEhYKDmpvaW50X3JlZnVzYWxzGA4gASgDEhQKDGxhc3RfcmVmdXNhbBgPIAEoCRIWCg5zZXBhcmF0ZV9zdGVwcxgRIAEoAxInCgdjaG9pY2VzGBIgAygLMhYuaml0bGxtLnYxLkpvaW50Q2hvaWNlEg0KBXNlYWxzGBMgASgDEhMKC3NlYWxfbWlsbGlzGBQgASgDIoQBCgtKb2ludENob2ljZRIMCgRyb3dzGAEgASgFEg8KB3NldHRsZWQYAiABKAgSDQoFam9pbnQYAyABKAgSGQoRam9pbnRfc3RlcF9taWxsaXMYBCABKAESHAoUc2VwYXJhdGVfc3RlcF9taWxsaXMYBSABKAESDgoGcHJvYmVzGAYgASgFIvQBCgxTZXNzaW9uU3RhdHMSEgoKc2Vzc2lvbl9pZBgBIAEoCRIQCghtb2RlbF9pZBgCIAEoCRIYChB0b2tlbnNfZ2VuZXJhdGVkGAMgASgDEhgKEHRva2Vuc19wcmVmaWxsZWQYBCABKAMSEAoIcG9zaXRpb24YBSABKAUSEgoKZ2VuZXJhdGluZxgGIAEoCBIWCg5xdWV1ZV9wb3NpdGlvbhgHIAEoBRIiCgRwb29sGAggASgLMhQuaml0bGxtLnYxLlBvb2xTdGF0cxIoCgdtaXh0dXJlGAkgASgLMhcuaml0bGxtLnYxLk1peHR1cmVTdGF0cyI3Cg9HZXRTdGF0c1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSEgoKc2Vzc2lvbl9pZBgCIAEoCSKpAgoQR2V0U3RhdHNSZXNwb25zZRITCgt1bml4X21pbGxpcxgBIAEoAxIlCgZtb2RlbHMYAiADKAsyFS5qaXRsbG0udjEuTW9kZWxTdGF0cxIpCghzZXNzaW9ucxgDIAMoCzIXLmppdGxsbS52MS5TZXNzaW9uU3RhdHMSIgoHZGV2aWNlcxgEIAMoCzIRLmppdGxsbS52MS5EZXZpY2USIwoEaG9zdBgFIAEoCzIVLmppdGxsbS52MS5Ib3N0TWVtb3J5EjIKDG9yY2hlc3RyYXRvchgGIAEoCzIcLmppdGxsbS52MS5PcmNoZXN0cmF0b3JTdGF0cxIxCg9ob3N0X3BhZ2VfY2FjaGUYByABKAsyGC5qaXRsbG0udjEuSG9zdFBhZ2VDYWNoZSKnAQoRT3JjaGVzdHJhdG9yU3RhdHMSDwoHZW5hYmxlZBgBIAEoCBISCgpwcm9tb3Rpb25zGAIgASgDEhEKCWRlbW90aW9ucxgDIAEoAxIXCg9ibG9ja3NfdG9fY2FyZHMYBCABKAMSFQoNYmxvY2tzX3RvX2NwdRgFIAEoAxIqCgVtb3ZlcxgGIAMoCzIbLmppdGxsbS52MS5PcmNoZXN0cmF0b3JNb3ZlIoYBChBPcmNoZXN0cmF0b3JNb3ZlEhMKC3VuaXhfbWlsbGlzGAEgASgDEhIKCnNlc3Npb25faWQYAiABKAkSEAoIbW9kZWxfaWQYAyABKAkSDgoGYmxvY2tzGAQgASgFEgoKAnRvGAUgASgJEgsKA3doeRgGIAEoCRIOCgZtaWxsaXMYByABKAEiUgoRV2F0Y2hTdGF0c1JlcXVlc3QSEAoIbW9kZWxfaWQYASABKAkSEgoKc2Vzc2lvbl9pZBgCIAEoCRIXCg9pbnRlcnZhbF9taWxsaXMYAyABKAUiFgoUR2V0U2VydmVySW5mb1JlcXVlc3QiPAoVR2V0U2VydmVySW5mb1Jlc3BvbnNlEiMKBGluZm8YASABKAsyFS5qaXRsbG0udjEuU2VydmVySW5mbzL8AQoQVGVsZW1ldHJ5U2VydmljZRJFCghHZXRTdGF0cxIaLmppdGxsbS52MS5HZXRTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAEksKCldhdGNoU3RhdHMSHC5qaXRsbG0udjEuV2F0Y2hTdGF0c1JlcXVlc3QaGy5qaXRsbG0udjEuR2V0U3RhdHNSZXNwb25zZSIAMAESVAoNR2V0U2VydmVySW5mbxIfLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVxdWVzdBogLmppdGxsbS52MS5HZXRTZXJ2ZXJJbmZvUmVzcG9uc2UiAEKcAQoNY29tLmppdGxsbS52MUIOVGVsZW1ldHJ5UHJvdG9QAVo2Z2l0aHViLmNvbS9qaXRsbG0vaml0bGxtL3NlcnZlci9nZW4vaml0bGxtL3YxO2ppdGxsbXYxogIDSlhYqgIJSml0bGxtLlYxygIJSml0bGxtXFYx4gIVSml0bGxtXFYxXEdQQk1ldGFkYXRh6gIKSml0bGxtOjpWMWIGcHJvdG8z", [file_jitllm_v1_common, file_jitllm_v1_device, file_jitllm_v1_placement]);
 
 /**
  * @generated from message jitllm.v1.ServerInfo
@@ -228,6 +230,14 @@ export type ModelStats = Message<"jitllm.v1.ModelStats"> & {
    * @generated from field: jitllm.v1.BatchStats batch = 6;
    */
   batch?: BatchStats | undefined;
+
+  /**
+   * Where the model's cards took their pages from. Absent for a model with
+   * no device.
+   *
+   * @generated from field: jitllm.v1.PageSources page_sources = 7;
+   */
+  pageSources?: PageSources | undefined;
 };
 
 /**
@@ -236,6 +246,84 @@ export type ModelStats = Message<"jitllm.v1.ModelStats"> & {
  */
 export const ModelStatsSchema: GenMessage<ModelStats> = /*@__PURE__*/
   messageDesc(file_jitllm_v1_telemetry, 3);
+
+/**
+ * PageSources counts, summed over a model's cards, the pages they took in
+ * and where each came from: the host's frames, or another card holding it
+ * resident, copied card to card over a link faster than the host's.
+ *
+ * @generated from message jitllm.v1.PageSources
+ */
+export type PageSources = Message<"jitllm.v1.PageSources"> & {
+  /**
+   * A placed block's weight tensors.
+   *
+   * @generated from field: int64 host_tensors = 1;
+   */
+  hostTensors: bigint;
+
+  /**
+   * @generated from field: int64 peer_tensors = 2;
+   */
+  peerTensors: bigint;
+
+  /**
+   * @generated from field: jitllm.v1.ByteSize host_tensor_bytes = 3;
+   */
+  hostTensorBytes?: ByteSize | undefined;
+
+  /**
+   * @generated from field: jitllm.v1.ByteSize peer_tensor_bytes = 4;
+   */
+  peerTensorBytes?: ByteSize | undefined;
+
+  /**
+   * The expert pages a miss in a card's page space took in, and its hits.
+   *
+   * @generated from field: int64 expert_hits = 5;
+   */
+  expertHits: bigint;
+
+  /**
+   * @generated from field: int64 expert_misses = 6;
+   */
+  expertMisses: bigint;
+
+  /**
+   * @generated from field: int64 host_expert_pages = 7;
+   */
+  hostExpertPages: bigint;
+
+  /**
+   * @generated from field: int64 peer_expert_pages = 8;
+   */
+  peerExpertPages: bigint;
+
+  /**
+   * @generated from field: jitllm.v1.ByteSize peer_expert_bytes = 9;
+   */
+  peerExpertBytes?: ByteSize | undefined;
+
+  /**
+   * A card holding the page passed over because its lock was held, and the
+   * time spent asking holders for their locks.
+   *
+   * @generated from field: int64 peer_busy = 10;
+   */
+  peerBusy: bigint;
+
+  /**
+   * @generated from field: int64 peer_lock_micros = 11;
+   */
+  peerLockMicros: bigint;
+};
+
+/**
+ * Describes the message jitllm.v1.PageSources.
+ * Use `create(PageSourcesSchema)` to create a new message.
+ */
+export const PageSourcesSchema: GenMessage<PageSources> = /*@__PURE__*/
+  messageDesc(file_jitllm_v1_telemetry, 4);
 
 /**
  * BatchStats counts what a model's step loop ran. Counters, not timings: each
@@ -365,6 +453,19 @@ export type BatchStats = Message<"jitllm.v1.BatchStats"> & {
    * @generated from field: repeated jitllm.v1.JointChoice choices = 18;
    */
   choices: JointChoice[];
+
+  /**
+   * Completed prompts offered to the memory cache, and the time that took,
+   * between a prompt's first token and the step after it.
+   *
+   * @generated from field: int64 seals = 19;
+   */
+  seals: bigint;
+
+  /**
+   * @generated from field: int64 seal_millis = 20;
+   */
+  sealMillis: bigint;
 };
 
 /**
@@ -372,7 +473,7 @@ export type BatchStats = Message<"jitllm.v1.BatchStats"> & {
  * Use `create(BatchStatsSchema)` to create a new message.
  */
 export const BatchStatsSchema: GenMessage<BatchStats> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 4);
+  messageDesc(file_jitllm_v1_telemetry, 5);
 
 /**
  * JointChoice is how the step loop runs a decode step of `rows` rows: as one
@@ -421,7 +522,7 @@ export type JointChoice = Message<"jitllm.v1.JointChoice"> & {
  * Use `create(JointChoiceSchema)` to create a new message.
  */
 export const JointChoiceSchema: GenMessage<JointChoice> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 5);
+  messageDesc(file_jitllm_v1_telemetry, 6);
 
 /**
  * @generated from message jitllm.v1.SessionStats
@@ -478,7 +579,7 @@ export type SessionStats = Message<"jitllm.v1.SessionStats"> & {
  * Use `create(SessionStatsSchema)` to create a new message.
  */
 export const SessionStatsSchema: GenMessage<SessionStats> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 6);
+  messageDesc(file_jitllm_v1_telemetry, 7);
 
 /**
  * @generated from message jitllm.v1.GetStatsRequest
@@ -502,7 +603,7 @@ export type GetStatsRequest = Message<"jitllm.v1.GetStatsRequest"> & {
  * Use `create(GetStatsRequestSchema)` to create a new message.
  */
 export const GetStatsRequestSchema: GenMessage<GetStatsRequest> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 7);
+  messageDesc(file_jitllm_v1_telemetry, 8);
 
 /**
  * @generated from message jitllm.v1.GetStatsResponse
@@ -554,7 +655,7 @@ export type GetStatsResponse = Message<"jitllm.v1.GetStatsResponse"> & {
  * Use `create(GetStatsResponseSchema)` to create a new message.
  */
 export const GetStatsResponseSchema: GenMessage<GetStatsResponse> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 8);
+  messageDesc(file_jitllm_v1_telemetry, 9);
 
 /**
  * OrchestratorStats is the server moving blocks on its own initiative: a
@@ -603,7 +704,7 @@ export type OrchestratorStats = Message<"jitllm.v1.OrchestratorStats"> & {
  * Use `create(OrchestratorStatsSchema)` to create a new message.
  */
 export const OrchestratorStatsSchema: GenMessage<OrchestratorStats> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 9);
+  messageDesc(file_jitllm_v1_telemetry, 10);
 
 /**
  * OrchestratorMove is one move the orchestrator made.
@@ -657,7 +758,7 @@ export type OrchestratorMove = Message<"jitllm.v1.OrchestratorMove"> & {
  * Use `create(OrchestratorMoveSchema)` to create a new message.
  */
 export const OrchestratorMoveSchema: GenMessage<OrchestratorMove> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 10);
+  messageDesc(file_jitllm_v1_telemetry, 11);
 
 /**
  * @generated from message jitllm.v1.WatchStatsRequest
@@ -686,7 +787,7 @@ export type WatchStatsRequest = Message<"jitllm.v1.WatchStatsRequest"> & {
  * Use `create(WatchStatsRequestSchema)` to create a new message.
  */
 export const WatchStatsRequestSchema: GenMessage<WatchStatsRequest> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 11);
+  messageDesc(file_jitllm_v1_telemetry, 12);
 
 /**
  * @generated from message jitllm.v1.GetServerInfoRequest
@@ -699,7 +800,7 @@ export type GetServerInfoRequest = Message<"jitllm.v1.GetServerInfoRequest"> & {
  * Use `create(GetServerInfoRequestSchema)` to create a new message.
  */
 export const GetServerInfoRequestSchema: GenMessage<GetServerInfoRequest> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 12);
+  messageDesc(file_jitllm_v1_telemetry, 13);
 
 /**
  * @generated from message jitllm.v1.GetServerInfoResponse
@@ -716,7 +817,7 @@ export type GetServerInfoResponse = Message<"jitllm.v1.GetServerInfoResponse"> &
  * Use `create(GetServerInfoResponseSchema)` to create a new message.
  */
 export const GetServerInfoResponseSchema: GenMessage<GetServerInfoResponse> = /*@__PURE__*/
-  messageDesc(file_jitllm_v1_telemetry, 13);
+  messageDesc(file_jitllm_v1_telemetry, 14);
 
 /**
  * @generated from service jitllm.v1.TelemetryService

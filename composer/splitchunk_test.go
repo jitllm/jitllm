@@ -19,7 +19,7 @@ func TestSplitChunksHoldWholeAlignments(t *testing.T) {
 	split := 0
 	for _, lanes := range []int{32, 16, 8, 1} {
 		dev := Device{Kind: DeviceGPU, Slots: 80 * 2048, Lanes: lanes, Units: 80}
-		prof := r.Profiles[DeviceGPU].on(dev)
+		prof := r.Profile(DeviceGPU).on(dev)
 		i := slices.IndexFunc(prof.Passes, func(p Pass) bool { return p.Name() == SplitRange{}.Name() })
 		if i < 0 {
 			t.Fatal("the card's profile runs no SplitRange")

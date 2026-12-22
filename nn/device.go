@@ -61,15 +61,19 @@ func (p *RowsPart) Kind() Part {
 	return p.Part
 }
 
-// PictureRowsDevice runs a RowsPart over live rows: in the graph's input
-// rows, out its output's, req the request's words, pos the positions' and
-// toks the rows' tokens (each nil where the graph reads none); false where
-// the device does not. PrepRows forms p and holds its tensors and a call's
-// buffers, at placement, so no call forms it; false where the device does
-// not serve it.
-type PictureRowsDevice interface {
-	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
+// RowsRunner runs a RowsPart over live rows: in the graph's input
+// rows, a value of its inputs in order, out its output's, req the request's
+// words, pos the positions' and toks the rows' tokens (each nil where the
+// graph reads none); false where the device does not. PrepRows forms p and
+// holds its tensors and a call's buffers, at placement, so no call forms
+// it; false where the device does not serve it.
+//
+// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
+// the device giving back its form and tensors once no placement holds it.
+type RowsRunner interface {
+	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
 	PrepRows(p *RowsPart) bool
+	ReleaseRows(p *RowsPart)
 }
 
 // Packed is a weight already in the device layout: three spans of a jlm
@@ -246,6 +250,13 @@ type Head struct {
 	// device serving SampleK forms, once, whatever k, the cuts and the
 	// repeat window.
 	SampleWalk *graph.Graph
+	// Draws is the graph a device draws a joint step's row of each form by
+	// (RowDraws, DrawArgs.Form), nil for a form it leaves to the host:
+	// Draws[DrawWalk] is SampleWalk, and a draw with no top-k and no cut or
+	// top-p or min-p alone (DrawRow, DrawCut) the whole row's walk over its
+	// SampleMaxK best (graph.SampleWalk's Whole). A device forms each once,
+	// whatever the rows' words and windows.
+	Draws [DrawForms]*graph.Graph
 	// PickGraph is the label pick over the logits (graph.Pick at PickMax),
 	// and PickHead the head projecting the picked rows alone (graph.Head with
 	// Pick): what a device serving Pick forms, once, whatever the labels.
@@ -355,6 +366,33 @@ type Head struct {
 	// rest of its rows would otherwise each cost a vocabulary of readback.
 	// Zero is every row.
 	LogitRows int
+	// RowDraws, on a LayersRows step of a tier that sets Tokens (RowTokens),
+	// is each wanted row's draw, in the wanted rows' order: the tier draws
+	// each row's token as SampleK draws one row's, its own K, penalties,
+	// window and walk, sets Tokens and Sampled, and reads back the logits of
+	// the first HostRows wanted rows alone. A tier that cannot sets Tokens
+	// to the greedy tokens and reads back every wanted row's logits, as
+	// RowLogits asks, with Sampled false.
+	RowDraws []RowDraw
+	HostRows int
+}
+
+// RowDraw is one wanted row's draw in a joint step (Head.RowDraws), its
+// words those of a one-row draw (Head.SampleK, SamplePenalty, SampleWindow,
+// SampleLog, WalkArgs). A K of 1 is the row's largest logit after its
+// penalties; a host row's draw is that at no penalty, its token unread.
+// Form is the draw's form (Head.Draws), its words K and Walk whatever it is.
+// The rows of one form follow each other, in the forms' order, the walks
+// last. A device that draws a row whose token may lie past the candidates
+// it read (graph.SampleWalk's Whole) sets its token to the vocabulary's
+// size and reads its logits back with the host's: the host draws it.
+type RowDraw struct {
+	K       int
+	Penalty Penalties
+	Window  []float32
+	Log     *WindowLog
+	Walk    [11]float32
+	Form    DrawForm
 }
 
 // WantedRows is how many of a step's n rows want the head (LogitRows).
@@ -701,7 +739,7 @@ type LayerPlan struct {
 	// default (a vision tower's picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
-	// call is one whole run, never a chunk of one. A vision segment's blocks
+	// call is one whole run, never a chunk of one. A stated run's blocks
 	// are this; their MLP and rotary are the text kit's fields (UngatedFFN,
 	// NRot over Layers' cs).
 	NonCausal bool
@@ -714,10 +752,19 @@ type LayerPlan struct {
 	// key heads after an RMSNorm trunk of 8): a device runs it in a scratch
 	// set of its own rather than declining it for the trunk's geometry.
 	HeadSet bool
-	// Tower says a NonCausal block is the model's tower's (its vision or audio
-	// segment), which a device runs in a scratch set apart from a non-causal
-	// text model's: d1-omni's encoder beside its vision tower.
-	Tower bool
+	// HeadTrunk says a NonCausal block is of the trunk a decision head reads
+	// out (the blocks before Trunk of a call whose Head is stated): one call
+	// runs the trunk and its head, so a device that resizes this block's
+	// scratch set moves the head's set with it. Every other non-causal
+	// call -- a plain encoder's, a stated run's -- sizes its sets alone.
+	HeadTrunk bool
+	// Run is the first block of the stated run a NonCausal block is
+	// one of, and 0 for a block of the model's own block space. Each stated
+	// a run's blocks are one call, whose rows the run's entry gives and
+	// whose residual and heads are its own, so a device sizes a scratch set
+	// per run rather than one for two calls that size independently
+	// (d1-omni's encoder beside its vision tower, its audio beside both).
+	Run int32
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//
@@ -895,11 +942,11 @@ type FormReleaser interface {
 	ReleaseForms(lo, hi int)
 }
 
-// CodeComposer is a device that composes block li's code from plan p alone,
-// where it does not hold the block: its weights bind when the block is
-// placed there.
+// CodeComposer is a device that composes the code of each block of lis from
+// its plan in ps alone, where it does not hold the block: its weights bind
+// when the block is placed there.
 type CodeComposer interface {
-	ComposeCode(li int, p *LayerPlan)
+	ComposeCode(lis []int, ps []*LayerPlan)
 }
 
 type LayerDevice interface {
@@ -1068,12 +1115,12 @@ type RowsReserver interface {
 
 // RowChunker is an optional RowsReserver whose non-causal set may take a
 // picture in row chunks when the whole does not fit (paging is the design):
-// TowerChunk, read after ReserveRows, is the rows a call takes (0: the
+// RowsChunk, read after ReserveRows, is the rows a call takes (0: the
 // picture goes whole). Such a picture runs block by block, every chunk's
 // phase 1 (its k and v written at its rows of keys) before any chunk's phase
 // 2 (its queries over every key, and the rest of the block on its rows).
 type RowChunker interface {
-	TowerChunk() int
+	RowsChunk() int
 	LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs RopeTables) bool
 }
 
@@ -1589,6 +1636,22 @@ type BlockPlanner interface {
 	PlanBlocks(n int, history, head uint64) bool
 }
 
+// RunPlacer places the runs a placement's plan steers to its devices side by
+// side: each device's run offered from a goroutine of its own between
+// BeginRuns and EndRuns, where an offer goes to its run's device alone and
+// declines rather than trying another. What a run declined, and the rest of
+// that run, the caller offers one block at a time after EndRuns.
+type RunPlacer interface {
+	// PlannedRuns is blocks [lo, hi) cut into the runs the plan (PlanBlocks)
+	// steers to one device each, in order, every device in one run at most:
+	// nil where the plan does not cover them yet, or names one device.
+	PlannedRuns(lo, hi int) [][2]int
+	// BeginRuns takes the devices for model's offers side by side; false
+	// where it cannot, and nothing is held.
+	BeginRuns(model uint64) bool
+	EndRuns()
+}
+
 // PagePlanner is told the whole bytes of each block a placement will offer,
 // in order, after PlanBlocks, and answers whether its devices hold every one
 // whole beside the history and the head PlanBlocks named. Where they do
@@ -1724,14 +1787,14 @@ type RecRowsDevice interface {
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// TowerParts is a device running a vision tower's parts apart from its
+// StatedParts is a device running a vision tower's parts apart from its
 // blocks: a square's entry, picture class class's of sample format px, over
 // the picture's words into its n patch rows; a banded entry's band, its band
 // form key over the band the request names, added into its accumulator,
 // every band before the entry; the head over the rows the last block left
 // into the projected rows; and tap j over the rows its block left. req is
 // the square's request words and pos its live rows and positions.
-type TowerParts interface {
+type StatedParts interface {
 	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
 	Band(class int, key uint8, pic, req, pos []uint32, n int) error
 	Head(n int, req, pos []uint32, in, out []float32) error

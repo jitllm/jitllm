@@ -177,6 +177,7 @@ type batchCounters struct {
 	steps, rowsStepped, jointSteps, jointRows, soloRows atomic.Int64
 	maxRows, maxSessions                                atomic.Int32
 	promptChunks, promptSteps                           atomic.Int64
+	seals, sealNs                                       atomic.Int64
 	admissions, admitWait                               atomic.Int64
 	refusals, separateSteps                             atomic.Int64
 	// kvWaits counts admissions put off because the card's room for history
@@ -773,6 +774,7 @@ func (lp *stepLoop) iterate() {
 	grouped := 0
 	if n := lp.groupCount(); n > 1 {
 		if grouped = len(lp.rows); lp.grouping(grouped) {
+			lp.sealPrompts()
 			lp.decodeGroupedTimed(n, grouped)
 			return
 		}
@@ -795,6 +797,7 @@ func (lp *stepLoop) iterate() {
 	units = lp.promptUnits(units, min(budget, room), apart)
 	lp.units = units
 	if len(units) == 0 {
+		lp.sealPrompts()
 		if lp.turnWaits > 0 {
 			lp.awaitTurn()
 		}
@@ -829,6 +832,9 @@ func (lp *stepLoop) iterate() {
 	}
 	// The tokens this step feeds become text and events while it runs.
 	lp.post.start()
+	// A prompt the last step completed is sealed once its first token is
+	// sampled and handed to the helper, before this step moves its history.
+	lp.sealPrompts()
 	t0 := time.Now()
 	lp.step(units)
 	d := time.Since(t0)
@@ -840,7 +846,6 @@ func (lp *stepLoop) iterate() {
 		lp.groupChoice.observe(grouped, true, d)
 	}
 	lp.post.wait()
-	lp.sealPrompts()
 }
 
 // sealJob is a row whose prompt just ran, and the logits it ended on.
@@ -850,25 +855,47 @@ type sealJob struct {
 }
 
 // sealPrompts offers each completed prompt's history to the memory cache
-// (Instance.SealPrompt). It runs between steps, outside the time the step budget
-// and the fairness quantum are fitted to: nothing has moved on since the prompt
-// ended, because the row's next token is sampled at the next step.
+// (Instance.SealPrompt). It runs after the rows' first tokens are sampled and
+// before the step that moves their history, outside the time the step budget
+// and the fairness quantum are fitted to, so the first token is not held
+// behind it.
 func (lp *stepLoop) sealPrompts() {
-	for _, j := range lp.sealing {
-		if j.r.isDone() {
+	for i, j := range lp.sealing {
+		if j.r == nil || j.r.isDone() {
 			continue // the loop never touches a retired row's instance
 		}
-		in, err := j.r.s.ms.Hold(lp.ctx, engine.PhasePrefill)
-		if err == nil {
-			err = in.SealPrompt(j.logits)
-			j.r.s.ms.Unhold(in)
-		}
-		if err != nil {
+		lp.sealing[i].r = nil
+		if err := lp.seal(j); err != nil {
 			lp.finish(j.r, FinishError, "", err)
 		}
 	}
 	clear(lp.sealing)
 	lp.sealing = lp.sealing[:0]
+}
+
+// sealOwed seals r's prompt where its seal is still owed: a row retired at
+// its first token is sealed before the loop lets its instance go.
+func (lp *stepLoop) sealOwed(r *row) error {
+	for i, j := range lp.sealing {
+		if j.r == r {
+			lp.sealing[i].r = nil
+			return lp.seal(j)
+		}
+	}
+	return nil
+}
+
+func (lp *stepLoop) seal(j sealJob) error {
+	in, err := j.r.s.ms.Hold(lp.ctx, engine.PhasePrefill)
+	if err != nil {
+		return err
+	}
+	t0 := time.Now()
+	err = in.SealPrompt(j.logits)
+	lp.stats.sealNs.Add(int64(time.Since(t0)))
+	lp.stats.seals.Add(1)
+	j.r.s.ms.Unhold(in)
+	return err
 }
 
 // decodeUnits samples every decoding row's next token from the logits its
@@ -912,28 +939,32 @@ func (lp *stepLoop) nextToken(r *row) bool {
 		lp.finish(r, FinishMaxTokens, "", nil)
 		return false
 	}
-	in, err := r.s.ms.Hold(lp.askCtx(), engine.PhaseGenerate)
-	if err != nil {
-		if !lp.notYet(err) {
-			lp.finish(r, FinishError, "", err)
-		}
-		return false
-	}
 	next := r.tok
-	if !r.tokSet {
-		next, err = in.Sample(&r.sampler, r.logits)
-	}
 	var tlp *TokenLogprob
-	switch {
-	case err == nil && r.sampled:
-		tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, r.logits, next)
-	case err == nil:
-		tlp, err = takeLogprob(in, r.logprobs, vocab, r.logits, next)
-	}
-	r.s.ms.Unhold(in)
-	if err != nil {
-		lp.finish(r, FinishError, "", err)
-		return false
+	// A token its step left, with nothing reading the row, needs the
+	// instance no more.
+	if !r.tokSet || !lp.drawRow(r) {
+		in, err := r.s.ms.Hold(lp.askCtx(), engine.PhaseGenerate)
+		if err != nil {
+			if !lp.notYet(err) {
+				lp.finish(r, FinishError, "", err)
+			}
+			return false
+		}
+		if !r.tokSet {
+			next, err = in.Sample(&r.sampler, r.logits)
+		}
+		switch {
+		case err == nil && r.sampled:
+			tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, r.logits, next)
+		case err == nil:
+			tlp, err = takeLogprob(in, r.logprobs, vocab, r.logits, next)
+		}
+		r.s.ms.Unhold(in)
+		if err != nil {
+			lp.finish(r, FinishError, "", err)
+			return false
+		}
 	}
 	if lp.sampleTap != nil {
 		lp.sampleTap(r.sampler.Temp, r.logits, next)
@@ -1408,6 +1439,9 @@ func (lp *stepLoop) promptIn(r *row, logits []float32) {
 func (lp *stepLoop) finish(r *row, reason FinishReason, stop string, err error) {
 	// The helper may hold r's last token; its event goes before the end.
 	lp.post.wait()
+	if serr := lp.sealOwed(r); serr != nil && err == nil {
+		reason, err = FinishError, serr
+	}
 	if err == nil && (reason == FinishMaxTokens || reason == FinishEOS || reason == FinishCancelled) {
 		if rest, think := r.stream.flush(); rest != "" || think != "" {
 			r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: rest, Think: think, Index: r.n}})
@@ -1703,6 +1737,8 @@ func (lp *stepLoop) pb() *v1.BatchStats {
 		AdmissionWaitMillis: time.Duration(c.admitWait.Load()).Milliseconds(),
 		JointRefusals:       c.refusals.Load(),
 		SeparateSteps:       c.separateSteps.Load(),
+		Seals:               c.seals.Load(),
+		SealMillis:          time.Duration(c.sealNs.Load()).Milliseconds(),
 	}
 	for _, ch := range lp.choice.snapshot() {
 		out.Choices = append(out.Choices, &v1.JointChoice{

@@ -5,7 +5,7 @@ package sched
 import (
 	"runtime"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // QoS classes (sys/qos.h). macOS exposes no processor affinity; on Apple
@@ -36,12 +36,12 @@ func LoadQoS(eClass uint32) QoS {
 	if q.eClass == 0 {
 		q.eClass = defaultEQoSClass
 	}
-	l, err := ffi.Open("/usr/lib/libSystem.B.dylib")
+	l, err := cfunc.Open("/usr/lib/libSystem.B.dylib")
 	if err != nil || !l.Has("pthread_set_qos_class_self_np") || !l.Has("qos_class_self") {
 		return q
 	}
-	q.set = ffi.Fn2[int32, uint32, int32](l, "pthread_set_qos_class_self_np")
-	q.self = ffi.Fn0[uint32](l, "qos_class_self")
+	q.set = cfunc.Fn2[int32, uint32, int32](l, "pthread_set_qos_class_self_np")
+	q.self = cfunc.Fn0[uint32](l, "qos_class_self")
 	return q
 }
 

@@ -17,15 +17,15 @@ import (
 // for tensor and byte for byte it is that padding and not a block here; a
 // tower whose last block is its own (llava-phi-3's) runs every block it
 // states.
-func dropPaddedBlock(s *jlm.Source, p *projStates) error {
-	if p == nil || p.Blocks != "padded" || s.Vision == nil || s.Vision.NLayer < 2 {
+func dropPaddedBlock(s *source, p *projStates) error {
+	if p == nil || p.Blocks != "padded" || s.front == nil || s.front.NLayer < 2 {
 		return nil
 	}
-	last, prev := int32(s.Vision.NLayer-1), int32(s.Vision.NLayer-2)
+	last, prev := int32(s.front.NLayer-1), int32(s.front.NLayer-2)
 	of := func(b int32) map[jlm.Role]*jlm.Tensor {
 		m := map[jlm.Role]*jlm.Tensor{}
 		for i := range s.Tensors {
-			if t := &s.Tensors[i]; t.Role.Vision() && t.Block == b {
+			if t := &s.Tensors[i]; t.Owner == jlm.OwnerOther && t.Block == b {
 				m[t.Role] = t
 			}
 		}
@@ -54,7 +54,7 @@ func dropPaddedBlock(s *jlm.Source, p *projStates) error {
 			return nil
 		}
 	}
-	s.Tensors = slices.DeleteFunc(s.Tensors, func(t jlm.Tensor) bool { return t.Role.Vision() && t.Block == last })
-	s.Vision.NLayer--
+	s.Tensors = slices.DeleteFunc(s.Tensors, func(t jlm.Tensor) bool { return t.Owner == jlm.OwnerOther && t.Block == last })
+	s.front.NLayer--
 	return nil
 }

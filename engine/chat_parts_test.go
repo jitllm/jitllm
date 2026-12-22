@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/model"
-
-	"github.com/jitllm/jitllm/tok/jinja"
 )
 
 // TestImagePartsReachABothShapeTemplate: a template that reads `content` as
@@ -21,7 +19,7 @@ func TestImagePartsReachABothShapeTemplate(t *testing.T) {
 		`{%- elif p['type'] == 'text' -%}{{ p['text'] }}{%- endif -%}{%- endfor -%}{%- endif -%}</turn>{%- endfor -%}`
 	const str = `{%- for m in messages -%}<turn>{{ m['content'] }}</turn>{%- endfor -%}`
 	render := func(src string, images int, mark string) (string, error) {
-		tpl, err := jinja.Compile(src)
+		tpl, err := model.CompileChat(src)
 		if err != nil {
 			t.Fatal(err)
 		}

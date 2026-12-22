@@ -1,11 +1,11 @@
 package composer
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/convert/gather"
 	"github.com/jitllm/jitllm/engine/device/cpu"
 	"github.com/jitllm/jitllm/graph"
 )
@@ -121,7 +121,7 @@ func TestComposedCPUPatchifyTiles(t *testing.T) {
 
 // TestComposedCPUUntile puts a picture's merge windows, laid out in
 // Qwen2.5-VL's window order (get_window_index), back in raster order on the
-// CPU (gather.Untile, as the converter states it): each output row the input row of the cell at its
+// CPU (graph.UntileRows, as the converter states it): each output row the input row of the cell at its
 // raster index, the windows at the edges cut. Windows stated one narrower,
 // which order the rows otherwise, are the violation it must see.
 func TestComposedCPUUntile(t *testing.T) {
@@ -131,7 +131,7 @@ func TestComposedCPUUntile(t *testing.T) {
 	for _, c := range []struct{ gh, gw, win int }{{3, 4, 4}, {6, 8, 4}, {7, 5, 4}, {9, 9, 2}, {1, 1, 4}} {
 		n := c.gh * c.gw
 		form := func(win int) []Code {
-			op, err := gather.Untile(M, win)
+			op, err := untileRefused(M, win)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +139,7 @@ func TestComposedCPUUntile(t *testing.T) {
 			x := b.In("cells", E)
 			b.G.Values[x].Rows = n
 			b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{x}, []graph.Result{{Name: "raster", Width: E, Rows: n}}, nil,
-				statedGather(op), nil, nil)[0])
+				op, nil, nil)[0])
 			if err := graph.Verify(b.G, graph.Facts{}); err != nil {
 				t.Fatal(err)
 			}
@@ -191,4 +191,13 @@ func TestComposedCPUUntile(t *testing.T) {
 		}
 		t.Logf("%dx%d merge windows in windows of %d: every row back at its raster place", c.gh, c.gw, c.win)
 	}
+}
+
+// untileRefused is graph.UntileRows with the bounds a statement is held to
+// before it builds one: a merge and a window of at least one.
+func untileRefused(merge, window int) (graph.Attrs, error) {
+	if merge < 1 || window < 1 {
+		return graph.Attrs{}, fmt.Errorf("an untile of %d-cell merges in windows of %d cells", merge, window)
+	}
+	return graph.UntileRows(merge, window), nil
 }

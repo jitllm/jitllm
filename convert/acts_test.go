@@ -230,7 +230,7 @@ func TestStatedActivationsAreTheReferences(t *testing.T) {
 			inner := *c.cfg.Config
 			cfg := &Config{Name: c.cfg.Name, Stated: c.cfg.Stated, Config: &inner}
 			cfg.NLayer = 2
-			s := &jlm.Source{Config: cfg.Config}
+			s := newSource(&jlm.Source{Config: cfg.Config})
 			for li := range int32(2) {
 				s.Tensors = append(s.Tensors, jlm.Tensor{Role: jlm.RoleFFNUp, Block: li})
 				if c.gated {
@@ -240,7 +240,7 @@ func TestStatedActivationsAreTheReferences(t *testing.T) {
 					s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: li})
 				}
 			}
-			if err := StateActivations(cfg, s); err != nil {
+			if err := StateActivations(cfg, s.Source); err != nil {
 				t.Fatal(err)
 			}
 			e := cfg.ActAt(0)

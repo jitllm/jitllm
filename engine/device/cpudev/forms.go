@@ -22,6 +22,9 @@ type Forms struct {
 	reg    *composer.Registry
 	// reg32 is reg with histories kept at f32 (composer.Registry.WithoutHalves).
 	reg32 *composer.Registry
+	// float is reg and reg32 forming no int8 or split kernels, made once so
+	// their Keys' registry words are walked once.
+	float [2]*composer.Registry
 	m     map[composer.Key]*built
 	// asks counts Of's calls, a cached form's among them, and took their
 	// time in nanoseconds, summed over calls made side by side.
@@ -69,18 +72,22 @@ func (c *Forms) Of(req composer.Request, gr *graph.Graph, rows int, apart, whole
 		c.reg = composer.Default()
 		c.reg.CallWork = cost.CallIssued
 		c.reg32 = c.reg.WithoutHalves(composer.DeviceCPU)
+		for i, r := range []*composer.Registry{c.reg, c.reg32} {
+			c.float[i] = r.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		}
 	}
 	if c.m == nil {
 		c.m = map[composer.Key]*built{}
 	}
 	reg := c.reg
-	c.mu.Unlock()
+	i := 0
 	if f32 {
-		reg = c.reg32
+		reg, i = c.reg32, 1
 	}
 	if float {
-		reg = reg.WithoutInt8(composer.DeviceCPU).WithoutSplits(composer.DeviceCPU)
+		reg = c.float[i]
 	}
+	c.mu.Unlock()
 	key, codes, err := reg.Form(req)
 	if err != nil {
 		return nil, err

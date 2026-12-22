@@ -45,7 +45,7 @@ func runWordSum(cpuOn cpuArm, p Prim, R int, words []uint32) ([]uint32, []float3
 	if err != nil {
 		return nil, nil, err
 	}
-	ks, err := reg.Profiles[DeviceCPU].on(dev).run([]*Kernel{k}, dev)
+	ks, err := reg.Profile(DeviceCPU).on(dev).run([]*Kernel{k}, dev)
 	if err != nil {
 		return nil, nil, err
 	}

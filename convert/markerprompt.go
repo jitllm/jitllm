@@ -33,7 +33,8 @@ func (b *promptBuilder) text(s string) uint32 {
 // writes it, its sequence cut to maxLen tokens (decision.max_tokens; 0 where
 // the file is silent, the statement's). A model with no marker head states
 // none.
-func StateMarkerPrompt(s *jlm.Source, readout string, maxLen int64) error {
+func StateMarkerPrompt(from *jlm.Source, readout string, maxLen int64) error {
+	s := newSource(from)
 	c, v := s.Config, s.Vocab
 	if c == nil || c.Flags2&(jlm.Flag2HeadBlocks|jlm.Flag2MarkerPointer) == 0 {
 		return nil

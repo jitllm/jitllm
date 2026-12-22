@@ -31,9 +31,9 @@ func (bf *blockFacts) markerEps() float64 {
 
 // markerEpsOf is the epsilon of the first LayerNorm of c's first head
 // block's stated graph: the scorer's norm shares it.
-func markerEpsOf(c *jlm.Config, s *jlm.Source, names tensorNames) (float64, error) {
+func markerEpsOf(c *jlm.Config, s *source, names tensorNames) (float64, error) {
 	li := int(c.NLayer)
-	g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+	g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
 	if err != nil {
 		return 0, fmt.Errorf("convert: the marker head's first block: %w", err)
 	}
@@ -48,11 +48,11 @@ func markerEpsOf(c *jlm.Config, s *jlm.Source, names tensorNames) (float64, erro
 // frontFacts are what a part outside the blocks is stated over: the model's
 // facts as a block's graph reads them, the tensors the container stores
 // model-wide in place of a block's, the part's own (frontPart).
-func frontFacts(c *jlm.Config, s *jlm.Source, names tensorNames, p frontPart) *blockFacts {
-	bf := blockFactsOf(c, s, 0, names)
+func frontFacts(c *jlm.Config, s *source, names tensorNames, p frontPart) *blockFacts {
+	bf := blockFactsOf(c, s, 0, jlm.OwnerTokens, names)
 	bf.facts = graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}
 	for _, t := range s.Tensors {
-		if t.Block != jlm.DenseBlock || t.Role.Vision() || predictRole(t.Role) || t.Index >= 0 {
+		if t.Block != jlm.DenseBlock || t.Owner == jlm.OwnerOther || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -71,7 +71,7 @@ func frontFacts(c *jlm.Config, s *jlm.Source, names tensorNames, p frontPart) *b
 // predictFacts are frontFacts over prediction block li's own entry and head
 // tensors in place of the model's, the trunk's token table standing in for
 // one the block does not carry.
-func predictFacts(c *jlm.Config, s *jlm.Source, names tensorNames, li int) *blockFacts {
+func predictFacts(c *jlm.Config, s *source, names tensorNames, li int) *blockFacts {
 	bf := frontFacts(c, s, names, frontPart{})
 	bf.facts = graph.Facts{Inventory: map[jlm.Role]graph.Shape{}}
 	for _, t := range s.Tensors {
@@ -101,7 +101,8 @@ func predictFacts(c *jlm.Config, s *jlm.Source, names tensorNames, li int) *bloc
 // stores one; the output norm alone where the model stores one. Each is
 // held to what the container stores (graph.Verify), each op it runs added to
 // taken, by its part, where that is not nil.
-func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
+func StateFront(c *jlm.Config, from *jlm.Source, taken map[string]bool) error {
+	s := newSource(from)
 	var parts map[string][]mjBlockOp
 	if err := json.Unmarshal(frontJSON, &parts); err != nil {
 		return fmt.Errorf("convert: front.json: %w", err)
@@ -116,6 +117,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return fmt.Errorf("convert: front.json's %s: %w", name, err)
 		}
 	}
+	bound := map[jlm.Role]bool{}
 	state := func(part, as string, p frontPart, li int) error {
 		bf := frontFacts(c, s, names, p)
 		if li >= 0 && p.collapsed {
@@ -128,7 +130,7 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			ran = map[string]bool{}
 		}
 		b := graph.NewBlock(li)
-		if err := g.run(b, parts[part], bf, li, ran); err != nil {
+		if err := g.run(b, parts[part], bf, li, 0, ran); err != nil {
 			return fmt.Errorf("convert: the stated %s: %w", as, err)
 		}
 		for f := range ran {
@@ -136,6 +138,11 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 		}
 		if err := graph.Verify(b.G, bf.facts); err != nil {
 			return fmt.Errorf("convert: the stated %s: %w", as, err)
+		}
+		for _, o := range b.G.Ops {
+			for _, w := range o.Weight {
+				bound[w.Role] = true
+			}
 		}
 		e, err := graph.Encode(b.G)
 		if err != nil {
@@ -222,16 +229,71 @@ func StateFront(c *jlm.Config, s *jlm.Source, taken map[string]bool) error {
 			return err
 		}
 	}
+	return readsEveryStated(c, s, names, bound, reads)
+}
+
+// readsEveryStated refuses a source whose container would hold a model-wide
+// tensor no stated program binds -- the parts outside the blocks, in bound,
+// and the blocks themselves, whose graphs bind model-wide tensors too
+// (Qwen3.5's n-gram table, read by its block's own pre-read). What no program
+// reads cannot be run, and the file is in front of a person here.
+//
+// The rotary's factors are the step's table's, built from the rotary itself
+// (model.RopeFor) rather than bound as a weight, and the towers' tensors are
+// held to the tower's own statement. A block graph that does not decode here
+// leaves the check unable to name an unread tensor, so it names none; the
+// graph's own statement refuses it where it is built.
+func readsEveryStated(c *jlm.Config, s *source, names tensorNames, bound map[jlm.Role]bool, headStated bool) error {
+	bg := &c.Blocks
+	seen := map[uint16]bool{}
+	for li := range min(len(bg.Of), int(c.NLayer+c.PredictionBlocks())) {
+		if seen[bg.Of[li]] {
+			continue
+		}
+		seen[bg.Of[li]] = true
+		g, err := graph.Decode([]byte(bg.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
+		if err != nil {
+			return nil
+		}
+		for _, o := range g.Ops {
+			for _, w := range o.Weight {
+				bound[w.Role] = true
+			}
+		}
+	}
+	for _, t := range s.Tensors {
+		if t.Block != jlm.DenseBlock || t.Owner == jlm.OwnerOther || bound[t.Role] {
+			continue
+		}
+		switch t.Role {
+		case jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort, jlm.RoleRopeFactorsLong:
+			continue
+		case jlm.RoleOutput:
+			// Only the head program reads the output projection (front.json:
+			// pool and tag read output_norm alone), and it is stated only
+			// where the readout reads logits -- headStated, the caller's own
+			// `reads`, passed rather than recomputed here so the two cannot
+			// drift. A statement that names a class must name a head tensor
+			// all the same (parseModelJSON refuses one that does not), so an
+			// embedding model's and a token classifier's head reach the
+			// container unread. That is dead weight, not a file nothing can
+			// run; dropping it is in .notes/open-questions.md.
+			if !headStated {
+				continue
+			}
+		}
+		return fmt.Errorf("convert: the container would hold %s, which no stated part reads", t.Role)
+	}
 	return nil
 }
 
 // predictHeadFacts are frontFacts over the model's tensors and prediction
 // block li's own beside them, its entry's and head's aside: the head's read
 // of the streams binds the block's own mix.
-func predictHeadFacts(c *jlm.Config, s *jlm.Source, names tensorNames, p frontPart, li int) *blockFacts {
+func predictHeadFacts(c *jlm.Config, s *source, names tensorNames, p frontPart, li int) *blockFacts {
 	bf := frontFacts(c, s, names, p)
 	for _, t := range s.Tensors {
-		if int(t.Block) != c.PageOf(li) || t.Role.Vision() || predictRole(t.Role) || t.Index >= 0 {
+		if int(t.Block) != c.PageOf(li) || t.Owner == jlm.OwnerOther || predictRole(t.Role) || t.Index >= 0 {
 			continue
 		}
 		sh := graph.Shape{K: int(t.Dims[0])}
@@ -248,7 +310,7 @@ func predictHeadFacts(c *jlm.Config, s *jlm.Source, names tensorNames, p frontPa
 
 // headMixRoles are the tensors the head's stated read of the streams binds
 // over the model's tensors, nil on a model that states no streams.
-func headMixRoles(c *jlm.Config, s *jlm.Source, names tensorNames) map[jlm.Role]bool {
+func headMixRoles(c *jlm.Config, s *source, names tensorNames) map[jlm.Role]bool {
 	n := statedStreams(c)
 	if n < 2 {
 		return nil
@@ -272,7 +334,7 @@ func headMixRoles(c *jlm.Config, s *jlm.Source, names tensorNames) map[jlm.Role]
 }
 
 // storesAny reports whether s stores one of roles for block li.
-func storesAny(s *jlm.Source, li int, roles map[jlm.Role]bool) bool {
+func storesAny(s *source, li int, roles map[jlm.Role]bool) bool {
 	for _, t := range s.Tensors {
 		if int(t.Block) == s.Config.PageOf(li) && t.Index < 0 && roles[t.Role] {
 			return true
@@ -282,7 +344,7 @@ func storesAny(s *jlm.Source, li int, roles map[jlm.Role]bool) bool {
 }
 
 // storesDense reports whether s stores role model-wide.
-func storesDense(s *jlm.Source, role jlm.Role) bool {
+func storesDense(s *source, role jlm.Role) bool {
 	for _, t := range s.Tensors {
 		if t.Block == jlm.DenseBlock && t.Role == role && t.Index < 0 {
 			return true

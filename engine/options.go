@@ -23,7 +23,7 @@ import (
 // width. engine/model/optioniso_test.go is the gate.
 
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
-// at Open and onto the Tower beside it, so two models cannot collide.
+// at Open and onto the Statement beside it, so two models cannot collide.
 type modelOpts struct {
 	// tune is the instance's tune store, and seamPeer the store's name of
 	// the CPU device the seam tuner keys its answer by (seamKey).
@@ -91,6 +91,10 @@ type modelOpts struct {
 	noReoffer bool
 	// roomMaker is WithRoomMaker's.
 	roomMaker func() bool
+	// oneCardAtATime offers a placement's blocks one at a time, every card
+	// after the last, where its device places its cards' runs side by side
+	// (WithRunsSideBySide).
+	oneCardAtATime bool
 	// noTailRows runs a prompt's few-row chunk batched rather than as a
 	// ragged step (tailrows.go).
 	noTailRows bool
@@ -105,10 +109,6 @@ type modelOpts struct {
 	// partsBeside has the text instance NewInstance makes compose its CPU
 	// parts beside a WithAttach placement (Instance.partsWait).
 	partsBeside bool
-	// elemPool runs the vision tower's elementwise passes on the pool.
-	elemPool bool
-	// towerGPULayers caps how many tower blocks are offered; negative is all.
-	towerGPULayers int
 	// growDebug traces -gpu-grow's per-token adoption decisions.
 	growDebug bool
 
@@ -150,6 +150,10 @@ type modelOpts struct {
 	// instance as its history. False but in a gate's violation: it is how the
 	// gate shows that rows reading one session's history fail it.
 	stepShareFault bool
+	// rowDrawFault, when set, gives a joint step's last drawn row the
+	// first's draw (nn.Head.RowDraws). False but in a gate's violation: it
+	// is how the gate shows that a row drawn by another's sampler fails it.
+	rowDrawFault bool
 	// stepPosFault, when set, is where a run's row j goes, given the
 	// instance's next position and the run's length. Nil but in a gate's
 	// violation: it is how the gate shows that a chunk laid out at the wrong
@@ -242,13 +246,11 @@ func WithTuneStore(s *tune.Store) Option { return func(l *loadOpts) { l.store = 
 // defaultOpts is what the environment variable's absence used to mean.
 func defaultOpts() modelOpts {
 	return modelOpts{
-		headPlace:      true,
-		elemPool:       true,
-		towerGPULayers: -1,
-		seamWarmup:     32,
-		seamRun:        24,
-		seamRounds:     3,
-		attnPair:       attnPairShipped,
+		headPlace:  true,
+		seamWarmup: 32,
+		seamRun:    24,
+		seamRounds: 3,
+		attnPair:   attnPairShipped,
 	}
 }
 
@@ -274,8 +276,11 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 // (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
-// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device;
-// 0 takes the rows its forms are composed at.
+// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
+// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// The blocks' forms of several rows are composed for the width it names, so
+// a narrower pin holds less scratch and a wider one amortises a chunk's
+// weight pass over more rows.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
 
 // WithLongCalls sets the work of a CPU call (the instructions the composer
@@ -375,6 +380,11 @@ func WithRoomMaker(fn func() bool) Option { return func(l *loadOpts) { l.opt.roo
 // of its rows (decode's matvec over them) rather than as a batched chunk at
 // the device's grain (tailrows.go). On by default; off is the A/B arm.
 func WithTailRows(on bool) Option { return func(l *loadOpts) { l.opt.noTailRows = !on } }
+
+// WithRunsSideBySide sets whether a placement over several cards places
+// each card's run of its plan from a goroutine of its own (offerRuns). On by
+// default; off offers every block one at a time, the A/B arm.
+func WithRunsSideBySide(on bool) Option { return func(l *loadOpts) { l.opt.oneCardAtATime = !on } }
 
 // WithProfile arms the per-op nanosecond counters OpProfile reports.
 func WithProfile(on bool) Option { return func(l *loadOpts) { l.opt.profile = on } }
@@ -553,20 +563,6 @@ func WithAttnPair(n int) Option {
 		}
 	}
 }
-
-// WithTowerTiling runs the vision tower's elementwise passes on the pool rather
-// than on one core. On is the default.
-//
-// It exists so the A/B is one binary; two builds differ by as much as the
-// effect.
-func WithTowerTiling(on bool) Option { return func(l *loadOpts) { l.opt.elemPool = on } }
-
-// WithTowerGPULayers caps how many tower blocks are offered to the device.
-// Negative means "offer them all", which is the default.
-//
-// It is the bisection knob: placing one block separates "this block is wrong"
-// from "twelve nearly-right blocks compound".
-func WithTowerGPULayers(n int) Option { return func(l *loadOpts) { l.opt.towerGPULayers = n } }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.
 func WithGrowDebug(on bool) Option { return func(l *loadOpts) { l.opt.growDebug = on } }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/device/cpudev"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -48,13 +49,13 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		enc, err := s.encodePictures(spans, 0)
+		enc, err := s.encodeSpans(spans, 0)
 		if err != nil {
 			t.Fatalf("a video of %dx%d frames: %v", w, h, err)
 		}
 		var rows []float32
 		for _, sp := range enc {
-			if sp.Frame != nil {
+			if frameOf(sp) != nil {
 				rows = append(rows, sp.Embd...)
 			}
 		}
@@ -64,9 +65,9 @@ func TestATallVideoRunsInBands(t *testing.T) {
 		return rows
 	}
 	got := encode(false)
-	tw, ok := s.tower.parts.(*cpudev.Tower)
+	tw, ok := runOf(s, jlm.ReadsPixels).parts.(*cpudev.Statement)
 	if !ok {
-		t.Fatalf("the tower's parts are %T, not the CPU device's", s.tower.parts)
+		t.Fatalf("the tower's parts are %T, not the CPU device's", runOf(s, jlm.ReadsPixels).parts)
 	}
 	bands := 2 * ((h + composer.PictureSide - 1) / composer.PictureSide)
 	if tw.Bands < bands {

@@ -343,8 +343,10 @@ func (g *devTier) releaseModel(home nn.Homer) {
 		g.argmaxOut = nil
 		w.close()
 	}
-	// The sampler's buffers were charged as scratch, like the argmax's.
+	// The sampler's buffers were charged as scratch, like the argmax's, and
+	// the card's expert tables too.
 	sw := g.scratchWin()
+	g.freeCardHits()
 	g.lane0.freeSample()
 	g.lane0.freePick()
 	sw.close()

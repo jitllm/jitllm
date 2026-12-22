@@ -74,7 +74,7 @@ func TestSmolVLMTowerMatchesLlamaCpp(t *testing.T) {
 		// it is, the picture the GGUF oracle encodes. At the tower's own side
 		// the picture would be resized up and down again before its global view
 		// is cut.
-		side := 4 * int(m.Container.Vision().ImageSize)
+		side := 4 * int(pixelSquare(m))
 		cb := image.NewNRGBA(image.Rect(0, 0, side, side))
 		for y := range side {
 			for x := range side {
@@ -99,17 +99,17 @@ func TestSmolVLMTowerMatchesLlamaCpp(t *testing.T) {
 		if len(levels) != 2 || 2*levels[px[0]] != len(px) {
 			t.Fatalf("the first tile's samples take %d levels (%v): the picture was resized before it was cut, and is not the GGUF oracle's", len(levels), levels)
 		}
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pd := m.Cfg.NEmbd
 		// The first tile's rows follow its markers.
-		sq, _, err := m.Tower.Square(side, side, 0)
+		sq, _, err := pixelGraphs(m).Square(side, side, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		at, k := sq.MarkN, m.Tower.SquareOut(sq)-sq.MarkN-sq.TrailN
+		at, k := sq.MarkN, pixelGraphs(m).SquareOut(sq)-sq.MarkN-sq.TrailN
 		if k != 64 || len(out) < (at+k)*pd {
 			t.Fatalf("the first tile is %d rows after %d markers of the picture's %d values", k, at, len(out))
 		}
@@ -197,7 +197,7 @@ func TestTinyOpenJevTowerMatchesLlamaCpp(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		if w := m.Container.Vision().NEmbd; w%32 == 0 {
+		if w := embdOf(m, jlm.ReadsPixels); w%32 == 0 {
 			t.Fatalf("the tower is %d wide, a whole number of blocks: this gate reads no padded row", w)
 		}
 		const side = 512
@@ -222,7 +222,7 @@ func TestTinyOpenJevTowerMatchesLlamaCpp(t *testing.T) {
 		if len(levels) != 2 || 2*levels[px[0]] != len(px) {
 			t.Fatalf("the picture's samples take %d levels (%v): it was resized, and is not the GGUF oracle's", len(levels), levels)
 		}
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,10 +318,10 @@ func TestMoondreamTowerMatchesLlamaCpp(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		if n := m.Container.Vision().NLayer; n != 27 {
+		if n := blocksOf(m, jlm.ReadsPixels); n != 27 {
 			t.Fatalf("the tower runs %d blocks; moondream2's has 27 and a padding block", n)
 		}
-		side := int(m.Container.Vision().ImageSize)
+		side := int(pixelSquare(m))
 		cb := image.NewNRGBA(image.Rect(0, 0, side, side))
 		for y := range side {
 			for x := range side {
@@ -335,7 +335,7 @@ func TestMoondreamTowerMatchesLlamaCpp(t *testing.T) {
 		}
 		s := testInstance(t, m, 64)
 		defer s.Close()
-		out, err := s.EncodePicture(cb)
+		out, err := testEncodePicture(s, cb)
 		if err != nil {
 			t.Fatal(err)
 		}

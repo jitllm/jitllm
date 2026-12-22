@@ -97,7 +97,7 @@ func ChatTemplatesFrom(path string) ([]jlm.ChatTemplate, error) {
 
 // applyChatTemplate replaces s's templates with the option's, when one was
 // given.
-func (o *options) applyChatTemplate(s *jlm.Source) error {
+func (o *options) applyChatTemplate(s *source) error {
 	if o.chatTemplate == "" {
 		return nil
 	}

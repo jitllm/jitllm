@@ -61,7 +61,7 @@ func TestComposedGPUNormInProjections(t *testing.T) {
 			t.Errorf("%d/%d/%d: %d touches in %d launches", c.K, c.Q, c.KV, pf, len(codes))
 		}
 		r := composer.Default()
-		p := r.Profiles[composer.DeviceGPU]
+		p := r.Profile(composer.DeviceGPU)
 		p.Passes = slices.Clone(p.Passes)
 		for i, ps := range p.Passes {
 			if pr, ok := ps.(composer.Prologue); ok {
@@ -69,7 +69,7 @@ func TestComposedGPUNormInProjections(t *testing.T) {
 				p.Passes[i] = pr
 			}
 		}
-		r.Profiles[composer.DeviceGPU] = p
+		r.SetProfile(composer.DeviceGPU, p)
 		if pf := prefetches(formWith(t, r, b.G, formats, v100)); pf != 0 {
 			t.Errorf("%d/%d/%d: %d touches with none asked", c.K, c.Q, c.KV, pf)
 		}

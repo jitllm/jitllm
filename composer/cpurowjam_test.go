@@ -16,12 +16,12 @@ import (
 // call and the passes named in off turned off.
 func rowJamRegistry(n int, off ...string) *Registry {
 	reg := speedRegistry(-1, n)
-	p := reg.Profiles[DeviceCPU]
+	p := reg.Profile(DeviceCPU)
 	p.Off = map[string]bool{}
 	for _, o := range off {
 		p.Off[o] = true
 	}
-	reg.Profiles[DeviceCPU] = p
+	reg.SetProfile(DeviceCPU, p)
 	return reg
 }
 
@@ -63,7 +63,15 @@ func rowsForm(t *testing.T, reg *Registry, typ quant.Type, isa uint64, rows int)
 // Jam off, the halving check must part.
 func TestCPURowJamReadsTheWeightOnce(t *testing.T) {
 	host := uint64(cpu.Probe().ISA())
+	// The narrow tier on every host but one that is already narrow (there
+	// the host arm IS this one): the form is the stated ISA's and nothing
+	// here executes it, so an AVX2 box covers the SSE tier's jammed form
+	// too. Its row count reached the wide pass list alone once, and only
+	// the SSE hosts saw it (RULE 11d).
 	isas := map[string]uint64{"host": host}
+	if !NarrowsCPU(Device{Kind: DeviceCPU, ISA: host}) {
+		isas["sse tier"] = uint64(x86.ISATierSSE)
+	}
 	if vnni := uint64(x86.ISAVNNI); host&vnni != 0 {
 		isas["without vnni"] = host &^ vnni
 	}

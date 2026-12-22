@@ -1,6 +1,6 @@
 // Package vulkan runs SPIR-V compute kernels through the Vulkan loader.
 //
-// No cgo: backend/ffi (goffi) dlopens libvulkan.so.1 and the loader exports every core
+// No cgo: cfunc dlopens libvulkan.so.1 and the loader exports every core
 // entry point, so vkGetInstanceProcAddr trampolining is unnecessary.
 //
 // Buffers are device-local, with staging when they have to be: host-visible
@@ -17,67 +17,67 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 type up = unsafe.Pointer
 
-// Loader is one binding of the Vulkan loader through backend/ffi: a Ctx keeps
+// Loader is one binding of the Vulkan loader through cfunc: a Ctx keeps
 // the Loader it was opened through, and every call on it, its buffers,
 // kernels, queues and batches goes through that.
 type Loader struct {
-	// The Vulkan entry points, bound through backend/ffi (goffi). The loader
+	// The Vulkan entry points, bound through cfunc. The loader
 	// exports every core symbol, so no vkGetInstanceProcAddr trampolining.
 	vkCreateInstance                         func(up, up, up) Result
-	vkDestroyInstance                        func(Instance, up) ffi.None
+	vkDestroyInstance                        func(Instance, up) cfunc.Void
 	vkEnumeratePhysicalDevices               func(Instance, *uint32, up) Result
-	vkGetPhysicalDeviceProperties            func(PhysDevice, up) ffi.None
-	vkGetPhysicalDeviceQueueFamilyProperties func(PhysDevice, *uint32, up) ffi.None
-	vkGetPhysicalDeviceMemoryProperties      func(PhysDevice, up) ffi.None
-	vkGetPhysicalDeviceMemoryProperties2     func(PhysDevice, up) ffi.None
-	vkGetPhysicalDeviceProperties2           func(PhysDevice, up) ffi.None
-	vkGetPhysicalDeviceFeatures2             func(PhysDevice, up) ffi.None
+	vkGetPhysicalDeviceProperties            func(PhysDevice, up) cfunc.Void
+	vkGetPhysicalDeviceQueueFamilyProperties func(PhysDevice, *uint32, up) cfunc.Void
+	vkGetPhysicalDeviceMemoryProperties      func(PhysDevice, up) cfunc.Void
+	vkGetPhysicalDeviceMemoryProperties2     func(PhysDevice, up) cfunc.Void
+	vkGetPhysicalDeviceProperties2           func(PhysDevice, up) cfunc.Void
+	vkGetPhysicalDeviceFeatures2             func(PhysDevice, up) cfunc.Void
 	vkEnumerateDeviceExtensionProperties     func(PhysDevice, up, *uint32, up) Result
 	vkCreateDevice                           func(PhysDevice, up, up, up) Result
-	vkDestroyDevice                          func(Device, up) ffi.None
-	vkGetDeviceQueue                         func(Device, uint32, uint32, up) ffi.None
+	vkDestroyDevice                          func(Device, up) cfunc.Void
+	vkGetDeviceQueue                         func(Device, uint32, uint32, up) cfunc.Void
 	vkCreateBuffer                           func(Device, up, up, up) Result
-	vkDestroyBuffer                          func(Device, Buffer, up) ffi.None
-	vkGetBufferMemoryRequirements            func(Device, Buffer, up) ffi.None
+	vkDestroyBuffer                          func(Device, Buffer, up) cfunc.Void
+	vkGetBufferMemoryRequirements            func(Device, Buffer, up) cfunc.Void
 	vkAllocateMemory                         func(Device, up, up, up) Result
-	vkFreeMemory                             func(Device, Memory, up) ffi.None
+	vkFreeMemory                             func(Device, Memory, up) cfunc.Void
 	vkBindBufferMemory                       func(Device, Buffer, Memory, uint64) Result
 	vkMapMemory                              func(Device, Memory, uint64, uint64, uint32, up) Result
 	vkCreateShaderModule                     func(Device, up, up, up) Result
-	vkDestroyShaderModule                    func(Device, ShaderMod, up) ffi.None
+	vkDestroyShaderModule                    func(Device, ShaderMod, up) cfunc.Void
 	vkCreateDescriptorSetLayout              func(Device, up, up, up) Result
-	vkDestroyDescriptorSetLayout             func(Device, DescLayout, up) ffi.None
+	vkDestroyDescriptorSetLayout             func(Device, DescLayout, up) cfunc.Void
 	vkCreatePipelineLayout                   func(Device, up, up, up) Result
-	vkDestroyPipelineLayout                  func(Device, PipeLayout, up) ffi.None
+	vkDestroyPipelineLayout                  func(Device, PipeLayout, up) cfunc.Void
 	vkCreateComputePipelines                 func(Device, uint64, uint32, up, up, up) Result
-	vkDestroyPipeline                        func(Device, Pipeline, up) ffi.None
+	vkDestroyPipeline                        func(Device, Pipeline, up) cfunc.Void
 	vkCreateDescriptorPool                   func(Device, up, up, up) Result
-	vkDestroyDescriptorPool                  func(Device, DescPool, up) ffi.None
+	vkDestroyDescriptorPool                  func(Device, DescPool, up) cfunc.Void
 	vkAllocateDescriptorSets                 func(Device, up, up) Result
-	vkUpdateDescriptorSets                   func(Device, uint32, up, uint32, up) ffi.None
+	vkUpdateDescriptorSets                   func(Device, uint32, up, uint32, up) cfunc.Void
 	vkCreateCommandPool                      func(Device, up, up, up) Result
-	vkDestroyCommandPool                     func(Device, CmdPool, up) ffi.None
+	vkDestroyCommandPool                     func(Device, CmdPool, up) cfunc.Void
 	vkAllocateCommandBuffers                 func(Device, up, up) Result
 	vkBeginCommandBuffer                     func(CmdBuffer, up) Result
 	vkEndCommandBuffer                       func(CmdBuffer) Result
 	vkResetCommandBuffer                     func(CmdBuffer, uint32) Result
-	vkCmdBindPipeline                        func(CmdBuffer, uint32, Pipeline) ffi.None
-	vkCmdBindDescriptorSets                  func(CmdBuffer, uint32, PipeLayout, uint32, uint32, up, uint32, up) ffi.None
-	vkCmdDispatch                            func(CmdBuffer, uint32, uint32, uint32) ffi.None
-	vkCmdPushConstants                       func(CmdBuffer, PipeLayout, uint32, uint32, uint32, up) ffi.None
-	vkCmdPipelineBarrier                     func(CmdBuffer, uint32, uint32, uint32, uint32, up, uint32, up, uint32, up) ffi.None
+	vkCmdBindPipeline                        func(CmdBuffer, uint32, Pipeline) cfunc.Void
+	vkCmdBindDescriptorSets                  func(CmdBuffer, uint32, PipeLayout, uint32, uint32, up, uint32, up) cfunc.Void
+	vkCmdDispatch                            func(CmdBuffer, uint32, uint32, uint32) cfunc.Void
+	vkCmdPushConstants                       func(CmdBuffer, PipeLayout, uint32, uint32, uint32, up) cfunc.Void
+	vkCmdPipelineBarrier                     func(CmdBuffer, uint32, uint32, uint32, uint32, up, uint32, up, uint32, up) cfunc.Void
 	vkResetDescriptorPool                    func(Device, DescPool, uint32) Result
 	vkQueueSubmit                            func(VkQueue, uint32, up, uint64) Result
 	vkQueueWaitIdle                          func(VkQueue) Result
-	vkCmdCopyBuffer                          func(CmdBuffer, Buffer, Buffer, uint32, up) ffi.None
+	vkCmdCopyBuffer                          func(CmdBuffer, Buffer, Buffer, uint32, up) cfunc.Void
 	// vkGetDeviceProcAddr is how an EXTENSION's entry points are reached: the
 	// loader exports the core symbols and this one, and nothing else. See
-	// ffi.Fn4At.
+	// cfunc.Fn4At.
 	vkGetDeviceProcAddr func(Device, unsafe.Pointer) unsafe.Pointer
 	// vkGetInstanceProcAddr is the same door on the INSTANCE side, and it is
 	// needed for a physical-device query that the loader does not export --
@@ -87,13 +87,13 @@ type Loader struct {
 
 	// The fences a rec waits on (queue.go).
 	vkCreateFence   func(Device, up, up, up) Result
-	vkDestroyFence  func(Device, Fence, up) ffi.None
+	vkDestroyFence  func(Device, Fence, up) cfunc.Void
 	vkWaitForFences func(Device, uint32, up, uint32, uint64) Result
 	vkResetFences   func(Device, uint32, up) Result
 }
 
 // loaderNames is every name the Vulkan loader ships under, in the order they
-// are tried. ffi.Open takes the first that loads.
+// are tried. cfunc.Open takes the first that loads.
 //
 // On macOS libvulkan.1.dylib is the loader; libMoltenVK.dylib is the ICD
 // itself, which works but skips layer discovery and any second ICD, so it is
@@ -108,65 +108,65 @@ func loaderNames() []string {
 
 // Load opens the loader and binds every entry point.
 func Load() (*Loader, error) {
-	lib, err := ffi.Open(loaderNames()...)
+	lib, err := cfunc.Open(loaderNames()...)
 	if err != nil {
 		return nil, fmt.Errorf("vulkan: %w", err)
 	}
 	l := &Loader{}
-	l.vkCreateInstance = ffi.Fn3[Result, up, up, up](lib, "vkCreateInstance")
-	l.vkDestroyInstance = ffi.Fn2[ffi.None, Instance, up](lib, "vkDestroyInstance")
-	l.vkGetInstanceProcAddr = ffi.Fn2[unsafe.Pointer, Instance, unsafe.Pointer](lib, "vkGetInstanceProcAddr")
-	l.vkEnumeratePhysicalDevices = ffi.Fn3[Result, Instance, *uint32, up](lib, "vkEnumeratePhysicalDevices")
-	l.vkGetPhysicalDeviceProperties = ffi.Fn2[ffi.None, PhysDevice, up](lib, "vkGetPhysicalDeviceProperties")
-	l.vkGetPhysicalDeviceQueueFamilyProperties = ffi.Fn3[ffi.None, PhysDevice, *uint32, up](lib, "vkGetPhysicalDeviceQueueFamilyProperties")
-	l.vkGetPhysicalDeviceMemoryProperties = ffi.Fn2[ffi.None, PhysDevice, up](lib, "vkGetPhysicalDeviceMemoryProperties")
+	l.vkCreateInstance = cfunc.Fn3[Result, up, up, up](lib, "vkCreateInstance")
+	l.vkDestroyInstance = cfunc.Fn2[cfunc.Void, Instance, up](lib, "vkDestroyInstance")
+	l.vkGetInstanceProcAddr = cfunc.Fn2[unsafe.Pointer, Instance, unsafe.Pointer](lib, "vkGetInstanceProcAddr")
+	l.vkEnumeratePhysicalDevices = cfunc.Fn3[Result, Instance, *uint32, up](lib, "vkEnumeratePhysicalDevices")
+	l.vkGetPhysicalDeviceProperties = cfunc.Fn2[cfunc.Void, PhysDevice, up](lib, "vkGetPhysicalDeviceProperties")
+	l.vkGetPhysicalDeviceQueueFamilyProperties = cfunc.Fn3[cfunc.Void, PhysDevice, *uint32, up](lib, "vkGetPhysicalDeviceQueueFamilyProperties")
+	l.vkGetPhysicalDeviceMemoryProperties = cfunc.Fn2[cfunc.Void, PhysDevice, up](lib, "vkGetPhysicalDeviceMemoryProperties")
 	// Core since Vulkan 1.1, so the loader exports it under the un-suffixed
 	// name and no KHR fallback is needed at the 1.3 instance this asks for.
-	l.vkGetPhysicalDeviceMemoryProperties2 = ffi.Fn2[ffi.None, PhysDevice, up](lib, "vkGetPhysicalDeviceMemoryProperties2")
+	l.vkGetPhysicalDeviceMemoryProperties2 = cfunc.Fn2[cfunc.Void, PhysDevice, up](lib, "vkGetPhysicalDeviceMemoryProperties2")
 	// Core since Vulkan 1.1 as well, and the DEVICE has to be 1.1 for the call
 	// to be legal -- see readSubgroups, which checks before it asks.
-	l.vkGetPhysicalDeviceProperties2 = ffi.Fn2[ffi.None, PhysDevice, up](lib, "vkGetPhysicalDeviceProperties2")
-	l.vkGetPhysicalDeviceFeatures2 = ffi.Fn2[ffi.None, PhysDevice, up](lib, "vkGetPhysicalDeviceFeatures2")
-	l.vkEnumerateDeviceExtensionProperties = ffi.Fn4[Result, PhysDevice, up, *uint32, up](lib, "vkEnumerateDeviceExtensionProperties")
-	l.vkCreateDevice = ffi.Fn4[Result, PhysDevice, up, up, up](lib, "vkCreateDevice")
-	l.vkDestroyDevice = ffi.Fn2[ffi.None, Device, up](lib, "vkDestroyDevice")
-	l.vkGetDeviceQueue = ffi.Fn4[ffi.None, Device, uint32, uint32, up](lib, "vkGetDeviceQueue")
-	l.vkCreateBuffer = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateBuffer")
-	l.vkDestroyBuffer = ffi.Fn3[ffi.None, Device, Buffer, up](lib, "vkDestroyBuffer")
-	l.vkGetBufferMemoryRequirements = ffi.Fn3[ffi.None, Device, Buffer, up](lib, "vkGetBufferMemoryRequirements")
-	l.vkAllocateMemory = ffi.Fn4[Result, Device, up, up, up](lib, "vkAllocateMemory")
-	l.vkFreeMemory = ffi.Fn3[ffi.None, Device, Memory, up](lib, "vkFreeMemory")
-	l.vkBindBufferMemory = ffi.Fn4[Result, Device, Buffer, Memory, uint64](lib, "vkBindBufferMemory")
-	l.vkMapMemory = ffi.Fn6[Result, Device, Memory, uint64, uint64, uint32, up](lib, "vkMapMemory")
-	l.vkCreateShaderModule = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateShaderModule")
-	l.vkDestroyShaderModule = ffi.Fn3[ffi.None, Device, ShaderMod, up](lib, "vkDestroyShaderModule")
-	l.vkCreateDescriptorSetLayout = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateDescriptorSetLayout")
-	l.vkDestroyDescriptorSetLayout = ffi.Fn3[ffi.None, Device, DescLayout, up](lib, "vkDestroyDescriptorSetLayout")
-	l.vkCreatePipelineLayout = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreatePipelineLayout")
-	l.vkDestroyPipelineLayout = ffi.Fn3[ffi.None, Device, PipeLayout, up](lib, "vkDestroyPipelineLayout")
-	l.vkCreateComputePipelines = ffi.Fn6[Result, Device, uint64, uint32, up, up, up](lib, "vkCreateComputePipelines")
-	l.vkDestroyPipeline = ffi.Fn3[ffi.None, Device, Pipeline, up](lib, "vkDestroyPipeline")
-	l.vkCreateDescriptorPool = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateDescriptorPool")
-	l.vkDestroyDescriptorPool = ffi.Fn3[ffi.None, Device, DescPool, up](lib, "vkDestroyDescriptorPool")
-	l.vkAllocateDescriptorSets = ffi.Fn3[Result, Device, up, up](lib, "vkAllocateDescriptorSets")
-	l.vkUpdateDescriptorSets = ffi.Fn5[ffi.None, Device, uint32, up, uint32, up](lib, "vkUpdateDescriptorSets")
-	l.vkCreateCommandPool = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateCommandPool")
-	l.vkDestroyCommandPool = ffi.Fn3[ffi.None, Device, CmdPool, up](lib, "vkDestroyCommandPool")
-	l.vkAllocateCommandBuffers = ffi.Fn3[Result, Device, up, up](lib, "vkAllocateCommandBuffers")
-	l.vkBeginCommandBuffer = ffi.Fn2[Result, CmdBuffer, up](lib, "vkBeginCommandBuffer")
-	l.vkEndCommandBuffer = ffi.Fn1[Result, CmdBuffer](lib, "vkEndCommandBuffer")
-	l.vkResetCommandBuffer = ffi.Fn2[Result, CmdBuffer, uint32](lib, "vkResetCommandBuffer")
-	l.vkCmdBindPipeline = ffi.Fn3[ffi.None, CmdBuffer, uint32, Pipeline](lib, "vkCmdBindPipeline")
-	l.vkCmdBindDescriptorSets = ffi.Fn8[ffi.None, CmdBuffer, uint32, PipeLayout, uint32, uint32, up, uint32, up](lib, "vkCmdBindDescriptorSets")
-	l.vkCmdDispatch = ffi.Fn4[ffi.None, CmdBuffer, uint32, uint32, uint32](lib, "vkCmdDispatch")
-	l.vkCmdPushConstants = ffi.Fn6[ffi.None, CmdBuffer, PipeLayout, uint32, uint32, uint32, up](lib, "vkCmdPushConstants")
-	l.vkCmdPipelineBarrier = ffi.Fn10[ffi.None, CmdBuffer, uint32, uint32, uint32, uint32, up, uint32, up, uint32, up](lib, "vkCmdPipelineBarrier")
-	l.vkResetDescriptorPool = ffi.Fn3[Result, Device, DescPool, uint32](lib, "vkResetDescriptorPool")
-	l.vkQueueSubmit = ffi.Fn4[Result, VkQueue, uint32, up, uint64](lib, "vkQueueSubmit")
-	l.vkQueueWaitIdle = ffi.Fn1[Result, VkQueue](lib, "vkQueueWaitIdle")
+	l.vkGetPhysicalDeviceProperties2 = cfunc.Fn2[cfunc.Void, PhysDevice, up](lib, "vkGetPhysicalDeviceProperties2")
+	l.vkGetPhysicalDeviceFeatures2 = cfunc.Fn2[cfunc.Void, PhysDevice, up](lib, "vkGetPhysicalDeviceFeatures2")
+	l.vkEnumerateDeviceExtensionProperties = cfunc.Fn4[Result, PhysDevice, up, *uint32, up](lib, "vkEnumerateDeviceExtensionProperties")
+	l.vkCreateDevice = cfunc.Fn4[Result, PhysDevice, up, up, up](lib, "vkCreateDevice")
+	l.vkDestroyDevice = cfunc.Fn2[cfunc.Void, Device, up](lib, "vkDestroyDevice")
+	l.vkGetDeviceQueue = cfunc.Fn4[cfunc.Void, Device, uint32, uint32, up](lib, "vkGetDeviceQueue")
+	l.vkCreateBuffer = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateBuffer")
+	l.vkDestroyBuffer = cfunc.Fn3[cfunc.Void, Device, Buffer, up](lib, "vkDestroyBuffer")
+	l.vkGetBufferMemoryRequirements = cfunc.Fn3[cfunc.Void, Device, Buffer, up](lib, "vkGetBufferMemoryRequirements")
+	l.vkAllocateMemory = cfunc.Fn4[Result, Device, up, up, up](lib, "vkAllocateMemory")
+	l.vkFreeMemory = cfunc.Fn3[cfunc.Void, Device, Memory, up](lib, "vkFreeMemory")
+	l.vkBindBufferMemory = cfunc.Fn4[Result, Device, Buffer, Memory, uint64](lib, "vkBindBufferMemory")
+	l.vkMapMemory = cfunc.Fn6[Result, Device, Memory, uint64, uint64, uint32, up](lib, "vkMapMemory")
+	l.vkCreateShaderModule = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateShaderModule")
+	l.vkDestroyShaderModule = cfunc.Fn3[cfunc.Void, Device, ShaderMod, up](lib, "vkDestroyShaderModule")
+	l.vkCreateDescriptorSetLayout = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateDescriptorSetLayout")
+	l.vkDestroyDescriptorSetLayout = cfunc.Fn3[cfunc.Void, Device, DescLayout, up](lib, "vkDestroyDescriptorSetLayout")
+	l.vkCreatePipelineLayout = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreatePipelineLayout")
+	l.vkDestroyPipelineLayout = cfunc.Fn3[cfunc.Void, Device, PipeLayout, up](lib, "vkDestroyPipelineLayout")
+	l.vkCreateComputePipelines = cfunc.Fn6[Result, Device, uint64, uint32, up, up, up](lib, "vkCreateComputePipelines")
+	l.vkDestroyPipeline = cfunc.Fn3[cfunc.Void, Device, Pipeline, up](lib, "vkDestroyPipeline")
+	l.vkCreateDescriptorPool = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateDescriptorPool")
+	l.vkDestroyDescriptorPool = cfunc.Fn3[cfunc.Void, Device, DescPool, up](lib, "vkDestroyDescriptorPool")
+	l.vkAllocateDescriptorSets = cfunc.Fn3[Result, Device, up, up](lib, "vkAllocateDescriptorSets")
+	l.vkUpdateDescriptorSets = cfunc.Fn5[cfunc.Void, Device, uint32, up, uint32, up](lib, "vkUpdateDescriptorSets")
+	l.vkCreateCommandPool = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateCommandPool")
+	l.vkDestroyCommandPool = cfunc.Fn3[cfunc.Void, Device, CmdPool, up](lib, "vkDestroyCommandPool")
+	l.vkAllocateCommandBuffers = cfunc.Fn3[Result, Device, up, up](lib, "vkAllocateCommandBuffers")
+	l.vkBeginCommandBuffer = cfunc.Fn2[Result, CmdBuffer, up](lib, "vkBeginCommandBuffer")
+	l.vkEndCommandBuffer = cfunc.Fn1[Result, CmdBuffer](lib, "vkEndCommandBuffer")
+	l.vkResetCommandBuffer = cfunc.Fn2[Result, CmdBuffer, uint32](lib, "vkResetCommandBuffer")
+	l.vkCmdBindPipeline = cfunc.Fn3[cfunc.Void, CmdBuffer, uint32, Pipeline](lib, "vkCmdBindPipeline")
+	l.vkCmdBindDescriptorSets = cfunc.Fn8[cfunc.Void, CmdBuffer, uint32, PipeLayout, uint32, uint32, up, uint32, up](lib, "vkCmdBindDescriptorSets")
+	l.vkCmdDispatch = cfunc.Fn4[cfunc.Void, CmdBuffer, uint32, uint32, uint32](lib, "vkCmdDispatch")
+	l.vkCmdPushConstants = cfunc.Fn6[cfunc.Void, CmdBuffer, PipeLayout, uint32, uint32, uint32, up](lib, "vkCmdPushConstants")
+	l.vkCmdPipelineBarrier = cfunc.Fn10[cfunc.Void, CmdBuffer, uint32, uint32, uint32, uint32, up, uint32, up, uint32, up](lib, "vkCmdPipelineBarrier")
+	l.vkResetDescriptorPool = cfunc.Fn3[Result, Device, DescPool, uint32](lib, "vkResetDescriptorPool")
+	l.vkQueueSubmit = cfunc.Fn4[Result, VkQueue, uint32, up, uint64](lib, "vkQueueSubmit")
+	l.vkQueueWaitIdle = cfunc.Fn1[Result, VkQueue](lib, "vkQueueWaitIdle")
 	l.loadFences(lib)
-	l.vkCmdCopyBuffer = ffi.Fn5[ffi.None, CmdBuffer, Buffer, Buffer, uint32, up](lib, "vkCmdCopyBuffer")
-	l.vkGetDeviceProcAddr = ffi.Fn2[unsafe.Pointer, Device, unsafe.Pointer](lib, "vkGetDeviceProcAddr")
+	l.vkCmdCopyBuffer = cfunc.Fn5[cfunc.Void, CmdBuffer, Buffer, Buffer, uint32, up](lib, "vkCmdCopyBuffer")
+	l.vkGetDeviceProcAddr = cfunc.Fn2[unsafe.Pointer, Device, unsafe.Pointer](lib, "vkGetDeviceProcAddr")
 	return l, nil
 }
 
@@ -450,7 +450,7 @@ func OpenDeviceWith(sel string, cfg Config) (*Ctx, error) {
 	if hostAlign > 0 {
 		if fn := l.vkGetDeviceProcAddr(c.dev, cstrPin(c, "vkGetMemoryHostPointerPropertiesEXT")); fn != nil {
 			c.hostAlign = hostAlign
-			c.getHostPtrProps = ffi.Fn4At[Result, Device, uint32, unsafe.Pointer, up](fn,
+			c.getHostPtrProps = cfunc.Fn4At[Result, Device, uint32, unsafe.Pointer, up](fn,
 				"vkGetMemoryHostPointerPropertiesEXT")
 		}
 	}

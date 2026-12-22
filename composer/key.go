@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jitllm/jitllm/composer/ir"
 )
 
 // Key names a request by everything it is formed from: its graph (every
@@ -70,35 +72,101 @@ func (r *Registry) PassTimes() map[string]time.Duration {
 	return maps.Clone(r.cache.took)
 }
 
-// keyOf is req's Key and the words it hashes: req, then the profile and the
-// lowering of its device and the registry's decompositions, each walked
-// field by field, so a field added to any of them is keyed without being
-// named here.
+// keyOf is req's Key and the words it hashes: the suffix of its device's
+// kind (suffixOf), then req, walked field by field, so a field added to any
+// of them is keyed without being named here.
 func (r *Registry) keyOf(req Request) (Key, []uint64, error) {
-	var w keyWords
+	sfx, err := r.suffixOf(req.Device.Kind)
+	if err != nil {
+		return 0, nil, err
+	}
+	w := make(keyWords, len(sfx.words), len(sfx.words)+len(sfx.words)/2)
+	copy(w, sfx.words)
 	if err := w.walk(reflect.ValueOf(req)); err != nil {
 		return 0, nil, err
 	}
-	if err := w.walk(reflect.ValueOf(r.Profiles[req.Device.Kind])); err != nil {
-		return 0, nil, err
+	return Key(fnvWords(sfx.hash, w[len(sfx.words):])), w, nil
+}
+
+// suffixes is a registry's suffix by device kind, under mu. walks counts
+// the suffixes walked.
+type suffixes struct {
+	mu    sync.Mutex
+	kinds map[DeviceKind]suffix
+	walks int
+}
+
+// suffix is the words of a device kind's profile, its lowering and the
+// registry's decompositions, and their hash so far.
+type suffix struct {
+	words []uint64
+	hash  uint64
+}
+
+// suffixOf is the suffix of device kind: its profile, its lowering and the
+// decompositions, each by its code, so a registry whose entry was replaced
+// forms another Key, never the old entry's kernels. They are the same for
+// every request of the kind until an edit (Registry.edited), so they are
+// walked once per kind until then.
+func (r *Registry) suffixOf(kind DeviceKind) (suffix, error) {
+	if r.suffix == nil {
+		return r.walkSuffix(kind)
 	}
-	if err := w.walk(reflect.ValueOf(&r.Lowerings).Elem().MapIndex(reflect.ValueOf(req.Device.Kind))); err != nil {
-		return 0, nil, err
+	r.suffix.mu.Lock()
+	defer r.suffix.mu.Unlock()
+	if s, ok := r.suffix.kinds[kind]; ok {
+		return s, nil
 	}
-	// The decompositions, each by its code: a registry whose entry was
-	// replaced forms another Key, never the old entry's kernels.
-	if err := w.walk(reflect.ValueOf(r.Decompositions)); err != nil {
-		return 0, nil, err
+	s, err := r.walkSuffix(kind)
+	if err != nil {
+		return suffix{}, err
 	}
-	h := fnv.New64a()
-	var b [8]byte
-	for _, x := range w {
-		for i := range b {
-			b[i] = byte(x >> (8 * i))
+	if r.suffix.kinds == nil {
+		r.suffix.kinds = map[DeviceKind]suffix{}
+	}
+	r.suffix.kinds[kind] = s
+	r.suffix.walks++
+	return s, nil
+}
+
+func (r *Registry) walkSuffix(kind DeviceKind) (suffix, error) {
+	var w keyWords
+	if err := w.walk(reflect.ValueOf(r.profiles[kind])); err != nil {
+		return suffix{}, err
+	}
+	if err := w.walk(reflect.ValueOf(&r.lowerings).Elem().MapIndex(reflect.ValueOf(kind))); err != nil {
+		return suffix{}, err
+	}
+	if err := w.walk(reflect.ValueOf(r.decomps)); err != nil {
+		return suffix{}, err
+	}
+	return suffix{words: w, hash: fnvWords(fnvOffset, w)}, nil
+}
+
+const (
+	fnvOffset = 14695981039346656037
+	fnvPrime  = 1099511628211
+)
+
+// fnvWords is FNV-1a from h over ws' bytes, each word low byte first.
+func fnvWords(h uint64, ws []uint64) uint64 {
+	for _, x := range ws {
+		for i := range 8 {
+			h ^= uint64(byte(x >> (8 * i)))
+			h *= fnvPrime
 		}
-		h.Write(b[:])
 	}
-	return Key(h.Sum64()), w, nil
+	return h
+}
+
+// KernelKey is k's words hashed, as keyOf hashes a request's: kernels with
+// equal fields have one KernelKey, and a device lowers them to one source.
+func KernelKey(k *ir.Kernel) (uint64, error) {
+	var w keyWords
+	if err := w.walk(reflect.ValueOf(k).Elem()); err != nil {
+		return 0, err
+	}
+	return fnvWords(fnvOffset, w), nil
 }
 
 type keyWords []uint64

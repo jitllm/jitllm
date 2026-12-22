@@ -17,7 +17,7 @@ import (
 // buffers grown to the largest picture yet (synth-qwen2vl), and on every
 // stated tower's fixture over a picture of no tower's square, and on
 // moondream2's, whose processor resizes by libvips' passes
-// (model.TowerGraphs.Vips) -- a box, a reduce and strips of columns for a
+// (model.RunGraphs.Vips) -- a box, a reduce and strips of columns for a
 // picture this size. The counter
 // must see an allocation where there is one: the first encode, which grows
 // the tower's buffers and its forms' own.
@@ -43,7 +43,7 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if m.Tower.Vips == nil {
+		if pixelGraphs(m).Vips == nil {
 			t.Fatal("moondream2's tower resizes by no libvips passes: its config was not read")
 		}
 		return m, rgbPicture(oracle.PILPattern(1600, 1200), 1600, 1200), nil
@@ -57,14 +57,42 @@ func TestWarmImageEncodeDoesNotAllocate(t *testing.T) {
 			return m, principlePicture(), nil
 		}})
 	}
+	t.Run("d1-omni-audio", func(t *testing.T) {
+		m := d1OmniOpen(t)
+		defer m.Close()
+		clip, _ := voiceClip(t)
+		s := testInstance(t, m, 256)
+		defer s.Close()
+		sp, err := m.ClipSpan(clip)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := &inputEncoder{s: s}
+		encode := func() {
+			if _, _, err := e.encode(*sp.Input); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cold := countAllocs(encode)
+		if cold.engine == 0 {
+			t.Fatal("VIOLATION: the first clip, which grows the audio tower's buffers, counted no allocation")
+		}
+		encode()
+		warm := countAllocs(encode)
+		if warm.engine != 0 {
+			t.Fatalf("a warm clip made %d engine allocations:\n%s", warm.engine, warm.where)
+		}
+		t.Logf("cold %d engine allocations, warm %d", cold.engine, warm.engine)
+	})
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
 			m, img, io := arm.open(t)
 			defer m.Close()
 			s := testInstance(t, m, 64, io...)
 			defer s.Close()
+			e := &inputEncoder{s: s}
 			encode := func() {
-				if _, err := s.EncodePicture(img); err != nil {
+				if _, _, err := e.picture(img); err != nil {
 					t.Fatal(err)
 				}
 			}

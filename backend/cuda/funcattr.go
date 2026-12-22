@@ -3,7 +3,7 @@ package cuda
 import (
 	"fmt"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // CUfunction_attribute values (cuda.h).
@@ -15,15 +15,15 @@ const (
 	funcMaxDynamic = 8 // CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES
 )
 
-func (drv *Driver) loadFuncAttrs(lib *ffi.Lib) {
+func (drv *Driver) loadFuncAttrs(lib *cfunc.Lib) {
 	if lib.Has("cuFuncGetAttribute") {
-		drv.cuFuncGetAttribute = ffi.Fn3[CUresult, *int32, int32, CUfunc](lib, "cuFuncGetAttribute")
+		drv.cuFuncGetAttribute = cfunc.Fn3[CUresult, *int32, int32, CUfunc](lib, "cuFuncGetAttribute")
 	}
 	if lib.Has("cuFuncSetAttribute") {
-		drv.cuFuncSetAttribute = ffi.Fn3[CUresult, CUfunc, int32, int32](lib, "cuFuncSetAttribute")
+		drv.cuFuncSetAttribute = cfunc.Fn3[CUresult, CUfunc, int32, int32](lib, "cuFuncSetAttribute")
 	}
 	if lib.Has("cuOccupancyMaxActiveBlocksPerMultiprocessor") {
-		drv.cuOccupancyMaxActiveBlocksPerMultiprocessor = ffi.Fn4[CUresult, *int32, CUfunc, int32, uint64](
+		drv.cuOccupancyMaxActiveBlocksPerMultiprocessor = cfunc.Fn4[CUresult, *int32, CUfunc, int32, uint64](
 			lib, "cuOccupancyMaxActiveBlocksPerMultiprocessor")
 	}
 }

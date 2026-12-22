@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -430,8 +431,9 @@ type kvCache struct {
 	budget uint64
 	// ns is the namespace for content-addressed pages: set it and a page is named
 	// by the tokens that produced it rather than by this session. seq is those
-	// tokens and bh caches one boundary hash per page size. All three stay empty
-	// for a session that never names a namespace, which is the default.
+	// tokens and runs caches each page size's boundary keys (keyRun). All
+	// three stay empty for a session that never names a namespace, which is
+	// the default.
 	ns string
 	// geom is the digest of everything a page's byte count cannot tell apart.
 	geom []byte
@@ -440,7 +442,7 @@ type kvCache struct {
 	// full name rather than by a number.
 	named                                                                  []namedRow
 	seq                                                                    []int32
-	bh                                                                     map[int][]string
+	runs                                                                   map[int]*keyRun
 	stored, fetched, evicted, failed, mismatched, unmigratable, syncFailed int64
 	// tailStored counts the partial pages written at a prompt boundary, which
 	// is a different event from a sealed page and is the one a short prompt
@@ -506,15 +508,15 @@ type kvCache struct {
 	// endsAt is Instance.endsAt, the prompt ends kept past a chunk boundary,
 	// set with recAt.
 	endsAt func(c int) [kvEndSeats]uint8
-	// ck is chunkKey's: the key of every whole kvChunk of seq so far, in
-	// order, computed in one pass over seq (fillChunkKeys) and cut back with
-	// it, as bh is for a page size.
-	ck []string
 	// tails is pageKeyFillP's last key for each page size: every layer of
 	// that size names the same partial page, and each would hash the whole
 	// sequence for it. Cut with seq.
 	tails []tailKey
-	// hasher, hbuf and sum are digest's, kept; names is every key it has
+	// runh is the hasher a keyRun's states are loaded into (prefixKey);
+	// hashed counts the positions the keys have hashed.
+	runh   keyHasher
+	hashed int
+	// hasher, hbuf and sum are the keys', kept; names is every key it has
 	// named, by digest (kvNames bounds it). probes is restore's probe list,
 	// and wr a page read's writer: kept, so a warm restore allocates nothing.
 	hasher hash.Hash
@@ -543,11 +545,12 @@ type kvCache struct {
 	// share is the store this session's sealed pages are held once in
 	// (Instance.ShareKV), nil when it shares nothing.
 	share *SharedStore
-	// spent says no call reads a block's history past its own (a tower's
-	// run): each block's pages go when its call is done (Spent). peak is
-	// the most it held as a block's call ended.
-	spent bool
-	peak  uint64
+	// spent says no call reads a block's history past its own: each
+	// block's pages go when its call is done (Spent). With measure set,
+	// peak is the most the history held as a block's call ended; it walks
+	// every page, so a gate sets it and nothing else does.
+	spent, measure bool
+	peak           uint64
 }
 
 // View is the session's view of the CPU device's history (cpudev.History).
@@ -626,7 +629,7 @@ func newKVCacheRange(c *model.Config, id string, nseq int, l kvLayout, store KVS
 		view = history.NewView(n)
 	}
 	kc := &kvCache{id: id, store: store, layers: make([]kvPages, n), lo: lo, kvl: l, cfg: c,
-		bh: map[int][]string{}, geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]nn.HistTable, hi)}
+		geom: geomDigest(c, nseq, l, wins), view: view, pool: pool, src: make([]int, n), hs: make([][]int, hi), hb: make([][]nn.HistTable, hi)}
 	kc.keys = make([]int, n)
 	for li := range kc.src {
 		kc.src[li] = li
@@ -1415,7 +1418,7 @@ func (s *Instance) PrefillCachedMixed(spans ...model.Span) ([]float32, error) {
 	key := s.spanKey(0, spans)
 	s.markRope(0, rows, next-rows)
 	return s.prefillCachedKey(key, rows, func(n int) ([]float32, error) {
-		enc, err := s.encodePictures(spans, n)
+		enc, err := s.encodeSpans(spans, n)
 		if err != nil {
 			return nil, err
 		}
@@ -1578,11 +1581,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, 
 		tokens = s.opt.staleKeyFault(key)
 	}
 	// The tokens come first: restore() names the pages by H(tokens[0:boundary]).
-	s.kv.seq, s.kv.tails = append(s.kv.seq[:0], tokens...), s.kv.tails[:0]
-	for p := range s.kv.bh {
-		s.kv.bh[p] = s.kv.bh[p][:0]
-	}
-	s.kv.ck = s.kv.ck[:0]
+	s.kv.reseed(tokens)
 	// Before the restore reserves the prefix on the card, so a shorter prompt
 	// than the last sequence's gives its room back first.
 	s.relocateFresh(rows)
@@ -1634,7 +1633,7 @@ func (s *Instance) restoreKey(key []int32, rows int, logits, prompt bool) (int, 
 	// Past the restored prefix the sequence is whatever the caller goes on to
 	// generate, so the tail of the prompt stays and the rest is appended as it
 	// arrives. Trimming to n would lose the tail this call is about to prefill.
-	s.kv.seq, s.kv.tails = append(s.kv.seq[:0], tokens...), s.kv.tails[:0]
+	s.kv.reseed(tokens)
 	// A restored prefix is pushed onto the card for placed blocks, whose
 	// history lives there (host pages are written only for host blocks). This
 	// runs before advance, which seals and trims, so gather finds the pages
@@ -2503,12 +2502,12 @@ func (kc *kvCache) pageKeyFillP(p, n, fill int) string {
 	for i := range kc.tails {
 		if t := &kc.tails[i]; t.p == p {
 			if t.fill != fill || t.end != end {
-				t.fill, t.end, t.key = fill, end, kc.digest(p, fill, end)
+				t.fill, t.end, t.key = fill, end, kc.tailDigest(p, n, fill)
 			}
 			return t.key
 		}
 	}
-	kc.tails = append(kc.tails, tailKey{p: p, fill: fill, end: end, key: kc.digest(p, fill, end)})
+	kc.tails = append(kc.tails, tailKey{p: p, fill: fill, end: end, key: kc.tailDigest(p, n, fill)})
 	return kc.tails[len(kc.tails)-1].key
 }
 
@@ -2526,44 +2525,145 @@ func (kc *kvCache) pageKeyP(p, n int) string {
 	if kc.ns == "" {
 		return kc.id // no namespace: one key for the session, no sharing
 	}
-	end := (n + 1) * p
-	if end > len(kc.seq) {
-		return "" // the tokens for this page are not all known yet
-	}
-	h := kc.bh[p]
-	for len(h) <= n {
-		// One sha256 per boundary, computed once and kept.
-		e := (len(h) + 1) * p
-		if e > len(kc.seq) {
-			break
-		}
-		h = append(h, kc.digest(p, 0, e))
-	}
-	kc.bh[p] = h
-	if n >= len(h) {
-		return ""
-	}
-	return h[n]
+	return kc.prefixKey(p, (n+1)*p)
 }
 
-// digest is the key of positions [0, end) as a page of p positions holding
-// fill of them (0: a whole page), in the namespace: sha256 over the geometry
-// first, so a geometry change can never alias, then the page shape and the
-// ids. The hasher and its scratch are the cache's, and a key named before
-// comes back from names, so naming a prompt seen before allocates nothing.
-func (kc *kvCache) digest(p, fill, end int) string {
-	x := kc.digestHead(p, fill)
-	kc.writeSeq(x, 0, end)
+// keyRun is one page size's prefix keys, the key of positions [0, b) at
+// every boundary b of it the sequence has reached, with the hasher's state
+// at each (and at 0, after the head): naming the next boundary hashes only
+// the ids past the last, and a key between boundaries only those past the
+// one before it. A key is the digest of every id before its end, whichever
+// way it is reached, so it names the same page as one hashed from 0.
+type keyRun struct {
+	keys   []string
+	states []byte
+	stride int
+}
+
+// prefixKey is the key of positions [0, end) for a page size p (a
+// kvChunk's is -kvChunk), reached from p's last boundary at or before end;
+// "" where seq does not hold end positions yet.
+func (kc *kvCache) prefixKey(p, end int) string {
+	if end <= 0 || end > len(kc.seq) {
+		return ""
+	}
+	w := max(p, -p)
+	r, err := kc.keyRun(p)
+	x := kc.runh
+	b := end / w
+	for err == nil && len(r.keys) < b {
+		at := len(r.keys) * w
+		if err = x.UnmarshalBinary(r.state(len(r.keys))); err == nil {
+			kc.writeSeq(x, at, at+w)
+			r.keys = append(r.keys, kc.digestName(x))
+			r.states, err = x.AppendBinary(r.states)
+		}
+	}
+	if err == nil && end == b*w {
+		return r.keys[b-1]
+	}
+	if err == nil {
+		err = x.UnmarshalBinary(r.state(b))
+	}
+	if err != nil {
+		// sha256 saves and loads its own state; a key it cannot name is a
+		// page nothing shares.
+		kc.failed++
+		return ""
+	}
+	kc.writeSeq(x, b*w, end)
 	return kc.digestName(x)
 }
 
-// digestHead is digest's hasher, reset and fed what comes before the ids.
+// keyHasher is a hasher whose state a keyRun saves at each boundary.
+type keyHasher interface {
+	hash.Hash
+	encoding.BinaryAppender
+	encoding.BinaryUnmarshaler
+}
+
+// keyRun is p's run, its state at 0 the hasher after the head.
+func (kc *kvCache) keyRun(p int) (*keyRun, error) {
+	if kc.runs == nil {
+		kc.runs = map[int]*keyRun{}
+	}
+	r := kc.runs[p]
+	if r == nil {
+		r = &keyRun{}
+		kc.runs[p] = r
+	}
+	if len(r.states) > 0 {
+		return r, nil
+	}
+	if kc.runh == nil {
+		kc.runh = sha256.New().(keyHasher)
+	}
+	x := kc.runh
+	x.Reset()
+	kc.writeHead(x, p, 0)
+	var err error
+	r.states, err = x.AppendBinary(r.states)
+	r.stride = len(r.states)
+	return r, err
+}
+
+// state is r's saved hasher state at boundary n.
+func (r *keyRun) state(n int) []byte { return r.states[n*r.stride : (n+1)*r.stride] }
+
+// cutKeys keeps every run's keys of the boundaries at or before pos, where
+// the sequence past pos changes.
+func (kc *kvCache) cutKeys(pos int) {
+	for p, r := range kc.runs {
+		if n := pos / max(p, -p); n < len(r.keys) {
+			r.keys = r.keys[:n]
+			r.states = r.states[:(n+1)*r.stride]
+		}
+	}
+}
+
+// reseed makes tokens the sequence, keeping the keys of every boundary the
+// old sequence shares with it: a turn that goes on from the last hashes only
+// what it adds. A negative id names the same picture row in both, since
+// named only grows until a reset.
+func (kc *kvCache) reseed(tokens []int32) {
+	n := 0
+	for n < len(kc.seq) && n < len(tokens) && kc.seq[n] == tokens[n] {
+		n++
+	}
+	kc.cutKeys(n)
+	kc.seq, kc.tails = append(kc.seq[:0], tokens...), kc.tails[:0]
+}
+
+// tailDigest is the key of a partial page, fill positions of page n of p,
+// chained on the key of the n whole pages before it, so naming it hashes
+// only the page's own ids. The fill is in its head, so it never names a
+// whole page.
+func (kc *kvCache) tailDigest(p, n, fill int) string {
+	var prev string
+	if n > 0 {
+		prev = kc.prefixKey(p, n*p)
+	}
+	x := kc.digestHead(p, fill)
+	kc.hbuf = append(kc.hbuf[:0], prev...)
+	x.Write(kc.hbuf)
+	kc.writeSeq(x, n*p, n*p+fill)
+	return kc.digestName(x)
+}
+
+// digestHead is a key's hasher, reset and fed what comes before the ids.
 func (kc *kvCache) digestHead(p, fill int) hash.Hash {
 	if kc.hasher == nil {
 		kc.hasher = sha256.New()
 	}
 	x := kc.hasher
 	x.Reset()
+	kc.writeHead(x, p, fill)
+	return x
+}
+
+// writeHead writes what a key hashes before the ids: the geometry, then
+// the page shape.
+func (kc *kvCache) writeHead(x hash.Hash, p, fill int) {
 	x.Write(kc.geom)
 	b := append(kc.hbuf[:0], "|p="...)
 	b = strconv.AppendInt(b, int64(p), 10)
@@ -2574,7 +2674,6 @@ func (kc *kvCache) digestHead(p, fill int) hash.Hash {
 	b = append(b, '|')
 	kc.hbuf = b
 	x.Write(b)
-	return x
 }
 
 // page is the cache's reader over a sealed page's floats, for one Set.
@@ -2620,33 +2719,10 @@ func (kc *kvCache) wholeAt(p, j, end int) string {
 // id before end: a page size no layer has (-kvChunk) keeps it apart from
 // every page key.
 func (kc *kvCache) chunkKey(end int) string {
-	if kc.ns == "" || end <= 0 || end > len(kc.seq) {
+	if kc.ns == "" {
 		return ""
 	}
-	if end%kvChunk != 0 {
-		return kc.digest(-kvChunk, 0, end)
-	}
-	n := end/kvChunk - 1
-	if n >= len(kc.ck) {
-		kc.fillChunkKeys()
-	}
-	return kc.ck[n]
-}
-
-// fillChunkKeys names every whole kvChunk of seq not yet in ck, in one pass
-// over the ids: chunk keys are prefix hashes, so each is the running hash's
-// sum at its boundary, where hashing each from position 0 cost a sequence's
-// length per chunk, per layer that asked.
-func (kc *kvCache) fillChunkKeys() {
-	x := kc.digestHead(-kvChunk, 0)
-	at := 0
-	for e := kvChunk; e <= len(kc.seq); e += kvChunk {
-		kc.writeSeq(x, at, e)
-		at = e
-		if e/kvChunk > len(kc.ck) {
-			kc.ck = append(kc.ck, kc.digestName(x))
-		}
-	}
+	return kc.prefixKey(-kvChunk, end)
 }
 
 // int32bytes views the ids as bytes for hashing. The byte order is this machine's
@@ -2676,14 +2752,7 @@ func (kc *kvCache) note(pos int, ids ...int32) {
 		kc.seq = kc.seq[:pos] // a rollback rewrites the tail
 		kc.tails = kc.tails[:0]
 		kc.chunked = min(kc.chunked, pos/kvChunk*kvChunk)
-		for p := range kc.bh {
-			if n := pos / p; n < len(kc.bh[p]) {
-				kc.bh[p] = kc.bh[p][:n]
-			}
-		}
-		if n := pos / kvChunk; n < len(kc.ck) {
-			kc.ck = kc.ck[:n]
-		}
+		kc.cutKeys(pos)
 	}
 	kc.seq = append(kc.seq, ids...)
 }
@@ -2705,13 +2774,7 @@ func (kc *kvCache) reset() {
 		s.crossForget(0)
 	}
 	kc.seq, kc.named, kc.tails = kc.seq[:0], kc.named[:0], kc.tails[:0]
-	if kc.bh == nil {
-		kc.bh = map[int][]string{}
-	}
-	for p := range kc.bh {
-		kc.bh[p] = kc.bh[p][:0]
-	}
-	kc.ck = kc.ck[:0]
+	kc.cutKeys(0)
 	kc.chunked, kc.sealedAt = 0, 0
 	kc.unpinAll()
 }
@@ -3088,6 +3151,7 @@ func (kc *kvCache) nameRow(k model.RowsKey, row int, g model.ImageGrid, pos int)
 // whole name -- the picture's digest, never a truncation of it -- its row and
 // its position.
 func (kc *kvCache) writeSeq(h io.Writer, a, e int) {
+	kc.hashed += e - a
 	seq := kc.seq[a:e]
 	for len(seq) > 0 {
 		i := 0
@@ -3390,7 +3454,9 @@ func (kv *kvCache) KeyStart(li, pos int) int { return kv.layers[kv.src[li]].keyS
 // block li's pages go once its call is done, so a run holds one block's
 // keys at a time.
 func (kv *kvCache) Spent(li int) {
-	kv.peak = max(kv.peak, kv.Bytes())
+	if kv.measure {
+		kv.peak = max(kv.peak, kv.Bytes())
+	}
 	if !kv.spent || kv.src[li] != li {
 		return
 	}

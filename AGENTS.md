@@ -415,14 +415,16 @@ Further rules for every entry:
   (`convert.Config.Name`, for messages) and a graph by the library file that
   states it (`convert.GraphOf`). There is no architecture type. Nothing past
   the converter -- not the container, not `model/`, `engine/`, the devices or
-  the composer -- holds one (`srcgate.TestNoFamilyCode`). A container written
+  the composer -- holds one (`srcgate.TestNoFamilyCode` over the trees that
+  run a model, `srcgate.TestTheContainerNamesNoFamily` over `format/jlm`,
+  where a name reaches a string literal as well as an identifier). A container written
   before v31 carries its old code as an opaque number, which the migration
   reads from a table of numbers (`jlm.Stating`, `convert.LegacyStated`); the
   numbers must not move, since a pre-v31 container's code is read by number.
 - **A projector is a label, written as data**: the container carries the
   name its `convert/projectors.json` entry is keyed by (`jlm.Projector`), and
   `format/jlm` holds no projector's name or constant
-  (`srcgate.TestNoFamilyCode`). An entry's `code` is the number a container
+  (`srcgate.TestTheContainerNamesNoFamily`). An entry's `code` is the number a container
   written before the label carries, read by `convert.NamedProjector`; the
   existing codes must not move, and a new entry states none.
 
@@ -856,6 +858,24 @@ tuners expressible as data a composer could select from (a shape, a cost
 measured on this host, what it fuses), and prefer that to a special case baked
 into a call site.
 
+**A block is ultimately one fused kernel** (stated by the user). Composing
+op by op pays every intermediate's round trip through memory, each dependent
+kernel's ramp and drain, the latency of small kernels, and a compile and a
+code footprint per kernel on every card. A fusion that measures slower was
+built wrong (work redone in every workgroup, a sync on the critical path,
+lost occupancy, spills): diagnose and fix it, never record it as fusion not
+paying. A measurement of one build is evidence about that build. Fusion
+never costs continuous batching (stated by the user): a fused or mega kernel
+serves the batch as each step has it, its rows reassigned and prompts' chunks
+beside decoding rows. An instance without continuous batching, such as a
+model run as one kernel, is a choice the caller makes through an option,
+never a default and never a side effect of fusing. Fusion may cross block
+boundaries (stated by the user): a run of blocks resident on one card is one
+fused span, which a device seam or a streamed block ends, so a model wholly
+on one card is one kernel. That heavy fusion is an option the caller opts
+into, knowing a relocation then either moves the span's blocks together or
+recomposes the span; without it, each block is its own fused kernel.
+
 **What is missing is the PLURAL**: several devices at once rather than one,
 layer migration across devices rather than only to and from the host, and
 device-side paging. Two instances put one block, and the projection, on
@@ -868,7 +888,7 @@ streamed back, and a session's state takes a streamed block's page.
 - **The libraries read no environment.** Every knob is a `With...()` option;
   `cmd/jitllm` reads the `JITLLM_*` names and passes them through. The one file
   that reads an environment variable is device fault injection under the
-  `jitllmfault` build tag (`tier/fault.go`), not in a release build. Count a
+  `jitllmfault` build tag (`engine/device/gpu/fault.go`), not in a release build. Count a
   package's knobs by what it READS, not by a literal grep for `os.Getenv`. A
   `t.Setenv` of a migrated name reaches nothing and leaves a gate green on a
   configuration never selected.
@@ -918,10 +938,14 @@ streamed back, and a session's state takes a streamed block's page.
 - **`composer/` generates code and never runs a model** (stated by the user).
   The passes, the lowerings and every device's emitters live there; what runs
   a model is the devices' runtimes under `engine/device/`, the CPU's beside
-  the cards' because the CPU is a device.
+  the cards' because the CPU is a device. It is handed a container's record
+  and a device, so it builds on nothing of the converter -- transitively --
+  and reads no file of its own (`srcgate.TestTheComposerBuildsOnNothingOfTheConverter`,
+  which also records the composer tests that read the converter's reference
+  arithmetic).
 - **Three GPU backends, one interface.** CUDA, Vulkan and Metal are reached
-  through goffi (`backend/ffi`) with no cgo, one `backend.Device` interface over
-  three implementations. **Do not add a fourth abstraction in advance of a second
+  through `github.com/samyfodil/jit/cfunc` with no cgo, one `backend.Device`
+  interface over three implementations. **Do not add a fourth abstraction in advance of a second
   implementation of anything.**
 - **Models live on a dedicated model disk** (`JITLLM_MODELS`) — never `~`, never `/tmp`.
   Tests find them through `JITLLM_MODELS` (default: the repo's `models/`);
@@ -958,7 +982,7 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   engine has. `.notes/design/vision-as-blocks.md` is the design.
 - **A picture is a span of the prompt, not a stage before it**: the prefill
   encodes it through the tower's instance wherever its rows are not restored
-  (`encodePictures`). It is named by a `RowsKey` (sha256 over what the tower
+  (`encodeSpans`). It is named by a `RowsKey` (sha256 over what the tower
   reads, known before a block runs), so the prefix cache names the rows after
   it as it names text, and a restore past the picture runs no tower block
   (`TestTwoTurnImageChatRestoresPastThePicture`).
@@ -977,7 +1001,10 @@ JIT and state) was llama.cpp's technical debt, not a property of the model.
   `TestStatedTowerSeesThePicture` and each family's `Test*TowerSeesThePicture`
   (a blank picture is the violation), `TestTowerBlocksMoveBetweenDevices` (to the
   CPU and back between pictures, each picture its placement's rows),
-  `TestTowerHoldsOneBlocksHistory`, `TestStatedTowerRunsOnTheCard` (every
+  `TestTowerBlocksGiveTheCardItsBytesBack` (a chained vision or audio tower's
+  blocks moved off, and their instance closed, leave the card at the bytes it
+  held before them; two instances holding one part, the first to close frees
+  nothing), `TestTowerHoldsOneBlocksHistory`, `TestStatedTowerRunsOnTheCard` (every
   block and a partial seam, against the CPU), `TestQwen2VLTowerMatchesTransformers`
   (Qwen2-VL's, Qwen2.5-VL's, Qwen3.5-VL's and Qwen3-VL's: the processor's
   samples, every one, the tower's rows and Qwen3-VL's taps'),

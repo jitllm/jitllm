@@ -231,6 +231,14 @@ func (c *PageCache) join(s *Instance) {
 }
 
 // leave is s gone.
+// setReserver is s.sysRes set to r under the cache's lock: the tick reads
+// every joined instance's (update).
+func (c *PageCache) setReserver(s *Instance, r nn.HostReserver) {
+	c.mu.Lock()
+	s.sysRes = r
+	c.mu.Unlock()
+}
+
 func (c *PageCache) leave(s *Instance) {
 	c.mu.Lock()
 	delete(c.insts, s)

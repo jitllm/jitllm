@@ -46,7 +46,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	for i := range frames {
 		frames[i] = rgbPicture(g.Video.RGB[i*sz:(i+1)*sz], g.Video.W, g.Video.H)
 	}
-	plan, err := m.Tower.VideoPlan(len(frames), g.Video.W, g.Video.H, g.Video.Fps)
+	plan, err := pixelGraphs(m).VideoPlan(len(frames), g.Video.W, g.Video.H, g.Video.Fps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	pairs := g.Video.Grid[0]
 	var pics []int
 	for i, sp := range video {
-		if sp.Picture != nil {
+		if picOf(sp) != nil {
 			pics = append(pics, i)
 		}
 	}
@@ -74,7 +74,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	ids := func(vid []model.Span) []int32 {
 		out := slices.Clone(g.Pre)
 		for _, sp := range vid {
-			if sp.Picture == nil && sp.Embd == nil {
+			if picOf(sp) == nil && sp.Embd == nil {
 				out = append(out, sp.Tokens...)
 				continue
 			}
@@ -89,7 +89,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 	}
 	// The violation: each pair's time before its picture, as Qwen3-VL's
 	// processor writes it -- the stated prompt rewritten.
-	grp := videoGroups(t, m.Tower.Video)
+	grp := videoGroups(t, pixelGraphs(m).Video)
 	body := grp.Body
 	grp.Body = append([]jlm.VideoPiece{body[len(body)-1]}, body[:len(body)-1]...)
 	before, err := m.VideoSpans(frames, g.Video.Fps)
@@ -187,7 +187,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 			t.Helper()
 			s := mk(64)
 			defer s.Close()
-			enc, err := s.encodePictures(slices.Clone(vid), 0)
+			enc, err := s.encodeSpans(slices.Clone(vid), 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +210,7 @@ func TestGLM4VVideoMatchesTransformers(t *testing.T) {
 		}
 		swapped := slices.Clone(video)
 		for _, at := range pics {
-			swapped[at].Picture, swapped[at].Frame = swapped[at].Frame, swapped[at].Picture
+			setPair(&swapped[at], frameOf(swapped[at]), picOf(swapped[at]))
 		}
 		if nb, _ := nmseOf(encode(swapped), g.Video.EmbdA8); !(nb > 100*math.Max(nmse, 1e-12)) {
 			t.Fatalf("VIOLATION: each pair's frames swapped read NMSE %.3e against a clean %.3e", nb, nmse)

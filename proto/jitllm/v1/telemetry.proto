@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package jitllm.v1;
 
+import "jitllm/v1/common.proto";
 import "jitllm/v1/device.proto";
 import "jitllm/v1/placement.proto";
 
@@ -80,6 +81,30 @@ message ModelStats {
   // of shared decode steps. Absent for a model with no device, whose
   // generates interleave on the host's shared pool a region at a time.
   BatchStats batch = 6;
+  // Where the model's cards took their pages from. Absent for a model with
+  // no device.
+  PageSources page_sources = 7;
+}
+
+// PageSources counts, summed over a model's cards, the pages they took in
+// and where each came from: the host's frames, or another card holding it
+// resident, copied card to card over a link faster than the host's.
+message PageSources {
+  // A placed block's weight tensors.
+  int64 host_tensors = 1;
+  int64 peer_tensors = 2;
+  ByteSize host_tensor_bytes = 3;
+  ByteSize peer_tensor_bytes = 4;
+  // The expert pages a miss in a card's page space took in, and its hits.
+  int64 expert_hits = 5;
+  int64 expert_misses = 6;
+  int64 host_expert_pages = 7;
+  int64 peer_expert_pages = 8;
+  ByteSize peer_expert_bytes = 9;
+  // A card holding the page passed over because its lock was held, and the
+  // time spent asking holders for their locks.
+  int64 peer_busy = 10;
+  int64 peer_lock_micros = 11;
 }
 
 // BatchStats counts what a model's step loop ran. Counters, not timings: each
@@ -129,6 +154,10 @@ message BatchStats {
   int64 separate_steps = 17;
   // The loop's standing choice for each row count it has stepped.
   repeated JointChoice choices = 18;
+  // Completed prompts offered to the memory cache, and the time that took,
+  // between a prompt's first token and the step after it.
+  int64 seals = 19;
+  int64 seal_millis = 20;
 }
 
 // JointChoice is how the step loop runs a decode step of `rows` rows: as one

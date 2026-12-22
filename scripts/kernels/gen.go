@@ -157,8 +157,39 @@ func gen(args []string) error {
 	for _, f := range slices.Sorted(maps.Keys(byFile)) {
 		idx.Kernels = append(idx.Kernels, *byFile[f])
 	}
+	fileOf := map[*backend.OfflineCode]string{}
+	for _, c := range dev.Codes() {
+		h := sha256.Sum256([]byte(c.Source))
+		fileOf[c] = fmt.Sprintf("%s-%x.%s", c.Name, h[:6], api)
+	}
+	var forms []Form
+	for _, fk := range tier.FormKernels() {
+		f := Form{Asks: fk.Asks}
+		for _, k := range fk.Kernels {
+			c := dev.CodeOf(k)
+			if c == nil {
+				continue
+			}
+			f.Kernels = append(f.Kernels, fileOf[c])
+			f.Launches += decoded[c]
+		}
+		forms = append(forms, f)
+	}
+	slices.SortFunc(forms, func(a, b Form) int { return strings.Compare(strings.Join(a.Asks, ";"), strings.Join(b.Asks, ";")) })
+	if err := writeJSON(filepath.Join(*out, "forms.json"), forms); err != nil {
+		return err
+	}
 	fmt.Printf("%d kernels for %s:%s (%d units) in %s\n", len(idx.Kernels), api, arch, *units, *out)
 	return writeJSON(filepath.Join(*out, "index.json"), idx)
+}
+
+// Form is one form the device held after the run: the asks it served, its
+// kernels' files, and how many launches its kernels made in all (a kernel
+// shared by several forms counts in each).
+type Form struct {
+	Asks     []string `json:"asks"`
+	Kernels  []string `json:"kernels"`
+	Launches int      `json:"launches"`
 }
 
 func writeJSON(path string, v any) error {

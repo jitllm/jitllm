@@ -167,6 +167,67 @@ func TestEventsDoNotEvict(t *testing.T) {
 	}
 }
 
+// TestACardsExpertReadStaysOnTheHost: an expert page a card's staging reads
+// from the file, its source holding none of it, is handed to the source --
+// an instance's view, or the cache's where the CPU is not listed -- so the
+// card reading it again reads nothing from the file. Under a page cache the
+// staging asks the cache whether host memory holds the page before it reads
+// (PageCache.Source); the hand-over is the same either way.
+//
+// VIOLATION SIGNATURE. A hand-over given the ranges of an earlier read
+// rather than this page's (the staging's reads after PageCache.Source said
+// the host had none) takes nothing in, and every read is a file read. The
+// cache's view at size 0 admits nothing and runs beside: its card must read
+// the file again, or the gate cannot tell the two apart.
+func TestACardsExpertReadStaysOnTheHost(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		size  uint64
+		view  bool
+		keeps bool
+	}{
+		{"instance view", jlm.AutoSize, true, true},
+		{"instance view, cache 0", 0, true, true},
+		{"cache view", jlm.AutoSize, false, true},
+		{"cache view, cache 0", 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newCacheFixture(t, tc.size, 0)
+			src := fx.cv
+			if tc.view {
+				src = fx.inst
+			}
+			card, err := jlm.NewFrames(fx.c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer card.Close()
+			if err := card.SetSource(src); err != nil {
+				t.Fatal(err)
+			}
+			for i, p := range []int{fx.e0, fx.e0 + 1, fx.e0} {
+				reads := fx.c.Reads()
+				if err := card.EnsurePage(p); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(card.Page(p), fx.want[p]) {
+					t.Fatalf("expert page %d in the card's staging is not the file's", p)
+				}
+				read := fx.c.Reads() != reads
+				switch {
+				case i < 2 && !read:
+					t.Fatalf("the card read nothing for expert page %d, which host memory did not hold", p)
+				case i < 2 && src.Retains(p) != tc.keeps:
+					t.Fatalf("expert page %d the card read: the source retains it %v, want %v", p, src.Retains(p), tc.keeps)
+				case i == 2 && read == tc.keeps:
+					t.Fatalf("expert page %d read again: from the file %v, with host memory keeping it %v", p, read, tc.keeps)
+				}
+				card.DropPage(p)
+			}
+		})
+	}
+}
+
 // TestHeatDecidesTheCache: a full cache takes a page only over a colder
 // one, which leaves, and refuses a colder page; an idle model's pages,
 // once its heat has halved for a few half-lives, lose to an active one's;

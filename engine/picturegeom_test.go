@@ -46,41 +46,41 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			if m.Tower == nil {
+			if pixelGraphs(m) == nil {
 				t.Skip("no picture tower")
 			}
 			want, ok := sums[src.name]
 			if !ok {
 				// The sum printed is for review against a gate that holds the
 				// tower's pixels to its processor, never to record unread.
-				got, err := sweepSum(m.Tower, false)
+				got, err := sweepSum(pixelGraphs(m), false)
 				t.Fatalf("no sum is recorded for %s (its geometry sums to %s, %v)", src.name, got, err)
 			}
 			ran++
-			if got, err := sweepSum(m.Tower, false); err != nil || got != want {
+			if got, err := sweepSum(pixelGraphs(m), false); err != nil || got != want {
 				t.Errorf("the geometry's squares sum to %s over the sweep (%v), the fits' to %s", got, err, want)
 			}
-			if v := m.Tower.Video; v != nil && v.AsPictures() {
-				if got, err := sweepSum(m.Tower, true); err != nil || got != sums[src.name+"/frames"] {
+			if v := pixelGraphs(m).Video; v != nil && v.AsPictures() {
+				if got, err := sweepSum(pixelGraphs(m), true); err != nil || got != sums[src.name+"/frames"] {
 					t.Errorf("the video's frames sum to %s over the sweep (%v), the fits' to %s", got, err, sums[src.name+"/frames"])
 				}
 			}
 			// The violation: the resize's sides swapped, or, where every
 			// square is square, one square more.
-			g := m.Tower.Geometry
+			g := pixelGraphs(m).Geometry
 			viol := *g
 			viol.Square[jlm.SqOw], viol.Square[jlm.SqOh] = g.Square[jlm.SqOh], g.Square[jlm.SqOw]
-			m.Tower.Geometry = &viol
-			if got, err := sweepSum(m.Tower, false); err == nil && got == want {
+			pixelGraphs(m).Geometry = &viol
+			if got, err := sweepSum(pixelGraphs(m), false); err == nil && got == want {
 				terms := append([]jlm.Term(nil), g.Count.Terms...)
 				last := jlm.Arg{Kind: jlm.ArgTerm, Index: uint32(len(terms) - 1)}
 				viol = *g
 				viol.Count = jlm.Expr{Terms: append(terms, jlm.Term{Fn: jlm.FnAdd, Args: [3]jlm.Arg{last, jlm.ExactNum(1)}})}
-				if got, err := sweepSum(m.Tower, false); err == nil && got == want {
+				if got, err := sweepSum(pixelGraphs(m), false); err == nil && got == want {
 					t.Error("VIOLATION: a geometry rewritten sums as the fits did")
 				}
 			}
-			m.Tower.Geometry = g
+			pixelGraphs(m).Geometry = g
 		})
 	}
 	if ran == 0 {
@@ -91,7 +91,7 @@ func TestPictureGeometryHoldsItsSweep(t *testing.T) {
 
 // sweepSum is tg's squares over the sweep, summed: each picture's count and
 // every square's fields, or, for frames, each frame's one square.
-func sweepSum(tg *model.TowerGraphs, frames bool) (string, error) {
+func sweepSum(tg *model.RunGraphs, frames bool) (string, error) {
 	sides := []int{1, 2, 3, 13, 14, 15, 27, 28, 29, 31, 32, 33, 55, 56, 64, 100, 223, 224, 225, 300, 333, 336, 447,
 		448, 449, 500, 512, 640, 896, 1000, 1023, 1024, 1025, 1280, 1500, 2000, 2048, 3000, 4096}
 	h := sha256.New()
@@ -124,8 +124,8 @@ func sweepSum(tg *model.TowerGraphs, frames bool) (string, error) {
 }
 
 // squareOf is square i of a w x h picture and how many the picture has
-// (TowerGraphs.Square), the gate failed where the geometry cannot say.
-func squareOf(t *testing.T, tg *model.TowerGraphs, w, h, i int) (model.Square, int) {
+// (RunGraphs.Square), the gate failed where the geometry cannot say.
+func squareOf(t *testing.T, tg *model.RunGraphs, w, h, i int) (model.Square, int) {
 	t.Helper()
 	sq, n, err := tg.Square(w, h, i)
 	if err != nil {
@@ -180,6 +180,12 @@ func restateIfStated(t *testing.T, m *model.Model, name, step string, edit func(
 		t.Fatal(err)
 	}
 	defer f.Close()
-	m.Tower.Geometry = f.Vision().Tower.Geometry
+	stated := jlm.Statement{}
+	for _, run := range f.BlockRuns() {
+		if run.Use == jlm.UseReads && run.Decodes() == jlm.ReadsPixels && run.Stated != nil {
+			stated = *run.Stated
+		}
+	}
+	pixelGraphs(m).Geometry = stated.Geometry
 	return true
 }

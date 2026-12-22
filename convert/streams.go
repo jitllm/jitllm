@@ -8,7 +8,7 @@ import (
 
 // storeRowTables stores as row tables the model-level tensors of s that c's
 // statements gather a row at a time (jlm.Streams.RowsGathered).
-func storeRowTables(c *jlm.Config, s *jlm.Source) {
+func storeRowTables(c *jlm.Config, s *source) {
 	rs := c.Streams.RowsGathered()
 	for i := range s.Tensors {
 		if t := &s.Tensors[i]; t.Block == jlm.DenseBlock && slices.Contains(rs, t.Role) {
@@ -18,7 +18,7 @@ func storeRowTables(c *jlm.Config, s *jlm.Source) {
 }
 
 // sourceStores says s holds role for block li (-1 the dense tensors).
-func sourceStores(s *jlm.Source) func(jlm.Role, int32) bool {
+func sourceStores(s *source) func(jlm.Role, int32) bool {
 	held := map[[2]int32]bool{}
 	for _, t := range s.Tensors {
 		held[[2]int32{int32(t.Role), t.Block}] = true

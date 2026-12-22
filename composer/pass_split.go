@@ -550,8 +550,10 @@ const splitShared = 8 << 10
 // sum a tile of rows (RowTiles, Kernel.Tile): its stores each a sum over one
 // loop. The segments are those one unit of the leading axis alone would
 // take -- the unit's elements by S -- so a call of one row runs as many
-// threads as a form of one row, and a row's sum is cut alike whatever the
-// capacity or the call's rows. A workgroup is S segments of rpg elements of
+// threads as a form of one row. A row's sum is cut alike within one BAND and
+// not across bands: a band states its rows (Device.SplitRows) and cuts its
+// sums for the elements those rows have, so the cut of a band of few rows is
+// not the capacity's. A workgroup is S segments of rpg elements of
 // one unit: each thread's partials of every row of its tile to workgroup
 // memory, a barrier, and then thread (s, e) sums the segments of element e's
 // rows s, s+S, ... in order and stores them -- a row past the call's the
@@ -604,9 +606,11 @@ func (s Split) rowSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	// A workgroup's segments hold whole elements of one unit: fewer
 	// elements than a workgroup's share take a narrower one, in a band of
-	// few rows down to a thread a segment of one element.
+	// few rows, or a float unit of fewer elements than a subgroup (a few
+	// outputs over a long row), down to a thread a segment of one element.
+	// Codes read as packed words keep a subgroup's segments.
 	G, least := groupWidth(S, d), 32*S
-	if d.SplitRows > 0 {
+	if d.SplitRows > 0 || E < 32 && readsFloats(n) {
 		least = S
 	}
 	for G > least && E%(G/S) != 0 {

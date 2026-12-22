@@ -131,19 +131,15 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
-	// tower is the instance's run of its model's vision tower (tower.go),
-	// nil for a model with none and, with towerErr why, for one whose tower
-	// did not compose.
-	tower    *towerRun
-	towerErr error
-	// audio is the instance's run of its model's audio tower (audiorun.go),
-	// as tower is of its vision tower.
-	audio    *towerRun
-	audioErr error
-	// motion is the instance's run of its model's motion denoiser
-	// (motionrun.go), as tower is of its vision tower.
-	motion    *motionRun
-	motionErr error
+	// run is the segment an instance made for a segment's run is over (nil
+	// on any other): the graphs and statement its blocks and rotary tables
+	// read.
+	run *model.Run
+	// encoders is the instance's run of each of its model's segments,
+	// indexed like Model.Runs; encSpans a prompt's spans with its
+	// inputs' rows in place (encodeSpans).
+	encoders []encoderRun
+	encSpans []model.Span
 	// bidirAll makes a mixed prompt's every row one bidirectional run
 	// (bidirRuns): a non-causal decoder's prompt with pictures in it.
 	bidirAll bool
@@ -162,6 +158,9 @@ type Instance struct {
 	// SampledOnDevice counts the tokens drawn on the device, whose token
 	// came home in place of the logits.
 	SampledOnDevice int64
+	// SampledBack counts the rows a joint step's device was asked to draw and
+	// handed back with their logits (nn.RowDraw), drawn on the host.
+	SampledBack int64
 	// outNorm and outW are the head this instance projects through: the model's
 	// output norm and projection for a trunk, a prediction block's own head
 	// norm (and the trunk's projection, or the block's own copy) for a draft.
@@ -194,9 +193,15 @@ type Instance struct {
 	// entryDev is the device the prediction block's entry is formed on
 	// beside the block (entrycard.go), entryRows that part and entryToks a
 	// call's tokens.
-	entryDev  nn.PictureRowsDevice
+	entryDev  nn.RowsRunner
 	entryRows *nn.RowsPart
 	entryToks []uint32
+	// entryIn is the one input slice RunRows is handed, held because the
+	// call is variadic and reaches the device through an interface: the
+	// compiler cannot prove the ... storage stays on the stack there, so
+	// building it at the call site is a heap allocation a warm entry row
+	// (the fifth principle, TestDecodeDoesNotAllocate).
+	entryIn [][]float32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
 	tables  nn.TablesDevice
@@ -294,8 +299,6 @@ type Instance struct {
 	// expHold pins a layer's routed expert pages while its FFN reads them;
 	// one per instance, reused every layer of every token.
 	expHold model.ExpertHold
-	// traceLayer is the block moe() is running, for traceExperts.
-
 	// declines counts, by reason, the blocks no device took. See DeviceDeclines.
 	declines map[string]int
 
@@ -426,6 +429,12 @@ type Instance struct {
 	// map applies; placeErr is what it could not do.
 	placing  bool
 	placeErr error
+	// runMu guards what the runs' offers record from their goroutines
+	// (offerRuns): the routes, the instance's page holds and the counts
+	// RunsPlaced reports. runsIn is the offers in flight.
+	runMu              sync.Mutex
+	runsIn             atomic.Int32
+	runBlocks, runPeak int
 	// headNoRoom is this instance's last plan's answer that no device could
 	// hold its projection with none of its blocks there (nn.BlockPlanner):
 	// its own, as the tier's plan is whichever instance planned last.
@@ -456,6 +465,16 @@ type Instance struct {
 	chunkTok   []int32
 	stepLogits []float32
 	stepRes    [][]float32
+	// stepDraws is each wanted row's draw (nn.Head.RowDraws), stepU the
+	// uniform and XTC chance a drawn row's sampler gave the step, and
+	// stepAt each run's wanted row, -1 for none.
+	stepDraws []nn.RowDraw
+	stepU     [][2]float32
+	stepAt    []int
+	// stepRun and stepRunU are each run's device draw and its uniforms,
+	// taken before the rows are ordered by their forms.
+	stepRun  []nn.RowDraw
+	stepRunU [][2]float32
 	// A step across host sessions (stepRouted) this instance leads: each row's
 	// session, whether the row is its session's furthest (the one that
 	// faults its attention window in), and each row's slot, always 0.
@@ -698,7 +717,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
-		if s, err = newInstanceOver(m, g, fr, lo.opt, m.Cfg, maxSeq, 0, m.Cfg.NLayer, q); err == nil {
+		if s, err = newInstanceOver(m, g, fr, lo.opt, m.Cfg, maxSeq, 0, m.Cfg.NLayer, q, nil); err == nil {
 			// The CPU device holds the model for it from above.
 			s.root, s.owners[routeLanes] = true, g.dev
 			s.pc = pc
@@ -759,7 +778,7 @@ func (s *Instance) deviceSeq() int {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, run *model.Run) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -769,7 +788,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s := &Instance{Session: &Session{model: m}, m: m, c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
-		residFold: opt.residFold, opt: opt, eng: g}
+		residFold: opt.residFold, opt: opt, eng: g, run: run}
 	s.own = s.Session
 	s.own.on = s
 	s.histOf, s.histMore = historySources(m, hi)
@@ -862,26 +881,19 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 		s.notePrep(err)
 	}
 	s.placeLanes()
-	// A text instance of a model with a tower runs its pictures through a
-	// tower run of its own, composed with it (tower.go); one that does not
+	// A text instance of a model with segments runs their inputs through a
+	// run of each, composed with it (towerrun.go); one that does not
 	// compose, or whose instance did not prepare, keeps its error for the
-	// picture that asks.
-	if c == m.Cfg && m.Tower != nil {
-		if s.towerErr = s.prepErr(); s.towerErr == nil {
-			if s.tower, s.towerErr = s.newTowerRun(m.Tower, m.TowerBase, m.Container.Vision().Tower); s.towerErr != nil {
-				s.tower = nil
+	// input that asks.
+	if c == m.Cfg {
+		s.encoders = make([]encoderRun, len(m.Runs))
+		for i := range s.encoders {
+			e := &s.encoders[i]
+			if e.err = s.prepErr(); e.err == nil {
+				if e.run, e.err = s.newRun(&m.Runs[i]); e.err != nil {
+					e.run = nil
+				}
 			}
-		}
-	}
-	if c == m.Cfg && m.Audio != nil && s.prepErr() == nil {
-		v := m.Container.Vision()
-		if s.audio, s.audioErr = s.newTowerRun(m.Audio, m.TowerBase+int(v.NLayer), v.Audio.Tower); s.audioErr != nil {
-			s.audio = nil
-		}
-	}
-	if c == m.Cfg && m.Motion != nil && s.prepErr() == nil {
-		if s.motion, s.motionErr = s.newMotionRun(); s.motionErr != nil {
-			s.motion = nil
 		}
 	}
 	// Read at construction too, because an embedded caller may never call
@@ -964,10 +976,10 @@ func (s *Instance) Close() error {
 		s.draft.Close()
 		s.draft = nil
 	}
-	s.tower.close()
-	s.audio.close()
-	s.motion.close()
-	s.tower, s.audio, s.motion = nil, nil, nil
+	for i := range s.encoders {
+		s.encoders[i].run.close()
+	}
+	s.encoders = nil
 	s.stopPageFloor()
 	if s.root {
 		defer func() {
@@ -1042,6 +1054,45 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
+// placeRuns offers the blocks of each of the instance's runs to d, like any
+// other block: no cap of their own, the device's own memory deciding and
+// WithPlacement honoured. A chained run's blocks are offered as parts of the
+// device's rows beside that, because each is a form over its own grid rather
+// than the repeating unit PrepLayer names.
+func (s *Instance) placeRuns(d nn.LayerDevice) error {
+	for i := range s.encoders {
+		if err := s.placeRun(d, s.encoders[i].run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
+	if tr == nil {
+		return nil
+	}
+	tg := tr.run.Graphs
+	// -1: every block offered, as the text blocks are. A run's blocks take no
+	// cap of their own -- they compete for the device's budget, count in the
+	// decline counters and relocate like any block.
+	if err := tr.s.SetDeviceLayers(d, -1); err != nil {
+		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)
+	}
+	if !tg.Chain {
+		return nil
+	}
+	dev, ok := d.(nn.RowsRunner)
+	n := len(tg.Blocks)
+	if !ok {
+		n = 0
+	}
+	if err := s.placeChain(tr, dev, n); err != nil {
+		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
+	}
+	return nil
+}
+
 // SetDeviceLayers is SetDevice with a cap on how many blocks the device is
 // offered. -1 offers all of them and lets the device's own memory decide, which
 // is the useful default; a positive cap is for pinning the split by hand, and
@@ -1066,23 +1117,11 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	if later {
 		defer s.prepLeft()
 	}
-	// The tower's blocks go where the text's do, every one offered (tower.go);
-	// a chain's run as parts of the device that serves picture rows, every
-	// one of them, and come home with a detach.
-	if s.tower != nil {
-		if err := s.tower.s.SetDeviceLayers(d, -1); err != nil {
-			return fmt.Errorf("model: the tower's blocks: %w", err)
-		}
-		if tg := s.m.Tower; tg.Chain {
-			dev, ok := d.(nn.PictureRowsDevice)
-			n := len(tg.Blocks)
-			if !ok {
-				n = 0
-			}
-			if err := s.PlaceTowerChain(dev, n); err != nil {
-				return fmt.Errorf("model: the tower's chained blocks: %w", err)
-			}
-		}
+	// Every tower's blocks go where the text's do, as many as
+	// WithTowerGPULayers allows (options.go); a chain's run as parts of the
+	// device that serves picture rows, and come home with a detach.
+	if err := s.placeRuns(d); err != nil {
+		return err
 	}
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
 	// (Instance.moveKV).
@@ -1227,7 +1266,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 		if pp, ok := ld.(nn.PagePlanner); ok {
 			s.streamByRate(pp, s.lo, hi)
 		}
-		s.offerRange(s.lo, hi)
+		s.offerRuns(s.lo, hi)
 		if s.placeErr == nil {
 			s.rateFirst(hi)
 		}
@@ -1883,6 +1922,7 @@ func (s *Instance) newHead() *nn.Head {
 	s.headOwn = li >= 0
 	h := &nn.Head{Model: s.m.Id, File: s.m.Container, Graph: head, HiddenGraph: hidden, Sample: f.CpuSample, SampleWalk: f.CpuWalk, PickGraph: f.Pick, PickHead: f.PickHead, Embed: f.Embed, Vectors: s.headVectors(), W: model.Wt(*s.outW), Logits: s.logits,
 		Embeds: c.TiedEmbd, NoCPU: !s.listed(routeLanes)}
+	h.Draws = [nn.DrawForms]*graph.Graph{nn.DrawWalk: f.CpuWalk, nn.DrawRow: f.RowWalk, nn.DrawCut: f.RowWalk}
 	if p := s.opt.place; p != nil && p.Head != nil {
 		h.Stream = p.Head.Stream
 	}
@@ -2268,6 +2308,121 @@ func (s *Instance) offerRange(lo, hi int) {
 	}
 }
 
+// offerRuns is offerRange for a placement whose device places the runs its
+// plan steers to each of its cards side by side (nn.RunPlacer): the blocks
+// are offered one at a time until the plan exists (the device prices it on
+// the first blocks it takes), then each card's run from a goroutine of its
+// own, and last, one at a time, whatever a run left: a block its card
+// declined and the rest of that run, a block no plain offer places.
+// Offered one card after another, each card's placement waited for the
+// last's, though nothing a card does at a placement reads another's.
+func (s *Instance) offerRuns(lo, hi int) {
+	rp, ok := s.ld.(nn.RunPlacer)
+	if !ok || s.opt.oneCardAtATime || s.opt.place != nil || s.offerOn != "" || s.spilling != 0 || s.readsAcross ||
+		expertsOnCPU(s.opt.experts) || s.pos > 0 {
+		s.offerRange(lo, hi)
+		return
+	}
+	li := lo
+	var runs [][2]int
+	for ; li < hi && s.placeErr == nil; li++ {
+		if runs = rp.PlannedRuns(li, hi); runs != nil || li-lo >= planProbe {
+			break
+		}
+		s.offerRange(li, li+1)
+	}
+	if runs == nil || s.placeErr != nil || !rp.BeginRuns(s.plan.Model) {
+		s.offerRange(li, hi)
+		return
+	}
+	left := make([]int, len(runs))
+	for i, r := range runs {
+		left[i] = s.plainUpTo(r[0], r[1])
+	}
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		wg.Go(func() { left[i] = s.offerRun(r[0], left[i]) })
+	}
+	wg.Wait()
+	rp.EndRuns()
+	from := hi
+	for i, r := range runs {
+		if left[i] < r[1] {
+			from = min(from, left[i])
+		}
+	}
+	s.offerRange(from, hi)
+}
+
+// RunsPlaced is how many blocks the placements' runs placed (offerRuns),
+// and the most of their offers that were ever in flight at once.
+func (s *Instance) RunsPlaced() (blocks, peak int) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	return s.runBlocks, s.runPeak
+}
+
+// planProbe is how many blocks offerRuns offers one at a time waiting for
+// the plan: the tier prices it on its second block (gpu.GPU.prepLayer).
+const planProbe = 3
+
+// plainUpTo is the first block of [lo, hi) whose offer is not a plain one
+// (offerRange's held and size-declined paths), hi where none is: asked
+// before the runs start, as each asks every card's state.
+func (s *Instance) plainUpTo(lo, hi int) int {
+	ld := s.ldCand
+	for li := lo; li < hi; li++ {
+		if s.devAt(li) {
+			continue
+		}
+		if d, ok := ld.(nn.SizeDecliner); ok {
+			total, bank := s.m.BlockBytes(li)
+			if s.pagesExpertsAt(li) {
+				total -= bank
+			}
+			if d.DeclineSize(li, total, bank) != "" {
+				return li
+			}
+		}
+		if bh, ok := ld.(nn.BlockHolder); ok && bh.HoldsBlock(li) {
+			return li
+		}
+	}
+	return hi
+}
+
+// offerRun offers blocks [lo, hi) of a run, each plain (plainUpTo), to the
+// device its plan steers them to, beside the other runs (offerRuns), and
+// returns the first block the device declined, hi where it took them all.
+// Everything from there is offered again one at a time.
+func (s *Instance) offerRun(lo, hi int) int {
+	ld := s.ldCand
+	for li := lo; li < hi; li++ {
+		if s.devAt(li) {
+			continue
+		}
+		plan, w, err := s.blockOffer(li)
+		if err != nil {
+			return li
+		}
+		n := int(s.runsIn.Add(1))
+		took := s.ld.PrepLayer(li, &plan, &w)
+		s.runsIn.Add(-1)
+		s.runMu.Lock()
+		s.runPeak = max(s.runPeak, n)
+		if took {
+			s.runBlocks++
+			s.markOnDev(li)
+		}
+		s.runMu.Unlock()
+		if !took {
+			return li
+		}
+		s.releasePlacedPage(ld, li)
+	}
+	return hi
+}
+
 // refuse records block li as declined at the attach for a reason room does
 // not answer, where room says the decline was not for room: settleDeclined
 // owes the card no such block.
@@ -2457,6 +2612,10 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	// the trunk's are of mixed geometry only where its blocks state their
 	// own.
 	plan.HeadSet = c.Head != nil && li >= c.Trunk
+	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
+	// Which stated segment's call the block runs in: a device sizes a
+	// scratch set per call (geoOf).
+	plan.Run = int32(s.m.RunBaseAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps
@@ -2491,7 +2650,6 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 		// (nn.RowWindowDevice). The causal window (SWAWindow) is off: with
 		// both, a 600-row sequence read NaN past the causal window's 512 rows.
 		plan.NonCausal = true
-		plan.Tower = s.towerBlock(li)
 		plan.Windowed = readsRowWindows(plan.Graph)
 		plan.SWAWindow = 0
 	}
@@ -2509,7 +2667,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.towerBlock(li))
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.runBlock(li))
 }
 
 // place puts block li on route to, handing it over from the route it was on,
@@ -3469,7 +3627,7 @@ func (s *Instance) setKVFmt(f nn.KVFmt) {
 	old := s.kv
 	s.kv = newKVCacheRange(s.c, old.id, 1, s.kvl, old.store, s.opt.kvPage, s.lo, s.hi, old.view, s.storage().PagePool(), s.histOf, s.histMore, s.histPlanes(), s.winOf)
 	s.kv.reserve(s.maxSeq)
-	s.kv.ns, s.kv.budget, s.kv.spent = old.ns, old.budget, old.spent
+	s.kv.ns, s.kv.budget, s.kv.spent, s.kv.measure = old.ns, old.budget, old.spent, old.measure
 	// The CPU's blocks read the new cache: its arenas, and forms for f32.
 	if err := s.kv.useArenas(s.maxSeq, s.kvArenaFor); err != nil {
 		s.notePrep(err)
@@ -3686,23 +3844,12 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 	u := float32(smp.uniform())
 	xtc := smp.xtcDraw()
 	if onDev && smp.TopK > 0 && smp.TopK <= MaxTopK {
-		k := smp.TopK
-		topp, minp := smp.cuts()
-		h.SampleK, h.SamplePenalty, h.Sampled = k, smp.penalties(), false
+		h.SampleK, h.SamplePenalty, h.Sampled = smp.TopK, smp.penalties(), false
 		h.SampleWindow, h.SampleLog = nil, nil
 		if !h.SamplePenalty.Off() {
 			h.SampleWindow, h.SampleLog = smp.window(s.c.NVocab), smp.wlog
 		}
-		walkXTC := float32(math.Inf(1))
-		if xtc > 0 {
-			walkXTC = xtc
-		}
-		rng, ex := smp.dyn()
-		cutT := float32(1 / smp.Temp)
-		if smp.TempLast {
-			cutT = 1
-		}
-		h.WalkArgs, h.Token = [11]float32{float32(k), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}, -1
+		h.WalkArgs, h.Token = walkArgs(smp, u, xtc), -1
 		defer func() { h.SampleK, h.Sampled = 0, false }()
 	}
 	logits, err := s.Forward(token)
@@ -3722,6 +3869,28 @@ func (s *Instance) ForwardSample(token int32, smp *Sampler) (int32, error) {
 		tok = t
 	}
 	return tok, nil
+}
+
+// walkArgs is a top-k draw's walk words (nn.Head.WalkArgs) for smp at the
+// call's uniform u and XTC's chance xtc as they fell.
+func walkArgs(smp *Sampler, u, xtc float32) [11]float32 {
+	topp, minp := smp.cuts()
+	walkXTC := float32(math.Inf(1))
+	if xtc > 0 {
+		walkXTC = xtc
+	}
+	rng, ex := smp.dyn()
+	cutT := float32(1 / smp.Temp)
+	if smp.TempLast {
+		cutT = 1
+	}
+	return [11]float32{float32(smp.TopK), float32(1 / smp.Temp), topp, minp, u, smp.typical(), walkXTC, 1, rng, ex, cutT}
+}
+
+// greedyWalk is the walk words of a draw of the largest logit alone, k 1.
+func greedyWalk() [11]float32 {
+	inf := float32(math.Inf(1))
+	return [11]float32{1, 1, inf, 0, 0, inf, inf, 1, 0, 1, 1}
 }
 
 // forward runs one decode step over whatever fill() puts in s.x.
@@ -4162,9 +4331,12 @@ func (s *Instance) composeOnCards(lo, hi int) {
 	if !ok {
 		return
 	}
+	lis := make([]int, 0, hi-lo)
+	ps := make([]*nn.LayerPlan, 0, hi-lo)
 	for li := lo; li < hi; li++ {
-		cc.ComposeCode(li, s.planFor(li))
+		lis, ps = append(lis, li), append(ps, s.planFor(li))
 	}
+	cc.ComposeCode(lis, ps)
 }
 
 // keepsCode says device d holds block li's code from plan p (nn.CodeKeeper).

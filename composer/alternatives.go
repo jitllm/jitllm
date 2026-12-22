@@ -139,7 +139,7 @@ func (r *Registry) bands(ks []*Kernel, req Request) ([]band, error) {
 	most := 0
 	var tiles []MatrixTile
 	var splits []Split
-	for _, p := range r.Profiles[d.Kind].Passes {
+	for _, p := range r.profiles[d.Kind].Passes {
 		switch p := p.(type) {
 		case RowTiles:
 			most = p.most(d)
@@ -391,7 +391,7 @@ func countVector(k *Kernel) (vectorOps, bool) {
 // and bands prices it as a projection RowTiles does not tile.
 func (r *Registry) vectorCounts(req Request) (map[jlm.Role]vectorOps, error) {
 	req.Device.Matrix, req.Device.Tile, req.Device.RowTile, req.Device.OutTile = [3]int{}, MatrixTile{}, 0, 0
-	prof := r.Profiles[req.Device.Kind].on(req.Device)
+	prof := r.profiles[req.Device.Kind].on(req.Device)
 	var affine []Pass
 	for _, p := range prof.Passes {
 		if a, ok := p.(Affine); ok {

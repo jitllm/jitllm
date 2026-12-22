@@ -367,8 +367,9 @@ func speedCmd(procStart time.Time, args []string) error {
 	if _, _, err := one(false); err != nil {
 		return err
 	}
-	var pps, tgs []float64
+	var pps, tgs, read []float64
 	for r := 0; r < *reps; r++ {
+		b0 := m.Container.PagedBytes()
 		pp, tg, err := one(r == 0)
 		if err != nil {
 			return err
@@ -388,12 +389,14 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		pps = append(pps, ppr)
 		tgs = append(tgs, tgr)
+		read = append(read, float64(m.Container.PagedBytes()-b0)/(1<<20))
 	}
 	// The warm-up policy goes beside the rates, so a row says what it is.
 	fmt.Printf("warm prefill, pp%d, no prefix reuse: 1 untimed warm-up prompt and decode, then %d timed, "+
 		"every sample reported; each a fresh State at position 0, all %d rows computed (warmHonest), the "+
 		"last row's logits read back before the timer stops\n", *p, *reps, *p)
 	fmt.Printf("pp%d %s tok/s   tg%d %s tok/s\n", *p, rates(pps), *n, rates(tgs))
+	fmt.Printf("file reads %s MiB a timed prompt and decode\n", rates(read))
 	return nil
 }
 
@@ -623,18 +626,21 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 	tStart := t00.Sub(procStart)
 	fmt.Printf("load %.1f ms (start %.0f + open %.0f + devices %.0f + attach %.0f)   ttft-loaded %.1f ms (ready to the first token; %d compiles after ready)\n",
 		ms(tStart+tOpen+tDev+tAttach), ms(tStart), ms(tOpen), ms(tDev), ms(tAttach), ms(el-tAttach), compiled)
-	var warm []float64
+	var warm, read []float64
 	ntok := 0
 	for r := 0; r < reps; r++ {
+		b0 := m.Container.PagedBytes()
 		el, n, err := first()
 		if err != nil {
 			return err
 		}
 		warm, ntok = append(warm, float64(el.Microseconds())/1e3), n
+		read = append(read, float64(m.Container.PagedBytes()-b0)/(1<<20))
 	}
 	slices.Sort(warm)
 	fmt.Printf("ttft %d tok   cold %.1f ms (open to the first prompt's token)   warm %s ms (median %.2f, a fresh session)\n",
 		ntok, float64(cold.Microseconds())/1e3, rates(warm), warm[len(warm)/2])
+	fmt.Printf("ttft warm file reads %s MiB a request\n", rates(read))
 	return nil
 }
 

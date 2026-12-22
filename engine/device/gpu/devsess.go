@@ -31,7 +31,7 @@ import (
 // not kept in step with it: laneGen moves when lane0 changes shape, and a
 // clone built at an older generation is dropped rather than run.
 //
-// A vision tower's set is not cloned: it is one per device (visrows.go), as
+// A vision tower's set is not cloned: it is one per device (noncausalrows.go), as
 // the tower's k/v pair is (transientkv.go), and a call whose lane is a clone
 // runs a tower's range in lane0 (lane0View).
 
@@ -215,6 +215,12 @@ type devSess struct {
 	// token allocates nothing.
 	pgSeqs []seqEnd
 	pgRows []pagedRow
+	// cardForce decides whether the call's streamed blocks run on the card
+	// (cardMode) for its runs: 1 on, -1 off, 0 the device's own choice.
+	// cardRuns and cardBSs are a lone submission's run, for cardResume.
+	cardForce int8
+	cardRuns  [1]run
+	cardBSs   [1]*blockScratch
 	// graphOff is the tier deciding, not the caller: this backend has no
 	// capture, or a capture failed once. Either way, do not keep asking.
 	graphOff bool
@@ -255,7 +261,7 @@ type lane struct {
 	// budget, by geometry set, with the budget as it stood (noRoomFor).
 	noRoom map[noRoomKey]budgetAt
 	// planeCap narrows the vision score planes below planeBudget's when a
-	// picture's set does not fit the budget at the default (resizeTower);
+	// picture's set does not fit the budget at the default (resizeRun);
 	// 0 is no cap.
 	planeCap        int
 	partBuf, f16Buf backend.Buf
@@ -272,6 +278,8 @@ type lane struct {
 	// have landed, or a new buffer.
 	winLog *nn.WindowLog
 	winSeq uint64
+	// rowHost stages a ragged step's rows' draw words (stageRowDraws).
+	rowHost []byte
 	// The label pick's ids and the logits it gathers (pick.go), made the
 	// first time a call in this lane picks, and the ids' host staging.
 	pickIDs, pickOut backend.Buf
@@ -891,7 +899,7 @@ func (g *devTier) cloneLane() (*lane, bool) {
 // Callers hold g.mu inside a scratch window.
 func (g *devTier) shareHead(dst, src *blockScratch) bool {
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph = src.head, src.mvHead, slices.Clone(src.heads), src.sampleGraph
-	dst.sampleWalk, dst.pickGraph, dst.pickHead = src.sampleWalk, src.pickGraph, src.pickHead
+	dst.sampleWalk, dst.pickGraph, dst.pickHead, dst.wholeWalk = src.sampleWalk, src.pickGraph, src.pickHead, src.wholeWalk
 	dst.hVecs, dst.hVecBytes = src.hVecs, src.hVecBytes
 	dst.embedGraph = src.embedGraph
 	dst.embSW, dst.embSV = src.embSW, src.embSV
@@ -920,7 +928,7 @@ func unshareHead(dst *blockScratch) {
 		return
 	}
 	dst.head, dst.mvHead, dst.heads, dst.sampleGraph, dst.sampleWalk = nil, mv{}, nil, nil, nil
-	dst.pickGraph, dst.pickHead = nil, nil
+	dst.pickGraph, dst.pickHead, dst.wholeWalk = nil, nil, nil
 	dst.hVecs, dst.hVecBytes = nil, 0
 	dst.headShared = false
 }

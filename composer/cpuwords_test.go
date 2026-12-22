@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
-	"slices"
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
@@ -42,7 +41,7 @@ func TestCPUCallWordsRunOut(t *testing.T) {
 			x[i] = float32(rng.NormFloat64())
 		}
 		ref := x
-		if Default().Profiles[DeviceCPU].Int8 != nil {
+		if Default().Profile(DeviceCPU).Int8 != nil {
 			ref = int8Row(x, 32)
 		}
 		want := make([]float32, sh.tokens*sh.rows)
@@ -98,20 +97,20 @@ func TestCPUCallWordsRunOut(t *testing.T) {
 // coordinate words in its main argument block.
 func callWords(nc, nx int) *Registry {
 	r := Default()
-	p := r.Profiles[DeviceCPU]
-	p.Passes = slices.Clone(p.Passes)
-	for i, ps := range p.Passes {
-		switch ps := ps.(type) {
+	// Both lists: a narrow host forms by the narrow passes, and a count the
+	// wide list alone carries never reaches it (Profile.eachPass).
+	r.SetProfile(DeviceCPU, r.Profile(DeviceCPU).eachPass(func(x Pass) Pass {
+		switch ps := x.(type) {
 		case Args:
 			ps.Fields.Counts = ps.Fields.Counts[:nc]
 			ps.Fields.Coords = ps.Fields.Coords[:nx]
-			p.Passes[i] = ps
+			return ps
 		case Serial:
 			ps.Coords = nx
-			p.Passes[i] = ps
+			return ps
 		}
-	}
-	r.Profiles[DeviceCPU] = p
+		return x
+	}))
 	return r
 }
 

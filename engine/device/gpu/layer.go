@@ -125,7 +125,7 @@ type layer struct {
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
-	// non-causal block reads it through (towerStep).
+	// non-causal block reads it through (runStep).
 	picPool kvLayerPool
 	// swa says the block attends at the sliding layers' geometry, so it runs
 	// in that geometry's scratch set (geomsets.go).
@@ -219,6 +219,10 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
+	// dmap is the block's table on the card (cardhits.go) as cardStage
+	// last wrote it, and dsync says it is the space's map still.
+	dmap  []uint32
+	dsync bool
 	// tab is a composed step's page table (servedPart.cutRun): each
 	// expert's sheet of the bank, reused every token; rsel the selections
 	// of a call of several rows.
@@ -392,7 +396,7 @@ type streamItem struct {
 // join makes sp the space the block's experts are cached in, holding none
 // of them yet.
 func (st *streamBank) join(sp *expSpace, nExpert int) {
-	st.sp, st.pages = sp, slotList{-1, -1}
+	st.sp, st.pages, st.dsync = sp, slotList{-1, -1}, false
 	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
 	sp.members = slices.Insert(sp.members, at, st)
 	st.slotOf = make([]int32, nExpert)
@@ -432,7 +436,7 @@ func (st *streamBank) lookup(g *devTier) {
 			continue
 		}
 		// There always is a victim: the space holds more slots than a call
-		// selects (pagedRows).
+		// selects distinct experts (pagedRows).
 		v := sp.victim(st)
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++
@@ -1040,7 +1044,7 @@ func (g *devTier) permBytes(p *nn.LayerPlan, w *nn.LayerWeights) uint64 {
 	if p.NonCausal {
 		// One pair for every non-causal block of a set, charged once
 		// (transientkv.go).
-		if v := g.visOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
+		if v := g.rowSetOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
 			return n
 		}
 		return n + uint64(cache+vcache)
@@ -1315,6 +1319,9 @@ type blockScratch struct {
 	// pickGraph and pickHead the label pick over the logits and the head
 	// projecting the picked rows alone (nn.Head.PickGraph, PickHead).
 	sampleGraph, sampleWalk, pickGraph, pickHead *graph.Graph
+	// wholeWalk is the whole row's walk a joint step's rows with no top-k
+	// draw by (nn.Head.Draws).
+	wholeWalk *graph.Graph
 	// headShared says head, mvHead, hVecs and the logits are another
 	// scratch's -- lane0's, borrowed by a clone (shareHead) -- and are not
 	// freed or refunded with this one.
@@ -1359,13 +1366,25 @@ type blockScratch struct {
 	// where ragRows is short of the scratch's rows (headChunk).
 	ragRows         int
 	headIn, headReq backend.Buf
+	// The rows' sampler buffers (sample.go), made the first time a step on
+	// the set draws its rows (nn.Head.RowDraws), beside the logits they
+	// read and freed with them: ragRows rows of a repeat window over
+	// ragVocab tokens, of penalty words and of walk words. rowWinLog and
+	// rowWinSeq are each row's window's log and change, as the lane's
+	// winLog and winSeq are the one row's.
+	rowWindow, rowPenalty, rowWalk backend.Buf
+	rowWinLog                      []*nn.WindowLog
+	rowWinSeq                      []uint64
+	// rowNone is ragRows words of ragVocab, the token a whole row's walk
+	// hands its row back with, and rowCalls the rows that walk runs.
+	rowNone, rowCalls backend.Buf
 	// headInPlanes is headIn as the head's inputs, a plane each
 	// (stagedIns).
 	headInPlanes []backend.Buf
 	sstride      int // the score row stride; padded at rows > 1
 	// arows is how many query rows one pass of the attention kernels takes:
 	// rows, except for a vision block whose score planes would be too large,
-	// which runs its attention in query chunks (visionattn.go). qc and xc are a
+	// which runs its attention in query chunks (noncausalattn.go). qc and xc are a
 	// chunk's queries and output, gathered from and scattered to q and xb at
 	// qoffs[c], by qGather and xScatter.
 	arows  int
@@ -1415,7 +1434,7 @@ type blockScratch struct {
 	// codes a call runs (nn.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
-	// each) where the composer serves its blocks (towerStep), and picsW
+	// each) where the composer serves its blocks (runStep), and picsW
 	// the same rows each attending its window of the call; picStage and
 	// picStageW are their bytes as a call stages them.
 	pics, picsW         backend.Buf
@@ -1532,7 +1551,8 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 			// The forms are of the history type the session holds the block
 			// as: another instance's type has its own.
 			formed := g.formingAs(sid, li)
-			why := g.prewarmComposedBlock(li, true)
+			var why string
+			g.formAhead(func() { why = g.prewarmComposedBlock(li, true) })
 			if why == "" {
 				why = g.unserved(li)
 			}
@@ -1675,20 +1695,20 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// from its MaxSeq, so building first would size them for the whole context.
 	g.initKVCap(p)
 	// A non-causal set is built for the rows of the pictures it runs, not for
-	// the tower's largest grid (visrows.go): the first block sets where it
+	// the tower's largest grid (noncausalrows.go): the first block sets where it
 	// starts, ReserveRows moves it.
 	if p.NonCausal {
 		g.vs().max = max(g.vs().max, p.MaxSeq)
 		if g.vs().cap == 0 {
-			g.vs().cap = visRowsFor(min(p.MaxSeq, visStart), p.MaxSeq)
+			g.vs().cap = setRowsFor(min(p.MaxSeq, setStartRows), p.MaxSeq)
 			g.vs().first = g.vs().cap
 		}
 	}
 	if g.bs == nil && p.NonCausal {
 		// A non-causal call is one whole run, so its set's scratch is built
-		// for the run's rows -- the rows the set is built for (visCap), which
+		// for the run's rows -- the rows the set is built for (runRowCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
-		if !g.buildTowerScratch(sp) {
+		if !g.buildRunScratch(sp) {
 			return false
 		}
 	} else if g.bs == nil {
@@ -1701,7 +1721,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// it carries the convolution's descriptors, whichever came first, and
 		// every block runs its own composed part inside it.
 		want.MaxSeq, want.Recurrent = g.vs().max, sp.Recurrent
-		if !g.towerAt(&want, g.vs().cap) {
+		if !g.runAt(&want, g.vs().cap) {
 			return false
 		}
 	} else if want := g.bs.p; !p.NonCausal && planUnion(&want, sp) {
@@ -2341,9 +2361,9 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	cp := g.capped(p)
 	p = &cp
 	// A picture's rows go in query chunks where its blocks' planes do not fit
-	// one (visionChunk), so the scratch is rounded up to whole chunks.
+	// one (planeChunk), so the scratch is rounded up to whole chunks.
 	if p.NonCausal && rows > 1 {
-		_, rows = visionChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
+		_, rows = planeChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
 	}
 	bs := &blockScratch{p: cp, rows: rows, qtile: 1, ktile: 1, atile: 1}
 	// A build that fails part-way frees what it allocated: on a full card --
@@ -2354,7 +2374,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		}
 	}()
 	// What the build allocated, by the device's own count: a tower's set is
-	// resized from it (visrows.go).
+	// resized from it (noncausalrows.go).
 	defer func(a0 int64) {
 		if out != nil {
 			out.bytes = g.allocated() - a0
@@ -2391,11 +2411,11 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	// Every stream, stream-major (altup.go); one stream elsewhere.
 	al(&bs.x, rows*p.ResidW()*4)
 	al(&bs.h, rows*p.ResidW()*4)
-	// The score row a picture's chunks are sized by (visionChunk).
+	// The score row a picture's chunks are sized by (planeChunk).
 	bs.sstride = scoreStride(p, rows)
 	bs.arows = rows
 	if p.NonCausal {
-		bs.arows, _ = visionChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
+		bs.arows, _ = planeChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
 	}
 	al(&bs.cs, rows*p.RopeW()*4)
 	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
@@ -2456,7 +2476,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		return nil
 	}
 	// Each row's offset into a picture's query rows, which the tower's
-	// forms read (towerserve.go).
+	// forms read (runserve.go).
 	qdim := p.NHead * p.HeadDim
 	roff := make([]byte, 0, rows*4)
 	for r := range rows {
@@ -2669,6 +2689,7 @@ func (g *devTier) headGraphs(h *nn.Head) {
 				d.holdHead(h)
 				d.sampleGraph, d.embedGraph = h.Sample, h.Embed
 				d.sampleWalk, d.pickGraph, d.pickHead = h.SampleWalk, h.PickGraph, h.PickHead
+				d.wholeWalk = h.Draws[nn.DrawRow]
 			}
 		}
 	})
@@ -2947,13 +2968,13 @@ func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.R
 // caller to fill x, and a surviving promise would be gathered into a later
 // token's x.
 func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	// Fault injection, present only in a `jitllmfault` build; see tier/fault.go.
+	// Fault injection, present only in a `jitllmfault` build; see engine/device/gpu/fault.go.
 	// In a release build injectedFail is `return false` and inlines away.
 	if g.injectedFail() {
 		return false
 	}
 	// A tower's range runs in lane0, whose tower set is the device's own
-	// (visrows.go): a call holding a clone borrows lane0 for it.
+	// (noncausalrows.go): a call holding a clone borrows lane0 for it.
 	g.mu.Lock()
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
 		v0 := g.borrowLane0()
@@ -3365,6 +3386,11 @@ type graphKey struct {
 	// launches follow the head, so a recording without them cannot serve a
 	// call with them, nor one of another k.
 	sampleK int
+	// rowDraw says a ragged step's per-row head ends in each row's draw
+	// (nn.Head.RowDraws) in place of its greedy token, rowForms which walks
+	// it runs (drawWalks, drawWholes).
+	rowDraw  bool
+	rowForms uint8
 	// pick says the head ends in the label pick (nn.Head.Pick).
 	pick bool
 	// rag is a LayersRows step's sequence count, 0 for any other call: ragged
@@ -3406,6 +3432,10 @@ type graphKey struct {
 	// gather picks.
 	headSrv, tableSrv, gridSrv, sampleSrv, embedSrv bool
 	pickHeadSrv, pickSrv                            bool
+	// space is one past the page space's generation where the call's
+	// streamed blocks run on the card (cardhits.go): their recording names
+	// the space's views and their tables by address.
+	space uint64
 }
 
 // canRecord reports whether this device's sessions can capture a launch
@@ -3441,7 +3471,12 @@ func (g *devTier) layersOnce(sid uint64, bs *blockScratch, lo, hi, pos int, x []
 	if !g.prologue(&g.subs[0], sid, bs, lo, hi, pos, x, cs, head, false) {
 		return false
 	}
-	return g.runSubs(sid, excl, x)
+	ok := g.runSubs(sid, excl, x)
+	if ok && g.hits.miss >= 0 {
+		g.cardRuns[0], g.cardBSs[0] = run{dev: g, lo: lo, hi: hi, geo: g.geoCur}, bs
+		ok = g.cardResume(sid, excl, g.cardRuns[:], g.cardBSs[:], pos, x, cs, head)
+	}
+	return ok
 }
 
 // waitTurn waits for the submission's turn on the device and reports
@@ -3960,14 +3995,25 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	if allRows {
 		ragHead = head.WantedRows(nrow)
 	}
+	// Each wanted row's draw (nn.Head.RowDraws), the composer's walk at the
+	// step's rows, where the logits hold every wanted row.
+	rowDraw, rowForms := false, uint8(0)
+	if rag != nil && ragHead > 0 && sampleSrv && head.RowDraws != nil && ragHead <= bs.ragRows {
+		rowForms = g.prepRowDraws(head, bs, hb, ragHead)
+		rowDraw = rowForms != 0
+	}
 	keys := 0
 	if bs.pkv != nil {
 		keys = bs.pkv.keys
 	}
-	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, pick: pick,
+	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
 		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
+	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
+	if onCard {
+		key.space = g.spaceGen + 1
+	}
 	if lo == hi {
 		// The head alone reads no history, so the capacity is not part of
 		// what it records: keyed by it, prompts on either side of a growth
@@ -3980,6 +4026,9 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 			// its history's key count are the positions'.
 			older := k
 			older.scoreN, older.keys = key.scoreN, key.keys
+			if k.space != 0 && key.space != 0 {
+				older.space = key.space
+			}
 			if older != key {
 				continue // a different placement, still live
 			}
@@ -4021,10 +4070,10 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 		p: p, rag: rag, pe: pe, key: key, R: R, nrow: nrow, toks: toks,
 		nCap: nCap, rrows: rrows,
 		tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, raxes: raxes,
-		fold: fold, argmax: argmax, sampleK: sampleK, pick: pick, ragHead: ragHead, parOK: parOK,
+		fold: fold, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick, ragHead: ragHead, parOK: parOK,
 		allRows: allRows, hVecs: hVecs, headWhy: headWhy, pickOnly: pickOnly,
 		pickHeadSrv: pickHeadSrv, pickSrv: pickSrv,
-		persist: persistOn, chained: chained, lead: lead, gbs: g.bs,
+		persist: persistOn, chained: chained, lead: lead, gbs: g.bs, onCard: onCard,
 	}
 	return true
 }
@@ -4175,6 +4224,8 @@ type submitArgs struct {
 	toks           []byte
 	raxes          []byte
 	sampleK        int
+	rowDraw        bool
+	rowForms       uint8
 	pick           bool
 	parOK, allRows bool
 	hVecs          []roleBuf
@@ -4193,6 +4244,9 @@ type submitArgs struct {
 	// decode scratch of the set it runs in, whose input rows it gathers.
 	chained, lead bool
 	gbs           *blockScratch
+	// onCard says the submission's streamed blocks run on the card alone
+	// (cardhits.go).
+	onCard bool
 }
 
 // layersSession is the device side of layersOnce: the staging writes, the
@@ -4222,6 +4276,9 @@ func (g *devTier) layersSession(s backend.Session) {
 		g.subErr, g.subDirect = err, direct
 		if err != nil {
 			g.winLog = nil
+			for i := range segs {
+				clear(segs[i].bs.rowWinLog)
+			}
 		}
 	}()
 	w := func(b backend.Buf, p []byte) {
@@ -4257,7 +4314,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			// A block gathering a row table's rows reads its ids back too
 			// (cutRun). A resident mixture routes on the card at any row
 			// count and reads nothing back.
-			if l := g.layers[li]; l != nil && (l.stream != nil || len(l.rowTabs) > 0) {
+			if l := g.layers[li]; l != nil && (l.stream != nil && !a.onCard || len(l.rowTabs) > 0) {
 				streamed = true
 			}
 		}
@@ -4427,6 +4484,8 @@ func (g *devTier) layersSession(s backend.Session) {
 					}
 					var serr error
 					switch {
+					case a.onCard && l.stream != nil:
+						serr = sv.cardRun(g, lc, bs, inst, kind, l, li, in, outs)
 					case sv.f.rowSplit > 0 || sv.f.split > 0:
 						serr = sv.cutRun(g, lc, s, bs, inst, kind, l, g.hostFns[sid][li].uses, in, outs)
 					case len(sv.f.sweeps) > 0:
@@ -4484,7 +4543,11 @@ func (g *devTier) layersSession(s backend.Session) {
 				if err == nil {
 					err = serr
 				}
-				if err == nil {
+				switch {
+				case err != nil:
+				case a.rowDraw:
+					err = g.ragDraws(lc, bs, hb, a.rowForms, min(ragHead, bs.ragRows))
+				default:
 					err = g.ragTokens(lc, bs, hb, min(ragHead, bs.ragRows), sampleSrv)
 				}
 			} else if fold {
@@ -4658,6 +4721,7 @@ func (g *devTier) layersSession(s backend.Session) {
 			g.forgetRecording(segs)
 			emit()
 		} else {
+			g.Replays++
 			parts := g.replayed(segs)
 			if have {
 				for i := range segs {
@@ -4761,6 +4825,9 @@ func (g *devTier) layersSession(s backend.Session) {
 			binary.LittleEndian.PutUint32(g.subBytes.headCalls[:], uint32(hr))
 			w(bs.headCalls, g.subBytes.headCalls[:])
 		}
+		if a.rowDraw {
+			g.stageRowDraws(bs, head, ragHead, w, wAt)
+		}
 		switch {
 		case sampleK > 0 && sampleSrv:
 			// The composed sampler reads the penalties, the window where they
@@ -4808,6 +4875,9 @@ func (g *devTier) layersSession(s backend.Session) {
 				w(bs.cRows, g.recDesc(sid, nrow, true))
 			}
 		}
+		if a.onCard {
+			g.cardStage(a.lo, a.hi, w)
+		}
 		if pk := bs.pkv; pk != nil && pk.held {
 			w(pk.pRow, u32view(pk.desc))
 			if len(pk.descW) > 0 {
@@ -4821,6 +4891,9 @@ func (g *devTier) layersSession(s backend.Session) {
 	}
 
 	submit()
+	if err == nil {
+		err = g.cardCheck(s, segs, sid)
+	}
 	g.commitFlips(sid)
 
 	if err != nil {
@@ -4865,12 +4938,14 @@ func (g *devTier) layersSession(s backend.Session) {
 		// The first chunk's tokens and logits, in ragTok and ragLogits
 		// [ragRows][vocab]; the wanted rows lead.
 		n := min(ragHead, bs.ragRows)
+		head.Sampled = a.rowDraw
 		if err = g.readHeadChunk(s, bs, head, 0, n, p.NEmbd, false); err == nil && head.RowLogits && len(head.Logits) < ragHead*a.gbs.head.nrows {
 			err = fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), ragHead, a.gbs.head.nrows)
 		}
 		for k := n; err == nil && k < ragHead; k += bs.ragRows {
 			err = g.headChunk(s, lc, bs, hb, hVecs, head, k, min(bs.ragRows, ragHead-k), p.NEmbd, sampleSrv)
 		}
+		head.Sampled = head.Sampled && err == nil
 		direct = true
 	case sampleK > 0:
 		tok := g.subBytes.one[:]
@@ -5879,10 +5954,10 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	// A vision plan's MaxSeq is the largest grid its tower takes, which a
 	// dynamic-resolution tower puts far past any picture (65536 patches on
 	// HunyuanOCR): the set is built for the rows ReserveRows last sized it to
-	// (visrows.go), and a call is one submission of at most that many.
+	// (noncausalrows.go), and a call is one submission of at most that many.
 	if q.NonCausal {
 		// The plan's own set's rows, whichever set is in use.
-		if v := g.visOf(geoOf(p)); v.cap > 0 {
+		if v := g.rowSetOf(geoOf(p)); v.cap > 0 {
 			q.MaxSeq = min(q.MaxSeq, max(v.cap, v.keys))
 		}
 		return q
@@ -6144,11 +6219,24 @@ func (g *devTier) readHeadChunk(s backend.Session, bs *blockScratch, head *nn.He
 		head.Tokens[k+r] = int32(binary.LittleEndian.Uint32(tb[4*r:]))
 	}
 	vocab := g.bs.head.nrows
-	if head.RowLogits {
-		if len(head.Logits) < (k+n)*vocab {
-			return fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), k+n, vocab)
+	m := n
+	if head.Sampled && head.RowDraws != nil {
+		// The drawn rows' logits stay on the card; the host's lead, and a
+		// row the whole row's walk handed back (its token the vocabulary's
+		// size) comes with them, the rows before it too.
+		m = max(0, min(n, head.HostRows-k))
+		for r := m; r < n; r++ {
+			if int(head.Tokens[k+r]) >= vocab {
+				m = r + 1
+				g.RowDrawsBack++
+			}
 		}
-		if err := s.Read(bs.ragOut(), f32b(head.Logits[k*vocab:(k+n)*vocab])); err != nil {
+	}
+	if head.RowLogits && m > 0 {
+		if len(head.Logits) < (k+m)*vocab {
+			return fmt.Errorf("rows: %d logits for %d rows of %d", len(head.Logits), k+m, vocab)
+		}
+		if err := s.Read(bs.ragOut(), f32b(head.Logits[k*vocab:(k+m)*vocab])); err != nil {
 			return err
 		}
 	}

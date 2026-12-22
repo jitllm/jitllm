@@ -5,6 +5,7 @@ import (
 	"maps"
 	"runtime"
 	"slices"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -226,11 +227,16 @@ type Decomposition func(o graph.Op, c *Context) ([]Prim, error)
 
 // Registry is the composer's plugin surface: a decomposition for each op
 // kind, a profile of passes and a lowering for each backend. Default is
-// main's; a caller adds or replaces entries.
+// main's; a caller replaces entries through SetDecomposition, SetProfile and
+// SetLowering, never while it forms.
 type Registry struct {
-	Decompositions map[graph.OpKind]Decomposition
-	Profiles       map[DeviceKind]Profile
-	Lowerings      map[DeviceKind]Lowering
+	// decomps, profiles and lowerings are every Key's suffix (keyOf). They
+	// are never written in place: an edit stores a changed copy and drops
+	// the suffixes walked from them, so a copy of the registry sharing the
+	// old maps keeps its own.
+	decomps   map[graph.OpKind]Decomposition
+	profiles  map[DeviceKind]Profile
+	lowerings map[DeviceKind]Lowering
 	// CallWork, where set, is the work one call of host kernel k does at
 	// step s on device d, as an estimate counts it: Form's codes carry it
 	// (Code.CallWork).
@@ -239,17 +245,84 @@ type Registry struct {
 	// copy of the registry shares it: the profile and the lowering are in
 	// the Key.
 	cache *formCache
+	// suffix is the words of the profile, the lowering and the
+	// decompositions by device kind, walked once until an edit replaces it.
+	suffix *suffixes
+	// here, where set, counts what this view and its copies formed afresh
+	// of the cache they share with other views (View).
+	here *atomic.Int64
 }
+
+// View is r with a count of its own of what it forms (FormedHere), over r's
+// cache: several callers sharing one cache each see what they formed, and
+// what one formed the others find.
+func (r *Registry) View() *Registry {
+	v := *r
+	v.here = new(atomic.Int64)
+	return &v
+}
+
+// FormedHere is the requests this view and its copies formed afresh; Formed
+// where r is not a view.
+func (r *Registry) FormedHere() int64 {
+	if r.here == nil {
+		return r.Formed()
+	}
+	return r.here.Load()
+}
+
+// Profile is device kind's profile, its pass lists, Off and Int8 copied so
+// the caller may change them and hand it back through SetProfile; a pass
+// value's own slices are still the registry's.
+func (r *Registry) Profile(kind DeviceKind) Profile { return r.profiles[kind].clone() }
+
+// SetProfile has device kind form under p.
+func (r *Registry) SetProfile(kind DeviceKind, p Profile) {
+	r.profiles = maps.Clone(r.profiles)
+	if r.profiles == nil {
+		r.profiles = map[DeviceKind]Profile{}
+	}
+	r.profiles[kind] = p.clone()
+	r.edited()
+}
+
+// Lowering is device kind's lowering.
+func (r *Registry) Lowering(kind DeviceKind) Lowering { return r.lowerings[kind] }
+
+// SetLowering has device kind lowered by l.
+func (r *Registry) SetLowering(kind DeviceKind, l Lowering) {
+	r.lowerings = maps.Clone(r.lowerings)
+	if r.lowerings == nil {
+		r.lowerings = map[DeviceKind]Lowering{}
+	}
+	r.lowerings[kind] = l
+	r.edited()
+}
+
+// Decomposition is op kind's decomposition, nil where it has none.
+func (r *Registry) Decomposition(kind graph.OpKind) Decomposition { return r.decomps[kind] }
+
+// SetDecomposition has op kind decomposed by d.
+func (r *Registry) SetDecomposition(kind graph.OpKind, d Decomposition) {
+	r.decomps = maps.Clone(r.decomps)
+	if r.decomps == nil {
+		r.decomps = map[graph.OpKind]Decomposition{}
+	}
+	r.decomps[kind] = d
+	r.edited()
+}
+
+// edited gives r suffixes of its own, to walk from its edited maps.
+func (r *Registry) edited() { r.suffix = &suffixes{} }
 
 // WithoutInt8 is r with no int8 form on device kind: a matvec there decodes
 // its weights and keeps its activation float. It shares r's cache; the
 // profile is in the Key.
 func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
+	p := fr.profiles[kind]
 	p.Int8 = nil
-	fr.Profiles[kind] = p
+	fr.SetProfile(kind, p)
 	return &fr
 }
 
@@ -258,17 +331,11 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 // shares r's cache; the profile is in the Key.
 func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
-	halves := func(x Pass) bool {
+	p := fr.profiles[kind]
+	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
 		_, ok := x.(Halves)
 		return ok
-	}
-	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), halves)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(slices.Clone(p.Narrow), halves)
-	}
-	fr.Profiles[kind] = p
+	}))
 	return &fr
 }
 
@@ -278,16 +345,11 @@ func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 // values for the fold. It shares r's cache.
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 	fr := r.WithoutSplits(kind)
-	p := fr.Profiles[kind]
-	flash := func(x Pass) bool {
+	p := fr.Profile(kind)
+	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
 		_, ok := x.(Flash)
 		return ok
-	}
-	p.Passes = slices.DeleteFunc(p.Passes, flash)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(p.Narrow, flash)
-	}
-	fr.Profiles[kind] = p
+	}))
 	return fr
 }
 
@@ -296,8 +358,7 @@ func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 // in its loop's order. It shares r's cache.
 func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
+	p := fr.profiles[kind]
 	cut := func(x Pass) bool {
 		switch x.(type) {
 		case Split, SplitRange, SplitExtreme, GroupExtreme:
@@ -305,21 +366,13 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 		}
 		return false
 	}
-	whole := func(ps []Pass) []Pass {
-		ps = slices.DeleteFunc(slices.Clone(ps), cut)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Split = 1
-				ps[i] = f
-			}
+	fr.SetProfile(kind, p.withoutPasses(cut).eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Split = 1
+			return f
 		}
-		return ps
-	}
-	p.Passes = whole(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = whole(p.Narrow)
-	}
-	fr.Profiles[kind] = p
+		return x
+	}))
 	return &fr
 }
 
@@ -329,63 +382,48 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 // cache.
 func (r *Registry) WithRemainders(kind DeviceKind) *Registry {
 	fr := *r
-	fr.Profiles = maps.Clone(r.Profiles)
-	p := fr.Profiles[kind]
-	rest := func(ps []Pass) []Pass {
-		ps = slices.Clone(ps)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Remainders = true
-				ps[i] = f
-			}
+	p := fr.profiles[kind]
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Remainders = true
+			return f
 		}
-		return ps
-	}
-	p.Passes = rest(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = rest(p.Narrow)
-	}
-	fr.Profiles[kind] = p
+		return x
+	}))
 	return &fr
 }
 
 // DropSegments has every split on device kind sum its segments but the
 // last (Split.Drop): a gate's violation, never a shipping one.
 func (r *Registry) DropSegments(kind DeviceKind) {
-	p := r.Profiles[kind]
-	p.Passes = slices.Clone(p.Passes)
-	for i, x := range p.Passes {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
 		if s, ok := x.(Split); ok {
 			s.Drop = true
-			p.Passes[i] = s
+			return s
 		}
-	}
-	r.Profiles[kind] = p
+		return x
+	}))
 }
 
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
-	r.Lowerings[DeviceGPU] = gpuLowering{Poison: true}
+	r.SetLowering(DeviceGPU, gpuLowering{Poison: true})
 }
 
 // Default is the registry whose profiles are set to main's choices.
 func Default() *Registry {
 	return &Registry{
-		Decompositions: decompositions(),
-		Profiles:       map[DeviceKind]Profile{DeviceGPU: gpuProfile(), DeviceCPU: cpuProfile()},
-		Lowerings:      map[DeviceKind]Lowering{DeviceGPU: gpuLowering{}, DeviceCPU: cpuLowering{Shuffles: true, Arm64: runtime.GOARCH == "arm64"}},
-		cache:          newFormCache(),
+		decomps:   decompositions(),
+		profiles:  map[DeviceKind]Profile{DeviceGPU: gpuProfile(), DeviceCPU: cpuProfile()},
+		lowerings: map[DeviceKind]Lowering{DeviceGPU: gpuLowering{}, DeviceCPU: cpuLowering{Shuffles: true, Arm64: runtime.GOARCH == "arm64"}},
+		cache:     newFormCache(),
+		suffix:    &suffixes{},
 	}
 }
 
 func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *exprSplit) ([]Prim, error) {
 	view, rots, base := f, f.Rotaries(), 0
-	if part.Segment == SegmentVision {
-		view, base = f.Segment(), len(textRotaries(f))
-		rots = view.Rotaries()
-	}
-	s = s.stepOf(part.Segment)
 	c := r.context(part.Graph, part.Kind, formats(view, part), rots, s, d)
 	c.RotaryBase, c.Of, c.split = base, of, sp
 	return r.decomposeOps(c, of)
@@ -394,9 +432,9 @@ func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *e
 // context is a decomposition's context for graph g of a part of kind k on
 // device d, the device's int8 form at the step's window.
 func (r *Registry) context(g *graph.Graph, k PartKind, f map[jlm.Role]jlm.Type, rots []graph.Rotary, s Step, d Device) *Context {
-	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.Profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
+	c := &Context{Graph: g, Part: k, Formats: f, Step: s, Int8: r.profiles[d.Kind].Int8, Rotaries: rots, exactDiv: d.ExactDiv,
 		formed: map[graph.ValueID]bool{}, grouped: map[string]bool{}, matrix: d.Matrix[0] > 0 && s.Rows >= d.Matrix[0],
-		tileRows: d.Matrix[0], scanLoops: r.Profiles[d.Kind].ScanLoops, byteTable: r.Profiles[d.Kind].ByteTable || d.BytePerm}
+		tileRows: d.Matrix[0], scanLoops: r.profiles[d.Kind].ScanLoops, byteTable: r.profiles[d.Kind].ByteTable || d.BytePerm}
 	if q := c.Int8; q != nil && s.ActWindow > 0 && s.ActWindow != q.Window {
 		w := *q
 		w.Window = s.ActWindow
@@ -450,7 +488,8 @@ func gridRowWise(o graph.Op) bool {
 func ownsItsGrid(k graph.OpKind) bool {
 	switch k {
 	case graph.OpConv, graph.OpUnfold, graph.OpTakeRows, graph.OpRegroup, graph.OpFold, graph.OpGatherRows, graph.OpRowsAttend,
-		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound, graph.OpPicFloats:
+		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound, graph.OpPicFloats,
+		graph.OpRowGroupPool, graph.OpRowGroupSpread:
 		return true
 	}
 	return false
@@ -464,7 +503,7 @@ func (r *Registry) decomposeOps(c *Context, of int) ([]Prim, error) {
 		if folded[i] {
 			continue
 		}
-		d, ok := r.Decompositions[o.Kind]
+		d, ok := r.decomps[o.Kind]
 		if !ok {
 			return nil, fmt.Errorf("op %d (%s) has no decomposition", i, o.Kind)
 		}

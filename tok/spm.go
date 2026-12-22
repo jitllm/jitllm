@@ -57,13 +57,10 @@ type Vocab struct {
 	// it, since no merge can cross such a cut.
 	spaceGlue map[string]bool
 
-	// special is the ids of tokens that must be matched literally before
-	// anything else, longest first so "<|im_start|>" beats "<". SPM and BPE
-	// both partition on them; see indexSpecial.
-	special []int32
-	// specialAt is special bucketed by first byte, each bucket still longest
-	// first, so a byte that starts no special costs one lookup.
-	specialAt [256][]int32
+	// special is the tokens that must be matched literally before anything
+	// else, the longest at a position so "<|im_start|>" beats "<". SPM and
+	// BPE both partition on them; see indexSpecial.
+	special *specials
 
 	// decoded is each token's decoded piece to its first id, built at the
 	// first lookup ID's raw text misses.

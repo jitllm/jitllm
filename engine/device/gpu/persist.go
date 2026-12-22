@@ -123,9 +123,25 @@ type persistCache struct {
 }
 
 // persistOK reports whether this device runs persistent kernels, and why not.
+//
+// It asks the DEVICE for a co-residency limit instead of naming an API. Every
+// backend states one from a documented source -- the CUDA occupancy
+// calculator, a Vulkan vendor extension's compute-unit count
+// (VK_NV_shader_sm_builtins, VK_AMD_shader_core_properties), the IORegistry's
+// core count on Metal -- and backend.GridLimit refuses per KERNEL where a
+// device cannot answer, which is the bound persistBuild already composes
+// against. Testing the API string here widened that per-device refusal into a
+// per-API one and declined cards that state exactly what it said they lacked
+// (RULE 11e: a layer that copies the limit of the layer below keeps it after
+// the layer below is fixed, and widens it).
+//
+// What a non-CUDA device still owes is an admission rule rather than a
+// capability: two sessions' persistent kernels on two queues could each hold
+// units the other waits for, so a second one is a question for the scheduler,
+// not a reason the first cannot run.
 func (g *devTier) persistOK() (bool, string) {
-	if g.dev.API() != "ptx" {
-		return false, fmt.Sprintf("%s states no co-residency guarantee (only a CUDA cooperative launch does)", g.dev.API())
+	if _, ok := g.dev.(backend.GridLimited); !ok {
+		return false, fmt.Sprintf("%s states no co-residency limit, so a grid barrier cannot run on it", g.dev.API())
 	}
 	return true, ""
 }

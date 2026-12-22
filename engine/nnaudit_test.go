@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -172,21 +173,21 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				return
 			}
 			var img image.Image
-			if m.Tower != nil {
+			if pixelGraphs(m) != nil {
 				img = auditPicture(t)
 				// A chain's blocks run as parts over their own grids, each on
 				// the device chainOn names (nil: the CPU device).
-				n := st.tower.s.GPULayers()
-				if m.Tower.Chain {
+				n := runOf(st, jlm.ReadsPixels).s.GPULayers()
+				if pixelGraphs(m).Chain {
 					n = 0
-					for _, d := range st.tower.chainOn {
+					for _, d := range runOf(st, jlm.ReadsPixels).chainOn {
 						if d != nil {
 							n++
 						}
 					}
 				}
-				if n != len(m.Tower.Blocks) {
-					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(m.Tower.Blocks), st.tower.s.DeviceDeclines(), g.Err())
+				if n != len(pixelGraphs(m).Blocks) {
+					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), runOf(st, jlm.ReadsPixels).s.DeviceDeclines(), g.Err())
 				}
 			}
 			formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
@@ -200,7 +201,7 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 			}
 			cardAgrees(t, m, g)
 			if img != nil {
-				rows, err := st.EncodePicture(img)
+				rows, err := testEncodePicture(st, img)
 				if err != nil {
 					t.Fatalf("EncodePicture on the card: %v (%s)", err, g.Err())
 				}
@@ -729,9 +730,9 @@ func auditRun(t *testing.T, m *model.Model, io ...Option) {
 		t.Fatalf("Prefill: %v", err)
 	}
 	s.Close()
-	if m.Tower != nil {
+	if pixelGraphs(m) != nil {
 		ps := testInstance(t, m, 256, io...)
-		rows, err := ps.EncodePicture(auditPicture(t))
+		rows, err := testEncodePicture(ps, auditPicture(t))
 		if err != nil {
 			t.Fatalf("EncodePicture: %v", err)
 		}
@@ -877,12 +878,12 @@ func auditComposedCPU(t *testing.T, name, path string, opts ...Option) {
 	if n := bs.Account(nn.CPU).Asks - asked; n != 0 {
 		t.Fatalf("two sessions stepped together asked the composer for %d form(s) after the instance was made", n)
 	}
-	if m.Tower != nil {
+	if pixelGraphs(m) != nil {
 		ps := testInstance(t, m, 256, instOpts...)
 		defer ps.Close()
 		asked := ps.Account(nn.CPU).Asks
 		for range 2 {
-			rows, err := ps.EncodePicture(auditPicture(t))
+			rows, err := testEncodePicture(ps, auditPicture(t))
 			if err != nil {
 				t.Fatalf("EncodePicture: %v", err)
 			}
@@ -1161,7 +1162,7 @@ func keyConfigs() map[string]string {
 	}
 }
 
-// auditPicture is the picture a towered model encodes in the census: the
+// auditPicture is the picture a inRun model encodes in the census: the
 // tower gates' quadrants and disc.
 func auditPicture(t *testing.T) image.Image {
 	t.Helper()

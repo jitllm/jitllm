@@ -45,7 +45,7 @@ func TestAPhotoOfFortyEightMegapixelsEncodes(t *testing.T) {
 	if planes := len(img.Y) + len(img.Cb) + len(img.Cr); planes <= 4*4096*4096 {
 		t.Fatalf("the photo's planes are %d bytes, a 4096-square picture's: the case proves nothing", planes)
 	}
-	got, err := s.EncodePicture(img)
+	got, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatalf("a %dx%d photo: %v", w, h, err)
 	}
@@ -55,14 +55,14 @@ func TestAPhotoOfFortyEightMegapixelsEncodes(t *testing.T) {
 			t.Fatalf("row value %d is %v", i, v)
 		}
 	}
-	flat, err := s.EncodePicture(photo(func(int, int) (uint8, uint8, uint8) { return 90, 128, 128 }))
+	flat, err := testEncodePicture(s, photo(func(int, int) (uint8, uint8, uint8) { return 90, 128, 128 }))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if slices.Equal(got, flat) {
 		t.Fatal("the photo encodes as a flat grey one: its samples are not read")
 	}
-	sq, _ := squareOf(t, m.Tower, w, h, 0)
+	sq, _ := squareOf(t, pixelGraphs(m), w, h, 0)
 	t.Logf("a %dx%d photo of %d MiB of planes resized to %dx%d, %d values (the table holds %d words)",
 		w, h, (len(img.Y)+len(img.Cb)+len(img.Cr))>>20, sq.Ow, sq.Oh, len(got), composer.PictureWords)
 }

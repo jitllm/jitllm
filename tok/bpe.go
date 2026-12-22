@@ -154,21 +154,10 @@ type specialRun struct {
 // control and user-defined token, as the tokenizers library matches its added
 // tokens in the text before the model's split.
 func (v *Vocab) indexSpecial() {
-	v.special = v.special[:0]
+	v.special = newSpecials()
 	for id, k := range v.kind {
 		if k == typeControl || k == typeUserDefined {
-			v.special = append(v.special, int32(id))
-		}
-	}
-	// Longest first, so a special token that is a prefix of another cannot win.
-	for i := 1; i < len(v.special); i++ {
-		for j := i; j > 0 && len(v.text[v.special[j]]) > len(v.text[v.special[j-1]]); j-- {
-			v.special[j], v.special[j-1] = v.special[j-1], v.special[j]
-		}
-	}
-	for _, id := range v.special {
-		if s := v.text[id]; s != "" {
-			v.specialAt[s[0]] = append(v.specialAt[s[0]], id)
+			v.special.add(v.text[id], int32(id), k == typeUserDefined)
 		}
 	}
 }
@@ -177,23 +166,13 @@ func (v *Vocab) indexSpecial() {
 // control says whether control tokens count (the tokenizers library's
 // split_special_tokens, inverted); user-defined ones always do.
 func (v *Vocab) partitionSpecial(text string, control bool) []specialRun {
-	if len(v.special) == 0 {
+	if v.special == nil || v.special.empty() {
 		return []specialRun{{text: text, id: -1}}
 	}
 	var out []specialRun
 	last := 0
 	for i := 0; i < len(text); {
-		hit := int32(-1)
-		hlen := 0
-		for _, id := range v.specialAt[text[i]] {
-			if !control && v.kind[id] == typeControl {
-				continue
-			}
-			if s := v.text[id]; strings.HasPrefix(text[i:], s) {
-				hit, hlen = id, len(s)
-				break // special is sorted longest first
-			}
-		}
+		hit, hlen := v.special.match(text[i:], control)
 		if hit < 0 {
 			i++
 			continue

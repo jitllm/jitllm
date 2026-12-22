@@ -55,8 +55,21 @@ func reconvert(path string) error {
 	c, openErr := jlm.Open(path)
 	if openErr == nil {
 		stated := len(c.Config().Acts) > 0
-		v := c.Vision()
-		tower := v == nil || v.Tower != nil || !convert.StatesTower(v.Projector)
+		// What a run reads its input through is the run's own statement. A
+		// container holds no record named for one kind of input from version
+		// 36 on, so a run that the container holds blocks for and states
+		// nothing for is the stale one.
+		//
+		// The two clauses that asked whether this FAMILY states a tower or a
+		// video are gone with the family label the record carried: a
+		// container states what it states, and whether its publisher's
+		// reference does more cannot be read from it. The consequence is
+		// that a fixture whose family gained a video after it was converted
+		// is no longer reconverted by this check -- the converter's own
+		// gates are what catch an unstated video.
+		pix, snd := runStating(c, jlm.ReadsPixels), runStating(c, jlm.ReadsSamples)
+		anyPix, anySnd := runsReading(c, jlm.ReadsPixels), runsReading(c, jlm.ReadsSamples)
+		tower := !anyPix || pix != nil
 		voc := c.Vocab()
 		tools := voc == nil || len(voc.Templates) == 0 || len(voc.Tools.Calls) > 0
 		cfg := c.Config()
@@ -68,26 +81,23 @@ func reconvert(path string) error {
 		// prefix: each converted since its readout was stated states it.
 		labels := cfg.Decides() || len(cfg.DecisionTemps) == 0 && cfg.DecisionBlocks == 0
 		joint := cfg.JointHead != nil || cfg.DecisionRouting == 0
-		media := cfg.Flags2.Has(jlm.Flag2MediaPrefix) || !cfg.Flags2.Has(jlm.Flag2HeadBlocks) || v == nil
-		audio := v == nil || v.Audio == nil || v.Audio.Tower != nil
-		video := v == nil || v.Tower == nil || v.Tower.Video != nil || !convert.StatesVideo(v.Projector)
-		bidir := v == nil || v.Tower == nil || len(c.Config().BidirLayers) == 0 || v.Tower.Span.Bidir
+		media := cfg.Flags2.Has(jlm.Flag2MediaPrefix) || !cfg.Flags2.Has(jlm.Flag2HeadBlocks) || !anyPix
+		audio := !anySnd || snd != nil
+		bidir := pix == nil || len(c.Config().BidirLayers) == 0 || pix.Span.Bidir
 		marker := cfg.MarkerPrompt != nil || cfg.Flags2&(jlm.Flag2HeadBlocks|jlm.Flag2MarkerPointer) == 0
 		heads := len(cfg.Blocks.Of) == int(cfg.NLayer+cfg.HeadBlocks()+cfg.PredictionBlocks())
-		rev := (cfg.Revision >= 1 || cfg.SWAWindow == 0 || cfg.YarnFactor <= 1 && v == nil) &&
+		rev := (cfg.Revision >= 1 || cfg.SWAWindow == 0 || cfg.YarnFactor <= 1 && !anyPix) &&
 			(cfg.Revision >= 2 || !storesAny(c, jlm.RoleAttnSubNorm, jlm.RoleFFNSubNorm)) &&
 			(cfg.Revision >= 3 || cfg.RopeSections == [4]uint32{}) &&
 			(cfg.Revision >= 5 || cfg.DecisionBlocks == 0)
 		c.Close()
 		switch {
-		case stated && tower && tools && streams && rev && labels && marker && joint && media && audio && video && bidir && heads:
+		case stated && tower && tools && streams && rev && labels && marker && joint && media && audio && bidir && heads:
 			return nil
 		case !heads:
 			openErr = fmt.Errorf("it states no graph for some of its blocks")
 		case !bidir:
 			openErr = fmt.Errorf("it states the layers a picture's rows see each other on, and its pictures causal")
-		case !video:
-			openErr = fmt.Errorf("it states no video for its tower")
 		case !audio:
 			openErr = fmt.Errorf("it states no audio tower")
 		case !media:
@@ -109,7 +119,7 @@ func reconvert(path string) error {
 			// the front end refuses its blocks.
 			openErr = fmt.Errorf("it states no activations")
 		default:
-			openErr = fmt.Errorf("it states no tower for its %v projector", v.Projector)
+			openErr = fmt.Errorf("it holds blocks for a run of its prompt and states nothing for them")
 		}
 	}
 	base := strings.TrimSuffix(path, jlm.Ext)
@@ -145,6 +155,27 @@ func storesAny(c *jlm.File, rs ...jlm.Role) bool {
 			if c.Has(r, int32(bi), -1) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// runStating is the statement the container's run reading r carries, nil
+// where no such run does.
+func runStating(c *jlm.File, r jlm.Reads) *jlm.Statement {
+	for _, run := range c.BlockRuns() {
+		if run.Use == jlm.UseReads && run.Decodes() == r {
+			return run.Stated
+		}
+	}
+	return nil
+}
+
+// runsReading says whether the container holds blocks for a run reading r.
+func runsReading(c *jlm.File, r jlm.Reads) bool {
+	for _, run := range c.BlockRuns() {
+		if run.Use == jlm.UseReads && run.Decodes() == r && run.Blocks > 0 {
+			return true
 		}
 	}
 	return false

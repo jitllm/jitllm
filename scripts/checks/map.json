@@ -75,7 +75,7 @@
       "note": "relocation, host <-> device and between devices"
     },
     "device-model": {
-      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce|TestALoadReadsEachByteOnce|TestASheetReadsItsBankAlone", "cap": "16G",
       "needs": {"models": true, "device": true},
       "note": "every graph feature on the device, every block placed against the host (RULE 11c)"
     },
@@ -84,7 +84,7 @@
       "note": "the IR and its four lowerings; runs with no GPU"
     },
     "gpu-backend": {
-      "module": ".", "packages": ["./backend/...", "./backend/cuda/...", "./backend/vulkan/...", "./backend/metal/...", "./backend/hip/...", "./backend/ffi/..."], "cap": "8G",
+      "module": ".", "packages": ["./backend/...", "./backend/cuda/...", "./backend/vulkan/...", "./backend/metal/...", "./backend/hip/..."], "cap": "8G",
       "needs": {"device": true},
       "note": "the backends against the oracle on a real device"
     },
@@ -146,7 +146,6 @@
     {"prefix": "backend/vulkan/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "device-model", "vet"]},
     {"prefix": "backend/metal/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "device-model", "vet"]},
     {"prefix": "backend/hip/", "evidence": ".notes/design/amd-hip.md", "checks": ["gpu-backend", "vet"]},
-    {"prefix": "backend/ffi/", "evidence": ".notes/engineering-history/gpu-kernels.md", "checks": ["gpu-backend", "vet"]},
     {"prefix": "engine/device/gpu/", "evidence": ".notes/engineering-history/placement.md", "checks": ["gpu-tier", "relocation", "device-model", "five-principles", "composed", "vet"]},
     {"prefix": "engine/device/cpudev/", "evidence": ".notes/engineering-history/cpu-kernels.md", "checks": ["jit-cpu", "model-correctness", "five-principles", "relocation", "composed", "vet"]},
     {"prefix": "engine/testdata/", "evidence": "docs/testing.md", "checks": ["model-correctness", "five-principles", "composed", "vet"]},

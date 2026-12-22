@@ -50,6 +50,8 @@ func withFuseCount(c *fuseCount) Option { return func(l *loadOpts) { l.opt.fuse 
 // history for every row: a gate's violation.
 func withStepShareFault() Option { return func(l *loadOpts) { l.opt.stepShareFault = true } }
 
+func withRowDrawFault() Option { return func(l *loadOpts) { l.opt.rowDrawFault = true } }
+
 // withStepPosFault lays a step's rows out where f says: a gate's violation.
 func withStepPosFault(f func(base, j, k int) int) Option {
 	return func(l *loadOpts) { l.opt.stepPosFault = f }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -47,7 +48,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	tg := m.Tower
+	tg := pixelGraphs(m)
 	img := rgbPicture(g.Image.RGB, g.Image.W, g.Image.H)
 	s := testInstance(t, m, 64, WithKVF16(false))
 	defer s.Close()
@@ -63,7 +64,7 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	if math.IsNaN(pn) || pn > 1e-10 || pw > 1e-5 {
 		t.Fatalf("the picture is not the processor's: NMSE %.3e, max|d| %.2e", pn, pw)
 	}
-	rows, err := s.EncodePicture(img)
+	rows, err := testEncodePicture(s, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,16 +77,16 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
-		bad, err := m.BuildTowerGraphs()
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		edit()
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.Tower = bad
+		pixelSeg(m).Graphs = bad
 		return testInstance(t, m, 64, WithKVF16(false))
 	}
 	// The violations: BICUBIC in place of BILINEAR, and the table not
@@ -112,33 +113,40 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	})
 	bad, _ := towerPixels(t, bs, img)
 	bs.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	nb, _ := nmseOf(bad, g.Image.PX)
 	t.Logf("violation (BICUBIC): NMSE %.3e", nb)
 	if !(nb > 1e-6) {
 		t.Fatalf("VIOLATION: BICUBIC reads NMSE %.3e: the gate cannot see the filter", nb)
 	}
-	var res *jlm.TowerOp
-	for i := range rec.Entry.Ops {
-		if rec.Entry.Ops[i].Code == jlm.TOpPosResample {
-			res = &rec.Entry.Ops[i]
+	// The table violation goes into the ENTRY THE ENGINE RUNS. That is the
+	// stored graph where the container carries one, and perturbing the
+	// program beside it would change nothing: a violation applied to an
+	// artefact nobody reads is not a violation.
+	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
+		n := 0
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
+				o.Kind, o.Attr = graph.OpEmbed, graph.Attrs{Positional: true, Offset: o.Attr.Offset}
+				n++
+			}
 		}
-	}
-	stated := *res
-	ts := rebuilt(func() {
-		if res.Code == jlm.TOpPosResample {
-			*res = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: stated.Bind}
-		} else {
-			*res = stated
-		}
+		return n
 	})
-	brows, err := ts.EncodePicture(img)
+	flat, err := m.BuildRun(jlm.ReadsPixels, 0)
+	undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixelSeg(m).Graphs = flat
+	ts := testInstance(t, m, 64, WithKVF16(false))
+	brows, err := testEncodePicture(ts, img)
 	if err != nil {
 		t.Fatal(err)
 	}
 	nt, _ := nmseOf(brows, g.Image.EmbdA8)
 	ts.Close()
-	m.Tower = tg
+	pixelSeg(m).Graphs = tg
 	t.Logf("violation (the table not resized): NMSE %.3e", nt)
 	if !(nt > 10*clean && nt > 2e-3) {
 		t.Fatalf("VIOLATION: the table not resized reads NMSE %.3e against a clean %.3e", nt, clean)

@@ -109,10 +109,24 @@ func penalizedRow(b *Builder, l, win, pen ValueID) ValueID {
 // distribution the draw draws from (each candidate's share of what survives
 // by its weight), the candidates' ids, and 1 where the draw is forced to the
 // end-of-turn token, else 0.
+//
+// With Whole the draw is the host's with no top-k (SampleRow, or SampleCut
+// with top-p or min-p and no other cut) wherever its survivors are among
+// the K candidates: the cuts read each candidate's share of the whole
+// penalized row's softmax at the cuts' temperature, and with neither cut
+// on the walk's target is u times the whole row's mass at the temperature.
+// Where a survivor or the walk's point may lie past the K candidates -- top-p
+// whose edge the candidates do not reach and min-p whose floor the last
+// candidate does not pass, or the target past the candidates' mass -- the
+// token is sample.none's, an input of one u32 the caller sets to an id no
+// row holds, and the caller draws that row over its logits. Its walk words
+// are SampleWalk's with k K and typical-p, XTC and the dynamic temperature
+// off.
 type SampleWalk struct {
 	SampleTopK
 	Prob       bool
 	Infill     bool
+	Whole      bool
 	Depth, EOG int
 }
 
@@ -126,12 +140,29 @@ func (s *SampleWalk) Build() *Graph {
 	walk := b.In("sample.walk", words)
 	K := b.G.Values[vals].Width
 	e := sampleEmitter{b}
+	var none ValueID
+	if s.Whole {
+		none = b.In("sample.none", 1)
+		b.G.Values[none].Elem = ElemU32
+	}
 	if s.Infill {
 		thr := e.sigma(v, e.word(walk, 10, "sample.sigma"))
 		vals = e.mapc(MapWhere, math.Inf(-1), "sample.sig.vals", K, e.not("sample.sig.keep", K, e.mapc(MapLess, 0, "sample.sig.under", K, vals, thr)), vals)
 	}
 	invT, u := e.word(walk, 1, "sample.invtemp"), e.word(walk, 4, "sample.u")
-	place, d, dt, cut := e.cuts(vals, walk, e.word(walk, words-1, "sample.cuttemp"))
+	cutT := e.word(walk, words-1, "sample.cuttemp")
+	// whole and wholeT are the whole row's softmax mass at the cuts' and the
+	// draw's temperature, over its largest (the candidates' largest).
+	whole, wholeT := ValueID(-1), ValueID(-1)
+	if s.Whole {
+		n := b.G.Values[v].Width
+		dv := e.mapc(MapSub, 0, "sample.whole.d", n, v, e.one(OpReduce, "sample.whole.best", 1, Attrs{Fn: MapMax}, vals))
+		mass := func(t ValueID, name string) ValueID {
+			return e.one(OpReduce, name, 1, Attrs{Fn: MapAdd}, e.mapc(MapExp, 0, name+".e", n, e.mapc(MapMul, 0, name+".dt", n, dv, t)))
+		}
+		whole, wholeT = mass(cutT, "sample.whole.cut"), mass(invT, "sample.whole.t")
+	}
+	place, d, dt, cut := e.cuts(vals, walk, cutT, whole)
 	keep := e.xtc(e.mapc(MapExp, 0, "sample.xtc.ed", K, dt), cut, place, e.word(walk, 6, "sample.xtc"))
 	rng, ex := e.word(walk, 8, "sample.dyn.range"), e.word(walk, 9, "sample.dyn.exp")
 	ed := e.mapc(MapExp, 0, "sample.dyn.ed", K, dt)
@@ -150,6 +181,10 @@ func (s *SampleWalk) Build() *Graph {
 		mix := e.word(walk, 7, "sample.xtc.p")
 		b.Out(e.mapc(MapAdd, 0, "sample.pt.mix", K, pc, e.mapc(MapMul, 0, "sample.pt.mixd", K, e.mapc(MapSub, 0, "sample.pt.d", K, pt, pc), mix)), ids)
 		return b.G
+	}
+	var landed ValueID
+	if s.Whole {
+		mass, landed = e.whole(walk, dt, et, mass, whole, wholeT, u)
 	}
 	upto := e.mapc(MapAdd, 0, "sample.upto", K, e.before(et, place, "sample.walk"), et)
 	// past is upto > u*mass, as -upto < -(u*mass).
@@ -172,8 +207,44 @@ func (s *SampleWalk) Build() *Graph {
 		b.Out(e.token(all, score), e.mapc(MapDiv, 0, "sample.inf.dist", K, et, mass), ids, forced)
 		return b.G
 	}
+	if s.Whole {
+		// sample.none past every score (2K at most) where the draw did not
+		// land among the candidates, under every one else.
+		all := b.Emit(OpConcat, []ValueID{ids, none}, []Result{{Name: "sample.whole.ids", Width: K + 1, Elem: ElemU32}}, nil, Attrs{}, nil, nil)[0]
+		ns := e.mapc(MapAdd, -1, "sample.whole.nonescore", 1, e.mapc(MapMul, float64(4*K+1), "sample.whole.noneup", 1, e.not("sample.whole.miss", 1, landed)))
+		score = b.Emit(OpConcat, []ValueID{score, ns}, []Result{{Name: "sample.whole.scores", Width: K + 1}}, nil, Attrs{}, nil, nil)[0]
+		b.Out(e.token(all, score))
+		return b.G
+	}
 	b.Out(e.token(ids, score))
 	return b.G
+}
+
+// whole is a Whole walk's mass and whether its draw lands among the K
+// candidates (1, else 0): with top-p or min-p on, the walk's over the
+// survivors, landed where the candidates' share of the whole row (whole, at
+// the cuts' temperature) reaches top-p or the last candidate is under
+// min-p's floor; with neither, the whole row's (wholeT, at the draw's
+// temperature), landed where u times it is under the candidates' mass. dt
+// is the candidates' distances from the best at the cuts' temperature, et
+// their weights at the draw's, mass the survivors'.
+func (e sampleEmitter) whole(walk, dt, et, mass, whole, wholeT, u ValueID) (ValueID, ValueID) {
+	K := e.b.G.Values[dt].Width
+	topp, minp := e.word(walk, 2, "sample.whole.topp"), e.word(walk, 3, "sample.whole.minp")
+	topOn := e.mapc(MapLess, 2, "sample.whole.topon", 1, topp)
+	// min-p above 0, as -min-p < 0: a device that flushes subnormals reads
+	// the smallest float as 0.
+	minOn := e.mapc(MapLess, 0, "sample.whole.minon", 1, e.mapc(MapMul, -1, "sample.whole.minneg", 1, minp))
+	cutOn := e.mapc(MapMax, 0, "sample.whole.cuton", 1, topOn, minOn)
+	ed := e.mapc(MapExp, 0, "sample.whole.ed", K, dt)
+	share := e.mapc(MapDiv, 0, "sample.whole.share", 1, e.one(OpReduce, "sample.whole.cand", 1, Attrs{Fn: MapAdd}, ed), whole)
+	byTop := e.mapc(MapMul, 0, "sample.whole.bytop", 1, topOn, e.not("sample.whole.short", 1, e.mapc(MapLess, 0, "sample.whole.under", 1, share, topp)))
+	last := e.one(OpReduce, "sample.whole.last", 1, Attrs{Fn: MapMin}, ed)
+	byMin := e.mapc(MapLess, 0, "sample.whole.bymin", 1, last, minp)
+	byRow := e.mapc(MapLess, 0, "sample.whole.byrow", 1, e.mapc(MapMul, 0, "sample.whole.target", 1, u, wholeT),
+		e.one(OpReduce, "sample.whole.etsum", 1, Attrs{Fn: MapAdd}, et))
+	landed := e.where("sample.whole.landed", 1, cutOn, e.mapc(MapMax, 0, "sample.whole.bycut", 1, byTop, byMin), byRow)
+	return e.where("sample.whole.mass", 1, cutOn, mass, wholeT), landed
 }
 
 // SampleRow is the host sampler's draw with no top-k and no cut: the
@@ -668,7 +739,7 @@ func (e sampleEmitter) xtc(w, keep, place, thr ValueID) ValueID {
 // (word 2: while the mass before it is under top-p) and min-p (word 3: while
 // its probability is at least min-p times the best survivor's), the best
 // survivor always.
-func (e sampleEmitter) cuts(vals, params, invT ValueID) (place, d, dt, keep ValueID) {
+func (e sampleEmitter) cuts(vals, params, invT, whole ValueID) (place, d, dt, keep ValueID) {
 	K := e.b.G.Values[vals].Width
 	k, topp, minp := e.word(params, 0, "sample.k"), e.word(params, 2, "sample.topp"), e.word(params, 3, "sample.minp")
 	typ := e.word(params, 5, "sample.typical")
@@ -679,7 +750,10 @@ func (e sampleEmitter) cuts(vals, params, invT ValueID) (place, d, dt, keep Valu
 	d = e.mapc(MapSub, 0, "sample.d", K, vals, v0)
 	dt = e.mapc(MapMul, 0, "sample.dt.cuts", K, d, invT)
 	ex := e.mapc(MapMul, 0, "sample.e", K, e.mapc(MapExp, 0, "sample.ed", K, dt), inK)
-	p := e.mapc(MapDiv, 0, "sample.p", K, ex, e.one(OpReduce, "sample.sum", 1, Attrs{Fn: MapAdd}, ex))
+	if whole < 0 {
+		whole = e.one(OpReduce, "sample.sum", 1, Attrs{Fn: MapAdd}, ex)
+	}
+	p := e.mapc(MapDiv, 0, "sample.p", K, ex, whole)
 	// Typical-p: the entropy, each candidate's key -|log p + H| (-Inf past
 	// the k), their order by it and the mass before each in that order.
 	lp := e.mapc(MapLog, 0, "sample.typ.log", K, p)

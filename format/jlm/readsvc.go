@@ -187,10 +187,7 @@ func (f *Frames) demandWarm(p int) bool {
 	if !f.warmLocked(p) {
 		return false
 	}
-	f.tick++
-	if f.used != nil {
-		f.used[p] = f.tick
-	}
+	f.stamp(p)
 	f.unspec(p)
 	return true
 }

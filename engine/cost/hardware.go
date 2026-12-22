@@ -21,6 +21,8 @@ const (
 )
 
 // Known is the profile of hardware model name on backend api in the table.
+// It is the table's own index, by the label a probe recorded; what pairs a
+// DEVICE with a row is Row, which reads what the device states of itself.
 func Known(name, api string) (Profile, bool) {
 	for _, p := range hardware() {
 		if p.Name == name && p.API == api {
