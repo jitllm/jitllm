@@ -100,14 +100,25 @@ func loadReadsOnce(t *testing.T, path, a, b string) {
 		where = "cpu"
 	}
 	// What the cards copied out of the host's frames, which is the other way
-	// a byte reaches a card: the file serves it once whichever card takes the
-	// block, so a page read again out of the host's frames costs the same
-	// memory traffic and the file's count cannot see it. The page part is
-	// what a block owns; a dense entry is read by whoever binds it and
-	// dropped again, so a model with a prediction head reads its head's
-	// dense entries once per reader and the two cannot share one bound.
+	// a byte reaches a card and one the file's counters cannot see. It is
+	// printed, not asserted: these models' banks fit the card's staging, so
+	// a reader that took a whole expert page for one bank's sheet still read
+	// each page once here, and the gates that hold the sheet to its own
+	// ranges give the page less room than the bank
+	// (jlm.TestHoldingASheetReadsThatBankAlone, TestASheetReadsItsBankAlone).
+	// The page part is what a block owns; a dense entry is read by whoever
+	// binds it and dropped again, so a model with a prediction head reads its
+	// head's dense entries once per reader.
 	var copied, copiedPages int64
-	pages := weights - f.H.DenseLen
+	// The pager fills in chunks and a bank's sheet is a part of its page, so
+	// a sheet-wide hold rounds each of its planes out to a chunk: the page
+	// total is counted the way TestPlacementReadsEachPageOnce counts it.
+	var pages uint64
+	cs := f.H.Chunk
+	for p := range f.NPages() {
+		_, n := f.PageBounds(p)
+		pages += (n + cs - 1) / cs * cs
+	}
 	if g != nil {
 		copied, _ = g.HostSourced()
 		copiedPages = g.HostSourcedPages()
@@ -121,9 +132,5 @@ func loadReadsOnce(t *testing.T, path, a, b string) {
 		t.Fatalf("the load read %d of the weights' %d bytes: the preload did not read the model", loaded, weights)
 	case read > int64(weights):
 		t.Fatalf("the file served %d bytes for weights of %d: a byte was read again", read, weights)
-	case copiedPages > int64(pages):
-		t.Fatalf("the cards copied %d bytes of pages out of the host's frames, the model's pages are %d: a page was "+
-			"copied again (a page belongs to one block and a block lands on one card, so every card's page copies "+
-			"together are the pages at most)", copiedPages, pages)
 	}
 }
