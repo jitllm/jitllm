@@ -1241,7 +1241,7 @@ bug	engine/device/gpu/pagedstream.go	"block %d has no graph to read its history 
 bug	engine/device/gpu/pagedstream.go	"block %d holds %d page(s) of sequence %v at home and the pool counts %d"
 bug	engine/device/gpu/pagedstream.go	"block %d reads a history it attends none of"
 bug	engine/device/gpu/pagedstream.go	"the scratch of %d rows holds no buffer for a pass's descriptors"
-limit	engine/device/gpu/persist.go	"%s states no co-residency guarantee (only a CUDA cooperative launch does)"	only a CUDA cooperative launch guarantees co-residency (RULE 13)
+limit	engine/device/gpu/persist.go	"%s states no co-residency limit, so a grid barrier cannot run on it"	a device stating no co-residency limit (backend.GridLimited) cannot say what grid it holds resident at once, and a workgroup waiting for one that cannot start never returns (RULE 13)
 bug	engine/device/gpu/pick.go	"the label pick's buffers: %v"
 context	engine/device/gpu/picrows.go	"%v: %w"
 bug	engine/device/gpu/picrows.go	"format %v has no container type"
