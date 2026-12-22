@@ -2590,15 +2590,22 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	// is 22 submissions a token unchained and 4 chained. A group that would
 	// ride the head is left to the per-run path, the only one that rides one.
 	for i := 0; i < len(rs); {
+		d := rs[i].dev
 		j := i + 1
-		for j < len(rs) && rs[j].dev == rs[i].dev {
-			j++
+		// A run whose blocks cannot be a segment at all -- a row table's
+		// gather reads its ids back and its rows in mid-block (cutRun) -- is a
+		// group of one, so the runs each SIDE of it still group. Giving the
+		// whole card up for it left Qwen4 at two chains a token over 14 of its
+		// 22 runs, the other 8 submitted one by one.
+		if n != 1 || d.blocksChain(rs[i]) {
+			for j < len(rs) && rs[j].dev == d && (n != 1 || d.blocksChain(rs[j])) {
+				j++
+			}
 		}
 		// Decode only, as chain() is: chainCall switches the scratch set per
 		// run before it decides, so asking it about a prompt's rows leaves the
 		// set at a decode width and the block is declined for it.
 		if n == 1 && j-i > 1 && (j < len(rs) || ride == nil) {
-			d := rs[i].dev
 			for _, r := range rs[i:j] {
 				if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
 					return false

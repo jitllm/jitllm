@@ -71,9 +71,11 @@ func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
 		if !g.cardMode() && g.streamsIn(r.lo, r.hi) {
 			return false
 		}
+		if !g.blocksChain(r) {
+			return false
+		}
 		for li := r.lo; li < r.hi; li++ {
-			l := g.layers[li]
-			if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || l.stream != nil && !g.cardBlock(l, li, bs) || len(l.rowTabs) > 0 {
+			if l := g.layers[li]; l != nil && l.stream != nil && !g.cardBlock(l, li, bs) {
 				return false
 			}
 		}
@@ -81,6 +83,24 @@ func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
 	// The copies a segment takes its input by, formed at placement
 	// (prewarmChain): a step forms nothing.
 	return g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) && (bss[0].pleIn == nil || g.rowCopyFormed(bss[0].p.SideW, bss[0].rows))
+}
+
+// blocksChain reports whether every block of run r may be a chain's segment,
+// by what the BLOCK is: the conditions chainable applies that do not read a
+// scratch. A streamed block's also asks the scratch it would run in, so
+// chainable keeps that one; this is the part a caller can ask before it has
+// chosen a scratch at all, to split a device's runs AROUND one that cannot
+// chain rather than give the whole group up. It is therefore conservative in
+// the safe direction: false means the run certainly cannot be a segment, and
+// true leaves chainable the last word.
+func (g *devTier) blocksChain(r run) bool {
+	for li := r.lo; li < r.hi; li++ {
+		l := g.layers[li]
+		if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || len(l.rowTabs) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // rowCopyFormed says the lane holds the copy of rows rows of w floats
