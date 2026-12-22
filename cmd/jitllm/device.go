@@ -222,11 +222,15 @@ func deviceStats(d nn.LayerDevice) string {
 
 // historyHome names the part of a card's history that is not on the card: the
 // pages HistoryRoom sent to host memory, read back in passes at every step
-// (engine/historyroom.go). Empty where the card holds all of it.
+// (engine/historyroom.go).
+//
+// Printed at zero too. A clause that disappears when its figure is zero is
+// the very trap this line exists to escape -- "the card holds all of it" and
+// "this was not printed" then read the same, which is how a history figure
+// that only ever printed above zero was taken for a card holding none. It
+// also means every run exercises it, rather than only a run whose history
+// outgrew its card.
 func historyHome(s gpu.Stats) string {
-	if s.KVHomePages == 0 {
-		return ""
-	}
 	return fmt.Sprintf(", %d page(s) of it in host memory", s.KVHomePages)
 }
 
