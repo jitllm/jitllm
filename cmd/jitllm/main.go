@@ -545,7 +545,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 	// -depth measures decode at a context length, where attention grows with
 	// position and weight traffic does not. The padding repeats the prompt's
-	// own tokens; only the length matters.
+	// own tokens, so for a DENSE model only the length matters.
 	if depth > len(ids) {
 		if len(ids) == 0 {
 			return fmt.Errorf("cannot pad an empty prompt to depth %d", depth)
@@ -553,6 +553,17 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		base := len(ids)
 		for i := 0; len(ids) < depth; i++ {
 			ids = append(ids, ids[i%base])
+		}
+		// A mixture routes every copy of a token to the same experts, so a
+		// padded prompt holds its expert cache at a hit rate real text never
+		// reaches and reads several times the prefill rate: on
+		// Qwen4-35B-A3B at this depth, 789 tok/s against the 168 real text
+		// gives on the same card. The length is not the only thing that
+		// matters there, and the figure is not comparable to anything.
+		if m.Cfg.NExpert > 0 {
+			fmt.Fprintf(os.Stderr, "-depth padded the prompt to %d by repeating %d token(s): this model routes %d experts, "+
+				"so the padding reuses the same ones and the PREFILL rate below is not comparable to real text of this length\n",
+				depth, base, m.Cfg.NExpert)
 		}
 	}
 	// A picture is a span of the prompt where the chat template puts its image
