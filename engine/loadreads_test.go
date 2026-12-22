@@ -102,22 +102,28 @@ func loadReadsOnce(t *testing.T, path, a, b string) {
 	// What the cards copied out of the host's frames, which is the other way
 	// a byte reaches a card: the file serves it once whichever card takes the
 	// block, so a page read again out of the host's frames costs the same
-	// memory traffic and the file's count cannot see it.
-	var copied int64
+	// memory traffic and the file's count cannot see it. The page part is
+	// what a block owns; a dense entry is read by whoever binds it and
+	// dropped again, so a model with a prediction head reads its head's
+	// dense entries once per reader and the two cannot share one bound.
+	var copied, copiedPages int64
+	pages := weights - f.H.DenseLen
 	if g != nil {
 		copied, _ = g.HostSourced()
+		copiedPages = g.HostSourcedPages()
 	}
 	t.Logf("%s: the weights are %d bytes (%d dense); the load read %d (%.4fx), with the tokens %d; "+
-		"the cards copied %d from the host's frames (%.4fx); Open read %d for itself",
+		"the cards copied %d from the host's frames, %d of it through a page (%.4fx of the pages' %d); Open read %d for itself",
 		where, weights, f.H.DenseLen, loaded, float64(loaded)/float64(weights), read,
-		copied, float64(copied)/float64(weights), opened)
+		copied, copiedPages, float64(copiedPages)/float64(max(pages, 1)), pages, opened)
 	switch {
 	case loaded < int64(weights)*9/10:
 		t.Fatalf("the load read %d of the weights' %d bytes: the preload did not read the model", loaded, weights)
 	case read > int64(weights):
 		t.Fatalf("the file served %d bytes for weights of %d: a byte was read again", read, weights)
-	case copied > int64(weights):
-		t.Fatalf("the cards copied %d bytes out of the host's frames for weights of %d: a page was copied again "+
-			"(a block lands on one card, so every card's copies together are the weights at most)", copied, weights)
+	case copiedPages > int64(pages):
+		t.Fatalf("the cards copied %d bytes of pages out of the host's frames, the model's pages are %d: a page was "+
+			"copied again (a page belongs to one block and a block lands on one card, so every card's page copies "+
+			"together are the pages at most)", copiedPages, pages)
 	}
 }
