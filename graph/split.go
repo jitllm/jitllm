@@ -18,6 +18,38 @@ func ExpertSelection(g *Graph) ValueID {
 	return -1
 }
 
+// RouterLogits is the matrix product g's selection is made from: the first
+// one back from its top-k's input through the ops before it; -1 for a graph
+// that selects no experts.
+func RouterLogits(g *Graph) ValueID {
+	sel := ExpertSelection(g)
+	if sel < 0 {
+		return -1
+	}
+	made := map[ValueID]int{}
+	for i, o := range g.Ops {
+		for _, v := range o.Out {
+			made[v] = i
+		}
+	}
+	i, ok := made[sel]
+	if !ok || g.Ops[i].Kind != OpTopK || len(g.Ops[i].In) == 0 {
+		return -1
+	}
+	v := g.Ops[i].In[0]
+	for range g.Ops {
+		i, ok := made[v]
+		if !ok || len(g.Ops[i].In) == 0 {
+			return -1
+		}
+		if g.Ops[i].Kind == OpMatVec {
+			return v
+		}
+		v = g.Ops[i].In[0]
+	}
+	return -1
+}
+
 // ExpertWeights is the picks' weights g's banks' outputs are multiplied by,
 // then the values of their width each is an elementwise map of, back to the
 // first that is not: nil for a graph that weights none.

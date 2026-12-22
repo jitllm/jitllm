@@ -1824,6 +1824,14 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_SH_OVERLAP") == "0" {
 		o = append(o, engine.WithSharedOverlap(false))
 	}
+	// JITLLM_ROUTE_TRACE=<file> appends every routed call's selection on the
+	// CPU device to file (routeTrace).
+	rt, err := routeTraceOpts()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jitllm: JITLLM_ROUTE_TRACE: %v\n", err)
+		os.Exit(2)
+	}
+	o = append(o, rt...)
 	// JITLLM_TAIL_ROWS=0 runs a prompt's few-row chunk batched rather than as
 	// a ragged step of its rows (engine.WithTailRows).
 	if os.Getenv("JITLLM_TAIL_ROWS") == "0" {

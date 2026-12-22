@@ -852,7 +852,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s.setPlace(routeLanes, g.dev.AttachExecution(nn.ExecutionSetup{Model: m.Id, Frames: fr,
 		NoFuse: opt.noFuse, Chunk: opt.prefillChunk, LongCall: opt.longCall, Tries: &g.fuse.tries, Runs: &g.fuse.runs, Quota: q,
 		Width: c.NEmbd, Seqs: 1, Streams: c.Streams(), ConvLens: s.recConv,
-		Trace: func(li int) { s.trace(li, "ffn_resid", s.x) }}))
+		Trace: func(li int) { s.trace(li, "ffn_resid", s.x) }, Route: opt.route}))
 	s.placeRange(routeLanes)
 	s.holdFrames()
 	// The cache width: WithKVType (or WithKVF16, SetKVType) forces it;

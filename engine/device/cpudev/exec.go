@@ -126,6 +126,7 @@ func (e *Exec) Place(n int, ex Lease, planes [nn.MaxRopeTables][]float32, nExper
 	}
 	if e.run == nil {
 		e.run = NewRunner(e.dev, res, planes, nExpert)
+		e.run.Route = e.setup.Route
 	}
 	if e.rows == nil {
 		e.rows = NewBlocks(e.dev, e.run)
@@ -441,10 +442,12 @@ type Setup struct {
 	// Width is the residual's width, Seqs the sequences its history is
 	// strided by, Streams the residual streams and ConvLens each block's
 	// convolution rows a sequence: what the execution's lanes run (Lanes).
-	// Trace is called with each block's residual once it ran.
+	// Trace is called with each block's residual once it ran, Route with
+	// each routed call's selection (nn.ExecutionSetup.Route).
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	Route                func(*nn.Routed)
 	// LongCall is the work of a call that enters as a system call
 	// (Composer.SetLongCall): 0 the device's, negative none.
 	LongCall int64

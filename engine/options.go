@@ -168,6 +168,10 @@ type modelOpts struct {
 	// the instances it makes trace with it too.
 	tracer func(layer int, name string, v []float32)
 
+	// route is WithRouteTrace's callback, nil when the instance traces no
+	// routing.
+	route func(*nn.Routed)
+
 	// kvType and kvTypeSet force the cache's format, overriding the default:
 	// the device's (nn.KVDefaulter), f32 where a selection reads the history.
 	// Two fields because "not forced" and "forced to f32" are different
@@ -225,6 +229,15 @@ func WithPool(o ...cpu.PoolOption) Option {
 // it later).
 func WithTrace(fn func(layer int, name string, v []float32)) Option {
 	return func(l *loadOpts) { l.opt.tracer = fn }
+}
+
+// WithRouteTrace has the instance call fn with every mixture block's
+// selection on the CPU device as its experts are paged in: each call's rows'
+// positions, picks and router input rows (nn.Routed). It is the CPU
+// device's; a block a card runs is not traced. nil (the default) traces
+// nothing.
+func WithRouteTrace(fn func(*nn.Routed)) Option {
+	return func(l *loadOpts) { l.opt.route = fn }
 }
 
 // WithCPU runs the instance on CPU device c (cpudev.Open), which the caller

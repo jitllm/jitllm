@@ -885,9 +885,26 @@ type ExecutionSetup struct {
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	// Route, where set, is called with every routed call's selection
+	// (Routed); nil traces nothing.
+	Route func(*Routed)
 	// LongCall is the work of a host call that enters its code as a system
 	// call: 0 the device's, negative none.
 	LongCall int64
+}
+
+// Routed is one call of mixture block Li over N rows, as its experts are
+// paged in: each row's position (Pos) and its K picks (Picks, row after
+// row, exactly the selection the experts' codes read); the rows the code
+// making the router's product read (In, Width floats a row) and that
+// product as its kernel phase left it (Out, E a row), each nil where the
+// form holds none. Step says a decode step's call rather than a prompt's.
+// The slices are the device's own, valid only during the call.
+type Routed struct {
+	Li, N, K, Width, E int
+	Step               bool
+	Pos, Picks         []uint32
+	In, Out            []float32
 }
 
 // ExecutionAttacher attaches an instance's execution to a device.
