@@ -46,6 +46,7 @@ func (s *Instance) entryOnDevice(li int) bool {
 	}
 	s.entryDev, s.entryRows = rd, p
 	s.entryToks = make([]uint32, p.Rows)
+	s.entryIn = make([][]float32, 1)
 	return true
 }
 
@@ -95,7 +96,10 @@ func (s *Instance) deviceEntry(z, x []float32, toks []int32, rows int) bool {
 		for j := range k {
 			s.entryToks[j] = uint32(toks[r0+j])
 		}
-		if !s.entryDev.RunRows(p, k, nil, nil, s.entryToks[:k], z[r0*w:(r0+k)*w], x[r0*w:(r0+k)*w]) {
+		// Held rather than built: a ... argument spilled at an interface call
+		// escapes, which is one allocation a warm row (entryIn).
+		s.entryIn[0] = x[r0*w : (r0+k)*w]
+		if !s.entryDev.RunRows(p, k, nil, nil, s.entryToks[:k], z[r0*w:(r0+k)*w], s.entryIn...) {
 			return false
 		}
 		r0 += k

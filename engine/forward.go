@@ -196,6 +196,12 @@ type Instance struct {
 	entryDev  nn.RowsRunner
 	entryRows *nn.RowsPart
 	entryToks []uint32
+	// entryIn is the one input slice RunRows is handed, held because the
+	// call is variadic and reaches the device through an interface: the
+	// compiler cannot prove the ... storage stays on the stack there, so
+	// building it at the call site is a heap allocation a warm entry row
+	// (the fifth principle, TestDecodeDoesNotAllocate).
+	entryIn [][]float32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
 	tables  nn.TablesDevice
