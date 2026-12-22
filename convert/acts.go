@@ -127,7 +127,8 @@ func Activation(c *Config, li int, gated, xielu bool) (jlm.Expr, error) {
 // expression a distinct activation, and each layer's index into them where
 // the layers differ. A layer is gated unless it stores an up and no gate
 // (a dense one or an expert bank).
-func StateActivations(c *Config, s *jlm.Source) error {
+func StateActivations(c *Config, from *jlm.Source) error {
+	s := newSource(from)
 	if c == nil || c.NLayer == 0 {
 		return nil
 	}
@@ -174,13 +175,13 @@ func stateStoredFront(f *jlm.File, jc *jlm.Config) (bool, error) {
 	if jc.Front.Stated() || len(jc.Blocks.Of) == 0 {
 		return false, nil
 	}
-	s := &jlm.Source{Config: jc, Vision: f.Vision()}
+	s := newSource(&jlm.Source{Config: jc})
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		s.Tensors = append(s.Tensors, jlm.Tensor{Role: e.Role, Block: e.Block, Index: e.Index, Type: e.Type, NDim: e.NDim,
 			Dims: e.Dims, Name: e.Name, RowTable: f.RowTable(e)})
 	}
-	if err := StateFront(jc, s, nil); err != nil {
+	if err := StateFront(jc, s.Source, nil); err != nil {
 		return false, err
 	}
 	return jc.Front.Stated(), nil

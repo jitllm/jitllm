@@ -27,8 +27,8 @@ func TestRecordReplayMatchesDirect(t *testing.T) {
 	ran := 0
 	for _, d := range devs {
 		defer d.Close()
-		// Asked once, before the subtest exists: only CUDA implements
-		// backend.Recorder, by design, so other backends get no subtest.
+		// Asked once, before the subtest exists: CUDA and Vulkan implement
+		// backend.Recorder, so other backends get no subtest.
 		records := false
 		d.Session(func(s backend.Session) { _, records = s.(backend.Recorder) })
 		if !records {
@@ -136,6 +136,6 @@ func TestRecordReplayMatchesDirect(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Skip("no backend on this host records launches (only CUDA does)")
+		t.Skip("no backend on this host records launches (CUDA and Vulkan do)")
 	}
 }

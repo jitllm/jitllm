@@ -172,7 +172,7 @@ func (m *synthModel) write(t testing.TB) string {
 	return dir
 }
 
-func (m *synthModel) source(t testing.TB) (*jlm.Source, error) {
+func (m *synthModel) source(t testing.TB) (*source, error) {
 	t.Helper()
 	dir := m.write(t)
 	f, err := safetensors.Open(filepath.Join(dir, "model.safetensors"))
@@ -538,7 +538,7 @@ func TestPermutationMakesConsecutiveRotationEqualRotateHalf(t *testing.T) {
 // hfSourceLoaded is hfSourceOf with every lazy tensor read into Data, for the
 // gates that compare bytes. The writer's lazy path is covered end to end by
 // model.TestSafetensorsMatchTransformers.
-func hfSourceLoaded(dir string, fs []*safetensors.File) (*jlm.Source, error) {
+func hfSourceLoaded(dir string, fs []*safetensors.File) (*source, error) {
 	s, err := hfSourceOf(dirFiles(dir), fs)
 	if err != nil {
 		return nil, err

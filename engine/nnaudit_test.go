@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 
@@ -176,17 +177,17 @@ func TestEveryModelRunsOnACard(t *testing.T) {
 				img = auditPicture(t)
 				// A chain's blocks run as parts over their own grids, each on
 				// the device chainOn names (nil: the CPU device).
-				n := runOf(st, model.InputPixels).s.GPULayers()
+				n := runOf(st, jlm.ReadsPixels).s.GPULayers()
 				if pixelGraphs(m).Chain {
 					n = 0
-					for _, d := range runOf(st, model.InputPixels).chainOn {
+					for _, d := range runOf(st, jlm.ReadsPixels).chainOn {
 						if d != nil {
 							n++
 						}
 					}
 				}
 				if n != len(pixelGraphs(m).Blocks) {
-					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), runOf(st, model.InputPixels).s.DeviceDeclines(), g.Err())
+					t.Fatalf("the card took %d of the tower's %d blocks: %v (%s)", n, len(pixelGraphs(m).Blocks), runOf(st, jlm.ReadsPixels).s.DeviceDeclines(), g.Err())
 				}
 			}
 			formed, before := g.Stats().UnformedAtStep, cardDeclines(g)
@@ -1161,7 +1162,7 @@ func keyConfigs() map[string]string {
 	}
 }
 
-// auditPicture is the picture a towered model encodes in the census: the
+// auditPicture is the picture a inRun model encodes in the census: the
 // tower gates' quadrants and disc.
 func auditPicture(t *testing.T) image.Image {
 	t.Helper()

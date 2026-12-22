@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
-	"github.com/jitllm/jitllm/model"
 )
 
 // TestKimiVLTowerMatchesTransformers holds Kimi-VL's stated tower to
@@ -66,20 +65,20 @@ func TestKimiVLTowerMatchesTransformers(t *testing.T) {
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower)",
-		len(rows)/int(m.Container.Vision().ProjDim), nmse, worst, f32)
+		len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, worst, f32)
 	if !(nmse < 2e-3) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the reference's (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: each column pair turned by the row and each row pair by
 	// the column.
-	rec := m.Container.Vision().Tower
-	runs := append(rec.Block.Rope.Runs[:0:0], rec.Block.Rope.Runs...)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := append(rec.Rope.Runs[:0:0], rec.Rope.Runs...)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildSegment(model.InputPixels, 0)
-	copy(rec.Block.Rope.Runs, runs)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}

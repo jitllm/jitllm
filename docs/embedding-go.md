@@ -4,8 +4,8 @@
 
 ## Embed it in Go
 
-The CLI, server and desktop app use the same engine. The core module's one
-dependency is `goffi`.
+The CLI, server and desktop app use the same engine. The core module's
+dependencies are `github.com/samyfodil/jit` and `goffi`, which it is built on.
 
 ```go
 package main

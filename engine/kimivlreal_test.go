@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -50,18 +51,18 @@ func TestKimiVLRealMatchesMoonshot(t *testing.T) {
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	sim, _ := nmseOf(g.Image.EmbdA8, g.Image.Embd)
 	t.Logf("%d rows: NMSE %.3e, max|d| %.3g against Moonshot's tower at the engine's arithmetic, %.3e against its float32 "+
-		"(where that arithmetic alone moves it %.3e)", len(rows)/int(m.Container.Vision().ProjDim), a8, worst, f32, sim)
+		"(where that arithmetic alone moves it %.3e)", len(rows)/int(outOf(m, jlm.ReadsPixels)), a8, worst, f32, sim)
 	if math.IsNaN(a8) || a8 > 5e-3 {
 		t.Fatalf("the real tower reads %.3e against Moonshot's (bound 5e-3)", a8)
 	}
 	tg := pixelGraphs(m)
-	rec := m.Container.Vision().Tower
-	runs := slices.Clone(rec.Block.Rope.Runs)
-	for i := range rec.Block.Rope.Runs {
-		rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+	rec := segOf(m, jlm.ReadsPixels)
+	runs := slices.Clone(rec.Rope.Runs)
+	for i := range rec.Rope.Runs {
+		rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 	}
-	swapped, err := m.BuildSegment(model.InputPixels, 0)
-	copy(rec.Block.Rope.Runs, runs)
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	copy(rec.Rope.Runs, runs)
 	if err != nil {
 		t.Fatal(err)
 	}

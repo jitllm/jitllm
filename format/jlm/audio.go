@@ -1,37 +1,8 @@
 package jlm
 
-// An audio tower. It rides the tower's page array after the vision blocks
-// -- audio block j is tower block Vision.NLayer+j -- and its description is
-// an optional tail of the Vision record (Vision.Audio), so a container with
-// no audio is the bytes it was. What its blocks compute is its stated tower
-// (Tower); the fields below are the widths and the front end's framing the
-// converter reads off the file.
-type Audio struct {
-	NLayer, NEmbd, NHead, NFFN uint32
-	ConvKernel                 uint32 // the convolution module's depthwise taps
-	MelBins                    uint32 // log-mel features per frame
-	SubChannels                uint32 // the subsampling's channels
-	ProjDim                    uint32 // the adapter's output: the text model's width
-	ResWidth                   uint32 // the residual correction's bottleneck
-	Eps                        float32
-	Projector                  Projector
-	// The front end's framing: a window of Window samples every Hop, padded
-	// to NFFT, at SampleRate.
-	SampleRate, NFFT, Window, Hop uint32
-	// MaxSamples is the longest clip the reference reads (audio.waveform
-	// cuts one to it); the blocks are formed for its rows.
-	MaxSamples uint32
-	// Tower is the tower as the converter states it: the front end and the
-	// subsampling its entry, each conformer block a chained block, the
-	// adapter and the residual correction its head. A container that does
-	// not state it is not heard.
-	Tower *Tower
-}
-
-// The audio tower's roles. Every one is a tower tensor (Role.Vision) and
-// pages with the tower's blocks; the subsampling, adapter and residual sit
-// in the dense region. Block j of an audio tensor is tower block
-// Vision.NLayer+j.
+// The roles an audio front's tensors take. Its blocks are a run of the
+// second page array like any other (BlockRun.First names where they begin),
+// and the tables its entry reads sit in the dense region.
 const (
 	RoleASubOut  Role = 1002 // the linear after the subsampling
 	RoleASubOutB Role = 1003
@@ -294,30 +265,3 @@ func audioRole(r Role) bool {
 // audioExpanded is Role.Expanded for the audio roles: every vector, and the
 // convolutions' taps, which a reader copies out at load.
 func audioExpanded(r Role) bool { return audioRole(r) && !audioMatrix(r) && !audioTable(r) }
-
-// encodeAudio is the Vision record's audio tail.
-func encodeAudio(w *wbuf, a *Audio) {
-	for _, x := range []uint32{a.NLayer, a.NEmbd, a.NHead, a.NFFN, a.ConvKernel, a.MelBins, a.SubChannels,
-		a.ProjDim, a.ResWidth} {
-		w.u32(x)
-	}
-	w.f32(a.Eps)
-	w.u16(a.Projector.Code)
-	for _, x := range []uint32{a.SampleRate, a.NFFT, a.Window, a.Hop} {
-		w.u32(x)
-	}
-}
-
-func decodeAudio(r *rbuf) *Audio {
-	a := &Audio{}
-	for _, p := range []*uint32{&a.NLayer, &a.NEmbd, &a.NHead, &a.NFFN, &a.ConvKernel, &a.MelBins,
-		&a.SubChannels, &a.ProjDim, &a.ResWidth} {
-		*p = r.u32()
-	}
-	a.Eps = r.f32()
-	a.Projector = Projector{Code: r.u16()}
-	for _, p := range []*uint32{&a.SampleRate, &a.NFFT, &a.Window, &a.Hop} {
-		*p = r.u32()
-	}
-	return a
-}

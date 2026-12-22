@@ -5,7 +5,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // A rec is one line of submissions: its own command pool (a pool is not safe
@@ -59,11 +59,11 @@ type fenceCI struct {
 
 const stFenceCI = 8
 
-func (l *Loader) loadFences(lib *ffi.Lib) {
-	l.vkCreateFence = ffi.Fn4[Result, Device, up, up, up](lib, "vkCreateFence")
-	l.vkDestroyFence = ffi.Fn3[ffi.None, Device, Fence, up](lib, "vkDestroyFence")
-	l.vkWaitForFences = ffi.Fn5[Result, Device, uint32, up, uint32, uint64](lib, "vkWaitForFences")
-	l.vkResetFences = ffi.Fn3[Result, Device, uint32, up](lib, "vkResetFences")
+func (l *Loader) loadFences(lib *cfunc.Lib) {
+	l.vkCreateFence = cfunc.Fn4[Result, Device, up, up, up](lib, "vkCreateFence")
+	l.vkDestroyFence = cfunc.Fn3[cfunc.Void, Device, Fence, up](lib, "vkDestroyFence")
+	l.vkWaitForFences = cfunc.Fn5[Result, Device, uint32, up, uint32, uint64](lib, "vkWaitForFences")
+	l.vkResetFences = cfunc.Fn3[Result, Device, uint32, up](lib, "vkResetFences")
 }
 
 // initRec builds r's pool, command buffers and fence on hw.

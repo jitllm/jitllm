@@ -5,7 +5,7 @@ import (
 	"structs"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // attrCoopLaunch is CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH.
@@ -34,15 +34,15 @@ type launchAttr struct {
 	value [16]int32
 }
 
-func (drv *Driver) loadCoop(lib *ffi.Lib) {
+func (drv *Driver) loadCoop(lib *cfunc.Lib) {
 	if lib.Has("cuLaunchCooperativeKernel") {
-		drv.cuLaunchCooperativeKernel = ffi.Fn10[CUresult, CUfunc, uint32, uint32, uint32, uint32, uint32, uint32, uint32, CUstream, unsafe.Pointer](lib, "cuLaunchCooperativeKernel")
+		drv.cuLaunchCooperativeKernel = cfunc.Fn10[CUresult, CUfunc, uint32, uint32, uint32, uint32, uint32, uint32, uint32, CUstream, unsafe.Pointer](lib, "cuLaunchCooperativeKernel")
 	}
 	if lib.Has("cuLaunchKernelEx") {
-		drv.cuLaunchKernelEx = ffi.Fn4[CUresult, *launchConfig, CUfunc, unsafe.Pointer, unsafe.Pointer](lib, "cuLaunchKernelEx")
+		drv.cuLaunchKernelEx = cfunc.Fn4[CUresult, *launchConfig, CUfunc, unsafe.Pointer, unsafe.Pointer](lib, "cuLaunchKernelEx")
 	}
 	if lib.Has("cuOccupancyMaxActiveBlocksPerMultiprocessor") {
-		drv.cuOccupancy = ffi.Fn4[CUresult, *int32, CUfunc, int32, uint64](lib, "cuOccupancyMaxActiveBlocksPerMultiprocessor")
+		drv.cuOccupancy = cfunc.Fn4[CUresult, *int32, CUfunc, int32, uint64](lib, "cuOccupancyMaxActiveBlocksPerMultiprocessor")
 	}
 }
 

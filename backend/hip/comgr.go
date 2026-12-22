@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // comgr's handles are structs of one uint64; on the C ABIs jitllm builds for
@@ -96,37 +96,37 @@ func bindComgr(names []string) (*comgrAPI, error) {
 	}
 	a := &comgrAPI{}
 	err = bindSafely("libamd_comgr", func() {
-		getVersion := ffi.Fn2[ffi.None, *uint64, *uint64](l, "amd_comgr_get_version")
+		getVersion := cfunc.Fn2[cfunc.Void, *uint64, *uint64](l, "amd_comgr_get_version")
 		var maj, min uint64
 		getVersion(&maj, &min)
 		a.major, a.minor = int(maj), int(min)
-		a.statusString = ffi.Fn2[cgStatus, cgStatus, *unsafe.Pointer](l, "amd_comgr_status_string")
-		a.createData = ffi.Fn2[cgStatus, int32, *cgData](l, "amd_comgr_create_data")
-		a.releaseData = ffi.Fn1[cgStatus, cgData](l, "amd_comgr_release_data")
-		a.setData = ffi.Fn3[cgStatus, cgData, uint64, *byte](l, "amd_comgr_set_data")
-		a.setDataName = ffi.Fn2[cgStatus, cgData, *byte](l, "amd_comgr_set_data_name")
-		a.getData = ffi.Fn3[cgStatus, cgData, *uint64, *byte](l, "amd_comgr_get_data")
-		a.createSet = ffi.Fn1[cgStatus, *cgSet](l, "amd_comgr_create_data_set")
-		a.destroySet = ffi.Fn1[cgStatus, cgSet](l, "amd_comgr_destroy_data_set")
-		a.setAdd = ffi.Fn2[cgStatus, cgSet, cgData](l, "amd_comgr_data_set_add")
-		a.dataCount = ffi.Fn3[cgStatus, cgSet, int32, *uint64](l, "amd_comgr_action_data_count")
-		a.dataGet = ffi.Fn4[cgStatus, cgSet, int32, uint64, *cgData](l, "amd_comgr_action_data_get_data")
-		a.createInfo = ffi.Fn1[cgStatus, *cgInfo](l, "amd_comgr_create_action_info")
-		a.destroyInfo = ffi.Fn1[cgStatus, cgInfo](l, "amd_comgr_destroy_action_info")
-		a.setISA = ffi.Fn2[cgStatus, cgInfo, *byte](l, "amd_comgr_action_info_set_isa_name")
-		a.setLanguage = ffi.Fn2[cgStatus, cgInfo, int32](l, "amd_comgr_action_info_set_language")
-		a.setOptions = ffi.Fn3[cgStatus, cgInfo, *unsafe.Pointer, uint64](l, "amd_comgr_action_info_set_option_list")
-		a.setLogging = ffi.Fn2[cgStatus, cgInfo, uint8](l, "amd_comgr_action_info_set_logging")
-		a.doAction = ffi.Fn4[cgStatus, int32, cgInfo, cgSet, cgSet](l, "amd_comgr_do_action")
-		a.getMeta = ffi.Fn2[cgStatus, cgData, *cgMeta](l, "amd_comgr_get_data_metadata")
-		a.destroyMeta = ffi.Fn1[cgStatus, cgMeta](l, "amd_comgr_destroy_metadata")
-		a.metaKind = ffi.Fn2[cgStatus, cgMeta, *int32](l, "amd_comgr_get_metadata_kind")
-		a.metaString = ffi.Fn3[cgStatus, cgMeta, *uint64, *byte](l, "amd_comgr_get_metadata_string")
-		a.metaLookup = ffi.Fn3[cgStatus, cgMeta, *byte, *cgMeta](l, "amd_comgr_metadata_lookup")
-		a.metaListSize = ffi.Fn2[cgStatus, cgMeta, *uint64](l, "amd_comgr_get_metadata_list_size")
-		a.metaListIndex = ffi.Fn3[cgStatus, cgMeta, uint64, *cgMeta](l, "amd_comgr_index_list_metadata")
-		a.isaCount = ffi.Fn1[cgStatus, *uint64](l, "amd_comgr_get_isa_count")
-		a.isaName = ffi.Fn2[cgStatus, uint64, *unsafe.Pointer](l, "amd_comgr_get_isa_name")
+		a.statusString = cfunc.Fn2[cgStatus, cgStatus, *unsafe.Pointer](l, "amd_comgr_status_string")
+		a.createData = cfunc.Fn2[cgStatus, int32, *cgData](l, "amd_comgr_create_data")
+		a.releaseData = cfunc.Fn1[cgStatus, cgData](l, "amd_comgr_release_data")
+		a.setData = cfunc.Fn3[cgStatus, cgData, uint64, *byte](l, "amd_comgr_set_data")
+		a.setDataName = cfunc.Fn2[cgStatus, cgData, *byte](l, "amd_comgr_set_data_name")
+		a.getData = cfunc.Fn3[cgStatus, cgData, *uint64, *byte](l, "amd_comgr_get_data")
+		a.createSet = cfunc.Fn1[cgStatus, *cgSet](l, "amd_comgr_create_data_set")
+		a.destroySet = cfunc.Fn1[cgStatus, cgSet](l, "amd_comgr_destroy_data_set")
+		a.setAdd = cfunc.Fn2[cgStatus, cgSet, cgData](l, "amd_comgr_data_set_add")
+		a.dataCount = cfunc.Fn3[cgStatus, cgSet, int32, *uint64](l, "amd_comgr_action_data_count")
+		a.dataGet = cfunc.Fn4[cgStatus, cgSet, int32, uint64, *cgData](l, "amd_comgr_action_data_get_data")
+		a.createInfo = cfunc.Fn1[cgStatus, *cgInfo](l, "amd_comgr_create_action_info")
+		a.destroyInfo = cfunc.Fn1[cgStatus, cgInfo](l, "amd_comgr_destroy_action_info")
+		a.setISA = cfunc.Fn2[cgStatus, cgInfo, *byte](l, "amd_comgr_action_info_set_isa_name")
+		a.setLanguage = cfunc.Fn2[cgStatus, cgInfo, int32](l, "amd_comgr_action_info_set_language")
+		a.setOptions = cfunc.Fn3[cgStatus, cgInfo, *unsafe.Pointer, uint64](l, "amd_comgr_action_info_set_option_list")
+		a.setLogging = cfunc.Fn2[cgStatus, cgInfo, uint8](l, "amd_comgr_action_info_set_logging")
+		a.doAction = cfunc.Fn4[cgStatus, int32, cgInfo, cgSet, cgSet](l, "amd_comgr_do_action")
+		a.getMeta = cfunc.Fn2[cgStatus, cgData, *cgMeta](l, "amd_comgr_get_data_metadata")
+		a.destroyMeta = cfunc.Fn1[cgStatus, cgMeta](l, "amd_comgr_destroy_metadata")
+		a.metaKind = cfunc.Fn2[cgStatus, cgMeta, *int32](l, "amd_comgr_get_metadata_kind")
+		a.metaString = cfunc.Fn3[cgStatus, cgMeta, *uint64, *byte](l, "amd_comgr_get_metadata_string")
+		a.metaLookup = cfunc.Fn3[cgStatus, cgMeta, *byte, *cgMeta](l, "amd_comgr_metadata_lookup")
+		a.metaListSize = cfunc.Fn2[cgStatus, cgMeta, *uint64](l, "amd_comgr_get_metadata_list_size")
+		a.metaListIndex = cfunc.Fn3[cgStatus, cgMeta, uint64, *cgMeta](l, "amd_comgr_index_list_metadata")
+		a.isaCount = cfunc.Fn1[cgStatus, *uint64](l, "amd_comgr_get_isa_count")
+		a.isaName = cfunc.Fn2[cgStatus, uint64, *unsafe.Pointer](l, "amd_comgr_get_isa_name")
 	})
 	if err != nil {
 		return nil, err

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,7 +133,7 @@ func TestNoCgo(t *testing.T) {
 		for _, im := range f.Imports {
 			if path, _ := strconv.Unquote(im.Path.Value); path == "C" {
 				t.Errorf("%s imports \"C\": the engine, server and app build with CGO_ENABLED=0 and open "+
-					"native libraries at run time through goffi (backend/ffi)", fset.Position(im.Pos()))
+					"native libraries at run time through cfunc (github.com/samyfodil/jit)", fset.Position(im.Pos()))
 			}
 		}
 		return nil
@@ -145,10 +146,10 @@ func TestNoCgo(t *testing.T) {
 	}
 }
 
-// TestTheCoreModuleHasOneDependency holds the README's "the core module's one
-// dependency is goffi": the root go.mod requires exactly that module. server/
-// and ui/ are modules of their own and may require more.
-func TestTheCoreModuleHasOneDependency(t *testing.T) {
+// TestTheCoreModuleHasTwoDependencies holds the docs' "the core module's
+// dependencies are jit and goffi": the root go.mod requires exactly those two
+// modules. server/ and ui/ are modules of their own and may require more.
+func TestTheCoreModuleHasTwoDependencies(t *testing.T) {
 	testmodels.SourceTree(t)
 	b, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
 	if err != nil {
@@ -170,7 +171,9 @@ func TestTheCoreModuleHasOneDependency(t *testing.T) {
 			reqs = append(reqs, f[1])
 		}
 	}
-	if len(reqs) != 1 || reqs[0] != "github.com/go-webgpu/goffi" {
-		t.Fatalf("the core module requires %v; the README says its one dependency is github.com/go-webgpu/goffi", reqs)
+	slices.Sort(reqs)
+	if !slices.Equal(reqs, []string{"github.com/go-webgpu/goffi", "github.com/samyfodil/jit"}) {
+		t.Fatalf("the core module requires %v; the docs say its dependencies are github.com/samyfodil/jit "+
+			"and github.com/go-webgpu/goffi", reqs)
 	}
 }

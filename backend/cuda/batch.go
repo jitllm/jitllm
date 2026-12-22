@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/backend/ffi"
+	"github.com/samyfodil/jit/cfunc"
 )
 
 // copyAttrs is CUmemcpyAttributes: the order a batch's sources are read in,
@@ -25,11 +25,11 @@ const srcAccessStream = 1
 // batchMax is how many copies a Batch holds before it must be sent.
 const batchMax = 64
 
-func (drv *Driver) loadBatch(lib *ffi.Lib) {
+func (drv *Driver) loadBatch(lib *cfunc.Lib) {
 	if drv.cuMemcpyHtoDAsync == nil || !lib.Has("cuMemcpyBatchAsync_v2") {
 		return
 	}
-	drv.cuMemcpyBatchAsync = ffi.Fn8[CUresult, *CUdevptr, *unsafe.Pointer, *uint64, uint64, *copyAttrs, *uint64, uint64, CUstream](lib, "cuMemcpyBatchAsync_v2")
+	drv.cuMemcpyBatchAsync = cfunc.Fn8[CUresult, *CUdevptr, *unsafe.Pointer, *uint64, uint64, *copyAttrs, *uint64, uint64, CUstream](lib, "cuMemcpyBatchAsync_v2")
 }
 
 // BatchAvailable reports whether this driver sends many host-to-device copies

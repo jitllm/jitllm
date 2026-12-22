@@ -45,7 +45,7 @@ func hfModelDir(t testing.TB) (dir, ggufPath string) {
 	return dir, ggufPath
 }
 
-func hfSource(t testing.TB, dir string) *jlm.Source {
+func hfSource(t testing.TB, dir string) *source {
 	t.Helper()
 	_, shards, err := hfShards(dir)
 	if err != nil {
@@ -70,7 +70,7 @@ func hfSource(t testing.TB, dir string) *jlm.Source {
 // ggufSource is the source of the GGUF at path as sourceOf reads it, its
 // rotary stated per pair as every source the converter builds states it
 // (StateRotary), so it compares with a built safetensors source.
-func ggufSource(t testing.TB, path string) *jlm.Source {
+func ggufSource(t testing.TB, path string) *source {
 	t.Helper()
 	s := ggufConverted(t, path, false)
 	f, err := gguf.Open(path)
@@ -84,7 +84,7 @@ func ggufSource(t testing.TB, path string) *jlm.Source {
 	if err := stateGGUFRotary(f, s); err != nil {
 		t.Fatal(err)
 	}
-	if err := StateRotary(s.Config, s); err != nil {
+	if err := StateRotary(s.Config, s.Source); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -92,14 +92,14 @@ func ggufSource(t testing.TB, path string) *jlm.Source {
 
 // ggufConverted is the source of the GGUF at path as sourceOf reads it, or,
 // built, as the converter builds it, its blocks' graphs stated.
-func ggufConverted(t testing.TB, path string, built bool) *jlm.Source {
+func ggufConverted(t testing.TB, path string, built bool) *source {
 	t.Helper()
 	f, err := gguf.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.Close() })
-	var s *jlm.Source
+	var s *source
 	if built {
 		s, err = buildGGUF(f, nil, path, "", options{})
 	} else {
@@ -166,7 +166,7 @@ func TestSafetensorsTensorsMatchTheirGGUF(t *testing.T) {
 		block int32
 		index int32
 	}
-	index := func(s *jlm.Source) map[key]*jlm.Tensor {
+	index := func(s *source) map[key]*jlm.Tensor {
 		m := map[key]*jlm.Tensor{}
 		for i := range s.Tensors {
 			m[key{s.Tensors[i].Role, s.Tensors[i].Block, s.Tensors[i].Index}] = &s.Tensors[i]

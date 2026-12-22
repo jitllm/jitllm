@@ -19,10 +19,11 @@ import (
 //
 // A feed-forward width of a block's own (nn.LayerPlan.FFNWide) is a second
 // axis, since the FFN kernels bake their width too, so a set is keyed by both
-// (geoKey); a non-causal segment, a decision head and a cache row carrying an
-// index key are the others. A non-causal set is keyed by its blocks'
-// attention geometry whatever the model's: its rows' offsets, its transient
-// pair and its rotary table are built for one (initScratch, towerStep).
+// (geoKey); a non-causal call, which stated segment it is of, a decision head
+// and a cache row carrying an index key are the others. A non-causal set is
+// keyed by its blocks' attention geometry whatever the model's: its rows'
+// offsets, its transient pair and its rotary table are built for one
+// (initScratch, runStep).
 //
 // The set in use is swapped in place (useGeom): every path below reads g.bs and
 // g.bbs as it always did. The home set is the blocks' at the model's own
@@ -33,50 +34,63 @@ import (
 // rotary are a block's own attention geometry and rotary table (nn.LayerPlan.OwnGeom),
 // zero for a block at the model's; nffn is a feed-forward width of its own.
 // A non-causal block's key carries its geometry always: nh and embd its query
-// heads and residual width, nrot its rotary table's width.
+// heads and residual width, nrot its rotary table's width. segment is the
+// stated segment whose call the block runs in (nn.LayerPlan.Run), 0 for
+// a block of the model's own block space: two calls size their sets
+// independently, so each holds one whatever geometry the other attends at.
 type geoKey struct {
 	flags         geoFlag
 	nkv, hd, nrot int32
 	rotary        int32
 	nffn          int32
 	nh, embd      int32
+	segment       int32
 }
+
+// sameRun says keys a and b are sets of one call: the same stated segment's
+// blocks, or the same part of the model's own block space, at whatever
+// geometry each set holds.
+func sameRun(a, b geoKey) bool { return a.flags == b.flags && a.segment == b.segment }
 
 // geoFlag is a set's kind beyond its shape.
 type geoFlag uint8
 
 const (
-	geoNonCausal geoFlag = 1 << iota // a non-causal segment's blocks: a vision tower's
+	geoNonCausal geoFlag = 1 << iota // a non-causal call's blocks: an encoder's, a tower's
 	// geoIndexKey is a selecting block's: its cache row
 	// carries the indexer's key as one more head, which every K/V writer and
 	// the paged pool's geometry bake, where a dense block's row does not.
 	geoIndexKey
 	// geoNCHead is, beside geoNonCausal, a decision head's own non-causal
-	// set (nn.LayerPlan.HeadSet): it resizes with the encoder's (visrows.go).
+	// set (nn.LayerPlan.HeadSet): it resizes with the trunk it reads out
+	// (noncausalrows.go), which is the non-causal set of the same call.
 	geoNCHead
-	// geoTower is, beside geoNonCausal, a tower's set (nn.LayerPlan.Tower),
-	// apart from a non-causal text model's: its residual, heads and rows are
-	// not the encoder's, and the two size apart.
-	geoTower
+	// geoNCTrunk is, beside geoNonCausal, the trunk a decision head reads out
+	// (nn.LayerPlan.HeadSet after nn.LayerPlan.Trunk): one call runs the two,
+	// so a resize of this set moves the head's with it. Every other
+	// non-causal set -- a plain encoder's, a segment's -- resizes alone.
+	geoNCTrunk
 )
 
-// geoOf is the set block plan p runs in. A non-causal segment (a vision
-// tower) is its own set whatever else it is: its residual, heads and FFN are
-// not the text model's, a call over it is one whole run, and the two never
-// share a submission -- so where the hybrid rule takes a union of two block
-// kinds over one residual, a segment takes a set of its own.
+// geoOf is the set block plan p runs in. A non-causal call's blocks are their
+// own set whatever else they are: their residual, heads and FFN are not the
+// text model's, a call over them is one whole run, and the two never share a
+// submission -- so where the hybrid rule takes a union of two block kinds over
+// one residual, such a call takes a set of its own. A stated segment's blocks
+// take one per segment (nn.LayerPlan.Run), since two calls size
+// independently.
 func geoOf(p *nn.LayerPlan) geoKey {
 	if p.HomeGeom() {
 		return geoKey{}
 	}
 	if p.NonCausal {
 		k := geoKey{flags: geoNonCausal, nh: int32(p.NHead), nkv: int32(p.NKVHead), hd: int32(p.HeadDim),
-			nrot: int32(p.RopeW()), embd: int32(p.NEmbd)}
+			nrot: int32(p.RopeW()), embd: int32(p.NEmbd), segment: p.Run}
 		switch {
 		case p.HeadSet:
 			k.flags |= geoNCHead
-		case p.Tower:
-			k.flags |= geoTower
+		case p.HeadTrunk:
+			k.flags |= geoNCTrunk
 		}
 		return k
 	}

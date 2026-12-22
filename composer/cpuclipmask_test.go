@@ -4,15 +4,10 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/jitllm/jitllm/convert/gather"
-	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 )
 
-// statedGather is a stated gather's attributes as the engine lowers them.
-func statedGather(op jlm.TowerOp) graph.Attrs { return graph.StatedGather(op.Expr, op.Span) }
-
-// TestComposedCPUClipMask holds gather.ClipMask to its definition on the
+// TestComposedCPUClipMask holds graph.ClipMaskRows to its definition on the
 // CPU: a clip of 205 samples every 10 is 20 valid frames, 10, 5 and 3 after
 // one, two and three halvings; a grid 4 wide of 12 grid rows keeps the
 // rows of the grid rows below that length and zeroes the rest, at two
@@ -48,25 +43,25 @@ func TestComposedCPUClipMask(t *testing.T) {
 		}
 	}
 	for _, v := range [][3]int{{gw, 0, 1}, {gw, hop, -1}, {-1, hop, 1}} {
-		if _, err := gather.ClipMask(v[0], v[1], v[2]); err == nil {
+		if _, err := clipMaskRefused(v[0], v[1], v[2]); err == nil {
 			t.Errorf("a clip mask stated as %v is not refused", v)
 		}
 	}
 }
 
-// clipMaskCase runs gather.ClipMask(mw, hop, span) over x, rows of w, and
+// clipMaskCase runs graph.ClipMaskRows(mw, hop, span) over x, rows of w, and
 // says how it differs from keeping the rows of the first keep grid rows of a
 // grid gw wide ("" when it does not).
 func clipMaskCase(t *testing.T, x []float32, w int, req []uint32, gw, gr, keep, mw, hop, span int) string {
 	t.Helper()
-	m, err := gather.ClipMask(mw, hop, span)
+	m, err := clipMaskRefused(mw, hop, span)
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := graph.NewBlock(-1)
 	in := b.In("x", w)
 	b.Out(b.Emit(graph.OpGatherRows, []graph.ValueID{in}, []graph.Result{{Name: "masked", Width: w}}, nil,
-		statedGather(m), nil, nil)[0])
+		m, nil, nil)[0])
 	got, err := runCPUBound(hostArm(), slotForm(t, b.G, gw*gr), x, len(x), [3][]uint32{}, nil, func(o Operand) []uint32 {
 		if o.Name == "request" {
 			return req
@@ -88,4 +83,14 @@ func clipMaskCase(t *testing.T, x []float32, w int, req []uint32, gw, gr, keep, 
 		}
 	}
 	return ""
+}
+
+// clipMaskRefused is graph.ClipMaskRows with the bounds a statement is held
+// to before it builds one: a grid of at least no rows, a stride of at least
+// one and 0 to 16 halvings (convert's own check of the row map's arguments).
+func clipMaskRefused(w, stride, halvings int) (graph.Attrs, error) {
+	if w < 0 || stride < 1 || halvings < 0 || halvings > 16 {
+		return graph.Attrs{}, fmt.Errorf("a clip mask on a grid %d wide, %d samples a frame, %d halvings", w, stride, halvings)
+	}
+	return graph.ClipMaskRows(w, stride, halvings), nil
 }

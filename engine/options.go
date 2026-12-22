@@ -23,7 +23,7 @@ import (
 // width. engine/model/optioniso_test.go is the gate.
 
 // modelOpts is the resolved set of per-model knobs. It is copied onto the Model
-// at Open and onto the Tower beside it, so two models cannot collide.
+// at Open and onto the Statement beside it, so two models cannot collide.
 type modelOpts struct {
 	// tune is the instance's tune store, and seamPeer the store's name of
 	// the CPU device the seam tuner keys its answer by (seamKey).
@@ -109,10 +109,6 @@ type modelOpts struct {
 	// partsBeside has the text instance NewInstance makes compose its CPU
 	// parts beside a WithAttach placement (Instance.partsWait).
 	partsBeside bool
-	// elemPool runs the vision tower's elementwise passes on the pool.
-	elemPool bool
-	// towerGPULayers caps how many tower blocks are offered; negative is all.
-	towerGPULayers int
 	// growDebug traces -gpu-grow's per-token adoption decisions.
 	growDebug bool
 
@@ -171,6 +167,10 @@ type modelOpts struct {
 	// tracer is WithTrace's callback, nil when the instance traces nothing;
 	// the instances it makes trace with it too.
 	tracer func(layer int, name string, v []float32)
+
+	// route is WithRouteTrace's callback, nil when the instance traces no
+	// routing.
+	route func(*nn.Routed)
 
 	// kvType and kvTypeSet force the cache's format, overriding the default:
 	// the device's (nn.KVDefaulter), f32 where a selection reads the history.
@@ -231,6 +231,15 @@ func WithTrace(fn func(layer int, name string, v []float32)) Option {
 	return func(l *loadOpts) { l.opt.tracer = fn }
 }
 
+// WithRouteTrace has the instance call fn with every mixture block's
+// selection on the CPU device as its experts are paged in: each call's rows'
+// positions, picks and router input rows (nn.Routed). It is the CPU
+// device's; a block a card runs is not traced. nil (the default) traces
+// nothing.
+func WithRouteTrace(fn func(*nn.Routed)) Option {
+	return func(l *loadOpts) { l.opt.route = fn }
+}
+
 // WithCPU runs the instance on CPU device c (cpudev.Open), which the caller
 // keeps and closes: every instance on one set of cores names the same one,
 // so they take turns on its workers and share each model's forms. Without
@@ -250,13 +259,11 @@ func WithTuneStore(s *tune.Store) Option { return func(l *loadOpts) { l.store = 
 // defaultOpts is what the environment variable's absence used to mean.
 func defaultOpts() modelOpts {
 	return modelOpts{
-		headPlace:      true,
-		elemPool:       true,
-		towerGPULayers: -1,
-		seamWarmup:     32,
-		seamRun:        24,
-		seamRounds:     3,
-		attnPair:       attnPairShipped,
+		headPlace:  true,
+		seamWarmup: 32,
+		seamRun:    24,
+		seamRounds: 3,
+		attnPair:   attnPairShipped,
 	}
 }
 
@@ -282,8 +289,11 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 // (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
-// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device;
-// 0 takes the rows its forms are composed at.
+// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
+// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// The blocks' forms of several rows are composed for the width it names, so
+// a narrower pin holds less scratch and a wider one amortises a chunk's
+// weight pass over more rows.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
 
 // WithLongCalls sets the work of a CPU call (the instructions the composer
@@ -566,20 +576,6 @@ func WithAttnPair(n int) Option {
 		}
 	}
 }
-
-// WithTowerTiling runs the vision tower's elementwise passes on the pool rather
-// than on one core. On is the default.
-//
-// It exists so the A/B is one binary; two builds differ by as much as the
-// effect.
-func WithTowerTiling(on bool) Option { return func(l *loadOpts) { l.opt.elemPool = on } }
-
-// WithTowerGPULayers caps how many tower blocks are offered to the device.
-// Negative means "offer them all", which is the default.
-//
-// It is the bisection knob: placing one block separates "this block is wrong"
-// from "twelve nearly-right blocks compound".
-func WithTowerGPULayers(n int) Option { return func(l *loadOpts) { l.opt.towerGPULayers = n } }
 
 // WithGrowDebug traces -gpu-grow's per-token adoption decisions to stderr.
 func WithGrowDebug(on bool) Option { return func(l *loadOpts) { l.opt.growDebug = on } }

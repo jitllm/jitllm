@@ -464,7 +464,7 @@ func (r *rotaryReading) divisors(c *Config) ([]float32, error) {
 // statement, on s: its divisors times the per-pair factors s ships, as
 // StateRotary states a container's (scaleRotary). The magnitude and the
 // fields kept were stated with the config (ropeScalingOf).
-func stateGGUFRotary(f *meta.File, s *jlm.Source) error {
+func stateGGUFRotary(f *meta.File, s *source) error {
 	st, _, err := ggufStates(f.Arch())
 	if err != nil {
 		return err
@@ -603,7 +603,8 @@ func exprValue(v any) *exprNode {
 // long factors past the original context, and states no method. The
 // scaling's magnitude stays where the config states it (AttnFactor, and
 // YarnFactor with YarnLogMul for the score), since it is not a frequency.
-func StateRotary(c *jlm.Config, s *jlm.Source) error {
+func StateRotary(c *jlm.Config, from *jlm.Source) error {
+	s := newSource(from)
 	if err := stateMethodFields(c, s); err != nil {
 		return err
 	}
@@ -640,7 +641,7 @@ func foldYarnScore(c *jlm.Config) error {
 // scaling by method fields (YaRN's factor and correction range, a linear
 // factor): the method's divisors times the factors s ships, the fields
 // cleared.
-func stateMethodFields(c *jlm.Config, s *jlm.Source) error {
+func stateMethodFields(c *jlm.Config, s *source) error {
 	method, params := "", map[string]any{}
 	switch {
 	case c.YarnFactor > 0 && (c.YarnBetaFast != 0 || c.YarnBetaSlow != 0):
@@ -673,7 +674,7 @@ func stateMethodFields(c *jlm.Config, s *jlm.Source) error {
 // scaleRotary multiplies the per-pair factors s ships by div, a pair each:
 // its rope_freqs (or the short factors it ships in their place), stated as
 // div where it ships none, and its long factors.
-func scaleRotary(s *jlm.Source, div []float32) error {
+func scaleRotary(s *source, div []float32) error {
 	short := -1
 	for _, r := range []jlm.Role{jlm.RoleRopeFreqs, jlm.RoleRopeFactorsShort} {
 		if short = slices.IndexFunc(s.Tensors, func(t jlm.Tensor) bool { return t.Role == r && t.Block == jlm.DenseBlock }); short >= 0 {

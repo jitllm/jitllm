@@ -455,6 +455,8 @@ func (e *x86Lowerer) nodeSSE(i int) {
 				e.bin(a.PMAXSD, true, e.reg(i), x, y)
 			case nd.Op == OpMax:
 				e.bin(a.PMAXUD, true, e.reg(i), x, y)
+			case nd.Op == OpDiv || nd.Op == OpRem:
+				e.divLanes(i, 4)
 			default:
 				e.fail("node %d: %s of integer lanes", i, nd.Op)
 			}

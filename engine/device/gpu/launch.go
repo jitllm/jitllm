@@ -9,7 +9,7 @@ import (
 // variadic slice handed to an interface method escapes, so a launch with its
 // buffers listed at the call site was a heap object per dispatch -- every
 // dispatch of a submission that issues its launches rather than replaying a
-// graph (Vulkan and Metal always, CUDA when it captures). Through launch the
+// recording (Metal always, CUDA and Vulkan when they record). Through launch the
 // caller's list stays on its stack and the copy is reused.
 //
 // It is a concrete type passed by pointer, never a func value: a call through

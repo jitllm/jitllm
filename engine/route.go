@@ -332,7 +332,7 @@ func (s *Instance) rowChunk(r *route, n int) int {
 	if s.emb == nil || !s.emb.bidir || r.chunk == nil {
 		return 0
 	}
-	if k := r.chunk.TowerChunk(); k > 0 && k < n {
+	if k := r.chunk.RowsChunk(); k > 0 && k < n {
 		return k
 	}
 	return 0

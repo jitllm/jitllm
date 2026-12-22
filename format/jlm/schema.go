@@ -390,7 +390,7 @@ const (
 	RoleSSMGA Role = 115 // output gate down-projection, NEmbd -> r
 	RoleSSMGB Role = 116 // output gate up-projection,   r -> Inner
 
-	// Vision tower. Its blocks are a second page array (see Role.Vision).
+	// second inventory. Its blocks are a second page array (see Role.Vision).
 	RoleVPatchEmbd    Role = 64
 	RoleVPatchBias    Role = 65
 	RoleVPosEmbd      Role = 66
@@ -968,14 +968,37 @@ func TypeOf(t quant.Type) (Type, bool) {
 	return 0, false
 }
 
-// Vision reports whether this role belongs to the vision tower, which decides
-// which page array the tensor lives in: one container, two arrays. There are
-// two arrays because one page size is wrong in both directions (SmolVLM's tower
-// blocks are twice its text blocks; a 30B's text blocks are a hundred times
-// any tower's), and two static sizes keep addressing an index.
-func (r Role) Vision() bool {
-	return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
-		r == RoleVFFNGate || r == RoleVFFNGateBias || visionFamRole(r) || visionFamilyRole(r) || audioRole(r) || motionRole(r)
+// InRun reports whether this role belongs to the second inventory, which
+// decides which page array the tensor lives in: one container, two arrays.
+// There are two arrays because one page size is wrong in both directions (a
+// run's blocks are twice some trunks'; a 30B's trunk blocks are a hundred
+// times some runs'), and two static sizes keep addressing an index.
+//
+// It asks nothing about what a run reads. The second array holds every block
+// that is not the trunk's, whether its run reads pixels, samples or rows, so
+// the membership is one registration (runRoleGroups) and not a list of the
+// kinds of input a model may take.
+func (r Role) InRun() bool {
+	for _, in := range runRoleGroups() {
+		if in(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// runRoleGroups are the groups of roles that state a run's blocks rather than
+// the trunk's: a group listed here is in the second inventory, and this is the
+// one place that decides it. It is the registration roleGroups() is for the
+// names, so a group reaches both by being written down once.
+func runRoleGroups() []func(Role) bool {
+	return []func(Role) bool{
+		func(r Role) bool {
+			return r >= RoleVPatchEmbd && r <= RoleVProjNormBias || r >= RoleVRsQuery && r <= RoleVRsProj ||
+				r == RoleVFFNGate || r == RoleVFFNGateBias
+		},
+		visionFamRole, visionFamilyRole, audioRole, motionRole,
+	}
 }
 
 // Expanded says a tensor is read once at load and copied out, rather than

@@ -8,22 +8,22 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/jitllm/jitllm/convert/gather"
 	"github.com/jitllm/jitllm/convert/gguf"
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok"
 )
 
 // TestSmolVLMStatesItsTower converts SmolVLM-256M's two files and holds the
-// container's stated tower (jlm.Tower) to what the converter knows of
+// container's stated tower (jlm.Statement) to what the converter knows of
 // idefics3: it validates, every weight its programs bind is a tensor of the
 // container, its square and patch grid are the tower's, its shuffle the
 // file's; the picture cut as Idefics3's processor cuts it (long_tiles, the
 // longer side to four squares, its "\n\n" one token of this vocabulary)
 // and resized by torchvision's Lanczos; the head writing its markers
-// (TOpMarkRow) from a table whose rows are the text table's rows of
+// (a marker gather) from a table whose rows are the text table's rows of
 // Idefics3Processor's tokens, and none around the span. The record read
 // back from the file is the one the conversion stated.
 // statedSteps records each picture step the tower's stater writes, before
@@ -50,20 +50,20 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
 	}
-	side := int32(v.ImageSize)
+	side := int32((v.Side * uint32(v.Shape.Patch)))
 	if got := tw.Pre[0].Ints; got[0] != side || got[1] != side || jlm.Filter(got[2]) != jlm.FilterPILLanczos ||
 		jlm.Precision(got[3]) != jlm.PrecTorch {
 		t.Errorf("the picture is resized as %v, want the tower's %d square by torchvision's Lanczos", got, side)
@@ -88,14 +88,14 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 	if v := tw.Video; v == nil || v.Frames == nil || len(v.Frames.Stages) != 1 {
 		t.Error("a frame is not resized once before its square, as SmolVLMVideoProcessor resizes it")
 	}
-	if got := tw.Entry.Ops[0].Span; got != int32(v.PatchSize) {
-		t.Errorf("patches of %d, want the tower's %d", got, v.PatchSize)
+	if got := int32(tw.Shape.Patch); got != int32(uint32(v.Shape.Patch)) {
+		t.Errorf("patches of %d, want the tower's %d", got, uint32(v.Shape.Patch))
 	}
-	if got := tw.Head.Ops[1]; got.Code != jlm.TOpRegroup || got.Span != int32(v.Scale) {
-		t.Errorf("the head's second op is %+v, want the file's shuffle of %d", got, v.Scale)
+	if got := storedAttrs(t, gs.Head(), "regroup"); got.Span != int(uint32(v.Shape.Merge)) {
+		t.Errorf("the head regroups by %d, want the file's shuffle of %d", got.Span, uint32(v.Shape.Merge))
 	}
-	if last := tw.Head.Ops[len(tw.Head.Ops)-1]; last.Code != jlm.TOpMarkRow || last.Span != 3 || last.Offset != 1 {
-		t.Errorf("the head's last op is %+v, want the markers' runs of at most 3 before and 1 after", last)
+	if got := tw.Shape.Marks; got != 4 {
+		t.Errorf("the head writes %d marker rows, want the markers' runs of at most 3 before and 1 after", got)
 	}
 	if len(tw.Span.Before) != 0 || len(tw.Span.After) != 0 {
 		t.Errorf("markers %v / %v around the span, want the head's alone", tw.Span.Before, tw.Span.After)
@@ -154,7 +154,7 @@ func TestSmolVLMStatesItsTower(t *testing.T) {
 		}
 	}
 	t.Logf("%d steps, %d entry ops, %d head ops, %d weights bound, %d marker rows",
-		len(tw.Pre), len(tw.Entry.Ops), len(tw.Head.Ops), len(tw.Roles()), len(names))
+		len(tw.Pre), len(storedKinds(t, gs.Entry())), len(storedKinds(t, gs.Head())), len(names), len(names))
 }
 
 // TestGemma3StatesItsTower converts Gemma 3 4B's two files and holds the
@@ -180,39 +180,38 @@ func TestGemma3StatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
 	}
-	if got := tw.Pre[0].Ints; got[0] != int32(v.ImageSize) || got[1] != int32(v.ImageSize) ||
+	if got := tw.Pre[0].Ints; got[0] != int32((v.Side*uint32(v.Shape.Patch))) || got[1] != int32((v.Side*uint32(v.Shape.Patch))) ||
 		jlm.Filter(got[2]) != jlm.FilterPILBilinear || jlm.Precision(got[3]) != jlm.PrecPIL {
-		t.Errorf("the picture is resized by %v, want Pillow's bilinear to the tower's %d square", got, v.ImageSize)
+		t.Errorf("the picture is resized by %v, want Pillow's bilinear to the tower's %d square", got, (v.Side * uint32(v.Shape.Patch)))
 	}
-	var codes []jlm.OpCode
-	for _, op := range tw.Head.Ops {
-		codes = append(codes, op.Code)
+	codes := storedKinds(t, gs.Head())
+	// A pool is a regroup of the grid's rows, a slice per slot, their sum
+	// and a scale: the head's ops are those, not a step called "pool".
+	if want := 4 + 2*uint32(v.Shape.Merge)*uint32(v.Shape.Merge); len(codes) != int(want) || codes[0] != "layer_norm" || codes[1] != "regroup" {
+		t.Errorf("the head is %v, want a norm, a pool of %d and a norm and a projection", codes, uint32(v.Shape.Merge))
 	}
-	if want := []jlm.OpCode{jlm.TOpLayerNorm, jlm.TOpPool, jlm.TOpRMSNorm, jlm.TOpLinear}; !reflect.DeepEqual(codes, want) {
-		t.Errorf("the head is %v, want %v", codes, want)
-	}
-	if got := tw.Head.Ops[1].Span; got != int32(v.Scale) || v.Scale != 4 {
-		t.Errorf("a pool of %d over the file's %d, want 4", got, v.Scale)
+	if got := storedAttrs(t, gs.Head(), "regroup"); got.Span != int(uint32(v.Shape.Merge)) || uint32(v.Shape.Merge) != 4 {
+		t.Errorf("a pool of %d over the file's %d, want 4", got.Span, uint32(v.Shape.Merge))
 	}
 	if s := tw.Span; s.BeforeText != "\n\n<start_of_image>" || s.AfterText != "<end_of_image>\n\n" || !s.Bidir ||
 		len(s.Before) != 0 || len(s.After) != 0 {
 		t.Errorf("the picture's span is %+v, want Gemma3Processor's text and rows attending both ways", s)
 	}
-	if v.ImageSize != 896 || v.PatchSize != 14 || v.ProjDim != 2560 {
-		t.Errorf("a %d square of %d patches into %d, want 896, 14 and 2560", v.ImageSize, v.PatchSize, v.ProjDim)
+	if (v.Side*uint32(v.Shape.Patch)) != 896 || uint32(v.Shape.Patch) != 14 || outFor(f, jlm.ReadsPixels) != 2560 {
+		t.Errorf("a %d square of %d patches into %d, want 896, 14 and 2560", (v.Side * uint32(v.Shape.Patch)), uint32(v.Shape.Patch), outFor(f, jlm.ReadsPixels))
 	}
 }
 
@@ -241,15 +240,15 @@ func TestLlavaStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
@@ -263,25 +262,24 @@ func TestLlavaStatesItsTower(t *testing.T) {
 		jlm.Filter(tw.Pre[0].Ints[2]) != jlm.FilterPILBicubic || tw.Geometry == nil {
 		t.Errorf("the container's steps are %+v, want Pillow's bicubic onto the 336 window, the geometry stated", tw.Pre)
 	}
-	var entry, head []jlm.OpCode
-	for _, op := range tw.Entry.Ops {
-		entry = append(entry, op.Code)
-	}
-	for _, op := range tw.Head.Ops {
-		head = append(head, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpPatchify, jlm.TOpLinear, jlm.TOpLeadRow, jlm.TOpPosTable, jlm.TOpAdd, jlm.TOpLayerNorm}; !reflect.DeepEqual(entry, want) {
+	entry := storedKinds(t, gs.Entry())
+	head := storedKinds(t, gs.Head())
+	if want := []string{"patchify", "matvec", "gather_rows", "embed", "add", "layer_norm"}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("the entry is %v, want %v", entry, want)
 	}
-	if want := []jlm.OpCode{jlm.TOpDropRows, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear}; !reflect.DeepEqual(head, want) {
+	if want := []string{"gather_rows", "matvec", "expr", "matvec"}; !reflect.DeepEqual(head, want) {
 		t.Errorf("the head is %v, want %v", head, want)
 	}
-	if tw.Entry.Ops[0].Offset != 1 || tw.Head.Ops[0].Offset != 1 || tw.Head.Ops[2].Width != 3072 {
-		t.Errorf("a class row of %d dropped by %d, a projector %d wide; want 1, 1 and 3072",
-			tw.Entry.Ops[0].Offset, tw.Head.Ops[0].Offset, tw.Head.Ops[2].Width)
+	if tw.Shape.Lead != 1 || storedAttrs(t, gs.Entry(), "patchify").Offset != 1 {
+		t.Errorf("a class row of %d before the grid, the patchify offset by %d; want one of each",
+			tw.Shape.Lead, storedAttrs(t, gs.Entry(), "patchify").Offset)
 	}
-	if v.NLayer != 23 || !v.Flags.Has(jlm.FlagQuickGELU) {
-		t.Errorf("%d blocks, quick-GELU %v; want the file's 23 under CLIP's quick-GELU", v.NLayer, v.Flags.Has(jlm.FlagQuickGELU))
+	// The activation is what the block STATES, so the gate compares the
+	// stated expression against quick-GELU's, not a flag beside it.
+	quick, qerr := jlm.FlaggedActivation(jlm.FlagQuickGELU, false)
+	if blocksFor(f, jlm.ReadsPixels) != 23 || qerr != nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, quick) {
+		t.Errorf("%d blocks, the activation %+v; want the file's 23 under CLIP's quick-GELU %+v",
+			blocksFor(f, jlm.ReadsPixels), runFor(f, jlm.ReadsPixels).Act, quick)
 	}
 	if s := tw.Span; s.Mark != "<image>\n" || s.AfterText != "\n" || s.Bidir {
 		t.Errorf("the picture's span is %+v, want the processor's \"<image>\" and its newline", s)
@@ -313,12 +311,12 @@ func TestInternVLTilesAreTheFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Vision.MinTiles, s.Vision.MaxTiles = 2, 6
-	lt, by, err := libraryTower(s.Vision.Projector)
+	s.front.MinTiles, s.front.MaxTiles = 2, 6
+	lt, by, err := libraryTower(s.front.Projector)
 	if err != nil || lt == nil {
-		t.Fatalf("the library states no %v tower: %v", s.Vision.Projector, err)
+		t.Fatalf("the library states no %v tower: %v", s.front.Projector, err)
 	}
-	tw, err := lt.state(by, s, 0, nil)
+	tw, err := lt.state(by, s, ggufKeys(vf), 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,15 +351,15 @@ func TestInternVLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
@@ -373,20 +371,20 @@ func TestInternVLStatesItsTower(t *testing.T) {
 	if len(tw.Pre) != 2 || tw.Pre[0].Kind != jlm.PreResize || tw.Pre[0].Ints[0] != 448 || tw.Geometry == nil {
 		t.Errorf("the container's steps are %+v, want each tile resized to 448, the geometry stated", tw.Pre)
 	}
-	var head []jlm.OpCode
-	for _, op := range tw.Head.Ops {
-		head = append(head, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpDropRows, jlm.TOpRegroup, jlm.TOpLayerNorm, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear}; !reflect.DeepEqual(head, want) {
+	head := storedKinds(t, gs.Head())
+	if want := []string{"gather_rows", "regroup", "layer_norm", "matvec", "expr", "matvec"}; !reflect.DeepEqual(head, want) {
 		t.Errorf("the head is %v, want %v", head, want)
 	}
-	if op := tw.Head.Ops[1]; op.Span != 2 || tw.Head.Ops[2].Eps != 1e-5 || tw.Head.Ops[4].Width != 896 {
-		t.Errorf("a shuffle by %d, a norm at %v, a projector %d wide; want 2, 1e-5 and 896", op.Span, tw.Head.Ops[2].Eps, tw.Head.Ops[4].Width)
+	if op := storedAttrs(t, gs.Head(), "regroup"); op.Span != 2 {
+		t.Errorf("a shuffle by %d, want the file's 2", op.Span)
+	}
+	if op := storedAttrs(t, gs.Head(), "layer_norm"); op.Eps != 1e-5 {
+		t.Errorf("a norm at %v, want the reference's 1e-5", op.Eps)
 	}
 	var erf jlm.ExprBuilder
 	erf.GELUErf(jlm.Operand(0))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, erf.T) {
-		t.Errorf("the blocks' activation is %+v, want the exact GELU", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, erf.T) {
+		t.Errorf("the blocks' activation is %+v, want the exact GELU", runFor(f, jlm.ReadsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -438,15 +436,15 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
@@ -459,28 +457,25 @@ func TestQwen2VLStatesItsTower(t *testing.T) {
 		!reflect.DeepEqual(tw.Pre[0].Ints, []int32{int32(jlm.FilterPILBicubic), int32(jlm.PrecPIL)}) {
 		t.Errorf("the container's steps are %+v, want Pillow's bicubic to each square's own size, the geometry stated", tw.Pre)
 	}
-	if op := tw.Entry.Ops[0]; op.Code != jlm.TOpPatchify || op.Span != 14 || op.Width != 2 || op.Offset != 0 {
+	if op := storedAttrs(t, gs.Entry(), "patchify"); op.Span != 14 || op.Width != 2 || op.Offset != 0 {
 		t.Errorf("the patches are %+v, want 14 a side in 2x2 windows' order", op)
 	}
-	hd := v.NEmbd / v.NHead
-	if r := tw.Block.Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
-		!reflect.DeepEqual(r.Runs, []jlm.TowerRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
+	hd := embdFor(f, jlm.ReadsPixels) / runFor(f, jlm.ReadsPixels).NHead
+	if r := runFor(f, jlm.ReadsPixels).Rope; r.Base != 10000 || r.Dim != int32(hd/2) || !r.Neox ||
+		!reflect.DeepEqual(r.Runs, []jlm.StatedRopeRun{{Pairs: int32(hd / 4)}, {Pairs: int32(hd / 4), Axis: 1}}) {
 		t.Errorf("the blocks' rotary is %+v, want NEOX at 10000 over %d, %d pairs the row's and %d the column's", r, hd/2, hd/4, hd/4)
 	}
-	var head []jlm.OpCode
-	for _, op := range tw.Head.Ops {
-		head = append(head, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpLayerNorm, jlm.TOpFold, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear}; !reflect.DeepEqual(head, want) {
+	head := storedKinds(t, gs.Head())
+	if want := []string{"layer_norm", "fold", "matvec", "expr", "matvec"}; !reflect.DeepEqual(head, want) {
 		t.Errorf("the head is %v, want %v", head, want)
 	}
-	if op := tw.Head.Ops[1]; op.Span != 4 {
+	if op := storedAttrs(t, gs.Head(), "fold"); op.Span != 4 {
 		t.Errorf("a fold of %d rows, want a 2x2 window's 4", op.Span)
 	}
 	var quick jlm.ExprBuilder
 	quick.QuickGELU(jlm.Operand(0))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, quick.T) {
-		t.Errorf("the blocks' activation is %+v, want quick_gelu", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, quick.T) {
+		t.Errorf("the blocks' activation is %+v, want quick_gelu", runFor(f, jlm.ReadsPixels).Act)
 	}
 	voc, err := tok.New(f.Vocab())
 	if err != nil {
@@ -516,39 +511,34 @@ func TestQwen25VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
 	}
-	if b := tw.Block; b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
+	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormRMS || b.Window != 8 || !reflect.DeepEqual(b.Full, []int32{1, 3}) {
 		t.Errorf("the blocks are norm %v, windows of %d, whole-picture blocks %v; want RMSNorm, 8 and [1 3]", b.Norm, b.Window, b.Full)
 	}
 	var silu jlm.ExprBuilder
 	silu.Fn(jlm.FnMul, silu.SiLU(jlm.Operand(0)), jlm.Operand(1))
-	if !reflect.DeepEqual(tw.Block.Act.Terms, silu.T) {
-		t.Errorf("the blocks' activation is %+v, want the gated SiLU", tw.Block.Act)
+	if !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act.Terms, silu.T) {
+		t.Errorf("the blocks' activation is %+v, want the gated SiLU", runFor(f, jlm.ReadsPixels).Act)
 	}
-	var head []jlm.OpCode
-	for _, op := range tw.Head.Ops {
-		head = append(head, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpRMSNorm, jlm.TOpFold, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear, jlm.TOpGather}; !reflect.DeepEqual(head, want) {
+	head := storedKinds(t, gs.Head())
+	if want := []string{"norm", "fold", "matvec", "expr", "matvec", "gather_rows"}; !reflect.DeepEqual(head, want) {
 		t.Errorf("the head is %v, want %v", head, want)
-	} else if want, err := gather.Untile(2, 4); err != nil {
-		t.Fatal(err)
-	} else if got := tw.Head.Ops[5]; !reflect.DeepEqual(got.Expr, want.Expr) || got.Span != want.Span || got.Width != 1 {
+	} else if got := storedAttrs(t, gs.Head(), "gather_rows"); !reflect.DeepEqual(got, graph.UntileRows(2, 4)) {
 		t.Errorf("the head's last op is %+v, want the 2x2 merge windows of 4x4 windows untiled", got)
 	}
-	if op := tw.Entry.Ops[0]; op.Code != jlm.TOpPatchify || op.Width != 2 {
+	if op := storedAttrs(t, gs.Entry(), "patchify"); op.Width != 2 {
 		t.Errorf("the patches are %+v, want 2x2 windows' order", op)
 	}
 }
@@ -577,15 +567,15 @@ func TestQwen35VLStatesItsTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range tw.Roles() {
+	for _, r := range storedRoles(t, tw, gs) {
 		if !f.Has(r, jlm.DenseBlock, -1) {
 			t.Errorf("the tower binds %v, which the container does not hold", r)
 		}
@@ -596,29 +586,24 @@ func TestQwen35VLStatesItsTower(t *testing.T) {
 	if tw.Pre[0].Kind != jlm.PreResizeLive || tw.Geometry == nil {
 		t.Errorf("the container's resize is %+v, want each square's own size, the geometry stated", tw.Pre[0])
 	}
-	var entry []jlm.OpCode
-	for _, op := range tw.Entry.Ops {
-		entry = append(entry, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpPatchify, jlm.TOpLinear, jlm.TOpPosResample, jlm.TOpAdd}; !reflect.DeepEqual(entry, want) {
+	entry := storedKinds(t, gs.Entry())
+	if want := []string{"patchify", "matvec", "pos_resample", "add"}; !reflect.DeepEqual(entry, want) {
 		t.Fatalf("the entry is %v, want %v", entry, want)
 	}
-	if op := tw.Entry.Ops[2]; op.Span != 8 || op.Width != 2 || op.Chain != jlm.ResampleAligned || op.Filter != jlm.TapsLinear {
+	if op := storedAttrs(t, gs.Entry(), "pos_resample"); op.Span != 8 || op.Width != 2 ||
+		op.Chain != graph.ChainAligned || op.Filter != graph.FilterLinear {
 		t.Errorf("the table's resample is %+v, want 8 a side, aligned, linear, in 2x2 windows' order", op)
 	}
-	if op := tw.Entry.Ops[1]; len(op.Bind) != 2 {
-		t.Errorf("the patch matrix binds %v, want its bias too", op.Bind)
+	if n := storedWeights(t, gs.Entry(), "matvec"); n != 2 {
+		t.Errorf("the patch matrix binds %d weights, want its bias too", n)
 	}
 	var gelu jlm.ExprBuilder
 	gelu.GELUTanh(jlm.Operand(0))
-	if b := tw.Block; b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
+	if b := runFor(f, jlm.ReadsPixels); b.Norm != jlm.NormLayer || b.Window != 0 || !reflect.DeepEqual(b.Act.Terms, gelu.T) {
 		t.Errorf("the blocks are norm %v, windows of %d, activation %+v; want LayerNorm, none, the ungated GELU-tanh", b.Norm, b.Window, b.Act)
 	}
-	var head []jlm.OpCode
-	for _, op := range tw.Head.Ops {
-		head = append(head, op.Code)
-	}
-	if want := []jlm.OpCode{jlm.TOpLayerNorm, jlm.TOpFold, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear}; !reflect.DeepEqual(head, want) {
+	head := storedKinds(t, gs.Head())
+	if want := []string{"layer_norm", "fold", "matvec", "expr", "matvec"}; !reflect.DeepEqual(head, want) {
 		t.Errorf("the head is %v, want %v", head, want)
 	}
 }
@@ -646,11 +631,11 @@ func TestQwen3VLStatesItsTaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := f.Vision()
-	if v == nil || v.Tower == nil {
+	v := statedFor(f, jlm.ReadsPixels)
+	if v == nil {
 		t.Fatal("the container states no tower")
 	}
-	tw := v.Tower
+	tw, gs := v, tableFor(f, jlm.ReadsPixels)
 	if err := tw.Valid(); err != nil {
 		t.Fatal(err)
 	}
@@ -663,25 +648,28 @@ func TestQwen3VLStatesItsTaps(t *testing.T) {
 	}
 	var gelu jlm.ExprBuilder
 	gelu.GELUErf(jlm.Operand(0))
-	for _, tp := range tw.Taps {
-		var codes []jlm.OpCode
-		for _, op := range tp.Prog.Ops {
-			codes = append(codes, op.Code)
-			for _, r := range op.Bind {
-				if !f.Has(r, jlm.DenseBlock, tp.Block) {
-					t.Errorf("tap %d binds %v, which the container does not hold at its index", tp.Block, r)
+	for ti, tp := range tw.Taps {
+		g, err := graph.DecodeUnverified([]byte(gs.Tap(ti)), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range g.Ops {
+			for _, w := range g.Ops[i].Weight {
+				if !f.Has(w.Role, jlm.DenseBlock, tp.Block) {
+					t.Errorf("tap %d binds %v, which the container does not hold at its index", tp.Block, w.Role)
 				}
 			}
 		}
-		if want := []jlm.OpCode{jlm.TOpFold, jlm.TOpLayerNorm, jlm.TOpLinear, jlm.TOpStated, jlm.TOpLinear}; !reflect.DeepEqual(codes, want) {
+		codes := storedKinds(t, gs.Tap(ti))
+		if want := []string{"fold", "layer_norm", "matvec", "expr", "matvec"}; !reflect.DeepEqual(codes, want) {
 			t.Errorf("tap %d is %v, want %v", tp.Block, codes, want)
 		}
-		if op := tp.Prog.Ops[3]; !reflect.DeepEqual(op.Expr.Terms, gelu.T) || op.Width != 256 {
-			t.Errorf("tap %d's activation is %+v over %d, want the exact GELU over 256", tp.Block, op.Expr, op.Width)
+		if op := storedAttrs(t, gs.Tap(ti), "expr"); !sameGELU(op.Expr, gelu.T) {
+			t.Errorf("tap %d's activation is %+v, want the exact GELU", tp.Block, op.Expr)
 		}
 	}
-	if op := tw.Entry.Ops[2]; op.Code != jlm.TOpPosResample || op.Span != 8 {
-		t.Errorf("the entry's third op is %+v, want the 8x8 table's resample", op)
+	if op := storedAttrs(t, gs.Entry(), "pos_resample"); op.Span != 8 {
+		t.Errorf("the entry's resample is %+v, want the 8x8 table's", op)
 	}
 }
 
@@ -712,17 +700,17 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v := f.Vision()
-		if v == nil || v.Tower == nil || !reflect.DeepEqual(v.Tower.Block.Act, want) {
+		v := statedFor(f, jlm.ReadsPixels)
+		if v == nil || !reflect.DeepEqual(runFor(f, jlm.ReadsPixels).Act, want) {
 			f.Close()
-			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, v.Tower.Block.Act, want)
+			t.Fatalf("%s's tower blocks run %+v, the exact GELU is %+v", c.mmproj, runFor(f, jlm.ReadsPixels).Act, want)
 		}
 		f.Close()
 	}
-	if _, err := erfGELU(&jlm.Vision{Flags: jlm.FlagQuickGELU}, "x"); err == nil {
+	if _, err := erfGELU(&vision{Flags: jlm.FlagQuickGELU}, "x"); err == nil {
 		t.Fatal("a tower of QuickGELU was stated as the exact GELU")
 	}
-	if _, err := erfGELU(&jlm.Vision{}, "x"); err == nil {
+	if _, err := erfGELU(&vision{}, "x"); err == nil {
 		t.Fatal("a tower of SiLU was stated as the exact GELU")
 	}
 }
@@ -731,3 +719,108 @@ func TestGELUTowersStateTheExactForm(t *testing.T) {
 // size.longest_edge over max_image_size.longest_edge, 2048 / 512), the side
 // of the <row_R_col_C> markers' table the statement states.
 const smolvlmGrid = 4
+
+// storedKinds is the ops a container's stored graph holds, in order, by the
+// graph language's name for each: what the engine RUNS for that part of the
+// tower. It is the sequence these gates hold a family to, and it is the
+// artefact rather than a statement beside it.
+func storedKinds(t *testing.T, stored string) []string {
+	t.Helper()
+	if stored == "" {
+		t.Fatal("VIOLATION: the container stores no graph here, so this gate proved nothing")
+	}
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, len(g.Ops))
+	for i := range g.Ops {
+		out[i] = g.Ops[i].Kind.String()
+	}
+	return out
+}
+
+// storedAttrs is the attributes of the first op of kind k in a stored graph.
+func storedAttrs(t *testing.T, stored, k string) graph.Attrs {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Ops {
+		if g.Ops[i].Kind.String() == k {
+			return g.Ops[i].Attr
+		}
+	}
+	t.Fatalf("VIOLATION: the stored graph holds no %s: %v", k, storedKinds(t, stored))
+	return graph.Attrs{}
+}
+
+// storedRoles is every role a tower's stored graphs bind, each once, in the
+// order its entry, its head and its taps bind them.
+func storedRoles(t *testing.T, tw *jlm.Statement, gs *jlm.BlockGraphs) []jlm.Role {
+	t.Helper()
+	var out []jlm.Role
+	seen := map[jlm.Role]bool{}
+	raw := []string{gs.Entry(), gs.Head()}
+	for ti := range tw.Taps {
+		raw = append(raw, gs.Tap(ti))
+	}
+	for _, s := range raw {
+		if s == "" {
+			continue
+		}
+		g, err := graph.DecodeUnverified([]byte(s), -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range g.Ops {
+			for _, w := range g.Ops[i].Weight {
+				if !seen[w.Role] {
+					seen[w.Role] = true
+					out = append(out, w.Role)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// storedWeights is how many weights the first op of kind k in a stored graph
+// binds.
+func storedWeights(t *testing.T, stored, k string) int {
+	t.Helper()
+	g, err := graph.DecodeUnverified([]byte(stored), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range g.Ops {
+		if g.Ops[i].Kind.String() == k {
+			return len(g.Ops[i].Weight)
+		}
+	}
+	t.Fatalf("VIOLATION: the stored graph holds no %s", k)
+	return 0
+}
+
+// sameGELU says a graph's elementwise terms are the container's expression,
+// term for term: the two spell one function in their own argument kinds.
+func sameGELU(got []graph.Term, want []jlm.Term) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i].Fn != want[i].Fn {
+			return false
+		}
+		for k, a := range want[i].Args {
+			switch b := got[i].Args[k]; {
+			case a.Kind == jlm.ArgIn && (b.Kind != graph.ArgIn || b.Index != int(a.Index)),
+				a.Kind == jlm.ArgTerm && (b.Kind != graph.ArgTerm || b.Index != int(a.Index)),
+				a.Kind == jlm.ArgConst && (b.Kind != graph.ArgConst || float32(b.Const) != a.Value):
+				return false
+			}
+		}
+	}
+	return true
+}

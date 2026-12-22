@@ -13,7 +13,6 @@ import (
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/objdump"
 	"github.com/jitllm/jitllm/internal/oracle"
-	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // TestComposedCPUScalarPictureKeepsItsWordsInGeneralRegisters composes the
@@ -28,9 +27,6 @@ import (
 // vector registers they crowded the map out of the sixteen there are, and
 // the entry was refused.
 func TestComposedCPUScalarPictureKeepsItsWordsInGeneralRegisters(t *testing.T) {
-	if _, ok := objdump.Tool(); !ok {
-		testmodels.Missing(t, "no GNU objdump that reads x86-64: this gate reads the machine code through it")
-	}
 	const W, side = 768, 512
 	rows := side * side * 3 / W
 	noLanes := Default().WithoutInt8(DeviceCPU)
@@ -56,7 +52,12 @@ func TestComposedCPUScalarPictureKeepsItsWordsInGeneralRegisters(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", arm.name, err)
 		}
-		if arm.scalar {
+		// The machine-code half reads the code back through GNU objdump;
+		// where the host has none (a Windows box), the execution half below
+		// still runs, as ssegate.Require leaves its half.
+		if _, ok := objdump.Tool(); arm.scalar && !ok {
+			t.Logf("%s: no GNU objdump that reads x86-64 -- the machine-code half of this gate did not run here", arm.name)
+		} else if arm.scalar {
 			converts := 0
 			for _, code := range codes {
 				for _, in := range objdump.Disasm(t, t.TempDir(), code.Name, code.CPU) {

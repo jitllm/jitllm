@@ -1238,6 +1238,7 @@ func (g *devTier) joinSpace(l *layer, sp *expSpace) bool {
 		}
 	}
 	st.join(sp, st.nExpert)
+	g.spaceGen++
 	return true
 }
 
@@ -1260,6 +1261,7 @@ func (g *devTier) unjoin(l *layer) {
 func (g *devTier) leave(st *streamBank) {
 	sp := st.sp
 	st.uncache()
+	g.spaceGen++
 	if sp != nil && len(sp.members) == 0 {
 		g.refund(sp.bytes())
 		sp.buf.Free()
@@ -1368,6 +1370,11 @@ func (g *devTier) makeSpace(owe uint64) {
 		}
 		stride = max(stride, sp.stride)
 		in := g.spaceLayers()
+		// The seed is what its blocks' forms read: a card with no room for
+		// a wider space keeps it, never freed for one that does not fit.
+		if sp.seed && !g.seedOutgrown(sp, append(slices.Clip(ls), in...), stride, owe) {
+			return
+		}
 		for _, l := range in {
 			g.unjoin(l)
 		}
@@ -1383,6 +1390,27 @@ func (g *devTier) makeSpace(owe uint64) {
 	if sp != nil && sp.seed {
 		g.seedSpace(ls, stride)
 	}
+	// A block no space took back runs on its plain bank, formed over it
+	// here, at the placement, as unseed forms it.
+	for _, l := range ls {
+		if li := l.stream.li; !l.stream.cached() {
+			g.eachHistType(li, func() { g.prewarmComposedBlock(li, true) })
+		}
+	}
+}
+
+// seedOutgrown says a space past seed sp, of stride-byte slots for blocks
+// ls, holds more than a call's selection beside owe once the seed's bytes
+// come back. Callers hold g.mu.
+func (g *devTier) seedOutgrown(sp *expSpace, ls []*layer, stride int, owe uint64) bool {
+	k := 0
+	for _, l := range ls {
+		k = max(k, len(l.stream.sel))
+	}
+	g.settleRounding()
+	free := g.limit + sp.bytes()
+	held := g.used + g.slack() + g.reserved() + owe
+	return stride > 0 && held < free && int((free-held)/uint64(stride)) > k
 }
 
 // spaceAtOffer puts streamed block l in the card's page space as it is
@@ -2553,14 +2581,57 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	if ok, taken := g.chain(sid, &rs, hd, pos, n, x, cs, head, ride); taken {
 		return ok
 	}
-	for i, r := range rs {
-		h := (*nn.Head)(nil)
-		if i == len(rs)-1 {
-			h = ride
+	// Where the whole token is not one chain -- its runs span devices, or a
+	// block gathers from row tables, whose ids are read back and rows read in
+	// mid-block (cutRun) so its run is issued and not recorded -- each maximal
+	// group of consecutive runs on ONE device still is. The residual then
+	// crosses the host once a group instead of once a run: a mixture of three
+	// linear blocks and one attention block over 40, spread on three cards,
+	// is 22 submissions a token unchained and 4 chained. A group that would
+	// ride the head is left to the per-run path, the only one that rides one.
+	for i := 0; i < len(rs); {
+		d := rs[i].dev
+		j := i + 1
+		// A run whose blocks cannot be a segment at all -- a row table's
+		// gather reads its ids back and its rows in mid-block (cutRun) -- is a
+		// group of one, so the runs each SIDE of it still group. Giving the
+		// whole card up for it left Qwen4 at two chains a token over 14 of its
+		// 22 runs, the other 8 submitted one by one.
+		if n != 1 || d.blocksChain(rs[i]) {
+			for j < len(rs) && rs[j].dev == d && (n != 1 || d.blocksChain(rs[j])) {
+				j++
+			}
 		}
-		if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
-			return false
+		// Decode only, as chain() is: chainCall switches the scratch set per
+		// run before it decides, so asking it about a prompt's rows leaves the
+		// set at a decode width and the block is declined for it.
+		if n == 1 && j-i > 1 && (j < len(rs) || ride == nil) {
+			for _, r := range rs[i:j] {
+				if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
+					return false
+				}
+			}
+			// A decline has staged the copies above, as chain() does before
+			// layersChain: the per-run path below stages them again.
+			if ok, taken := d.layersChain(sid, rs[i:j], pos, x, cs, nil); taken {
+				if !ok {
+					return false
+				}
+				i = j
+				continue
+			}
 		}
+		for k := i; k < j; k++ {
+			r := rs[k]
+			h := (*nn.Head)(nil)
+			if k == len(rs)-1 {
+				h = ride
+			}
+			if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
+				return false
+			}
+		}
+		i = j
 	}
 	if head != nil && ride == nil {
 		// A head-only submission: the blocks are done, x is back on the host,

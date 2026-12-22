@@ -86,7 +86,7 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}
 	defer m.Close()
 	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	var total, experts uint64
 	for p := range f.NPages() {
 		_, n := f.PageBounds(p)
@@ -208,7 +208,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option
 	if card == nil {
 		t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
 	}
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	had := make([]bool, nb)
 	for p := range had {
 		had[p] = s.fr.Resident(p)

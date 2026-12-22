@@ -144,7 +144,9 @@ func (sp *expSpace) take(v int32, st *streamBank, e uint32) *streamBank {
 	sp.unlink(sp.listOf(v), v)
 	if o.st != nil {
 		o.st.slotOf[o.e] = -1
+		o.st.dsync = false
 	}
+	st.dsync = false
 	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, st.calls
 	sp.push(&st.pages, v)
 	st.slotOf[e] = v
@@ -161,6 +163,7 @@ func (sp *expSpace) drop(st *streamBank) {
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
 	}
+	st.dsync = false
 }
 
 // spaceLayout is where a block's planes lie in a slot, sh being each
@@ -192,6 +195,15 @@ func (s Stats) MissRates() (upload, host float64) {
 	return upload, host
 }
 
+// freeFor says the space has n slots no page holds.
+func (sp *expSpace) freeFor(n int) bool {
+	s := sp.free.head
+	for ; n > 0 && s >= 0; n-- {
+		s = sp.next[s]
+	}
+	return n <= 0
+}
+
 // missUploads says a step whose selection misses union pages of the space,
 // rows of them counted once a row, uploads them rather than running them on
 // the host: union pages at the upload rate cost no more than rows pages at
@@ -199,7 +211,15 @@ func (s Stats) MissRates() (upload, host float64) {
 // serves one. The rates are WithMissRates' where set, else what the steps
 // measured; a rate nothing measured yet is tried first, the upload's before
 // the host's.
-func (g *devTier) missUploads(union, rows int) bool {
+//
+// With the rates measured rather than stated, a miss the space has free
+// slots for uploads: it evicts nothing, and the page serves every later
+// step that selects it, which running it on the host does not -- a space
+// whose misses all ran on the host would never fill.
+func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
+	if g.kb.missRates == [2]float64{} && sp != nil && sp.freeFor(union) {
+		return true
+	}
 	up, host := g.Stats.MissRates()
 	if r := g.kb.missRates[0]; r > 0 {
 		up = r

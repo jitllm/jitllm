@@ -332,15 +332,10 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 	fr := *r
 	p := fr.profiles[kind]
-	halves := func(x Pass) bool {
+	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
 		_, ok := x.(Halves)
 		return ok
-	}
-	p.Passes = slices.DeleteFunc(slices.Clone(p.Passes), halves)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(slices.Clone(p.Narrow), halves)
-	}
-	fr.SetProfile(kind, p)
+	}))
 	return &fr
 }
 
@@ -351,15 +346,10 @@ func (r *Registry) WithoutHalves(kind DeviceKind) *Registry {
 func (r *Registry) ForPasses(kind DeviceKind) *Registry {
 	fr := r.WithoutSplits(kind)
 	p := fr.Profile(kind)
-	flash := func(x Pass) bool {
+	fr.SetProfile(kind, p.withoutPasses(func(x Pass) bool {
 		_, ok := x.(Flash)
 		return ok
-	}
-	p.Passes = slices.DeleteFunc(p.Passes, flash)
-	if p.Narrow != nil {
-		p.Narrow = slices.DeleteFunc(p.Narrow, flash)
-	}
-	fr.SetProfile(kind, p)
+	}))
 	return fr
 }
 
@@ -376,21 +366,13 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 		}
 		return false
 	}
-	whole := func(ps []Pass) []Pass {
-		ps = slices.DeleteFunc(slices.Clone(ps), cut)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Split = 1
-				ps[i] = f
-			}
+	fr.SetProfile(kind, p.withoutPasses(cut).eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Split = 1
+			return f
 		}
-		return ps
-	}
-	p.Passes = whole(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = whole(p.Narrow)
-	}
-	fr.SetProfile(kind, p)
+		return x
+	}))
 	return &fr
 }
 
@@ -401,35 +383,26 @@ func (r *Registry) WithoutSplits(kind DeviceKind) *Registry {
 func (r *Registry) WithRemainders(kind DeviceKind) *Registry {
 	fr := *r
 	p := fr.profiles[kind]
-	rest := func(ps []Pass) []Pass {
-		ps = slices.Clone(ps)
-		for i, x := range ps {
-			if f, ok := x.(Flash); ok {
-				f.Remainders = true
-				ps[i] = f
-			}
+	fr.SetProfile(kind, p.eachPass(func(x Pass) Pass {
+		if f, ok := x.(Flash); ok {
+			f.Remainders = true
+			return f
 		}
-		return ps
-	}
-	p.Passes = rest(p.Passes)
-	if p.Narrow != nil {
-		p.Narrow = rest(p.Narrow)
-	}
-	fr.SetProfile(kind, p)
+		return x
+	}))
 	return &fr
 }
 
 // DropSegments has every split on device kind sum its segments but the
 // last (Split.Drop): a gate's violation, never a shipping one.
 func (r *Registry) DropSegments(kind DeviceKind) {
-	p := r.Profile(kind)
-	for i, x := range p.Passes {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
 		if s, ok := x.(Split); ok {
 			s.Drop = true
-			p.Passes[i] = s
+			return s
 		}
-	}
-	r.SetProfile(kind, p)
+		return x
+	}))
 }
 
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
@@ -451,11 +424,6 @@ func Default() *Registry {
 
 func (r *Registry) decompose(f Model, part Part, of int, s Step, d Device, sp *exprSplit) ([]Prim, error) {
 	view, rots, base := f, f.Rotaries(), 0
-	if part.Segment == SegmentVision {
-		view, base = f.Segment(), len(textRotaries(f))
-		rots = view.Rotaries()
-	}
-	s = s.stepOf(part.Segment)
 	c := r.context(part.Graph, part.Kind, formats(view, part), rots, s, d)
 	c.RotaryBase, c.Of, c.split = base, of, sp
 	return r.decomposeOps(c, of)
@@ -520,7 +488,8 @@ func gridRowWise(o graph.Op) bool {
 func ownsItsGrid(k graph.OpKind) bool {
 	switch k {
 	case graph.OpConv, graph.OpUnfold, graph.OpTakeRows, graph.OpRegroup, graph.OpFold, graph.OpGatherRows, graph.OpRowsAttend,
-		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound, graph.OpPicFloats:
+		graph.OpSpanPool, graph.OpSplitRows, graph.OpRowConv, graph.OpGatherElems, graph.OpMeanRows, graph.OpHeadDots, graph.OpSound, graph.OpPicFloats,
+		graph.OpRowGroupPool, graph.OpRowGroupSpread:
 		return true
 	}
 	return false

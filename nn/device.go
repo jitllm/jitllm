@@ -61,15 +61,19 @@ func (p *RowsPart) Kind() Part {
 	return p.Part
 }
 
-// PictureRowsDevice runs a RowsPart over live rows: in the graph's input
-// rows, out its output's, req the request's words, pos the positions' and
-// toks the rows' tokens (each nil where the graph reads none); false where
-// the device does not. PrepRows forms p and holds its tensors and a call's
-// buffers, at placement, so no call forms it; false where the device does
-// not serve it.
-type PictureRowsDevice interface {
-	RunRows(p *RowsPart, live int, req, pos, toks []uint32, in, out []float32) bool
+// RowsRunner runs a RowsPart over live rows: in the graph's input
+// rows, a value of its inputs in order, out its output's, req the request's
+// words, pos the positions' and toks the rows' tokens (each nil where the
+// graph reads none); false where the device does not. PrepRows forms p and
+// holds its tensors and a call's buffers, at placement, so no call forms
+// it; false where the device does not serve it.
+//
+// PrepRows forms p at a placement; ReleaseRows lets one PrepRows of it go,
+// the device giving back its form and tensors once no placement holds it.
+type RowsRunner interface {
+	RunRows(p *RowsPart, live int, req, pos, toks []uint32, out []float32, in ...[]float32) bool
 	PrepRows(p *RowsPart) bool
+	ReleaseRows(p *RowsPart)
 }
 
 // Packed is a weight already in the device layout: three spans of a jlm
@@ -735,7 +739,7 @@ type LayerPlan struct {
 	// default (a vision tower's picture), or the windowed runs on a Windowed
 	// block. Its keys live one call deep -- written, read by the block's own
 	// attention, dead before the next block -- so it keeps no history, and a
-	// call is one whole run, never a chunk of one. A vision segment's blocks
+	// call is one whole run, never a chunk of one. A stated run's blocks
 	// are this; their MLP and rotary are the text kit's fields (UngatedFFN,
 	// NRot over Layers' cs).
 	NonCausal bool
@@ -748,10 +752,19 @@ type LayerPlan struct {
 	// key heads after an RMSNorm trunk of 8): a device runs it in a scratch
 	// set of its own rather than declining it for the trunk's geometry.
 	HeadSet bool
-	// Tower says a NonCausal block is the model's tower's (its vision or audio
-	// segment), which a device runs in a scratch set apart from a non-causal
-	// text model's: d1-omni's encoder beside its vision tower.
-	Tower bool
+	// HeadTrunk says a NonCausal block is of the trunk a decision head reads
+	// out (the blocks before Trunk of a call whose Head is stated): one call
+	// runs the trunk and its head, so a device that resizes this block's
+	// scratch set moves the head's set with it. Every other non-causal
+	// call -- a plain encoder's, a stated run's -- sizes its sets alone.
+	HeadTrunk bool
+	// Run is the first block of the stated run a NonCausal block is
+	// one of, and 0 for a block of the model's own block space. Each stated
+	// a run's blocks are one call, whose rows the run's entry gives and
+	// whose residual and heads are its own, so a device sizes a scratch set
+	// per run rather than one for two calls that size independently
+	// (d1-omni's encoder beside its vision tower, its audio beside both).
+	Run int32
 	// KVLoraRank enables multi-head latent attention; 0 is every other
 	// architecture, and a tier without MLA declines on this field alone.
 	//
@@ -872,9 +885,26 @@ type ExecutionSetup struct {
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	// Route, where set, is called with every routed call's selection
+	// (Routed); nil traces nothing.
+	Route func(*Routed)
 	// LongCall is the work of a host call that enters its code as a system
 	// call: 0 the device's, negative none.
 	LongCall int64
+}
+
+// Routed is one call of mixture block Li over N rows, as its experts are
+// paged in: each row's position (Pos) and its K picks (Picks, row after
+// row, exactly the selection the experts' codes read); the rows the code
+// making the router's product read (In, Width floats a row) and that
+// product as its kernel phase left it (Out, E a row), each nil where the
+// form holds none. Step says a decode step's call rather than a prompt's.
+// The slices are the device's own, valid only during the call.
+type Routed struct {
+	Li, N, K, Width, E int
+	Step               bool
+	Pos, Picks         []uint32
+	In, Out            []float32
 }
 
 // ExecutionAttacher attaches an instance's execution to a device.
@@ -1102,12 +1132,12 @@ type RowsReserver interface {
 
 // RowChunker is an optional RowsReserver whose non-causal set may take a
 // picture in row chunks when the whole does not fit (paging is the design):
-// TowerChunk, read after ReserveRows, is the rows a call takes (0: the
+// RowsChunk, read after ReserveRows, is the rows a call takes (0: the
 // picture goes whole). Such a picture runs block by block, every chunk's
 // phase 1 (its k and v written at its rows of keys) before any chunk's phase
 // 2 (its queries over every key, and the rest of the block on its rows).
 type RowChunker interface {
-	TowerChunk() int
+	RowsChunk() int
 	LayersPhase(lo, hi, pos, n, keys, phase int, x []float32, cs RopeTables) bool
 }
 
@@ -1774,14 +1804,14 @@ type RecRowsDevice interface {
 // rewound by position as attention can. RecMark records where the session's
 // state is; RecRewind returns it there, and is honest about when it cannot --
 // more than one step since the mark, or a state the device keeps in one copy.
-// TowerParts is a device running a vision tower's parts apart from its
+// StatedParts is a device running a vision tower's parts apart from its
 // blocks: a square's entry, picture class class's of sample format px, over
 // the picture's words into its n patch rows; a banded entry's band, its band
 // form key over the band the request names, added into its accumulator,
 // every band before the entry; the head over the rows the last block left
 // into the projected rows; and tap j over the rows its block left. req is
 // the square's request words and pos its live rows and positions.
-type TowerParts interface {
+type StatedParts interface {
 	Entry(class int, px uint8, pic, req, pos []uint32, n int, rows []float32) error
 	Band(class int, key uint8, pic, req, pos []uint32, n int) error
 	Head(n int, req, pos []uint32, in, out []float32) error

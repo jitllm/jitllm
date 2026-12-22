@@ -569,7 +569,7 @@ func TestCacheLocksItsMemory(t *testing.T) {
 	}
 	defer m.Close()
 	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	var experts uint64
 	for p := nb; p < f.NPages(); p++ {
 		_, n := f.PageBounds(p)

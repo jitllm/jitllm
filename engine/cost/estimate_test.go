@@ -14,7 +14,7 @@ import (
 func estimateRun(t *testing.T, d Device, s composer.Step) ([]*composer.Kernel, []Cost) {
 	t.Helper()
 	f := composing(t, composeModel()+".jlm")
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func (c *countingFormer) Kernels(f composer.Model, run []composer.PartPlan, firs
 // and priced there is the estimate of kernels formed there afresh.
 func TestKeptPricesWithoutForming(t *testing.T) {
 	f := composing(t, composeModel()+".jlm")
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		t.Fatal(err)
 	}

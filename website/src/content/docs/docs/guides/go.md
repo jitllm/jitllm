@@ -3,7 +3,7 @@ title: Embed it in Go
 description: Use the engine as a Go library, with the same model format and placement control as the CLI and server.
 ---
 
-The CLI, the server and the desktop app are all thin layers over the same packages. Embedding jitllm means importing them: the engine runs inside your process, and its only dependency is [`goffi`](https://github.com/go-webgpu/goffi).
+The CLI, the server and the desktop app are all thin layers over the same packages. Embedding jitllm means importing them: the engine runs inside your process, and its only dependencies are [`jit`](https://github.com/samyfodil/jit) and the [`goffi`](https://github.com/go-webgpu/goffi) it is built on.
 
 ```sh
 go get github.com/jitllm/jitllm

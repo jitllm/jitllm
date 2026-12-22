@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -78,17 +79,17 @@ func towerRunsOnTheCard(t *testing.T, m *model.Model, img image.Image, ref []flo
 				s.SetDeviceFallback(false)
 				if pixelGraphs(m).Chain {
 					// A chain's blocks are forms over their own grids, placed
-					// as the chain (PlaceTowerChain), not as instance blocks.
-					if err := s.PlaceTowerChain(g, blocks); err != nil {
+					// as the chain (PlaceChain), not as instance blocks.
+					if err := s.PlaceChain(jlm.ReadsPixels, g, blocks); err != nil {
 						s.Close()
 						t.Fatalf("%d of the chain's %d blocks on %s: %v (%s)", blocks, nb, dev, err, g.Err())
 					}
 				} else {
-					if err := runOf(s, model.InputPixels).s.SetDeviceLayers(g, blocks); err != nil {
+					if err := runOf(s, jlm.ReadsPixels).s.SetDeviceLayers(g, blocks); err != nil {
 						s.Close()
 						t.Fatal(err)
 					}
-					if n := runOf(s, model.InputPixels).s.GPULayers(); n != blocks {
+					if n := runOf(s, jlm.ReadsPixels).s.GPULayers(); n != blocks {
 						s.Close()
 						t.Fatalf("%d of the tower's %d blocks placed on %s, want %d: %s", n, nb, dev, blocks, g.Err())
 					}

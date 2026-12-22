@@ -76,7 +76,7 @@ func TestKindOf(t *testing.T) {
 		"model.gguf":        KindGGUF,
 		"model.safetensors": KindSafetensors,
 		"notes.md":          KindUnknown,
-		"model.jlm.part":    KindUnknown,
+		"jlm.part":          KindUnknown,
 	}
 	for name, want := range cases {
 		if got := KindOf(name); got != want {
@@ -121,7 +121,7 @@ func TestHasTowerReadsAStaleContainer(t *testing.T) {
 		if _, err := os.Stat(c.path); err != nil {
 			testmodels.Missing(t, "MODEL MISSING: %v (set JITLLM_MODELS to the model directory) -- this gate proves nothing without it", err)
 		}
-		tower, known, err := HasTower(c.path)
+		tower, known, err := HasStatedRun(c.path)
 		if err != nil || !known {
 			t.Fatalf("%s: known=%v err=%v", c.path, known, err)
 		}
@@ -162,11 +162,11 @@ func TestScanTiesASourceToItsContainer(t *testing.T) {
 		if e.Target != filepath.Join(dir, strings.TrimSuffix(name, ".gguf")+".jlm") || e.TargetVersion != want {
 			t.Errorf("%s: target %q v%d, want v%d", name, e.Target, e.TargetVersion, want)
 		}
-		if e.Tower {
+		if e.Statement {
 			t.Errorf("%s is marked a vision tower", name)
 		}
 	}
-	if !got["mmproj-c.gguf"].Tower {
+	if !got["mmproj-c.gguf"].Statement {
 		t.Error("mmproj-c.gguf is not marked a vision tower")
 	}
 	if got["b.jlm"].Target != "" {

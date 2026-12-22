@@ -65,7 +65,9 @@ func engineRun(t *testing.T, e *Engine, lm *LoadedModel, pics ...[]byte) (string
 func pictureKey(t *testing.T, spans []model.Span) model.RowsKey {
 	t.Helper()
 	for _, sp := range spans {
-		if sp.Input != nil && sp.Input.Src.Kind() == model.InputPixels && sp.Key != nil {
+		// A span with an input and a key names a picture: the run its input
+		// goes to is named when the span is built, not read off the source.
+		if sp.Input != nil && sp.Key != nil {
 			return *sp.Key
 		}
 	}

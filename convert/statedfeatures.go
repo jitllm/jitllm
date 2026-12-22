@@ -167,7 +167,7 @@ func compressionKinds(f *meta.File, c *Config) error {
 // expert, and none twice for a token -- the engine selects them as the top-k
 // of a mask (model.ds4HashBias), which cannot select one expert twice, where
 // both references would run it twice.
-func hashExpertsFit(c *Config, s *jlm.Source) error {
+func hashExpertsFit(c *Config, s *source) error {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		if t.Role != jlm.RoleHashExperts {

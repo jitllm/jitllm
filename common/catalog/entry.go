@@ -53,11 +53,11 @@ type Entry struct {
 
 	// For a source (GGUF or safetensors): Target is the container it converts
 	// to, and TargetVersion that container's version word -- zero when it does
-	// not exist or cannot be read. Tower is a vision tower by its name
+	// not exist or cannot be read. Statement is a vision tower by its name
 	// ("mmproj"), which goes in the converter's second field, not its first.
 	Target        string
 	TargetVersion uint32
-	Tower         bool
+	Statement     bool
 
 	// Probed is true once [Probe] has run on this entry, whether or not it
 	// succeeded. A zero NLayer with Probed false means "not looked at yet"; with
@@ -87,7 +87,7 @@ type Entry struct {
 	HasChat      bool
 
 	PageSize     uint64
-	VisPageSize  uint64
+	RunPageSize  uint64
 	NBlocks      uint32
 	DenseBytes   uint64
 	ChunkBytes   uint64
