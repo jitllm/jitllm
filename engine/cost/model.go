@@ -328,8 +328,8 @@ func (m *costModel) chain(e *estimator, live map[int]bool, words map[int]bool) f
 			memo[i] = -1
 			x := k.Nodes[i]
 			best := -1.0
-			for _, a := range k.Operands(&x) {
-				best = max(best, path(*a))
+			for a := range k.Reads(&x) {
+				best = max(best, path(a))
 			}
 			if best < 0 {
 				return -1
@@ -369,9 +369,9 @@ func (m *costModel) critical(e *estimator, live, words map[int]bool, reads map[i
 		done[i] = true
 		nd := k.Nodes[i]
 		var d float64
-		for _, a := range k.Operands(&nd) {
-			if *a < len(k.Nodes) && (*a >= len(homes) || homes[*a] < 0) {
-				d = max(d, depth(*a))
+		for a := range k.Reads(&nd) {
+			if a < len(k.Nodes) && (a >= len(homes) || homes[a] < 0) {
+				d = max(d, depth(a))
 			}
 		}
 		switch {
@@ -422,8 +422,8 @@ func (m *costModel) inOrder(e *estimator, live, words map[int]bool, reads map[in
 		memo[i] = false
 		nd := k.Nodes[i]
 		v := nd.Op == composer.OpFold
-		for _, a := range k.Operands(&nd) {
-			v = v || carried(*a)
+		for a := range k.Reads(&nd) {
+			v = v || carried(a)
 		}
 		memo[i] = v
 		return v
@@ -499,10 +499,10 @@ func (m *costModel) inOrder(e *estimator, live, words map[int]bool, reads map[in
 			issue, delay := cost(i)
 			start := t + issue
 			nd := k.Nodes[i]
-			for _, a := range k.Operands(&nd) {
-				if r, ok := ready[*a]; ok {
+			for a := range k.Reads(&nd) {
+				if r, ok := ready[a]; ok {
 					start = max(start, r)
-				} else if *a < len(k.Nodes) && scope(*a) != of && within(scope(*a), of) {
+				} else if a < len(k.Nodes) && scope(a) != of && within(scope(a), of) {
 					start = max(start, t)
 				}
 			}
@@ -548,8 +548,8 @@ func (m *costModel) wait(k *composer.Kernel, live map[int]bool, served map[int][
 		state[i] = 1
 		nd := k.Nodes[i]
 		var w float64
-		for _, a := range k.Operands(&nd) {
-			w = max(w, chain(*a))
+		for a := range k.Reads(&nd) {
+			w = max(w, chain(a))
 		}
 		if nd.Op == composer.OpLoad {
 			for l, f := range served[nd.Buf] {
@@ -612,7 +612,12 @@ func (m *costModel) count(k *composer.Kernel) *counts {
 		u.hull = span{min(u.hull.lo, h.lo), max(u.hull.hi, h.hi)}
 		u.write = u.write || write
 	}
-	live := k.Live()
+	live := map[int]bool{}
+	for i, ok := range k.Live() {
+		if ok {
+			live[i] = true
+		}
+	}
 	words := k.VectorWords()
 	// over is the bytes a GPU kernel's subgroups move past what their
 	// lanes read: a lane whose place is a sector or more from its
@@ -973,8 +978,8 @@ func (e *estimator) countByElem(c int) bool {
 				reads = true
 				return
 			}
-			for _, a := range k.Operands(&nd) {
-				walk(*a)
+			for a := range k.Reads(&nd) {
+				walk(a)
 			}
 		}
 		walk(l.Count - 1)
@@ -1035,8 +1040,8 @@ func (e *estimator) footprint(ix, ax []int, h, b int) float64 {
 			walk(nd.A)
 			return
 		}
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	for _, i := range ix {
@@ -1426,8 +1431,8 @@ func (e *estimator) constant(i int) bool {
 		case composer.OpCoord, composer.OpThread, composer.OpLocal, composer.OpFlat, composer.OpIter, composer.OpFold:
 			return false
 		}
-		for _, a := range k.Operands(&nd) {
-			if !walk(*a) {
+		for a := range k.Reads(&nd) {
+			if !walk(a) {
 				return false
 			}
 		}
@@ -1462,8 +1467,8 @@ func (e *estimator) folded(i int) bool {
 		composer.OpGroupSum, composer.OpGroupMax, composer.OpExchange:
 		ok = false
 	default:
-		for _, a := range k.Operands(&nd) {
-			if !e.folded(*a) {
+		for a := range k.Reads(&nd) {
+			if !e.folded(a) {
 				ok = false
 				break
 			}

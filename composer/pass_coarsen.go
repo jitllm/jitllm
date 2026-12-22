@@ -578,12 +578,11 @@ func alike(a *Kernel, x int, b *Kernel, y int) bool {
 	if p.Op == OpCoord {
 		return p.A == q.A
 	}
-	pa, qa := a.Operands(&p), b.Operands(&q)
-	if len(pa) != len(qa) {
+	if operandLen(&p) != operandLen(&q) {
 		return false
 	}
-	for j := range pa {
-		if !alike(a, *pa[j], b, *qa[j]) {
+	for j := range operandLen(&p) {
+		if !alike(a, operand(&p, j), b, operand(&q, j)) {
 			return false
 		}
 	}

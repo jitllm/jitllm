@@ -686,9 +686,12 @@ func (b *Builder) Done() (*Kernel, error) {
 // A loop of a fixed count runs, and its last trip's values stay readable
 // after it (an MMA's accumulators); a loop's own phis are its result.
 func (k *Kernel) validateScopes() error {
-	end := map[int]int{}
-	parent := map[int]int{}
-	home := make([]int, len(k.Ops))
+	// One array for the three tables: end and parent are -1 where unset.
+	tab := make([]int, 3*len(k.Ops))
+	end, parent, home := tab[:len(k.Ops)], tab[len(k.Ops):2*len(k.Ops)], tab[2*len(k.Ops):]
+	for i := range end {
+		end[i] = -1
+	}
 	var open []int
 	for i, o := range k.Ops {
 		home[i] = -1
@@ -710,15 +713,20 @@ func (k *Kernel) validateScopes() error {
 			}
 		}
 	}
-	for i, o := range k.Ops {
-		uses := append(o.Args[:0:0], o.Args[:]...)
-		uses = append(uses, o.Vargs...)
-		for n, a := range uses {
+	for i := range k.Ops {
+		o := &k.Ops[i]
+		for n := range len(o.Args) + len(o.Vargs) {
+			var a Value
+			if n < len(o.Args) {
+				a = o.Args[n]
+			} else {
+				a = o.Vargs[n-len(o.Args)]
+			}
 			if a == 0 || int(a) > len(k.Ops) || o.Kind == OpPhi && n == 1 {
 				continue
 			}
 			for h := home[a-1]; h >= 0; h = parent[h] {
-				if e, ok := end[h]; ok && e < i && k.Ops[h].Args[0] != 0 {
+				if e := end[h]; e >= 0 && e < i && k.Ops[h].Args[0] != 0 {
 					return fmt.Errorf("ir: op %d (%s) reads value %d, made inside the loop of a run-time count at op %d after it closed at op %d",
 						i, o.Kind, a, h, e)
 				}

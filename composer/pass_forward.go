@@ -28,8 +28,8 @@ func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				if m.Bufs[t.Buf].Operand == o && m.samePlace(s, t) {
 					break
 				}
-				for _, root := range m.storeArgs(&t) {
-					for _, l := range m.loadsFrom(*root, o, &w) {
+				for root := range m.storeReads(&t) {
+					for _, l := range m.loadsFrom(root, o, &w) {
 						if m.placeOf(l, s) {
 							m.redirect(l, s.Val, s.Val)
 							changed = true
@@ -144,10 +144,8 @@ func (k *Kernel) same(a, b int) bool {
 	if x.Op == OpConst || x.Op == OpCoord || x.Op == OpIter || x.Op == OpThread {
 		return x.A == y.A
 	}
-	// args fills a buffer of this frame's and returns a slice of it, where
-	// Operands returns a fresh []*int every call. same is recursive, so
-	// that was an allocation an edge: it was 22% of a form's allocations
-	// outright and the largest share of Operands' own 39%.
+	// args fills a buffer of this frame's and returns a slice of it. same is
+	// recursive, so a slice built a call was an allocation an edge.
 	var xb, yb [3]int
 	xa, ya := k.args(a, &xb), k.args(b, &yb)
 	if len(xa) != len(ya) {

@@ -13,8 +13,8 @@ func (DeadStores) Name() string { return "deadstores" }
 func (p DeadStores) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	read := map[Operand]bool{}
 	for _, k := range ks {
-		for i := range k.Live() {
-			if nd := k.Nodes[i]; nd.Op == OpLoad {
+		for i, ok := range k.Live() {
+			if nd := &k.Nodes[i]; ok && nd.Op == OpLoad {
 				read[k.Bufs[nd.Buf].Operand] = true
 			}
 		}
@@ -46,24 +46,28 @@ func (p DeadStores) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	})
 }
 
-// Live is the nodes k's stores and loop counts reach.
-func (k *Kernel) Live() map[int]bool {
-	seen := map[int]bool{}
-	var walk func(i int)
-	walk = func(i int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		var buf [3]int
-		for _, a := range k.args(i, &buf) {
-			walk(a)
+// Live is the nodes k's stores and loop counts reach, by node.
+func (k *Kernel) Live() []bool {
+	seen := make([]bool, len(k.Nodes))
+	var stackBuf [64]int
+	stack := stackBuf[:0]
+	var buf [3]int
+	walk := func(root int) {
+		stack = append(stack[:0], root)
+		for len(stack) > 0 {
+			i := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[i] {
+				continue
+			}
+			seen[i] = true
+			stack = append(stack, k.args(i, &buf)...)
 		}
 	}
-	for _, s := range k.Stores {
-		if !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				walk(*a)
+	for i := range k.Stores {
+		if s := &k.Stores[i]; !s.Barrier && !s.Run {
+			for a := range k.storeReads(s) {
+				walk(a)
 			}
 		}
 	}

@@ -13,8 +13,7 @@ func (p Threads) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		if k.Group > 0 {
 			return nil, false, nil
 		}
-		m := k.clone()
-		m.Group = p.Group
-		return []*Kernel{m}, true, nil
+		k.Group = p.Group
+		return []*Kernel{k}, true, nil
 	})
 }

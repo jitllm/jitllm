@@ -21,9 +21,9 @@ func (k *Kernel) copies() []int {
 			if nd.Op == OpLoad {
 				c = k.Bufs[nd.Buf].Operand.Copy
 			}
-			for _, a := range k.Operands(&nd) {
-				if *a != i {
-					c = max(c, out[*a])
+			for a := range k.Reads(&nd) {
+				if a != i {
+					c = max(c, out[a])
 				}
 			}
 			if c > out[i] {
@@ -39,8 +39,8 @@ func (k *Kernel) copies() []int {
 				if j == i {
 					continue
 				}
-				for _, a := range k.Operands(&nd) {
-					if *a == i {
+				for a := range k.Reads(&nd) {
+					if a == i {
 						readers++
 						if c < 0 || out[j] == c {
 							c = out[j]
@@ -72,8 +72,8 @@ func (k *Kernel) headless(i int) bool {
 		if nd.Op == OpLoad || nd.Op == OpParam {
 			return false
 		}
-		for _, a := range k.Operands(&nd) {
-			if !walk(*a) {
+		for a := range k.Reads(&nd) {
+			if !walk(a) {
 				return false
 			}
 		}
@@ -156,19 +156,19 @@ func (k *Kernel) sameShapeAs(i, j int, twin func(int) (int, bool)) bool {
 			return false
 		}
 	}
-	x, y := k.Operands(&a), k.Operands(&b)
-	if len(x) != len(y) {
+	if operandLen(&a) != operandLen(&b) {
 		return false
 	}
-	for n := range x {
-		if *x[n] == i && *y[n] == j {
+	for n := range operandLen(&a) {
+		x, y := operand(&a, n), operand(&b, n)
+		if x == i && y == j {
 			continue
 		}
-		if p, q := k.Nodes[*x[n]], k.Nodes[*y[n]]; p.Op == OpConst && q.Op == OpConst && p.Imm == q.Imm && p.Type == q.Type {
+		if p, q := k.Nodes[x], k.Nodes[y]; p.Op == OpConst && q.Op == OpConst && p.Imm == q.Imm && p.Type == q.Type {
 			continue
 		}
-		t, ok := twin(*x[n])
-		if !ok || t != *y[n] {
+		t, ok := twin(x)
+		if !ok || t != y {
 			return false
 		}
 	}

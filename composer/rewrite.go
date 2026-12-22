@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"iter"
 	"slices"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -14,34 +15,24 @@ func (n *Kernel) redirect(from, to, keep int) {
 			continue
 		}
 		nd := &n.Nodes[i]
-		for _, p := range n.Operands(nd) {
-			if *p == from {
-				*p = to
+		n.mapOperands(nd, func(x int) int {
+			if x == from {
+				return to
 			}
-		}
+			return x
+		})
 	}
 	for i := range n.Stores {
 		if n.Stores[i].Barrier || n.Stores[i].Run {
 			continue
 		}
-		for _, p := range n.storeArgs(&n.Stores[i]) {
-			if *p == from {
-				*p = to
+		n.mapStore(&n.Stores[i], func(x int) int {
+			if x == from {
+				return to
 			}
-		}
+			return x
+		})
 	}
-}
-
-// storeArgs is a store's node fields.
-func (n *Kernel) storeArgs(s *Store) []*int {
-	out := []*int{&s.Ix, &s.Val}
-	for i := range s.Ax {
-		out = append(out, &s.Ax[i])
-	}
-	if s.Tile {
-		out = append(out, &s.Stride)
-	}
-	return out
 }
 
 // moveLoops appends m's loops to n, re-pointed at n's buffers (bufOf) and
@@ -100,20 +91,15 @@ func (n *Kernel) moveStore(s Store, bufOf, loopOf []int, top int, walk func(int)
 		return s
 	}
 	s.Buf = bufOf[s.Buf]
-	for _, p := range n.storeArgs(&s) {
-		*p = walk(*p)
-	}
+	n.mapStore(&s, walk)
 	return s
 }
 
-// Operands is node nd's operand fields, a fold's start and step among them.
-// renumber maps nd's operands through at. Operands would hand back a []*int
-// to assign through, which is an allocation for every node of every kernel a
-// pass compacts -- 80% of what Operands cost a form. Only a load's or an
-// MMA's axes force one, because a compacted node shares its axes with the
-// node it was copied from and cannot renumber them in place. The cases are
-// Operands' own, in Operands' order.
-func renumber(nd *Node, at []int) {
+// renumber maps nd's operands through at, a fold's start and step among them.
+// Only a load's or an MMA's axes need room of their own, taken from ax: a
+// compacted node shares its axes with the node it was copied from and cannot
+// renumber them in place.
+func renumber(nd *Node, at []int, ax *[]int) {
 	if nd.Op == OpExchange {
 		nd.A, nd.B = at[nd.A], at[nd.B]
 		if nd.C >= 0 {
@@ -122,11 +108,11 @@ func renumber(nd *Node, at []int) {
 		return
 	}
 	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
-		ax := make([]int, len(nd.Ax))
-		for i, x := range nd.Ax {
-			ax[i] = at[x]
+		lo := len(*ax)
+		for _, x := range nd.Ax {
+			*ax = append(*ax, at[x])
 		}
-		nd.Ax = ax
+		nd.Ax = (*ax)[lo:len(*ax):len(*ax)]
 		return
 	}
 	switch arity(nd.Op) {
@@ -152,30 +138,140 @@ func renumberStore(s *Store, at []int) {
 	}
 }
 
-func (n *Kernel) Operands(nd *Node) []*int {
-	if nd.Op == OpExchange {
-		return exchangeArgs(nd)
-	}
-	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
-		nd.Ax = append([]int(nil), nd.Ax...)
-		out := make([]*int, len(nd.Ax))
-		for i := range nd.Ax {
-			out[i] = &nd.Ax[i]
+// Reads is the operands of nd, a fold's start and step among them, read and
+// not written: no slice is built and no node is rewritten. It yields values,
+// not pointers, so the node it walks stays on its caller's stack.
+func (n *Kernel) Reads(nd *Node) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+			for _, x := range nd.Ax {
+				if !yield(x) {
+					return
+				}
+			}
+			return
 		}
-		return out
+		a := operandCount(nd)
+		if a > 0 && !yield(nd.A) {
+			return
+		}
+		if a > 1 && !yield(nd.B) {
+			return
+		}
+		if a > 2 {
+			yield(nd.C)
+		}
 	}
-	switch arity(nd.Op) {
-	case 0:
-		return nil
-	case 1:
-		return []*int{&nd.A}
-	case 3:
-		return []*int{&nd.A, &nd.B, &nd.C}
-	}
-	return []*int{&nd.A, &nd.B}
 }
 
-// args is node i's operands as Operands states them, read and not
+// operandCount is how many of A, B and C nd reads where it has no axes.
+func operandCount(nd *Node) int {
+	if nd.Op == OpExchange {
+		if nd.C >= 0 {
+			return 3
+		}
+		return 2
+	}
+	return arity(nd.Op)
+}
+
+// storeReads is a store's node fields, read and not written.
+func (n *Kernel) storeReads(s *Store) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		if !yield(s.Ix) || !yield(s.Val) {
+			return
+		}
+		for _, x := range s.Ax {
+			if !yield(x) {
+				return
+			}
+		}
+		if s.Tile {
+			yield(s.Stride)
+		}
+	}
+}
+
+// operandLen is how many operands nd has.
+func operandLen(nd *Node) int {
+	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+		return len(nd.Ax)
+	}
+	return operandCount(nd)
+}
+
+// operand is nd's operand j, in the order Reads yields them.
+func operand(nd *Node, j int) int {
+	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+		return nd.Ax[j]
+	}
+	switch j {
+	case 0:
+		return nd.A
+	case 1:
+		return nd.B
+	}
+	return nd.C
+}
+
+// setOperand points nd's operand j at v. A load's or an MMA's axes are copied
+// first, because a node copied from another shares its axes' backing array.
+func setOperand(nd *Node, j, v int) {
+	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+		nd.Ax = append([]int(nil), nd.Ax...)
+		nd.Ax[j] = v
+		return
+	}
+	switch j {
+	case 0:
+		nd.A = v
+	case 1:
+		nd.B = v
+	default:
+		nd.C = v
+	}
+}
+
+// mapOperands replaces each operand of nd by f of it. A load's or an MMA's
+// axes are copied before the first one changes, because a node copied from
+// another shares its axes' backing array with it.
+func (n *Kernel) mapOperands(nd *Node, f func(int) int) {
+	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+		owned := false
+		for i, x := range nd.Ax {
+			if y := f(x); y != x {
+				if !owned {
+					nd.Ax, owned = append([]int(nil), nd.Ax...), true
+				}
+				nd.Ax[i] = y
+			}
+		}
+		return
+	}
+	a := operandCount(nd)
+	if a > 0 {
+		nd.A = f(nd.A)
+	}
+	if a > 1 {
+		nd.B = f(nd.B)
+	}
+	if a > 2 {
+		nd.C = f(nd.C)
+	}
+}
+
+// mapStore replaces each node field of s by f of it.
+func (n *Kernel) mapStore(s *Store, f func(int) int) {
+	s.Ix, s.Val = f(s.Ix), f(s.Val)
+	for i, x := range s.Ax {
+		s.Ax[i] = f(x)
+	}
+	if s.Tile {
+		s.Stride = f(s.Stride)
+	}
+}
+
+// args is node i's operands as Reads states them, read and not
 // written: the node's own index fields, or its axes, in buf where it has
 // no axes.
 func (n *Kernel) args(i int, buf *[3]int) []int {
@@ -214,42 +310,40 @@ func arity(op Op) int {
 	return 2
 }
 
-// exchangeArgs is an exchange's operand fields, its start where it has one.
-func exchangeArgs(nd *Node) []*int {
-	if nd.C < 0 {
-		return []*int{&nd.A, &nd.B}
-	}
-	return []*int{&nd.A, &nd.B, &nd.C}
-}
-
 // Varies reports whether node i changes from trip to trip of loop c.
 func (n *Kernel) Varies(i, c int) bool {
-	seen := map[int]bool{}
-	var walk func(i int) bool
-	walk = func(i int) bool {
-		if seen[i] {
-			return false
-		}
-		seen[i] = true
-		nd := n.Nodes[i]
-		if (nd.Op == OpIter || nd.Op == OpFold) && n.within(nd.At, c) {
-			return true
-		}
-		if (nd.Op == OpLoad || nd.Op == OpTileLoad) && nd.At > 0 && n.within(nd.At-1, c) {
-			return true
-		}
-		if nd.Op == OpFold {
-			return false
-		}
-		var buf [3]int
-		for _, a := range n.args(i, &buf) {
-			if walk(a) {
-				return true
-			}
-		}
+	w := varyWalk{n: n, c: c}
+	return w.walk(i)
+}
+
+type varyWalk struct {
+	n    *Kernel
+	c    int
+	seen nodeSet
+}
+
+func (w *varyWalk) walk(i int) bool {
+	if !w.seen.add(i) {
 		return false
 	}
-	return walk(i)
+	n := w.n
+	nd := &n.Nodes[i]
+	if (nd.Op == OpIter || nd.Op == OpFold) && n.within(nd.At, w.c) {
+		return true
+	}
+	if (nd.Op == OpLoad || nd.Op == OpTileLoad) && nd.At > 0 && n.within(nd.At-1, w.c) {
+		return true
+	}
+	if nd.Op == OpFold {
+		return false
+	}
+	var buf [3]int
+	for _, a := range n.args(i, &buf) {
+		if w.walk(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // within reports whether loop h is c or sits in it.
@@ -284,11 +378,13 @@ func (n *Kernel) copyMemo(i int, sub, memo map[int]int) int {
 			return i
 		}
 		changed := false
-		for _, p := range n.Operands(&nd) {
-			if v := walk(*p); v != *p {
-				*p, changed = v, true
+		n.mapOperands(&nd, func(x int) int {
+			if v := walk(x); v != x {
+				changed = true
+				return v
 			}
-		}
+			return x
+		})
 		v := i
 		if changed {
 			v = n.add(nd)
@@ -312,11 +408,13 @@ func (n *Kernel) copyKeep(i int, sub map[int]int) int {
 			return i
 		}
 		changed := false
-		for _, p := range n.Operands(&nd) {
-			if v := walk(*p); v != *p {
-				*p, changed = v, true
+		n.mapOperands(&nd, func(x int) int {
+			if v := walk(x); v != x {
+				changed = true
+				return v
 			}
-		}
+			return x
+		})
 		if !changed {
 			return i
 		}
@@ -416,46 +514,48 @@ func copyInto(dst, src *Kernel, root int, leaf func(i int, nd Node) (int, bool))
 // copyRoots is copyInto of each of roots, one copy of each node of src
 // however many of them reach it.
 func copyRoots(dst, src *Kernel, roots []int, leaf func(i int, nd Node) (int, bool)) []int {
-	memo := map[int]int{}
-	var walk func(i int) int
-	walk = func(i int) int {
-		if v, ok := memo[i]; ok {
-			return v
-		}
-		nd := src.Nodes[i]
-		if nd.Op == OpFold {
-			if v, ok := leaf(i, nd); ok {
-				memo[i] = v
-				return v
-			}
-			v := dst.add(Node{})
-			memo[i] = v
-			for _, a := range src.Operands(&nd) {
-				*a = walk(*a)
-			}
-			dst.Nodes[v] = nd
-			return v
-		}
-		args := src.Operands(&nd)
-		for _, a := range args {
-			*a = walk(*a)
-		}
-		if v, ok := leaf(i, nd); ok {
-			memo[i] = v
-			return v
-		}
-		if nd.Op.readsBuf() {
-			nd.Buf = dst.bufLike(src.Bufs[nd.Buf])
-		}
-		v := dst.add(nd)
-		memo[i] = v
-		return v
-	}
+	w := rootCopy{dst: dst, src: src, leaf: leaf}
 	out := make([]int, len(roots))
 	for i, r := range roots {
-		out[i] = walk(r)
+		out[i] = w.walk(r)
 	}
 	return out
+}
+
+// rootCopy is one copyRoots: the kernels, the leaf answer and the copies made.
+type rootCopy struct {
+	dst, src *Kernel
+	leaf     func(i int, nd Node) (int, bool)
+	memo     nodeMap
+}
+
+func (w *rootCopy) walk(i int) int {
+	if v, ok := w.memo.get(i); ok {
+		return v
+	}
+	nd := w.src.Nodes[i]
+	if nd.Op == OpFold {
+		if v, ok := w.leaf(i, nd); ok {
+			w.memo.set(i, v)
+			return v
+		}
+		v := w.dst.add(Node{})
+		w.memo.set(i, v)
+		w.src.mapOperands(&nd, w.walk)
+		w.dst.Nodes[v] = nd
+		return v
+	}
+	w.src.mapOperands(&nd, w.walk)
+	if v, ok := w.leaf(i, nd); ok {
+		w.memo.set(i, v)
+		return v
+	}
+	if nd.Op.readsBuf() {
+		nd.Buf = w.dst.bufLike(w.src.Bufs[nd.Buf])
+	}
+	v := w.dst.add(nd)
+	w.memo.set(i, v)
+	return v
 }
 
 // bufLike is k's buffer of b's operand, kind and shape, added where k has
@@ -474,7 +574,8 @@ func (k *Kernel) bufLike(b Buf) int {
 func (k *Kernel) compact() {
 	live := make([]bool, len(k.Nodes))
 	reached := 0
-	var stack []int
+	var stackBuf [64]int
+	stack := stackBuf[:0]
 	var buf [3]int
 	walk := func(i int) {
 		stack = append(stack[:0], i)
@@ -503,59 +604,75 @@ func (k *Kernel) compact() {
 			walk(s.Stride)
 		}
 	}
-	for _, l := range k.Loops {
-		for _, x := range []int{l.Count, l.Span, l.Elem, l.End} {
-			if x > 0 {
-				walk(x - 1)
-			}
-		}
-		for _, cu := range l.Cursors {
-			if cu.Init > 0 {
-				walk(cu.Init - 1)
-			}
-		}
-	}
-	for _, x := range []int{k.Rows, k.Clamp, k.LiveParts, k.TileBase, k.TileLast, k.TileFirst} {
+	// A reference that is one past its node, zero for none.
+	ref := func(x int) {
 		if x > 0 {
 			walk(x - 1)
 		}
 	}
+	for _, l := range k.Loops {
+		ref(l.Count)
+		ref(l.Span)
+		ref(l.Elem)
+		ref(l.End)
+		for _, cu := range l.Cursors {
+			ref(cu.Init)
+		}
+	}
+	ref(k.Rows)
+	ref(k.Clamp)
+	ref(k.LiveParts)
+	ref(k.TileBase)
+	ref(k.TileLast)
+	ref(k.TileFirst)
 	for _, b := range k.Bufs {
-		for _, x := range append([]int{b.Base, b.Offset}, b.Dims...) {
-			if x > 0 {
-				walk(x - 1)
-			}
+		ref(b.Base)
+		ref(b.Offset)
+		for _, x := range b.Dims {
+			ref(x)
 		}
 	}
 	for _, a := range k.Args {
-		if a.Node > 0 {
-			walk(a.Node - 1)
-		}
+		ref(a.Node)
 	}
 	if p := k.Positions; p != nil {
-		for _, x := range append(append([]int{p.First, p.End}, p.Live...), p.Pos...) {
+		walk(p.First)
+		walk(p.End)
+		for _, x := range p.Live {
 			walk(x)
 		}
-		for _, x := range []int{p.Span, p.Part, p.Parts} {
-			if x > 0 {
-				walk(x - 1)
-			}
+		for _, x := range p.Pos {
+			walk(x)
 		}
+		ref(p.Span)
+		ref(p.Part)
+		ref(p.Parts)
 	}
 	if reached == len(k.Nodes) {
 		return
 	}
 	at := make([]int, len(k.Nodes))
-	nodes := make([]Node, 0, reached)
-	for i, nd := range k.Nodes {
+	// The live nodes move down in the kernel's own array, which no other
+	// kernel holds. Their axes are another matter: a node copied from another
+	// shares its axes with it, so they are written into one new array.
+	axes := 0
+	for i := range k.Nodes {
+		if nd := &k.Nodes[i]; live[i] && (nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA) {
+			axes += len(nd.Ax)
+		}
+	}
+	ax := make([]int, 0, axes)
+	nodes := k.Nodes[:0]
+	for i := range k.Nodes {
 		at[i] = -1
 		if live[i] {
 			at[i] = len(nodes)
-			nodes = append(nodes, nd)
+			nodes = append(nodes, k.Nodes[i])
 		}
 	}
+	clear(k.Nodes[len(nodes):])
 	for i := range nodes {
-		renumber(&nodes[i], at)
+		renumber(&nodes[i], at, &ax)
 	}
 	k.Nodes = nodes
 	for i := range k.Stores {
@@ -594,14 +711,19 @@ func (k *Kernel) compact() {
 	}
 	if k.Seq != nil {
 		var seq []Entry
-		for _, st := range k.Seq {
-			if st.Kind == EntryNode {
-				if at[st.I] < 0 {
-					continue
+		if kept := k.Seq[:0]; len(k.Seq) > 0 {
+			for _, st := range k.Seq {
+				if st.Kind == EntryNode {
+					if at[st.I] < 0 {
+						continue
+					}
+					st.I = at[st.I]
 				}
-				st.I = at[st.I]
+				kept = append(kept, st)
 			}
-			seq = append(seq, st)
+			if len(kept) > 0 {
+				seq = kept
+			}
 		}
 		k.Seq = seq
 	}
@@ -616,11 +738,17 @@ func (k *Kernel) compact() {
 		q := *p
 		q.First, q.End = at[p.First], at[p.End]
 		q.Live, q.Pos = nil, nil
-		for _, x := range p.Live {
-			q.Live = append(q.Live, at[x])
+		if len(p.Live) > 0 {
+			q.Live = make([]int, len(p.Live))
 		}
-		for _, x := range p.Pos {
-			q.Pos = append(q.Pos, at[x])
+		if len(p.Pos) > 0 {
+			q.Pos = make([]int, len(p.Pos))
+		}
+		for i, x := range p.Live {
+			q.Live[i] = at[x]
+		}
+		for i, x := range p.Pos {
+			q.Pos[i] = at[x]
 		}
 		q.Span, q.Part, q.Parts = re(p.Span), re(p.Part), re(p.Parts)
 		k.Positions = &q
@@ -821,26 +949,28 @@ func (n *Kernel) depth(i int, memo map[int]int, made func(int) bool, uc []int) i
 	return d
 }
 
-// evalArgs is node nd's operands in the order its code evaluates them: the
-// deeper first, the earlier of two alike, an fma's addend the earliest; a
-// Horner step's accumulator before all.
-func (n *Kernel) evalArgs(nd *Node, memo map[int]int, made func(int) bool, uc []int) []*int {
-	args := n.Operands(nd)
+// evalOrder is the slots of node nd's operands (operand's j) in the order its
+// code evaluates them: the deeper first, the earlier of two alike, an fma's
+// addend the earliest; a Horner step's accumulator before all. It appends to
+// out, so a caller with a few slots on its stack allocates nothing.
+func (n *Kernel) evalOrder(nd *Node, memo map[int]int, made func(int) bool, uc []int, out []int) []int {
 	if nd.Op == OpFma {
-		args = []*int{&nd.C, &nd.A, &nd.B}
-		for _, x := range []*int{&nd.A, &nd.B} {
-			if n.Nodes[*x].Op == OpFma && uc[*x] == 1 {
-				out := []*int{x, &nd.C}
-				if x == &nd.A {
-					return append(out, &nd.B)
+		for x := range 2 {
+			if v := operand(nd, x); n.Nodes[v].Op == OpFma && uc[v] == 1 {
+				if x == 0 {
+					return append(out, 0, 2, 1)
 				}
-				return append(out, &nd.A)
+				return append(out, 1, 2, 0)
 			}
 		}
+		out = append(out, 2, 0, 1)
+	} else {
+		for j := range operandLen(nd) {
+			out = append(out, j)
+		}
 	}
-	out := append([]*int(nil), args...)
 	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && n.depth(*out[j], memo, made, uc) > n.depth(*out[j-1], memo, made, uc); j-- {
+		for j := i; j > 0 && n.depth(operand(nd, out[j]), memo, made, uc) > n.depth(operand(nd, out[j-1]), memo, made, uc); j-- {
 			out[j], out[j-1] = out[j-1], out[j]
 		}
 	}
