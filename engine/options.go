@@ -276,8 +276,11 @@ func WithServingSplit(on bool) Option { return func(l *loadOpts) { l.opt.noServi
 // (nn.MatVecPackedGroup). On by default, the same bits; off is the A/B arm.
 func WithMatVecGroups(on bool) Option { return func(l *loadOpts) { l.opt.noGroups = !on } }
 
-// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device;
-// 0 takes the rows its forms are composed at.
+// WithPrefillChunk pins the rows a prompt chunk carries on the CPU device,
+// above or below the default (nn.MaxHostPrefillChunk); 0 takes the default.
+// The blocks' forms of several rows are composed for the width it names, so
+// a narrower pin holds less scratch and a wider one amortises a chunk's
+// weight pass over more rows.
 func WithPrefillChunk(n int) Option { return func(l *loadOpts) { l.opt.prefillChunk = max(n, 0) } }
 
 // WithLongCalls sets the work of a CPU call (the instructions the composer

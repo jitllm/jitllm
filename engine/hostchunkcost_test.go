@@ -74,7 +74,8 @@ func ownReport(s *Instance, m *model.Model) string {
 			words += n
 		}
 	}
-	return fmt.Sprintf("own buffers %.3f GiB over %d form(s)", float64(4*words)/(1<<30), forms)
+	return fmt.Sprintf("own buffers %.3f GiB over %d form(s), a position's history %d B",
+		float64(4*words)/(1<<30), forms, s.PositionBytes())
 }
 
 func TestHostPrefillChunkCost(t *testing.T) {
@@ -90,6 +91,12 @@ func TestHostPrefillChunkCost(t *testing.T) {
 	fmt.Printf("%s: %d blocks, %d wide, %d/%d heads of %d, %d of %d experts, host chunk %d, %.2f GiB a decode token\n",
 		path, m.Cfg.NLayer, m.Cfg.NEmbd, m.Cfg.NHead, m.Cfg.NKVHead, m.Cfg.HeadDim, m.Cfg.NExpertUsed, m.Cfg.NExpert,
 		nn.MaxHostPrefillChunk, float64(m.BytesPerToken())/(1<<30))
+
+	kinds := map[string]int{}
+	for i := 0; i < m.Cfg.NLayer; i++ {
+		kinds[fmt.Sprintf("%s/window=%d", m.Cfg.LayerKind(i), m.Container.Config().WindowAt(i))]++
+	}
+	fmt.Printf("layer kinds %v, int8 activation window %d\n", kinds, m.ActWindowOf())
 
 	total := chunkEnvInt("JITLLM_CHUNK_PROMPT", 4096)
 	depth := chunkEnvInt("JITLLM_CHUNK_DEPTH", 16384)
