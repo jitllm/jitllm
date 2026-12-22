@@ -1034,8 +1034,11 @@ type Stats struct {
 	Submits int
 	// MidReads counts the reads a submission waits on before its last: a
 	// streamed block's selection read back mid-block (pagesIn). Replays
-	// counts the recordings replayed.
-	MidReads, Replays int
+	// counts the recordings replayed, KeptReplays those of a step keeping
+	// its rows (graphKey.keep): a keeping step the tier refuses to record
+	// issues its launches again, and Replays alone cannot show it, because
+	// every other step of the same session replays either way.
+	MidReads, Replays, KeptReplays int
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
@@ -1329,6 +1332,7 @@ func (s *Stats) add(o Stats) {
 	s.Submits += o.Submits
 	s.MidReads += o.MidReads
 	s.Replays += o.Replays
+	s.KeptReplays += o.KeptReplays
 	s.CardBlocks += o.CardBlocks
 	s.CardResumes += o.CardResumes
 	s.CardRedone += o.CardRedone

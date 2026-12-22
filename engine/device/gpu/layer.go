@@ -4734,6 +4734,7 @@ func (g *devTier) layersSession(s backend.Session) {
 				if segs[i].key.keep != 0 {
 					// emit records the rows kept; a replay skips it.
 					g.kept.ran = len(segs[i].rag.pos)
+					g.KeptReplays++
 				}
 			}
 			if have {
