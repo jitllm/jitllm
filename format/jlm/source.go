@@ -24,6 +24,12 @@ type sourceCore struct {
 	// the file; adopted the bytes these frames took in from frames that read
 	// them (adopt).
 	sourced, adopted atomic.Int64
+	// pageSourced is the part of sourced that came through a page, the rest
+	// being the dense region (denseSpan). They answer different questions: a
+	// page belongs to one block and so to one card, while a dense entry is
+	// read by whoever binds it and dropped again (DropDense), so a model
+	// with a prediction head reads its head's dense entries once per reader.
+	pageSourced atomic.Int64
 }
 
 // SetSource makes src the frames these copy a page from: frames over the
@@ -47,6 +53,10 @@ func (f *Frames) Source() *Frames { return f.source.Load() }
 // source they are.
 func (f *Frames) Sourced() int64 { return f.sourced.Load() }
 func (f *Frames) Adopted() int64 { return f.adopted.Load() }
+
+// SourcedPages is the part of Sourced that came through a page rather than
+// the dense region.
+func (f *Frames) SourcedPages() int64 { return f.pageSourced.Load() }
 
 // Admit reads page b in when this view holds it already or has room for it
 // without evicting anything, and reports whether the page is here: a read
@@ -96,6 +106,7 @@ func (f *Frames) fromSource(src *Frames, b int, page []byte, base uint64, rs []R
 		n += int64(r.N)
 	}
 	f.sourced.Add(n)
+	f.pageSourced.Add(n)
 	return true
 }
 

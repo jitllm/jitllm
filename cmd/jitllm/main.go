@@ -712,6 +712,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 	}
 
+	var sourcedAtLoad int64
 	if err := device(); err != nil {
 		return err
 	}
@@ -755,6 +756,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		if s := deviceStats(dev); s != "" {
 			fmt.Fprintf(os.Stderr, ", %s", s)
+		}
+		// What the cards copied out of the host's frames before a token ran:
+		// the end-of-run total alone reads as per-token traffic, and a
+		// placement's copies dwarf a decode's.
+		if g, ok := dev.(*gpu.GPU); ok {
+			sourcedAtLoad, _ = g.HostSourced()
 		}
 		fmt.Fprint(os.Stderr, deviceBudgets(dev))
 		fmt.Fprintln(os.Stderr)
@@ -1117,9 +1124,11 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					ds.StreamTuneFills, ds.StreamTuneChal, ds.StreamTuneBelow, ds.StreamTuneDescents)
 			}
 			if copied, handed := g.HostSourced(); copied > 0 || handed > 0 || ds.StreamStaged > 0 || ds.HostLocked > 0 {
-				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames, %.2f GiB of what the cards read kept there; "+
+				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames (%.2f GiB of it placing the blocks, "+
+					"%.2f GiB in the tokens), %.2f GiB of what the cards read kept there; "+
 					"%.2f GiB staged on the host before a send; %.2f GiB of the host's frames page-locked for the cards\n",
-					float64(copied)/(1<<30), float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
+					float64(copied)/(1<<30), float64(sourcedAtLoad)/(1<<30), float64(copied-sourcedAtLoad)/(1<<30),
+					float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
 			}
 			if ds.StreamCacheHits+ds.StreamCacheMisses > 0 || ds.StreamCacheShort > 0 {
 				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
