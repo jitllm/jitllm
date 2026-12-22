@@ -75,10 +75,10 @@ baseline_arm() {
 }
 if [ -n "${JITLLM_VS_AA:-}" ]; then baseline_arm() { jitllm_arm "$@"; }; fi
 
-SEQ=0
+
 sample() {
   local arm="$1" b rates
-  SEQ=$((SEQ + 1))
+  SEQ=$(date +%s%N)
   for _ in $(seq 1 60); do
     gpu_idle && break
     sleep 10
