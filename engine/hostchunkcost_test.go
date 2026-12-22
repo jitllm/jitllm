@@ -156,7 +156,13 @@ func TestHostPrefillChunkCost(t *testing.T) {
 
 	// The paired arm: two instances of one model, one chunk each, A/B/A/B
 	// within this process (RULE 2). The A/A self-control runs first, on this
-	// same harness.
+	// same harness, and the comparison runs TWICE: a bias common to both arms
+	// is invisible to the dispersion gate, and on a two-socket host it moved
+	// this very row across parity between two passes (1.0096 then 0.9799, each
+	// at IQR/median under 0.7% behind an A/A of 1.0009 and 1.0004). A pass
+	// here is one process, so where the two disagree the answer is parity and
+	// the row is not quotable; RULE 5 takes this CPU's rows on one socket
+	// under numactl --membind=0.
 	t.Run("paired", func(t *testing.T) {
 		rounds := chunkEnvInt("JITLLM_CHUNK_ROUNDS", 20)
 		a, bb := chunkEnvInt("JITLLM_CHUNK_A", 256), chunkEnvInt("JITLLM_CHUNK_B", 512)
@@ -183,7 +189,13 @@ func TestHostPrefillChunkCost(t *testing.T) {
 		aa := ca
 		aa.Name = ca.Name + "'"
 		fmt.Printf("A/A self-control: %v\n", bench.AB(ca, aa, rounds, 1))
-		fmt.Printf("A/B: %v\n", bench.AB(ca, cb, rounds, 1))
+		one := bench.AB(ca, cb, rounds, 1)
+		two := bench.AB(ca, cb, rounds, 1)
+		fmt.Printf("A/B pass 1: %v\nA/B pass 2: %v\n", one, two)
+		if d := one.Median - two.Median; d > 0.01 || d < -0.01 {
+			fmt.Printf("A/B: the two passes differ by %.4f -- a bias common to both arms, "+
+				"so this row is parity and is not quotable\n", d)
+		}
 	})
 
 	// Where the time goes, kernel by kernel, on one chunk's width. Armed
