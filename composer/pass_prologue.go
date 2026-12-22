@@ -31,8 +31,13 @@ type Prologue struct {
 	// paid before any weight word is summed.
 	Trips int
 	// Skew makes each workgroup of a slice (rowSlice) the rows of the
-	// slice after its own: a gate's violation.
+	// slice after its own: a gate's violation. It reads past the last
+	// slice, so what it corrupts is not finite.
 	Skew bool
+	// FirstRows makes every workgroup of a slice the FIRST slice's rows:
+	// a gate's violation, and a finite wrong answer rather than a
+	// non-finite one, so a gate comparing against the oracle can see it.
+	FirstRows bool
 }
 
 func (Prologue) Name() string { return "prologue" }
@@ -453,8 +458,11 @@ func (p Prologue) merge(pr, c *Kernel, d Device, t int) *Kernel {
 	base, made := -1, -1
 	if t > 0 {
 		base, made = k.sliceBase(t), k.sliceBase(t)
-		if p.Skew {
+		switch {
+		case p.Skew:
 			made = k.bin(OpAdd, ir.U32, made, k.u32(t))
+		case p.FirstRows:
+			made = k.u32(0)
 		}
 	}
 	// What c reads of pr is workgroup memory: its buffer, and pr's stores
