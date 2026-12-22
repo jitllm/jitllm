@@ -8,7 +8,10 @@ package composer
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 )
 
 // Step is the shape of one step the engine runs: rows a step, the history's
@@ -351,6 +354,41 @@ type PartCode struct {
 	Part int
 }
 
+// lowerAll is each kernel lowered by low, side by side where low lowers each
+// kernel from the kernel alone (concurrentLowering) and the kernels are not
+// Serial: the same lowerings in the kernels' order either way.
+func lowerAll(low Lowering, ks []*Kernel, d Device) ([]Lowered, []error) {
+	out, errs := make([]Lowered, len(ks)), make([]error, len(ks))
+	if _, ok := low.(concurrentLowering); !ok || len(ks) < 2 || ks[0].serial {
+		for i, k := range ks {
+			out[i], errs[i] = low.Lower(k, d)
+		}
+		return out, errs
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(ks)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(ks) {
+					return
+				}
+				out[i], errs[i] = low.Lower(ks[i], d)
+			}
+		})
+	}
+	wg.Wait()
+	if ks[0].fanned != nil {
+		ks[0].fanned.Add(1)
+	}
+	return out, errs
+}
+
+// concurrentLowering is a lowering whose Lower reads only its kernel and the
+// device, and writes nothing a lowering of another kernel reads.
+type concurrentLowering interface{ lowersAlone() }
+
 // Lower is a run's final IR on device d as its backend's code.
 func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	low, ok := r.lowerings[d.Kind]
@@ -359,8 +397,9 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 	}
 	var codes []PartCode
 	var errs []error
-	for _, k := range ks {
-		l, err := low.Lower(k, d)
+	lowered, lerrs := lowerAll(low, ks, d)
+	for i, k := range ks {
+		l, err := lowered[i], lerrs[i]
 		if err != nil {
 			errs = append(errs, fmt.Errorf("jit: lowering %s: %w", k.Name, err))
 			continue

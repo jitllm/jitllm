@@ -23,7 +23,7 @@ type Affine struct {
 func (Affine) Name() string { return "affine" }
 
 func (p Affine) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		m := k.clone()
 		changed := false
 		weights := slices.Contains(p.Weights, k.Kind)
