@@ -103,6 +103,42 @@ func TestPromptScratchFollowsTheLiveHistory(t *testing.T) {
 				}
 				t.Logf("    %-28s %12d bytes", x.o.Name, x.n)
 			}
+			// What an arena that shared scratch by liveness would hold: the
+			// card gives every distinct scratch operand a buffer of its own
+			// for the life of the form (gpu/served.go, "Sized by the widest
+			// binding of the operand"), so the sum above is what a form
+			// costs. An operand's live range is the first code that binds
+			// it to the last, and the arena's bound is the most bytes live
+			// at any one code. Reported, not bounded: a bound would assert
+			// today's code order.
+			type span struct{ first, last int }
+			at := map[composer.Operand]span{}
+			for i, c := range codes {
+				for _, b := range c.Binds {
+					if b.Operand.Kind != composer.OperandScratch {
+						continue
+					}
+					if sp, ok := at[b.Operand]; ok {
+						at[b.Operand] = span{sp.first, i}
+					} else {
+						at[b.Operand] = span{i, i}
+					}
+				}
+			}
+			arena := int64(0)
+			for i := range codes {
+				n := int64(0)
+				for o, sp := range at {
+					if sp.first <= i && i <= sp.last {
+						n += held[o]
+					}
+				}
+				arena = max(arena, n)
+			}
+			if scratch > 0 {
+				t.Logf("    %-28s %12d bytes live at once, %.0f%% of the %d bound",
+					"[liveness arena]", arena, 100*float64(arena)/float64(scratch), scratch)
+			}
 			// Every buffer a selection binds holds an element a BLOCK of its
 			// span, never one an attended position. The keep verdict an
 			// attention reads is one a block and nothing expands it: at a
