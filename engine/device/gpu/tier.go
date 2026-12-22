@@ -315,10 +315,20 @@ type Config struct {
 	NoStreamWarm bool
 	// Persist composes each decode block's launches into persistent kernels
 	// (persist.go): one cooperative grid per run of launches, phases
-	// separated by a grid barrier, the per-op kernels' own bodies. Off by
-	// default: on a V100 a grid barrier costs more than the launch boundary
-	// it replaces inside a CUDA graph (gpu-kernels.md, "A persistent decode
-	// block"). CUDA only; elsewhere it is declined (Stats.PersistWhy).
+	// separated by a grid barrier, the per-op kernels' own bodies.
+	//
+	// Off by default because the composition reprices a boundary rather than
+	// removing one: a grid barrier measured 0.8-1.9 us against ~0.6 us for a
+	// launch boundary inside a captured graph, and a decode block is a
+	// dependency chain, so almost every launch is its own phase and the two
+	// trade nearly one for one (744 launches became 128 kernels in 680
+	// phases). Measured on sm_70 and sm_75, which lost 4-11% and 4%
+	// (gpu-kernels.md, "A persistent decode block"). What removes a phase
+	// instead of repricing it is fusion that keeps an intermediate on chip.
+	//
+	// The decline is a device's own co-residency limit (backend.GridLimit,
+	// Stats.PersistWhy), not an API's: every backend states that limit from a
+	// documented source.
 	Persist bool
 	// PersistDeps orders a persistent kernel's tasks with dependency
 	// counters (ir.PersistDeps): a task waits only for the tasks it reads or
