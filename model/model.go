@@ -2752,6 +2752,19 @@ func (m *Model) BytesPerToken() uint64 {
 				n = row
 			}
 		}
+		// The n-gram table is a row lookup too, and a far larger one: it is
+		// never resident whole (RoleNGramTable), and a token gathers
+		// NGramHeadsPer of its rows. Counting it in full read 13.76 GiB a
+		// token on a model with about 3B active, of which 11.52 GiB was this
+		// table, which put the roofline it feeds BELOW a rate this engine
+		// measured.
+		if e.Role == jlm.RoleNGramTable {
+			per := uint32(1)
+			if c := m.Container.Config(); c != nil && c.NGram > 1 {
+				per = (c.NGram - 1) * max(c.NGramHeadsPer, 1)
+			}
+			n = n / uint64(max(e.Rows(), 1)) * uint64(max(per, 1))
+		}
 		total += n
 	}
 	return total
