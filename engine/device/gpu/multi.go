@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -1991,6 +1992,14 @@ func (g *GPU) ChunkRows() int {
 			return 1
 		}
 	}
+	// Cards in a pipeline each take the chunk's pieces in turn (pipeline),
+	// which a block at a time would serialise.
+	if len(held) != 1 {
+		return 0
+	}
+	if r := held[0].streamedRows(0, math.MaxInt); r > batchWidth {
+		return r
+	}
 	return 0
 }
 
@@ -2268,6 +2277,101 @@ func (g *GPU) pieces(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 	return true
 }
 
+// blocks runs rows wider than one submission a block at a time: each block
+// takes every piece of the chunk before the next block starts. A block that
+// streams its experts through the card's page space fills each page once for
+// the whole chunk, where a piece through every block in turn would fill the
+// space for the pieces after it again: the bytes a chunk streams follow the
+// experts its rows select, not its pieces. Each piece is its rows of the
+// residual, read back to the host after its block, so a piece's block sees the
+// history and recurrent state of the pieces before it as it does in order.
+func (g *GPU) blocks(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTables) bool {
+	ns := rs[0].dev.streams()
+	e := len(x) / n / ns
+	for _, rn := range rs {
+		side := rn.dev.sideOf(sid)
+		defer rn.dev.sideAtOf(sid, side, 0, n)
+		if ns > 1 && !rn.dev.realEmbedOf(sid) {
+			return false
+		}
+		for li := rn.lo; li < rn.hi; li++ {
+			w := rn.dev.wholeRows(sid, li, li+1)
+			for lo := 0; lo < n; lo += w {
+				cnt := min(w, n-lo)
+				xs := rn.dev.streamCut(x, ns, e, lo, cnt, n)
+				rn.dev.sideAtOf(sid, side, lo, n)
+				if !g.appendCopies(sid, rn.dev, li, li+1, pos+lo, cnt) ||
+					!rn.dev.layersFor(sid, li, li+1, pos+lo, cnt, xs, rn.tables(cs.Rows(lo, lo+cnt, n)), nil) {
+					return false
+				}
+				rn.dev.mu.Lock()
+				rn.dev.Stats.BlockPieces++
+				rn.dev.mu.Unlock()
+				streamPut(x, xs, ns, e, lo, cnt, n)
+			}
+		}
+	}
+	return true
+}
+
+// oneDevice reports whether every run of rs is on one device: a call over
+// several is a pipeline's, and runs its pieces in turn through them.
+func oneDevice(rs []run) bool {
+	for _, r := range rs[1:] {
+		if r.dev != rs[0].dev {
+			return false
+		}
+	}
+	return true
+}
+
+// streamsExperts reports whether a run of rs holds a block streaming its
+// experts through a page space, the blocks that run wide chunks a block at a
+// time (blocks).
+func (g *GPU) streamsExperts(rs []run) bool {
+	for _, rn := range rs {
+		if rn.dev.streamedRows(rn.lo, rn.hi) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// streamedRows is how many rows of one prompt chunk the blocks of [lo, hi)
+// that stream their experts through a page space take whole: the most rows
+// whose selections every such block's pages hold (layer.pagedRows), capped
+// at nn.MaxStreamedPrefillChunk. 0 where no block of the range streams, one's
+// pages are not sized yet, or the space holds every expert of the blocks that
+// share it: nothing is brought to it for a chunk, and a wider one buys no
+// fewer bytes.
+func (d *devTier) streamedRows(lo, hi int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, short := math.MaxInt, false
+	for li := lo; li < min(hi, len(d.layers)); li++ {
+		l := d.layers[li]
+		if l == nil || !l.ok || l.stream == nil || !l.stream.cached() {
+			continue
+		}
+		r := l.pagedRows()
+		if r <= 0 {
+			return 0
+		}
+		rows = min(rows, r)
+		pages := 0
+		for _, b := range l.stream.sp.members {
+			pages += b.nExpert
+		}
+		if l.stream.sp.slots() < pages {
+			short = true
+		}
+	}
+	if rows == math.MaxInt || !short {
+		return 0
+	}
+	return min(rows, nn.MaxStreamedPrefillChunk)
+}
+
 // piecesCutRun reports whether a piece w rows wide of rows [pos, pos+n) of
 // session sid would end inside one of its bidirectional runs, or before the
 // end of a window one of its rows reads (SetRowWindows).
@@ -2542,6 +2646,18 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	}
 	if n > 1 && !rs[0].dev.nonCausalAt(lo) && g.cutsRun(sid, rs, pos, n) {
 		if !g.phased(sid, rs, pos, n, x, cs) {
+			return false
+		}
+		if head != nil {
+			if g.split {
+				cs = nn.RopeTables{cs[0]}
+			}
+			return headOfLast(hd, sid, hi, pos, n, x, cs, head)
+		}
+		return true
+	}
+	if n > batchWidth && oneDevice(rs) && !rs[0].dev.nonCausalAt(lo) && g.streamsExperts(rs) {
+		if !g.blocks(sid, rs, pos, n, x, cs) {
 			return false
 		}
 		if head != nil {
