@@ -313,7 +313,10 @@ func (b *Batcher) promptBudget(g *batchGroup) int {
 		return b.budget
 	}
 	in := g.in
-	width := MaxPrefillChunk
+	// The host's own chunk, which a caller may pin wider (WithPrefillChunk):
+	// a budget of its own would cut a prompt at a width the forms were not
+	// composed for.
+	width := in.chunkOn(routeLanes)
 	if in.devCount() > 0 {
 		width = nn.MaxDevicePrefillChunk
 		// A device whose budget held a narrower batched scratch refuses a

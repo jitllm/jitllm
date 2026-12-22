@@ -161,7 +161,7 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		rows, rowsErr = e.form(p, rowsOf(p))
+		rows, rowsErr = e.form(p, e.rowsOf(p))
 	}()
 	f, err := e.form(p, 1)
 	<-done
@@ -190,20 +190,22 @@ func (e *Exec) keep(li int, p nn.BlockSpec, cb *Block, errs [2]error) {
 	}
 	e.composed[li]++
 	if cb.Rows != nil {
-		e.rows.Reserve(rowsOf(p))
+		e.rows.Reserve(e.rowsOf(p))
 	}
 }
 
-// rowsOf is the rows block p's form of several rows is composed for.
-func rowsOf(p nn.BlockSpec) int {
+// rowsOf is the rows block p's form of several rows is composed for: the
+// chunk the execution carries, so a form is composed for the width it runs.
+func (e *Exec) rowsOf(p nn.BlockSpec) int {
+	r := e.ChunkRows()
 	if p.Rec && p.Bidir {
 		// A recurrent block attending both ways reads its neighbours across
 		// the run's rows (a centred convolution), which a call of fewer rows
 		// than the run cuts: its rows run in one call, as many as a run
 		// holds.
-		return max(BlockRows, p.Run)
+		return max(r, p.Run)
 	}
-	return BlockRows
+	return r
 }
 
 // form is p's form for a step of rows.
@@ -498,9 +500,10 @@ func (e *Exec) dropQuota() {
 }
 
 // ChunkRows is how many prompt rows the CPU takes in one chunk
-// (nn.ChunkLimiter): the pinned width, else the rows its forms are formed
-// for, never past the widest chunk.
-func (e *Exec) ChunkRows() int { return min(cmp.Or(e.chunk, BlockRows), nn.MaxHostPrefillChunk) }
+// (nn.ChunkLimiter): the pinned width, else BlockRows. A pin is the
+// caller's and is not held to the default (RULE 11e): the forms are
+// composed for the width it names.
+func (e *Exec) ChunkRows() int { return cmp.Or(e.chunk, BlockRows) }
 
 // DefaultKV is the width the CPU holds a history at where the caller forces
 // none: binary16, half the bytes, wherever it narrows in hardware, f32 where
