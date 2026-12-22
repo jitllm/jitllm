@@ -107,6 +107,51 @@ func (n *Kernel) moveStore(s Store, bufOf, loopOf []int, top int, walk func(int)
 }
 
 // Operands is node nd's operand fields, a fold's start and step among them.
+// renumber maps nd's operands through at. Operands would hand back a []*int
+// to assign through, which is an allocation for every node of every kernel a
+// pass compacts -- 80% of what Operands cost a form. Only a load's or an
+// MMA's axes force one, because a compacted node shares its axes with the
+// node it was copied from and cannot renumber them in place. The cases are
+// Operands' own, in Operands' order.
+func renumber(nd *Node, at []int) {
+	if nd.Op == OpExchange {
+		nd.A, nd.B = at[nd.A], at[nd.B]
+		if nd.C >= 0 {
+			nd.C = at[nd.C]
+		}
+		return
+	}
+	if nd.Op == OpLoad && nd.Ax != nil || nd.Op == OpMMA {
+		ax := make([]int, len(nd.Ax))
+		for i, x := range nd.Ax {
+			ax[i] = at[x]
+		}
+		nd.Ax = ax
+		return
+	}
+	switch arity(nd.Op) {
+	case 0:
+	case 1:
+		nd.A = at[nd.A]
+	case 3:
+		nd.A, nd.B, nd.C = at[nd.A], at[nd.B], at[nd.C]
+	default:
+		nd.A, nd.B = at[nd.A], at[nd.B]
+	}
+}
+
+// renumberStore maps s's operands through at, in place: a store belongs to
+// the kernel being compacted, so its axes are its own to rewrite.
+func renumberStore(s *Store, at []int) {
+	s.Ix, s.Val = at[s.Ix], at[s.Val]
+	for i := range s.Ax {
+		s.Ax[i] = at[s.Ax[i]]
+	}
+	if s.Tile {
+		s.Stride = at[s.Stride]
+	}
+}
+
 func (n *Kernel) Operands(nd *Node) []*int {
 	if nd.Op == OpExchange {
 		return exchangeArgs(nd)
@@ -445,11 +490,17 @@ func (k *Kernel) compact() {
 		}
 	}
 	for i := range k.Stores {
-		s := k.Stores[i]
-		if !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				walk(*a)
-			}
+		s := &k.Stores[i]
+		if s.Barrier || s.Run {
+			continue
+		}
+		walk(s.Ix)
+		walk(s.Val)
+		for _, x := range s.Ax {
+			walk(x)
+		}
+		if s.Tile {
+			walk(s.Stride)
 		}
 	}
 	for _, l := range k.Loops {
@@ -504,9 +555,7 @@ func (k *Kernel) compact() {
 		}
 	}
 	for i := range nodes {
-		for _, a := range k.Operands(&nodes[i]) {
-			*a = at[*a]
-		}
+		renumber(&nodes[i], at)
 	}
 	k.Nodes = nodes
 	for i := range k.Stores {
@@ -514,9 +563,7 @@ func (k *Kernel) compact() {
 		if s.Barrier || s.Run {
 			continue
 		}
-		for _, a := range k.storeArgs(s) {
-			*a = at[*a]
-		}
+		renumberStore(s, at)
 	}
 	re := func(x int) int {
 		if x > 0 {
