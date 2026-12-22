@@ -14,6 +14,7 @@ func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		}
 		m := k.clone()
 		changed := false
+		var w loadWalk
 		for i, s := range m.Stores {
 			if s.Barrier || s.Run || s.At != -1 {
 				continue
@@ -28,7 +29,7 @@ func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 					break
 				}
 				for _, root := range m.storeArgs(&t) {
-					for _, l := range m.loadsFrom(*root, o) {
+					for _, l := range m.loadsFrom(*root, o, &w) {
 						if m.placeOf(l, s) {
 							m.redirect(l, s.Val, s.Val)
 							changed = true
@@ -44,11 +45,34 @@ func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	})
 }
 
+// loadWalk is a walk's buffers, kept by its caller across the walks of one
+// pass. loadsFrom is called once a fold an operand inside a pass's loops,
+// and allocated a seen array of every node, a stack and a result on each
+// call: it was a quarter of a form's allocations. One set serves them all,
+// because no caller holds a result past its own loop and nothing a caller
+// runs inside that loop walks again. Allocation in a pass is not only its
+// own cost -- the collector's concurrent mark runs on the cores the pass is
+// using, which is why composing wider bought so much less than it looked.
+type loadWalk struct {
+	out, stack []int
+	seen       []bool
+}
+
+// reset readies w for a walk of n nodes from root.
+func (w *loadWalk) reset(n, root int) {
+	if cap(w.seen) < n {
+		w.seen = make([]bool, n)
+	} else {
+		w.seen = w.seen[:n]
+		clear(w.seen)
+	}
+	w.out, w.stack = w.out[:0], append(w.stack[:0], root)
+}
+
 // loadsFrom is the loads of operand o node root reads.
-func (k *Kernel) loadsFrom(root int, o Operand) []int {
-	var out []int
-	seen := make([]bool, len(k.Nodes))
-	stack := []int{root}
+func (k *Kernel) loadsFrom(root int, o Operand, w *loadWalk) []int {
+	w.reset(len(k.Nodes), root)
+	out, seen, stack := w.out, w.seen, w.stack
 	var buf [3]int
 	for len(stack) > 0 {
 		i := stack[len(stack)-1]
@@ -68,6 +92,9 @@ func (k *Kernel) loadsFrom(root int, o Operand) []int {
 			stack = append(stack, ops[j])
 		}
 	}
+	// Back to w, so the next walk of this pass starts at the capacity this
+	// one reached.
+	w.out, w.stack = out, stack
 	return out
 }
 
@@ -117,12 +144,17 @@ func (k *Kernel) same(a, b int) bool {
 	if x.Op == OpConst || x.Op == OpCoord || x.Op == OpIter || x.Op == OpThread {
 		return x.A == y.A
 	}
-	xa, ya := k.Operands(&x), k.Operands(&y)
+	// args fills a buffer of this frame's and returns a slice of it, where
+	// Operands returns a fresh []*int every call. same is recursive, so
+	// that was an allocation an edge: it was 22% of a form's allocations
+	// outright and the largest share of Operands' own 39%.
+	var xb, yb [3]int
+	xa, ya := k.args(a, &xb), k.args(b, &yb)
 	if len(xa) != len(ya) {
 		return false
 	}
 	for i := range xa {
-		if !k.same(*xa[i], *ya[i]) {
+		if !k.same(xa[i], ya[i]) {
 			return false
 		}
 	}

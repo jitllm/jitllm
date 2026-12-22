@@ -134,6 +134,7 @@ func (k *Kernel) storesAt(c int) bool {
 // readsOnlyAtTrip reports whether loop b reads loop a's stores, each read
 // at the position of b's own trip where one of them writes.
 func (k *Kernel) readsOnlyAtTrip(a, b int) bool {
+	var w loadWalk
 	ia, ib := k.iterOf(a), k.iterOf(b)
 	if ia < 0 || ib < 0 {
 		return false
@@ -147,7 +148,7 @@ func (k *Kernel) readsOnlyAtTrip(a, b int) bool {
 	any := false
 	for _, f := range k.foldsOf(b) {
 		for o := range written {
-			for _, l := range k.loadsFrom(k.Nodes[f].A, o) {
+			for _, l := range k.loadsFrom(k.Nodes[f].A, o, &w) {
 				if _, ok := k.storeAtTrip(a, l, ib, ia); !ok {
 					return false
 				}
@@ -189,13 +190,14 @@ func (k *Kernel) atTrip(l, ib int, s Store, ia int) bool {
 
 // fuseLoops does loop b's work in loop a's trips.
 func (k *Kernel) fuseLoops(a, b int) {
+	var w loadWalk
 	ia, ib := k.iterOf(a), k.iterOf(b)
 	for _, f := range k.foldsOf(b) {
 		for _, s := range k.Stores {
 			if s.At != a || s.Barrier || s.Run {
 				continue
 			}
-			for _, l := range k.loadsFrom(k.Nodes[f].A, k.Bufs[s.Buf].Operand) {
+			for _, l := range k.loadsFrom(k.Nodes[f].A, k.Bufs[s.Buf].Operand, &w) {
 				if st, ok := k.storeAtTrip(a, l, ib, ia); ok {
 					k.redirect(l, st.Val, st.Val)
 				}
