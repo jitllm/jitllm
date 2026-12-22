@@ -3419,6 +3419,10 @@ type graphKey struct {
 	// (Config.Persist); persistDeps that they are ordered by dependency
 	// counters (Config.PersistDeps) rather than grid barriers.
 	persist, persistDeps bool
+	// keep is the session's keep slots' allocation a step keeping its rows
+	// binds (recKeep.gen), 0 for a step that keeps none: its linear blocks
+	// run their keep forms, which store to those slots.
+	keep uint32
 	// sid is the session the recording was made for: it bakes that session's
 	// page descriptors and recurrent seats, so another session never replays
 	// it. Keying on it, rather than dropping every recording when the current
@@ -4008,7 +4012,7 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 	}
 	key := graphKey{lo: lo, hi: hi, scoreN: nCap, rows: R, head: head != nil, argmax: argmax, sampleK: sampleK, rowDraw: rowDraw, rowForms: rowForms, pick: pick,
 		rag: ragN, ragRuns: ragRuns, recParity: par, keys: keys, ragHead: ragHead, hnorm: hVecsID,
-		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid,
+		persist: persistOn, persistDeps: persistOn && g.PersistDeps, sid: sid, keep: g.keepKey(rag),
 		headSrv: headSrv, tableSrv: tableSrv, gridSrv: gridSrv, sampleSrv: sampleSrv, embedSrv: embedSrv, pickHeadSrv: pickHeadSrv, pickSrv: pickSrv}
 	onCard := rag == nil && R == 1 && g.cardRange(lo, hi, bs)
 	if onCard {
@@ -4028,6 +4032,10 @@ func (g *devTier) prologue(a *submitArgs, sid uint64, bs *blockScratch, lo, hi, 
 			older.scoreN, older.keys = key.scoreN, key.keys
 			if k.space != 0 && key.space != 0 {
 				older.space = key.space
+			}
+			if older.keep != 0 && key.keep != 0 {
+				// The slots grew: the older recording binds freed ones.
+				older.keep = key.keep
 			}
 			if older != key {
 				continue // a different placement, still live
@@ -4658,7 +4666,6 @@ func (g *devTier) layersSession(s backend.Session) {
 		// - History streamed from host memory: its uploads and waits are per call.
 		// - A failure injected at a block (jitllmfault): it lands between
 		//   blocks only when they are issued one by one.
-		// - A step keeping its rows: its keep slots are its session's.
 		// A chain is recorded where each of its segments would be.
 		if !g.recordable(segs, streamed) {
 			te := time.Now()
@@ -4723,6 +4730,13 @@ func (g *devTier) layersSession(s backend.Session) {
 		} else {
 			g.Replays++
 			parts := g.replayed(segs)
+			for i := range segs {
+				if segs[i].key.keep != 0 {
+					// emit records the rows kept; a replay skips it.
+					g.kept.ran = len(segs[i].rag.pos)
+					g.KeptReplays++
+				}
+			}
 			if have {
 				for i := range segs {
 					g.replayRecurrent(sid, segs[i].lo, segs[i].hi)
