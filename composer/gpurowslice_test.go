@@ -56,7 +56,7 @@ func TestComposedGPURowSlicedPrologue(t *testing.T) {
 		xs[i] = float32(rng.NormFloat64())
 	}
 	skewed := composer.Default()
-	p := skewed.Profiles[composer.DeviceGPU]
+	p := skewed.Profile(composer.DeviceGPU)
 	p.Passes = slices.Clone(p.Passes)
 	for i, ps := range p.Passes {
 		if pr, ok := ps.(composer.Prologue); ok {
@@ -64,7 +64,7 @@ func TestComposedGPURowSlicedPrologue(t *testing.T) {
 			p.Passes[i] = pr
 		}
 	}
-	skewed.Profiles[composer.DeviceGPU] = p
+	skewed.SetProfile(composer.DeviceGPU, p)
 	for _, d := range devs {
 		defer d.Close()
 		t.Run(d.API(), func(t *testing.T) {
