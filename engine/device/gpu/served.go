@@ -1649,6 +1649,16 @@ func (a *formsAhead) form(r *composer.Registry, req composer.Request) {
 // hold g.mu.
 func (g *devTier) formAhead(walk func()) {
 	n0 := g.composerRuns()
+	g.askAhead(walk)
+	n1 := g.composerRuns()
+	walk()
+	g.FormedAhead += n1 - n0
+	g.FormedInWalk += g.composerRuns() - n1
+}
+
+// askAhead runs walk asking the composer for every part it meets side by
+// side, holding nothing, and returns once they are formed. Callers hold g.mu.
+func (g *devTier) askAhead(walk func()) {
 	a := &formsAhead{slot: make(chan struct{}, runtime.GOMAXPROCS(0))}
 	// What the walk ahead fails at is asked, not failed: the walk after
 	// states it.
@@ -1660,10 +1670,25 @@ func (g *devTier) formAhead(walk func()) {
 	g.LastErr = last
 	fs.setOwn(own)
 	a.wg.Wait()
-	n1 := g.composerRuns()
-	walk()
-	g.FormedAhead += n1 - n0
-	g.FormedInWalk += g.composerRuns() - n1
+}
+
+// warmCodes asks the composer for each block of lis from its plan in ps side
+// by side, as composeCodes does without the walk after: a block offered later
+// finds its forms made.
+func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan) {
+	if g.kb.noWarm {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n0 := g.composerRuns()
+	g.askAhead(func() {
+		for i, li := range lis {
+			g.composeCode(li, ps[i])
+		}
+	})
+	g.FormedAhead += g.composerRuns() - n0
+	g.FormedWarm += g.composerRuns() - n0
 }
 
 // composerRuns is the forms the device's composer made rather than found.

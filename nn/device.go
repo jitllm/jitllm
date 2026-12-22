@@ -966,6 +966,14 @@ type CodeComposer interface {
 	ComposeCode(lis []int, ps []*LayerPlan)
 }
 
+// CodeWarmer is a device that composes the code of the blocks of lis from their
+// plans in ps side by side, ahead of the offers that place them one at a time:
+// those offers then meet every form composed. The blocks' weights bind when
+// they are placed.
+type CodeWarmer interface {
+	WarmCode(lis []int, ps []*LayerPlan)
+}
+
 type LayerDevice interface {
 	// PrepLayer uploads block li's weights and scratch. It returns false if the
 	// block will not fit, or a quant type has no kernel, in which case that

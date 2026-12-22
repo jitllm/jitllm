@@ -67,6 +67,9 @@ func gpuOptions() []gpu.Option {
 	if n := num("JITLLM_GPU_LANES"); n >= 1 {
 		o = append(o, gpu.WithLanes(n))
 	}
+	if set("JITLLM_GPU_NO_WARM") {
+		o = append(o, gpu.WithoutCodeWarm())
+	}
 	if set("JITLLM_GPU_POISON_KV") {
 		o = append(o, gpu.WithPoisonKV(true))
 	}
