@@ -269,7 +269,7 @@ func (c *PageCache) Frames(f *File, mk func(...FramesOption) (*Frames, error)) (
 	k.cache, k.cacheView = c, fr
 	k.heat = make([]atomic.Uint32, len(fr.pages))
 	k.class = make([]uint8, len(fr.pages))
-	nb, nv := int(f.H.NBlocks), int(f.H.NVisBlocks)
+	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
 	for i := range k.class {
 		switch {
 		case i >= nb+nv:
@@ -400,7 +400,7 @@ func (k *frameCore) heatOf(i int) uint64 {
 	case classExpert:
 		return uint64(k.heat[i].Load())
 	case classTower:
-		return k.uses[1].Load()
+		return uint64(k.heat[i].Load())
 	case classPredict:
 		return k.uses[2].Load()
 	}
@@ -408,13 +408,26 @@ func (k *frameCore) heatOf(i int) uint64 {
 }
 
 // Tokens counts n tokens run over these frames' model: a use of every text
-// block page. Pictures counts n pictures encoded (every tower page), and
-// Drafts n draft steps (every prediction block page). UseExperts counts a
-// selection of expert pages first+x for each x in sel. All are an atomic
-// add; none allocates.
-func (f *Frames) Tokens(n int)   { f.addUses(0, n) }
-func (f *Frames) Pictures(n int) { f.addUses(1, n) }
-func (f *Frames) Drafts(n int)   { f.addUses(2, n) }
+// block page, since a token runs every one of them. Drafts counts n draft
+// steps the same way over the prediction block pages. UsePage counts one
+// use of a single page, and UseExperts a selection of expert pages first+x
+// for each x in sel. All are an atomic add; none allocates.
+func (f *Frames) Tokens(n int) { f.addUses(0, n) }
+func (f *Frames) Drafts(n int) { f.addUses(2, n) }
+
+// UsePage counts one use of page p, n of them. A class whose pages are all
+// used together counts per class, which a token's every text block is; the
+// second block array is not such a class -- it holds the blocks each stated
+// entry runs, and a model states several -- so its pages count one by one.
+// A class counter there would heat every entry's blocks whenever any one of
+// them ran, and leave them all cold when the only entry that ran was not the
+// one a class counter was bumped for.
+func (f *Frames) UsePage(p int, n uint32) {
+	if f == nil || f.heat == nil || n == 0 || p < 0 || p >= len(f.heat) || f.class[p] != classTower {
+		return
+	}
+	f.heat[p].Add(n)
+}
 
 func (f *Frames) addUses(k, n int) {
 	if f != nil && f.heat != nil && n > 0 {

@@ -3217,7 +3217,7 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 	case l.linear && !l.withAttn:
 		return nil
 	case l.nonCausal:
-		return g.towerServes(l, li, p, bs)
+		return g.runServes(l, li, p, bs)
 	case pk == nil || g.kvp == nil || g.kvp.layers[g.viewKey(l.kvSrc)] == nil:
 		// A block sharing another's history reads its source's pool.
 		return fmt.Errorf("%w: no paged history on the device", errStepCond)
@@ -3313,7 +3313,7 @@ func (g *devTier) bindRec(sv *servedPart, bs *blockScratch, sid uint64, l *layer
 // form writes over x.
 func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	if l.nonCausal {
-		return g.towerStep(bs, l, li, p, R)
+		return g.runStep(bs, l, li, p, R)
 	}
 	rcs := bs.cs
 	qOff := bs.zero

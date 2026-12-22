@@ -30,7 +30,7 @@ const (
 // edge where edge is not 0 and the publisher's size.longest_edge longest
 // where longest is not 0; the first long_tiles step its stater wrote, and
 // the rows of its markers' table.
-func idefics3Source(t *testing.T, text, proj string, edge uint64, longest int) (*jlm.Source, jlm.PreStep, int, error) {
+func idefics3Source(t *testing.T, text, proj string, edge uint64, longest int) (*source, jlm.PreStep, int, error) {
 	t.Helper()
 	src, mm := testmodels.Path(text), testmodels.Path(proj)
 	for _, f := range []string{src, mm} {
@@ -194,7 +194,7 @@ func TestIdefics3MarkersFollowTheProcessor(t *testing.T) {
 				ids = append(ids, id("<fake_token_around_image>"), id(fmt.Sprintf("<row_%d_col_%d>", r+1, c+1)))
 			}
 		}
-		v := s.Vision
+		v := s.front
 		side := int(v.ImageSize / v.PatchSize / v.Scale)
 		var out [][]int
 		for _, p := range g.Pictures {
@@ -204,12 +204,12 @@ func TestIdefics3MarkersFollowTheProcessor(t *testing.T) {
 					got = append(got, ids[at-1+k])
 				}
 			}
-			_, n, err := model.GeometrySquare(v.Tower.Geometry, p.W, p.H, 0)
+			_, n, err := model.GeometrySquare(v.Statement.Geometry, p.W, p.H, 0)
 			if err != nil {
 				t.Fatalf("%s: %v", p.Name, err)
 			}
 			for i := range n {
-				sq, _, err := model.GeometrySquare(v.Tower.Geometry, p.W, p.H, i)
+				sq, _, err := model.GeometrySquare(v.Statement.Geometry, p.W, p.H, i)
 				if err != nil {
 					t.Fatalf("%s: %v", p.Name, err)
 				}

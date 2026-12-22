@@ -125,7 +125,7 @@ type layer struct {
 	// plan is its first block's, and Qwen2.5-VL's blocks alternate.
 	windowed bool
 	// picPool is the device's transient pair as the pool a composed
-	// non-causal block reads it through (towerStep).
+	// non-causal block reads it through (runStep).
 	picPool kvLayerPool
 	// swa says the block attends at the sliding layers' geometry, so it runs
 	// in that geometry's scratch set (geomsets.go).
@@ -1044,7 +1044,7 @@ func (g *devTier) permBytes(p *nn.LayerPlan, w *nn.LayerWeights) uint64 {
 	if p.NonCausal {
 		// One pair for every non-causal block of a set, charged once
 		// (transientkv.go).
-		if v := g.visOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
+		if v := g.rowSetOf(geoOf(p)); v.tkv != nil && v.tkv.bytes >= uint64(cache+vcache) {
 			return n
 		}
 		return n + uint64(cache+vcache)
@@ -1384,7 +1384,7 @@ type blockScratch struct {
 	sstride      int // the score row stride; padded at rows > 1
 	// arows is how many query rows one pass of the attention kernels takes:
 	// rows, except for a vision block whose score planes would be too large,
-	// which runs its attention in query chunks (visionattn.go). qc and xc are a
+	// which runs its attention in query chunks (noncausalattn.go). qc and xc are a
 	// chunk's queries and output, gathered from and scattered to q and xb at
 	// qoffs[c], by qGather and xScatter.
 	arows  int
@@ -1434,7 +1434,7 @@ type blockScratch struct {
 	// codes a call runs (nn.FormDevice).
 	calls, headCalls, formCalls backend.Buf
 	// pics is a non-causal scratch's rows' descriptors (composer.RowWords
-	// each) where the composer serves its blocks (towerStep), and picsW
+	// each) where the composer serves its blocks (runStep), and picsW
 	// the same rows each attending its window of the call; picStage and
 	// picStageW are their bytes as a call stages them.
 	pics, picsW         backend.Buf
@@ -1695,20 +1695,20 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	// from its MaxSeq, so building first would size them for the whole context.
 	g.initKVCap(p)
 	// A non-causal set is built for the rows of the pictures it runs, not for
-	// the tower's largest grid (visrows.go): the first block sets where it
+	// the tower's largest grid (noncausalrows.go): the first block sets where it
 	// starts, ReserveRows moves it.
 	if p.NonCausal {
 		g.vs().max = max(g.vs().max, p.MaxSeq)
 		if g.vs().cap == 0 {
-			g.vs().cap = visRowsFor(min(p.MaxSeq, visStart), p.MaxSeq)
+			g.vs().cap = setRowsFor(min(p.MaxSeq, setStartRows), p.MaxSeq)
 			g.vs().first = g.vs().cap
 		}
 	}
 	if g.bs == nil && p.NonCausal {
 		// A non-causal call is one whole run, so its set's scratch is built
-		// for the run's rows -- the rows the set is built for (visCap), which
+		// for the run's rows -- the rows the set is built for (runRowCap), which
 		// capped hands the plan as its MaxSeq: there is no decode width.
-		if !g.buildTowerScratch(sp) {
+		if !g.buildRunScratch(sp) {
 			return false
 		}
 	} else if g.bs == nil {
@@ -1721,7 +1721,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		// it carries the convolution's descriptors, whichever came first, and
 		// every block runs its own composed part inside it.
 		want.MaxSeq, want.Recurrent = g.vs().max, sp.Recurrent
-		if !g.towerAt(&want, g.vs().cap) {
+		if !g.runAt(&want, g.vs().cap) {
 			return false
 		}
 	} else if want := g.bs.p; !p.NonCausal && planUnion(&want, sp) {
@@ -2361,9 +2361,9 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	cp := g.capped(p)
 	p = &cp
 	// A picture's rows go in query chunks where its blocks' planes do not fit
-	// one (visionChunk), so the scratch is rounded up to whole chunks.
+	// one (planeChunk), so the scratch is rounded up to whole chunks.
 	if p.NonCausal && rows > 1 {
-		_, rows = visionChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
+		_, rows = planeChunk(rows, p.NHead, scoreStride(p, rows), g.tiles.qtile, g.tiles.atile, g.planeBudget())
 	}
 	bs := &blockScratch{p: cp, rows: rows, qtile: 1, ktile: 1, atile: 1}
 	// A build that fails part-way frees what it allocated: on a full card --
@@ -2374,7 +2374,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		}
 	}()
 	// What the build allocated, by the device's own count: a tower's set is
-	// resized from it (visrows.go).
+	// resized from it (noncausalrows.go).
 	defer func(a0 int64) {
 		if out != nil {
 			out.bytes = g.allocated() - a0
@@ -2411,11 +2411,11 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 	// Every stream, stream-major (altup.go); one stream elsewhere.
 	al(&bs.x, rows*p.ResidW()*4)
 	al(&bs.h, rows*p.ResidW()*4)
-	// The score row a picture's chunks are sized by (visionChunk).
+	// The score row a picture's chunks are sized by (planeChunk).
 	bs.sstride = scoreStride(p, rows)
 	bs.arows = rows
 	if p.NonCausal {
-		bs.arows, _ = visionChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
+		bs.arows, _ = planeChunk(rows, p.NHead, bs.sstride, bs.qtile, bs.atile, g.planeBudget())
 	}
 	al(&bs.cs, rows*p.RopeW()*4)
 	for i := 1; i < min(len(p.RopeTabs), nn.MaxRopeTables); i++ {
@@ -2476,7 +2476,7 @@ func (g *devTier) initScratch(p *nn.LayerPlan, rows int) (out *blockScratch) {
 		return nil
 	}
 	// Each row's offset into a picture's query rows, which the tower's
-	// forms read (towerserve.go).
+	// forms read (runserve.go).
 	qdim := p.NHead * p.HeadDim
 	roff := make([]byte, 0, rows*4)
 	for r := range rows {
@@ -2968,13 +2968,13 @@ func (g *devTier) layersFor(sid uint64, lo, hi, pos, n int, x []float32, cs nn.R
 // caller to fill x, and a surviving promise would be gathered into a later
 // token's x.
 func (g *devTier) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.RopeTables, head *nn.Head) bool {
-	// Fault injection, present only in a `jitllmfault` build; see tier/fault.go.
+	// Fault injection, present only in a `jitllmfault` build; see engine/device/gpu/fault.go.
 	// In a release build injectedFail is `return false` and inlines away.
 	if g.injectedFail() {
 		return false
 	}
 	// A tower's range runs in lane0, whose tower set is the device's own
-	// (visrows.go): a call holding a clone borrows lane0 for it.
+	// (noncausalrows.go): a call holding a clone borrows lane0 for it.
 	g.mu.Lock()
 	if l := g.layers[lo]; lo < hi && l != nil && l.nonCausal && g.lane != g.lane0 {
 		v0 := g.borrowLane0()
@@ -5954,10 +5954,10 @@ func (g *devTier) capped(p *nn.LayerPlan) nn.LayerPlan {
 	// A vision plan's MaxSeq is the largest grid its tower takes, which a
 	// dynamic-resolution tower puts far past any picture (65536 patches on
 	// HunyuanOCR): the set is built for the rows ReserveRows last sized it to
-	// (visrows.go), and a call is one submission of at most that many.
+	// (noncausalrows.go), and a call is one submission of at most that many.
 	if q.NonCausal {
 		// The plan's own set's rows, whichever set is in use.
-		if v := g.visOf(geoOf(p)); v.cap > 0 {
+		if v := g.rowSetOf(geoOf(p)); v.cap > 0 {
 			q.MaxSeq = min(q.MaxSeq, max(v.cap, v.keys))
 		}
 		return q

@@ -1,75 +1,27 @@
 package jlm
 
-import "fmt"
-
-// A motion denoiser: a text-to-motion diffusion model's two-stage
-// transformer (Kimodo's TwostageDenoiser), the container's text model its
-// text encoder. Its record rides the Vision record's tail, opened by its own
-// tag, so a container with no motion is the bytes it was; its blocks follow
-// the vision and audio blocks in the tower's page array -- motion block j is
-// tower block Vision.NLayer + Audio.NLayer + j.
-//
-// A step runs the denoiser over windows of rows, one for each guidance
-// branch (Windows), each window TextRows text rows, a timestep row, a
-// heading row and a row a frame: the entry builds them from the step's
-// input (the noisy motion, the pooled text feature, the first heading and
-// the guidance weights, the picture table's words), the root stage's
-// NLayer blocks run, the body stage's NLayer blocks after them (the first
-// converting the root's prediction to its local form), and the head
-// combines the branches and takes the sampler's step. Readout is the
-// motion of the last step's result: one row a frame, MotionOutputs' arrays
-// side by side.
-type Motion struct {
-	NLayer, NEmbd, NHead, NFFN uint32
-	Eps                        float32
-	TextWidth, TextRows        uint32 // the pooled text feature's width; the text rows a window
-	Dim, RootDim, LocalDim     uint32 // a frame's features; its global root's; its local root's
-	Joints, FPS, MaxFrames     uint32
-	// Steps is the base schedule's steps and DefaultSteps the sampler's
-	// unless the call says; CFG the guidance weights, text then constraint.
-	Steps, DefaultSteps uint32
-	CFG                 [2]float32
-	// Windows is the guidance branches a step runs, a window each: the
-	// text's, the constraint's and the unconditioned. FreeWindows is the
-	// windows a step with no constraint runs: its constraint branch is then
-	// the unconditioned one, which it runs once. The head reads the text's
-	// branch from the first window, the constraint's from the second and
-	// the unconditioned from the last.
-	Windows, FreeWindows uint32
-	// Parents is each joint's parent, the root its own.
-	Parents []int32
-	Tower   *Tower
-	Readout Program
-}
-
-// MotionTemplate names the vocabulary's template a motion's prompt is
+// StepPromptTemplate names the vocabulary's template a motion's prompt is
 // rendered through, the caller's text as text, before the text model reads
 // it.
-const MotionTemplate = "motion"
+const StepPromptTemplate = "motion"
 
-// motionTag opens the motion record in the vision section's tail.
-const motionTag = 0x7fc00003
-
-// MotionBlocks is the motion denoiser's blocks: both stages'.
-func (m *Motion) MotionBlocks() int { return 2 * int(m.NLayer) }
-
-// MotionOutput is one of the arrays a motion's readout row holds, in this
+// RowArray is one of the arrays a motion's readout row holds, in this
 // order, each its width a frame.
-type MotionOutput uint8
+type RowArray uint8
 
 const (
-	MotionSmoothRoot   MotionOutput = iota // the smoothed root's position, 3
-	MotionHeading                          // the global root's heading as cos, sin: 2
-	MotionFootContacts                     // each foot contact, 1 or 0: 4
-	MotionGlobalRots                       // each joint's global rotation, row-major: 9 a joint
-	MotionLocalRots                        // each joint's rotation in its parent's frame: 9 a joint
-	MotionPosedJoints                      // each joint's position: 3 a joint
-	MotionRootPosition                     // the root joint's position: 3
-	MotionOutputs
+	MotionSmoothRoot   RowArray = iota // the smoothed root's position, 3
+	MotionHeading                      // the global root's heading as cos, sin: 2
+	MotionFootContacts                 // each foot contact, 1 or 0: 4
+	MotionGlobalRots                   // each joint's global rotation, row-major: 9 a joint
+	MotionLocalRots                    // each joint's rotation in its parent's frame: 9 a joint
+	MotionPosedJoints                  // each joint's position: 3 a joint
+	MotionRootPosition                 // the root joint's position: 3
+	RowArrays
 )
 
 // Width is the output's elements a frame at j joints.
-func (o MotionOutput) Width(j int) int {
+func (o RowArray) Width(j int) int {
 	switch o {
 	case MotionSmoothRoot, MotionRootPosition:
 		return 3
@@ -86,9 +38,9 @@ func (o MotionOutput) Width(j int) int {
 }
 
 // Offset is where the output starts in a readout row at j joints.
-func (o MotionOutput) Offset(j int) int {
+func (o RowArray) Offset(j int) int {
 	n := 0
-	for k := MotionOutput(0); k < o; k++ {
+	for k := RowArray(0); k < o; k++ {
 		n += k.Width(j)
 	}
 	return n
@@ -290,72 +242,4 @@ func motionMatrix(r Role) bool {
 // motionExpanded is Role.Expanded for the motion roles: the vectors.
 func motionExpanded(r Role) bool {
 	return motionRole(r) && !motionMatrix(r) && r != RoleMPos && r != RoleMSchedule
-}
-
-func encodeMotion(w *wbuf, m *Motion) {
-	w.u32(motionTag)
-	for _, x := range []uint32{m.NLayer, m.NEmbd, m.NHead, m.NFFN, m.TextWidth, m.TextRows, m.Dim, m.RootDim, m.LocalDim,
-		m.Joints, m.FPS, m.MaxFrames, m.Steps, m.DefaultSteps, m.Windows, m.FreeWindows} {
-		w.u32(x)
-	}
-	w.f32(m.Eps)
-	w.f32(m.CFG[0])
-	w.f32(m.CFG[1])
-	w.u32(uint32(len(m.Parents)))
-	for _, p := range m.Parents {
-		w.i32(p)
-	}
-	encodeTower(w, m.Tower)
-	encodeProgram(w, &m.Readout)
-}
-
-func decodeMotion(r *rbuf) *Motion {
-	r.u32()
-	m := &Motion{}
-	for _, p := range []*uint32{&m.NLayer, &m.NEmbd, &m.NHead, &m.NFFN, &m.TextWidth, &m.TextRows, &m.Dim, &m.RootDim, &m.LocalDim,
-		&m.Joints, &m.FPS, &m.MaxFrames, &m.Steps, &m.DefaultSteps, &m.Windows, &m.FreeWindows} {
-		*p = r.u32()
-	}
-	m.Eps = r.f32()
-	m.CFG[0], m.CFG[1] = r.f32(), r.f32()
-	n := r.count(4)
-	m.Parents = make([]int32, n)
-	for i := range m.Parents {
-		m.Parents[i] = r.i32()
-	}
-	m.Tower = decodeTower(r)
-	decodeProgram(r, &m.Readout)
-	return m
-}
-
-// Valid checks the record's geometry and its programs.
-func (m *Motion) Valid() error {
-	switch {
-	case m.NLayer == 0 || m.NEmbd == 0 || m.NHead == 0 || m.NEmbd%m.NHead != 0 || m.NFFN == 0 || !(m.Eps > 0):
-		return fmt.Errorf("jlm: a motion denoiser of %d blocks a stage %d wide in %d heads, FFN %d, epsilon %v",
-			m.NLayer, m.NEmbd, m.NHead, m.NFFN, m.Eps)
-	case m.TextWidth == 0 || m.TextRows == 0 || m.Dim == 0 || m.RootDim == 0 || m.LocalDim == 0 || m.RootDim >= m.Dim:
-		return fmt.Errorf("jlm: a motion denoiser reading a text feature %d wide in %d rows, frames of %d features, a root of %d and %d",
-			m.TextWidth, m.TextRows, m.Dim, m.RootDim, m.LocalDim)
-	case m.Joints == 0 || int(m.Joints) != len(m.Parents) || m.FPS == 0 || m.MaxFrames == 0 || m.Steps == 0 ||
-		m.DefaultSteps == 0 || m.DefaultSteps > m.Steps:
-		return fmt.Errorf("jlm: a motion of %d joints (%d parents) at %d fps, at most %d frames, %d steps of %d",
-			m.Joints, len(m.Parents), m.FPS, m.MaxFrames, m.DefaultSteps, m.Steps)
-	case m.FreeWindows < 2 || m.FreeWindows > m.Windows:
-		return fmt.Errorf("jlm: a motion denoiser of %d guidance windows, %d with no constraint", m.Windows, m.FreeWindows)
-	case m.Tower == nil || len(m.Tower.Chain) != m.MotionBlocks():
-		return fmt.Errorf("jlm: a motion denoiser of %d blocks states no chained tower of them", m.MotionBlocks())
-	}
-	for j, p := range m.Parents {
-		if p < 0 || int(p) >= len(m.Parents) || int(p) >= j && j != int(p) {
-			return fmt.Errorf("jlm: joint %d's parent is %d", j, p)
-		}
-	}
-	if err := m.Tower.Valid(); err != nil {
-		return fmt.Errorf("jlm: the motion denoiser: %w", err)
-	}
-	if err := m.Readout.valid("readout"); err != nil {
-		return fmt.Errorf("jlm: the motion denoiser: %w", err)
-	}
-	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
@@ -119,7 +120,7 @@ func TestTowersPageWithTheirRows(t *testing.T) {
 				}
 				first = slices.Clone(rows)
 				if spoil {
-					l := &m.Layers[m.SegmentBase()]
+					l := &m.Layers[m.RunBase()]
 					if len(l.Mats) == 0 {
 						t.Fatal("the tower's first block holds no matrix")
 					}
@@ -154,7 +155,7 @@ func TestTowersPageWithTheirRows(t *testing.T) {
 			page, nt, chain := uint64(0), len(pixelGraphs(m).Blocks), pixelGraphs(m).Chain
 			// The tower's own largest page: a text block's can hold the whole
 			// tower, which then never evicts.
-			for li := m.SegmentBase(); li < m.SegmentBase()+nt; li++ {
+			for li := m.RunBase(); li < m.RunBase()+nt; li++ {
 				page = max(page, m.Container.PageBytes(li))
 			}
 			m.Close()
@@ -198,7 +199,7 @@ func towerAudioPagesWithItsRows(t *testing.T) {
 		}
 		first = slices.Clone(rows)
 		if spoil {
-			l := &m.Layers[runOf(s, model.InputPCM).base]
+			l := &m.Layers[runOf(s, jlm.ReadsSamples).base]
 			if len(l.Mats) == 0 {
 				t.Fatal("the audio tower's first block holds no matrix")
 			}
@@ -226,7 +227,7 @@ func towerAudioPagesWithItsRows(t *testing.T) {
 		t.Fatal("VIOLATION: a resident audio block's page overwritten encodes the same rows: the rows are not read from the pages")
 	}
 	m := d1OmniOpen(t)
-	base := m.SegmentBase() + int(m.Container.Vision().NLayer)
+	base := m.RunBase() + int(blocksOf(m, jlm.ReadsPixels))
 	nb, page := len(pcmGraphs(m).Blocks), uint64(0)
 	for li := base; li < base+nb; li++ {
 		page = max(page, m.Container.PageBytes(li))
@@ -293,7 +294,7 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 					s := testInstance(t, m, 64)
 					defer s.Close()
 					s.SetDeviceFallback(false)
-					ts := runOf(s, model.InputPixels).s
+					ts := runOf(s, jlm.ReadsPixels).s
 					if err := ts.SetDeviceLayers(g, nb); err != nil {
 						t.Fatal(err)
 					}
@@ -308,7 +309,7 @@ func TestTowersMoveWithTheirRows(t *testing.T) {
 					if e, _ := nmseOf(card, want); math.IsNaN(e) || e > bound {
 						t.Fatalf("the tower on %s: NMSE %.3e from the CPU device's rows (bound %.0e)", dev, e, bound)
 					}
-					base := m.SegmentBase()
+					base := m.RunBase()
 					mv, err := ts.MoveBlocks(base, base+nb, nn.CPU)
 					if err != nil {
 						t.Fatal(err)
@@ -382,7 +383,7 @@ func TestEveryTowerRestoresPastThePicture(t *testing.T) {
 				t.Helper()
 				st := testInstance(t, m, 1024)
 				defer st.Close()
-				if runOf(st, model.InputPixels) == nil {
+				if runOf(st, jlm.ReadsPixels) == nil {
 					t.Fatal("the instance runs no tower")
 				}
 				st.SetKVStore(store)
@@ -404,12 +405,12 @@ func TestEveryTowerRestoresPastThePicture(t *testing.T) {
 				}
 				r := result{imgAt: len(pre)}
 				r.imgEnd = r.imgAt + sp.N(m.Cfg.NEmbd)
-				before := runOf(st, model.InputPixels).encodes
+				before := runOf(st, jlm.ReadsPixels).encodes
 				lg, err := st.PrefillCachedMixed(spans...)
 				if err != nil {
 					t.Fatal(err)
 				}
-				r.encodes = runOf(st, model.InputPixels).encodes - before
+				r.encodes = runOf(st, jlm.ReadsPixels).encodes - before
 				r.restored, r.n = st.KVRestored(), model.SpanPositions(spans, m.Cfg.NEmbd)
 				for range 8 {
 					id := Greedy(lg)

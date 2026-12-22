@@ -113,7 +113,7 @@ func stream(ctx context.Context, m library.Model, dst string, hub Hub, progress 
 	}
 	remotes := []*hf.Remote{src}
 	var tower convert.Remote
-	if tr, ok := m.TowerRef(); ok {
+	if tr, ok := m.StatementRef(); ok {
 		t, err := open(tr)
 		if err != nil {
 			return "", err

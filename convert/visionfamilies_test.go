@@ -54,7 +54,8 @@ func TestPadFFNIsTheSameFunction(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	const e, f = 32, 40
 	fc1, b1, fc2, b2 := randVals(r, f*e), randVals(r, f), randVals(r, e*f), randVals(r, e)
-	s := &jlm.Source{Vision: &jlm.Vision{NEmbd: e, NFFN: f}}
+	s := newSource(&jlm.Source{})
+	s.front = &vision{NEmbd: e, NFFN: f}
 	s.Tensors = []jlm.Tensor{
 		f32Tensor(t, jlm.RoleVFC1, 0, fc1, e, f), f32Tensor(t, jlm.RoleVFC1Bias, 0, b1, f),
 		f32Tensor(t, jlm.RoleVFC2, 0, fc2, f, e), f32Tensor(t, jlm.RoleVFC2Bias, 0, b2, e),
@@ -62,8 +63,8 @@ func TestPadFFNIsTheSameFunction(t *testing.T) {
 	if err := padFFN(s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Vision.NFFN != 64 {
-		t.Fatalf("NFFN %d after padding, want 64", s.Vision.NFFN)
+	if s.front.NFFN != 64 {
+		t.Fatalf("NFFN %d after padding, want 64", s.front.NFFN)
 	}
 	get := func(i int) []float32 {
 		v, err := vecOf(&s.Tensors[i])
@@ -122,7 +123,7 @@ func TestFoldLayerScalesScalesTheRowsTheyFollow(t *testing.T) {
 		}
 		file := meta.New("x.gguf", map[string]meta.Value{"general.architecture": meta.MakeString("clip"),
 			"clip.vision.embedding_length": meta.MakeUint(e), "clip.vision.feed_forward_length": meta.MakeUint(f)}, nil)
-		s := &jlm.Source{Tensors: in}
+		s := newSource(&jlm.Source{Tensors: in})
 		err = statedGathers(&Config{Config: &jlm.Config{NLayer: 1}, Stated: st}, s, file, "v.blk.")
 		return s.Tensors, err
 	}
@@ -181,7 +182,7 @@ func towerTable(t *testing.T, name string, in []jlm.Tensor, keys map[string]any)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &jlm.Source{Tensors: slices.Clone(in)}
+	s := newSource(&jlm.Source{Tensors: slices.Clone(in)})
 	err = statedTensors(&Config{Config: &jlm.Config{}, Stated: st}, s, func(k string) any { return keys[k] })
 	return s.Tensors, err
 }

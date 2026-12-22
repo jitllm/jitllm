@@ -805,11 +805,11 @@ func ropeSectionsFit(name string, secs []int32, c *Config) error {
 }
 
 // visionOf reads a vision tower's description. A tower is its own container.
-func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
+func visionOf(f *meta.File) (*vision, *projStates, error) {
 	if f.Arch() != towerArch {
 		return nil, nil, nil
 	}
-	v := &jlm.Vision{
+	v := &vision{
 		NLayer:    uint32(f.UintKey("vision.block_count", 0)),
 		NEmbd:     uint32(f.UintKey("vision.embedding_length", 0)),
 		NHead:     uint32(f.UintKey("vision.attention.head_count", 0)),
@@ -836,7 +836,7 @@ func visionOf(f *meta.File) (*jlm.Vision, *projStates, error) {
 			"in convert/projectors.json (stated: %s): %w",
 			name, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
-	if err := p.state(name, f, v); err != nil {
+	if err := p.state(name, ggufKeys(f), shapesOf(f), v); err != nil {
 		return nil, nil, err
 	}
 	// Three activations, as the GGUF's keys state them: GELU for use_gelu,

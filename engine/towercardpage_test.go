@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/engine/device/gpu"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -58,7 +59,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 				opts := []Option{WithKVF16(false), WithDevices(dev)}
 				if stream {
 					pl := Placement{Blocks: map[int]Place{}}
-					for li := m.SegmentBase(); li < m.SegmentBase()+len(pixelGraphs(m).Blocks); li++ {
+					for li := m.RunBase(); li < m.RunBase()+len(pixelGraphs(m).Blocks); li++ {
 						pl.Blocks[li] = Place{On: dev, Stream: true}
 					}
 					opts = append(opts, WithPlacement(pl))
@@ -69,7 +70,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 				if err := s.SetDevice(g); err != nil {
 					return a, err
 				}
-				for li := m.SegmentBase(); li < m.SegmentBase()+len(pixelGraphs(m).Blocks); li++ {
+				for li := m.RunBase(); li < m.RunBase()+len(pixelGraphs(m).Blocks); li++ {
 					a.tower += m.Container.PageBytes(li)
 				}
 				rows, err := testEncodePicture(s, img)
@@ -81,7 +82,7 @@ func TestATowerPagesOnTheCard(t *testing.T) {
 					return a, err
 				}
 				a.again = slices.Clone(rows)
-				if nb, on := len(pixelGraphs(m).Blocks), runOf(s, model.InputPixels).s.GPULayers(); on != nb {
+				if nb, on := len(pixelGraphs(m).Blocks), runOf(s, jlm.ReadsPixels).s.GPULayers(); on != nb {
 					t.Fatalf("budget %d: %d of the tower's %d blocks on %s, the CPU not listed (%s)", budget, on, nb, dev, g.Err())
 				}
 				if n, held := s.fr.ChunksIn(), s.fr.RetainedPages(); n != 0 || held != 0 {

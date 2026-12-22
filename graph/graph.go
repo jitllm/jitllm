@@ -220,10 +220,6 @@ const (
 	// k*Width.. of input row r, w its width (a frame's features as a grid's
 	// cells).
 	OpSplitRows
-	// OpSplice is In[0] with a picture's rows in place: row r takes the row
-	// of In[1] (the vision segment's projector, a picture's step's rows)
-	// that the step's request names for it, where it names one.
-	OpSplice
 	// OpPosResample is each row's position-table row resampled to the
 	// step's grid: Weight[0] a Span x Span table, the row's cell (its
 	// position less Offset, a grid the request's first word wide and the
@@ -532,8 +528,6 @@ func (k OpKind) String() string {
 		return "fold"
 	case OpSplitRows:
 		return "split_rows"
-	case OpSplice:
-		return "splice"
 	case OpPosResample:
 		return "pos_resample"
 	case OpStateScan:
@@ -792,6 +786,100 @@ type Value struct {
 	// Rows, where set, is the value's own count of rows, a grid's that a
 	// strided op made from the step's; 0 is the step's rows.
 	Rows int
+	// Extent, where set, is Rows as an expression in the rows the class the
+	// graph is bound for carries. A graph stored for a picture's entry or its
+	// head holds one graph for every class, and what each strided step makes
+	// of the rows is an expression in them; binding a class resolves every
+	// extent to the Rows above, and nothing past that boundary sees one.
+	//
+	// It never stands for the STEP's rows: Rows 0 says those, and a step's
+	// rows are the live picture's, not the class's. The two are different
+	// numbers -- a class states the capacity its rows are allocated for.
+	Extent RowExpr
+}
+
+// RowExpr is a count of rows as an expression in the GRID a class carries, W
+// patches across and H down:
+//
+//	(ceil(W/WDiv) * ceil(H/HDiv) * Mul) / Div + Add
+//
+// with a zero divisor reading as one. The grid rather than the row count,
+// because a strided convolution's rows are ceil(H/stride) * ceil(W/stride) --
+// a ceiling on each side, which no expression in W*H alone can state.
+//
+// Every extent a tower's entry or head derives is of that form: the rows
+// themselves (the identity), a merge's W/S by H/S, a strided convolution's
+// ceilings, a gather's R*S*S, a pair of lines' 2R, an appended row's R+1, a
+// dropped class token's R-1, a frame's R+2, and a count of its own as Mul 0
+// with the count in Add. The zero value states nothing, so a graph that needs
+// no binding encodes exactly as it did.
+type RowExpr struct {
+	WDiv, HDiv    int32
+	Mul, Div, Add int32
+}
+
+// Set reports whether e states an extent at all.
+func (e RowExpr) Set() bool { return e != RowExpr{} }
+
+// Rows is e over a grid w across and h down, and an error where it does not
+// divide as e states or the count would not be a count. A graph binds before
+// it is verified, so a statement that cannot be bound is refused with its own
+// numbers rather than allocating something of a size nothing can hold.
+func (e RowExpr) Rows(w, h int) (int, error) {
+	if !e.Set() {
+		return 0, fmt.Errorf("graph: no extent to bind")
+	}
+	if w <= 0 || h <= 0 {
+		return 0, fmt.Errorf("graph: a grid of %d by %d", w, h)
+	}
+	ceilBy := func(x int, by int32) int {
+		d := int(by)
+		if d <= 1 {
+			return x
+		}
+		return (x + d - 1) / d
+	}
+	div := int(e.Div)
+	if div == 0 {
+		div = 1
+	}
+	n := ceilBy(w, e.WDiv) * ceilBy(h, e.HDiv) * int(e.Mul)
+	if n%div != 0 {
+		return 0, fmt.Errorf("graph: a grid of %d by %d gives %d, which is not a whole number of %d", w, h, n, div)
+	}
+	n = n/div + int(e.Add)
+	if n <= 0 {
+		return 0, fmt.Errorf("graph: a grid of %d by %d gives an extent of %d", w, h, n)
+	}
+	return n, nil
+}
+
+// Bind resolves every extent g states over the grid a class carries, w patches
+// across and h down, so what the rest of the engine reads is the concrete
+// graph. A graph that states none is unchanged.
+func (g *Graph) Bind(w, h int) error {
+	for i := range g.Values {
+		v := &g.Values[i]
+		if !v.Extent.Set() {
+			continue
+		}
+		n, err := v.Extent.Rows(w, h)
+		if err != nil {
+			return fmt.Errorf("graph: block %d's %q: %w", g.Block, v.Name, err)
+		}
+		v.Rows, v.Extent = n, RowExpr{}
+	}
+	return nil
+}
+
+// Bound reports whether g states no extent left to bind.
+func (g *Graph) Bound() bool {
+	for i := range g.Values {
+		if g.Values[i].Extent.Set() {
+			return false
+		}
+	}
+	return true
 }
 
 // Elem is a value's element type.
@@ -1365,12 +1453,21 @@ func (g *Graph) ReadsRowCodes() bool {
 }
 
 // op appends o, an output stating no rows over its first input's grid.
+//
+// An input whose rows are an EXTENT passes that on in the same way: a count
+// still to be bound is as much a count as a number, and an output that took
+// the number but not the expression would state no rows at all -- the step's,
+// which are a live picture's and not the class's. The first step past a merge
+// is where that shows.
 func (g *Graph) op(o Op) {
 	if len(o.In) > 0 {
+		in := &g.Values[o.In[0]]
 		for _, v := range o.Out {
-			if g.Values[v].Rows == 0 {
-				g.Values[v].Rows = g.Values[o.In[0]].Rows
+			out := &g.Values[v]
+			if out.Rows != 0 || out.Extent.Set() {
+				continue
 			}
+			out.Rows, out.Extent = in.Rows, in.Extent
 		}
 	}
 	g.Ops = append(g.Ops, o)
@@ -1438,6 +1535,7 @@ func PILFilter(f uint8) bool { return f == FilterBilinear || f == FilterCubic ||
 
 // A picture's sample formats (OpPicture), as an image decoder leaves them.
 const (
+
 	// PixRGBA8 is four samples a pixel, red, green, blue and an alpha the
 	// picture drops, each a byte or, as the step's request says, two bytes
 	// of which the first is read; or, as the request says, cyan, magenta,
@@ -1464,6 +1562,20 @@ const (
 	PixFormats
 )
 
+// SourceFormats is the sample formats an op that reads an outside input
+// spans, as the half-open range [lo, hi). An op whose input has one form
+// spans [0, 1): nothing asks what KIND of input it is, only how many forms
+// the op itself has, so a reader enumerating them needs to know no modality.
+func SourceFormats(k OpKind) (lo, hi int) {
+	switch k {
+	case OpPicture:
+		return int(PixRGBA8), int(PixFormats)
+	case OpSound:
+		return int(SoundU8), int(SoundFormats)
+	}
+	return 0, 1
+}
+
 // A clip's sample formats (OpSound), as a WAV stores them, interleaved.
 const (
 	// SoundU8 is an unsigned byte a sample, 128 its zero.
@@ -1487,3 +1599,17 @@ const (
 	PicFinish
 	PicCols
 )
+
+// Chains and Filters are a resample's coordinate chain and its filter by
+// name, so a statement that builds an OpPosResample names what it resamples
+// by rather than a number. They are the graph language's own enumerations,
+// which is why they are published here and not transcribed where they are
+// read (RULE 7's "a statement over the graph's ops").
+func Chains() map[string]uint8 {
+	return map[string]uint8{"aligned": ChainAligned, "half_pixel": ChainHalfPixel, "pil": ChainPIL}
+}
+
+func Filters() map[string]uint8 {
+	return map[string]uint8{"bilinear": FilterBilinear, "linear": FilterLinear, "cubic": FilterCubic,
+		"antialias": FilterAntialias, "lanczos": FilterLanczos}
+}

@@ -2581,14 +2581,57 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	if ok, taken := g.chain(sid, &rs, hd, pos, n, x, cs, head, ride); taken {
 		return ok
 	}
-	for i, r := range rs {
-		h := (*nn.Head)(nil)
-		if i == len(rs)-1 {
-			h = ride
+	// Where the whole token is not one chain -- its runs span devices, or a
+	// block gathers from row tables, whose ids are read back and rows read in
+	// mid-block (cutRun) so its run is issued and not recorded -- each maximal
+	// group of consecutive runs on ONE device still is. The residual then
+	// crosses the host once a group instead of once a run: a mixture of three
+	// linear blocks and one attention block over 40, spread on three cards,
+	// is 22 submissions a token unchained and 4 chained. A group that would
+	// ride the head is left to the per-run path, the only one that rides one.
+	for i := 0; i < len(rs); {
+		d := rs[i].dev
+		j := i + 1
+		// A run whose blocks cannot be a segment at all -- a row table's
+		// gather reads its ids back and its rows in mid-block (cutRun) -- is a
+		// group of one, so the runs each SIDE of it still group. Giving the
+		// whole card up for it left Qwen4 at two chains a token over 14 of its
+		// 22 runs, the other 8 submitted one by one.
+		if n != 1 || d.blocksChain(rs[i]) {
+			for j < len(rs) && rs[j].dev == d && (n != 1 || d.blocksChain(rs[j])) {
+				j++
+			}
 		}
-		if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
-			return false
+		// Decode only, as chain() is: chainCall switches the scratch set per
+		// run before it decides, so asking it about a prompt's rows leaves the
+		// set at a decode width and the block is declined for it.
+		if n == 1 && j-i > 1 && (j < len(rs) || ride == nil) {
+			for _, r := range rs[i:j] {
+				if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
+					return false
+				}
+			}
+			// A decline has staged the copies above, as chain() does before
+			// layersChain: the per-run path below stages them again.
+			if ok, taken := d.layersChain(sid, rs[i:j], pos, x, cs, nil); taken {
+				if !ok {
+					return false
+				}
+				i = j
+				continue
+			}
 		}
+		for k := i; k < j; k++ {
+			r := rs[k]
+			h := (*nn.Head)(nil)
+			if k == len(rs)-1 {
+				h = ride
+			}
+			if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
+				return false
+			}
+		}
+		i = j
 	}
 	if head != nil && ride == nil {
 		// A head-only submission: the blocks are done, x is back on the host,

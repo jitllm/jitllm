@@ -75,7 +75,7 @@
       "note": "relocation, host <-> device and between devices"
     },
     "device-model": {
-      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce|TestALoadReadsEachByteOnce", "cap": "16G",
+      "module": ".", "packages": ["./engine"], "run": "OnEveryDevice|TestDeviceMatchesHost|TestStatedTowerRunsOnTheCard|TestStreamedExpertsComeFromTheHost|TestPlacementReadsEachPageOnce|TestALoadReadsEachByteOnce|TestASheetReadsItsBankAlone", "cap": "16G",
       "needs": {"models": true, "device": true},
       "note": "every graph feature on the device, every block placed against the host (RULE 11c)"
     },

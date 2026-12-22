@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestStoredGraphReadsBack stores a block's graph and reads it back as
@@ -101,7 +103,8 @@ func storedFields() map[string][]string {
 	return map[string][]string{
 		"storedGraph": {"Version", "Values", "Ops", "In", "Out", "Routed"},
 		"storedOp":    {"Kind", "In", "Out", "Weight", "Reads", "Writes", "Attr"},
-		"Value":       {"Name", "Width", "Elem", "Rows"},
+		"Value":       {"Name", "Width", "Elem", "Rows", "Extent"},
+		"RowExpr":     {"WDiv", "HDiv", "Mul", "Div", "Add"},
 		"Binding":     {"Role", "K", "Rows", "Sheets", "From"},
 		"StateRef":    {"State", "From", "Version", "Hist"},
 		"Region":      {"Lo", "Hi"},
@@ -134,7 +137,7 @@ func retiredAttrs() map[string]string {
 // Attrs to every field it has now: a name renamed or removed fails here
 // before a container reads it as zero.
 func TestStoredFieldsOnlyGrow(t *testing.T) {
-	for _, v := range []any{storedGraph{}, storedOp{}, Value{}, Binding{}, StateRef{}, Region{}, Term{}, Arg{}} {
+	for _, v := range []any{storedGraph{}, storedOp{}, Value{}, RowExpr{}, Binding{}, StateRef{}, Region{}, Term{}, Arg{}} {
 		ty := reflect.TypeOf(v)
 		have := map[string]bool{}
 		for i := range ty.NumField() {
@@ -167,6 +170,88 @@ func TestStoredFieldsOnlyGrow(t *testing.T) {
 		}
 		if _, ok := at.FieldByName(n); !ok {
 			t.Errorf("Attrs.%s is gone: a stored graph reads it as zero; bump Version", n)
+		}
+	}
+}
+
+// TestAStoredGraphRunsAfterWhatItsReaderBuilt holds that a stored graph can be
+// appended to a graph its reader is building, over inputs the reader made, and
+// that what comes out is ONE graph the verifier reads whole.
+//
+// A tower's entry is stored as ops over a picture's rows, and what makes those
+// rows is the picture op -- whose attributes are the class's and the pixel
+// format's, its canvas and its resize's taps, rather than anything a statement
+// says. So the reader builds that op and the stored graph follows it, and the
+// two must become one graph rather than two run in sequence.
+func TestAStoredGraphRunsAfterWhatItsReaderBuilt(t *testing.T) {
+	const k, d = 12, 8
+	// What was stored: a projection of a row of k into a row of d.
+	sb := NewBlock(-1)
+	x := sb.In("rows", k)
+	sb.Out(sb.MatVec(x, jlm.RoleVProj, d))
+	raw, err := Encode(sb.G)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Facts{Inventory: map[jlm.Role]Shape{jlm.RoleVProj: {K: k, Rows: d}, jlm.RoleVPatchEmbd: {K: 3, Rows: k}}}
+
+	// What the reader builds: a row of 3 through the patch matrix, making the
+	// rows the stored graph reads.
+	rb := NewBlock(-1)
+	px := rb.In("pixels", 3)
+	rows := rb.MatVec(px, jlm.RoleVPatchEmbd, k)
+	stored, err := DecodeUnverified(raw, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := stored.Append(rb, []ValueID{rows})
+	if err != nil {
+		t.Fatalf("appending what was stored: %v", err)
+	}
+	rb.Out(out)
+	if err := Verify(rb.G, f); err != nil {
+		t.Fatalf("VIOLATION: the two together are not one graph the verifier reads: %v", err)
+	}
+	if n := len(rb.G.Ops); n != 2 {
+		t.Errorf("VIOLATION: the two hold %d ops, wants the reader's and the stored one's", n)
+	}
+	if w := rb.G.Values[out].Width; w != d {
+		t.Errorf("VIOLATION: the result is %d wide, wants %d", w, d)
+	}
+	// The stored graph is left as it was, so a reader may run it again for
+	// another class without it having grown a reader's ops.
+	if n := len(stored.Ops); n != 1 {
+		t.Errorf("VIOLATION: appending it changed what was stored: %d ops", n)
+	}
+
+	for _, c := range []struct {
+		name, want string
+		run        func() error
+	}{
+		{"over too many inputs", "of 1 inputs over 2", func() error {
+			g, _ := DecodeUnverified(raw, -1)
+			b := NewBlock(-1)
+			_, err := g.Append(b, []ValueID{b.In("a", k), b.In("b", k)})
+			return err
+		}},
+		{"over a row of the wrong width", "reads input 0 of 12 and is given 5", func() error {
+			g, _ := DecodeUnverified(raw, -1)
+			b := NewBlock(-1)
+			_, err := g.Append(b, []ValueID{b.In("a", 5)})
+			return err
+		}},
+		{"one that states an extent", "bind a class", func() error {
+			eb := NewBlock(-1)
+			y := eb.In("rows", k)
+			eb.Out(eb.Emit(OpFold, []ValueID{y}, []Result{{Name: "folded", Width: 2 * k,
+				Extent: RowExpr{WDiv: 2, HDiv: 2, Mul: 1, Div: 1}}}, nil, Attrs{Span: 2}, nil, nil)[0])
+			b := NewBlock(-1)
+			_, err := eb.G.Append(b, []ValueID{b.In("a", k)})
+			return err
+		}},
+	} {
+		if err := c.run(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("VIOLATION: a stored graph %s: it said %v, want a refusal naming %q", c.name, err, c.want)
 		}
 	}
 }

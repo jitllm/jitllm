@@ -4,8 +4,6 @@ import (
 	"maps"
 	"slices"
 	"testing"
-
-	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestTheProjectorLibraryReads: projectors.json parses, every expression
@@ -26,13 +24,13 @@ func TestTheProjectorLibraryReads(t *testing.T) {
 	}
 	legacy := []uint16{1, 2, 3, 4, 5, 6, 32, 33, 48, 49, 50, 51, 65530, 65531, 65532, 65533, 65534, 65535}
 	for _, c := range legacy {
-		if NamedProjector(jlm.Projector{Code: c}).Name == "" {
+		if NamedProjector(Projector{Code: c}).Name == "" {
 			t.Errorf("legacy code %d names no entry: a container carrying it no longer reads", c)
 		}
 	}
 	codeless := 0
 	for name, p := range lib {
-		if got := NamedProjector(jlm.Projector{Name: name}); got.Name != name {
+		if got := NamedProjector(Projector{Name: name}); got.Name != name {
 			t.Errorf("%s's label reads as %v", name, got)
 		}
 		if p.Code == 0 {
@@ -42,7 +40,7 @@ func TestTheProjectorLibraryReads(t *testing.T) {
 		if !slices.Contains(legacy, p.Code) {
 			t.Errorf("%s states code %d, which no container written before the label carries", name, p.Code)
 		}
-		if got := NamedProjector(jlm.Projector{Code: p.Code}).Name; got != name && lib[got] != p {
+		if got := NamedProjector(Projector{Code: p.Code}).Name; got != name && lib[got] != p {
 			t.Errorf("%s states code %d, which names %s", name, p.Code, got)
 		}
 	}

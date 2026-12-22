@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -69,7 +70,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		return slices.Clone(rows)
 	}
 	rows := encode()
-	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(m.Container.Vision().ProjDim) {
+	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.ReadsPixels)) {
 		t.Fatalf("%d values, the publisher's tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
@@ -80,11 +81,11 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec, gsOf := segOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		undo()
 		if err != nil {
 			t.Fatalf("%s: %v", what, err)
@@ -98,31 +99,37 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		}
 		t.Logf("violation (%s): NMSE %.3e", what, nb)
 	}
-	opOf := func(p *jlm.Program, code jlm.OpCode) *jlm.TowerOp {
-		t.Helper()
-		for i := range p.Ops {
-			if p.Ops[i].Code == code {
-				return &p.Ops[i]
+	var undo func()
+	violate("the table resampled with aligned corners", func() {
+		undo = storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
+			n := 0
+			for i := range g.Ops {
+				if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
+					o.Attr.Chain, n = graph.ChainAligned, n+1
+				}
 			}
-		}
-		t.Fatalf("the tower states no op %d", code)
-		return nil
-	}
-	pos := opOf(&rec.Entry, jlm.TOpPosResample)
-	chain := pos.Chain
-	violate("the table resampled with aligned corners", func() { pos.Chain = jlm.ResampleAligned }, func() { pos.Chain = chain })
-	merge := opOf(&rec.Head, jlm.TOpRegroup)
-	violate("the merge read as four raster rows",
-		func() { merge.Code, merge.Span = jlm.TOpFold, merge.Span*merge.Span },
-		func() { merge.Code, merge.Span = jlm.TOpRegroup, int32(math.Sqrt(float64(merge.Span))) })
-	runs := slices.Clone(rec.Block.Rope.Runs)
+			return n
+		})
+	}, func() { undo() })
+	violate("the merge read as four raster rows", func() {
+		undo = storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
+			n := 0
+			for i := range g.Ops {
+				if o := &g.Ops[i]; o.Kind == graph.OpRegroup {
+					o.Kind, o.Attr.Span, n = graph.OpFold, o.Attr.Span*o.Attr.Span, n+1
+				}
+			}
+			return n
+		})
+	}, func() { undo() })
+	runs := slices.Clone(rec.Rope.Runs)
 	violate("the rotary's row and column swapped", func() {
-		for i := range rec.Block.Rope.Runs {
-			rec.Block.Rope.Runs[i].Axis = 1 - rec.Block.Rope.Runs[i].Axis
+		for i := range rec.Rope.Runs {
+			rec.Rope.Runs[i].Axis = 1 - rec.Rope.Runs[i].Axis
 		}
-	}, func() { copy(rec.Block.Rope.Runs, runs) })
+	}, func() { copy(rec.Rope.Runs, runs) })
 	violate("the rotary's halves read as adjacent pairs",
-		func() { rec.Block.Rope.Neox = false }, func() { rec.Block.Rope.Neox = true })
+		func() { rec.Rope.Neox = false }, func() { rec.Rope.Neox = true })
 }
 
 // samePixels fails t unless every sample of got is want's within 2e-4: the

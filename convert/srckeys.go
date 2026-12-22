@@ -1,6 +1,9 @@
 package convert
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 
 	"github.com/jitllm/jitllm/convert/meta"
@@ -106,4 +109,64 @@ func ggufValue(v meta.Value) (jinja.Value, bool) {
 	}
 	i, ok := v.Int()
 	return jinja.NewInt(i), ok
+}
+
+// hfKeys is a safetensors source's own configuration as a recipe reads it
+// (the fact src): every scalar and every array of numbers the file states, by
+// the dotted path it sits at -- "vision_config.image_size" for the vision
+// configuration's picture side, "scale_factor" for a key at the root. It is
+// ggufKeys' twin for a source that is not a GGUF, so a statement addresses
+// the vocabulary its own publisher wrote rather than one translated into
+// another file format's key names.
+//
+// An object nests, so a path names one scalar; a list of numbers is a list, a
+// list of anything else is skipped, as a vocabulary's arrays are not
+// hyperparameters (maxSrcArray).
+func hfKeys(raw []byte) (jinja.Value, error) {
+	var top map[string]any
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return jinja.Undefined(), fmt.Errorf("convert: the source's configuration: %w", err)
+	}
+	d := jinja.NewDict()
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for k, v := range m {
+			at := k
+			if prefix != "" {
+				at = prefix + "." + k
+			}
+			switch x := v.(type) {
+			case map[string]any:
+				walk(at, x)
+			case []any:
+				if len(x) > maxSrcArray {
+					continue
+				}
+				out := make([]jinja.Value, 0, len(x))
+				for _, e := range x {
+					n, ok := e.(float64)
+					if !ok {
+						out = nil
+						break
+					}
+					out = append(out, jinja.NewFloat(n))
+				}
+				if out != nil {
+					d.AsDict().Set(at, jinja.NewList(out))
+				}
+			case float64:
+				if x == math.Trunc(x) && math.Abs(x) < 1<<53 {
+					d.AsDict().Set(at, jinja.NewInt(int64(x)))
+				} else {
+					d.AsDict().Set(at, jinja.NewFloat(x))
+				}
+			case string:
+				d.AsDict().Set(at, jinja.NewString(x))
+			case bool:
+				d.AsDict().Set(at, jinja.NewBool(x))
+			}
+		}
+	}
+	walk("", top)
+	return d, nil
 }

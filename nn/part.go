@@ -33,7 +33,7 @@ const (
 	// reads x in the kernel writing it, copied over x (graph.Copy).
 	PartCopy
 	// PartTower is a non-causal call's block whole: a picture's rows, one
-	// run (the card's towerserve.go).
+	// run (the card's runserve.go).
 	PartTower
 	// PartRows is a picture's rows apart from its blocks: a tower's entry
 	// or projector (the card's picrows.go).
@@ -116,7 +116,7 @@ const (
 	// for one where it needs it.
 	CopiedOut Parts = 1 << PartCopy
 	// ComposedTower serves a non-causal call's blocks whole from their
-	// graphs: a vision tower's, over a picture's rows (the card's towerserve.go).
+	// graphs: a vision tower's, over a picture's rows (the card's runserve.go).
 	ComposedTower Parts = 1 << PartTower
 	// ComposedRows serves a picture's rows apart from its blocks from their
 	// graphs: a tower's entry and projector (RowsPart, picrows.go).

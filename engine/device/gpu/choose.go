@@ -75,7 +75,12 @@ const probeSet = 256 << 20
 func probe(devs []backend.Device, store *tune.Store) (best int, rates []float64) {
 	rates = make([]float64, len(devs))
 	for i, d := range devs {
-		if p, ok := store.Card(d); ok {
+		// A derived profile is documentation, not a timing: a device that
+		// states too little derives the same figure as any other, so two
+		// would rank equal and keep enumeration order. The order is the
+		// timed matvec's, so a profile ranks a device only where a probe
+		// measured it; otherwise this times the device itself.
+		if p, ok := store.Card(d); ok && !p.Derived() {
 			rates[i] = p.Device.Bandwidth
 		} else if r, err := hw.ReadRate(d, probeSet, 3); err == nil {
 			rates[i] = r

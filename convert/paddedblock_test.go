@@ -21,8 +21,9 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 	if p == nil || p.Blocks != "padded" {
 		t.Fatal("the MLP projector does not state its tower padded")
 	}
-	tower := func(last func(b []byte)) *jlm.Source {
-		s := &jlm.Source{Vision: &jlm.Vision{NLayer: 3}}
+	tower := func(last func(b []byte)) *source {
+		s := newSource(&jlm.Source{})
+		s.front = &vision{NLayer: 3}
 		for b := range int32(3) {
 			for _, r := range []jlm.Role{jlm.RoleVFC1, jlm.RoleVFC2} {
 				d := make([]byte, 8)
@@ -32,13 +33,15 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 				if b == 2 && last != nil {
 					last(d)
 				}
-				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Type: jlm.TypeF32,
+				// A producer says which inventory binds what it builds; these
+				// are the picture blocks'.
+				s.Tensors = append(s.Tensors, jlm.Tensor{Role: r, Block: b, Index: -1, Owner: jlm.OwnerOther, Type: jlm.TypeF32,
 					NDim: 1, Dims: [4]uint64{2}, Data: d})
 			}
 		}
 		return s
 	}
-	blocks := func(s *jlm.Source) int {
+	blocks := func(s *source) int {
 		n := 0
 		for _, t := range s.Tensors {
 			n = max(n, int(t.Block)+1)
@@ -59,8 +62,8 @@ func TestAPaddedTowerBlockIsNotABlock(t *testing.T) {
 		if err := dropPaddedBlock(s, c.p); err != nil {
 			t.Fatal(err)
 		}
-		if s.Vision.NLayer != c.layer || blocks(s) != int(c.layer) {
-			t.Errorf("%s: %d blocks stated and %d carried, want %d", c.name, s.Vision.NLayer, blocks(s), c.layer)
+		if s.front.NLayer != c.layer || blocks(s) != int(c.layer) {
+			t.Errorf("%s: %d blocks stated and %d carried, want %d", c.name, s.front.NLayer, blocks(s), c.layer)
 		}
 	}
 }

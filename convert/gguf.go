@@ -39,8 +39,8 @@ func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jl
 		fp.Writer = jlm.WriterID()
 	}
 	var h *jlm.Header
-	err := withGGUF(src, mmproj, o, func(_ *meta.File, s *jlm.Source) (err error) {
-		h, err = jlm.Write(dst, s, fp)
+	err := withGGUF(src, mmproj, o, func(_ *meta.File, s *source) (err error) {
+		h, err = jlm.Write(dst, s.stated(), fp)
 		return err
 	})
 	return h, err
@@ -49,7 +49,7 @@ func FromGGUFs(src, mmproj, dst string, fp jlm.Fingerprint, opts ...Option) (*jl
 // withGGUF builds the container's source for the GGUF src, joined to the
 // head o names, and its tower mmproj, and hands it with the text file it was
 // built from to use while the files are open.
-func withGGUF(src, mmproj string, o options, use func(*meta.File, *jlm.Source) error) error {
+func withGGUF(src, mmproj string, o options, use func(*meta.File, *source) error) error {
 	// Refused rather than ignored: a GGUF's weights are already quantized.
 	if o.q8 {
 		return fmt.Errorf("convert: WithQ8 quantizes a safetensors model; %s is a GGUF", src)
@@ -92,7 +92,7 @@ func withGGUF(src, mmproj string, o options, use func(*meta.File, *jlm.Source) e
 // buildGGUF is the container's source for a text model f and, when vf is
 // not nil, its vision tower, named src and mmproj in messages. A prediction
 // head alone is a part of a model, said before anything is read of it.
-func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, error) {
+func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error) {
 	if err := headAlone(f, src); err != nil {
 		return nil, err
 	}
@@ -108,13 +108,13 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 	if err != nil {
 		return nil, err
 	}
-	if alone != f && s.Vision != nil {
-		aud, ats, err := audioOf(alone, s.Vision.NLayer, o.taken)
+	if alone != f && s.front != nil {
+		aud, ats, err := audioOf(alone, s.front.NLayer, o.taken)
 		if err != nil {
 			return nil, err
 		}
 		if aud != nil {
-			s.Vision.Audio = aud
+			s.front.Audio = aud
 			s.Tensors = append(s.Tensors, ats...)
 		}
 	}
@@ -138,30 +138,30 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		if err != nil {
 			return nil, err
 		}
-		if vs.Vision == nil {
+		if vs.front == nil {
 			return nil, fmt.Errorf("convert: %s carries no vision description", mmproj)
 		}
-		vp, err := projectorFor(vs.Vision.Projector)
+		vp, err := projectorFor(vs.front.Projector)
 		if err != nil {
 			return nil, err
 		}
-		if vs.Vision.ProjDim != s.Config.NEmbd {
+		if vs.front.ProjDim != s.Config.NEmbd {
 			return nil, fmt.Errorf("convert: %s projects to %d and %s wants %d; "+
 				"these two files do not belong together",
-				mmproj, vs.Vision.ProjDim, src, s.Config.NEmbd)
+				mmproj, vs.front.ProjDim, src, s.Config.NEmbd)
 		}
 		// Only the tower's description and its tensors come across; its Config
 		// was a stand-in for a file with no language model in it.
-		s.Vision = vs.Vision
+		s.front = vs.front
 		for i := range vs.Tensors {
-			if !vs.Tensors[i].Role.Vision() {
+			if !vs.Tensors[i].Role.InRun() {
 				return nil, fmt.Errorf("convert: %s carries %q, which is not a tower "+
 					"tensor", mmproj, vs.Tensors[i].Name)
 			}
 		}
 		s.Tensors = append(s.Tensors, vs.Tensors...)
 		// The audio half, its blocks after the vision blocks.
-		aud, ats, err := audioOf(af, s.Vision.NLayer, o.taken)
+		aud, ats, err := audioOf(af, s.front.NLayer, o.taken)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +170,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 				return nil, fmt.Errorf("convert: %s's audio projects to %d and %s wants %d", mmproj, aud.ProjDim,
 					src, s.Config.NEmbd)
 			}
-			s.Vision.Audio = aud
+			s.front.Audio = aud
 			s.Tensors = append(s.Tensors, ats...)
 		}
 		if err := textRows(s, vp); err != nil {
@@ -187,10 +187,11 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 			return nil, fmt.Errorf("convert: %s resizes a picture's longer side to %d pixels", mmproj, edge)
 		}
 		o.longestEdge = int32(edge)
-		if err := o.applyProcessorConfig(s.Vision); err != nil {
+		ownTensors(s)
+		if err := o.applyProcessorConfig(s.front); err != nil {
 			return nil, err
 		}
-		if s.Vision.Tower, err = statedTower(s, o); err != nil {
+		if s.front.Statement, err = statedTower(s, ggufKeys(vf), o); err != nil {
 			return nil, err
 		}
 	}
@@ -208,16 +209,17 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 		return nil, err
 	}
 	if o.statedSource != nil {
-		o.statedSource(s)
+		o.statedSource(s.Source)
 	}
 	if g != nil {
 		if err := stateGGUFRotary(f, s); err != nil {
 			return nil, err
 		}
-		if err := StateBlockGraphs(&Config{Config: s.Config}, s, g, ggufKeys(f), o.taken); err != nil {
+		ownTensors(s)
+		if err := stateBlockGraphs(&Config{Config: s.Config}, s, g, ggufKeys(f), o.taken); err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s, o.taken); err != nil {
+		if err := StateFront(s.Config, s.Source, o.taken); err != nil {
 			return nil, err
 		}
 	}
@@ -229,12 +231,12 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*jlm.Source, er
 // mmproj) declares, whatever its projector.
 const towerArch = "clip"
 
-func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
+func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 	vocab, err := readTensorNames()
 	if err != nil {
 		return nil, err
 	}
-	s := &jlm.Source{}
+	s := newSource(&jlm.Source{})
 	var c *Config
 	var names *towerVocab
 	var proj *projStates
@@ -251,7 +253,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		names.taken = taken
 		// A tower still needs a Config, because a container always has one; its
 		// language-model fields are the tower's where they mean the same thing.
-		s.Vision = v
+		s.front = v
 		st := &Statement{}
 		if p != nil {
 			if st, err = p.statement(); err != nil {
@@ -351,7 +353,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !role.Vision() {
+		if !role.InRun() {
 			// A second input norm in a block is a layout every block shares.
 			if (role == jlm.RoleAttnNorm2 || role == jlm.RoleAttnNorm2Bias) && !stored("blk.0.attn_norm_2.weight") {
 				return nil, fmt.Errorf("convert: %s: attn_norm_2 in a block when block 0 has none", t.Name)
@@ -390,6 +392,12 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 		e := jlm.Tensor{
 			Role: role, Block: block, Index: index, Type: ty,
 			NDim: uint8(len(t.Dims)), Data: data, Name: t.Name,
+		}
+		// Which inventory binds it is which file it was read from: the
+		// picture's blocks are stated in their own, whatever their roles
+		// are called.
+		if tower {
+			e.Owner = jlm.OwnerOther
 		}
 		copy(e.Dims[:], t.Dims)
 		// A per-expert matrix (Mixtral-era blk.N.ffn_gate.E.weight) is held back
@@ -455,7 +463,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	}
 	// A tower's own file states its blocks' activations in its tower.
 	if !tower {
-		if err := StateActivations(c, s); err != nil {
+		if err := StateActivations(c, s.Source); err != nil {
 			return nil, err
 		}
 	}
@@ -486,7 +494,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*jlm.Source, error) {
 	if err := StateRevision(c); err != nil {
 		return nil, err
 	}
-	if err := StateMarkerPrompt(s, decisionType(f), int64(f.UintKey("decision.max_tokens", 0))); err != nil {
+	if err := StateMarkerPrompt(s.Source, decisionType(f), int64(f.UintKey("decision.max_tokens", 0))); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -622,8 +630,8 @@ func widenedF32(x *jlm.Tensor) (*jlm.Tensor, error) {
 // prepareTower reshapes the patch embedding and quantizes every matrix the
 // tower multiplies by, so that a container's vision weights are all in this
 // format's packed layout.
-func prepareTower(s *jlm.Source) error {
-	v := s.Vision
+func prepareTower(s *source) error {
+	v := s.front
 	if v == nil {
 		return fmt.Errorf("convert: a clip file with no vision description")
 	}

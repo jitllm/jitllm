@@ -888,7 +888,7 @@ streamed back, and a session's state takes a streamed block's page.
 - **The libraries read no environment.** Every knob is a `With...()` option;
   `cmd/jitllm` reads the `JITLLM_*` names and passes them through. The one file
   that reads an environment variable is device fault injection under the
-  `jitllmfault` build tag (`tier/fault.go`), not in a release build. Count a
+  `jitllmfault` build tag (`engine/device/gpu/fault.go`), not in a release build. Count a
   package's knobs by what it READS, not by a literal grep for `os.Getenv`. A
   `t.Setenv` of a migrated name reaches nothing and leaves a gate green on a
   configuration never selected.

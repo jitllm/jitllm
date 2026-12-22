@@ -46,7 +46,6 @@ func goComputeAllowed() map[string]string {
 		// A request's and a picture's geometry, and a graph's attributes.
 		"engine/joint.go:decideJoint": "a question's temperature, 1/T for its type and option count, a scalar the decide kernel reads, once a question",
 		"engine/decide.go:answer":     "a rating question's levels, i/(r-1) for its r answers, once a question: the readout's parameters",
-		"graph/lower.go:LowerValues":  "a tower op's attention scale, 1/sqrt of its head width, once an op as the tower is lowered: the graph's attribute",
 		"model/video.go:SampleVideo":  "a video's sampled frames, its stated count and indices evaluated over its frames and rate: geometry",
 		"model/video.go:evalTerms":    "a video's or a picture's stated size, count, index, stride or time, evaluated over its sides, frames and rate: geometry",
 		"model/video.go:groups":       "a frame group's index, first and last frame and their times (frame over rate), once a group, the values its prompt piece writes: text the prompt prints",

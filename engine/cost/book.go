@@ -67,7 +67,7 @@ type observation struct {
 
 // NewBook is model f's book, holding the statement of each of its parts.
 func NewBook(f composer.Model) (*Book, error) {
-	parts, err := composer.Front(f, false)
+	parts, err := composer.Front(f)
 	if err != nil {
 		return nil, err
 	}

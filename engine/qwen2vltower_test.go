@@ -56,10 +56,10 @@ func towerPixels(t *testing.T, s *Instance, img image.Image) ([]float32, model.S
 // towerPixelsAt is towerPixels of img's square i.
 func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32, model.Square) {
 	t.Helper()
-	if err := readyOf(s, model.InputPixels); err != nil {
+	if err := readyOf(s, jlm.ReadsPixels); err != nil {
 		t.Fatal(err)
 	}
-	tr, m := runOf(s, model.InputPixels), s.m
+	tr, m := runOf(s, jlm.ReadsPixels), s.m
 	tg, ts := pixelGraphs(m), tr.s
 	words, pl, err := decodePicture(tr, img)
 	if err != nil {
@@ -90,12 +90,12 @@ func towerPixelsAt(t *testing.T, s *Instance, img image.Image, i int) ([]float32
 		t.Fatal(err)
 	}
 	n := sq.Gw * sq.Gh
-	tr.size(tg.Lead+n, int(m.Container.Vision().NEmbd))
+	tr.size(tg.Lead+n, int(embdOf(m, jlm.ReadsPixels)))
 	out := make([]float32, cl.Rows*3*P*P)
 	bd := new(cpudev.Bound)
 	*bd = cpudev.Bound{Li: -1, Own: execOf(ts).Device().Own(f), N: tg.Lead + n, Req: tr.req, Pos: tr.posTab, Pic: words,
 		IO: make([]unsafe.Pointer, f.Places)}
-	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.TowerDense)
+	bd.Weights, _ = execOf(ts).Bindings().Bind(f, -1, &ts.dense.RunsDense)
 	bd.IO[0] = unsafe.Pointer(&out[0])
 	execOf(ts).Runner().Run(bd, f)
 	return out[:3*sq.Gw*sq.Gh*P*P], sq
@@ -201,17 +201,32 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	f32, _ := nmseOf(rows, g.Image.Embd)
 	arith, _ := nmseOf(g.Image.EmbdA8, g.Image.Embd)
 	t.Logf("the tower's %d rows: NMSE %.3e, max|d| %.3g at the engine's arithmetic (%.3e against the f32 tower, "+
-		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(m.Container.Vision().ProjDim), nmse, worst, f32, arith)
+		"where the arithmetic alone moves transformers by %.3e)", len(rows)/int(outOf(m, jlm.ReadsPixels)), nmse, worst, f32, arith)
 	if !(nmse < 2e-3) {
 		t.Fatalf("the tower's rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: a tower whose patches and rotary lie in raster order.
-	rec := m.Container.Vision().Tower
-	was := rec.Entry.Ops[0].Width
-	rec.Entry.Ops[0].Width = 0
-	raster, err := m.BuildSegment(model.InputPixels, 0)
-	rec.Entry.Ops[0].Width = was
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	shape := rec.Shape
+	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
+		n := 0
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpPatchify && o.Attr.Width > 1 {
+				o.Attr.Width, n = 1, n+1
+			}
+		}
+		return n
+	})
+	// The rows a patchify lays out in raster order are the rows the shape
+	// states too: the engine reads the statement, so it is restated beside
+	// the graph the gate rewrote.
+	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Lead: shape.Lead, Tail: shape.Tail, Merge: 1,
+		Window: shape.Window, Marks: shape.Marks, Line: shape.Line, Frame: shape.Frame,
+		Trim: shape.Trim, Ends: shape.Ends, RowsAttend: shape.RowsAttend}
+	raster, err := m.BuildRun(jlm.ReadsPixels, 0)
+	undo()
+	rec.Shape = shape
 	if err != nil {
 		t.Fatal(err)
 	}

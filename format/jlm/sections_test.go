@@ -35,56 +35,6 @@ func TestSectionsRoundTrip(t *testing.T) {
 		t.Errorf("config round-trip:\n got %+v\nwant %+v", got, cfg)
 	}
 
-	vis := &Vision{
-		NLayer: 12, NEmbd: 768, NHead: 12, NFFN: 3072, ImageSize: 512, PatchSize: 16,
-		ProjDim: 576, Scale: 4, Eps: 1e-6, Projector: Projector{Code: 1},
-		Mean: [3]float32{0.5, 0.5, 0.5}, Std: [3]float32{0.5, 0.5, 0.5}, Flags: FlagGELU,
-	}
-	gv, err := decodeVision(encodeVision(vis))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(gv, vis) {
-		t.Errorf("vision round-trip:\n got %+v\nwant %+v", gv, vis)
-	}
-	// The optional tail, alone and with the fields before it set.
-	for _, tail := range []Vision{{MinPixels: 65536, MaxPixels: 921600},
-		{MinTiles: 1, MaxTiles: 12, WinPattern: 8, WinSize: 112, MinPixels: 3136, MaxPixels: 313600},
-		{TileSize: 512, Tolerance: 2},
-		{MinTiles: 2, MaxTiles: 10, MinPixels: 65536, MaxPixels: 262144, TileSize: 512, Tolerance: 2}} {
-		v := *vis
-		v.Projector = Projector{Code: 7}
-		v.MinTiles, v.MaxTiles, v.WinPattern, v.WinSize = tail.MinTiles, tail.MaxTiles, tail.WinPattern, tail.WinSize
-		v.MinPixels, v.MaxPixels = tail.MinPixels, tail.MaxPixels
-		v.TileSize, v.Tolerance = tail.TileSize, tail.Tolerance
-		gv, err := decodeVision(encodeVision(&v))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(gv, &v) {
-			t.Errorf("vision round-trip with its tail:\n got %+v\nwant %+v", gv, &v)
-		}
-	}
-	// A record written before the label carries the code alone, and reads
-	// back with no label; one with a label reads it, beside a code or not,
-	// the audio tower's too.
-	if gv, err := decodeVision(encodeVision(vis)); err != nil || gv.Projector.Name != "" || gv.Projector.String() != "projector code 1" {
-		t.Errorf("a record with a code alone reads %v (%v)", gv.Projector, err)
-	}
-	for _, p := range []Projector{{Name: "tower"}, {Name: "tower", Code: 3}} {
-		v := *vis
-		v.Projector = p
-		gv, err := decodeVision(encodeVision(&v))
-		if err != nil || !reflect.DeepEqual(gv, &v) {
-			t.Errorf("vision round-trip with its label (%v):\n got %+v\nwant %+v", err, gv, &v)
-		}
-	}
-	v := *vis
-	v.Audio = &Audio{NLayer: 1, NEmbd: 8, NHead: 1, NFFN: 8, Eps: 1e-5, Projector: Projector{Name: "audio"}}
-	if gv, err := decodeVision(encodeVision(&v)); err != nil || !reflect.DeepEqual(gv, &v) {
-		t.Errorf("vision round-trip with its audio tower's label (%v):\n got %+v\nwant %+v", err, gv, &v)
-	}
-
 	voc := &Vocab{
 		Kind:   VocabBPE,
 		Tokens: []string{"<unk>", "Ġthe", "🙂", "with space"},
@@ -184,9 +134,10 @@ func TestSectionsRefuseGarbage(t *testing.T) {
 	if _, err := decodeConfig([]byte{1, 2, 3}); err == nil {
 		t.Error("a 3-byte config was accepted")
 	}
-	// The record names no architecture, whatever an older record it was
-	// migrated from named: its first two bytes are zero.
-	if b := encodeConfig(&Config{legacy: 7, NLayer: 1}); b[0] != 0 || b[1] != 0 {
+	// The record names no architecture: its first two bytes are the slot a
+	// pre-v31 record carried a code in, kept so nothing after it moves, and
+	// they are zero. The architecture is the converter's alone and a name.
+	if b := encodeConfig(&Config{NLayer: 1}); b[0] != 0 || b[1] != 0 {
 		t.Errorf("the config record names architecture %d", uint16(b[0])|uint16(b[1])<<8)
 	}
 }

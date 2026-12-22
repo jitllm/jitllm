@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jitllm/jitllm/engine"
+	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/tok/jinja"
 )
@@ -71,10 +72,10 @@ func (e *Engine) Decide(ctx context.Context, o DecideOptions) (*DecideResult, er
 	if len(o.Images) > 0 && !lm.m.SeesPictures() {
 		return nil, fmt.Errorf("%w: model %q does not accept images: it carries no vision tower", ErrInvalid, lm.id)
 	}
-	if len(o.Clips) > 0 && !lm.m.Accepts(model.InputPCM) {
+	if len(o.Clips) > 0 && !lm.m.Accepts(jlm.ReadsSamples) {
 		return nil, fmt.Errorf("%w: model %q does not accept audio: it carries no audio tower", ErrInvalid, lm.id)
 	}
-	if len(o.Videos) > 0 && !lm.m.Accepts(model.InputPixelPair) {
+	if len(o.Videos) > 0 && !lm.m.Accepts(jlm.ReadsPixels) {
 		return nil, fmt.Errorf("%w: model %q does not accept video: its container states no tower that reads one", ErrInvalid, lm.id)
 	}
 	videos := make([][]model.Span, len(o.Videos))

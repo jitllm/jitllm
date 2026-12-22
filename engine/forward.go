@@ -131,12 +131,12 @@ type Instance struct {
 	// readout is the device reading an embedding model's pooled row, nil on a
 	// model with no readout.
 	readout nn.PoolDevice
-	// seg is the segment an instance made for a segment's run is over (nil
+	// run is the segment an instance made for a segment's run is over (nil
 	// on any other): the graphs and statement its blocks and rotary tables
 	// read.
-	seg *model.Segment
+	run *model.Run
 	// encoders is the instance's run of each of its model's segments,
-	// indexed like Model.Segments; encSpans a prompt's spans with its
+	// indexed like Model.Runs; encSpans a prompt's spans with its
 	// inputs' rows in place (encodeSpans).
 	encoders []encoderRun
 	encSpans []model.Span
@@ -193,9 +193,15 @@ type Instance struct {
 	// entryDev is the device the prediction block's entry is formed on
 	// beside the block (entrycard.go), entryRows that part and entryToks a
 	// call's tokens.
-	entryDev  nn.PictureRowsDevice
+	entryDev  nn.RowsRunner
 	entryRows *nn.RowsPart
 	entryToks []uint32
+	// entryIn is the one input slice RunRows is handed, held because the
+	// call is variadic and reaches the device through an interface: the
+	// compiler cannot prove the ... storage stays on the stack there, so
+	// building it at the call site is a heap allocation a warm entry row
+	// (the fifth principle, TestDecodeDoesNotAllocate).
+	entryIn [][]float32
 	// tables is the device writing a call's rotary tables, tabDesc the
 	// call's rows as the caller describes them.
 	tables  nn.TablesDevice
@@ -293,8 +299,6 @@ type Instance struct {
 	// expHold pins a layer's routed expert pages while its FFN reads them;
 	// one per instance, reused every layer of every token.
 	expHold model.ExpertHold
-	// traceLayer is the block moe() is running, for traceExperts.
-
 	// declines counts, by reason, the blocks no device took. See DeviceDeclines.
 	declines map[string]int
 
@@ -774,7 +778,7 @@ func (s *Instance) deviceSeq() int {
 // newInstanceOver is an instance over blocks [lo, hi) of a segment whose
 // geometry is c's (the text's, or the tower's: towerConfig), sharing g,
 // paging what it runs on the CPU into fr and running with knobs opt.
-func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, seg *model.Segment) (*Instance, error) {
+func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOpts, c *model.Config, maxSeq, lo, hi int, q nn.Quota, run *model.Run) (*Instance, error) {
 	// Clamp to the model's context, and record the request (reqSeq) so a
 	// later "kv cache is full" can name the number the caller passed.
 	req := maxSeq
@@ -784,7 +788,7 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	s := &Instance{Session: &Session{model: m}, m: m, c: c, lo: lo, hi: hi, maxSeq: maxSeq, reqSeq: req,
 		devFallback: true, relocate: true, prof: opt.profile, outNorm: m.OutNorm, fr: fr,
 		groupOff:  opt.noGroups,
-		residFold: opt.residFold, opt: opt, eng: g, seg: seg}
+		residFold: opt.residFold, opt: opt, eng: g, run: run}
 	s.own = s.Session
 	s.own.on = s
 	s.histOf, s.histMore = historySources(m, hi)
@@ -882,11 +886,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	// compose, or whose instance did not prepare, keeps its error for the
 	// input that asks.
 	if c == m.Cfg {
-		s.encoders = make([]encoderRun, len(m.Segments))
+		s.encoders = make([]encoderRun, len(m.Runs))
 		for i := range s.encoders {
 			e := &s.encoders[i]
 			if e.err = s.prepErr(); e.err == nil {
-				if e.run, e.err = s.newSegmentRun(&m.Segments[i]); e.err != nil {
+				if e.run, e.err = s.newRun(&m.Runs[i]); e.err != nil {
 					e.run = nil
 				}
 			}
@@ -1050,39 +1054,41 @@ func (s *Instance) attachBeside(open func() (nn.LayerDevice, error), max int) er
 	return err
 }
 
-// placeSegments offers the blocks of each of the instance's segments to d,
-// each at most WithTowerGPULayers of them, a chained segment's as parts of
-// d's picture rows.
-func (s *Instance) placeSegments(d nn.LayerDevice) error {
+// placeRuns offers the blocks of each of the instance's runs to d, like any
+// other block: no cap of their own, the device's own memory deciding and
+// WithPlacement honoured. A chained run's blocks are offered as parts of the
+// device's rows beside that, because each is a form over its own grid rather
+// than the repeating unit PrepLayer names.
+func (s *Instance) placeRuns(d nn.LayerDevice) error {
 	for i := range s.encoders {
-		if err := s.placeSegment(d, s.encoders[i].run); err != nil {
+		if err := s.placeRun(d, s.encoders[i].run); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Instance) placeSegment(d nn.LayerDevice, tr *towerRun) error {
+func (s *Instance) placeRun(d nn.LayerDevice, tr *runState) error {
 	if tr == nil {
 		return nil
 	}
-	tg, limit := tr.seg.Graphs, s.opt.towerGPULayers
-	if err := tr.s.SetDeviceLayers(d, limit); err != nil {
-		return fmt.Errorf("model: the blocks of the segment reading %v: %w", tr.seg.Input, err)
+	tg := tr.run.Graphs
+	// -1: every block offered, as the text blocks are. A run's blocks take no
+	// cap of their own -- they compete for the device's budget, count in the
+	// decline counters and relocate like any block.
+	if err := tr.s.SetDeviceLayers(d, -1); err != nil {
+		return fmt.Errorf("model: the blocks of the run reading %v: %w", tr.run.Decodes(), err)
 	}
 	if !tg.Chain {
 		return nil
 	}
-	dev, ok := d.(nn.PictureRowsDevice)
+	dev, ok := d.(nn.RowsRunner)
 	n := len(tg.Blocks)
-	if limit >= 0 {
-		n = min(n, limit)
-	}
 	if !ok {
 		n = 0
 	}
 	if err := s.placeChain(tr, dev, n); err != nil {
-		return fmt.Errorf("model: the chained blocks of the segment reading %v: %w", tr.seg.Input, err)
+		return fmt.Errorf("model: the chained blocks of the run reading %v: %w", tr.run.Decodes(), err)
 	}
 	return nil
 }
@@ -1114,7 +1120,7 @@ func (s *Instance) SetDeviceLayers(d nn.LayerDevice, max int) (err error) {
 	// Every tower's blocks go where the text's do, as many as
 	// WithTowerGPULayers allows (options.go); a chain's run as parts of the
 	// device that serves picture rows, and come home with a detach.
-	if err := s.placeSegments(d); err != nil {
+	if err := s.placeRuns(d); err != nil {
 		return err
 	}
 	// MigrateKV moves float32: a binary16 or q8_0 history travels converted
@@ -2609,7 +2615,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 	plan.HeadTrunk = c.Head != nil && !plan.HeadSet
 	// Which stated segment's call the block runs in: a device sizes a
 	// scratch set per call (geoOf).
-	plan.Segment = int32(s.m.SegmentBaseAt(li))
+	plan.Run = int32(s.m.RunBaseAt(li))
 	if plan.HeadSet {
 		h := c.Head
 		plan.SWAWindow, plan.RMSEps = 0, h.RMSEps
@@ -2661,7 +2667,7 @@ func (s *Instance) planFor(li int) *nn.LayerPlan {
 // a history and read their run as a key run.
 func (s *Instance) runsWhole(li int) bool {
 	c := s.c
-	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.towerBlock(li))
+	return c.NonCausal && (s.m.IsEmbedding() || c.Head != nil || len(c.Labels) != 0 || s.runBlock(li))
 }
 
 // place puts block li on route to, handing it over from the route it was on,

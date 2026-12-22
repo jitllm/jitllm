@@ -83,7 +83,8 @@ const spillSlots = 31
 // callLong), where the stack guard the caller checked leaves
 // 800 bytes to nosplit frames; the slots past the red zone's sit below the
 // lowerings' vector temporaries (onesSlot, sseSlot, a64Save) and end 440
-// bytes down.
+// bytes down; a vector integer division's lanes are kept below them
+// (lowercpu.go, divLanesSlot), 512 bytes down.
 func spillOffset(s int) int32 {
 	if s <= 15 {
 		return int32(-8 * s)

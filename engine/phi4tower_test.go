@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/internal/testmodels"
 	"github.com/jitllm/jitllm/model"
 )
@@ -76,11 +77,11 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the rows are NMSE %.3e from transformers' (bound 2e-3)", clean)
 	}
 
-	rec := m.Container.Vision().Tower
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	rebuilt := func(edit func()) *Instance {
 		t.Helper()
 		edit()
-		bad, err := m.BuildSegment(model.InputPixels, 0)
+		bad, err := m.BuildRun(jlm.ReadsPixels, 0)
 		edit()
 		if err != nil {
 			t.Fatal(err)
@@ -118,20 +119,27 @@ func TestPhi4TowerMatchesTransformers(t *testing.T) {
 	if !(nb > 1e-6) {
 		t.Fatalf("VIOLATION: BICUBIC reads NMSE %.3e: the gate cannot see the filter", nb)
 	}
-	var res *jlm.TowerOp
-	for i := range rec.Entry.Ops {
-		if rec.Entry.Ops[i].Code == jlm.TOpPosResample {
-			res = &rec.Entry.Ops[i]
+	// The table violation goes into the ENTRY THE ENGINE RUNS. That is the
+	// stored graph where the container carries one, and perturbing the
+	// program beside it would change nothing: a violation applied to an
+	// artefact nobody reads is not a violation.
+	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
+		n := 0
+		for i := range g.Ops {
+			if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
+				o.Kind, o.Attr = graph.OpEmbed, graph.Attrs{Positional: true, Offset: o.Attr.Offset}
+				n++
+			}
 		}
-	}
-	stated := *res
-	ts := rebuilt(func() {
-		if res.Code == jlm.TOpPosResample {
-			*res = jlm.TowerOp{Code: jlm.TOpPosTable, Bind: stated.Bind}
-		} else {
-			*res = stated
-		}
+		return n
 	})
+	flat, err := m.BuildRun(jlm.ReadsPixels, 0)
+	undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixelSeg(m).Graphs = flat
+	ts := testInstance(t, m, 64, WithKVF16(false))
 	brows, err := testEncodePicture(ts, img)
 	if err != nil {
 		t.Fatal(err)

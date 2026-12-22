@@ -794,6 +794,8 @@ func (e *x86Lowerer) node(i int) {
 				a.VPMAXSD(e.reg(i), x, y)
 			case nd.Op == OpMax:
 				a.VPMAXUD(e.reg(i), x, y)
+			case nd.Op == OpDiv || nd.Op == OpRem:
+				e.divLanes(i, 8)
 			default:
 				e.fail("node %d: %s of integer lanes", i, nd.Op)
 			}
@@ -1207,6 +1209,77 @@ func (e *x86Lowerer) divReg(op Op, dst, x, y x86.Reg, c uint32) {
 	a.MOVLoad(x86.RAX, divSave(0))
 	a.MOVLoad(x86.RDX, divSave(1))
 	a.MOVQ(dst, reloadReg)
+}
+
+// divLanesSlot is where a vector integer division's dividends (j 0) and
+// divisors (j 1) are kept, 32 bytes each: below every spill slot
+// (spillOffset's -440) and inside the 800 bytes the stack guard leaves a
+// nosplit frame.
+func divLanesSlot(j int) x86.Mem { return x86.At(x86.RSP, int32(-512+32*j)) }
+
+// divLanes is dst = x / y, or x % y, lane by lane, for a kernel whose
+// dividend is a vector word: no x86 instruction set divides packed
+// integers -- not SSE, not AVX2, not AVX-512 -- so the lanes are written to
+// the stack, divided one at a time by the same DIV the general registers
+// use (divReg, idivReg), and read back. A basic form: where the shape pays
+// for one, a reciprocal multiply is the kernel to write.
+//
+// A zero divisor gives the quotient all ones and the dividend as the
+// remainder, as divReg does, which DIV would fault on.
+func (e *x86Lowerer) divLanes(i, lanes int) {
+	k, a := e.k, e.a
+	nd := k.Nodes[i]
+	signed := nd.Type == ir.I32
+	a.MOVStore(divSave(0), x86.RAX)
+	a.MOVStore(divSave(1), x86.RDX)
+	if e.sse {
+		a.MOVDQUStore(divLanesSlot(0), e.reg(nd.A))
+		a.MOVDQUStore(divLanesSlot(1), e.reg(nd.B))
+	} else {
+		a.VMOVDQUStore(divLanesSlot(0), e.reg(nd.A))
+		a.VMOVDQUStore(divLanesSlot(1), e.reg(nd.B))
+	}
+	for l := range lanes {
+		at := func(j int) x86.Mem {
+			m := divLanesSlot(j)
+			m.Disp += int32(4 * l)
+			return m
+		}
+		a.MOVLLoad(reloadReg, at(1))
+		a.MOVLLoad(x86.RAX, at(0))
+		if signed {
+			a.MOVSXD(reloadReg, reloadReg)
+			a.MOVSXD(x86.RAX, x86.RAX)
+		}
+		zero, done := a.Label(), a.Label()
+		a.TESTQ(reloadReg, reloadReg)
+		a.JZ(zero)
+		if signed {
+			a.CQO()
+			a.IDIVQ(reloadReg)
+		} else {
+			a.XORQ(x86.RDX, x86.RDX)
+			a.DIVQ(reloadReg)
+		}
+		a.TESTQ(reloadReg, reloadReg)
+		a.JNZ(done)
+		a.Bind(zero)
+		a.MOVL(x86.RDX, x86.RAX)
+		a.MOVLimm(x86.RAX, ^uint32(0))
+		a.Bind(done)
+		if nd.Op == OpDiv {
+			a.MOVLStore(at(0), x86.RAX)
+		} else {
+			a.MOVLStore(at(0), x86.RDX)
+		}
+	}
+	if e.sse {
+		a.MOVDQULoad(e.reg(i), divLanesSlot(0))
+	} else {
+		a.VMOVDQULoad(e.reg(i), divLanesSlot(0))
+	}
+	a.MOVLoad(x86.RAX, divSave(0))
+	a.MOVLoad(x86.RDX, divSave(1))
 }
 
 // idivReg is divReg signed: x and y sign-extended to 64 bits, so no

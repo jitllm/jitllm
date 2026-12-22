@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jitllm/jitllm/format/jlm"
+	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/model"
 )
 
@@ -64,7 +65,7 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(m.Container.Vision().ProjDim) {
+	if len(rows) != len(g.Image.EmbdA8) || len(rows) != want.Rows()*int(outOf(m, jlm.ReadsPixels)) {
 		t.Fatalf("%d values, transformers' tower %d (%d rows)", len(rows), len(g.Image.EmbdA8), want.Rows())
 	}
 	nmse, worst := nmseOf(rows, g.Image.EmbdA8)
@@ -75,17 +76,33 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from transformers' (bound 2e-3)", nmse)
 	}
 	clean := append([]float32(nil), rows...)
-	// The violation: the begin and end rows swapped.
-	rec := m.Container.Vision().Tower
-	var wrap *jlm.TowerOp
-	for i := range rec.Head.Ops {
-		if rec.Head.Ops[i].Code == jlm.TOpWrapRows {
-			wrap = &rec.Head.Ops[i]
+	// The violation: the begin and end rows swapped, in the HEAD THE ENGINE
+	// RUNS. That is the stored graph where the container carries one, and
+	// perturbing the program beside it would change nothing -- a violation
+	// applied to an artefact nobody reads is not a violation.
+	gsOf := tableOf(m, jlm.ReadsPixels)
+	restore := gsOf.Head()
+	hg, err := graph.DecodeUnverified([]byte(gsOf.Head()), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for i := range hg.Ops {
+		if o := &hg.Ops[i]; o.Kind == graph.OpGatherRows && len(o.Weight) == 2 {
+			o.Weight[0], o.Weight[1] = o.Weight[1], o.Weight[0]
+			n++
 		}
 	}
-	wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0]
-	swapped, err := m.BuildSegment(model.InputPixels, 0)
-	wrap.Bind[0], wrap.Bind[1] = wrap.Bind[1], wrap.Bind[0]
+	if n != 1 {
+		t.Fatalf("VIOLATION: the stored head holds %d runs wrapped by two rows, wants the one it states", n)
+	}
+	raw, err := graph.Encode(hg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gsOf.SetHead(string(raw))
+	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
+	gsOf.SetHead(restore)
 	if err != nil {
 		t.Fatal(err)
 	}
