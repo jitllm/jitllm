@@ -1048,7 +1048,7 @@ func (g *GPU) endPlacement() {
 	}
 	if !g.NoStreamWarm {
 		for _, d := range g.devs {
-			d.warmStreams()
+			d.warmStreams(true)
 		}
 	}
 	for _, d := range g.devs {
@@ -2977,7 +2977,7 @@ func (d *devTier) respace() {
 	}
 	d.mu.Unlock()
 	if !d.NoStreamWarm {
-		d.warmStreams()
+		d.warmStreams(false)
 	}
 }
 
