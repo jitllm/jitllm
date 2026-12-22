@@ -1,6 +1,8 @@
 package composer_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jitllm/jitllm/composer"
@@ -30,14 +32,15 @@ func TestPromptScratchFollowsTheLiveHistory(t *testing.T) {
 	v100 := composer.Device{Kind: composer.DeviceGPU, Slots: 80 * 2048, Lanes: 32, Units: 80, ExactDiv: true, Regs: 32,
 		Matrix: [3]int{16, 16, 16}, Fragment: ir.MMAVolta(), HalfPairs: true, VectorLoads: true, Shared: 96 << 10, Buffers: 32}
 	for _, arm := range []struct {
-		name string
-		g    *graph.Graph
-		keys int
-		more []composer.History
+		name        string
+		g           *graph.Graph
+		keys        int
+		more        []composer.History
+		span, group int
 	}{
-		{"attention", attentionOnly(), 262144, nil},
-		{"pooled-selection", pooledSelection(), 262144, []composer.History{{ValuesInKeys: true, Period: 4}}},
-		{"position-selection", positionSelection(), 163840, nil},
+		{"attention", attentionOnly(), 262144, nil, 0, 0},
+		{"pooled-selection", pooledSelection(), 262144, []composer.History{{ValuesInKeys: true, Period: 4}}, 4, 1},
+		{"position-selection", positionSelection(), 163840, nil, 1, 1},
 	} {
 		for _, step := range []struct {
 			name   string
@@ -83,6 +86,49 @@ func TestPromptScratchFollowsTheLiveHistory(t *testing.T) {
 			}
 			t.Logf("%s/%s: %d codes bind %d bytes of scratch at 512 rows over %d keys (%d of running scores), the largest %s's %d",
 				arm.name, step.name, len(codes), scratch, arm.keys, 2*sel, largest.Name, most)
+			// Every scratch operand by size, so a reader can see which buffer
+			// the bound is spent on rather than only the largest one.
+			type ob struct {
+				n int64
+				o composer.Operand
+			}
+			obs := make([]ob, 0, len(held))
+			for o, n := range held {
+				obs = append(obs, ob{n, o})
+			}
+			slices.SortFunc(obs, func(a, b ob) int { return int(b.n - a.n) })
+			for i, x := range obs {
+				if i >= 6 {
+					break
+				}
+				t.Logf("    %-28s %12d bytes", x.o.Name, x.n)
+			}
+			// Every buffer a selection binds holds an element a BLOCK of its
+			// span, never one an attended position. The keep verdict an
+			// attention reads is one a block and nothing expands it: at a
+			// 1,048,576 context a 512-row prompt bound 2 GiB for the
+			// expansion where the verdict is 512 MiB, 44% of the
+			// selection's whole scratch for a buffer holding the same
+			// answer. The attention reads the verdict at the key's own
+			// position instead (decompose_attend.go, keptOf). A span of one
+			// keeps a verdict a position, so this says nothing there.
+			if arm.span > 0 {
+				blocks := int64((arm.keys + arm.span - 1) / arm.span)
+				want, seen := int64(st.Rows)*int64(arm.group)*blocks*4, int64(-1)
+				for o, n := range held {
+					if strings.HasSuffix(o.Name, ".mask") {
+						t.Errorf("%s/%s: the selection binds %s at %d bytes, one element an attended position, "+
+							"where the verdict it repeats is one a block of %d", arm.name, step.name, o.Name, n, arm.span)
+					}
+					if strings.HasSuffix(o.Name, ".kept") {
+						seen = n
+					}
+				}
+				if seen != want {
+					t.Errorf("%s/%s: the keep verdict binds %d bytes, not the %d of one element a block of %d over %d keys",
+						arm.name, step.name, seen, want, arm.span, arm.keys)
+				}
+			}
 			if len(codes) == 0 {
 				t.Fatalf("%s/%s: no code formed", arm.name, step.name)
 			}
