@@ -347,6 +347,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		tg = time.Since(t0)
 		if measuring && haveGPU {
 			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
+			printVRAM(os.Stdout, gp.VRAM())
 		}
 		if haveGPU && timed {
 			printHostPerToken(gp.Stats(), acct0, ctr.DriverCalls(), dc0, *n)
