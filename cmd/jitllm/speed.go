@@ -49,6 +49,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
 	text := fs.String("text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
+	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -174,6 +175,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		loaded = func() {}
 		return st, nil
 	}
+	measuring := false
 	one := func(timed bool) (pp, tg time.Duration, err error) {
 		// The prompt's instance is closed before the decode's is opened: two
 		// live sessions each hold a KV cache on every card, and the tier does
@@ -304,10 +306,11 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
-		var hs0 gpu.Stats
+		var acct0 gpu.Stats
 		dc0 := ctr.DriverCalls()
-		if g, ok := d.(*gpu.GPU); ok {
-			hs0 = g.Stats()
+		gp, haveGPU := d.(*gpu.GPU)
+		if haveGPU {
+			acct0 = gp.Stats()
 		}
 		t0 = time.Now()
 		if sp != nil {
@@ -327,15 +330,26 @@ func speedCmd(procStart time.Time, args []string) error {
 				}
 			}
 		} else {
+			var trace []tokenStep
 			for i := 0; i < *n; i++ {
+				ts := time.Now()
 				if next, err = st2.ForwardGreedy(next); err != nil {
 					return 0, 0, err
 				}
+				if *traceTokens > 0 && measuring && haveGPU && i < *traceTokens {
+					st := gp.Stats()
+					trace = append(trace, tokenStep{took: time.Since(ts), misses: st.StreamCacheMisses, subs: st.Submits,
+						replays: st.Replays, grows: st.KVGrows, spaces: st.SpacesMade, drain: st.TStreamWait})
+				}
 			}
+			printTokenTrace(os.Stdout, acct0.StreamCacheMisses, acct0.Submits, acct0.Replays, acct0.KVGrows, acct0.SpacesMade, acct0.TStreamWait, trace)
 		}
 		tg = time.Since(t0)
-		if g, ok := d.(*gpu.GPU); ok && timed {
-			printHostPerToken(g.Stats(), hs0, ctr.DriverCalls(), dc0, *n, tg)
+		if measuring && haveGPU {
+			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
+		}
+		if haveGPU && timed {
+			printHostPerToken(gp.Stats(), acct0, ctr.DriverCalls(), dc0, *n)
 		}
 		if sp != nil && timed {
 			printSpec(os.Stdout, sp)
@@ -398,6 +412,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	if _, _, err := one(false); err != nil {
 		return err
 	}
+	measuring = true
 	var pps, tgs, read []float64
 	for r := 0; r < *reps; r++ {
 		b0 := m.Container.PagedBytes()
@@ -431,15 +446,12 @@ func speedCmd(procStart time.Time, args []string) error {
 	return nil
 }
 
-// printHostPerToken splits a timed decode's wall by what the host did: staging
-// the token, issuing its submission (and the captures inside that), and waiting
-// for its read, each per token over the decode's n.
-func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int, wall time.Duration) {
+// printHostPerToken prints a timed decode's streamed-expert, upload and driver
+// counters per token over the decode's n. Where the host thread's wall went --
+// staging, the submit closure with the waits inside it, the read -- is
+// printTokenAccount's.
+func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int) {
 	us := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / float64(n) }
-	fmt.Printf("host per token: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us; %d submission(s), %d replayed; wall %.1f us\n",
-		us(now.TSubStage, was.TSubStage), us(now.TSubLaunch, was.TSubLaunch), us(now.TCapture, was.TCapture),
-		now.Captures-was.Captures, us(now.TSubRead, was.TSubRead), now.Submits-was.Submits, now.Replays-was.Replays,
-		float64(wall.Microseconds())/float64(n))
 	fn := float64(n)
 	fmt.Printf("streamed experts per token: %.1f selected found, %.1f missed; %.1f fills; %.1f mid-block reads; split %.1f hit %.1f missed; "+
 		"uploaded %.2f MiB in %.0f us, run on the host %.2f MiB in %.0f us; wait %.0f us, host read %.0f us, put %.0f us; %.1f card blocks, %.1f redone\n",

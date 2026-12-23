@@ -717,9 +717,14 @@ type Stats struct {
 	// forbids allocation inside a Session.
 	TPack, TUpload time.Duration
 	// TSubStage, TSubLaunch and TSubRead split a submission's HOST time: the per-token
-	// staging copies before it, the replay (or emit) that issues it, and the
-	// read that waits for its answer -- over Submits of them. What the device does
-	// meanwhile is TSubRead's share; the other two leave it idle.
+	// staging copies before it, the submission itself, and the read of its
+	// answer -- over Submits of them. TSubLaunch is the whole of the submission
+	// closure, not the launches alone: the replay or emit that issues it AND
+	// every wait inside it -- a streamed block's mid-block drain, selection
+	// read and transfers (TStreamWait, TStreamRead, TStreamPut) -- so those
+	// are part of it, and adding them to it counts them twice. A profile of
+	// a decode over a mixture with misses put the launches at an eighth of
+	// the host thread and the waits on the device at three quarters.
 	TSubStage, TSubLaunch, TSubRead time.Duration
 	TCapture                        time.Duration // inside TSubLaunch: recording new launch sequences
 	// TStreamRead and TStreamPut split the mid-block suspension by wall: the

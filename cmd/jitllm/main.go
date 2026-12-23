@@ -1139,7 +1139,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			// reads overlap. The rotary line says which arm built the table.
 			if ds.Submits > 0 {
 				us := func(d time.Duration) float64 { return float64(d.Microseconds()) / float64(ds.Submits) }
-				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us over %d (%d replayed, %d issued)\n",
+				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, submit %.1f us (issue and the waits inside it; %.1f of it %d capture(s)), read %.1f us over %d (%d replayed, %d issued)\n",
 					us(ds.TSubStage), us(ds.TSubLaunch), us(ds.TCapture), ds.Captures, us(ds.TSubRead), ds.Submits,
 					ds.Replays, ds.Submits-ds.Replays)
 			}
