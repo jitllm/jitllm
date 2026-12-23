@@ -45,6 +45,9 @@ func convertCmd(args []string) error {
 	textOnly := fs.Bool("text-only", false, "safetensors only: convert the text model of a release "+
 		"published with a tower no statement covers, leaving the tower behind; without it such a "+
 		"model is refused, naming the subtree and the statement it lacks")
+	projectors := fs.String("projectors", "", "convert by this projectors.json, its entries merged over "+
+		"the built-in library's: a projector this build does not state is supplied as a file, beside a "+
+		"safetensors model or here")
 	plan := fs.Bool("plan", false, "safetensors only: read the shards' headers (by range, for a "+
 		"repository) and print the container the conversion would write -- its size, tensor count "+
 		"and anything it would refuse -- without converting")
@@ -148,6 +151,9 @@ func convertCmd(args []string) error {
 	}
 	if *modelJSON != "" {
 		opts = append(opts, convert.WithModelJSON(*modelJSON))
+	}
+	if *projectors != "" {
+		opts = append(opts, convert.WithProjectors(*projectors))
 	}
 	if st {
 		if *q8 {

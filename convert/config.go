@@ -94,9 +94,15 @@ func Architectures() ([]string, error) {
 // Lists is the library's lists from one read of it: the GGUF architectures
 // (Architectures), the safetensors classes (HFClasses) and the graph each
 // converts to (GraphOf), absent for a name the library states no graph for.
+//
+// Pictures is the projector each class that states a picture side names,
+// which is what the safetensors path reaches of the projectors: a projector
+// no class names converts from a GGUF mmproj, or from a projectors.json a
+// caller supplies (WithProjectors).
 type Lists struct {
 	Architectures, Classes []string
 	Graphs                 map[string]string
+	Pictures               map[string]string
 }
 
 // ReadLists reads the library once for every list a caller describing it
@@ -110,10 +116,16 @@ func ReadLists() (Lists, error) {
 	if err != nil {
 		return Lists{}, err
 	}
-	l := Lists{Architectures: architecturesIn(files), Classes: slices.Sorted(maps.Keys(lib)), Graphs: map[string]string{}}
+	l := Lists{Architectures: architecturesIn(files), Classes: slices.Sorted(maps.Keys(lib)),
+		Graphs: map[string]string{}, Pictures: map[string]string{}}
 	for _, n := range slices.Concat(l.Architectures, l.Classes) {
 		if g, ok := graphIn(files, n); ok {
 			l.Graphs[n] = g
+		}
+	}
+	for _, c := range l.Classes {
+		if ps := lib[c].Pictures; ps != nil {
+			l.Pictures[c] = ps.Projector
 		}
 	}
 	return l, nil
@@ -808,7 +820,7 @@ func ropeSectionsFit(name string, secs []int32, c *Config) error {
 }
 
 // visionOf reads a vision tower's description. A tower is its own container.
-func visionOf(f *meta.File) (*vision, *projStates, error) {
+func visionOf(f *meta.File, supplied []byte) (*vision, *projStates, error) {
 	if f.Arch() != towerArch {
 		return nil, nil, nil
 	}
@@ -829,14 +841,14 @@ func visionOf(f *meta.File) (*vision, *projStates, error) {
 		// A vision-and-audio mmproj (Gemma 4's) names each side's projector.
 		name, _ = f.KV["clip.vision.projector_type"].String()
 	}
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(supplied)
 	if err != nil {
 		return nil, nil, err
 	}
 	p, ok := lib[name]
 	if !ok {
-		return nil, nil, fmt.Errorf("convert: projector_type %q: its tower is not stated "+
-			"in convert/projectors.json (stated: %s): %w",
+		return nil, nil, fmt.Errorf("convert: projector_type %q: no statement covers its tower "+
+			"(stated: %s): %w",
 			name, strings.Join(slices.Sorted(maps.Keys(lib)), ", "), ErrUnstated)
 	}
 	if err := p.state(name, ggufKeys(f), shapesOf(f), v); err != nil {
