@@ -53,16 +53,16 @@ func TestABlockThatMissesIsNotRunOnTheCard(t *testing.T) {
 	if st.calm() {
 		t.Fatal("a block that missed its last step was run on the card")
 	}
-	for range 100 {
+	for range 3 {
 		st.noteMiss(false)
 	}
 	if !st.calm() {
-		t.Fatal("a block that hit a hundred steps after was not run on the card")
+		t.Fatal("a block that hit three steps after was not run on the card")
 	}
 	for i := range 100 {
-		st.noteMiss(i%5 == 0)
+		st.noteMiss(i%3 == 0)
 	}
 	if st.calm() {
-		t.Fatal("a block that missed one step in five was run on the card")
+		t.Fatal("a block that missed one step in three was run on the card")
 	}
 }
