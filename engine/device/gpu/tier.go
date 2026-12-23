@@ -2241,7 +2241,11 @@ type devShared struct {
 	borrowed bool
 	// The pager's state. A block's weights live in a slot and may leave; its KV
 	// cache, norms and biases may not, having no backing store. See page.go.
-	widest uint64 // the widest block's pageable bytes seen on this device
+	// widest is the widest pageable bytes this device HOLDS -- a block's or
+	// the streamed projection's. A placement raises it and a release
+	// recomputes it from what is left (widestHeld): a width that outlives its
+	// block makes slots() count fewer slots than the card has.
+	widest uint64
 	// imp is this device's zero-copy path, set at New only when the device both
 	// offers one and has a unified heap. See importing().
 	imp       backend.HostImport

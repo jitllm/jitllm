@@ -140,6 +140,30 @@ func (g *devTier) slots() int {
 	return int(avail / g.widest)
 }
 
+// widestHeld is the slot width of what this device still HOLDS: every placed
+// block's weights at the price its own admission paid for them (pageSizeWhy
+// over the page's matrices, the streamed banks already out of them), and the
+// streamed projection's planes beside them.
+//
+// slots() divides by devShared.widest, so a width left behind by the block it
+// was measured on under-counts the slots the card has and refuses permanent
+// bytes that fit; a release recomputes the width from here. Callers hold g.mu.
+func (g *devTier) widestHeld() uint64 {
+	var w uint64
+	for _, l := range g.layers {
+		if l == nil || l.pg == nil {
+			continue
+		}
+		if n, _, ok := g.pageSizeWhy(l, l.pg.ws); ok {
+			w = max(w, n)
+		}
+	}
+	if g.headPg != nil {
+		w = max(w, g.headPg.foot)
+	}
+	return w
+}
+
 // holdsPages says a block placed on the card pages through its slots, paged
 // in or out. Callers hold g.mu.
 func (g *devTier) holdsPages() bool {

@@ -5218,6 +5218,11 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	}
 	g.closeRowTable(l)
 	delete(g.layers, li)
+	// A pin is a statement about the block (Pin): never a victim. The block
+	// it named has gone, and a placement only ever SETS one
+	// (Instance.finishPlacement), so a pin left here pins whatever block the
+	// next placement puts at this index, whether or not its plan asked.
+	delete(g.pinned, li)
 	g.layerGen++
 	g.placeGen.Add(1)
 }
@@ -5277,6 +5282,19 @@ func (g *devTier) afterRelease() {
 	g.dropIfEmpty()
 	g.forgetRefusals()
 	g.freeStale()
+	// A block's width goes with the block: the slot width is the widest the
+	// device HOLDS (widestHeld), and the reported count follows it, as trim()
+	// refreshes it after a page-out.
+	g.widest = g.widestHeld()
+	g.Slots = g.slots()
+	// The pool bytes a page-out kept back for the next page-in of a streamed
+	// block (swapHeld) are kept for a page-in that cannot come once the last
+	// streamed block has left: they go to the pool, for the other device of a
+	// shared one to spend, rather than staying charged until the model is
+	// forgotten.
+	if !g.streaming() {
+		g.dropSwap()
+	}
 }
 
 // forgetRefusals drops the failed entries resident() keeps so a tensor is
