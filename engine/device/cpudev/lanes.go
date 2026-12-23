@@ -665,7 +665,7 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 		if l.toks == nil && cb.F.Toks {
 			return nn.DeclineServes, fmt.Errorf("model: block %d reads its rows' tokens, which the step gives none of", li)
 		}
-		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t}
+		st := Step{X: x[r*d:], Stride: stride, Pos: pos[r], Tensors: t, Prompt: base >= 0}
 		if own != nil {
 			hr := own[r].of.History()
 			l.Attach(hr, hr.View())

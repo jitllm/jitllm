@@ -86,6 +86,9 @@ type modelOpts struct {
 	// noKVPrewarm leaves a device's KV pools at their first frame after
 	// placement (WithKVPrewarm).
 	noKVPrewarm bool
+	// expertProfile seeds the expert counts from a saved profile
+	// and saves one at Close (WithExpertProfile).
+	expertProfile bool
 	// noReoffer keeps the blocks a card declined for room at the attach on
 	// the CPU device (WithReoffer).
 	noReoffer bool

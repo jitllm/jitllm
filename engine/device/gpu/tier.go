@@ -313,6 +313,10 @@ type Config struct {
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
 	NoStreamWarm bool
+	// SeedSpace fills the page space at the end of a placement
+	// from the sessions' use counts
+	// (devTier.fillSpaceFromUses).
+	SeedSpace bool
 	// Persist composes each decode block's launches into persistent kernels
 	// (persist.go): one cooperative grid per run of launches, phases
 	// separated by a grid barrier, the per-op kernels' own bodies.
@@ -756,6 +760,12 @@ type Stats struct {
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
 	StreamCacheHits, StreamCacheMisses, StreamCacheShort int
+	// SeededPages is the expert pages a placement filled the page space with
+	// from the sessions' use counts (devTier.fillSpaceFromUses), none of them a
+	// step's miss; SeedOrder is each of them as the fill took it, hottest
+	// last, by block and expert.
+	SeededPages int
+	SeedOrder   []SeededPage
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
@@ -1280,6 +1290,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
+	s.SeededPages += o.SeededPages
+	s.SeedOrder = append(s.SeedOrder, o.SeedOrder...)
 	s.CrossBlockEvictions += o.CrossBlockEvictions
 	s.StreamPageOuts += o.StreamPageOuts
 	s.SpaceRejoins += o.SpaceRejoins

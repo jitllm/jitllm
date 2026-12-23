@@ -172,7 +172,7 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 	}
 	cb.F = f
 	if cb.Rows, err = rows, rowsErr; err != nil {
-		cb.RowsWhy, errs[1] = declineOf(err), err
+		cb.RowsWhy, errs[1], cb.RowsErr = declineOf(err), err, err
 	}
 	return cb, errs
 }
@@ -553,7 +553,20 @@ func (e *Exec) AccountOn(dev string) (nn.Account, bool) {
 	if dev != nn.CPU {
 		return nn.Account{}, false
 	}
-	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err()}, true
+	return nn.Account{Steps: e.steps, Forms: e.Composed(), Asks: e.comp.forms.Asks(), Composing: e.comp.forms.Took(), Passes: e.comp.forms.PassTimes(), FormErr: e.comp.Err(),
+		RowsDeclined: e.rowsDeclined()}, true
+}
+
+// rowsDeclined is every block of the device whose form of several rows was
+// refused.
+func (e *Exec) rowsDeclined() []nn.RowsDecline {
+	var ds []nn.RowsDecline
+	for li, cb := range e.blocks {
+		if cb != nil && cb.F != nil && cb.Rows == nil {
+			ds = append(ds, nn.RowsDecline{Block: li, Why: cb.RowsWhy, Err: cb.RowsErr})
+		}
+	}
+	return ds
 }
 
 // BeginPrefill starts a prompt as a phase of the device's workers, on its
@@ -678,6 +691,8 @@ type Step struct {
 	Tensors           Tensors
 	RecLi, Slot       int
 	RecState, RecConv unsafe.Pointer
+	// Prompt says the row is a prompt's (Row.Prompt).
+	Prompt bool
 }
 
 // Run runs block li's form of one row over st, its weights bound by b, or
@@ -705,7 +720,7 @@ func (e *Exec) Run(li int, st *Step, b *Bindings) (nn.Decline, error) {
 	r := Row{X: st.X, Stride: st.Stride, CS: st.CS, Side: st.Side, Pages: hb.Pages,
 		KeyStart: hb.KeyStart, Pos: st.Pos, PagePos: hb.PagePos, Tok: st.Tok, Toks: st.Toks, RecLi: st.RecLi, Weights: w,
 		Faults: st.Faults, Keys: hb.Keys, Values: hb.Values, RecState: st.RecState, RecConv: st.RecConv, Slot: st.Slot,
-		Hists: hb.Hists, Req: st.Req, Cut: st.Cut}
+		Hists: hb.Hists, Req: st.Req, Cut: st.Cut, Prompt: st.Prompt}
 	if err := e.rows.Row(li, cb, &r); err != nil {
 		return nn.DeclineServes, err
 	}
