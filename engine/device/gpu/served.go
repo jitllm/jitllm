@@ -394,6 +394,7 @@ func (g *devTier) statedDevice(lanes int) composer.Device {
 		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
+		dev.LdMatrix = backend.TileLdMatrix(g.dev)
 		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
 	}
 	return dev
