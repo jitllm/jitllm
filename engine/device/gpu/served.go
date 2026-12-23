@@ -264,6 +264,43 @@ func (g *devTier) launchWords() int {
 	return g.launch
 }
 
+// residentThreads is the threads the card holds resident, which the
+// composer sizes a split's segments and a launch's wave against
+// (composer.Device.Slots): the runtime's own count where it reports one,
+// else the card's profile -- the probe measured the residency where
+// nothing stated it, and a derived profile states the card's units times
+// the threads its architecture documents one holding (cost.Stated.Threads)
+// -- else that same product read here.
+//
+// Metal reports 0, stating its cores and not their threads, and
+// so does a Vulkan device whose driver carries no core-count extension; at
+// 0 the composer sizes from a constant that is one card's count (RULE 11e),
+// and the split, the flash split, the prologue's wave, the lowering's
+// residency and Siblings' join all stop asking the device anything.
+//
+// Asked once, as launchWords is: the profile is a tune-store read and the
+// architecture a parse of archs.json, and neither answer changes while the
+// tier is open.
+func (g *devTier) residentThreads() int {
+	if !g.threadsSet {
+		g.threads = g.dev.Slots()
+		if g.threads <= 0 && g.Profile != nil {
+			if p, ok := g.Profile(g.dev); ok {
+				g.threads = p.Device.Slots
+			}
+		}
+		if g.threads <= 0 {
+			if a, ok := g.dev.(backend.Architected); ok {
+				if arch, err := backend.ArchOf(g.dev.API(), a.Arch()); err == nil {
+					g.threads = units(g.dev) * arch.UnitThreads
+				}
+			}
+		}
+		g.threadsSet = true
+	}
+	return g.threads
+}
+
 // units is the device's multiprocessors where its backend says, else 0.
 func units(d backend.Device) int {
 	if m, ok := d.(backend.MultiprocessorDevice); ok {
@@ -350,7 +387,7 @@ func (g *devTier) composerDevice(lanes int) composer.Device {
 // statedDevice is composerDevice without what is measured or narrowed on
 // the card as it runs: what its API and its make state of it.
 func (g *devTier) statedDevice(lanes int) composer.Device {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.residentThreads(), Lanes: lanes, Units: units(g.dev),
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),

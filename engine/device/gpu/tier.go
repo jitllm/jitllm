@@ -2280,6 +2280,9 @@ type devShared struct {
 	// launch is launchWords' answer, asked once where launchSet.
 	launch    int
 	launchSet bool
+	// threads is residentThreads' answer, asked once where threadsSet.
+	threads    int
+	threadsSet bool
 }
 
 // GPU serves decode matvecs and whole blocks from one or more devices. It is a
