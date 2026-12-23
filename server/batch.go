@@ -335,6 +335,10 @@ type row struct {
 	// keeping its last token unrun.
 	history int
 	unfed   bool
+	// from is the leading positions of the prompt that rebuild a named
+	// session's history for one of its choices (GenerateOptions.from): the
+	// request's own prompt, and its counts, start after them.
+	from int
 	// fresh says the row's sequence starts with its prompt (no
 	// continue_session), so a prompt cut short is reset rather than kept.
 	fresh bool
@@ -728,8 +732,8 @@ func (r *row) started() {
 		SessionID:    r.s.id,
 		ModelID:      lm.id,
 		Ephemeral:    r.ephemeral,
-		PromptTokens: len(r.ids) - r.history,
-		Restored:     r.restored,
+		PromptTokens: len(r.ids) - r.history - r.from,
+		Restored:     max(r.restored-r.from, 0),
 		QueuedFor:    r.waited,
 		QueueDepth:   r.depth,
 		DeviceBlocks: devBlocks,
@@ -741,7 +745,7 @@ func (r *row) started() {
 		Tools:        r.tools,
 	}})
 	if r.echo {
-		r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: lm.m.Vocab.Decode(r.ids[r.history:]), Index: -1}})
+		r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: lm.m.Vocab.Decode(r.ids[r.history+r.from:]), Index: -1}})
 	}
 	r.decodeStart = time.Now()
 }
@@ -1532,6 +1536,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		s:           s,
 		ids:         ids,
 		history:     held,
+		from:        o.from,
 		restored:    restored,
 		fed:         restored,
 		seal:        store && whole == nil,
@@ -1669,14 +1674,14 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
 		Reason:           res.reason,
 		StopMatched:      res.stop,
-		PromptTokens:     len(ids) - held,
+		PromptTokens:     len(ids) - held - o.from,
 		CompletionTokens: res.n,
 		Prefill:          r.prefill,
 		Decode:           res.decode,
 		TokensPerSecond:  rate,
 		BytesPerToken:    lm.m.BytesPerToken(),
 		Position:         s.ms.Pos() + len(s.unfed),
-		Restored:         r.restored,
+		Restored:         max(r.restored-o.from, 0),
 		Truncated:        res.reason == FinishMaxTokens && s.ms.Pos()+len(s.unfed) >= s.ms.Limit(),
 	}})
 }
