@@ -241,7 +241,7 @@ func batchSeamMovesWith(t *testing.T, p string, bound float64, relocate bool, mo
 			// script writes, and no squeeze the attach fits makes a block move.
 			base := []gpu.Option{gpu.WithDevices("gpu:0"), gpu.WithDeviceTune(gpu.TuneOff)}
 			if arm.squeeze {
-				base = relocOpts(gpu.WithDevices("gpu:0"))
+				base = relocOpts()
 			}
 			open := func(opts ...gpu.Option) *gpu.GPU {
 				g, err := openGPU(t, append(base[:len(base):len(base)], opts...)...)

@@ -1710,6 +1710,17 @@ type Spiller interface{ SpillAfter(li int) bool }
 // RoomReporter moves whenever any device may have gained room.
 type RoomReporter interface{ RoomGen() uint64 }
 
+// RoomAsker says what block li's last offer asked of a card, placed or
+// refused -- its weights, its history or recurrent state, its norms -- and
+// whether it was offered one: what a block takes on a card, which its
+// weights alone do not order.
+type RoomAsker interface{ RoomAsked(li int) (uint64, bool) }
+
+// OptionalFormer forms again the optional parts a device gave back for room
+// (the rows' walks), where the room they take is left past its blocks and
+// the history's next growth, as a placement forms them.
+type OptionalFormer interface{ FormOptional() }
+
 // Squeezer is a device whose budget a floor on its free memory lowered below
 // what it holds: until its blocks leave, Squeezed is true and it refuses the
 // history a step reserves, so the caller relocates them. A caller with

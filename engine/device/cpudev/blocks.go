@@ -1,6 +1,8 @@
 package cpudev
 
 import (
+	"math/bits"
+	"slices"
 	"unsafe"
 
 	"github.com/jitllm/jitllm/graph"
@@ -62,9 +64,9 @@ type Blocks struct {
 	rowsTab, posTab, tokTab, recDesc []uint32
 	// zeroReq is the request words a call binds where the step gives none
 	// (nn.RequestDevice): its type 0 and every marker row 0.
-	zeroReq               []uint32
-	xpad, sidePad, cutPad []float32
-	fpages                []uint32
+	zeroReq                      []uint32
+	xpad, sidePad, cutPad, cutIn []float32
+	fpages                       []uint32
 	// FaultRow reads a row's history from one past where it starts,
 	// FaultWrite writes it one before its position, FaultPage reads a call's
 	// first page from another, and FaultKeysFirst runs a bidirectional run's
@@ -95,7 +97,7 @@ func (bl *Blocks) Row(li int, cb *Block, r *Row) error {
 		b.Side = r.Side[cb.SideOff:]
 	}
 	if cb.Cut > 0 {
-		cutIO(b, cb.Graph, r.Cut, b.Side, r.X)
+		bl.cutIO(b, cb.Graph, cb.CutReads, r.Cut, b.Side, r.X)
 	}
 	bl.pos1 = [2]uint32{1, uint32(r.Pos)}
 	b.Pos = bl.pos1[:]
@@ -147,16 +149,57 @@ type Rows struct {
 	Cut   []float32
 	CutW  int
 	Graph *graph.Graph
+	// CutReads is the streams past the first that Graph reads (cutReads).
+	CutReads uint64
 }
 
-// cutIO binds a block cut in two's buffers apart (Call.IO): its cut row,
-// its side input where its graph reads one, and the residual it writes.
-func cutIO(b *Bound, g *graph.Graph, cut, side, x []float32) {
-	b.IO[0] = unsafe.Pointer(unsafe.SliceData(cut))
-	if len(g.In) > 1 {
-		b.IO[1] = unsafe.Pointer(unsafe.SliceData(side))
+// cutReads is the residual streams past the first, as bits, that the second
+// half g of a block cut in two reads as inputs of its own: a stream only an
+// op past the experts reads from the block's input, not one the first half
+// made and the cut row carries.
+func cutReads(g *graph.Graph) uint64 {
+	var m uint64
+	for k := 1; k < len(g.Out) && k < 64 && k < len(g.In); k++ {
+		for _, o := range g.Ops {
+			if slices.Contains(o.In, g.In[k]) {
+				m |= 1 << k
+				break
+			}
+		}
 	}
-	b.IO[len(g.In)] = unsafe.Pointer(unsafe.SliceData(x))
+	return m
+}
+
+// cutIO binds a block cut in two's buffers apart (Call.IO): its cut row, the
+// residual streams past the first it reads, its side input where its graph
+// reads one, and the streams it writes, each at its offset in x. The form is
+// made with every input and output a buffer of its own, so the streams it
+// reads are copies, the rows' own planes being the ones it writes; reads is the
+// streams the graph reads (cutReads), the others bound where they are.
+func (bl *Blocks) cutIO(b *Bound, g *graph.Graph, reads uint64, cut, side, x []float32) {
+	streams := len(g.Out)
+	w := b.N * g.Values[g.Out[0]].Width
+	if need := bits.OnesCount64(reads) * w; len(bl.cutIn) < need {
+		bl.cutIn = make([]float32, need)
+	}
+	at := 0
+	b.IO[0] = unsafe.Pointer(unsafe.SliceData(cut))
+	for k := 1; k < streams; k++ {
+		if reads&(1<<k) == 0 {
+			b.IO[k] = unsafe.Pointer(&x[k*b.Stride])
+			continue
+		}
+		in := bl.cutIn[at : at+w]
+		at += w
+		copy(in, x[k*b.Stride:k*b.Stride+w])
+		b.IO[k] = unsafe.Pointer(unsafe.SliceData(in))
+	}
+	if len(g.In) > streams {
+		b.IO[len(g.In)-1] = unsafe.Pointer(unsafe.SliceData(side))
+	}
+	for k := range streams {
+		b.IO[len(g.In)+k] = unsafe.Pointer(&x[k*b.Stride])
+	}
 }
 
 const (
@@ -257,7 +300,7 @@ func (bl *Blocks) calls(li int, f *Form, in *Rows, lo, hi int, stash uint8) erro
 			Pages: bl.faultPages(in.Pages, in.PagePos, end), Side: bside, Weights: in.Weights, Keys: in.Keys, Values: in.Values,
 			Hists: in.Hists, Req: bl.req(in.Req, f.Rows), IO: bl.places.of(f.Places)}
 		if bcut != nil {
-			cutIO(b, in.Graph, bcut, bside, bx)
+			bl.cutIO(b, in.Graph, in.CutReads, bcut, bside, bx)
 		}
 		bl.posTab[0] = uint32(k)
 		for i := range f.Rows {

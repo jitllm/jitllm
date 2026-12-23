@@ -372,6 +372,63 @@ func TestACardKeepsOneFloorAcrossItsTiers(t *testing.T) {
 	}
 }
 
+// TestACardsFloorPlanReadsWhatASqueezeGaveBack: a plan read while another
+// tier on the card's pool holds its lock -- a squeeze giving its walks and
+// blocks back -- waits for it, and reads the card's free memory after the
+// bytes it gave left the card: they are not asked again, and with them the
+// shortfall is met. The violation, free memory read before the holdings,
+// asks the shortfall a second time; on a card those blocks moved off
+// for nothing, the band passed, and the budgets grew back while the memory
+// was still held (engine.TestASiblingTierKeepsItsParentsFloor).
+func TestACardsFloorPlanReadsWhatASqueezeGaveBack(t *testing.T) {
+	const floor, opened, short = 2 << 30, 4 << 30, 1 << 30
+	fd := &fakeDev{free: floor - short, total: 16 << 30}
+	pool := NewPool("card", 2*opened)
+	var gs [2]*GPU
+	for i := range gs {
+		g, err := New([]Slot{{Dev: fd, Bytes: opened, Floor: floor, Pool: pool}}, WithDeviceTune(TuneOff), WithoutKeepFreeWatch())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer g.Close()
+		setWatched(g.devs, true)
+		d := g.devs[0]
+		d.mu.Lock()
+		d.used = 3 << 30
+		d.mu.Unlock()
+		gs[i] = g
+	}
+	read := make(chan struct{}, 4)
+	fd.onMem = func() { read <- struct{}{} }
+	squeezing := gs[1].devs[0]
+	squeezing.mu.Lock()
+	done := make(chan struct{})
+	var since [2]time.Time
+	go func() {
+		defer close(done)
+		gs[0].keepFloor(gs[0].devs[0], &since[0], time.Now())
+	}()
+	// The plan reads the card, or waits at the squeezing tier's lock.
+	select {
+	case <-read:
+	case <-time.After(200 * time.Millisecond):
+	}
+	gave := uint64(short + keepBand)
+	squeezing.used -= gave
+	fd.free += gave
+	squeezing.mu.Unlock()
+	<-done
+	gs[1].keepFloor(squeezing, &since[1], time.Now())
+	for i, g := range gs {
+		b, st := g.Budgets()[0], g.Stats()
+		t.Logf("tier %d: budget %d, holds %d, %d shrink(s)", i, b.Limit, b.Used, st.KeepFreeShrinks)
+		if b.Limit != opened || st.KeepFreeShrinks != 0 {
+			t.Errorf("tier %d: the squeeze beside it gave the shortfall and the band back while the plan waited, and the plan asked it %d more (%d shrink(s))",
+				i, sat(opened, b.Limit), st.KeepFreeShrinks)
+		}
+	}
+}
+
 // TestACardsFloorPlanCountsWhatIsOnItsWay: two tiers on one card's pool,
 // one reading the card twice before the other has applied the first plan --
 // its watch slower to read it ("unread"), or waiting for a step to end to

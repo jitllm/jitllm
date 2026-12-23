@@ -32,7 +32,11 @@ func TestRefusedBlocksCostNothing(t *testing.T) {
 			n := m.Cfg.NLayer
 			for _, div := range []uint64{8, 4, 2} {
 				budget := m.WeightBytes() / div
-				g, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(budget)))...)
+				// No ragged step runs here, so none is stated: the tier forms no per-row head
+				// (gpu.Config.StepRows), which openGPU would otherwise reserve at the
+				// server's width out of a budget this small.
+				g, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(budget)),
+					gpu.WithConfig(func(c *gpu.Config) { c.StepRows = 0 }))...)
 				if err != nil || g == nil {
 					noDevice(t, "device", err)
 				}

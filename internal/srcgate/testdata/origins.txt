@@ -980,6 +980,7 @@ context	engine/device/gpu/cardhits.go	"the copy of a streamed block's input rows
 context	engine/device/gpu/cardhits.go	"the missed block's input rows: %v"
 bug	engine/device/gpu/cardhits.go	"tier: block %d's form over banks in pages does not run on the card alone"	a cached streamed block's form reads its pages through its own table (cardBlock admits no other): an invariant
 bug	engine/device/gpu/cardhits.go	"tier: block %d's selection of %d bytes and table of %d outgrow the card's logs (%d, %d)"	the logs are sized at placement from every streamed block (cardBufs) and cardBlock checks them: an invariant
+context	engine/device/gpu/codekeep.go	"the composed %s: %w"
 context	engine/device/gpu/codekeep.go	"%s"
 bug	engine/device/gpu/codekeep.go	"the composed %s of a block formed from its plan binds otherwise than the block placed: a step composes nothing"
 bug	engine/device/gpu/chain.go	"a chained block was paged out before its submission"	the chain holds every block it names (holdPages) before its prologue: an invariant
@@ -1047,6 +1048,7 @@ input	engine/device/gpu/keepfree.go	"%q names no device; want cpu or one device 
 input	engine/device/gpu/keepfree.go	"%q names no one device; give the figure alone for every device"
 input	engine/device/gpu/keepfree.go	"a floor needs a figure; want a number with an optional K/M/G/T, or a percent"
 input	engine/device/gpu/keepfree.go	"keeping %q of a device free leaves it nothing; a floor is a share below 100%%"
+limit	engine/device/gpu/keepfree.go	"a paged-out block needs %d bytes and the budget holds no slot for it beside the %d that stay (%d of %d used)"	the budget the caller or a free-memory floor set holds no slot to swap a block through, and the blocks move off
 limit	engine/device/gpu/keepfree.go	"%.2f GiB held over a %.2f GiB budget its free-memory floor left"	the device's free memory below the floor the caller set: another process took it, and the blocks move off
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q names %s twice"
 input	engine/device/gpu/keepfree.go	"tier: -keep-free %q: two figures for every device; name the device each is for (cuda:0=2G)"
