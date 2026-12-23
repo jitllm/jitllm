@@ -334,6 +334,8 @@ type devTier struct {
 	// on this view (formingAs), 0 outside one: the view's session's
 	// otherwise (viewKey).
 	formAs int
+	// missTurn counts the steps WithMissAlternate has taken turns over.
+	missTurn int
 }
 
 // newDevice builds the device's view over sh: lane0, the zero session, and

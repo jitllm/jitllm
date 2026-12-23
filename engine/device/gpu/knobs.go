@@ -40,6 +40,7 @@ type knobs struct {
 	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	missAlternate bool        // a full space's missing steps run on the host and upload by turns
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
@@ -269,6 +270,11 @@ func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFau
 func WithMissRates(upload, host float64) Option {
 	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
 }
+
+// WithMissAlternate has a step missing a full space's pages run them on the
+// host and upload them by turns, so both costs are measured on one cache
+// state.
+func WithMissAlternate(on bool) Option { return func(o *openOpts) { o.kb.missAlternate = on } }
 
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }
