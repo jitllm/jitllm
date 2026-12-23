@@ -109,6 +109,10 @@ type modelOpts struct {
 	// partsBeside has the text instance NewInstance makes compose its CPU
 	// parts beside a WithAttach placement (Instance.partsWait).
 	partsBeside bool
+	// cardHistory says the caller has a card take the instance's blocks
+	// (WithAttach, or a card named by WithDevices): its history's default
+	// width is the card's, not the CPU's.
+	cardHistory bool
 	// growDebug traces -gpu-grow's per-token adoption decisions.
 	growDebug bool
 
