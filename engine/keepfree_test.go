@@ -294,14 +294,21 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 				return false
 			}
 			step(16)
+			// The rows' walks a squeeze gives back first form again once the
+			// memory is back (Instance.reclaim, gpu.GPU.FormOptional).
+			walks := walksOf(g)
+			if watch && walks == 0 {
+				t.Fatalf("the placement formed no rows' walks: the gate cannot see them come back")
+			}
 			var base keepLedger
 			for cycle := 0; cycle < 3; cycle++ {
 				s0 := g.Stats()
-				// A sixteenth of what the model holds below the floor: with
-				// the watch's band, less than its blocks, so moving some of
-				// them keeps it. Whole, more than the model: every block and
-				// the projection go.
-				take := freeOn(t, raw) - floor + used/16
+				// A sixteenth of what the model holds below the floor, past
+				// its rows' walks, which go first (walksOf): with the
+				// watch's band, less than its blocks, so moving some of them
+				// keeps it. Whole, more than the model: every block and the
+				// projection go.
+				take := freeOn(t, raw) - floor + used/16 + walksOf(g)
 				if whole {
 					take = freeOn(t, raw) - floor + used + 256<<20
 				}
@@ -323,6 +330,10 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 					t.Fatalf("cycle %d: %.2f GiB taken below the floor: shrink %v, %d block(s) relocated, %d of %d on the card, projection there %v (%q)",
 						cycle, float64(take)/(1<<30), shrunk, went, st.GPULayers(), m.Cfg.NLayer, st.HeadOnDevice(), g.Err())
 				}
+				if w := walksOf(g); w != 0 {
+					release()
+					t.Fatalf("cycle %d: %d block(s) moved off the card while its rows' walks held %d bytes", cycle, went, w)
+				}
 				if f := freeOn(t, raw); !whole && f < floor {
 					t.Errorf("cycle %d: after %d block(s) left, %.2f GiB free under a %.2f GiB floor",
 						cycle, went, float64(f)/(1<<30), float64(floor)/(1<<30))
@@ -335,6 +346,10 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 				if st.GPULayers() != m.Cfg.NLayer || st.Reclaims() != st.Relocations() || !st.HeadOnDevice() {
 					t.Fatalf("cycle %d: memory back: %d of %d on the card, %d reclaimed of %d relocated, projection there %v (%q)",
 						cycle, st.GPULayers(), m.Cfg.NLayer, st.Reclaims(), st.Relocations(), st.HeadOnDevice(), g.Err())
+				}
+				if w := walksOf(g); w != walks {
+					t.Fatalf("cycle %d: memory back, every block back, and the rows' walks hold %d bytes, %d before the squeeze gave them back",
+						cycle, w, walks)
 				}
 				l := ledgerOf(g, m, st)
 				t.Logf("cycle %d: %d block(s) to the CPU and back; card ledger %d, backend %d, pool %d, frames %d, heap %d",
@@ -357,11 +372,342 @@ func TestAFloorMovesBlocksOffTheCardAndBack(t *testing.T) {
 	}
 }
 
+// TestWalksGivenToAPeerComeBack: two models on one card's pool, the first
+// with room for its blocks and its rows' walks and little more. The second
+// model's block takes its room from the first's walks (fromPeer gives them
+// before any block pages); the second model closed, the room is back, and
+// the first's next tokens form its walks again, as many bytes as its
+// placement formed, coherent with the host. No budget moved, so nothing but
+// the room report brings them back: against a card that forms the walks only
+// at a placement or a raised budget, they stay given.
+func TestWalksGivenToAPeerComeBack(t *testing.T) {
+	m, ids, _ := relocationModel(t)
+	ids = ids[:48]
+	host := relocRun(t, m, nil, ids, false)
+	ref := swaTierWith(t)
+	band := swaMedian(relocRun(t, m, ref, ids, false), host, 0)
+	ref.Close()
+	bound := max(1e-3, 10*band)
+	probe, err := openGPU(t, relocOpts()...)
+	if err != nil || probe == nil {
+		noDevice(t, "device", err)
+	}
+	ps := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+	ps.SetDevice(probe)
+	for _, id := range ids[:16] {
+		if _, err := ps.Forward(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	placed, walks := placedBytes(probe), walksOf(probe)
+	ps.Close()
+	probe.Close()
+	if walks == 0 {
+		t.Fatalf("the placement formed no rows' walks: the gate cannot see them come back")
+	}
+	whole := placed + walks + 64<<20
+	reg := gpu.NewPoolRegistry()
+	ga, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
+	if err != nil || ga == nil {
+		noDevice(t, "device", err)
+	}
+	defer ga.Close()
+	st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+	defer st.Close()
+	st.SetDevice(ga)
+	st.SetRelocate(true)
+	n := m.Cfg.NLayer
+	var errs []float64
+	pos := 0
+	step := func(k int) {
+		for ; k > 0 && pos < len(ids); k-- {
+			lg, err := st.Forward(ids[pos])
+			if err != nil {
+				t.Fatalf("position %d: %v", pos, err)
+			}
+			errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
+			pos++
+		}
+	}
+	step(16)
+	if st.GPULayers() != n || walksOf(ga) != walks {
+		t.Fatalf("under %d bytes: %d of %d blocks placed, walks %d of %d: the gate tests nothing",
+			whole, st.GPULayers(), n, walksOf(ga), walks)
+	}
+	gb, err := openGPU(t, relocOpts(gpu.WithBudget(sched.Bytes(whole)), gpu.WithPoolRegistry(reg))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mb, err := model.Open(jlmOf(t, testmodels.Path("Llama-3.2-1B-Instruct-Q4_K_M.jlm")))
+	if err != nil {
+		gb.Close()
+		t.Fatal(err)
+	}
+	sb := testInstance(t, mb, 64, WithKVPrewarm(false))
+	if err := sb.SetDeviceLayers(gb, 1); err != nil || sb.GPULayers() != 1 {
+		sb.Close()
+		gb.Close()
+		mb.Close()
+		t.Fatalf("the second model placed %d blocks, not 1: %v %q", sb.GPULayers(), err, gb.Err())
+	}
+	given := walksOf(ga)
+	sb.Close()
+	gb.Close()
+	mb.Close()
+	if given >= walks || st.GPULayers() != n {
+		t.Fatalf("the second model's block took no walk: walks %d of %d, %d of %d blocks on the card: the gate tests nothing",
+			given, walks, st.GPULayers(), n)
+	}
+	step(8)
+	if got := walksOf(ga); got != walks || st.GPULayers() != n {
+		t.Fatalf("the second model closed: the rows' walks hold %d bytes, %d at the placement, %d beside it; %d of %d blocks",
+			got, walks, given, st.GPULayers(), n)
+	}
+	t.Logf("the peer's block took %d of the walks' %d bytes; it closed, and they hold %d again", walks-given, walks, walks)
+	slices.Sort(errs)
+	if d := errs[len(errs)/2]; d > bound {
+		t.Fatalf("the run parts from the host by %.2e, past %.2e", d, bound)
+	}
+}
+
+// TestABlockComesBackBeforeTheWalks: a floor squeezes the card by the rows'
+// walks and some blocks, which move off it. The memory comes back in two parts: first all but 64 MiB
+// of what the blocks and the walks held, and the raise forms the walks in
+// the room the blocks that left would take, before they are offered. The
+// blocks outrank the walks: the next tokens bring every block back, the
+// walks giving the room they took; with the rest back the walks form again.
+// Against a card that declines a resident block for room its own walks
+// hold, the blocks stay on the host.
+func TestABlockComesBackBeforeTheWalks(t *testing.T) {
+	m, ids, used := relocationModel(t)
+	ids = ids[:64]
+	spec := testdevices.One("cuda:0")
+	raw := rawDevice(t, spec)
+	defer raw.Close()
+	host := relocRun(t, m, nil, ids, false)
+	ref := swaTierWith(t, gpu.WithDevices(spec))
+	band := swaMedian(relocRun(t, m, ref, ids, false), host, 0)
+	ref.Close()
+	bound := max(1e-3, 10*band)
+	var widest uint64
+	for li := range m.Cfg.NLayer {
+		b, _ := m.BlockBytes(li)
+		widest = max(widest, b)
+	}
+	floor := freeOn(t, raw) - (used + 2<<30)
+	g, err := openGPU(t, relocOpts(gpu.WithDevices(spec), gpu.WithKeepFreeEvery(20*time.Millisecond),
+		gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))...)
+	if err != nil || g == nil {
+		noDevice(t, spec, err)
+	}
+	defer g.Close()
+	st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+	defer st.Close()
+	st.SetDevice(g)
+	st.SetRelocate(true)
+	n := m.Cfg.NLayer
+	var errs []float64
+	pos := 0
+	step := func(k int) {
+		for ; k > 0 && pos < len(ids); k-- {
+			lg, err := st.Forward(ids[pos])
+			if err != nil {
+				t.Fatalf("position %d: %v", pos, err)
+			}
+			errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
+			pos++
+		}
+	}
+	wait := func(done func(gpu.Stats) bool) bool {
+		for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if done(g.Stats()) {
+				return true
+			}
+		}
+		return false
+	}
+	step(16)
+	s0, walks := g.Stats(), walksOf(g)
+	if st.GPULayers() != n || walks == 0 {
+		t.Fatalf("%d of %d blocks placed, walks %d bytes: the gate tests nothing", st.GPULayers(), n, walks)
+	}
+	take := freeOn(t, raw) - floor + walks + 3*widest
+	release := hold(t, raw, take)
+	defer func() { release() }()
+	if !wait(func(s gpu.Stats) bool { return s.KeepFreeShrinks > s0.KeepFreeShrinks }) {
+		t.Fatalf("%.2f GiB taken below the floor and the budget did not fall", float64(take)/(1<<30))
+	}
+	step(8)
+	went := st.Relocations()
+	if went == 0 || walksOf(g) != 0 {
+		t.Fatalf("squeezed by the walks and three blocks: %d block(s) moved, walks %d bytes: the gate tests nothing",
+			went, walksOf(g))
+	}
+	// The raise's room past what the card holds now: the room it held before
+	// the squeeze, less 64 MiB (keepBand is the 256 MiB the watch leaves).
+	s1 := g.Stats()
+	room := s0.BudgetUsed - 64<<20 - s1.BudgetUsed
+	back := freeOn(t, raw) + take - floor - 256<<20
+	if back <= room {
+		t.Fatalf("the memory coming back holds %d bytes past the floor, not the %d the raise is to give", back, room)
+	}
+	rest := back - room
+	releaseRest := hold(t, raw, rest)
+	release()
+	release = releaseRest
+	if !wait(func(s gpu.Stats) bool { return s.KeepFreeGrows > s1.KeepFreeGrows }) {
+		t.Fatalf("part of the memory came back and the budget did not rise")
+	}
+	raised := walksOf(g)
+	if raised == 0 {
+		t.Fatalf("the raise formed no walk beside the blocks that left (%q): the gate tests nothing", g.Err())
+	}
+	step(8)
+	if st.GPULayers() != n || st.Reclaims() != st.Relocations() {
+		t.Fatalf("room for every block: %d of %d on the card, %d reclaimed of %d relocated, walks %d bytes at the raise, %d now (%q)",
+			st.GPULayers(), n, st.Reclaims(), st.Relocations(), raised, walksOf(g), g.Err())
+	}
+	t.Logf("%d block(s) moved off; the raise formed %d of the walks' %d bytes, and every block came back beside %d",
+		went, raised, walks, walksOf(g))
+	s2 := g.Stats()
+	release()
+	release = func() {}
+	if !wait(func(s gpu.Stats) bool { return s.KeepFreeGrows > s2.KeepFreeGrows }) {
+		t.Fatalf("the memory came back and the budget did not rise")
+	}
+	step(8)
+	if got := walksOf(g); got != walks || st.GPULayers() != n {
+		t.Fatalf("the memory back: walks %d of %d bytes, %d of %d blocks", got, walks, st.GPULayers(), n)
+	}
+	slices.Sort(errs)
+	if d := errs[len(errs)/2]; d > bound {
+		t.Fatalf("the run parts from the host by %.2e, past %.2e", d, bound)
+	}
+}
+
+// TestASettledFloorRelocatesWhatCannotPageIn: a card whose budget holds no
+// slot to swap a paged-out block through, with relocation on, moves blocks
+// off until what stays pages in, and runs, coherent with the host; with the
+// room back, every block returns. Two ways the slots go: a floor's squeeze no
+// step answers for keepSettleAfter pages the weights out where they are
+// (KeepFreePaged), every page and walk less half a block taken below the
+// floor, so the free memory sits over it and the watch squeezes no further;
+// and a budget the caller lowers to what stays and half a block. Against a
+// reservation that does not see the starved slots (devTier.pagesStarve), the
+// first token ends with the device declining block 0: nothing can be paged
+// out.
+func TestASettledFloorRelocatesWhatCannotPageIn(t *testing.T) {
+	m, ids, used := relocationModel(t)
+	ids = ids[:48]
+	spec := testdevices.One("cuda:0")
+	raw := rawDevice(t, spec)
+	defer raw.Close()
+	host := relocRun(t, m, nil, ids, false)
+	ref := swaTierWith(t, gpu.WithDevices(spec))
+	band := swaMedian(relocRun(t, m, ref, ids, false), host, 0)
+	ref.Close()
+	bound := max(1e-3, 10*band)
+	var widest uint64
+	for li := range m.Cfg.NLayer {
+		b, _ := m.BlockBytes(li)
+		widest = max(widest, b)
+	}
+	for _, floored := range []bool{true, false} {
+		t.Run(map[bool]string{true: "floor", false: "budget"}[floored], func(t *testing.T) {
+			floor := freeOn(t, raw) - (used + 2<<30)
+			o := []gpu.Option{gpu.WithDevices(spec)}
+			if floored {
+				o = append(o, gpu.WithKeepFreeEvery(20*time.Millisecond),
+					gpu.WithKeepFree(gpu.KeepFree{Named: map[string]sched.Mem{gpu.DeviceName(spec): sched.Bytes(floor)}}))
+			}
+			g, err := openGPU(t, relocOpts(o...)...)
+			if err != nil || g == nil {
+				noDevice(t, spec, err)
+			}
+			defer g.Close()
+			st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
+			defer st.Close()
+			st.SetDevice(g)
+			st.SetRelocate(true)
+			n := m.Cfg.NLayer
+			if st.GPULayers() != n {
+				t.Fatalf("%d of %d blocks placed under a floor that leaves room for them all", st.GPULayers(), n)
+			}
+			var errs []float64
+			pos := 0
+			step := func(k int) {
+				for ; k > 0 && pos < len(ids); k-- {
+					lg, err := st.Forward(ids[pos])
+					if err != nil {
+						t.Fatalf("position %d: %v", pos, err)
+					}
+					errs = append(errs, swaNMSE(lg[:min(len(lg), swaSlice)], host[pos]))
+					pos++
+				}
+			}
+			wait := func(done func(gpu.Stats) bool) bool {
+				for end := time.Now().Add(15 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+					if done(g.Stats()) {
+						return true
+					}
+				}
+				return false
+			}
+			step(16)
+			s0 := g.Stats()
+			limit := g.Budgets()[0].Limit
+			release := func() {}
+			if floored {
+				take := freeOn(t, raw) - floor + walksOf(g) + s0.ResidentPageBytes - widest/2
+				release = hold(t, raw, take)
+				if !wait(func(s gpu.Stats) bool { return s.KeepFreePaged > s0.KeepFreePaged }) {
+					release()
+					t.Fatalf("%.2f GiB taken below the floor: the squeeze never settled in place (shrinks %d, paged %d)",
+						float64(take)/(1<<30), g.Stats().KeepFreeShrinks-s0.KeepFreeShrinks, g.Stats().KeepFreePaged-s0.KeepFreePaged)
+				}
+			} else if _, err := g.SetBudget(s0.BudgetUsed - s0.ResidentPageBytes - walksOf(g) + widest/2); err != nil {
+				t.Fatal(err)
+			}
+			if s := g.Stats(); s.Slots != 0 || s.ResidentPageBytes != 0 {
+				release()
+				t.Fatalf("%d slot(s) and %d resident page bytes left: no block is starved, the gate tests nothing",
+					s.Slots, s.ResidentPageBytes)
+			}
+			r0 := st.Relocations()
+			step(8)
+			went := st.Relocations() - r0
+			if went == 0 {
+				release()
+				t.Fatalf("a budget with no slot ran 8 tokens and moved no block off the card (%q)", g.Err())
+			}
+			t.Logf("no slot: %d of %d block(s) moved to the CPU, %d on the card", went, n, st.GPULayers())
+			release()
+			if floored && !wait(func(s gpu.Stats) bool { return s.KeepFreeGrows > s0.KeepFreeGrows }) {
+				t.Fatalf("the memory came back and the budget did not rise")
+			}
+			if !floored {
+				if _, err := g.SetBudget(limit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step(8)
+			if st.GPULayers() != n || st.Reclaims() != st.Relocations() {
+				t.Fatalf("room back: %d of %d on the card, %d reclaimed of %d relocated (%q)",
+					st.GPULayers(), n, st.Reclaims(), st.Relocations(), g.Err())
+			}
+			slices.Sort(errs)
+			if d := errs[len(errs)/2]; d > bound {
+				t.Fatalf("the starved run parts from the host by %.2e, past %.2e", d, bound)
+			}
+		})
+	}
+}
+
 // TestTwoTiersOnACardShareItsFloor: two tiers on one card, each running the
 // model, keep one floor through the registry a server passes: memory another
 // party takes below the floor comes off the two together once -- the
-// shortfall and the band, give or take a block each, about half from each --
-// the floor holds, and
+// shortfall and the band, give or take a block each, about half from each,
+// each tier's rows' walks before any of its blocks -- the floor holds, and
 // while the memory is held neither budget grows back; released, every block
 // returns to both, twice, and neither tier's ledger grows past where the
 // first cycle left it. The watches run on the test's clock
@@ -400,6 +746,10 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 	var gs [2]*gpu.GPU
 	var sts [2]*Instance
 	var ticks [2]chan time.Time
+	// Both tiers open before either places, so each opens at the card's own
+	// free memory: a tier reading the card after the other's weights has a
+	// budget short of them, which without the registry (the violation) is
+	// every byte the first tier spent.
 	for i := range gs {
 		ticks[i] = make(chan time.Time)
 		o := append([]gpu.Option{gpu.WithDevices(spec), gpu.WithKeepFreeTicks(ticks[i]),
@@ -412,6 +762,9 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 			noDevice(t, spec, err)
 		}
 		defer g.Close()
+		gs[i] = g
+	}
+	for i, g := range gs {
 		st := testInstance(t, m, relocMaxSeq, WithKVPrewarm(false))
 		defer st.Close()
 		st.SetDevice(g)
@@ -419,7 +772,7 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		if st.GPULayers() != m.Cfg.NLayer {
 			t.Fatalf("tier %d: %d of %d blocks placed under a floor that leaves room for both models (%q)", i, st.GPULayers(), m.Cfg.NLayer, g.Err())
 		}
-		gs[i], sts[i] = g, st
+		sts[i] = st
 	}
 	// A send returns once the tier's watch has finished the read before it.
 	now := time.Now()
@@ -466,9 +819,10 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		for i, g := range gs {
 			each[i] = g.Budgets()[0].Used
 		}
-		// Half of what one model holds below the floor: more than a
-		// block of either, so once and twice it part.
-		release := hold(t, raw, freeOn(t, raw)-floor+used/2)
+		// Half of what one model holds below the floor, past their rows'
+		// walks, which go first (walksOf): more than a block of either, so
+		// once and twice it part.
+		release := hold(t, raw, freeOn(t, raw)-floor+used/2+walksOf(gs[:]...))
 		need := floor + 256<<20 - freeOn(t, raw)
 		both := func() bool {
 			for _, g := range gs {
@@ -511,14 +865,20 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		// its own blocks rather than the first to step moving the
 		// card's share and the other paging.
 		even := min(each[0], each[1]) >= need/4 && max(sts[0].GPULayers(), sts[1].GPULayers()) <= min(sts[0].GPULayers(), sts[1].GPULayers())+2
+		// Each gives the same kind first: no block leaves a tier that still
+		// holds its walks.
+		kind := true
+		for i, g := range gs {
+			kind = kind && (sts[i].GPULayers() == m.Cfg.NLayer || g.Stats().OptionalBytes == 0)
+		}
 		paged := stat(func(s gpu.Stats) int { return s.KeepFreePaged })
-		if !once || regrew != 0 || free < floor || !even || paged != 0 {
+		if !once || regrew != 0 || free < floor || !even || !kind || paged != 0 {
 			release()
 			for i, g := range gs {
 				b, s := g.Budgets()[0], g.Stats()
-				t.Logf("tier %d: used %d of %d (pool %d of %d, floor %d), %d read(s), %d shrink(s), %d grow(s), %d paged, squeezed %v, %d relocated (%q)",
+				t.Logf("tier %d: used %d of %d (pool %d of %d, floor %d), %d read(s), %d shrink(s), %d grow(s), %d paged, squeezed %v, %d relocated, %d held by its walks (%q)",
 					i, b.Used, b.Limit, b.PoolUsed, b.PoolLimit, b.Floor, s.KeepFreeReads, s.KeepFreeShrinks, s.KeepFreeGrows,
-					s.KeepFreePaged, g.Squeezed(), sts[i].Relocations(), g.Err())
+					s.KeepFreePaged, g.Squeezed(), sts[i].Relocations(), s.OptionalBytes, g.Err())
 			}
 			t.Fatalf("cycle %d: %.2f GiB given back for %.2f short (%.2f and %.2f GiB), %d grow(s) while held, %.2f GiB free under a %.2f GiB floor, %d squeeze(s) paged in place",
 				cycle, float64(given)/(1<<30), float64(need)/(1<<30), float64(each[0])/(1<<30), float64(each[1])/(1<<30),
@@ -550,6 +910,16 @@ func twoTiersShareTheFloor(t *testing.T, shared bool, opts ...gpu.Option) (left 
 		}
 	}
 	return left
+}
+
+// walksOf is what gs's rows' walks hold (Stats.OptionalBytes): a floor's
+// squeeze takes their room before any block moves, so a gate that moves
+// blocks takes it past them.
+func walksOf(gs ...*gpu.GPU) (n uint64) {
+	for _, g := range gs {
+		n += g.Stats().OptionalBytes
+	}
+	return n
 }
 
 // TestAHostFloorPagesTheFramesAndBack: the host's free memory falling below
@@ -887,9 +1257,9 @@ func TestTwoModelsKeepOneHostFloor(t *testing.T) {
 
 // TestASiblingTierKeepsItsParentsFloor: a second model given a sibling of
 // a tier with a floor (GPU.ForModel) keeps the floor with the first: memory
-// another party takes below it moves blocks of both off the card, the
-// shortfall and the band once between them, and released, every block of
-// both comes back. The violation is a sibling that inherits no floor
+// another party takes below it comes off both -- their rows' walks first,
+// then blocks moved off the card -- the shortfall and the band once between
+// them, and released, every block of both comes back. The violation is a sibling that inherits no floor
 // (gpu.Faults' "sibling", keepfree_fault_test.go): its blocks never leave.
 func TestASiblingTierKeepsItsParentsFloor(t *testing.T) {
 	for _, f := range siblingKeepsTheFloor(t) {
@@ -901,7 +1271,7 @@ func TestASiblingTierKeepsItsParentsFloor(t *testing.T) {
 // tier opened with opts too; it returns what the floor failed to do.
 func siblingKeepsTheFloor(t *testing.T, opts ...gpu.Option) (fails []string) {
 	m, ids, used := relocationModel(t)
-	ids = ids[:160]
+	ids = ids[:320]
 	mb := secondModel(t)
 	spec := testdevices.One("cuda:0")
 	raw := rawDevice(t, spec)
@@ -950,40 +1320,62 @@ func siblingKeepsTheFloor(t *testing.T, opts ...gpu.Option) (fails []string) {
 	step(16)
 	for cycle := 0; cycle < 2; cycle++ {
 		grows := gs[0].Stats().KeepFreeGrows + gs[1].Stats().KeepFreeGrows
-		h0 := held()
+		h0, s0 := held(), sib.Budgets()[0].Used
+		var shrinks0, grows0 [2]int
+		for i, g := range gs {
+			shrinks0[i], grows0[i] = g.Stats().KeepFreeShrinks, g.Stats().KeepFreeGrows
+		}
 		release := hold(t, raw, freeOn(t, raw)-floor+used/2)
 		need := floor + 256<<20 - freeOn(t, raw)
-		for end := time.Now().Add(5 * time.Second); gs[0].Stats().KeepFreeShrinks == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); gs[0].Stats().KeepFreeShrinks == shrinks0[0] && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		}
 		step(8)
 		least := sts[1].GPULayers()
-		for end := time.Now().Add(time.Second); time.Now().Before(end); {
+		// At least a second of tokens, and until the shortfall is given back:
+		// a step moves the blocks the squeeze asks for, as many as it reaches.
+		for start, end := time.Now(), time.Now().Add(5*time.Second); time.Now().Before(end); {
 			step(1)
 			least = min(least, sts[1].GPULayers())
+			if time.Since(start) >= time.Second && sat(h0, held()) >= need-need/16 {
+				break
+			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		given := sat(h0, held())
+		given, sibGave := sat(h0, held()), sat(s0, sib.Budgets()[0].Used)
 		regrew := gs[0].Stats().KeepFreeGrows + gs[1].Stats().KeepFreeGrows - grows
-		t.Logf("cycle %d: %.2f GiB short with the band: %.2f GiB given back; the first model %d and the second %d of %d blocks on the card; the sibling's %d shrink(s), %d grow(s) while held",
-			cycle, float64(need)/(1<<30), float64(given)/(1<<30), sts[0].GPULayers(), sts[1].GPULayers(), m.Cfg.NLayer,
-			sib.Stats().KeepFreeShrinks, regrew)
-		if least == mb.Cfg.NLayer || sib.Stats().KeepFreeShrinks == 0 {
-			fails = append(fails, fmt.Sprintf("cycle %d: the sibling's blocks stayed on the card under the floor (%d shrink(s) of its own)", cycle, sib.Stats().KeepFreeShrinks))
+		t.Logf("cycle %d: %.2f GiB short with the band: %.2f GiB given back, %.2f by the sibling; the first model %d and the second %d (at least %d) of %d blocks on the card, their walks %d and %d bytes; the sibling's %d shrink(s), %d grow(s) while held",
+			cycle, float64(need)/(1<<30), float64(given)/(1<<30), float64(sibGave)/(1<<30), sts[0].GPULayers(), sts[1].GPULayers(), least, m.Cfg.NLayer,
+			walksOf(g), walksOf(sib), sib.Stats().KeepFreeShrinks, regrew)
+		// The sibling's share: its rows' walks first, then its blocks.
+		if sibGave < need/4 || least == mb.Cfg.NLayer && walksOf(sib) != 0 || sib.Stats().KeepFreeShrinks == 0 {
+			fails = append(fails, fmt.Sprintf("cycle %d: the sibling kept its room under the floor: %.2f GiB given back of %.2f short, %d blocks on the card, %d bytes of walks (%d shrink(s) of its own)",
+				cycle, float64(sibGave)/(1<<30), float64(need)/(1<<30), least, walksOf(sib), sib.Stats().KeepFreeShrinks))
 		}
 		if given < need-need/16 || given >= need+need/2 || regrew != 0 {
 			fails = append(fails, fmt.Sprintf("cycle %d: %.2f GiB given back for %.2f short, %d grow(s) while held", cycle, float64(given)/(1<<30), float64(need)/(1<<30), regrew))
 		}
 		release()
-		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-			if gs[0].Stats().KeepFreeGrows+gs[1].Stats().KeepFreeGrows > grows {
-				break
+		// Each tier the floor lowered is raised by its own watch: the blocks
+		// are owed their room once both have been.
+		back := func() bool {
+			for i, g := range gs {
+				if st := g.Stats(); st.KeepFreeShrinks > shrinks0[i] && st.KeepFreeGrows == grows0[i] {
+					return false
+				}
 			}
+			return true
+		}
+		for end := time.Now().Add(15 * time.Second); !back() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		}
+		if !back() {
+			fails = append(fails, fmt.Sprintf("cycle %d: the memory came back and a tier the floor lowered was not raised", cycle))
 		}
 		step(8)
 		for i, st := range sts {
 			if st.GPULayers() != m.Cfg.NLayer || st.Reclaims() != st.Relocations() {
-				fails = append(fails, fmt.Sprintf("cycle %d: memory back: model %d has %d of %d on the card, %d reclaimed of %d relocated (%q)",
-					cycle, i, st.GPULayers(), m.Cfg.NLayer, st.Reclaims(), st.Relocations(), gs[i].Err()))
+				fails = append(fails, fmt.Sprintf("cycle %d: memory back: model %d has %d of %d on the card, %d reclaimed of %d relocated (%q); budgets %+v and %+v, walks %d and %d",
+					cycle, i, st.GPULayers(), m.Cfg.NLayer, st.Reclaims(), st.Relocations(), gs[i].Err(),
+					gs[0].Budgets()[0], gs[1].Budgets()[0], walksOf(gs[0]), walksOf(gs[1])))
 			}
 		}
 		if len(fails) > 0 {

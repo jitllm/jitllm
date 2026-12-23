@@ -495,10 +495,16 @@ type Stats struct {
 	SharedBankBytes uint64
 	// ComposedArena is the part of ComposedBytes the prompt arenas hold: a
 	// scratch's buffers every prompt form at its rows shares, the widest
-	// each, which a block's move neither frees nor leaves behind.
+	// each, which a block's move leaves to the blocks still laid on it and
+	// frees with the last of them (bareServed).
 	ComposedArena uint64
-	// Allocated is what the device's buffers hold by the backend's own count
-	// (backend.AllocCounter), 0 where it keeps none, and RoundingBytes the
+	// OptionalBytes is the part of ComposedBytes the optional parts' (the
+	// rows' walks') instances hold: the room they give back to a block, its
+	// history or the page space before any block pages (dropOptional).
+	OptionalBytes uint64
+	// Allocated is what the tier's buffers hold by the backend's own count
+	// (backend.AllocCounter, the tier's part where it keeps one per tier,
+	// backend.CountedAlloc), 0 where it keeps none, and RoundingBytes the
 	// part of BudgetUsed that is the driver's page rounding of them.
 	Allocated, RoundingBytes uint64
 	// ReservedPrompt and ReservedStep are the prompt chunk and the ragged
@@ -579,7 +585,8 @@ type Stats struct {
 	// that its placement formed again, its bindings asking for another form.
 	CodeReformed int
 	// CodeBytes is the part of BudgetUsed composing blocks the device does
-	// not hold, from their plans, charged when the instance was made.
+	// not hold, from their plans, charged when the instance was made: a
+	// scratch it built for them, never their parts' buffers (codekeep.go).
 	CodeBytes uint64
 	// UnformedAtStep counts the parts a step asked for that no placement or
 	// PrepHead formed, each declined unformed (servedFor): a step composes
@@ -587,6 +594,11 @@ type Stats struct {
 	UnformedAtStep int
 	// UnformedAtStepParts is UnformedAtStep by part (FormedPart).
 	UnformedAtStepParts [nn.NumParts]int
+	// PartsRefilled counts the parts whose buffers a placement made again:
+	// a part's instance is let go once the device holds no block or head it
+	// serves, its form kept compiled (bareServed). RefilledAtStep counts
+	// those a step made instead, which no placement did.
+	PartsRefilled, RefilledAtStep int
 	// BlockForms counts, by block, the times a device formed the block's
 	// served one-row part (servedFor): the composer's keyed form, compiled
 	// once per Key and shared by blocks of one structure, with the block's
@@ -686,6 +698,11 @@ type Stats struct {
 	// RowDrawsBack counts a joint step's rows the whole row's walk handed
 	// back, their survivors past its candidates (nn.RowDraw).
 	RowDrawsBack int
+	// RowWalksWithheld counts the rows' walks a placement did not form for
+	// want of the room the blocks leave (prepRowWalk), and those given back
+	// to a block, its history or the page space (dropOptional): their rows
+	// draw on the host.
+	RowWalksWithheld int
 	// PickReads counts heads whose label pick ran on the device and read
 	// back the picked logits instead of the vocabulary (nn.Head.Pick).
 	PickReads int
@@ -1053,6 +1070,9 @@ type Stats struct {
 	// nothing pages, since it tells "fits with room" from "pages through a few
 	// slots".
 	Slots int
+	// ResidentPageBytes is the pageable weights resident now, their
+	// rounding included: what paging every block out gives back.
+	ResidentPageBytes uint64
 	// PageIns is a block's weights uploaded into a slot after the load-time
 	// one: a block that was paged out and came back. It is what a does-not-fit
 	// gate asserts, since a tier that silently declined instead of paging
@@ -1141,6 +1161,8 @@ func (s *Stats) add(o Stats) {
 	s.KeepFreeGrows += o.KeepFreeGrows
 	s.KeepFreePaged += o.KeepFreePaged
 	s.UnformedAtStep += o.UnformedAtStep
+	s.PartsRefilled += o.PartsRefilled
+	s.RefilledAtStep += o.RefilledAtStep
 	s.CodeReformed += o.CodeReformed
 	s.CodeBytes += o.CodeBytes
 	s.SplitAttends += o.SplitAttends
@@ -1220,6 +1242,7 @@ func (s *Stats) add(o Stats) {
 	s.ScratchBytes += o.ScratchBytes
 	s.ComposedBytes += o.ComposedBytes
 	s.ComposedArena += o.ComposedArena
+	s.OptionalBytes += o.OptionalBytes
 	s.HeadBytes += o.HeadBytes
 	s.RowLogitsBytes += o.RowLogitsBytes
 	s.SharedBankBytes += o.SharedBankBytes
@@ -1257,6 +1280,7 @@ func (s *Stats) add(o Stats) {
 	s.SampleReads += o.SampleReads
 	s.SampleWindowBytes += o.SampleWindowBytes
 	s.RowDrawsBack += o.RowDrawsBack
+	s.RowWalksWithheld += o.RowWalksWithheld
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
@@ -1401,6 +1425,7 @@ func (s *Stats) add(o Stats) {
 	// Slots sums: two devices with three slots each hold six blocks between
 	// them. DevStats still says where they are.
 	s.Slots += o.Slots
+	s.ResidentPageBytes += o.ResidentPageBytes
 	s.Submits += o.Submits
 	s.MidReads += o.MidReads
 	s.PieceCaptures += o.PieceCaptures
@@ -1672,13 +1697,19 @@ func (g *devTier) alloc(n int) (backend.Buf, error) {
 			return nil, fmt.Errorf("%d bytes: %w", n, err)
 		}
 	}
+	if g.ownCnt != nil {
+		return g.ownAlloc.AllocFor(n, g.ownCnt)
+	}
 	return g.dev.Alloc(n)
 }
 
-// footIdle is what the device's buffers cost the card, less the free slots
-// of its pieces (settleRounding).
+// footIdle is what this tier's buffers cost the card: its own count, else
+// the device's less the free slots of its pieces (settleRounding).
 func (g *devTier) footIdle() int64 {
-	if g.cnt == nil {
+	switch {
+	case g.ownCnt != nil:
+		return int64(g.ownCnt.Footprint())
+	case g.cnt == nil:
 		return 0
 	}
 	return int64(g.cnt.Footprint()) - int64(g.cnt.Idle())
@@ -2024,6 +2055,12 @@ type devShared struct {
 	// here, because an interface assertion on the step's path allocated its
 	// type cache inside a warm decode (model.TestDecodeDoesNotAllocate).
 	cnt backend.AllocCounter
+	// ownAlloc allocates on dev for this tier's own count, ownCnt, nil where
+	// dev keeps none (backend.CountedAlloc): a sibling tier spends dev beside
+	// this one and the device's count is both tiers', so a scratch window
+	// and the rounding read this tier's alone.
+	ownAlloc backend.CountedAlloc
+	ownCnt   *backend.Count
 	// rounding is the driver's page rounding charged so far (settleRounding).
 	rounding uint64
 	// kvPromise is the positions of history a scheduler has admitted rows
@@ -2171,8 +2208,11 @@ type devShared struct {
 	// says the device keeps the model's code of a block it does not hold,
 	// which a device left with no block keeps too (dropIfEmpty), and
 	// codeBytes what composing it charged (Stats.CodeBytes).
-	codeOnly  bool
-	codeWhy   map[int]string
+	codeOnly bool
+	codeWhy  map[int]string
+	// optional says the part forming is a lever no block needs, formed in
+	// the room the blocks leave (prepRowWalk).
+	optional  bool
 	codeHeld  bool
 	codeBytes uint64
 	// ahead, where set, is a walk asking the composer for its parts' forms
@@ -2304,6 +2344,13 @@ type devShared struct {
 	// pinned blocks are never the pager's victim, and a budget below what they
 	// charge is refused (GPU.Pin, GPU.SetBudget). Guarded by mu.
 	pinned map[int]bool
+	// asked is what each block's last offer here asked of the card: its
+	// weights, history or recurrent pair, and norms (GPU.RoomAsked). Guarded
+	// by mu.
+	asked map[int]uint64
+	// walksOwed is a rows' walk given back or withheld for room, formed again
+	// when room returns (GPU.FormOptional). Guarded by mu.
+	walksOwed bool
 	// stream holds the blocks whose weights stream through this device's
 	// slots rather than staying resident (GPU.Stream): a streamed block that
 	// does not fit is admitted by paging other streamed blocks out, and only
@@ -2672,12 +2719,15 @@ func (g *GPU) addSlot(i int, s Slot) {
 	}
 	cnt, _ := s.Dev.(backend.AllocCounter)
 	free, _, _ := s.Dev.Mem()
+	ownAlloc, ownCnt := ownCount(s.Dev, cnt)
 	g.devs = append(g.devs, newDevice(&devShared{
 		Config:     cfg,
 		freeAtOpen: free,
 		tot:        Stats{Device: label(s.Dev, i)},
 		dev:        s.Dev,
 		cnt:        cnt,
+		ownAlloc:   ownAlloc,
+		ownCnt:     ownCnt,
 		pool:       pool,
 		why:        why,
 		ord:        i,
@@ -2882,9 +2932,16 @@ func (d *devTier) stats() Stats {
 			}
 		}
 	}
-	s.BudgetUsed, s.Slack = d.used, d.slack()
+	s.BudgetUsed, s.Slack, s.ResidentPageBytes = d.used, d.slack(), d.pageBytes
 	s.HistoryCopiesHeld = d.copiesHeld()
 	s.ComposedBytes, s.ComposedArena = d.instBytes, d.arenaBytes
+	d.eachLane(func(l *lane) {
+		for _, sv := range l.served {
+			if sv != nil && sv.optional && sv.inst != nil {
+				s.OptionalBytes += sv.inst.bytes
+			}
+		}
+	})
 	s.CodeBytes = d.codeBytes
 	s.PassesUnheld = d.passesUnheld()
 	if bs := d.bs; d.headPlaced(bs) {
