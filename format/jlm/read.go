@@ -80,11 +80,14 @@ type File struct {
 // reads into memory it is handed; it holds none of this.
 type Frames struct {
 	*frameCore
-	// bit is this view's bit in each page's holders, budget its byte cap (0
-	// unlimited), held the bytes of the pages it retains, recent the block
+	// bit is this view's bit in each page's holders, asked the byte cap it
+	// was given (0 unlimited), budget the share of it the pages may hold --
+	// the always-resident dense region is held too and comes off the top
+	// (pageShare) -- held the bytes of the pages it retains, recent the block
 	// it used most recently (its MRU victim, -1 for none), and used and tick
 	// its own order: when it last claimed each page.
 	bit    uint64
+	asked  uint64
 	budget uint64
 	held   uint64
 	recent int
@@ -222,8 +225,11 @@ type frameCore struct {
 	// f.mu, which planRuns holds for its whole body, so one array serves every
 	// caller and a mixture's 24-range plan allocates nothing per token.
 	spanBuf []run
-	// dense holds every non-block weight and is always resident: the embedding,
-	// the output projection and the norms, small beside the pages.
+	// dense holds every non-block weight and is always resident: the
+	// embedding, the output projection and the norms. It is not small beside
+	// the pages -- 217.8 MB against 38.9 MB pages on Llama-3.2-1B-Q4_K_M, and
+	// a large vocabulary with an f32 head is most of a decode token's traffic
+	// -- so every budget is charged for it before a page is read (pageShare).
 	dense []byte
 	pages [][]byte // one per block, nil when that page is not resident
 	// offHeap and mapped are where frames and the dense region live (see
@@ -1058,11 +1064,37 @@ func (f *Frames) makeRoom(li int, size uint64) {
 	}
 }
 
-// SetBudget caps how many BYTES of block pages may be resident at once.
+// pageShare is the bytes of pages a budget of asked leaves once the
+// always-resident dense region is charged against it: those bytes are held
+// too, so a budget spent entirely on pages is not a bound on anything.
+// Unlimited (0) stays unlimited, and a budget at or below the region leaves
+// the one-frame floor makeRoom keeps -- a budget below a single page is a
+// configuration the caller cannot recover from mid-token either way.
+//
+// Frames that read the region entry by entry (DenseOnDemand) hold none of it
+// here: what their Spans read is a device's staging for one upload, dropped
+// at its end (DropDense), and charging it would shrink a card's staging
+// budget while the card is uploading into it. Callers hold f.mu.
+func (c *frameCore) pageShare(asked uint64) uint64 {
+	if asked == 0 {
+		return 0
+	}
+	if d := uint64(len(c.dense)); d < asked {
+		return asked - d
+	}
+	return 1
+}
+
+// SetBudget caps how many BYTES the frames may hold at once: the block pages
+// and the always-resident dense region together.
 //
 // It is the only knob: a budget that holds every page is the fully-resident
 // configuration, and there is no paging-off mode. It is bytes because the
 // page arrays have different sizes.
+//
+// The dense region comes off the top (pageShare), so the figure bounds the
+// process rather than one of its two parts; a budget below the region leaves
+// the pages their one-frame floor.
 //
 // Residency survives a re-budget (it is called twice on a normal load), so
 // widening is free and narrowing evicts exactly the excess; nilling every
@@ -1075,7 +1107,7 @@ func (f *Frames) SetBudget(bytes uint64) {
 	defer f.flushRecycled()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.budget = bytes
+	f.asked, f.budget = bytes, f.pageShare(bytes)
 	f.setCanEvict()
 	if bytes == 0 {
 		return
@@ -1089,12 +1121,30 @@ func (f *Frames) SetBudget(bytes uint64) {
 	f.fit()
 }
 
-// Budget is the byte cap, 0 when unlimited, and ResidentBytes what is held
-// against it.
+// Budget is the byte cap this view was given, 0 when unlimited, and
+// ResidentBytes what its pages hold against it. The dense region holds the
+// rest of it (PageBudget).
 func (f *Frames) Budget() uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.asked
+}
+
+// PageBudget is the share of Budget left for pages once the always-resident
+// dense region is charged against it (pageShare), 0 when unlimited.
+func (f *Frames) PageBudget() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	return f.budget
+}
+
+// DenseHeld is the always-resident dense region these frames hold: the bytes
+// every budget is charged for before a page is read. Frames that read the
+// region entry by entry hold none of it here (DenseOnDemand).
+func (f *Frames) DenseHeld() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return uint64(len(f.dense))
 }
 
 func (f *Frames) ResidentBytes() uint64 {
@@ -2093,7 +2143,7 @@ func (f *Frames) view(budget uint64) (*Frames, int, error) {
 	if bit == 0 {
 		return nil, 0, fmt.Errorf("jlm: %s has 64 views of its frames", f.file.Path)
 	}
-	v := &Frames{frameCore: f.frameCore, bit: bit, budget: budget, recent: -1, used: make([]uint64, len(f.pages))}
+	v := &Frames{frameCore: f.frameCore, bit: bit, asked: budget, budget: f.pageShare(budget), recent: -1, used: make([]uint64, len(f.pages))}
 	f.views = append(f.views, v)
 	f.setCanEvict()
 	ask := f.preAsk
