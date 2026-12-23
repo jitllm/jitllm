@@ -315,8 +315,14 @@ type row struct {
 	// with neither: its mask is taken on the logits its step read back, so
 	// the row never leaves them on the device. maskSkip, set by a gate,
 	// leaves the mask off at that step.
-	con       *constraint
-	maskSkip  int
+	con      *constraint
+	maskSkip int
+	// promptLP is the log-probability of each token of the prompt under the
+	// rows before it, where the request echoes its prompt with log-probabilities
+	// (Echo and Logprobs): the prompt's chunks then run apart, each writing every
+	// row's logits into rowBuf (engine.Run.RowLogits).
+	promptLP  []*TokenLogprob
+	rowBuf    []float32
 	maxTokens int
 	ignoreEOS bool
 	// stops says the row has stop strings, a prediction time or an
@@ -752,6 +758,12 @@ func (r *row) started() {
 	}})
 	if r.echo {
 		r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Text: lm.m.Vocab.Decode(r.ids[r.history+r.from:]), Index: -1}})
+		// The prompt's log-probabilities ride on tokens of no text after it.
+		if len(r.promptLP) > 0 {
+			for _, tl := range r.promptLP[r.from:] {
+				r.push(Event{Kind: EventToken, Token: &Token{ID: -1, Index: -1, Logprob: tl}})
+			}
+		}
 	}
 	r.decodeStart = time.Now()
 }
@@ -765,6 +777,9 @@ type unit struct {
 	// chunk is one or the other, tokens or spans (engine.Run).
 	spans  []model.Span
 	n      int
+	// rows is where the chunk's every row's logits go (engine.Run.RowLogits),
+	// for a prompt that reads its own distribution.
+	rows   []float32
 	logits bool
 	// argmax is a decoding row that takes its greedy token alone
 	// (stepLoop.argmaxRow): its step may leave the logits on the device.
@@ -1181,8 +1196,19 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 			units = append(units, unit{r: r, spans: chunk, n: n, logits: r.fed+n == r.total, prompt: true, alone: apart})
 			continue
 		}
-		units = append(units, unit{r: r, tokens: r.ids[r.fed : r.fed+k], logits: r.fed+k == r.total,
-			prompt: true, alone: pipelined || apart, piped: pipelined})
+		u := unit{r: r, tokens: r.ids[r.fed : r.fed+k], logits: r.fed+k == r.total,
+			prompt: true, alone: pipelined || apart, piped: pipelined}
+		if r.promptLP != nil {
+			// The rows' logits are read back a chunk at a time, a bounded buffer
+			// of them, and the chunk runs as its own prefill.
+			k = min(k, promptRowsChunk)
+			nv := lp.lm.m.Cfg.NVocab
+			if len(r.rowBuf) < k*nv {
+				r.rowBuf = make([]float32, k*nv)
+			}
+			u.tokens, u.logits, u.alone, u.rows = r.ids[r.fed:r.fed+k], r.fed+k == r.total, true, r.rowBuf[:k*nv]
+		}
+		units = append(units, u)
 	}
 	if n := len(lp.prompts); n > 0 {
 		fed := 0
@@ -1285,7 +1311,7 @@ func (lp *stepLoop) step(units []unit) {
 		if !u.alone {
 			continue
 		}
-		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Spans: u.spans, Logits: u.logits}})
+		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Spans: u.spans, Logits: u.logits, RowLogits: u.rows}})
 		if err != nil {
 			if u.piped || !lp.parkForRoom(u, err) {
 				lp.finish(u.r, FinishError, "", err)
@@ -1478,6 +1504,12 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 		r.slice++
 		return
 	}
+	if u.rows != nil {
+		if err := lp.promptRows(u); err != nil {
+			lp.finish(r, FinishError, "", err)
+			return
+		}
+	}
 	r.fed += u.width()
 	if r.bySpans {
 		r.rest, _ = model.SpansFrom(r.rest, u.n, lp.lm.m.Cfg.NEmbd)
@@ -1488,6 +1520,34 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 		return
 	}
 	lp.promptIn(r, logits)
+}
+
+// promptRowsChunk is the most prompt rows of one chunk whose every logits
+// row is read back (the echo of a prompt's log-probabilities).
+const promptRowsChunk = 64
+
+// promptRows takes the log-probability of each token after the first of u's
+// chunk from the logits of the row before it, which the chunk's run wrote into
+// u.rows.
+func (lp *stepLoop) promptRows(u unit) error {
+	r, nv := u.r, lp.lm.m.Cfg.NVocab
+	in, err := r.s.ms.Hold(lp.askCtx(), engine.PhasePrefill)
+	if err != nil {
+		return err
+	}
+	defer r.s.ms.Unhold(in)
+	for j := range u.tokens {
+		g := r.fed + j
+		if g+1 >= len(r.ids) {
+			break
+		}
+		tl, err := takeLogprob(in, r.logprobs, lp.lm.m.Vocab, u.rows[j*nv:(j+1)*nv], r.ids[g+1])
+		if err != nil {
+			return fmt.Errorf("server: the log-probability of prompt token %d: %w", g+1, err)
+		}
+		r.promptLP[g+1] = tl
+	}
+	return nil
 }
 
 // promptIn makes r, whose prompt is in, a decoding row: logits are the ones
@@ -1608,9 +1668,16 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 			return fmt.Errorf("server: a restore of %d positions ended inside a span of rows", restored)
 		}
 	}
+	var promptLP []*TokenLogprob
+	if o.Echo && o.Logprobs && !spans {
+		// The first token is nothing's prediction: OpenAI's null.
+		promptLP = make([]*TokenLogprob, len(ids))
+		promptLP[0] = &TokenLogprob{Text: lm.m.Vocab.Decode(ids[:1]), Null: true}
+	}
 	now := time.Now()
 	r := &row{
 		tools:       tools,
+		promptLP:    promptLP,
 		s:           s,
 		ids:         ids,
 		total:       total,
