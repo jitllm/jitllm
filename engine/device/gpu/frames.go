@@ -183,7 +183,7 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 		g.framesMu.Unlock()
 		return
 	}
-	if fr.Source() != nil {
+	if src := fr.Source(); src != nil && src.CacheView() != src {
 		g.frames.held[f], g.frames.whole[f] = 0, false
 		b := g.frames.stage[f]
 		g.framesMu.Unlock()
@@ -213,7 +213,7 @@ func (g *devTier) sizeFrames(f *jlm.File) {
 // reading joins it (jlm.Frames.EnsurePage). The read is the fill's own
 // (streamBank.pre), warmChunk experts at a time, and a page already there
 // costs a check. A warm under way stops first.
-func (g *devTier) warmStreams() {
+func (g *devTier) warmStreams(placing bool) {
 	g.stopWarm()
 	var ws []warmBank
 	g.mu.Lock()
@@ -232,10 +232,14 @@ func (g *devTier) warmStreams() {
 	g.mu.Unlock()
 	g.framesMu.Lock()
 	n := 0
+	fromCache := true
 	for _, w := range ws {
 		if g.frames.whole[w.fr.File()] || w.src != nil && w.first >= 0 {
 			ws[n] = w
 			n++
+			if src := w.fr.Source(); w.src != nil || src == nil || src.CacheView() != src {
+				fromCache = false
+			}
 		}
 	}
 	g.framesMu.Unlock()
@@ -244,6 +248,15 @@ func (g *devTier) warmStreams() {
 	}
 	g.warmStop.Store(false)
 	g.warmWG.Add(1)
+	// Frames that keep the banks and copy them out of the process's cache
+	// (sizeFrames) are filled before the placement ends, as the host's
+	// frames the instance reads at its load are: a prompt's misses would
+	// otherwise be the demand that holds the warm back, and each a copy
+	// out of the cache.
+	if placing && fromCache {
+		g.warm(ws[:n])
+		return
+	}
 	go g.warm(ws[:n])
 }
 
