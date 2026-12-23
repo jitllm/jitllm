@@ -411,3 +411,90 @@ func TestAForcedToolCallIsARow(t *testing.T) {
 		})
 	}
 }
+
+// TestConstrainedRowsShareTheStepOnACard is TestConstrainedRowsShareTheStep on a
+// model whose every block and head are on a card: the constrained rows' logits
+// come home with the joint step, their masks are taken there, and the plain
+// rows beside them leave their tokens on the card (the loop's token steps).
+// Greedy rows are held to the same request alone on the card within the
+// device's tie margin, sampled rows to their schema.
+func TestConstrainedRowsShareTheStepOnACard(t *testing.T) {
+	sm := structuredModels()[0]
+	if sm.file != deviceModel {
+		t.Fatalf("the first structured model is %s, not the device model %s", sm.file, deviceModel)
+	}
+	g := make([]string, 2)
+	for i := range g {
+		src, err := grammar.FromJSONSchema([]byte(sm.schemas[i]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g[i] = src
+	}
+	alone, _, _ := batchEngineNoLoop(t, deviceModel)
+	plain := cReplyOf(alone, GenerateOptions{ModelID: "dev", Prompt: Prompt{Kind: PromptText, Text: sm.prompt}, MaxTokens: int(sm.maxTok)})
+	if plain.err != nil || len(plain.ids) == 0 {
+		t.Fatalf("the unconstrained reply: %v, %d tokens", plain.err, len(plain.ids))
+	}
+	banned := plain.ids[0]
+	kinds := constrainedKinds()
+	opts := make([]GenerateOptions, len(kinds))
+	want := make([]cReply, len(kinds))
+	for i, k := range kinds {
+		o := k.o(sm.prompt, g[0], g[1], banned)
+		o.ModelID, o.MaxTokens = "dev", int(sm.maxTok)
+		opts[i] = o
+		if want[i] = cReplyOf(alone, o); want[i].err != nil {
+			t.Fatalf("%s alone: %v", k.name, want[i].err)
+		}
+	}
+	e, lm, c := batchEngine(t, deviceModel, Config{JointSteps: JointAlways}, len(kinds), nil)
+	var constrained atomic.Int64
+	lm.loop.onStarted = func(r *row) {
+		if r.con != nil {
+			constrained.Add(1)
+		}
+	}
+	before := batchStats(t, c)
+	steps0 := lm.loop.stats.tokenSteps.Load()
+	got := together(t, e, lm, opts)
+	nCon := 0
+	for i, k := range kinds {
+		r := got[i]
+		if r.err != nil {
+			t.Fatalf("%s: %v", k.name, r.err)
+		}
+		if !r.started.Batched {
+			t.Fatalf("%s did not run as a row of the step loop", k.name)
+		}
+		if k.constrained {
+			nCon++
+		}
+		if k.constrained && k.schema >= 0 {
+			if r.reason != FinishEOS {
+				t.Fatalf("%s: finished %v, not on the grammar's end", k.name, r.reason)
+			}
+			validAgainst(t, k.name, r.text, sm.schemas[k.schema])
+		}
+		if slices.Contains(opts[i].LogitBias, TokenBias{ID: banned, Bias: -100}) && slices.Contains(r.ids, banned) {
+			t.Fatalf("%s: the reply holds the banned token %d", k.name, banned)
+		}
+		if k.exact {
+			if j := parted(t, lm, sm.prompt, r.ids, want[i].ids); j >= 0 {
+				t.Fatalf("%s parts from the same request alone at token %d\nbatched %v\nalone   %v", k.name, j, r.ids, want[i].ids)
+			}
+		}
+	}
+	if n := constrained.Load(); n != int64(nCon) {
+		t.Fatalf("%d rows carried a constraint, want %d", n, nCon)
+	}
+	after := batchStats(t, c)
+	if after.GetJointRows() == before.GetJointRows() || after.GetMaxSessionsPerStep() < int32(len(kinds)) {
+		t.Fatalf("the rows did not share a card step: %+v", after)
+	}
+	if lm.loop.stats.tokenSteps.Load() == steps0 {
+		t.Fatalf("no plain row left its token on the card: the constrained rows pulled the whole step's logits home")
+	}
+	t.Logf("%d constrained of %d rows; %d joint rows, %d tokens left on the card", nCon, len(kinds),
+		after.GetJointRows()-before.GetJointRows(), lm.loop.stats.tokenSteps.Load()-steps0)
+}
