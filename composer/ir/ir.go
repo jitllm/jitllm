@@ -633,6 +633,18 @@ func (b *Builder) Dot4Bounded(a, x, acc Value) Value {
 	return b.emit(Op{Kind: OpDot4, Type: I32, Args: [3]Value{a, x, acc}, Imm: 1})
 }
 
+// UsesDot4 reports whether this kernel contains an int8 dot product, so a
+// backend whose device does not state the feature the lowering stands on can
+// decline it by name before compiling rather than after computing.
+func UsesDot4(k *Kernel) bool {
+	for _, o := range k.Ops {
+		if o.Kind == OpDot4 {
+			return true
+		}
+	}
+	return false
+}
+
 // Fma is a*b+c in f32.
 func (b *Builder) Fma(a, x, c Value) Value {
 	return b.emit(Op{Kind: OpFma, Type: F32, Args: [3]Value{a, x, c}})
