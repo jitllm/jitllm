@@ -600,7 +600,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, deco
 	first := func() (time.Duration, int, error) {
 		t0 := time.Now()
 		ids := m.Vocab.Encode(text, true)
-		st, err := attach(len(ids) + 1)
+		st, err := attach(len(ids) + 1 + decode)
 		if err != nil {
 			return 0, 0, err
 		}

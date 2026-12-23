@@ -259,6 +259,17 @@ func (c seededCache) name() string { return c.label }
 // hottest are the most recent, up to the space's capacity; with no seed it
 // is c under a new name.
 func seeded(c cache, label string, seed []event, nPages int, capB int64, size func(int32) int64) cache {
+	keep := rankedKeep(seed, nPages, capB, size)
+	c.begin(0, 0)
+	for i := len(keep) - 1; i >= 0; i-- {
+		c.load(keep[i], math.MaxInt64, 0)
+	}
+	return seededCache{c, label}
+}
+
+// rankedKeep is the hottest pages of seed, hottest first, as many as fit in
+// capB.
+func rankedKeep(seed []event, nPages int, capB int64, size func(int32) int64) []int32 {
 	count := make([]float64, nPages)
 	for _, ev := range seed {
 		for _, p := range ev.pages {
@@ -278,9 +289,44 @@ func seeded(c cache, label string, seed []event, nPages int, capB int64, size fu
 		}
 		keep, used = append(keep, p), used+size(p)
 	}
-	c.begin(0, 0)
-	for i := len(keep) - 1; i >= 0; i-- {
-		c.load(keep[i], math.MaxInt64, 0)
+	return keep
+}
+
+// reseedCache is a policy whose space is refilled with a ranked set of pages
+// where the prompt ends and decode begins: the sweep of a prefill has put out
+// what decode reads, and the set is put back before its first step.
+type reseedCache struct {
+	cache
+	label string
+	keep  []int32
+	done  bool
+	// loaded is the bytes the refill brought in, which no step's miss counts.
+	loaded int64
+	size   func(int32) int64
+}
+
+func (c *reseedCache) name() string { return c.label }
+
+func (c *reseedCache) setPhase(decode bool) {
+	if ph, ok := c.cache.(interface{ setPhase(bool) }); ok {
+		ph.setPhase(decode)
 	}
-	return seededCache{c, label}
+	if !decode || c.done {
+		return
+	}
+	c.done = true
+	c.cache.begin(0, 0)
+	for i := len(c.keep) - 1; i >= 0; i-- {
+		if c.cache.has(c.keep[i]) {
+			c.cache.use(c.keep[i], math.MaxInt64, 0)
+		} else {
+			c.cache.load(c.keep[i], math.MaxInt64, 0)
+			c.loaded += c.size(c.keep[i])
+		}
+	}
+}
+
+// reseeded is c refilled with seed's hottest pages at the first decode step.
+func reseeded(c cache, label string, seed []event, nPages int, capB int64, size func(int32) int64) cache {
+	return &reseedCache{cache: c, label: label, keep: rankedKeep(seed, nPages, capB, size), size: size}
 }
