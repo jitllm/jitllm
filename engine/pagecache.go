@@ -374,10 +374,17 @@ func (c *PageCache) tick(stop, done chan struct{}) {
 // gives way below, with the bytes the process's weights hold counted as
 // available -- and the devices' reservations, and halves the heat once a
 // half-life has passed.
-func (c *PageCache) update() {
+func (c *PageCache) update() { c.updateWith(false) }
+
+// opening reads the ceiling for an instance of m about to read its first
+// page: an auto size under an unknown ceiling holds nothing, so a page its
+// open reads and lets go (a card's upload, a preload) would be read again.
+func (c *PageCache) opening(m *model.Model) { c.updateWith(m.Gc.OnHeap) }
+
+func (c *PageCache) updateWith(onHeap bool) {
 	c.mu.Lock()
 	var reserved uint64
-	var plan sched.GCPlan
+	plan := sched.GCPlan{OnHeap: onHeap}
 	c.resv = c.resv[:0]
 	for s := range c.insts {
 		plan.OnHeap = plan.OnHeap || s.m.Gc.OnHeap

@@ -714,6 +714,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 		return nil, err
 	}
 	q := g.dev.NewQuota(m.Id, pq)
+	pc.opening(m)
 	fr, err := g.dev.Frames(q, m.Id, pc.framesOf(m))
 	if err == nil {
 		var s *Instance
