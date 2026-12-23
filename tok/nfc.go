@@ -129,7 +129,7 @@ func (n *normText) run(text string, base int32, ops []pretok.Norm) {
 	rs := n.rs[:0]
 	for i := 0; i < len(text); {
 		r, w := utf8.DecodeRuneInString(text[i:])
-		rs = append(rs, nfcRune{r: r, ccc: ucCCCOf(r), s: base + int32(i), e: base + int32(i + w)})
+		rs = append(rs, nfcRune{r: r, ccc: ucCCCOf(r), s: base + int32(i), e: base + int32(i+w)})
 		i += w
 	}
 	for _, op := range ops {

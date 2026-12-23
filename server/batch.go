@@ -775,8 +775,8 @@ type unit struct {
 	tokens []int32
 	// spans is a chunk of a prompt of spans, n the positions it takes: a
 	// chunk is one or the other, tokens or spans (engine.Run).
-	spans  []model.Span
-	n      int
+	spans []model.Span
+	n     int
 	// rows is where the chunk's every row's logits go (engine.Run.RowLogits),
 	// for a prompt that reads its own distribution.
 	rows   []float32

@@ -100,10 +100,10 @@ type tileLower struct {
 	// ldm is a target that loads aligned shared tiles with ldmatrix; ldmLoad
 	// the loads of the kernel that do, lane8 lane&7, lane3 lane>>3, and ldmAt
 	// each one's lane part of its row and column, made at entry.
-	ldm          bool
-	ldmLoad      map[ir.Value]bool
+	ldm                bool
+	ldmLoad            map[ir.Value]bool
 	lane, lane8, lane3 Reg
-	ldmAt        map[ldmKey][2]Reg
+	ldmAt              map[ldmKey][2]Reg
 	// volta is sm_70's quad-pair layout: q the lane's pair, p its row (A) or
 	// column (B), q4 4q, dr and dc accumulator 0's row and column, qIs[n]
 	// q == n and q2 q < 2.
