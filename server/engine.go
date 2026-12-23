@@ -2560,10 +2560,10 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		}
 	}
 
-	if lp := e.joins(s); lp != nil && !speculate && !(o.Echo && o.Logprobs) {
+	if lp := e.joins(s); lp != nil && !speculate {
 		// A session with a prompt store of its own restores from it as the
 		// model's memory cache does, and seals into it the same way.
-		return e.generateBatched(ctx, lp, s, o, ids, tail, held, ephemeral, store || (s.cached && !o.Continue), con, emit)
+		return e.generateBatched(ctx, lp, s, o, ids, tail, held, ephemeral, store || (s.cached && !o.Continue && !(o.Echo && o.Logprobs)), con, emit)
 	}
 
 	// ---- recorded as running on its devices; nothing waits here.

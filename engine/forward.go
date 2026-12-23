@@ -556,6 +556,9 @@ type Instance struct {
 	// a tail of its rows has the head write every row (stepRowsDevice), the
 	// tail then copied out; rowsTok is where a greedy one's tokens land.
 	rowsLog, rowsHid []float32
+	// runHid is the normed rows a run that wants every row's logits
+	// (Run.RowLogits) has its prefill write beside them.
+	runHid []float32
 	// rowsHeads counts the verifications whose head ran on the device, in
 	// the blocks' call or after them (rowsHead); devHeads a decode token's
 	// projections a device served, folded into its blocks' call or after
