@@ -1565,6 +1565,27 @@ func (f *Frames) HoldFilled(b int) (Lease, bool) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.holdFilled(b)
+}
+
+// HoldHeld is HoldFilled of a page this view holds already: it takes none
+// from another view, so it evicts nothing. A selection pins the pages its
+// view holds with it before it claims any other, so no claim of the
+// selection's evicts a page the selection is about to read.
+func (f *Frames) HoldHeld(b int) (Lease, bool) {
+	if f == nil || b < 0 || b >= len(f.pages) {
+		return Lease{}, false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pages[b] == nil || !f.retains(b) {
+		return Lease{}, false
+	}
+	return f.holdFilled(b)
+}
+
+// holdFilled is HoldFilled under f.mu.
+func (f *Frames) holdFilled(b int) (Lease, bool) {
 	if f.pages[b] == nil || f.filled == nil || f.filled[b] == nil {
 		return Lease{}, false
 	}

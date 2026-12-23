@@ -192,8 +192,12 @@ type streamBank struct {
 	// reads is the card's readers a group other than the first is read on
 	// (streamReaders), nil without pre.
 	reads chan streamJob
-	// rd and grp are fill's reads in flight and its groups, kept so a token
-	// allocates neither; items and want are its work list and the experts
+	// rd and grp are fill's reads in flight and its groups, sized at placement
+	// for the widest run count (streamRuns) so a token allocates neither: how
+	// many groups a fill runs in is the stream tuner's rung bounded by the
+	// token's miss count, and the tuner climbs its ladder while it measures,
+	// so sizing them to the count in hand regrows them inside the token the
+	// tuner first widens. items and want are its work list and the experts
 	// it reads.
 	rd    []streamRead
 	grp   [][2]int
@@ -335,7 +339,7 @@ func (st *streamBank) fill(g *devTier, s backend.Session, l *layer, nExpert int)
 	}()
 	if st.pre != nil {
 		if cap(st.rd) < len(grp) {
-			st.rd = make([]streamRead, len(grp))
+			st.rd = make([]streamRead, max(g.streamRuns(), len(grp)))
 		}
 		st.rd = st.rd[:len(grp)]
 		for gi := 1; gi < len(grp); gi++ {
@@ -601,12 +605,19 @@ type streamJob struct {
 func (g *devTier) streamReaders() chan streamJob {
 	g.readsOnce.Do(func() {
 		g.reads, g.readsQuit = make(chan streamJob), make(chan struct{})
-		for range max(streamGroupsTop, g.StreamGroups) - 1 {
+		for range g.streamRuns() - 1 {
 			go streamReader(g.reads, g.readsQuit)
 		}
 	})
 	return g.reads
 }
+
+// streamRuns is the most groups a fill can run in: the group ladder's widest
+// rung, or Config.StreamGroups where it is stated. groups never returns more
+// than this, since it takes no more than the tuner's count and each group
+// holds at least one item, so it is what a bank's group and read slices are
+// sized to once (streamBank.rd, grp) and how many readers the card starts.
+func (g *devTier) streamRuns() int { return max(streamGroupsTop, g.StreamGroups) }
 
 func streamReader(reads chan streamJob, quit chan struct{}) {
 	for {
@@ -2105,9 +2116,11 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				}
 				l.stream = &streamBank{sel: make([]uint32, slots), fr: sfr, host: sfr != fr,
 					ensure: w.Ensure, sel2: w.EnsureExperts,
-					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li}
+					pre: w.PrefetchExperts, spec: w.SpeculateExperts, w: *w, li: li,
+					grp: make([][2]int, 0, g.streamRuns())}
 				if w.PrefetchExperts != nil {
 					l.stream.reads = g.streamReaders()
+					l.stream.rd = make([]streamRead, g.streamRuns())
 				}
 				l.stream.nExpert = bank
 				g.StreamBlocks++
