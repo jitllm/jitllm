@@ -54,9 +54,18 @@ func printTokenAccount(w io.Writer, a, b gpu.Stats, n int, wall time.Duration) {
 	fmt.Fprintf(w, "token account: stage %.1f, submit %.1f (capture %.1f; the mid-block waits %.1f inside it: drain %.1f, host read %.1f, put %.1f of which host-to-device %.1f), read %.1f us/token\n",
 		us(stage), us(submit), us(capture), us(inside), us(wait), us(sread), us(put), us(h2d), us(read))
 	if b.Replays == a.Replays {
-		fmt.Fprintf(w, "token account: no graph replayed in this decode; the tier says %q (last error), %d submissions all issued unrecorded\n",
-			b.LastErr, b.Submits-a.Submits)
+		fmt.Fprintf(w, "token account: no graph replayed in this decode; %d submissions all issued unrecorded%s\n",
+			b.Submits-a.Submits, graphsOffText(b))
 	}
 	fmt.Fprintf(w, "token account: outside the submissions %.1f us/token (the end-of-step selection read waiting on the device, and the Go loop); submit less its waits %.1f us/token\n",
 		wallUS-us(stage)-us(submit)-us(read), us(submit)-us(inside))
+}
+
+// graphsOffText says that a tier gave up its graphs, and why, or "" for one
+// that did not.
+func graphsOffText(st gpu.Stats) string {
+	if st.GraphsOff == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; GRAPHS DISABLED on %d device(s): %s", st.GraphsOff, st.GraphsOffWhy)
 }
