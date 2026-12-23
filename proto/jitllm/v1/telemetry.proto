@@ -211,8 +211,9 @@ message OrchestratorStats {
   bool enabled = 1;
   int64 promotions = 2;
   int64 demotions = 3;
-  // The blocks the promotions moved onto the cards, and the demotions onto
-  // the CPU device.
+  // The blocks the moves put on the cards and on the CPU device. It is not
+  // the promotion/demotion split: a demotion onto another card of the
+  // victim's own devices puts blocks on a card.
   int64 blocks_to_cards = 4;
   int64 blocks_to_cpu = 5;
   repeated OrchestratorMove moves = 6;

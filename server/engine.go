@@ -490,7 +490,8 @@ type LoadedModel struct {
 	// callerPlaced is a model whose placement the load named (orchestrate.go).
 	callerPlaced bool
 	// cpuListed is a load whose devices list the CPU (engine.WithCPU): the
-	// orchestrator moves its blocks there to make room only then.
+	// orchestrator moves its blocks there to make room only then, and to
+	// another of its cards before that (demoteDests).
 	cpuListed bool
 	// keep is a model the orchestrator never demotes to make room for
 	// another (Engine.SetKeep), its sessions and its idle instance alike.
@@ -612,6 +613,21 @@ func (lm *LoadedModel) devIDs() []string {
 	lm.devMu.RLock()
 	defer lm.devMu.RUnlock()
 	return lm.deviceIDs
+}
+
+// cards is the devices this model's tier opened, by the ids a move may name
+// (tierNames) -- what a block of its may be relocated to. The CPU device is
+// not one of them: cpuListed says whether the load named it.
+func (lm *LoadedModel) cards() []string {
+	lm.devMu.RLock()
+	defer lm.devMu.RUnlock()
+	out := make([]string, 0, len(lm.hwIDs))
+	for _, id := range lm.hwIDs {
+		if id != CPUGateID {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // holds is true when the tier has the device id named: by the id it opened

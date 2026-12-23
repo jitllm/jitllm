@@ -513,16 +513,25 @@ The same is `ModelService.SetModelOptions` on the Connect API, and
 
 The orchestrator gives the cards to the models that are generating: a
 generate offers its model's blocks on the CPU to the model's cards, and when
-they decline it demotes the least deserving idle models (their blocks, head
-and scratch to the CPU) and offers again. `jitllmd serve -orchestrate=false`
-turns it off.
+they decline it demotes the least deserving idle models and offers again.
+`jitllmd serve -orchestrate=false` turns it off.
+
+A demoted model's blocks go to another device **its own load named**: first
+a card of its own that the model being promoted does not hold -- with their
+history, so the conversation carries on there -- and only then the CPU,
+where its devices list it (its head and scratch go back to the card's pool
+with them). No device is a default: a model loaded on cards alone
+(`-devices cuda:0,cuda:1`, no `cpu`) is a victim like any other and gives up
+the contended card for another of its own. Each victim is asked once per
+promotion, because one demotion already takes its blocks off every card it
+may leave. The move log names the device each move went to.
 
 A history is a reason too. When a card cannot grow the history of a model
 it holds, the orchestrator demotes the least deserving idle model on that
 card, one at a time, before any of the talking model's own blocks leaves it.
 This happens mid-answer as well as at a generate's start. A model demoted
-this way stays on the CPU while the model it gave way to is generating, so
-two models do not swap one card token by token. It comes back at its first
+this way stays where that move put it while the model it gave way to is
+generating, so two models do not swap one card token by token. It comes back at its first
 generate after that, or on `PlaceModel`. `Config.NoHistoryRoom`
 (`jitllmd serve -history-room=false`) turns this off, and the talking
 model's blocks then go to the CPU instead. A keep or a pin holds a model or
