@@ -49,7 +49,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
-	text := fs.String("text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
+	text := fs.String("depth-text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
