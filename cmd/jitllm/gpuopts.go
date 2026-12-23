@@ -130,11 +130,12 @@ func gpuOptions() []gpu.Option {
 		o = append(o, gpu.WithCUDAInline(false))
 	}
 	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
-	// them on the CPU, upload sends them to the card; unset, they are sent to
-	// the card. rated lets the measured rates of a step decide, admit sends a
-	// miss to the host unless its expert has been selected twice, alternate
-	// takes the two by turns to measure both on one cache state.
-	if n := num("JITLLM_GPU_MISS_FROM"); n != 0 {
+	// them on the CPU, upload sends them to the card; unset, the measured
+	// rates decide. admit sends a miss to the host unless its expert has been
+	// selected twice, alternate takes the two by turns to measure both on one
+	// cache state. JITLLM_GPU_MISS_FROM=n runs a decode step missing n pages
+	// or more on the host.
+	if n := num("JITLLM_GPU_MISS_FROM"); n > 0 {
 		o = append(o, gpu.WithMissFrom(n))
 	}
 	switch str("JITLLM_GPU_MISS") {
@@ -142,8 +143,6 @@ func gpuOptions() []gpu.Option {
 		o = append(o, gpu.WithMissRates(1e3, 1e12))
 	case "upload":
 		o = append(o, gpu.WithMissRates(1e12, 1e3))
-	case "rated":
-		o = append(o, gpu.WithMissRated(true))
 	case "admit":
 		o = append(o, gpu.WithMissAdmit(true))
 	case "alternate":

@@ -255,23 +255,21 @@ func (sp *expSpace) freeFor(n int) bool {
 // rows of them counted once a row, uploads them rather than running them on
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
-// serves one. The rates are WithMissRates', else what the steps measured
-// where WithMissAdmit has them decide; a rate nothing measured yet is tried
-// first, the upload's before the host's. With neither set a miss uploads,
-// unless a decode step of a full space misses missFromPages of them, which
-// run on the host: a
-// page uploaded serves every later step that selects it, which a rate over
-// what one step costs does not see, and it measured the host's steps cheaper
-// while a space whose misses all ran there never filled and the decode ran
-// slower for it.
+// serves one. The rates are WithMissRates' where set, else what the steps
+// measured; a rate nothing measured yet is tried first, the upload's before
+// the host's. WithMissFrom replaces them for a decode step: it runs on the
+// host from that many pages missed, and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
-// step that selects it, which running it on the host does not.
+// step that selects it, which running it on the host does not -- a space
+// whose misses all ran on the host would never fill. The same holds of the
+// rates over a host half whose step is cheap: they price what one step
+// costs and not what its page is worth to the steps after it, and sent most
+// misses to the host, the space stopped filling and decode ran slower.
 func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
-	if g.kb.missRates == [2]float64{} && !g.kb.missAlternate && !g.kb.missRated {
-		from := g.missFromPages()
-		return !oneRow || from <= 0 || union < from || sp != nil && sp.freeFor(union)
+	if from := g.kb.missFrom; from > 0 && oneRow && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return union < from || sp != nil && sp.freeFor(union)
 	}
 	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
@@ -327,27 +325,4 @@ func (st *streamBank) pageBytes() int {
 		}
 	}
 	return n
-}
-
-// defaultMissFrom is the pages a decode step of a full space misses from
-// which the host runs them. The host's step is a fixed 0.24 ms and about
-// 0.15 ms a page, an upload's about 0.32 ms a page, so the steps with the
-// most pages are the ones it wins; a page it runs is not held for the steps
-// after, so the fewest are left to it. On a V100 over Qwen4-35B-A3B Q4_K_M,
-// from three pages decoded within 1.5% of the choice by measured rates the
-// old host path made, where uploading every miss decoded 5% slower and from
-// four pages 7% slower (JITLLM_GPU_MISS_FROM).
-const defaultMissFrom = 3
-
-// missFromPages is WithMissFrom's pages, the default where it set none, none
-// where it was set negative.
-func (g *devTier) missFromPages() int {
-	switch n := g.kb.missFrom; {
-	case n == 0:
-		return defaultMissFrom
-	case n < 0:
-		return 0
-	default:
-		return n
-	}
 }

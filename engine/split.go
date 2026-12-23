@@ -38,7 +38,7 @@ type splitRest struct{ s *Instance }
 // splitsMissed says block li's host half runs the picks the card leaves it
 // one at a time (graph.SplitMissed), the card weighing and adding them.
 func (s *Instance) splitsMissed(li int) bool {
-	return !s.opt.noMissedSplit && s.m.DerivedBlockGraph(li, splitPicks, func(g *graph.Graph) *graph.Graph {
+	return s.opt.missedSplit && s.m.DerivedBlockGraph(li, splitPicks, func(g *graph.Graph) *graph.Graph {
 		if _, _, _, err := graph.SplitMissed(g); err != nil {
 			return nil
 		}

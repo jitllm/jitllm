@@ -41,7 +41,6 @@ type knobs struct {
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
 	missAlternate bool        // a full space's missing steps run on the host and upload by turns
-	missRated     bool        // the rates the steps measured decide where a miss runs
 	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
 	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
@@ -274,15 +273,9 @@ func WithMissRates(upload, host float64) Option {
 	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
 }
 
-// WithMissRated has the rates the steps measured decide where a step's missed
-// pages run, the upload's tried first and the host's after, in place of
-// uploading them. It prices what a step costs and not what its page is worth
-// to the steps after it.
-func WithMissRated(on bool) Option { return func(o *openOpts) { o.kb.missRated = on } }
-
 // WithMissFrom has a decode step missing n pages or more of a full space run
-// them on the host, the steps missing fewer uploading theirs; 0 is the
-// default, three, and a negative n uploads all.
+// them on the host, the steps missing fewer uploading theirs; 0 leaves the
+// choice to the measured rates.
 // A step's wall is a fixed cost and a cost a page for each, the host's fixed
 // cost the larger and its cost a page the smaller, so it is the steps with
 // many pages that it wins; a page it runs is not held for the steps after.
