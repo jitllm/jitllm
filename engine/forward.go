@@ -1697,7 +1697,7 @@ func (s *Instance) heldBeside(li int) bool {
 
 // holdsOnDev says o, not the bound session, holds block li on the device.
 func (s *Instance) holdsOnDev(o *Session, li int) bool {
-	return o != nil && o != s.Session && o.ld != nil && li < len(o.held) && o.held[li] == routeView
+	return o != nil && o != s.Session && o.ld != nil && li < len(o.held) && o.held[li].route == routeView
 }
 
 // restream is streamResident with any history the block holds already
@@ -3124,7 +3124,7 @@ func (s *Instance) relocateOff(li int) {
 	// A session bound away keeps where its history is in held, not in the
 	// instance's routes: its history of li came home above.
 	if sess := s.Session; sess != nil && sess.away && li < len(sess.held) {
-		sess.held[li] = routeLanes
+		sess.held[li] = heldBlock{route: routeLanes}
 	}
 	// -gpu-grow would adopt the block straight back next token.
 	s.gpuTarget = min(s.gpuTarget, s.gpuLayers)

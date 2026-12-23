@@ -574,7 +574,7 @@ func (s *Instance) histFollows() (kv uint64, stranded int) {
 		}
 		kv += s.historyAt(o.pos)
 		for li := s.lo; li < s.hi && li < len(o.held) && li < len(s.blockRoutes); li++ {
-			if o.held[li] != s.blockRoutes[li] {
+			if o.held[li].route != s.blockRoutes[li] || !s.heldWhereItRuns(o, li) {
 				stranded++
 				break
 			}
