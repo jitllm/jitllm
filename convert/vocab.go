@@ -21,11 +21,15 @@ import (
 // means a missing name is a conversion-time question, IgnoreMerges and
 // ByteFallback are stored rather than inferred per load, and PreName (what the
 // source claimed) sits beside Pre (what will run).
-func vocabOf(f *meta.File) (*jlm.Vocab, error) { return VocabOf(f) }
 
-// VocabOf is vocabOf, exported so a test that needs a container's tokenizer
-// section without writing a container can build one.
-func VocabOf(f *meta.File) (*jlm.Vocab, error) {
+// VocabOf is vocabOf against the library alone, exported so a test that
+// needs a container's tokenizer section without writing a container can
+// build one.
+func VocabOf(f *meta.File) (*jlm.Vocab, error) { return vocabOf(f) }
+
+// vocabOf reads f's tokenizer, the statements sup consulted for what its
+// architecture states ahead of the library (ggufStatements).
+func vocabOf(f *meta.File, sup ...*modelJSON) (*jlm.Vocab, error) {
 	model, _ := f.KV["tokenizer.ggml.model"].String()
 	if model == "" {
 		return nil, nil // no tokenizer in this file; a tower, say
@@ -100,7 +104,7 @@ func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 		}
 		v.Stop = addStop(v.Stop, v.EOS, int32(n))
 	}
-	if v.Stop, err = statedStops(f.Arch(), v); err != nil {
+	if v.Stop, err = statedStops(f.Arch(), v, sup...); err != nil {
 		return nil, err
 	}
 	for _, s := range []struct {
@@ -148,7 +152,7 @@ func VocabOf(f *meta.File) (*jlm.Vocab, error) {
 	// "default", where its tokenizer.json splits with the o200k pattern,
 	// RULE 7m); a real name is kept.
 	if v.PreName == "default" {
-		st, _, err := ggufStates(f.Arch())
+		st, _, err := ggufStates(f.Arch(), sup...)
 		if err != nil {
 			return nil, err
 		}

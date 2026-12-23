@@ -30,8 +30,12 @@ import (
 // .notes/design/model-json.md is the design.
 //
 // One is found, in order of authority: the caller's (WithModelJSON), the
-// model directory's own model.json, the library embedded here
-// (convert/models).
+// model's own file beside its weights, the library embedded here
+// (convert/models). A safetensors model is a directory, so its own file is
+// the model.json in it (hfArchFor); a GGUF is one file in a directory that
+// is not the model, so its own file is named for it, src+".model.json"
+// (ggufStatements), and a model.json sitting beside a hundred GGUFs
+// restates none of them.
 
 //go:embed models/*.json models/*.jinja
 var modelLibraryFS embed.FS
@@ -845,10 +849,79 @@ func libraryOf(files []*modelJSON) (map[string]*modelJSON, error) {
 	return lib, nil
 }
 
-// ggufGraph is the graph the library states for a GGUF of architecture
-// arch, or for a class's own container of that name, nil where no file
-// states one.
-func ggufGraph(arch string) (*mjGraph, error) {
+// ggufStatements is what a GGUF of architecture arch, named src, converts by
+// ahead of the library: the statement handed in (WithModelJSON), or the one
+// beside the file (src+".model.json"), parsed and held to the library's own
+// rules over the merged set -- a graph it uses has to be a graph of the set,
+// and a container it states has to be of an architecture it names. Nothing
+// beside the file and nothing asked for is no statement, and the library
+// answers alone.
+//
+// Both tiers are statements about THIS file, so one that does not name its
+// architecture is refused naming both, as a class statement is refused
+// against the config.json beside it (hfArchFor): a file handed in and
+// quietly unused is the failure this path is for.
+func ggufStatements(src, arch string, o options) ([]*modelJSON, error) {
+	names, err := readTensorNames()
+	if err != nil {
+		return nil, err
+	}
+	var sup []*modelJSON
+	for _, p := range []string{o.modelJSON, src + ".model.json"} {
+		if p == "" {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			if p == o.modelJSON {
+				return nil, fmt.Errorf("convert: the model.json asked for: %w", err)
+			}
+			continue
+		}
+		mj, err := parseModelJSON(b, p, names)
+		if err != nil {
+			return nil, err
+		}
+		sup = append(sup, mj)
+		break
+	}
+	if len(sup) == 0 {
+		return nil, nil
+	}
+	if !statesArch(sup, arch) {
+		return nil, fmt.Errorf("convert: %s states the GGUF architectures %v, and %s is %q: %w",
+			sup[0].name, sup[0].GGUF, src, arch, ErrUnstated)
+	}
+	files, err := libraryFiles()
+	if err != nil {
+		return nil, err
+	}
+	merged := slices.Concat(sup, files)
+	if err := libraryUses(merged); err != nil {
+		return nil, err
+	}
+	return sup, libraryContainers(merged)
+}
+
+// statesArch reports whether one of the statements sup names the GGUF
+// architecture arch.
+func statesArch(sup []*modelJSON, arch string) bool {
+	return slices.ContainsFunc(sup, func(mj *modelJSON) bool {
+		_, own := mj.Container[arch]
+		return own || slices.Contains(mj.GGUF, arch)
+	})
+}
+
+// ggufGraph is the graph stated for a GGUF of architecture arch, or for a
+// class's own container of that name, nil where nothing states one. A
+// statement in sup answers for an architecture it names, ahead of the
+// library.
+func ggufGraph(arch string, sup ...*modelJSON) (*mjGraph, error) {
+	for _, mj := range sup {
+		if _, own := mj.Container[arch]; own || slices.Contains(mj.GGUF, arch) {
+			return mj.Graph, nil
+		}
+	}
 	files, err := libraryFiles()
 	if err != nil {
 		return nil, err
@@ -873,8 +946,10 @@ func classGraph(ha *hfArch) (*mjGraph, error) {
 	return ggufGraph(ha.name)
 }
 
-// WithModelJSON converts a safetensors model by the model.json at path,
-// ahead of the model's own and the library's.
+// WithModelJSON converts by the model.json at path, ahead of the model's own
+// and the library's. It holds for either source format: a safetensors model
+// converts by the class it states (hfArchFor), a GGUF by the architecture
+// (ggufStatements).
 func WithModelJSON(path string) Option {
 	return func(o *options) { o.modelJSON = path }
 }

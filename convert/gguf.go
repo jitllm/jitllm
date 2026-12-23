@@ -96,7 +96,15 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 	if err := headAlone(f, src); err != nil {
 		return nil, err
 	}
-	if err := o.stateAbsentKeys(f); err != nil {
+	// What this file converts by: the statement handed in or the one beside
+	// it, ahead of the library (ggufStatements). A tower reads the library
+	// alone: its projector is stated there, and a text statement says
+	// nothing about it.
+	sup, err := ggufStatements(src, f.Arch(), o)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.stateAbsentKeys(f, sup...); err != nil {
 		return nil, err
 	}
 	// A tower converted alone carries its audio half, as a joined one does.
@@ -104,7 +112,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 	if vf == nil {
 		f = withoutAudio(f)
 	}
-	s, err := sourceOf(f, o.taken)
+	s, err := sourceOf(f, o.taken, sup...)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +212,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 	stateToolForm(s, o.taken)
 	// The blocks' graphs last: over the publisher's config where one was
 	// applied, and the tower whose taps the first blocks add.
-	g, err := ggufGraph(f.Arch())
+	g, err := ggufGraph(f.Arch(), sup...)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +220,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 		o.statedSource(s.Source)
 	}
 	if g != nil {
-		if err := stateGGUFRotary(f, s); err != nil {
+		if err := stateGGUFRotary(f, s, sup...); err != nil {
 			return nil, err
 		}
 		ownTensors(s)
@@ -231,7 +239,7 @@ func buildGGUF(f, vf *meta.File, src, mmproj string, o options) (*source, error)
 // mmproj) declares, whatever its projector.
 const towerArch = "clip"
 
-func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
+func sourceOf(f *meta.File, taken map[string]bool, sup ...*modelJSON) (*source, error) {
 	vocab, err := readTensorNames()
 	if err != nil {
 		return nil, err
@@ -267,18 +275,18 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 		}}
 	} else {
 		var err error
-		if c, err = configOf(f); err != nil {
+		if c, err = configOf(f, sup...); err != nil {
 			return nil, err
 		}
 		for x := range c.took {
 			take(taken, x)
 		}
-		if c.Config.Generation, err = ggufGeneration(f, taken); err != nil {
+		if c.Config.Generation, err = ggufGeneration(f, taken, sup...); err != nil {
 			return nil, err
 		}
 	}
 	s.Config = c.Config
-	voc, err := vocabOf(f)
+	voc, err := vocabOf(f, sup...)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +296,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 	// Nemotron-H's one-mixer layers merge into blocks (convert/nemotronh.go).
 	var nemo *mixerPlan
 	if !tower && c.Stated.mergeMixers {
-		if nemo, err = mixerPlanOf(f); err != nil {
+		if nemo, err = mixerPlanOf(f, sup...); err != nil {
 			return nil, fmt.Errorf("convert: %w", err)
 		}
 	}
@@ -296,7 +304,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 	scales := map[string]float32{}
 	renames := towerNames(f, proj)
 	stored := func(n string) bool { _, ok := f.Get(n); return ok }
-	moved, err := retargets(f.Arch(), stored)
+	moved, err := retargets(f.Arch(), stored, sup...)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +475,7 @@ func sourceOf(f *meta.File, taken map[string]bool) (*source, error) {
 			return nil, err
 		}
 	}
-	g, err := ggufGraph(f.Arch())
+	g, err := ggufGraph(f.Arch(), sup...)
 	if err != nil {
 		return nil, err
 	}
