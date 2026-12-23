@@ -56,3 +56,21 @@ func TestAScanDoesNotEvictWhatDecodeUses(t *testing.T) {
 		})
 	}
 }
+
+// TestAScanTakesAnUnneededPageOfItsOwnBlock holds a sweep that fills a
+// space with its own block's pages to taking the one it does not need, behind
+// a page it found and holds: the first of the block's list is the sweep's own.
+func TestAScanTakesAnUnneededPageOfItsOwnBlock(t *testing.T) {
+	g := &devTier{Stats: &Stats{}}
+	sp := newExpSpace(2, spaceAlign)
+	st := scanBank(sp, 0, 8, 0, 1)
+	st.items = st.items[:0]
+	st.lookup(g)
+	st.scan = true
+	st.sel = []uint32{0, 2}
+	st.items = st.items[:0]
+	st.lookup(g)
+	if st.slotOf[0] < 0 || st.slotOf[2] < 0 || st.slotOf[1] >= 0 {
+		t.Fatalf("slots after the sweep: expert 0 %d, 1 %d, 2 %d; want 0 and 2 held and 1 taken", st.slotOf[0], st.slotOf[1], st.slotOf[2])
+	}
+}

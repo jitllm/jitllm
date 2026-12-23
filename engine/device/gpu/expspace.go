@@ -167,6 +167,15 @@ func (sp *expSpace) victim(st *streamBank) int32 {
 			v, best = s, c
 		}
 	}
+	if v < 0 {
+		// Every block's first page is held or this call's own: a page of its
+		// own block behind a held one that the call does not need.
+		for s := st.pages.head; s >= 0; s = sp.next[s] {
+			if sp.hold[s] != sp.serial && sp.used[s] != st.calls {
+				return s
+			}
+		}
+	}
 	return v
 }
 
