@@ -294,8 +294,14 @@ type row struct {
 	s *Session
 	// shared says a step the row ran in carried another row: its decode's
 	// time is not one sequence's steps (LoadedModel.observe).
-	shared    bool
-	ids       []int32
+	shared bool
+	ids    []int32
+	// total is the positions of the row's prompt, the history's unfed token
+	// among them: len(ids), or for a prompt of spans (bySpans) what they take,
+	// a picture's rows included. rest is the spans not yet fed.
+	total     int
+	bySpans   bool
+	rest      []model.Span
 	reset     bool
 	echo      bool
 	ephemeral bool
@@ -400,14 +406,14 @@ type rowResult struct {
 	err    error
 }
 
-func (r *row) prompting() bool { return r.fed < len(r.ids) }
+func (r *row) prompting() bool { return r.fed < r.total }
 
 // progressed sends the row's prompt progress when it asked
 // (GenerateOptions.Progress): what it has fed of its prompt, what the memory
 // cache restored counted fed.
 func (r *row) progressed() {
 	if r.progress {
-		r.push(Event{Kind: EventProgress, Progress: &Progress{Total: len(r.ids), Cached: r.restored, Done: r.fed,
+		r.push(Event{Kind: EventProgress, Progress: &Progress{Total: r.total, Cached: r.restored, Done: r.fed,
 			Elapsed: time.Since(r.promptStart)}})
 	}
 }
@@ -683,7 +689,7 @@ func rowPages(r *row, pos, page int) int {
 	if page <= 0 {
 		return 0
 	}
-	end := len(r.ids) + min(max(r.maxTokens, 0), r.resumedAt+admitLookahead)
+	end := r.total + min(max(r.maxTokens, 0), r.resumedAt+admitLookahead)
 	if m := r.s.ms.Limit(); m > 0 {
 		end = min(end, m)
 	}
@@ -732,7 +738,7 @@ func (r *row) started() {
 		SessionID:    r.s.id,
 		ModelID:      lm.id,
 		Ephemeral:    r.ephemeral,
-		PromptTokens: len(r.ids) - r.history - r.from,
+		PromptTokens: r.total - r.history - r.from,
 		Restored:     max(r.restored-r.from, 0),
 		QueuedFor:    r.waited,
 		QueueDepth:   r.depth,
@@ -755,6 +761,10 @@ func (r *row) started() {
 type unit struct {
 	r      *row
 	tokens []int32
+	// spans is a chunk of a prompt of spans, n the positions it takes: a
+	// chunk is one or the other, tokens or spans (engine.Run).
+	spans  []model.Span
+	n      int
 	logits bool
 	// argmax is a decoding row that takes its greedy token alone
 	// (stepLoop.argmaxRow): its step may leave the logits on the device.
@@ -767,6 +777,47 @@ type unit struct {
 	// as rows of the joint step: a pipelined chunk (piped), or one the step's
 	// prompt arm runs apart.
 	alone, piped bool
+}
+
+// spanChunk is the first spans of rest that take about k positions, and how
+// many they take. A token span is cut where k ends; a span of rows never is
+// (its grid, taps and bidirectional run are the span's), so one that does not
+// fit goes in the next chunk, and one that starts a chunk goes whole whatever
+// k is.
+func spanChunk(rest []model.Span, k, nEmbd int) ([]model.Span, int) {
+	n := 0
+	for i, sp := range rest {
+		w := sp.N(nEmbd)
+		switch {
+		case w == 0:
+		case sp.Rows():
+			if n > 0 && n+w > k {
+				return rest[:i], n
+			}
+			n += w
+		case n >= k:
+			return rest[:i], n
+		case n+w > k:
+			take := k - n
+			return append(rest[:i:i], model.Span{Tokens: sp.Tokens[:take]}), k
+		default:
+			n += w
+		}
+	}
+	return rest, n
+}
+
+// width is the positions the unit feeds.
+func (u unit) width() int {
+	if u.spans != nil {
+		return u.n
+	}
+	return len(u.tokens)
+}
+
+// run is the unit as an engine.Run.
+func (u unit) run() engine.Run {
+	return engine.Run{Session: u.r.s.ms, Tokens: u.tokens, Spans: u.spans, Logits: u.logits, Argmax: u.argmax, Draw: u.draw}
 }
 
 // iterate runs one step: every decoding row's next token, and as much of the
@@ -816,7 +867,7 @@ func (lp *stepLoop) iterate() {
 	}
 	rows := 0
 	for _, u := range units {
-		rows += len(u.tokens)
+		rows += u.width()
 	}
 	lp.stats.steps.Add(1)
 	lp.stats.rowsStepped.Add(int64(rows))
@@ -835,7 +886,7 @@ func (lp *stepLoop) iterate() {
 	prompt := 0
 	for _, u := range units[decoding:] {
 		if !u.piped {
-			prompt += len(u.tokens)
+			prompt += u.width()
 		}
 	}
 	if decoding > 0 {
@@ -1102,9 +1153,9 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 		}
 		pipe := lp.chunkOf(r)
 		k := 0
-		if !piped && pipe > engine.MaxStepRows && len(r.ids)-r.fed > lp.promptChunk {
+		if !piped && !r.bySpans && pipe > engine.MaxStepRows && r.total-r.fed > lp.promptChunk {
 			piped = true
-			k = -min(pipe, len(r.ids)-r.fed) // a pipelined chunk, marked negative
+			k = -min(pipe, r.total-r.fed) // a pipelined chunk, marked negative
 		}
 		lp.prompts = append(lp.prompts, r)
 		lp.alloc = append(lp.alloc, k)
@@ -1125,7 +1176,12 @@ func (lp *stepLoop) promptUnits(units []unit, budget int, apart bool) []unit {
 			r.begun, r.promptStart = true, time.Now()
 			r.progressed()
 		}
-		units = append(units, unit{r: r, tokens: r.ids[r.fed : r.fed+k], logits: r.fed+k == len(r.ids),
+		if r.bySpans {
+			chunk, n := spanChunk(r.rest, k, lp.lm.m.Cfg.NEmbd)
+			units = append(units, unit{r: r, spans: chunk, n: n, logits: r.fed+n == r.total, prompt: true, alone: apart})
+			continue
+		}
+		units = append(units, unit{r: r, tokens: r.ids[r.fed : r.fed+k], logits: r.fed+k == r.total,
 			prompt: true, alone: pipelined || apart, piped: pipelined})
 	}
 	if n := len(lp.prompts); n > 0 {
@@ -1178,7 +1234,7 @@ func (lp *stepLoop) allot(budget int, apart bool) {
 			if (j-1+win-lp.rr%win)%win < rem {
 				k++
 			}
-			k = min(k, len(r.ids)-r.fed, budget)
+			k = min(k, r.total-r.fed, budget)
 			lp.alloc[i] = k
 			budget -= k
 		}
@@ -1191,7 +1247,7 @@ func (lp *stepLoop) allot(budget int, apart bool) {
 		if lp.alloc[i] < 0 {
 			continue
 		}
-		k := min(budget, len(r.ids)-r.fed-lp.alloc[i])
+		k := min(budget, r.total-r.fed-lp.alloc[i])
 		lp.alloc[i] += k
 		budget -= k
 	}
@@ -1229,7 +1285,7 @@ func (lp *stepLoop) step(units []unit) {
 		if !u.alone {
 			continue
 		}
-		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits}})
+		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Spans: u.spans, Logits: u.logits}})
 		if err != nil {
 			if u.piped || !lp.parkForRoom(u, err) {
 				lp.finish(u.r, FinishError, "", err)
@@ -1239,7 +1295,7 @@ func (lp *stepLoop) step(units []unit) {
 		if u.piped {
 			lp.stats.pipelinedChunks.Add(1)
 		}
-		lp.stats.soloRows.Add(int64(len(u.tokens)))
+		lp.stats.soloRows.Add(int64(u.width()))
 		lp.ran(u, out[0])
 	}
 	lp.apartNs = time.Since(ta)
@@ -1261,15 +1317,14 @@ func (lp *stepLoop) step(units []unit) {
 		solo = append(solo, joint...)
 	}
 	for _, u := range solo {
-		out, err := engine.StepRuns([]engine.Run{{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits, Argmax: u.argmax,
-			Draw: u.draw}})
+		out, err := engine.StepRuns([]engine.Run{u.run()})
 		if err != nil {
 			if !lp.parkForRoom(u, err) {
 				lp.finish(u.r, FinishError, "", err)
 			}
 			continue
 		}
-		lp.stats.soloRows.Add(int64(len(u.tokens)))
+		lp.stats.soloRows.Add(int64(u.width()))
 		lp.ran(u, out[0])
 	}
 	// A step the device refused ran its rows alone, which is neither arm.
@@ -1337,7 +1392,7 @@ func (lp *stepLoop) stepJoint(units []unit) bool {
 	defer func() { clear(runs); lp.runs = runs[:0] }()
 	rows := 0
 	for _, u := range units {
-		runs = append(runs, engine.Run{Session: u.r.s.ms, Tokens: u.tokens, Logits: u.logits, Argmax: u.argmax, Draw: u.draw})
+		runs = append(runs, u.run())
 		rows += len(u.tokens)
 	}
 	gpu := lp.lm.gpuTier()
@@ -1423,7 +1478,10 @@ func (lp *stepLoop) ran(u unit, logits []float32) {
 		r.slice++
 		return
 	}
-	r.fed += len(u.tokens)
+	r.fed += u.width()
+	if r.bySpans {
+		r.rest, _ = model.SpansFrom(r.rest, u.n, lp.lm.m.Cfg.NEmbd)
+	}
 	r.progressed()
 	lp.stats.promptChunks.Add(1)
 	if r.prompting() {
@@ -1447,10 +1505,10 @@ func (lp *stepLoop) promptIn(r *row, logits []float32) {
 		lp.sealing = append(lp.sealing, sealJob{r: r, logits: logits})
 	}
 	r.prefill = time.Since(r.promptStart)
-	r.s.prefilled.Add(int64(len(r.ids)))
-	lp.lm.tokensPrefilled.Add(int64(len(r.ids)))
+	r.s.prefilled.Add(int64(r.total))
+	lp.lm.tokensPrefilled.Add(int64(r.total))
 	lp.lm.ttft.restored.Add(int64(r.restored))
-	lp.lm.ttft.computed.Add(int64(len(r.ids) - r.restored))
+	lp.lm.ttft.computed.Add(int64(r.total - r.restored))
 	r.started()
 	r.startStep = lp.stats.steps.Load()
 	if lp.onStarted != nil {
@@ -1491,19 +1549,26 @@ func (lp *stepLoop) finish(r *row, reason FinishReason, stop string, err error) 
 // generateBatched is Generate's arm for a session that runs as a row. The
 // caller holds s.mu, so nothing but the loop touches s.st until r.done.
 func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, o GenerateOptions,
-	ids []int32, held int, ephemeral, store bool, con *constraint, emit func(Event) error) error {
+	ids, tail []int32, held int, ephemeral, store bool, con *constraint, emit func(Event) error) error {
 	lm := s.lm
 	sampler, err := s.draw(o.Sampling)
 	if err != nil {
 		return err
 	}
-	sampler.Prime(ids[held:])
+	spans := o.Prompt.Kind == PromptSpans
+	total := len(ids)
+	if spans {
+		total = model.SpanPositions(o.Prompt.Spans, lm.m.Cfg.NEmbd)
+		sampler.PrimeSpans(o.Prompt.Spans[min(held, 1):])
+	} else {
+		sampler.Prime(ids[held:])
+	}
 	// The row's prompt starts where the session is, or at 0 when it resets.
 	start := 0
 	if o.Continue {
 		start = s.ms.Pos()
 	}
-	maxTokens := tokenLimit(o.MaxTokens, s.ms.Limit()-start-len(ids))
+	maxTokens := tokenLimit(o.MaxTokens, s.ms.Limit()-start-total)
 	// The memory cache restores before the row is queued, on this goroutine
 	// (the caller reset the instance and attached the store), so the loop feeds
 	// only what it did not hold. A whole-prompt hit takes the logits the prompt
@@ -1518,7 +1583,13 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		if err != nil {
 			return err
 		}
-		n, lg, err := in.RestorePrompt(ids)
+		var n int
+		var lg []float32
+		if spans {
+			n, lg, err = in.RestoreSpans(o.Prompt.Spans...)
+		} else {
+			n, lg, err = in.RestorePrompt(ids)
+		}
 		whole = slices.Clone(lg)
 		s.ms.Unhold(in)
 		if err != nil {
@@ -1526,15 +1597,25 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		}
 		restored = n
 	}
-	tools, err := lm.toolStream(o, ids)
+	tools, err := lm.toolStream(o, tail)
 	if err != nil {
 		return err
+	}
+	var rest []model.Span
+	if spans && whole == nil {
+		var ok bool
+		if rest, ok = model.SpansFrom(o.Prompt.Spans, restored, lm.m.Cfg.NEmbd); !ok {
+			return fmt.Errorf("server: a restore of %d positions ended inside a span of rows", restored)
+		}
 	}
 	now := time.Now()
 	r := &row{
 		tools:       tools,
 		s:           s,
 		ids:         ids,
+		total:       total,
+		bySpans:     spans,
+		rest:        rest,
 		history:     held,
 		from:        o.from,
 		restored:    restored,
@@ -1545,7 +1626,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		promptStart: restoreStart,
 		reset:       !o.Continue && restored == 0,
 		fresh:       !o.Continue,
-		echo:        o.Echo,
+		echo:        o.Echo && !spans,
 		ephemeral:   ephemeral,
 		sampler:     sampler,
 		logprobs:    newLogprobs(o),
@@ -1558,7 +1639,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		predictTime: o.PredictTime,
 		indent:      indentRule{min: o.MinIndent},
 		progress:    o.Progress,
-		stream:      lm.replyText(o, ids),
+		stream:      lm.replyText(o, tail),
 		enqueued:    now,
 		since:       now,
 		prio:        rowPriority(o.Priority),
@@ -1674,7 +1755,7 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 	return emit(Event{Kind: EventFinished, Finished: &Finished{
 		Reason:           res.reason,
 		StopMatched:      res.stop,
-		PromptTokens:     len(ids) - held - o.from,
+		PromptTokens:     total - held - o.from,
 		CompletionTokens: res.n,
 		Prefill:          r.prefill,
 		Decode:           res.decode,
