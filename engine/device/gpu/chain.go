@@ -50,39 +50,91 @@ func (g *devTier) layersChain(sid uint64, rs []run, pos int, x []float32, cs nn.
 	return ok, taken
 }
 
+// A chain declined is a token paying a submission per run, which is the cost
+// of a change of device on one card, so which condition declined it is a fact
+// a run has to be able to state: without it "the runs chained" and "the chain
+// was never attempted" are the same zero (RULE 10). First match wins.
+const (
+	chainTakes         = iota // not a decline
+	chainOff                  // asked off: NoChain, Persist or PerLayerSubmit
+	chainPhase                // the call runs in phases a chain cannot carry
+	chainNotAToken            // not a decode token: a ragged step, or rows past one
+	chainSetShape             // a run's scratch set is missing or another shape
+	chainBlockKind            // a block a chain cannot carry whole
+	chainStreamedBlock        // a streamed block not running on the card alone
+	chainRowTables            // a block gathering from row tables
+	chainCopyUnformed         // the segments' input copy was not formed at placement
+	chainRowsUnfit            // a ragged step's rows did not fit the sets
+	numChainDeclines
+)
+
+// ChainDeclineName is the reason a chain decline is counted under, by its
+// index in Stats.ChainDeclines.
+func ChainDeclineName(i int) string {
+	switch i {
+	case chainOff:
+		return "asked off"
+	case chainPhase:
+		return "the call runs in phases"
+	case chainNotAToken:
+		return "not a decode token"
+	case chainSetShape:
+		return "a scratch set of another shape"
+	case chainBlockKind:
+		return "a block a chain cannot carry whole"
+	case chainStreamedBlock:
+		return "a streamed block not running on the card alone"
+	case chainRowTables:
+		return "a block gathering from row tables"
+	case chainCopyUnformed:
+		return "the segments' copy was not formed"
+	case chainRowsUnfit:
+		return "a ragged step's rows did not fit the sets"
+	}
+	return "chainable"
+}
+
 // chainable reports whether runs rs, the head's pointer head, can be one
-// chained submission, run i in scratch bss[i]. Callers hold g.mu.
-func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
-	if g.NoChain || g.Persist || g.PerLayerSubmit || len(g.bidir) > 0 || g.winPerRow ||
-		g.runPhase != 0 || g.ncPhase != 0 || g.headPg != nil && !g.headPg.in {
-		return false
+// chained submission, run i in scratch bss[i], and names what declined it.
+// Callers hold g.mu.
+func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) int {
+	if g.NoChain || g.Persist || g.PerLayerSubmit {
+		return chainOff
+	}
+	if len(g.bidir) > 0 || g.winPerRow || g.runPhase != 0 || g.ncPhase != 0 ||
+		g.headPg != nil && !g.headPg.in {
+		return chainPhase
 	}
 	for i, r := range rs {
 		if r.lo == r.hi && (head == nil || i != len(rs)-1 || r.geo != (geoKey{})) {
-			return false
+			return chainSetShape
 		}
 		bs := bss[i]
 		if bs == nil || bs.rows != bss[0].rows || bs.p.ResidW() != bss[0].p.ResidW() ||
 			i > 0 && bs.pleIn != nil && bss[i-1].pleIn == nil {
-			return false
+			return chainSetShape
 		}
 		// A streamed block chains where it runs on the card alone
 		// (cardhits.go): it reads nothing back mid-block.
 		if !g.cardMode() && g.streamsIn(r.lo, r.hi) {
-			return false
+			return chainStreamedBlock
 		}
-		if !g.blocksChain(r) {
-			return false
+		if d := g.blockDecline(r); d != chainTakes {
+			return d
 		}
 		for li := r.lo; li < r.hi; li++ {
 			if l := g.layers[li]; l != nil && l.stream != nil && !g.cardBlock(l, li, bs) {
-				return false
+				return chainStreamedBlock
 			}
 		}
 	}
 	// The copies a segment takes its input by, formed at placement
 	// (prewarmChain): a step forms nothing.
-	return g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) && (bss[0].pleIn == nil || g.rowCopyFormed(bss[0].p.SideW, bss[0].rows))
+	if !g.rowCopyFormed(bss[0].p.ResidW(), bss[0].rows) ||
+		bss[0].pleIn != nil && !g.rowCopyFormed(bss[0].p.SideW, bss[0].rows) {
+		return chainCopyUnformed
+	}
+	return chainTakes
 }
 
 // blocksChain reports whether every block of run r may be a chain's segment,
@@ -93,14 +145,21 @@ func (g *devTier) chainable(rs []run, bss []*blockScratch, head *nn.Head) bool {
 // chain rather than give the whole group up. It is therefore conservative in
 // the safe direction: false means the run certainly cannot be a segment, and
 // true leaves chainable the last word.
-func (g *devTier) blocksChain(r run) bool {
+func (g *devTier) blocksChain(r run) bool { return g.blockDecline(r) == chainTakes }
+
+// blockDecline names what declines run r as a segment by its blocks alone,
+// chainTakes where none does.
+func (g *devTier) blockDecline(r run) int {
 	for li := r.lo; li < r.hi; li++ {
 		l := g.layers[li]
-		if l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0 || len(l.rowTabs) > 0 {
-			return false
+		switch {
+		case l == nil || !l.ok || l.pg != nil && !l.pg.in || l.nonCausal || l.cut != 0:
+			return chainBlockKind
+		case len(l.rowTabs) > 0:
+			return chainRowTables
 		}
 	}
-	return true
+	return chainTakes
 }
 
 // rowCopyFormed says the lane holds the copy of rows rows of w floats
@@ -130,7 +189,15 @@ func (g *devTier) chainCall(sid uint64, rs []run, pos int, x []float32, cs nn.Ro
 	for _, r := range rs {
 		g.chainBS = append(g.chainBS, g.setScratch(r.geo))
 	}
-	if g.rag != nil || g.chainBS[0] == nil || g.chainBS[0].rows != 1 || !g.chainable(rs, g.chainBS, head) {
+	why := chainTakes
+	switch {
+	case g.rag != nil || g.chainBS[0] == nil || g.chainBS[0].rows != 1:
+		why = chainNotAToken
+	default:
+		why = g.chainable(rs, g.chainBS, head)
+	}
+	if why != chainTakes {
+		g.ChainDeclines[why]++
 		g.mu.Unlock()
 		return false, false
 	}
@@ -527,7 +594,12 @@ func (g *devTier) rowsChain(rs []run, st *ragStep, x []float32, cs nn.RopeTables
 		g.chainBS = append(g.chainBS, g.bbs[w])
 	}
 	g.useGeom(prev)
-	if !fit || !g.chainable(rs, g.chainBS, head) {
+	why := chainRowsUnfit
+	if fit {
+		why = g.chainable(rs, g.chainBS, head)
+	}
+	if why != chainTakes {
+		g.ChainDeclines[why]++
 		g.mu.Unlock()
 		return false, false
 	}

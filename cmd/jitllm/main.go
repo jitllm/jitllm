@@ -1098,8 +1098,15 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		for i, n := range g.Placed() {
 			served, _ := per[i].ServedPart(nn.EveryPart)
 			held += n
-			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s)\n",
-				per[i].Device, n, per[i].Blocks, served)
+			// The history each card ended the run holding. The load banner's
+			// figure is read before the first row is written, where a paged
+			// history is zero by construction (deviceStats); this one is read
+			// after the tokens, so a zero here is a card that really held
+			// none -- the blocks' history went to host memory, or the blocks
+			// that attend are not on this card.
+			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s), history %.2f GiB of a %.2f GiB pool%s\n",
+				per[i].Device, n, per[i].Blocks, served,
+				float64(per[i].KVBytes)/(1<<30), float64(per[i].KVPoolBytes)/(1<<30), historyHome(per[i]))
 		}
 		if held != st.GPULayers() {
 			fmt.Fprintf(os.Stderr, "★ the cards hold %d block(s) and this instance runs %d on them: a block held "+
@@ -1120,6 +1127,25 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 				ds.KVStreamWidth, ds.KVStreamDeepest, gpu.StreamPasses)
 		}
 		printVRAM(os.Stderr, g.VRAM())
+		// Whether a hybrid's set boundaries cost a submission each. Chained,
+		// the runs are segments of one submission and the residual stays on
+		// the card (chain.go); declined, each run is its own submission, read
+		// back and uploaded again -- which is the same cost as a change of
+		// device and is what the load banner's set-change count is about.
+		// Read after the tokens: the banner's copy of this would be zero
+		// whatever happened, because nothing has run when it is printed.
+		if sc := g.SetChanges(); sc > 0 {
+			ds := g.Stats()
+			why := ""
+			for i, n := range ds.ChainDeclines {
+				if n > 0 {
+					why += fmt.Sprintf("; %d declined: %s", n, gpu.ChainDeclineName(i))
+				}
+			}
+			fmt.Fprintf(os.Stderr,
+				"submissions: %d scratch-set change(s) per token, %d chained submission(s) over %d run(s)%s\n",
+				sc, ds.Chains, ds.ChainRuns, why)
+		}
 		// The four terms of a page-in, summed over the whole run. TLayer is the
 		// device's own compute: page-in happens in submit(), outside
 		// layersOnce, so TLayer bounds what overlapping a page-in with compute
