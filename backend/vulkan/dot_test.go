@@ -133,7 +133,7 @@ func TestOpenWithNoFeatureQueryStatesNoDotProduct(t *testing.T) {
 		t.Errorf("Dot() is true at a forced 1.0, where there is no features query to read it with")
 	}
 	if c.l.readDotProduct(c.phys, 1<<22, true) {
-		t.Errorf("readDotProduct claims the feature below Vulkan 1.1, where there is no "+
+		t.Errorf("readDotProduct claims the feature below Vulkan 1.1, where there is no " +
 			"vkGetPhysicalDeviceFeatures2 to read it with")
 	}
 }
