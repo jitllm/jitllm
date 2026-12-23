@@ -223,6 +223,12 @@ run flags:
   -gpu-grow              start on the CPU and migrate blocks to the device while serving
   -vram BYTES            device weight budget; 0 (the default) asks each device what it has
                          free and keeps an eighth of it, at least 256 MiB, as headroom
+                         (at most 256 MiB on CUDA, where the driver's growth was measured,
+                         and 1 GiB elsewhere; JITLLM_HEADROOM=<bytes> states it). Every
+                         category the budget went to, and the memory the driver took
+                         beyond it, is the "vram" lines printed after a run.
+                         JITLLM_GPU_PROMPT_ROWS=<rows> narrows the prompt chunk a card
+                         reserves its scratch for: more expert slots, a slower prefill.
                          a block that does not fit runs on the host unless -placement streams
                          it (N=DEV~): a page-in crosses the link at 3.19 GB/s where the host
                          reads DRAM at ~37, so streaming a decode pays only when the model does
@@ -1095,6 +1101,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
 			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
+		printVRAM(os.Stderr, g.VRAM())
 		// The four terms of a page-in, summed over the whole run. TLayer is the
 		// device's own compute: page-in happens in submit(), outside
 		// layersOnce, so TLayer bounds what overlapping a page-in with compute
