@@ -209,6 +209,7 @@ sweep by name and are never resolved.
 | `JITLLM_SERVER_MODEL` | `server.TestEndToEndAgainstARealContainer` | a `.jlm` container | test skips |
 | `JITLLM_SERVER_BATCH_MODELS` | `server.TestBatch*` | comma-separated `.jlm` names or paths, each run beside the default | `stories15M-q8_0.jlm` only |
 | `JITLLM_TOOL_MODELS` | `server.TestToolChoiceForcesACall` | comma-separated `.jlm` names, in place of the default | `Qwen3-0.6B-Q8_0.jlm` and `Llama-3.2-1B-Instruct-Q4_K_M.jlm`; also run with Qwen3.5-0.8B-f16, DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M and gpt-oss-20b-Q4_K_M |
+| `JITLLM_SPAN_VISION_MODELS` | `server.TestPicturePromptsAreRows` | comma-separated `.jlm` names, in place of the default | `synth-gemma4v-vlm.jlm` (bidirectional picture), `synth-qwen2vl-vlm.jlm` (multi-axis rotary) and `synth-qwen3vl-vlm.jlm` (tap rows); also run with SmolVLM-256M-Instruct-Q8_0-vlm.jlm and synth-gemma3nv-vlm.jlm |
 | `JITLLM_STEP_MIXTURE` | `engine.TestStepAcrossSessionsMixture*` | comma-separated names or paths | Qwen3-MoE-4x0.6B and olmoe; a card that cannot place every block skips |
 | `JITLLM_PAGED_EXPERTS` | `engine.TestComposedExpertPagesServe` | comma-separated names or paths, each run beside the default | the router families' Q8_0 fixtures, Qwen3-MoE-4x0.6B and olmoe |
 | `JITLLM_ALLOC_MODELS` | `engine.TestDecodeDoesNotAllocate` | comma-separated names or paths, each run beside the default | Llama-3.2-1B, olmoe and Qwen3.5-0.8B only |
