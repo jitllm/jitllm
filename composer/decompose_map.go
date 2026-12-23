@@ -469,6 +469,11 @@ func decomposeConcat(o graph.Op, c *Context) ([]Prim, error) {
 			return nil, nil
 		}
 	}
+	return decomposeConcatMade(o, c)
+}
+
+// decomposeConcatMade is decomposeConcat where the join is always made.
+func decomposeConcatMade(o graph.Op, c *Context) ([]Prim, error) {
 	H := max(1, o.Attr.NHead)
 	if len(o.In) < 1 || len(o.Out) != 1 || len(o.Weight) != 0 || c.width(o.Out[0])%H != 0 {
 		return nil, fmt.Errorf("a concatenation of %d operands in %d heads", len(o.In), H)

@@ -418,6 +418,13 @@ func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
 	}))
 }
 
+// KeepJoins has every concatenation made where a head norm alone reads it
+// (concatPieces): a gate's control, the form before the join was elided.
+func (r *Registry) KeepJoins() {
+	r.SetDecomposition(graph.OpConcat, decomposeConcatMade)
+	r.SetDecomposition(graph.OpHeadNorm, decomposeHeadNormMade)
+}
+
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
