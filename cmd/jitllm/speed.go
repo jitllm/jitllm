@@ -47,6 +47,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
+	text := fs.String("text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -241,10 +242,23 @@ func speedCmd(procStart time.Time, args []string) error {
 			return 0, 0, err
 		}
 		defer st2.Close()
+		textNext := int32(-1)
 		if *depth > 0 {
 			hist := make([]int32, *depth)
 			for i := range hist {
 				hist[i] = seed[i%len(seed)]
+			}
+			if *text != "" {
+				b, rerr := os.ReadFile(*text)
+				if rerr != nil {
+					return 0, 0, rerr
+				}
+				ids := m.Vocab.Encode(string(b), true)
+				if len(ids) < *depth {
+					return 0, 0, fmt.Errorf("-text holds %d tokens, -depth wants %d", len(ids), *depth)
+				}
+				copy(hist, ids[:*depth])
+				textNext, hist = hist[*depth-1], hist[:*depth-1]
 			}
 			if _, err = st2.Prefill(hist); err != nil {
 				return 0, 0, err
@@ -260,8 +274,14 @@ func speedCmd(procStart time.Time, args []string) error {
 			if next, err = sp.Start(seed, nil); err != nil {
 				return 0, 0, err
 			}
-		} else if next, err = st2.ForwardGreedy(seed[0]); err != nil {
-			return 0, 0, err
+		} else {
+			first := seed[0]
+			if textNext >= 0 {
+				first = textNext
+			}
+			if next, err = st2.ForwardGreedy(first); err != nil {
+				return 0, 0, err
+			}
 		}
 		if timed && *tgProf != "" {
 			f, perr := os.Create(*tgProf)
@@ -435,6 +455,9 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
 		float64(now.StreamDirect-was.StreamDirect)/fn, float64(now.StreamFromFrame-was.StreamFromFrame)/fn,
 		float64(now.StreamPinned-was.StreamPinned)/fn, float64(now.StreamGathered-was.StreamGathered)/fn, float64(now.StreamStaged-was.StreamStaged)/fn)
+	fmt.Printf("space so far: %d slots, %d shrink(s), %d cache(s) dropped, %d space(s) made, %d yield(s), %d cross-block eviction(s), %d hits, %d misses\n",
+		now.StreamCacheSize, now.SpaceShrinks, now.CachesDropped, now.SpacesMade, now.SpaceYields, now.CrossBlockEvictions, now.StreamCacheHits, now.StreamCacheMisses)
+	fmt.Printf("scan so far: %d lookups of %d selected\n", now.ScanLookups, now.ScanPages)
 	fmt.Printf("pieces per token: %.1f replayed, %.2f captured, %.2f declined\n",
 		float64(now.PieceReplays-was.PieceReplays)/fn, float64(now.PieceCaptures-was.PieceCaptures)/fn, float64(now.PieceDeclined-was.PieceDeclined)/fn)
 	per := func(a, b int64) float64 { return float64(a-b) / float64(n) }

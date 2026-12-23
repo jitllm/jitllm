@@ -162,6 +162,14 @@ type layer struct {
 // ExpertRank and resumes after the upload, and such a block cannot be captured
 // into a graph (a recording has nowhere to put a readback).
 type streamBank struct {
+	// scan says the call in progress is a prompt chunk sweeping the block's
+	// experts: the pages it brings in are first to go and the ones it finds
+	// are not made recent, so a prompt does not push out what decode uses.
+	scan bool
+	// heatSum is the sum of the block's counts of its experts (heat) as its
+	// last sweep read them, and sweepOrder the experts that sweep missed.
+	heatSum    uint64
+	sweepOrder []uint32
 	// sh is the per-expert sheet size of each plane, in bytes, for gate, up and
 	// down in that order: [matrix][qs, d, sc].
 	sh [3][3]int
@@ -425,14 +433,56 @@ func (st *streamBank) cached() bool { return st.sp != nil }
 func (st *streamBank) lookup(g *devTier) {
 	sp := st.sp
 	st.calls++
-	for _, e := range st.sel {
-		if s := st.slotOf[e]; s >= 0 {
-			sp.touch(st, s)
-		}
+	sp.serial++
+	if st.scan {
+		g.ScanLookups++
+		g.ScanPages += len(st.sel)
 	}
 	for _, e := range st.sel {
+		if s := st.slotOf[e]; s >= 0 {
+			if st.scan {
+				sp.hold[s] = sp.serial
+			} else {
+				sp.touch(st, s)
+			}
+		}
+	}
+	sel := st.sel
+	if st.scan {
+		// The hottest of the prompt's experts first: the ones a later miss
+		// takes first are the last this sweep brought in.
+		st.heatSum = 0
+		if len(st.heat) == st.nExpert {
+			for _, h := range st.heat {
+				st.heatSum += uint64(h)
+			}
+		}
+		st.seen = growU32(st.seen, st.nExpert)
+		st.mark++
+		if st.mark == 0 {
+			clear(st.seen)
+			st.mark = 1
+		}
+		st.sweepOrder = st.sweepOrder[:0]
+		for _, e := range st.sel {
+			switch {
+			case st.slotOf[e] >= 0:
+				g.StreamCacheHits++
+			case st.seen[e] != st.mark:
+				st.seen[e] = st.mark
+				st.sweepOrder = append(st.sweepOrder, e)
+			}
+		}
+		if st.heatSum > 0 {
+			slices.SortStableFunc(st.sweepOrder, func(a, b uint32) int { return cmp.Compare(st.heat[b], st.heat[a]) })
+		}
+		sel = st.sweepOrder
+	}
+	for _, e := range sel {
 		if st.slotOf[e] >= 0 {
-			g.StreamCacheHits++
+			if !st.scan {
+				g.StreamCacheHits++
+			}
 			continue
 		}
 		// There always is a victim: the space holds more slots than a call

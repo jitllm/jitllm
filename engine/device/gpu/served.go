@@ -1931,6 +1931,8 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 		// A call of several rows reads every live row's selection, each
 		// expert filled once into the cache: pagedCall holds the call to the
 		// rows its slots hold.
+		st.scan = kind == nn.PartPrompt && !g.NoScan
+		defer func() { st.scan = false }()
 		k, live := len(st.sel), len(st.sel)
 		if f.selN > k {
 			live = min(f.selN, max(sv.rows, 1)*k)

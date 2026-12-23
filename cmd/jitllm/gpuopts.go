@@ -153,6 +153,7 @@ func gpuOptions() []gpu.Option {
 	}{
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
 		{"JITLLM_GPU_PIECES", os.Getenv("JITLLM_GPU_PIECES") == "0", func(c *gpu.Config) { c.NoPieces = true }},
+		{"JITLLM_GPU_SCAN", os.Getenv("JITLLM_GPU_SCAN") == "0", func(c *gpu.Config) { c.NoScan = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
 		{"JITLLM_GPU_NO_CHAIN", set("JITLLM_GPU_NO_CHAIN"), func(c *gpu.Config) { c.NoChain = true }},

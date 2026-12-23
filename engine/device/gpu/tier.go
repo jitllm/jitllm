@@ -346,6 +346,10 @@ type Config struct {
 	// NoPieces issues the launches of a cut form's stretches one driver call
 	// at a time instead of replaying a recording of each (pieces.go).
 	NoPieces bool
+	// NoScan stamps the pages a prompt chunk brings into a page space, and
+	// the ones it finds, as decode's are, in place of keeping them as a sweep's
+	// (streamBank.scan): the other arm of that comparison.
+	NoScan bool
 	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
 	// rather than running it row-chunked (chunkRun, LayersPhase).
 	NoTowerChunks bool
@@ -1050,6 +1054,9 @@ type Stats struct {
 	// a cut form's stretches (pieces.go): made, replayed, and refused by
 	// the session.
 	PieceCaptures, PieceReplays, PieceDeclined int
+	// ScanLookups counts the prompt chunks' selections mapped onto a page
+	// space as a sweep (streamBank.scan).
+	ScanLookups, ScanPages int
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
@@ -1346,6 +1353,8 @@ func (s *Stats) add(o Stats) {
 	s.PieceCaptures += o.PieceCaptures
 	s.PieceReplays += o.PieceReplays
 	s.PieceDeclined += o.PieceDeclined
+	s.ScanLookups += o.ScanLookups
+	s.ScanPages += o.ScanPages
 	s.Replays += o.Replays
 	s.KeptReplays += o.KeptReplays
 	s.CardBlocks += o.CardBlocks
