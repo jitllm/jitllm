@@ -574,7 +574,8 @@ signature. The oracle's matvec (`internal/oracle.MatVec`,
 test-only) is f32 with Neumaier compensation, so the reference stays an
 independent METHOD (compensated scalar) rather than the kernel's arithmetic
 twice. What float64 is left is measurement -- the tuners' statistics
-(`engine/seamtune.go`, `nn/tune.go`), the expert-use accounting
+(`engine/seamtune.go`, `engine/device/gpu/streamtune.go`, `engine/tune/`), the
+expert-use accounting
 (`engine/hotness.go`) and setup scalars before a kernel call.
 
 Why: it makes the elementwise ops emittable with the assembler that already
@@ -904,19 +905,57 @@ on one card is one kernel. That heavy fusion is an option the caller opts
 into, knowing a relocation then either moves the span's blocks together or
 recomposes the span; without it, each block is its own fused kernel.
 
-**What is missing is the PLURAL**: several devices at once rather than one,
-layer migration across devices rather than only to and from the host, and
-device-side paging. Two instances put one block, and the projection, on
-different cards of one tier, each session routed to its own copy
-(`TestTwoInstancesRunABlockOnTwoCards`). How many sessions' history a card
-holds at a context is its room past the instance, measured
-(`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home and is
-streamed back, and a session's state takes a streamed block's page.
+**The PLURAL is built; what is left of it is per-session.** Several devices at
+once is the router: `prepLayer` offers a block to each device in turn and takes
+the first that accepts, so a device's blocks form one contiguous run and the
+host keeps only what every device declined (`engine/device/gpu/multi.go`). Two
+instances put one block, and the projection, on different cards of one tier,
+each session routed to its own copy (`TestTwoInstancesRunABlockOnTwoCards`).
+Migration between two cards is `Instance.MoveBlocks`, or `PrepareMove` and
+`Commit` where the target is prepared while the sequence keeps generating
+(`engine/moveblocks.go`); the history goes card to card where one backend drives
+both and they address each other (`copyPages`, `engine/device/gpu/move.go`) and
+through a host buffer in chunks otherwise, each move reporting which path it
+took (`BlockMove.Path`; `TestBlocksMoveBetweenDevices`, `TestMovePause`). Device-side paging covers
+both arrays: weights page on the card itself, the CPU's frames holding no block
+page (`TestBlocksPageOnTheListedCard`), and a KV pool that cannot grow sends
+pages to host memory and reads them back in passes as wide as the ids nobody
+holds at that moment (`engine/device/gpu/kvevict.go`, `pagedstream.go`). How
+many sessions' history a card holds at a context is its room past the instance,
+measured (`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home
+and is streamed back, and a session's state takes a streamed block's page.
+
+What is not built, each with what shows it:
+
+- **A session does not follow its lease between two cards of one tier.**
+  `Session.held` records which kind of view holds a block, not which card, so
+  `comeBack` compares a bool and skips every block when both instances are the
+  same tier object (`engine/session.go`); the step then runs it on whichever
+  card the tier owns it on. The name to compare against is already beside it
+  (`Instance.ownDeviceOf`). No gate reaches this: the two that look like they
+  do open two separate tiers, or are scoped to instances of one placement.
+- **A card-to-card move brings every other session's history to the CPU
+  first.** `prepareMove` calls `vacate` before the pending move is built, and
+  the peer path is keyed on one session (`copyHistory`), so an instance with K
+  sessions pays the host round trip K-1 times inside a call whose doc says it
+  returns at once. `BlockMove` carries no per-session path or byte count for a
+  gate to assert one.
+- **The server orchestrator's only destination is the CPU**
+  (`server/orchestrate.go`), so a block already on one card never migrates to
+  another, and a load naming cards without the CPU has no eligible victim at
+  all (`demotionVictim`'s `cpuListed` filter) -- the one place in the tree a
+  device is a default, which relocation forbids.
+- **There is no in-kernel fault.** Residency is planned by the host, which
+  evicted the pages and knows which they are, and every attention layer reads
+  its whole history, so nothing sparse is there for a fault to save. A windowed
+  or sparse read is what wants one (`engine/device/gpu/kvevict.go` states it,
+  with its reason).
 
 - **The libraries read no environment.** Every knob is a `With...()` option;
   `cmd/jitllm` reads the `JITLLM_*` names and passes them through. The one file
   that reads an environment variable is device fault injection under the
-  `jitllmfault` build tag (`engine/device/gpu/fault.go`), not in a release build. Count a
+  `jitllmfault` build tag (`engine/device/gpu/fault.go`, the one path
+  `TestOnlyTheCommandReadsTheEnvironment` allows), not in a release build. Count a
   package's knobs by what it READS, not by a literal grep for `os.Getenv`. A
   `t.Setenv` of a migrated name reaches nothing and leaves a gate green on a
   configuration never selected.
