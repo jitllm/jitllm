@@ -407,6 +407,14 @@ func (st *streamBank) join(sp *expSpace, nExpert int) {
 	st.sp, st.pages, st.dsync = sp, slotList{-1, -1}, false
 	at, _ := slices.BinarySearchFunc(sp.members, st.li, func(b *streamBank, li int) int { return b.li - li })
 	sp.members = slices.Insert(sp.members, at, st)
+	// The fill's groups at the most the tuner tries, so a fill with more
+	// items than any before it does not allocate in a warm token.
+	if cap(st.grp) < streamGroupsTop {
+		st.grp = make([][2]int, 0, streamGroupsTop)
+	}
+	if len(st.rd) < streamGroupsTop {
+		st.rd = make([]streamRead, streamGroupsTop)
+	}
 	st.slotOf = make([]int32, nExpert)
 	for i := range st.slotOf {
 		st.slotOf[i] = -1
