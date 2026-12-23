@@ -1051,6 +1051,9 @@ func (p Matrix) form(k *Kernel, d Device, f bilinear, made map[string]Buf) []*Ke
 				imm |= 4
 			}
 		}
+		if d.LdMatrix {
+			imm |= 8
+		}
 		return m.add(Node{Op: OpTileLoad, Type: ir.Void, Buf: st, A: off, B: m.u32(sk), Imm: imm, At: P + 1, Tile: &t})
 	}
 	a := make([][]int, mi)

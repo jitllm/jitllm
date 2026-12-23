@@ -102,7 +102,7 @@ type tileLower struct {
 	// each one's lane part of its row and column, made at entry.
 	ldm          bool
 	ldmLoad      map[ir.Value]bool
-	lane8, lane3 Reg
+	lane, lane8, lane3 Reg
 	ldmAt        map[ldmKey][2]Reg
 	// volta is sm_70's quad-pair layout: q the lane's pair, p its row (A) or
 	// column (B), q4 4q, dr and dc accumulator 0's row and column, qIs[n]
@@ -189,9 +189,7 @@ func (tl *tileLower) prologue() {
 	b.Op("mov.u32 %v,%%laneid;", lane)
 	tl.g = b.Reg(B32)
 	b.Op("shr.u32 %v,%v,2;", tl.g, lane)
-	tl.lane8, tl.lane3 = b.Reg(B32), b.Reg(B32)
-	b.Op("and.b32 %v,%v,7;", tl.lane8, lane)
-	b.Op("shr.u32 %v,%v,3;", tl.lane3, lane)
+	tl.lane = lane
 	tl.t1 = b.Reg(B32)
 	b.Op("and.b32 %v,%v,3;", tl.t1, lane)
 	tl.t2 = b.Reg(B32)

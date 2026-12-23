@@ -3,11 +3,12 @@ package ptx
 import "github.com/jitllm/jitllm/composer/ir"
 
 // ldmatrixLoad reports whether the tile load o reads its fragments with
-// ldmatrix: a binary16 operand of a shared array, its view stated aligned to
-// eight components, so that every row an atom reads starts on 16 bytes.
+// ldmatrix: a binary16 operand of a shared array whose view the kernel states
+// may be read so (ir.TileLoadCollective), every row an atom reads starting on
+// 16 bytes.
 func (tl *tileLower) ldmatrixLoad(k *ir.Kernel, o ir.Op) bool {
 	t := o.Tile
-	return tl.ldm && o.Kind == ir.OpTileLoad && ir.Aligned8(o) && t.Elem == ir.TileF16 && t.Use != ir.TileAcc &&
+	return tl.ldm && o.Kind == ir.OpTileLoad && ir.Collective(o) && t.Elem == ir.TileF16 && t.Use != ir.TileAcc &&
 		t.Rows%16 == 0 && k.Ops[o.Args[0]-1].Kind == ir.OpShared
 }
 
@@ -50,6 +51,11 @@ func (tl *tileLower) ldmPrologue(k *ir.Kernel) {
 	for i, o := range k.Ops {
 		if !tl.ldmatrixLoad(k, o) {
 			continue
+		}
+		if len(tl.ldmLoad) == 0 {
+			tl.lane8, tl.lane3 = b.Reg(B32), b.Reg(B32)
+			b.Op("and.b32 %v,%v,7;", tl.lane8, tl.lane)
+			b.Op("shr.u32 %v,%v,3;", tl.lane3, tl.lane)
 		}
 		tl.ldmLoad[ir.Value(i+1)] = true
 		t := *o.Tile
