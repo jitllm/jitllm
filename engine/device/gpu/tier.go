@@ -343,6 +343,9 @@ type Config struct {
 	// replaying a captured graph: the other arm of that comparison, a field so
 	// both arms can be live in one process.
 	NoGraph bool
+	// NoPieces issues the launches of a cut form's stretches one driver call
+	// at a time instead of replaying a recording of each (pieces.go).
+	NoPieces bool
 	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
 	// rather than running it row-chunked (chunkRun, LayersPhase).
 	NoTowerChunks bool
@@ -1043,6 +1046,10 @@ type Stats struct {
 	// issues its launches again, and Replays alone cannot show it, because
 	// every other step of the same session replays either way.
 	MidReads, Replays, KeptReplays int
+	// PieceCaptures, PieceReplays and PieceDeclined count the recordings of
+	// a cut form's stretches (pieces.go): made, replayed, and refused by
+	// the session.
+	PieceCaptures, PieceReplays, PieceDeclined int
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
@@ -1336,6 +1343,9 @@ func (s *Stats) add(o Stats) {
 	s.Slots += o.Slots
 	s.Submits += o.Submits
 	s.MidReads += o.MidReads
+	s.PieceCaptures += o.PieceCaptures
+	s.PieceReplays += o.PieceReplays
+	s.PieceDeclined += o.PieceDeclined
 	s.Replays += o.Replays
 	s.KeptReplays += o.KeptReplays
 	s.CardBlocks += o.CardBlocks
@@ -3028,6 +3038,7 @@ func (g *devTier) dropGraph() {
 			delete(l.recs, k)
 		}
 		l.dropChains(0, true)
+		l.dropPieces(0, true)
 		freeStaleOf(l)
 	})
 }

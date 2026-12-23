@@ -117,6 +117,15 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
 	}
+	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
+	// them on the CPU, upload sends them to the card; unset, the measured
+	// rates decide.
+	switch str("JITLLM_GPU_MISS") {
+	case "host":
+		o = append(o, gpu.WithMissRates(1e3, 1e12))
+	case "upload":
+		o = append(o, gpu.WithMissRates(1e12, 1e3))
+	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
 			o = append(o, gpu.WithArena(n))
@@ -143,6 +152,7 @@ func gpuOptions() []gpu.Option {
 		set func(*gpu.Config)
 	}{
 		{"JITLLM_GPU_GRAPH", os.Getenv("JITLLM_GPU_GRAPH") == "0", func(c *gpu.Config) { c.NoGraph = true }},
+		{"JITLLM_GPU_PIECES", os.Getenv("JITLLM_GPU_PIECES") == "0", func(c *gpu.Config) { c.NoPieces = true }},
 		{"JITLLM_NO_GPU_BATCH", set("JITLLM_NO_GPU_BATCH"), func(c *gpu.Config) { c.NoBatch = true }},
 		{"JITLLM_GPU_NO_TAIL", set("JITLLM_GPU_NO_TAIL"), func(c *gpu.Config) { c.NoTail = true }},
 		{"JITLLM_GPU_NO_CHAIN", set("JITLLM_GPU_NO_CHAIN"), func(c *gpu.Config) { c.NoChain = true }},
