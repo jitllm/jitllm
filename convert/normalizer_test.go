@@ -32,15 +32,16 @@ import (
 //	"é"         (0xC3 0xA9)      one, through the merge
 //
 // so NFC's presence is visible in the id list rather than in a field.
-var normBytes = []byte{0x20, 0x41, 0x61, 0x65, 0x81, 0xA9, 0xC3, 0xCC}
+func normBytes() []byte { return []byte{0x20, 0x41, 0x61, 0x65, 0x81, 0xA9, 0xC3, 0xCC} }
 
 func normBPEVocab() (vocab map[string]int32, merges []string, composed string) {
 	vocab = map[string]int32{}
-	for i, c := range normBytes {
+	bs := normBytes()
+	for i, c := range bs {
 		vocab[string(pretok.ByteToRune(c))] = int32(i)
 	}
 	composed = string(pretok.ByteToRune(0xC3)) + string(pretok.ByteToRune(0xA9))
-	vocab[composed] = int32(len(normBytes))
+	vocab[composed] = int32(len(bs))
 	return vocab, []string{string(pretok.ByteToRune(0xC3)) + " " + string(pretok.ByteToRune(0xA9))}, composed
 }
 

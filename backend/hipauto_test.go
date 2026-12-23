@@ -1,6 +1,10 @@
 package backend
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/jitllm/jitllm/internal/testdevices"
+)
 
 // openedDevice is a device an earlier backend opened: only what the open
 // loop asks of one.
@@ -44,7 +48,7 @@ func TestEnumerationDoesNotInitialiseHIPBesideADiscreteCard(t *testing.T) {
 // gets it, or the reason it is absent, whatever else is open.
 func TestNamedHIPOpenIsNeverSkipped(t *testing.T) {
 	ctr := &Counters{}
-	_, err := OpenHIPWith(0, Opts{HIP: HIPConfig{Path: t.TempDir()}, Counters: ctr})
+	_, err := OpenHIPWith(0, Opts{HIP: HIPConfig{Path: t.TempDir()}, Counters: ctr, Admit: testdevices.Admit()})
 	if err == nil {
 		t.Fatal("a ROCm that is not there opened a device")
 	}

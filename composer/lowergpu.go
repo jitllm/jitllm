@@ -114,6 +114,7 @@ func sharedBytes(n *Kernel) int {
 func kernelLabel(n *Kernel) string {
 	var in, out []string
 	seen := map[string]bool{}
+	blockIndex := regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
 	for _, b := range n.Bufs {
 		o := b.Operand
 		if o.Name == "" || seen[o.Name+fmt.Sprint(b.Kind)] {
@@ -130,8 +131,6 @@ func kernelLabel(n *Kernel) string {
 	}
 	return fmt.Sprintf("%s@%s>%s#%dx%d:%s", n.Name, strings.Join(in, ","), strings.Join(out, ","), n.groups(), n.Group, strings.Join(n.Passes, "."))
 }
-
-var blockIndex = regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
 
 // entryName is a kernel's name as a backend's entry point can carry it:
 // letters, digits and underscores, every other character an underscore,
