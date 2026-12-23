@@ -394,6 +394,7 @@ func (g *devTier) statedDevice(lanes int) composer.Device {
 		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
+		dev.LdMatrix = backend.TileLdMatrix(g.dev) && !g.kb.noLdMatrix
 		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
 	}
 	return dev
@@ -408,7 +409,9 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 	}
 	g.Stats.ComposedLanes = lanes
 	dev := g.composerDevice(lanes)
-	dev.Tile = g.matrixTile(r, dev, rows)
+	if dev.Tile, err = g.matrixTile(r, dev, rows); err != nil {
+		return composer.Request{}, err
+	}
 	return composer.Request{
 		Graph:    sl.graph,
 		Part:     sl.part,

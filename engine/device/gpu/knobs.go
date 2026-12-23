@@ -33,6 +33,7 @@ type knobs struct {
 	noWarm        bool        // compose a block's code only when the block is offered, not ahead of the offers
 	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
 	batch         BatchShape  // the batched prefill's tile shape
+	noLdMatrix    bool        // read the matrix unit's fragments a word at a time where the card has ldmatrix
 	mmaMT         int         // warp-matrix tile, rows
 	mmaNT         int         // warp-matrix tile, columns
 	arena         uint64      // packed-arena retention budget
@@ -272,8 +273,15 @@ func WithMissRates(upload, host float64) Option {
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }
 
-// WithMMATile pins the warp-matrix tile as rows x columns; 0,0 takes the fitted
-// default. mvbench -mma has the per-shape isolated numbers.
+// WithoutLdMatrix forms the matrix unit's staged fragments as word loads on a
+// card that has the collective load (ldmatrix), the arm of an A/B.
+func WithoutLdMatrix() Option { return func(o *openOpts) { o.kb.noLdMatrix = true } }
+
+// WithMMATile forces the composer's matrix tile on every prompt projection to
+// the first form of the device's profile that holds mt rows by nt outputs a
+// workgroup (composer.Matrix.Forms); a shape it has no form of fails the
+// placement naming the shapes it has. 0,0 leaves the choice to the composer's
+// model. Config.MatrixTile, where set, names a form by its index instead.
 func WithMMATile(mt, nt int) Option {
 	return func(o *openOpts) { o.kb.mmaMT, o.kb.mmaNT = mt, nt }
 }

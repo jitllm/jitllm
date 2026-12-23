@@ -123,6 +123,9 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_METAL_CONCURRENT") == "1" {
 		o = append(o, gpu.WithMetalConcurrent(true))
 	}
+	if str("JITLLM_GPU_LDMATRIX") == "0" {
+		o = append(o, gpu.WithoutLdMatrix())
+	}
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
 	}

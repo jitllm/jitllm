@@ -81,6 +81,11 @@ type Device struct {
 	// Fragment, where set, is the device's own matrix instruction, which
 	// Matrix issues on fragments it lays out (OpMMA).
 	Fragment ir.MMAShape
+	// LdMatrix is a device whose lowering loads a binary16 tile's fragments
+	// from a staged view stated aligned to eight components
+	// (ir.TileLoadAligned8) with ldmatrix, which reads 16-byte rows: the
+	// stage pads B's rows to eight elements, as A's.
+	LdMatrix bool
 	// ScaleRows is a device whose lowering scales an accumulator tile's
 	// rows by words of workgroup memory (OpTileScale) and whose matrix unit
 	// carries a running sum in its accumulator.
