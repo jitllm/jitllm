@@ -1142,11 +1142,13 @@ func (g *devTier) spaceRoom() uint64 {
 	return n
 }
 
-// streamedBanks is the bytes the frames hold for every bank this card
-// streams, and the largest one. Callers hold g.mu.
-func (g *devTier) streamedBanks() (all, largest uint64) {
+// streamedBanks is the bytes this card's frames over f hold for every bank
+// it streams out of them: a bank streamed out of the host's frames
+// (streamBank.host) is the host's to hold. Callers hold g.mu.
+func (g *devTier) streamedBanks(f *jlm.File) uint64 {
+	var all uint64
 	for _, l := range g.layers {
-		if l == nil || l.stream == nil {
+		if l == nil || l.stream == nil || l.stream.host || l.stream.fr == nil || l.stream.fr.File() != f {
 			continue
 		}
 		st := l.stream
@@ -1157,14 +1159,10 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 			}
 		}
 		// The frames hold an expert page whole, whatever its sheets.
-		if st.fr != nil {
-			each = max(each, int(st.fr.File().ExpertPageBytes(st.li)))
-		}
-		b := uint64(each) * uint64(st.nExpert)
-		all += b
-		largest = max(largest, b)
+		each = max(each, int(f.ExpertPageBytes(st.li)))
+		all += uint64(each) * uint64(st.nExpert)
 	}
-	return all, largest
+	return all
 }
 
 // uncachedStreams is the streamed blocks on their plain bank. Callers hold

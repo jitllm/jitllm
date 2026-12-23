@@ -111,8 +111,12 @@ type partForm struct {
 	// (cutRun): its codes before split, up to the selection, then the
 	// rest, which read the bank. sel is the own buffer holding the
 	// selection, of selN words, and table the own buffer the step's table
-	// "experts" is written to.
+	// "experts" is written to. A form whose codes alternate by a call's
+	// rows (composer.Band) holds the codes that read the bank or the table
+	// in splitAt: a call is cut before the first of them it launches
+	// (cutAt), split the first of all.
 	split, sel, selN, table int
+	splitAt                 []int
 	// A form over banks in pages whose step may be split by where its
 	// pages are (splits, nn.SplitOut) holds what its routed experts read,
 	// written before split (hin, each hinW floats a row, in
@@ -122,9 +126,11 @@ type partForm struct {
 	hin, hinW []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
-	// gathers, each table's rows those of rowSels.
-	rowSplit int
-	rowSels  []partRowSel
+	// gathers, each table's rows those of rowSels; at the first of
+	// rowSplitAt the call launches, as for splitAt.
+	rowSplit   int
+	rowSplitAt []int
+	rowSels    []partRowSel
 	// A form over a history read in passes (composer.History.Passes) runs
 	// each sweep's codes once a pass (streamRun): a selection's, then its
 	// attention's.
@@ -938,29 +944,52 @@ func (f *partForm) pagedHalves(gr *graph.Graph, vals map[graph.ValueID]int, own 
 			f.table = i
 		}
 	}
+	f.splitAt = f.splitAt[:0]
 	for ci, args := range f.args {
-		for _, a := range args {
-			if a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table {
-				if f.split < 0 {
-					f.split = ci
-				}
-			}
+		if slices.ContainsFunc(args, func(a partArg) bool {
+			return a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table
+		}) {
+			f.splitAt = append(f.splitAt, ci)
 		}
+	}
+	if len(f.splitAt) > 0 {
+		f.split = f.splitAt[0]
 	}
 	if f.sel < 0 || f.table < 0 || f.split <= 0 {
 		return fmt.Errorf("a form over banks in pages with no selection, table or code before its banks (%d, %d, %d)", f.sel, f.table, f.split)
 	}
-	written := false
-	for _, args := range f.args[:f.split] {
-		for _, a := range args {
-			written = written || a.kind == partOwn && a.i == f.sel && a.writes
+	// At every call's rows, the codes it launches write the selection
+	// before the first of them that reads the bank.
+	for at := 0; at <= max(rows, 1); at++ {
+		cut := f.cutAt(f.splitAt, at)
+		if cut < 0 {
+			continue
 		}
-	}
-	if !written {
-		return fmt.Errorf("the selection of a bank in pages is written by no code before the codes that read the bank")
+		written := false
+		for ci, args := range f.args[:cut] {
+			written = written || f.codes[ci].geom.RunsAtSome(at) && slices.ContainsFunc(args, func(a partArg) bool {
+				return a.kind == partOwn && a.i == f.sel && a.writes
+			})
+		}
+		if !written {
+			return fmt.Errorf("the selection of a bank in pages is written by no code a call of %d rows launches before the codes that read the bank", at)
+		}
 	}
 	f.splitOuts(gr, vals, rows)
 	return nil
+}
+
+// cutAt is the first of the codes cuts a call of at rows launches, -1 for
+// none: a form's codes may alternate by rows (composer.Band), and a cut
+// before a code the call does not launch is taken before the codes it does
+// launch have written what the cut reads back.
+func (f *partForm) cutAt(cuts []int, at int) int {
+	for _, ci := range cuts {
+		if f.codes[ci].geom.RunsAtSome(at) {
+			return ci
+		}
+	}
+	return -1
 }
 
 // splitOuts finds what a form over banks in pages reads back to split a
@@ -2024,8 +2053,9 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
+	at := max(sv.rows, sv.form)
 	c := formCuts{l: l, uses: uses}
-	c.of(f)
+	c.of(f.cutAt(f.rowSplitAt, at), f.cutAt(f.splitAt, at))
 	if len(f.sweeps) > 0 {
 		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
 	}
@@ -2045,16 +2075,20 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 // formCuts is where the host acts in a form's codes (cutRun): its cuts in
 // code order, rowSplit's and split's, those from next on not yet taken,
 // and the block they act on with its session's counts of its experts.
+// rows and split are the cuts the call takes (partForm.cutAt).
 type formCuts struct {
-	at      [2]int
-	n, next int
-	l       *layer
-	uses    []uint32
+	at          [2]int
+	n, next     int
+	rows, split int
+	l           *layer
+	uses        []uint32
 }
 
-// of reads f's cuts.
-func (c *formCuts) of(f *partForm) {
-	first, second := f.rowSplit, f.split
+// of reads a form's cuts the call takes: its gathers' at rows and its
+// banks' in pages at split.
+func (c *formCuts) of(rows, split int) {
+	c.rows, c.split = rows, split
+	first, second := rows, split
 	if first <= 0 || second > 0 && second < first {
 		first, second = second, first
 	}
@@ -2088,13 +2122,13 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 		}
 		ran.add(m)
 		lo = cut
-		if cut == sv.f.rowSplit {
+		if cut == c.rows {
 			if err := sv.rowsIn(g, s, inst, c.l); err != nil {
 				return ran, err
 			}
 		}
-		if cut == sv.f.split {
-			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses); err != nil {
+		if cut == c.split {
+			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses, cut == sv.f.split); err != nil {
 				return ran, err
 			}
 		}
@@ -2107,8 +2141,9 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 // pagesIn is cutRun's cut over banks in pages: the selection read back,
 // its experts filled into block l's pages and the page table written -- or,
 // where the step's misses cost less run on the host than uploaded
-// (missUploads), the step split by where its pages are (splitIn).
-func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32) error {
+// (missUploads), the step split by where its pages are (splitIn); only at
+// the cut the split was found at (first, partForm.split).
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32, first bool) error {
 	f, st := sv.f, l.stream
 	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
@@ -2125,7 +2160,7 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 		}
 	}
 	if st.cached() {
-		split, err := sv.byCost(g, s, bs, inst, l)
+		split, err := sv.byCost(g, s, bs, inst, l, first)
 		if split || err != nil {
 			return err
 		}
@@ -2190,9 +2225,9 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 // the host (MissUnoffered). A one-row step missing nothing splits where it
 // may, as one the card runs whole. true where the step split: the rest of
 // pagesIn is done.
-func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer) (bool, error) {
+func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, first bool) (bool, error) {
 	out := g.split
-	offered := out != nil && sv.f.splits && l.share >= 0
+	offered := first && out != nil && sv.f.splits && l.share >= 0
 	union, rows := l.stream.missed()
 	if union == 0 {
 		if offered && sv.rows <= 1 {
