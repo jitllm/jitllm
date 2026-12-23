@@ -95,7 +95,7 @@ if [ -n "${STRATA_MTP:-}" ]; then
 fi
 
 jitllm_run() {
-  env CUDA_VISIBLE_DEVICES="$GPU" $JITLLM_ENV "${PIN[@]}" "$JITLLM" run -devices "$JDEV" -n "$N" "$JITLLM_PATH" "$PROMPT" \
+  env CUDA_VISIBLE_DEVICES="$GPU" $JITLLM_ENV "${PIN[@]}" "$JITLLM" run -devices "$JDEV" ${JITLLM_RUN_FLAGS:-} -n "$N" "$JITLLM_PATH" "$PROMPT" \
     2>>"$LOG" >/dev/null || return 1
   tail -n 40 "$LOG" | sed -n 's|.*decode [0-9]* tok in [^(]*(\([0-9.]*\) tok/s).*|\1|p' | tail -1
 }
@@ -123,9 +123,16 @@ jitllm_run_b() {
   PIN=("${pin[@]}")
   return $rc
 }
+# VS_OTHER_CMD runs another engine as the B arm: a command that prints one
+# decode rate in tok/s on stdout for each call (VS_OTHER_NAME names it).
+other_run() { $VS_OTHER_CMD 2>>"$LOG"; }
 A=jitllm_run
 B=strata_run
 NAME_B=strata
+if [ -n "${VS_OTHER_CMD:-}" ]; then
+  B=other_run
+  NAME_B="${VS_OTHER_NAME:-other}"
+fi
 if [ -n "${STRATA_VS_AA:-}" ]; then
   B=jitllm_run_b
   NAME_B="jitllm${JITLLM_B:+ $(basename "$JITLLM_B")}${JITLLM_ENV_B:+ ($JITLLM_ENV_B)}"
