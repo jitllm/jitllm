@@ -5762,16 +5762,12 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 }
 
 // The batched prefill's tile geometry. Each is the fitted default; a tier's
-// WithBatchShape and WithMMATile pins replace it for that tier (tilesFor).
+// WithBatchShape pin replaces it for that tier (tilesFor).
 //
 // defBatchRowt is how many rows one thread carries. See MatVecShape.Rowt: Tok
 // alone plateaus because the kernel issues one activation load per dot4, and a
 // tile of rows shares those loads. 4 won by a wide margin in mvbench -ntok 128;
 // 8 does not fit its accumulators.
-//
-// defMMAMT and defMMANT are the warp tile of the matrix-instruction matvec: MT
-// blocks of 16 weight rows by NT blocks of 8 token columns. 4x4 beat narrower
-// tiles and the dp4a tile in mvbench -mma -ntok 128 (see mmaTile).
 //
 // defAttnQTile and defAttnKTile are the query rows and key positions one thread
 // of the batched scores kernel carries. maxKeyTile bounds the score-row
@@ -5790,7 +5786,6 @@ func (l *layer) bankWeights(ws []nn.Weight) [3]nn.Weight {
 // initScratch.
 const (
 	defBatchRowt               = 4
-	defMMAMT, defMMANT         = 4, 4
 	defAttnQTile, defAttnKTile = 4, 2
 	defAttnATile               = 8
 	defAttnNT                  = 2
@@ -5799,12 +5794,12 @@ const (
 
 // tiles is one tier's resolved batched geometry.
 type tiles struct {
-	rowt, mmaMT, mmaNT, qtile, ktile, atile, attnNT, parts int
+	rowt, qtile, ktile, atile, attnNT, parts int
 }
 
 // tilesFor applies a tier's pins to the defaults.
 func tilesFor(kb knobs) tiles {
-	t := tiles{rowt: defBatchRowt, mmaMT: defMMAMT, mmaNT: defMMANT, qtile: defAttnQTile,
+	t := tiles{rowt: defBatchRowt, qtile: defAttnQTile,
 		ktile: defAttnKTile, atile: defAttnATile, attnNT: defAttnNT, parts: defBatchParts}
 	b := kb.batch
 	if b.RowT >= 1 {
@@ -5818,9 +5813,6 @@ func tilesFor(kb knobs) tiles {
 		if e.v >= 1 && e.v <= 128 {
 			*e.dst = e.v
 		}
-	}
-	if kb.mmaMT > 0 && kb.mmaNT > 0 {
-		t.mmaMT, t.mmaNT = kb.mmaMT, kb.mmaNT
 	}
 	return t
 }

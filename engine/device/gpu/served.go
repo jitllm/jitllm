@@ -409,7 +409,9 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 	}
 	g.Stats.ComposedLanes = lanes
 	dev := g.composerDevice(lanes)
-	dev.Tile = g.matrixTile(r, dev, rows)
+	if dev.Tile, err = g.matrixTile(r, dev, rows); err != nil {
+		return composer.Request{}, err
+	}
 	return composer.Request{
 		Graph:    sl.graph,
 		Part:     sl.part,
