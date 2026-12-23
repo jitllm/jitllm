@@ -32,7 +32,8 @@ jitllm now works like this:
   `internal/srcgate.TestNoFamilyCode` enforces this. It fails when code under
   `model`, `engine`, `nn`, `composer`, `graph` or `backend` imports the
   converter or branches on a family's name, or is named for a family, and when
-  `format/jlm` declares an architecture.
+  `format/jlm` declares an architecture. A name is any the converter lists: an
+  architecture, a projector's label or a safetensors class.
 - **Adding a model means writing its statement**, plus any op it needs that
   the engine does not have yet. A missing op is a new generic op that every
   model can use, never code for one family.
