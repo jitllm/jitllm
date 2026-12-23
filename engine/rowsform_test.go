@@ -48,6 +48,7 @@ func TestAPromptRunARowAtATimeIsNamed(t *testing.T) {
 					continue
 				}
 				declined++
+				t.Logf("block %d: %v: %v", d.Block, d.Why, d.Err)
 				if d.Why == nn.DeclineServes || d.Err == nil {
 					t.Errorf("block %d has no form of several rows and says nothing of why: %v, %v", d.Block, d.Why, d.Err)
 				}
