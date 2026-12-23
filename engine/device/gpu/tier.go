@@ -1529,6 +1529,29 @@ func (g *devTier) room(n uint64) bool {
 	return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
 }
 
+// roomGiving is room(n) as if b bytes this device holds were given back
+// first: n fits where what the device holds less b, and n, fit its budget and
+// its pool. A card whose budget a cache fills to the brim has no room for n
+// as it stands, and every byte of it once the cache goes; asking room(n-b)
+// instead counts the cache's bytes against the room it would make, and
+// refuses what the cache is there to give. Callers hold the device lock.
+func (g *devTier) roomGiving(n, b uint64) bool {
+	g.settleRounding()
+	g.winTrim()
+	n += g.reserved() + g.slack()
+	return g.used+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
+}
+
+// roomGiving is room(n) with b bytes of what the pool holds given back first.
+func (p *Pool) roomGiving(n, b uint64) bool {
+	if p == nil {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.limit == 0 || p.used+n <= p.limit+b
+}
+
 // claim holds n bytes of the pool for this device, beyond what it holds
 // already, so the charges of the operation it opens find them however the
 // other devices of the pool spend meanwhile. It returns the hold before it,
