@@ -241,7 +241,7 @@ fi
 #
 # It counts the entries in $CORES rather than asking nproc, because the taskset
 # is the thing both arms are actually confined to.
-LCPP_THREADS=$(awk -F, '{print NF}' <<<"$CORES")
+LCPP_THREADS="${JITLLM_LCPP_THREADS:-$(awk -F, '{print NF}' <<<"$CORES")}"
 PIN=(taskset -c "$CORES")
 if [ "$(uname -s)" = Darwin ]; then PIN=(); LCPP_THREADS=4; fi
 
