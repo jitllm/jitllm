@@ -1079,12 +1079,17 @@ func (g *devTier) instanceOn(f *partForm, bs *blockScratch) (*partInst, error) {
 	// Room alone counts a paged-in block as space; a streaming device keeps
 	// the slots its streamed blocks page through (keepsSlot).
 	if need := foot + grow; need > 0 {
+		// An optional form takes the room the blocks leave, and leaves what
+		// their histories grow into (spaceRoom): it makes none.
+		if g.optional && !g.room(need+g.spaceRoom()) {
+			return nil, partRoomError{need}
+		}
 		before, held := g.roomHold(need)
 		if held && !g.keepsSlot(need) {
 			g.unclaim(before)
 			held = false
 		}
-		if !held && !g.inSub && !g.prologueHeld {
+		if !held && !g.inSub && !g.prologueHeld && !g.optional {
 			var why error
 			before, why = g.stateHold(need, nil)
 			held = why == nil
@@ -1534,11 +1539,19 @@ func (g *devTier) cloneParts(nl *lane) error { return g.spreadParts(g.lane0, nl,
 // part's instance is its scratch's (promptInst). Callers hold g.mu.
 func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 	for sk, sv := range src.served {
-		if sv == nil || gr != nil && sk.graph != gr || nl.served[sk] != nil {
+		if sv == nil || gr != nil && sk.graph != gr {
+			continue
+		}
+		if o := nl.served[sk]; o != nil {
+			if o.bare && !sv.bare {
+				if err := g.refill(sk, o); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		var in *partInst
-		if sk.kind != nn.PartPrompt {
+		if ownInst(sk) && !sv.bare {
 			var err error
 			if in, err = g.instance(sv.f); err != nil {
 				return fmt.Errorf("the composed %s: %w", sk.kind, err)
@@ -1549,7 +1562,7 @@ func (g *devTier) spreadParts(src, nl *lane, gr *graph.Graph) error {
 			nl.served = map[servedKey]*servedPart{}
 		}
 		nl.served[sk] = &servedPart{sl: sv.formed.clone(), formed: sv.formed, f: sv.f, inst: in, args: sv.f.launchArgs(),
-			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan}
+			in: make([]backend.Buf, sv.n), out: make([]backend.Buf, sv.m), n: sv.n, m: sv.m, plan: sv.plan, bare: sv.bare, optional: sv.optional}
 	}
 	return nil
 }
@@ -1706,6 +1719,13 @@ type servedPart struct {
 	// placed here (composeCode), and its bindings not yet the block's own
 	// (boundAsFormed).
 	plan bool
+	// bare says the device holds no block or head the part serves: its form
+	// is kept and its buffers, its instance and its scratches' prompt
+	// instances, are not (bareServed). A placement makes them again (refill).
+	bare bool
+	// optional says the part is a lever no block needs, formed in the room
+	// the blocks leave and the first to give it back (dropOptional).
+	optional bool
 }
 
 // errServedCold is a served part asked for inside a capture before it
@@ -1806,6 +1826,11 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 			// Asked again every step: the error stated once, at the failure.
 			g.noteFormCause()
 			return nil, g.formErr[sk]
+		}
+		if sv.bare && !g.codeOnly {
+			if err := g.refill(sk, sv); err != nil {
+				return nil, err
+			}
 		}
 		return sv, nil
 	}
@@ -1937,9 +1962,9 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	g.FormTook += time.Since(t0)
 	var in *partInst
-	// A form over a history read in passes is laid on its scratch's arena
-	// (streamPart).
-	if sk.kind != nn.PartPrompt && !sk.stream {
+	// A block's part formed from its plan holds no buffers: the block is not
+	// here (composeCode).
+	if ownInst(sk) && !g.codeOnly {
 		if in, err = g.instance(f); err != nil {
 			if f.refs == 0 && g.kb.freeIdleCode {
 				delete(g.servedForms, key)
@@ -1958,7 +1983,8 @@ func (g *devTier) servedFor(sk servedKey, build func() (composedPart, error)) (*
 	}
 	f.refs++
 	n, m := len(sl.graph.In), len(sl.graph.Out)
-	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m, plan: g.codeOnly}
+	sv := &servedPart{sl: sl, formed: sl.clone(), f: f, inst: in, args: f.launchArgs(), in: make([]backend.Buf, n), out: make([]backend.Buf, m), n: n, m: m,
+		plan: g.codeOnly, bare: g.codeOnly, optional: g.optional}
 	g.served[sk] = sv
 	switch {
 	case sk.kind == nn.PartBlock && !sk.stream && sk.graph.Block >= 0:
@@ -3914,7 +3940,8 @@ func (g *devTier) promptServed(l *layer, li int, bb *blockScratch) bool {
 				return false
 			}
 		}
-		if g.promptInst(bb, sv.f) == nil {
+		// A block's part formed from its plan holds no buffers (composeCode).
+		if !g.codeOnly && g.promptInst(bb, sv.f) == nil {
 			return false
 		}
 	}
@@ -3964,7 +3991,8 @@ func (g *devTier) streamServed(l *layer, li int, bb *blockScratch) bool {
 				return false
 			}
 		}
-		if g.promptInst(bb, sv.f) == nil {
+		// A block's part formed from its plan holds no buffers (composeCode).
+		if !g.codeOnly && g.promptInst(bb, sv.f) == nil {
 			return false
 		}
 	}
@@ -4041,7 +4069,10 @@ func keyBound(maxSeq int) int { return (maxSeq + scoreGrain - 1) / scoreGrain * 
 // blocks: a head met first at a token formed inside it. Callers hold g.mu.
 func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	bs := g.bs
-	if !g.NoPromptPrewarm && bs != nil && bs.sampleGraph != nil && g.argmaxOut != nil {
+	// The sampler's parts are the head's: a scratch the head left keeps its
+	// graphs, and a block placed there forms none of them.
+	sampled := bs != nil && bs.head != nil
+	if !g.NoPromptPrewarm && sampled && bs.sampleGraph != nil && g.argmaxOut != nil {
 		g.prewarming = true
 		if _, err := g.servedSample(bs.sampleGraph); err != nil {
 			g.fail("the composed sample: " + err.Error())
@@ -4050,12 +4081,12 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	}
 	// A ragged step's tokens at each width the lane holds a scratch for,
 	// where the caller states ragged steps (Config.StepRows).
-	if !g.NoPromptPrewarm && g.StepRows > 0 && bs != nil && bs.sampleGraph != nil {
+	if !g.NoPromptPrewarm && g.StepRows > 0 && sampled && bs.sampleGraph != nil {
 		g.prewarming = true
 		for w, bb := range g.bbs {
 			// Over the rows the per-row logits hold (headRows), as the step
 			// samples them (bs.ragRows).
-			if bb != nil && bs.head != nil {
+			if bb != nil {
 				w = g.headRows(bb, bs.head.nrows)
 			}
 			if _, err := g.servedSampleAt(bs.sampleGraph, w); err != nil {
@@ -4069,7 +4100,7 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 	}
 	// The sampler's walk and the label pick, one form each whatever k, the
 	// cuts, the history and the labels.
-	if !g.NoPromptPrewarm && bs != nil && g.argmaxOut != nil {
+	if !g.NoPromptPrewarm && sampled && g.argmaxOut != nil {
 		g.prewarming = true
 		for _, gr := range [...]*graph.Graph{bs.sampleWalk, bs.pickGraph} {
 			if gr == nil {

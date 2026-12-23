@@ -1919,6 +1919,10 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		cslots = slots
 		need += g.compactNeed(l.bankWeights(ws), slots, cslots)
 	}
+	if g.asked == nil {
+		g.asked = map[int]uint64{}
+	}
+	g.asked[li] = need
 	// Before the block's weights: the prompt's and the step's scratch are
 	// budgeted first, with room left for this block, so a card that cannot
 	// hold both takes a block fewer -- or a narrower chunk -- rather than
@@ -1950,6 +1954,12 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 	}
 	if !g.room(need) && mayPage && !g.stream[li] {
 		g.fromPeers(need, false, false)
+	}
+	// The card's own optional parts give a block their room before it is
+	// declined or anything of its own pages out, on the pass that may page:
+	// the first asks the other devices for room without touching them.
+	if !g.room(need) && mayPage {
+		g.dropOptional(need)
 	}
 	if !g.room(need) {
 		// A block that does not fit pages another one out rather than falling to
@@ -5273,9 +5283,13 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 	}
 	// Its parts go with it, unless another block placed here runs the same
 	// graph (a part is keyed by its graph, not by its block) or the device
-	// keeps them.
-	if l.graph != nil && !keep && !g.graphBeside(l) {
-		g.dropServed(l.graph)
+	// keeps them, their buffers let go.
+	if l.graph != nil && !g.graphBeside(l) {
+		if keep {
+			g.bareServed(func(sk servedKey) bool { return sk.graph == l.graph })
+		} else {
+			g.dropServed(l.graph)
+		}
 	}
 	g.codeHeld = g.codeHeld || keep && l.graph != nil
 	// The same free path as a page-out (layer.tensors()); a release also
@@ -5340,8 +5354,8 @@ func (g *devTier) releaseBlock(li int, keep bool) {
 // a session's marks are in it. The next placement builds and reserves them
 // again, on the forms the device keeps compiled. A device keeping the
 // model's code (codeHeld, which the model's release gives back) keeps its
-// parts and the scratches they are formed on, and lets go of the rest.
-// Callers hold g.mu.
+// parts, their buffers let go (bareServed), and the scratches they are
+// formed on, and lets go of the rest. Callers hold g.mu.
 func (g *devTier) dropIfEmpty() {
 	if len(g.layers) != 0 || g.bs != nil && g.bs.head != nil {
 		return
@@ -5351,6 +5365,7 @@ func (g *devTier) dropIfEmpty() {
 		// The marks arena stays: the kept rotary tables read it.
 		g.dropServing()
 		g.dropHeadParts()
+		g.bareServed(func(servedKey) bool { return true })
 	} else {
 		g.partsDrop()
 		g.dropAllScratch()
@@ -5437,7 +5452,7 @@ func (g *devTier) reserveKV(sid uint64, pos int, keep bool) bool {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.squeezeRefuses() {
+	if g.squeezeRefuses() || g.pagesStarve() {
 		return false
 	}
 	g.asking, g.noHome = true, keep
