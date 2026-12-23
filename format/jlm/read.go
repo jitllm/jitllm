@@ -49,6 +49,10 @@ type File struct {
 	closers []func()
 	// private is Private's value, under closeMu.
 	private any
+	// routerOnce, routerID and routerErr are RouterDigest's.
+	routerOnce sync.Once
+	routerID   string
+	routerErr  error
 	// seen marks the pages read once already, under seenMu; pageReads and
 	// readAgain count the reads and the bytes read again (noteRead).
 	seenMu               sync.Mutex

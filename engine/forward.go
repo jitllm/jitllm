@@ -982,6 +982,9 @@ func (s *Instance) Close() error {
 	s.encoders = nil
 	s.stopPageFloor()
 	if s.root {
+		if s.hot != nil {
+			s.hot.saveErr = s.saveHotness()
+		}
 		defer func() {
 			s.letGo(routeLanes)
 			if s.pc != nil {

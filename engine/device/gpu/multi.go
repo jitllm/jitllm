@@ -1091,6 +1091,7 @@ func (g *devTier) sizeSpace() {
 	if fresh && g.space != nil {
 		g.prewarmComposed()
 	}
+	g.fillSpaceFromUses()
 }
 
 // spaceRoom is the room the card's page space leaves beside it for what
