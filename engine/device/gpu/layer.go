@@ -4648,7 +4648,7 @@ func (g *devTier) layersSession(s backend.Session) {
 		defer func() { g.TSubLaunch += time.Since(tl) }()
 		rec, ok := g.recorderOf(s)
 		if !ok {
-			g.graphOff = true
+			g.graphOff = true // the backend's capability, not a failure: devSess.graphOff
 		}
 		// No recording when the key would not hold still or a replay cannot be
 		// right:
@@ -4704,10 +4704,14 @@ func (g *devTier) layersSession(s backend.Session) {
 				// once will fail again. A recording that came back around a
 				// failed launch is complete as far as the driver knows and
 				// wrong as far as jitllm does, so it is retired unused.
-				g.graphOff, err, g.Steps.Served = true, nil, parts
+				why := "a capture's launch failed"
 				if e != nil {
-					g.fail("graphs disabled: " + e.Error())
+					why = "a capture failed: " + e.Error()
+				} else if err != nil {
+					why = "a capture's launch failed: " + err.Error()
 				}
+				g.disableGraphs(why)
+				err, g.Steps.Served = nil, parts
 				if r != nil {
 					g.stale = append(g.stale, r)
 				}
@@ -4721,9 +4725,12 @@ func (g *devTier) layersSession(s backend.Session) {
 			cur = r
 			g.Captures++
 		}
-		if e := rec.Replay(cur); e != nil {
-			g.graphOff = true
-			g.fail("graphs disabled: " + e.Error())
+		e := g.replayFault()
+		if e == nil {
+			e = rec.Replay(cur)
+		}
+		if e != nil {
+			g.disableGraphs("a replay failed: " + e.Error())
 			g.stale = append(g.stale, cur)
 			g.forgetRecording(segs)
 			emit()
@@ -6326,4 +6333,21 @@ func (g *devTier) cutScratch(bs *blockScratch, n int) error {
 	}
 	bs.cut, bs.cutBytes = b, n
 	return nil
+}
+
+// disableGraphs has the tier give up recording and replaying a submission's
+// launches for the rest of its life, which costs every token its launches
+// issued one by one. It is never silent: Stats.GraphsOff counts it and
+// Stats.GraphsOffWhy keeps the first reason, which the last error would
+// overwrite. Callers hold g.mu.
+func (g *devTier) disableGraphs(why string) {
+	if g.graphOff {
+		return
+	}
+	g.graphOff = true
+	g.GraphsOff++
+	if g.GraphsOffWhy == "" {
+		g.GraphsOffWhy = why
+	}
+	g.fail("graphs disabled: " + why)
 }

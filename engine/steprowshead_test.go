@@ -88,6 +88,11 @@ func TestStepRowsStatesTheRaggedHead(t *testing.T) {
 						t.Errorf("%d step rows: %d bytes of per-row logits and the sample forms %v: the ragged head was not formed for the step stated",
 							MaxStepRows, sSome.RowLogitsBytes, vSome.Forms)
 					}
+					for _, st := range []gpu.Stats{sNone, sSome} {
+						if st.GraphsOff != 0 {
+							t.Errorf("a tier gave up its graphs: %d device(s), %q", st.GraphsOff, st.GraphsOffWhy)
+						}
+					}
 					for i := range none {
 						if !slices.Equal(none[i], some[i]) {
 							t.Fatalf("step %d: the logits differ between 0 and %d step rows", i, MaxStepRows)

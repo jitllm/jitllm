@@ -799,6 +799,12 @@ type Stats struct {
 	// TPrewarm is packing done off the main loop, kept apart from TPack
 	// because only TPack is on the critical path.
 	TPrewarm time.Duration
+	// GraphsOff counts the devices that gave up recording and replaying
+	// their launches (disableGraphs) and GraphsOffWhy is the first reason: a
+	// token's launches then go one by one, which cost a decode on a V100 six
+	// times its wall. A gate asserts it zero where none is injected.
+	GraphsOff    int
+	GraphsOffWhy string
 	// Captures is how many times the launch sequence had to be recorded: one
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
@@ -1274,6 +1280,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.GraphsOff += o.GraphsOff
+	if s.GraphsOffWhy == "" {
+		s.GraphsOffWhy = o.GraphsOffWhy
+	}
 	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVPagesBack += o.KVPagesBack

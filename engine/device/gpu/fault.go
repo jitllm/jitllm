@@ -137,6 +137,12 @@ type Faults struct {
 		on      bool
 		dropped atomic.Int64
 	}
+	// failReplay fails every replay of a recorded launch sequence while it is
+	// on (SetFailReplay), and failed counts them.
+	failReplay struct {
+		on     atomic.Bool
+		failed atomic.Int64
+	}
 	// paged, rec, rows, room and floor name one violation each
 	// (SetPagedFault, SetRecFault, SetRowsFault, SetRoomFault,
 	// SetFloorFault); "" is none.
@@ -544,6 +550,26 @@ func (f *Faults) SetDropCaptures(on bool) { f.drop.on = on }
 
 // CapturesDropped is how many captures SetDropCaptures dropped.
 func (f *Faults) CapturesDropped() int64 { return f.drop.dropped.Load() }
+
+// SetFailReplay makes every replay of a recorded launch sequence fail, as the
+// driver refusing one does: the tier must say it gave up its graphs
+// (Stats.GraphsOff), not carry on issuing every launch one by one unremarked.
+// false disarms.
+func (f *Faults) SetFailReplay(on bool) { f.failReplay.on.Store(on) }
+
+// ReplaysFailed is how many replays SetFailReplay failed.
+func (f *Faults) ReplaysFailed() int64 { return f.failReplay.failed.Load() }
+
+// replayFault is the error a replay SetFailReplay fails with, nil where none.
+func (g *devTier) replayFault() error {
+	if g.fault == nil || !g.fault.failReplay.on.Load() {
+		return nil
+	}
+	g.fault.failReplay.failed.Add(1)
+	return errInjectedReplay
+}
+
+const errInjectedReplay tierError = "injected replay failure (SetFailReplay)"
 
 // captureDropped reports a capture SetDropCaptures drops, and counts it.
 func (g *devTier) captureDropped() bool {
