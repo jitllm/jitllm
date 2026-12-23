@@ -632,12 +632,13 @@ func PlannedBudget(d backend.Device, most, floor sched.Mem) (uint64, string) {
 			total = t
 		}
 	}
-	return budgetFor(d, most.Of(total), "the maximum asked", floor.Of(total))
+	return budgetFor(d, most.Of(total), "the maximum asked", floor.Of(total), 0)
 }
 
-// BudgetFrom is PlannedBudget on a device that reported free of total.
-func BudgetFrom(free, total, floor uint64) (uint64, string) {
-	return budgetFrom(free, total, 0, "", floor)
+// BudgetFrom is PlannedBudget on a device of the named backend ("cuda",
+// "vulkan", "metal") that reported free of total.
+func BudgetFrom(backendName string, free, total, floor uint64) (uint64, string) {
+	return budgetFrom(backendName, free, total, 0, "", floor, 0)
 }
 
 // HostFloor is the host memory jitllm keeps free under a -devices spec and

@@ -2211,6 +2211,9 @@ type devShared struct {
 	seq uint64
 	// why is where limit came from, in words, for the report.
 	why string
+	// freeAtOpen is what the driver reported free when the tier took the
+	// device, before it allocated anything: 0 where it cannot say.
+	freeAtOpen uint64
 
 	// Per-call staging, grown as needed and reused: a decode matvec is issued
 	// ~127 times per token, and allocating device memory each time would cost
@@ -2610,18 +2613,20 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why = "the caller set it"
 	}
 	cnt, _ := s.Dev.(backend.AllocCounter)
+	free, _, _ := s.Dev.Mem()
 	g.devs = append(g.devs, newDevice(&devShared{
-		Config: cfg,
-		tot:    Stats{Device: label(s.Dev, i)},
-		dev:    s.Dev,
-		cnt:    cnt,
-		pool:   pool,
-		why:    why,
-		ord:    i,
-		name:   DeviceName(s.Name),
-		res:    map[resKey]*resident{},
-		limit:  limit,
-		floor:  s.Floor,
+		Config:     cfg,
+		freeAtOpen: free,
+		tot:        Stats{Device: label(s.Dev, i)},
+		dev:        s.Dev,
+		cnt:        cnt,
+		pool:       pool,
+		why:        why,
+		ord:        i,
+		name:       DeviceName(s.Name),
+		res:        map[resKey]*resident{},
+		limit:      limit,
+		floor:      s.Floor,
 		// The pool's limit is read below, once it is the pool's.
 		keepCap: limit,
 	}))

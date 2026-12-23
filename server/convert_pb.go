@@ -131,7 +131,7 @@ func (e *Engine) pbDevice(d DeviceInfo) *v1.Device {
 			_, total = sched.HostFree()
 		}
 		floor := f.Of(total)
-		b, why := gpu.BudgetFrom(d.FreeMemory, d.TotalMemory, floor)
+		b, why := gpu.BudgetFrom(d.Backend, d.FreeMemory, d.TotalMemory, floor)
 		if d.ID == CPUGateID {
 			b, why = e.cfg.GC.BudgetLeaving(sched.Bytes(floor)), "eight tenths of the host's free memory less the floor"
 		}

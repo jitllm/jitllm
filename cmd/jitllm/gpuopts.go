@@ -129,6 +129,17 @@ func gpuOptions() []gpu.Option {
 	if str("JITLLM_CUDA_INLINE") == "0" {
 		o = append(o, gpu.WithCUDAInline(false))
 	}
+	// JITLLM_HEADROOM is the memory a card's default budget leaves its driver
+	// (gpu.WithHeadroom); JITLLM_GPU_PROMPT_ROWS the widest prompt chunk a
+	// card reserves its scratch for (gpu.Config.PromptRows).
+	if v := str("JITLLM_HEADROOM"); v != "" {
+		if n, err := gpu.ParseBytes(v); err == nil {
+			o = append(o, gpu.WithHeadroom(n))
+		}
+	}
+	if n := num("JITLLM_GPU_PROMPT_ROWS"); n > 0 {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = n }))
+	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
 			o = append(o, gpu.WithArena(n))
