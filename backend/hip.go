@@ -116,6 +116,7 @@ func OpenHIPWith(ord int, o Opts) (Device, error) {
 
 // openHIP is what backend.Open uses: the first HIP device, if there is one.
 func openHIP(o Opts) (Device, error) {
+	o.counters().hipProbes.Add(1)
 	if HIPCount(o.HIP) == 0 {
 		return nil, fmt.Errorf("backend: hip: %s", HIPMissing(o.HIP))
 	}
