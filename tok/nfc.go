@@ -118,7 +118,7 @@ func ucCompose(a, b rune) (rune, bool) {
 
 // nfcStages is the one stage a container states as a leading jlm.PreNFC, so
 // that spelling and a stated NFC run the same code.
-var nfcStages = []pretok.Norm{{Kind: pretok.NormNFC}}
+func nfcStages() []pretok.Norm { return []pretok.Norm{{Kind: pretok.NormNFC}} }
 
 // run writes text, whose first byte is at base in the original, into n with
 // the normalizer's rune-wise stages applied in order, each invalid byte as

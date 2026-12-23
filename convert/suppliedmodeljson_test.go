@@ -44,11 +44,13 @@ const gateClass = "JitllmExternalStatementForCausalLM"
 // each states. One is enough to prove the path; several cover a statement
 // with a graph of its own, one that uses another file's graph, and one whose
 // blocks are a mixture.
-var suppliedStatements = []struct{ dir, class string }{
-	{"synth-smollm3", "SmolLM3ForCausalLM"},
-	{"synth-olmo2", "Olmo2ForCausalLM"},
-	{"synth-ernie45moe", "Ernie4_5_MoeForCausalLM"},
-	{"synth-glm4moe", "Glm4MoeForCausalLM"},
+func suppliedStatements() []struct{ dir, class string } {
+	return []struct{ dir, class string }{
+		{"synth-smollm3", "SmolLM3ForCausalLM"},
+		{"synth-olmo2", "Olmo2ForCausalLM"},
+		{"synth-ernie45moe", "Ernie4_5_MoeForCausalLM"},
+		{"synth-glm4moe", "Glm4MoeForCausalLM"},
+	}
 }
 
 // renamedStatement is the library file that states class, with class renamed
@@ -194,7 +196,7 @@ func renamedConfig(t *testing.T, cfg []byte, class string) []byte {
 // statement in the model's own directory -- and demands one container.
 func TestSuppliedModelJSONConvertsLikeTheLibrary(t *testing.T) {
 	ran := 0
-	for _, tc := range suppliedStatements {
+	for _, tc := range suppliedStatements() {
 		t.Run(tc.dir, func(t *testing.T) {
 			src := testmodels.Path(filepath.Join("hf", tc.dir))
 			cfg, err := os.ReadFile(filepath.Join(src, "config.json"))
@@ -252,7 +254,7 @@ func TestSuppliedModelJSONConvertsLikeTheLibrary(t *testing.T) {
 	if ran == 0 {
 		testmodels.Missing(t, "no fixture of %v in %s/hf (set JITLLM_MODELS to the model "+
 			"directory) -- this gate proved nothing (RULE 11: fetch one, do not record the absence)",
-			suppliedStatements, testmodels.Dir())
+			suppliedStatements(), testmodels.Dir())
 	}
 }
 
@@ -262,7 +264,7 @@ func TestSuppliedModelJSONConvertsLikeTheLibrary(t *testing.T) {
 // written for another model.
 func TestSuppliedModelJSONRefusesAnotherClass(t *testing.T) {
 	ran := 0
-	for _, tc := range suppliedStatements {
+	for _, tc := range suppliedStatements() {
 		t.Run(tc.dir, func(t *testing.T) {
 			src := testmodels.Path(filepath.Join("hf", tc.dir))
 			if _, err := os.Stat(filepath.Join(src, "config.json")); err != nil {
@@ -304,7 +306,7 @@ func TestSuppliedModelJSONRefusesAnotherClass(t *testing.T) {
 	}
 	if ran == 0 {
 		testmodels.Missing(t, "no fixture of %v in %s/hf -- this gate proved nothing",
-			suppliedStatements, testmodels.Dir())
+			suppliedStatements(), testmodels.Dir())
 	}
 }
 
@@ -323,11 +325,13 @@ const gateArch = "jitllm-external-statement"
 // statement moves little enough that reading the wrong one still produces
 // the same container. A one-fixture gate here proves the tiers are wired,
 // not that every lookup on the path uses them.
-var suppliedGGUFs = []struct{ file, arch string }{
-	{"stories260K.gguf", "llama"},
-	{"synth-olmo2.gguf", "olmo2"},
-	{"synth-ernie45moe.gguf", "ernie4_5-moe"},
-	{"synth-glm4moe.gguf", "glm4moe"},
+func suppliedGGUFs() []struct{ file, arch string } {
+	return []struct{ file, arch string }{
+		{"stories260K.gguf", "llama"},
+		{"synth-olmo2.gguf", "olmo2"},
+		{"synth-ernie45moe.gguf", "ernie4_5-moe"},
+		{"synth-glm4moe.gguf", "glm4moe"},
+	}
 }
 
 // renamedArchStatement is the library file that states the container of GGUF
@@ -411,7 +415,7 @@ func renamedArch(f *meta.File) *meta.File {
 // builds the source the library builds for the same file under its own name.
 func TestSuppliedModelJSONConvertsAGGUF(t *testing.T) {
 	ran := 0
-	for _, tc := range suppliedGGUFs {
+	for _, tc := range suppliedGGUFs() {
 		t.Run(tc.file, func(t *testing.T) {
 			p := testmodels.Path(tc.file)
 			f, err := gguf.Open(p)
@@ -491,7 +495,7 @@ func TestSuppliedModelJSONConvertsAGGUF(t *testing.T) {
 	}
 	if ran == 0 {
 		testmodels.Missing(t, "none of %v in %s -- this gate proved nothing (RULE 11: fetch one, "+
-			"do not record the absence)", suppliedGGUFs, testmodels.Dir())
+			"do not record the absence)", suppliedGGUFs(), testmodels.Dir())
 	}
 }
 

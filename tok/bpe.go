@@ -80,7 +80,7 @@ func newBPE(vc *jlm.Vocab, v *Vocab, override []pretok.Op, overrideNorm []pretok
 			return fmt.Errorf("tok: the vocabulary states a leading NFC pre-tokenizer stage and "+
 				"%d normalizer stages: a normalizer is said once", len(norm))
 		}
-		pre, norm = pre[1:], nfcStages
+		pre, norm = pre[1:], nfcStages()
 	}
 	// An asserted tokenizer.json states both halves of its pipeline, so its
 	// normalizer replaces the container's -- including with none, which is
