@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -303,7 +304,13 @@ type row struct {
 	sampler  engine.Sampler
 	logprobs *engine.Logprobs // nil unless the request asked for logprobs
 	// sampled reads them after every sampler (GenerateOptions.PostSampling).
-	sampled   bool
+	sampled bool
+	// con is the row's place in its grammar and its logit bias, nil for a row
+	// with neither: its mask is taken on the logits its step read back, so
+	// the row never leaves them on the device. maskSkip, set by a gate,
+	// leaves the mask off at that step.
+	con       *constraint
+	maskSkip  int
 	maxTokens int
 	ignoreEOS bool
 	// stops says the row has stop strings, a prediction time or an
@@ -951,12 +958,17 @@ func (lp *stepLoop) nextToken(r *row) bool {
 			}
 			return false
 		}
-		if !r.tokSet {
-			next, err = in.Sample(&r.sampler, r.logits)
+		lg := r.logits
+		if r.con != nil && r.n+1 != r.maskSkip {
+			lg, err = r.con.mask(in, r.logits)
+		}
+		if err == nil && !r.tokSet {
+			next, err = in.Sample(&r.sampler, lg)
 		}
 		switch {
 		case err == nil && r.sampled:
-			tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, r.logits, next)
+			// The distribution the draw drew from, the grammar's mask in it.
+			tlp, err = takeSampled(in, r.logprobs, vocab, &r.sampler, lg, next)
 		case err == nil:
 			tlp, err = takeLogprob(in, r.logprobs, vocab, r.logits, next)
 		}
@@ -970,7 +982,14 @@ func (lp *stepLoop) nextToken(r *row) bool {
 		lp.sampleTap(r.sampler.Temp, r.logits, next)
 	}
 	r.sampler.Observe(next)
-	if !r.ignoreEOS && vocab.IsEOG(next) {
+	if r.con != nil && !r.con.accept(next) {
+		if r.n+1 != r.maskSkip {
+			lp.finish(r, FinishError, "", fmt.Errorf("server: token %d is outside the grammar its mask allowed", next))
+			return false
+		}
+		r.con.m = nil // the gate's break: the reply leaves its grammar
+	}
+	if (!r.ignoreEOS || r.con != nil && r.con.m != nil) && vocab.IsEOG(next) {
 		lp.finish(r, FinishEOS, "", nil)
 		return false
 	}
@@ -1011,15 +1030,16 @@ func (lp *stepLoop) nextToken(r *row) bool {
 
 // argmaxRow reports a row whose next token is its logits' largest and
 // nothing else reads them: a greedy sampler with nothing moving the row, no
-// logprobs and no tap.
+// logprobs, no mask or bias and no tap.
 func (lp *stepLoop) argmaxRow(r *row) bool {
 	return r.sampler.Argmax() && lp.drawRow(r)
 }
 
 // drawRow reports a row whose sampler is the only reader of its logits: no
-// logprobs, no post-sampling probabilities and no tap.
+// logprobs, no post-sampling probabilities, no grammar mask or logit bias
+// and no tap.
 func (lp *stepLoop) drawRow(r *row) bool {
-	return r.logprobs == nil && !r.sampled && lp.sampleTap == nil
+	return r.logprobs == nil && !r.sampled && r.con == nil && lp.sampleTap == nil
 }
 
 // decodeUnit is decoding row r's unit for its next token, r.next.
@@ -1467,7 +1487,7 @@ func (lp *stepLoop) finish(r *row, reason FinishReason, stop string, err error) 
 // generateBatched is Generate's arm for a session that runs as a row. The
 // caller holds s.mu, so nothing but the loop touches s.st until r.done.
 func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, o GenerateOptions,
-	ids []int32, held int, ephemeral, store bool, emit func(Event) error) error {
+	ids []int32, held int, ephemeral, store bool, con *constraint, emit func(Event) error) error {
 	lm := s.lm
 	sampler, err := s.draw(o.Sampling)
 	if err != nil {
@@ -1525,6 +1545,8 @@ func (e *Engine) generateBatched(ctx context.Context, lp *stepLoop, s *Session, 
 		sampler:     sampler,
 		logprobs:    newLogprobs(o),
 		sampled:     o.PostSampling,
+		con:         con,
+		maskSkip:    o.maskSkip,
 		maxTokens:   maxTokens,
 		ignoreEOS:   o.IgnoreEOS,
 		stops:       hasStop(o.Stop) || o.PredictTime > 0 || o.MinIndent > 0,

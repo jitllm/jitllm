@@ -165,8 +165,11 @@ where the grammar does. A schema keyword the compiler does not build
 overlap, ...) is a 400 naming it;
 the supported subset is in
 [model-correctness.md](../.notes/engineering-history/model-correctness.md),
-"grammar". A constrained generate decodes alone and without
-speculation, and refuses `ignore_eos`.
+"grammar". A constrained generate is a row of the step loop like any
+other: its mask and its place in the grammar are its own, taken on the logits
+its step reads back, beside rows that carry none. It decodes without
+speculation, and under `ignore_eos` the reply does not end while the grammar
+lets it go on.
 
 Speculative decoding is off by default and asked for per request
 (`speculation` on `GenerateRequest`, `jitllm_speculate` on the OpenAI

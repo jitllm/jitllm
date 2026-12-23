@@ -1984,8 +1984,9 @@ type GenerateOptions struct {
 	// Grammar constrains the output to a grammar's text (grammar.Parse, the
 	// compiled JSON Schema or a compatibility endpoint's grammar): every
 	// sampled token keeps it inside the grammar, and the reply ends where the
-	// grammar does. A constrained generate decodes alone, plainly: not as a
-	// row of the step loop, and not speculatively.
+	// grammar does. A constrained generate is a row of the step loop like any
+	// other, its mask taken on the logits its step reads back, and does not
+	// decode speculatively.
 	Grammar string
 	// maskSkip, set by a gate, leaves the grammar's mask off at that step
 	// (counting from 1) and the output free after it: the break the
@@ -2559,11 +2560,11 @@ func (e *Engine) Generate(ctx context.Context, o GenerateOptions, emit func(Even
 		}
 	}
 
-	if lp := e.joins(s); lp != nil && !spans && !speculate && con == nil && !(o.Echo && o.Logprobs) &&
+	if lp := e.joins(s); lp != nil && !spans && !speculate && !(o.Echo && o.Logprobs) &&
 		o.from == 0 {
 		// A session with a prompt store of its own restores from it as the
 		// model's memory cache does, and seals into it the same way.
-		return e.generateBatched(ctx, lp, s, o, ids, held, ephemeral, store || (s.cached && !o.Continue), emit)
+		return e.generateBatched(ctx, lp, s, o, ids, held, ephemeral, store || (s.cached && !o.Continue), con, emit)
 	}
 
 	// ---- recorded as running on its devices; nothing waits here.
