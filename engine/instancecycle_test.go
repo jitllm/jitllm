@@ -36,7 +36,8 @@ func TestAnInstanceReturnsEveryByteItCharged(t *testing.T) {
 				t.Fatal(err)
 			}
 			ids := m.Vocab.Encode(string(text), true)
-			ids = ids[:min(len(ids), 300)]
+			// More than one prompt chunk, a tail of another width among them.
+			ids = ids[:min(len(ids), 1100, max(int(m.Cfg.NCtx)-64, 100))]
 			toks, _ := trainedToks(t, m, ids, 4)
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
@@ -48,6 +49,19 @@ func TestAnInstanceReturnsEveryByteItCharged(t *testing.T) {
 					const cycles = 4
 					var alive, closed []gpu.VRAM
 					for range cycles {
+						// A short instance first, a one-token prompt as a
+						// benchmark's prompt half is, then the long one whose
+						// history the first was too small for: the tier's scratch is
+						// sized by the history an instance asks for.
+						short := testInstance(t, m, 2)
+						short.SetDeviceFallback(false)
+						if err := short.SetDevice(g); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := short.Prefill(ids[:1]); err != nil {
+							t.Fatal(err)
+						}
+						short.Close()
 						s := testInstance(t, m, len(ids)+len(toks)+4)
 						s.SetDeviceFallback(false)
 						if err := s.SetDevice(g); err != nil {

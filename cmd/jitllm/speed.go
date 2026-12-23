@@ -228,6 +228,10 @@ func speedCmd(procStart time.Time, args []string) error {
 		if timed && err == nil {
 			printKernelTimes(ctr, "a prompt", 1)
 		}
+		if g, ok := d.(*gpu.GPU); ok && measuring {
+			fmt.Fprintln(os.Stdout, "vram with the prompt's instance:")
+			printVRAM(os.Stdout, g.VRAM())
+		}
 		ppOn, spills, fails, tails := st.GPULayers(), st.Spills(), st.DeviceDemotions(), st.TailRowChunks()
 		moves := st.Relocations() + st.Reclaims()
 		st.Close()
