@@ -24,7 +24,7 @@ type SeededPage struct {
 // occupied slots, so what a running step holds stays. Callers hold g.mu.
 func (g *devTier) fillSpaceFromUses() {
 	sp := g.space
-	if sp == nil || g.NoSeedSpace || g.dev == nil {
+	if sp == nil || !g.SeedSpace || g.dev == nil {
 		return
 	}
 	free := 0
