@@ -25,6 +25,7 @@ type knobs struct {
 	lanes         int         // pin the subgroup width: 0 ask, 1, or 32
 	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
 	poisonScratch bool        // and the block scratch, its twin
+	labelKernels  bool        // composed kernels named for the values they read and write
 	dropSegments  bool        // every composed split sums all but its last segment
 	freeIdleCode  bool        // close a form's kernels once no part launches them
 	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
@@ -190,6 +191,11 @@ func WithIdleCodeFreed(on bool) Option { return func(o *openOpts) { o.kb.freeIdl
 // kernel reading a region it did not write is right while the buffer is fresh
 // zeros and wrong for the next session.
 func WithPoisonScratch(on bool) Option { return func(o *openOpts) { o.kb.poisonScratch = on } }
+
+// WithKernelLabels names each composed kernel for the graph values it reads
+// and writes, so a per-kernel timing reads as operations. A profiling
+// instrument: the kernels' code is unchanged and the names differ.
+func WithKernelLabels(on bool) Option { return func(o *openOpts) { o.kb.labelKernels = on } }
 
 // WithSplitFault has every split the composer forms sum its segments but the
 // last (composer.Registry.DropSegments): the violation a serving gate must fail on.
