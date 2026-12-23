@@ -62,13 +62,15 @@ type Config struct {
 	// the engine's own relocation leave it.
 	NoOrchestrate bool
 
-	// TurnLeases shares a card among the models loaded on it alone a turn at
-	// a time (engine.Turns): n > 0 leases n tokens and hands a lease back
-	// between tokens when another model's request nears its deadline, -1
-	// leases a whole phase (request-level sharing). The turn moves the
-	// models' instances onto the card and off it to the CPU where it does
-	// not hold them all; the orchestrator leaves such a model to its turns.
-	// 0, the default, takes no turns.
+	// TurnLeases shares a load's cards among the models loaded on the same
+	// cards a turn at a time (engine.Turns): n > 0 leases n tokens and hands
+	// a lease back between tokens when another model's request nears its
+	// deadline, -1 leases a whole phase (request-level sharing). The turn
+	// moves the models' instances onto those cards and off them to the CPU
+	// where they do not hold them all; the orchestrator leaves such a model
+	// to its turns. 0, the default, takes no turns. A load naming several
+	// cards takes turns across all of them, and one naming none takes them
+	// on whatever the tier opened.
 	TurnLeases int
 	// TurnTTFT and TurnTBT are the deadlines a waiting request's urgency is
 	// measured by: its first token and each next one. Zero takes 10 s and
@@ -296,7 +298,8 @@ type Engine struct {
 
 	mu     sync.RWMutex
 	models map[string]*LoadedModel
-	// turns is each card's turns (Config.TurnLeases), by device name.
+	// turns is each device SET's turns (Config.TurnLeases), by the devices'
+	// identities (turnKey), so two loads over the same cards share one set.
 	turns    map[string]*engine.Turns
 	sessions map[string]*Session
 
@@ -449,8 +452,8 @@ type LoadedModel struct {
 	// placement the load states, served to every session by pool.
 	inst *engine.Instance
 	pool *engine.Pool
-	// turns is the card the model takes turns on with the other models
-	// loaded on it alone (Config.TurnLeases), nil when it takes none.
+	// turns is the cards the model takes turns on with the other models
+	// loaded on the same cards (Config.TurnLeases), nil when it takes none.
 	turns *engine.Turns
 	// decode is the instances the model's decode groups step on beside inst
 	// (makeDecodeInstances), guarded by decodeMu: of inst's placement, so
@@ -954,8 +957,12 @@ func (e *Engine) LoadModel(o LoadOptions) (*LoadedModel, error) {
 			return nil, err
 		}
 	}
-	if card := turnCard(devIDs); e.cfg.TurnLeases != 0 && card != "" {
-		lm.turns = e.turnsOn(card)
+	// Token-level sharing covers every card the load named, not one
+	// (server/turns.go): a model that does not fit one card takes its turn
+	// across the cards it needs. A load that opened no device takes no
+	// turns -- there is nothing to share.
+	if e.cfg.TurnLeases != 0 && g != nil && len(g.Hardware()) > 0 {
+		lm.turns = e.turnsOn(g.Hardware())
 		lm.pool.TakeTurns(lm.turns)
 	}
 	if e.cfg.MaxBatchRows != 1 {

@@ -10,28 +10,34 @@ import (
 	"github.com/jitllm/jitllm/nn"
 )
 
-// Turns shares one device among several models' instances a turn at a time:
-// token-level sharing. A pool that takes turns (Pool.TakeTurns) leases a
+// Turns shares a SET of devices among several models' instances a turn at a
+// time: token-level sharing. A pool that takes turns (Pool.TakeTurns) leases a
 // session an instance only on its model's turn, any number of the model's
 // sessions at once, and the turn passes between tokens: once a generation
 // lease has run its quantum of tokens and a session of another model waits
 // with its deadline near, and due before every session of the turn by more
 // than a switch costs, every lease of the turn is due at its next token
 // (Session.Acquire hands it back and asks again), and when the last is back
-// the most urgent waiter's model takes the device. A session's deadline is
+// the most urgent waiter's model takes the devices. A session's deadline is
 // token i's: its first ask, plus the TTFT, plus i TBTs.
 //
-// Taking the device moves the model's instance's blocks onto it, and where
-// the device declines them the instances of the models that ran on it before
+// Taking the devices moves the model's instance's blocks onto them, and where
+// they decline the blocks the instances of the models that ran there before
 // leave for the CPU, the least recently run first, each with the history of
-// every session that ran on it (MoveBlocks): a history is held once, where
-// its instance runs, and is copied only by the move.
+// every session that ran on it (moveOn): a history is held once, where its
+// instance runs, and is copied only by the move.
+//
+// The set is one card, several, or the whole tier (an empty set): a model too
+// big for one card takes its turn across the cards it needs, and nothing is
+// declined for naming more than one.
 //
 // A quantum below 1 leases for a whole phase: the turn passes once its model
 // holds no lease, and while another model waits the holder's new sessions
 // wait behind it -- request-level sharing.
 type Turns struct {
-	dev     string
+	// devs is the devices the turns share, by the names a placement uses;
+	// empty is every device the attached tier holds (NewTurns).
+	devs    []string
 	quantum int
 	// ttft and tbt are the deadlines (WithTurnDeadlines); lead is how long
 	// before one a waiter counts as near, beside the measured move time.
@@ -146,12 +152,23 @@ func WithTurnDeadlines(ttft, tbt time.Duration) TurnOption {
 // the last move onto the device took.
 func WithTurnLead(d time.Duration) TurnOption { return func(t *Turns) { t.lead = d } }
 
-// NewTurns shares device dev (a card's name, as WithDevices names it) among
-// the instances of the pools that take turns on it, a lease running quantum
-// tokens before another model's waiter may preempt it; quantum < 1 leases
-// for a whole phase.
-func NewTurns(dev string, quantum int, opts ...TurnOption) *Turns {
-	t := &Turns{dev: nn.DeviceName(dev), quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true, least: -1}
+// NewTurns shares the devices devs names (a card's name, as WithDevices names
+// it) among the instances of the pools that take turns on them, a lease
+// running quantum tokens before another model's waiter may preempt it;
+// quantum < 1 leases for a whole phase.
+//
+// A turn moves its model's instance onto those devices and nowhere else, so a
+// set narrower than the tier leaves the tier's other devices alone. An EMPTY
+// devs is every device the attached tier holds, placed by the tier's own
+// router: that is what a caller who left its devices to the engine (auto,
+// all, a bare backend) has, since such a device has no name a placement can
+// use (gpu.Slot.Name).
+func NewTurns(devs []string, quantum int, opts ...TurnOption) *Turns {
+	named := make([]string, 0, len(devs))
+	for _, d := range devs {
+		named = append(named, nn.DeviceName(d))
+	}
+	t := &Turns{devs: named, quantum: quantum, ttft: 10 * time.Second, tbt: 100 * time.Millisecond, prefetch: true, least: -1}
 	for _, o := range opts {
 		o(t)
 	}
@@ -496,12 +513,21 @@ func (t *Turns) place(ti *turnInst) {
 	t.moveCost = took
 }
 
-// moveOn moves in's blocks onto the device: the blocks that moved, the
-// history of the sessions they took, the sessions they left behind and the
-// blocks the device declined.
+// moveOn moves in's blocks onto the turns' devices: the blocks that moved,
+// the history of the sessions they took, the sessions they left behind and
+// the blocks the devices declined.
+//
+// One named device takes the whole range by name (MoveBlocks), so a turn on
+// one card of a wider tier puts nothing on the others and brings a block
+// there from another card. Anything else goes through placeOntoSet: a set of
+// names is offered the range device by device, each taking what the ones
+// before it left -- the contiguous run per device the tier's own router
+// places -- and no name at all is every device the tier holds with the
+// router choosing. A block already on a device of the set is where the turn
+// wants it, so none is moved from one of them to another.
 func (t *Turns) moveOn(in *Instance) (moved int, kv uint64, stranded, declined int) {
 	on := false
-	in.With(func(in *Instance) { on = in.onDev(t.dev) == in.hi-in.lo })
+	in.With(func(in *Instance) { on = in.onDevs(t.devs) == in.hi-in.lo })
 	if on {
 		return 0, 0, 0, 0
 	}
@@ -509,10 +535,25 @@ func (t *Turns) moveOn(in *Instance) (moved int, kv uint64, stranded, declined i
 		if in.pending != nil {
 			in.pending.Cancel()
 		}
-		mv, err := in.MoveBlocks(in.lo, in.hi, t.dev)
-		moved, declined = len(mv.Moved), len(mv.Declined)
+		var err error
+		if len(t.devs) == 1 {
+			var mv BlockMove
+			mv, err = in.MoveBlocks(in.lo, in.hi, t.devs[0])
+			moved, declined = len(mv.Moved), len(mv.Declined)
+		} else {
+			var placed []int
+			placed, err = in.placeOntoSet(in.lo, in.hi, t.devs)
+			moved = len(placed)
+			// MoveBlocks brings the projection a move to the CPU took home
+			// back with the blocks; a placement over a set has no one name
+			// to bring it to, so the tier is asked where it fits.
+			if moved > 0 {
+				in.headBackAny()
+			}
+			declined = in.hi - in.lo - in.onDevs(t.devs)
+		}
 		if err != nil && declined == 0 {
-			declined = in.hi - in.lo - in.onDev(t.dev)
+			declined = in.hi - in.lo - in.onDevs(t.devs)
 		}
 		if moved > 0 {
 			kv, stranded = in.histFollows()
@@ -521,7 +562,7 @@ func (t *Turns) moveOn(in *Instance) (moved int, kv uint64, stranded, declined i
 	return moved, kv, stranded, declined
 }
 
-// evict moves in's blocks off the device to the CPU with every session's
+// evict moves in's blocks off the devices to the CPU with every session's
 // history of them.
 func (t *Turns) evict(in *Instance) (moved int, kv uint64, stranded int) {
 	if t.evictFault != nil {
@@ -549,7 +590,7 @@ func (t *Turns) evict(in *Instance) (moved int, kv uint64, stranded int) {
 	return moved, kv, stranded
 }
 
-// prepareOff prepares the move off the device of the instance a turn of m
+// prepareOff prepares the move off the devices of the instance a turn of m
 // would move off first, while the turn before it runs (WithTurnPrefetch).
 func (t *Turns) prepareOff(m *model.Model) {
 	v := t.victim(m)
@@ -557,7 +598,7 @@ func (t *Turns) prepareOff(m *model.Model) {
 		return
 	}
 	v.in.Place(func(in *Instance) {
-		if in.pending == nil && in.onDev(t.dev) > 0 {
+		if in.pending == nil && in.onDevs(t.devs) > 0 {
 			// One that cannot be prepared is made whole at the switch.
 			in.PrepareMove(in.lo, in.hi, nn.CPU)
 		}
@@ -584,7 +625,7 @@ func (s *Instance) histFollows() (kv uint64, stranded int) {
 }
 
 // victim is the least recently run instance of another model than m that
-// holds blocks on the device, nil when none does.
+// holds blocks on one of the turns' devices, nil when none does.
 func (t *Turns) victim(m *model.Model) *turnInst {
 	t.mu.Lock()
 	cand := make([]*turnInst, 0, len(t.insts))
@@ -597,7 +638,7 @@ func (t *Turns) victim(m *model.Model) *turnInst {
 	slices.SortFunc(cand, func(a, b *turnInst) int { return int(a.last) - int(b.last) })
 	for _, o := range cand {
 		var n int
-		o.in.With(func(in *Instance) { n = in.onDev(t.dev) })
+		o.in.With(func(in *Instance) { n = in.onDevs(t.devs) })
 		if n > 0 {
 			return o
 		}
@@ -610,6 +651,26 @@ func (s *Instance) onDev(dev string) int {
 	n := 0
 	for li := s.lo; li < s.hi; li++ {
 		if at, ok := s.DeviceOf(li); ok && at == dev {
+			n++
+		}
+	}
+	return n
+}
+
+// onDevs is how many of s's blocks run on one of the devices devs names, or
+// on any device at all when it names none -- a tier whose devices a
+// placement cannot name (NewTurns). Callers hold s.mu.
+func (s *Instance) onDevs(devs []string) int {
+	if len(devs) == 1 {
+		return s.onDev(devs[0])
+	}
+	n := 0
+	for li := s.lo; li < s.hi; li++ {
+		at, ok := s.DeviceOf(li)
+		if !ok {
+			continue
+		}
+		if len(devs) == 0 || slices.Contains(devs, at) {
 			n++
 		}
 	}
