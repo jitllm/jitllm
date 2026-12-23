@@ -528,6 +528,9 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 		return nil, err
 	}
 	for ci, c := range codes {
+		if slices.Contains(c.Passes, "spread") {
+			g.Stats.ComposedSpread++
+		}
 		geom := composer.Code{Groups: c.Groups, Live: c.Live, LiveUnits: c.LiveUnits, LiveInner: c.LiveInner,
 			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,

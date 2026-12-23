@@ -73,7 +73,13 @@ func (s Split) slots(d Device) int { return cmp.Or(s.SegmentThreads, d.Slots, un
 
 func (s Split) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	widths := s.siblingWidths(ks, d)
-	return eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d, widths[k]) })
+	out, err := eachKernel(s.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) { return s.apply(k, d, widths[k]) })
+	for _, k := range out {
+		if k.spread {
+			k.Passes, k.spread = append(slices.Clone(k.Passes), "spread"), false
+		}
+	}
+	return out, err
 }
 
 func (s Split) groupThreads(d Device) int {
@@ -113,15 +119,22 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 // would run fewer workgroups than a quarter of d's units: a launch of more
 // already reads from most of them. A launch that joins siblings is spread as
 // the run (spreadRun), whose launch Siblings reads as one width.
-func (s Split) spread(n *Kernel, T, S, G int, d Device) int {
+func (s Split) spread(n *Kernel, T, S, G int, d Device) (int, bool) {
 	if s.Spread <= 0 || d.Units <= 0 {
-		return G
+		return G, false
 	}
-	E := n.Elements()
+	E, G0 := n.Elements(), G
 	for G/2 >= max(s.Spread, S) && 4*(E/(G/S)) < d.Units && groupFits(E, T, S, G/2) {
 		G /= 2
 	}
-	return G
+	return G, G != G0
+}
+
+// markSpread flags a kernel whose workgroups the spread narrowed, for Apply to
+// name in its passes: a gate counts the launches it reached.
+func markSpread(k *Kernel, spread bool) *Kernel {
+	k.spread = spread
+	return k
 }
 
 // spreadRun is the width G of a run of siblings narrowed (Split.Spread)
@@ -259,6 +272,7 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 			return nil, false, nil
 		}
 		S, G, ok := s.groupSegments(n, d)
+		spread := false
 		switch {
 		case !ok:
 			T, E, slots := n.Loops[c].Trip, n.bandElements(d), s.slots(d)
@@ -271,13 +285,13 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 			G = min(width, d.groupMost())
 			S = segmentsAt(n, S, G)
 		default:
-			G = s.spread(n, n.Loops[c].Trip, S, G, d)
+			G, spread = s.spread(n, n.Loops[c].Trip, S, G, d)
 		}
 		if S < 2 {
 			return nil, false, nil
 		}
 		if k, ok := groupSplitOf(n, c, folds, -1, 0, S, G, s.Drop); ok {
-			return []*Kernel{k}, true, nil
+			return []*Kernel{markSpread(k, spread)}, true, nil
 		}
 		return nil, false, nil
 	}
@@ -294,6 +308,7 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		}
 	}
 	if g, G, ok := s.groupSegments(n, d); ok {
+		spread := false
 		switch {
 		case s.Width > 0:
 			G = min(s.Width, d.groupMost())
@@ -301,10 +316,10 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 			G = min(width, d.groupMost())
 			g = segmentsAt(n, g, G)
 		default:
-			G = s.spread(n, T, g, G, d)
+			G, spread = s.spread(n, T, g, G, d)
 		}
 		if k, ok := groupSplit(n, c, f, term, st, g, G, s.Drop); ok {
-			return []*Kernel{k}, true, nil
+			return []*Kernel{markSpread(k, spread)}, true, nil
 		}
 	}
 	for s.Parts == 0 && S < s.Max && E*S < 2*slots && T%(s.Block*S*2) == 0 {

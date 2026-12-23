@@ -552,6 +552,10 @@ type Stats struct {
 	// (Config.ComposedLanes, else the device's lanes): the selection check of
 	// a gate that narrows it.
 	ComposedLanes int
+	// ComposedSpread is the launches of the composer's parts whose workgroups
+	// the split narrowed to reach more of the card's units (WithSplitSpread):
+	// the selection check of a gate that spreads them.
+	ComposedSpread int
 	// PartsReplayed counts the steps a recording replayed the composer's
 	// parts in, by part: what Steps, counted where a step is emitted,
 	// does not see.
@@ -1085,6 +1089,7 @@ func (s *Stats) add(o Stats) {
 	if o.ComposedLanes > 0 && (s.ComposedLanes == 0 || o.ComposedLanes < s.ComposedLanes) {
 		s.ComposedLanes = o.ComposedLanes
 	}
+	s.ComposedSpread += o.ComposedSpread
 	s.Steps.Add(&o.Steps)
 	for i := range s.MatrixLaunches {
 		s.MatrixLaunches[i] += o.MatrixLaunches[i]
