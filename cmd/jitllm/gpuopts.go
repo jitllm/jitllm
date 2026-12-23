@@ -132,6 +132,11 @@ func gpuOptions() []gpu.Option {
 	} else if set("JITLLM_GPU_PERSIST") {
 		o = append(o, gpu.WithPersist(true, int(num("JITLLM_GPU_PERSIST_GRID"))))
 	}
+	// JITLLM_SEED_SPACE=1 fills the expert page space at placement from the
+	// seeded expert counts (gpu.Config.SeedSpace).
+	if str("JITLLM_SEED_SPACE") == "1" {
+		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.SeedSpace = true }))
+	}
 	if page := int(num("JITLLM_GPU_KV_PAGE")); page > 0 {
 		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.KVPage = page }))
 	}

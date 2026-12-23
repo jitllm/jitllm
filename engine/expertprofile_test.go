@@ -22,7 +22,7 @@ func decodeFor(t *testing.T, path string, store *tune.Store, n int, opts ...Opti
 	}
 	defer m.Close()
 	toks := m.Vocab.Encode("The capital of France is Paris and the history of Europe is long.", true)
-	opts = append([]Option{WithDevices("cpu"), WithTuneStore(store)}, opts...)
+	opts = append([]Option{WithDevices("cpu"), WithTuneStore(store), WithExpertProfile(true)}, opts...)
 	s := testInstance(t, m, len(toks)+n+1, opts...)
 	seeded = s.ExpertProfileSeeded()
 	lg, err := s.Prefill(toks)
@@ -50,7 +50,7 @@ func seededUses(t *testing.T, path string, store *tune.Store, opts ...Option) (u
 		t.Fatal(err)
 	}
 	defer m.Close()
-	opts = append([]Option{WithDevices("cpu"), WithTuneStore(store)}, opts...)
+	opts = append([]Option{WithDevices("cpu"), WithTuneStore(store), WithExpertProfile(true)}, opts...)
 	s := testInstance(t, m, 8, opts...)
 	defer s.Close()
 	seeded = s.ExpertProfileSeeded()

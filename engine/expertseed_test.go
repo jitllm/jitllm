@@ -53,7 +53,9 @@ func TestPlacementFillsThePageSpaceInRankOrder(t *testing.T) {
 	}
 	m.Close()
 	slots := max(used+1, nExp/4) * moe
-	stream := gpu.WithConfig(func(c *gpu.Config) { c.StreamExperts, c.SpacePages, c.NoStreamWarm = true, slots, true })
+	stream := gpu.WithConfig(func(c *gpu.Config) {
+		c.StreamExperts, c.SpacePages, c.NoStreamWarm, c.SeedSpace = true, slots, true, true
+	})
 	for _, dev := range stepDevices() {
 		t.Run(dev, func(t *testing.T) {
 			decode := func(store *tune.Store, opts ...Option) ([][]float32, gpu.Stats) {
@@ -70,15 +72,16 @@ func TestPlacementFillsThePageSpaceInRankOrder(t *testing.T) {
 				return got, st
 			}
 			store := tune.New(tune.NewMemory())
-			_, first := decode(store)
+			on := WithExpertProfile(true)
+			_, first := decode(store, on)
 			if first.SeededPages != 0 {
 				t.Fatalf("a placement over an empty store filled %d pages", first.SeededPages)
 			}
-			want, empty := decode(store, WithExpertProfile(false))
+			want, empty := decode(store)
 			if empty.SeededPages != 0 {
-				t.Fatalf("a placement told to keep no profile filled %d pages", empty.SeededPages)
+				t.Fatalf("a placement over a saved profile it was not told to read filled %d pages", empty.SeededPages)
 			}
-			got, seeded := decode(store)
+			got, seeded := decode(store, on)
 			if seeded.SeededPages == 0 {
 				t.Fatal("the placement filled no page from the saved profile: the configuration under test was not selected")
 			}
@@ -129,7 +132,7 @@ func TestPlacementFillsThePageSpaceInRankOrder(t *testing.T) {
 			if err := bad.Entries().Save(key, raw); err != nil {
 				t.Fatal(err)
 			}
-			_, shuffled := decode(bad)
+			_, shuffled := decode(bad, on)
 			if shuffled.SeededPages == 0 {
 				t.Fatal("the rotated profile filled no page")
 			}

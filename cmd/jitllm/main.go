@@ -1905,6 +1905,11 @@ func modelOptions() []engine.Option {
 	if os.Getenv("JITLLM_PROFILE") != "" {
 		o = append(o, engine.WithProfile(true))
 	}
+	// JITLLM_EXPERT_PROFILE=1 seeds a mixture's expert counts from the
+	// profile its last run saved and saves this run's (engine.WithExpertProfile).
+	if os.Getenv("JITLLM_EXPERT_PROFILE") == "1" {
+		o = append(o, engine.WithExpertProfile(true))
+	}
 	// JITLLM_PREFILL_FORWARD=n runs a prompt of up to n tokens a token at a
 	// time (engine.WithPrefillForwardRows).
 	if v := os.Getenv("JITLLM_PREFILL_FORWARD"); v != "" {

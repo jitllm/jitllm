@@ -44,6 +44,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	ttft := fs.Bool("ttft", false, "time to first token instead of pp/tg: cold (from opening the model to the "+
 		"first prompt's first token) and warm (a fresh session tokenizing a -p token prompt, prefilling it and "+
 		"sampling, -r times)")
+	textFile := fs.String("text", "", "-ttft's prompt from this file (all of it; -p only sizes the default prose)")
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
@@ -362,7 +363,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		return pp, tg, nil
 	}
 	if *ttft {
-		return ttftRun(m, attach, *p, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr })
+		return ttftRun(m, attach, *p, *n, *textFile, *reps, procStart, t00, tOpen, tDev, func() *backend.Counters { return ctr }, func() nn.LayerDevice { return d })
 	}
 	if *sessions > 0 {
 		return sessionsRun(attach, prompt, *sessions, *n, *reps, ctr)
@@ -583,11 +584,19 @@ func ttftText(m *model.Model, p int) string {
 // the process's -- the container opened, the blocks placed and uploaded, the
 // kernels compiled -- and each after it is a fresh session on the loaded
 // model: tokenize, take pages, prefill, sample.
-func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps int, procStart, t00 time.Time,
-	tOpen, tDev time.Duration, counters func() *backend.Counters) error {
+func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, decode int, textFile string, reps int, procStart, t00 time.Time,
+	tOpen, tDev time.Duration, counters func() *backend.Counters, card func() nn.LayerDevice) error {
 	text := ttftText(m, p)
+	if textFile != "" {
+		b, err := os.ReadFile(textFile)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
 	var tAttach time.Duration
 	var compiled int64
+	decoded := false
 	first := func() (time.Duration, int, error) {
 		t0 := time.Now()
 		ids := m.Vocab.Encode(text, true)
@@ -607,7 +616,14 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 		}
 		st.Sample(nil, lg)
 		stepLine(st)
+		cardLine(card())
 		compiled = counters().Compiles() - c0
+		if decode > 0 && !decoded {
+			decoded = true
+			if err := decodeWindows(st, lg, decode, card()); err != nil {
+				return 0, 0, err
+			}
+		}
 		return time.Since(t0), len(ids), nil
 	}
 	el, _, err := first()
@@ -671,6 +687,56 @@ func readyHonest(compiled int64) error {
 		return fmt.Errorf("speed: %d kernel compile(s) ran after the model was ready", compiled)
 	}
 	return nil
+}
+
+// decodeWindows decodes n tokens greedily from the logits lg of a prompt and
+// prints the expert pages the card's page space was sent a token, by window
+// of tokens from the first: the prompt's sweep of every block's experts has
+// left the space, and decode has yet to take it back. It is a count, not a
+// rate.
+func decodeWindows(st *engine.Instance, lg []float32, n int, d nn.LayerDevice) error {
+	g, ok := d.(*gpu.GPU)
+	if !ok {
+		return nil
+	}
+	bounds := []int{16, 64, 256, 1 << 30}
+	prev, lo := g.Stats(), 0
+	for _, hi := range bounds {
+		hi = min(hi, n)
+		if hi <= lo {
+			continue
+		}
+		for range hi - lo {
+			id, err := st.Sample(nil, lg)
+			if err != nil {
+				return err
+			}
+			if lg, err = st.Forward(id); err != nil {
+				return err
+			}
+		}
+		now := g.Stats()
+		fmt.Printf("decode tokens %d-%d after the prompt: %.1f expert pages sent a token, %.1f held\n", lo, hi-1,
+			float64(now.StreamCacheMisses-prev.StreamCacheMisses)/float64(hi-lo),
+			float64(now.StreamCacheHits-prev.StreamCacheHits)/float64(hi-lo))
+		prev, lo = now, hi
+	}
+	return nil
+}
+
+// cardLine prints what the card's expert page space did for the requests so
+// far: the pages a placement filled it with from the saved expert use, and
+// the selected experts it held and missed.
+func cardLine(d nn.LayerDevice) {
+	g, ok := d.(*gpu.GPU)
+	if !ok {
+		return
+	}
+	st := g.Stats()
+	if st.StreamCacheHits+st.StreamCacheMisses+st.SeededPages > 0 {
+		fmt.Printf("expert pages: %d seeded at placement; selected experts %d held, %d missed (%d pages sent from the host)\n",
+			st.SeededPages, st.StreamCacheHits, st.StreamCacheMisses, st.HostExpertPages)
+	}
 }
 
 // stepLine prints, for each device that ran linear blocks' prompt rows, how

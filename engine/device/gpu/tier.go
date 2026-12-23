@@ -313,10 +313,10 @@ type Config struct {
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
 	NoStreamWarm bool
-	// NoSeedSpace leaves the page space empty at the end of a placement,
-	// where it would be filled from the sessions' use counts
+	// SeedSpace fills the page space at the end of a placement
+	// from the sessions' use counts
 	// (devTier.fillSpaceFromUses).
-	NoSeedSpace bool
+	SeedSpace bool
 	// Persist composes each decode block's launches into persistent kernels
 	// (persist.go): one cooperative grid per run of launches, phases
 	// separated by a grid barrier, the per-op kernels' own bodies.
