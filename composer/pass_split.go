@@ -39,7 +39,7 @@ type Split struct {
 	Kinds  []PrimKind
 	// Spread, where set, narrows a workgroup split's workgroups, each
 	// holding fewer rows of the same segments, until the launch holds a
-	// workgroup for every one of the device's units (Device.Units) or the
+	// workgroup for a quarter of the device's units (Device.Units) or the
 	// workgroup is Spread threads: a few rows' sum then reads its weights
 	// from every multiprocessor and not from the few whose workgroups it
 	// made. The sums are the segments' as before.
@@ -99,13 +99,14 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 }
 
 // spread is G narrowed (Split.Spread) for a launch of n that would run fewer
-// workgroups than d has units.
+// workgroups than a quarter of d's units: a launch of more already reads from
+// most of them, and narrowing it changes which kernels share a launch.
 func (s Split) spread(n *Kernel, T, S, G int, d Device) int {
 	if s.Spread <= 0 || d.Units <= 0 {
 		return G
 	}
 	E := n.Elements()
-	for G/2 >= max(s.Spread, S) && E/(G/S) < d.Units && groupFits(E, T, S, G/2) {
+	for G/2 >= max(s.Spread, S) && 4*(E/(G/S)) < d.Units && groupFits(E, T, S, G/2) {
 		G /= 2
 	}
 	return G
