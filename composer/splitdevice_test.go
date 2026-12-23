@@ -76,7 +76,7 @@ func TestDecodeSplitFollowsTheDevice(t *testing.T) {
 	// archs.json states one holds, 10 x 1024 for the apple family
 	// (devTier.residentThreads). Neither arm above reads that path: the
 	// "small card" arm's Slots is literally 20*1536, which is exactly
-	// unstatedSlots, the constant a device stating none falls back to -- so
+	// noProfileSlots, the constant a device stating none falls back to -- so
 	// the two are numerically one arm and the fallback has never been
 	// compared against anything.
 	//

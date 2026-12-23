@@ -133,7 +133,13 @@ type costLogits struct {
 // prompt and 2 after the tokens.
 func costRun(t *testing.T, s *Instance, prompt, ids []int32, mark func(int)) (r costLogits) {
 	t.Helper()
-	l, err := s.Prefill(prompt)
+	// In two calls: a block's first call finds none of its pages in the space
+	// to stand in for a miss, so only the second can run its misses on the host.
+	half := len(prompt) / 2
+	if _, err := s.Prefill(prompt[:half]); err != nil {
+		t.Fatalf("the prompt: %v", err)
+	}
+	l, err := s.Prefill(prompt[half:])
 	if err != nil {
 		t.Fatalf("the prompt: %v", err)
 	}

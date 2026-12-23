@@ -528,6 +528,9 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 		return nil, err
 	}
 	for ci, c := range codes {
+		if slices.Contains(c.Passes, "spread") {
+			g.Stats.ComposedSpread++
+		}
 		geom := composer.Code{Groups: c.Groups, Live: c.Live, LiveUnits: c.LiveUnits, LiveInner: c.LiveInner,
 			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,
@@ -1142,74 +1145,98 @@ func (u *unitLaunches) add(m unitLaunches) {
 	u.parts += m.parts
 }
 
-// launchCodes is launch of the form's codes [lo, hi).
-func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
+// bindCode binds code i of the form to the caller's inputs and outputs, the
+// lane's instance and the part's weights, vectors and tables, into the
+// code's argument list. run is false where the code does not run at this
+// call's rows.
+func (sv *servedPart) bindCode(inst *partInst, in, out []backend.Buf, i int) (bufs []backend.Buf, groups int, run bool, err error) {
 	f, sl := sv.f, &sv.sl
 	at := sv.rows
 	if sv.form > at {
 		at = sv.form
 	}
+	fc := &f.codes[i]
+	if !fc.geom.Runs(at, sv.keys) {
+		return nil, 0, false, nil
+	}
+	bufs = sv.args[i]
+	for j, a := range f.args[i] {
+		var b backend.Buf
+		switch a.kind {
+		case partOwn:
+			b = inst.bufs[a.i]
+		case partIn:
+			b = in[a.i]
+		case partOut:
+			b = out[a.i]
+		case partVector:
+			b = sl.vectors[a.role]
+		case partTable:
+			b = sl.tables[a.table]
+		case partCut:
+			b = sl.tables[tableKey(composer.TableCall)]
+			if sv.form > sv.rows {
+				b = sv.formCalls
+			}
+		case partWeight:
+			r := sl.weights[a.role]
+			if t := rowTableOf(sl.rowTabs, a.role); t != nil {
+				r = t.at(a.from)
+			}
+			if r != nil {
+				b = [3]backend.Buf{r.qs, r.d, r.sc}[a.region]
+			}
+		}
+		if b == nil {
+			return nil, 0, false, fmt.Errorf("the composer's kernel %d (%s) reads %s, which the call site does not hold", i, fc.geom.Name, a.what())
+		}
+		bufs[j] = b
+	}
+	groups = fc.groups
+	if sv.rows > 0 {
+		groups = fc.geom.LiveGroupsFormed(sv.rows, at)
+	}
+	if len(fc.geom.Parts.Count) > 0 {
+		groups = fc.geom.Parts.Launch(groups, sv.keys)
+	}
+	return bufs, groups, true, nil
+}
+
+// counted adds to m the launch of code fc at groups.
+func (m *unitLaunches) counted(fc *partCode, groups int) {
+	if len(fc.geom.Parts.Count) > 0 {
+		m.parts += groups
+	}
+	if fc.matrix {
+		m.matrix++
+	}
+	if fc.attend {
+		m.attend++
+	}
+	if fc.split {
+		m.split++
+	}
+	if fc.whole {
+		m.whole++
+	}
+}
+
+// launchCodes is launch of the form's codes [lo, hi).
+func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
 	var matrix unitLaunches
 	for i := lo; i < hi; i++ {
-		fc, bufs := &f.codes[i], sv.args[i]
-		if !fc.geom.Runs(at, sv.keys) {
+		bufs, groups, run, err := sv.bindCode(inst, in, out, i)
+		if err != nil {
+			return matrix, err
+		}
+		if !run {
 			continue
 		}
-		for j, a := range f.args[i] {
-			var b backend.Buf
-			switch a.kind {
-			case partOwn:
-				b = inst.bufs[a.i]
-			case partIn:
-				b = in[a.i]
-			case partOut:
-				b = out[a.i]
-			case partVector:
-				b = sl.vectors[a.role]
-			case partTable:
-				b = sl.tables[a.table]
-			case partCut:
-				b = sl.tables[tableKey(composer.TableCall)]
-				if sv.form > sv.rows {
-					b = sv.formCalls
-				}
-			case partWeight:
-				r := sl.weights[a.role]
-				if t := rowTableOf(sl.rowTabs, a.role); t != nil {
-					r = t.at(a.from)
-				}
-				if r != nil {
-					b = [3]backend.Buf{r.qs, r.d, r.sc}[a.region]
-				}
-			}
-			if b == nil {
-				return matrix, fmt.Errorf("the composer's kernel %d (%s) reads %s, which the call site does not hold", i, fc.geom.Name, a.what())
-			}
-			bufs[j] = b
-		}
-		groups := fc.groups
-		if sv.rows > 0 {
-			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
-		}
-		if len(fc.geom.Parts.Count) > 0 {
-			groups = fc.geom.Parts.Launch(groups, sv.keys)
-			matrix.parts += groups
-		}
+		fc := &sv.f.codes[i]
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
 		}
-		if fc.matrix {
-			matrix.matrix++
-		}
-		if fc.attend {
-			matrix.attend++
-		}
-		if fc.split {
-			matrix.split++
-		}
-		if fc.whole {
-			matrix.whole++
-		}
+		matrix.counted(fc, groups)
 	}
 	return matrix, nil
 }
@@ -1969,6 +1996,8 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 		// A call of several rows reads every live row's selection, each
 		// expert filled once into the cache: pagedCall holds the call to the
 		// rows its slots hold.
+		st.scan = kind == nn.PartPrompt && !g.NoScan
+		defer func() { st.scan = false }()
 		k, live := len(st.sel), len(st.sel)
 		if f.selN > k {
 			live = min(f.selN, max(sv.rows, 1)*k)
@@ -2050,7 +2079,7 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 	var ran unitLaunches
 	for cut := c.pending(); cut >= 0 && cut <= hi; cut = c.pending() {
 		c.next++
-		m, err := sv.launchCodes(lc, inst, in, out, lo, cut)
+		m, err := sv.launchPiece(g, lc, inst, in, out, lo, cut)
 		if err != nil {
 			return ran, err
 		}
@@ -2067,7 +2096,7 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 			}
 		}
 	}
-	m, err := sv.launchCodes(lc, inst, in, out, lo, hi)
+	m, err := sv.launchPiece(g, lc, inst, in, out, lo, hi)
 	ran.add(m)
 	return ran, err
 }

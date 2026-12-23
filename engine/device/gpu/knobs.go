@@ -25,6 +25,9 @@ type knobs struct {
 	lanes         int         // pin the subgroup width: 0 ask, 1, or 32
 	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
 	poisonScratch bool        // and the block scratch, its twin
+	keepJoins     bool        // concatenations a head norm alone reads are made, as before they were elided
+	splitSpread   int         // workgroup splits narrowed to this many threads to reach every unit
+	labelKernels  bool        // composed kernels named for the values they read and write
 	dropSegments  bool        // every composed split sums all but its last segment
 	freeIdleCode  bool        // close a form's kernels once no part launches them
 	noWarm        bool        // compose a block's code only when the block is offered, not ahead of the offers
@@ -197,6 +200,21 @@ func WithoutCodeWarm() Option { return func(o *openOpts) { o.kb.noWarm = true } 
 // kernel reading a region it did not write is right while the buffer is fresh
 // zeros and wrong for the next session.
 func WithPoisonScratch(on bool) Option { return func(o *openOpts) { o.kb.poisonScratch = on } }
+
+// WithKernelLabels names each composed kernel for the graph values it reads
+// and writes, so a per-kernel timing reads as operations. A profiling
+// instrument: the kernels' code is unchanged and the names differ.
+func WithKernelLabels(on bool) Option { return func(o *openOpts) { o.kb.labelKernels = on } }
+
+// WithKeptJoins has the composer make every concatenation a head norm alone
+// reads (composer.Registry.KeepJoins): a gate's control.
+func WithKeptJoins(on bool) Option { return func(o *openOpts) { o.kb.keepJoins = on } }
+
+// WithSplitSpread narrows the composer's workgroup splits to workgroups of at
+// least n threads where that gives a launch a workgroup for each of the
+// card's multiprocessors; the segments, so the sums, are unchanged. 0 leaves
+// them whole.
+func WithSplitSpread(n int) Option { return func(o *openOpts) { o.kb.splitSpread = n } }
 
 // WithSplitFault has every split the composer forms sum its segments but the
 // last (composer.Registry.DropSegments): the violation a serving gate must fail on.

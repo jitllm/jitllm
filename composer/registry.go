@@ -405,10 +405,40 @@ func (r *Registry) DropSegments(kind DeviceKind) {
 	}))
 }
 
+// SpreadSplits has every workgroup split on device kind narrow its
+// workgroups to at least n threads so the launch holds a workgroup a unit
+// (Split.Spread); 0 leaves them as they are.
+func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
+		if s, ok := x.(Split); ok && s.Group {
+			s.Spread = n
+			return s
+		}
+		return x
+	}))
+}
+
+// KeepJoins has every concatenation made where a head norm alone reads it
+// (concatPieces): a gate's control, the form before the join was elided.
+func (r *Registry) KeepJoins() {
+	r.SetDecomposition(graph.OpConcat, decomposeConcatMade)
+	r.SetDecomposition(graph.OpHeadNorm, decomposeHeadNormMade)
+}
+
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {
-	r.SetLowering(DeviceGPU, gpuLowering{Poison: true})
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Poison = true
+	r.SetLowering(DeviceGPU, l)
+}
+
+// LabelKernels has the GPU lowering name each kernel for the graph values it
+// reads and writes, a profile's instrument: its kernels' code is unchanged.
+func (r *Registry) LabelKernels() {
+	l, _ := r.lowerings[DeviceGPU].(gpuLowering)
+	l.Label = true
+	r.SetLowering(DeviceGPU, l)
 }
 
 // Default is the registry whose profiles are set to main's choices.

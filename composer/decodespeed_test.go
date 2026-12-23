@@ -88,7 +88,7 @@ func decodeRegistry(t testing.TB, spec string) *composer.Registry {
 		if s, ok := q.(composer.Split); ok && s.Matrix && s.Parts == 0 && s.Block == 1 {
 			s.Width = W
 			if S > 0 {
-				s.Slots, s.Max, s.Group = 1<<30, S, spec[0] == 'g'
+				s.SegmentThreads, s.Max, s.Group = 1<<30, S, spec[0] == 'g'
 			}
 			ps[i] = s
 		}

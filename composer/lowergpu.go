@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -11,8 +12,13 @@ import (
 // workgroup array before the kernel's first use of it (RULE 13): workgroup
 // memory holds whatever earlier work left there, so a read of a slot no
 // thread wrote is reproducible only poisoned.
+//
+// Label names each entry point for the graph values it reads and writes
+// (kernelLabel), so a profile by kernel name reads as operations; the name
+// then differs between kernels whose code is the same.
 type gpuLowering struct {
 	Poison bool
+	Label  bool
 }
 
 func (g gpuLowering) Lower(n *Kernel, d Device) (Lowered, error) {
@@ -22,7 +28,11 @@ func (g gpuLowering) Lower(n *Kernel, d Device) (Lowered, error) {
 	if s := sharedBytes(n); d.Shared > 0 && s > d.Shared {
 		return Lowered{}, fmt.Errorf("%s holds %d bytes of workgroup memory, past the device's %d (%s; passes %v)", n.Name, s, d.Shared, sharedParts(n), n.Passes)
 	}
-	e := &lowerer{n: n, b: ir.New(entryName(n.Name), [3]int{n.Group, 1, 1}), poison: g.Poison, lanes: d.Lanes, fragment: d.Fragment}
+	name := n.Name
+	if g.Label {
+		name = kernelLabel(n)
+	}
+	e := &lowerer{n: n, b: ir.New(entryName(name), [3]int{n.Group, 1, 1}), poison: g.Poison, lanes: d.Lanes, fragment: d.Fragment}
 	if d.VectorLoads {
 		e.vectorGroups()
 	}
@@ -96,6 +106,32 @@ func sharedBytes(n *Kernel) int {
 	}
 	return b
 }
+
+// kernelLabel is n's name followed by the weights it reads and the values it
+// stores, each by its graph name, a block's index dropped so every block's
+// kernels of one operation share a label, then its workgroups, their width
+// and the passes that formed it.
+func kernelLabel(n *Kernel) string {
+	var in, out []string
+	seen := map[string]bool{}
+	for _, b := range n.Bufs {
+		o := b.Operand
+		if o.Name == "" || seen[o.Name+fmt.Sprint(b.Kind)] {
+			continue
+		}
+		seen[o.Name+fmt.Sprint(b.Kind)] = true
+		nm := blockIndex.ReplaceAllString(o.Name, "")
+		switch {
+		case b.Kind == BufOut:
+			out = append(out, nm)
+		case o.Kind == OperandWeight || o.Kind == OperandVector:
+			in = append(in, nm)
+		}
+	}
+	return fmt.Sprintf("%s@%s>%s#%dx%d:%s", n.Name, strings.Join(in, ","), strings.Join(out, ","), n.groups(), n.Group, strings.Join(n.Passes, "."))
+}
+
+var blockIndex = regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)
 
 // entryName is a kernel's name as a backend's entry point can carry it:
 // letters, digits and underscores, every other character an underscore,

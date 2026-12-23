@@ -6,6 +6,9 @@ import (
 	"github.com/jitllm/jitllm/backend"
 	"github.com/jitllm/jitllm/composer"
 	"github.com/jitllm/jitllm/engine/cost"
+	"github.com/jitllm/jitllm/engine/tune"
+	"github.com/jitllm/jitllm/internal/testdevices"
+	"github.com/jitllm/jitllm/internal/testmodels"
 )
 
 // coreDev is a card whose runtime reports no residency, as Metal's does not
@@ -31,7 +34,7 @@ func (d *coreDev) Arch() string         { return d.arch }
 // is what the split, the flash split, the prologue's wave, the lowering's
 // residency and Siblings' join each read as "ask the device nothing", and
 // the split then sizes from a constant that is one card's own count
-// (unstatedSlots, an RTX 3050 Ti's).
+// (noProfileSlots, an RTX 3050 Ti's).
 func TestTheTierResolvesAResidencyNoRuntimeReports(t *testing.T) {
 	tier := func(d backend.Device, p func(backend.Device) (cost.Profile, bool)) *devTier {
 		return &devTier{devShared: &devShared{Config: &Config{Profile: p}, dev: d}}
@@ -73,5 +76,29 @@ func TestTheTierResolvesAResidencyNoRuntimeReports(t *testing.T) {
 	// slots is what every pass above reads as "ask the device nothing".
 	if got := tier(apple, nil).statedDevice(32).Slots; got != 10*1024 {
 		t.Fatalf("statedDevice gives the composer %d slots for a 10-core card whose architecture states 1024 a core", got)
+	}
+}
+
+// TestEveryCardStatesItsResidency holds the claim that lets the composer keep
+// a default for forming without a profile (composer's noProfileSlots): every
+// card the tier opens states a resident-thread count, through the profile
+// source a served tier is given (the tune store's Card), so no served form is
+// sized against the default. The violation is a card whose runtime, profile
+// and architecture state none, and it must resolve to 0.
+func TestEveryCardStatesItsResidency(t *testing.T) {
+	devs := backend.OpenWith(backend.Opts{Admit: testdevices.Admit()})
+	if len(devs) == 0 {
+		testmodels.Missing(t, "no GPU backend on this host: the gate runs on one")
+	}
+	for _, d := range devs {
+		defer d.Close()
+		tier := &devTier{devShared: &devShared{Config: &Config{Profile: (*tune.Store)(nil).Card}, dev: d}}
+		if got := tier.residentThreads(); got <= 0 {
+			t.Errorf("%s (%s) is told it holds %d resident threads: the composer would size its splits against its default", d.Name(), d.API(), got)
+		}
+	}
+	bare := &devTier{devShared: &devShared{Config: &Config{}, dev: &coreDev{fakeDev: fakeDev{api: "msl"}}}}
+	if got := bare.residentThreads(); got != 0 {
+		t.Fatalf("a card stating nothing resolved %d resident threads: the gate cannot see a card that states none", got)
 	}
 }

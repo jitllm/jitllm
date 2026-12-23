@@ -31,6 +31,9 @@ type Kernel struct {
 	// changed it.
 	Kind   PrimKind
 	Passes []string
+	// spread is set by a workgroup split that narrowed the kernel's workgroups
+	// (Split.Spread) until Split.Apply names it in Passes.
+	spread bool
 	// Positions and Heads are facts the primitive carried, Part the kind of
 	// the model's part the kernel belongs to.
 	// Least is the primitive's Facts.Least.
