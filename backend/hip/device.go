@@ -28,7 +28,11 @@ type Runtime struct {
 // and loses a page to the second unmap. The first span-queue ring a collection
 // maps is 8 KiB, so a collection starting here crashed the process in the
 // collector's mark worker. With none able to start, that mapping is not made.
+// Config.KeepCollector leaves the collector alone for a caller who manages it.
 func (l *lib) initHIP() hipError {
+	if l.keepCollector {
+		return l.hip.init(0)
+	}
 	prev := debug.SetGCPercent(-1)
 	defer debug.SetGCPercent(prev)
 	return l.hip.init(0)
