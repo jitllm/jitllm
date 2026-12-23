@@ -733,6 +733,8 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 				newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
 				seeded(newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size), "engine, seeded", w.seed, nPages, capB, mode.size),
 				seeded(newLRU(nPages, capB, mode.size), "lru, seeded", w.seed, nPages, capB, mode.size),
+				reseeded(newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size), "engine, reseeded at decode", w.seed, nPages, capB, mode.size),
+				reseeded(newLRU(nPages, capB, mode.size), "lru, reseeded at decode", w.seed, nPages, capB, mode.size),
 				newScored(nPages, capB, mode.size, "lfu", math.Inf(1), false),
 				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false),
 				newScored(nPages, capB, mode.size, "lfu-decay256", 256, false),
@@ -750,7 +752,7 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 				r := replay(w, m, c, mode.size, uses, nil, true)
 				printRow(budget, mode.name, c.name(), gb, r, nPrompts)
 				if w.series {
-					printSeries(mode.name, c.name(), gb, r)
+					printSeries(mode.name, c, gb, r)
 				}
 			}
 			for _, c := range []cache{newLRU(nPages, capB, mode.size), newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
