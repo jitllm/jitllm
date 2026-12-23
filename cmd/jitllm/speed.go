@@ -161,6 +161,17 @@ func speedCmd(procStart time.Time, args []string) error {
 	for i := range prompt {
 		prompt[i] = seed[i%len(seed)]
 	}
+	if *text != "" && *depth == 0 {
+		b, rerr := os.ReadFile(*text)
+		if rerr != nil {
+			return rerr
+		}
+		ids := m.Vocab.Encode(string(b), true)
+		if len(ids) < *p {
+			return fmt.Errorf("-text holds %d tokens, -p wants %d", len(ids), *p)
+		}
+		copy(prompt, ids[:*p])
+	}
 	// attach puts a fresh instance of n positions on the device.
 	attach := func(n int) (*engine.Instance, error) {
 		open := func() (nn.LayerDevice, error) {
@@ -206,6 +217,10 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		ctr.CUDAKernelTimes() // clear: only the timed prompt is reported
 		g0 := readGC()
+		var ps0 gpu.Stats
+		if g, ok := d.(*gpu.GPU); ok {
+			ps0 = g.Stats()
+		}
 		t0 := time.Now()
 		// The timer stops when Prefill returns: it hands back the last row's
 		// logits read from the device, so the device has finished; that is
@@ -213,6 +228,9 @@ func speedCmd(procStart time.Time, args []string) error {
 		// logits, then a synchronize), with no sampling and no tokenizing.
 		lg, err := st.Prefill(prompt)
 		pp = time.Since(t0)
+		if g, ok := d.(*gpu.GPU); ok && timed {
+			printPromptStreams(g.Stats(), ps0, *p, pp)
+		}
 		if err == nil {
 			err = warmHonest(st, len(prompt), lg, m.Cfg.NVocab)
 		}
@@ -453,6 +471,20 @@ func speedCmd(procStart time.Time, args []string) error {
 	fmt.Printf("pp%d %s tok/s   tg%d %s tok/s\n", *p, rates(pps), *n, rates(tgs))
 	fmt.Printf("file reads %s MiB a timed prompt and decode\n", rates(read))
 	return nil
+}
+
+// printPromptStreams is what a timed prompt's streamed blocks cost the wall:
+// the drain before each selection read, the fills' reads and puts, the bytes
+// brought to the card and what the space found.
+func printPromptStreams(now, was gpu.Stats, rows int, wall time.Duration) {
+	ms := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / 1e3 }
+	fmt.Printf("prompt of %d rows, wall %.0f ms: streamed blocks drain %.0f ms, fill read %.0f ms, put %.0f ms (host-to-device %.0f ms for %.0f MiB, %.2f GiB/s); "+
+		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps\n",
+		rows, float64(wall.Microseconds())/1e3, ms(now.TStreamWait, was.TStreamWait), ms(now.TStreamRead, was.TStreamRead), ms(now.TStreamPut, was.TStreamPut),
+		ms(now.TStreamH2D, was.TStreamH2D), float64(now.StreamBytes-was.StreamBytes)/(1<<20),
+		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
+		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
+		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps)
 }
 
 // printHostPerToken prints a timed decode's streamed-expert, upload and driver
