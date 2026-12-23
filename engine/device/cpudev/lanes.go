@@ -193,7 +193,7 @@ func (l *Lanes) Rows(li int, f *Form, t Tensors, c *RowsCall) error {
 		Spans: spans, Pos: c.Pos, Tok: c.Tok, Req: l.req, Seq: c.Seq, Weights: w, Keys: hb.Keys, Values: hb.Values,
 		Hists: hb.Hists}
 	if cb != nil && cb.Cut > 0 {
-		in.Cut, in.CutW, in.Graph = l.cut, cb.Cut, cb.Graph
+		in.Cut, in.CutW, in.Graph, in.CutReads = l.cut, cb.Cut, cb.Graph, cb.CutReads
 	}
 	if f.Rec {
 		in.RecLi = l.recLi(li)
@@ -682,6 +682,9 @@ func (l *Lanes) recRows(li int, cb *Block, t Tensors, x []float32, cs nn.RopeTab
 			st.Side = l.side[r*pw:]
 		}
 		st.CS = cs.From(r, n)
+		if cb.Cut > 0 {
+			st.Cut = l.cut[r*cb.Cut:]
+		}
 		if why, err := l.Row(li, &st); why != nn.DeclineServes || err != nil {
 			return why, err
 		}

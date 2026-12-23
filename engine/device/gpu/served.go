@@ -3167,6 +3167,16 @@ func (l *layer) ins() int {
 	return len(l.graph.In)
 }
 
+// writes is the outputs block l's graph writes at a step of n residual
+// streams: one each, or the crossing row alone where l is the first half of a
+// block cut in two, which still reads every stream.
+func (l *layer) writes(n int) int {
+	if l.cut > 0 {
+		return 1
+	}
+	return n
+}
+
 // pagedRows is the most rows of a call whose selections a streamed block's
 // pages hold whatever its rows choose: any number where the space holds
 // every expert of the block (a call fills each expert once, however many
@@ -3338,9 +3348,10 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 		return fmt.Errorf("its graph binds %v, which the block does not hold", r)
 	case l.linear && !g.recHeld(l, bs):
 		return errors.New("its recurrent state is not where the form steps it")
-	case len(l.graph.Out) != p.Streams() || l.ins() > len(l.graph.Out) && (l.ins() != len(l.graph.Out)+1 || bs.pleIn == nil):
+	case l.writes(p.Streams()) != len(l.graph.Out) || l.ins() > p.Streams() && (l.ins() != p.Streams()+1 || bs.pleIn == nil):
 		// A block reads each residual stream and, past them, the rows'
-		// per-layer inputs, then a split's input (blockIO).
+		// per-layer inputs, then a split's input (blockIO); it writes each
+		// stream, or the crossing row alone where it is a first half.
 		return fmt.Errorf("its graph reads %d inputs and writes %d streams, where the step holds %d streams and per-layer inputs %v",
 			l.ins(), len(l.graph.Out), p.Streams(), bs.pleIn != nil)
 	case l.linear && !l.withAttn:
@@ -3502,15 +3513,22 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 		out[0] = bs.cut
 	}
 	ins, outs := in[:], out[:]
-	if len(l.graph.Out) > 1 {
+	streams := len(l.graph.Out)
+	if l.cut > 0 {
+		streams = bs.p.Streams()
+	}
+	if streams > 1 {
 		var err error
 		if apart {
-			ins, outs, err = bs.servedStreamsApart(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreamsApart(R, streams)
 		} else {
-			ins, outs, err = bs.servedStreams(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreams(R, streams)
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if l.cut > 0 {
+			outs = out[:]
 		}
 	}
 	if sv != nil && sv.sl.sideAt > 0 {
@@ -3519,7 +3537,7 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 			return nil, nil, err
 		}
 		bs.sideIns = append(bs.sideIns[:0], ins...)
-		bs.sideIns[len(l.graph.Out)] = v
+		bs.sideIns[streams] = v
 		ins = bs.sideIns
 	}
 	if l.share < 0 {

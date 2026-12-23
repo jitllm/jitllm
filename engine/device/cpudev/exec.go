@@ -154,6 +154,9 @@ func (e *Exec) formBlock(p nn.BlockSpec) (*Block, [2]error) {
 		return cb, errs
 	}
 	cb.Graph, cb.SideOff, cb.Bidir, cb.Windowed, cb.Rec, cb.Cut = p.Source, p.SideOff, p.Bidir, p.Windowed, p.Rec, p.Cut
+	if p.Cut > 0 {
+		cb.CutReads = cutReads(p.Source)
+	}
 	// The two forms are independent: the rows' forms beside the row's. The
 	// target is probed first, before both read it.
 	e.comp.Device()
