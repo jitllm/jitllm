@@ -52,7 +52,7 @@ func (g *devTier) class() *composerClass {
 	if g.composers == nil || g.rewritesComposer() {
 		return nil
 	}
-	k := fmt.Sprintf("%s|%s|%v|%v|%v|%+v", hw.GPUName(g.dev), g.dev.API(), g.kb.poisonScratch, g.kb.dropSegments, g.kb.labelKernels, g.statedDevice(g.pickLanes()))
+	k := fmt.Sprintf("%s|%s|%v|%v|%v|%d|%+v", hw.GPUName(g.dev), g.dev.API(), g.kb.poisonScratch, g.kb.dropSegments, g.kb.labelKernels, g.kb.splitSpread, g.statedDevice(g.pickLanes()))
 	cs := g.composers
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -87,6 +87,9 @@ func (g *devTier) ownComposer() *composer.Registry {
 	// reading one it never wrote changes the logits.
 	if g.kb.poisonScratch {
 		r.PoisonWorkgroupMemory()
+	}
+	if g.kb.splitSpread > 0 {
+		r.SpreadSplits(composer.DeviceGPU, g.kb.splitSpread)
 	}
 	if g.kb.labelKernels {
 		r.LabelKernels()
