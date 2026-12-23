@@ -35,7 +35,11 @@ JITLLM="${JITLLM:-./jitllm}"
 GPU="${GPU:-0}"
 NODE="${NODE:-0}"
 N="${STRATA_VS_N:-128}"
-PROMPT="${STRATA_VS_PROMPT:-The capital of France is}"
+# A prompt whose greedy text repeats one fact routes to experts the warmed cache
+# does not hold (85% expert-cache hits against 94% on running prose, 48 misses a
+# token against 20), so a short repetitive prompt measures cache misses and not
+# the engine.
+PROMPT="${STRATA_VS_PROMPT:-Once upon a time in a distant land there}"
 JITLLM_ENV="${JITLLM_ENV:-JITLLM_EXPERTS=host}"
 STRATA_ARGS="${STRATA_ARGS:---resident-budget-gib 100 --expert-cache auto --max-context 8192 --prefill auto}"
 STRATA_PROFILE="${STRATA_PROFILE:-$(dirname "$STRATA")/../data/expert-profile.bin}"
