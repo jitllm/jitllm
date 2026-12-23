@@ -35,6 +35,14 @@ func main() {
 		err = pagesCmd(os.Args[2:])
 	case "sim":
 		err = simCmd(os.Args[2:])
+	case "rank":
+		err = rankCmd(os.Args[2:])
+	case "calls":
+		err = callsCmd(os.Args[2:])
+	case "counts":
+		err = countsCmd(os.Args[2:])
+	case "learn":
+		err = learnCmd(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -120,7 +128,8 @@ func readRouters(f *jlm.File, m *model) (*routers, error) {
 	for li := range m.nBlocks {
 		e, ok := f.Find(jlm.RoleRouter, int32(li), -1)
 		if !ok {
-			return nil, fmt.Errorf("block %d has no router", li)
+			rt.w = append(rt.w, nil)
+			continue
 		}
 		b, err := f.ReadPayload(e)
 		if err != nil {
@@ -168,6 +177,7 @@ type workload struct {
 	events   []event
 	steps    int
 	measure  int // events before it are the warm-up
+	seed     []event
 }
 
 func pagesOf(li, nExpert int, picks ...[]uint32) []int32 {
@@ -187,12 +197,13 @@ func pagesOf(li, nExpert int, picks ...[]uint32) []int32 {
 // block in turn.
 func promptEvents(s *session, m *model, chunk int) []event {
 	var evs []event
-	n := len(s.prompt[0])
+	n := s.nPrompt()
 	for lo := 0; lo < n; lo += chunk {
 		hi := min(n, lo+chunk)
 		for li := range m.nBlocks {
 			var picks [][]uint32
-			for _, r := range s.prompt[li][lo:hi] {
+			rows := s.prompt[li]
+			for _, r := range rows[min(lo, len(rows)):min(hi, len(rows))] {
 				picks = append(picks, r.picks)
 			}
 			evs = append(evs, event{li: li, pages: pagesOf(li, m.nExpert, picks...), step: -1})
@@ -518,7 +529,7 @@ func loadSessions(specs []string, m *model, rt *routers) ([]*session, error) {
 			return nil, err
 		}
 		fmt.Fprintf(os.Stderr, "%s: %d prompt rows, %d decode steps, product top-k agrees with picks %d/%d\n",
-			name, len(s.prompt[0]), len(s.steps), s.agree, s.rows)
+			name, s.nPrompt(), len(s.steps), s.agree, s.rows)
 		ss = append(ss, s)
 	}
 	return ss, nil
@@ -529,6 +540,7 @@ func simCmd(args []string) error {
 	mpath := fs.String("m", "", "the model's container")
 	sizesF := fs.String("sizes", "60,64,68,72,76,80,84,88,92", "expert space sizes, GiB")
 	warmF := fs.String("warm", "", "comma-separated traces run before each workload, unmeasured")
+	seedF := fs.String("seed", "", "comma-separated traces whose hottest pages start the seeded policies' space")
 	chunk := fs.Int("chunk", 512, "a prompt chunk's rows")
 	stagger := fs.Int("stagger", 48, "steps between a concurrent workload's arrivals")
 	stride := fs.Int64("stride", 0, "a slot's bytes for the slot spaces (0: the largest page, rounded to 256)")
@@ -567,6 +579,14 @@ func simCmd(args []string) error {
 		m.nBlocks, m.nExpert, m.k, gib(m.expertBytes), slot)
 	fmt.Printf("budget: step = %.2f ms compute + %.2f ms read + missed bytes at %.0f GB/s + %.2f ms a missing block\n\n",
 		budget.computeMs, budget.syncMs, budget.linkGBs, budget.perBlockMs)
+	seedSS, err := loadSessions(strings.Split(*seedF, ","), m, rt)
+	if err != nil {
+		return err
+	}
+	var seedEvs []event
+	if len(seedSS) > 0 {
+		seedEvs, _ = sequential(seedSS, m, *chunk, 0)
+	}
 	defWarm, err := loadSessions(strings.Split(*warmF, ","), m, rt)
 	if err != nil {
 		return err
@@ -593,7 +613,7 @@ func simCmd(args []string) error {
 			scaleChecked = true
 			checkScale(files, m, rt)
 		}
-		w := &workload{name: name}
+		w := &workload{name: name, seed: seedEvs}
 		w.sessions = append(slices.Clone(warm), ss...)
 		var evs []event
 		step := 0
@@ -689,7 +709,7 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 	fmt.Println("|---|---|---|---|---|---|---|---|---|")
 	nPrompts := 0
 	for _, s := range w.sessions[len(w.sessions)-countMeasured(w):] {
-		if len(s.prompt[0]) > 0 {
+		if s.nPrompt() > 0 {
 			nPrompts++
 		}
 	}
@@ -706,6 +726,8 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 			caches := []cache{
 				newLRU(nPages, capB, mode.size),
 				newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
+				seeded(newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size), "engine, seeded", w.seed, nPages, capB, mode.size),
+				seeded(newLRU(nPages, capB, mode.size), "lru, seeded", w.seed, nPages, capB, mode.size),
 				newScored(nPages, capB, mode.size, "lfu", math.Inf(1), false),
 				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false),
 				&static{in: hottest(measured, nPages, capB, mode.size), label: "static (in-sample)"},
