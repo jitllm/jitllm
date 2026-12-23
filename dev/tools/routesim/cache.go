@@ -248,6 +248,17 @@ type scored struct {
 	belady bool
 	label  string
 	stash  []int32
+	// scan, decode, loading and tick are the scan-resistant orders' state.
+	scan    scanMode
+	decode  bool
+	loading bool
+	tick    float64
+}
+
+func newScan(n int, capBytes int64, size func(int32) int64, label string, mode scanMode) *scored {
+	c := newScored(n, capBytes, size, label, 0, false)
+	c.scan = mode
+	return c
 }
 
 func newScored(n int, capBytes int64, size func(int32) int64, label string, half float64, belady bool) *scored {
@@ -262,7 +273,44 @@ func newScored(n int, capBytes int64, size func(int32) int64, label string, half
 func (c *scored) name() string             { return c.label }
 func (c *scored) begin(li int, call int64) { c.call = call }
 
+// scanMode is how a scored space orders pages when it is not counting: slru
+// keeps a page on probation until it is touched again, then protected,
+// each list oldest first, and a probation page goes before any protected
+// one; promoteOnDecode lets only a decode step's touch promote, so a
+// prompt's sweep of every block's experts, which touches a page more than
+// once, protects nothing.
+type scanMode int
+
+const (
+	scanOff scanMode = iota
+	scanSLRU
+	scanSLRUDecode
+)
+
+// setPhase says whether the events that follow are a decode step's.
+func (c *scored) setPhase(decode bool) { c.decode = decode }
+
+const protectedKey = 1e15
+
 func (c *scored) bump(p int32, next int64, clock float64) {
+	if c.scan != scanOff {
+		c.tick++
+		switch {
+		case c.loading:
+			c.h.key[p] = c.tick
+		case c.scan == scanSLRU || c.decode:
+			c.h.key[p] = protectedKey + c.tick
+		default:
+			// A prompt's touch of a page already held moves it along its
+			// own list.
+			if c.h.key[p] >= protectedKey {
+				c.h.key[p] = protectedKey + c.tick
+			} else {
+				c.h.key[p] = c.tick
+			}
+		}
+		return
+	}
 	if c.belady {
 		c.h.key[p] = -float64(next)
 		return
@@ -303,7 +351,9 @@ func (c *scored) load(p int32, next int64, clock float64) {
 	if c.belady {
 		c.h.key[p] = 0
 	}
+	c.loading = true
 	c.bump(p, next, clock)
+	c.loading = false
 	heap.Push(&c.h, p)
 }
 

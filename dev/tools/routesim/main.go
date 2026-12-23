@@ -178,6 +178,7 @@ type workload struct {
 	steps    int
 	measure  int // events before it are the warm-up
 	seed     []event
+	series   bool
 }
 
 func pagesOf(li, nExpert int, picks ...[]uint32) []int32 {
@@ -395,6 +396,9 @@ func replay(w *workload, m *model, c cache, size func(int32) int64, nextUse [][]
 		ev := &w.events[i]
 		measured := i >= w.measure
 		call++
+		if ph, ok := c.(interface{ setPhase(bool) }); ok {
+			ph.setPhase(ev.decode)
+		}
 		c.begin(ev.li, call)
 		clock := float64(ev.step)
 		if ev.step < 0 {
@@ -544,6 +548,7 @@ func simCmd(args []string) error {
 	chunk := fs.Int("chunk", 512, "a prompt chunk's rows")
 	stagger := fs.Int("stagger", 48, "steps between a concurrent workload's arrivals")
 	stride := fs.Int64("stride", 0, "a slot's bytes for the slot spaces (0: the largest page, rounded to 256)")
+	series := fs.Bool("series", false, "print each policy's missed MB a decode step by step window")
 	pf := fs.Bool("prefetch", true, "replay the prefetch predictors")
 	budget := stepBudget{3.3, 1, 50, 0.1}
 	fs.Float64Var(&budget.computeMs, "compute", budget.computeMs, "an all-hit decode step's ms")
@@ -613,7 +618,7 @@ func simCmd(args []string) error {
 			scaleChecked = true
 			checkScale(files, m, rt)
 		}
-		w := &workload{name: name, seed: seedEvs}
+		w := &workload{name: name, seed: seedEvs, series: *series}
 		w.sessions = append(slices.Clone(warm), ss...)
 		var evs []event
 		step := 0
@@ -730,6 +735,9 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 				seeded(newLRU(nPages, capB, mode.size), "lru, seeded", w.seed, nPages, capB, mode.size),
 				newScored(nPages, capB, mode.size, "lfu", math.Inf(1), false),
 				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false),
+				newScored(nPages, capB, mode.size, "lfu-decay256", 256, false),
+				newScan(nPages, capB, mode.size, "slru", scanSLRU),
+				newScan(nPages, capB, mode.size, "slru-decode", scanSLRUDecode),
 				&static{in: hottest(measured, nPages, capB, mode.size), label: "static (in-sample)"},
 				&static{in: hottest(train, nPages, capB, mode.size), label: "static (warm-up set)"},
 				newScored(nPages, capB, mode.size, "belady", 0, true),
@@ -741,6 +749,9 @@ func report(w *workload, m *model, budget stepBudget, sizes []float64, nPages in
 				}
 				r := replay(w, m, c, mode.size, uses, nil, true)
 				printRow(budget, mode.name, c.name(), gb, r, nPrompts)
+				if w.series {
+					printSeries(mode.name, c.name(), gb, r)
+				}
 			}
 			for _, c := range []cache{newLRU(nPages, capB, mode.size), newEngine(nPages, m.nExpert, m.nBlocks, capB, mode.size),
 				newScored(nPages, capB, mode.size, "lfu-decay64", 64, false)} {
