@@ -264,8 +264,12 @@ func (sp *expSpace) freeFor(n int) bool {
 // step that selects it, which running it on the host does not -- a space
 // whose misses all ran on the host would never fill.
 func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
-	if g.kb.missRates == [2]float64{} && sp != nil && sp.freeFor(union) {
+	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
+	}
+	if g.kb.missAlternate {
+		g.missTurn++
+		return g.missTurn%2 == 0
 	}
 	up, host := g.Stats.MissRates()
 	if r := g.kb.missRates[0]; r > 0 {

@@ -2154,14 +2154,28 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	g.MidReads++
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
+	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
 		if union, _ := st.missed(); union > 0 {
 			g.hits.tokMiss = true
+			pages = union
 		}
+	}
+	if pages > 0 && sv.rows <= 1 {
+		defer func() {
+			d := time.Since(tm).Seconds()
+			g.MissArmSecs[arm] += d
+			g.MissArmPages[arm] += pages
+			g.MissArmSteps[arm]++
+			m := min(pages, len(g.MissByN[arm])-1)
+			g.MissBySecs[arm][m] += d
+			g.MissByN[arm][m]++
+		}()
 	}
 	if st.cached() {
 		split, err := sv.byCost(g, s, bs, inst, l, first)
 		if split || err != nil {
+			arm = 1
 			return err
 		}
 	}

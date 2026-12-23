@@ -471,6 +471,21 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
+	for a, name := range [2]string{"uploaded", "run on the host"} {
+		if steps := now.MissArmSteps[a] - was.MissArmSteps[a]; steps > 0 {
+			pages := now.MissArmPages[a] - was.MissArmPages[a]
+			secs := now.MissArmSecs[a] - was.MissArmSecs[a]
+			fmt.Printf("missing one-row steps %s: %.1f a token, %d pages, %.1f us a step, %.1f us a page, %.0f us a token\n",
+				name, float64(steps)/fn, pages, secs*1e6/float64(steps), secs*1e6/float64(pages), secs*1e6/fn)
+		}
+	}
+	for a, name := range [2]string{"uploaded", "run on the host"} {
+		for m := 1; m < len(now.MissByN[a]); m++ {
+			if c := now.MissByN[a][m] - was.MissByN[a][m]; c > 0 {
+				fmt.Printf("  %s, %d page(s) a step: %d steps, %.1f us a step\n", name, m, c, (now.MissBySecs[a][m]-was.MissBySecs[a][m])*1e6/float64(c))
+			}
+		}
+	}
 	fmt.Printf("expert upload per token: sheet lookup %.0f us, gather %.0f us, host-to-device %.0f us for %.2f MiB (%.2f GiB/s); %.1f plane(s) direct, %.1f from frames, %.1f pinned, %.1f gathered, %.1f staged\n",
 		us(now.TStreamSheet, was.TStreamSheet), us(now.TStreamCopy, was.TStreamCopy), us(now.TStreamH2D, was.TStreamH2D),
 		float64(now.StreamBytes-was.StreamBytes)/fn/(1<<20),

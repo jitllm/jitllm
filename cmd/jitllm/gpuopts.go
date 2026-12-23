@@ -140,6 +140,17 @@ func gpuOptions() []gpu.Option {
 	if n := num("JITLLM_GPU_PROMPT_ROWS"); n > 0 {
 		o = append(o, gpu.WithConfig(func(c *gpu.Config) { c.PromptRows = n }))
 	}
+	// JITLLM_GPU_MISS pins where a step's missed expert pages run: host runs
+	// them on the CPU, upload sends them to the card; unset, the measured
+	// rates decide.
+	switch str("JITLLM_GPU_MISS") {
+	case "host":
+		o = append(o, gpu.WithMissRates(1e3, 1e12))
+	case "upload":
+		o = append(o, gpu.WithMissRates(1e12, 1e3))
+	case "alternate":
+		o = append(o, gpu.WithMissAlternate(true))
+	}
 	if v := str("JITLLM_ARENA"); v != "" {
 		if n, err := gpu.ParseBytes(v); err == nil {
 			o = append(o, gpu.WithArena(n))
