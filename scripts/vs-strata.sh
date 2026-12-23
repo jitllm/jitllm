@@ -82,8 +82,7 @@ quiet() {
 gpuclk() { nvidia-smi -i "${GPU%%,*}" --query-gpu=clocks.sm,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | tr -d ' '; }
 # Several cards (GPU=0,1): jitllm places over every visible card and Strata
 # splits its layers over the same ones; the rows are X cards against X.
-JDEV=cuda:0
-case "$GPU" in *,*) JDEV=cuda ;; esac
+JDEV="${JITLLM_DEVICES:-auto}"
 # STRATA_MTP=<dir> runs Strata at its best: its MTP drafter, window
 # STRATA_SPEC (4), accepted drafts allowed. jitllm runs no speculation.
 STRATA_SPECARGS="--spec 2 --suffix-draft 0"
