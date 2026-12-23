@@ -2221,7 +2221,7 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
 		return sv.admitSplit(g, s, bs, inst, l, out, ph)
 	}
-	if g.missUploads(l.stream.sp, union, rows) {
+	if g.missUploads(l.stream.sp, union, rows, sv.rows <= 1) {
 		g.MissUploads[ph]++
 		return false, nil
 	}

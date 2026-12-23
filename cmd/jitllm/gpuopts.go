@@ -134,6 +134,9 @@ func gpuOptions() []gpu.Option {
 	// the card. rated lets the measured rates of a step decide, admit sends a
 	// miss to the host unless its expert has been selected twice, alternate
 	// takes the two by turns to measure both on one cache state.
+	if n := num("JITLLM_GPU_MISS_FROM"); n != 0 {
+		o = append(o, gpu.WithMissFrom(n))
+	}
 	switch str("JITLLM_GPU_MISS") {
 	case "host":
 		o = append(o, gpu.WithMissRates(1e3, 1e12))

@@ -18,13 +18,13 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	}
 	sp := newExpSpace(4, spaceAlign)
 	g := tier([2]float64{})
-	if !g.missUploads(sp, 4, 4) {
+	if !g.missUploads(sp, 4, 4, false) {
 		t.Fatal("four misses into four free slots ran on the host")
 	}
-	if g.missUploads(sp, 5, 5) {
+	if g.missUploads(sp, 5, 5, false) {
 		t.Fatal("five misses into four free slots were all uploaded though the host measured cheaper")
 	}
-	if g.missUploads(nil, 1, 1) {
+	if g.missUploads(nil, 1, 1, false) {
 		t.Fatal("a miss with no space was uploaded though the host measured cheaper")
 	}
 	var st streamBank
@@ -32,16 +32,33 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	for s := range int32(4) {
 		sp.take(s, &st, uint32(s))
 	}
-	if g.missUploads(sp, 1, 1) {
+	if g.missUploads(sp, 1, 1, false) {
 		t.Fatal("a miss into a full space was uploaded though the host measured cheaper")
 	}
-	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1) {
+	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1, false) {
 		t.Fatal("a miss was uploaded against the rates the caller stated")
 	}
 	unrated := tier([2]float64{})
 	unrated.kb.missRated = false
-	if !unrated.missUploads(nil, 1, 1) {
+	unrated.kb.missFrom = -1
+	if !unrated.missUploads(nil, 9, 9, true) {
+		t.Fatal("a step ran on the host with its start pages set off")
+	}
+	if !unrated.missUploads(nil, 1, 1, false) {
 		t.Fatal("a miss ran on the host on measured rates nothing asked to decide")
+	}
+	unrated.kb.missFrom = 4
+	if unrated.missFromPages() != 4 || (&devTier{devShared: &devShared{Config: &Config{}}}).missFromPages() != defaultMissFrom {
+		t.Fatal("the pages a host run starts at were not the ones set, nor the default")
+	}
+	for _, c := range []struct {
+		union  int
+		oneRow bool
+		up     bool
+	}{{3, true, true}, {4, true, false}, {8, true, false}, {8, false, true}} {
+		if got := unrated.missUploads(newExpSpace(2, spaceAlign), c.union, c.union, c.oneRow); got != c.up {
+			t.Fatalf("%d pages of a one-row step %v: uploaded %v, want %v", c.union, c.oneRow, got, c.up)
+		}
 	}
 }
 
