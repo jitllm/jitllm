@@ -750,6 +750,39 @@ step.
 Evidence: `.notes/engineering-history/scheduling-and-measurement.md` ("RULE 11f's
 cases: a cache that existed, a store that existed").
 
+## RULE 11g: the field is part of the search. Read it, and name what you read.
+
+RULE 11f searches this tree; this rule searches outside it. Before choosing an
+algorithm, declaring that nothing does better, or accepting a limit as the state
+of the art, **find what has been published**. A textbook's set of policies is
+not the field: a decode-cache comparison here tested LRU, a segmented LRU, LFU
+at two decay rates and Belady, concluded "nothing implementable online beats
+LRU", and had read none of the scan-resistant or learned replacement work of
+the last decade (ARC, 2Q, CAR, LIRS, CLOCK-Pro, W-TinyLFU, S3-FIFO, SIEVE, LHD,
+LeCaR, Cacheus), nor the expert-caching work published for mixtures
+specifically. That conclusion may well survive the reading. It was not entitled
+to be stated before it.
+
+- **Awareness is standing, not per-task.** The engines this one is measured
+  against read the same papers. A lever that is ordinary knowledge elsewhere
+  and absent here is a gap, and finding it a year late costs a year. Staying
+  ahead is a reading habit before it is a coding one.
+- **A published result is a CANDIDATE, never an authority.** It enters the way
+  every other claim does: built, gated, and measured on this hardware under
+  RULES 1 and 2. A paper's number is not a row, and "the literature says" is
+  not evidence (RULE 7m's shape -- know which authority you are matching).
+- **Name what was searched and what was rejected, with the reason.** A search
+  nobody wrote down is a search the next session repeats. Each rejected
+  candidate earns one line: the shape of the data it does not fit, the
+  principle it breaks, or the cost measured here.
+- **"We measured X" is not "X is the ceiling."** An eviction order that ties
+  LRU shows that ordering PAST information is exhausted, not that the miss
+  stream is -- which is what Belady's 8x headroom in the same table was saying,
+  and why the answer was lookahead rather than a better order.
+
+Evidence: `.notes/engineering-history/placement.md` ("The policies that were
+compared, and the decade that was not read").
+
 ## RULE 12: a comment explaining why something is NOT done is a claim about the code, and it rots.
 
 Before inheriting a "we do not do X because Y", check Y at the source. It costs
