@@ -794,6 +794,12 @@ func (g *devTier) narrowSets(w int) {
 // uncomposed is a prompt that runs at its own widths, not a refusal, so it
 // leaves LastErr as it was. Callers hold g.mu.
 func (g *devTier) rowsHeld() bool {
+	// A caller that states no ragged step (Config.StepRows 0) has none to
+	// compose for: the per-row head and the sample over its rows are not
+	// formed at placement, and a step that arrives is declined.
+	if g.StepRows <= 0 {
+		return false
+	}
 	m := g.markErr()
 	ok := g.rowsReserved() || g.rowsReservedAtStep()
 	g.restoreErr(m)
