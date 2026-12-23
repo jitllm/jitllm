@@ -166,6 +166,17 @@ func deviceStats(d nn.LayerDevice) string {
 		s += fmt.Sprintf(" (%.2f GiB of it KV cache, which scales with -n)",
 			float64(st.KVBytes)/(1<<30))
 	}
+	// Device KV paging, which a rate alone cannot show: a history whose oldest
+	// pages are at home is attended in passes of the pool's free ids, through
+	// staged kernels instead of the flash form, so a row that streams is not
+	// measuring the same attention path as one that does not. The width is
+	// printed because a pass a page wide re-uploads the prefix a page at a
+	// time (gpu.StreamPasses is what the pool reserves ids to hold it at).
+	if st.KVEvictions > 0 || st.KVStreamPasses > 0 {
+		s += fmt.Sprintf("; %d KV page(s) sent home (%d still there), %d streamed pass(es), "+
+			"narrowest %d page(s) a pass, deepest prefix %d pass(es)",
+			st.KVEvictions, st.KVHomePages, st.KVStreamPasses, st.KVStreamWidth, st.KVStreamDeepest)
+	}
 	// Load is pack-or-upload, so both terms are printed. The end-of-run
 	// "device cost" line prints the same over the whole run; the difference is
 	// what the tokens paid.

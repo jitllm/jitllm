@@ -848,6 +848,14 @@ type Stats struct {
 	RecPointsKept, RecPointsLoaded, RecPointsHomed int
 	// KVStreamPasses counts attention passes over evicted history.
 	KVStreamPasses int
+	// KVStreamWidth is the narrowest pass over evicted history any call ran,
+	// in pages, and KVStreamDeepest the most passes one call made over one
+	// sequence's evicted prefix (pagedStreamPrep). The width is the layer's
+	// free ids, so a full card collapses it: 1 is a prefix streamed a page a
+	// pass, each pass a Sync and a staged launch per block. Both are 0 where
+	// nothing streamed. StreamPasses is what the pool reserves ids to hold
+	// the deepest at.
+	KVStreamWidth, KVStreamDeepest int
 	// KVStreamJoint counts calls streaming the evicted history of more
 	// than one sequence (pagedStreamPrep).
 	KVStreamJoint int
@@ -1294,6 +1302,10 @@ func (s *Stats) add(o Stats) {
 	s.RecPointsHomed += o.RecPointsHomed
 	s.RecPointsLoaded += o.RecPointsLoaded
 	s.KVStreamPasses += o.KVStreamPasses
+	if o.KVStreamWidth > 0 && (s.KVStreamWidth == 0 || o.KVStreamWidth < s.KVStreamWidth) {
+		s.KVStreamWidth = o.KVStreamWidth
+	}
+	s.KVStreamDeepest = max(s.KVStreamDeepest, o.KVStreamDeepest)
 	s.KVStreamJoint += o.KVStreamJoint
 	s.ComposedStreamPasses += o.ComposedStreamPasses
 	s.KVStreamDescWrites += o.KVStreamDescWrites

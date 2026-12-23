@@ -1095,6 +1095,18 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
 			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
+		// Device KV paging over the whole run. A history that outgrew the pool
+		// is attended through staged kernels in passes of the pool's free ids,
+		// which is a different attention path from the flash form a fitting
+		// history runs: a rate alone cannot tell the two apart, and the
+		// narrowest pass says what the streaming cost.
+		if ds := g.Stats(); ds.KVEvictions > 0 || ds.KVStreamPasses > 0 {
+			fmt.Fprintf(os.Stderr,
+				"history cost: %d KV page(s) sent home, %d brought back, %d at home now; %d streamed pass(es), "+
+					"narrowest %d page(s) a pass, deepest prefix %d of the %d the pool reserves for\n",
+				ds.KVEvictions, ds.KVPagesBack, ds.KVHomePages, ds.KVStreamPasses,
+				ds.KVStreamWidth, ds.KVStreamDeepest, gpu.StreamPasses)
+		}
 		// The four terms of a page-in, summed over the whole run. TLayer is the
 		// device's own compute: page-in happens in submit(), outside
 		// layersOnce, so TLayer bounds what overlapping a page-in with compute

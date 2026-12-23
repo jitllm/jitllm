@@ -429,6 +429,24 @@ func pbPageSources(g *gpu.GPU) *v1.PageSources {
 	}
 }
 
+// pbStreamedHistory is the history g's cards no longer hold, and what
+// attention over it cost, nil for a model with no device.
+func pbStreamedHistory(g *gpu.GPU) *v1.StreamedHistory {
+	if g == nil {
+		return nil
+	}
+	st := g.Stats()
+	return &v1.StreamedHistory{
+		Evictions:           int64(st.KVEvictions),
+		PagesBack:           int64(st.KVPagesBack),
+		PagesAtHome:         int64(st.KVHomePages),
+		Passes:              int64(st.KVStreamPasses),
+		NarrowestPassPages:  int32(st.KVStreamWidth),
+		DeepestPrefixPasses: int32(st.KVStreamDeepest),
+		PassReserve:         gpu.StreamPasses,
+	}
+}
+
 func pbResidency(lm *LoadedModel) *v1.Residency {
 	m, fr := lm.m, lm.frames()
 	frames, in, out := m.PageStats(fr)
