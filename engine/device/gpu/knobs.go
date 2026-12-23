@@ -40,6 +40,9 @@ type knobs struct {
 	scaleFault    ScaleFault  // drop one of Granite's scales on purpose
 	pageFault     PageFault   // read a routed expert's wrong page on purpose
 	missRates     [2]float64  // a miss's upload and host rates, bytes a second, in place of the measured
+	missAlternate bool        // a full space's missing steps run on the host and upload by turns
+	missAdmit     bool        // a miss runs on the host unless its expert is worth a page
+	missFrom      int         // a decode step missing this many pages or more runs them on the host
 	store         *tune.Store // the machine's measurements and the tuners' answers; nil keeps none
 }
 
@@ -269,6 +272,24 @@ func WithPageFault(f PageFault) Option { return func(o *openOpts) { o.kb.pageFau
 func WithMissRates(upload, host float64) Option {
 	return func(o *openOpts) { o.kb.missRates = [2]float64{upload, host} }
 }
+
+// WithMissFrom has a decode step missing n pages or more of a full space run
+// them on the host, the steps missing fewer uploading theirs; 0 leaves the
+// choice to the measured rates.
+// A step's wall is a fixed cost and a cost a page for each, the host's fixed
+// cost the larger and its cost a page the smaller, so it is the steps with
+// many pages that it wins; a page it runs is not held for the steps after.
+func WithMissFrom(n int) Option { return func(o *openOpts) { o.kb.missFrom = n } }
+
+// WithMissAdmit has a step's missed pages uploaded only where their expert
+// has been selected twice in the block's count (streamBank.admits) or a slot
+// is free, the host running the rest where they are.
+func WithMissAdmit(on bool) Option { return func(o *openOpts) { o.kb.missAdmit = on } }
+
+// WithMissAlternate has a step missing a full space's pages run them on the
+// host and upload them by turns, so both costs are measured on one cache
+// state.
+func WithMissAlternate(on bool) Option { return func(o *openOpts) { o.kb.missAlternate = on } }
 
 // WithBatchShape sets the batched prefill's tile geometry; see BatchShape.
 func WithBatchShape(b BatchShape) Option { return func(o *openOpts) { o.kb.batch = b } }

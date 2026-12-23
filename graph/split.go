@@ -336,3 +336,251 @@ func SplitAdd(g *Graph) (*Graph, error) {
 	}
 	return &d, nil
 }
+
+// pickSum is how a block's routed experts make their sum of k picks, sk wide:
+// one map multiplies each pick's output u (k*sk wide, a pick's after a
+// pick's) by the pick's weight pw into the weighted outputs, and the sum
+// adds one slice of those a pick.
+type pickSum struct {
+	mul   int
+	u, pw ValueID
+	sel   ValueID
+	in    []ValueID
+	k, sk int
+}
+
+// pickSumOf reads how g makes its routed sum, refusing a region that makes
+// it otherwise.
+func pickSumOf(g *Graph) (ps pickSum, err error) {
+	in, sum, err := RoutedInputs(g)
+	if err != nil {
+		return ps, err
+	}
+	sel, pw := ExpertSelection(g), PickWeights(g)
+	if sel < 0 || pw < 0 {
+		return ps, fmt.Errorf("the routed experts weight or select no pick")
+	}
+	k := g.Values[sel].Width
+	if k < 1 || g.Values[pw].Width != k || g.Values[sel].Elem != ElemU32 {
+		return ps, fmt.Errorf("the routed experts select %d picks, weigh %d", k, g.Values[pw].Width)
+	}
+	made := map[ValueID]int{}
+	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
+		for _, v := range g.Ops[i].Out {
+			made[v] = i
+		}
+	}
+	var leaves []Op
+	var walk func(v ValueID) error
+	walk = func(v ValueID) error {
+		i, ok := made[v]
+		if !ok {
+			return fmt.Errorf("the routed experts' sum is not made by them")
+		}
+		switch o := g.Ops[i]; {
+		case o.Kind == OpAdd && len(o.In) == 2 && len(o.Out) == 1:
+			for _, x := range o.In {
+				if err := walk(x); err != nil {
+					return err
+				}
+			}
+		case o.Kind == OpSlice && len(o.In) == 1 && len(o.Weight) == 0 && o.Attr.HeadDim == 0:
+			leaves = append(leaves, o)
+		default:
+			return fmt.Errorf("the routed experts' sum is made by a %v, not adds of slices", o.Kind)
+		}
+		return nil
+	}
+	if err := walk(sum); err != nil {
+		return ps, err
+	}
+	T, sk := leaves[0].In[0], g.Values[sum].Width
+	if len(leaves) != k || g.Values[T].Width != k*sk {
+		return ps, fmt.Errorf("the routed experts add %d slices of a row of %d into %d picks of %d", len(leaves), g.Values[T].Width, k, sk)
+	}
+	at := make([]bool, k)
+	for _, o := range leaves {
+		j := o.Attr.Offset / max(sk, 1)
+		if o.In[0] != T || o.Attr.Width != sk || o.Attr.Offset != j*sk || j >= k || at[j] {
+			return ps, fmt.Errorf("the routed experts' slices are not one pick's each of one value")
+		}
+		at[j] = true
+	}
+	i := made[T]
+	o := g.Ops[i]
+	if o.Kind != OpMap || o.Attr.Fn != MapMul || len(o.In) != 2 || len(o.Weight) != 0 || !slices.Contains(o.In, pw) {
+		return ps, fmt.Errorf("the routed experts' weighted outputs are made by a %v, not the picks' weights multiplying their outputs", o.Kind)
+	}
+	u := o.In[0]
+	if u == pw {
+		u = o.In[1]
+	}
+	if g.Values[u].Width != k*sk || g.Values[u].Elem != ElemF32 {
+		return ps, fmt.Errorf("the routed experts' picks are %d wide, not %d of %d", g.Values[u].Width, k, sk)
+	}
+	return pickSum{mul: i, u: u, pw: pw, sel: sel, in: in, k: k, sk: sk}, nil
+}
+
+// SplitMissed is g's routed experts as a graph of their own that runs one
+// pick the router has already made, for a device handing a selection's
+// misses to another: it reads one row, what the experts read (RoutedInputs'
+// in, end to end, w wide) then the pick's expert as the word the selection
+// holds, and writes the pick's output, sk wide, before the pick's weight
+// multiplies it: the device that made the selection applies the weights
+// (SplitAddPicks). The router is not in it, nor are the weights or the picks
+// the other device runs. It refuses a region whose outputs are not
+// multiplied by the picks' weights and added as slices of one value, and one
+// whose ops over the pick-wide values are not an expert matvec, a map, an
+// expression, a head norm, a scale, a clamp, a row table read at the
+// selection or the tile of the input they read.
+func SplitMissed(g *Graph) (part *Graph, w, sk int, err error) {
+	ps, err := pickSumOf(g)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	k, sel, pw, u := ps.k, ps.sel, ps.pw, ps.u
+	made := map[ValueID]int{}
+	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
+		for _, v := range g.Ops[i].Out {
+			made[v] = i
+		}
+	}
+	need := map[int]bool{}
+	weighed := false
+	var back func(v ValueID)
+	back = func(v ValueID) {
+		if v == pw {
+			weighed = true
+		}
+		if v == sel || v == pw || inList(ps.in, v) {
+			return
+		}
+		i, ok := made[v]
+		if !ok || need[i] {
+			return
+		}
+		need[i] = true
+		for _, x := range g.Ops[i].In {
+			back(x)
+		}
+	}
+	back(u)
+	if weighed {
+		return nil, 0, 0, fmt.Errorf("the routed experts' picks read their weights")
+	}
+	picked := map[ValueID]bool{sel: true}
+	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
+		if !need[i] {
+			continue
+		}
+		o := g.Ops[i]
+		from := slices.ContainsFunc(o.In, func(v ValueID) bool { return picked[v] })
+		switch {
+		case o.Kind == OpTile && !from && len(o.In) == 1 && len(o.Out) == 1:
+			span := o.Attr.Span
+			if span == 0 {
+				span = g.Values[o.In[0]].Width
+			}
+			if g.Values[o.Out[0]].Width != k*span {
+				return nil, 0, 0, fmt.Errorf("the routed experts tile a row into %d, not %d picks of it", g.Values[o.Out[0]].Width, k)
+			}
+		case from && (o.Kind == OpExpertMatVec || o.Kind == OpMap || o.Kind == OpExpr || o.Kind == OpHeadNorm || o.Kind == OpScale || o.Kind == OpClamp || o.Kind == OpEmbed):
+		default:
+			return nil, 0, 0, fmt.Errorf("the routed experts' %v is not one pick's", o.Kind)
+		}
+		for _, v := range o.Out {
+			if g.Values[v].Width%k != 0 || g.Values[v].Elem != ElemF32 {
+				return nil, 0, 0, fmt.Errorf("the routed experts make %s, %d wide, for %d picks", g.Values[v].Name, g.Values[v].Width, k)
+			}
+			picked[v] = true
+		}
+	}
+	for _, v := range ps.in {
+		w += g.Values[v].Width
+	}
+	part = &Graph{Version: g.Version, Block: g.Block}
+	m := remap{g: g, to: part, ids: map[ValueID]ValueID{}}
+	row := part.value("split", w+1)
+	part.In = []ValueID{row}
+	slice := func(name string, off, n int) ValueID {
+		s := part.value(name, n)
+		part.op(Op{Kind: OpSlice, In: []ValueID{row}, Out: []ValueID{s}, Attr: Attrs{Offset: off, Width: n}})
+		return s
+	}
+	off := 0
+	for _, v := range ps.in {
+		m.ids[v] = slice(g.Values[v].Name, off, g.Values[v].Width)
+		off += g.Values[v].Width
+	}
+	m.ids[sel] = slice(g.Values[sel].Name, w, 1)
+	part.Values[m.ids[sel]].Elem = ElemU32
+	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
+		if !need[i] {
+			continue
+		}
+		for _, v := range g.Ops[i].Out {
+			if _, done := m.ids[v]; !done {
+				x := g.Values[v]
+				x.Width /= k
+				part.Values = append(part.Values, x)
+				m.ids[v] = ValueID(len(part.Values) - 1)
+			}
+		}
+	}
+	for i := g.Routed.Lo; i < g.Routed.Hi; i++ {
+		if need[i] {
+			m.op(g.Ops[i])
+		}
+	}
+	part.Out = []ValueID{m.id(u)}
+	return part, w, ps.sk, nil
+}
+
+// SplitAddPicks is g as a device runs it with a selection split between it
+// and another that runs the picks it does not (SplitMissed): an input of its
+// own, each row's mask over the picks -- nonzero where this device runs the
+// pick -- then the other device's output for each pick, a pick's after a
+// pick's. Each pick's output is this device's where the mask says so and the
+// other's where not, before the picks' weights multiply them and the sum
+// adds them, so a pick run elsewhere is weighted and summed as it is here.
+// The mask is read where the picks' outputs are first weighted, past the
+// banks.
+func SplitAddPicks(g *Graph) (*Graph, error) {
+	ps, err := pickSumOf(g)
+	if err != nil {
+		return nil, err
+	}
+	d := *g
+	d.Values = slices.Clip(g.Values)
+	add := func(name string, w int) ValueID {
+		d.Values = append(d.Values, Value{Name: name, Width: w})
+		return ValueID(len(d.Values) - 1)
+	}
+	k, n := ps.k, ps.k*ps.sk
+	share := add(SplitShare, k+n)
+	d.In = append(slices.Clip(g.In), share)
+	mask, host, blend := add(SplitShare+" mask", k), add(SplitShare+" picks", n), add(g.Values[ps.u].Name+" blended", n)
+	d.Ops = make([]Op, 0, len(g.Ops)+3)
+	for i, o := range g.Ops {
+		if i == g.Routed.Lo {
+			d.Routed.Lo = len(d.Ops)
+		}
+		if i == ps.mul {
+			d.Ops = append(d.Ops,
+				Op{Kind: OpSlice, In: []ValueID{share}, Out: []ValueID{mask}, Attr: Attrs{Offset: 0, Width: k}},
+				Op{Kind: OpSlice, In: []ValueID{share}, Out: []ValueID{host}, Attr: Attrs{Offset: k, Width: n}},
+				Op{Kind: OpMap, In: []ValueID{mask, ps.u, host}, Out: []ValueID{blend}, Attr: Attrs{Fn: MapWhere}})
+			o.In = slices.Clone(o.In)
+			for j, v := range o.In {
+				if v == ps.u {
+					o.In[j] = blend
+				}
+			}
+		}
+		d.Ops = append(d.Ops, o)
+		if i == g.Routed.Hi-1 {
+			d.Routed.Hi = len(d.Ops)
+		}
+	}
+	return &d, nil
+}

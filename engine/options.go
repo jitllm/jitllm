@@ -77,6 +77,10 @@ type modelOpts struct {
 	// noSplit sends every expert a streamed block's step selects to the
 	// card, the misses uploaded (WithSplitSelection).
 	noSplit bool
+	// missedSplit has the host run a split step's missed picks alone over the
+	// card's selection, in place of rerunning the router and every pick of it
+	// with the hits masked (WithMissedPicks).
+	missedSplit bool
 	// hostMoves sends every move between devices through the session's cache
 	// and stages nothing ahead (WithDirectMoves).
 	hostMoves bool
@@ -364,6 +368,16 @@ func WithDirectMoves(on bool) Option { return func(l *loadOpts) { l.opt.hostMove
 // misses run cheaper there than uploaded (gpu.WithMissRates). Off, every
 // miss is sent to the card. On by default.
 func WithSplitSelection(on bool) Option { return func(l *loadOpts) { l.opt.noSplit = !on } }
+
+// WithMissedPicks sets whether the host half of a split step (WithSplitSelection)
+// runs each missed pick alone over the card's own selection (graph.SplitMissed),
+// the router and the picks the card holds not run again, the card applying the
+// weights. Off, it reruns the block's routed experts over every pick, the hits
+// masked to nothing, and checks its selection is the card's. Off by default:
+// its step is a quarter of the cost, but the default rule that chooses the
+// host is not yet one a measured row defends with it. A block whose experts
+// are not stated so runs the second either way.
+func WithMissedPicks(on bool) Option { return func(l *loadOpts) { l.opt.missedSplit = on } }
 
 // WithKVPrewarm sets whether an instance that places blocks on a device grows the
 // device's KV pools ahead, by one prompt chunk, into the room placement left

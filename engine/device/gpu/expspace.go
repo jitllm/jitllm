@@ -257,15 +257,26 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
 // measured; a rate nothing measured yet is tried first, the upload's before
-// the host's.
+// the host's. WithMissFrom replaces them for a decode step: it runs on the
+// host from that many pages missed, and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
 // step that selects it, which running it on the host does not -- a space
-// whose misses all ran on the host would never fill.
-func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
-	if g.kb.missRates == [2]float64{} && sp != nil && sp.freeFor(union) {
+// whose misses all ran on the host would never fill. The same holds of the
+// rates over a host half whose step is cheap: they price what one step
+// costs and not what its page is worth to the steps after it, and sent most
+// misses to the host, the space stopped filling and decode ran slower.
+func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
+	if from := g.kb.missFrom; from > 0 && oneRow && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return union < from || sp != nil && sp.freeFor(union)
+	}
+	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
+	}
+	if g.kb.missAlternate {
+		g.missTurn++
+		return g.missTurn%2 == 0
 	}
 	up, host := g.Stats.MissRates()
 	if r := g.kb.missRates[0]; r > 0 {

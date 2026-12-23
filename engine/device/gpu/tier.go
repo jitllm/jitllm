@@ -807,6 +807,14 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
+	// the host (1), the wall a one-row step took from its selection read to
+	// its page table written, the pages it missed and the steps.
+	MissArmSecs                [2]float64
+	MissArmPages, MissArmSteps [2]int
+	// MissBySecs and MissByN are the same steps by the pages they missed.
+	MissBySecs [2][9]float64
+	MissByN    [2][9]int
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
 	// formats among those; SpacesMade counts the spaces made (newSpace), and
@@ -1328,6 +1336,15 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	for a := range s.MissArmSecs {
+		s.MissArmSecs[a] += o.MissArmSecs[a]
+		s.MissArmPages[a] += o.MissArmPages[a]
+		s.MissArmSteps[a] += o.MissArmSteps[a]
+		for m := range s.MissByN[a] {
+			s.MissBySecs[a][m] += o.MissBySecs[a][m]
+			s.MissByN[a][m] += o.MissByN[a][m]
+		}
+	}
 	for p := range s.MissUploads {
 		s.MissUploads[p] += o.MissUploads[p]
 		s.MissHosted[p] += o.MissHosted[p]

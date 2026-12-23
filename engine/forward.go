@@ -510,6 +510,11 @@ type Instance struct {
 	splits    []splitBlock
 	split     nn.SplitOut
 	splitRest splitRest
+	// splitRow is the row a missed pick's form reads, made over from a
+	// split's row for each pick.
+	splitRow []float32
+	// missedRuns counts the missed picks the host ran one at a time.
+	missedRuns int
 	// places are the devices of routes, each one's side of a placement, and
 	// fromFrames says which run a block from the instance's frames.
 	places     [2]nn.BlockPlacer

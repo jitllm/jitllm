@@ -231,6 +231,15 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
+	// admit has lookup take a page for a missed expert only where a slot is
+	// free or the expert has been selected before (heat); the rest of the
+	// step's misses are left for the host (admits).
+	// filled is the pages the step's fill brought in, for its counts.
+	admit  bool
+	filled int
+	// missEst is the fraction of this block's recent decode steps whose
+	// selection missed the space (noteMiss), 0 for a block not yet stepped.
+	missEst float32
 	// dmap is the block's table on the card (cardhits.go) as cardStage
 	// last wrote it, and dsync says it is the space's map still.
 	dmap  []uint32
@@ -500,12 +509,55 @@ func (st *streamBank) lookup(g *devTier) {
 		// There always is a victim: the space holds more slots than a call
 		// selects distinct experts (pagedRows).
 		v := sp.victim(st)
+		if st.admit && !st.scan && !st.admits(v, e) {
+			continue
+		}
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++
 		}
 		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
+}
+
+// cardBlockMissMost is what noteMiss's estimate may reach before the card is
+// not trusted to run a block alone (streamBank.calm). A step on the card that
+// misses runs again from the block that missed to the model's end, 0.65 ms a
+// block on a V100 over Qwen4-35B-A3B and tens of blocks for a miss in the
+// first, where what a step that hits saves is the read a streamed block waits
+// on, about a quarter of that a block. The estimate settles at 2% for a block
+// missing one step in seven, which is where the gates put it: a space
+// holding every expert (TestStreamedHitsRunOnTheCard) runs whole on the card,
+// and Qwen4-35B-A3B at one in three misses runs none, where it re-ran 227
+// blocks over 21 resumes in 64 tokens.
+const cardBlockMissMost = 0.02
+
+// noteMiss counts one decode step of the block: whether its selection missed
+// the space. A prompt's chunks do not count: they sweep the experts, and say
+// nothing of what a token will find.
+// A miss weighs a sixteenth and a hit a half, so a block that missed while
+// the space was filling is trusted again after two steps that hit, and one
+// that misses a step in seven or more steadily never is.
+func (st *streamBank) noteMiss(missed bool) {
+	if missed {
+		st.missEst += (1 - st.missEst) / 16
+	} else {
+		st.missEst /= 2
+	}
+}
+
+// calm says the block's steps have rarely missed: the card may run it alone.
+func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
+
+// admits says expert e of st is worth the page in slot v: the slot is free,
+// or e has been selected twice in the block's count, this step's among them,
+// so a page one step selects is run where it is and not paid for twice.
+func (st *streamBank) admits(v int32, e uint32) bool {
+	o := st.sp.owner[v]
+	if o.st == nil || len(st.heat) != st.nExpert || int(o.e) >= len(o.st.heat) {
+		return true
+	}
+	return st.heat[e] >= 2
 }
 
 // count adds this token's selection, which the card routed, to uses -- the
