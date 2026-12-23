@@ -160,8 +160,10 @@ type Block struct {
 	// Err is what broke the block's statement, where that is why
 	// (nn.BlockSpec.Err).
 	Err error
-	// RowsWhy is why the rows' form is not served, where it is not.
+	// RowsWhy is why the rows' form is not served, where it is not, and
+	// RowsErr the composer's error behind it.
 	RowsWhy nn.Decline
+	RowsErr error
 	// Bidir says the block attends bidirectionally inside a prompt's runs,
 	// Windowed that its rows read the windows the call was handed
 	// (nn.BlockSpec.Windowed).

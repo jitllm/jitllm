@@ -37,6 +37,9 @@ type Row struct {
 	Slot              int
 	Weights           []unsafe.Pointer
 	Faults            bool
+	// Prompt says the row is a prompt's, run alone where its block has no
+	// form of several rows: a routing trace labels it a prompt row.
+	Prompt bool
 }
 
 // Blocks runs a block's rows on the CPU device through its runner, the
@@ -87,7 +90,7 @@ func (bl *Blocks) Row(li int, cb *Block, r *Row) error {
 	b := &bl.bound
 	*b = Bound{Li: li, Own: bl.dev.Own(cb.F), CS: r.CS, X: r.X, Stride: r.Stride, Rows: bl.rows[:], N: 1,
 		Pages: r.Pages, Keys: r.Keys, Values: r.Values, RecLi: r.RecLi, RecState: r.RecState, RecConv: r.RecConv,
-		Weights: r.Weights, Hists: r.Hists, Req: bl.req(r.Req, 1), IO: bl.places.of(cb.F.Places)}
+		Weights: r.Weights, Hists: r.Hists, Req: bl.req(r.Req, 1), IO: bl.places.of(cb.F.Places), Prompt: r.Prompt}
 	if r.Side != nil {
 		b.Side = r.Side[cb.SideOff:]
 	}
