@@ -102,6 +102,12 @@ func readSession(name, path string, nBlocks int, rt *routers) (*session, error) 
 	br := bufio.NewReaderSize(f, 1<<20)
 	s := &session{name: name, blocks: nBlocks, prompt: make([][]row, nBlocks)}
 	var rec record
+	type single struct {
+		li int
+		r  row
+	}
+	var singles []single
+	promptLen := 0
 	prod := make([]float32, 0, 512)
 	for {
 		if err := readRecord(br, &rec); err != nil {
@@ -138,19 +144,30 @@ func readSession(name, path string, nBlocks int, rt *routers) (*session, error) 
 				r.next32 = topN(prod, 32)
 			}
 			if rec.step {
-				t := r.pos - firstStep(s)
-				if len(s.steps) == 0 {
-					s.steps = append(s.steps, make([]row, nBlocks))
-					t = 0
-				}
-				for t >= len(s.steps) {
-					s.steps = append(s.steps, make([]row, nBlocks))
-				}
-				s.steps[t][rec.li] = r
+				singles = append(singles, single{rec.li, r})
 			} else {
 				s.prompt[rec.li] = append(s.prompt[rec.li], r)
+				promptLen = max(promptLen, r.pos+1)
 			}
 		}
+	}
+	// A call that ran one row is traced as a step whatever the row is
+	// (nn.Routed.Step is set from the call's width): a row at a position
+	// the batched blocks ran as the prompt is a prompt row run singly.
+	base := promptLen
+	if base == 0 && len(singles) > 0 {
+		base = singles[0].r.pos
+	}
+	for _, x := range singles {
+		if x.r.pos < promptLen {
+			s.prompt[x.li] = append(s.prompt[x.li], x.r)
+			continue
+		}
+		t := x.r.pos - base
+		for t >= len(s.steps) {
+			s.steps = append(s.steps, make([]row, nBlocks))
+		}
+		s.steps[t][x.li] = x.r
 	}
 	// A step whose blocks are not all traced (a run cut short) is dropped.
 	for len(s.steps) > 0 && s.steps[len(s.steps)-1][nBlocks-1].picks == nil {
