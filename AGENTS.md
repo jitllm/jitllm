@@ -53,7 +53,7 @@ gate below before it counts.
 
 | principle | what it means | the gate |
 |---|---|---|
-| **JIT** | every kernel is emitted at run time for the device in front of it; no pregenerated or copied kernels (RULE 8) | `cpu.TestNoAssemblyBesidesTheTrampolines`, `srcgate.TestOnlyTheComposerEmitsCode`, `srcgate.TestNoKernelTextOutsideTheComposer`, `srcgate.TestKernelsReachADeviceOnlyAsIR`, `srcgate.TestTheAssemblersHoldOnlyTheHostReads`; device code only from the composer's forms (no hand-written kernels) |
+| **JIT** | every kernel is emitted at run time for the device in front of it; no pregenerated or copied kernels (RULE 8) | `cpu.TestNoAssemblyBesidesTheTrampolines`, `srcgate.TestOnlyTheComposerEmitsCode`, `srcgate.TestNoKernelTextOutsideTheComposer`, `srcgate.TestKernelsReachADeviceOnlyAsIR`, `srcgate.TestTheAssemblersHoldOnlyTheHostReads`, `srcgate.TestTheComposerHoldsOnlyTheListedDeviceText`, `msl.TestAKernelCarriesOnlyTheDotsItCalls`; device code only from the composer's forms (no hand-written kernels) |
 | **No Go compute** | no arithmetic a token runs is a Go loop; a missing kernel is a BASIC generated kernel, never a fallback (RULE 8) | `TestNoProductionCodeImportsTheOracle`, `engine.TestEveryModelRunsGenerated` |
 | **Relocation** | any block, its KV pages and its recurrent state can move between any two devices, the CPU among them, mid-sequence, with the same answer; no device is a default where blocks live, and every move names its destination | `TestLayerRelocatesToAnotherDevice`, `TestBlocksMoveBetweenDevices`, `TestRelocatedBlocksComeBack`, `TestKVPagesRelocateWithTheLayer`, `TestBatchSeamMovesCarryEveryRow(Hybrid)`, `TestMLASeamMovesWithItsHistory`, `TestShrinkingTheSeamMovesTheSummaryToTheCPU`, `TestTwoInstancesRunABlockOnTwoCards` (one block on two cards, each instance on its own copy), `TestALeasedSessionFollowsItsInstanceBetweenCards` (a session prefilling on one instance of a tier and generating on another placed on the other card, its history following the instance it leases), `TestAHistoryReadAcrossCards` (a block reading another's history on another card, its card holding a copy), `TestAHistoryReadAcrossTheCPU` (the same across the CPU and a card, each side holding the copy its readers read), `TestTwoModelsTakeTurnsOnACard` (two models' instances on and off one card a token at a time, each session's history with its instance); decision models: `TestDecisionRelocatesMidPrompt`, `TestDecisionMovesBetweenCards`, `TestDecisionDistributes`; embedding models and Laya's marker head: the first three gates' `embed/` and `laya/` arms; prediction blocks: `TestThePredictionBlockRunsOnTheCard` (the block, its head and its entry on the card with room, the CPU running none of it; `WithPlacement` naming its index forces it home) and `TestLayerRelocatesToAnotherDevice`'s `spec/` arms (mid-speculation, to the CPU and back) |
 | **Paging** | paging is the design, never a mode: a model that does not fit pages, a budget below the model evicts and re-reads with the same answer, every entry point faults its blocks in, and a windowed layer holds its window and not the context (placement.md 15z) | `TestPagingDoesNotChangeTheAnswer`, `TestOpenHonoursAPageBudget`, `TestForwardBatchFaultsItsBlocksIn`, `TestTwoPagedModels*`, `TestWindowedLayersHoldTheirWindow`, `TestPrefixCacheRestoresAWindowedLayer`, `TestKVIsHeldOnce` (a position's history in one place per device: no page a session holds beside the prefix cache's on its device, no host mirror of a card's history), `TestSharedPrefixMovesToTheCard`, `TestBlocksPageOnTheListedCard` (cards listed without the CPU, `WithCPU(false)`, page the model on themselves and nothing runs on the CPU); decision models: `TestDecisionPagesWithTheSameAnswer`; embedding models: the first three gates' `embed/` arms (the third's on a session's lease); prediction blocks: `TestPagingDoesNotChangeTheAnswer`'s `spec/` arms |
@@ -541,11 +541,18 @@ of the device, *"the naive fallback is still jitted on the chosen device"*.
   into a Go literal or handed to a device as anything but the composer's IR.
   The one other boundary is the host's ISA reads, `composer/x86`'s
   `CPUIDRead` and `XCR0Read`: they read the hardware's identity before
-  anything is formed, and there is no op to compose them from. Gates:
+  anything is formed, and there is no op to compose them from. **Inside the
+  composer the text an emitter holds fixed is a listed boundary too**: each
+  target's entry syntax and the few blocks with no op to form them from (MSL's
+  standard library and the packed int8 dots it has no instruction for, the grid
+  barrier's body) are named with their reason, and everything else a kernel
+  carries is formed under the ops that call it. Gates:
   `cpu.TestNoAssemblyBesidesTheTrampolines` (files),
   `srcgate.TestOnlyTheComposerEmitsCode` (assemblers and IR builders outside
   `composer/`), `srcgate.TestNoKernelTextOutsideTheComposer` (device code in
-  a literal), `srcgate.TestKernelsReachADeviceOnlyAsIR` (a backend's raw
+  a literal), `srcgate.TestTheComposerHoldsOnlyTheListedDeviceText` (fixed
+  device text inside `composer/`, against the list),
+  `srcgate.TestKernelsReachADeviceOnlyAsIR` (a backend's raw
   loader called outside `backend/`) and
   `srcgate.TestTheAssemblersHoldOnlyTheHostReads` (a whole routine in an
   assembler).
