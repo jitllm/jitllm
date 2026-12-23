@@ -136,6 +136,10 @@ type lowerer struct {
 	iter     map[int]ir.Value
 	phi      map[int]ir.Value
 	done     []bool
+	// stamp marks the nodes the walk numbered cur has been to (body), kept
+	// across the lowering's walks so none builds a set.
+	stamp []int32
+	cur   int32
 	// stored marks each store emitted: one no loop reached is a kernel
 	// the lowering cannot place, never a store left out.
 	stored []bool
@@ -859,41 +863,48 @@ func (e *lowerer) inside(h, c int) bool { return e.n.within(h, c) }
 // stores read, through inner loops' starts and steps.
 func (e *lowerer) body(c int) []int {
 	n := e.n
-	seen := map[int]bool{}
+	if len(e.stamp) < len(n.Nodes) {
+		e.stamp = make([]int32, len(n.Nodes))
+		e.cur = 0
+	}
+	e.cur++
 	var out []int
-	var walk func(i int)
-	walk = func(i int) {
-		if seen[i] {
-			return
-		}
-		seen[i] = true
-		nd := n.Nodes[i]
-		if nd.Op == OpFold {
-			if nd.At != c && n.within(nd.At, c) {
-				walk(nd.A)
-				walk(nd.B)
-			}
-		} else {
-			for _, a := range n.Operands(&nd) {
-				walk(*a)
-			}
-		}
-		out = append(out, i)
-	}
 	for _, f := range n.foldsOf(c) {
-		walk(n.Nodes[f].A)
+		out = e.bodyWalk(n.Nodes[f].A, c, out)
 	}
-	for _, st := range n.Stores {
-		if !st.Barrier && !st.Run && n.within(st.At, c) {
-			for _, p := range n.storeArgs(&st) {
-				walk(*p)
+	for i := range n.Stores {
+		if st := &n.Stores[i]; !st.Barrier && !st.Run && n.within(st.At, c) {
+			for p := range n.storeReads(st) {
+				out = e.bodyWalk(p, c, out)
 			}
 		}
 	}
 	if l := n.Loops[c]; l.Count > 0 {
-		walk(l.Count - 1)
+		out = e.bodyWalk(l.Count-1, c, out)
 	}
 	return out
+}
+
+// bodyWalk appends to out node i and what it reads that body has not been
+// to, the reads first.
+func (e *lowerer) bodyWalk(i, c int, out []int) []int {
+	if e.stamp[i] == e.cur {
+		return out
+	}
+	e.stamp[i] = e.cur
+	n := e.n
+	nd := &n.Nodes[i]
+	if nd.Op == OpFold {
+		if nd.At != c && n.within(nd.At, c) {
+			out = e.bodyWalk(nd.A, c, out)
+			out = e.bodyWalk(nd.B, c, out)
+		}
+	} else {
+		for a := range n.Reads(nd) {
+			out = e.bodyWalk(a, c, out)
+		}
+	}
+	return append(out, i)
 }
 
 // bytes is lookup i (OpBytes) by two byte selections (ir.OpPerm): each

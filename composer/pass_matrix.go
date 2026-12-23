@@ -530,8 +530,8 @@ func (k *Kernel) reaches(i int) []bool {
 		}
 		r[i] = true
 		nd := k.Nodes[i]
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	walk(i)
@@ -553,8 +553,8 @@ func (k *Kernel) dependsOnCut(pred func(Node) bool, cut func(int) bool) []bool {
 			}
 			nd := k.Nodes[i]
 			d := pred(nd)
-			for _, a := range k.Operands(&nd) {
-				d = d || dep[*a]
+			for a := range k.Reads(&nd) {
+				d = d || dep[a]
 			}
 			if d {
 				dep[i], changed = true, true

@@ -335,8 +335,8 @@ func ElemBytes(b Buf) int {
 func (e *x86Lowerer) feedsHalves(i int) bool {
 	n := 0
 	for r, nd := range e.k.Nodes {
-		for _, a := range e.k.Operands(&nd) {
-			if *a == i {
+		for a := range e.k.Reads(&nd) {
+			if a == i {
 				if !e.half(r) {
 					return false
 				}

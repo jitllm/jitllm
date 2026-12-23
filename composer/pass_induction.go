@@ -55,11 +55,12 @@ func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 			f := m.add(Node{Op: OpFold, At: c, Type: ir.I32, B: start, Running: true})
 			for _, r := range data {
-				for _, a := range m.Operands(&m.Nodes[r]) {
-					if *a == from {
-						*a = f
+				m.mapOperands(&m.Nodes[r], func(x int) int {
+					if x == from {
+						return f
 					}
-				}
+					return x
+				})
 			}
 			// A value computed from the iteration that also feeds an address
 			// keeps the iteration there and reads the lanes' where it is data:
@@ -74,9 +75,7 @@ func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 					return i
 				}
 				nd := m.Nodes[i]
-				for _, a := range m.Operands(&nd) {
-					*a = over(*a)
-				}
+				m.mapOperands(&nd, over)
 				made[i] = m.add(nd)
 				return made[i]
 			}
@@ -87,11 +86,12 @@ func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 				}
 				// over adds nodes: a pointer into them goes stale.
 				nd := m.Nodes[r.at]
-				for _, a := range m.Operands(&nd) {
-					if *a != it && addr[*a] && k.readsNode(*a, it) {
-						*a = over(*a)
+				m.mapOperands(&nd, func(x int) int {
+					if x != it && addr[x] && k.readsNode(x, it) {
+						return over(x)
 					}
-				}
+					return x
+				})
 				m.Nodes[r.at] = nd
 			}
 			st := m.add(Node{Op: OpConst, Type: ir.I32, Imm: step})
@@ -113,11 +113,12 @@ func (p Induction) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 					}
 					off := m.bin(OpAdd, ir.I32, f, m.add(Node{Op: OpConst, Type: ir.I32, Imm: k.Nodes[nd.B].Imm}))
 					for _, r := range dr {
-						for _, a := range m.Operands(&m.Nodes[r]) {
-							if *a == d {
-								*a = off
+						m.mapOperands(&m.Nodes[r], func(x int) int {
+							if x == d {
+								return off
 							}
-						}
+							return x
+						})
 					}
 				}
 			}
@@ -199,8 +200,8 @@ func (k *Kernel) readsNode(i, x int) bool {
 	if nd.Op == OpFold {
 		return false
 	}
-	for _, a := range k.Operands(&nd) {
-		if k.readsNode(*a, x) {
+	for a := range k.Reads(&nd) {
+		if k.readsNode(a, x) {
 			return true
 		}
 	}
@@ -217,14 +218,14 @@ type mixedReader struct {
 // mixedReaders is what reads, as data, a value computed from node i that
 // feeds an address: a live node that is not a load and feeds no address,
 // and a store's value, the iteration itself among those.
-func (k *Kernel) mixedReaders(i int, live, addr map[int]bool) []mixedReader {
+func (k *Kernel) mixedReaders(i int, live []bool, addr map[int]bool) []mixedReader {
 	var out []mixedReader
 	for j, nd := range k.Nodes {
 		if !live[j] || nd.Op == OpLoad || addr[j] {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if *a != i && addr[*a] && k.readsNode(*a, i) {
+		for a := range k.Reads(&nd) {
+			if a != i && addr[a] && k.readsNode(a, i) {
 				out = append(out, mixedReader{at: j})
 				break
 			}
@@ -240,14 +241,14 @@ func (k *Kernel) mixedReaders(i int, live, addr map[int]bool) []mixedReader {
 
 // dataReaders is the live nodes that read node i as data: not a load, and
 // feeding no address.
-func (k *Kernel) dataReaders(i int, live, addr map[int]bool) []int {
+func (k *Kernel) dataReaders(i int, live []bool, addr map[int]bool) []int {
 	var out []int
 	for j, nd := range k.Nodes {
 		if !live[j] || nd.Op == OpLoad || addr[j] {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if *a == i {
+		for a := range k.Reads(&nd) {
+			if a == i {
 				out = append(out, j)
 				break
 			}

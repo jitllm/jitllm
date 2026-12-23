@@ -2,6 +2,7 @@ package composer
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jitllm/jitllm/composer/ir"
@@ -600,6 +601,9 @@ type Store struct {
 }
 
 func (n *Kernel) add(nd Node) int {
+	if len(n.Nodes) == cap(n.Nodes) {
+		n.Nodes = slices.Grow(n.Nodes, max(len(n.Nodes), 16))
+	}
 	n.Nodes = append(n.Nodes, nd)
 	return len(n.Nodes) - 1
 }

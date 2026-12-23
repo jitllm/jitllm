@@ -185,8 +185,8 @@ func (k *Kernel) readOutside(f int) bool {
 		if i == step || i == f || i < len(hs) && hs[i] >= 0 && k.within(hs[i], k.Nodes[f].At) {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if *a == f {
+		for a := range k.Reads(&nd) {
+			if a == f {
 				return true
 			}
 		}

@@ -215,8 +215,8 @@ func (k *Kernel) rowOnly(i int) bool {
 		case nd.Op == OpCoord && nd.A > 1, nd.Op == OpIter, nd.Op == OpFold, nd.Op == OpThread, nd.Op == OpFlat:
 			return false
 		}
-		for _, a := range k.Operands(&nd) {
-			if !walk(*a) {
+		for a := range k.Reads(&nd) {
+			if !walk(a) {
 				return false
 			}
 		}

@@ -230,11 +230,12 @@ func (k *Kernel) streams(r, s, dots, most, apart int) (*Kernel, bool) {
 			if x == f || m.Nodes[x].Op == OpFold {
 				continue
 			}
-			for _, p := range m.Operands(&m.Nodes[x]) {
-				if *p == f {
-					*p = acc
+			m.mapOperands(&m.Nodes[x], func(x int) int {
+				if x == f {
+					return acc
 				}
-			}
+				return x
+			})
 		}
 		m.Stores[i].Ix, m.Stores[i].Ax, m.Stores[i].Val = ix, ax, step
 		inits = append(inits, Store{Buf: st.Buf, Ix: ix, Ax: ax, Val: m.Nodes[f].B})
@@ -417,8 +418,8 @@ func (k *Kernel) streamWords(c, o, least int) bool {
 			v = true
 		default:
 			v = true
-			for _, a := range k.Operands(&nd) {
-				v = v && movable(*a)
+			for a := range k.Reads(&nd) {
+				v = v && movable(a)
 			}
 		}
 		ok[x] = v
@@ -435,9 +436,9 @@ func (k *Kernel) streamWords(c, o, least int) bool {
 		if !in(i) || nd.Op == OpLoad {
 			continue
 		}
-		for _, a := range k.Operands(&nd) {
-			if moves(*a) {
-				roots[*a] = true
+		for a := range k.Reads(&nd) {
+			if moves(a) {
+				roots[a] = true
 			}
 		}
 	}
@@ -457,9 +458,7 @@ func (k *Kernel) streamWords(c, o, least int) bool {
 		if nd.Op == OpLoad {
 			nd.At = c + 1
 		} else {
-			for _, a := range k.Operands(&nd) {
-				*a = copyIn(*a)
-			}
+			k.mapOperands(&nd, copyIn)
 		}
 		v := k.add(nd)
 		memo[x] = v
@@ -469,12 +468,10 @@ func (k *Kernel) streamWords(c, o, least int) bool {
 		if !in(i) || k.Nodes[i].Op == OpLoad {
 			continue
 		}
-		ops := k.Operands(&k.Nodes[i])
-		for j := range ops {
-			if roots[*ops[j]] {
-				v := copyIn(*ops[j])
-				ops = k.Operands(&k.Nodes[i])
-				*ops[j] = v
+		for j := range operandLen(&k.Nodes[i]) {
+			if x := operand(&k.Nodes[i], j); roots[x] {
+				v := copyIn(x)
+				setOperand(&k.Nodes[i], j, v)
 			}
 		}
 	}

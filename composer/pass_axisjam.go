@@ -75,8 +75,8 @@ func (k *Kernel) jamAxis(c, in, E int) bool {
 		if s.Barrier || s.Run || s.At == c {
 			continue
 		}
-		for _, a := range k.storeArgs(&s) {
-			if k.readsIn(*a, old, seen) {
+		for a := range k.storeReads(&s) {
+			if k.readsIn(a, old, seen) {
 				return false
 			}
 		}
@@ -147,8 +147,8 @@ func (k *Kernel) readsIn(i int, set, seen map[int]bool) bool {
 	}
 	seen[i] = true
 	nd := k.Nodes[i]
-	for _, a := range k.Operands(&nd) {
-		if k.readsIn(*a, set, seen) {
+	for a := range k.Reads(&nd) {
+		if k.readsIn(a, set, seen) {
 			return true
 		}
 	}

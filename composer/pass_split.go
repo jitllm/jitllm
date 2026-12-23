@@ -510,8 +510,8 @@ func sums(n *Kernel) (c int, folds []int, ok bool) {
 			ok = false
 			return
 		}
-		for _, a := range n.Operands(&nd) {
-			walk(*a)
+		for a := range n.Reads(&nd) {
+			walk(a)
 		}
 	}
 	walk(n.Stores[0].Val)
@@ -691,8 +691,8 @@ func splitTile(n *Kernel, S, G int, drop bool) (*Kernel, bool) {
 				continue
 			}
 			d := i == first
-			for _, a := range n.Operands(&n.Nodes[i]) {
-				d = d || dep[*a]
+			for a := range n.Reads(&n.Nodes[i]) {
+				d = d || dep[a]
 			}
 			if d {
 				dep[i], changed = true, true
@@ -834,9 +834,9 @@ func (k *Kernel) loadsIndexedByLoads(rows map[int]int) bool {
 		for i := range k.Nodes {
 			_, d := rows[i]
 			l := false
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				d = d || dep[*a]
-				l = l || loaded[*a]
+			for a := range k.Reads(&k.Nodes[i]) {
+				d = d || dep[a]
+				l = l || loaded[a]
 			}
 			l = l || d && k.Nodes[i].Op == OpLoad
 			if d != dep[i] || l != loaded[i] {
@@ -848,8 +848,8 @@ func (k *Kernel) loadsIndexedByLoads(rows map[int]int) bool {
 		if k.Nodes[i].Op != OpLoad || !dep[i] {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if loaded[*a] {
+		for a := range k.Reads(&k.Nodes[i]) {
+			if loaded[a] {
 				return true
 			}
 		}

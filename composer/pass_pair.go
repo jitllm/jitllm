@@ -72,8 +72,8 @@ func (p HeadPairs) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 }
 
 func (k *Kernel) storeReaches(r *replica, s Store) bool {
-	for _, a := range k.storeArgs(&s) {
-		if r.reaches(*a, map[int]bool{}) {
+	for a := range k.storeReads(&s) {
+		if r.reaches(a, map[int]bool{}) {
 			return true
 		}
 	}
