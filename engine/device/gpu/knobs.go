@@ -113,16 +113,6 @@ func WithAdmit(r backend.Restriction) Option { return func(o *openOpts) { o.admi
 // an explicit hip:N then fails naming it.
 func WithROCm(dir string) Option { return func(o *openOpts) { o.hip.Path = dir } }
 
-// WithHIPKeepsCollector refuses the one change HIP's initialisation makes to
-// the process: it runs hipInit with the Go collector held off
-// (debug.SetGCPercent(-1), restored after), because libhsakmt unmaps a page
-// twice in it and a mapping another thread makes in between loses a page. The
-// collector's span-queue ring is that mapping. A caller that manages the
-// collector itself sets this and takes the exposure.
-func WithHIPKeepsCollector(keep bool) Option {
-	return func(o *openOpts) { o.hip.KeepCollector = keep }
-}
-
 // WithVulkanDevice pins one Vulkan device by enumeration index or name
 // substring, for a host with more than one.
 func WithVulkanDevice(sel string) Option { return func(o *openOpts) { o.vk.Device = sel } }

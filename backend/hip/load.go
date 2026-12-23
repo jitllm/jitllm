@@ -29,12 +29,6 @@ import (
 // Config is where ROCm is looked for. The zero value searches the default
 // places (the loader's own path by library name, then DefaultDirs).
 type Config struct {
-	// KeepCollector refuses hipInit's one change to the process: it runs with
-	// the Go collector held off (debug.SetGCPercent), restored after, to keep
-	// the collector from mapping memory beside a double unmap in libhsakmt
-	// (see initHIP). A caller that manages the collector itself sets it and
-	// takes the exposure. Zero is the protection.
-	KeepCollector bool
 	// Path is a ROCm library directory -- the one holding libamdhip64.so on
 	// Linux, the HIP SDK's bin directory holding amdhip64_N.dll on Windows --
 	// or empty for the default search. When set, ONLY that directory is
@@ -197,8 +191,6 @@ func candidates(c Config, lo layout, comgr bool) []string {
 type lib struct {
 	hip   *hipAPI
 	comgr *comgrAPI
-	// keepCollector is Config.KeepCollector.
-	keepCollector bool
 	// hipErr and comgrErr say why a half is missing. comgr alone is enough to
 	// compile (the offline gates), and HIP alone is not enough to run.
 	hipErr, comgrErr error
@@ -209,7 +201,7 @@ type lib struct {
 // result and never a panic: ffi panics on a missing symbol, which here is
 // recovered into the reason.
 func load(c Config) *lib {
-	l := &lib{keepCollector: c.KeepCollector}
+	l := &lib{}
 	lo, ok := layoutFor(runtime.GOOS)
 	if !ok {
 		err := fmt.Errorf("hip: ROCm runs on Linux and Windows; this is %s", runtime.GOOS)
