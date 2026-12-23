@@ -15,6 +15,8 @@ import (
 // keys, values and page table, its session's recurrent state and window, the
 // call's rows, positions and tokens.
 type Bound struct {
+	// Prompt says the call's row is a prompt's run alone (Row.Prompt).
+	Prompt  bool
 	Li      int
 	Weights []unsafe.Pointer
 	Own     [][]uint32
@@ -297,7 +299,7 @@ func (r *Runner) experts(b *Bound, f *Form, li, n int, count bool) error {
 		}
 	}
 	if r.Route != nil {
-		r.route(b, f, li, n, k, picks, count)
+		r.route(b, f, li, n, k, picks, count && !b.Prompt)
 	}
 	if len(r.picked) < ne {
 		r.picked = make([]bool, ne)

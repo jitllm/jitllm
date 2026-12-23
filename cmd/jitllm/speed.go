@@ -211,6 +211,9 @@ func speedCmd(procStart time.Time, args []string) error {
 		if err == nil {
 			err = warmHonest(st, len(prompt), lg, m.Cfg.NVocab)
 		}
+		if timed {
+			stepLine(st)
+		}
 		if *gcStats {
 			gcDelta(fmt.Sprintf("pp%d", *p), g0, readGC(), *p)
 		}
@@ -603,6 +606,7 @@ func ttftRun(m *model.Model, attach func(int) (*engine.Instance, error), p, reps
 			return 0, 0, err
 		}
 		st.Sample(nil, lg)
+		stepLine(st)
 		compiled = counters().Compiles() - c0
 		return time.Since(t0), len(ids), nil
 	}
@@ -667,6 +671,23 @@ func readyHonest(compiled int64) error {
 		return fmt.Errorf("speed: %d kernel compile(s) ran after the model was ready", compiled)
 	}
 	return nil
+}
+
+// stepLine prints, for each device that ran linear blocks' prompt rows, how
+// many of those steps ran their rows whole and how many a row at a time, and
+// the first form the device refused: a prompt run a row at a time is a
+// composed form declined, which a rate alone does not show.
+func stepLine(st *engine.Instance) {
+	for _, dev := range []string{nn.CPU, "cuda:0"} {
+		a := st.Account(dev)
+		if a.Steps.Whole > 0 || a.Steps.Stepped > 0 || a.FormErr != nil {
+			fmt.Printf("steps %s: linear blocks' prompt steps %d whole, %d a row at a time; first form refused: %v\n",
+				dev, a.Steps.Whole, a.Steps.Stepped, a.FormErr)
+		}
+		for _, d := range a.RowsDeclined {
+			fmt.Printf("steps %s: block %d has no form of several rows (%v): %v\n", dev, d.Block, d.Why, d.Err)
+		}
+	}
 }
 
 // composeLine prints where composition went on the CPU and the first card so
