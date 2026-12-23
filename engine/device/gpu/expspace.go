@@ -255,15 +255,21 @@ func (sp *expSpace) freeFor(n int) bool {
 // rows of them counted once a row, uploads them rather than running them on
 // the host: union pages at the upload rate cost no more than rows pages at
 // the host's. A prompt chunk's upload serves every row and a decode token's
-// serves one. The rates are WithMissRates' where set, else what the steps
-// measured; a rate nothing measured yet is tried first, the upload's before
-// the host's.
+// serves one. The rates are WithMissRates', else what the steps measured
+// where WithMissAdmit has them decide; a rate nothing measured yet is tried
+// first, the upload's before the host's. With neither set a miss uploads: a
+// page uploaded serves every later step that selects it, which a rate over
+// what one step costs does not see, and it measured the host's steps cheaper
+// while a space whose misses all ran there never filled and the decode ran
+// slower for it.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
-// step that selects it, which running it on the host does not -- a space
-// whose misses all ran on the host would never fill.
+// step that selects it, which running it on the host does not.
 func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
+	if g.kb.missRates == [2]float64{} && !g.kb.missAlternate && !g.kb.missRated {
+		return true
+	}
 	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
 	}

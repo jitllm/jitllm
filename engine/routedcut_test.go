@@ -72,3 +72,64 @@ func TestRoutedCutSplitsEveryMixture(t *testing.T) {
 		testmodels.Missing(t, "no block was cut")
 	}
 }
+
+// TestSplitMissedStatesOnePick: each mixture fixture's routed experts, as
+// graph.SplitMissed makes them -- one pick the router already made, over
+// the card's expert -- verify, hold none of the router, read the selection
+// as a word of the row and write the pick's output, and the block as a card
+// runs it taking those outputs (graph.SplitAddPicks) verifies. A family
+// whose experts it refuses names why; the fixtures that take it are counted,
+// and none taking it fails.
+func TestSplitMissedStatesOnePick(t *testing.T) {
+	took := 0
+	for _, fx := range moeFixtures() {
+		t.Run(fx.name, func(t *testing.T) {
+			m, _, _ := openMoE(t, fx.name)
+			defer m.Close()
+			for li := range m.Cfg.NLayer {
+				if !m.Cfg.MoEAt(li) {
+					continue
+				}
+				g := m.Composing().BlockGraph(li)
+				part, w, sk, err := graph.SplitMissed(g)
+				if err != nil {
+					t.Logf("block %d: %v", li, err)
+					return
+				}
+				f, _ := m.Inventory(int32(li))
+				if err := graph.Verify(part, f); err != nil {
+					t.Fatalf("block %d's one pick: %v", li, err)
+				}
+				if got := part.Values[part.In[0]].Width; got != w+1 {
+					t.Fatalf("block %d reads a row of %d, not %d+1", li, got, w)
+				}
+				if o := part.Values[part.Out[0]].Width; o != sk {
+					t.Fatalf("block %d writes %d, not %d", li, o, sk)
+				}
+				card, err := graph.SplitAddPicks(g)
+				if err != nil {
+					t.Fatalf("block %d: %v", li, err)
+				}
+				if err := graph.Verify(card, f); err != nil {
+					t.Fatalf("block %d as the card runs it: %v", li, err)
+				}
+				if _, k, n := graph.SplitInput(card); k != m.Cfg.NExpertUsed || n != k*sk {
+					t.Fatalf("block %d takes a mask of %d and picks of %d, not %d and %d", li, k, n, m.Cfg.NExpertUsed, m.Cfg.NExpertUsed*sk)
+				}
+				for _, o := range part.Ops {
+					if o.Kind == graph.OpTopK || o.Kind == graph.OpRank {
+						t.Fatalf("block %d's one pick holds a %v", li, o.Kind)
+					}
+				}
+				if sel := graph.ExpertSelection(part); sel < 0 || part.Values[sel].Width != 1 {
+					t.Fatalf("block %d's one pick selects %d wide", li, part.Values[sel].Width)
+				}
+				took++
+			}
+		})
+	}
+	if took == 0 {
+		t.Fatal("no mixture block states one pick")
+	}
+	t.Logf("%d blocks state one pick", took)
+}

@@ -231,6 +231,12 @@ type streamBank struct {
 	// owned counts the tokens st.own has counted, for its halving.
 	owned uint64
 	hit   []bool
+	// admit has lookup take a page for a missed expert only where a slot is
+	// free or the expert has been selected before (heat); the rest of the
+	// step's misses are left for the host (admits).
+	// filled is the pages the step's fill brought in, for its counts.
+	admit  bool
+	filled int
 	// dmap is the block's table on the card (cardhits.go) as cardStage
 	// last wrote it, and dsync says it is the space's map still.
 	dmap  []uint32
@@ -500,12 +506,26 @@ func (st *streamBank) lookup(g *devTier) {
 		// There always is a victim: the space holds more slots than a call
 		// selects distinct experts (pagedRows).
 		v := sp.victim(st)
+		if st.admit && !st.scan && !st.admits(v, e) {
+			continue
+		}
 		if o := sp.take(v, st, e); o != nil && o != st {
 			g.CrossBlockEvictions++
 		}
 		st.items = append(st.items, streamItem{e: e, slot: int(v)})
 		g.StreamCacheMisses++
 	}
+}
+
+// admits says expert e of st is worth the page in slot v: the slot is free,
+// or e has been selected twice in the block's count, this step's among them,
+// so a page one step selects is run where it is and not paid for twice.
+func (st *streamBank) admits(v int32, e uint32) bool {
+	o := st.sp.owner[v]
+	if o.st == nil || len(st.heat) != st.nExpert || int(o.e) >= len(o.st.heat) {
+		return true
+	}
+	return st.heat[e] >= 2
 }
 
 // count adds this token's selection, which the card routed, to uses -- the

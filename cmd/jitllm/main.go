@@ -1864,6 +1864,11 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_NO_EXPERT_PAGES") == "1" {
 		o = append(o, engine.WithExpertPages(false))
 	}
+	// JITLLM_MISSED_PICKS=0 has the host half of a split step rerun the
+	// router and every pick, the hits masked (engine.WithMissedPicks).
+	if os.Getenv("JITLLM_MISSED_PICKS") == "0" {
+		o = append(o, engine.WithMissedPicks(false))
+	}
 	// JITLLM_FUSE=0 runs decode one pool region per op (engine.WithBlockFusion).
 	if os.Getenv("JITLLM_FUSE") == "0" {
 		o = append(o, engine.WithBlockFusion(false))
