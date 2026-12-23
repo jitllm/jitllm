@@ -240,7 +240,9 @@ renders the tool list, and a forced `tool_choice` runs under the tool
 grammar), with `n` (the prompt, picture included, is prefilled once and the
 other choices restore it), and with `continue_session` (the session's history
 already holds its earlier pictures; the new turn's follow). A request with
-pictures prefills alone rather than as a row of the step loop.
+pictures is a row of the step loop like any other: its prefix is restored by the
+rows' names (a picture's by its `ImageKey`), and the rest is fed a chunk at a
+time, a picture's rows never cut across two chunks.
 
 With each other: `logprobs` on a constrained reply are the raw distribution's,
 before the grammar's mask, as vLLM's default does; `n` with a grammar
