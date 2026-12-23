@@ -402,6 +402,7 @@ type Instance struct {
 	roomSeen     uint64
 	devReclaimed int
 	devReoffered int
+	offersRead   int
 
 	// hist is the sessions whose history lives under this instance's
 	// placement: each that ran on it and has not left (use, forget). A move
@@ -2253,6 +2254,7 @@ func (s *Instance) offerRange(lo, hi int) {
 				continue
 			}
 		}
+		s.offersRead++
 		plan, w, err := s.blockOffer(li)
 		if err != nil {
 			return
@@ -2959,6 +2961,11 @@ func (s *Instance) Spills() int { return s.devSpilled }
 
 // Reclaims is how many of those the device has since taken back.
 func (s *Instance) Reclaims() int { return s.devReclaimed }
+
+// OffersRead is how many blocks placement read from the container to offer
+// them to the device: a block a card has no room for is declined before it
+// is read once an earlier refusal for room stands (nn.SizeDecliner).
+func (s *Instance) OffersRead() int { return s.offersRead }
 
 // Reoffers is how many blocks the device declined for room at the attach and
 // has since taken (WithReoffer).

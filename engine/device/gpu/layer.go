@@ -1573,6 +1573,16 @@ func (g *devTier) prepLayerFor(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerW
 // card with room still gets the block and only when no device has room does
 // anybody swap.
 func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeights, mayPage bool) (placed bool) {
+	// Last to run: what a refusal for room leaves behind is counted once the
+	// attempt's own releases have given back what it built.
+	noRoom := false
+	defer func() {
+		if noRoom {
+			g.mu.Lock()
+			g.rememberNoRoom()
+			g.mu.Unlock()
+		}
+	}()
 	g.knowLinks()
 	fr, pin, ferr := g.offerFrames(li, p, w)
 	if ferr != nil {
@@ -1969,6 +1979,7 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 				if g.DeclineWhy == "" {
 					g.DeclineWhy = why
 				}
+				noRoom = !g.stream[li]
 			}
 			return false
 		}
@@ -2000,6 +2011,24 @@ func (g *devTier) prepLayer(sid uint64, li int, p *nn.LayerPlan, w *nn.LayerWeig
 		return false
 	}
 	defer g.unclaim(before)
+	// A budget is a number: the card may have less than it, because another
+	// tenant holds the rest or the budget was asked above what the card is.
+	// A block the driver says has no room is declined here, before a byte of
+	// it is copied, and not by the allocation that runs out half way through.
+	if !g.stream[li] {
+		if free, total, err := g.dev.Mem(); err == nil && total > 0 && !unified(g.dev) && free < need {
+			g.fail(fmt.Sprintf("block %d needs %d bytes and the card reports %d free of %d: the budget "+
+				"(%d, %d of it used) is above what the card has; it is placed resident and does not fit, "+
+				"so it runs on the host (a placement that streams it -- model.Place.Stream, "+
+				"-placement N=DEV~ -- swaps it through the device instead)", li, need, free, total, g.limit, g.used))
+			if mayPage {
+				g.Declined++
+				g.noteCause(nn.FailRoom)
+			}
+			noRoom = mayPage
+			return false
+		}
+	}
 	// The staging is sized after the block is admitted, from what is left
 	// (need is what the block still has to spend). If that is not enough it is
 	// not allocated and the covered tensors are packed on the host. It is
