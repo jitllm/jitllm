@@ -108,10 +108,45 @@ func textKinds(lm *LoadedModel) []spanKind {
 //
 // Against a step loop that leaves a prompt of spans out of the batch, no
 // generate here is Batched.
-func TestSpanPromptsAreRows(t *testing.T) {
+func TestSpanPromptsAreRows(t *testing.T) { spanPromptsAreRows(t, false) }
+
+// TestSpanPromptsAreRowsOnACard is the same on a model whose every block and
+// head are on a card, against the same pair of generates alone on the card.
+func TestSpanPromptsAreRowsOnACard(t *testing.T) { spanPromptsAreRows(t, true) }
+
+// spanRig is the engines a gate compares: the step loop's, and the same model
+// with no loop.
+type spanRig struct {
+	e, alone *Engine
+	lm, alm  *LoadedModel
+	c        clients
+}
+
+func newSpanRig(t *testing.T, name string, onCard bool, sessions int) spanRig {
+	t.Helper()
+	if !onCard {
+		e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways, NoMemCache: true, DefaultMaxSeq: 4096})
+		alone, alm := spansAloneEngine(t, name)
+		return spanRig{e, alone, lm, alm, c}
+	}
+	alone, alm, _ := batchEngineNoLoop(t, name)
+	e, lm, c := batchEngine(t, name, Config{JointSteps: JointAlways, DefaultMaxSeq: 4096}, sessions, nil)
+	return spanRig{e, alone, lm, alm, c}
+}
+
+// sharedRows is the rows the model's step loop has run as shared passes: the
+// host's routed rows, a card's session rows.
+func sharedRows(lm *LoadedModel) int64 {
+	if lm.gpu != nil {
+		return int64(lm.gpu.Stats().SessionRows)
+	}
+	return lm.inst.RoutedStepRows()
+}
+
+func spanPromptsAreRows(t *testing.T, onCard bool) {
 	const gen = 8
-	e, lm, c := hostBatchEngine(t, deviceModel, Config{JointSteps: JointAlways, NoMemCache: true})
-	alone, alm := spansAloneEngine(t, deviceModel)
+	rig := newSpanRig(t, deviceModel, onCard, 4)
+	e, lm, c, alone, alm := rig.e, rig.lm, rig.c, rig.alone, rig.alm
 	kinds := textKinds(lm)
 	if got := textKinds(alm); len(got) != len(kinds) {
 		t.Fatal("the two engines differ")
@@ -142,7 +177,7 @@ func TestSpanPromptsAreRows(t *testing.T) {
 			t.Fatalf("%s: the generate of a prompt of spans did not run as a row of the step loop", k.name)
 		}
 	}
-	before, h0 := batchStats(t, c), lm.inst.RoutedStepRows()
+	before, h0 := batchStats(t, c), sharedRows(lm)
 	release := holdGates(t, e, lm)
 	got := make([]spanRun, len(kinds))
 	var wg sync.WaitGroup
@@ -171,15 +206,15 @@ func TestSpanPromptsAreRows(t *testing.T) {
 			t.Fatalf("%s: prompt %d (finished %d), alone %d (%d)", k.name, g.started.PromptTokens, g.finished.PromptTokens,
 				want[i].started.PromptTokens, want[i].finished.PromptTokens)
 		}
-		if !slices.Equal(g.ids, want[i].ids) || len(g.ids) < gen/2 {
+		if !agreeingReplies(onCard, g.ids, want[i].ids) || len(g.ids) < gen/2 {
 			t.Fatalf("%s: %v, the same pair of generates alone %v", k.name, g.ids, want[i].ids)
 		}
 		t.Logf("%s: restored %d of %d positions, %d tokens", k.name, g.started.Restored, g.started.PromptTokens, len(g.ids))
 	}
 	after := batchStats(t, c)
-	rows := lm.inst.RoutedStepRows() - h0
+	rows := sharedRows(lm) - h0
 	if rows == 0 || after.GetJointRows()-before.GetJointRows() != rows {
-		t.Fatalf("no rows shared a host pass: the model ran %d routed step row(s), stats %+v", rows, after)
+		t.Fatalf("no rows shared a pass: the model ran %d step row(s), stats %+v", rows, after)
 	}
 	if after.GetMaxSessionsPerStep() < int32(len(kinds)) {
 		t.Fatalf("at most %d sessions a step, want %d", after.GetMaxSessionsPerStep(), len(kinds))
@@ -212,14 +247,20 @@ func TestPicturePromptsAreRows(t *testing.T) {
 		names = strings.Split(env, ",")
 	}
 	for _, name := range names {
-		t.Run(name, func(t *testing.T) { picturePromptsAreRows(t, name) })
+		t.Run(name, func(t *testing.T) { picturePromptsAreRows(t, name, false) })
 	}
 }
 
-func picturePromptsAreRows(t *testing.T, name string) {
+// TestPicturePromptsAreRowsOnACard is the same on a card, on the multi-axis
+// rotary family.
+func TestPicturePromptsAreRowsOnACard(t *testing.T) {
+	picturePromptsAreRows(t, "synth-qwen2vl-vlm.jlm", true)
+}
+
+func picturePromptsAreRows(t *testing.T, name string, onCard bool) {
 	const gen = 6
-	e, lm, c := hostBatchEngine(t, name, Config{JointSteps: JointAlways, NoMemCache: true, DefaultMaxSeq: 4096})
-	alone, alm := spansAloneEngine(t, name)
+	rig := newSpanRig(t, name, onCard, 3)
+	e, lm, c, alone, alm := rig.e, rig.lm, rig.c, rig.alone, rig.alm
 	colors := []color.RGBA{{200, 30, 30, 255}, {30, 200, 30, 255}, {30, 30, 200, 255}}
 	prompts := func(m *LoadedModel, col color.RGBA) (first, second []model.Span) {
 		pic, err := m.m.PictureSpan(picture(col))
@@ -284,11 +325,11 @@ func picturePromptsAreRows(t *testing.T, name string) {
 		if !first.started.Batched {
 			t.Fatalf("picture %d: the chat with a picture did not run as a row of the step loop", i)
 		}
-		if !slices.Equal(first.ids, wantFirst[i].ids) {
+		if !agreeingReplies(onCard, first.ids, wantFirst[i].ids) {
 			t.Fatalf("picture %d: the first turn gave %v as a row, %v alone", i, first.ids, wantFirst[i].ids)
 		}
 	}
-	before, h0 := batchStats(t, c), lm.inst.RoutedStepRows()
+	before, h0 := batchStats(t, c), sharedRows(lm)
 	release := holdGates(t, e, lm)
 	got := make([]spanRun, len(ps))
 	var wg sync.WaitGroup
@@ -313,7 +354,7 @@ func picturePromptsAreRows(t *testing.T, name string) {
 		if end := pictureEnd(p.second); g.started.Restored < end {
 			t.Fatalf("picture %d restored %d positions, fewer than the %d through its picture's rows", i, g.started.Restored, end)
 		}
-		if !slices.Equal(g.ids, want[i].ids) || len(g.ids) == 0 {
+		if !agreeingReplies(onCard, g.ids, want[i].ids) || len(g.ids) == 0 {
 			t.Fatalf("picture %d: %v, the same pair of generates alone %v", i, g.ids, want[i].ids)
 		}
 		if g.started.PromptTokens != want[i].started.PromptTokens {
@@ -321,9 +362,9 @@ func picturePromptsAreRows(t *testing.T, name string) {
 		}
 	}
 	after := batchStats(t, c)
-	rows := lm.inst.RoutedStepRows() - h0
+	rows := sharedRows(lm) - h0
 	if rows == 0 || after.GetJointRows()-before.GetJointRows() != rows {
-		t.Fatalf("no rows shared a host pass: the model ran %d routed step row(s), stats %+v", rows, after)
+		t.Fatalf("no rows shared a pass: the model ran %d step row(s), stats %+v", rows, after)
 	}
 }
 
@@ -340,4 +381,14 @@ func spansAloneEngine(t *testing.T, name string) (*Engine, *LoadedModel) {
 		t.Fatal("MaxBatchRows 1 still built a step loop")
 	}
 	return e, lm
+}
+
+// agreeingReplies says two greedy replies agree: token for token on the host, and
+// on a card up to a tie the device's reduction order may break the other way,
+// which parts the replies after their first token.
+func agreeingReplies(onCard bool, a, b []int32) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+	return onCard && len(a) > 0 && len(b) > 0 && a[0] == b[0]
 }
