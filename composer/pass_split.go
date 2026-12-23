@@ -58,18 +58,18 @@ type Split struct {
 
 func (Split) Name() string { return "split" }
 
-// unstatedSlots is the resident threads a split takes on a device that
-// states none at all: its runtime reports none, it carries no profile and
-// its architecture is not described, which is every source the tier asks
-// (engine/device/gpu's devTier.residentThreads). It is 20 SMs x 1536
-// threads (sm_86's per-SM thread limit, CUDA programming guide) -- an RTX
-// 3050 Ti's count, so it is a choice no device it applies to states, and
-// the last resort rather than the figure a Metal or Vulkan device routes to.
-const unstatedSlots = 30720
+// noProfileSlots is the resident threads a split sizes against where its
+// device states none: a composer formed with no card behind it (a library, a
+// test), which carries no profile for the tier to read one from. It is 20 SMs
+// x 1536 threads (sm_86's per-SM thread limit, CUDA programming guide), a
+// default and no hardware figure. A tier always resolves one
+// (devTier.residentThreads; TestEveryCardStatesItsResidency), so no served
+// form reaches it.
+const noProfileSlots = 30720
 
 // slots is the resident threads the split sizes its segments against: its
-// own where a harness forced one, else the device's, else unstatedSlots.
-func (s Split) slots(d Device) int { return cmp.Or(s.SegmentThreads, d.Slots, unstatedSlots) }
+// own where a harness forced one, else the device's, else noProfileSlots.
+func (s Split) slots(d Device) int { return cmp.Or(s.SegmentThreads, d.Slots, noProfileSlots) }
 
 func (s Split) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	widths := s.siblingWidths(ks, d)

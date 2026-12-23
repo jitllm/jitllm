@@ -84,7 +84,7 @@ func gpuProfile() Profile {
 		// segments, and so the order a sum is added in, against the resident
 		// threads of the device in front of it (Device.Slots, which
 		// devTier.residentThreads states from the runtime, the card's profile
-		// or its units' documented threads; unstatedSlots only where none
+		// or its units' documented threads; noProfileSlots only where none
 		// does). The Fill split takes a share of them as its workgroup
 		// limit. Reduction order follows the device by design: the bar is
 		// the coherence band, never bit-identity across devices (RULE 8).
