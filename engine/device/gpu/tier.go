@@ -868,6 +868,10 @@ type Stats struct {
 	// geometries this device ran, each through every run before the next
 	// (GPU.pieces).
 	SplitPieces int
+	// BlockPieces counts the pieces of prompt chunks wider than one
+	// submission that this device ran a block at a time, the block taking
+	// every piece before the next block starts (GPU.blocks).
+	BlockPieces int
 	// StageOverlaps counts rows stages that began on this device while
 	// another device ran a stage of another step (GPU.layersRows): the
 	// selection check that steps led by different sessions -- the server's
@@ -1293,6 +1297,7 @@ func (s *Stats) add(o Stats) {
 	s.RunPhases += o.RunPhases
 	s.HaloPieces += o.HaloPieces
 	s.SplitPieces += o.SplitPieces
+	s.BlockPieces += o.BlockPieces
 	s.StageOverlaps += o.StageOverlaps
 	s.SubsBeside += o.SubsBeside
 	s.RanBeside += o.RanBeside
