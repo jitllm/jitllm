@@ -70,6 +70,9 @@ func gpuOptions() []gpu.Option {
 	if set("JITLLM_GPU_NO_WARM") {
 		o = append(o, gpu.WithoutCodeWarm())
 	}
+	if n := num("JITLLM_GPU_SPLIT_SPREAD"); n >= 1 {
+		o = append(o, gpu.WithSplitSpread(n))
+	}
 	if set("JITLLM_GPU_KERNEL_LABELS") {
 		o = append(o, gpu.WithKernelLabels(true))
 	}

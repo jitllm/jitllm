@@ -405,6 +405,19 @@ func (r *Registry) DropSegments(kind DeviceKind) {
 	}))
 }
 
+// SpreadSplits has every workgroup split on device kind narrow its
+// workgroups to at least n threads so the launch holds a workgroup a unit
+// (Split.Spread); 0 leaves them as they are.
+func (r *Registry) SpreadSplits(kind DeviceKind, n int) {
+	r.SetProfile(kind, r.Profile(kind).eachPass(func(x Pass) Pass {
+		if s, ok := x.(Split); ok && s.Group {
+			s.Spread = n
+			return s
+		}
+		return x
+	}))
+}
+
 // PoisonWorkgroupMemory has the GPU lowering poison every workgroup array
 // at kernel start: a gate's choice, never a shipping one.
 func (r *Registry) PoisonWorkgroupMemory() {

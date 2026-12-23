@@ -25,6 +25,7 @@ type knobs struct {
 	lanes         int         // pin the subgroup width: 0 ask, 1, or 32
 	poisonKV      bool        // fill a fresh KV cache with NaN (RULE 13)
 	poisonScratch bool        // and the block scratch, its twin
+	splitSpread   int         // workgroup splits narrowed to this many threads to reach every unit
 	labelKernels  bool        // composed kernels named for the values they read and write
 	dropSegments  bool        // every composed split sums all but its last segment
 	freeIdleCode  bool        // close a form's kernels once no part launches them
@@ -203,6 +204,12 @@ func WithPoisonScratch(on bool) Option { return func(o *openOpts) { o.kb.poisonS
 // and writes, so a per-kernel timing reads as operations. A profiling
 // instrument: the kernels' code is unchanged and the names differ.
 func WithKernelLabels(on bool) Option { return func(o *openOpts) { o.kb.labelKernels = on } }
+
+// WithSplitSpread narrows the composer's workgroup splits to workgroups of at
+// least n threads where that gives a launch a workgroup for each of the
+// card's multiprocessors; the segments, so the sums, are unchanged. 0 leaves
+// them whole.
+func WithSplitSpread(n int) Option { return func(o *openOpts) { o.kb.splitSpread = n } }
 
 // WithSplitFault has every split the composer forms sum its segments but the
 // last (composer.Registry.DropSegments): the violation a serving gate must fail on.

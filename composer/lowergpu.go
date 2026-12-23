@@ -109,7 +109,8 @@ func sharedBytes(n *Kernel) int {
 
 // kernelLabel is n's name followed by the weights it reads and the values it
 // stores, each by its graph name, a block's index dropped so every block's
-// kernels of one operation share a label.
+// kernels of one operation share a label, then its workgroups, their width
+// and the passes that formed it.
 func kernelLabel(n *Kernel) string {
 	var in, out []string
 	seen := map[string]bool{}
@@ -127,7 +128,7 @@ func kernelLabel(n *Kernel) string {
 			in = append(in, nm)
 		}
 	}
-	return n.Name + "@" + strings.Join(in, ",") + ">" + strings.Join(out, ",")
+	return fmt.Sprintf("%s@%s>%s#%dx%d:%s", n.Name, strings.Join(in, ","), strings.Join(out, ","), n.groups(), n.Group, strings.Join(n.Passes, "."))
 }
 
 var blockIndex = regexp.MustCompile(`(blk|layers?|blocks?)[._]\d+[._]?`)

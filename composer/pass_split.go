@@ -43,6 +43,13 @@ type Split struct {
 	// words leave the device idle at Max.
 	Floats int
 	Kinds  []PrimKind
+	// Spread, where set, narrows a workgroup split's workgroups, each
+	// holding fewer rows of the same segments, until the launch holds a
+	// workgroup for every one of the device's units (Device.Units) or the
+	// workgroup is Spread threads: a few rows' sum then reads its weights
+	// from every multiprocessor and not from the few whose workgroups it
+	// made. The sums are the segments' as before.
+	Spread int
 	// Drop adds every float sum's segments but the last: a gate's violation.
 	Drop bool
 }
@@ -94,10 +101,23 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	for g := most; g > 1; g-- {
 		if G := groupWidth(g, d); T%g == 0 && E*g < limit && groupFits(n.Elements(), T, g, G) {
-			return g, G, true
+			return g, s.spread(n, T, g, G, d), true
 		}
 	}
 	return 0, 0, false
+}
+
+// spread is G narrowed (Split.Spread) for a launch of n that would run fewer
+// workgroups than d has units.
+func (s Split) spread(n *Kernel, T, S, G int, d Device) int {
+	if s.Spread <= 0 || d.Units <= 0 {
+		return G
+	}
+	E := n.Elements()
+	for G/2 >= max(s.Spread, S) && E/(G/S) < d.Units && groupFits(E, T, S, G/2) {
+		G /= 2
+	}
+	return G
 }
 
 // groupWidth is the threads of a workgroup split in S segments on d: 32 a
