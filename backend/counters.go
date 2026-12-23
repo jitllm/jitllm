@@ -30,6 +30,7 @@ type Counters struct {
 	hostCopies atomic.Int64
 
 	allocRefused atomic.Int64
+	hipProbes    atomic.Int64
 	postedCalls  atomic.Int64
 	ownerCalls   atomic.Int64
 
@@ -76,6 +77,11 @@ func (o Opts) counters() *Counters {
 	}
 	return &Counters{}
 }
+
+// HIPProbes is how many times an enumerating open reached for HIP, which
+// loads ROCm and runs hipInit: what a gate reads to show a host that has a
+// better card never initialised it.
+func (c *Counters) HIPProbes() int64 { return c.hipProbes.Load() }
 
 // Compiles is how many kernels these devices have been asked to compile: what
 // a gate reads across a prompt to show that a placed model's first prompt
