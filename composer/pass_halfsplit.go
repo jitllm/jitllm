@@ -113,14 +113,14 @@ func (k *Kernel) dotBound(i int) int {
 func (k *Kernel) readerCounts() (map[int]int, map[int]int) {
 	readers, reader := map[int]int{}, map[int]int{}
 	for j := range k.Nodes {
-		for _, a := range k.Operands(&k.Nodes[j]) {
-			readers[*a]++
-			reader[*a] = j
+		for a := range k.Reads(&k.Nodes[j]) {
+			readers[a]++
+			reader[a] = j
 		}
 	}
 	for x := range k.Stores {
-		for _, a := range k.storeArgs(&k.Stores[x]) {
-			readers[*a] += 2
+		for a := range k.storeReads(&k.Stores[x]) {
+			readers[a] += 2
 		}
 	}
 	return readers, reader

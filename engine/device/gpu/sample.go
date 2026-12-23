@@ -287,11 +287,12 @@ func (g *devTier) prepRowWalk(rows int) {
 }
 
 // formRowWalks forms the rows' walks at every width the head runs rows at
-// (prepRowWalk), once the card's page space has taken its room. Callers
-// hold g.mu.
+// (prepRowWalk), once the card's page space has taken its room, where the
+// caller states ragged steps (Config.StepRows) and so the per-row logits the
+// walks read are held. Callers hold g.mu.
 func (g *devTier) formRowWalks() {
 	bs := g.bs
-	if bs == nil || bs.head == nil || g.argmaxOut == nil || g.NoPromptPrewarm {
+	if bs == nil || bs.head == nil || g.argmaxOut == nil || g.NoPromptPrewarm || g.StepRows <= 0 {
 		return
 	}
 	was := g.prewarming

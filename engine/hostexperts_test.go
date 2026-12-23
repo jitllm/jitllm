@@ -86,7 +86,7 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}
 	defer m.Close()
 	f := m.Container
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	var total, experts uint64
 	for p := range f.NPages() {
 		_, n := f.PageBounds(p)
@@ -124,10 +124,15 @@ func hostExperts(t *testing.T, path, spec string, real bool) {
 	}{{"host-cheaper", hostMisses()}, {"upload-cheaper", uploadMisses()}} {
 		t.Run(rate.name, func(t *testing.T) {
 			var holds costLogits
-			bs := []budget{{"holds", total + total/4, true, false, sched.Auto()},
-				{"part", experts / 2, false, false, sched.Mem{}}, {"part, cached", experts / 2, false, false, sched.Auto()}}
+			// Each budget names the always-resident dense region beside the
+			// pages it means to hold: the quota covers the region too, and a
+			// region wider than a quarter of the pages would otherwise make
+			// the "holds" arm one that does not hold them.
+			dense := f.H.DenseLen
+			bs := []budget{{"holds", dense + total + total/4, true, false, sched.Auto()},
+				{"part", dense + experts/2, false, false, sched.Mem{}}, {"part, cached", dense + experts/2, false, false, sched.Auto()}}
 			if locks && rate.name == "upload-cheaper" {
-				bs = append(bs, budget{"holds, pageable", total + total/4, true, true, sched.Auto()})
+				bs = append(bs, budget{"holds, pageable", dense + total + total/4, true, true, sched.Auto()})
 			}
 			for _, b := range bs {
 				t.Run(b.name, func(t *testing.T) {
@@ -208,7 +213,7 @@ func hostExpertsArm(t *testing.T, m *model.Model, spec string, opts []gpu.Option
 	if card == nil {
 		t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
 	}
-	nb := int(f.H.NBlocks) + int(f.H.NVisBlocks)
+	nb := int(f.H.NBlocks) + int(f.H.NRunBlocks)
 	had := make([]bool, nb)
 	for p := range had {
 		had[p] = s.fr.Resident(p)
@@ -401,8 +406,10 @@ func placementReadsOnce(t *testing.T, path, spec string) {
 }
 
 // TestAWarmPromptReadsNoExpertPage: a card streaming a mixture's experts,
-// the CPU unlisted (its staging's source is the page cache's view), runs a
-// prompt twice; with the cache's room for every page, the second run reads
+// the CPU unlisted (its staging's source is the page cache's view), its
+// frames capped below the banks it streams (the instance's page budget, one
+// expert page) so they keep their staging and not the banks, runs a prompt
+// twice; with the cache's room for every page, the second run reads
 // nothing from the file: each expert page the first run's misses read is
 // in host memory, and the misses the second run takes copy it from there.
 // synth-hf-ergo and the mixed-format Qwen3 mixture, every block on the
@@ -475,7 +482,15 @@ func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int
 	defer g.Close()
 	pc := NewPageCache(size)
 	defer pc.Close()
-	s := testInstance(t, m, len(prompt)+8, WithKVF16(false), WithDevices(spec), WithPageCache(pc))
+	// Frames that hold the banks read nothing a second time, cache or none
+	// (TestACardKeepsTheBanksItStreams): one expert page is below them.
+	var page uint64
+	for li := range m.Cfg.NLayer {
+		if page = m.Container.ExpertPageBytes(li); page > 0 {
+			break
+		}
+	}
+	s := testInstance(t, m, len(prompt)+8, WithKVF16(false), WithDevices(spec), WithPageCache(pc), WithPageBudget(sched.Bytes(page)))
 	defer s.Close()
 	if err := s.SetDevice(g); err != nil {
 		t.Fatal(err)
@@ -486,6 +501,9 @@ func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int
 			s.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, st.SpaceBlocks, declinesOf(st))
 	}
 	settleWarm(g)
+	if w := g.Stats().StreamWarmed; w != 0 {
+		t.Fatalf("the warm read read %d experts into the card's frames: they hold the banks, and the configuration under test was not selected", w)
+	}
 	run := func() []float32 {
 		l, err := s.Prefill(prompt)
 		if err != nil {
@@ -501,4 +519,86 @@ func warmPromptArm(t *testing.T, path, spec string, size sched.Mem, prompt []int
 		t.Fatal("the second prompt missed no expert: nothing streamed, and the file had nothing to serve")
 	}
 	return first, second, m.Container.PagedBytes() - before
+}
+
+// TestACardListedAloneKeepsTheExpertsOnTheHost: a caller that lists one card
+// and not the CPU still has its streamed experts held in host memory, in the
+// card's own frames, which the card sends from page-locked. Its source is the
+// process's cache, which holds a page only while the cache judges it worth
+// its bytes, so frames sized to their staging would read every miss from the
+// file again: the sheet lookup and host read that halved a prompt's rate on
+// Qwen4-35B-A3B.
+//
+// VIOLATION SIGNATURE. With the card's frames sized to their staging for a
+// cache source, no expert page but the last two read is in them.
+func TestACardListedAloneKeepsTheExpertsOnTheHost(t *testing.T) {
+	name := oneSpaceModels()[0]
+	path := jlmOf(t, testmodels.Path(name))
+	ran := 0
+	for _, spec := range testdevices.Specs("cuda:0") {
+		if !strings.HasPrefix(spec, "cuda") {
+			continue
+		}
+		ran++
+		t.Run(spec, func(t *testing.T) {
+			m, err := model.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			var total uint64
+			for p := range m.Container.NPages() {
+				_, n := m.Container.PageBounds(p)
+				total += n
+			}
+			prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
+			warm := []int32{1, 5, 9, 13, 17, 21, 25, 29, 4, 6, 10, 12, 15, 16, 18, 20}
+			arm := func(t *testing.T, cache sched.Mem) (costLogits, int, int) {
+				g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec), uploadMisses()}, streamedSpace(splitSlots(m))...)...)
+				if err != nil || g == nil {
+					noDevice(t, spec, err)
+				}
+				defer g.Close()
+				pc := NewPageCache(cache)
+				defer pc.Close()
+				s := testInstance(t, m, len(prompt)+len(warm)+8, WithKVF16(false), WithDevices(spec),
+					WithPageBudget(sched.Bytes(total+total/4)), WithPageCache(pc))
+				defer s.Close()
+				if err := s.SetDevice(g); err != nil {
+					t.Fatal(err)
+				}
+				if s.listed(routeLanes) {
+					t.Fatal("the CPU is listed: the configuration under test was not selected")
+				}
+				if mix := mixtureBlocks(m); g.Stats().Streaming != mix {
+					t.Fatalf("%d of %d mixture blocks streaming: the configuration under test was not selected", g.Stats().Streaming, mix)
+				}
+				settleWarm(g)
+				r := costRun(t, s, prompt, warm, nil)
+				card := g.FramesOf(spec, m.Container)
+				if card == nil {
+					t.Fatalf("%s holds no frames over the model: its experts were never streamed", spec)
+				}
+				nb := int(m.Container.H.NBlocks) + int(m.Container.H.NRunBlocks)
+				held := 0
+				for p := nb; p < m.Container.NPages(); p++ {
+					if card.Resident(p) {
+						held++
+					}
+				}
+				return r, held, m.Container.NPages() - nb
+			}
+			cached, held, experts := arm(t, sched.Auto())
+			if held < experts {
+				t.Fatalf("%s's frames hold %d of the model's %d expert pages with the CPU unlisted: each miss is read from the file again", spec, held, experts)
+			}
+			t.Logf("%d of %d expert pages held in the card's frames for a card listed alone", held, experts)
+			// With no cache the card still pages and answers alike.
+			bare, _, _ := arm(t, sched.Mem{})
+			checkCardLogits(t, bare, cached, true)
+		})
+	}
+	if ran == 0 {
+		t.Skip("no CUDA device listed: nothing page-locks host memory")
+	}
 }

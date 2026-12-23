@@ -6,7 +6,7 @@ const errVisionActs constError = "jlm: the vision tower asks for GELU and quick-
 // ExprBuilder builds an expression term by term; each method is a term's
 // value. The converter states a text block's activation with it
 // (convert.Activation), and a vision tower's is read through it from the
-// tower's flags (Vision.Activation).
+// tower's flags.
 type ExprBuilder struct{ T []Term }
 
 // Fn is the term f of args.
@@ -53,18 +53,19 @@ func (e *ExprBuilder) QuickGELU(a Arg) Arg {
 	return e.Fn(FnDiv, a, e.Fn(FnAdd, Num(1), e.Fn(FnExp, e.Fn(FnSub, Num(0), e.Fn(FnMul, Num(1.702), a)))))
 }
 
-// Activation is the tower's MLP activation its flags state: GELU's tanh
+// FlaggedActivation is the MLP activation a set of flags states: GELU's tanh
 // form, quick-GELU, or SiLU where it states neither; of its gate (operand 0)
-// and up (operand 1) where gated, of its up alone where not.
-func (v *Vision) Activation(gated bool) (Expr, error) {
+// and up (operand 1) where gated, of its up alone where not. It reads the
+// flags and nothing else, so whoever holds them asks.
+func FlaggedActivation(f Flags, gated bool) (Expr, error) {
 	var e ExprBuilder
 	unary := e.SiLU
 	switch {
-	case v.Flags.Has(FlagGELU) && v.Flags.Has(FlagQuickGELU):
+	case f.Has(FlagGELU) && f.Has(FlagQuickGELU):
 		return Expr{}, errVisionActs
-	case v.Flags.Has(FlagGELU):
+	case f.Has(FlagGELU):
 		unary = e.GELUTanh
-	case v.Flags.Has(FlagQuickGELU):
+	case f.Has(FlagQuickGELU):
 		unary = e.QuickGELU
 	}
 	if gated {

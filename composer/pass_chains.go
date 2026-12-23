@@ -15,6 +15,9 @@ func (Chains) Name() string { return "chains" }
 func (p Chains) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		if !k.Work && p.N > 1 {
+			if !k.chainsAny(p.N) {
+				return nil, false, nil
+			}
 			m := k.clone()
 			changed := false
 			for c, l := range m.Loops {
@@ -31,7 +34,7 @@ func (p Chains) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 			return []*Kernel{m}, true, nil
 		}
-		if !k.Work || p.N < 2 {
+		if !k.Work || p.N < 2 || !k.reassociates(p.N) {
 			return nil, false, nil
 		}
 		m := k.clone()
@@ -53,19 +56,55 @@ func (p Chains) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	})
 }
 
+// reassociates reports whether reassociate takes the chain ending at some
+// store's value.
+func (k *Kernel) reassociates(n int) bool {
+	for i := range k.Stores {
+		if s := &k.Stores[i]; !s.Barrier && !s.Run && k.fmaChain(s.Val, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// fmaChain reports whether the multiply-adds ending at node v, each adding
+// into the one before it, are a whole number of n's of at least two from a
+// constant.
+func (k *Kernel) fmaChain(v, n int) bool {
+	terms, x := 0, v
+	for k.Nodes[x].Op == OpFma {
+		terms++
+		x = k.Nodes[x].C
+	}
+	return k.Nodes[x].Op == OpConst && terms >= 2*n && terms%n == 0
+}
+
+// chainsAny reports whether chainFold takes some fold of a loop of copies.
+func (k *Kernel) chainsAny(chains int) bool {
+	for c, l := range k.Loops {
+		if l.Copies > 1 && l.Copies <= chains {
+			for i := range k.Nodes {
+				if nd := &k.Nodes[i]; nd.Op == OpFold && nd.At == c && k.foldChain(i, l.Copies) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // reassociate is the chain ending at node v as n interleaved chains summed
 // pairwise.
 func (k *Kernel) reassociate(v, n int) (int, bool) {
+	if !k.fmaChain(v, n) {
+		return 0, false
+	}
 	var terms [][2]int
 	x := v
 	for k.Nodes[x].Op == OpFma {
 		nd := k.Nodes[x]
 		terms = append(terms, [2]int{nd.A, nd.B})
 		x = nd.C
-	}
-	start := k.Nodes[x]
-	if start.Op != OpConst || len(terms) < 2*n || len(terms)%n != 0 {
-		return 0, false
 	}
 	t := k.Nodes[v].Type
 	acc := make([]int, n)
@@ -89,27 +128,36 @@ func (k *Kernel) reassociate(v, n int) (int, bool) {
 	return acc[0], true
 }
 
-// chainFold splits fold f of loop c, a chain of n adds into it a trip, into
-// chains folds, add j into fold j; a fold no add goes into is its start.
-func (k *Kernel) chainFold(c, f, n, chains int) bool {
-	var links []int
+// foldChain reports whether fold f is added into by a chain of n adds from f.
+func (k *Kernel) foldChain(f, n int) bool {
 	x := k.Nodes[f].A
-	for len(links) < n {
-		nd := k.Nodes[x]
-		var prev int
-		switch {
-		case nd.Op == OpFma:
-			prev = nd.C
-		case nd.Op == OpAdd:
-			prev = nd.A
+	for range n {
+		switch nd := &k.Nodes[x]; nd.Op {
+		case OpFma:
+			x = nd.C
+		case OpAdd:
+			x = nd.A
 		default:
 			return false
 		}
-		links = append(links, x)
-		x = prev
 	}
-	if x != f {
+	return x == f
+}
+
+// chainFold splits fold f of loop c, a chain of n adds into it a trip, into
+// chains folds, add j into fold j; a fold no add goes into is its start.
+func (k *Kernel) chainFold(c, f, n, chains int) bool {
+	if !k.foldChain(f, n) {
 		return false
+	}
+	links := make([]int, 0, n)
+	for x := k.Nodes[f].A; len(links) < n; {
+		links = append(links, x)
+		if nd := &k.Nodes[x]; nd.Op == OpFma {
+			x = nd.C
+		} else {
+			x = nd.A
+		}
 	}
 	t, init := k.Nodes[f].Type, k.Nodes[f].B
 	sums := make([]int, n, chains)
@@ -173,11 +221,12 @@ func (k *Kernel) chainFold(c, f, n, chains int) bool {
 		if k.isCombine(i, last, sums) {
 			continue
 		}
-		for _, a := range k.Operands(nd) {
-			if *a == last {
-				*a = total
+		k.mapOperands(nd, func(x int) int {
+			if x == last {
+				return total
 			}
-		}
+			return x
+		})
 	}
 	return true
 }

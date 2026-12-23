@@ -250,11 +250,11 @@ type Config struct {
 	// (subbudget.go). Zero is defaultSubmitBudget; a negative budget never
 	// cuts.
 	SubmitBudget time.Duration
-	// VisionPlaneBudget is the most bytes a vision block's score planes may
-	// take before its attention goes in query chunks (visionattn.go); 0 is
-	// visionPlaneBudget. A gate sets it to force the chunked path on a
-	// picture whose planes would fit.
-	VisionPlaneBudget int
+	// PlaneBudget is the most bytes a non-causal block's score planes may
+	// take before its attention goes in query chunks (noncausalattn.go); 0 is
+	// maxPlaneBudget. A gate sets it to force the chunked path on a run whose
+	// planes would fit.
+	PlaneBudget int
 	// PromptRows is the widest prompt chunk the device reserves its batched
 	// scratch for at placement (scratch.go); 0 is nn.MaxDevicePrefillChunk,
 	// the chunk the model hands a device. A reservation that does not fit is
@@ -313,12 +313,26 @@ type Config struct {
 	// selection, where the warm read behind placement would read every
 	// expert into frames that hold them all (devTier.warmStreams).
 	NoStreamWarm bool
+	// SeedSpace fills the page space at the end of a placement
+	// from the sessions' use counts
+	// (devTier.fillSpaceFromUses).
+	SeedSpace bool
 	// Persist composes each decode block's launches into persistent kernels
 	// (persist.go): one cooperative grid per run of launches, phases
-	// separated by a grid barrier, the per-op kernels' own bodies. Off by
-	// default: on a V100 a grid barrier costs more than the launch boundary
-	// it replaces inside a CUDA graph (gpu-kernels.md, "A persistent decode
-	// block"). CUDA only; elsewhere it is declined (Stats.PersistWhy).
+	// separated by a grid barrier, the per-op kernels' own bodies.
+	//
+	// Off by default because the composition reprices a boundary rather than
+	// removing one: a grid barrier measured 0.8-1.9 us against ~0.6 us for a
+	// launch boundary inside a captured graph, and a decode block is a
+	// dependency chain, so almost every launch is its own phase and the two
+	// trade nearly one for one (744 launches became 128 kernels in 680
+	// phases). Measured on sm_70 and sm_75, which lost 4-11% and 4%
+	// (gpu-kernels.md, "A persistent decode block"). What removes a phase
+	// instead of repricing it is fusion that keeps an intermediate on chip.
+	//
+	// The decline is a device's own co-residency limit (backend.GridLimit,
+	// Stats.PersistWhy), not an API's: every backend states that limit from a
+	// documented source.
 	Persist bool
 	// PersistDeps orders a persistent kernel's tasks with dependency
 	// counters (ir.PersistDeps): a task waits only for the tasks it reads or
@@ -333,8 +347,15 @@ type Config struct {
 	// replaying a captured graph: the other arm of that comparison, a field so
 	// both arms can be live in one process.
 	NoGraph bool
+	// NoPieces issues the launches of a cut form's stretches one driver call
+	// at a time instead of replaying a recording of each (pieces.go).
+	NoPieces bool
+	// NoScan stamps the pages a prompt chunk brings into a page space, and
+	// the ones it finds, as decode's are, in place of keeping them as a sweep's
+	// (streamBank.scan): the other arm of that comparison.
+	NoScan bool
 	// NoTowerChunks refuses a picture whose whole non-causal set does not fit
-	// rather than running it row-chunked (chunkTower, LayersPhase).
+	// rather than running it row-chunked (chunkRun, LayersPhase).
 	NoTowerChunks bool
 	// KVKeepWindow keeps a windowed layer's pages behind its window instead
 	// of releasing them (devTier.windowPages): the other arm of that
@@ -496,10 +517,10 @@ type Stats struct {
 	// width was refused runs in the next wider scratch built, a 3-row
 	// verification in the 512-row prompt scratch.
 	RowsSteps, RowsPadded int
-	// TowerRows is the rows the device's tower blocks are built for
-	// (visrows.go): a picture's, rounded up, never the tower's largest grid
+	// RowsBuilt is the rows the device's tower blocks are built for
+	// (noncausalrows.go): a picture's, rounded up, never the tower's largest grid
 	// unless a picture asked for it. 0 with no tower block placed.
-	TowerRows int
+	RowsBuilt int
 	// ScratchRefused counts batched scratches of another width a prompt or a
 	// step did not build because the budget had no room; it ran at the
 	// reserved width instead.
@@ -548,6 +569,10 @@ type Stats struct {
 	// (Config.ComposedLanes, else the device's lanes): the selection check of
 	// a gate that narrows it.
 	ComposedLanes int
+	// ComposedSpread is the launches of the composer's parts whose workgroups
+	// the split narrowed to reach more of the card's units (WithSplitSpread):
+	// the selection check of a gate that spreads them.
+	ComposedSpread int
 	// PartsReplayed counts the steps a recording replayed the composer's
 	// parts in, by part: what Steps, counted where a step is emitted,
 	// does not see.
@@ -617,6 +642,9 @@ type Stats struct {
 	// for side by side before it walked (formAhead), and FormedInWalk those
 	// the walk then formed itself: none where every part was asked ahead.
 	FormedAhead, FormedInWalk int
+	// FormedWarm is the forms of FormedAhead that the placement composed for
+	// every block at once, once its first was placed (warmCodes).
+	FormedWarm int
 	// ReservedRows is the rows of the reserved width a device holds the
 	// composer's prompt and ragged forms at, its buffers in the budget
 	// (fitReserved): its capacity, a call of more rows running in chunks of
@@ -710,9 +738,14 @@ type Stats struct {
 	// forbids allocation inside a Session.
 	TPack, TUpload time.Duration
 	// TSubStage, TSubLaunch and TSubRead split a submission's HOST time: the per-token
-	// staging copies before it, the replay (or emit) that issues it, and the
-	// read that waits for its answer -- over Submits of them. What the device does
-	// meanwhile is TSubRead's share; the other two leave it idle.
+	// staging copies before it, the submission itself, and the read of its
+	// answer -- over Submits of them. TSubLaunch is the whole of the submission
+	// closure, not the launches alone: the replay or emit that issues it AND
+	// every wait inside it -- a streamed block's mid-block drain, selection
+	// read and transfers (TStreamWait, TStreamRead, TStreamPut) -- so those
+	// are part of it, and adding them to it counts them twice. A profile of
+	// a decode over a mixture with misses put the launches at an eighth of
+	// the host thread and the waits on the device at three quarters.
 	TSubStage, TSubLaunch, TSubRead time.Duration
 	TCapture                        time.Duration // inside TSubLaunch: recording new launch sequences
 	// TStreamRead and TStreamPut split the mid-block suspension by wall: the
@@ -744,6 +777,12 @@ type Stats struct {
 	// and missing from a block's expert cache; StreamCacheShort counts blocks
 	// given the plain bank for want of room.
 	StreamCacheHits, StreamCacheMisses, StreamCacheShort int
+	// SeededPages is the expert pages a placement filled the page space with
+	// from the sessions' use counts (devTier.fillSpaceFromUses), none of them a
+	// step's miss; SeedOrder is each of them as the fill took it, hottest
+	// last, by block and expert.
+	SeededPages int
+	SeedOrder   []SeededPage
 	// CrossBlockEvictions counts misses that took a slot holding another
 	// block's expert page: the page space is the model's, not a block's.
 	CrossBlockEvictions int
@@ -768,6 +807,14 @@ type Stats struct {
 	// MissHostSecs those the host ran of split steps: the rates the cost
 	// is measured at (missUploads).
 	MissUpBytes, MissUpSecs, MissHostBytes, MissHostSecs float64
+	// MissArmSecs, MissArmPages and MissArmSteps are, for uploads (0) and
+	// the host (1), the wall a one-row step took from its selection read to
+	// its page table written, the pages it missed and the steps.
+	MissArmSecs                [2]float64
+	MissArmPages, MissArmSteps [2]int
+	// MissBySecs and MissByN are the same steps by the pages they missed.
+	MissBySecs [2][9]float64
+	MissByN    [2][9]int
 	// Streaming is the blocks streaming their experts now, SpaceBlocks those
 	// of them in the card's page space and SpaceFormats the distinct bank
 	// formats among those; SpacesMade counts the spaces made (newSpace), and
@@ -801,6 +848,12 @@ type Stats struct {
 	// TPrewarm is packing done off the main loop, kept apart from TPack
 	// because only TPack is on the critical path.
 	TPrewarm time.Duration
+	// GraphsOff counts the devices that gave up recording and replaying
+	// their launches (disableGraphs) and GraphsOffWhy is the first reason: a
+	// token's launches then go one by one, which cost a decode on a V100 six
+	// times its wall. A gate asserts it zero where none is injected.
+	GraphsOff    int
+	GraphsOffWhy string
 	// Captures is how many times the launch sequence had to be recorded: one
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
@@ -852,6 +905,14 @@ type Stats struct {
 	RecPointsKept, RecPointsLoaded, RecPointsHomed int
 	// KVStreamPasses counts attention passes over evicted history.
 	KVStreamPasses int
+	// KVStreamWidth is the narrowest pass over evicted history any call ran,
+	// in pages, and KVStreamDeepest the most passes one call made over one
+	// sequence's evicted prefix (pagedStreamPrep). The width is the layer's
+	// free ids, so a full card collapses it: 1 is a prefix streamed a page a
+	// pass, each pass a Sync and a staged launch per block. Both are 0 where
+	// nothing streamed. StreamPasses is what the pool reserves ids to hold
+	// the deepest at.
+	KVStreamWidth, KVStreamDeepest int
 	// KVStreamJoint counts calls streaming the evicted history of more
 	// than one sequence (pagedStreamPrep).
 	KVStreamJoint int
@@ -875,6 +936,10 @@ type Stats struct {
 	// geometries this device ran, each through every run before the next
 	// (GPU.pieces).
 	SplitPieces int
+	// BlockPieces counts the pieces of prompt chunks wider than one
+	// submission that this device ran a block at a time, the block taking
+	// every piece before the next block starts (GPU.blocks).
+	BlockPieces int
 	// StageOverlaps counts rows stages that began on this device while
 	// another device ran a stage of another step (GPU.layersRows): the
 	// selection check that steps led by different sessions -- the server's
@@ -950,9 +1015,9 @@ type Stats struct {
 	// HeadFolds counts batched chunks that ran the output projection on
 	// their last row inside their own submission.
 	HeadFolds int
-	// TowerChunked counts non-causal sets built row-chunked (chunkTower), and
-	// TowerPhases the phase calls run over them (LayersPhase).
-	TowerChunked, TowerPhases int
+	// ChunkedSets counts non-causal sets built row-chunked (chunkRun), and
+	// ChunkedPhases the phase calls run over them (LayersPhase).
+	ChunkedSets, ChunkedPhases int
 	// PickRows counts label picks the head ran as the picked rows' own
 	// projection (pickMV) instead of the whole head and a gather.
 	PickRows int
@@ -1044,8 +1109,18 @@ type Stats struct {
 	Submits int
 	// MidReads counts the reads a submission waits on before its last: a
 	// streamed block's selection read back mid-block (pagesIn). Replays
-	// counts the recordings replayed.
-	MidReads, Replays int
+	// counts the recordings replayed, KeptReplays those of a step keeping
+	// its rows (graphKey.keep): a keeping step the tier refuses to record
+	// issues its launches again, and Replays alone cannot show it, because
+	// every other step of the same session replays either way.
+	MidReads, Replays, KeptReplays int
+	// PieceCaptures, PieceReplays and PieceDeclined count the recordings of
+	// a cut form's stretches (pieces.go): made, replayed, and refused by
+	// the session.
+	PieceCaptures, PieceReplays, PieceDeclined int
+	// ScanLookups counts the prompt chunks' selections mapped onto a page
+	// space as a sweep (streamBank.scan).
+	ScanLookups, ScanPages int
 	// CardBlocks counts the streamed block steps run on the card alone,
 	// every selected expert found in the page space (cardhits.go);
 	// CardResumes the submissions one of whose selections missed, run
@@ -1054,8 +1129,13 @@ type Stats struct {
 	// submission was through.
 	CardBlocks, CardResumes, CardRedone, CardHeads, CardReads int
 	// Chains is the submissions that ran several scratch sets' runs as one
-	// (chain.go), and ChainSegments the runs they carried.
-	Chains, ChainSegments int
+	// (chain.go), and ChainRuns the runs they carried.
+	Chains, ChainRuns int
+	// ChainDeclines is the calls a chain was declined for, by reason
+	// (ChainDeclineName). A declined call submits each run on its own, with
+	// the residual read back and uploaded between them -- what a change of
+	// device costs, paid on one card.
+	ChainDeclines [numChainDeclines]int
 }
 
 // add sums another device's counters into this one. Four kinds do not sum: a
@@ -1077,6 +1157,7 @@ func (s *Stats) add(o Stats) {
 	if o.ComposedLanes > 0 && (s.ComposedLanes == 0 || o.ComposedLanes < s.ComposedLanes) {
 		s.ComposedLanes = o.ComposedLanes
 	}
+	s.ComposedSpread += o.ComposedSpread
 	s.Steps.Add(&o.Steps)
 	for i := range s.MatrixLaunches {
 		s.MatrixLaunches[i] += o.MatrixLaunches[i]
@@ -1122,6 +1203,7 @@ func (s *Stats) add(o Stats) {
 	s.ComposerRuns += o.ComposerRuns
 	s.FormedAhead += o.FormedAhead
 	s.FormedInWalk += o.FormedInWalk
+	s.FormedWarm += o.FormedWarm
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
 	s.KernelsShared += o.KernelsShared
@@ -1175,7 +1257,7 @@ func (s *Stats) add(o Stats) {
 	s.Allocated += o.Allocated
 	s.RoundingBytes += o.RoundingBytes
 	s.ReservedPrompt = max(s.ReservedPrompt, o.ReservedPrompt)
-	s.TowerRows = max(s.TowerRows, o.TowerRows)
+	s.RowsBuilt = max(s.RowsBuilt, o.RowsBuilt)
 	s.ReservedStep = max(s.ReservedStep, o.ReservedStep)
 	s.RowsSteps += o.RowsSteps
 	s.RowsComposedWalks += o.RowsComposedWalks
@@ -1240,6 +1322,8 @@ func (s *Stats) add(o Stats) {
 	s.StreamCacheHits += o.StreamCacheHits
 	s.StreamCacheMisses += o.StreamCacheMisses
 	s.StreamCacheShort += o.StreamCacheShort
+	s.SeededPages += o.SeededPages
+	s.SeedOrder = append(s.SeedOrder, o.SeedOrder...)
 	s.CrossBlockEvictions += o.CrossBlockEvictions
 	s.StreamPageOuts += o.StreamPageOuts
 	s.SpaceRejoins += o.SpaceRejoins
@@ -1252,6 +1336,15 @@ func (s *Stats) add(o Stats) {
 	s.MissUpSecs += o.MissUpSecs
 	s.MissHostBytes += o.MissHostBytes
 	s.MissHostSecs += o.MissHostSecs
+	for a := range s.MissArmSecs {
+		s.MissArmSecs[a] += o.MissArmSecs[a]
+		s.MissArmPages[a] += o.MissArmPages[a]
+		s.MissArmSteps[a] += o.MissArmSteps[a]
+		for m := range s.MissByN[a] {
+			s.MissBySecs[a][m] += o.MissBySecs[a][m]
+			s.MissByN[a][m] += o.MissByN[a][m]
+		}
+	}
 	for p := range s.MissUploads {
 		s.MissUploads[p] += o.MissUploads[p]
 		s.MissHosted[p] += o.MissHosted[p]
@@ -1276,6 +1369,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.GraphsOff += o.GraphsOff
+	if s.GraphsOffWhy == "" {
+		s.GraphsOffWhy = o.GraphsOffWhy
+	}
 	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVPagesBack += o.KVPagesBack
@@ -1297,6 +1394,10 @@ func (s *Stats) add(o Stats) {
 	s.RecPointsHomed += o.RecPointsHomed
 	s.RecPointsLoaded += o.RecPointsLoaded
 	s.KVStreamPasses += o.KVStreamPasses
+	if o.KVStreamWidth > 0 && (s.KVStreamWidth == 0 || o.KVStreamWidth < s.KVStreamWidth) {
+		s.KVStreamWidth = o.KVStreamWidth
+	}
+	s.KVStreamDeepest = max(s.KVStreamDeepest, o.KVStreamDeepest)
 	s.KVStreamJoint += o.KVStreamJoint
 	s.ComposedStreamPasses += o.ComposedStreamPasses
 	s.KVStreamDescWrites += o.KVStreamDescWrites
@@ -1304,6 +1405,7 @@ func (s *Stats) add(o Stats) {
 	s.RunPhases += o.RunPhases
 	s.HaloPieces += o.HaloPieces
 	s.SplitPieces += o.SplitPieces
+	s.BlockPieces += o.BlockPieces
 	s.StageOverlaps += o.StageOverlaps
 	s.SubsBeside += o.SubsBeside
 	s.RanBeside += o.RanBeside
@@ -1323,8 +1425,8 @@ func (s *Stats) add(o Stats) {
 	s.EmbedReadBacks += o.EmbedReadBacks
 	s.Heads += o.Heads
 	s.HeadFolds += o.HeadFolds
-	s.TowerChunked += o.TowerChunked
-	s.TowerPhases += o.TowerPhases
+	s.ChunkedSets += o.ChunkedSets
+	s.ChunkedPhases += o.ChunkedPhases
 	s.PickRows += o.PickRows
 	s.ExactPrompts += o.ExactPrompts
 	s.PromptWidthsWarmed += o.PromptWidthsWarmed
@@ -1343,14 +1445,23 @@ func (s *Stats) add(o Stats) {
 	s.ResidentPageBytes += o.ResidentPageBytes
 	s.Submits += o.Submits
 	s.MidReads += o.MidReads
+	s.PieceCaptures += o.PieceCaptures
+	s.PieceReplays += o.PieceReplays
+	s.PieceDeclined += o.PieceDeclined
+	s.ScanLookups += o.ScanLookups
+	s.ScanPages += o.ScanPages
 	s.Replays += o.Replays
+	s.KeptReplays += o.KeptReplays
 	s.CardBlocks += o.CardBlocks
 	s.CardResumes += o.CardResumes
 	s.CardRedone += o.CardRedone
 	s.CardHeads += o.CardHeads
 	s.CardReads += o.CardReads
 	s.Chains += o.Chains
-	s.ChainSegments += o.ChainSegments
+	s.ChainRuns += o.ChainRuns
+	for i := range s.ChainDeclines {
+		s.ChainDeclines[i] += o.ChainDeclines[i]
+	}
 	s.PageIns += o.PageIns
 	s.PageOuts += o.PageOuts
 	s.HeadPageIns += o.HeadPageIns
@@ -1518,6 +1629,29 @@ func (g *devTier) room(n uint64) bool {
 	g.winTrim()
 	n += g.reserved() + g.slack()
 	return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+}
+
+// roomGiving is room(n) as if b bytes this device holds were given back
+// first: n fits where what the device holds less b, and n, fit its budget and
+// its pool. A card whose budget a cache fills to the brim has no room for n
+// as it stands, and every byte of it once the cache goes; asking room(n-b)
+// instead counts the cache's bytes against the room it would make, and
+// refuses what the cache is there to give. Callers hold the device lock.
+func (g *devTier) roomGiving(n, b uint64) bool {
+	g.settleRounding()
+	g.winTrim()
+	n += g.reserved() + g.slack()
+	return g.used+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
+}
+
+// roomGiving is room(n) with b bytes of what the pool holds given back first.
+func (p *Pool) roomGiving(n, b uint64) bool {
+	if p == nil {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.limit == 0 || p.used+n <= p.limit+b
 }
 
 // claim holds n bytes of the pool for this device, beyond what it holds
@@ -1924,9 +2058,9 @@ type devShared struct {
 	// class (subbudget.go). Guarded by mu.
 	subCost map[int]time.Duration
 	// vis is each non-causal set's sizing and shared k/v pair, by its key
-	// (visrows.go): an encoder's, its decision head's and a tower's are each
+	// (noncausalrows.go): an encoder's, its decision head's and a tower's are each
 	// their own. Guarded by mu.
-	vis map[geoKey]*visState
+	vis map[geoKey]*rowSet
 	// scratch is the budget the device's own buffers hold -- the block
 	// scratches and the staging -- and explicit the running sum of what
 	// charge and refund moved, which a scratch window subtracts so a weight or
@@ -2192,6 +2326,9 @@ type devShared struct {
 	seq uint64
 	// why is where limit came from, in words, for the report.
 	why string
+	// freeAtOpen is what the driver reported free when the tier took the
+	// device, before it allocated anything: 0 where it cannot say.
+	freeAtOpen uint64
 
 	// Per-call staging, grown as needed and reused: a decode matvec is issued
 	// ~127 times per token, and allocating device memory each time would cost
@@ -2239,6 +2376,11 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
+	// refusedRoom is what the last refusal for room left: the bytes a resident
+	// block could still have taken once it was over, and the room report it
+	// was made at. A block whose weights alone are above avail is refused
+	// while the report stands without being read (DeclineSize).
+	refusedRoom roomMemo
 	// space is the model's expert page space on this card, nil for none
 	// (makeSpace); formStride and formSheets are the slot and the sheets
 	// the forms over a space are made at (formedFor); unseeded says a block
@@ -2265,7 +2407,11 @@ type devShared struct {
 	borrowed bool
 	// The pager's state. A block's weights live in a slot and may leave; its KV
 	// cache, norms and biases may not, having no backing store. See page.go.
-	widest uint64 // the widest block's pageable bytes seen on this device
+	// widest is the widest pageable bytes this device HOLDS -- a block's or
+	// the streamed projection's. A placement raises it and a release
+	// recomputes it from what is left (widestHeld): a width that outlives its
+	// block makes slots() count fewer slots than the card has.
+	widest uint64
 	// imp is this device's zero-copy path, set at New only when the device both
 	// offers one and has a unified heap. See importing().
 	imp       backend.HostImport
@@ -2304,6 +2450,9 @@ type devShared struct {
 	// launch is launchWords' answer, asked once where launchSet.
 	launch    int
 	launchSet bool
+	// threads is residentThreads' answer, asked once where threadsSet.
+	threads    int
+	threadsSet bool
 }
 
 // GPU serves decode matvecs and whole blocks from one or more devices. It is a
@@ -2586,21 +2735,23 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why = "the caller set it"
 	}
 	cnt, _ := s.Dev.(backend.AllocCounter)
+	free, _, _ := s.Dev.Mem()
 	ownAlloc, ownCnt := ownCount(s.Dev, cnt)
 	g.devs = append(g.devs, newDevice(&devShared{
-		Config:   cfg,
-		tot:      Stats{Device: label(s.Dev, i)},
-		dev:      s.Dev,
-		cnt:      cnt,
-		ownAlloc: ownAlloc,
-		ownCnt:   ownCnt,
-		pool:     pool,
-		why:      why,
-		ord:      i,
-		name:     DeviceName(s.Name),
-		res:      map[resKey]*resident{},
-		limit:    limit,
-		floor:    s.Floor,
+		Config:     cfg,
+		freeAtOpen: free,
+		tot:        Stats{Device: label(s.Dev, i)},
+		dev:        s.Dev,
+		cnt:        cnt,
+		ownAlloc:   ownAlloc,
+		ownCnt:     ownCnt,
+		pool:       pool,
+		why:        why,
+		ord:        i,
+		name:       DeviceName(s.Name),
+		res:        map[resKey]*resident{},
+		limit:      limit,
+		floor:      s.Floor,
 		// The pool's limit is read below, once it is the pool's.
 		keepCap: limit,
 	}))
@@ -2828,7 +2979,7 @@ func (d *devTier) stats() Stats {
 	if bb := d.bbs[d.promptW]; d.stepW == 0 && d.StepRows > 0 && bb != nil && bb.ragLogits != nil {
 		s.ReservedStep = d.promptW
 	}
-	s.TowerRows = d.towerVis().cap
+	s.RowsBuilt = d.runRowSet().cap
 	s.Allocated, s.RoundingBytes = uint64(d.allocated()), d.rounding
 	s.BlockForms = append([]int(nil), d.blockForms...)
 	s.PromptForms = append([]int(nil), d.promptFormed...)
@@ -3066,6 +3217,7 @@ func (g *devTier) dropGraph() {
 			delete(l.recs, k)
 		}
 		l.dropChains(0, true)
+		l.dropPieces(0, true)
 		freeStaleOf(l)
 	})
 }
@@ -3976,4 +4128,39 @@ func (g *GPU) FormKernels() []FormKernels {
 		d.mu.Unlock()
 	}
 	return out
+}
+
+// roomMemo is a refusal for room remembered until the device may have gained
+// some (roomGen, and the pool's).
+type roomMemo struct {
+	set   bool
+	avail uint64
+	gen   uint64
+}
+
+// roomReport is the device's room report: it moves whenever this device or
+// its pool may have gained room.
+func (g *devTier) roomReport() uint64 { return g.roomGen.Load() + g.pool.gen.Load() }
+
+// rememberNoRoom records the room left after a refusal for room. Callers
+// hold g.mu, after the refusal's own releases.
+func (g *devTier) rememberNoRoom() {
+	var avail uint64
+	if used := g.used + g.reserved() + g.slack(); used < g.limit {
+		avail = g.limit - used
+	}
+	if free, total, err := g.dev.Mem(); err == nil && total > 0 && !unified(g.dev) {
+		avail = min(avail, free)
+	}
+	g.refusedRoom = roomMemo{set: true, avail: avail, gen: g.roomReport()}
+}
+
+// knownNoRoom reports that a resident block of total bytes is refused for
+// room without being read: the last refusal for room stands (nothing has been
+// given back since), and the block's weights alone are above what was left
+// then. A block costs at least what its planes hold; an eighth is left off
+// for the rounding the container's figure carries. Callers hold g.mu.
+func (g *devTier) knownNoRoom(total uint64) bool {
+	m := g.refusedRoom
+	return m.set && m.gen == g.roomReport() && total-total/8 > m.avail
 }

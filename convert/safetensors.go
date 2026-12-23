@@ -106,7 +106,11 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, err
 	}
 	defer merge.Close()
-	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, nil, o.statedSource, merge)
+	dir := hfDir{meta, name}
+	if o.projectorLib, err = projectorsIn(dir, o.projectors); err != nil {
+		return nil, err
+	}
+	s, err := hfSourceWith(dir, open, o.modelJSON, o.textOnly, o.projectorLib, nil, o.statedSource, merge)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +126,7 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, err
 	}
 	if o.motion != "" {
-		if err := attachMotion(s, o.motion, o.taken); err != nil {
+		if err := attachMotion(s, o.motion, o.taken, o.projectorLib); err != nil {
 			return nil, err
 		}
 	}
@@ -137,7 +141,7 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 	}
 	s.Origin = originOf(name, open)
 	stateToolForm(s, o.taken)
-	return jlm.Write(dst, s, fp)
+	return jlm.Write(dst, s.stated(), fp)
 }
 
 // originOf names a model's shards for a resumed write (jlm.Source.Origin). A
@@ -166,7 +170,10 @@ type options struct {
 	pictureStep  func(*jlm.PreStep) // WithPictureStep, GGUF only
 	statedSource func(*jlm.Source)  // WithStatedSource
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
-	modelJSON    string             // WithModelJSON, safetensors only
+	modelJSON    string             // WithModelJSON
+	textOnly     bool               // WithTextOnly, safetensors only
+	projectors   string             // WithProjectors
+	projectorLib []byte             // its bytes, or a projectors.json beside the model (projectorsIn)
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
 	adapters     []string           // WithAdapters, safetensors only
 	motion       string             // WithMotion, safetensors only
@@ -180,6 +187,37 @@ type options struct {
 // adapters over a base model it names.
 func WithWeights(dir string) Option {
 	return func(o *options) { o.weights = dir }
+}
+
+// WithProjectors converts by the projectors.json at path, its entries merged
+// over the built-in library's: a projector is a statement over the tower's
+// ops, so one this build does not ship is supplied as a file rather than as
+// code. A safetensors model takes one beside it (projectorsFile) where the
+// caller names none.
+func WithProjectors(path string) Option {
+	return func(o *options) { o.projectors = path }
+}
+
+// projectorsFile is the name a projector library takes beside a model, as
+// model.json is a statement beside one.
+const projectorsFile = "projectors.json"
+
+// projectorsIn is the projector library a conversion reads over the built-in
+// one: the caller's (WithProjectors), or the one beside the model, and none
+// where there is neither -- the order hfArchFor reads a model.json in. dir's
+// fs is nil for a GGUF, which is a file rather than a directory of its own.
+func projectorsIn(dir hfDir, caller string) ([]byte, error) {
+	if caller != "" {
+		b, err := os.ReadFile(caller)
+		if err != nil {
+			return nil, fmt.Errorf("convert: the projectors.json asked for: %w", err)
+		}
+		return b, nil
+	}
+	if dir.fs == nil || !dir.has(projectorsFile) {
+		return nil, nil
+	}
+	return dir.read(projectorsFile)
 }
 
 // hfMetaDir is the directory a source's config.json is read from.
@@ -236,7 +274,7 @@ func WithQ8() Option { return func(o *options) { o.q8 = true } }
 // read as its values, whatever its shape. Routers stay float: a flipped top-k
 // selection is a different model, not a noisier one. Vectors, convolution taps
 // and ragged k are carried as they are.
-func quantizeMatrices(s *jlm.Source) error {
+func quantizeMatrices(s *source) error {
 	values, err := readAsValues(s)
 	if err != nil {
 		return err
@@ -281,7 +319,7 @@ type pageRole struct {
 
 // readAsValues is every block tensor s's stated graphs bind to an op other
 // than a matrix product, by its page and role.
-func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
+func readAsValues(s *source) (map[pageRole]bool, error) {
 	c := s.Config
 	names, err := readTensorNames()
 	if err != nil {
@@ -289,7 +327,7 @@ func readAsValues(s *jlm.Source) (map[pageRole]bool, error) {
 	}
 	values := map[pageRole]bool{}
 	for li := range c.Blocks.Of {
-		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, names).facts)
+		g, err := graph.Decode([]byte(c.Blocks.Graph(li)), li, blockFactsOf(c, s, li, jlm.OwnerTokens, names).facts)
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d's stated graph: %w", li, err)
 		}
@@ -410,22 +448,24 @@ func (d hfDir) path(f string) string          { return filepath.Join(d.name, f) 
 func (d hfDir) String() string                { return d.name }
 
 // hfSourceOf translates a HuggingFace directory into the container's own terms.
-func hfSourceOf(dir hfDir, shards []*safetensors.File) (*jlm.Source, error) {
-	return hfSourceWith(dir, shards, "", nil, nil, nil)
+func hfSourceOf(dir hfDir, shards []*safetensors.File) (*source, error) {
+	return hfSourceWith(dir, shards, "", false, nil, nil, nil, nil)
 }
 
-// hfSourceWith is hfSourceOf by the caller's model.json, where there is one,
-// each feature its blocks take added to taken where that is not nil.
-func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken map[string]bool,
-	stated func(*jlm.Source), merge *loraMerge) (*jlm.Source, error) {
+// hfSourceWith is hfSourceOf by the caller's model.json and projectors.json,
+// where there is one of either, each feature its blocks take added to taken
+// where that is not nil.
+func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textOnly bool, projectorLib []byte, taken map[string]bool,
+	stated func(*jlm.Source), merge *loraMerge) (*source, error) {
 	hc, err := readHFConfig(dir)
 	if err != nil {
 		return nil, err
 	}
-	ha, err := hfArchFor(dir, hc, modelJSON)
+	ha, err := hfArchFor(dir, hc, modelJSON, projectorLib)
 	if err != nil {
 		return nil, err
 	}
+	ha.textOnly = textOnly
 
 	// One directory over every shard, refusing a name carried twice (a broken
 	// download; taking either silently converts half a model).
@@ -484,7 +524,17 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := localAxes(cfg); err != nil {
 		return nil, err
 	}
-	s := &jlm.Source{Config: cfg.Config}
+	s := newSource(&jlm.Source{Config: cfg.Config})
+	if ha.picture != nil {
+		v, err := ha.picture(cfg)
+		if err != nil {
+			return nil, err
+		}
+		if err := processorNormalisation(dir, v); err != nil {
+			return nil, err
+		}
+		s.front = v
+	}
 
 	voc, err := hfVocabOf(dir, cfg.NVocab)
 	if err != nil {
@@ -618,6 +668,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 		}
 		e := jlm.Tensor{Role: role, Block: block, Index: -1, Type: ty,
 			NDim: uint8(len(shape)), Name: name}
+		e.Owner = ha.ownerOf(name)
 		// The shape is reversed and no byte moves: safetensors lists axes
 		// slowest-first, C-contiguous, so a Linear weight is [out, in]; this
 		// container's Dims are ne0-fastest, so the same bytes are [in, out].
@@ -724,7 +775,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := labelsFit(cfg, s); err != nil {
 		return nil, err
 	}
-	if err := StateActivations(cfg, s); err != nil {
+	if err := StateActivations(cfg, s.Source); err != nil {
 		return nil, err
 	}
 	if err := unrollBlocks(cfg, s); err != nil {
@@ -760,14 +811,61 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err := StateRevision(cfg); err != nil {
 		return nil, err
 	}
-	if stated != nil {
-		stated(s)
-	}
-	if g != nil {
-		if err := StateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
+	ownTensors(s)
+	// The picture blocks' statement is read once their tensors are on the
+	// source: it refuses a source missing one it requires, by name.
+	if s.front != nil {
+		raw, err := dir.read("config.json")
+		if err != nil {
 			return nil, err
 		}
-		if err := StateFront(s.Config, s, taken); err != nil {
+		src, err := hfKeys(raw)
+		if err != nil {
+			return nil, err
+		}
+		// The options a GGUF's tower takes (a processor config, a picture
+		// step, a longest edge) are that path's; what reaches this one is the
+		// features being counted and the projector library it converts by.
+		if s.front.Statement, err = statedTower(s, src, options{taken: taken, projectorLib: projectorLib}); err != nil {
+			return nil, err
+		}
+	}
+	if stated != nil {
+		stated(s.Source)
+	}
+	if g != nil {
+		ownTensors(s)
+		// Each further run of blocks states its own blocks' graphs, at its
+		// place in its own inventory and at its place in the model's block
+		// space. The runs the record states are where they land.
+		if s.front != nil {
+			raw, err := dir.read("config.json")
+			if err != nil {
+				return nil, err
+			}
+			rsrc, err := hfKeys(raw)
+			if err != nil {
+				return nil, err
+			}
+			rc := runConfig(s.front)
+			tn, err := readTensorNames()
+			if err != nil {
+				return nil, err
+			}
+			for i := range ha.blockRuns {
+				gs, err := stateRunGraphs(ha.blockRuns[i], rc, s, int(s.front.NLayer), int(cfg.NLayer), rsrc, tn, taken)
+				if err != nil {
+					return nil, err
+				}
+				if gs != nil {
+					s.Config.Runs = jlm.WithRunGraphs(runsOf(s.Config, s.front), jlm.ReadsPixels, gs)
+				}
+			}
+		}
+		if err := stateBlockGraphs(cfg, s, g, cfg.keys, taken); err != nil {
+			return nil, err
+		}
+		if err := StateFront(s.Config, s.Source, taken); err != nil {
 			return nil, err
 		}
 	}
@@ -776,7 +874,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 
 // labelsFit holds a token classifier's labels to its classifier: a label a
 // row of it.
-func labelsFit(c *Config, s *jlm.Source) error {
+func labelsFit(c *Config, s *source) error {
 	if len(c.TokenLabels) == 0 {
 		return nil
 	}
@@ -972,6 +1070,16 @@ func stackBanks(banks map[bankKey][]*jlm.Tensor, c *Config) ([]jlm.Tensor, error
 
 // hfHeadDimV is the value head's width. jlm.Config stores zero where it equals
 // HeadDim, so every reader has to ask rather than read the field.
+// hfHeadDimVAt is block b's value head width, b's geometry being g: the
+// block's own key head where the container states no value width of its own,
+// which is every model whose value head is its key head.
+func hfHeadDimVAt(c *Config, g jlm.Geom) uint32 {
+	if c.HeadDimV != 0 {
+		return c.HeadDimV
+	}
+	return g.HeadDim
+}
+
 func hfHeadDimV(c *Config) uint32 {
 	if c.HeadDimV != 0 {
 		return c.HeadDimV
@@ -1144,11 +1252,35 @@ type hfArch struct {
 	// explicit list, not a skip: an unrecognised name is still a refusal.
 	ignore map[string]bool
 	// ignorePrefix names whole subtrees the container does not carry -- a
-	// vision tower this converter does not build -- by their prefix. Like
-	// ignore it is a list, so a name outside it is still identified or refused.
+	// head it converts separately -- by their prefix. Like ignore it is a
+	// list, so a name outside it is still identified or refused, and a plan
+	// names every prefix it leaves behind with the count it covers.
 	ignorePrefix []string
+	// textOnly is WithTextOnly: the caller asked for the model this statement
+	// states and nothing else, so an unstated subtree is left behind instead
+	// of refused.
+	textOnly bool
+	// unstatedPrefix names the subtrees the file says it does not state,
+	// each with what it lacks. A name under one is REFUSED, where a name
+	// under ignorePrefix is dropped: a tower dropped at conversion is a
+	// text-only container out of a checkpoint that sees, reported as a
+	// success.
+	unstatedPrefix []mjUnstated
+	// statedIn is the statement file, for the refusals that name it.
+	statedIn string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
+	// picture, where the statement names a picture side, is what its blocks
+	// are: the numbers the library's statement reads, from the source's own
+	// configuration.
+	picture func(*Config) (*vision, error)
+	// blockRuns are further runs of blocks the statement names, each by the
+	// prefix its tensors carry and the role each name past the index takes.
+	// A model whose container holds a second array of blocks -- the ones
+	// whose graphs read a picture -- states them here, so a block is stated
+	// as a block whatever its graphs read. A role says which array it sits
+	// in (jlm.Role.Vision), so the index in the name is the index in its run.
+	blockRuns []hfBlockRun
 	// expertPrefix is the block suffix before an expert's index, and expert
 	// maps what follows the index onto a bank role: HuggingFace ships one
 	// matrix per expert, the container one bank per role (stackBanks).
@@ -1258,31 +1390,77 @@ func HFClasses() []string {
 	return names
 }
 
+// ignoredBy is the statement's entry that names a tensor the container does
+// not carry -- a whole name, a prefix, or a name relative to a block -- and
+// "" for one it carries or refuses. identify and a plan read the rule here,
+// so what a plan reports is what the conversion leaves behind.
+func (a *hfArch) ignoredBy(name string) string {
+	if a.textOnly {
+		for _, u := range a.unstatedPrefix {
+			if strings.HasPrefix(name, u.Prefix) {
+				return u.Prefix
+			}
+		}
+	}
+	if a.ignore[name] {
+		return name
+	}
+	for _, p := range a.ignorePrefix {
+		if strings.HasPrefix(name, p) {
+			return p
+		}
+	}
+	if a.blockPrefix != "" && strings.HasPrefix(name, a.blockPrefix) {
+		if _, rest, err := leadingIndex(name, name[len(a.blockPrefix):]); err == nil && a.ignore[rest] {
+			return rest
+		}
+	}
+	return ""
+}
+
 // identify turns a HuggingFace tensor name into the triple a container stores.
 // An unrecognised name is a refusal, as on the GGUF side. expert is the
 // expert's index for a per-expert matrix and -1 otherwise. kinds is
 // Config.LayerKinds, empty for a non-hybrid; it selects blockLinear for the
 // recurrent layers.
 func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, block, expert int32, ignored bool, err error) {
-	if a.ignore[name] {
+	if a.ignoredBy(name) != "" {
 		return 0, 0, -1, true, nil
 	}
-	for _, p := range a.ignorePrefix {
-		if strings.HasPrefix(name, p) {
-			return 0, 0, -1, true, nil
+	for _, u := range a.unstatedPrefix {
+		if strings.HasPrefix(name, u.Prefix) {
+			return 0, 0, -1, false, fmt.Errorf("convert: tensor %q: %s states no %s for the %q subtree "+
+				"its source carries: a model published with a tower converts with it or not at all, so "+
+				"this is a refusal, which -text-only converts past: %w",
+				name, a.statedIn, u.Lacks, u.Prefix, ErrUnstated)
 		}
 	}
 	rest := name
 	block = jlm.DenseBlock
+	for _, run := range a.blockRuns {
+		if rr, ok := run.model[name]; ok {
+			return rr, jlm.DenseBlock, -1, false, nil
+		}
+		if !strings.HasPrefix(name, run.prefix) {
+			continue
+		}
+		n, r, err := leadingIndex(name, name[len(run.prefix):])
+		if err != nil {
+			return 0, 0, -1, false, err
+		}
+		if rr, ok := run.roles[r]; ok {
+			return rr, n, -1, false, nil
+		}
+		return 0, 0, -1, false, fmt.Errorf("convert: tensor %q: %q has no role in this "+
+			"container's vocabulary; a tensor dropped at conversion is a model that "+
+			"loads and is wrong, so this is a refusal", name, r)
+	}
 	if strings.HasPrefix(rest, a.blockPrefix) {
 		n, r, err := leadingIndex(name, rest[len(a.blockPrefix):])
 		if err != nil {
 			return 0, 0, -1, false, err
 		}
 		block, rest = n, r
-		if a.ignore[rest] {
-			return 0, 0, -1, true, nil
-		}
 		if int(block) < len(kinds) && kinds[block] == jlm.LayerLinearAttn {
 			if rr, ok := a.blockLinear[rest]; ok {
 				return rr, block, -1, false, nil
@@ -1353,8 +1531,8 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 	kvrows := uint64(g.NKVHead) * uint64(g.HeadDim)
 	// The output projection reads the value head, which differs from the key
 	// head only under MLA (HeadDimV is zero elsewhere).
-	vrows := uint64(c.NHead) * uint64(hfHeadDimV(c))
-	embd, ffn, vocab := uint64(c.NEmbd), uint64(c.NFFN), uint64(c.NVocab)
+	vrows := uint64(c.NHead) * uint64(hfHeadDimVAt(c, g))
+	embd, ffn, vocab := uint64(c.NEmbd), uint64(g.NFFN), uint64(c.NVocab)
 	exp, fexp := uint64(c.NExpert), uint64(c.NFFNExp)
 	lat, nope := uint64(c.KVLoraRank), uint64(c.HeadDim)-uint64(c.NRot)
 	heads, qlat := uint64(c.NHead), uint64(c.QLoraRank)
@@ -1379,12 +1557,12 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 		if c.Flags.Has(jlm.FlagQKNormWide) {
 			return want(qrows)
 		}
-		return want(uint64(c.HeadDim))
+		return want(uint64(g.HeadDim))
 	case jlm.RoleAttnKNorm:
 		if c.Flags.Has(jlm.FlagQKNormWide) {
 			return want(kvrows)
 		}
-		return want(uint64(c.HeadDim))
+		return want(uint64(g.HeadDim))
 	case jlm.RoleRouter:
 		return want(embd, exp)
 	case jlm.RoleExpGateBank, jlm.RoleExpUpBank:
@@ -1404,7 +1582,7 @@ func hfCheckShape(e *jlm.Tensor, c *Config) error {
 	case jlm.RoleAttnK:
 		return want(embd, kvrows)
 	case jlm.RoleAttnV:
-		return want(embd, uint64(g.NKVHead)*uint64(hfHeadDimV(c)))
+		return want(embd, uint64(g.NKVHead)*uint64(hfHeadDimVAt(c, g)))
 	case jlm.RoleAttnOut:
 		return want(vrows, embd)
 

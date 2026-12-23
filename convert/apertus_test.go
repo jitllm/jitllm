@@ -28,7 +28,7 @@ func TestApertusFoldsItsActivation(t *testing.T) {
 	if c.Name != "apertus" || !c.Flags.Has(jlm.FlagQKNorm) || !c.Flags.Has(jlm.FlagRopeNeox) {
 		t.Fatalf("arch %v flags %v", c.Name, c.Flags)
 	}
-	s := &jlm.Source{Config: c.Config}
+	s := newSource(&jlm.Source{Config: c.Config})
 	if err := statedGathers(c, s, f, "blk."); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestApertusFoldsItsActivation(t *testing.T) {
 	if c, err = configOf(f); err != nil {
 		t.Fatal(err)
 	}
-	if err := statedGathers(c, &jlm.Source{Config: c.Config}, f, "blk."); err == nil {
+	if err := statedGathers(c, newSource(&jlm.Source{Config: c.Config}), f, "blk."); err == nil {
 		t.Fatal("an Apertus with no xielu.eps converted")
 	}
 }

@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -983,18 +984,30 @@ func (g *devTier) markStream(li int, on bool) {
 // caller paging the block's experts names its base as total.
 func (g *GPU) DeclineSize(li int, total, bank uint64) string {
 	var widest uint64
+	held := false
 	for _, d := range g.devs {
 		d.mu.Lock()
 		streams := d.StreamExperts || d.stream[li]
 		lim := d.limit
+		holds := d.layers[li] != nil
+		known := !holds && d.knownNoRoom(total)
 		d.mu.Unlock()
-		if streams || total <= lim {
+		if streams || total <= lim && !known {
 			return ""
 		}
 		widest = max(widest, lim)
+		if known && total <= lim {
+			held = true
+		}
 	}
 	if len(g.devs) == 0 {
 		return ""
+	}
+	if held {
+		return fmt.Sprintf("the card has no room for a block this size beside the blocks placed (budget %.2f GiB; "+
+			"a refusal for room stands and nothing has been given back since), so its weights were not read, "+
+			"and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- "+
+			"swaps it through the device instead)", float64(widest)/(1<<30))
 	}
 	// No block index or byte count in the text: placement groups identical
 	// reasons, and ninety-two lines that differ by a number say one thing.
@@ -1047,7 +1060,7 @@ func (g *GPU) endPlacement() {
 	}
 	if !g.NoStreamWarm {
 		for _, d := range g.devs {
-			d.warmStreams()
+			d.warmStreams(true)
 		}
 	}
 	for _, d := range g.devs {
@@ -1091,6 +1104,7 @@ func (g *devTier) sizeSpace() {
 		g.prewarmComposed()
 	}
 	g.formRowWalks()
+	g.fillSpaceFromUses()
 }
 
 // spaceRoom is the room the card's page space leaves beside it for what
@@ -1129,11 +1143,13 @@ func (g *devTier) spaceRoom() uint64 {
 	return n
 }
 
-// streamedBanks is the bytes the frames hold for every bank this card
-// streams, and the largest one. Callers hold g.mu.
-func (g *devTier) streamedBanks() (all, largest uint64) {
+// streamedBanks is the bytes this card's frames over f hold for every bank
+// it streams out of them: a bank streamed out of the host's frames
+// (streamBank.host) is the host's to hold. Callers hold g.mu.
+func (g *devTier) streamedBanks(f *jlm.File) uint64 {
+	var all uint64
 	for _, l := range g.layers {
-		if l == nil || l.stream == nil {
+		if l == nil || l.stream == nil || l.stream.host || l.stream.fr == nil || l.stream.fr.File() != f {
 			continue
 		}
 		st := l.stream
@@ -1144,14 +1160,10 @@ func (g *devTier) streamedBanks() (all, largest uint64) {
 			}
 		}
 		// The frames hold an expert page whole, whatever its sheets.
-		if st.fr != nil {
-			each = max(each, int(st.fr.File().ExpertPageBytes(st.li)))
-		}
-		b := uint64(each) * uint64(st.nExpert)
-		all += b
-		largest = max(largest, b)
+		each = max(each, int(f.ExpertPageBytes(st.li)))
+		all += uint64(each) * uint64(st.nExpert)
 	}
-	return all, largest
+	return all
 }
 
 // uncachedStreams is the streamed blocks on their plain bank. Callers hold
@@ -1294,7 +1306,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 		return true
 	}
 	sp := g.space
-	if sp == nil || !g.room(n-min(n, sp.bytes())) {
+	if sp == nil || !g.roomGiving(n, sp.bytes()) {
 		return false
 	}
 	return g.shrinkSpace(n)
@@ -1992,6 +2004,14 @@ func (g *GPU) ChunkRows() int {
 			return 1
 		}
 	}
+	// Cards in a pipeline each take the chunk's pieces in turn (pipeline),
+	// which a block at a time would serialise.
+	if len(held) != 1 {
+		return 0
+	}
+	if r := held[0].streamedRows(0, math.MaxInt); r > batchWidth {
+		return r
+	}
 	return 0
 }
 
@@ -2267,6 +2287,101 @@ func (g *GPU) pieces(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTa
 		}
 	}
 	return true
+}
+
+// blocks runs rows wider than one submission a block at a time: each block
+// takes every piece of the chunk before the next block starts. A block that
+// streams its experts through the card's page space fills each page once for
+// the whole chunk, where a piece through every block in turn would fill the
+// space for the pieces after it again: the bytes a chunk streams follow the
+// experts its rows select, not its pieces. Each piece is its rows of the
+// residual, read back to the host after its block, so a piece's block sees the
+// history and recurrent state of the pieces before it as it does in order.
+func (g *GPU) blocks(sid uint64, rs []run, pos, n int, x []float32, cs nn.RopeTables) bool {
+	ns := rs[0].dev.streams()
+	e := len(x) / n / ns
+	for _, rn := range rs {
+		side := rn.dev.sideOf(sid)
+		defer rn.dev.sideAtOf(sid, side, 0, n)
+		if ns > 1 && !rn.dev.realEmbedOf(sid) {
+			return false
+		}
+		for li := rn.lo; li < rn.hi; li++ {
+			w := rn.dev.wholeRows(sid, li, li+1)
+			for lo := 0; lo < n; lo += w {
+				cnt := min(w, n-lo)
+				xs := rn.dev.streamCut(x, ns, e, lo, cnt, n)
+				rn.dev.sideAtOf(sid, side, lo, n)
+				if !g.appendCopies(sid, rn.dev, li, li+1, pos+lo, cnt) ||
+					!rn.dev.layersFor(sid, li, li+1, pos+lo, cnt, xs, rn.tables(cs.Rows(lo, lo+cnt, n)), nil) {
+					return false
+				}
+				rn.dev.mu.Lock()
+				rn.dev.Stats.BlockPieces++
+				rn.dev.mu.Unlock()
+				streamPut(x, xs, ns, e, lo, cnt, n)
+			}
+		}
+	}
+	return true
+}
+
+// oneDevice reports whether every run of rs is on one device: a call over
+// several is a pipeline's, and runs its pieces in turn through them.
+func oneDevice(rs []run) bool {
+	for _, r := range rs[1:] {
+		if r.dev != rs[0].dev {
+			return false
+		}
+	}
+	return true
+}
+
+// streamsExperts reports whether a run of rs holds a block streaming its
+// experts through a page space, the blocks that run wide chunks a block at a
+// time (blocks).
+func (g *GPU) streamsExperts(rs []run) bool {
+	for _, rn := range rs {
+		if rn.dev.streamedRows(rn.lo, rn.hi) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// streamedRows is how many rows of one prompt chunk the blocks of [lo, hi)
+// that stream their experts through a page space take whole: the most rows
+// whose selections every such block's pages hold (layer.pagedRows), capped
+// at nn.MaxStreamedPrefillChunk. 0 where no block of the range streams, one's
+// pages are not sized yet, or the space holds every expert of the blocks that
+// share it: nothing is brought to it for a chunk, and a wider one buys no
+// fewer bytes.
+func (d *devTier) streamedRows(lo, hi int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, short := math.MaxInt, false
+	for li := lo; li < min(hi, len(d.layers)); li++ {
+		l := d.layers[li]
+		if l == nil || !l.ok || l.stream == nil || !l.stream.cached() {
+			continue
+		}
+		r := l.pagedRows()
+		if r <= 0 {
+			return 0
+		}
+		rows = min(rows, r)
+		pages := 0
+		for _, b := range l.stream.sp.members {
+			pages += b.nExpert
+		}
+		if l.stream.sp.slots() < pages {
+			short = true
+		}
+	}
+	if rows == math.MaxInt || !short {
+		return 0
+	}
+	return min(rows, nn.MaxStreamedPrefillChunk)
 }
 
 // piecesCutRun reports whether a piece w rows wide of rows [pos, pos+n) of
@@ -2553,6 +2668,18 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 		}
 		return true
 	}
+	if n > batchWidth && oneDevice(rs) && !rs[0].dev.nonCausalAt(lo) && g.streamsExperts(rs) {
+		if !g.blocks(sid, rs, pos, n, x, cs) {
+			return false
+		}
+		if head != nil {
+			if g.split {
+				cs = nn.RopeTables{cs[0]}
+			}
+			return headOfLast(hd, sid, hi, pos, n, x, cs, head)
+		}
+		return true
+	}
 	if n > batchWidth && !rs[0].dev.nonCausalAt(lo) && (g.split || sharesDevice(rs) || g.carriesRows(sid, rs)) {
 		// The pieces go one after another: two runs of one device -- at two
 		// geometries, or either side of another device's after a block
@@ -2582,14 +2709,57 @@ func (g *GPU) layersCall(sid uint64, lo, hi, pos, n int, x []float32, cs nn.Rope
 	if ok, taken := g.chain(sid, &rs, hd, pos, n, x, cs, head, ride); taken {
 		return ok
 	}
-	for i, r := range rs {
-		h := (*nn.Head)(nil)
-		if i == len(rs)-1 {
-			h = ride
+	// Where the whole token is not one chain -- its runs span devices, or a
+	// block gathers from row tables, whose ids are read back and rows read in
+	// mid-block (cutRun) so its run is issued and not recorded -- each maximal
+	// group of consecutive runs on ONE device still is. The residual then
+	// crosses the host once a group instead of once a run: a mixture of three
+	// linear blocks and one attention block over 40, spread on three cards,
+	// is 22 submissions a token unchained and 4 chained. A group that would
+	// ride the head is left to the per-run path, the only one that rides one.
+	for i := 0; i < len(rs); {
+		d := rs[i].dev
+		j := i + 1
+		// A run whose blocks cannot be a segment at all -- a row table's
+		// gather reads its ids back and its rows in mid-block (cutRun) -- is a
+		// group of one, so the runs each SIDE of it still group. Giving the
+		// whole card up for it left Qwen4 at two chains a token over 14 of its
+		// 22 runs, the other 8 submitted one by one.
+		if n != 1 || d.blocksChain(rs[i]) {
+			for j < len(rs) && rs[j].dev == d && (n != 1 || d.blocksChain(rs[j])) {
+				j++
+			}
 		}
-		if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
-			return false
+		// Decode only, as chain() is: chainCall switches the scratch set per
+		// run before it decides, so asking it about a prompt's rows leaves the
+		// set at a decode width and the block is declined for it.
+		if n == 1 && j-i > 1 && (j < len(rs) || ride == nil) {
+			for _, r := range rs[i:j] {
+				if !g.appendCopies(sid, d, r.lo, r.hi, pos, n) {
+					return false
+				}
+			}
+			// A decline has staged the copies above, as chain() does before
+			// layersChain: the per-run path below stages them again.
+			if ok, taken := d.layersChain(sid, rs[i:j], pos, x, cs, nil); taken {
+				if !ok {
+					return false
+				}
+				i = j
+				continue
+			}
 		}
+		for k := i; k < j; k++ {
+			r := rs[k]
+			h := (*nn.Head)(nil)
+			if k == len(rs)-1 {
+				h = ride
+			}
+			if !g.appendCopies(sid, r.dev, r.lo, r.hi, pos, n) || !r.dev.layersFor(sid, r.lo, r.hi, pos, n, x, r.tables(cs), h) {
+				return false
+			}
+		}
+		i = j
 	}
 	if head != nil && ride == nil {
 		// A head-only submission: the blocks are done, x is back on the host,
@@ -2819,7 +2989,7 @@ func (d *devTier) respace() {
 	}
 	d.mu.Unlock()
 	if !d.NoStreamWarm {
-		d.warmStreams()
+		d.warmStreams(false)
 	}
 }
 
@@ -3531,8 +3701,54 @@ func (g *GPU) Placed() []int {
 }
 
 // Crossings is how many times a token's residual stream has to come back to the
-// host because the next block is on a different device: (runs - 1).
+// host because the next block is on a different DEVICE. A device holds one
+// contiguous run of blocks (prepLayer), so it is (devices holding a block - 1).
+//
+// It was (runs - 1), and runsInto cuts a run at a change of scratch set as well
+// as at a change of device: on a hybrid attending at one geometry and
+// recurring at another that counted a set boundary inside one card as a change
+// of device. A 40-block model whose every fourth block attends read 20 of
+// them with every block on the cards, and one with every block on a single
+// card reads 3 for four blocks -- see SetChanges, which is the figure those
+// were.
 func (g *GPU) Crossings() int {
+	rs, ok := g.tokenRuns()
+	if !ok || len(rs) == 0 {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(rs); i++ {
+		if rs[i].dev != rs[i-1].dev {
+			n++
+		}
+	}
+	return n
+}
+
+// SetChanges is how many of a token's submission boundaries are a change of
+// scratch set inside one device rather than a change of device: a model whose
+// blocks attend at more than one geometry runs each geometry in its own set
+// (geomsets.go), and a set boundary cuts the run as a device boundary does.
+// Chained (chain.go) the boundary is a segment of one submission and the
+// residual stays on the card; declined, each run is its own submission, read
+// back and uploaded again like a device change.
+func (g *GPU) SetChanges() int {
+	rs, ok := g.tokenRuns()
+	if !ok || len(rs) == 0 {
+		return 0
+	}
+	n := 0
+	for i := 1; i < len(rs); i++ {
+		if rs[i].dev == rs[i-1].dev {
+			n++
+		}
+	}
+	return n
+}
+
+// tokenRuns is the runs a token's placed blocks take, false where some block
+// below the highest placed one is on no device.
+func (g *GPU) tokenRuns() ([]run, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	hi := -1
@@ -3541,14 +3757,7 @@ func (g *GPU) Crossings() int {
 			hi = li
 		}
 	}
-	rs, ok := g.runs(0, hi+1)
-	if !ok {
-		return 0
-	}
-	if len(rs) == 0 {
-		return 0
-	}
-	return len(rs) - 1
+	return g.runs(0, hi+1)
 }
 
 // ReleasesHostPage asks whichever device took block li. A block no device owns

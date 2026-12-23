@@ -11,7 +11,7 @@ import (
 // ranges do not cover its heads, or a hash on another op is refused.
 func TestNGramHashRoundTrips(t *testing.T) {
 	op := func(h *NGramHash) *Program {
-		return &Program{NIn: 1, Out: 1, Ops: []TowerOp{{Code: TOpNGramRows, Bind: []Role{RoleNGramTable}, Span: 3, Width: 64, Hash: h}}}
+		return &Program{NIn: 1, Out: 1, Ops: []StatedOp{{Code: TOpNGramRows, Bind: []Role{RoleNGramTable}, Span: 3, Width: 64, Hash: h}}}
 	}
 	hash := func() *NGramHash {
 		return &NGramHash{EOS: 2, Image: 7, HeadsPer: 2, Mul: []uint64{3, 5, 11},
@@ -36,7 +36,7 @@ func TestNGramHashRoundTrips(t *testing.T) {
 	wide.Voc[2] = 1<<31 + 1
 	past := hash()
 	past.Off[3] = 1<<32 - 78
-	other := &Program{NIn: 1, Out: 1, Ops: []TowerOp{{Code: TOpSlice, In: []uint16{0}, Width: 4, Hash: hash()}}}
+	other := &Program{NIn: 1, Out: 1, Ops: []StatedOp{{Code: TOpSlice, In: []uint16{0}, Width: 4, Hash: hash()}}}
 	for _, tc := range []struct {
 		name string
 		p    *Program

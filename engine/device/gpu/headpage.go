@@ -56,6 +56,10 @@ func (g *devTier) unstreamHead(bs *blockScratch) {
 		g.pageBytes -= min(g.pageBytes, hp.foot)
 	}
 	g.headPg = nil
+	// streamHead widened the slot to the projection's planes; the blocks the
+	// device still holds are what is left to swap through.
+	g.widest = g.widestHeld()
+	g.Slots = g.slots()
 }
 
 // headVictim says victim takes the projection over best, the block whose

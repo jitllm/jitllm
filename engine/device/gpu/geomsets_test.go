@@ -44,7 +44,7 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
 	for _, k := range []geoKey{ka, kb} {
-		if c := dt.visOf(k).cap; c < n {
+		if c := dt.rowSetOf(k).cap; c < n {
 			t.Fatalf("set %v holds %d rows for a picture of %d", k, c, n)
 		}
 	}
@@ -64,25 +64,25 @@ func TestNonCausalBlocksOfTwoGeometriesRunOnOneCard(t *testing.T) {
 	}
 }
 
-// TestTwoSegmentsOfOneGeometryHoldTheirOwnSets places the blocks of two
+// TestTwoRunsOfOneGeometryHoldTheirOwnSets places the blocks of two
 // stated segments -- the same attention geometry, different segments
-// (nn.LayerPlan.Segment) -- on one card. Each segment's call is one whole
+// (nn.LayerPlan.Run) -- on one card. Each segment's call is one whole
 // run and sizes its own scratch set: a picture reserved in one does not
 // resize the other, and each runs. Keyed by the kind of input a segment
 // reads instead, the two carried one flag between them, shared one set, and
 // sized it to whichever call came last.
 //
 // The violation is in the test: one segment, whose blocks do share a set.
-func TestTwoSegmentsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
+func TestTwoRunsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	a := visionPlan()
-	a.MaxSeq, a.Segment = 4096, 24
+	a.MaxSeq, a.Run = 4096, 24
 	b := visionPlan()
-	b.MaxSeq, b.Segment = 4096, 48
+	b.MaxSeq, b.Run = 4096, 48
 	if geoOf(a) == geoOf(b) || sameRun(geoOf(a), geoOf(b)) {
 		t.Fatalf("two segments at one geometry key one call's set %v", geoOf(a))
 	}
 	one := *b
-	one.Segment = a.Segment
+	one.Run = a.Run
 	if geoOf(a) != geoOf(&one) || !sameRun(geoOf(a), geoOf(&one)) {
 		t.Fatalf("one segment's blocks at one geometry key two sets, %v and %v", geoOf(a), geoOf(&one))
 	}
@@ -96,7 +96,7 @@ func TestTwoSegmentsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	dt := g.devs[0]
 	for li, p := range plans {
 		if !g.PrepLayer(li, p, ws[li]) {
-			t.Fatalf("segment %d's block %d declined: %s", p.Segment, li, g.Err())
+			t.Fatalf("segment %d's block %d declined: %s", p.Run, li, g.Err())
 		}
 	}
 	ka, kb := dt.layers[0].geo, dt.layers[2].geo
@@ -108,16 +108,16 @@ func TestTwoSegmentsOfOneGeometryHoldTheirOwnSets(t *testing.T) {
 	if !g.ReserveRows(0, n) {
 		t.Fatalf("a picture of %d rows refused: %s", n, g.Err())
 	}
-	if c := dt.visOf(ka).cap; c < n {
+	if c := dt.rowSetOf(ka).cap; c < n {
 		t.Fatalf("the first segment's set holds %d rows for a call of %d", c, n)
 	}
-	if c := dt.visOf(kb).cap; c >= n {
+	if c := dt.rowSetOf(kb).cap; c >= n {
 		t.Fatalf("the second segment's set grew to %d rows with the first's", c)
 	}
 	if !g.ReserveRows(2, n) {
 		t.Fatalf("the second segment's %d rows refused: %s", n, g.Err())
 	}
-	if c := dt.visOf(kb).cap; c < n {
+	if c := dt.rowSetOf(kb).cap; c < n {
 		t.Fatalf("the second segment's set holds %d rows for a call of %d", c, n)
 	}
 	cs := make([]float32, a.NEmbd)

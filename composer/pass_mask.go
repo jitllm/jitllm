@@ -18,6 +18,7 @@ func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 		}
 		m := k.clone()
 		changed := false
+		var lw loadWalk
 		// A load several folds read (one position's weight, read for each
 		// element a lane holds) is masked once.
 		masked := map[int]bool{}
@@ -31,7 +32,7 @@ func (p Mask) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 					continue
 				}
 				for _, f := range m.foldsOf(c) {
-					for _, ld := range m.loadsFrom(m.Nodes[f].A, m.Bufs[b].Operand) {
+					for _, ld := range m.loadsFrom(m.Nodes[f].A, m.Bufs[b].Operand, &lw) {
 						nd := m.Nodes[ld]
 						if masked[ld] || !m.holds(nd.Buf, b) || len(nd.Ax) < 2 {
 							continue

@@ -84,8 +84,8 @@ func setF32(t *jlm.Tensor, v []float32) {
 // activation the tower uses maps zero to zero, and the contraction's zero
 // columns then add exactly nothing. The result is the same function with a
 // width every packed kernel, host and device, can read.
-func padFFN(s *jlm.Source) error {
-	v := s.Vision
+func padFFN(s *source) error {
+	v := s.front
 	if v.NFFN%q8Elems == 0 {
 		return nil
 	}
@@ -133,7 +133,7 @@ func padFFN(s *jlm.Source) error {
 
 // tokenRow is the text table's row of token id, dequantized as the text
 // model reads it.
-func tokenRow(s *jlm.Source, id int) ([]float32, error) {
+func tokenRow(s *source, id int) ([]float32, error) {
 	for i := range s.Tensors {
 		t := &s.Tensors[i]
 		if t.Role != jlm.RoleTokenEmbd {
@@ -165,7 +165,7 @@ func tokenRow(s *jlm.Source, id int) ([]float32, error) {
 // markTable writes a picture's marker rows (jlm.RoleVTileMarks): the text
 // table's row of each named token in order, a zero row where a name is
 // empty.
-func markTable(s *jlm.Source, names []string) error {
+func markTable(s *source, names []string) error {
 	ids := map[string]int{}
 	if s.Vocab != nil {
 		for i, tok := range s.Vocab.Tokens {
@@ -198,7 +198,7 @@ func markTable(s *jlm.Source, names []string) error {
 
 // markRows writes a picture's marker rows (jlm.RoleVTileMarks): the text
 // table's row of each token in order, a zero row for -1.
-func markRows(s *jlm.Source, ids []int32) error {
+func markRows(s *source, ids []int32) error {
 	var table []float32
 	k := 0
 	for at, id := range ids {
@@ -218,7 +218,8 @@ func markRows(s *jlm.Source, ids []int32) error {
 	if table == nil {
 		return fmt.Errorf("convert: a marker table of no markers")
 	}
-	e := jlm.Tensor{Role: jlm.RoleVTileMarks, Block: jlm.DenseBlock, Index: -1, Name: "v.token_embd.tile_marks"}
+	e := jlm.Tensor{Role: jlm.RoleVTileMarks, Block: jlm.DenseBlock, Index: -1,
+		Owner: jlm.OwnerOther, Name: "v.token_embd.tile_marks"}
 	setF32Dims(&e, table, uint64(k), uint64(len(ids)))
 	s.Tensors = append(s.Tensors, e)
 	return nil

@@ -111,8 +111,12 @@ type partForm struct {
 	// (cutRun): its codes before split, up to the selection, then the
 	// rest, which read the bank. sel is the own buffer holding the
 	// selection, of selN words, and table the own buffer the step's table
-	// "experts" is written to.
+	// "experts" is written to. A form whose codes alternate by a call's
+	// rows (composer.Band) holds the codes that read the bank or the table
+	// in splitAt: a call is cut before the first of them it launches
+	// (cutAt), split the first of all.
 	split, sel, selN, table int
+	splitAt                 []int
 	// A form over banks in pages whose step may be split by where its
 	// pages are (splits, nn.SplitOut) holds what its routed experts read,
 	// written before split (hin, each hinW floats a row, in
@@ -122,9 +126,11 @@ type partForm struct {
 	hin, hinW []int
 	// A form gathering row tables' rows runs in two halves too
 	// (cutRun): its codes before rowSplit, up to the hash, then the
-	// gathers, each table's rows those of rowSels.
-	rowSplit int
-	rowSels  []partRowSel
+	// gathers, each table's rows those of rowSels; at the first of
+	// rowSplitAt the call launches, as for splitAt.
+	rowSplit   int
+	rowSplitAt []int
+	rowSels    []partRowSel
 	// A form over a history read in passes (composer.History.Passes) runs
 	// each sweep's codes once a pass (streamRun): a selection's, then its
 	// attention's.
@@ -264,6 +270,43 @@ func (g *devTier) launchWords() int {
 	return g.launch
 }
 
+// residentThreads is the threads the card holds resident, which the
+// composer sizes a split's segments and a launch's wave against
+// (composer.Device.Slots): the runtime's own count where it reports one,
+// else the card's profile -- the probe measured the residency where
+// nothing stated it, and a derived profile states the card's units times
+// the threads its architecture documents one holding (cost.Stated.Threads)
+// -- else that same product read here.
+//
+// Metal reports 0, stating its cores and not their threads, and
+// so does a Vulkan device whose driver carries no core-count extension; at
+// 0 the composer sizes from a constant that is one card's count (RULE 11e),
+// and the split, the flash split, the prologue's wave, the lowering's
+// residency and Siblings' join all stop asking the device anything.
+//
+// Asked once, as launchWords is: the profile is a tune-store read and the
+// architecture a parse of archs.json, and neither answer changes while the
+// tier is open.
+func (g *devTier) residentThreads() int {
+	if !g.threadsSet {
+		g.threads = g.dev.Slots()
+		if g.threads <= 0 && g.Profile != nil {
+			if p, ok := g.Profile(g.dev); ok {
+				g.threads = p.Device.Slots
+			}
+		}
+		if g.threads <= 0 {
+			if a, ok := g.dev.(backend.Architected); ok {
+				if arch, err := backend.ArchOf(g.dev.API(), a.Arch()); err == nil {
+					g.threads = units(g.dev) * arch.UnitThreads
+				}
+			}
+		}
+		g.threadsSet = true
+	}
+	return g.threads
+}
+
 // units is the device's multiprocessors where its backend says, else 0.
 func units(d backend.Device) int {
 	if m, ok := d.(backend.MultiprocessorDevice); ok {
@@ -350,13 +393,14 @@ func (g *devTier) composerDevice(lanes int) composer.Device {
 // statedDevice is composerDevice without what is measured or narrowed on
 // the card as it runs: what its API and its make state of it.
 func (g *devTier) statedDevice(lanes int) composer.Device {
-	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.dev.Slots(), Lanes: lanes, Units: units(g.dev),
+	dev := composer.Device{Kind: composer.DeviceGPU, Slots: g.residentThreads(), Lanes: lanes, Units: units(g.dev),
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
 		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
+		dev.LdMatrix = backend.TileLdMatrix(g.dev) && !g.kb.noLdMatrix
 		dev.ScaleRows, dev.ScaleAdd = g.composedScale()
 	}
 	return dev
@@ -371,7 +415,9 @@ func (g *devTier) partRequest(r *composer.Registry, sl *composedPart, rows int) 
 	}
 	g.Stats.ComposedLanes = lanes
 	dev := g.composerDevice(lanes)
-	dev.Tile = g.matrixTile(r, dev, rows)
+	if dev.Tile, err = g.matrixTile(r, dev, rows); err != nil {
+		return composer.Request{}, err
+	}
 	return composer.Request{
 		Graph:    sl.graph,
 		Part:     sl.part,
@@ -491,6 +537,9 @@ func (g *devTier) compilePart(sl *composedPart, codes []composer.Code, rows int)
 		return nil, err
 	}
 	for ci, c := range codes {
+		if slices.Contains(c.Passes, "spread") {
+			g.Stats.ComposedSpread++
+		}
 		geom := composer.Code{Groups: c.Groups, Live: c.Live, LiveUnits: c.LiveUnits, LiveInner: c.LiveInner,
 			LiveGroup: c.LiveGroup, Work: c.Work, Band: c.Band, Cut: c.Cut, Keys: c.Keys, Parts: c.Parts}
 		f.codes = append(f.codes, partCode{k: kerns[ci], groups: c.Groups, width: c.GPU.Group[0], geom: geom,
@@ -895,29 +944,52 @@ func (f *partForm) pagedHalves(gr *graph.Graph, vals map[graph.ValueID]int, own 
 			f.table = i
 		}
 	}
+	f.splitAt = f.splitAt[:0]
 	for ci, args := range f.args {
-		for _, a := range args {
-			if a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table {
-				if f.split < 0 {
-					f.split = ci
-				}
-			}
+		if slices.ContainsFunc(args, func(a partArg) bool {
+			return a.kind == partWeight && jlm.ExpertBank(a.role) || a.kind == partOwn && a.i == f.table
+		}) {
+			f.splitAt = append(f.splitAt, ci)
 		}
+	}
+	if len(f.splitAt) > 0 {
+		f.split = f.splitAt[0]
 	}
 	if f.sel < 0 || f.table < 0 || f.split <= 0 {
 		return fmt.Errorf("a form over banks in pages with no selection, table or code before its banks (%d, %d, %d)", f.sel, f.table, f.split)
 	}
-	written := false
-	for _, args := range f.args[:f.split] {
-		for _, a := range args {
-			written = written || a.kind == partOwn && a.i == f.sel && a.writes
+	// At every call's rows, the codes it launches write the selection
+	// before the first of them that reads the bank.
+	for at := 0; at <= max(rows, 1); at++ {
+		cut := f.cutAt(f.splitAt, at)
+		if cut < 0 {
+			continue
 		}
-	}
-	if !written {
-		return fmt.Errorf("the selection of a bank in pages is written by no code before the codes that read the bank")
+		written := false
+		for ci, args := range f.args[:cut] {
+			written = written || f.codes[ci].geom.RunsAtSome(at) && slices.ContainsFunc(args, func(a partArg) bool {
+				return a.kind == partOwn && a.i == f.sel && a.writes
+			})
+		}
+		if !written {
+			return fmt.Errorf("the selection of a bank in pages is written by no code a call of %d rows launches before the codes that read the bank", at)
+		}
 	}
 	f.splitOuts(gr, vals, rows)
 	return nil
+}
+
+// cutAt is the first of the codes cuts a call of at rows launches, -1 for
+// none: a form's codes may alternate by rows (composer.Band), and a cut
+// before a code the call does not launch is taken before the codes it does
+// launch have written what the cut reads back.
+func (f *partForm) cutAt(cuts []int, at int) int {
+	for _, ci := range cuts {
+		if f.codes[ci].geom.RunsAtSome(at) {
+			return ci
+		}
+	}
+	return -1
 }
 
 // splitOuts finds what a form over banks in pages reads back to split a
@@ -1110,74 +1182,98 @@ func (u *unitLaunches) add(m unitLaunches) {
 	u.parts += m.parts
 }
 
-// launchCodes is launch of the form's codes [lo, hi).
-func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
+// bindCode binds code i of the form to the caller's inputs and outputs, the
+// lane's instance and the part's weights, vectors and tables, into the
+// code's argument list. run is false where the code does not run at this
+// call's rows.
+func (sv *servedPart) bindCode(inst *partInst, in, out []backend.Buf, i int) (bufs []backend.Buf, groups int, run bool, err error) {
 	f, sl := sv.f, &sv.sl
 	at := sv.rows
 	if sv.form > at {
 		at = sv.form
 	}
+	fc := &f.codes[i]
+	if !fc.geom.Runs(at, sv.keys) {
+		return nil, 0, false, nil
+	}
+	bufs = sv.args[i]
+	for j, a := range f.args[i] {
+		var b backend.Buf
+		switch a.kind {
+		case partOwn:
+			b = inst.bufs[a.i]
+		case partIn:
+			b = in[a.i]
+		case partOut:
+			b = out[a.i]
+		case partVector:
+			b = sl.vectors[a.role]
+		case partTable:
+			b = sl.tables[a.table]
+		case partCut:
+			b = sl.tables[tableKey(composer.TableCall)]
+			if sv.form > sv.rows {
+				b = sv.formCalls
+			}
+		case partWeight:
+			r := sl.weights[a.role]
+			if t := rowTableOf(sl.rowTabs, a.role); t != nil {
+				r = t.at(a.from)
+			}
+			if r != nil {
+				b = [3]backend.Buf{r.qs, r.d, r.sc}[a.region]
+			}
+		}
+		if b == nil {
+			return nil, 0, false, fmt.Errorf("the composer's kernel %d (%s) reads %s, which the call site does not hold", i, fc.geom.Name, a.what())
+		}
+		bufs[j] = b
+	}
+	groups = fc.groups
+	if sv.rows > 0 {
+		groups = fc.geom.LiveGroupsFormed(sv.rows, at)
+	}
+	if len(fc.geom.Parts.Count) > 0 {
+		groups = fc.geom.Parts.Launch(groups, sv.keys)
+	}
+	return bufs, groups, true, nil
+}
+
+// counted adds to m the launch of code fc at groups.
+func (m *unitLaunches) counted(fc *partCode, groups int) {
+	if len(fc.geom.Parts.Count) > 0 {
+		m.parts += groups
+	}
+	if fc.matrix {
+		m.matrix++
+	}
+	if fc.attend {
+		m.attend++
+	}
+	if fc.split {
+		m.split++
+	}
+	if fc.whole {
+		m.whole++
+	}
+}
+
+// launchCodes is launch of the form's codes [lo, hi).
+func (sv *servedPart) launchCodes(lc *launcher, inst *partInst, in, out []backend.Buf, lo, hi int) (unitLaunches, error) {
 	var matrix unitLaunches
 	for i := lo; i < hi; i++ {
-		fc, bufs := &f.codes[i], sv.args[i]
-		if !fc.geom.Runs(at, sv.keys) {
+		bufs, groups, run, err := sv.bindCode(inst, in, out, i)
+		if err != nil {
+			return matrix, err
+		}
+		if !run {
 			continue
 		}
-		for j, a := range f.args[i] {
-			var b backend.Buf
-			switch a.kind {
-			case partOwn:
-				b = inst.bufs[a.i]
-			case partIn:
-				b = in[a.i]
-			case partOut:
-				b = out[a.i]
-			case partVector:
-				b = sl.vectors[a.role]
-			case partTable:
-				b = sl.tables[a.table]
-			case partCut:
-				b = sl.tables[tableKey(composer.TableCall)]
-				if sv.form > sv.rows {
-					b = sv.formCalls
-				}
-			case partWeight:
-				r := sl.weights[a.role]
-				if t := rowTableOf(sl.rowTabs, a.role); t != nil {
-					r = t.at(a.from)
-				}
-				if r != nil {
-					b = [3]backend.Buf{r.qs, r.d, r.sc}[a.region]
-				}
-			}
-			if b == nil {
-				return matrix, fmt.Errorf("the composer's kernel %d (%s) reads %s, which the call site does not hold", i, fc.geom.Name, a.what())
-			}
-			bufs[j] = b
-		}
-		groups := fc.groups
-		if sv.rows > 0 {
-			groups = fc.geom.LiveGroupsFormed(sv.rows, at)
-		}
-		if len(fc.geom.Parts.Count) > 0 {
-			groups = fc.geom.Parts.Launch(groups, sv.keys)
-			matrix.parts += groups
-		}
+		fc := &sv.f.codes[i]
 		if err := lc.issue(fc.k, groups, fc.width, bufs...); err != nil {
 			return matrix, err
 		}
-		if fc.matrix {
-			matrix.matrix++
-		}
-		if fc.attend {
-			matrix.attend++
-		}
-		if fc.split {
-			matrix.split++
-		}
-		if fc.whole {
-			matrix.whole++
-		}
+		matrix.counted(fc, groups)
 	}
 	return matrix, nil
 }
@@ -1669,6 +1765,16 @@ func (a *formsAhead) form(r *composer.Registry, req composer.Request) {
 // hold g.mu.
 func (g *devTier) formAhead(walk func()) {
 	n0 := g.composerRuns()
+	g.askAhead(walk)
+	n1 := g.composerRuns()
+	walk()
+	g.FormedAhead += n1 - n0
+	g.FormedInWalk += g.composerRuns() - n1
+}
+
+// askAhead runs walk asking the composer for every part it meets side by
+// side, holding nothing, and returns once they are formed. Callers hold g.mu.
+func (g *devTier) askAhead(walk func()) {
 	a := &formsAhead{slot: make(chan struct{}, runtime.GOMAXPROCS(0))}
 	// What the walk ahead fails at is asked, not failed: the walk after
 	// states it.
@@ -1680,10 +1786,25 @@ func (g *devTier) formAhead(walk func()) {
 	g.LastErr = last
 	fs.setOwn(own)
 	a.wg.Wait()
-	n1 := g.composerRuns()
-	walk()
-	g.FormedAhead += n1 - n0
-	g.FormedInWalk += g.composerRuns() - n1
+}
+
+// warmCodes asks the composer for each block of lis from its plan in ps side
+// by side, as composeCodes does without the walk after: a block offered later
+// finds its forms made.
+func (g *devTier) warmCodes(lis []int, ps []*nn.LayerPlan) {
+	if g.kb.noWarm {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n0 := g.composerRuns()
+	g.askAhead(func() {
+		for i, li := range lis {
+			g.composeCode(li, ps[i])
+		}
+	})
+	g.FormedAhead += g.composerRuns() - n0
+	g.FormedWarm += g.composerRuns() - n0
 }
 
 // composerRuns is the forms the device's composer made rather than found.
@@ -1933,6 +2054,8 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 		// A call of several rows reads every live row's selection, each
 		// expert filled once into the cache: pagedCall holds the call to the
 		// rows its slots hold.
+		st.scan = kind == nn.PartPrompt && !g.NoScan
+		defer func() { st.scan = false }()
 		k, live := len(st.sel), len(st.sel)
 		if f.selN > k {
 			live = min(f.selN, max(sv.rows, 1)*k)
@@ -1956,8 +2079,9 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 	}
 	copy(sv.in[:sv.n], in)
 	copy(sv.out[:sv.m], out)
+	at := max(sv.rows, sv.form)
 	c := formCuts{l: l, uses: uses}
-	c.of(f)
+	c.of(f.cutAt(f.rowSplitAt, at), f.cutAt(f.splitAt, at))
 	if len(f.sweeps) > 0 {
 		return sv.streamRun(g, lc, s, inst, kind, bs, l.kvSrc, l.kvMore, in, out, &c)
 	}
@@ -1977,16 +2101,20 @@ func (sv *servedPart) cutRun(g *devTier, lc *launcher, s backend.Session, bs *bl
 // formCuts is where the host acts in a form's codes (cutRun): its cuts in
 // code order, rowSplit's and split's, those from next on not yet taken,
 // and the block they act on with its session's counts of its experts.
+// rows and split are the cuts the call takes (partForm.cutAt).
 type formCuts struct {
-	at      [2]int
-	n, next int
-	l       *layer
-	uses    []uint32
+	at          [2]int
+	n, next     int
+	rows, split int
+	l           *layer
+	uses        []uint32
 }
 
-// of reads f's cuts.
-func (c *formCuts) of(f *partForm) {
-	first, second := f.rowSplit, f.split
+// of reads a form's cuts the call takes: its gathers' at rows and its
+// banks' in pages at split.
+func (c *formCuts) of(rows, split int) {
+	c.rows, c.split = rows, split
+	first, second := rows, split
 	if first <= 0 || second > 0 && second < first {
 		first, second = second, first
 	}
@@ -2014,24 +2142,24 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 	var ran unitLaunches
 	for cut := c.pending(); cut >= 0 && cut <= hi; cut = c.pending() {
 		c.next++
-		m, err := sv.launchCodes(lc, inst, in, out, lo, cut)
+		m, err := sv.launchPiece(g, lc, inst, in, out, lo, cut)
 		if err != nil {
 			return ran, err
 		}
 		ran.add(m)
 		lo = cut
-		if cut == sv.f.rowSplit {
+		if cut == c.rows {
 			if err := sv.rowsIn(g, s, inst, c.l); err != nil {
 				return ran, err
 			}
 		}
-		if cut == sv.f.split {
-			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses); err != nil {
+		if cut == c.split {
+			if err := sv.pagesIn(g, s, bs, inst, c.l, c.uses, cut == sv.f.split); err != nil {
 				return ran, err
 			}
 		}
 	}
-	m, err := sv.launchCodes(lc, inst, in, out, lo, hi)
+	m, err := sv.launchPiece(g, lc, inst, in, out, lo, hi)
 	ran.add(m)
 	return ran, err
 }
@@ -2039,8 +2167,9 @@ func (sv *servedPart) launchCut(g *devTier, lc *launcher, s backend.Session, bs 
 // pagesIn is cutRun's cut over banks in pages: the selection read back,
 // its experts filled into block l's pages and the page table written -- or,
 // where the step's misses cost less run on the host than uploaded
-// (missUploads), the step split by where its pages are (splitIn).
-func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32) error {
+// (missUploads), the step split by where its pages are (splitIn); only at
+// the cut the split was found at (first, partForm.split).
+func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, uses []uint32, first bool) error {
 	f, st := sv.f, l.stream
 	nExpert, k := st.nExpert, len(st.sel)
 	// The read waits for the codes before it, so it is the drain too.
@@ -2051,14 +2180,32 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	g.MidReads++
 	g.TStreamWait += time.Since(tw)
 	st.count(uses)
+	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
-		if union, _ := st.missed(); union > 0 {
+		union, _ := st.missed()
+		if sv.rows <= 1 {
+			st.noteMiss(union > 0)
+		}
+		if union > 0 {
 			g.hits.tokMiss = true
+			pages = union
 		}
 	}
+	if pages > 0 && sv.rows <= 1 {
+		defer func() {
+			d := time.Since(tm).Seconds()
+			g.MissArmSecs[arm] += d
+			g.MissArmPages[arm] += pages
+			g.MissArmSteps[arm]++
+			m := min(pages, len(g.MissByN[arm])-1)
+			g.MissBySecs[arm][m] += d
+			g.MissByN[arm][m]++
+		}()
+	}
 	if st.cached() {
-		split, err := sv.byCost(g, s, bs, inst, l)
+		split, err := sv.byCost(g, s, bs, inst, l, first)
 		if split || err != nil {
+			arm = 1
 			return err
 		}
 	}
@@ -2122,9 +2269,9 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 // the host (MissUnoffered). A one-row step missing nothing splits where it
 // may, as one the card runs whole. true where the step split: the rest of
 // pagesIn is done.
-func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer) (bool, error) {
+func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, first bool) (bool, error) {
 	out := g.split
-	offered := out != nil && sv.f.splits && l.share >= 0
+	offered := first && out != nil && sv.f.splits && l.share >= 0
 	union, rows := l.stream.missed()
 	if union == 0 {
 		if offered && sv.rows <= 1 {
@@ -2136,7 +2283,10 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if sv.rows > 1 {
 		ph = 1
 	}
-	if g.missUploads(l.stream.sp, union, rows) {
+	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return sv.admitSplit(g, s, bs, inst, l, out, ph)
+	}
+	if g.missUploads(l.stream.sp, union, rows, sv.rows <= 1) {
 		g.MissUploads[ph]++
 		return false, nil
 	}
@@ -2152,6 +2302,38 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	default:
 		g.MissUnoffered[ph]++
 		g.MissUploads[ph]++
+	}
+	return split, err
+}
+
+// admitSplit is byCost's step where nothing pins the choice: the missed
+// pages worth a slot (streamBank.admits) are uploaded, and the host runs the
+// rest where they are, so the space keeps the experts that serve many steps
+// and a page one step selects costs a host run and no upload. true where the
+// step split.
+func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int) (bool, error) {
+	st := l.stream
+	tf := time.Now()
+	st.admit = true
+	err := st.fill(g, s, l, st.nExpert)
+	st.admit = false
+	if err != nil {
+		st.forget()
+		return false, err
+	}
+	g.fillDone(time.Since(tf))
+	st.filled = len(st.items)
+	if st.filled > 0 {
+		g.MissUploads[ph]++
+		g.MissUpBytes += float64(st.filled * st.pageBytes())
+		g.MissUpSecs += time.Since(tf).Seconds()
+		g.StreamFills++
+	}
+	left, _ := st.missed()
+	split, err := sv.splitIn(g, s, bs, inst, l, out)
+	st.filled = 0
+	if split && left > 0 {
+		g.MissHosted[ph]++
 	}
 	return split, err
 }
@@ -2284,9 +2466,10 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 	if rows > 1 {
 		g.SplitRowSteps++
 	}
+	hits = max(hits-st.filled, 0)
 	g.StreamCacheHits += hits
 	g.SplitHits += hits
-	g.SplitMisses += rows*k - hits
+	g.SplitMisses += rows*k - hits - st.filled
 	st.tab = growU32(st.tab, st.nExpert)
 	for e, slot := range st.slotOf {
 		if slot < 0 {
@@ -3064,6 +3247,16 @@ func (l *layer) ins() int {
 	return len(l.graph.In)
 }
 
+// writes is the outputs block l's graph writes at a step of n residual
+// streams: one each, or the crossing row alone where l is the first half of a
+// block cut in two, which still reads every stream.
+func (l *layer) writes(n int) int {
+	if l.cut > 0 {
+		return 1
+	}
+	return n
+}
+
 // pagedRows is the most rows of a call whose selections a streamed block's
 // pages hold whatever its rows choose: any number where the space holds
 // every expert of the block (a call fills each expert once, however many
@@ -3235,15 +3428,16 @@ func (g *devTier) blockServes(l *layer, li int, p *nn.LayerPlan, bs *blockScratc
 		return fmt.Errorf("its graph binds %v, which the block does not hold", r)
 	case l.linear && !g.recHeld(l, bs):
 		return errors.New("its recurrent state is not where the form steps it")
-	case len(l.graph.Out) != p.Streams() || l.ins() > len(l.graph.Out) && (l.ins() != len(l.graph.Out)+1 || bs.pleIn == nil):
+	case l.writes(p.Streams()) != len(l.graph.Out) || l.ins() > p.Streams() && (l.ins() != p.Streams()+1 || bs.pleIn == nil):
 		// A block reads each residual stream and, past them, the rows'
-		// per-layer inputs, then a split's input (blockIO).
+		// per-layer inputs, then a split's input (blockIO); it writes each
+		// stream, or the crossing row alone where it is a first half.
 		return fmt.Errorf("its graph reads %d inputs and writes %d streams, where the step holds %d streams and per-layer inputs %v",
 			l.ins(), len(l.graph.Out), p.Streams(), bs.pleIn != nil)
 	case l.linear && !l.withAttn:
 		return nil
 	case l.nonCausal:
-		return g.towerServes(l, li, p, bs)
+		return g.runServes(l, li, p, bs)
 	case pk == nil || g.kvp == nil || g.kvp.layers[g.viewKey(l.kvSrc)] == nil:
 		// A block sharing another's history reads its source's pool.
 		return fmt.Errorf("%w: no paged history on the device", errStepCond)
@@ -3339,7 +3533,7 @@ func (g *devTier) bindRec(sv *servedPart, bs *blockScratch, sid uint64, l *layer
 // form writes over x.
 func (g *devTier) servedStep(bs *blockScratch, l *layer, li int, p *nn.LayerPlan, R int, one bool) (sv *servedPart, inst *partInst, cp *servedPart, err error) {
 	if l.nonCausal {
-		return g.towerStep(bs, l, li, p, R)
+		return g.runStep(bs, l, li, p, R)
 	}
 	rcs := bs.cs
 	qOff := bs.zero
@@ -3399,15 +3593,22 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 		out[0] = bs.cut
 	}
 	ins, outs := in[:], out[:]
-	if len(l.graph.Out) > 1 {
+	streams := len(l.graph.Out)
+	if l.cut > 0 {
+		streams = bs.p.Streams()
+	}
+	if streams > 1 {
 		var err error
 		if apart {
-			ins, outs, err = bs.servedStreamsApart(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreamsApart(R, streams)
 		} else {
-			ins, outs, err = bs.servedStreams(R, len(l.graph.Out))
+			ins, outs, err = bs.servedStreams(R, streams)
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		if l.cut > 0 {
+			outs = out[:]
 		}
 	}
 	if sv != nil && sv.sl.sideAt > 0 {
@@ -3416,7 +3617,7 @@ func (g *devTier) blockIO(s backend.Session, bs *blockScratch, l *layer, sv *ser
 			return nil, nil, err
 		}
 		bs.sideIns = append(bs.sideIns[:0], ins...)
-		bs.sideIns[len(l.graph.Out)] = v
+		bs.sideIns[streams] = v
 		ins = bs.sideIns
 	}
 	if l.share < 0 {
@@ -3932,8 +4133,9 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		}
 		g.prewarming = false
 	}
-	// A ragged step's tokens at each width the lane holds a scratch for.
-	if !g.NoPromptPrewarm && sampled && bs.sampleGraph != nil {
+	// A ragged step's tokens at each width the lane holds a scratch for,
+	// where the caller states ragged steps (Config.StepRows).
+	if !g.NoPromptPrewarm && g.StepRows > 0 && sampled && bs.sampleGraph != nil {
 		g.prewarming = true
 		for w, bb := range g.bbs {
 			// Over the rows the per-row logits hold (headRows), as the step

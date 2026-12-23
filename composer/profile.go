@@ -80,14 +80,18 @@ func gpuProfile() Profile {
 		Coarsen{Unit: 4},
 		DeadStores{},
 		Parts{Kinds: []PrimKind{PrimMap}},
-		// Slots 30720 is 20 SMs x 1536 (sm_86's per-SM thread limit, CUDA
-		// programming guide): the segment count every device takes, not its
-		// own. The Fill split's workgroup threads follow the device's Slots
-		// where it states them.
-		Split{Slots: 30720, Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
-		Split{Slots: 30720, Max: 32, Block: 32, Kinds: contract},
+		// No split states a thread count of its own, so each sizes its
+		// segments, and so the order a sum is added in, against the resident
+		// threads of the device in front of it (Device.Slots, which
+		// devTier.residentThreads states from the runtime, the card's profile
+		// or its units' documented threads; noProfileSlots only where none
+		// does). The Fill split takes a share of them as its workgroup
+		// limit. Reduction order follows the device by design: the bar is
+		// the coherence band, never bit-identity across devices (RULE 8).
+		Split{Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
+		Split{Max: 32, Block: 32, Kinds: contract},
 		Blocks{Size: 32, Kinds: contract},
-		Split{Slots: 30720, Fill: 0.75, Max: 32, Block: 1, Group: true, Matrix: true, Kinds: []PrimKind{PrimReduce}},
+		Split{Fill: 0.75, Max: 32, Block: 1, Group: true, Matrix: true, Kinds: []PrimKind{PrimReduce}},
 		Split{Parts: 64, Group: true, Kinds: []PrimKind{PrimReduce}},
 		Epilogue{},
 		Recompute{},

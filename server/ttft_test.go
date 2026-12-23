@@ -487,7 +487,7 @@ func TestACancelledRowLeavesItsPromptUnrun(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		r := &row{s: s, ids: p, fed: fed, begun: begun, fresh: true, reset: true,
+		r := &row{s: s, ids: p, total: len(p), fed: fed, begun: begun, fresh: true, reset: true,
 			stream: newStreamText(lm.m.Vocab.NewChatStream().Next, nil),
 			done:   make(chan struct{}), notify: make(chan struct{}, 1)}
 		r.cancelled.Store(true)

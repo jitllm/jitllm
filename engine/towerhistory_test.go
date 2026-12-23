@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jitllm/jitllm/model"
+	"github.com/jitllm/jitllm/format/jlm"
 )
 
 // TestTowerHoldsOneBlocksHistory encodes a picture through stated towers on
@@ -23,10 +23,10 @@ func TestTowerHoldsOneBlocksHistory(t *testing.T) {
 			encode := func(spent bool) ([]float32, *kvCache) {
 				s := testInstance(t, m, 64, opts...)
 				t.Cleanup(func() { s.Close() })
-				if runOf(s, model.InputPixels) == nil || runOf(s, model.InputPixels).s.kv == nil {
-					t.Fatalf("the instance holds no tower run: %v", readyOf(s, model.InputPixels))
+				if runOf(s, jlm.ReadsPixels) == nil || runOf(s, jlm.ReadsPixels).s.kv == nil {
+					t.Fatalf("the instance holds no tower run: %v", readyOf(s, jlm.ReadsPixels))
 				}
-				kv := runOf(s, model.InputPixels).s.kv
+				kv := runOf(s, jlm.ReadsPixels).s.kv
 				kv.spent, kv.measure = spent, true
 				rows, err := testEncodePicture(s, img)
 				if err != nil {

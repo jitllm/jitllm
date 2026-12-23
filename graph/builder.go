@@ -281,6 +281,9 @@ type Result struct {
 	Elem  Elem
 	// Rows is Value.Rows.
 	Rows int
+	// Extent is Value.Extent: Rows as an expression in the grid, for a graph
+	// stored once and bound per class.
+	Extent RowExpr
 }
 
 // Emit is one op of kind over in, binding w, with attributes a, reading and
@@ -290,7 +293,8 @@ func (s *Builder) Emit(kind OpKind, in []ValueID, outs []Result, w []Binding, a 
 	ids := make([]ValueID, len(outs))
 	for i, r := range outs {
 		ids[i] = s.value(r.Name, r.Width)
-		s.G.Values[ids[i]].Elem, s.G.Values[ids[i]].Rows = r.Elem, r.Rows
+		v := &s.G.Values[ids[i]]
+		v.Elem, v.Rows, v.Extent = r.Elem, r.Rows, r.Extent
 	}
 	s.G.op(Op{Kind: kind, In: in, Out: ids, Weight: w, Attr: a, Reads: reads, Writes: writes})
 	return ids

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jitllm/jitllm/model"
 	"github.com/jitllm/jitllm/nn"
 )
 
@@ -292,12 +291,17 @@ func (e *Embedder) embedStep(in *Instance, sess []*Session, seqs [][]int32, norm
 
 // embedsAsRows says the instance's embedding runs can go as rows of a
 // routed step across sessions: a causal model whose readout pools each
-// sequence's rows of one stream, with no tower and no row windows, and a
-// block on a device that steps the sessions' rows as one pass over its
-// weights. The CPU device runs a step's sessions one after another
-// (cpudev's sessionRows), which saves no pass.
+// sequence's rows of one stream, with no row windows and nothing the prompt
+// carries to encode outside the step, and a block on a device that steps the
+// sessions' rows as one pass over its weights. The CPU device runs a step's
+// sessions one after another (cpudev's sessionRows), which saves no pass.
+//
+// The bar is "the prompt encodes nothing outside a step", which is what a run
+// the prompt's inputs go through means -- not "no pictures". A model whose
+// prompt carries a clip has the same rows to encode as one carrying a
+// picture, and asking only about pictures let it through.
 func (s *Instance) embedsAsRows() bool {
 	c := s.c
-	return !c.NonCausal && c.Streams() == 1 && !s.m.Accepts(model.InputPixels) && s.readout != nil && s.devCount() > 0 &&
+	return !c.NonCausal && c.Streams() == 1 && !s.m.ReadsAPromptInput() && s.readout != nil && s.devCount() > 0 &&
 		!s.blocksReadRowWindows()
 }

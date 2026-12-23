@@ -21,7 +21,7 @@ func valueWidthFits(c *Config) error {
 // their input (Llama 4's, which has no expert biases) over a biased gate or
 // up bank, routed experts wider than the residual, or latent experts --
 // narrower than it -- weighted at their input.
-func expertsFit(c *Config, s *jlm.Source) error {
+func expertsFit(c *Config, s *source) error {
 	in := c.Flags.Has(jlm.FlagExpertWeightIn)
 	for i := range s.Tensors {
 		t := &s.Tensors[i]

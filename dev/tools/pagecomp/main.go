@@ -77,7 +77,7 @@ func main() {
 	}
 	defer fr.Close()
 	cells := map[key]*stat{}
-	nb, nv := int(f.H.NBlocks), int(f.H.NVisBlocks)
+	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
 	np := f.NPages()
 	var blockPages, expertPages []int
 	for li := 0; li < np; li++ {

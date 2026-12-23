@@ -44,16 +44,21 @@ func familyGeneric(s string) bool {
 // reads its architecture type or constants, nothing asks an architecture
 // what it means (a method on an Arch value but its name and validity), and no
 // file, type, function, method, field, variable or constant under familyDirs
-// is named for a family. The names are the library's GGUF architectures'
-// (qwen4exp, its stem qwen; kimi-k3 is kimik3, its stem kimi) and
-// familyShort. A string is read where it is branched on: compared, a switch
-// case, or matched by the strings package. The violations -- the converter
-// imported in a model, an architecture read and asked there, a family's
-// field, a family's file, a branch on a family's name -- are seen.
+// is named for a family. The names are every list the converter keeps
+// (familyNames): the library's GGUF architectures (qwen4exp, its stem qwen;
+// kimi-k3 is kimik3, its stem kimi), its projectors' labels (internvl,
+// idefics3, pixtral) and its safetensors classes, plus familyShort. A string
+// is read where it is branched on: compared, a switch case, or matched by the
+// strings package. The violations -- the converter imported in a model, an
+// architecture read and asked there, a family's field, a projector's type, a
+// class's field, a family's file, a branch on a family's name -- are seen.
 //
-// The container is TestTheContainerNamesNoFamily's, which holds format/jlm
-// to the same rule over every name it states, literals included. That half
-// stood here and saw, among literals, only an exact projector label.
+// The container is TestTheContainerNamesNoFamily's, which holds format/jlm to
+// the same rule over every name it states, literals included, and the
+// converter's own count is TestConverterFamilyCodeOnlyShrinks's, which reads
+// namedDecls as this gate does. The three read ONE name set: a projector's or
+// a class's word was invisible here, so a model/internvl.go declaring
+// internvlRows passed this gate while the same text failed the container's.
 func TestNoFamilyCode(t *testing.T) {
 	testmodels.SourceTree(t)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -61,9 +66,6 @@ func TestNoFamilyCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	fam := familyNames(t)
-	if len(fam.full) < 40 {
-		t.Fatalf("read %d architecture names: the gate read nothing", len(fam.full))
-	}
 	files := 0
 	for _, d := range familyDirs() {
 		err := filepath.Walk(filepath.Join(root, d), func(p string, fi os.FileInfo, err error) error {
@@ -120,13 +122,20 @@ func norm(name string) int {
 	}
 	return 0
 }
+
+type internvlRows struct{ idefics3 bool }
+
+func pixtralRope() {}
+
+func classed(name string) bool { return name == "ErgoForCausalLM" || name == "internvl" }
 `
 	got := fam.inSource("model/viol.go", []byte(viol))
-	if len(got) != 9 {
-		t.Errorf("the violations gave %d findings, want 9 (the converter imported, a field, the architecture type, "+
-			"an architecture, a function, an architecture asked, three branches on a family's name): %v", len(got), got)
+	if len(got) != 14 {
+		t.Errorf("the violations gave %d findings, want 14 (the converter imported, a field, the architecture type, "+
+			"an architecture, a function, an architecture asked, three branches on a family's name, a projector's "+
+			"type and its field, a projector's function, a branch on a class and one on a projector): %v", len(got), got)
 	}
-	for _, n := range []string{"q4erun.go", "gemma4.go", "k3run.go"} {
+	for _, n := range []string{"q4erun.go", "gemma4.go", "k3run.go", "internvl.go", "pixtralrope.go"} {
 		if !fam.fileNamed(n) {
 			t.Errorf("the violation %s is not seen as a family's file", n)
 		}
@@ -142,11 +151,18 @@ type families struct {
 	// full are the families' names, lowercased letters and digits (qwen4exp,
 	// kimik3), and stems their leading letters (qwen, kimi).
 	full, stems []string
+	// labels are the projectors', audio towers' and motion denoisers' labels
+	// and classes the safetensors classes, both as the converter lists them.
+	// A projector and a class name a family as surely as an architecture
+	// does, which is why one name set serves every gate here.
+	labels, classes []string
 }
 
-// familyNames reads the families' names from the converter's list, every
-// GGUF architecture the library states (convert.Architectures): a name's
-// stem is its first part's leading letters.
+// familyNames reads the families' names from the converter's lists, the same
+// lists for every gate in this package: every GGUF architecture the library
+// states (convert.Architectures, a name's stem its first part's leading
+// letters), every projector label (projectorLabels) and every safetensors
+// class (convert.HFClasses).
 func familyNames(t *testing.T) families {
 	names, err := convert.Architectures()
 	if err != nil {
@@ -171,7 +187,30 @@ func familyNames(t *testing.T) families {
 		}
 	}
 	sort.Strings(f.stems)
+	f.labels = projectorLabels()
+	f.classes = convert.HFClasses()
+	if len(f.full) < 40 {
+		t.Fatalf("read %d architecture names: the gate read nothing", len(f.full))
+	}
+	if len(f.labels) < 15 {
+		t.Fatalf("read %d projector labels: the gate read nothing", len(f.labels))
+	}
+	if len(f.classes) < 40 {
+		t.Fatalf("read %d safetensors classes: the gate read nothing", len(f.classes))
+	}
 	return f
+}
+
+// holds is whether n spells one of names, letters and digits only: a name of
+// four characters or fewer is too short to carry the claim ("mlp", "lfm2"),
+// so only five and up are read.
+func holds(n string, names []string) bool {
+	for _, l := range names {
+		if k := alnum(l); len(k) >= 5 && strings.Contains(alnum(n), k) {
+			return true
+		}
+	}
+	return false
 }
 
 // archConstant is whether name is spelled as an architecture constant was
@@ -233,8 +272,9 @@ func (f families) wordNamed(w string) bool {
 	return false
 }
 
-// identNamed is whether an identifier names a family by any of its words, or
-// holds a full name of five letters or more anywhere (Qwen3Next).
+// identNamed is whether an identifier names a family by any of its words,
+// holds a full name of five letters or more anywhere (Qwen3Next), or holds a
+// projector's label or a safetensors class (internvlRows, idefics3Patches).
 func (f families) identNamed(id string) bool {
 	for _, w := range words(id) {
 		if f.wordNamed(w) {
@@ -247,11 +287,11 @@ func (f families) identNamed(id string) bool {
 			return true
 		}
 	}
-	return false
+	return holds(id, f.labels) || holds(id, f.classes)
 }
 
-// fileNamed is whether a file's name starts with a family's name: k3run.go,
-// gemma4.go, q4edev.go.
+// fileNamed is whether a file's name starts with a family's name, a
+// projector's label or a class: k3run.go, gemma4.go, q4edev.go, internvl.go.
 func (f families) fileNamed(name string) bool {
 	base := strings.TrimSuffix(name, ".go")
 	if strings.HasPrefix(base, "llamacpp") {
@@ -267,6 +307,13 @@ func (f families) fileNamed(name string) bool {
 			return true
 		}
 	}
+	for _, names := range [][]string{f.labels, f.classes} {
+		for _, s := range names {
+			if k := alnum(s); len(k) >= 5 && strings.HasPrefix(alnum(base), k) {
+				return true
+			}
+		}
+	}
 	for _, s := range f.stems {
 		if strings.HasPrefix(base, s) && len(base) > len(s) && (unicode.IsDigit(rune(base[len(s)])) || base[len(s)] == '_') {
 			return true
@@ -278,9 +325,103 @@ func (f families) fileNamed(name string) bool {
 	return false
 }
 
+// namedDecl is one declaration named for a family: where it is, what kind of
+// declaration it is, its name, and the key a per-declaration count holds it
+// under -- the function it is declared in (a method as Recv.Name), or the
+// type a field belongs to, or its own name at file scope.
+type namedDecl struct{ pos, what, name, key string }
+
+// namedDecls is every declaration in a parsed file named for a family, a
+// projector or a class (identNamed). It is the one half both family gates
+// read: under familyDirs each finding is a violation (TestNoFamilyCode),
+// and in the converter each is counted
+// (TestConverterFamilyCodeOnlyShrinks), because the converter is where a
+// family's facts are read and stated and the count may only fall.
+func (f families) namedDecls(fset *token.FileSet, file *ast.File) []namedDecl {
+	var out []namedDecl
+	add := func(p token.Pos, what, name, key string) {
+		if f.identNamed(name) {
+			out = append(out, namedDecl{fset.Position(p).String(), what, name, key})
+		}
+	}
+	// within walks one top-level declaration under the key it is declared
+	// under, so a field of a struct and a variable of a function body are
+	// counted where a reader would look for them.
+	within := func(n ast.Node, key string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncDecl:
+				add(x.Pos(), "a function", x.Name.Name, key)
+			case *ast.TypeSpec:
+				add(x.Pos(), "a type", x.Name.Name, key)
+			case *ast.ValueSpec:
+				for _, nm := range x.Names {
+					add(nm.Pos(), "a value", nm.Name, key)
+				}
+			case *ast.Field:
+				for _, nm := range x.Names {
+					add(nm.Pos(), "a field", nm.Name, key)
+				}
+			}
+			return true
+		})
+	}
+	for _, d := range file.Decls {
+		switch x := d.(type) {
+		case *ast.FuncDecl:
+			key := x.Name.Name
+			if x.Recv != nil && len(x.Recv.List) == 1 {
+				typ := x.Recv.List[0].Type
+				if s, ok := typ.(*ast.StarExpr); ok {
+					typ = s.X
+				}
+				if id, ok := typ.(*ast.Ident); ok {
+					key = id.Name + "." + key
+				}
+			}
+			within(x, key)
+		case *ast.GenDecl:
+			for _, s := range x.Specs {
+				switch sp := s.(type) {
+				case *ast.TypeSpec:
+					add(sp.Pos(), "a type", sp.Name.Name, sp.Name.Name)
+					if st, ok := sp.Type.(*ast.StructType); ok {
+						for _, fl := range st.Fields.List {
+							for _, nm := range fl.Names {
+								add(nm.Pos(), "a field", nm.Name, sp.Name.Name+"."+nm.Name)
+							}
+							within(fl.Type, sp.Name.Name)
+						}
+						continue
+					}
+					within(sp.Type, sp.Name.Name)
+				case *ast.ValueSpec:
+					key := ""
+					if len(sp.Names) > 0 {
+						key = sp.Names[0].Name
+					}
+					for _, nm := range sp.Names {
+						add(nm.Pos(), "a value", nm.Name, key)
+					}
+					for _, v := range sp.Values {
+						within(v, key)
+					}
+					if sp.Type != nil {
+						within(sp.Type, key)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // familyLit is e's text when e is a string literal one of whose words
 // names a family (wordNamed), the words split at anything not a letter or
-// digit: "gemma3", "Qwen2-VL".
+// digit ("gemma3", "Qwen2-VL"), or when the literal IS a projector's label
+// or a safetensors class ("internvl", "ErgoForCausalLM"). A label or a class
+// is read whole and never as a substring: "a resample ratio past swr's 31
+// bits" holds the letters of "resampler" and names no family.
 func (f families) familyLit(e ast.Expr) (string, bool) {
 	b, ok := e.(*ast.BasicLit)
 	if !ok || b.Kind != token.STRING {
@@ -293,6 +434,13 @@ func (f families) familyLit(e ast.Expr) (string, bool) {
 	for _, w := range strings.FieldsFunc(strings.ToLower(v), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if f.wordNamed(w) {
 			return b.Value, true
+		}
+	}
+	for _, names := range [][]string{f.labels, f.classes} {
+		for _, s := range names {
+			if k := alnum(s); len(k) >= 5 && alnum(v) == k {
+				return b.Value, true
+			}
 		}
 	}
 	return "", false
@@ -350,28 +498,11 @@ func (f families) inSource(rel string, src []byte) []string {
 					out = append(out, at(e.Pos())+": branches on a family's name, "+lit)
 				}
 			}
-		case *ast.FuncDecl:
-			if f.identNamed(x.Name.Name) {
-				out = append(out, at(x.Pos())+": a function named for a family: "+x.Name.Name)
-			}
-		case *ast.TypeSpec:
-			if f.identNamed(x.Name.Name) {
-				out = append(out, at(x.Pos())+": a type named for a family: "+x.Name.Name)
-			}
-		case *ast.ValueSpec:
-			for _, nm := range x.Names {
-				if f.identNamed(nm.Name) {
-					out = append(out, at(nm.Pos())+": a value named for a family: "+nm.Name)
-				}
-			}
-		case *ast.Field:
-			for _, nm := range x.Names {
-				if f.identNamed(nm.Name) {
-					out = append(out, at(nm.Pos())+": a field named for a family: "+nm.Name)
-				}
-			}
 		}
 		return true
 	})
+	for _, d := range f.namedDecls(fset, file) {
+		out = append(out, d.pos+": "+d.what+" named for a family: "+d.name)
+	}
 	return out
 }

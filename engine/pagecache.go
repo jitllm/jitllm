@@ -40,6 +40,11 @@ type PageCache struct {
 	lastHalve  time.Time
 	// resv is update's scratch: the devices' reservers seen, each once.
 	resv []nn.HostReserver
+	// askMu makes deviceHolds' walk one at a time; ask and segs are its
+	// scratch, the instances over a file and their segments' instances, so
+	// the residency hook allocates nothing per page.
+	askMu     sync.Mutex
+	ask, segs []*Instance
 	// watch reads the host's free memory for update without allocating;
 	// watchMu makes its reads one at a time.
 	watchMu sync.Mutex
@@ -64,7 +69,51 @@ const cacheEvery = keepFreeEvery
 func NewPageCache(size sched.Mem) *PageCache {
 	c := &PageCache{jc: jlm.NewPageCache(0), size: size, half: DefaultHalfLife, floorCap: math.MaxUint64}
 	c.jc.SetSize(c.resolve())
+	// The residency hook goes in with the cache, not with the first read
+	// ahead: a read ahead without it spends host bytes on the pages the
+	// cards hold, which are the hottest there are (RULE 11d -- a probe
+	// wired to nothing is worse than no probe).
+	c.jc.SetElsewhere(c.deviceHolds)
 	return c
+}
+
+// deviceHolds is the cache's residency hook (jlm.PageCache.SetElsewhere):
+// whether a device holds page p of f, so a read ahead passes over it. It is
+// asked off any token's path, on the cache's own read-ahead goroutine.
+//
+// The instances over f answer: each is asked under its own lock, the cache's
+// released first, so a running call blocks the hook and never the other way
+// round.
+func (c *PageCache) deviceHolds(f *jlm.File, p int) bool {
+	if f == nil {
+		return false
+	}
+	c.askMu.Lock()
+	defer c.askMu.Unlock()
+	c.mu.Lock()
+	c.ask = c.ask[:0]
+	for s := range c.insts {
+		if s.m != nil && s.m.Container == f {
+			c.ask = append(c.ask, s)
+		}
+	}
+	c.mu.Unlock()
+	// A segment's blocks are placed by the instance that runs them (the
+	// tower's), which is not one the cache joined: collected under its
+	// parent's lock and asked under its own.
+	c.segs = c.segs[:0]
+	for _, s := range c.ask {
+		s.With(func(in *Instance) { c.segs = in.segmentRuns(c.segs) })
+	}
+	c.ask = append(c.ask, c.segs...)
+	for _, s := range c.ask {
+		held := false
+		s.With(func(in *Instance) { held = in.holdsPage(f, p) })
+		if held {
+			return true
+		}
+	}
+	return false
 }
 
 // WithPageCache opens the instance's model's pages through c, the
@@ -140,6 +189,59 @@ func (c *PageCache) SetHalfLife(d time.Duration) {
 // SetReadAhead says whether room the cache gains is filled with the hottest
 // pages held nowhere, read behind the demanded ones.
 func (c *PageCache) SetReadAhead(on bool) { c.jc.SetReadAhead(on) }
+
+// segmentRuns appends the instances running this one's segments: a tower's
+// blocks are placed by the instance that runs them, which is not one the
+// cache joined. Callers hold s.mu.
+func (s *Instance) segmentRuns(dst []*Instance) []*Instance {
+	for i := range s.encoders {
+		if r := s.encoders[i].run; r != nil && r.s != nil && r.s != s {
+			dst = append(dst, r.s)
+		}
+	}
+	return dst
+}
+
+// holdsPage reports a device of this instance holding page p of f, its
+// model's container: every block of its range reading the page placed on a
+// device that took the host page back (nn.HostPageReleaser), and, for an
+// expert page, that device holding the block's routed bank
+// (nn.ExpertHolder). They are the two questions releasePlacedPage asks
+// before the host gives the page up, asked the other way round -- from a
+// page to its blocks (jlm.File.WeightsPage) rather than from a block to its
+// pages. Callers hold s.mu.
+func (s *Instance) holdsPage(f *jlm.File, p int) bool {
+	wp := f.WeightsPage(p)
+	if wp < 0 {
+		return false
+	}
+	ld := s.dev()
+	if ld == nil {
+		return false
+	}
+	rel, ok := ld.(nn.HostPageReleaser)
+	if !ok {
+		return false
+	}
+	eh, _ := ld.(nn.ExpertHolder)
+	if wp != p && eh == nil {
+		return false
+	}
+	readers := 0
+	for li := s.lo; li < s.hi; li++ {
+		if f.PageOf(li) != wp {
+			continue
+		}
+		readers++
+		if !s.devAt(li) || !rel.ReleasesHostPage(li) {
+			return false
+		}
+		if wp != p && !eh.HoldsExperts(li) {
+			return false
+		}
+	}
+	return readers > 0
+}
 
 // PageCacheStats is the cache's figures: its asked size, its pools
 // (jlm.PoolStats, the host's first), its counts, and the heat's half-life
@@ -272,10 +374,17 @@ func (c *PageCache) tick(stop, done chan struct{}) {
 // gives way below, with the bytes the process's weights hold counted as
 // available -- and the devices' reservations, and halves the heat once a
 // half-life has passed.
-func (c *PageCache) update() {
+func (c *PageCache) update() { c.updateWith(false) }
+
+// opening reads the ceiling for an instance of m about to read its first
+// page: an auto size under an unknown ceiling holds nothing, so a page its
+// open reads and lets go (a card's upload, a preload) would be read again.
+func (c *PageCache) opening(m *model.Model) { c.updateWith(m.Gc.OnHeap) }
+
+func (c *PageCache) updateWith(onHeap bool) {
 	c.mu.Lock()
 	var reserved uint64
-	var plan sched.GCPlan
+	plan := sched.GCPlan{OnHeap: onHeap}
 	c.resv = c.resv[:0]
 	for s := range c.insts {
 		plan.OnHeap = plan.OnHeap || s.m.Gc.OnHeap
@@ -400,8 +509,8 @@ func (st PageCacheStats) String() string {
 	fmt.Fprintf(&b, "; %d hit(s) %.2f GiB, %d read(s) %.2f GiB, %.2f GiB read again; %d admitted, %d refused, %d evicted",
 		c.Hits, float64(c.HitBytes)/(1<<30), c.Misses, float64(c.MissBytes)/(1<<30), float64(c.RereadBytes)/(1<<30),
 		c.Admitted, c.Refused, c.Evicted)
-	if c.ReadAhead > 0 {
-		fmt.Fprintf(&b, ", %d read ahead", c.ReadAhead)
+	if c.ReadAhead > 0 || c.ReadAheadElsewhere > 0 {
+		fmt.Fprintf(&b, ", %d read ahead, %d passed over as a device's", c.ReadAhead, c.ReadAheadElsewhere)
 	}
 	fmt.Fprintf(&b, "; heat half-life %s, coldest held %.2f/s, hottest out %.2f/s", st.HalfLife, st.ColdestHeld, st.HottestOut)
 	return b.String()

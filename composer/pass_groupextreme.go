@@ -165,10 +165,11 @@ func (s GroupExtreme) largest(n *Kernel, d Device) ([]*Kernel, bool, error) {
 	g.redirect(it, g.bin(OpMin, U, g.bin(OpAdd, U, tid, at), g.u32(T-1)), at)
 	best := g.un(OpGroupMax, ir.F32, f)
 	g.redirect(f, best, best)
-	for _, p := range g.Operands(&g.Nodes[step]) {
-		if *p == best {
-			*p = f
+	g.mapOperands(&g.Nodes[step], func(x int) int {
+		if x == best {
+			return f
 		}
-	}
+		return x
+	})
 	return []*Kernel{g}, true, nil
 }

@@ -9,6 +9,19 @@
       },
       "divisor": "factor"
     },
+    "proportional": {
+      "describe": "proportional",
+      "params": ["partial_rotary_factor"],
+      "hf": {
+        "read": {"partial_rotary_factor": "scaling.partial_rotary_factor ?? 1"},
+        "require": [
+          ["partial_rotary_factor > 0 && partial_rotary_factor <= 1", "a partial rotary factor outside (0, 1]"]
+        ],
+        "when": "partial_rotary_factor < 1"
+      },
+      "values": [["turned", "floor(rotated * f32(partial_rotary_factor) / 2)"]],
+      "divisor": "pair < turned ? 1 : 1e30"
+    },
     "yarn": {
       "describe": "YaRN",
       "params": ["factor", "original_context", "beta_fast", "beta_slow", "truncate", "attention_factor", "mscale", "mscale_all_dim", "log_multiplier", "score_log_multiplier"],

@@ -8,7 +8,7 @@ import (
 )
 
 // The operands an OpGatherRows index expression reads (an ArgIn's Index):
-// the container's (jlm.GatherRow...), which states them in a TOpGather.
+// the container's (jlm.GatherRow...), which names them for an index.
 const (
 	GatherRow      = jlm.GatherRow
 	GatherOutRows  = jlm.GatherOutRows
@@ -83,7 +83,7 @@ func (x *Index) Attrs(r Arg) Attrs {
 func (x *Index) InLast() Arg { return x.Sub(x.In(GatherInRows), x.K(1)) }
 
 // StatedGather is a gather's attributes from the index e a container states
-// (TOpGather's Expr) and its bound term, 0 for none.
+// (jlm.Expr over the gather's operands) and its bound term, 0 for none.
 func StatedGather(e *jlm.Expr, bound int32) Attrs {
 	terms := make([]Term, len(e.Terms))
 	for k, t := range e.Terms {
@@ -104,7 +104,7 @@ func StatedGather(e *jlm.Expr, bound int32) Attrs {
 	return Attrs{Expr: terms, Span: int(bound)}
 }
 
-// GatherIndex is a's index as a container states it (TOpGather's Expr) and
+// GatherIndex is a's index as a container states it (jlm.Expr) and
 // its bound term: a constant a binary32 cannot hold exact.
 func GatherIndex(a Attrs) (*jlm.Expr, int32) {
 	e := &jlm.Expr{Terms: make([]jlm.Term, len(a.Expr))}
@@ -420,4 +420,49 @@ func GatherReads(a Attrs, out, in, tables int) error {
 		}
 	}
 	return nil
+}
+
+// UntileRows is the input's rows -- the cells of a grid in nested order,
+// window x window windows of cells, each window's cells in raster order and
+// consecutive, the windows in raster order and those at the grid's right and
+// lower edges cut to it -- in the cells' raster order: the grid the request's
+// patch grid over merge wide, its live rows over merge*merge over that tall.
+//
+// Both merge and window are at least one; a caller holding a statement's
+// numbers checks that before building an index over them.
+func UntileRows(merge, window int) Attrs {
+	var x Index
+	m := merge
+	gw := x.Max(x.Div(x.In(GatherGridW), x.K(m)), x.K(1))
+	gh := x.Max(x.Div(x.Div(x.In(GatherLive), x.K(m*m)), gw), x.K(1))
+	r := x.In(GatherRow)
+	cy := x.Div(r, gw)
+	cx := x.Rem(r, gw, cy)
+	win := x.K(window)
+	wy, wx := x.Div(cy, win), x.Div(cx, win)
+	top, left := x.Mul(wy, win), x.Mul(wx, win)
+	wh := x.Max(x.Min(win, x.Sub(x.Max(gh, top), top)), x.K(1))
+	ww := x.Max(x.Min(win, x.Sub(x.Max(gw, left), left)), x.K(1))
+	at := x.Add(x.Mul(top, gw), x.Mul(left, wh))
+	at = x.Add(at, x.Add(x.Mul(x.Sub(cy, top), ww), x.Sub(cx, left)))
+	return x.Attrs(x.Min(at, x.InLast()))
+}
+
+// ClipMaskRows is the input with the rows past a clip's valid length zero: the
+// rows a grid w wide (0: one row a grid row), a grid row kept below L, L the
+// request's samples over stride halved halvings times as a stride-two
+// convolution of three taps padded by one halves it (L = (L-1)/2+1): row*2^h
+// < L0 is (row*2^h + 1)*stride <= the samples, no division of the count.
+//
+// w is at least zero, stride at least one and halvings 0 to 16; a caller
+// holding a statement's numbers checks that before building an index over them.
+func ClipMaskRows(w, stride, halvings int) Attrs {
+	var x Index
+	r := x.In(GatherRow)
+	row := r
+	if w > 0 {
+		row = x.Div(r, x.K(w))
+	}
+	end := x.Mul(x.Add(x.Mul(row, x.K(1<<halvings)), x.K(1)), x.K(stride))
+	return x.Attrs(x.Where(x.Less(x.In(GatherSamples), end), x.K(GatherNone), r))
 }

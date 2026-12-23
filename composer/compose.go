@@ -22,10 +22,6 @@ type Step struct {
 	// (Keys positions): one for a prompt's chunk or an encoder's sequence,
 	// 0 for a sequence a row.
 	Seqs int
-	// Picture is the rows a picture's step of the model's vision segment
-	// runs over (its patches and the rows before them), 0 for a plan that
-	// composes no vision segment.
-	Picture int
 	// Marks is the most rotary marks a sequence holds (graph.OpRopePos), 0
 	// for a model whose rows all turn at their cache positions.
 	Marks int
@@ -33,15 +29,6 @@ type Step struct {
 	// is the positions the whole history holds, Keys a pass's: what a
 	// selection ranks over and its keep mask spans.
 	Context int
-}
-
-// stepOf is the step a part of segment seg is composed for: a vision
-// segment's a picture's, one bidirectional sequence of Picture rows.
-func (s Step) stepOf(seg Segment) Step {
-	if seg != SegmentVision {
-		return s
-	}
-	return Step{Rows: s.Picture, Page: s.Page, Keys: s.Picture, ActWindow: s.ActWindow, Seqs: 1, Picture: s.Picture, Marks: s.Marks}
 }
 
 // Histories is how many histories a step's rows read: Seqs, or a row's
@@ -206,7 +193,7 @@ type Plan struct {
 // Compose forms the model in f at step s on placement p. A part it cannot
 // form is an error, beside the parts it formed.
 func (r *Registry) Compose(f Model, s Step, p Placement) (*Plan, error) {
-	parts, err := Front(f, s.Picture > 0)
+	parts, err := Front(f)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +216,7 @@ func (r *Registry) Compose(f Model, s Step, p Placement) (*Plan, error) {
 	// picture's step and a token's are launched apart.
 	for i := 0; i < len(parts); {
 		j := i + 1
-		for j < len(parts) && plan.Parts[j].Device == plan.Parts[i].Device && parts[j].Segment == parts[i].Segment {
+		for j < len(parts) && plan.Parts[j].Device == plan.Parts[i].Device {
 			j++
 		}
 		if err := r.formRun(f, plan.Parts[i:j], i, s); err != nil {
@@ -426,12 +413,12 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 				continue
 			}
 			live[i] = true
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				at = append(at, *a)
+			for a := range k.Reads(&k.Nodes[i]) {
+				at = append(at, a)
 			}
 		}
-		for i := range live {
-			if nd := k.Nodes[i]; nd.Op == OpLoad {
+		for i, ok := range live {
+			if nd := &k.Nodes[i]; ok && nd.Op == OpLoad {
 				read[nd.Buf] = true
 			}
 		}

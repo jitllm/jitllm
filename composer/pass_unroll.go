@@ -205,11 +205,12 @@ func (k *Kernel) unrollVectors(c, n int) {
 			if i == fr || i < len(hs) && hs[i] >= 0 && (k.within(hs[i], c) || k.within(hs[i], r)) {
 				continue
 			}
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				if *a == f {
-					*a = fr
+			k.mapOperands(&k.Nodes[i], func(x int) int {
+				if x == f {
+					return fr
 				}
-			}
+				return x
+			})
 		}
 		for i := range k.Stores {
 			if k.Stores[i].Val == f {

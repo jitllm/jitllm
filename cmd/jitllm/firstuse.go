@@ -102,7 +102,7 @@ func freshen(p string, note io.Writer) error {
 		return nil
 	}
 	mmproj := towerBeside(dir, stem)
-	if tower, _, err := jlm.HasTower(p); err == nil && tower && mmproj == "" {
+	if tower, _, err := jlm.HasStatedRun(p); err == nil && tower && mmproj == "" {
 		return fmt.Errorf("jitllm: %s is version %d, which no migration brings to %d, and it carries a vision tower "+
 			"that %s alone does not: convert it again with its mmproj:  jitllm convert %s MMPROJ.gguf %s",
 			p, v, jlm.Version, filepath.Base(src), src, p)
