@@ -465,14 +465,25 @@ func TestASelectionHoldsItsOwnPagesFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 		fx.inst.DropPage(z)
-		fx.inst.SetBudget(fx.c.PageBytes(x) + fx.c.PageBytes(y))
+		// The budget covers the always-resident dense region too, so room for
+		// x and y is that region and the two of them (Frames.pageShare); a
+		// budget of the two pages alone leaves the one-frame floor, and x
+		// pages in over y.
+		fx.inst.SetBudget(fx.c.H.DenseLen + fx.c.PageBytes(x) + fx.c.PageBytes(y))
 		for _, p := range []int{y, x} {
 			if err := fx.inst.EnsurePage(p); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if !fx.cv.Retains(z) || fx.inst.Retains(z) || !fx.inst.Retains(x) || !fx.inst.Retains(y) {
-			t.Fatal("the view does not hold x and y with the cache holding z")
+		switch {
+		case !fx.cv.Retains(z):
+			t.Fatal("the cache does not hold z, which the view dropped")
+		case fx.inst.Retains(z):
+			t.Fatal("the view still holds z after DropPage")
+		case !fx.inst.Retains(x):
+			t.Fatal("the view does not hold x")
+		case !fx.inst.Retains(y):
+			t.Fatal("the view does not hold y")
 		}
 		in0, out0 := fx.inst.Faults()
 		var held []jlm.Lease
