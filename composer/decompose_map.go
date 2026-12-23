@@ -510,9 +510,9 @@ func decomposeConcat(o graph.Op, c *Context) ([]Prim, error) {
 }
 
 // concatPieces is the inputs of the concatenation that makes v, where it is
-// never made: every op reading v is a head norm whose heads are the inputs
+// never made: every op reading v is a head norm whose heads are whole inputs
 // (decomposeConcatHeadNorm), and the graph does not hand v on. A head norm
-// reads one head at a time, so each of its heads is one input's row.
+// reads one head at a time, so each of its heads is its inputs' rows.
 func (c *Context) concatPieces(v graph.ValueID) ([]graph.ValueID, bool) {
 	if slices.Contains(c.Graph.Out, v) {
 		return nil, false
@@ -539,7 +539,7 @@ func (c *Context) concatPieces(v graph.ValueID) ([]graph.ValueID, bool) {
 		if !slices.Contains(o.In, v) {
 			continue
 		}
-		if o.Kind != graph.OpHeadNorm || len(o.In) != 1 || len(o.Weight) != 0 || o.Attr.HeadDim != w {
+		if o.Kind != graph.OpHeadNorm || len(o.In) != 1 || len(o.Weight) != 0 || o.Attr.HeadDim%w != 0 || len(cat.In)%(o.Attr.HeadDim/w) != 0 {
 			return nil, false
 		}
 		readers++
@@ -556,17 +556,28 @@ func decomposeConcatHeadNorm(o graph.Op, c *Context, ins []graph.ValueID) []Prim
 	F, U := ir.F32, ir.U32
 	H, D := len(ins), o.Attr.HeadDim
 	sh := c.rows(ins[0])
-	R := sh[0]
+	R, w := sh[0], sh[1]
+	g := D / w
 	osh := c.rows(o.Out[0])
 	name := c.Graph.Values[o.Out[0]].Name
-	sums := make([]Operand, H)
+	sums := make([]Operand, H/g)
 	var prims []Prim
-	for h, v := range ins {
+	for h := range sums {
 		sums[h] = Operand{Kind: OperandScratch, Name: fmt.Sprintf("%s.sumsq.%d", name, h)}
 		var s exprs
-		xs := s.at(0, sh, s.coord(0), s.coord(1))
-		s.op(OpMul, F, xs, xs)
-		prims = append(prims, Prim{Kind: PrimReduce, Shape: sh, In: []Operand{c.value(v)}, Out: sums[h], Combine: OpAdd, Expr: s.e})
+		var in []Operand
+		acc := -1
+		for j := range g {
+			in = append(in, c.value(ins[h*g+j]))
+			xs := s.at(j, sh, s.coord(0), s.coord(1))
+			sq := s.op(OpMul, F, xs, xs)
+			if acc < 0 {
+				acc = sq
+			} else {
+				acc = s.op(OpAdd, F, acc, sq)
+			}
+		}
+		prims = append(prims, Prim{Kind: PrimReduce, Shape: sh, In: in, Out: sums[h], Combine: OpAdd, Expr: s.e})
 	}
 	var m exprs
 	r, i := m.coord(0), m.coord(1)
@@ -577,11 +588,11 @@ func decomposeConcatHeadNorm(o graph.Op, c *Context, ins []graph.ValueID) []Prim
 	in = append(in, sums...)
 	out := c.value(o.Out[0])
 	var stores []PrimStore
-	for h := range ins {
-		ms := m.op(OpMul, F, m.at(H+h, []int{R}, r), m.f(1/float32(D)))
+	for j := range ins {
+		ms := m.op(OpMul, F, m.at(H+j/g, []int{R}, r), m.f(1/float32(D)))
 		inv := m.op(OpDiv, F, m.f(1), m.un(OpSqrt, F, m.op(OpAdd, F, ms, m.f(float32(o.Attr.Eps)))))
-		y := m.op(OpMul, F, m.at(h, sh, r, i), inv)
-		at := m.op(OpAdd, U, m.u(uint32(h*D)), i)
+		y := m.op(OpMul, F, m.at(j, sh, r, i), inv)
+		at := m.op(OpAdd, U, m.u(uint32(j*w)), i)
 		stores = append(stores, PrimStore{Out: out, Ax: []int{r, at}, Ext: osh, Value: y})
 	}
 	return append(prims, Prim{Kind: PrimMap, Shape: sh, In: in, Expr: m.e, Stores: stores})

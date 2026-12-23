@@ -18,10 +18,10 @@ import (
 
 // concatNormed forms and runs streams rows of d floats joined and normalised
 // head by head (the hyper-connection's norm of its residual streams) on dev,
-// with the join also handed on where keep is set (so it is made, the way a
+// in heads of head floats, with the join also handed on where keep is set (so it is made, the way a
 // norm beside another reader would see it). It returns the normalised row,
 // each launch's name, and the names of the buffers the launches bind.
-func concatNormed(t *testing.T, dev backend.Device, xs [][]float32, d int, keep bool) (out []float32, names, bound []string) {
+func concatNormed(t *testing.T, dev backend.Device, xs [][]float32, d, head int, keep bool) (out []float32, names, bound []string) {
 	t.Helper()
 	H := len(xs)
 	b := graph.New()
@@ -31,7 +31,7 @@ func concatNormed(t *testing.T, dev backend.Device, xs [][]float32, d int, keep 
 	}
 	cat := b.Emit(graph.OpConcat, ins, []graph.Result{{Name: "joined", Width: H * d}}, nil, graph.Attrs{}, nil, nil)[0]
 	norm := b.Emit(graph.OpHeadNorm, []graph.ValueID{cat}, []graph.Result{{Name: "normed", Width: H * d}}, nil,
-		graph.Attrs{Eps: 1e-6, HeadDim: d}, nil, nil)[0]
+		graph.Attrs{Eps: 1e-6, HeadDim: head}, nil, nil)[0]
 	b.G.Out = []graph.ValueID{norm}
 	if keep {
 		b.G.Out = append(b.G.Out, cat)
@@ -122,9 +122,10 @@ func concatNormed(t *testing.T, dev backend.Device, xs [][]float32, d int, keep 
 // TestConcatIsNotMadeForItsHeadNorm runs four streams of a row, joined and
 // normalised head by head, on every GPU present: where the head norm is the
 // join's only reader the join is never formed (no launch of its own and no
-// buffer of it bound), and where something else reads it it is. Each head's
-// result is held to its own norm in float64; the streams differ by a decade
-// each, so a norm over the whole row, the violation, is far from every one.
+// buffer of it bound), and where something else reads it it is, in heads of
+// one stream, two and all four. Each head's result is held to its own norm in
+// float64; the streams differ by a decade each, so another grouping's norm,
+// the violation, is far from every one.
 func TestConcatIsNotMadeForItsHeadNorm(t *testing.T) {
 	testlock.GPU(t)
 	devs := openDevices()
@@ -140,23 +141,25 @@ func TestConcatIsNotMadeForItsHeadNorm(t *testing.T) {
 			xs[k][i] = float32(rng.NormFloat64() * math.Pow(10, float64(k)))
 		}
 	}
-	want := make([]float64, H*D)
-	whole := make([]float64, H*D)
-	var all float64
-	for k := range xs {
-		for _, v := range xs[k] {
-			all += float64(v) * float64(v)
+	// norm is each head of head floats normalised by its own mean square.
+	norm := func(head int) []float64 {
+		out := make([]float64, H*D)
+		flat := make([]float64, 0, H*D)
+		for k := range xs {
+			for _, v := range xs[k] {
+				flat = append(flat, float64(v))
+			}
 		}
-	}
-	for k := range xs {
-		var ss float64
-		for _, v := range xs[k] {
-			ss += float64(v) * float64(v)
+		for h := 0; h < H*D; h += head {
+			var ss float64
+			for _, v := range flat[h : h+head] {
+				ss += v * v
+			}
+			for i := h; i < h+head; i++ {
+				out[i] = flat[i] / math.Sqrt(ss/float64(head)+1e-6)
+			}
 		}
-		for i, v := range xs[k] {
-			want[k*D+i] = float64(v) / math.Sqrt(ss/D+1e-6)
-			whole[k*D+i] = float64(v) / math.Sqrt(all/(H*D)+1e-6)
-		}
+		return out
 	}
 	nmse := func(got []float32, ref []float64) float64 {
 		var num, den float64
@@ -168,28 +171,34 @@ func TestConcatIsNotMadeForItsHeadNorm(t *testing.T) {
 	}
 	for _, dev := range devs {
 		defer dev.Close()
-		t.Run(dev.API(), func(t *testing.T) {
-			got, names, bound := concatNormed(t, dev, xs, D, false)
-			kept, keptNames, keptBound := concatNormed(t, dev, xs, D, true)
-			if e := nmse(got, want); !(e < 1e-10) {
-				t.Fatalf("the join never made: NMSE %.3g against each head's own norm", e)
-			}
-			if e := nmse(kept, want); !(e < 1e-10) {
-				t.Fatalf("the join made: NMSE %.3g against each head's own norm", e)
-			}
-			if e := nmse(got, whole); e < 1e-3 {
-				t.Fatalf("the heads read the whole row's norm at NMSE %.3g: the gate cannot tell a head's norm from the row's", e)
-			}
-			if slices.ContainsFunc(bound, func(s string) bool { return strings.Contains(s, "joined") }) {
-				t.Fatalf("the join is bound by %v although only a head norm reads it", names)
-			}
-			if !slices.ContainsFunc(keptBound, func(s string) bool { return strings.Contains(s, "joined") }) {
-				t.Fatalf("the join is not bound where the graph hands it on: %v", keptNames)
-			}
-			if len(names) >= len(keptNames) {
-				t.Fatalf("the join never made is %d launches %v, made %d %v", len(names), names, len(keptNames), keptNames)
-			}
-			t.Logf("%s: never made %d launches %v; made %d launches %v", dev.API(), len(names), names, len(keptNames), keptNames)
-		})
+		for _, head := range []int{D, 2 * D, H * D} {
+			t.Run(fmt.Sprintf("%s/head%d", dev.API(), head), func(t *testing.T) {
+				want, wrong := norm(head), norm(D)
+				if head == D {
+					wrong = norm(H * D)
+				}
+				got, names, bound := concatNormed(t, dev, xs, D, head, false)
+				kept, keptNames, keptBound := concatNormed(t, dev, xs, D, head, true)
+				if e := nmse(got, want); !(e < 1e-10) {
+					t.Fatalf("the join never made: NMSE %.3g against each head's own norm", e)
+				}
+				if e := nmse(kept, want); !(e < 1e-10) {
+					t.Fatalf("the join made: NMSE %.3g against each head's own norm", e)
+				}
+				if e := nmse(got, wrong); e < 1e-3 {
+					t.Fatalf("the heads read another grouping's norm at NMSE %.3g: the gate cannot tell a head's norm from another's", e)
+				}
+				if slices.ContainsFunc(bound, func(s string) bool { return strings.Contains(s, "joined") }) {
+					t.Fatalf("the join is bound by %v although only a head norm reads it", names)
+				}
+				if !slices.ContainsFunc(keptBound, func(s string) bool { return strings.Contains(s, "joined") }) {
+					t.Fatalf("the join is not bound where the graph hands it on: %v", keptNames)
+				}
+				if len(names) >= len(keptNames) {
+					t.Fatalf("the join never made is %d launches %v, made %d %v", len(names), names, len(keptNames), keptNames)
+				}
+				t.Logf("%s head %d: never made %d launches %v; made %d launches %v", dev.API(), head, len(names), names, len(keptNames), keptNames)
+			})
+		}
 	}
 }
