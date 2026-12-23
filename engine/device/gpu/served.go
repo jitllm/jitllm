@@ -2156,7 +2156,11 @@ func (sv *servedPart) pagesIn(g *devTier, s backend.Session, bs *blockScratch, i
 	st.count(uses)
 	arm, pages, tm := 0, 0, time.Now()
 	if st.cached() {
-		if union, _ := st.missed(); union > 0 {
+		union, _ := st.missed()
+		if sv.rows <= 1 {
+			st.noteMiss(union > 0)
+		}
+		if union > 0 {
 			g.hits.tokMiss = true
 			pages = union
 		}

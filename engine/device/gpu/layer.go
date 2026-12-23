@@ -237,6 +237,10 @@ type streamBank struct {
 	// filled is the pages the step's fill brought in, for its counts.
 	admit  bool
 	filled int
+	// missEst is the fraction of this block's recent steps whose selection
+	// missed the space, each step weighing a sixteenth (noteMiss), 0 for a
+	// block not yet stepped.
+	missEst float32
 	// dmap is the block's table on the card (cardhits.go) as cardStage
 	// last wrote it, and dsync says it is the space's map still.
 	dmap  []uint32
@@ -516,6 +520,29 @@ func (st *streamBank) lookup(g *devTier) {
 		g.StreamCacheMisses++
 	}
 }
+
+// cardBlockMissMost is the fraction of a block's steps that may miss before
+// the card is not trusted to run it alone (streamBank.calm). A step on the
+// card that misses runs again from the block that missed to the model's end,
+// 0.65 ms a block on a V100 over Qwen4-35B-A3B, tens of blocks for a miss in
+// the first; what it saves where every block hit is the read a streamed block
+// waits on, about a quarter of that a block, and a run of a few blocks. At one
+// block in fifty missing the two meet.
+const cardBlockMissMost = 0.02
+
+// noteMiss counts one decode step of the block: whether its selection missed
+// the space. A prompt's chunks do not count: they sweep the experts, and say
+// nothing of what a token will find.
+func (st *streamBank) noteMiss(missed bool) {
+	v := float32(0)
+	if missed {
+		v = 1
+	}
+	st.missEst += (v - st.missEst) / 16
+}
+
+// calm says the block's steps have rarely missed: the card may run it alone.
+func (st *streamBank) calm() bool { return st.missEst < cardBlockMissMost }
 
 // admits says expert e of st is worth the page in slot v: the slot is free,
 // or e has been selected twice in the block's count, this step's among them,
