@@ -169,6 +169,10 @@
       "graph": "mixtral"
     },
     {
+      "name": "gptneox",
+      "graph": "gptneox"
+    },
+    {
       "name": "granite",
       "graph": "mixtral"
     },
@@ -407,6 +411,10 @@
       "graph": "gptneox"
     },
     {
+      "name": "Gemma4ForCausalLM",
+      "graph": "prepost_qkvnorm"
+    },
+    {
       "name": "GemmaForCausalLM",
       "graph": "gemma"
     },
@@ -480,7 +488,7 @@
     },
     {
       "name": "Olmo3ForCausalLM",
-      "graph": "olmo3"
+      "graph": "olmo2"
     },
     {
       "name": "OlmoForCausalLM",

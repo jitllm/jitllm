@@ -134,6 +134,27 @@ func c6BaseFixtures() []struct {
 				l.Vector(jlm.RoleAttnNormBias) != nil && l.Vector(jlm.RoleFFNUpBias) != nil && l.Vector(jlm.RoleFFNDownBias) != nil && l.Vector(jlm.RoleAttnQBias) != nil &&
 				l.Vector(jlm.RoleAttnOutBias) != nil && m.Vector(jlm.RoleOutputBias) != nil && m.Vector(jlm.RoleOutputNormBias) != nil
 		}},
+		// GPT-NeoX's parallel block keeps its FFN norm, where phi2's has
+		// none: the FFN reads a norm of the block's input, not of the
+		// attention's output. The serial twin is the same block with the
+		// FFN's norm over the attention's output, which is what the file's
+		// use_parallel_residual chooses between.
+		{"synth-gptneox", func(m *model.Model) bool {
+			c, l := m.Cfg, &m.Layers[0]
+			return c.LayerNorm && c.Parallel && c.RopeNeox && 4*c.NRot == c.HeadDim &&
+				l.Vector(jlm.RoleFFNNorm) != nil && l.Vector(jlm.RoleFFNNormBias) != nil && l.Gate.E == nil &&
+				l.Vector(jlm.RoleAttnNormBias) != nil && l.Vector(jlm.RoleFFNUpBias) != nil && l.Vector(jlm.RoleFFNDownBias) != nil &&
+				l.Vector(jlm.RoleAttnQBias) != nil && l.Vector(jlm.RoleAttnKBias) != nil && l.Vector(jlm.RoleAttnVBias) != nil &&
+				l.Vector(jlm.RoleAttnOutBias) != nil && m.Vector(jlm.RoleOutputBias) == nil &&
+				m.Vector(jlm.RoleOutputNormBias) != nil && !c.TiedEmbd
+		}},
+		{"synth-gptneox-ser", func(m *model.Model) bool {
+			c, l := m.Cfg, &m.Layers[0]
+			return c.LayerNorm && !c.Parallel && c.RopeNeox && 4*c.NRot == c.HeadDim &&
+				l.Vector(jlm.RoleFFNNorm) != nil && l.Vector(jlm.RoleFFNNormBias) != nil && l.Gate.E == nil &&
+				l.Vector(jlm.RoleAttnQBias) != nil && l.Vector(jlm.RoleAttnOutBias) != nil &&
+				m.Vector(jlm.RoleOutputBias) == nil && m.Vector(jlm.RoleOutputNormBias) != nil && !c.TiedEmbd
+		}},
 		{"synth-starcoder", func(m *model.Model) bool {
 			c, l := m.Cfg, &m.Layers[0]
 			return c.LayerNorm && !c.Parallel && c.NoPosEnc &&
@@ -422,6 +443,17 @@ func addVec(l *model.Layer, r jlm.Role, v []float32) {
 	}
 }
 
+// zeroVecs leaves every block's vector of roles where it is and all zero,
+// the container unchanged: a graph that reads one answers differently, and a
+// graph that states it and does not read it cannot tell.
+func zeroVecs(m *model.Model, roles ...jlm.Role) func() {
+	return eachLayer(m, func(l *model.Layer) {
+		for _, r := range roles {
+			setVec(l, r, func(v []float32) []float32 { return make([]float32, len(v)) })
+		}
+	})
+}
+
 // dropVecs takes roles out of every block's table and out of the
 // container as the composer reads it: blocks that do not store them.
 func dropVecs(m *model.Model, roles ...jlm.Role) func() {
@@ -591,6 +623,63 @@ func c6BaseViolations() map[string][]c6Violation {
 				return func() { undoL(); undo() }
 			}},
 			{"NORM rotary for NEOX", hostNormRotary},
+		},
+		// This graph states its block whole, so a violation of it is a
+		// rewrite of the graph or a value the graph reads, never a config
+		// field the statement does not consult. Each bias is zeroed in place
+		// rather than dropped: a zero bias is the identity, so an engine
+		// that ignored one would read the same logits.
+		"synth-gptneox": {
+			{"the serial residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = false })
+			}},
+			{"the FFN reading the block's input unnormed", func(m *model.Model) func() {
+				return restated(m, func(g *graph.Graph) *graph.Graph {
+					out := cloned(g)
+					for i := range out.Ops {
+						if o := &out.Ops[i]; binding(jlm.RoleFFNUp)(i, o) {
+							for _, n := range out.Ops {
+								if n.Kind == graph.OpLayerNorm {
+									o.In[0] = n.In[0]
+								}
+							}
+						}
+					}
+					return out
+				})
+			}},
+			{"NORM rotary for NEOX", hostNormRotary},
+			{"the rotary over two dimensions of each head", func(m *model.Model) func() {
+				return restated(m, editing(opsOfKind(graph.OpRope), func(o *graph.Op) { o.Attr.NRot = 2 }))
+			}},
+			{"no norm biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
+			}},
+			{"no FFN biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleFFNUpBias, jlm.RoleFFNDownBias)
+			}},
+			// The attention's biases are optional in the statement, as the
+			// class's attention_bias says, so these drop them from the
+			// container and restate the blocks without them.
+			{"no q/k/v biases", noQKVBias},
+			{"no o bias", func(m *model.Model) func() { return dropVecs(m, jlm.RoleAttnOutBias) }},
+			{"no output norm bias", func(m *model.Model) func() {
+				undoV := setDenseVec(m, jlm.RoleOutputNormBias, func([]float32) []float32 { return nil })
+				undoR := dropStoredDense(m, jlm.RoleOutputNormBias)
+				return func() { undoR(); undoV() }
+			}},
+		},
+		"synth-gptneox-ser": {
+			{"the parallel residual", func(m *model.Model) func() {
+				return cfgMut(m, func(c *model.Config) { c.Parallel = true })
+			}},
+			{"NORM rotary for NEOX", hostNormRotary},
+			{"no norm biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnNormBias, jlm.RoleFFNNormBias)
+			}},
+			{"no q/k/v biases", func(m *model.Model) func() {
+				return zeroVecs(m, jlm.RoleAttnQBias, jlm.RoleAttnKBias, jlm.RoleAttnVBias)
+			}},
 		},
 		"synth-starcoder": {
 			{"no position table", noPosTable},

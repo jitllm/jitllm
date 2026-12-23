@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -59,8 +60,74 @@ type modelJSON struct {
 	// Container is what the container states for each GGUF architecture
 	// the file names (mjStates).
 	Container map[string]*mjStates `json:"container"`
-	name      string               // for messages
-	names     tensorNames          // the tensor names its roles are read in
+	// Symmetry states why the graph is reached from one source format alone
+	// (mjSymmetry); absent, both formats must reach it (ReadReach).
+	Symmetry *mjSymmetry `json:"symmetry"`
+	name     string      // for messages
+	names    tensorNames // the tensor names its roles are read in
+}
+
+// mjSymmetry is why a graph this file states is reachable from one source
+// format and not the other: the side that is absent, and the reason.
+//
+// Every graph converts from a GGUF and from safetensors, because it should
+// not matter to jitllm which format a checkpoint ships in. A graph only one
+// format reaches is a defect unless the source genuinely does not exist in
+// the other, and this is where that is said -- as data the gate reads
+// (srcgate.TestEveryGraphConvertsFromBothFormats), never as prose.
+type mjSymmetry struct {
+	// GGUF says why no GGUF architecture reaches the graph, Classes why no
+	// safetensors class does. A side that is reached and still stated is
+	// stale, which the gate fails on.
+	GGUF    *mjAbsent `json:"gguf"`
+	Classes *mjAbsent `json:"classes"`
+}
+
+// mjAbsent is one side's statement: exactly one of the three. Via and
+// Unpublished resolve the absence; Owed says it is not resolved and names the
+// statement the side is missing, which is a task and not a reason (RULE 11).
+type mjAbsent struct {
+	// Via is the library file whose graph the same checkpoints reach from
+	// that format, for a family this file states a narrower graph of.
+	Via string `json:"via"`
+	// Unpublished says no source of these models exists in that format, and
+	// why: no publisher ships one, or no converter writes the architecture.
+	Unpublished string `json:"unpublished"`
+	// Owed is the statement this file does not yet make for that format.
+	Owed *mjOwed `json:"owed"`
+}
+
+// mjOwed is one side's missing statement: the names a source of these models
+// carries in that format, and what stating them needs.
+type mjOwed struct {
+	// Names is the GGUF architecture a converter writes for these models, or
+	// the safetensors class their publisher ships them as.
+	Names []string `json:"names"`
+	// Needs is what the statement takes beyond the names, so the work is
+	// priced where it is recorded.
+	Needs string `json:"needs"`
+}
+
+// check refuses a statement that says nothing or says more than one thing.
+func (a *mjAbsent) check(name, side string) error {
+	if a == nil {
+		return nil
+	}
+	n := 0
+	for _, said := range []bool{a.Via != "", a.Unpublished != "", a.Owed != nil} {
+		if said {
+			n++
+		}
+	}
+	switch {
+	case n == 0:
+		return fmt.Errorf("convert: %s: the %s side's symmetry states none of via, unpublished or owed", name, side)
+	case n > 1:
+		return fmt.Errorf("convert: %s: the %s side's symmetry states %d of via, unpublished and owed, and it states one", name, side, n)
+	case a.Owed != nil && (len(a.Owed.Names) == 0 || a.Owed.Needs == ""):
+		return fmt.Errorf("convert: %s: the %s side's symmetry owes a statement and names no %s source or does not say what it needs", name, side, side)
+	}
+	return nil
 }
 
 type mjConfig struct {
@@ -74,11 +141,11 @@ type mjConfig struct {
 	Defaults map[string]json.RawMessage `json:"defaults"`
 	// Arch is the graph configOf builds, by its GGUF name, and Keys the GGUF
 	// keys (without the architecture's prefix) it reads.
-	Arch   string           `json:"arch"`
-	Keys   map[string]mjKey `json:"keys"`
-	Vocab  string           `json:"vocab"`
-	Layers *mjLayers        `json:"layers"`
-	Head   mjHead           `json:"head"`
+	Arch   string            `json:"arch"`
+	Keys   map[string]mjKeys `json:"keys"`
+	Vocab  string            `json:"vocab"`
+	Layers *mjLayers         `json:"layers"`
+	Head   mjHead            `json:"head"`
 	// Activation is the feed-forward's activation by its transformers name
 	// (mjActivations).
 	Activation string `json:"activation"`
@@ -239,10 +306,35 @@ type mjKey struct {
 	// expression's number (at most 2^53).
 	Uint64s string `json:"uint64s"`
 	Bool    string `json:"bool"`
-	Str     string `json:"string"`
+	// Bools is a list of booleans, a per-layer pattern.
+	Bools string `json:"bools"`
+	Str   string `json:"string"`
 	// If, where set, is a boolean expression: the key is written only where
 	// it holds, as a reference that writes the key only when it has one.
 	If string `json:"if"`
+}
+
+// mjKeys is one GGUF key's statement: one mjKey, or several in order, the
+// first whose If holds being the one written. Alternatives are what a
+// reference writing one key as a count on one config and as a per-layer list
+// on another needs; a key no alternative holds for is not written.
+type mjKeys []mjKey
+
+func (ks *mjKeys) UnmarshalJSON(b []byte) error {
+	if t := bytes.TrimSpace(b); len(t) > 0 && t[0] == '[' {
+		var l []mjKey
+		if err := json.Unmarshal(b, &l); err != nil {
+			return err
+		}
+		*ks = l
+		return nil
+	}
+	var k mjKey
+	if err := json.Unmarshal(b, &k); err != nil {
+		return err
+	}
+	*ks = mjKeys{k}
+	return nil
 }
 
 // mjLayers reads each block's kind from a list in the config.
@@ -450,6 +542,24 @@ func (g mjGather) wide() (bool, error) {
 	return g.Precision == "f64", nil
 }
 
+// checkSymmetry refuses a symmetry statement that says nothing, says both, or
+// sits on a file whose graph is another's to state.
+func (mj *modelJSON) checkSymmetry() error {
+	if mj.Symmetry == nil {
+		return nil
+	}
+	if mj.Graph == nil {
+		return fmt.Errorf("convert: %s states no graph and states its symmetry, which is a graph's", mj.name)
+	}
+	if mj.Symmetry.GGUF == nil && mj.Symmetry.Classes == nil {
+		return fmt.Errorf("convert: %s states a symmetry naming neither side", mj.name)
+	}
+	if err := mj.Symmetry.GGUF.check(mj.name, "gguf"); err != nil {
+		return err
+	}
+	return mj.Symmetry.Classes.check(mj.name, "classes")
+}
+
 func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
@@ -458,6 +568,9 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 		return nil, fmt.Errorf("convert: %s: %w", name, err)
 	}
 	if err := mj.checkStates(); err != nil {
+		return nil, err
+	}
+	if err := mj.checkSymmetry(); err != nil {
 		return nil, err
 	}
 	for n := range mj.Describe {
@@ -922,14 +1035,22 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		if len(ts) == 1 {
 			return add(dst, name, ts[0])
 		}
+		// Targets that each state a when are ALTERNATIVES and not a cut: the
+		// config picks one (forConfig), and a parse with no config in front
+		// of it checks every role and keeps the first.
+		choice := !slices.ContainsFunc(ts, func(t mjTensor) bool { return t.When == "" })
 		roles := make([]jlm.Role, len(ts))
 		for i, t := range ts {
 			r, ok := mj.names.roleOf(t.Role)
 			if !ok {
 				return fmt.Errorf("convert: %s: %s's role %q is not a tensor name the container knows", mj.name, name, t.Role)
 			}
-			if len(t.Do) == 0 {
+			if len(t.Do) == 0 && !choice {
 				return fmt.Errorf("convert: %s: %s feeds %d roles, and %s takes no primitives to cut it by", mj.name, name, len(ts), t.Role)
+			}
+			if len(t.Do) == 0 {
+				roles[i] = retarget(r)
+				continue
 			}
 			if err := t.Do.check(); err != nil {
 				return fmt.Errorf("convert: %s: %s: %s: %w", mj.name, name, t.Role, err)
@@ -937,6 +1058,9 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 			roles[i] = retarget(r)
 		}
 		dst[name] = roles[0]
+		if choice {
+			return nil
+		}
 		a.split[name] = func(e jlm.Tensor, data []byte, c *Config) ([]jlm.Tensor, error) {
 			st.mu.Lock()
 			env := st.env
@@ -1368,13 +1492,35 @@ func (mj *modelJSON) env(c *hfConfig) (exprEnv, error) {
 // state, with no default in its file.
 type absentKeyError struct{ error }
 
-// keyValue is the GGUF key k as the file states it (Config.Keys), its
+// keySpec is the first of key k's alternatives whose if holds, read by eval;
+// false where none does, which is a key the file does not write.
+func (mj *modelJSON) keySpec(path, k string, eval func(what, src string) (any, error)) (mjKey, bool, error) {
+	for i, spec := range mj.Config.Keys[k] {
+		if spec.If == "" {
+			return spec, true, nil
+		}
+		v, err := eval(k+" if", spec.If)
+		if err != nil {
+			return mjKey{}, false, err
+		}
+		b, ok := v.(bool)
+		if !ok {
+			return mjKey{}, false, fmt.Errorf("convert: %s: %s: key %s's if %d is %s, not a boolean",
+				path, mj.name, k, i, exprKind(v))
+		}
+		if b {
+			return spec, true, nil
+		}
+	}
+	return mjKey{}, false, nil
+}
+
+// keyValue is the GGUF key k as spec states it (Config.Keys), its
 // expression evaluated by eval over config.json at path.
-func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, error)) (meta.Value, error) {
-	spec := mj.Config.Keys[k]
+func (mj *modelJSON) keyValue(path, k string, spec mjKey, eval func(what, src string) (any, error)) (meta.Value, error) {
 	var src string
 	n := 0
-	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Uint64s, spec.Bool, spec.Str} {
+	for _, s := range []string{spec.Uint, spec.Float, spec.Int32s, spec.Uint64s, spec.Bool, spec.Bools, spec.Str} {
 		if s != "" {
 			src, n = s, n+1
 		}
@@ -1421,6 +1567,17 @@ func (mj *modelJSON) keyValue(path, k string, eval func(what, src string) (any, 
 	list, ok := v.([]any)
 	if !ok {
 		return meta.Value{}, fmt.Errorf("convert: %s: %s is %s, not a list", path, k, exprKind(v))
+	}
+	if spec.Bools != "" {
+		out := make([]bool, len(list))
+		for i, x := range list {
+			b, ok := x.(bool)
+			if !ok {
+				return meta.Value{}, fmt.Errorf("convert: %s: %s[%d] is %s, not a boolean", path, k, i, exprKind(x))
+			}
+			out[i] = b
+		}
+		return meta.MakeBools(out), nil
 	}
 	if spec.Uint64s != "" {
 		out := make([]uint64, len(list))
@@ -1631,20 +1788,14 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if cond := mj.Config.Keys[k].If; cond != "" {
-			v, err := eval(k+" if", cond)
-			if err != nil {
-				return nil, err
-			}
-			b, ok := v.(bool)
-			if !ok {
-				return nil, fmt.Errorf("convert: %s: %s: key %s's if is %s, not a boolean", c.path, mj.name, k, exprKind(v))
-			}
-			if !b {
-				continue
-			}
+		spec, states, err := mj.keySpec(c.path, k, eval)
+		if err != nil {
+			return nil, err
 		}
-		v, err := mj.keyValue(c.path, k, eval)
+		if !states {
+			continue
+		}
+		v, err := mj.keyValue(c.path, k, spec, eval)
 		if err != nil {
 			return nil, err
 		}
@@ -1742,6 +1893,16 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 		return nil, fmt.Errorf("convert: %s: %w", c.path, err)
 	}
 	ts = append(ts, more...)
+	// The per-pair rotary factors are built from the config after it is read
+	// (mjRopeScaling), so configOf reads a stand-in for them as it does for
+	// the checkpoint's own tensors; what it holds is checked once they exist.
+	freqs, err := mj.statesRopeFactors(eval)
+	if err != nil {
+		return nil, err
+	}
+	if freqs {
+		ts = append(ts, meta.Tensor{Name: "rope_freqs.weight", Dims: []uint64{1}})
+	}
 	// A prediction block the file states and the checkpoint does not ship is
 	// not counted: a checkpoint saved without them converts as its trunk.
 	if nv, ok := kvs[ns+"nextn_predict_layers"]; ok {
@@ -1908,8 +2069,25 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 		if err != nil {
 			return nil, err
 		}
-		if err := mjRopeScaling(cfg, c, v, mj.Config.RopeMethods, renv); err != nil {
+		objKeys, err := mjRopeScaling(cfg, c, v, mj.Config.RopeMethods, renv)
+		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %w", c.path, err)
+		}
+		// A method reads its parameters out of the scaling object rather than
+		// by path, so a key of that object is read though no expression of the
+		// file names it: each graph key under the object the expression
+		// produced counts as read.
+		obj, _ := v.(map[string]any)
+		for _, g := range slices.Sorted(maps.Keys(mjGraphKeys())) {
+			for _, k := range objKeys {
+				base, cut := strings.CutSuffix(g, "."+k)
+				if !cut {
+					continue
+				}
+				if m, ok := env(base).(map[string]any); ok && sameObject(m, obj) {
+					read[g] = true
+				}
+			}
 		}
 		if mj.Config.YarnLogMultiplier != "" && cfg.YarnFactor > 1 {
 			m, err := eval("yarn_log_multiplier", mj.Config.YarnLogMultiplier)
@@ -1922,6 +2100,12 @@ func (mj *modelJSON) configIn(env exprEnv, c *hfConfig, names []string) (*Config
 			}
 			cfg.YarnLogMul = float32(f)
 		}
+	}
+	if cfg.Stated != nil && cfg.Stated.ropeFreqs && !slices.ContainsFunc(c.extra, func(t jlm.Tensor) bool {
+		return t.Role == jlm.RoleRopeFreqs
+	}) {
+		return nil, fmt.Errorf("convert: %s: no rope_freqs, which the library states carries the rotary's frequencies",
+			c.path)
 	}
 	if err := mj.mixtureCovers(cfg, names); err != nil {
 		return nil, fmt.Errorf("convert: %s: %w", c.path, err)
@@ -2234,42 +2418,76 @@ func mjRotaryLayersOf(cfg *Config, r *mjRotaryLayers, eval func(what, src string
 	return nil
 }
 
+// sameObject reports whether two decoded config objects are the same object,
+// which is how a path is known to name the one a method read.
+func sameObject(a, b map[string]any) bool {
+	return a != nil && b != nil && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+// statesRopeFactors reports whether the file's stated rope scaling turns the
+// rotary by a factor per pair, which reaches the container as rope_freqs.
+func (mj *modelJSON) statesRopeFactors(eval func(what, src string) (any, error)) (bool, error) {
+	if mj.Config.RopeScaling == "" {
+		return false, nil
+	}
+	v, err := eval("rope_scaling", mj.Config.RopeScaling)
+	if err != nil {
+		return false, err
+	}
+	obj, ok := v.(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	t, _ := obj["rope_type"].(string)
+	if t == "" {
+		t, _ = obj["type"].(string)
+	}
+	lib, err := readRotary()
+	if err != nil {
+		return false, err
+	}
+	m, _ := lib.method(t)
+	return m != nil && m.HF != nil && m.Divisor != "", nil
+}
+
 // mjRopeScaling states a rope scaling object, transformers' rope_parameters
 // or rope_scaling, by its method's statement in rotary.json (rotaryScaling,
 // rotaryMethod.state): none and default state nothing; a method the file's
 // rope_methods does not list, or one rotary.json states no reading of, is
 // refused by name.
-func mjRopeScaling(cfg *Config, c *hfConfig, v any, methods []string, env exprEnv) error {
+// It returns the keys of the scaling object the method read, which no
+// expression of the file names.
+func mjRopeScaling(cfg *Config, c *hfConfig, v any, methods []string, env exprEnv) ([]string, error) {
 	if v == nil {
-		return nil
+		return nil, nil
 	}
 	obj, ok := v.(map[string]any)
 	if !ok {
-		return fmt.Errorf("the rope scaling is %s, not an object", exprKind(v))
+		return nil, fmt.Errorf("the rope scaling is %s, not an object", exprKind(v))
 	}
 	r, err := rotaryScaling(cfg, obj, env, methods)
 	if err != nil || r == nil {
-		return err
+		return nil, err
 	}
 	if ok, err := r.holds(cfg); err != nil || !ok {
-		return err
+		return r.objKeys, err
 	}
 	ts, err := r.settle(cfg)
 	if err != nil {
-		return err
+		return r.objKeys, err
 	}
 	div, err := r.divisors(cfg)
 	if err != nil {
-		return err
+		return r.objKeys, err
 	}
 	if div != nil {
 		ts = append(ts, ropeFreqsTensor(div))
 		if err := r.clear(cfg); err != nil {
-			return err
+			return r.objKeys, err
 		}
 	}
 	c.extra = append(c.extra, ts...)
-	return nil
+	return r.objKeys, nil
 }
 
 func exprUint(what string, v any) (uint64, error) {
