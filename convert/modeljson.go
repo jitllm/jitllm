@@ -365,6 +365,13 @@ type mjTensors struct {
 	Gather       []mjGather        `json:"gather"`
 	Ignore       []string          `json:"ignore"`
 	IgnorePrefix []string          `json:"ignore_prefix"`
+	// UnstatedPrefix names subtrees the file deliberately does not state,
+	// each with the statement it lacks: a checkpoint carrying one is refused
+	// by name, where ignore_prefix's is named and not carried. A release
+	// that publishes a tower beside its text model is the case -- dropping
+	// it writes a text-only container out of a model that sees, and reports
+	// success.
+	UnstatedPrefix []mjUnstated `json:"unstated_prefix"`
 	// Blocks are further runs of the model's blocks, each by the prefix its
 	// tensors carry before the block's index and the role each name past the
 	// index takes. A container holding a second array of blocks -- the ones
@@ -385,6 +392,14 @@ type mjTensors struct {
 	// an expression over the GGUF's keys, block and packed.
 	Keys  []string          `json:"keys"`
 	Sizes map[string]string `json:"sizes"`
+}
+
+// mjUnstated is a subtree a file does not state: the prefix its tensors
+// carry and the statement it would take, as the refusal reads it ("a picture
+// side").
+type mjUnstated struct {
+	Prefix string `json:"prefix"`
+	Lacks  string `json:"lacks"`
 }
 
 type mjPresent struct {
@@ -576,6 +591,23 @@ func parseModelJSON(b []byte, name string, names tensorNames) (*modelJSON, error
 	for n := range mj.Describe {
 		if !slices.Contains(mj.Classes, n) && !slices.Contains(mj.GGUF, n) {
 			return nil, fmt.Errorf("convert: %s describes %s, which it does not name", name, n)
+		}
+	}
+	for _, u := range mj.Tensors.UnstatedPrefix {
+		switch {
+		case u.Prefix == "" || u.Lacks == "":
+			return nil, fmt.Errorf("convert: %s leaves a subtree unstated and names no prefix or "+
+				"nothing it lacks: a refusal says what to write", name)
+		case slices.Contains(mj.Tensors.IgnorePrefix, u.Prefix):
+			return nil, fmt.Errorf("convert: %s both drops %[2]q and refuses it; a subtree is named "+
+				"and not carried or it is unstated, not both", name, u.Prefix)
+		}
+	}
+	// The projector is the picture side's one name out of the projector
+	// library, and a misspelling is one keystroke from a tower that converts.
+	if ps := mj.Pictures; ps != nil {
+		if err := statesProjector(name, ps.Projector); err != nil {
+			return nil, err
 		}
 	}
 	// A file of no class states a GGUF architecture's graph alone, or a
@@ -847,6 +879,15 @@ func WithModelJSON(path string) Option {
 	return func(o *options) { o.modelJSON = path }
 }
 
+// WithTextOnly converts the model its statement states and leaves behind the
+// subtrees it does not (unstated_prefix): the text half of a release
+// published with a tower no library file states a picture side for. Without
+// it such a subtree is a refusal, because a container written without it is a
+// model that cannot see and says nothing about why.
+func WithTextOnly() Option {
+	return func(o *options) { o.textOnly = true }
+}
+
 // hfArchFor is the entry a model converts by: the caller's model.json, the
 // directory's, or the library's.
 func hfArchFor(dir hfDir, c *hfConfig, caller string) (*hfArch, error) {
@@ -973,16 +1014,18 @@ func (mj *modelJSON) hfArch() (*hfArch, error) {
 		runs = append(runs, hfBlockRun{prefix: r.Prefix, roles: rs, model: ms, graph: r.Graph})
 	}
 	a := &hfArch{
-		name:         mj.Config.Arch,
-		template:     template,
-		graph:        mj.Graph,
-		blockPrefix:  mj.Tensors.BlockPrefix,
-		model:        map[string]jlm.Role{},
-		block:        map[string]jlm.Role{},
-		ignore:       map[string]bool{},
-		ignorePrefix: mj.Tensors.IgnorePrefix,
-		blockRuns:    runs,
-		split:        map[string]hfSplit{},
+		name:           mj.Config.Arch,
+		statedIn:       mj.name,
+		template:       template,
+		graph:          mj.Graph,
+		blockPrefix:    mj.Tensors.BlockPrefix,
+		model:          map[string]jlm.Role{},
+		block:          map[string]jlm.Role{},
+		ignore:         map[string]bool{},
+		ignorePrefix:   mj.Tensors.IgnorePrefix,
+		unstatedPrefix: mj.Tensors.UnstatedPrefix,
+		blockRuns:      runs,
+		split:          map[string]hfSplit{},
 	}
 	for _, n := range mj.Tensors.Ignore {
 		a.ignore[n] = true

@@ -106,7 +106,7 @@ func FromShards(meta fs.FS, name string, open []*safetensors.File, dst string, f
 		return nil, err
 	}
 	defer merge.Close()
-	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, nil, o.statedSource, merge)
+	s, err := hfSourceWith(hfDir{meta, name}, open, o.modelJSON, o.textOnly, nil, o.statedSource, merge)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +167,7 @@ type options struct {
 	statedSource func(*jlm.Source)  // WithStatedSource
 	longestEdge  int32              // the processor config's size.longest_edge, 0 for none
 	modelJSON    string             // WithModelJSON, safetensors only
+	textOnly     bool               // WithTextOnly, safetensors only
 	taken        map[string]bool    // the features a conversion takes (FeaturesOf)
 	adapters     []string           // WithAdapters, safetensors only
 	motion       string             // WithMotion, safetensors only
@@ -411,12 +412,12 @@ func (d hfDir) String() string                { return d.name }
 
 // hfSourceOf translates a HuggingFace directory into the container's own terms.
 func hfSourceOf(dir hfDir, shards []*safetensors.File) (*source, error) {
-	return hfSourceWith(dir, shards, "", nil, nil, nil)
+	return hfSourceWith(dir, shards, "", false, nil, nil, nil)
 }
 
 // hfSourceWith is hfSourceOf by the caller's model.json, where there is one,
 // each feature its blocks take added to taken where that is not nil.
-func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken map[string]bool,
+func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, textOnly bool, taken map[string]bool,
 	stated func(*jlm.Source), merge *loraMerge) (*source, error) {
 	hc, err := readHFConfig(dir)
 	if err != nil {
@@ -426,6 +427,7 @@ func hfSourceWith(dir hfDir, shards []*safetensors.File, modelJSON string, taken
 	if err != nil {
 		return nil, err
 	}
+	ha.textOnly = textOnly
 
 	// One directory over every shard, refusing a name carried twice (a broken
 	// download; taking either silently converts half a model).
@@ -1209,9 +1211,22 @@ type hfArch struct {
 	// explicit list, not a skip: an unrecognised name is still a refusal.
 	ignore map[string]bool
 	// ignorePrefix names whole subtrees the container does not carry -- a
-	// vision tower this converter does not build -- by their prefix. Like
-	// ignore it is a list, so a name outside it is still identified or refused.
+	// head it converts separately -- by their prefix. Like ignore it is a
+	// list, so a name outside it is still identified or refused, and a plan
+	// names every prefix it leaves behind with the count it covers.
 	ignorePrefix []string
+	// textOnly is WithTextOnly: the caller asked for the model this statement
+	// states and nothing else, so an unstated subtree is left behind instead
+	// of refused.
+	textOnly bool
+	// unstatedPrefix names the subtrees the file says it does not state,
+	// each with what it lacks. A name under one is REFUSED, where a name
+	// under ignorePrefix is dropped: a tower dropped at conversion is a
+	// text-only container out of a checkpoint that sees, reported as a
+	// success.
+	unstatedPrefix []mjUnstated
+	// statedIn is the statement file, for the refusals that name it.
+	statedIn string
 	// blockPrefix is the per-layer name prefix, "model.layers." for llama.
 	blockPrefix string
 	// picture, where the statement names a picture side, is what its blocks
@@ -1334,18 +1349,49 @@ func HFClasses() []string {
 	return names
 }
 
+// ignoredBy is the statement's entry that names a tensor the container does
+// not carry -- a whole name, a prefix, or a name relative to a block -- and
+// "" for one it carries or refuses. identify and a plan read the rule here,
+// so what a plan reports is what the conversion leaves behind.
+func (a *hfArch) ignoredBy(name string) string {
+	if a.textOnly {
+		for _, u := range a.unstatedPrefix {
+			if strings.HasPrefix(name, u.Prefix) {
+				return u.Prefix
+			}
+		}
+	}
+	if a.ignore[name] {
+		return name
+	}
+	for _, p := range a.ignorePrefix {
+		if strings.HasPrefix(name, p) {
+			return p
+		}
+	}
+	if a.blockPrefix != "" && strings.HasPrefix(name, a.blockPrefix) {
+		if _, rest, err := leadingIndex(name, name[len(a.blockPrefix):]); err == nil && a.ignore[rest] {
+			return rest
+		}
+	}
+	return ""
+}
+
 // identify turns a HuggingFace tensor name into the triple a container stores.
 // An unrecognised name is a refusal, as on the GGUF side. expert is the
 // expert's index for a per-expert matrix and -1 otherwise. kinds is
 // Config.LayerKinds, empty for a non-hybrid; it selects blockLinear for the
 // recurrent layers.
 func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, block, expert int32, ignored bool, err error) {
-	if a.ignore[name] {
+	if a.ignoredBy(name) != "" {
 		return 0, 0, -1, true, nil
 	}
-	for _, p := range a.ignorePrefix {
-		if strings.HasPrefix(name, p) {
-			return 0, 0, -1, true, nil
+	for _, u := range a.unstatedPrefix {
+		if strings.HasPrefix(name, u.Prefix) {
+			return 0, 0, -1, false, fmt.Errorf("convert: tensor %q: %s states no %s for the %q subtree "+
+				"its source carries: a model published with a tower converts with it or not at all, so "+
+				"this is a refusal, which -text-only converts past: %w",
+				name, a.statedIn, u.Lacks, u.Prefix, ErrUnstated)
 		}
 	}
 	rest := name
@@ -1374,9 +1420,6 @@ func (a *hfArch) identify(name string, kinds []jlm.LayerKind) (role jlm.Role, bl
 			return 0, 0, -1, false, err
 		}
 		block, rest = n, r
-		if a.ignore[rest] {
-			return 0, 0, -1, true, nil
-		}
 		if int(block) < len(kinds) && kinds[block] == jlm.LayerLinearAttn {
 			if rr, ok := a.blockLinear[rest]; ok {
 				return rr, block, -1, false, nil

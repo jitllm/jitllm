@@ -45,7 +45,7 @@ func hfModelDir(t testing.TB) (dir, ggufPath string) {
 	return dir, ggufPath
 }
 
-func hfSource(t testing.TB, dir string) *source {
+func hfSource(t testing.TB, dir string, opts ...Option) *source {
 	t.Helper()
 	_, shards, err := hfShards(dir)
 	if err != nil {
@@ -60,7 +60,7 @@ func hfSource(t testing.TB, dir string) *source {
 		defer f.Close()
 		open = append(open, f)
 	}
-	s, err := hfSourceLoaded(dir, open)
+	s, err := hfSourceLoaded(dir, open, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
