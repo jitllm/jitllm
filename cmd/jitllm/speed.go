@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"runtime/pprof"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -530,7 +531,11 @@ func printKernelTimes(ctr *backend.Counters, unit string, steps int) {
 		tot += us[k]
 	}
 	fmt.Printf("cuda kernel timing: %.1f us of kernels %s\n", tot/float64(steps), unit)
-	for _, k := range names[:min(25, len(names))] {
+	rows := 25
+	if v, err := strconv.Atoi(os.Getenv("JITLLM_CUDA_KERNEL_ROWS")); err == nil && v > 0 {
+		rows = v
+	}
+	for _, k := range names[:min(rows, len(names))] {
 		fmt.Printf("  %9.1f us %6.1f  %s\n", us[k]/float64(steps), float64(cnt[k])/float64(steps), k)
 	}
 }

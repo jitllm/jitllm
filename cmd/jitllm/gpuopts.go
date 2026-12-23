@@ -70,6 +70,9 @@ func gpuOptions() []gpu.Option {
 	if set("JITLLM_GPU_NO_WARM") {
 		o = append(o, gpu.WithoutCodeWarm())
 	}
+	if set("JITLLM_GPU_KERNEL_LABELS") {
+		o = append(o, gpu.WithKernelLabels(true))
+	}
 	if set("JITLLM_GPU_POISON_KV") {
 		o = append(o, gpu.WithPoisonKV(true))
 	}
