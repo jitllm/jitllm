@@ -47,6 +47,8 @@ func speedCmd(procStart time.Time, args []string) error {
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
+	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
+	depthText := fs.String("depth-text", "", "a text file whose tokens are the -depth prefill, instead of the seed repeated: a repeated seed routes the same experts every token")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -172,6 +174,7 @@ func speedCmd(procStart time.Time, args []string) error {
 		loaded = func() {}
 		return st, nil
 	}
+	measuring := false
 	one := func(timed bool) (pp, tg time.Duration, err error) {
 		// The prompt's instance is closed before the decode's is opened: two
 		// live sessions each hold a KV cache on every card, and the tier does
@@ -246,6 +249,17 @@ func speedCmd(procStart time.Time, args []string) error {
 			for i := range hist {
 				hist[i] = seed[i%len(seed)]
 			}
+			if *depthText != "" {
+				text, rerr := os.ReadFile(*depthText)
+				if rerr != nil {
+					return 0, 0, rerr
+				}
+				ids := m.Vocab.Encode(string(text), true)
+				if len(ids) < *depth {
+					return 0, 0, fmt.Errorf("-depth-text %s holds %d tokens, -depth asks for %d", *depthText, len(ids), *depth)
+				}
+				hist = ids[:*depth]
+			}
 			if _, err = st2.Prefill(hist); err != nil {
 				return 0, 0, err
 			}
@@ -283,6 +297,11 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
+		var acct0 gpu.Stats
+		gp, haveGPU := d.(*gpu.GPU)
+		if haveGPU {
+			acct0 = gp.Stats()
+		}
 		t0 = time.Now()
 		if sp != nil {
 			for got := 0; got < *n; {
@@ -301,13 +320,24 @@ func speedCmd(procStart time.Time, args []string) error {
 				}
 			}
 		} else {
+			var trace []tokenStep
 			for i := 0; i < *n; i++ {
+				ts := time.Now()
 				if next, err = st2.ForwardGreedy(next); err != nil {
 					return 0, 0, err
 				}
+				if *traceTokens > 0 && measuring && haveGPU && i < *traceTokens {
+					st := gp.Stats()
+					trace = append(trace, tokenStep{took: time.Since(ts), misses: st.StreamCacheMisses, subs: st.Submits,
+						replays: st.Replays, grows: st.KVGrows, spaces: st.SpacesMade, drain: st.TStreamWait})
+				}
 			}
+			printTokenTrace(os.Stdout, acct0.StreamCacheMisses, acct0.Submits, acct0.Replays, acct0.KVGrows, acct0.SpacesMade, acct0.TStreamWait, trace)
 		}
 		tg = time.Since(t0)
+		if measuring && haveGPU {
+			printTokenAccount(os.Stdout, acct0, gp.Stats(), *n, tg)
+		}
 		if sp != nil && timed {
 			printSpec(os.Stdout, sp)
 		}
@@ -367,6 +397,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	if _, _, err := one(false); err != nil {
 		return err
 	}
+	measuring = true
 	var pps, tgs, read []float64
 	for r := 0; r < *reps; r++ {
 		b0 := m.Container.PagedBytes()
