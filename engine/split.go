@@ -2,36 +2,67 @@ package engine
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/jitllm/jitllm/format/jlm"
 	"github.com/jitllm/jitllm/graph"
 	"github.com/jitllm/jitllm/nn"
 )
 
-// splitSum is the model.Model.DerivedBlockGraph key of a mixture block's
-// graph adding the host's share of a split step to its routed experts' sum.
-const splitSum = 1 << 9
+// splitSum and splitPicks are the model.Model.DerivedBlockGraph keys of a
+// mixture block's graph taking the host's share of a split step: added to
+// its routed experts' sum (graph.SplitAdd), or each pick it runs in place of
+// the card's (graph.SplitAddPicks).
+const (
+	splitSum   = 1 << 9
+	splitPicks = 1<<9 + 1
+)
 
 // splitBlock is a block's routed experts as the CPU device holds them
-// composed apart: the width of the row they read (graph.SplitRouted's, its
-// mask included) and of their sum, and what they read of the block's page.
+// composed apart: the width of the row the card hands over (what they read,
+// then its mask over the picks) and of what they write, and what they read
+// of the block's page.
 type splitBlock struct {
 	in, sum, k int
 	plan       []jlm.Range
+	// missed says the block's experts run one missed pick at a time
+	// (graph.SplitMissed), over a row of cut floats: what they read, w wide,
+	// then the pick's expert, each pick's output unit floats of sum.
+	missed       bool
+	w, cut, unit int
 }
 
 // splitRest is the CPU device's side of a card's split step (nn.SplitOther).
 type splitRest struct{ s *Instance }
 
+// splitsMissed says block li's host half runs the picks the card leaves it
+// one at a time (graph.SplitMissed), the card weighing and adding them.
+func (s *Instance) splitsMissed(li int) bool {
+	return !s.opt.noMissedSplit && s.m.DerivedBlockGraph(li, splitPicks, func(g *graph.Graph) *graph.Graph {
+		if _, _, _, err := graph.SplitMissed(g); err != nil {
+			return nil
+		}
+		d, err := graph.SplitAddPicks(g)
+		if err != nil {
+			return nil
+		}
+		return d
+	}) != nil
+}
+
 // splitGraph is mixture block li's graph as a card runs it with its step
-// split by where its pages are: each pick's weight masked to the card's
-// picks and the host's share added to the routed experts' sum before the
-// rest of the block reads it (graph.SplitAdd).
+// split by where its pages are: the host's share taken in place of the
+// card's (graph.SplitAddPicks) where the host runs its picks one at a time,
+// else added to the routed experts' sum with each pick's weight masked to the
+// card's picks (graph.SplitAdd).
 // Nil where the instance splits nothing -- the CPU unlisted runs none of a
 // step -- or the block's experts cannot be run apart.
 func (s *Instance) splitGraph(li int) *graph.Graph {
 	if s.opt.noSplit || !s.listed(routeLanes) || !s.c.MoEAt(li) {
 		return nil
+	}
+	if s.splitsMissed(li) {
+		return s.m.DerivedBlockGraph(li, splitPicks, nil)
 	}
 	return s.m.DerivedBlockGraph(li, splitSum, func(g *graph.Graph) *graph.Graph {
 		d, err := graph.SplitAdd(g)
@@ -47,7 +78,7 @@ func (s *Instance) splitGraph(li int) *graph.Graph {
 // split (splitGraph), once, and hands the card what a split step fills: a
 // one-row step of a block streaming its experts runs the selected experts
 // the card's page space holds there and the rest here, from the host's
-// pages (splitRest.SplitRest), their sum added on the card. A block
+// pages (splitRest.SplitRest), their output taken on the card. A block
 // already composed so keeps its form; a move composes nothing.
 func (s *Instance) composeSplits(lo, hi int) {
 	sd, card := s.ld.(nn.SplitDevice)
@@ -64,12 +95,23 @@ func (s *Instance) composeSplits(lo, hi int) {
 		if s.splitGraph(li) == nil {
 			continue
 		}
-		part, w, k, err := graph.SplitRouted(s.m.Composing().BlockGraph(li))
+		bg := s.m.Composing().BlockGraph(li)
+		missed := s.splitsMissed(li)
+		var part *graph.Graph
+		var w, k, unit, cut int
+		var err error
+		if missed {
+			part, w, unit, err = graph.SplitMissed(bg)
+			k, cut = bg.Values[graph.ExpertSelection(bg)].Width, w+1
+		} else {
+			part, w, k, err = graph.SplitRouted(bg)
+			cut = w + k
+		}
 		if err != nil || k != s.c.NExpertUsed {
 			continue
 		}
 		spec := s.specOf(li, part)
-		spec.Cut = w + k
+		spec.Cut = cut
 		if spec.Why != nn.DeclineServes || !sp.PrepSplit(li, &nn.LayerPlan{Spec: &spec}) {
 			continue
 		}
@@ -77,7 +119,11 @@ func (s *Instance) composeSplits(lo, hi int) {
 			s.splits = append(s.splits, make([]splitBlock, len(s.m.Layers)-len(s.splits))...)
 		}
 		n := part.Values[part.Out[0]].Width
-		s.splits[li] = splitBlock{in: w + k, sum: n, k: k, plan: s.m.RolesPlan(li, boundRoles(part))}
+		if missed {
+			n = k * unit
+			s.splitRow = grow32(s.splitRow, cut)
+		}
+		s.splits[li] = splitBlock{in: w + k, sum: n, k: k, plan: s.m.RolesPlan(li, boundRoles(part)), missed: missed, w: w, cut: cut, unit: unit}
 		if len(s.split.Picks) < k {
 			s.split.Sel, s.split.Picks = make([]uint32, k), make([]uint32, k)
 		}
@@ -128,6 +174,16 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 		if !out.Ran[i] {
 			continue
 		}
+		if b.missed {
+			if !s.runMissed(sr, li, b, out, i) {
+				s.cutPlans[li-s.lo] = was
+				if err := s.runRefusal(r, li); err != nil {
+					return false, err
+				}
+				return false, fmt.Errorf("engine: block %d's missed experts failed on the CPU device", li)
+			}
+			continue
+		}
 		agreed, ran := sr.RunSplit(li, s.pos, out.Sum[i*b.sum:(i+1)*b.sum], out.Row[i*b.in:(i+1)*b.in],
 			out.Sel[i*b.k:(i+1)*b.k], out.Picks[i*b.k:(i+1)*b.k])
 		if !ran {
@@ -144,4 +200,25 @@ func (h *splitRest) SplitRest(li int, out *nn.SplitOut) (bool, error) {
 	}
 	s.cutPlans[li-s.lo] = was
 	return true, nil
+}
+
+// runMissed runs the picks of row i the card left to the host, one form a
+// pick, each writing its output to the pick's place in the row's sum; it
+// reports whether they all ran.
+func (s *Instance) runMissed(sr nn.SplitRunner, li int, b splitBlock, out *nn.SplitOut, i int) bool {
+	card := out.Row[i*b.in : (i+1)*b.in]
+	row := s.splitRow[:b.cut]
+	copy(row, card[:b.w])
+	sum := out.Sum[i*b.sum : (i+1)*b.sum]
+	for j := range b.k {
+		if card[b.w+j] == 0 {
+			continue
+		}
+		row[b.w] = math.Float32frombits(out.Sel[i*b.k+j])
+		if _, ran := sr.RunSplit(li, s.pos, sum[j*b.unit:(j+1)*b.unit], row, nil, nil); !ran {
+			return false
+		}
+		s.missedRuns++
+	}
+	return true
 }

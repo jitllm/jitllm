@@ -2218,6 +2218,9 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	if sv.rows > 1 {
 		ph = 1
 	}
+	if g.kb.missAdmit && offered && sv.rows <= 1 && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return sv.admitSplit(g, s, bs, inst, l, out, ph)
+	}
 	if g.missUploads(l.stream.sp, union, rows) {
 		g.MissUploads[ph]++
 		return false, nil
@@ -2234,6 +2237,38 @@ func (sv *servedPart) byCost(g *devTier, s backend.Session, bs *blockScratch, in
 	default:
 		g.MissUnoffered[ph]++
 		g.MissUploads[ph]++
+	}
+	return split, err
+}
+
+// admitSplit is byCost's step where nothing pins the choice: the missed
+// pages worth a slot (streamBank.admits) are uploaded, and the host runs the
+// rest where they are, so the space keeps the experts that serve many steps
+// and a page one step selects costs a host run and no upload. true where the
+// step split.
+func (sv *servedPart) admitSplit(g *devTier, s backend.Session, bs *blockScratch, inst *partInst, l *layer, out *nn.SplitOut, ph int) (bool, error) {
+	st := l.stream
+	tf := time.Now()
+	st.admit = true
+	err := st.fill(g, s, l, st.nExpert)
+	st.admit = false
+	if err != nil {
+		st.forget()
+		return false, err
+	}
+	g.fillDone(time.Since(tf))
+	st.filled = len(st.items)
+	if st.filled > 0 {
+		g.MissUploads[ph]++
+		g.MissUpBytes += float64(st.filled * st.pageBytes())
+		g.MissUpSecs += time.Since(tf).Seconds()
+		g.StreamFills++
+	}
+	left, _ := st.missed()
+	split, err := sv.splitIn(g, s, bs, inst, l, out)
+	st.filled = 0
+	if split && left > 0 {
+		g.MissHosted[ph]++
 	}
 	return split, err
 }
@@ -2366,9 +2401,10 @@ func (sv *servedPart) splitIn(g *devTier, s backend.Session, bs *blockScratch, i
 	if rows > 1 {
 		g.SplitRowSteps++
 	}
+	hits = max(hits-st.filled, 0)
 	g.StreamCacheHits += hits
 	g.SplitHits += hits
-	g.SplitMisses += rows*k - hits
+	g.SplitMisses += rows*k - hits - st.filled
 	st.tab = growU32(st.tab, st.nExpert)
 	for e, slot := range st.slotOf {
 		if slot < 0 {

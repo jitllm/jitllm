@@ -13,6 +13,7 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 		st := cheapHost
 		cfg := &Config{}
 		cfg.kb.missRates = rates
+		cfg.kb.missRated = true
 		return &devTier{devShared: &devShared{Config: cfg}, Stats: &st}
 	}
 	sp := newExpSpace(4, spaceAlign)
@@ -36,5 +37,30 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	}
 	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1) {
 		t.Fatal("a miss was uploaded against the rates the caller stated")
+	}
+	unrated := tier([2]float64{})
+	unrated.kb.missRated = false
+	if !unrated.missUploads(nil, 1, 1) {
+		t.Fatal("a miss ran on the host on measured rates nothing asked to decide")
+	}
+}
+
+// A missed expert is taken a page only where a slot is free or it has been
+// selected before: the host runs the rest where they are.
+func TestAMissIsAdmittedOnceSelectedTwice(t *testing.T) {
+	sp := newExpSpace(2, spaceAlign)
+	st := &streamBank{nExpert: 4, sp: sp}
+	st.slotOf, st.pages = []int32{-1, -1, -1, -1}, slotList{-1, -1}
+	st.heat = []uint32{5, 1, 3, 0}
+	if !st.admits(sp.free.head, 3) {
+		t.Fatal("a free slot was refused")
+	}
+	sp.take(0, st, 0)
+	sp.take(1, st, 1)
+	if !st.admits(0, 2) {
+		t.Fatal("an expert selected 3 times was refused")
+	}
+	if st.admits(1, 1) {
+		t.Fatal("an expert selected once took a page")
 	}
 }
