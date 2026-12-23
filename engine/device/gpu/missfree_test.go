@@ -13,7 +13,6 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 		st := cheapHost
 		cfg := &Config{}
 		cfg.kb.missRates = rates
-		cfg.kb.missRated = true
 		return &devTier{devShared: &devShared{Config: cfg}, Stats: &st}
 	}
 	sp := newExpSpace(4, spaceAlign)
@@ -38,25 +37,14 @@ func TestAMissWithAFreeSlotUploads(t *testing.T) {
 	if tier([2]float64{1, 1e9}).missUploads(newExpSpace(4, spaceAlign), 1, 1, false) {
 		t.Fatal("a miss was uploaded against the rates the caller stated")
 	}
-	unrated := tier([2]float64{})
-	unrated.kb.missRated = false
-	unrated.kb.missFrom = -1
-	if !unrated.missUploads(nil, 9, 9, true) {
-		t.Fatal("a step ran on the host with its start pages set off")
-	}
-	if !unrated.missUploads(nil, 1, 1, false) {
-		t.Fatal("a miss ran on the host on measured rates nothing asked to decide")
-	}
-	unrated.kb.missFrom = 4
-	if unrated.missFromPages() != 4 || (&devTier{devShared: &devShared{Config: &Config{}}}).missFromPages() != defaultMissFrom {
-		t.Fatal("the pages a host run starts at were not the ones set, nor the default")
-	}
+	from := tier([2]float64{})
+	from.kb.missFrom = 4
 	for _, c := range []struct {
 		union  int
 		oneRow bool
 		up     bool
-	}{{3, true, true}, {4, true, false}, {8, true, false}, {8, false, true}} {
-		if got := unrated.missUploads(newExpSpace(2, spaceAlign), c.union, c.union, c.oneRow); got != c.up {
+	}{{3, true, true}, {4, true, false}, {8, true, false}, {8, false, false}} {
+		if got := from.missUploads(newExpSpace(2, spaceAlign), c.union, c.union, c.oneRow); got != c.up {
 			t.Fatalf("%d pages of a one-row step %v: uploaded %v, want %v", c.union, c.oneRow, got, c.up)
 		}
 	}

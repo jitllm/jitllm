@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -191,11 +192,13 @@ func splitRunsWhereItsPagesAre(t *testing.T, path, spec string, missed bool) {
 func TestSplitRunsAtAnyPageBudget(t *testing.T) {
 	path := jlmOf(t, testmodels.Path("synth-hf-ergo"))
 	for _, spec := range testdevices.Specs("cuda:0") {
-		t.Run(spec, func(t *testing.T) { splitAtAnyBudget(t, path, spec) })
+		for _, missed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/missed-%v", spec, missed), func(t *testing.T) { splitAtAnyBudget(t, path, spec, missed) })
+		}
 	}
 }
 
-func splitAtAnyBudget(t *testing.T, path, spec string) {
+func splitAtAnyBudget(t *testing.T, path, spec string, missed bool) {
 	m0, err := model.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +227,7 @@ func splitAtAnyBudget(t *testing.T, path, spec string) {
 			noDevice(t, spec, err)
 		}
 		defer g.Close()
-		io := []Option{WithKVF16(false)}
+		io := []Option{WithKVF16(false), WithMissedPicks(missed)}
 		if budget > 0 {
 			io = append(io, WithPageBudget(sched.Bytes(budget)))
 		}
