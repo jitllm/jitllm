@@ -56,6 +56,23 @@ func echoOn(e *Engine, o GenerateOptions) echoRun {
 // Against a step loop that leaves such a request out of the batch, none of
 // them is Batched.
 func TestEchoWithLogprobsIsARow(t *testing.T) {
+	alone, _ := echoAloneEngine(t, deviceModel)
+	e, lm, c := hostBatchEngine(t, deviceModel, Config{JointSteps: JointAlways, NoMemCache: true})
+	echoRowsAreRows(t, alone, e, lm, c, echoLogprobBand)
+}
+
+// TestEchoWithLogprobsIsARowOnACard is the same on a model whose every block
+// and head are on a card, against the same request alone on the card: the
+// prompt's rows' logits come back from the card a chunk at a time, and the
+// log-probabilities stand within the device's band.
+func TestEchoWithLogprobsIsARowOnACard(t *testing.T) {
+	alone, _, _ := batchEngineNoLoop(t, deviceModel)
+	e, lm, c := batchEngine(t, deviceModel, Config{JointSteps: JointAlways}, 5, nil)
+	echoRowsAreRows(t, alone, e, lm, c, 1.0)
+}
+
+func echoRowsAreRows(t *testing.T, alone, e *Engine, lm *LoadedModel, c clients, band float64) {
+	t.Helper()
 	const filler = " the old man and the little dog went on and on, and then they sat down by the tree to rest and"
 	prompts := []string{
 		hostPrompts()[0] + strings.Repeat(filler, 4),
@@ -67,7 +84,6 @@ func TestEchoWithLogprobsIsARow(t *testing.T) {
 			Sampling: &engine.Sampler{}, Echo: i < len(prompts), Logprobs: i < len(prompts), TopLogprobs: 2}
 	}
 	const rows = 5
-	alone, _ := echoAloneEngine(t, deviceModel)
 	want := make([]echoRun, rows)
 	for i := range rows {
 		if want[i] = echoOn(alone, mk(i)); want[i].err != nil {
@@ -78,7 +94,6 @@ func TestEchoWithLogprobsIsARow(t *testing.T) {
 		t.Fatalf("the first prompt has %d log-probabilities, too short to cross the chunk of %d rows", n, promptRowsChunk)
 	}
 
-	e, lm, c := hostBatchEngine(t, deviceModel, Config{JointSteps: JointAlways, NoMemCache: true})
 	var echoRows atomic.Int64
 	lm.loop.onStarted = func(r *row) {
 		if r.promptLP != nil {
@@ -125,14 +140,23 @@ func TestEchoWithLogprobsIsARow(t *testing.T) {
 			if a.Null != b.Null || a.Text != b.Text || len(a.Top) != len(b.Top) {
 				t.Fatalf("request %d prompt token %d: %+v, alone %+v", i, j, a, b)
 			}
-			if d := math.Abs(float64(a.Logprob - b.Logprob)); d > echoLogprobBand {
+			if d := math.Abs(float64(a.Logprob - b.Logprob)); d > band {
 				t.Fatalf("request %d prompt token %d: log-probability %v, alone %v", i, j, a.Logprob, b.Logprob)
 			}
 		}
 		if len(g.lps) > 0 && (!g.lps[0].Null || g.lps[1].Null) {
 			t.Fatalf("request %d: the first prompt token is null and no other is", i)
 		}
-		if !slices.Equal(g.ids, w.ids) || len(g.ids) == 0 {
+		if len(g.ids) == 0 {
+			t.Fatalf("request %d: no tokens", i)
+		}
+		if band > 0.5 {
+			// A card's reduction order differs from the same request alone by
+			// up to the tie margin: the reply may part at a tie.
+			if j := parted(t, lm, prompts[i%len(prompts)], g.ids, w.ids); j >= 0 {
+				t.Fatalf("request %d parts from alone at token %d: %v, alone %v", i, j, g.ids, w.ids)
+			}
+		} else if !slices.Equal(g.ids, w.ids) {
 			t.Fatalf("request %d: %v, alone %v", i, g.ids, w.ids)
 		}
 	}
