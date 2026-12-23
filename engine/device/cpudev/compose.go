@@ -152,6 +152,9 @@ type Block struct {
 	// second half of a block cut in two (nn.BlockSpec.Cut), formed with its
 	// input and output buffers apart (Call.IO).
 	Cut int
+	// CutReads is the streams of a cut block's graph that it reads past the
+	// first (cutReads).
+	CutReads uint64
 	// SideOff is where the block's slice of the rows' per-layer inputs
 	// starts in each row: the call binds the side input there, so blocks
 	// that differ by their slice alone share a form.
