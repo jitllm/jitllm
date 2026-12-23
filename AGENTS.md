@@ -686,6 +686,16 @@ The SSE tier binds the same way on amd64:
 
 - **A probe wired to nothing is worse than no probe.** The tier is decided once
   (`cpu.HostTier`) and every emitter is reached through that tier's table.
+  Every field of `cpu.Features` is read by production code something outside
+  the package reaches -- a decision, or a report that states it, which is
+  where AVX-512 goes until an EVEX emitter lands: a bit read from CPUID and
+  consumed by nothing is a capability the engine appears to know about and
+  does not (`srcgate.TestEveryProbedFeatureIsRead`, run against a planted
+  field). The same holds for a hook: the page cache's residency hook decides
+  what a read ahead passes over, so it is installed with the cache and its
+  count is asserted, never its presence
+  (`engine.TestReadAheadPassesOverTheCardsPages`, whose second arm takes the
+  hook out and must read the pages the card holds).
 - **Mapping proves nothing about executing.** An SSE kernel gate CALLS the
   kernel and runs the VEX-leak gate (`requireSSEKernel`) on every kernel at every
   shape.

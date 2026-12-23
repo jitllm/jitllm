@@ -66,6 +66,10 @@ type File struct {
 	// disk is the largest block's size, so a smaller block's tail is padding
 	// nothing reads. Nil means every page is its array's full size.
 	extent []uint64
+	// expOwner[i] is the block page whose routed bank expert page i holds,
+	// -1 for an expert page no bank reaches (WeightsPage). Filled beside
+	// the extents, from the same walk of the table.
+	expOwner []int32
 
 	tab  []Entry
 	byID map[tensorID]int
@@ -589,13 +593,17 @@ func (f *File) pageSlot(li int) (off, size uint64) {
 // and a block of narrower formats leaves the rest of its pages unread.
 func (f *File) measureExtents() error {
 	ext := make([]uint64, f.NPages())
+	own := make([]int32, f.H.NExpPages)
+	for i := range own {
+		own[i] = -1
+	}
 	for i := range f.Entries() {
 		e := &f.Entries()[i]
 		if e.Block < 0 || e.Role.Expanded() {
 			continue
 		}
 		if expertPaged(e) {
-			if err := f.sheetExtents(e, ext); err != nil {
+			if err := f.sheetExtents(e, ext, own); err != nil {
 				return err
 			}
 			continue
@@ -623,13 +631,14 @@ func (f *File) measureExtents() error {
 	for i := range ext {
 		ext[i] = (ext[i] + Align - 1) &^ (Align - 1)
 	}
-	f.extent = ext
+	f.extent, f.expOwner = ext, own
 	return nil
 }
 
 // sheetExtents raises the extent of each of bank e's expert pages to the
-// end of its sheets there.
-func (f *File) sheetExtents(e *Entry, ext []uint64) error {
+// end of its sheets there, and records in own which block page each of
+// those expert pages belongs to.
+func (f *File) sheetExtents(e *Entry, ext []uint64, own []int32) error {
 	first := f.ExpertPage(e, 0)
 	if first < 0 {
 		return nil
@@ -648,8 +657,10 @@ func (f *File) sheetExtents(e *Entry, ext []uint64) error {
 	if end > slot {
 		return fmt.Errorf("%s ends %d bytes into a %d-byte expert page", e.Name, end, slot)
 	}
+	nb, nv := int(f.H.NBlocks), int(f.H.NRunBlocks)
 	for x := range int(sheets) {
 		ext[first+x] = max(ext[first+x], end)
+		own[first+x-nb-nv] = int32(f.BlockOf(e))
 	}
 	return nil
 }
@@ -699,6 +710,29 @@ func (f *File) ExpertPage(e *Entry, x int) int {
 		return -1
 	}
 	return int(f.H.NBlocks) + int(f.H.NRunBlocks) + p
+}
+
+// WeightsPage is the block page whose blocks read page p: p itself where p
+// is one of the block arrays' pages, and the bank's block page where p is an
+// expert page of it, -1 where it is an expert page no bank reaches.
+//
+// It is the page and not a block because blocks may share one
+// (Config.WeightsOf): PageOf names which blocks read it. It is the inverse a
+// caller holding a page and asking whose it is needs -- a residency hook,
+// which has a page and must find the blocks -- where ExpertPage runs the
+// other way.
+func (f *File) WeightsPage(p int) int {
+	if p < 0 || p >= f.NPages() {
+		return -1
+	}
+	if !f.expertPage(p) {
+		return p
+	}
+	x := p - int(f.H.NBlocks) - int(f.H.NRunBlocks)
+	if x >= len(f.expOwner) {
+		return -1
+	}
+	return int(f.expOwner[x])
 }
 
 // ExpertPaged reports whether e's sheets live in expert pages, which is when
