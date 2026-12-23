@@ -2167,6 +2167,7 @@ func (s *Instance) offerRange(lo, hi int) {
 	// A group the device took part of (a decline mid-group) comes home whole.
 	defer s.fixKVGroups()
 	c := s.c
+	warmed := false
 	for li := lo; li < hi; li++ {
 		// A block already on a device keeps its place: offering it again
 		// would read its page for nothing and prepare it a second time.
@@ -2305,6 +2306,30 @@ func (s *Instance) offerRange(lo, hi int) {
 		}
 		s.markOnDev(li)
 		s.releasePlacedPage(ld, li)
+		if !warmed {
+			warmed = true
+			s.warmCode(adm, li+1, hi)
+		}
+	}
+}
+
+// warmCode has the device compose the code of every block of [lo, hi) side by
+// side (nn.CodeWarmer), once its first block is placed: the blocks offered
+// after it meet their forms made.
+func (s *Instance) warmCode(d nn.LayerDevice, lo, hi int) {
+	w, ok := d.(nn.CodeWarmer)
+	if !ok || lo >= hi {
+		return
+	}
+	lis := make([]int, 0, hi-lo)
+	ps := make([]*nn.LayerPlan, 0, hi-lo)
+	for li := lo; li < hi; li++ {
+		if !s.devAt(li) {
+			lis, ps = append(lis, li), append(ps, s.planFor(li))
+		}
+	}
+	if len(lis) > 0 {
+		w.WarmCode(lis, ps)
 	}
 }
 

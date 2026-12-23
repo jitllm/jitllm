@@ -615,6 +615,9 @@ type Stats struct {
 	// for side by side before it walked (formAhead), and FormedInWalk those
 	// the walk then formed itself: none where every part was asked ahead.
 	FormedAhead, FormedInWalk int
+	// FormedWarm is the forms of FormedAhead that the placement composed for
+	// every block at once, once its first was placed (warmCodes).
+	FormedWarm int
 	// ReservedRows is the rows of the reserved width a device holds the
 	// composer's prompt and ragged forms at, its buffers in the budget
 	// (fitReserved): its capacity, a call of more rows running in chunks of
@@ -1117,6 +1120,7 @@ func (s *Stats) add(o Stats) {
 	s.ComposerRuns += o.ComposerRuns
 	s.FormedAhead += o.FormedAhead
 	s.FormedInWalk += o.FormedInWalk
+	s.FormedWarm += o.FormedWarm
 	s.PassesUnheld += o.PassesUnheld
 	s.PartKernels += o.PartKernels
 	s.KernelsShared += o.KernelsShared

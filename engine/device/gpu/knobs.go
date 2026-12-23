@@ -27,6 +27,7 @@ type knobs struct {
 	poisonScratch bool        // and the block scratch, its twin
 	dropSegments  bool        // every composed split sums all but its last segment
 	freeIdleCode  bool        // close a form's kernels once no part launches them
+	noWarm        bool        // compose a block's code only when the block is offered, not ahead of the offers
 	ropeFault     [2]int      // the rotary tables read each row at k times its position plus d
 	batch         BatchShape  // the batched prefill's tile shape
 	mmaMT         int         // warp-matrix tile, rows
@@ -184,6 +185,12 @@ func WithPoisonKV(on bool) Option { return func(o *openOpts) { o.kb.poisonKV = o
 // coming back to a device compiles its code again. The violation the
 // relocation gates fail on.
 func WithIdleCodeFreed(on bool) Option { return func(o *openOpts) { o.kb.freeIdleCode = on } }
+
+// WithoutCodeWarm has the blocks of a placement compose one offer at a time, in
+// place of every block's forms composed side by side once the first is placed
+// (nn.CodeWarmer): the control arm of a measurement, and the violation the gate
+// on the warm placement fails on.
+func WithoutCodeWarm() Option { return func(o *openOpts) { o.kb.noWarm = true } }
 
 // WithPoisonScratch fills every block scratch buffer with NaN at allocation,
 // WithPoisonKV's twin. The scratch is per device and outlives a session, so a
