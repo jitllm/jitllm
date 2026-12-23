@@ -473,7 +473,7 @@ type Opts struct {
 //
 // HIP is not asked for when a discrete card is already open. hipInit runs
 // libhsakmt, whose double unmap loses a page to any thread mapping memory
-// beside it (see hip.initHIP), and a host with a CUDA card never auto-picks
+// beside it (see hip.Open), and a host with a CUDA card never auto-picks
 // the AMD part ROCm adds to it: the CUDA card is the faster device and an
 // integrated GPU shares the host's memory. A caller who wants the AMD card
 // names it (hip, hip:N, all).

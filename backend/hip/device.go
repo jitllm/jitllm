@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"unsafe"
 )
@@ -20,20 +19,14 @@ type Runtime struct {
 	c *Comgr
 }
 
-// initHIP is hipInit with the collector held off, and it must stay serialised
-// with whatever else maps memory in this process. With a live /dev/kfd,
-// hipInit runs libhsakmt's hsaKmtReleaseSystemProperties (libhsakmt 1.0.6,
-// ROCm 7.1), which unmaps one page twice a few microseconds apart. A mapping
-// another thread makes in between, of 12 KiB or less, lands in the freed hole
-// and loses a page to the second unmap. The first span-queue ring a collection
-// maps is 8 KiB, so a collection starting here crashed the process in the
-// collector's mark worker. With none able to start, that mapping is not made.
-func (l *lib) initHIP() hipError {
-	prev := debug.SetGCPercent(-1)
-	defer debug.SetGCPercent(prev)
-	return l.hip.init(0)
-}
-
+// hipInit, with a live /dev/kfd, runs libhsakmt's hsaKmtReleaseSystemProperties
+// (libhsakmt 1.0.6, ROCm 7.1), which calls munmap twice on the same one-page
+// address a few microseconds apart. A mapping another thread makes of 12 KiB or
+// less in between lands in the freed hole and loses a page to the second
+// unmap: the Go collector's first 8 KiB span-queue ring has been the victim,
+// faulting in its mark worker. The fault is neither Go's nor this tree's. The
+// fix is upstream's; here HIP is only initialised where it is wanted (see
+// backend.OpenWith), which keeps the exposure off hosts that never use it.
 // Open loads ROCm under a config and initialises HIP. It answers (nil, nil)
 // when ROCm is absent, unloadable, or present with no AMD device: that is the
 // normal state of most hosts, and AMD hardware then runs through Vulkan. An
@@ -43,7 +36,7 @@ func Open(c Config) (*Runtime, error) {
 	if l.hipErr != nil || l.comgrErr != nil {
 		return nil, nil
 	}
-	if e := l.initHIP(); e != 0 {
+	if e := l.hip.init(0); e != 0 {
 		// hipInit fails with hipErrorNoDevice, or with an initialisation error
 		// when the kernel driver (amdgpu/KFD) is not there: both are "no HIP
 		// device here", not a fault in jitllm.
@@ -62,7 +55,7 @@ func Why(c Config) string {
 	if l.comgrErr != nil {
 		return l.comgrErr.Error()
 	}
-	if e := l.initHIP(); e != 0 {
+	if e := l.hip.init(0); e != 0 {
 		return l.hip.check(e, "hipInit").Error()
 	}
 	return ""
