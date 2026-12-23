@@ -28,6 +28,7 @@ func TestMMATileForcesTheFormedKernel(t *testing.T) {
 	if len(forms) < 2 {
 		t.Fatalf("the profile weighs %d matrix forms; the knob has nothing to choose between", len(forms))
 	}
+	t.Logf("the profile weighs %+v", forms)
 	open := func(opts ...Option) *devTier {
 		g, err := New([]Slot{{Dev: &fakeDev{name: "fake"}, Bytes: 1 << 30}}, append(opts, WithDeviceTune(TuneOff))...)
 		if err != nil {
