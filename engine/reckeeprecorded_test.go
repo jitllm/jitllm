@@ -82,6 +82,6 @@ func TestAKeepingStepIsRecordedAndReplayed(t *testing.T) {
 		})
 	}
 	if ran == 0 {
-		t.Fatal("no hybrid model ran on any device: the gate held nothing")
+		nothingRan(t, "no hybrid model ran on any device: the gate held nothing")
 	}
 }

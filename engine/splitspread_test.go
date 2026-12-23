@@ -22,7 +22,7 @@ import (
 // the spread arm with every split's last segment dropped, must move them.
 func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 	parts := nn.ComposedBlock | nn.ComposedHead
-	narrowed := 0
+	narrowed, ran := 0, 0
 	files := []string{"stories260K.gguf", "Qwen3-0.6B-Q8_0.gguf", "Qwen3.5-0.8B-f16.gguf"}
 	// JITLLM_SPREAD_MODEL names a converted container (a file name in the model
 	// directory, or a path): Qwen4-35B-A3B, whose hyper-connection launches
@@ -55,6 +55,7 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 			for _, dev := range stepDevices() {
 				t.Run(dev, func(t *testing.T) {
 					want, st0, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false)
+					ran++
 					if st0.ComposedSpread != 0 {
 						t.Fatalf("the shipped arm narrowed %d launches", st0.ComposedSpread)
 					}
@@ -85,7 +86,10 @@ func TestSplitSpreadDoesNotChangeTheAnswer(t *testing.T) {
 			}
 		})
 	}
-	if narrowed == 0 {
+	switch {
+	case ran == 0:
+		nothingRan(t, "no model decoded on any device, so no arm was compared")
+	case narrowed == 0:
 		t.Fatal("no model narrowed a launch under spread: every arm compared the shipped tier with itself")
 	}
 }
