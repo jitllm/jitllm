@@ -2251,6 +2251,11 @@ type devShared struct {
 	// the placement's choice (engine.Place.Stream), not a device-wide switch.
 	// Guarded by mu.
 	stream map[int]bool
+	// refusedRoom is what the last refusal for room left: the bytes a resident
+	// block could still have taken once it was over, and the room report it
+	// was made at. A block whose weights alone are above avail is refused
+	// while the report stands without being read (DeclineSize).
+	refusedRoom roomMemo
 	// space is the model's expert page space on this card, nil for none
 	// (makeSpace); formStride and formSheets are the slot and the sheets
 	// the forms over a space are made at (formedFor); unseeded says a block
@@ -3986,4 +3991,39 @@ func (g *GPU) FormKernels() []FormKernels {
 		d.mu.Unlock()
 	}
 	return out
+}
+
+// roomMemo is a refusal for room remembered until the device may have gained
+// some (roomGen, and the pool's).
+type roomMemo struct {
+	set   bool
+	avail uint64
+	gen   uint64
+}
+
+// roomReport is the device's room report: it moves whenever this device or
+// its pool may have gained room.
+func (g *devTier) roomReport() uint64 { return g.roomGen.Load() + g.pool.gen.Load() }
+
+// rememberNoRoom records the room left after a refusal for room. Callers
+// hold g.mu, after the refusal's own releases.
+func (g *devTier) rememberNoRoom() {
+	var avail uint64
+	if used := g.used + g.reserved() + g.slack(); used < g.limit {
+		avail = g.limit - used
+	}
+	if free, total, err := g.dev.Mem(); err == nil && total > 0 && !unified(g.dev) {
+		avail = min(avail, free)
+	}
+	g.refusedRoom = roomMemo{set: true, avail: avail, gen: g.roomReport()}
+}
+
+// knownNoRoom reports that a resident block of total bytes is refused for
+// room without being read: the last refusal for room stands (nothing has been
+// given back since), and the block's weights alone are above what was left
+// then. A block costs at least what its planes hold; an eighth is left off
+// for the rounding the container's figure carries. Callers hold g.mu.
+func (g *devTier) knownNoRoom(total uint64) bool {
+	m := g.refusedRoom
+	return m.set && m.gen == g.roomReport() && total-total/8 > m.avail
 }

@@ -984,18 +984,30 @@ func (g *devTier) markStream(li int, on bool) {
 // caller paging the block's experts names its base as total.
 func (g *GPU) DeclineSize(li int, total, bank uint64) string {
 	var widest uint64
+	held := false
 	for _, d := range g.devs {
 		d.mu.Lock()
 		streams := d.StreamExperts || d.stream[li]
 		lim := d.limit
+		holds := d.layers[li] != nil
+		known := !holds && d.knownNoRoom(total)
 		d.mu.Unlock()
-		if streams || total <= lim {
+		if streams || total <= lim && !known {
 			return ""
 		}
 		widest = max(widest, lim)
+		if known && total <= lim {
+			held = true
+		}
 	}
 	if len(g.devs) == 0 {
 		return ""
+	}
+	if held {
+		return fmt.Sprintf("the card has no room for a block this size beside the blocks placed (budget %.2f GiB; "+
+			"a refusal for room stands and nothing has been given back since), so its weights were not read, "+
+			"and it runs on the host (a placement that streams it -- model.Place.Stream, -placement N=DEV~ -- "+
+			"swaps it through the device instead)", float64(widest)/(1<<30))
 	}
 	// No block index or byte count in the text: placement groups identical
 	// reasons, and ninety-two lines that differ by a number say one thing.

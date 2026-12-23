@@ -1088,10 +1088,16 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// too, because a pager can place every block and still decline to compute.
 	if g, ok := dev.(*gpu.GPU); ok {
 		per := g.DevStats()
+		held := 0
 		for i, n := range g.Placed() {
 			served, _ := per[i].ServedPart(nn.EveryPart)
+			held += n
 			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s)\n",
 				per[i].Device, n, per[i].Blocks, served)
+		}
+		if held != st.GPULayers() {
+			fmt.Fprintf(os.Stderr, "★ the cards hold %d block(s) and this instance runs %d on them: a block held "+
+				"and not run is memory spent on nothing\n", held, st.GPULayers())
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
 			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
