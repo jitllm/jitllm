@@ -228,3 +228,105 @@ func keptBanksArm(t *testing.T, path, spec string, size sched.Mem, prompt []int3
 	}
 	return out
 }
+
+// TestACardKeepsItsBanksWhenAnotherInstanceListsTheCPU: two instances of one
+// model on one card share the card's frames over the file, and the frames'
+// source is the last instance's host view. The first instance does not list
+// the CPU, so its blocks stream every bank out of the card's own frames
+// (streamBank.host false) and the warm read behind its placement has read
+// them in. The second lists the CPU, so the source becomes the host's plain
+// frames, which hold none of those banks. sizeFrames sized any frames with
+// a plain source to their staging alone, so the second instance's placement
+// dropped the budget that held the first instance's banks: the first
+// instance's next misses copy their pages out of the second's frames or
+// read the file again. The frames keep what they hold wherever a bank
+// streams out of them (devTier.streamedBanks), whatever their source is.
+//
+// The gate holds the frames' budget across the second instance's placement,
+// and then the first instance's decode to no copy out of host memory and no
+// read of the file. The configuration is asserted selected: the frames'
+// source is a plain frames set after the second instance placed.
+//
+// VIOLATION SIGNATURE. sizeFrames keeping the staging alone for any source
+// that is not a cache view (src.CacheView() != src, with no mention of
+// streamedBanks): the budget falls at the second placement.
+func TestACardKeepsItsBanksWhenAnotherInstanceListsTheCPU(t *testing.T) {
+	prompt := []int32{2, 7, 11, 19, 23, 31, 37, 43, 47, 53, 59, 61}
+	path := jlmOf(t, testmodels.Path("synth-hf-ergo"))
+	for _, spec := range testdevices.Specs("cuda:0") {
+		t.Run(spec, func(t *testing.T) {
+			m, err := model.Open(path, model.WithPreload(4))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			g, err := openGPU(t, append([]gpu.Option{gpu.WithDevices(spec)}, append(streamedSpace(2*splitSlots(m)), uploadMisses())...)...)
+			if err != nil || g == nil {
+				noDevice(t, spec, err)
+			}
+			defer g.Close()
+			pc := NewPageCache(sched.Auto())
+			defer pc.Close()
+			first := testInstance(t, m, len(prompt)+32, WithKVF16(false), WithDevices(spec), WithPageCache(pc))
+			defer first.Close()
+			if err := first.SetDevice(g); err != nil {
+				t.Fatal(err)
+			}
+			mix := mixtureBlocks(m)
+			if st := g.Stats(); first.GPULayers() != m.Cfg.NLayer || st.Streaming != mix {
+				t.Fatalf("%d of %d blocks on %s, %d of %d mixture blocks streaming: the first instance was not selected (%s)",
+					first.GPULayers(), m.Cfg.NLayer, spec, st.Streaming, mix, declinesOf(st))
+			}
+			warmedAll(t, g, mix*m.Cfg.NExpert)
+			fr := g.FramesOf(spec, m.Container)
+			if fr == nil {
+				t.Fatalf("%s holds no frames over the model after the first instance placed", spec)
+			}
+			if src := fr.Source(); src == nil || src.CacheView() != src {
+				t.Fatalf("the first instance's frames source is %v: the page cache's view was not selected", src)
+			}
+			before := fr.Budget()
+
+			second := testInstance(t, m, len(prompt)+32, WithKVF16(false), WithDevices("cpu,"+spec), WithPageCache(pc))
+			defer second.Close()
+			if err := second.SetDevice(g); err != nil {
+				t.Fatal(err)
+			}
+			src := fr.Source()
+			if src == nil || src.CacheView() == src {
+				t.Fatalf("the frames' source is %v after an instance that lists the CPU placed: the plain host frames were not selected, and the gate compared nothing", src)
+			}
+			if after := fr.Budget(); after < before {
+				t.Fatalf("the card's frames were sized from %d to %d bytes when a second instance listed the CPU: the banks the first instance streams out of them lost their room", before, after)
+			}
+
+			l, err := first.Prefill(prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c0, _ := g.HostSourced()
+			p0 := m.Container.PagedBytes()
+			next := int32(0)
+			for i, v := range l {
+				if v > l[next] {
+					next = int32(i)
+				}
+			}
+			for range 16 {
+				if l, err = first.Forward(next); err != nil {
+					t.Fatalf("Forward: %v (%s)", err, g.Err())
+				}
+				next = 0
+				for i, v := range l {
+					if v > l[next] {
+						next = int32(i)
+					}
+				}
+			}
+			c1, _ := g.HostSourced()
+			if copied, paged := c1-c0, m.Container.PagedBytes()-p0; copied != 0 || paged != 0 {
+				t.Fatalf("the first instance copied %d bytes out of host memory and read %d from the file after a second instance listed the CPU: its banks were not kept", copied, paged)
+			}
+		})
+	}
+}
