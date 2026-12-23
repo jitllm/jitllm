@@ -48,6 +48,7 @@ func speedCmd(procStart time.Time, args []string) error {
 	sessions := fs.Int("sessions", 0, "decode N sessions -n tokens, one after another and together "+
 		"(model.Step), interleaved over -r rounds")
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
+	text := fs.String("text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -242,10 +243,23 @@ func speedCmd(procStart time.Time, args []string) error {
 			return 0, 0, err
 		}
 		defer st2.Close()
+		textNext := int32(-1)
 		if *depth > 0 {
 			hist := make([]int32, *depth)
 			for i := range hist {
 				hist[i] = seed[i%len(seed)]
+			}
+			if *text != "" {
+				b, rerr := os.ReadFile(*text)
+				if rerr != nil {
+					return 0, 0, rerr
+				}
+				ids := m.Vocab.Encode(string(b), true)
+				if len(ids) < *depth {
+					return 0, 0, fmt.Errorf("-text holds %d tokens, -depth wants %d", len(ids), *depth)
+				}
+				copy(hist, ids[:*depth])
+				textNext, hist = hist[*depth-1], hist[:*depth-1]
 			}
 			if _, err = st2.Prefill(hist); err != nil {
 				return 0, 0, err
@@ -261,8 +275,14 @@ func speedCmd(procStart time.Time, args []string) error {
 			if next, err = sp.Start(seed, nil); err != nil {
 				return 0, 0, err
 			}
-		} else if next, err = st2.ForwardGreedy(seed[0]); err != nil {
-			return 0, 0, err
+		} else {
+			first := seed[0]
+			if textNext >= 0 {
+				first = textNext
+			}
+			if next, err = st2.ForwardGreedy(first); err != nil {
+				return 0, 0, err
+			}
 		}
 		if timed && *tgProf != "" {
 			f, perr := os.Create(*tgProf)
@@ -284,6 +304,11 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		g0 = readGC()
+		var hs0 gpu.Stats
+		dc0 := ctr.DriverCalls()
+		if g, ok := d.(*gpu.GPU); ok {
+			hs0 = g.Stats()
+		}
 		t0 = time.Now()
 		if sp != nil {
 			for got := 0; got < *n; {
@@ -309,6 +334,9 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		}
 		tg = time.Since(t0)
+		if g, ok := d.(*gpu.GPU); ok && timed {
+			printHostPerToken(g.Stats(), hs0, ctr.DriverCalls(), dc0, *n, tg)
+		}
 		if sp != nil && timed {
 			printSpec(os.Stdout, sp)
 		}
@@ -329,6 +357,8 @@ func speedCmd(procStart time.Time, args []string) error {
 			// JITLLM_CUDA_TIMING=1: the device clock's view of the decode.
 			fmt.Printf("cuda graph timing: %d replays, device %.1f us, gap before %.1f us (medians); wall %.1f us/token\n",
 				len(busy), medianF32(busy), medianF32(gap), float64(tg.Microseconds())/float64(*n))
+			fmt.Printf("cuda graph timing: a token's replays sum to device %.1f us and gap %.1f us\n",
+				sumF32(busy)/float64(*n), sumF32(gap)/float64(*n))
 		}
 		if timed && d != nil {
 			fmt.Printf("device %s: prompt on %d/%d blocks, decode on %d, %d spill(s), %d relocation(s)+reclaim(s), %s\n", name,
@@ -399,6 +429,53 @@ func speedCmd(procStart time.Time, args []string) error {
 	fmt.Printf("pp%d %s tok/s   tg%d %s tok/s\n", *p, rates(pps), *n, rates(tgs))
 	fmt.Printf("file reads %s MiB a timed prompt and decode\n", rates(read))
 	return nil
+}
+
+// printHostPerToken splits a timed decode's wall by what the host did: staging
+// the token, issuing its submission (and the captures inside that), and waiting
+// for its read, each per token over the decode's n.
+func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int, wall time.Duration) {
+	us := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / float64(n) }
+	fmt.Printf("host per token: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us; %d submission(s), %d replayed; wall %.1f us\n",
+		us(now.TSubStage, was.TSubStage), us(now.TSubLaunch, was.TSubLaunch), us(now.TCapture, was.TCapture),
+		now.Captures-was.Captures, us(now.TSubRead, was.TSubRead), now.Submits-was.Submits, now.Replays-was.Replays,
+		float64(wall.Microseconds())/float64(n))
+	fn := float64(n)
+	fmt.Printf("streamed experts per token: %.1f selected found, %.1f missed; %.1f fills; %.1f mid-block reads; split %.1f hit %.1f missed; "+
+		"uploaded %.2f MiB in %.0f us, run on the host %.2f MiB in %.0f us; wait %.0f us, host read %.0f us, put %.0f us; %.1f card blocks, %.1f redone\n",
+		float64(now.StreamCacheHits-was.StreamCacheHits)/fn, float64(now.StreamCacheMisses-was.StreamCacheMisses)/fn,
+		float64(now.StreamFills-was.StreamFills)/fn, float64(now.MidReads-was.MidReads)/fn,
+		float64(now.SplitHits-was.SplitHits)/fn, float64(now.SplitMisses-was.SplitMisses)/fn,
+		(now.MissUpBytes-was.MissUpBytes)/fn/(1<<20), (now.MissUpSecs-was.MissUpSecs)*1e6/fn,
+		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
+		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
+		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
+	fmt.Printf("expert upload per token: sheet lookup %.0f us, gather %.0f us, host-to-device %.0f us for %.2f MiB (%.2f GiB/s); %.1f plane(s) direct, %.1f from frames, %.1f pinned, %.1f gathered, %.1f staged\n",
+		us(now.TStreamSheet, was.TStreamSheet), us(now.TStreamCopy, was.TStreamCopy), us(now.TStreamH2D, was.TStreamH2D),
+		float64(now.StreamBytes-was.StreamBytes)/fn/(1<<20),
+		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
+		float64(now.StreamDirect-was.StreamDirect)/fn, float64(now.StreamFromFrame-was.StreamFromFrame)/fn,
+		float64(now.StreamPinned-was.StreamPinned)/fn, float64(now.StreamGathered-was.StreamGathered)/fn, float64(now.StreamStaged-was.StreamStaged)/fn)
+	fmt.Printf("space so far: %d slots, %d shrink(s), %d cache(s) dropped, %d space(s) made, %d yield(s), %d cross-block eviction(s), %d hits, %d misses\n",
+		now.StreamCacheSize, now.SpaceShrinks, now.CachesDropped, now.SpacesMade, now.SpaceYields, now.CrossBlockEvictions, now.StreamCacheHits, now.StreamCacheMisses)
+	fmt.Printf("scan so far: %d lookups of %d selected\n", now.ScanLookups, now.ScanPages)
+	fmt.Printf("pieces per token: %.1f replayed, %.2f captured, %.2f declined\n",
+		float64(now.PieceReplays-was.PieceReplays)/fn, float64(now.PieceCaptures-was.PieceCaptures)/fn, float64(now.PieceDeclined-was.PieceDeclined)/fn)
+	per := func(a, b int64) float64 { return float64(a-b) / float64(n) }
+	fmt.Printf("driver per token: %.1f launches issued one by one, %.1f replays, %.1f writes (%.1f copies), %.1f waits\n",
+		per(dnow.Launches, dwas.Launches), per(dnow.Replays, dwas.Replays), per(dnow.Writes, dwas.Writes),
+		per(dnow.Copies, dwas.Copies), per(dnow.Syncs, dwas.Syncs))
+}
+
+// sumF32 is the sum of v's non-negative entries.
+func sumF32(v []float32) float64 {
+	t := 0.0
+	for _, x := range v {
+		if x >= 0 {
+			t += float64(x)
+		}
+	}
+	return t
 }
 
 // medianF32 is the median of v's non-negative entries, or -1.
