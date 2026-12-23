@@ -55,9 +55,6 @@ func gpuOptions() []gpu.Option {
 	if v := rocmDir(); v != "" {
 		o = append(o, gpu.WithROCm(v))
 	}
-	if set("JITLLM_HIP_KEEP_COLLECTOR") {
-		o = append(o, gpu.WithHIPKeepsCollector(true))
-	}
 	if v := str("JITLLM_VK_DEVICE"); v != "" {
 		o = append(o, gpu.WithVulkanDevice(v))
 	}
