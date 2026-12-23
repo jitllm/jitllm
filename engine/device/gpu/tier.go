@@ -717,9 +717,14 @@ type Stats struct {
 	// forbids allocation inside a Session.
 	TPack, TUpload time.Duration
 	// TSubStage, TSubLaunch and TSubRead split a submission's HOST time: the per-token
-	// staging copies before it, the replay (or emit) that issues it, and the
-	// read that waits for its answer -- over Submits of them. What the device does
-	// meanwhile is TSubRead's share; the other two leave it idle.
+	// staging copies before it, the submission itself, and the read of its
+	// answer -- over Submits of them. TSubLaunch is the whole of the submission
+	// closure, not the launches alone: the replay or emit that issues it AND
+	// every wait inside it -- a streamed block's mid-block drain, selection
+	// read and transfers (TStreamWait, TStreamRead, TStreamPut) -- so those
+	// are part of it, and adding them to it counts them twice. A profile of
+	// a decode over a mixture with misses put the launches at an eighth of
+	// the host thread and the waits on the device at three quarters.
 	TSubStage, TSubLaunch, TSubRead time.Duration
 	TCapture                        time.Duration // inside TSubLaunch: recording new launch sequences
 	// TStreamRead and TStreamPut split the mid-block suspension by wall: the
@@ -808,6 +813,12 @@ type Stats struct {
 	// TPrewarm is packing done off the main loop, kept apart from TPack
 	// because only TPack is on the critical path.
 	TPrewarm time.Duration
+	// GraphsOff counts the devices that gave up recording and replaying
+	// their launches (disableGraphs) and GraphsOffWhy is the first reason: a
+	// token's launches then go one by one, which cost a decode on a V100 six
+	// times its wall. A gate asserts it zero where none is injected.
+	GraphsOff    int
+	GraphsOffWhy string
 	// Captures is how many times the launch sequence had to be recorded: one
 	// per prompt plus one per scoreGrain tokens is the design, and one per
 	// token means the key is moving and the recording is pure overhead.
@@ -1300,6 +1311,10 @@ func (s *Stats) add(o Stats) {
 	s.StreamTuneDescents += o.StreamTuneDescents
 	s.TPrewarm += o.TPrewarm
 	s.Captures += o.Captures
+	s.GraphsOff += o.GraphsOff
+	if s.GraphsOffWhy == "" {
+		s.GraphsOffWhy = o.GraphsOffWhy
+	}
 	s.RangeWalks += o.RangeWalks
 	s.KVEvictions += o.KVEvictions
 	s.KVPagesBack += o.KVPagesBack
@@ -1552,6 +1567,29 @@ func (g *devTier) room(n uint64) bool {
 	g.winTrim()
 	n += g.reserved() + g.slack()
 	return g.used+n <= g.limit && g.pool.room(n-min(n, g.claimed))
+}
+
+// roomGiving is room(n) as if b bytes this device holds were given back
+// first: n fits where what the device holds less b, and n, fit its budget and
+// its pool. A card whose budget a cache fills to the brim has no room for n
+// as it stands, and every byte of it once the cache goes; asking room(n-b)
+// instead counts the cache's bytes against the room it would make, and
+// refuses what the cache is there to give. Callers hold the device lock.
+func (g *devTier) roomGiving(n, b uint64) bool {
+	g.settleRounding()
+	g.winTrim()
+	n += g.reserved() + g.slack()
+	return g.used+n <= g.limit+b && g.pool.roomGiving(n-min(n, g.claimed), b)
+}
+
+// roomGiving is room(n) with b bytes of what the pool holds given back first.
+func (p *Pool) roomGiving(n, b uint64) bool {
+	if p == nil {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.limit == 0 || p.used+n <= p.limit+b
 }
 
 // claim holds n bytes of the pool for this device, beyond what it holds
@@ -2211,6 +2249,9 @@ type devShared struct {
 	seq uint64
 	// why is where limit came from, in words, for the report.
 	why string
+	// freeAtOpen is what the driver reported free when the tier took the
+	// device, before it allocated anything: 0 where it cannot say.
+	freeAtOpen uint64
 
 	// Per-call staging, grown as needed and reused: a decode matvec is issued
 	// ~127 times per token, and allocating device memory each time would cost
@@ -2610,18 +2651,20 @@ func (g *GPU) addSlot(i int, s Slot) {
 		why = "the caller set it"
 	}
 	cnt, _ := s.Dev.(backend.AllocCounter)
+	free, _, _ := s.Dev.Mem()
 	g.devs = append(g.devs, newDevice(&devShared{
-		Config: cfg,
-		tot:    Stats{Device: label(s.Dev, i)},
-		dev:    s.Dev,
-		cnt:    cnt,
-		pool:   pool,
-		why:    why,
-		ord:    i,
-		name:   DeviceName(s.Name),
-		res:    map[resKey]*resident{},
-		limit:  limit,
-		floor:  s.Floor,
+		Config:     cfg,
+		freeAtOpen: free,
+		tot:        Stats{Device: label(s.Dev, i)},
+		dev:        s.Dev,
+		cnt:        cnt,
+		pool:       pool,
+		why:        why,
+		ord:        i,
+		name:       DeviceName(s.Name),
+		res:        map[resKey]*resident{},
+		limit:      limit,
+		floor:      s.Floor,
 		// The pool's limit is read below, once it is the pool's.
 		keepCap: limit,
 	}))

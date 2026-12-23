@@ -678,6 +678,7 @@ func NewInstance(m *model.Model, maxSeq int, opts ...Option) (*Instance, error) 
 	}
 	lo.opt.noCPU = !listed
 	lo.opt.partsBeside = lo.attach != nil && !listed
+	lo.opt.cardHistory = lo.attach != nil || namesACard(lo.devices)
 	g := &engineState{fuse: lo.opt.fuse}
 	if g.fuse == nil {
 		g.fuse = &fuseCount{}
@@ -863,6 +864,11 @@ func newInstanceOver(m *model.Model, g *engineState, fr *jlm.Frames, opt modelOp
 	want := kvFmtOf(opt.kvType)
 	if d, ok := s.places[routeLanes].(nn.KVDefaulter); ok && !opt.kvTypeSet {
 		want = d.DefaultKV()
+		// A history a card holds is binary16, K and V; what the host CPU
+		// narrows in hardware says nothing of the card's.
+		if opt.cardHistory && want == nn.KVF32 {
+			want = nn.KVF16
+		}
 	}
 	// A history a selection reads (graph.OpSelect) is ranked discretely: a
 	// key rounded to binary16 moves a block's best score by ~1e-3, which

@@ -137,21 +137,21 @@ func TestDevicesTakeAFloor(t *testing.T) {
 
 func TestAFloorComesOffFreeMemory(t *testing.T) {
 	const free, total, floor = 16 << 30, 32 << 30, 4 << 30
-	less, _ := budgetFrom(free-floor, total, 0, "", 0)
-	got, why := budgetFrom(free, total, 0, "", floor)
+	less, _ := budgetFrom("cuda", free-floor, total, 0, "", 0, 0)
+	got, why := budgetFrom("cuda", free, total, 0, "", floor, 0)
 	if got != less || !strings.Contains(why, "keeping 4.00 GiB free") {
 		t.Errorf("a 4 GiB floor on 16 GiB free: %d (%s), want %d, the budget of 12 GiB free", got, why, less)
 	}
-	if all, _ := budgetFrom(free, total, 0, "", 0); all <= got {
+	if all, _ := budgetFrom("cuda", free, total, 0, "", 0, 0); all <= got {
 		t.Errorf("no floor gives %d, a floor %d: the floor took nothing", all, got)
 	}
-	if got, why := budgetFrom(free, total, 2<<30, "-devices", floor); got != 2<<30 || !strings.Contains(why, "-devices") {
+	if got, why := budgetFrom("cuda", free, total, 2<<30, "-devices", floor, 0); got != 2<<30 || !strings.Contains(why, "-devices") {
 		t.Errorf("a 2 GiB maximum under the floor's budget: %d (%s)", got, why)
 	}
-	if got, _ := budgetFrom(free, total, 20<<30, "-devices", floor); got != less {
+	if got, _ := budgetFrom("cuda", free, total, 20<<30, "-devices", floor, 0); got != less {
 		t.Errorf("a 20 GiB maximum over the floor's budget: %d, want %d", got, less)
 	}
-	if got, _ := budgetFrom(free, total, 0, "", free); got != minBudget {
+	if got, _ := budgetFrom("cuda", free, total, 0, "", free, 0); got != minBudget {
 		t.Errorf("a floor of all the free memory: %d, want the smallest budget", got)
 	}
 }

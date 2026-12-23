@@ -1306,7 +1306,7 @@ func (g *devTier) dropCaches(n uint64) bool {
 		return true
 	}
 	sp := g.space
-	if sp == nil || !g.room(n-min(n, sp.bytes())) {
+	if sp == nil || !g.roomGiving(n, sp.bytes()) {
 		return false
 	}
 	return g.shrinkSpace(n)

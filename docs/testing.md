@@ -198,6 +198,8 @@ sweep by name and are never resolved.
 | `JITLLM_CHUNK_PROMPT`, `JITLLM_CHUNK_DEPTH`, `JITLLM_CHUNK_LIST`, `JITLLM_CHUNK_A`, `JITLLM_CHUNK_B`, `JITLLM_CHUNK_ROUNDS` | `engine.TestHostPrefillChunkCost` | the prompt it prefills, how far the decay arm walks, the widths the sweep takes, the paired arm's two widths and its rounds | 4096, 16384, `64,128,256,512`, 256, 512, 20 |
 | `JITLLM_GREEDY_MODEL` | `engine.TestGreedyMatchesLlamaCpp` | substring | every model; over 2 GiB only with `JITLLM_SLOW=1` |
 | `JITLLM_GREEDY_PAIR` | `engine.TestGreedyMatchesLlamaCpp` | `<gguf>=<container>`, each name or path | GGUFs converted by the test |
+| `JITLLM_HEADROOM_MODEL`, `JITLLM_HEADROOM_CTX` | `engine.TestHeadroomCoversTheCardsGrowth` | a container file name in `JITLLM_MODELS`, and the prompt length it is read at | two small mixtures; 4096 for a named model |
+| `JITLLM_CYCLE_MODEL`, `JITLLM_CYCLE_DEPTH` | `engine.TestInstancesOnATierKeepTheirGraphsAndTheirBytes` | a container file name in `JITLLM_MODELS` (a mixture whose history grows at the first decoded token), and the depth it is prefilled to | the probe does not run; 8192 |
 | `JITLLM_KVSWEEP_MODEL` | `engine.TestPagedKVIsTokenIdenticalOnEveryModel` | substring | every model under 2 GiB |
 | `JITLLM_AUDIT_MODEL` | `engine.TestEveryModelRunsGenerated` | substring, any size | every model under 2 GiB (`JITLLM_SLOW=1`: all) in the directory, one level down, and the safetensors fixtures with an `hf` golden |
 | `JITLLM_AUDIT_SHARD` | `engine.TestEveryModelRunsGenerated`, `engine.TestEveryModelRunsOnACard` | `i/n`: the models whose place in the sweep's list is i modulo n, so n runs (one a card) cover it once | the whole list |

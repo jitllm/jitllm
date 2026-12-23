@@ -3995,8 +3995,9 @@ func (g *devTier) prewarmComposedHead(narrow bool) (roomless string) {
 		}
 		g.prewarming = false
 	}
-	// A ragged step's tokens at each width the lane holds a scratch for.
-	if !g.NoPromptPrewarm && bs != nil && bs.sampleGraph != nil {
+	// A ragged step's tokens at each width the lane holds a scratch for,
+	// where the caller states ragged steps (Config.StepRows).
+	if !g.NoPromptPrewarm && g.StepRows > 0 && bs != nil && bs.sampleGraph != nil {
 		g.prewarming = true
 		for w, bb := range g.bbs {
 			// Over the rows the per-row logits hold (headRows), as the step
