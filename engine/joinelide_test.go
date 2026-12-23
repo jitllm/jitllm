@@ -61,6 +61,27 @@ func TestHeadNormOverJoinedStreamsHoldsTheBand(t *testing.T) {
 			// test (the whole tier at one lane): how far two benign orders of
 			// the same sums sit from one another through the int8 forms.
 			lane, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, false, gpu.WithKeptJoins(true), gpu.WithLanes(1))
+			// The same two arms with the int8 forms out of the way (ComposedFloat):
+			// what separates a benign reordering of the sums from a decomposition
+			// that does not compute the norm.
+			madeF, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, true, gpu.WithKeptJoins(true))
+			neverF, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, true)
+			laneF, _, _ := composedDecode(t, m, nil, dev, ids, toks, parts, true, true, gpu.WithKeptJoins(true), gpu.WithLanes(1))
+			floatDist := func(arm [][]float32) (med, worst float64) {
+				var ds []float64
+				for i := 1; i < len(ref); i++ {
+					ds = append(ds, logitNMSE(arm[i], ref[i]))
+				}
+				slices.Sort(ds)
+				return ds[len(ds)/2], ds[len(ds)-1]
+			}
+			fm, fw := floatDist(madeF)
+			nfm, nfw := floatDist(neverF)
+			lfm, lfw := floatDist(laneF)
+			t.Logf("float arms, distance from the float reference (median, worst): made %.3g %.3g, never made %.3g %.3g, one lane %.3g %.3g", fm, fw, nfm, nfw, lfm, lfw)
+			if !(fw > 0) || math.IsNaN(nfw) || nfm > bandRatio*max(fm, lfm) || nfw > bandWorst*max(fw, lfw) {
+				t.Fatalf("with the int8 forms out of the way the join never made sits %.3g and %.3g from the float reference where the made one sits %.3g and %.3g and a reorder %.3g and %.3g", nfm, nfw, fm, fw, lfm, lfw)
+			}
 			ratios := func(arm [][]float32) (med, worst float64) {
 				var rs []float64
 				for i := 1; i < len(ref); i++ {
@@ -84,12 +105,31 @@ func TestHeadNormOverJoinedStreamsHoldsTheBand(t *testing.T) {
 			}
 			med, worst := ratios(never)
 			lm, lw := ratios(lane)
-			t.Logf("the join never made: median %.3g and worst %.3g of the made one's distance from the float reference; %d of %d steps differ; one lane, the made join reordered: %.3g and %.3g", med, worst, moved, len(never), lm, lw)
-			if med > bandRatio || worst > max(bandWorst, 1.5*lw) {
-				t.Fatalf("the join never made is %.3g (median) and %.3g (worst) of the made one's distance, past the band's %.1f and %.1f (a benign reorder reads %.3g)", med, worst, bandRatio, bandWorst, lw)
+			// apart is how far an arm sits from the made join's logits, at the
+			// median step and at the worst: the same sums through the int8
+			// forms, so what any reordering of them reads.
+			apart := func(arm [][]float32) (med, worst float64) {
+				var ds []float64
+				for i := 1; i < len(made); i++ {
+					ds = append(ds, logitNMSE(arm[i], made[i]))
+				}
+				slices.Sort(ds)
+				return ds[len(ds)/2], ds[len(ds)-1]
 			}
-			if cm, cw := ratios(cut); cm <= bandRatio && cw <= bandWorst {
-				t.Fatalf("with every split's last segment dropped the arm is %.3g and %.3g of the made one's distance, inside the band: the gate cannot see it", cm, cw)
+			nm, nw := apart(never)
+			bm, bw := apart(lane)
+			cm, cw := apart(cut)
+			t.Logf("distance from the float reference against the made join's: never made %.3g median and %.3g worst, one lane %.3g and %.3g; "+
+				"distance from the made join's logits: never made %.3g and %.3g, one lane %.3g and %.3g, last segments dropped %.3g and %.3g; %d of %d steps differ",
+				med, worst, lm, lw, nm, nw, bm, bw, cm, cw, moved, len(never))
+			if med > bandRatio {
+				t.Fatalf("the join never made is %.3g of the made one's distance from the float reference at the median step, past the band's %.1f", med, bandRatio)
+			}
+			if nm > bandWorst*bm || nw > bandWorst*bw {
+				t.Fatalf("the join never made sits %.3g and %.3g from the made one's logits where a reorder of its sums sits %.3g and %.3g: past %.1fx", nm, nw, bm, bw, bandWorst)
+			}
+			if cm <= bandWorst*bm && cw <= bandWorst*bw {
+				t.Fatalf("with every split's last segment dropped the arm sits %.3g and %.3g from the made one's logits, inside the band: the gate cannot see it", cm, cw)
 			}
 		})
 	}
