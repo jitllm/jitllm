@@ -80,12 +80,14 @@ func gpuProfile() Profile {
 		Coarsen{Unit: 4},
 		DeadStores{},
 		Parts{Kinds: []PrimKind{PrimMap}},
-		// None of the splits states a thread count of its own, so each sizes
-		// its segments against the resident threads of the device in front of
-		// it (Split.slots, Device.Slots): the runtime's count, else the
-		// card's profile or its units' documented threads
-		// (devTier.residentThreads), and unstatedSlots only where none of
-		// those states one.
+		// No split states a thread count of its own, so each sizes its
+		// segments, and so the order a sum is added in, against the resident
+		// threads of the device in front of it (Device.Slots, which
+		// devTier.residentThreads states from the runtime, the card's profile
+		// or its units' documented threads; unstatedSlots only where none
+		// does). The Fill split takes a share of them as its workgroup
+		// limit. Reduction order follows the device by design: the bar is
+		// the coherence band, never bit-identity across devices (RULE 8).
 		Split{Max: 32, Floats: 128, Block: 32, Group: true, Matrix: true, Kinds: contract},
 		Split{Max: 32, Block: 32, Kinds: contract},
 		Blocks{Size: 32, Kinds: contract},

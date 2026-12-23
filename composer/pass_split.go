@@ -28,12 +28,14 @@ import (
 type Split struct {
 	Max, Block int
 	Parts      int
-	// Slots, where set, is the resident threads this split sizes against in
-	// place of the device's own: the same figure on every device, so no
-	// shipped profile states one and only a harness forcing a segment count
-	// does (BenchmarkComposedDecode's sweep).
-	Slots         int
-	Group, Matrix bool
+	// SegmentThreads, where set, is the resident threads this split sizes
+	// its segments against in place of the device's own: one figure on every
+	// device. No shipped profile states one; only a harness forcing a
+	// segment count does (BenchmarkComposedDecode's sweep). It sizes
+	// segments and is never a launch's geometry, which is Spread's, from
+	// Device.Units.
+	SegmentThreads int
+	Group, Matrix  bool
 	// Fill is the share of the device's resident threads a workgroup split's threads stay under.
 	Fill float64
 	// Width, where set, forces a workgroup split's threads.
@@ -67,7 +69,7 @@ const unstatedSlots = 30720
 
 // slots is the resident threads the split sizes its segments against: its
 // own where a harness forced one, else the device's, else unstatedSlots.
-func (s Split) slots(d Device) int { return cmp.Or(s.Slots, d.Slots, unstatedSlots) }
+func (s Split) slots(d Device) int { return cmp.Or(s.SegmentThreads, d.Slots, unstatedSlots) }
 
 func (s Split) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 	widths := s.siblingWidths(ks, d)
@@ -101,21 +103,51 @@ func (s Split) groupSegments(n *Kernel, d Device) (S, G int, ok bool) {
 	}
 	for g := most; g > 1; g-- {
 		if G := groupWidth(g, d); T%g == 0 && E*g < limit && groupFits(n.Elements(), T, g, G) {
-			return g, s.spread(n, T, g, G, d), true
+			return g, G, true
 		}
 	}
 	return 0, 0, false
 }
 
-// spread is G narrowed (Split.Spread) for a launch of n that would run fewer
-// workgroups than a quarter of d's units: a launch of more already reads from
-// most of them, and narrowing it changes which kernels share a launch.
+// spread is G narrowed (Split.Spread) for a launch of n that runs alone and
+// would run fewer workgroups than a quarter of d's units: a launch of more
+// already reads from most of them. A launch that joins siblings is spread as
+// the run (spreadRun), whose launch Siblings reads as one width.
 func (s Split) spread(n *Kernel, T, S, G int, d Device) int {
 	if s.Spread <= 0 || d.Units <= 0 {
 		return G
 	}
 	E := n.Elements()
 	for G/2 >= max(s.Spread, S) && 4*(E/(G/S)) < d.Units && groupFits(E, T, S, G/2) {
+		G /= 2
+	}
+	return G
+}
+
+// spreadRun is the width G of a run of siblings narrowed (Split.Spread)
+// while the run's workgroups together are under a quarter of d's units and
+// every sibling still takes its own segments at it (segmentsAt): a narrower
+// width than a sibling's segments allow would cut its segments, and the
+// sums with them.
+func (s Split) spreadRun(run []*Kernel, ss []int, G int, d Device) int {
+	if s.Spread <= 0 || d.Units <= 0 {
+		return G
+	}
+	wide := func(G int) int {
+		w := 0
+		for x, k := range run {
+			w += k.Elements() * ss[x] / G
+		}
+		return w
+	}
+	for G/2 >= s.Spread && 4*wide(G) < d.Units {
+		whole := true
+		for x, k := range run {
+			whole = whole && segmentsAt(k, ss[x], G/2) == ss[x]
+		}
+		if !whole {
+			break
+		}
 		G /= 2
 	}
 	return G
@@ -188,6 +220,7 @@ func (s Split) siblingWidths(ks []*Kernel, d Device) map[*Kernel]int {
 			fits = fits && at(run[x], S, G) > 0
 		}
 		if fits {
+			G = s.spreadRun(run, ss, G, d)
 			if out == nil {
 				out = map[*Kernel]int{}
 			}
@@ -237,6 +270,8 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		case width > 0:
 			G = min(width, d.groupMost())
 			S = segmentsAt(n, S, G)
+		default:
+			G = s.spread(n, n.Loops[c].Trip, S, G, d)
 		}
 		if S < 2 {
 			return nil, false, nil
@@ -265,6 +300,8 @@ func (s Split) apply(n *Kernel, d Device, width int) ([]*Kernel, bool, error) {
 		case width > 0:
 			G = min(width, d.groupMost())
 			g = segmentsAt(n, g, G)
+		default:
+			G = s.spread(n, T, g, G, d)
 		}
 		if k, ok := groupSplit(n, c, f, term, st, g, G, s.Drop); ok {
 			return []*Kernel{k}, true, nil
