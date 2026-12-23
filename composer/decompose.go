@@ -148,6 +148,9 @@ func decomposeHeadNorm(o graph.Op, c *Context) ([]Prim, error) {
 	if len(o.Weight) > 1 || len(o.In) != 1 || len(o.Out) != 1 {
 		return nil, fmt.Errorf("a head norm of %d weights", len(o.Weight))
 	}
+	if ins, ok := c.concatPieces(o.In[0]); ok {
+		return decomposeConcatHeadNorm(o, c, ins), nil
+	}
 	F := ir.F32
 	rows := c.rows(o.In[0])
 	R, W, D := rows[0], rows[1], o.Attr.HeadDim
