@@ -116,8 +116,8 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 	// every card's static 48 KiB.
 	plane := func(n int) int {
 		budget := words
-		if g := d.groupShared(); g > 0 {
-			budget = g / 4
+		if gs := d.groupShared(); gs > 0 {
+			budget = gs / 4
 		}
 		return min(words, budget-n*(2*lanes*g.warps+g.warps*h.Dim+3*w.stride(h.Dim)))
 	}
