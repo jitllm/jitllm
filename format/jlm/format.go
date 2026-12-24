@@ -89,7 +89,7 @@ const Magic = "JITLLM\x00\x00"
 //	     block, index) identity, a typed config and pre-tokenizer stages
 //	v5   Q6_K's payload is a 4-bit plus a 2-bit plane
 //	v3   no tensor is in GGUF layout
-const Version = 38
+const Version = 39
 
 // HeaderBytes is the fixed header. Everything after it is located by offset.
 // It is 192 because every offset in this header is u64; squeezing offsets
@@ -112,18 +112,18 @@ const DenseBlock = -1
 
 // Header is the fixed prefix. All offsets are absolute file offsets.
 type Header struct {
-	PageSize uint64 // bytes per block page; block i is at DataOff + i*PageSize
-	NBlocks  uint32
-	NTensors uint32
-	CfgOff   uint64 // jlm.Config, the typed model description
-	CfgLen   uint64
-	OldRunsOff   uint64 // the pre-36 record of the prompt's runs; empty from 36 on
-	OldRunsLen   uint64
-	VocOff   uint64 // jlm.Vocab, the tokenizer
-	VocLen   uint64
-	TabOff   uint64 // the tensor table
-	TabLen   uint64
-	DataOff  uint64 // start of the TEXT page array, Align-aligned
+	PageSize   uint64 // bytes per block page; block i is at DataOff + i*PageSize
+	NBlocks    uint32
+	NTensors   uint32
+	CfgOff     uint64 // jlm.Config, the typed model description
+	CfgLen     uint64
+	OldRunsOff uint64 // the pre-36 record of the prompt's runs; empty from 36 on
+	OldRunsLen uint64
+	VocOff     uint64 // jlm.Vocab, the tokenizer
+	VocLen     uint64
+	TabOff     uint64 // the tensor table
+	TabLen     uint64
+	DataOff    uint64 // start of the TEXT page array, Align-aligned
 	// A run's blocks are a second page array in the same file: run block i is
 	// at RunDataOff + i*RunPageSize, whatever that run reads. A second array
 	// rather than a second size because one page size is wrong in both
@@ -333,22 +333,22 @@ func decodeHeader(b []byte, size uint64, want uint32) (*Header, error) {
 	}
 	le := binary.LittleEndian
 	h := &Header{
-		PageSize: le.Uint64(b[16:]),
-		NBlocks:  le.Uint32(b[24:]),
-		NTensors: le.Uint32(b[28:]),
-		CfgOff:   le.Uint64(b[32:]),
-		CfgLen:   le.Uint64(b[40:]),
-		TabOff:   le.Uint64(b[48:]),
-		TabLen:   le.Uint64(b[56:]),
-		DataOff:  le.Uint64(b[64:]),
-		DenseOff: le.Uint64(b[72:]),
-		DenseLen: le.Uint64(b[80:]),
-		FPOff:    le.Uint64(b[88:]),
-		FPLen:    le.Uint64(b[96:]),
-		VocOff:   le.Uint64(b[104:]),
-		VocLen:   le.Uint64(b[112:]),
-		OldRunsOff:   le.Uint64(b[120:]),
-		OldRunsLen:   le.Uint64(b[128:]),
+		PageSize:   le.Uint64(b[16:]),
+		NBlocks:    le.Uint32(b[24:]),
+		NTensors:   le.Uint32(b[28:]),
+		CfgOff:     le.Uint64(b[32:]),
+		CfgLen:     le.Uint64(b[40:]),
+		TabOff:     le.Uint64(b[48:]),
+		TabLen:     le.Uint64(b[56:]),
+		DataOff:    le.Uint64(b[64:]),
+		DenseOff:   le.Uint64(b[72:]),
+		DenseLen:   le.Uint64(b[80:]),
+		FPOff:      le.Uint64(b[88:]),
+		FPLen:      le.Uint64(b[96:]),
+		VocOff:     le.Uint64(b[104:]),
+		VocLen:     le.Uint64(b[112:]),
+		OldRunsOff: le.Uint64(b[120:]),
+		OldRunsLen: le.Uint64(b[128:]),
 
 		RunDataOff:   le.Uint64(b[136:]),
 		RunPageSize:  le.Uint64(b[144:]),

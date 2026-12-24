@@ -7,13 +7,23 @@ import "testing"
 // blocks chained, over a skeleton of three joints.
 func sampleDenoiser() *Statement {
 	return &Statement{Version: StatementVersion,
-		EntryGraph:   "the step's entry",
-		HeadGraph:    "the guided update",
-		ReadoutGraph: "the pose",
-		RowParts:     3,
-		Asks:         &Asks{Steps: 10, DefaultSteps: 4, Guidance: [2]float32{2, 1.5}, Windows: 3, FreeWindows: 2},
-		Chain:        []ChainBlock{{Rows: 30, Width: 8, Graph: "a block"}, {Rows: 30, Width: 8, Graph: "a block"}},
+		RowParts: 3,
+		Asks:     &Asks{Steps: 10, DefaultSteps: 4, Guidance: [2]float32{2, 1.5}, Windows: 3, FreeWindows: 2},
+		Chain:    []ChainBlock{{Rows: 30, Width: 8}, {Rows: 30, Width: 8}},
 	}
+}
+
+// sampleDenoiserTable is what that denoiser's run RUNS: every program in the
+// run's one table, where a chained run's blocks' graphs live beside its entry,
+// its head and its readout.
+func sampleDenoiserTable() *BlockGraphs {
+	g := &BlockGraphs{}
+	g.SetEntry("the step's entry")
+	g.SetHead("the guided update")
+	g.SetReadout("the pose")
+	g.SetBlock(0, "a block")
+	g.SetBlock(1, "a block")
+	return g
 }
 
 // TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt holds the
@@ -48,13 +58,13 @@ func TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt(t *testing.T) {
 		t.Error("VIOLATION: one free guidance window is valid, and a scale is measured between two")
 	}
 	short := []BlockRun{{Use: UseReads, Owner: OwnerOther,
-		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
+		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser(), Graphs: sampleDenoiserTable()}}
 	short[0].Stated.Chain = short[0].Stated.Chain[:1]
 	if err := runsValid(short); err == nil {
 		t.Error("VIOLATION: a chain of one block for a run of two is valid, so a block runs nothing")
 	}
 	long := []BlockRun{{Use: UseReads, Owner: OwnerOther,
-		First: 0, Blocks: 1, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
+		First: 0, Blocks: 1, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser(), Graphs: sampleDenoiserTable()}}
 	if err := runsValid(long); err == nil {
 		t.Error("VIOLATION: a chain of two blocks for a run of one is valid, so a block has no page")
 	}
@@ -65,7 +75,7 @@ func TestADenoisersRunIsRefusedWhenItsStatementDoesNotDescribeIt(t *testing.T) {
 // states its asks the same way whatever it reads.
 func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
 	in := []BlockRun{{Use: UseReads, Owner: OwnerOther,
-		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser()}}
+		First: 0, Blocks: 2, NEmbd: 8, NFFN: 16, Out: 45, Stated: sampleDenoiser(), Graphs: sampleDenoiserTable()}}
 	w := &wbuf{}
 	encodeBlockRuns(w, in)
 	got := decodeBlockRuns(&rbuf{b: w.b})
@@ -76,8 +86,8 @@ func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
 	if b.RowParts != a.RowParts {
 		t.Errorf("VIOLATION: %d joints written, %d read back", a.RowParts, b.RowParts)
 	}
-	if b.ReadoutGraph != a.ReadoutGraph {
-		t.Errorf("VIOLATION: the readout read back %q, wrote %q", b.ReadoutGraph, a.ReadoutGraph)
+	if ta, tb := in[0].Graphs, got[0].Graphs; tb == nil || tb.Readout() != ta.Readout() {
+		t.Errorf("VIOLATION: the readout read back %q, wrote %q", tb.Readout(), ta.Readout())
 	}
 	if b.Asks == nil {
 		t.Fatal("VIOLATION: what a request may ask did not survive the bytes")
@@ -89,7 +99,7 @@ func TestAStatedRunCarriesWhatARequestMayAsk(t *testing.T) {
 		t.Fatalf("VIOLATION: %d chained blocks written, %d read back", len(a.Chain), len(b.Chain))
 	}
 	for i := range a.Chain {
-		if b.Chain[i].Rows != a.Chain[i].Rows || b.Chain[i].Graph != a.Chain[i].Graph {
+		if b.Chain[i].Rows != a.Chain[i].Rows || got[0].Graphs.Graph(i) != in[0].Graphs.Graph(i) {
 			t.Errorf("VIOLATION: chained block %d read back %+v, wrote %+v", i, b.Chain[i], a.Chain[i])
 		}
 	}

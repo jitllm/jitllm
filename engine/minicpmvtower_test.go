@@ -164,16 +164,17 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// to one op states the rows of THAT head: a shape describing the markers
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
-	rec := statedOf(m, jlm.ReadsPixels)
-	stored, shape := rec.HeadGraph, rec.Shape
-	rec.HeadGraph = cutHead(t, stored, 1)
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
+	stored, shape := gsOf.Head(), rec.Shape
+	gsOf.SetHead(cutHead(t, stored, 1))
 	// What a picture's rows are is STATED beside the head, so a head cut back
 	// to one op states the rows of THAT head: a shape describing the markers
 	// and the fixed count of a resampler the run no longer reaches shifts
 	// every piece after the first.
 	rec.Shape = &jlm.RowShape{Patch: shape.Patch, Merge: shape.Merge, Window: shape.Window}
 	vt, err := m.BuildRun(jlm.ReadsPixels, 0)
-	rec.HeadGraph, rec.Shape = stored, shape
+	gsOf.SetHead(stored)
+	rec.Shape = shape
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +261,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// barely show (the keys' 2-D position moves them from 6.2e-3 to 7.1e-3)
 	// stands five times past it. A violation is held past three times the
 	// clean reading.
-	kinds := storedHeadKinds(t, rec.HeadGraph)
+	kinds := storedHeadKinds(t, gsOf.Head())
 	last := len(kinds) - 1
 	if kinds[last] != "gather_rows" {
 		t.Fatalf("the head ends in %s, not its marker rows", kinds[last])
@@ -288,11 +289,11 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 	// through the whole tower, the resampler's through the resampler alone.
 	for _, f := range []struct {
 		name  string
-		edit  func(r *jlm.Statement) func()
+		edit  func(g2 *jlm.BlockGraphs) func()
 		alone bool
 	}{
-		{"positions unbucketed", func(r *jlm.Statement) func() {
-			return storedEdit(t, &r.EntryGraph, func(g *graph.Graph) int {
+		{"positions unbucketed", func(g2 *jlm.BlockGraphs) func() {
+			return storedEdit(t, g2.Entry, g2.SetEntry, func(g *graph.Graph) int {
 				n := 0
 				for i := range g.Ops {
 					// The bucketing is the entry's one step that reads no
@@ -305,10 +306,10 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return n
 			})
 		}, false},
-		{"keys without their position", func(r *jlm.Statement) func() {
+		{"keys without their position", func(g2 *jlm.BlockGraphs) func() {
 			// The keys read the rows the positions were added to; without it
 			// they read the rows before that add.
-			return storedEdit(t, &r.HeadGraph, func(g *graph.Graph) int {
+			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {
 				for i := range g.Ops {
 					if o := &g.Ops[i]; o.Kind == graph.OpAdd && len(o.In) == 2 {
 						for j := range g.Ops {
@@ -322,10 +323,10 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 				return 0
 			})
 		}, true},
-		{"queries without their LayerNorm", func(r *jlm.Statement) func() {
+		{"queries without their LayerNorm", func(g2 *jlm.BlockGraphs) func() {
 			// The query matrix reads the normed table rows; without the norm
 			// it reads the table itself.
-			return storedEdit(t, &r.HeadGraph, func(g *graph.Graph) int {
+			return storedEdit(t, g2.Head, g2.SetHead, func(g *graph.Graph) int {
 				for i := len(g.Ops) - 1; i >= 0; i-- {
 					o := &g.Ops[i]
 					if o.Kind != graph.OpLayerNorm {
@@ -342,7 +343,7 @@ func miniCPMVPicture(t *testing.T, m *model.Model, name, path string, vitBound, 
 			})
 		}, true},
 	} {
-		undo := f.edit(rec)
+		undo := f.edit(gsOf)
 		if f.alone {
 			nb := resample()
 			undo()

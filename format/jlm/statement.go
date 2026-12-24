@@ -18,10 +18,6 @@ const StatementVersion = 14
 type Statement struct {
 	Version uint16
 	Pre     []PreStep
-	// ReadoutGraph is a denoiser's readout as a graph: what the family
-	// STATES and a reader runs, carried in the statement's graph
-	// record. Only a denoiser's tower has one.
-	ReadoutGraph string
 	// EntryDrop is the rows a clip front's entry leaves out of its live rows
 	// -- its feature norm reads all but the last EntryDrop -- which a clip's
 	// row count is counted from (model.Model.ClipRows). A graph states the
@@ -88,22 +84,6 @@ type Statement struct {
 	// steps say it (.notes/design/picture-statement.md). It is written after
 	// the video, in the tail.
 	Geometry *PictureGeometry
-	// EntryGraph and HeadGraph are the tower's entry and head as GRAPHS, one
-	// for every picture class: the ops the programs above lower to, with the
-	// rows each reshaping step writes stated as an expression in the grid the
-	// class carries rather than as a number (graph.RowExpr). A reader binds a
-	// class and runs them; a container stating neither is read through the
-	// programs, which is what a container written before them states.
-	//
-	// The entry's is ops over a picture's ROWS and not over its pixels: what
-	// makes those rows is the picture op, whose attributes are the class's and
-	// the pixel format's -- its canvas, its resize's taps, its bytes -- rather
-	// than anything a statement says, so a reader builds that op and the
-	// stored graph follows it (graph.Graph.Append).
-	//
-	// They are written in the statement's tail, so a tower stating
-	// neither is the bytes it was.
-	EntryGraph, HeadGraph string
 	// Shape is what a picture's rows ARE, stated beside the graphs, nil for a
 	// tower that states none. Every one of its numbers is read off the ops
 	// today by whoever needs it -- the patch and the class rows from the
@@ -157,10 +137,6 @@ type ChainBlock struct {
 	// across the blocks between, which the run holds for the whole forward
 	// (HeadFrom is the same source read by the head).
 	From []int32
-	// Graph is the block's ops as the family STATES them, as the graph
-	// package stores one (graph.Encode): what a reader runs. It is carried
-	// in the statement's graph record, not here.
-	Graph string
 }
 
 // StatedTap is a graph over the rows tower block Block leaves (value 0),
@@ -168,10 +144,6 @@ type ChainBlock struct {
 // binds read the tensors stored at index Block of the dense region.
 type StatedTap struct {
 	Block int32
-	// Graph is the tap as the family STATES it, as the graph package stores
-	// one (graph.Encode), bound to a class by its reader: what runs. It is
-	// carried in the statement's graph record, not here.
-	Graph string
 }
 
 // PreKind is one preprocessing step: an algorithm with its parameters, never
@@ -668,21 +640,16 @@ func (op *StatedOp) arity() (in int, bind [2]int, ok bool) {
 // carries its statement whole instead, so nothing has to be told apart.
 func encodeTowerWhole(w *wbuf, st *Statement) {
 	encodeTower(w, st)
-	// The graphs are the statement: a run that carried everything but what
-	// its blocks RUN would decode a statement that states nothing.
-	w.str(st.EntryGraph)
-	w.str(st.HeadGraph)
-	w.str(st.ReadoutGraph)
+	// Every program the run runs -- its entry, its head, its readout, a
+	// video's own entry, its blocks' graphs and its taps' -- is in the RUN's
+	// one table (BlockGraphs), not here: the statement says what the run
+	// reads and what shape its rows are, and the table says what it runs.
 	w.i32(st.ChainGroup)
 	for i := range st.Chain {
-		w.str(st.Chain[i].Graph)
 		w.u32(uint32(len(st.Chain[i].From)))
 		for _, b := range st.Chain[i].From {
 			w.i32(b)
 		}
-	}
-	for i := range st.Taps {
-		w.str(st.Taps[i].Graph)
 	}
 	w.bool(st.Shape != nil)
 	if sh := st.Shape; sh != nil {
@@ -695,7 +662,6 @@ func encodeTowerWhole(w *wbuf, st *Statement) {
 	w.bool(st.Video != nil)
 	if st.Video != nil {
 		encodeVideo(w, st.Video)
-		w.str(st.Video.EntryGraph)
 		w.bool(st.Video.Frames != nil)
 		if st.Video.Frames != nil {
 			encodeGeometry(w, st.Video.Frames)
@@ -713,17 +679,12 @@ func decodeTowerWhole(r *rbuf) *Statement {
 	if st == nil {
 		return nil
 	}
-	st.EntryGraph, st.HeadGraph, st.ReadoutGraph = r.str(), r.str(), r.str()
 	st.ChainGroup = r.i32()
 	for i := range st.Chain {
-		st.Chain[i].Graph = r.str()
 		st.Chain[i].From = nil
 		for range r.count(4) {
 			st.Chain[i].From = append(st.Chain[i].From, r.i32())
 		}
-	}
-	for i := range st.Taps {
-		st.Taps[i].Graph = r.str()
 	}
 	if r.bool() {
 		sh := &RowShape{}
@@ -736,10 +697,6 @@ func decodeTowerWhole(r *rbuf) *Statement {
 	}
 	if r.bool() {
 		st.Video = decodeVideo(r)
-		g := r.str()
-		if st.Video != nil {
-			st.Video.EntryGraph = g
-		}
 		if r.bool() && st.Video != nil {
 			st.Video.Frames = decodeGeometry(r)
 		}

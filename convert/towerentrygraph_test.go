@@ -125,27 +125,35 @@ func statedTowerGraphs(t *testing.T, name string) bool {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	tw := statedFor(f, jlm.ReadsPixels)
-	if tw == nil {
+	tw, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
+	if tw == nil || gs == nil {
 		t.Fatal("VIOLATION: the run reading pixels states nothing, so this gate proved nothing")
 	}
-	if tw.EntryGraph == "" {
+	if gs.Entry() == "" {
 		t.Logf("%s states no graph for its entry yet", name)
 		return false
 	}
-	if tw.HeadGraph == "" {
+	if gs.Head() == "" {
 		t.Logf("%s states no graph for its head yet", name)
 		return false
 	}
 	// A family that reads a video reads a group of frames through an entry of
 	// its own, which is a statement like any other.
-	if vd := tw.Video; vd != nil && !vd.AsPictures() && vd.EntryGraph == "" {
-		t.Logf("%s states no graph for its video's entry yet", name)
+	//
+	// This is an ERROR and not a note. It logged and returned false while
+	// SEVEN families lost their video entry, so the gate was green on a
+	// container the engine then refused at Open by name ("the container
+	// stores no graph for the video's entry"). A family that says its frames
+	// are read together and carries no entry for them is broken, not
+	// unfinished: the same statement says both.
+	if vd := tw.Video; vd != nil && !vd.AsPictures() && gs.Video() == "" {
+		t.Errorf("VIOLATION: %s states its frames are read as a group and carries no graph for "+
+			"their entry, so the engine refuses the container it just wrote", name)
 		return false
 	}
 	// The graphs the container carries are the STATEMENT's, not the programs'
 	// lowering, so a reader of them reads what the family says.
-	for _, g := range []string{tw.EntryGraph, tw.HeadGraph} {
+	for _, g := range []string{gs.Entry(), gs.Head()} {
 		if _, err := graph.DecodeUnverified([]byte(g), -1); err != nil {
 			t.Fatalf("VIOLATION: the container's stated graph does not decode: %v", err)
 		}

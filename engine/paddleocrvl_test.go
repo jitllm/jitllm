@@ -81,7 +81,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		t.Fatalf("the tower's rows are NMSE %.3e from the publisher's (bound 2e-3)", nmse)
 	}
 
-	rec := segOf(m, jlm.ReadsPixels)
+	rec, gsOf := segOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	violate := func(what string, edit, undo func()) {
 		t.Helper()
 		edit()
@@ -101,7 +101,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 	}
 	var undo func()
 	violate("the table resampled with aligned corners", func() {
-		undo = storedEdit(t, &rec.Stated.EntryGraph, func(g *graph.Graph) int {
+		undo = storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
 			n := 0
 			for i := range g.Ops {
 				if o := &g.Ops[i]; o.Kind == graph.OpPosResample {
@@ -112,7 +112,7 @@ func TestPaddleOCRVLTowerMatchesThePublisher(t *testing.T) {
 		})
 	}, func() { undo() })
 	violate("the merge read as four raster rows", func() {
-		undo = storedEdit(t, &rec.Stated.HeadGraph, func(g *graph.Graph) int {
+		undo = storedEdit(t, gsOf.Head, gsOf.SetHead, func(g *graph.Graph) int {
 			n := 0
 			for i := range g.Ops {
 				if o := &g.Ops[i]; o.Kind == graph.OpRegroup {

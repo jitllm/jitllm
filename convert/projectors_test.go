@@ -12,7 +12,7 @@ import (
 // entry it named (an "as" entry's, the one it names). A code outside the
 // legacy numbers is refused: a new entry states none.
 func TestTheProjectorLibraryReads(t *testing.T) {
-	lib, err := projectorLibrary()
+	lib, err := projectorLibrary(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

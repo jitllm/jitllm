@@ -26,15 +26,15 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, ts, err := audioOf(f, 12, nil)
+	a, ts, err := audioOf(f, 12, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a == nil || a.Statement == nil {
 		t.Fatal("the mmproj's audio tower is not stated")
 	}
-	tw := a.Statement
-	entry, head := storedKinds(t, tw.EntryGraph), storedKinds(t, tw.HeadGraph)
+	tw, gs := a.Statement, a.Graphs
+	entry, head := storedKinds(t, gs.Entry()), storedKinds(t, gs.Head())
 	if len(entry) == 0 || entry[0] != "gather_elems" || len(tw.Chain) != int(a.NLayer) || len(head) == 0 {
 		t.Fatalf("an entry of %v, %d chained blocks of %d, a head of %v", entry, len(tw.Chain), a.NLayer, head)
 	}
@@ -72,9 +72,9 @@ func TestD1OmniStatesItsAudio(t *testing.T) {
 	for _, e := range ts {
 		bound[e.Role] = true
 	}
-	stored := []string{tw.EntryGraph, tw.HeadGraph}
+	stored := []string{gs.Entry(), gs.Head()}
 	for i := range tw.Chain {
-		stored = append(stored, tw.Chain[i].Graph)
+		stored = append(stored, gs.Graph(i))
 	}
 	for _, raw := range stored {
 		g, err := graph.DecodeUnverified([]byte(raw), -1)

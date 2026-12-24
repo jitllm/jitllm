@@ -104,12 +104,14 @@ func TestEveryRunStatesWhatItIsForAndWhereItBegins(t *testing.T) {
 // beside the runs to fall back on -- so a field that does not round-trip is a
 // field a reader silently loses.
 func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
-	st := &Statement{Version: StatementVersion, EntryGraph: "the clip's entry", HeadGraph: "the clip's head",
-		EntryDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8, Graph: "a conformer block"}}}
+	st := &Statement{Version: StatementVersion,
+		EntryDrop: 1, Chain: []ChainBlock{{Rows: 376, Width: 8}}}
 	if err := st.Valid(); err != nil {
 		t.Fatal(err)
 	}
 	gs := &BlockGraphs{Of: []uint16{0, 1, 0}, Graphs: []string{"a block", "another"}}
+	gs.SetEntry("the clip's entry")
+	gs.SetHead("the clip's head")
 	in := []BlockRun{
 		{Use: UseTrunk, Owner: OwnerTokens, First: 0, Blocks: 6, NEmbd: 32, NFFN: 64},
 		// A run the container holds blocks for and states nothing that runs
@@ -140,13 +142,18 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 	if s == nil {
 		t.Fatal("VIOLATION: the run's statement did not survive the bytes, so its blocks run nothing")
 	}
-	if s.EntryGraph != st.EntryGraph || s.HeadGraph != st.HeadGraph || s.EntryDrop != st.EntryDrop ||
-		len(s.Chain) != len(st.Chain) {
+	if s.EntryDrop != st.EntryDrop || len(s.Chain) != len(st.Chain) {
 		t.Errorf("VIOLATION: the statement read back %+v, wrote %+v", s, st)
 	}
 	if len(s.Chain) == len(st.Chain) && (s.Chain[0].Rows != st.Chain[0].Rows ||
-		s.Chain[0].Width != st.Chain[0].Width || s.Chain[0].Graph != st.Chain[0].Graph) {
+		s.Chain[0].Width != st.Chain[0].Width) {
 		t.Errorf("VIOLATION: the chained block read back %+v, wrote %+v", s.Chain[0], st.Chain[0])
+	}
+	// What the run RUNS is the table's, not the statement's: the programs
+	// round-trip there or a reader runs nothing.
+	if tb := got[2].Graphs; tb == nil || tb.Entry() != "the clip's entry" || tb.Head() != "the clip's head" {
+		t.Errorf("VIOLATION: the run's programs did not survive the bytes: entry %q, head %q",
+			tb.Entry(), tb.Head())
 	}
 	g := got[2].Graphs
 	if g == nil {
@@ -163,7 +170,7 @@ func TestARunCarriesItsStatementThroughTheBytes(t *testing.T) {
 	// A chained block of no rows is refused: the statement is checked, not
 	// taken on trust, and this is the violation that proves the check runs.
 	bad := *st
-	bad.Chain = []ChainBlock{{Rows: 0, Width: 8, Graph: "a conformer block"}}
+	bad.Chain = []ChainBlock{{Rows: 0, Width: 8}}
 	if err := bad.Valid(); err == nil {
 		t.Fatal("a chained block of no rows is valid")
 	}

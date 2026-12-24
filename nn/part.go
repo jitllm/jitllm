@@ -205,6 +205,17 @@ type Account struct {
 	Passes map[string]time.Duration
 	// FormErr is the first part the device did not form, nil for none.
 	FormErr error
+	// RowsDeclined is each block whose form of several rows the device did
+	// not form, so its prompt runs a row at a time (Steps.Stepped), with
+	// what declined it; empty where every block formed.
+	RowsDeclined []RowsDecline
+}
+
+// RowsDecline is block Block's refused form of several rows.
+type RowsDecline struct {
+	Block int
+	Why   Decline
+	Err   error
 }
 
 // Ledger is a device that keeps an Account, by the name of each device it

@@ -53,9 +53,9 @@ gate below before it counts.
 
 | principle | what it means | the gate |
 |---|---|---|
-| **JIT** | every kernel is emitted at run time for the device in front of it; no pregenerated or copied kernels (RULE 8) | `cpu.TestNoAssemblyBesidesTheTrampolines`, `srcgate.TestOnlyTheComposerEmitsCode`, `srcgate.TestNoKernelTextOutsideTheComposer`, `srcgate.TestKernelsReachADeviceOnlyAsIR`, `srcgate.TestTheAssemblersHoldOnlyTheHostReads`; device code only from the composer's forms (no hand-written kernels) |
+| **JIT** | every kernel is emitted at run time for the device in front of it; no pregenerated or copied kernels (RULE 8) | `cpu.TestNoAssemblyBesidesTheTrampolines`, `srcgate.TestOnlyTheComposerEmitsCode`, `srcgate.TestNoKernelTextOutsideTheComposer`, `srcgate.TestKernelsReachADeviceOnlyAsIR`, `srcgate.TestTheAssemblersHoldOnlyTheHostReads`, `srcgate.TestTheComposerHoldsOnlyTheListedDeviceText`, `msl.TestAKernelCarriesOnlyTheDotsItCalls`; device code only from the composer's forms (no hand-written kernels) |
 | **No Go compute** | no arithmetic a token runs is a Go loop; a missing kernel is a BASIC generated kernel, never a fallback (RULE 8) | `TestNoProductionCodeImportsTheOracle`, `engine.TestEveryModelRunsGenerated` |
-| **Relocation** | any block, its KV pages and its recurrent state can move between any two devices, the CPU among them, mid-sequence, with the same answer; no device is a default where blocks live, and every move names its destination | `TestLayerRelocatesToAnotherDevice`, `TestBlocksMoveBetweenDevices`, `TestRelocatedBlocksComeBack`, `TestKVPagesRelocateWithTheLayer`, `TestBatchSeamMovesCarryEveryRow(Hybrid)`, `TestMLASeamMovesWithItsHistory`, `TestShrinkingTheSeamMovesTheSummaryToTheCPU`, `TestTwoInstancesRunABlockOnTwoCards` (one block on two cards, each instance on its own copy), `TestAHistoryReadAcrossCards` (a block reading another's history on another card, its card holding a copy), `TestAHistoryReadAcrossTheCPU` (the same across the CPU and a card, each side holding the copy its readers read), `TestTwoModelsTakeTurnsOnACard` (two models' instances on and off one card a token at a time, each session's history with its instance); decision models: `TestDecisionRelocatesMidPrompt`, `TestDecisionMovesBetweenCards`, `TestDecisionDistributes`; embedding models and Laya's marker head: the first three gates' `embed/` and `laya/` arms; prediction blocks: `TestThePredictionBlockRunsOnTheCard` (the block, its head and its entry on the card with room, the CPU running none of it; `WithPlacement` naming its index forces it home) and `TestLayerRelocatesToAnotherDevice`'s `spec/` arms (mid-speculation, to the CPU and back) |
+| **Relocation** | any block, its KV pages and its recurrent state can move between any two devices, the CPU among them, mid-sequence, with the same answer; no device is a default where blocks live, and every move names its destination | `TestLayerRelocatesToAnotherDevice`, `TestBlocksMoveBetweenDevices`, `TestRelocatedBlocksComeBack`, `TestKVPagesRelocateWithTheLayer`, `TestBatchSeamMovesCarryEveryRow(Hybrid)`, `TestMLASeamMovesWithItsHistory`, `TestShrinkingTheSeamMovesTheSummaryToTheCPU`, `TestTwoInstancesRunABlockOnTwoCards` (one block on two cards, each instance on its own copy), `TestALeasedSessionFollowsItsInstanceBetweenCards` (a session prefilling on one instance of a tier and generating on another placed on the other card, its history following the instance it leases), `TestAHistoryReadAcrossCards` (a block reading another's history on another card, its card holding a copy), `TestAHistoryReadAcrossTheCPU` (the same across the CPU and a card, each side holding the copy its readers read), `TestTwoModelsTakeTurnsOnACard` (two models' instances on and off one card a token at a time, each session's history with its instance); decision models: `TestDecisionRelocatesMidPrompt`, `TestDecisionMovesBetweenCards`, `TestDecisionDistributes`; embedding models and Laya's marker head: the first three gates' `embed/` and `laya/` arms; prediction blocks: `TestThePredictionBlockRunsOnTheCard` (the block, its head and its entry on the card with room, the CPU running none of it; `WithPlacement` naming its index forces it home) and `TestLayerRelocatesToAnotherDevice`'s `spec/` arms (mid-speculation, to the CPU and back) |
 | **Paging** | paging is the design, never a mode: a model that does not fit pages, a budget below the model evicts and re-reads with the same answer, every entry point faults its blocks in, and a windowed layer holds its window and not the context (placement.md 15z) | `TestPagingDoesNotChangeTheAnswer`, `TestOpenHonoursAPageBudget`, `TestForwardBatchFaultsItsBlocksIn`, `TestTwoPagedModels*`, `TestWindowedLayersHoldTheirWindow`, `TestPrefixCacheRestoresAWindowedLayer`, `TestKVIsHeldOnce` (a position's history in one place per device: no page a session holds beside the prefix cache's on its device, no host mirror of a card's history), `TestSharedPrefixMovesToTheCard`, `TestBlocksPageOnTheListedCard` (cards listed without the CPU, `WithCPU(false)`, page the model on themselves and nothing runs on the CPU); decision models: `TestDecisionPagesWithTheSameAnswer`; embedding models: the first three gates' `embed/` arms (the third's on a session's lease); prediction blocks: `TestPagingDoesNotChangeTheAnswer`'s `spec/` arms |
 | **Low to no Go allocation** | a warm decode token and a warm step make zero engine heap allocations on the host and every device backend; weights and frames live off the heap (RULE 2f) | `engine.TestDecodeDoesNotAllocate` (JITLLM_ALLOC_MODELS adds models), `TestDecodeDoesNotAllocateAcrossCards` (a history read across two cards), `TestTwoPagedModels*`; a decision model's warm question: `TestDecisionDoesNotAllocate`; a warm embedding: `TestDecodeDoesNotAllocate`'s `embed/` arms; a prediction block's warm entry: its `spec/` arms |
 
@@ -386,6 +386,17 @@ an addition is chosen from and priced against.
 
 Further rules for every entry:
 
+- **A graph converts from BOTH source formats.** Which format a checkpoint
+  ships in is the publisher's choice, not a property of the model, and it must
+  not decide what jitllm runs (stated by the user: *"for jitllm it should not
+  matter and it should be able to convert both equally"*). A graph only one
+  format reaches is a defect unless no source of those models exists in the
+  other, and the library file states which it is, beside its lists
+  (`symmetry`: `via` another file's graph, `unpublished`, or `owed` with the
+  name the side lacks and what stating it needs). The gate is
+  `srcgate.TestEveryGraphConvertsFromBothFormats`, which resolves every `via`
+  and refuses a statement for a side that is reached; the classification is
+  `.notes/design/format-symmetry.md`.
 - **A router's gating function is read per CLASS, never from an absent key**
   (the class statement's `gating`); a file whose `scoring_func` contradicts
   its class is refused (the statement's `require`). The same holds for
@@ -530,11 +541,18 @@ of the device, *"the naive fallback is still jitted on the chosen device"*.
   into a Go literal or handed to a device as anything but the composer's IR.
   The one other boundary is the host's ISA reads, `composer/x86`'s
   `CPUIDRead` and `XCR0Read`: they read the hardware's identity before
-  anything is formed, and there is no op to compose them from. Gates:
+  anything is formed, and there is no op to compose them from. **Inside the
+  composer the text an emitter holds fixed is a listed boundary too**: each
+  target's entry syntax and the few blocks with no op to form them from (MSL's
+  standard library and the packed int8 dots it has no instruction for, the grid
+  barrier's body) are named with their reason, and everything else a kernel
+  carries is formed under the ops that call it. Gates:
   `cpu.TestNoAssemblyBesidesTheTrampolines` (files),
   `srcgate.TestOnlyTheComposerEmitsCode` (assemblers and IR builders outside
   `composer/`), `srcgate.TestNoKernelTextOutsideTheComposer` (device code in
-  a literal), `srcgate.TestKernelsReachADeviceOnlyAsIR` (a backend's raw
+  a literal), `srcgate.TestTheComposerHoldsOnlyTheListedDeviceText` (fixed
+  device text inside `composer/`, against the list),
+  `srcgate.TestKernelsReachADeviceOnlyAsIR` (a backend's raw
   loader called outside `backend/`) and
   `srcgate.TestTheAssemblersHoldOnlyTheHostReads` (a whole routine in an
   assembler).
@@ -556,7 +574,8 @@ signature. The oracle's matvec (`internal/oracle.MatVec`,
 test-only) is f32 with Neumaier compensation, so the reference stays an
 independent METHOD (compensated scalar) rather than the kernel's arithmetic
 twice. What float64 is left is measurement -- the tuners' statistics
-(`engine/seamtune.go`, `nn/tune.go`), the expert-use accounting
+(`engine/seamtune.go`, `engine/device/gpu/streamtune.go`, `engine/tune/`), the
+expert-use accounting
 (`engine/hotness.go`) and setup scalars before a kernel call.
 
 Why: it makes the elementwise ops emittable with the assembler that already
@@ -675,6 +694,16 @@ The SSE tier binds the same way on amd64:
 
 - **A probe wired to nothing is worse than no probe.** The tier is decided once
   (`cpu.HostTier`) and every emitter is reached through that tier's table.
+  Every field of `cpu.Features` is read by production code something outside
+  the package reaches -- a decision, or a report that states it, which is
+  where AVX-512 goes until an EVEX emitter lands: a bit read from CPUID and
+  consumed by nothing is a capability the engine appears to know about and
+  does not (`srcgate.TestEveryProbedFeatureIsRead`, run against a planted
+  field). The same holds for a hook: the page cache's residency hook decides
+  what a read ahead passes over, so it is installed with the cache and its
+  count is asserted, never its presence
+  (`engine.TestReadAheadPassesOverTheCardsPages`, whose second arm takes the
+  hook out and must read the pages the card holds).
 - **Mapping proves nothing about executing.** An SSE kernel gate CALLS the
   kernel and runs the VEX-leak gate (`requireSSEKernel`) on every kernel at every
   shape.
@@ -749,6 +778,39 @@ step.
 
 Evidence: `.notes/engineering-history/scheduling-and-measurement.md` ("RULE 11f's
 cases: a cache that existed, a store that existed").
+
+## RULE 11g: the field is part of the search. Read it, and name what you read.
+
+RULE 11f searches this tree; this rule searches outside it. Before choosing an
+algorithm, declaring that nothing does better, or accepting a limit as the state
+of the art, **find what has been published**. A textbook's set of policies is
+not the field: a decode-cache comparison here tested LRU, a segmented LRU, LFU
+at two decay rates and Belady, concluded "nothing implementable online beats
+LRU", and had read none of the scan-resistant or learned replacement work of
+the last decade (ARC, 2Q, CAR, LIRS, CLOCK-Pro, W-TinyLFU, S3-FIFO, SIEVE, LHD,
+LeCaR, Cacheus), nor the expert-caching work published for mixtures
+specifically. That conclusion may well survive the reading. It was not entitled
+to be stated before it.
+
+- **Awareness is standing, not per-task.** The engines this one is measured
+  against read the same papers. A lever that is ordinary knowledge elsewhere
+  and absent here is a gap, and finding it a year late costs a year. Staying
+  ahead is a reading habit before it is a coding one.
+- **A published result is a CANDIDATE, never an authority.** It enters the way
+  every other claim does: built, gated, and measured on this hardware under
+  RULES 1 and 2. A paper's number is not a row, and "the literature says" is
+  not evidence (RULE 7m's shape -- know which authority you are matching).
+- **Name what was searched and what was rejected, with the reason.** A search
+  nobody wrote down is a search the next session repeats. Each rejected
+  candidate earns one line: the shape of the data it does not fit, the
+  principle it breaks, or the cost measured here.
+- **"We measured X" is not "X is the ceiling."** An eviction order that ties
+  LRU shows that ordering PAST information is exhausted, not that the miss
+  stream is -- which is what Belady's 8x headroom in the same table was saying,
+  and why the answer was lookahead rather than a better order.
+
+Evidence: `.notes/engineering-history/placement.md` ("The policies that were
+compared, and the decade that was not read").
 
 ## RULE 12: a comment explaining why something is NOT done is a claim about the code, and it rots.
 
@@ -876,19 +938,57 @@ on one card is one kernel. That heavy fusion is an option the caller opts
 into, knowing a relocation then either moves the span's blocks together or
 recomposes the span; without it, each block is its own fused kernel.
 
-**What is missing is the PLURAL**: several devices at once rather than one,
-layer migration across devices rather than only to and from the host, and
-device-side paging. Two instances put one block, and the projection, on
-different cards of one tier, each session routed to its own copy
-(`TestTwoInstancesRunABlockOnTwoCards`). How many sessions' history a card
-holds at a context is its room past the instance, measured
-(`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home and is
-streamed back, and a session's state takes a streamed block's page.
+**The PLURAL is built; what is left of it is per-session.** Several devices at
+once is the router: `prepLayer` offers a block to each device in turn and takes
+the first that accepts, so a device's blocks form one contiguous run and the
+host keeps only what every device declined (`engine/device/gpu/multi.go`). Two
+instances put one block, and the projection, on different cards of one tier,
+each session routed to its own copy (`TestTwoInstancesRunABlockOnTwoCards`).
+Migration between two cards is `Instance.MoveBlocks`, or `PrepareMove` and
+`Commit` where the target is prepared while the sequence keeps generating
+(`engine/moveblocks.go`); the history goes card to card where one backend drives
+both and they address each other (`copyPages`, `engine/device/gpu/move.go`) and
+through a host buffer in chunks otherwise, each move reporting which path it
+took (`BlockMove.Path`; `TestBlocksMoveBetweenDevices`, `TestMovePause`). Device-side paging covers
+both arrays: weights page on the card itself, the CPU's frames holding no block
+page (`TestBlocksPageOnTheListedCard`), and a KV pool that cannot grow sends
+pages to host memory and reads them back in passes as wide as the ids nobody
+holds at that moment (`engine/device/gpu/kvevict.go`, `pagedstream.go`). How
+many sessions' history a card holds at a context is its room past the instance,
+measured (`TestACardHoldsTheSessionsItsRoomStates`); past it history goes home
+and is streamed back, and a session's state takes a streamed block's page.
+
+What is not built, each with what shows it:
+
+- **A session does not follow its lease between two cards of one tier.**
+  `Session.held` records which kind of view holds a block, not which card, so
+  `comeBack` compares a bool and skips every block when both instances are the
+  same tier object (`engine/session.go`); the step then runs it on whichever
+  card the tier owns it on. The name to compare against is already beside it
+  (`Instance.ownDeviceOf`). No gate reaches this: the two that look like they
+  do open two separate tiers, or are scoped to instances of one placement.
+- **A card-to-card move brings every other session's history to the CPU
+  first.** `prepareMove` calls `vacate` before the pending move is built, and
+  the peer path is keyed on one session (`copyHistory`), so an instance with K
+  sessions pays the host round trip K-1 times inside a call whose doc says it
+  returns at once. `BlockMove` carries no per-session path or byte count for a
+  gate to assert one.
+- **The server orchestrator's only destination is the CPU**
+  (`server/orchestrate.go`), so a block already on one card never migrates to
+  another, and a load naming cards without the CPU has no eligible victim at
+  all (`demotionVictim`'s `cpuListed` filter) -- the one place in the tree a
+  device is a default, which relocation forbids.
+- **There is no in-kernel fault.** Residency is planned by the host, which
+  evicted the pages and knows which they are, and every attention layer reads
+  its whole history, so nothing sparse is there for a fault to save. A windowed
+  or sparse read is what wants one (`engine/device/gpu/kvevict.go` states it,
+  with its reason).
 
 - **The libraries read no environment.** Every knob is a `With...()` option;
   `cmd/jitllm` reads the `JITLLM_*` names and passes them through. The one file
   that reads an environment variable is device fault injection under the
-  `jitllmfault` build tag (`tier/fault.go`), not in a release build. Count a
+  `jitllmfault` build tag (`engine/device/gpu/fault.go`, the one path
+  `TestOnlyTheCommandReadsTheEnvironment` allows), not in a release build. Count a
   package's knobs by what it READS, not by a literal grep for `os.Getenv`. A
   `t.Setenv` of a migrated name reaches nothing and leaves a gate green on a
   configuration never selected.

@@ -117,3 +117,21 @@ func cpuOfDevices(specs []string) (opts []cpu.Option, listed bool, err error) {
 	}
 	return opts, listed, nil
 }
+
+// namesACard reports whether the device specs name a card: an entry that is
+// neither auto nor the CPU.
+func namesACard(specs []string) bool {
+	if len(specs) == 0 {
+		return false
+	}
+	es, err := gpu.ParseDevices(strings.Join(specs, ","))
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		if e.API != "auto" && e.API != "cpu" {
+			return true
+		}
+	}
+	return false
+}

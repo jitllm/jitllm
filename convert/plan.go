@@ -3,7 +3,9 @@ package convert
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/jitllm/jitllm/convert/safetensors"
@@ -21,9 +23,19 @@ type ShardPlan struct {
 	Size uint64
 	// ByType is the container's tensor bytes by type, planes aligned.
 	ByType map[jlm.Type]uint64
-	// Ignored is how many source tensors are named and not carried (a vision
-	// tower the converter does not build).
-	Ignored int
+	// Ignored is what the statement names and the container does not carry,
+	// by the entry that names it and how many tensors it covers. A count
+	// alone cannot be read against the checkpoint: it says that something
+	// was left behind and never what.
+	Ignored []PlanIgnored
+}
+
+// PlanIgnored is one entry of a statement's ignore list and the source
+// tensors it leaves behind: Named is the prefix of a subtree, or the whole
+// name of a tensor the list names one by one.
+type PlanIgnored struct {
+	Named string
+	Count int
 }
 
 // PlanSafetensors is PlanShards for a model on the disk, src as
@@ -65,7 +77,11 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 		fn(&o)
 	}
 	dir := hfDir{meta, name}
-	s, err := hfSourceWith(dir, hs, o.modelJSON, o.taken, o.statedSource, nil)
+	lib, err := projectorsIn(dir, o.projectors)
+	if err != nil {
+		return nil, err
+	}
+	s, err := hfSourceWith(dir, hs, o.modelJSON, o.textOnly, lib, o.taken, o.statedSource, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -106,21 +122,25 @@ func PlanShards(meta fs.FS, name string, shards []*safetensors.File, opts ...Opt
 	if err != nil {
 		return nil, err
 	}
-	ha, err := hfArchFor(dir, hc, o.modelJSON)
+	ha, err := hfArchFor(dir, hc, o.modelJSON, lib)
 	if err != nil {
 		return nil, err
 	}
+	ha.textOnly = o.textOnly
+	by := map[string]int{}
 	for _, f := range shards {
 		for i := range f.Tensors {
 			t := &f.Tensors[i]
 			if strings.HasSuffix(t.Name, ctPacked) || strings.HasSuffix(t.Name, ctScale) {
 				continue
 			}
-			_, _, _, ignored, err := ha.identify(t.Name, nil)
-			if err == nil && ignored {
-				p.Ignored++
+			if n := ha.ignoredBy(t.Name); n != "" {
+				by[n]++
 			}
 		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(by)) {
+		p.Ignored = append(p.Ignored, PlanIgnored{Named: n, Count: by[n]})
 	}
 	return p, nil
 }

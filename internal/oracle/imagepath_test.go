@@ -46,9 +46,8 @@ func imagePathCallees() map[string]string {
 		"embedsteps.go:stepWins":   "the embeddings' choice of a step or one sequence at a time from each arm's measured seconds, once a group of sequences (RULE 8b's measurement)",
 		"embedsteps.go:add":        "an embedding arm's fit of its measured seconds, once a call (RULE 8b's measurement)",
 		"seamtune.go:seamStep":     "the seam tuner's timing of a token, once a token after its step (RULE 8b's measurement)",
-		"statedrun.go:runEntry":      "a tower's entry stated as a graph, once at open: its constants are the graph's",
-		"statedrun.go:statedRunBlock": "a tower's block stated as a graph, once a block at open: its constants are the graph's",
-		"statedrun.go:stageClass":      "a resize stage's class stated as graphs, its taps from the class's pixel bound, once a class at open",
+		"statedrun.go:runEntry":    "a tower's entry stated as a graph, once at open: its constants are the graph's",
+		"statedrun.go:stageClass":  "a resize stage's class stated as graphs, its taps from the class's pixel bound, once a class at open",
 		"markprompt.go:promptStep": "a prompt template's integer division, a number the prompt prints: no pixel's arithmetic",
 		"video.go:videoEntry":      "a video's entry graph, its normalisation constants from the container and its taps from the frames' bounds",
 	}

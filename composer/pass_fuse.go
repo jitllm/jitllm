@@ -351,10 +351,7 @@ func graftOnto(m, c *Kernel, v Operand, val int, coord func(i int) (int, bool), 
 			nd.Buf = bufOf[nd.Buf]
 		}
 		nodeOf[i] = m.add(Node{})
-		args := m.Operands(&nd)
-		for _, a := range args {
-			*a = walk(*a)
-		}
+		m.mapOperands(&nd, walk)
 		m.Nodes[nodeOf[i]] = nd
 		return nodeOf[i]
 	}
@@ -458,12 +455,11 @@ func sameExpr(a *Kernel, i int, b *Kernel, j int) bool {
 	if x.Op == OpCoord {
 		return x.A == y.A
 	}
-	ax, bx := a.Operands(&x), b.Operands(&y)
-	if len(ax) != len(bx) {
+	if operandLen(&x) != operandLen(&y) {
 		return false
 	}
-	for k := range ax {
-		if !sameExpr(a, *ax[k], b, *bx[k]) {
+	for k := range operandLen(&x) {
+		if !sameExpr(a, operand(&x, k), b, operand(&y, k)) {
 			return false
 		}
 	}

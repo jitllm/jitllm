@@ -367,46 +367,60 @@ func RunsRestated(c *Config, prev []BlockRun) []BlockRun {
 }
 
 // CarryRunGraphs copies each of prev's block graphs onto the run of out it was
-// stated for: the Nth run of a (use, reads) in prev onto the Nth of that same
-// pair in out.
+// stated for: the Nth run of a USE in prev onto the Nth run of that use in
+// out.
 //
-// The pair alone is not an identity. Two runs may read the SAME thing -- a
-// model whose statement names a second run of picture blocks -- and matching
-// on the pair gave both of them the first one's graphs, so one run ran another
-// run's blocks. Nor is First an identity: the counts are taken afresh here, so
-// a run's place may legitimately move between prev and out, which is the whole
-// reason these are carried rather than re-derived. What does not move is the
-// ORDER runs of a kind are stated in.
+// It keys on the use ALONE, never on what a run decodes. What a run reads is
+// derived from its statement, and a conversion attaches that statement AFTER
+// it has stated the run's graphs -- so the same run answers ReadsNothing on
+// one stage and ReadsPixels on the next, the keys miss, and every program
+// carried by that run is silently dropped. That is how seven families lost
+// the entry their video's frames are read by: the container was written
+// without it and the engine refused the container at Open, naming a graph
+// the converter had in fact built.
+//
+// Nor is First an identity: the counts are taken afresh here, so a run's
+// place may legitimately move between prev and out, which is the whole reason
+// these are carried rather than re-derived. What does not move is the ORDER
+// runs of a use are stated in.
 func CarryRunGraphs(out, prev []BlockRun) {
-	type key struct {
-		use   BlockUse
-		reads Reads
-	}
-	seen := map[key]int{}
-	at := map[key][]int{}
+	seen := map[BlockUse]int{}
+	at := map[BlockUse][]int{}
 	for i := range out {
-		k := key{out[i].Use, out[i].Decodes()}
-		at[k] = append(at[k], i)
+		at[out[i].Use] = append(at[out[i].Use], i)
 	}
 	for j := range prev {
-		k := key{prev[j].Use, prev[j].Decodes()}
-		n := seen[k]
-		seen[k]++
-		if prev[j].Graphs == nil || n >= len(at[k]) {
+		u := prev[j].Use
+		n := seen[u]
+		seen[u]++
+		if prev[j].Graphs == nil || n >= len(at[u]) {
 			continue
 		}
-		out[at[k][n]].Graphs = prev[j].Graphs
+		out[at[u][n]].Graphs = prev[j].Graphs
 	}
 }
 
-// WithRunGraphs is rs with the graphs g attached to the run that reads r. A
-// run states the graphs of the blocks it covers; the rest are left as they
-// were.
+// WithRunGraphs is rs with the graphs g MERGED into the run that reads r: its
+// blocks' graphs take their place in that run's one table, beside whatever
+// programs the run already states there -- its entry, its head, its readout,
+// its taps. A run states the graphs of the blocks it covers; the rest are
+// left as they were.
+//
+// It merges rather than replaces because a conversion states a run's programs
+// in two passes: the entry and the head are stated when the family's
+// statement is read, and the blocks' graphs when the blocks are. Replacing
+// threw the first pass away, which is why those programs lived on the
+// statement as strings of their own and a run carried two graph tables.
 func WithRunGraphs(rs []BlockRun, r Reads, g *BlockGraphs) []BlockRun {
 	for i := range rs {
-		if rs[i].Use == UseReads && rs[i].Decodes() == r {
-			rs[i].Graphs = g
+		if rs[i].Use != UseReads || rs[i].Decodes() != r {
+			continue
 		}
+		if rs[i].Graphs == nil || g == nil {
+			rs[i].Graphs = g
+			continue
+		}
+		rs[i].Graphs.mergeBlocks(g)
 	}
 	return rs
 }

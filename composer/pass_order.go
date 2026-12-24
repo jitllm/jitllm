@@ -50,7 +50,7 @@ type orderer struct {
 	// its trip read, those values: its step runs once they have.
 	after   map[int][]int
 	scopeOf int
-	// memo is evalArgs' depths for one call, cleared at each (args): what is
+	// memo is evalOrder's depths for one call, cleared at each (args): what is
 	// made changes as need recurses, so no depth outlives its call.
 	memo map[int]int
 	// twins is each two-operand node's key (twinKey) to the nodes sharing
@@ -76,8 +76,9 @@ type twinKey struct {
 	a, b, c int
 }
 
-// args is evalArgs over nd with o's scratch memo.
-func (o *orderer) args(nd *Node) []*int {
+// args is evalOrder over nd with o's scratch memo: the slots of its operands,
+// appended to out.
+func (o *orderer) args(nd *Node, out []int) []int {
 	if o.memo == nil {
 		o.memo = map[int]int{}
 	}
@@ -85,7 +86,7 @@ func (o *orderer) args(nd *Node) []*int {
 	if o.uc == nil {
 		o.uc = o.k.useCounts()
 	}
-	return o.k.evalArgs(nd, o.memo, o.made, o.uc)
+	return o.k.evalOrder(nd, o.memo, o.made, o.uc, out)
 }
 
 // twinsOf is the nodes with nd's operation and operands, in node order.
@@ -299,18 +300,20 @@ func (o *orderer) need(i, c int) {
 	if nd.Op == OpZip || nd.Op == OpUnpack {
 		o.stages(nd.A, nd.B, c)
 	}
-	for _, a := range o.args(&nd) {
-		switch k.Nodes[*a].Op {
+	var slots, inner [4]int
+	for _, j := range o.args(&nd, slots[:0]) {
+		a := operand(&nd, j)
+		switch k.Nodes[a].Op {
 		case OpAnd, OpAndNot, OpOr, OpXor:
-			for _, b := range o.args(&k.Nodes[*a]) {
-				if !o.constLoad(*b) {
-					o.need(*b, c)
+			for _, l := range o.args(&k.Nodes[a], inner[:0]) {
+				if b := operand(&k.Nodes[a], l); !o.constLoad(b) {
+					o.need(b, c)
 				}
 			}
 		}
 	}
-	for _, a := range o.args(&nd) {
-		o.need(*a, c)
+	for _, j := range o.args(&nd, slots[:0]) {
+		o.need(operand(&nd, j), c)
 	}
 	if nd.Share > 0 {
 		o.beforeShare(i, c)
@@ -325,7 +328,7 @@ func (o *orderer) need(i, c int) {
 	}
 }
 
-// made is what evalArgs orders operands by as leaves: a value already made
+// made is what evalOrder orders operands by as leaves: a value already made
 // and a load of constants. The operands of an operation's bitwise operands
 // are made first, then the operands by what is left to make of them.
 func (o *orderer) made(i int) bool { return o.done[i] || o.constLoad(i) }
@@ -358,9 +361,9 @@ func (o *orderer) beforeShare(i, c int) {
 				continue
 			}
 			reads, ready := false, true
-			for _, a := range k.Operands(&k.Nodes[r]) {
-				reads = reads || *a == x
-				ready = ready && (o.done[*a] || k.Nodes[*a].Op == OpConst && o.unmade(*a))
+			for a := range k.Reads(&k.Nodes[r]) {
+				reads = reads || a == x
+				ready = ready && (o.done[a] || k.Nodes[a].Op == OpConst && o.unmade(a))
 			}
 			if reads && ready {
 				o.node(r)
@@ -426,8 +429,8 @@ func (o *orderer) scope(c int) {
 			if h, ok := o.home[i]; !ok || h != c || i == step || o.done[i] {
 				continue
 			}
-			for _, a := range k.Operands(&nd) {
-				if *a == f {
+			for a := range k.Reads(&nd) {
+				if a == f {
 					o.after[f] = append(o.after[f], i)
 					break
 				}
@@ -438,8 +441,8 @@ func (o *orderer) scope(c int) {
 		if s.At != c || s.Barrier || s.Run {
 			continue
 		}
-		for _, a := range k.storeArgs(&s) {
-			o.need(*a, c)
+		for a := range k.storeReads(&s) {
+			o.need(a, c)
 		}
 		if c >= 0 {
 			o.seq = append(o.seq, Entry{Kind: EntryStore, I: i})
@@ -522,26 +525,16 @@ func (o *orderer) together(xs []int, c int) {
 		return
 	}
 	nds := make([]Node, len(xs))
-	ops := make([][]*int, len(xs))
 	for j, x := range xs {
 		nds[j] = k.Nodes[x]
-		ops[j] = k.Operands(&nds[j])
-	}
-	place := func(p *int) int {
-		for q, a := range ops[0] {
-			if a == p {
-				return q
-			}
-		}
-		return -1
 	}
 	at := func(q int) []int {
 		ys := make([]int, len(xs))
 		for j := range xs {
-			if q >= len(ops[j]) {
+			if q >= operandLen(&nds[j]) {
 				return nil
 			}
-			ys[j] = *ops[j][q]
+			ys[j] = operand(&nds[j], q)
 		}
 		return ys
 	}
@@ -551,10 +544,11 @@ func (o *orderer) together(xs []int, c int) {
 	// another, as the sums are read: side by side, each sum would hold
 	// its own value where one shared value is all a sum after another
 	// holds.
-	args := o.args(&nds[0])
+	var slots [4]int
+	args := o.args(&nds[0], slots[:0])
 	for _, shared := range []bool{false, true} {
-		for _, a := range args {
-			if ys := at(place(a)); ys != nil && !o.leaves(ys) && one(ys) == shared && (shared || o.sharedToMake(ys, c) > 1) {
+		for _, q := range args {
+			if ys := at(q); ys != nil && !o.leaves(ys) && one(ys) == shared && (shared || o.sharedToMake(ys, c) > 1) {
 				o.together(ys, c)
 			}
 		}
@@ -578,8 +572,8 @@ func (o *orderer) sharedToMake(xs []int, c int) int {
 			}
 			seen[i] = true
 			count[i]++
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				walk(*a)
+			for a := range k.Reads(&k.Nodes[i]) {
+				walk(a)
 			}
 		}
 		walk(x)
@@ -589,9 +583,9 @@ func (o *orderer) sharedToMake(xs []int, c int) int {
 		if m == len(xs) {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if count[*a] == len(xs) {
-				read[*a] = true
+		for a := range k.Reads(&k.Nodes[i]) {
+			if count[a] == len(xs) {
+				read[a] = true
 			}
 		}
 	}
@@ -651,8 +645,8 @@ func (o *orderer) chain(f, c int) []int {
 		if !o.inLoop(i, c) {
 			return false
 		}
-		for _, a := range k.Operands(&k.Nodes[i]) {
-			if reaches(*a) {
+		for a := range k.Reads(&k.Nodes[i]) {
+			if reaches(a) {
 				reach[i] = true
 				return true
 			}
@@ -666,12 +660,12 @@ func (o *orderer) chain(f, c int) []int {
 		}
 		out = append(out, x)
 		next := -1
-		for _, a := range k.Operands(&k.Nodes[x]) {
-			if reaches(*a) {
-				if next >= 0 && next != *a {
+		for a := range k.Reads(&k.Nodes[x]) {
+			if reaches(a) {
+				if next >= 0 && next != a {
 					return nil
 				}
-				next = *a
+				next = a
 			}
 		}
 		x = next
@@ -702,8 +696,8 @@ func (o *orderer) shareComputed(folds []int, c int) bool {
 				}
 				owner[i] = x
 			}
-			for _, a := range k.Operands(&nd) {
-				if walk(*a) {
+			for a := range k.Reads(&nd) {
+				if walk(a) {
 					return true
 				}
 			}
@@ -723,13 +717,13 @@ func (o *orderer) reads(d, i int) bool {
 	if o.readers == nil {
 		r := &readerIndex{nodes: make([][]int, len(k.Nodes)), stores: make([][]int, len(k.Nodes))}
 		for j := range k.Nodes {
-			for _, a := range k.Operands(&k.Nodes[j]) {
-				r.nodes[*a] = append(r.nodes[*a], j)
+			for a := range k.Reads(&k.Nodes[j]) {
+				r.nodes[a] = append(r.nodes[a], j)
 			}
 		}
 		for si := range k.Stores {
-			for _, a := range k.storeArgs(&k.Stores[si]) {
-				r.stores[*a] = append(r.stores[*a], si)
+			for a := range k.storeReads(&k.Stores[si]) {
+				r.stores[a] = append(r.stores[a], si)
 			}
 		}
 		o.readers = r
@@ -766,8 +760,8 @@ func (o *orderer) counts(d int) map[int]bool {
 		}
 		out[i] = true
 		nd := k.Nodes[i]
-		for _, a := range k.Operands(&nd) {
-			walk(*a)
+		for a := range k.Reads(&nd) {
+			walk(a)
 		}
 	}
 	for e, l := range k.Loops {
@@ -832,8 +826,8 @@ func (o *orderer) readsNode(i, x int) bool {
 	if nd.Op == OpFold {
 		return false
 	}
-	for _, a := range o.k.Operands(&nd) {
-		if o.readsNode(*a, x) {
+	for a := range o.k.Reads(&nd) {
+		if o.readsNode(a, x) {
 			return true
 		}
 	}
@@ -894,9 +888,9 @@ func (o *orderer) byFirstRead(d int, keep func(int) bool) []int {
 		if e.Kind != EntryNode {
 			continue
 		}
-		for _, a := range k.Operands(&k.Nodes[e.I]) {
-			if f, ok := first[*a]; ok && p < f {
-				first[*a] = p
+		for a := range k.Reads(&k.Nodes[e.I]) {
+			if f, ok := first[a]; ok && p < f {
+				first[a] = p
 			}
 		}
 	}
@@ -1050,9 +1044,9 @@ func (k *Kernel) interleave(seq []Entry) []Entry {
 			return false
 		}
 		v := false
-		for _, a := range k.Operands(&nd) {
-			x := k.Nodes[*a]
-			if x.Op == OpFold && x.At != hs[i] && !(hs[i] >= 0 && k.within(hs[i], x.At)) || fin(*a) {
+		for a := range k.Reads(&nd) {
+			x := k.Nodes[a]
+			if x.Op == OpFold && x.At != hs[i] && !(hs[i] >= 0 && k.within(hs[i], x.At)) || fin(a) {
 				v = true
 			}
 		}
@@ -1120,8 +1114,8 @@ func (k *Kernel) startsOnly(i int) bool {
 		return false
 	}
 	for j, x := range k.Nodes {
-		for _, a := range k.Operands(&x) {
-			if *a == i && !(x.Op == OpFold && x.B == i && j != i) {
+		for a := range k.Reads(&x) {
+			if a == i && !(x.Op == OpFold && x.B == i && j != i) {
 				return false
 			}
 		}
@@ -1156,8 +1150,8 @@ func (k *Kernel) constsBeforeSiblings() {
 	readers := func(i int) []int {
 		var out []int
 		for j := range k.Nodes {
-			for _, a := range k.Operands(&k.Nodes[j]) {
-				if *a == i {
+			for a := range k.Reads(&k.Nodes[j]) {
+				if a == i {
 					out = append(out, j)
 					break
 				}
@@ -1183,14 +1177,14 @@ func (k *Kernel) constsBeforeSiblings() {
 			continue
 		}
 		after := -1
-		for _, a := range k.Operands(&k.Nodes[rs[0]]) {
-			if q, ok := pos[*a]; ok && *a != e.I {
+		for a := range k.Reads(&k.Nodes[rs[0]]) {
+			if q, ok := pos[a]; ok && a != e.I {
 				after = max(after, q)
 			}
 		}
 		first := p
-		for _, a := range k.Operands(&k.Nodes[ps[0]]) {
-			if q, ok := pos[*a]; ok && *a != rs[0] && q < first && q > after && depth[q] == 0 {
+		for a := range k.Reads(&k.Nodes[ps[0]]) {
+			if q, ok := pos[a]; ok && a != rs[0] && q < first && q > after && depth[q] == 0 {
 				first = q
 			}
 		}
@@ -1220,8 +1214,8 @@ func (k *Kernel) constRuns() {
 		if e.Kind != EntryNode {
 			return false
 		}
-		for _, a := range k.Operands(&k.Nodes[e.I]) {
-			if *a == c {
+		for a := range k.Reads(&k.Nodes[e.I]) {
+			if a == c {
 				return true
 			}
 		}
@@ -1262,8 +1256,8 @@ func (k *Kernel) readCount(i int) int {
 		}
 	}
 	for j := range k.Stores {
-		for _, a := range k.storeArgs(&k.Stores[j]) {
-			if *a == i {
+		for a := range k.storeReads(&k.Stores[j]) {
+			if a == i {
 				n++
 			}
 		}
@@ -1285,10 +1279,10 @@ func (o *orderer) stages(a, b, c int) {
 			break
 		}
 		next := false
-		for j, x := range k.Operands(&na) {
-			y := *k.Operands(&nb)[j]
-			if *x != y && !o.done[*x] && !o.done[y] && k.Nodes[*x].Op == k.Nodes[y].Op && arity(k.Nodes[*x].Op) > 0 {
-				a, b, next = *x, y, true
+		for j := range operandLen(&na) {
+			x, y := operand(&na, j), operand(&nb, j)
+			if x != y && !o.done[x] && !o.done[y] && k.Nodes[x].Op == k.Nodes[y].Op && arity(k.Nodes[x].Op) > 0 {
+				a, b, next = x, y, true
 				break
 			}
 		}

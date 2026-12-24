@@ -30,6 +30,10 @@ type expSpace struct {
 	// used is each slot's last use, in its block's own calls
 	// (streamBank.calls).
 	used []uint64
+	// hold is the sweep (serial) of the scan call that last needed each
+	// slot, so a miss in that call does not take it (streamBank.scan).
+	hold   []uint64
+	serial uint64
 	// prev and next link each slot into its block's list or the free one.
 	prev, next []int32
 	free       slotList
@@ -56,8 +60,8 @@ type expertPage struct {
 type slotList struct{ head, tail int32 }
 
 func newExpSpace(n, stride int) *expSpace {
-	sp := &expSpace{stride: stride, owner: make([]expertPage, n), used: make([]uint64, n),
-		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}, formed: n}
+	sp := &expSpace{stride: stride, owner: make([]expertPage, n), used: make([]uint64, n), hold: make([]uint64, n),
+		prev: make([]int32, n), next: make([]int32, n), free: slotList{-1, -1}, formed: n, serial: 1}
 	for s := range n {
 		sp.push(&sp.free, int32(s))
 	}
@@ -79,6 +83,17 @@ func (sp *expSpace) push(l *slotList, s int32) {
 		l.head = s
 	}
 	l.tail = s
+}
+
+// pushFront puts s first on l, the next taken.
+func (sp *expSpace) pushFront(l *slotList, s int32) {
+	sp.prev[s], sp.next[s] = -1, l.head
+	if l.head >= 0 {
+		sp.prev[l.head] = s
+	} else {
+		l.tail = s
+	}
+	l.head = s
 }
 
 func (sp *expSpace) unlink(l *slotList, s int32) {
@@ -109,6 +124,21 @@ func (sp *expSpace) touch(st *streamBank, s int32) {
 	sp.used[s] = st.calls
 }
 
+// scanShare is how much of its block's routing the prompt's counts give the
+// page in slot s, in millionths: what a page a sweep brought in is kept by,
+// all of them below any page decode used.
+func (sp *expSpace) scanShare(s int32) uint64 {
+	o := sp.owner[s]
+	if o.st == nil || o.st.heatSum == 0 || int(o.e) >= len(o.st.heat) {
+		return 0
+	}
+	return uint64(o.st.heat[o.e]) << 20 / o.st.heatSum
+}
+
+// scanStamp is the use of a page a scan brought in: older than any a block's
+// calls count, so a miss takes it before a page decode used.
+const scanStamp = 0
+
 // victim is the slot block st's miss takes: a free slot, else among the
 // least recently used page of each block -- of st's own, one this call has
 // not touched -- the first in the pages' order. A page's recency is counted
@@ -125,13 +155,25 @@ func (sp *expSpace) victim(st *streamBank) int32 {
 	var best jlm.Evictable
 	for _, b := range sp.members {
 		s := b.pages.head
-		if s < 0 || b == st && sp.used[s] == st.calls {
+		if s < 0 || b == st && (sp.used[s] == st.calls || sp.hold[s] == sp.serial) {
 			continue
 		}
-		age := b.calls - sp.used[s]
-		c := jlm.Evictable{Expert: true, Used: ^uint64(0) - age, Far: sched.NextUse(b.li, st.li+1, lo, hi), ID: int(s)}
+		used := ^uint64(0) - (b.calls - sp.used[s])
+		if sp.used[s] == scanStamp {
+			used = sp.scanShare(s)
+		}
+		c := jlm.Evictable{Expert: true, Used: used, Far: sched.NextUse(b.li, st.li+1, lo, hi), ID: int(s)}
 		if v < 0 || jlm.EvictsBefore(c, best) {
 			v, best = s, c
+		}
+	}
+	if v < 0 {
+		// Every block's first page is held or this call's own: a page of its
+		// own block behind a held one that the call does not need.
+		for s := st.pages.head; s >= 0; s = sp.next[s] {
+			if sp.hold[s] != sp.serial && sp.used[s] != st.calls {
+				return s
+			}
 		}
 	}
 	return v
@@ -148,7 +190,12 @@ func (sp *expSpace) take(v int32, st *streamBank, e uint32) *streamBank {
 	}
 	st.dsync = false
 	sp.owner[v], sp.used[v] = expertPage{st: st, e: int32(e)}, st.calls
-	sp.push(&st.pages, v)
+	if st.scan {
+		sp.used[v], sp.hold[v] = scanStamp, sp.serial
+		sp.pushFront(&st.pages, v)
+	} else {
+		sp.push(&st.pages, v)
+	}
 	st.slotOf[e] = v
 	return o.st
 }
@@ -210,15 +257,26 @@ func (sp *expSpace) freeFor(n int) bool {
 // the host's. A prompt chunk's upload serves every row and a decode token's
 // serves one. The rates are WithMissRates' where set, else what the steps
 // measured; a rate nothing measured yet is tried first, the upload's before
-// the host's.
+// the host's. WithMissFrom replaces them for a decode step: it runs on the
+// host from that many pages missed, and uploads fewer.
 //
 // With the rates measured rather than stated, a miss the space has free
 // slots for uploads: it evicts nothing, and the page serves every later
 // step that selects it, which running it on the host does not -- a space
-// whose misses all ran on the host would never fill.
-func (g *devTier) missUploads(sp *expSpace, union, rows int) bool {
-	if g.kb.missRates == [2]float64{} && sp != nil && sp.freeFor(union) {
+// whose misses all ran on the host would never fill. The same holds of the
+// rates over a host half whose step is cheap: they price what one step
+// costs and not what its page is worth to the steps after it, and sent most
+// misses to the host, the space stopped filling and decode ran slower.
+func (g *devTier) missUploads(sp *expSpace, union, rows int, oneRow bool) bool {
+	if from := g.kb.missFrom; from > 0 && oneRow && g.kb.missRates == [2]float64{} && !g.kb.missAlternate {
+		return union < from || sp != nil && sp.freeFor(union)
+	}
+	if (g.kb.missRates == [2]float64{} || g.kb.missAlternate) && sp != nil && sp.freeFor(union) {
 		return true
+	}
+	if g.kb.missAlternate {
+		g.missTurn++
+		return g.missTurn%2 == 0
 	}
 	up, host := g.Stats.MissRates()
 	if r := g.kb.missRates[0]; r > 0 {

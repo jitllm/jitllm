@@ -934,11 +934,15 @@ func TestLlama3RopeScalingStatesItsFactors(t *testing.T) {
 
 // TestPartialRotaryOnlyWhereTheClassReadsIt: partial_rotary_factor is read
 // only by the files whose transformers class rotates part of each head (its
-// apply_rotary_pos_emb slices a rotary width): Phi-3, GLM-4-MoE and Qwen3.5.
-// Every other class rotates the whole head whatever the key says, so its file
-// leaves the key unread and a factor other than 1 is refused (mjGraphKeys).
+// apply_rotary_pos_emb slices a rotary width): Phi-3, GLM-4-MoE, Qwen3.5,
+// GPT-NeoX and Gemma 4, whose global layers turn a quarter of each head
+// (rotary.json's proportional method) and whose sliding layers read their own
+// factor. Every other class rotates the whole head whatever the key says, so
+// its file leaves the key unread and a factor other than 1 is refused
+// (mjGraphKeys).
 func TestPartialRotaryOnlyWhereTheClassReadsIt(t *testing.T) {
-	reads := map[string]bool{"phi3.json": true, "glm4moe.json": true, "qwen3_5.json": true, "gptneox.json": true}
+	reads := map[string]bool{"phi3.json": true, "glm4moe.json": true, "qwen3_5.json": true, "gptneox.json": true,
+		"prepost_qkvnorm.json": true}
 	ents, err := fs.ReadDir(modelLibraryFS, "models")
 	if err != nil {
 		t.Fatal(err)
@@ -1255,13 +1259,13 @@ func TestLibraryGraphsAreUsed(t *testing.T) {
 // a fraction are refused.
 func TestUint64sKeysHoldHashConstants(t *testing.T) {
 	mj := &modelJSON{name: "t"}
-	mj.Config.Keys = map[string]mjKey{
-		"mul":    {Uint64s: "[23703573157769, 20109073645365, 8052911324071]"},
-		"mul32":  {Int32s: "[23703573157769, 20109073645365, 8052911324071]"},
-		"over":   {Uint64s: "[9007199254740994]"},
-		"neg":    {Uint64s: "[-1]"},
-		"frac":   {Uint64s: "[1.5]"},
-		"scalar": {Uint64s: "7"},
+	mj.Config.Keys = map[string]mjKeys{
+		"mul":    {{Uint64s: "[23703573157769, 20109073645365, 8052911324071]"}},
+		"mul32":  {{Int32s: "[23703573157769, 20109073645365, 8052911324071]"}},
+		"over":   {{Uint64s: "[9007199254740994]"}},
+		"neg":    {{Uint64s: "[-1]"}},
+		"frac":   {{Uint64s: "[1.5]"}},
+		"scalar": {{Uint64s: "7"}},
 	}
 	eval := func(_, src string) (any, error) {
 		n, err := parseExpr(src)
@@ -1270,7 +1274,7 @@ func TestUint64sKeysHoldHashConstants(t *testing.T) {
 		}
 		return evalMJ(n, func(string) any { return nil })
 	}
-	v, err := mj.keyValue("t", "mul", eval)
+	v, err := mj.keyValue("t", "mul", mj.Config.Keys["mul"][0], eval)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1279,7 +1283,7 @@ func TestUint64sKeysHoldHashConstants(t *testing.T) {
 		t.Fatalf("the multipliers read back as %v (%v)", got, err)
 	}
 	for _, k := range []string{"mul32", "over", "neg", "frac", "scalar"} {
-		if v, err := mj.keyValue("t", k, eval); err == nil {
+		if v, err := mj.keyValue("t", k, mj.Config.Keys[k][0], eval); err == nil {
 			t.Errorf("%s was accepted as %s", k, v.Short())
 		}
 	}

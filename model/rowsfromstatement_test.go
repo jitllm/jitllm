@@ -25,21 +25,29 @@ func TestHowAnInputBecomesRowsIsStated(t *testing.T) {
 		name    string
 		stated  *jlm.Statement
 		refused string
+		// runs states the programs the run runs, where the case needs one:
+		// the readout is a program, not a statement.
+		runs func(*jlm.BlockGraphs)
 	}{
-		{"a geometry alone", &jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}}, ""},
+		{"a geometry alone", &jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}}, "", nil},
 		{"a geometry and a chain, as Gemma 3n states it",
-			&jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}, Chain: chain}, ""},
+			&jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}, Chain: chain}, "", nil},
 		{"a framing of the input's own rows",
-			&jlm.Statement{Version: jlm.StatementVersion, Hop: 160, MostSamples: 480000, Chain: chain}, ""},
+			&jlm.Statement{Version: jlm.StatementVersion, Hop: 160, MostSamples: 480000, Chain: chain}, "", nil},
 		{"a chain and no way to say how many rows",
-			&jlm.Statement{Version: jlm.StatementVersion, Chain: chain}, "becomes no rows"},
+			&jlm.Statement{Version: jlm.StatementVersion, Chain: chain}, "becomes no rows", nil},
 		{"a framing that bounds nothing",
-			&jlm.Statement{Version: jlm.StatementVersion, Hop: 160, Chain: chain}, "bounds it at none"},
+			&jlm.Statement{Version: jlm.StatementVersion, Hop: 160, Chain: chain}, "bounds it at none", nil},
 		{"a geometry and a readout, which are two answers",
-			&jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}, ReadoutGraph: "x"}, "states both"},
+			&jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}}, "states both",
+			func(g *jlm.BlockGraphs) { g.SetReadout("x") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			err := shortStatement(c.stated, 4, 0)
+			gs := &jlm.BlockGraphs{}
+			if c.runs != nil {
+				c.runs(gs)
+			}
+			err := shortStatement(c.stated, gs, 4, 0)
 			if c.refused != "" {
 				switch {
 				case err == nil:
@@ -61,7 +69,7 @@ func TestHowAnInputBecomesRowsIsStated(t *testing.T) {
 	// being accepted. If that stops being so the two have been made
 	// alternatives again and this gate must be re-aimed, not left green.
 	both := &jlm.Statement{Version: jlm.StatementVersion, Side: 32, Geometry: &jlm.PictureGeometry{}, Chain: chain}
-	err := shortStatement(both, 4, 0)
+	err := shortStatement(both, &jlm.BlockGraphs{}, 4, 0)
 	for _, bad := range refusalsHeldHere() {
 		if err != nil && strings.Contains(err.Error(), bad) {
 			t.Fatalf("a geometry with a chain is refused for %q (%v): the two are alternatives again", bad, err)

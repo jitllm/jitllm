@@ -93,6 +93,10 @@ type Report struct {
 	// and Form how the composer forms its CPU device's kernels from them
 	// (engine.CPUForm).
 	Arch, ISA, Form string
+	// Unused is what this host can execute and no kernel here is emitted for
+	// (cpu.Features.Unused): AVX-512, which no ISA bit names because no
+	// kernel declares it. Empty on a part that has none.
+	Unused []string
 
 	GPUs   []GPU
 	Vulkan []VulkanDev
@@ -132,7 +136,9 @@ func Probe() (r Report) {
 	r.MemBudget, r.MemLimit = sched.MemBudget(), sched.MemLimit()
 	r.GCBudgetCap, r.GCUsable = sched.GCBudgetCap(), sched.GCUsable()
 
-	r.Arch, r.ISA, r.Form = runtime.GOARCH, cpu.Probe().ISA().String(), engine.CPUForm()
+	feat := cpu.Probe()
+	r.Arch, r.ISA, r.Form = runtime.GOARCH, feat.ISA().String(), engine.CPUForm()
+	r.Unused = feat.Unused()
 
 	devs := backend.Open()
 	for _, d := range devs {

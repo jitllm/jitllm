@@ -40,7 +40,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	v := statedFor(f, jlm.ReadsPixels)
+	v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
 	if v == nil || v.Video == nil {
 		t.Fatal("the container states no video")
 	}
@@ -80,7 +80,7 @@ func TestQwen3VLStatesItsVideo(t *testing.T) {
 			t.Error("a video of one frame was sized as a pair")
 		}
 	}
-	binds := graphRoles(t, vid.EntryGraph)
+	binds := graphRoles(t, gs.Video())
 	if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 		t.Fatalf("the video's entry binds %v", binds)
 	}
@@ -150,7 +150,7 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := statedFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
 			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
@@ -165,7 +165,7 @@ func TestQwen2VLStatesItsVideo(t *testing.T) {
 				}
 				holdVideo(t, vid, []videoCase{vc}, wholeSeconds)
 			}
-			binds := graphRoles(t, vid.EntryGraph)
+			binds := graphRoles(t, gs.Video())
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVPatchEmbd) {
 				t.Fatalf("the video's entry binds %v", binds)
 			}
@@ -203,7 +203,7 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			v := statedFor(f, jlm.ReadsPixels)
+			v, gs := statedFor(f, jlm.ReadsPixels), tableFor(f, jlm.ReadsPixels)
 			if v == nil || v.Video == nil {
 				t.Fatal("the container states no video")
 			}
@@ -247,8 +247,8 @@ func TestGLM4VStatesItsVideo(t *testing.T) {
 						f[max(len(f)-3, 0):], got)
 				}
 			}
-			binds := graphRoles(t, vid.EntryGraph)
-			resampled := slices.Contains(storedKinds(t, vid.EntryGraph), "pos_resample")
+			binds := graphRoles(t, gs.Video())
+			resampled := slices.Contains(storedKinds(t, gs.Video()), "pos_resample")
 			if !slices.Contains(binds, jlm.RoleVPatchEmbd2) || !slices.Contains(binds, jlm.RoleVEmbdNorm) || !resampled {
 				t.Fatalf("the video's entry binds %v, its table resampled %v", binds, resampled)
 			}
@@ -371,7 +371,7 @@ func TestSmolVLMStatesItsVideo(t *testing.T) {
 	}
 	// SmolVLMProcessor renders a conversation carrying a video by its own
 	// template, the published one writing no video part.
-	lt, _, err := libraryTower(Projector{Name: "idefics3"})
+	lt, _, err := libraryTower(Projector{Name: "idefics3"}, nil)
 	if err != nil || lt == nil || lt.Video == nil || lt.Video.Template == "" {
 		t.Fatalf("the library states no SmolVLM video template: %v", err)
 	}

@@ -27,7 +27,7 @@ func TestThePictureBlockIsStatedAsABlock(t *testing.T) {
 	}
 	// Where a picture block is stated: its family's own statement, the one
 	// every source of that family converts through.
-	lt, _, err := libraryTower(s.front.Projector)
+	lt, _, err := libraryTower(s.front.Projector, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

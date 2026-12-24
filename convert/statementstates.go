@@ -701,13 +701,18 @@ func towerFacts(s *source, geom, src jinja.Value) map[string]jinja.Value {
 // longestEdge (visionGeom), refused where s lacks a tensor it requires or its
 // facts fail a requirement.
 func (t *mjTower) state(by string, s *source, src jinja.Value, longestEdge int32, took map[string]bool) (*jlm.Statement, error) {
-	return t.stateOf(by, s, s.front.Projector, visionGeom(s.front, longestEdge), src, took, false, runConfig(s.front), 0)
+	return t.stateOf(by, s, runTable(s.front), s.front.Projector, visionGeom(s.front, longestEdge), src, took, false, runConfig(s.front), 0)
 }
 
 // stateOf is the tower t states over s's tensors, projector proj's, its
 // geometry geom, each step its graphs run recorded in took where that is not
 // nil, its readout stated into readout where that is not nil.
-func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.Value, took map[string]bool,
+// gs is the ONE table of the programs the run runs: its entry, head, readout,
+// chain blocks and taps go in it beside the blocks' own graphs. It is the
+// caller's because only the caller knows which run the statement belongs to --
+// a clip's and a denoiser's are stated from a source of their own, whose front
+// is not the picture's.
+func (t *mjTower) stateOf(by string, s *source, gs *jlm.BlockGraphs, proj Projector, geom, src jinja.Value, took map[string]bool,
 	readout bool, rc *jlm.Config, base int) (*jlm.Statement, error) {
 	facts := towerFacts(s, geom, src)
 	has := facts["has"].AsDict()
@@ -807,7 +812,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	}
 	var chainShapes [][2]int
 	if ch := t.Chain; ch != nil {
-		if chainShapes, err = t.chain(s, ch, out, rc, base, facts, src, jlm.OwnerOther, value, num, require, let,
+		if chainShapes, err = t.chain(s, ch, out, gs, rc, base, facts, src, jlm.OwnerOther, value, num, require, let,
 			took); err != nil {
 			return nil, err
 		}
@@ -828,7 +833,8 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 		if err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: the readout: %w", by, proj, err)
 		}
-		out.ReadoutGraph, out.ReadoutRows = g, uint32(n)
+		gs.SetReadout(g)
+		out.ReadoutRows = uint32(n)
 	}
 	b := t.Block
 	if t.Chain != nil {
@@ -877,9 +883,16 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	if s.front != nil {
 		blocks = &s.front.Blocks
 	}
+	if gs == nil {
+		gs = &jlm.BlockGraphs{}
+	}
 	if t.Chain == nil {
+		// The run's table of programs is kept: this states the run's SIZES,
+		// and rebuilding the whole record from a literal dropped the table
+		// the statement's graphs had already been written into.
 		*blocks = jlm.BlockRun{NHead: uint32(heads), NKVHead: uint32(kv), HeadDim: uint32(hd), Norm: towerNorms()[b.Norm],
-			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window)}
+			Eps: float32(eps), AttnScale: float32(attn), Act: act, VNorm: b.VNorm, Window: int32(window),
+			Graphs: blocks.Graphs}
 	}
 	if sh := t.Shape; sh != nil {
 		merge := 1
@@ -1050,7 +1063,8 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 			if err != nil {
 				return nil, fmt.Errorf("convert: %s: %v: tap %d: %w", by, proj, b, err)
 			}
-			out.Taps = append(out.Taps, jlm.StatedTap{Block: b, Graph: g})
+			gs.AddTap(g)
+			out.Taps = append(out.Taps, jlm.StatedTap{Block: b})
 		}
 		delete(facts, "tap")
 	}
@@ -1163,7 +1177,7 @@ func (t *mjTower) stateOf(by string, s *source, proj Projector, geom, src jinja.
 	// A chained tower states its entry and its head here, where the chain's
 	// own values are still in hand and its shape is already stated.
 	if t.Chain != nil {
-		if err := chainTowerGraphs(s, t, out, rc, src, facts, jlm.OwnerOther, chainShapes, num, took); err != nil {
+		if err := chainTowerGraphs(s, t, out, gs, rc, src, facts, jlm.OwnerOther, chainShapes, num, took); err != nil {
 			return nil, fmt.Errorf("convert: %s: %v: %w", by, proj, err)
 		}
 	}
@@ -1190,17 +1204,17 @@ func (t *mjTower) graphs() []*mjGraph {
 
 // libraryTower is what the projector library states for projector p's
 // tower, and the file stating it; nil where it states none.
-func libraryTower(p Projector) (*mjTower, string, error) {
-	e, err := projectorFor(p)
+func libraryTower(p Projector, supplied []byte) (*mjTower, string, error) {
+	e, err := projectorFor(p, supplied)
 	if err != nil || e == nil || e.Statement == nil {
 		return nil, "", err
 	}
-	return e.Statement, "convert/projectors.json", nil
+	return e.Statement, e.from, nil
 }
 
 // chain states ch's blocks in out (out.Chain, out.HeadFrom), each block's
 // facts set while its kind and program are read.
-func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, rc *jlm.Config, base int, facts map[string]jinja.Value,
+func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, gs *jlm.BlockGraphs, rc *jlm.Config, base int, facts map[string]jinja.Value,
 	src jinja.Value, own jlm.Owner, value func(string) (jinja.Value, error), num func(string) (float64, error),
 	require func([]mjRequire) error, let func([][2]string) error, took map[string]bool) ([][2]int, error) {
 	names, err := readTensorNames()
@@ -1284,7 +1298,11 @@ func (t *mjTower) chain(s *source, ch *mjChain, out *jlm.Statement, rc *jlm.Conf
 		if err != nil {
 			return nil, fmt.Errorf("convert: block %d: %w", i, err)
 		}
-		cb.Graph = g
+		// The block's graph goes in the run's one table, at the block's place
+		// in the run, exactly as a repeating block's does: Of[i] names the
+		// graph of the run's ith block. The chain record keeps the block's
+		// SHAPE and where it reads from, which the table cannot say.
+		gs.SetBlock(len(out.Chain), g)
 		shapes = append(shapes, sh)
 		out.Chain = append(out.Chain, cb)
 		stage, err := num(ch.Stage)

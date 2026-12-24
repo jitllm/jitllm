@@ -223,6 +223,12 @@ run flags:
   -gpu-grow              start on the CPU and migrate blocks to the device while serving
   -vram BYTES            device weight budget; 0 (the default) asks each device what it has
                          free and keeps an eighth of it, at least 256 MiB, as headroom
+                         (at most 256 MiB on CUDA, where the driver's growth was measured,
+                         and 1 GiB elsewhere; JITLLM_HEADROOM=<bytes> states it). Every
+                         category the budget went to, and the memory the driver took
+                         beyond it, is the "vram" lines printed after a run.
+                         JITLLM_GPU_PROMPT_ROWS=<rows> narrows the prompt chunk a card
+                         reserves its scratch for: more expert slots, a slower prefill.
                          a block that does not fit runs on the host unless -placement streams
                          it (N=DEV~): a page-in crosses the link at 3.19 GB/s where the host
                          reads DRAM at ~37, so streaming a decode pays only when the model does
@@ -545,7 +551,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	}
 	// -depth measures decode at a context length, where attention grows with
 	// position and weight traffic does not. The padding repeats the prompt's
-	// own tokens; only the length matters.
+	// own tokens, so for a DENSE model only the length matters.
 	if depth > len(ids) {
 		if len(ids) == 0 {
 			return fmt.Errorf("cannot pad an empty prompt to depth %d", depth)
@@ -553,6 +559,17 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		base := len(ids)
 		for i := 0; len(ids) < depth; i++ {
 			ids = append(ids, ids[i%base])
+		}
+		// A mixture routes every copy of a token to the same experts, so a
+		// padded prompt holds its expert cache at a hit rate real text never
+		// reaches and reads several times the prefill rate: on
+		// Qwen4-35B-A3B at this depth, 789 tok/s against the 168 real text
+		// gives on the same card. The length is not the only thing that
+		// matters there, and the figure is not comparable to anything.
+		if m.Cfg.NExpert > 0 {
+			fmt.Fprintf(os.Stderr, "-depth padded the prompt to %d by repeating %d token(s): this model routes %d experts, "+
+				"so the padding reuses the same ones and the PREFILL rate below is not comparable to real text of this length\n",
+				depth, base, m.Cfg.NExpert)
 		}
 	}
 	// A picture is a span of the prompt where the chat template puts its image
@@ -687,7 +704,10 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		// The KV cache is reserved, not resident: Go takes a large span from
 		// mmap without zeroing it, so pages commit only as the context reaches
 		// them.
-		kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+		// The instance's own figure, not every layer's: a recurrent layer holds no
+		// history a position, so counting all of them reads 4x high on a hybrid
+		// whose every fourth layer attends (KVBytesPerToken skips them).
+		kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 		fmt.Fprintf(os.Stderr, "memory   budget %.2f GiB   weights %.2f GiB   kv %.2f GiB reserved (-n %d, commits as the context grows)   touches %.2f GiB of weights a token",
 			float64(maxmem)/(1<<30), float64(m.WeightBytes())/(1<<30),
 			float64(kv)/(1<<30), n, float64(w)/(1<<30))
@@ -709,6 +729,7 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 	}
 
+	var sourcedAtLoad int64
 	if err := device(); err != nil {
 		return err
 	}
@@ -752,6 +773,12 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 		}
 		if s := deviceStats(dev); s != "" {
 			fmt.Fprintf(os.Stderr, ", %s", s)
+		}
+		// What the cards copied out of the host's frames before a token ran:
+		// the end-of-run total alone reads as per-token traffic, and a
+		// placement's copies dwarf a decode's.
+		if g, ok := dev.(*gpu.GPU); ok {
+			sourcedAtLoad, _ = g.HostSourced()
 		}
 		fmt.Fprint(os.Stderr, deviceBudgets(dev))
 		fmt.Fprintln(os.Stderr)
@@ -1067,13 +1094,58 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 	// too, because a pager can place every block and still decline to compute.
 	if g, ok := dev.(*gpu.GPU); ok {
 		per := g.DevStats()
+		held := 0
 		for i, n := range g.Placed() {
 			served, _ := per[i].ServedPart(nn.EveryPart)
-			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s)\n",
-				per[i].Device, n, per[i].Blocks, served)
+			held += n
+			// The history each card ended the run holding. The load banner's
+			// figure is read before the first row is written, where a paged
+			// history is zero by construction (deviceStats); this one is read
+			// after the tokens, so a zero here is a card that really held
+			// none -- the blocks' history went to host memory, or the blocks
+			// that attend are not on this card.
+			fmt.Fprintf(os.Stderr, "device %-44s %d block(s) placed, %d run, %d composed part step(s), history %.2f GiB of a %.2f GiB pool%s\n",
+				per[i].Device, n, per[i].Blocks, served,
+				float64(per[i].KVBytes)/(1<<30), float64(per[i].KVPoolBytes)/(1<<30), historyHome(per[i]))
+		}
+		if held != st.GPULayers() {
+			fmt.Fprintf(os.Stderr, "★ the cards hold %d block(s) and this instance runs %d on them: a block held "+
+				"and not run is memory spent on nothing\n", held, st.GPULayers())
 		}
 		fmt.Fprintf(os.Stderr, "device %-44s %d block(s) of %d, whatever no device took\n",
 			nn.CPU, c.NLayer-st.GPULayers(), c.NLayer)
+		// Device KV paging over the whole run. A history that outgrew the pool
+		// is attended through staged kernels in passes of the pool's free ids,
+		// which is a different attention path from the flash form a fitting
+		// history runs: a rate alone cannot tell the two apart, and the
+		// narrowest pass says what the streaming cost.
+		if ds := g.Stats(); ds.KVEvictions > 0 || ds.KVStreamPasses > 0 {
+			fmt.Fprintf(os.Stderr,
+				"history cost: %d KV page(s) sent home, %d brought back, %d at home now; %d streamed pass(es), "+
+					"narrowest %d page(s) a pass, deepest prefix %d of the %d the pool reserves for\n",
+				ds.KVEvictions, ds.KVPagesBack, ds.KVHomePages, ds.KVStreamPasses,
+				ds.KVStreamWidth, ds.KVStreamDeepest, gpu.StreamPasses)
+		}
+		printVRAM(os.Stderr, g.VRAM())
+		// Whether a hybrid's set boundaries cost a submission each. Chained,
+		// the runs are segments of one submission and the residual stays on
+		// the card (chain.go); declined, each run is its own submission, read
+		// back and uploaded again -- which is the same cost as a change of
+		// device and is what the load banner's set-change count is about.
+		// Read after the tokens: the banner's copy of this would be zero
+		// whatever happened, because nothing has run when it is printed.
+		if sc := g.SetChanges(); sc > 0 {
+			ds := g.Stats()
+			why := ""
+			for i, n := range ds.ChainDeclines {
+				if n > 0 {
+					why += fmt.Sprintf("; %d declined: %s", n, gpu.ChainDeclineName(i))
+				}
+			}
+			fmt.Fprintf(os.Stderr,
+				"submissions: %d scratch-set change(s) per token, %d chained submission(s) over %d run(s)%s\n",
+				sc, ds.Chains, ds.ChainRuns, why)
+		}
 		// The four terms of a page-in, summed over the whole run. TLayer is the
 		// device's own compute: page-in happens in submit(), outside
 		// layersOnce, so TLayer bounds what overlapping a page-in with compute
@@ -1083,13 +1155,19 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 			fmt.Fprintf(os.Stderr,
 				"device cost: pack %.2f s, upload %.2f s, block compute %.2f s  (%.2f GiB landed on the card)\n",
 				sec(ds.TPack), sec(ds.TUpload), sec(ds.TLayer), float64(ds.PageBytes)/(1<<30))
+			// Chains against Submits says whether a token's runs went as one
+			// submission or one by one: chainable() declines before anything
+			// runs, so a declined model reads alike in every other figure.
+			fmt.Fprintf(os.Stderr, "chaining: %d chain(s) over %d run(s) of several scratch sets\n",
+				ds.Chains, ds.ChainRuns)
 			// The stream line splits a streamed mixture's suspension by wall
 			// (drain, host read, upload); a CPU profile cannot, because the
 			// reads overlap. The rotary line says which arm built the table.
 			if ds.Submits > 0 {
 				us := func(d time.Duration) float64 { return float64(d.Microseconds()) / float64(ds.Submits) }
-				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, launch %.1f us (%.1f of it %d capture(s)), read %.1f us over %d\n",
-					us(ds.TSubStage), us(ds.TSubLaunch), us(ds.TCapture), ds.Captures, us(ds.TSubRead), ds.Submits)
+				fmt.Fprintf(os.Stderr, "host per submission: stage %.1f us, submit %.1f us (issue and the waits inside it; %.1f of it %d capture(s)), read %.1f us over %d (%d replayed, %d issued)\n",
+					us(ds.TSubStage), us(ds.TSubLaunch), us(ds.TCapture), ds.Captures, us(ds.TSubRead), ds.Submits,
+					ds.Replays, ds.Submits-ds.Replays)
 			}
 			if ds.TStreamRead > 0 || ds.TStreamPut > 0 || ds.TStreamWait > 0 {
 				fmt.Fprintf(os.Stderr,
@@ -1108,14 +1186,27 @@ func run(path, prompt string, n, depth int, devSpec string, gpuLayers int, vram 
 					ds.StreamTuneFills, ds.StreamTuneChal, ds.StreamTuneBelow, ds.StreamTuneDescents)
 			}
 			if copied, handed := g.HostSourced(); copied > 0 || handed > 0 || ds.StreamStaged > 0 || ds.HostLocked > 0 {
-				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames, %.2f GiB of what the cards read kept there; "+
+				fmt.Fprintf(os.Stderr, "host experts: %.2f GiB copied to the cards from the host's frames (%.2f GiB of it placing the blocks, "+
+					"%.2f GiB in the tokens), %.2f GiB of what the cards read kept there; "+
 					"%.2f GiB staged on the host before a send; %.2f GiB of the host's frames page-locked for the cards\n",
-					float64(copied)/(1<<30), float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
+					float64(copied)/(1<<30), float64(sourcedAtLoad)/(1<<30), float64(copied-sourcedAtLoad)/(1<<30),
+					float64(handed)/(1<<30), float64(ds.StreamStaged)/(1<<30), float64(ds.HostLocked)/(1<<30))
 			}
 			if ds.StreamCacheHits+ds.StreamCacheMisses > 0 || ds.StreamCacheShort > 0 {
 				fmt.Fprintf(os.Stderr, "expert cache: %d sheet(s) a block, %d hit(s), %d miss(es) (%.1f%% hit), %d block(s) without room for one\n",
 					ds.StreamCacheSize, ds.StreamCacheHits, ds.StreamCacheMisses,
 					100*float64(ds.StreamCacheHits)/max(float64(ds.StreamCacheHits+ds.StreamCacheMisses), 1), ds.StreamCacheShort)
+			}
+			if ds.BlockPieces > 0 {
+				fmt.Fprintf(os.Stderr, "wide chunks: %d piece(s) of prompt chunks wider than a submission ran a block at a time\n", ds.BlockPieces)
+			}
+			if ds.MissUploads[0]+ds.MissUploads[1]+ds.MissHosted[0]+ds.MissHosted[1] > 0 {
+				up, host := ds.MissRates()
+				fmt.Fprintf(os.Stderr, "missed experts: steps uploaded %d one-row, %d prompt; run on the host %d one-row, %d prompt "+
+					"(%d would have run on the host and uploaded: split not offered); %d step(s) split, %d expert(s) kept on the card, %d run on the host; "+
+					"measured upload %.2f GiB/s, host %.2f GiB/s\n",
+					ds.MissUploads[0], ds.MissUploads[1], ds.MissHosted[0], ds.MissHosted[1], ds.MissUnoffered[0]+ds.MissUnoffered[1],
+					ds.SplitSteps, ds.SplitHits, ds.SplitMisses, up/(1<<30), host/(1<<30))
 			}
 			if ds.PeerPages+ds.PeerExpertPages+ds.PeerBusy > 0 {
 				fmt.Fprintf(os.Stderr, "page sources: tensors %d from the host, %d from a card; experts %d from the host, %d from a card; "+
@@ -1345,8 +1436,22 @@ func info(path string, showKV bool) error {
 	fmt.Printf("file      %s\n", path)
 	fmt.Printf("gguf      v%d   %d tensors   %d kv   alignment %d\n",
 		f.Version, len(f.Tensors), len(f.KV), f.Alignment)
-	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   trailing %d\n",
-		f.DataStart, f.DataStart, commas(tb), f.Size()-f.DataStart-tb)
+	// A split model's mapping is part 1's alone while TensorBytes covers every
+	// part, so a trailing figure from the two underflows -- it read
+	// 18446744062189293568 on a two-part model. The parts are reachable only
+	// through the join's Fetch, so their sizes cannot be summed here: say how
+	// many parts there are instead of printing a number that is not one.
+	parts := uint64(1)
+	if v, ok := f.KV["split.count"]; ok {
+		if n, ok := v.Uint(); ok {
+			parts = n
+		}
+	}
+	rest := fmt.Sprintf("%d parts (no trailing figure: this file is part 1 of them)", parts)
+	if parts <= 1 {
+		rest = fmt.Sprintf("trailing %d", f.Size()-f.DataStart-tb)
+	}
+	fmt.Printf("layout    data_start %d (%#x)   tensor bytes %s   %s\n", f.DataStart, f.DataStart, commas(tb), rest)
 
 	// -kv prints the header verbatim, for keys the summary below does not know.
 	if showKV {
@@ -1759,6 +1864,11 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_NO_EXPERT_PAGES") == "1" {
 		o = append(o, engine.WithExpertPages(false))
 	}
+	// JITLLM_MISSED_PICKS=1 has the host half of a split step run each missed
+	// pick alone over the card's selection (engine.WithMissedPicks).
+	if os.Getenv("JITLLM_MISSED_PICKS") == "1" {
+		o = append(o, engine.WithMissedPicks(true))
+	}
 	// JITLLM_FUSE=0 runs decode one pool region per op (engine.WithBlockFusion).
 	if os.Getenv("JITLLM_FUSE") == "0" {
 		o = append(o, engine.WithBlockFusion(false))
@@ -1781,6 +1891,14 @@ func loadOpts(t []tok.Option, budget uint64) ([]model.Option, []engine.Option) {
 	if os.Getenv("JITLLM_SH_OVERLAP") == "0" {
 		o = append(o, engine.WithSharedOverlap(false))
 	}
+	// JITLLM_ROUTE_TRACE=<file> appends every routed call's selection on the
+	// CPU device to file (routeTrace).
+	rt, err := routeTraceOpts()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jitllm: JITLLM_ROUTE_TRACE: %v\n", err)
+		os.Exit(2)
+	}
+	o = append(o, rt...)
 	// JITLLM_TAIL_ROWS=0 runs a prompt's few-row chunk batched rather than as
 	// a ragged step of its rows (engine.WithTailRows).
 	if os.Getenv("JITLLM_TAIL_ROWS") == "0" {
@@ -1842,6 +1960,11 @@ func modelOptions() []engine.Option {
 	o := []engine.Option{engine.WithTuneStore(tuneStore())}
 	if os.Getenv("JITLLM_PROFILE") != "" {
 		o = append(o, engine.WithProfile(true))
+	}
+	// JITLLM_EXPERT_PROFILE=1 seeds a mixture's expert counts from the
+	// profile its last run saved and saves this run's (engine.WithExpertProfile).
+	if os.Getenv("JITLLM_EXPERT_PROFILE") == "1" {
+		o = append(o, engine.WithExpertProfile(true))
 	}
 	// JITLLM_PREFILL_FORWARD=n runs a prompt of up to n tokens a token at a
 	// time (engine.WithPrefillForwardRows).
@@ -1989,7 +2112,10 @@ func setPageBudget(m *model.Model, st *engine.Instance, dev nn.LayerDevice, maxm
 	// memory holds is not subtracted here: the instance takes it off its quota,
 	// and again whenever placement moves it (Instance.SetPageBudget).
 	avail := maxmem
-	kv := uint64(st.MaxSeq()) * uint64(m.Cfg.KVDim()) * 4 * 2 * uint64(m.Cfg.NLayer)
+	// The instance's own figure, not every layer's: a recurrent layer holds no
+	// history a position, so counting all of them reads 4x high on a hybrid
+	// whose every fourth layer attends (KVBytesPerToken skips them).
+	kv := uint64(st.MaxSeq()) * uint64(st.KVBytesPerToken())
 	if kv < avail {
 		avail -= kv
 	} else {

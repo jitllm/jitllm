@@ -25,7 +25,8 @@ func c6HFDir() string {
 	return testmodels.Path("hf")
 }
 
-// TestDenseSafetensorsMatchesItsGGUF converts each dense llama-family fixture
+// TestDenseSafetensorsMatchesItsGGUF converts each fixture whose class and
+// GGUF architecture are both stated
 // twice -- the HuggingFace directory directly, and the GGUF
 // convert_hf_to_gguf.py wrote from the same directory -- and demands the same
 // container: every Config field, and every tensor byte for byte (both are F32,
@@ -36,7 +37,9 @@ func c6HFDir() string {
 func TestDenseSafetensorsMatchesItsGGUF(t *testing.T) {
 	compared := 0
 	for _, name := range []string{"synth-smollm3", "synth-arcee", "synth-seedoss", "synth-olmo2",
-		"synth-exaone4", "synth-mistral3", "synth-olmo2-gqa", "synth-olmo3", "synth-apertus", "synth-olmo"} {
+		"synth-exaone4", "synth-mistral3", "synth-olmo2-gqa", "synth-olmo3", "synth-apertus", "synth-olmo",
+		"synth-gptneox", "synth-gptneox-ser", "synth-gemma4", "synth-gemma4-kv", "synth-gemma4-moe",
+		"synth-gemma4-e", "synth-gemma4-e-ragged", "synth-gemma4-wide"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(c6HFDir(), name)
 			gp := testmodels.Path(name + ".gguf")
@@ -219,10 +222,39 @@ func TestDenseHFClassDefaults(t *testing.T) {
 			"llama_4_scaling_beta": 0.1, "original_max_position_embeddings": 16384}`, head, func(c *Config) string {
 			return denseOK(c.RopeBase == 1e4 && c.YarnFactor == 0)
 		}},
+		{"Gemma4ForCausalLM", `, "global_head_dim": 32, "hidden_size_per_layer_input": 0`, nil, func(c *Config) string {
+			// No layer_types: the class's own 5:1 pattern, which over four
+			// layers slides every one -- and then forces the last to attend
+			// to the whole context. head_dim 256 on the sliding layers and
+			// the stated 32 on the global one, kv 4, base 1e6 for the global
+			// layers and 1e4 for the sliding ones, window 512, tied.
+			return denseOK(c.NKVHead == 4 && c.HeadDim == 32 && c.HeadDimV == 0 &&
+				c.Stated.sliding != nil && c.Stated.sliding.HeadDim == 256 &&
+				c.RopeBase == 1e6 && c.RopeBaseSWA == 1e4 && c.SWAWindow == 512 && c.SWAPeriod == 4 &&
+				c.Flags.Has(jlm.FlagTiedEmbd) && c.Flags.Has(jlm.FlagQKNorm) &&
+				c.Flags2.Has(jlm.Flag2VNorm) && c.NCtx == 131072 && c.RMSEps == 1e-6 &&
+				c.NRot == 32 && c.Stated.sliding.NRot == 256 && c.PLEDim == 0)
+		}},
+		{"Gemma4ForCausalLM", `, "global_head_dim": 32, "hidden_size_per_layer_input": 0,
+			"layer_types": ["sliding_attention", "sliding_attention",
+			"sliding_attention", "sliding_attention"]`, nil, func(c *Config) string {
+			// The last layer is forced to full attention whatever the config
+			// states, as the class forces it: three sliding layers and a
+			// global one, not four sliding ones.
+			return denseOK(c.SWAPeriod == 4 && c.SWAWindow == 512)
+		}},
+		{"Gemma4ForCausalLM", `, "hidden_size_per_layer_input": 0,
+			"per_layer_config": {"3": {"head_dim": 32, "num_key_value_heads": 1}},
+			"attention_k_eq_v": true`, nil, func(c *Config) string {
+			// The global layers' geometry read off per_layer_config, which is
+			// where a transformers-saved config states it: one kv head on the
+			// last layer and four on the sliding ones.
+			return denseOK(c.HeadDim == 32 && c.NKVHeadAt(3) == 1 && c.NKVHeadAt(0) == 4)
+		}},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			c := hfConfigOf(t, fmt.Sprintf(`{"architectures": [%q], %s%s}`, tc.class, base, tc.extra))
-			ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "")
+			ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -234,6 +266,33 @@ func TestDenseHFClassDefaults(t *testing.T) {
 				t.Errorf("%s%s: %+v", tc.class, tc.extra, *cfg)
 			}
 		})
+	}
+}
+
+// TestGemma4PerLayerInputDefaultsToTheClasss: an absent
+// hidden_size_per_layer_input is the class's 256 and not the reference
+// converter's zero (which reads the key as `.get(...) or 0`), so a config that
+// omits it states per-layer embeddings -- and a checkpoint without the table
+// is refused by its width rather than read as a model with no per-layer
+// inputs. The recorded difference is .notes/divergences.md's.
+func TestGemma4PerLayerInputDefaultsToTheClasss(t *testing.T) {
+	const base = `"hidden_size": 64, "intermediate_size": 96, "num_hidden_layers": 4,
+		"num_attention_heads": 4, "vocab_size": 100, "global_head_dim": 32`
+	for _, tc := range []struct{ extra, want string }{
+		{``, "per-layer inputs 256 wide"},
+		{`, "hidden_size_per_layer_input": 0`, ""},
+	} {
+		c := hfConfigOf(t, fmt.Sprintf(`{"architectures": ["Gemma4ForCausalLM"], %s%s}`, base, tc.extra))
+		a, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch _, err := a.config(c, nil); {
+		case tc.want == "" && err != nil:
+			t.Errorf("the control is refused: %v", err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: %v, want a refusal naming %q", tc.extra, err, tc.want)
+		}
 	}
 }
 
@@ -351,7 +410,7 @@ func TestDenseHFRefusals(t *testing.T) {
 		{"SeedOssForCausalLM", `, "rope_parameters": {"rope_type": "dynamic", "factor": 4.0}`, "dynamic"},
 	} {
 		c := hfConfigOf(t, fmt.Sprintf(`{"architectures": [%q], %s%s}`, tc.class, base, tc.extra))
-		ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "")
+		ha, err := hfArchFor(hfDir{fstest.MapFS{}, "test"}, c, "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

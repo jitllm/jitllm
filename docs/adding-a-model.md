@@ -32,7 +32,8 @@ jitllm now works like this:
   `internal/srcgate.TestNoFamilyCode` enforces this. It fails when code under
   `model`, `engine`, `nn`, `composer`, `graph` or `backend` imports the
   converter or branches on a family's name, or is named for a family, and when
-  `format/jlm` declares an architecture.
+  `format/jlm` declares an architecture. A name is any the converter lists: an
+  architecture, a projector's label or a safetensors class.
 - **Adding a model means writing its statement**, plus any op it needs that
   the engine does not have yet. A missing op is a new generic op that every
   model can use, never code for one family.
@@ -280,10 +281,25 @@ Often the ops already exist, and adding a model is only JSON.
   "use": [{"if": "layer >= trunk and layer < trunk + head_blocks", "graph": "prenorm_encoder"}],
   ```
 
-You can try a statement before adding it to the library. For safetensors,
-`jitllm convert -model-json my.json <hf-dir> out.jlm` converts with your file,
-and a `model.json` in the model's own directory is used too. Both come ahead
-of the built-in library.
+You can try a statement before adding it to the library.
+`jitllm convert -model-json my.json <source> out.jlm` converts with your file,
+whichever format the source is. The model's own file is read too: for a
+safetensors model that is the `model.json` in its directory; for a GGUF it is
+named for the file, `<model>.gguf.model.json`, so a statement does not restate
+every other GGUF sitting beside it. Both come ahead of the built-in library,
+and a statement handed in is held to the same rules as a library file: a
+class it states has to be one the `config.json` declares, a GGUF architecture
+one the file declares, and a graph it `use`s has to be a graph of the set.
+
+A projector is supplied the same way: `jitllm convert -projectors my.json ...`,
+or a `projectors.json` in a safetensors model's own directory. Its entries
+merge over the built-in library's rather than replacing it, so a file of one
+entry adds one projector, and an entry under a name the library already states
+replaces that one. A supplied file states `projectors`, `audio` and `motion`
+and nothing else, and its entries state no `code` (that number is what a
+container written before the projector's label carried in its place). A
+statement naming a projector nothing states is refused at conversion, which
+names the projectors that are stated.
 
 ## When an op is missing
 

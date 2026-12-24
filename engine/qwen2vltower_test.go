@@ -207,9 +207,9 @@ func qwen2VLTowerMatchesTransformers(t *testing.T, name string) {
 	}
 	clean := append([]float32(nil), rows...)
 	// The violation: a tower whose patches and rotary lie in raster order.
-	rec := statedOf(m, jlm.ReadsPixels)
+	rec, gsOf := statedOf(m, jlm.ReadsPixels), tableOf(m, jlm.ReadsPixels)
 	shape := rec.Shape
-	undo := storedEdit(t, &rec.EntryGraph, func(g *graph.Graph) int {
+	undo := storedEdit(t, gsOf.Entry, gsOf.SetEntry, func(g *graph.Graph) int {
 		n := 0
 		for i := range g.Ops {
 			if o := &g.Ops[i]; o.Kind == graph.OpPatchify && o.Attr.Width > 1 {

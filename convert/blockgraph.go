@@ -1193,6 +1193,23 @@ func (g *mjGraph) run(b *graph.Builder, steps []mjBlockOp, bf *blockFacts, li, b
 				own = o.Bind[0].W
 			}
 		}
+		// An emitted op states no weight count -- it is the generic emitter,
+		// and what it binds is the statement's -- so the count cannot say
+		// which weight defines it. One binding can: an emit over a single
+		// weight IS that weight's op, and a statement that marks it with ?
+		// has said so itself. This is the elementwise scale a family applies
+		// where a reference folds it into the weight beside it, and whether
+		// it is a step depends on which of the two a source carries.
+		// An emitted op states no weight count -- it is the generic emitter,
+		// and what it binds is the statement's -- so the count cannot say
+		// which weight defines it. One binding can: an emit over a single
+		// weight IS that weight's op, and a statement that marks it with ?
+		// has said so itself. This is the elementwise scale a family applies
+		// where a reference folds it into the weight beside it, and whether
+		// it is a step depends on which of the two a source carries.
+		if own == "" && o.Op == "emit" && len(o.Bind) == 1 {
+			own = o.Bind[0].W
+		}
 		if strings.HasSuffix(own, "?") {
 			r, _ := bf.names.blockRole(strings.TrimSuffix(own, "?"))
 			if _, held := bf.facts.Inventory[r]; !held {

@@ -33,16 +33,16 @@ func TestD1OmniStatesItsAudioTower(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	a := statedOf(m, jlm.ReadsSamples)
+	a, gsOf := statedOf(m, jlm.ReadsSamples), tableOf(m, jlm.ReadsSamples)
 	nclip := int(blocksOf(m, jlm.ReadsSamples))
 	switch {
 	case pixelGraphs(m) == nil:
 		t.Fatal("Open lowered no run reading pixels")
 	case a == nil:
 		t.Fatal("the run reading samples states nothing")
-	case a.EntryGraph == "" || len(a.Chain) != nclip || a.MostSamples != 30*a.Rate:
+	case gsOf.Entry() == "" || len(a.Chain) != nclip || a.MostSamples != 30*a.Rate:
 		t.Fatalf("an entry graph of %d bytes, %d chained blocks of %d, clips of %d samples",
-			len(a.EntryGraph), len(a.Chain), nclip, a.MostSamples)
+			len(gsOf.Entry()), len(a.Chain), nclip, a.MostSamples)
 	}
 	ag := pcmGraphs(m)
 	if ag == nil || !ag.Chain || len(ag.Blocks) != nclip || ag.Head == nil {

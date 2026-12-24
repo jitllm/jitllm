@@ -853,6 +853,9 @@ type Threaded interface{ Workers() int }
 type Quota interface {
 	Set(bytes, held uint64) uint64
 	Drop()
+	// Preloads says whether the quota's view reads ahead the pages a
+	// preload asks for (model.WithPreload); set before its frames are made.
+	Preloads(on bool)
 }
 
 // ModelScratch keeps a value beside a model on a device for every instance
@@ -885,9 +888,26 @@ type ExecutionSetup struct {
 	Width, Seqs, Streams int
 	ConvLens             []int
 	Trace                func(li int)
+	// Route, where set, is called with every routed call's selection
+	// (Routed); nil traces nothing.
+	Route func(*Routed)
 	// LongCall is the work of a host call that enters its code as a system
 	// call: 0 the device's, negative none.
 	LongCall int64
+}
+
+// Routed is one call of mixture block Li over N rows, as its experts are
+// paged in: each row's position (Pos) and its K picks (Picks, row after
+// row, exactly the selection the experts' codes read); the rows the code
+// making the router's product read (In, Width floats a row) and that
+// product as its kernel phase left it (Out, E a row), each nil where the
+// form holds none. Step says a decode step's call rather than a prompt's.
+// The slices are the device's own, valid only during the call.
+type Routed struct {
+	Li, N, K, Width, E int
+	Step               bool
+	Pos, Picks         []uint32
+	In, Out            []float32
 }
 
 // ExecutionAttacher attaches an instance's execution to a device.
@@ -947,6 +967,14 @@ type FormReleaser interface {
 // when the block is placed there.
 type CodeComposer interface {
 	ComposeCode(lis []int, ps []*LayerPlan)
+}
+
+// CodeWarmer is a device that composes the code of the blocks of lis from their
+// plans in ps side by side, ahead of the offers that place them one at a time:
+// those offers then meet every form composed. The blocks' weights bind when
+// they are placed.
+type CodeWarmer interface {
+	WarmCode(lis []int, ps []*LayerPlan)
 }
 
 type LayerDevice interface {
@@ -1681,6 +1709,17 @@ type Spiller interface{ SpillAfter(li int) bool }
 
 // RoomReporter moves whenever any device may have gained room.
 type RoomReporter interface{ RoomGen() uint64 }
+
+// RoomAsker says what block li's last offer asked of a card, placed or
+// refused -- its weights, its history or recurrent state, its norms -- and
+// whether it was offered one: what a block takes on a card, which its
+// weights alone do not order.
+type RoomAsker interface{ RoomAsked(li int) (uint64, bool) }
+
+// OptionalFormer forms again the optional parts a device gave back for room
+// (the rows' walks), where the room they take is left past its blocks and
+// the history's next growth, as a placement forms them.
+type OptionalFormer interface{ FormOptional() }
 
 // Squeezer is a device whose budget a floor on its free memory lowered below
 // what it holds: until its blocks leave, Squeezed is true and it refuses the

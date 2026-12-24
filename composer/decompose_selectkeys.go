@@ -122,8 +122,8 @@ func positionKey(s *selection, x *exprs, j int, bd selectBounds, b int) int {
 // pool row), each group's sum of its heads' scores through Fn and the
 // weights, each block's best, the blocks each group keeps by a threshold
 // over the candidates' scores (threshold), the Local ones ending at the
-// row's own kept apart, then the keep mask an OpAttend reads, one a row,
-// group and attended position, and how many positions each group keeps.
+// row's own kept apart, then the keep verdict an OpAttend reads, one a
+// row, group and block, and how many positions each group keeps.
 // Pooled, a block's score is its pooled key's instead (selectPooled), only
 // the complete blocks rank and the row's incomplete one is kept beside
 // them. Every primitive runs over the blocks or positions the row's history
@@ -232,38 +232,29 @@ func decomposeSelect(o graph.Op, c *Context) ([]Prim, error) {
 		return x.op(OpAnd, U, s.held(x, bd, b), x.op(OpOr, U, s.forced(x, bd, b), won))
 	}
 
-	// Each attended position kept where its block is: a block's verdict
-	// formed once over the blocks (kept) where a block holds several
-	// positions, a position's own where it holds one.
-	var mx exprs
-	mpos := mx.op(OpAdd, U, s.hs.start(&mx), mx.coord(2))
-	b := mx.op(OpMin, U, mx.op(OpDiv, U, mpos, mx.u(uint32(B))), mx.u(uint32(NB-1)))
-	live := mx.sel(U, mx.op(OpLess, ir.Pred, mpos, s.hs.end(&mx)), mx.u(1), mx.u(0))
-	var keep []Prim
-	mask, out := maskOf(c, o.Out[0]), c.value(o.Out[0])
-	if B == 1 {
-		mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, verdict(&mx, b)))
-		keep = append(keep, Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(keys, t, lim), Out: mask, Expr: mx.e,
-			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}})
-	} else {
-		var kx exprs
-		verdict(&kx, kx.coord(2))
-		kept := s.scratch("kept", U)
-		mx.un(OpCvtF32, F, mx.op(OpAnd, U, live, mx.at(0, []int{R, G, NB}, mx.coord(0), mx.coord(1), b)))
-		keep = append(keep,
-			Prim{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(keys, t, lim), Out: kept, Expr: kx.e, Type: U,
-				Facts: Facts{Range: s.hs.blocks(2, B), Extents: s.ext()}},
-			Prim{Kind: PrimMap, Shape: []int{R, G, C}, In: s.tables(kept), Out: mask, Expr: mx.e,
-				Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}})
-	}
+	// Each block kept or not, one a row, group and block of the span: what
+	// an attention reads, at the key's own position. Nothing expands it to
+	// one element an attended position, which would cost the span over
+	// again for the same answer (TestPromptScratchFollowsTheLiveHistory
+	// holds the sizes).
+	kept, out := keptOf(c, o.Out[0]), c.value(o.Out[0])
+	var kx exprs
+	verdict(&kx, kx.coord(2))
+	keep := []Prim{{Kind: PrimMap, Shape: []int{R, G, NB}, In: s.tables(keys, t, lim), Out: kept, Expr: kx.e, Type: U,
+		Facts: Facts{Range: s.hs.blocks(2, B), Extents: s.ext()}}}
 
+	// How many positions each group keeps: every attended position whose
+	// block the verdict keeps.
 	var cx exprs
-	cx.at(0, []int{R, G, C}, cx.coord(0), cx.coord(1), cx.coord(2))
+	cpos := cx.op(OpAdd, U, s.hs.start(&cx), cx.coord(2))
+	cb := cx.op(OpMin, U, cx.op(OpDiv, U, cpos, cx.u(uint32(B))), cx.u(uint32(NB-1)))
+	clive := cx.sel(U, cx.op(OpLess, ir.Pred, cpos, s.hs.end(&cx)), cx.u(1), cx.u(0))
+	cx.un(OpCvtF32, F, cx.op(OpAnd, U, clive, cx.at(0, []int{R, G, NB}, cx.coord(0), cx.coord(1), cb)))
 
 	prims := append(append(scoring, keeping...), Prim{Kind: PrimMap, Shape: rg, In: s.tables(above, m), Out: lim, Expr: lx.e, Type: U,
 		Facts: Facts{Extents: s.ext()}})
 	return append(append(prims, keep...),
-		Prim{Kind: PrimReduce, Shape: []int{R, G, C}, In: s.tables(mask), Out: out, Combine: OpAdd, Expr: cx.e,
+		Prim{Kind: PrimReduce, Shape: []int{R, G, C}, In: s.tables(kept), Out: out, Combine: OpAdd, Expr: cx.e,
 			Facts: Facts{Range: s.hs.span(2), Extents: s.ext()}},
 	), nil
 }

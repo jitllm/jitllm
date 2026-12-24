@@ -81,8 +81,8 @@ type Session struct {
 	// ld is the session's view of its instance's device, which holds its
 	// history there; ldRoom to ldQSA are ld's optional faces, nil where it
 	// has none, set with ld (setLD). tier is the device ld was attached
-	// from, and held the blocks whose history ld holds while the session
-	// is not the one its instance runs (use).
+	// from, and held is where each block's history is while the session is
+	// not the one its instance runs (use, heldBlock).
 	ld nn.LayerDevice
 	// routes is the devices the session's blocks run on (route): its card
 	// view and its calls on the CPU device (lanes, bound by the instance it
@@ -106,7 +106,7 @@ type Session struct {
 	ldEmbed  nn.EmbedDevice
 	ldPrompt nn.PromptDevice
 	tier     nn.LayerDevice
-	held     []int8
+	held     []heldBlock
 	// kvRoom is the positions ld holds room for (reserveRuns), 0 when not
 	// known.
 	kvRoom int
@@ -123,6 +123,18 @@ type Session struct {
 	recPrefill bool
 }
 
+// heldBlock is where a session's history of one block is while the session is
+// not the one its instance runs (Session.held): the route it is on, and the
+// name of the device holding it where that route is a device's. The route
+// alone cannot say which -- two instances of one tier run a block on
+// different cards, each session routed to its own copy -- so a session
+// leasing the second after the first would keep its history on the first's
+// card (comeBack).
+type heldBlock struct {
+	route int8
+	on    string
+}
+
 // use makes sess the session s's calls run for. A block s places
 // differently from where sess's history is moves that history over, the
 // source freed once it has; s's device calls go through sess's view. It
@@ -133,7 +145,7 @@ func (s *Instance) use(sess *Session) error {
 		return s.comeBack()
 	}
 	if cur := s.Session; cur != nil && !cur.away {
-		cur.held = append(cur.held[:0], s.blockRoutes...)
+		s.hold(cur)
 	}
 	s.Session = sess
 	sess.on = s
@@ -194,7 +206,7 @@ func (s *Instance) relayout() error {
 func (s *Instance) recode(old, kv *kvCache) error {
 	sess := s.Session
 	for li := s.lo; li < s.hi && li < len(old.layers) && s.pos > 0; li++ {
-		if old.layers[li].p == 0 || s.readsOther(li) || li < len(sess.held) && sess.held[li] == routeView {
+		if old.layers[li].p == 0 || s.readsOther(li) || li < len(sess.held) && sess.held[li].route == routeView {
 			continue
 		}
 		old.window(li, 0, s.pos)
@@ -209,27 +221,92 @@ func (s *Instance) recode(old, kv *kvCache) error {
 }
 
 // comeBack brings the bound session's history to where s places each
-// block, when it is elsewhere (use, Park).
+// block, when it is elsewhere (use, Park). A device's NAME decides as well
+// as its route: a history on another card of one tier than the card this
+// instance runs the block on comes home and goes up to that card, since the
+// pages it is in belong to the card holding it.
 func (s *Instance) comeBack() error {
 	sess := s.Session
 	if !sess.away || sess.parked {
 		return nil
 	}
 	for li := s.lo; li < s.hi; li++ {
-		want, has := s.devAt(li), li < len(sess.held) && sess.held[li] == routeView
-		if want == has {
+		want, has := s.devAt(li), li < len(sess.held) && sess.held[li].route == routeView
+		if want == has && (!has || s.heldWhereItRuns(sess, li)) {
 			continue
+		}
+		if has && want {
+			if err := s.moveHistory(li, false); err != nil {
+				return err
+			}
+			s.heldAt(sess, li, routeLanes)
 		}
 		if err := s.moveHistory(li, want); err != nil {
 			return err
 		}
-		if li < len(sess.held) {
-			sess.held[li] = s.blockRoutes[li]
-		}
+		s.heldAt(sess, li, s.blockRoutes[li])
 	}
 	sess.away = false
 	s.crossSettle()
 	return nil
+}
+
+// heldWhereItRuns says sess's history of block li, which is on a device, is
+// on the device s runs the block on. A tier whose devices carry no name has
+// one route a block, so there is nothing to compare (ownDeviceOf).
+func (s *Instance) heldWhereItRuns(sess *Session, li int) bool {
+	on, ok := s.ownDeviceOf(li)
+	if !ok || li >= len(sess.held) || sess.held[li].on == "" {
+		return true
+	}
+	return sess.held[li].on == on
+}
+
+// heldAt records that sess's history of block li is on route r, where s
+// places it, and -- where that route is a device's and the tier names its
+// devices -- on which of them (held).
+func (s *Instance) heldAt(sess *Session, li int, r int8) {
+	if li >= len(sess.held) {
+		return
+	}
+	h := heldBlock{route: r}
+	if r == routeView {
+		if nd, ok := s.ld.(nn.NamedDevice); ok {
+			h.on, _ = nd.DeviceOf(li)
+		}
+	}
+	sess.held[li] = h
+}
+
+// hold records where sess's history of every block is, as s places each and
+// its view of the tier names the device holding it: the session is about to
+// stop being the one s runs, and its next run brings the history back under
+// the instance it then leases (comeBack). sess is the bound session, so its
+// view is the one s's calls read.
+func (s *Instance) hold(sess *Session) {
+	nd, named := s.ld.(nn.NamedDevice)
+	sess.held = sess.held[:0]
+	for li, r := range s.blockRoutes {
+		h := heldBlock{route: r}
+		if named && r == routeView {
+			h.on, _ = nd.DeviceOf(li)
+		}
+		sess.held = append(sess.held, h)
+	}
+}
+
+// heldAsPlaced says sess's history is, block for block, where s places each:
+// the same route, and the same device where the tier names them.
+func (s *Instance) heldAsPlaced(sess *Session) bool {
+	if len(sess.held) != len(s.blockRoutes) {
+		return false
+	}
+	for li := range sess.held {
+		if sess.held[li].route != s.blockRoutes[li] || !s.heldWhereItRuns(sess, li) {
+			return false
+		}
+	}
+	return true
 }
 
 // attachTier gives the bound session a view of s's device: its own, from
@@ -249,14 +326,14 @@ func (s *Instance) attachTier() error {
 	}
 	if sess.ld != nil {
 		for li := range sess.held {
-			if sess.held[li] != routeView {
+			if sess.held[li].route != routeView {
 				continue
 			}
 			if !s.migrateKV(li, s.pos, false) || !s.migrateRec(li, false) {
 				return fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
 			}
 			sess.ld.ReleaseLayers(li, li+1)
-			sess.held[li] = routeLanes
+			sess.held[li] = heldBlock{route: routeLanes}
 		}
 		if d, ok := sess.ld.(nn.Session); ok {
 			d.Detach()
@@ -408,7 +485,7 @@ func (s *Instance) retire(sess *Session) {
 	s.As(sess, func(in *Instance) {
 		// As marks an unbound session away; its held is where it left its
 		// history.
-		if sess.ld != nil && (sess.parked || sess.away && !slices.Equal(sess.held, in.blockRoutes)) {
+		if sess.ld != nil && (sess.parked || sess.away && !in.heldAsPlaced(sess)) {
 			return
 		}
 		in.rewound(0)
@@ -422,7 +499,7 @@ func (s *Instance) retire(sess *Session) {
 // through its own view.
 func (s *Instance) bindOwn() {
 	if sess := s.Session; !sess.away {
-		sess.held = append(sess.held[:0], s.blockRoutes...)
+		s.hold(sess)
 		sess.away = true
 	}
 	s.Session = s.own
@@ -589,7 +666,7 @@ func (s *Instance) vacate(lo, hi int) (int, uint64, error) {
 		}
 		s.Session = o
 		for li := lo; li < hi && li < len(o.held); li++ {
-			if o.held[li] != routeView {
+			if o.held[li].route != routeView {
 				continue
 			}
 			n, err := s.homeHist(o, li)
@@ -602,7 +679,7 @@ func (s *Instance) vacate(lo, hi int) (int, uint64, error) {
 		return nil
 	}
 	if !cur.away {
-		cur.held = append(cur.held[:0], s.blockRoutes...)
+		s.hold(cur)
 	}
 	for _, o := range s.hist {
 		if err := release(o); err != nil {
@@ -625,7 +702,7 @@ func (s *Instance) homeHist(o *Session, li int) (uint64, error) {
 		return 0, fmt.Errorf("model: block %d's history would not leave its device%s: %w", li, s.devWhy(), ErrNotHome)
 	}
 	o.ld.ReleaseLayers(li, li+1)
-	o.held[li] = routeLanes
+	o.held[li] = heldBlock{route: routeLanes}
 	return n, nil
 }
 
@@ -646,7 +723,7 @@ func (s *Instance) As(sess *Session, f func(*Instance)) {
 	defer s.mu.Unlock()
 	if prev := s.Session; prev != sess {
 		if !prev.away {
-			prev.held = append(prev.held[:0], s.blockRoutes...)
+			s.hold(prev)
 		}
 		sess.away = true
 		s.Session = sess

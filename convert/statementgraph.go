@@ -168,13 +168,14 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		what  string
 		said  *mjGraph
 		width int
-		to    *string
+		want  bool
+		into  string
 	}{
-		{"entry", lt.EntryGraph, 3 * P * P, &st.EntryGraph},
-		{"head", lt.HeadGraph, embd, &st.HeadGraph},
-		{"video's entry", videoGraph(lt), 3 * P * P, videoTo(lt, st)},
+		{"entry", lt.EntryGraph, 3 * P * P, true, "entry"},
+		{"head", lt.HeadGraph, embd, true, "head"},
+		{"video's entry", videoGraph(lt), 3 * P * P, wantsVideoEntry(lt, st), "video"},
 	} {
-		if part.to == nil {
+		if !part.want {
 			continue
 		}
 		if part.said == nil {
@@ -196,9 +197,30 @@ func stateTowerGraphs(st *jlm.Statement, lt *mjTower, s *source, src jinja.Value
 		if err != nil {
 			return err
 		}
-		*part.to = string(raw)
+		runTable(s.front).Set(part.into, string(raw))
+		// A video that states an entry of its OWN is a video whose frames are
+		// read TOGETHER. That used to be read back off the entry graph's
+		// emptiness; the graph is a program and lives in the table now, so
+		// what the run reads is stated here, where the entry is written.
+		if part.into == "video" {
+			st.Video.Grouped = true
+		}
 	}
 	return nil
+}
+
+// runTable is the one table of graphs the picture run carries, made on
+// demand. Every program the run runs goes in it -- its blocks' graphs are
+// merged in later (jlm.WithRunGraphs) -- so a program stated twice is stored
+// once and a reader has one place to look.
+func runTable(v *vision) *jlm.BlockGraphs {
+	if v == nil {
+		return &jlm.BlockGraphs{}
+	}
+	if v.Blocks.Graphs == nil {
+		v.Blocks.Graphs = &jlm.BlockGraphs{}
+	}
+	return v.Blocks.Graphs
 }
 
 // videoGraph is the entry a video's frames read, where the family states one.
@@ -209,18 +231,15 @@ func videoGraph(lt *mjTower) *mjGraph {
 	return lt.Video.EntryGraph
 }
 
-// videoTo is where a video's entry graph is stored, nil where the tower
-// states no video or the family states no entry of its own for it.
+// wantsVideoEntry says a video's frames read an entry of their OWN, which the
+// run's table then holds beside the picture's.
 //
 // A video with no entry of its own reads its frames through the picture
 // entry, one frame a picture (jlm.Video.AsPictures), and that absence is the
 // family's statement rather than a gap: what takes a group of frames together
 // is a video entry, and a family that wants one states it.
-func videoTo(lt *mjTower, st *jlm.Statement) *string {
-	if st.Video == nil || videoGraph(lt) == nil {
-		return nil
-	}
-	return &st.Video.EntryGraph
+func wantsVideoEntry(lt *mjTower, st *jlm.Statement) bool {
+	return st.Video != nil && videoGraph(lt) != nil
 }
 
 // chainBlockGraphOf is the graph a chained tower's block STATES: the same
@@ -301,7 +320,7 @@ func chainBlockGraph(rc *jlm.Config, s *source, li int, own jlm.Owner, said *mjG
 // not beside the other families', whose entry and head read nothing of the
 // sort. A chained tower's rows are numbers throughout: its grid comes from
 // the tower's own size rather than from a picture class.
-func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config, src jinja.Value,
+func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, gs *jlm.BlockGraphs, rc *jlm.Config, src jinja.Value,
 	facts map[string]jinja.Value, own jlm.Owner, shapes [][2]int, num func(string) (float64, error),
 	taken map[string]bool) error {
 	// A front whose entry states no graph yet keeps its programs; a motion
@@ -341,10 +360,10 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config
 	for _, part := range []struct {
 		what string
 		said *mjGraph
-		to   *string
+		into string
 	}{
-		{"entry", lt.EntryGraph, &out.EntryGraph},
-		{"head", lt.HeadGraph, &out.HeadGraph},
+		{"entry", lt.EntryGraph, "entry"},
+		{"head", lt.HeadGraph, "head"},
 	} {
 		if part.said == nil {
 			return fmt.Errorf("states no graph for its %s", part.what)
@@ -364,7 +383,7 @@ func chainTowerGraphs(s *source, lt *mjTower, out *jlm.Statement, rc *jlm.Config
 		if err != nil {
 			return err
 		}
-		*part.to = string(raw)
+		gs.Set(part.into, string(raw))
 	}
 	return nil
 }

@@ -103,6 +103,7 @@ func printStats(w io.Writer, s *v1.GetStatsResponse) {
 		printResidency(w, "  ", m.GetResidency())
 		printBatch(w, "  ", m.GetBatch())
 		printPageSources(w, "  ", m.GetPageSources())
+		printStreamedHistory(w, "  ", m.GetStreamedHistory())
 	}
 	for _, ss := range s.GetSessions() {
 		state := "idle"
@@ -172,6 +173,21 @@ func printPageSources(w io.Writer, pad string, p *v1.PageSources) {
 		pad, p.GetExpertHits(), p.GetExpertMisses(), p.GetHostExpertPages(), p.GetPeerExpertPages(), p.GetPeerExpertBytes().GetHuman())
 	fmt.Fprintf(w, "%s         %d holder(s) passed over busy, %d ms asking holders for their locks\n",
 		pad, p.GetPeerBusy(), p.GetPeerLockMicros()/1000)
+}
+
+// printStreamedHistory is the history the cards no longer hold. Nothing is
+// printed where nothing left: a model whose history fits is the normal case,
+// and a zero line would read as a fault.
+func printStreamedHistory(w io.Writer, pad string, h *v1.StreamedHistory) {
+	if h == nil || h.GetEvictions() == 0 && h.GetPasses() == 0 {
+		return
+	}
+	fmt.Fprintf(w, "%shistory  %d page(s) sent home, %d brought back, %d at home now\n",
+		pad, h.GetEvictions(), h.GetPagesBack(), h.GetPagesAtHome())
+	// The width is the cost: a pass a page wide re-uploads the evicted prefix
+	// a page at a time, and attention over it is the staged form, not flash.
+	fmt.Fprintf(w, "%s         %d streamed pass(es), narrowest %d page(s) a pass, deepest prefix %d pass(es) of %d reserved for\n",
+		pad, h.GetPasses(), h.GetNarrowestPassPages(), h.GetDeepestPrefixPasses(), h.GetPassReserve())
 }
 
 func printResidency(w io.Writer, pad string, r *v1.Residency) {

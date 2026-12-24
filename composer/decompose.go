@@ -145,6 +145,16 @@ func decomposeNorm(o graph.Op, c *Context) ([]Prim, error) {
 // its head's reciprocal root mean square and the weight every head shares,
 // ones where there is none.
 func decomposeHeadNorm(o graph.Op, c *Context) ([]Prim, error) {
+	if len(o.In) == 1 && len(o.Weight) == 0 && len(o.Out) == 1 {
+		if ins, ok := c.concatPieces(o.In[0]); ok {
+			return decomposeConcatHeadNorm(o, c, ins), nil
+		}
+	}
+	return decomposeHeadNormMade(o, c)
+}
+
+// decomposeHeadNormMade is decomposeHeadNorm over a row that is always made.
+func decomposeHeadNormMade(o graph.Op, c *Context) ([]Prim, error) {
 	if len(o.Weight) > 1 || len(o.In) != 1 || len(o.Out) != 1 {
 		return nil, fmt.Errorf("a head norm of %d weights", len(o.Weight))
 	}

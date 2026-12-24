@@ -17,7 +17,6 @@ func sampleTower(t *testing.T) *Statement {
 			{Kind: PreResizeLive, Ints: []int32{int32(FilterPILBicubic), int32(PrecPIL)}},
 			{Kind: PreCanvas, Ints: []int32{127, 127, 127, 0, 0}},
 		},
-		EntryGraph: "the entry's ops",
 		// What it decodes, which is the statement's to say: a picture's
 		// geometry, and the grid a 512-pixel square is read as at a 16-pixel
 		// patch beside it, since a geometry with no side is refused
@@ -25,17 +24,16 @@ func sampleTower(t *testing.T) *Statement {
 		// saying "pixels" while stating nothing that reads one.
 		Geometry: testGeometry(),
 		Side:     32,
-		HeadGraph: "the head's ops",
 		Span: PromptSpan{Before: []int32{198, 49189, 49152}, After: []int32{49189},
 			BeforeText: "\n\n<start_of_image>", AfterText: "<end_of_image>\n\n", Bidir: true, Mark: "<image>\n", GridDiv: 2},
-		Taps: []StatedTap{{Block: 1, Graph: "a tap's ops"}, {Block: 5, Graph: "another tap's ops"}},
+		Taps: []StatedTap{{Block: 1}, {Block: 5}},
 	}
 }
 
 // statedConfig is a config whose one run carries tw, as a container holds it
 // from version 36 on: a statement reaches a reader on its run and nowhere
 // else, so this is the only way to put one into bytes and get it back.
-func statedConfig(tw *Statement, blocks uint32) *Config {
+func statedConfig(tw *Statement, gs *BlockGraphs, blocks uint32) *Config {
 	// The run states what its blocks ARE beside the statement that says how
 	// its input becomes rows: a run whose blocks do not add up is refused
 	// where it is read (blocksValid), so the fixture states them.
@@ -44,7 +42,7 @@ func statedConfig(tw *Statement, blocks uint32) *Config {
 		panic(err)
 	}
 	run := BlockRun{Use: UseReads, Owner: OwnerOther, First: 0, Blocks: blocks,
-		NEmbd: 8, NFFN: 16, Out: 8, Stated: tw,
+		NEmbd: 8, NFFN: 16, Out: 8, Stated: tw, Graphs: gs,
 		NHead: 2, NKVHead: 2, HeadDim: 4, Norm: NormRMS, Eps: 1e-5, Act: act}
 	return &Config{NLayer: 1, NEmbd: 8, NHead: 2, NKVHead: 2, HeadDim: 4, NRot: 4, NFFN: 16,
 		NVocab: 8, NCtx: 32, RMSEps: 1e-5, RopeBase: 10000, EmbdScale: 1, AttnFactor: 1,
@@ -80,7 +78,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	}
 	// The sample on a run must read back, or every arm below would "refuse"
 	// bytes that were never readable and the gate would see nothing.
-	if _, err := decodeConfig(encodeConfig(statedConfig(sampleTower(t), 12))); err != nil {
+	if _, err := decodeConfig(encodeConfig(statedConfig(sampleTower(t), &BlockGraphs{}, 12))); err != nil {
 		t.Fatalf("the sample on a run is refused: %v", err)
 	}
 	for _, c := range cases {
@@ -91,7 +89,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 			t.Errorf("%s: Valid = %v, want an error naming %q", c.name, err, c.want)
 			continue
 		}
-		if _, err := decodeConfig(encodeConfig(statedConfig(tw, 12))); err == nil {
+		if _, err := decodeConfig(encodeConfig(statedConfig(tw, &BlockGraphs{}, 12))); err == nil {
 			t.Errorf("%s: the decoder read it off the run", c.name)
 		}
 	}
@@ -104,7 +102,7 @@ func TestTowerRefusesWhatItCannotRead(t *testing.T) {
 	// SHORTER record and not a corrupt one, and a truncated container is
 	// caught by the length the header states for it (Header.CfgLen).
 	w := &wbuf{}
-	encodeBlockRuns(w, statedConfig(sampleTower(t), 12).Runs)
+	encodeBlockRuns(w, statedConfig(sampleTower(t), &BlockGraphs{}, 12).Runs)
 	if len(w.b) == 0 {
 		t.Fatal("VIOLATION: the runs encoded to nothing, so this gate cuts nothing")
 	}
@@ -135,16 +133,13 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 	// shape, which is what an old container holds and what the engine
 	// refuses by name rather than running.
 	old := mk()
-	old.EntryGraph, old.HeadGraph, old.ReadoutGraph = "", "", ""
 	old.Shape = nil
-	for i := range old.Taps {
-		old.Taps[i].Graph = ""
-	}
-	bare := encodeConfig(statedConfig(old, 12))
+	bare := encodeConfig(statedConfig(old, &BlockGraphs{}, 12))
 
-	v := mk()
-	v.EntryGraph, v.HeadGraph = "the entry's ops", "the head's ops"
-	with := encodeConfig(statedConfig(v, 12))
+	v, tbl := mk(), &BlockGraphs{}
+	tbl.SetEntry("the entry's ops")
+	tbl.SetHead("the head's ops")
+	with := encodeConfig(statedConfig(v, tbl, 12))
 	if len(with) <= len(bare) {
 		t.Fatalf("VIOLATION: a statement with graphs encodes to %d bytes and one without to %d",
 			len(with), len(bare))
@@ -154,13 +149,13 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading back what it wrote: %v", err)
 	}
-	tw := statedOf(got, ReadsPixels)
+	tw := tableOf(got, ReadsPixels)
 	if tw == nil {
-		t.Fatal("VIOLATION: the run read back no statement")
+		t.Fatal("VIOLATION: the run read back no table of graphs")
 	}
-	if tw.EntryGraph != "the entry's ops" || tw.HeadGraph != "the head's ops" {
+	if tw.Entry() != "the entry's ops" || tw.Head() != "the head's ops" {
 		t.Errorf("VIOLATION: it was written with %q and %q and read back with %q and %q",
-			"the entry's ops", "the head's ops", tw.EntryGraph, tw.HeadGraph)
+			"the entry's ops", "the head's ops", tw.Entry(), tw.Head())
 	}
 	// And one written with none reads back with none rather than with empty
 	// strings that came from a record nobody wrote.
@@ -168,10 +163,21 @@ func TestATowersStoredGraphsReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading back a statement with no graphs: %v", err)
 	}
-	nt := statedOf(none, ReadsPixels)
-	if nt == nil || nt.EntryGraph != "" || nt.HeadGraph != "" {
-		t.Errorf("VIOLATION: a statement naming no graphs read back %+v", nt)
+	if nt := tableOf(none, ReadsPixels); nt != nil && (nt.Entry() != "" || nt.Head() != "") {
+		t.Errorf("VIOLATION: a run naming no graphs read back an entry of %q and a head of %q",
+			nt.Entry(), nt.Head())
 	}
+}
+
+// tableOf is the one table of graphs the run reading r carries, nil where
+// there is no such run or it carries none.
+func tableOf(c *Config, r Reads) *BlockGraphs {
+	for i := range c.Runs {
+		if c.Runs[i].Use == UseReads && c.Runs[i].Decodes() == r {
+			return c.Runs[i].Graphs
+		}
+	}
+	return nil
 }
 
 // statedOf is the statement the run reading r carries, nil where there is no

@@ -25,7 +25,10 @@ func TestInstancesPageInTheirOwnOrder(t *testing.T) {
 			}
 			defer m.Close()
 			h := m.Container.H
-			quota := uint64(h.PageSize) * uint64(max(h.NBlocks/2, 1))
+			// Half the model's pages, and the always-resident dense region
+			// beside them: the quota covers that region too, and one inside it
+			// would leave the pages the one-frame floor instead of half.
+			quota := h.DenseLen + uint64(h.PageSize)*uint64(max(h.NBlocks/2, 1))
 			solo := testInstance(t, m, len(ids)+1, WithPageBudget(sched.Bytes(quota)))
 			want := teacherForced(t, solo, ids)
 			solo.Close()
@@ -49,8 +52,13 @@ func TestInstancesPageInTheirOwnOrder(t *testing.T) {
 			if x.fr == y.fr {
 				t.Fatal("VIOLATION: two instances on one CPU device page through one view of the frames")
 			}
+			// Held is page bytes and the quota covers the dense region too, so
+			// the bound is the quota: the share the pages are left is logged
+			// beside it, and a token's pinned pages may pass that share (see
+			// jlm.Frames.makeRoom).
 			hx, hy := x.fr.Held(), y.fr.Held()
-			t.Logf("two instances under %d bytes each: views of their own holding %d and %d bytes", quota, hx, hy)
+			t.Logf("two instances under %d bytes each, %d of it left for pages: views of their own holding %d and %d bytes",
+				quota, x.fr.PageBudget(), hx, hy)
 			if hx > quota || hy > quota {
 				t.Fatalf("an instance holds past its quota of %d bytes: %d and %d", quota, hx, hy)
 			}

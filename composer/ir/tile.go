@@ -137,6 +137,16 @@ func (b *Builder) TileLoadAligned8(t TileType, buf, offset, stride Value, colMaj
 	return v
 }
 
+// TileLoadCollective is TileLoadAligned8 over a view the caller also permits a
+// lowering to read with the device's collective matrix load (ldmatrix): a
+// binary16 view whose rows each start on sixteen bytes, as the aligned-to-eight
+// offset and stride and the buffer's start state.
+func (b *Builder) TileLoadCollective(t TileType, buf, offset, stride Value, colMajor bool) Value {
+	v := b.TileLoadAligned8(t, buf, offset, stride, colMajor)
+	b.k.Ops[v-1].Imm |= 8
+	return v
+}
+
 // TileSplat is a tile every one of whose elements is v. It is how an
 // accumulator is zeroed; the value is collective, so it is an op.
 func (b *Builder) TileSplat(t TileType, v Value) Value {
@@ -269,6 +279,10 @@ func Aligned(o Op) bool { return o.Imm&2 != 0 }
 // Aligned8 reports whether a tile access's view is stated aligned to eight
 // components (TileLoadAligned8).
 func Aligned8(o Op) bool { return o.Imm&4 != 0 }
+
+// Collective reports whether a tile load may be one collective matrix load
+// (TileLoadCollective).
+func Collective(o Op) bool { return o.Imm&8 != 0 }
 
 func boolImm(b bool) int64 {
 	if b {

@@ -413,12 +413,12 @@ func (r *Registry) Lower(ks []*Kernel, d Device) ([]PartCode, error) {
 				continue
 			}
 			live[i] = true
-			for _, a := range k.Operands(&k.Nodes[i]) {
-				at = append(at, *a)
+			for a := range k.Reads(&k.Nodes[i]) {
+				at = append(at, a)
 			}
 		}
-		for i := range live {
-			if nd := k.Nodes[i]; nd.Op == OpLoad {
+		for i, ok := range live {
+			if nd := &k.Nodes[i]; ok && nd.Op == OpLoad {
 				read[nd.Buf] = true
 			}
 		}

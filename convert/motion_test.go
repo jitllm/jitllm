@@ -32,7 +32,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 	dir := kimodoDir(t)
 	s := newSource(&jlm.Source{Vocab: &jlm.Vocab{Templates: []jlm.ChatTemplate{{Body: "chat"}}}})
 	s.front = &vision{NLayer: 3}
-	if err := attachMotion(s, dir, nil); err != nil {
+	if err := attachMotion(s, dir, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, ok := s.Vocab.Template(jlm.StepPromptTemplate); !ok || b == "" || len(s.Vocab.Templates) != 2 || s.Vocab.Templates[0].Name != "default" {
@@ -55,7 +55,7 @@ func TestKimodoStatesItsMotion(t *testing.T) {
 			t.Fatalf("block %d reads %d rows of %d, want %d of %d", i, cb.Rows, cb.Width, rows, w)
 		}
 	}
-	if m.Statement.EntryGraph == "" || m.Statement.ReadoutGraph == "" || m.Statement.HeadGraph == "" {
+	if m.Graphs.Entry() == "" || m.Graphs.Readout() == "" || m.Graphs.Head() == "" {
 		t.Fatal("the denoiser states no graph for its entry, its readout or its head")
 	}
 	at := map[jlm.Role]map[int32][]uint64{}
@@ -113,14 +113,14 @@ func TestKimodoRefusesWhatItDoesNotState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err = attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil)
+	err = attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "separated") {
 		t.Fatalf("a config of regular guidance: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), cfg, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil); err != nil {
+	if err := attachMotion(newSource(&jlm.Source{Vocab: &jlm.Vocab{}}), tmp, nil, nil); err != nil {
 		t.Fatalf("the restored config: %v", err)
 	}
 }

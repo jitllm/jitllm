@@ -180,13 +180,13 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 		return nil, fmt.Errorf("model: the run of %d blocks at %d states nothing to run: "+
 			"convert the model again", blocks, at)
 	}
-	if err := shortStatement(t, blocks, at); err != nil {
+	if err := shortStatement(t, in.Graphs, blocks, at); err != nil {
 		return nil, err
 	}
 	if t.Geometry != nil {
 		return m.buildPictureGraphs(in)
 	}
-	return m.buildStatedGraphs(t, blocks, at)
+	return m.buildStatedGraphs(in, t, blocks, at)
 }
 
 // shortStatement is why the statement of a run of blocks at at says too
@@ -198,9 +198,9 @@ func (m *Model) buildRun(in jlm.BlockRun) (*RunGraphs, error) {
 // that readout. A statement that says how its blocks run and not what they
 // run over is refused too: its input became no rows, and that reached the
 // caller as a run writing none.
-func shortStatement(t *jlm.Statement, blocks, at int) error {
+func shortStatement(t *jlm.Statement, gs *jlm.BlockGraphs, blocks, at int) error {
 	switch {
-	case t.Geometry != nil && t.ReadoutGraph != "":
+	case t.Geometry != nil && gs.Readout() != "":
 		return fmt.Errorf("model: the run of %d blocks at %d states both a picture's geometry and a "+
 			"readout, and runs one or the other: convert the model again", blocks, at)
 	case t.Hop != 0 && t.MostSamples == 0:
@@ -283,7 +283,6 @@ type PictureInput struct {
 	Last bool
 }
 
-
 func (p *PictureInput) Shape() InputShape {
 	b := p.Img.Bounds()
 	return InputShape{W: b.Dx(), H: b.Dy(), Last: p.Last, Sources: 1}
@@ -304,7 +303,6 @@ type PairInput struct {
 	W, H          int
 }
 
-
 func (p *PairInput) Shape() InputShape { return InputShape{W: p.W, H: p.H, Sources: 2} }
 
 func (p *PairInput) Decode(sc *InputScratch) error {
@@ -315,7 +313,6 @@ func (p *PairInput) Decode(sc *InputScratch) error {
 	sc.Words, sc.Layout, sc.Second, sc.SecondAt, sc.Px = words, pl, pl1, off, PairKey(pl.Px, pl1.Px)
 	return nil
 }
-
 
 func (c *Clip) Shape() InputShape { return InputShape{W: c.Frames(), Sources: 1} }
 

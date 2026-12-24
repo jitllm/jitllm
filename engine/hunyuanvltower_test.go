@@ -80,9 +80,9 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	// RUNS. That is the stored graph where the container carries one, and
 	// perturbing the program beside it would change nothing -- a violation
 	// applied to an artefact nobody reads is not a violation.
-	rec := statedOf(m, jlm.ReadsPixels)
-	restore := rec.HeadGraph
-	hg, err := graph.DecodeUnverified([]byte(rec.HeadGraph), -1)
+	gsOf := tableOf(m, jlm.ReadsPixels)
+	restore := gsOf.Head()
+	hg, err := graph.DecodeUnverified([]byte(gsOf.Head()), -1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,9 +100,9 @@ func TestHunyuanVLTowerMatchesTransformers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.HeadGraph = string(raw)
+	gsOf.SetHead(string(raw))
 	swapped, err := m.BuildRun(jlm.ReadsPixels, 0)
-	rec.HeadGraph = restore
+	gsOf.SetHead(restore)
 	if err != nil {
 		t.Fatal(err)
 	}

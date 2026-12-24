@@ -21,8 +21,8 @@ func testVideo() *Video {
 			{Kind: PreResizeLive, Ints: []int32{int32(FilterPILBicubic), int32(PrecTorch)}},
 			{Kind: PreNormalize, Floats: []float32{0.5, 0.5, 0.5, 0.5, 0.5, 0.5}},
 		},
-		Frames:     testGeometry(),
-		EntryGraph: "the frames' entry",
+		Frames:  testGeometry(),
+		Grouped: true,
 		Prompt: []VideoPiece{{Kind: PieceIDs, IDs: []int32{248053}}, {Kind: PieceGroups, Body: []VideoPiece{
 			{Kind: PieceText, Text: "<"},
 			{Kind: PieceValue, Value: Expr{Terms: mean.T}, Format: ValueFormat{Kind: FormatDecimal, Digits: 1}},
@@ -78,7 +78,7 @@ func TestVideoRoundTrips(t *testing.T) {
 	// the runs for it to ride in.
 	tw := sampleTower(t)
 	tw.Geometry = testGeometry()
-	if got, err := decodeConfig(encodeConfig(statedConfig(tw, 12))); err != nil {
+	if got, err := decodeConfig(encodeConfig(statedConfig(tw, &BlockGraphs{}, 12))); err != nil {
 		t.Fatal(err)
 	} else if st := statedOf(got, ReadsPixels); st == nil || st.Video != nil {
 		t.Fatalf("a statement with no video read one back: %+v", st)
@@ -89,7 +89,7 @@ func TestVideoRoundTrips(t *testing.T) {
 		tw := sampleTower(t)
 		tw.Geometry = testGeometry()
 		tw.Video = vid
-		got, err := decodeConfig(encodeConfig(statedConfig(tw, 12)))
+		got, err := decodeConfig(encodeConfig(statedConfig(tw, &BlockGraphs{}, 12)))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -127,10 +127,14 @@ func TestVideoRoundTrips(t *testing.T) {
 	var e Expr
 	decodeExpr(&r, &e)
 	decodeExpr(&r, &e)
-	b[len(b)-len(r.b)] |= 4
+	// The lowest bit this build does not read. Bit 4 used to serve here and
+	// now states the frames are read as a group, so a violation arm pinned to
+	// a literal bit stops violating the moment that bit means something: it
+	// is taken from the mask the decoder itself refuses by.
+	b[len(b)-len(r.b)] |= videoUnreadFlag
 	r = rbuf{b: b}
 	if decodeVideo(&r); r.err == nil {
-		t.Fatal("a video of a flag this build does not read was read")
+		t.Fatalf("a video of flag %#x, which this build does not read, was read", videoUnreadFlag)
 	}
 	if math.Float32bits(float32(math.NaN())) != 0x7fc00000 {
 		t.Fatal("the marker is not the quiet NaN the record states")

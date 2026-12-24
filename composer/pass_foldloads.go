@@ -99,9 +99,9 @@ func (k *Kernel) useCounts() []int {
 	}
 	for _, s := range k.Stores {
 		if !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				if *a >= 0 && *a < len(n) {
-					n[*a]++
+			for a := range k.storeReads(&s) {
+				if a >= 0 && a < len(n) {
+					n[a]++
 				}
 			}
 		}
@@ -122,8 +122,8 @@ func (k *Kernel) uses(i int) int {
 	}
 	for _, s := range k.Stores {
 		if !s.Barrier && !s.Run {
-			for _, a := range k.storeArgs(&s) {
-				if *a == i {
+			for a := range k.storeReads(&s) {
+				if a == i {
 					n++
 				}
 			}

@@ -3,6 +3,7 @@ package composer
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/jitllm/jitllm/composer/ir"
 	"github.com/jitllm/jitllm/format/jlm"
@@ -463,6 +464,16 @@ func decomposePad(o graph.Op, c *Context) ([]Prim, error) {
 // offset, one store a input; joined head by head, each input's head at its
 // offset within the output's head.
 func decomposeConcat(o graph.Op, c *Context) ([]Prim, error) {
+	if len(o.Out) == 1 {
+		if _, ok := c.concatPieces(o.Out[0]); ok {
+			return nil, nil
+		}
+	}
+	return decomposeConcatMade(o, c)
+}
+
+// decomposeConcatMade is decomposeConcat where the join is always made.
+func decomposeConcatMade(o graph.Op, c *Context) ([]Prim, error) {
 	H := max(1, o.Attr.NHead)
 	if len(o.In) < 1 || len(o.Out) != 1 || len(o.Weight) != 0 || c.width(o.Out[0])%H != 0 {
 		return nil, fmt.Errorf("a concatenation of %d operands in %d heads", len(o.In), H)
@@ -501,6 +512,95 @@ func decomposeConcat(o graph.Op, c *Context) ([]Prim, error) {
 		return nil, fmt.Errorf("a concatenation of %d into heads of %d", off, ohd)
 	}
 	return prims, nil
+}
+
+// concatPieces is the inputs of the concatenation that makes v, where it is
+// never made: every op reading v is a head norm whose heads are whole inputs
+// (decomposeConcatHeadNorm), and the graph does not hand v on. A head norm
+// reads one head at a time, so each of its heads is its inputs' rows.
+func (c *Context) concatPieces(v graph.ValueID) ([]graph.ValueID, bool) {
+	if slices.Contains(c.Graph.Out, v) {
+		return nil, false
+	}
+	var cat *graph.Op
+	for i := range c.Graph.Ops {
+		if o := &c.Graph.Ops[i]; slices.Contains(o.Out, v) {
+			cat = o
+			break
+		}
+	}
+	if cat == nil || cat.Kind != graph.OpConcat || len(cat.In) < 2 || len(cat.Weight) != 0 || max(1, cat.Attr.NHead) != 1 {
+		return nil, false
+	}
+	w, rows := c.width(cat.In[0]), c.rows(cat.In[0])[0]
+	for _, in := range cat.In {
+		if c.width(in) != w || c.rows(in)[0] != rows {
+			return nil, false
+		}
+	}
+	readers := 0
+	for i := range c.Graph.Ops {
+		o := &c.Graph.Ops[i]
+		if !slices.Contains(o.In, v) {
+			continue
+		}
+		if o.Kind != graph.OpHeadNorm || len(o.In) != 1 || len(o.Weight) != 0 || o.Attr.HeadDim%w != 0 || len(cat.In)%(o.Attr.HeadDim/w) != 0 {
+			return nil, false
+		}
+		readers++
+	}
+	return cat.In, readers > 0
+}
+
+// decomposeConcatHeadNorm is a head norm over a row of whole inputs joined
+// (concatPieces): each input's row summed in squares by a reduction of its
+// own, the reductions apart for Siblings to join in one launch of a workgroup
+// each, and the normalised heads stored to the output's by one map reading
+// the inputs, so the joined row is never made.
+func decomposeConcatHeadNorm(o graph.Op, c *Context, ins []graph.ValueID) []Prim {
+	F, U := ir.F32, ir.U32
+	H, D := len(ins), o.Attr.HeadDim
+	sh := c.rows(ins[0])
+	R, w := sh[0], sh[1]
+	g := D / w
+	osh := c.rows(o.Out[0])
+	name := c.Graph.Values[o.Out[0]].Name
+	sums := make([]Operand, H/g)
+	var prims []Prim
+	for h := range sums {
+		sums[h] = Operand{Kind: OperandScratch, Name: fmt.Sprintf("%s.sumsq.%d", name, h)}
+		var s exprs
+		var in []Operand
+		acc := -1
+		for j := range g {
+			in = append(in, c.value(ins[h*g+j]))
+			xs := s.at(j, sh, s.coord(0), s.coord(1))
+			sq := s.op(OpMul, F, xs, xs)
+			if acc < 0 {
+				acc = sq
+			} else {
+				acc = s.op(OpAdd, F, acc, sq)
+			}
+		}
+		prims = append(prims, Prim{Kind: PrimReduce, Shape: sh, In: in, Out: sums[h], Combine: OpAdd, Expr: s.e})
+	}
+	var m exprs
+	r, i := m.coord(0), m.coord(1)
+	var in []Operand
+	for _, v := range ins {
+		in = append(in, c.value(v))
+	}
+	in = append(in, sums...)
+	out := c.value(o.Out[0])
+	var stores []PrimStore
+	for j := range ins {
+		ms := m.op(OpMul, F, m.at(H+j/g, []int{R}, r), m.f(1/float32(D)))
+		inv := m.op(OpDiv, F, m.f(1), m.un(OpSqrt, F, m.op(OpAdd, F, ms, m.f(float32(o.Attr.Eps)))))
+		y := m.op(OpMul, F, m.at(j, sh, r, i), inv)
+		at := m.op(OpAdd, U, m.u(uint32(j*w)), i)
+		stores = append(stores, PrimStore{Out: out, Ax: []int{r, at}, Ext: osh, Value: y})
+	}
+	return append(prims, Prim{Kind: PrimMap, Shape: sh, In: in, Expr: m.e, Stores: stores})
 }
 
 // decomposePool is the step's live rows pooled into every row: the first

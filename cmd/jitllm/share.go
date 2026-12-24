@@ -128,7 +128,7 @@ func shareCmd(args []string) error {
 		for _, a := range order {
 			var tn *engine.Turns
 			if arms[a] >= 0 {
-				tn = engine.NewTurns(card, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead),
+				tn = engine.NewTurns([]string{card}, arms[a], engine.WithTurnDeadlines(*ttft, *tbt), engine.WithTurnLead(*lead),
 					engine.WithTurnPrefetch(!cold[a]))
 			}
 			got, err := shareRun(served, card, tn, trace, *width, maxSeq, *ttft, *tbt)
