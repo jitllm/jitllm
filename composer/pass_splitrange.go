@@ -409,9 +409,15 @@ func (s SplitRange) copies(h Heads, rows, S, slots, stride int, part, maxes, sum
 // them at the normalization's coordinates.
 func (s SplitRange) merge(last *Kernel, h Heads, rows, S, stride int, part, values, sums, maxes Operand, live func(*Kernel, []int) int) *Kernel {
 	U, F := ir.U32, ir.F32
-	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{h.Rows * h.Query * h.Dim}, Heads: &h, Part: last.Part, Apart: last.Apart}
+	// The normalization's own elements a row and head, which a fold into a
+	// running partial (foldPasses) writes two more of than a head is wide.
+	inner, n := last.Space[len(last.Space)-1], 1
+	for _, x := range last.Space {
+		n *= x
+	}
+	k := &Kernel{Name: "map", Kind: PrimMap, Space: []int{n}, Heads: &h, Part: last.Part, Apart: last.Apart}
 	e := k.add(Node{Op: OpCoord, A: 0, Type: U})
-	rh, d := k.bin(OpDiv, U, e, k.u32(h.Dim)), k.bin(OpRem, U, e, k.u32(h.Dim))
+	rh, d := k.bin(OpDiv, U, e, k.u32(inner)), k.bin(OpRem, U, e, k.u32(inner))
 	pb := k.buf(Buf{Kind: BufIn, Elem: F, Operand: part, Extent: rows * h.Query * S * stride})
 	at := func(p, off int) int {
 		return k.bin(OpAdd, U, k.bin(OpMul, U, k.bin(OpAdd, U, k.bin(OpMul, U, rh, k.u32(S)), p), k.u32(stride)), k.u32(off))
