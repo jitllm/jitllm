@@ -331,6 +331,17 @@ func (r *Registry) WithoutInt8(kind DeviceKind) *Registry {
 	return &fr
 }
 
+// WithSerialKernels is r with device kind's passes walking their kernels one
+// at a time, as the passes that read nothing across kernels otherwise walk
+// them side by side. It shares r's cache; the profile is in the Key.
+func (r *Registry) WithSerialKernels(kind DeviceKind) *Registry {
+	fr := *r
+	p := fr.profiles[kind]
+	p.Serial = true
+	fr.SetProfile(kind, p)
+	return &fr
+}
+
 // WithoutHalves is r with device kind's histories kept at f32, as a State
 // holding an f32 cache reads them: its profile without the Halves pass. It
 // shares r's cache; the profile is in the Key.

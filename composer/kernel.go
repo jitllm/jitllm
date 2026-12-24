@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jitllm/jitllm/composer/ir"
 )
@@ -175,6 +176,11 @@ type Kernel struct {
 	Lines []AheadLine
 	// vwords, while a register binding runs, keeps its VectorWords.
 	vwords *vectorMemo
+	// serial and fanned are set at the start of each pass (Profile.counted):
+	// whether the pass walks its kernels one at a time, and the count the
+	// passes that walked them side by side add to (eachKernelPar).
+	serial bool
+	fanned *atomic.Int64
 }
 
 // Arg is the call's argument word at byte offset Field: the address of

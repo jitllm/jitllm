@@ -8,7 +8,7 @@ type Forward struct{}
 func (Forward) Name() string { return "forward" }
 
 func (p Forward) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		if !k.Work {
 			return nil, false, nil
 		}

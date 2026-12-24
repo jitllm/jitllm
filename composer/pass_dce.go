@@ -24,7 +24,7 @@ func (p DeadStores) Apply(ks []*Kernel, d Device) ([]*Kernel, error) {
 			}
 		}
 	}
-	return eachKernel(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
+	return eachKernelPar(p.Name(), ks, func(k *Kernel) ([]*Kernel, bool, error) {
 		var keep []Store
 		for _, s := range k.Stores {
 			if !s.Barrier && !s.Run {
