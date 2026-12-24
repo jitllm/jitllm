@@ -135,8 +135,14 @@ func TestHeadroomCoversTheCardsGrowth(t *testing.T) {
 						// states the headroom a run of it must be given.
 						arms = arms[1:]
 					}
+					// grew records that this card took anything beyond the
+					// ledger at all: the one-byte violation below can only
+					// catch a card that grows, and whether this one does is
+					// the driver's property, not the gate's to assume.
+					grew := false
 					for _, headroom := range arms {
 						got := run(t, headroom)
+						grew = grew || got.one.Grown > 0 || got.two.Grown > 0
 						// The option reached the budget, within the free memory
 						// moving between the budget's read and the tier's.
 						const slop = 16 << 20
@@ -176,8 +182,25 @@ func TestHeadroomCoversTheCardsGrowth(t *testing.T) {
 							headroom>>20, float64(got.budget.Limit)/(1<<20), float64(got.one.Used)/(1<<20),
 							float64(got.one.Grown)/(1<<20), float64(got.two.Grown)/(1<<20))
 					}
-					if v := run(t, 1).two; v.Over() == nil {
+					// The violation. Over can only catch a card that takes
+					// memory beyond the ledger, and whether this driver does
+					// is measured, not assumed: a Vulkan card grows a few MiB
+					// or nothing, and CUDA on Ada grew nothing at all under a
+					// dense 3B. Demanding Over fire there is a red gate that
+					// says more about the driver than about the code, so the
+					// arm that always CAN fail is
+					// gpu.TestOverNamesACardPastItsHeadroom, over a stated
+					// growth and headroom, and this one holds the two readings
+					// to each other.
+					switch v := run(t, 1).two; {
+					case v.Grown > 0 && v.Over() == nil:
 						t.Errorf("a one-byte headroom held a card that grew %d bytes: the check cannot fail", v.Grown)
+					case v.Grown == 0 && grew:
+						t.Errorf("the card grew beyond the ledger at a larger headroom and nothing at one byte: "+
+							"the arms did not run the same work (grew=%v)", grew)
+					default:
+						t.Logf("a one-byte headroom: the card grew %d bytes beyond the ledger, Over says %v "+
+							"(this driver grows past the ledger: %v)", v.Grown, v.Over(), grew)
 					}
 				})
 			}

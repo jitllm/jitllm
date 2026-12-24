@@ -223,8 +223,9 @@ run flags:
   -gpu-grow              start on the CPU and migrate blocks to the device while serving
   -vram BYTES            device weight budget; 0 (the default) asks each device what it has
                          free and keeps an eighth of it, at least 256 MiB, as headroom
-                         (at most 256 MiB on CUDA, where the driver's growth was measured,
-                         and 1 GiB elsewhere; JITLLM_HEADROOM=<bytes> states it). Every
+                         (at most 256 MiB on CUDA and on Vulkan, where the driver's growth
+                         was measured, and 1 GiB elsewhere; JITLLM_HEADROOM=<bytes> states
+                         it). Every
                          category the budget went to, and the memory the driver took
                          beyond it, is the "vram" lines printed after a run.
                          JITLLM_GPU_PROMPT_ROWS=<rows> narrows the prompt chunk a card

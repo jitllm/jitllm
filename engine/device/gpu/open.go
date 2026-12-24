@@ -1138,8 +1138,8 @@ func whyShare(o openOpts) string {
 //
 // The headroom is WithHeadroom's where asked. Otherwise it is an eighth of free,
 // at least 256 MiB, at most half, and at most the backend's ceiling
-// (autoHeadroom: 256 MiB on CUDA, where the growth beyond the charged budget
-// was measured, and 1 GiB where it was not). It covers the driver's memory for
+// (autoHeadroom: 256 MiB on CUDA and on Vulkan, where the growth beyond the
+// charged budget was measured, and 1 GiB where it was not). It covers the driver's memory for
 // compiled modules and whatever else is allocated off the tier's ledger, and
 // it is a fraction because `free` is a snapshot of a machine where others may
 // allocate next; overshooting VRAM fails rather than degrades (KeepFree
@@ -1197,10 +1197,10 @@ func budgetFrom(backendName string, free, total, ask uint64, src string, floor, 
 }
 
 // maxHeadroom caps the host's headroom (BudgetLeaving's), and a card's on a
-// backend nobody has measured: Vulkan and Metal keep it because nothing here
-// says how much those drivers take beyond what the tier charges, not because
-// it is right for them. Measure each as measuredHeadroom was, then give it
-// its own.
+// backend nobody has measured: Metal keeps it because nothing here says how
+// much that driver takes beyond what the tier charges, not because it is right
+// for it. Measure it as measuredHeadroom and measuredSPIRVHeadroom were, then
+// give it its own.
 const maxHeadroom = 1 << 30
 
 // measuredHeadroom is what a CUDA card's default budget leaves the driver.
@@ -1225,15 +1225,47 @@ const maxHeadroom = 1 << 30
 // by jitllm run) instead of failing in an allocation somewhere else.
 const measuredHeadroom = 256 << 20
 
+// measuredSPIRVHeadroom is what a Vulkan card's default budget leaves its
+// driver. It is minHeadroom, the least the rule gives any backend, because
+// what was measured is far below it.
+//
+// What was measured, as measuredHeadroom was (VRAM's Grown, read by jitllm
+// run): on a V100-SXM2-16GB (sm_70), Phi-3.5-mini Q4_K_M at a context of 4096
+// and of 16384 grew 4 MiB each and a hybrid mixture at 2048 grew 1 MiB; on an
+// RTX 4070 (sm_89), Llama-3.2-3B Q4_K_M grew 8 MiB at 4096 and 34 MiB at 8192,
+// Qwen3-1.7B 31 MiB at 8192, and a 4x0.6B mixture 0 at 4096. The largest over
+// two architectures and five models is 34 MiB, against the 1 GiB this backend
+// held back.
+//
+// What would invalidate it: the same as measuredHeadroom -- a model of more
+// distinct block forms, a longer context, more instances, or a driver that
+// holds pipelines differently. The figure is the rule's floor rather than the
+// measurement, so it keeps 7x of margin over the largest growth read here, and
+// a run that outgrows it says so (VRAM.Over).
+//
+// Why it is not left at 1 GiB: on a 16 GiB card the 768 MiB difference is
+// eight pages of every layer of a 32-block model, and a 32670-token prompt
+// whose history passed the budget sent its oldest pages to host memory and
+// streamed them back every call -- with the card holding free memory the
+// budget's guess said it did not have. The headroom is a reserve against the
+// driver, so what is reserved has to be what the driver takes.
+const measuredSPIRVHeadroom = minHeadroom
+
+// minHeadroom is the least headroom the rule leaves any backend.
+const minHeadroom = 256 << 20
+
 // autoHeadroom is the memory a device's default budget leaves its driver when
 // none was asked (WithHeadroom): an eighth of free at most the backend's
-// ceiling, at least 256 MiB.
+// ceiling, at least minHeadroom.
 func autoHeadroom(backendName string, free uint64) uint64 {
 	ceil := uint64(maxHeadroom)
-	if backendName == "cuda" {
+	switch backendName {
+	case "cuda":
 		ceil = measuredHeadroom
+	case "vulkan":
+		ceil = measuredSPIRVHeadroom
 	}
-	return max(min(free/8, ceil), 256<<20)
+	return max(min(free/8, ceil), minHeadroom)
 }
 
 func unified(d backend.Device) bool {

@@ -636,13 +636,29 @@ func TestUnifiedDeviceGetsTheSharedPool(t *testing.T) {
 func TestHeadroomIsStatedOrMeasured(t *testing.T) {
 	const free, total = 15<<30 + 1<<29, 16 << 30
 	card := func(api string) *fakeDev { return &fakeDev{name: "card", api: api, free: free, total: total} }
-	cuda, _ := budgetFor(card("ptx"), 0, "-vram", 0, 0)
-	if want := uint64(free - 256<<20); cuda != want {
-		t.Errorf("a CUDA card's default budget is %d, want free less the measured headroom: %d", cuda, want)
+	// Each measured backend by name, so a ceiling moved onto the wrong one
+	// fails here: the figure is per driver, and giving one driver another's
+	// measurement is the guess this replaced.
+	for api, head := range map[string]uint64{"ptx": measuredHeadroom, "spirv": measuredSPIRVHeadroom} {
+		got, _ := budgetFor(card(api), 0, "-vram", 0, 0)
+		if want := free - head; got != want {
+			t.Errorf("%s's default budget is %d, want free less its measured headroom (%d): %d",
+				api, got, head, want)
+		}
 	}
-	other, _ := budgetFor(card("spirv"), 0, "-vram", 0, 0)
-	if want := uint64(free - 1<<30); other != want {
+	// Metal is measured by nobody, so it keeps the larger ceiling. When it is
+	// measured, this arm moves with it -- it is not here to pin 1 GiB, it is
+	// here so that "unmeasured" stays a state the code distinguishes.
+	other, _ := budgetFor(card("msl"), 0, "-vram", 0, 0)
+	if want := uint64(free - maxHeadroom); other != want {
 		t.Errorf("an unmeasured backend's default budget is %d, want free less 1 GiB: %d", other, want)
+	}
+	// A measured backend spends strictly more of the card than an unmeasured
+	// one, so a change that quietly puts Vulkan back on the 1 GiB ceiling
+	// fails here with the bytes in it rather than costing a gigabyte in
+	// silence.
+	if vk, _ := budgetFor(card("spirv"), 0, "-vram", 0, 0); vk <= other {
+		t.Errorf("a Vulkan card's budget is %d and an unmeasured backend's %d; the measurement bought nothing", vk, other)
 	}
 	for _, api := range []string{"ptx", "spirv"} {
 		asked, why := budgetFor(card(api), 0, "-vram", 0, 64<<20)
