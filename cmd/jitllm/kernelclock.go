@@ -137,7 +137,8 @@ func (k *kernelClock) print(w io.Writer, tokens int) {
 	if n := len(k.on) * k.block; n > 0 && k.launches > 0 {
 		per := func(x float64) float64 { return x / float64(n) }
 		span := k.busyUS + k.gapUS
-		fmt.Fprintf(w, "kernel clock: over the armed tokens %.1f launch(es) a token, device busy %.1f us, device idle between launches %.1f us, "+
+		fmt.Fprintf(w, "kernel clock: over the armed tokens %.1f timed launch(es) a token, their device time %.1f us, the device idle between them %.1f us "+
+			"(a replayed graph between two timed launches is inside this idle, not beside it), "+
 			"their span %.1f us a token against an armed wall of %.1f us (%.1f%% of it), %d gap(s) read, %d out of order\n",
 			float64(k.launches)/float64(n), per(k.busyUS), per(k.gapUS), per(span), median(k.on),
 			100*per(span)/max(median(k.on), 1e-9), k.gaps, k.neg)
@@ -164,9 +165,10 @@ func (k *kernelClock) print(w io.Writer, tokens int) {
 	m, iqr := median(r), iqrOf(r)
 	fmt.Fprintf(w, "kernel clock: armed %.1f us/token, unarmed %.1f us/token, per-round ratio %.4f (IQR/median %.4f over %d round(s))%s\n",
 		median(k.on), median(k.off), m, iqr/max(m, 1e-9), len(r), gateText(iqr/max(m, 1e-9)))
-	fmt.Fprintf(w, "kernel clock: the instrument costs %.1f us a token, %.2f us a launch over %.1f launch(es)\n",
-		median(k.on)-median(k.off), (median(k.on)-median(k.off))/max(float64(k.launches)/float64(max(len(k.on)*k.block, 1)), 1e-9),
-		float64(k.launches)/float64(max(len(k.on)*k.block, 1)))
+	if perTok := float64(k.launches) / float64(max(len(k.on)*k.block, 1)); perTok > 0 {
+		fmt.Fprintf(w, "kernel clock: the instrument costs %.1f us a token, %.2f us a launch over %.1f launch(es)\n",
+			median(k.on)-median(k.off), (median(k.on)-median(k.off))/perTok, perTok)
+	}
 }
 
 // gateText says whether RULE 2's dispersion gate passed.

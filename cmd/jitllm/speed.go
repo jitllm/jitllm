@@ -410,6 +410,27 @@ func speedCmd(procStart time.Time, args []string) error {
 			// JITLLM_CUDA_TIMING=1: the device clock's view of the decode.
 			fmt.Printf("cuda graph timing: %d replays, device %.1f us, gap before %.1f us (medians); wall %.1f us/token\n",
 				len(busy), medianF32(busy), medianF32(gap), float64(tg.Microseconds())/float64(*n))
+			// And the sums, which are the accounting. A replay's device time
+			// and the device-clock gap before it are consecutive intervals of
+			// one stream, so they do not overlap: their sum is the span the
+			// replays covered, and a wall may be set against it without
+			// assuming anything. Whatever is NOT in that span is the launches
+			// issued one by one (they fall inside these gaps) and the host
+			// before the first replay and after the last.
+			sum := func(v []float32) float64 {
+				t := 0.0
+				for _, x := range v {
+					if x >= 0 {
+						t += float64(x)
+					}
+				}
+				return t
+			}
+			wall := float64(tg.Microseconds()) / float64(*n)
+			sb, sg := sum(busy)/float64(*n), sum(gap)/float64(*n)
+			fmt.Printf("cuda graph timing: a token replays %.1f graph(s): device %.1f us, device idle before them %.1f us, "+
+				"their span %.1f us of a %.1f us wall (%.1f%%); the span's remainder is the launches issued one by one and the host outside the replays\n",
+				float64(len(busy))/float64(*n), sb, sg, sb+sg, wall, 100*(sb+sg)/max(wall, 1e-9))
 			fmt.Printf("cuda graph timing: a token's replays sum to device %.1f us and gap %.1f us\n",
 				sumF32(busy)/float64(*n), sumF32(gap)/float64(*n))
 		}
