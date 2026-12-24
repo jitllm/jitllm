@@ -187,8 +187,8 @@ func TestACardToCardMoveCarriesEverySession(t *testing.T) {
 	// The violation: the host path, which is what the gate must be able to
 	// see. It brings every session's history home.
 	hostOut, hmv := run(t, true, false, WithDirectMoves(false))
-	t.Logf("host arm: %d session histories carried, %d homed over %d host bytes, path %q",
-		hmv.Carried, hmv.Homed, hmv.HostBytes, hmv.Path)
+	t.Logf("host arm: %d session histories carried, %d homed over %d host bytes, %d bytes copied, path %q, pause %v",
+		hmv.Carried, hmv.Homed, hmv.HostBytes, hmv.Copied, hmv.Path, hmv.Pause)
 	if hmv.Homed == 0 || hmv.HostBytes == 0 {
 		t.Errorf("the host arm homed %d session histories over %d bytes: the gate cannot see a host round trip",
 			hmv.Homed, hmv.HostBytes)
