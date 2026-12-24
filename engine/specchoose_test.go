@@ -102,30 +102,38 @@ type specCosts struct {
 // committed -- which a round's parts alone price as a win at 60%
 // acceptance: decode 10 ms, each row past the first 2 ms, a draft step and
 // a catch-up 1 ms, a rejection 15 ms.
-var rejecting = specCosts{
-	verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r-1)*2*time.Millisecond },
-	draft:  time.Millisecond, cat: time.Millisecond, reject: 15 * time.Millisecond,
+func rejecting() specCosts {
+	return specCosts{
+		verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r-1)*2*time.Millisecond },
+		draft:  time.Millisecond, cat: time.Millisecond, reject: 15 * time.Millisecond,
+	}
 }
 
 // unpriced is a placement where a drafting round costs 12 ms that no price
 // sees, on verifications its parts price as a win at 70% acceptance.
-var unpriced = specCosts{
-	verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r-1)*2*time.Millisecond },
-	draft:  time.Millisecond, cat: time.Millisecond, hidden: 12 * time.Millisecond,
+func unpriced() specCosts {
+	return specCosts{
+		verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r-1)*2*time.Millisecond },
+		draft:  time.Millisecond, cat: time.Millisecond, hidden: 12 * time.Millisecond,
+	}
 }
 
 // expertBound is a large mixture's verification: each row reads its own
 // experts, so a row costs nearly what a token does.
-var expertBound = specCosts{
-	verify: func(r int) time.Duration { return 500*time.Microsecond + time.Duration(r)*10*time.Millisecond },
-	draft:  time.Millisecond, cat: 2 * time.Millisecond,
+func expertBound() specCosts {
+	return specCosts{
+		verify: func(r int) time.Duration { return 500*time.Microsecond + time.Duration(r)*10*time.Millisecond },
+		draft:  time.Millisecond, cat: 2 * time.Millisecond,
+	}
 }
 
 // weightBound is a dense model's: a pass reads the weights once whatever its
 // rows.
-var weightBound = specCosts{
-	verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r)*300*time.Microsecond },
-	draft:  time.Millisecond, cat: 2 * time.Millisecond,
+func weightBound() specCosts {
+	return specCosts{
+		verify: func(r int) time.Duration { return 10*time.Millisecond + time.Duration(r)*300*time.Microsecond },
+		draft:  time.Millisecond, cat: 2 * time.Millisecond,
+	}
 }
 
 // simRun is a simulated session: the counts choose gave, the tokens and
@@ -211,39 +219,39 @@ func specCountChecks(fault specFault) error {
 	rng := rand.New(rand.NewPCG(1, 2))
 	decode := func(c specCosts) float64 { return 1 / c.verify(1).Seconds() }
 	sp := newSimSpec(fault)
-	r := simulate(sp, expertBound, 600, func(int) float64 { return 0.9 }, rng)
+	r := simulate(sp, expertBound(), 600, func(int) float64 { return 0.9 }, rng)
 	if !sp.retired {
 		return fmt.Errorf("expert-bound: still speculating after %d rounds, counts %v", len(r.ks), r.ks[len(r.ks)-20:])
 	}
-	if q := r.rate() / decode(expertBound); q < 0.97 {
+	if q := r.rate() / decode(expertBound()); q < 0.97 {
 		return fmt.Errorf("expert-bound: %.3f of decode's rate", q)
 	}
 	sp = newSimSpec(fault)
-	r = simulate(sp, weightBound, 600, func(int) float64 { return 0.9 }, rng)
+	r = simulate(sp, weightBound(), 600, func(int) float64 { return 0.9 }, rng)
 	if sp.retired {
 		return fmt.Errorf("weight-bound: retired")
 	}
-	if q := r.rate() / decode(weightBound); q < 1.5 {
+	if q := r.rate() / decode(weightBound()); q < 1.5 {
 		return fmt.Errorf("weight-bound: %.3f of decode's rate", q)
 	}
 	// Where a rejection costs a pass and a half past its verification's
 	// price, drafting is off at an acceptance the price would draft at.
 	sp = newSimSpec(fault)
-	r = simulate(sp, rejecting, 600, func(int) float64 { return 0.6 }, rng)
-	if q := r.rate() / decode(rejecting); q < 0.93 {
+	r = simulate(sp, rejecting(), 600, func(int) float64 { return 0.6 }, rng)
+	if q := r.rate() / decode(rejecting()); q < 0.93 {
 		return fmt.Errorf("rejecting at 60%% acceptance: %.3f of decode's rate, drafted in %.2f of the rounds", q, r.share(0, len(r.ks)))
 	}
 	// What the prices miss, the rounds show: a count that achieved less
 	// than decode is off.
 	sp = newSimSpec(fault)
-	r = simulate(sp, unpriced, 600, func(int) float64 { return 0.7 }, rng)
-	if q := r.rate() / decode(unpriced); q < 0.92 {
+	r = simulate(sp, unpriced(), 600, func(int) float64 { return 0.7 }, rng)
+	if q := r.rate() / decode(unpriced()); q < 0.92 {
 		return fmt.Errorf("unpriced at 70%% acceptance: %.3f of decode's rate, drafted in %.2f of the rounds", q, r.share(0, len(r.ks)))
 	}
 	// Where keeping the prediction block in step costs decode a fifth and
 	// no count drafted beats decode, the session stops.
 	sp = newSimSpec(fault)
-	costly := rejecting
+	costly := rejecting()
 	costly.alive = 2500 * time.Microsecond
 	r = simulate(sp, costly, 600, func(int) float64 { return 0.3 }, rng)
 	if q := r.rate() / decode(costly); !sp.stats.Stopped || q < 0.9 {
@@ -257,7 +265,7 @@ func specCountChecks(fault specFault) error {
 		}
 		return 0.9
 	}
-	r = simulate(sp, weightBound, 700, low, rng)
+	r = simulate(sp, weightBound(), 700, low, rng)
 	if f := r.share(100, 300); f > 0.15 {
 		return fmt.Errorf("rejecting: drafted in %.2f of the rounds", f)
 	}
@@ -299,7 +307,7 @@ func TestSpecCountResumesFromTheStore(t *testing.T) {
 	key := tune.Key{Tuner: "spec", Rev: specTuneRev, Device: "sim", Shape: "expert"}
 	sp := newSimSpec(specFaultNone)
 	sp.resumeAt(e, key)
-	simulate(sp, expertBound, 600, func(int) float64 { return 0.9 }, rng)
+	simulate(sp, expertBound(), 600, func(int) float64 { return 0.9 }, rng)
 	if err := sp.keep(); err != nil || !sp.retired {
 		t.Fatalf("expert-bound: retired %v, kept: %v", sp.retired, err)
 	}
@@ -312,7 +320,7 @@ func TestSpecCountResumesFromTheStore(t *testing.T) {
 	key.Shape = "weight"
 	sp = newSimSpec(specFaultNone)
 	sp.resumeAt(e, key)
-	r := simulate(sp, weightBound, 200, func(int) float64 { return 0.9 }, rng)
+	r := simulate(sp, weightBound(), 200, func(int) float64 { return 0.9 }, rng)
 	if err := sp.keep(); err != nil {
 		t.Fatal(err)
 	}
@@ -322,14 +330,14 @@ func TestSpecCountResumesFromTheStore(t *testing.T) {
 	}
 	sp = newSimSpec(specFaultNone)
 	sp.resumeAt(e, key)
-	r = simulate(sp, weightBound, 1, func(int) float64 { return 0.9 }, rng)
+	r = simulate(sp, weightBound(), 1, func(int) float64 { return 0.9 }, rng)
 	if sp.prior != a.k || r.ks[0] != a.k {
 		t.Fatalf("the next session's first round drafted %d, the store's count %d", r.ks[0], a.k)
 	}
 
 	// A session with no store reads and keeps nothing.
 	sp = newSimSpec(specFaultNone)
-	simulate(sp, expertBound, 600, func(int) float64 { return 0.9 }, rng)
+	simulate(sp, expertBound(), 600, func(int) float64 { return 0.9 }, rng)
 	if err := sp.keep(); err != nil || sp.kept {
 		t.Fatalf("a session with no store kept %v: %v", sp.kept, err)
 	}
@@ -345,7 +353,7 @@ func TestSpecCountDoesNotAllocate(t *testing.T) {
 		name  string
 		costs specCosts
 		alpha float64
-	}{{"weight-bound", weightBound, 0.9}, {"rejecting", weightBound, 0.02}} {
+	}{{"weight-bound", weightBound(), 0.9}, {"rejecting", weightBound(), 0.02}} {
 		sp := newSimSpec(specFaultNone)
 		simulate(sp, c.costs, 600, func(int) float64 { return c.alpha }, rng)
 		if a := testing.AllocsPerRun(200, func() {
