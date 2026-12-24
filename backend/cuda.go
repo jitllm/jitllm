@@ -53,6 +53,13 @@ type cudaDev struct {
 	// replays, and ti counts replays timed; see timeReplay.
 	tev [3][2]*cuda.Event
 	ti  int
+	// evFree holds the events a settled launch pair is done with, so the next
+	// timed launch records into one that exists: creating two events per
+	// launch cost more host time than the launches being timed, which made
+	// the instrument's own cost the thing it measured. evMu guards it,
+	// because a pair is settled on whichever goroutine reads the timeline.
+	evMu   sync.Mutex
+	evFree []*cuda.Event
 	// lastMarks is the last timed replay's marks, settled at the next one.
 	lastMarks []kernMark
 	// run serialises inline calls (see do); in is the thread holding it, so a
@@ -525,7 +532,7 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 	// launch itself, read back by CUDAKernelTimes.
 	var t0 *cuda.Event
 	if s.marks == nil && !s.qcap && s.stream == 0 && s.c.ctr.cudaKernTiming.Load() && s.c.drv.EventsAvailable() {
-		if e, err := s.c.drv.NewEvent(); err == nil && e.RecordOn(st) == nil {
+		if e, err := s.c.event(); err == nil && e.RecordOn(st) == nil {
 			t0 = e
 		}
 	}
@@ -541,8 +548,8 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 		name = TrialPrefix + name
 	}
 	if t0 != nil {
-		if e, err := s.c.drv.NewEvent(); err == nil && e.RecordOn(st) == nil {
-			s.c.ctr.directMarks.add(kernPair{t0, e, name})
+		if e, err := s.c.event(); err == nil && e.RecordOn(st) == nil {
+			s.c.ctr.directMarks.add(kernPair{t0, e, name, s.c})
 		}
 	}
 	if s.marks != nil {
@@ -553,6 +560,37 @@ func (s *cudaSession) Launch(k Kernel, groups, width int, bufs ...Buf) error {
 		}
 	}
 	return nil
+}
+
+// event is one of c's free timing events, or a new one.
+func (c *cudaDev) event() (*cuda.Event, error) {
+	c.evMu.Lock()
+	if n := len(c.evFree); n > 0 {
+		e := c.evFree[n-1]
+		c.evFree = c.evFree[:n-1]
+		c.evMu.Unlock()
+		return e, nil
+	}
+	c.evMu.Unlock()
+	return c.drv.NewEvent()
+}
+
+// putEvent gives a settled event back to c's free list. A re-record resets an
+// event, so nothing else is needed between two uses of one.
+func (c *cudaDev) putEvent(e *cuda.Event) {
+	c.evMu.Lock()
+	c.evFree = append(c.evFree, e)
+	c.evMu.Unlock()
+}
+
+// freeEvents destroys the free list, before the context that owns it.
+func (c *cudaDev) freeEvents() {
+	c.evMu.Lock()
+	for _, e := range c.evFree {
+		e.Destroy()
+	}
+	c.evFree = nil
+	c.evMu.Unlock()
 }
 
 // kernMark is one captured launch's end event: kernel i's device time is its
@@ -566,11 +604,21 @@ type kernMark struct {
 type kernPair struct {
 	start, end *cuda.Event
 	name       string
+	dev        *cudaDev
 }
 
 type kernPairs struct {
 	sync.Mutex
 	p []kernPair
+	// prev is the last settled launch's end event, held rather than released
+	// so the device clock reads the GAP to the next launch's start as well as
+	// each kernel's own time. Events on one stream are stamped in the order
+	// the stream reaches them, so a kernel's time and the idle before it are
+	// consecutive intervals that cannot overlap: their sum is the span the
+	// launches covered, which is what a wall may be set against without
+	// assuming anything about what overlapped what. prevDev owns prev.
+	prev    *cuda.Event
+	prevDev *cudaDev
 }
 
 func (k *kernPairs) add(p kernPair) {
@@ -579,7 +627,8 @@ func (k *kernPairs) add(p kernPair) {
 	k.Unlock()
 }
 
-// settle adds every completed pair to t and keeps the rest.
+// settle adds every completed pair to t -- each kernel's device time and the
+// device idle before it -- and keeps the rest.
 func (k *kernPairs) settle(t *kernTotals) {
 	k.Lock()
 	defer k.Unlock()
@@ -592,10 +641,28 @@ func (k *kernPairs) settle(t *kernTotals) {
 		if ms, err := cuda.Elapsed(p.start, p.end); err == nil {
 			t.add(p.name, ms*1e3)
 		}
-		p.start.Destroy()
-		p.end.Destroy()
+		if k.prev != nil {
+			if ms, err := cuda.Elapsed(k.prev, p.start); err == nil {
+				t.addGap(p.name, ms*1e3)
+			}
+			k.prevDev.putEvent(k.prev)
+		}
+		p.dev.putEvent(p.start)
+		k.prev, k.prevDev = p.end, p.dev
 	}
 	k.p = keep
+}
+
+// release drops the held end event: the timeline that follows starts afresh,
+// so the first launch after a read has no gap before it rather than a gap
+// spanning the read.
+func (k *kernPairs) release() {
+	k.Lock()
+	if k.prev != nil {
+		k.prevDev.putEvent(k.prev)
+		k.prev, k.prevDev = nil, nil
+	}
+	k.Unlock()
 }
 
 // settleMarks adds a completed replay's per-kernel times to the kernel
@@ -612,6 +679,12 @@ type kernTotals struct {
 	sync.Mutex
 	us map[string]float64
 	n  map[string]int
+	// gapUS and gapN are the device idle BEFORE each named launch, and neg
+	// counts the gaps that came out of order -- a negative gap means the
+	// launches timed were not one stream's, and the timeline does not hold.
+	gapUS map[string]float64
+	gapN  map[string]int
+	neg   int
 }
 
 func (t *kernTotals) add(name string, us float32) {
@@ -622,6 +695,20 @@ func (t *kernTotals) add(name string, us float32) {
 	}
 	t.us[name] += float64(us)
 	t.n[name]++
+}
+
+func (t *kernTotals) addGap(name string, us float32) {
+	t.Lock()
+	defer t.Unlock()
+	if t.gapUS == nil {
+		t.gapUS, t.gapN = map[string]float64{}, map[string]int{}
+	}
+	if us < 0 {
+		t.neg++
+		return
+	}
+	t.gapUS[name] += float64(us)
+	t.gapN[name]++
 }
 
 func (s *cudaSession) Sync() error {
@@ -1023,6 +1110,7 @@ func (c *cudaDev) Close() {
 	done := make(chan struct{})
 	c.reqs <- func() {
 		// The streams go before the context that owns them.
+		c.freeEvents()
 		c.cap.Destroy()
 		c.qmu.Lock()
 		for q := range c.queues {

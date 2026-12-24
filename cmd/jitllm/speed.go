@@ -51,6 +51,10 @@ func speedCmd(procStart time.Time, args []string) error {
 	depth := fs.Int("depth", 0, "prefill this many tokens into the decoding session first, so decode is timed at that context length")
 	text := fs.String("depth-text", "", "with -depth, the file whose first -depth tokens are the history instead of the seed sentence repeated: a mixture's routing over real text, which a repeated sentence does not have")
 	traceTokens := fs.Int("trace-tokens", 0, "print, for each of the first N decoded tokens, its time and what it cost the card: experts missed, submissions, replays, history growths, page spaces made, drain")
+	kernBlock := fs.Int("kernel-clock", 0, "arm CUDA's kernel clock for N decoded tokens, then leave it off for N, alternating: "+
+		"the armed tokens give the device's own timeline (each kernel's time and the device idle before it, which do not overlap) "+
+		"and the two halves' walls give the instrument's own cost, measured in this same pass")
+	kernAA := fs.Bool("kernel-clock-aa", false, "with -kernel-clock, never arm the clock: both halves are the same arm, the self-control for this harness")
 	temp := fs.Float64("temp", 0, "decode with this sampling temperature, the device drawing each token as run's does; 0 decodes greedily")
 	topK := fs.Int("top-k", 0, "with -temp, keep only the k most likely tokens; 0 = off")
 	topP := fs.Float64("top-p", 0, "with -temp, nucleus sampling; 0 or 1 = off")
@@ -357,18 +361,26 @@ func speedCmd(procStart time.Time, args []string) error {
 			}
 		} else {
 			var trace []tokenStep
+			var kc *kernelClock
+			if measuring {
+				kc = newKernelClock(ctr, *kernBlock, *kernAA)
+			}
 			for i := 0; i < *n; i++ {
+				kc.at(i)
 				ts := time.Now()
 				if next, err = st2.ForwardGreedy(next); err != nil {
 					return 0, 0, err
 				}
+				kc.token(time.Since(ts))
 				if *traceTokens > 0 && measuring && haveGPU && i < *traceTokens {
 					st := gp.Stats()
 					trace = append(trace, tokenStep{took: time.Since(ts), misses: st.StreamCacheMisses, subs: st.Submits,
 						replays: st.Replays, grows: st.KVGrows, spaces: st.SpacesMade, drain: st.TStreamWait})
 				}
 			}
+			kc.finish()
 			printTokenTrace(os.Stdout, acct0.StreamCacheMisses, acct0.Submits, acct0.Replays, acct0.KVGrows, acct0.SpacesMade, acct0.TStreamWait, trace)
+			kc.print(os.Stdout, *n)
 		}
 		tg = time.Since(t0)
 		if measuring && haveGPU {
@@ -398,6 +410,27 @@ func speedCmd(procStart time.Time, args []string) error {
 			// JITLLM_CUDA_TIMING=1: the device clock's view of the decode.
 			fmt.Printf("cuda graph timing: %d replays, device %.1f us, gap before %.1f us (medians); wall %.1f us/token\n",
 				len(busy), medianF32(busy), medianF32(gap), float64(tg.Microseconds())/float64(*n))
+			// And the sums, which are the accounting. A replay's device time
+			// and the device-clock gap before it are consecutive intervals of
+			// one stream, so they do not overlap: their sum is the span the
+			// replays covered, and a wall may be set against it without
+			// assuming anything. Whatever is NOT in that span is the launches
+			// issued one by one (they fall inside these gaps) and the host
+			// before the first replay and after the last.
+			sum := func(v []float32) float64 {
+				t := 0.0
+				for _, x := range v {
+					if x >= 0 {
+						t += float64(x)
+					}
+				}
+				return t
+			}
+			wall := float64(tg.Microseconds()) / float64(*n)
+			sb, sg := sum(busy)/float64(*n), sum(gap)/float64(*n)
+			fmt.Printf("cuda graph timing: a token replays %.1f graph(s): device %.1f us, device idle before them %.1f us, "+
+				"their span %.1f us of a %.1f us wall (%.1f%%); the span's remainder is the launches issued one by one and the host outside the replays\n",
+				float64(len(busy))/float64(*n), sb, sg, sb+sg, wall, 100*(sb+sg)/max(wall, 1e-9))
 			fmt.Printf("cuda graph timing: a token's replays sum to device %.1f us and gap %.1f us\n",
 				sumF32(busy)/float64(*n), sumF32(gap)/float64(*n))
 		}
