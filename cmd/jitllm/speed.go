@@ -115,7 +115,15 @@ func speedCmd(procStart time.Time, args []string) error {
 	defer cd.ReleaseModel(m.Id)
 	// The devices open beside the first instance's composition, as run's do;
 	// "devices" is what is left to wait for once it is done.
-	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), 0)
+	// -sessions decodes its sessions together as one ragged step across them
+	// (engine.Step), so the device is told that width (gpu.Config.StepRows),
+	// as batchCmd and the server's step loop tell it; every other arm steps
+	// one session and reserves nothing for a step it never runs.
+	stepRows := 0
+	if *sessions > 0 {
+		stepRows = engine.MaxStepRows
+	}
+	devices := openDevicesBeside(*dev, *vram, 0, m.StreamGroups(), stepRows)
 	defer func() {
 		if o := devices(); o.err == nil {
 			o.close()

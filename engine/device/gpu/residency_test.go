@@ -102,9 +102,31 @@ func TestEveryCardStatesItsResidency(t *testing.T) {
 	for _, d := range devs {
 		defer d.Close()
 		tier := &devTier{devShared: &devShared{Config: &Config{Profile: (*tune.Store)(nil).Card}, dev: d}}
+		// What each card stated, on every run and whether it passes or not.
+		// Reading this back from a red lane took a bisect of the gate's own
+		// history and a run on a second machine, because a count alone does
+		// not say which of the three sources answered.
+		l := backend.LimitsOf(d)
+		t.Logf("%s (%s) arch=%q units=%d slots=%d lanes=%d groupThreads=%d unitThreads=%d -> %d resident threads",
+			d.Name(), d.API(), l.Arch, l.Units, d.Slots(), l.Lanes, l.GroupThreads, l.UnitThreads, tier.residentThreads())
 		switch got := tier.residentThreads(); {
 		case got > 0:
 			stated++
+			// A positive count is not the claim. Where the architecture is
+			// unnamed the profile still derives one, from the lane width
+			// rather than the threads a core holds: an M4 reads 320 that
+			// way against the 10240 its family documents, a 32-fold
+			// difference in what the composer is told and one a
+			// greater-than-zero test cannot see. So a card that states
+			// cores must name an architecture archs.json describes.
+			a, ok := d.(backend.Architected)
+			if !ok || units(d) == 0 {
+				break
+			}
+			if _, err := backend.ArchOf(d.API(), a.Arch()); err != nil {
+				t.Errorf("%s (%s) states %d cores and is told it holds %d resident threads, but names no architecture: %v -- the count is a fallback, not the card's",
+					d.Name(), d.API(), units(d), got, err)
+			}
 		case units(d) == 0:
 			t.Logf("%s (%s) states no cores, so the composer sizes its splits against its default", d.Name(), d.API())
 		default:

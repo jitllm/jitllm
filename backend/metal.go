@@ -119,12 +119,19 @@ func (m *mtlDev) Bindings() int { return 31 }
 // holds for its resident threadgroups, so never more than a core holds.
 func (m *mtlDev) SharedPerMultiprocessor() int { return m.c.MaxThreadgroupMemory() }
 
-// Arch is "apple" on a device whose memory is the host's, which on this
-// backend is an Apple Silicon GPU: the family archs.json states Apple's
-// documented figures for (Architected). Metal names no architecture of its
-// own, and a Mac with a discrete GPU states none here.
+// Arch is "apple" on an Apple Silicon GPU, the family archs.json states
+// Apple's documented figures for (Architected). Metal names no architecture
+// of its own, so the question is put to the GPU family (AppleFamily): a Mac
+// with a discrete GPU answers to no Apple family and states none here.
+//
+// It was -hasUnifiedMemory, which answers whether the bytes are the host's
+// and not what the architecture is. The two agree on every physical Mac and
+// part on a paravirtual Apple GPU, which states its cores and answers false:
+// its architecture went unnamed, residentThreads fell to 0, and the composer
+// sized every split against its default while three gates reported they had
+// compared the shipped launch with itself.
 func (m *mtlDev) Arch() string {
-	if m.c.UnifiedMemory() {
+	if m.c.AppleFamily() {
 		return "apple"
 	}
 	return ""
