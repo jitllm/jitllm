@@ -709,6 +709,11 @@ type Stats struct {
 	// MatrixTiled counts the composed parts formed at a forced matrix tile
 	// (Config.MatrixTile).
 	MatrixTiled int
+	// CollectiveTiles counts operand tile loads the composer formed as a
+	// warp's collective read of workgroup memory (ldmatrix on a PTX card,
+	// Device.LdMatrix): what WithoutLdMatrix takes to zero, so an A/B of the
+	// two can say which arm it ran rather than that the call succeeded.
+	CollectiveTiles int
 	// KVPrewarmPages counts pages a pool grew ahead of its history
 	// (PrewarmKV): the growth a instance's first prompt no longer pays.
 	KVPrewarmPages int
@@ -1292,6 +1297,7 @@ func (s *Stats) add(o Stats) {
 	s.PickReads += o.PickReads
 	s.RecShared += o.RecShared
 	s.MatrixTiled += o.MatrixTiled
+	s.CollectiveTiles += o.CollectiveTiles
 	s.KVPrewarmPages += o.KVPrewarmPages
 	s.StreamFills += o.StreamFills
 	s.StreamWarmed += o.StreamWarmed

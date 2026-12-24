@@ -379,7 +379,27 @@ func (g *devTier) askPart(r *composer.Registry, sl *composedPart, rows int) (com
 	if req.Device.Tile.Rows > 0 {
 		g.Stats.MatrixTiled++
 	}
-	return r.Form(req)
+	key, codes, err := r.Form(req)
+	g.Stats.CollectiveTiles += collectiveTiles(codes)
+	return key, codes, err
+}
+
+// collectiveTiles is the operand tile loads of codes the composer formed as a
+// warp's collective read (ir.Collective): on a PTX card one ldmatrix each,
+// and zero where the device states no such load.
+func collectiveTiles(codes []composer.Code) int {
+	n := 0
+	for _, c := range codes {
+		if c.GPU == nil {
+			continue
+		}
+		for _, o := range c.GPU.Ops {
+			if o.Kind == ir.OpTileLoad && o.Tile != nil && o.Tile.Use != ir.TileAcc && ir.Collective(o) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // composerDevice is the device as the composer is told of it, its
