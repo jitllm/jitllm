@@ -161,6 +161,17 @@ func speedCmd(procStart time.Time, args []string) error {
 	for i := range prompt {
 		prompt[i] = seed[i%len(seed)]
 	}
+	if *text != "" && *depth == 0 {
+		b, rerr := os.ReadFile(*text)
+		if rerr != nil {
+			return rerr
+		}
+		ids := m.Vocab.Encode(string(b), true)
+		if len(ids) < *p {
+			return fmt.Errorf("-text holds %d tokens, -p wants %d", len(ids), *p)
+		}
+		copy(prompt, ids[:*p])
+	}
 	// attach puts a fresh instance of n positions on the device.
 	attach := func(n int) (*engine.Instance, error) {
 		open := func() (nn.LayerDevice, error) {
@@ -206,6 +217,10 @@ func speedCmd(procStart time.Time, args []string) error {
 		}
 		ctr.CUDAKernelTimes() // clear: only the timed prompt is reported
 		g0 := readGC()
+		var ps0 gpu.Stats
+		if g, ok := d.(*gpu.GPU); ok {
+			ps0 = g.Stats()
+		}
 		t0 := time.Now()
 		// The timer stops when Prefill returns: it hands back the last row's
 		// logits read from the device, so the device has finished; that is
@@ -213,6 +228,9 @@ func speedCmd(procStart time.Time, args []string) error {
 		// logits, then a synchronize), with no sampling and no tokenizing.
 		lg, err := st.Prefill(prompt)
 		pp = time.Since(t0)
+		if g, ok := d.(*gpu.GPU); ok && timed {
+			printPromptStreams(g.Stats(), ps0, *p, pp)
+		}
 		if err == nil {
 			err = warmHonest(st, len(prompt), lg, m.Cfg.NVocab)
 		}
@@ -455,7 +473,22 @@ func speedCmd(procStart time.Time, args []string) error {
 	return nil
 }
 
+// printPromptStreams is what a timed prompt's streamed blocks cost the wall:
+// the drain before each selection read, the fills' reads and puts, the bytes
+// brought to the card and what the space found.
+func printPromptStreams(now, was gpu.Stats, rows int, wall time.Duration) {
+	ms := func(a, b time.Duration) float64 { return float64((a - b).Microseconds()) / 1e3 }
+	fmt.Printf("prompt of %d rows, wall %.0f ms: streamed blocks drain %.0f ms, fill read %.0f ms, put %.0f ms (host-to-device %.0f ms for %.0f MiB, %.2f GiB/s); "+
+		"%d fills, %d mid-block reads, %d missed pages, %d found, %d split steps\n",
+		rows, float64(wall.Microseconds())/1e3, ms(now.TStreamWait, was.TStreamWait), ms(now.TStreamRead, was.TStreamRead), ms(now.TStreamPut, was.TStreamPut),
+		ms(now.TStreamH2D, was.TStreamH2D), float64(now.StreamBytes-was.StreamBytes)/(1<<20),
+		float64(now.StreamBytes-was.StreamBytes)/(1<<30)/max((now.TStreamH2D-was.TStreamH2D).Seconds(), 1e-9),
+		now.StreamFills-was.StreamFills, now.MidReads-was.MidReads, now.StreamCacheMisses-was.StreamCacheMisses,
+		now.StreamCacheHits-was.StreamCacheHits, now.SplitSteps-was.SplitSteps)
+}
+
 // printHostPerToken prints a timed decode's streamed-expert, upload and driver
+
 // counters per token over the decode's n. Where the host thread's wall went --
 // staging, the submit closure with the waits inside it, the read -- is
 // printTokenAccount's.
@@ -471,6 +504,21 @@ func printHostPerToken(now, was gpu.Stats, dnow, dwas backend.DriverCalls, n int
 		(now.MissHostBytes-was.MissHostBytes)/fn/(1<<20), (now.MissHostSecs-was.MissHostSecs)*1e6/fn,
 		us(now.TStreamWait, was.TStreamWait), us(now.TStreamRead, was.TStreamRead), us(now.TStreamPut, was.TStreamPut),
 		float64(now.CardBlocks-was.CardBlocks)/fn, float64(now.CardRedone-was.CardRedone)/fn)
+	for a, name := range [2]string{"uploaded", "run on the host"} {
+		if steps := now.MissArmSteps[a] - was.MissArmSteps[a]; steps > 0 {
+			pages := now.MissArmPages[a] - was.MissArmPages[a]
+			secs := now.MissArmSecs[a] - was.MissArmSecs[a]
+			fmt.Printf("missing one-row steps %s: %.1f a token, %d pages, %.1f us a step, %.1f us a page, %.0f us a token\n",
+				name, float64(steps)/fn, pages, secs*1e6/float64(steps), secs*1e6/float64(pages), secs*1e6/fn)
+		}
+	}
+	for a, name := range [2]string{"uploaded", "run on the host"} {
+		for m := 1; m < len(now.MissByN[a]); m++ {
+			if c := now.MissByN[a][m] - was.MissByN[a][m]; c > 0 {
+				fmt.Printf("  %s, %d page(s) a step: %d steps, %.1f us a step\n", name, m, c, (now.MissBySecs[a][m]-was.MissBySecs[a][m])*1e6/float64(c))
+			}
+		}
+	}
 	fmt.Printf("expert upload per token: sheet lookup %.0f us, gather %.0f us, host-to-device %.0f us for %.2f MiB (%.2f GiB/s); %.1f plane(s) direct, %.1f from frames, %.1f pinned, %.1f gathered, %.1f staged\n",
 		us(now.TStreamSheet, was.TStreamSheet), us(now.TStreamCopy, was.TStreamCopy), us(now.TStreamH2D, was.TStreamH2D),
 		float64(now.StreamBytes-was.StreamBytes)/fn/(1<<20),
