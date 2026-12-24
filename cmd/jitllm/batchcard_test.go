@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // reBatchSteps is batchCmd's step count: the counter that says whether the
@@ -53,4 +54,35 @@ func TestBatchStepsItsSessionsTogetherOnTheCard(t *testing.T) {
 			seqs, n, steps, seqs*n)
 	}
 	t.Logf("%d sequences of %d tokens in %d steps on the card", seqs, n, steps)
+}
+
+// TestSpeedStepsItsSessionsTogetherOnTheCard guards the second statement:
+// `jitllm speed -sessions` decodes its sessions together (engine.Step, a
+// ragged step across them) while every other arm of the command steps one
+// session, so the width is stated for -sessions and withheld otherwise. The
+// count that says the rows stepped together is TestBatchStepsItsSessions-
+// TogetherOnTheCard's; what this holds is that the joint arm RAN -- on a card
+// told no width it cannot, and the command dies.
+//
+// VIOLATION SIGNATURE. Pass 0 for openDevices' step rows in speedCmd, as it
+// did, and this fails with "the composed sample at N rows was not formed at
+// placement ... a step composes nothing".
+func TestSpeedStepsItsSessionsTogetherOnTheCard(t *testing.T) {
+	path := modelPath(t, "stories15M-q8_0.jlm")
+	stdout, stderr, err := capture(t, func() error {
+		return speedCmd(time.Now(), []string{"-devices", "gpu:0", "-p", "8", "-n", "4", "-r", "1", "-sessions", "2", path})
+	})
+	if err != nil && strings.Contains(err.Error(), "opened none") {
+		t.Skipf("NO DEVICE: speed could not open -devices gpu:0 (%v) -- this gate proved nothing", err)
+	}
+	if err != nil {
+		t.Fatalf("speed -sessions on the card: %v\n%s\n%s", err, stdout, stderr)
+	}
+	// Both arms report, so the output names the joint one; an arm that never
+	// ran prints no rate for itself.
+	for _, want := range []string{"one after another", "together"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("speed -sessions printed no %q arm:\n%s", want, stdout)
+		}
+	}
 }
