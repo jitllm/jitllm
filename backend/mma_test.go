@@ -42,6 +42,18 @@ func TestMMAFragmentLayout(t *testing.T) {
 			}
 		}
 	}
+	// An empty intersection ran the loop below zero times and reported a PASS
+	// that asserted nothing -- on the gate its own comment calls "what makes
+	// them trustworthy". Which backend answered is named either way, because
+	// "it swept nothing" and "it swept and agreed" are the same green without
+	// it. A device that is not here is not a missing artefact, so this is a
+	// named skip and not a failure; a PTX device whose target HAS the
+	// instruction and declines already fails inside mmaDevices.
+	t.Logf("%d device(s) open; %d lower the s8 tile, %d the f16 tile, %d both", len(devs), len(s8), len(f16), len(both))
+	if len(both) == 0 {
+		t.Skipf("no backend here lowers both an s8 and an f16 matrix tile (%d device(s) open): this gate swept nothing",
+			len(devs))
+	}
 	for _, d := range both {
 		t.Run(d.API(), func(t *testing.T) {
 			for _, sh := range []ir.MMAShape{
