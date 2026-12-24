@@ -397,7 +397,7 @@ func (g *devTier) statedDevice(lanes int) composer.Device {
 		Regs: threadRegs(g.dev), ThreadRegs: mostThreadRegs(g.dev), ExactDiv: composer.ExactDivOn(g.dev.API()),
 		Matrix: g.composedMatrix(), HalfPairs: composer.HalfPairsOn(g.dev.API()), BytePerm: composer.BytePermOn(g.dev.API()),
 		VectorLoads: composer.VectorLoadsOn(g.dev.API()), RangeRegs: composer.RangeRegsOn(g.dev.API()), Shared: sharedPerUnit(g.dev),
-		UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
+		GroupShared: backend.GroupShared(g.dev), UnitShared: g.unitShared, Buffers: backend.Bindings(g.dev)}
 	if dev.Matrix[0] > 0 {
 		dev.Fragment = backend.Fragment(g.dev)
 		dev.LdMatrix = backend.TileLdMatrix(g.dev) && !g.kb.noLdMatrix

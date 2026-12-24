@@ -46,9 +46,15 @@ type Device struct {
 	// the workgroups resident on it.
 	Shared int
 	// UnitShared, where Shared is not stated, is the same measured on the
-	// device (probe.UnitShared). It counts a split's wave alone: Shared
-	// also bounds one workgroup's memory, which a unit's does not state.
+	// device (probe.UnitShared). It counts a split's wave alone: it is the
+	// unit's pool, and bounds no single workgroup.
 	UnitShared int
+	// GroupShared, where known, is the bytes of workgroup memory ONE
+	// workgroup may declare (backend.GroupShared). A device states it
+	// (Vulkan's maxComputeSharedMemorySize) or the unit's pool (CUDA, Metal)
+	// or neither; where it states both, a form is held to the smaller.
+	// groupShared is that figure, and a form past it is refused.
+	GroupShared int
 	// ISA, on a CPU, is the instruction sets it executes, as engine/device/cpu names
 	// them (cpu.ISA's bits): an x86's, or on arm64 FEAT_DotProd.
 	ISA uint64
@@ -124,6 +130,20 @@ type Device struct {
 	// past which the call enters its code as a system call (Code.Long);
 	// 0 enters every call directly.
 	LongCall int64
+}
+
+// groupShared is the bytes of workgroup memory one workgroup formed for d may
+// declare: the cap d states for a workgroup, the pool a unit holds where it
+// states that instead, the smaller where it states both, and 0 where it
+// states neither -- there the profile's own figure is all a form is sized by.
+func (d Device) groupShared() int {
+	switch {
+	case d.GroupShared > 0 && d.Shared > 0:
+		return min(d.GroupShared, d.Shared)
+	case d.GroupShared > 0:
+		return d.GroupShared
+	}
+	return d.Shared
 }
 
 // groupMost is the most threads a workgroup formed for d takes: 1024, every

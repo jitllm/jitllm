@@ -54,10 +54,10 @@ func (w Workgroups) geometry(h Heads, d Device) workGeom {
 }
 
 // budget is the words of workgroup memory a workgroup may hold: the
-// device's where it states them, at most the profile's.
+// device's where it states them (groupShared), at most the profile's.
 func (w Workgroups) budget(d Device) int {
-	if d.Shared > 0 {
-		return min(w.Shared, d.Shared) / 4
+	if g := d.groupShared(); g > 0 {
+		return min(w.Shared, g) / 4
 	}
 	return w.Shared / 4
 }
@@ -110,13 +110,14 @@ func (w Workgroups) geometryAt(h Heads, d Device, warps int) workGeom {
 	// plane is the words the plane may hold at a group of n heads: what is
 	// left of the workgroup's memory beside each head's two combines over
 	// the workgroup and Bind's per-trip sums (Bind), and its partial and two
-	// running ones (Running) -- of the device's where it states it, else of
-	// the profile's (Vulkan states none: a stage at 64 rows over one lane
-	// declared 51648 bytes, past every card's static 48 KiB).
+	// running ones (Running) -- of the device's where it states a
+	// workgroup's (groupShared), else of the profile's. A device stating
+	// neither sized a stage at 64 rows over one lane at 51648 bytes, past
+	// every card's static 48 KiB.
 	plane := func(n int) int {
 		budget := words
-		if d.Shared > 0 {
-			budget = d.Shared / 4
+		if g := d.groupShared(); g > 0 {
+			budget = g / 4
 		}
 		return min(words, budget-n*(2*lanes*g.warps+g.warps*h.Dim+3*w.stride(h.Dim)))
 	}

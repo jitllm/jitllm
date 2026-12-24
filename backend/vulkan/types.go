@@ -420,9 +420,10 @@ func (p *physProps) maxComputeWorkGroupCount() uint32 { return uint32(p.limits[2
 // minUniformBufferOffsetAlignment (320).
 func (p *physProps) minStorageBufferOffsetAlignment() uint64 { return p.limits[41] }
 
-// maxComputeSharedMemorySize is the low half of the same word, read only by
-// the layout gate: the specification's floor on it is a second witness that
-// the word is the one maxComputeWorkGroupCount is read from.
+// maxComputeSharedMemorySize is the low half of the same word: the most bytes
+// one workgroup may declare in the Workgroup storage class (the
+// specification's floor on it, 16384, is a second witness that the word is
+// the one maxComputeWorkGroupCount is read from). See Ctx.MaxShared.
 func (p *physProps) maxComputeSharedMemorySize() uint32 { return uint32(p.limits[27]) }
 
 // memProps2 is VkPhysicalDeviceMemoryProperties2: the same 520-byte payload as
